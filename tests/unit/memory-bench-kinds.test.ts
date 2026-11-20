@@ -54,7 +54,14 @@ describe('kinds', () => {
   it('short, entity and the phone-number turn', () => {
     expect(kindsOf(base({ raw: 'ok' }))).toContain('short');
     expect(isPhoneTurn('+1 202 555 0143')).toBe(true);
-    expect(isPhoneTurn('call +1 202 555 0143 tomorrow about the parcel')).toBe(false);
+    // A number and a short ask is still a phone-subject turn (at most six other words); a long sentence is not.
+    expect(isPhoneTurn('+1 202 555 0143\nkontrol eder misin')).toBe(true);
+    expect(isPhoneTurn('call +1 202 555 0143 tomorrow about the parcel')).toBe(true);
+    expect(isPhoneTurn('please call +1 202 555 0143 tomorrow morning about the late parcel')).toBe(false);
+    expect(kindsOf(base({ raw: '+1 202 555 0143\nkontrol eder misin' }))).toContain('entity');
+    expect(kindsOf(base({ raw: 'please call +1 202 555 0143 tomorrow morning about the late parcel and the refund' }))).not.toContain('entity');
+    // Numbers on two lines are not joined into one.
+    expect(isPhoneTurn('order 12345\n67890 boxes')).toBe(false);
     expect(kindsOf(base({ raw: '+1 202 555 0143' }))).toContain('entity');
     expect(kindsOf(base({ raw: 'what about Kerem' }))).toContain('entity');
     expect(kindsOf(base({ raw: 'how does the checkout flow work today for every customer?' }))).not.toContain('entity');

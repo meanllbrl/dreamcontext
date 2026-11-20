@@ -35,9 +35,19 @@ describe('containment flags', () => {
 });
 
 describe('env and working folder', () => {
-  it('the env is the allowlist only', () => {
-    const env = modelCallEnv({ PATH: '/usr/bin', HOME: '/Users/kerem', TMPDIR: '/tmp/', LANG: 'C', CLAUDE_CONFIG_DIR: '/c', OPENROUTER_API_KEY: 'k', DREAMCONTEXT_RECALL_OPENROUTER_KEY: 'k', ANTHROPIC_API_KEY: 'k', CLAUDECODE: '1' });
+  it('the env is the allowlist only, and it carries what the sign-in needs', () => {
+    const env = modelCallEnv({ PATH: '/usr/bin', HOME: '/Users/kerem', USER: 'kerem', LOGNAME: 'kerem', TMPDIR: '/tmp/', LANG: 'C', CLAUDE_CONFIG_DIR: '/c', OPENROUTER_API_KEY: 'k', DREAMCONTEXT_RECALL_OPENROUTER_KEY: 'k', ANTHROPIC_API_KEY: 'k', CLAUDECODE: '1', GH_TOKEN: 'k' });
     expect(Object.keys(env).sort()).toEqual([...MODEL_CALL_ENV_KEYS].sort());
+    // macOS looks the Keychain sign-in up by USER and LOGNAME: without them `claude -p` cannot authenticate.
+    expect(env.USER).toBe('kerem');
+    expect(env.LOGNAME).toBe('kerem');
+    expect(MODEL_CALL_ENV_KEYS).toEqual(['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'CLAUDE_CONFIG_DIR']);
+  });
+
+  it('the forwarding shim allows exactly the same variables (drift test)', async () => {
+    // The shim sets PATH and HOME from its config and copies CALL_ENV_KEYS from the caller's env.
+    const shim = await import('../../scripts/memory-eval/bench/shim/claude.mjs') as { CALL_ENV_KEYS: readonly string[] };
+    expect(['PATH', 'HOME', ...shim.CALL_ENV_KEYS].sort()).toEqual([...MODEL_CALL_ENV_KEYS].sort());
   });
 
   it('the working folder is a fresh empty 0700 folder under the temp folder, refused under the home folder', () => {

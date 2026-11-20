@@ -289,8 +289,13 @@ export const REFUSED_FLAGS: readonly string[] = Object.freeze([
   '--no-session-persistence', '--disable-slash-commands', '--ide', '--chrome',
 ]);
 
-/** The only variables a harness model call receives. */
-export const MODEL_CALL_ENV_KEYS: readonly string[] = Object.freeze(['PATH', 'HOME', 'TMPDIR', 'LANG', 'CLAUDE_CONFIG_DIR']);
+/**
+ * The only variables a harness model call receives: exactly what a real `claude` needs to find and use
+ * the owner's sign-in, nothing secret. On macOS the sign-in sits in the Keychain and is looked up by
+ * USER and LOGNAME; without them every call fails with "OAuth session expired" (W3, 400 calls, $0).
+ * The forwarding shim (bench/shim/claude.mjs) mirrors this list; a drift test keeps the two equal.
+ */
+export const MODEL_CALL_ENV_KEYS: readonly string[] = Object.freeze(['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'CLAUDE_CONFIG_DIR']);
 
 export class ContainmentError extends Error {}
 

@@ -20,10 +20,10 @@
 // Exports (stable): Draft, Candidate, MineContext, mineSession, mineIncidents, legacyDrafts, mineAll,
 // draftsPath, readDrafts, surfaceOfSession, draftId.
 
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, sep } from 'node:path';
-import { Args, isMain, readJsonl, realHome, sha256, write0600, writeJsonl } from '../lib.js';
+import { basename, dirname, join, sep } from 'node:path';
+import { Args, isMain, mkdir0700, readJsonl, realHome, sha256, write0600 } from '../lib.js';
 import { relOfKey, walkFiles } from '../turn-clone.js';
 import {
   agentSearches, brainRel, liveDelivered, linesOfFile, readsOf, replyOf, sessionStartOf, sessionTurns, skillCalls, skillIncident, slashCommandsIn, windowOf,
@@ -32,7 +32,7 @@ import {
 import { isCardAnswer, isFiller, isMachineRaw, isPhoneTurn, ownerText } from './kinds.js';
 import { storePaths } from './paths.js';
 import { cwdOf } from './preserve.js';
-import { legacyAliasesPath, placesPath, readS2, registeredVaults, type PlacesFile } from './snapshot.js';
+import { legacyAliasesPath, placesPath, readS2, registeredVaults, type PlacesFile, type RegisteredVault } from './snapshot.js';
 import type { Evidence, FileState, Host, Prior, Source, Surface } from './schema.js';
 
 export interface Candidate {
@@ -113,7 +113,22 @@ export const selectedPath = (store: string): string => join(store, 'selected.jso
 export const envOf = (host: Host, surface: Surface): string => (host === 'codex' ? 'codex' : surface);
 
 export const draftsPath = (store: string): string => join(store, 'drafts.jsonl');
-export const readDrafts = (store: string): Draft[] => readJsonl<Draft>(draftsPath(store));
+export class BadDraft extends Error {}
+
+/**
+ * The one guard on a draft's shape where drafts cross a file (DraftWriter writes, readDrafts reads): a
+ * draft whose `raw` is not a string never reaches a later step (kinds, freeze, the labeller all read it
+ * as the hook's prompt text).
+ */
+export function assertDraft(d: unknown): Draft {
+  const x = d as Partial<Draft> | null;
+  const id = x && typeof x.id === 'string' ? x.id : '?';
+  if (!x || typeof x !== 'object') throw new BadDraft(`draft ${id}: not an object`);
+  if (typeof x.raw !== 'string') throw new BadDraft(`draft ${id}: raw is not a string (${x.raw === null ? 'null' : typeof x.raw})`);
+  return x as Draft;
+}
+
+export const readDrafts = (store: string): Draft[] => readJsonl<Draft>(draftsPath(store)).map(assertDraft);
 export const draftId = (host: Host, session: string, turnIndex: number): string => `${host}-${sha256(session).slice(0, 10)}-${turnIndex}`;
 
 // ─── context ────────────────────────────────────────────────────────────────
@@ -313,7 +328,7 @@ export function mineIncidents(drafts: Map<string, Draft>, sessions: ReadonlyMap<
       d.evidence.push({ source: 'incident', kind: 'doc-number', ref: 'doc-2' });
       d.half = 'train';
       rep.doc.push('number placed');
-    } else rep.doc.push('number NOT placed: no bare phone-number turn in that session');
+    } else rep.doc.push('number NOT placed: no owner turn in that session carries a phone number with at most six other words');
   }
   return rep;
 }
@@ -342,7 +357,7 @@ export function readSameEvents(home: string = homedir()): SameEvent[] {
     const rr = r as { id?: unknown; events?: unknown[] };
     for (const e of rr.events ?? []) {
       const ee = e as Record<string, unknown>;
-      if (ee.op === 'same' && typeof rr.id === 'string' && typeof ee.at === 'string' && typeof ee.conversation === 'string') out.push({ ruleId: rr.id, eid: String(ee.eid ?? ''), at: ee.at, conversation: ee.conversation });
+      if (ee.op === 'same' && typeof rr.id === 'string' && rr.id && typeof ee.at === 'string' && typeof ee.conversation === 'string') out.push({ ruleId: rr.id, eid: String(ee.eid ?? ''), at: ee.at, conversation: ee.conversation });
     }
   }
   return out;
@@ -350,9 +365,51 @@ export function readSameEvents(home: string = homedir()): SameEvent[] {
 
 // ─── legacy gold ────────────────────────────────────────────────────────────
 
-interface LegacyExtract {
+export interface LegacyExtract {
   id: string; half: 'train' | 'sealed'; surface: string; vault: string; at: string; session: string; raw: string;
   prior: Prior[]; must: Record<string, { rel: string | null; label: string }>; nothingFits: boolean; labelled: Record<string, number>;
+}
+
+export const legacySetPath = (home: string = realHome()): string => join(home, '.dreamcontext', 'eval-frozen', 'dc-202611', 'fixed', 'set.json');
+
+export interface LegacySet { cases: LegacyExtract[]; dispatchSkipped: number }
+
+/**
+ * THE reader of the dc-202611 set (every user under bench/ goes through it). The bench has no dispatch
+ * replay (replay runs the prompt hook only), so a dispatch case (its `raw` is the Agent tool's input
+ * object, not a prompt) is skipped and counted, reported as not measured. Every case kept has a string
+ * raw, a valid time, a session and a train|sealed half (else it throws, naming the case); its prior,
+ * must and labelled default to empty.
+ */
+export function legacyCasesOf(setJson: unknown): LegacySet {
+  const cases = (setJson as { cases?: Record<string, { extract?: unknown }> } | null)?.cases ?? {};
+  const out: LegacyExtract[] = [];
+  let dispatchSkipped = 0;
+  for (const [k, v] of Object.entries(cases)) {
+    const e = (v?.extract ?? null) as Partial<LegacyExtract> | null;
+    const id = typeof e?.id === 'string' ? e.id : k;
+    if (!e) throw new BadDraft(`legacy case ${id}: no extract`);
+    if (e.surface === 'dispatch') { dispatchSkipped++; continue; }
+    if (typeof e.raw !== 'string') throw new BadDraft(`legacy case ${id}: raw is not a string (${e.raw === null ? 'null' : typeof e.raw})`);
+    if (typeof e.at !== 'string' || !Number.isFinite(Date.parse(e.at))) throw new BadDraft(`legacy case ${id}: no valid time`);
+    if (typeof e.session !== 'string' || !e.session) throw new BadDraft(`legacy case ${id}: no session`);
+    if (e.half !== 'train' && e.half !== 'sealed') throw new BadDraft(`legacy case ${id}: half is neither train nor sealed`);
+    if (typeof e.vault !== 'string' || !e.vault) throw new BadDraft(`legacy case ${id}: no vault`);
+    out.push({
+      id, half: e.half, surface: typeof e.surface === 'string' ? e.surface : 'owner', vault: e.vault, at: e.at, session: e.session, raw: e.raw,
+      prior: Array.isArray(e.prior) ? e.prior.filter((p) => p && typeof p.text === 'string').map((p) => ({ text: p.text, at: typeof p.at === 'string' ? p.at : '', start: p.start === true })) : [],
+      must: e.must && typeof e.must === 'object' ? e.must : {}, nothingFits: e.nothingFits === true,
+      labelled: e.labelled && typeof e.labelled === 'object' ? e.labelled : {},
+    });
+  }
+  return { cases: out, dispatchSkipped };
+}
+
+/** The dc-202611 set of this home, or null when it is not there. */
+export function readLegacySet(home: string = realHome()): LegacySet | null {
+  const p = legacySetPath(home);
+  if (!existsSync(p)) return null;
+  return legacyCasesOf(JSON.parse(readFileSync(p, 'utf-8')));
 }
 
 const SURF = new Set(['owner', 'super', 'member', 'child', 'dispatch', 'machine']);
@@ -361,9 +418,9 @@ const SURF = new Set(['owner', 'super', 'member', 'child', 'dispatch', 'machine'
  * The dc-202611 gold as drafts (unchanged: its grades, its must labels). `relOf(vault, key)` resolves a
  * non-must doc key to its file; `vaultOf(legacyName)` maps the epoch's vault name to the registered one.
  */
-export function legacyDrafts(setJson: { cases: Record<string, { extract: LegacyExtract }> }, relOf: (vault: string, key: string) => string | null, vaultOf: (legacy: string) => string): Draft[] {
+export function legacyDrafts(cases: readonly LegacyExtract[], relOf: (vault: string, key: string) => string | null, vaultOf: (legacy: string) => string): Draft[] {
   const out: Draft[] = [];
-  for (const { extract: e } of Object.values(setJson.cases)) {
+  for (const e of cases) {
     const vault = vaultOf(e.vault);
     const files: LegacyFile[] = [];
     for (const [key, grade] of Object.entries(e.labelled ?? {})) {
@@ -392,6 +449,24 @@ export function legacyDrafts(setJson: { cases: Record<string, { extract: LegacyE
 
 interface ManifestEntry { host: Host; vault: string; source: string }
 
+/**
+ * drafts.jsonl written one draft at a time (mode 0600, to a temp file renamed at the end), so the
+ * store's drafts are never all in memory at once.
+ */
+export class DraftWriter {
+  private fd: number;
+  private readonly tmp: string;
+  count = 0;
+  constructor(readonly path: string) {
+    mkdir0700(dirname(path));
+    this.tmp = `${path}.${process.pid}.tmp`;
+    this.fd = openSync(this.tmp, 'w', 0o600);
+  }
+  write(d: Draft): void { assertDraft(d); writeSync(this.fd, `${JSON.stringify(d)}\n`); this.count++; }
+  close(): void { closeSync(this.fd); renameSync(this.tmp, this.path); }
+  abort(): void { try { closeSync(this.fd); } catch { /* closed */ } rmSync(this.tmp, { force: true }); }
+}
+
 /** The brain places of the registered vaults, plus the S2 vault folders (a worktree path maps by name). */
 export function brainPlaces(home: string = homedir()): BrainPlace[] {
   const out: BrainPlace[] = [];
@@ -403,7 +478,7 @@ export function brainPlaces(home: string = homedir()): BrainPlace[] {
   return out;
 }
 
-export interface MineReport { sessions: number; drafts: number; bySource: Record<string, number>; byVaultHost: Record<string, number>; legacy: number; legacyOverlaps: number; incidents: IncidentReport }
+export interface MineReport { sessions: number; drafts: number; bySource: Record<string, number>; byVaultHost: Record<string, number>; legacy: number; legacyOverlaps: number; legacyDispatchSkipped: number; incidents: IncidentReport }
 
 export function mineAll(o: { store: string; home?: string; doc?: DocCases; legacyVault?: Record<string, string>; log?: (s: string) => void }): MineReport {
   const home = o.home ?? homedir();
@@ -429,26 +504,37 @@ export function mineAll(o: { store: string; home?: string; doc?: DocCases; legac
     if (!prev || (existsSync(path) && statSync(path).size > statSync(prev.path).size)) mains.set(sid, { path, e });
   }
 
-  const sessions = new Map<string, SessionInput>();
-  for (const [sid, { path, e }] of mains) {
+  // Memory is bounded by ONE session, never the store (6,946 transcripts, 14 GB raw, single files over
+  // 200 MB): each pass parses one session and its sub-agent files, slimmed (evidence.linesOfFile), and
+  // drops them before the next. Pass 1 only collects the skills sessions loaded (skillIncident needs the
+  // whole list before any turn is mined). Pass 2 mines each session; it keeps the parsed session only for
+  // the few sessions an incident names (corrections, repeated rules, Doc's two), for mineIncidents.
+  const vaultsReg = registeredVaults(home);
+  const load = (sid: string): SessionInput => {
+    const { path, e } = mains.get(sid)!;
     const lines = linesOfFile(path, e.host);
     const subLines = (subs.get(sid) ?? []).flatMap((p) => { try { return linesOfFile(p, 'claude'); } catch { return []; } });
-    for (const n of skillCalls(windowOf(lines, 0, lines.length, { lines: subLines, fromAt: '1970-01-01T00:00:00.000Z', toAt: null }))) ctxSkills.add(n);
     const cwd = (lines.find((l) => typeof l.cwd === 'string')?.cwd as string | undefined) ?? cwdOf(path);
-    const place = placeOf(cwd, e.vault, home);
-    sessions.set(sid, { lines, subLines, session: sid, host: e.host, vault: e.vault, cwd, place });
+    return { lines, subLines, session: sid, host: e.host, vault: e.vault, cwd, place: placeOf(cwd, e.vault, home, vaultsReg) };
+  };
+  const order = [...mains.keys()].sort();
+  for (const sid of order) {
+    const s = load(sid);
+    for (const n of skillCalls(windowOf(s.lines, 0, s.lines.length, { lines: s.subLines ?? [], fromAt: '1970-01-01T00:00:00.000Z', toAt: null }))) ctxSkills.add(n);
   }
   ctx.skills = [...ctxSkills].sort();
 
-  const drafts = new Map<string, Draft>();
-  for (const s of sessions.values()) for (const d of mineSession(s, ctx)) drafts.set(d.id, d);
-  const incidents = mineIncidents(drafts, sessions, ctx, { corrections: readCorrections(home), same: readSameEvents(home), doc: o.doc ?? {} });
+  const corrections = readCorrections(home);
+  const same = readSameEvents(home);
+  const doc = o.doc ?? {};
+  const named = new Set<string>([...corrections.map((c) => c.session), ...same.map((e) => e.conversation), ...(doc.agenda ? [doc.agenda.session] : []), ...(doc.number ? [doc.number.session] : [])]);
 
-  // Legacy: the dc-202611 set, unchanged; a mined draft of the same turn yields to it (incident evidence moves over).
-  const legacySet = join(realHome(), '.dreamcontext', 'eval-frozen', 'dc-202611', 'fixed', 'set.json');
+  // Legacy first (it needs no transcript): the dc-202611 set, unchanged. A mined draft of the same turn
+  // yields to it (its incident evidence moves over), so those sessions' drafts stay in memory for the fold.
+  const legacySet = readLegacySet();
   let legacy: Draft[] = [];
-  let overlaps = 0;
-  if (existsSync(legacySet)) {
+  const legacyReport = { dispatchSkipped: legacySet?.dispatchSkipped ?? 0 };
+  if (legacySet) {
     const alias = o.legacyVault ?? {};
     const back = Object.fromEntries(Object.entries(alias).map(([k, v]) => [v, k]));
     const relCache = new Map<string, Set<string>>();
@@ -461,36 +547,61 @@ export function mineAll(o: { store: string; home?: string; doc?: DocCases; legac
       }
       return relCache.get(vault)!;
     };
-    legacy = legacyDrafts(JSON.parse(readFileSync(legacySet, 'utf-8')), (v, key) => relOfKey(key, relsOf(v)), (l) => back[l] ?? l);
+    legacy = legacyDrafts(legacySet.cases, (v, key) => relOfKey(key, relsOf(v)), (l) => back[l] ?? l);
+  }
+  const turnKey = (d: Draft): string => `${d.session}@${Math.round(Date.parse(d.at) / 2000)}`;
+  const legacyKeys = new Set(legacy.map(turnKey));
+  const legacySessions = new Set(legacy.map((l) => l.session));
+
+  // Pass 2: drafts of a session no incident and no legacy case touches go straight to disk.
+  const out = new DraftWriter(draftsPath(o.store));
+  const places: PlacesFile = {};
+  const bySource: Record<string, number> = {};
+  const byVaultHost: Record<string, number> = {};
+  const emit = (d: Draft): void => {
+    out.write(d);
+    places[d.id] = d.place;
+    for (const src of new Set(d.evidence.map((e) => e.source))) bySource[src] = (bySource[src] ?? 0) + 1;
+    byVaultHost[`${d.vault} / ${d.host}`] = (byVaultHost[`${d.vault} / ${d.host}`] ?? 0) + 1;
+  };
+  const sessions = new Map<string, SessionInput>();
+  const kept = new Map<string, Draft>();
+  let incidents: IncidentReport = { corrections: 0, placed: 0, sameEvents: 0, samePlaced: 0, doc: [] };
+  let legacyOverlaps = 0;
+  try {
+    for (const sid of order) {
+      const s = load(sid);
+      const ds = mineSession(s, ctx);
+      if (named.has(sid) || legacySessions.has(sid)) for (const d of ds) kept.set(d.id, d);
+      else for (const d of ds) emit(d);
+      if (named.has(sid)) sessions.set(sid, s);
+    }
+    incidents = mineIncidents(kept, sessions, ctx, { corrections, same, doc });
+    sessions.clear();
     const byTurn = new Map<string, Draft>();
-    for (const d of drafts.values()) byTurn.set(`${d.session}@${Math.round(Date.parse(d.at) / 2000)}`, d);
+    for (const d of kept.values()) if (legacyKeys.has(turnKey(d))) byTurn.set(turnKey(d), d);
     for (const l of legacy) {
-      const hit = byTurn.get(`${l.session}@${Math.round(Date.parse(l.at) / 2000)}`);
+      const hit = byTurn.get(turnKey(l));
       if (!hit) continue;
-      overlaps++;
+      legacyOverlaps++;
       l.rules.push(...hit.rules);
       l.skills.push(...hit.skills.filter((s) => s.source === 'incident' && !l.skills.some((x) => x.name === s.name)));
       l.evidence.push(...hit.evidence.filter((e) => e.source === 'incident'));
       if (hit.correction) l.correction = hit.correction;
       l.files.push(...hit.files.filter((f) => !l.files.some((x) => x.vault === f.vault && x.rel === f.rel)));
       l.reply = hit.reply; l.next = hit.next; l.place = hit.place; l.sessionStartedAt = hit.sessionStartedAt;
-      drafts.delete(hit.id);
+      kept.delete(hit.id);
     }
-  }
-  const all = [...drafts.values(), ...legacy];
-  writeJsonl(draftsPath(o.store), all);
-  const places: PlacesFile = Object.fromEntries(all.map((d) => [d.id, d.place]));
+    for (const d of kept.values()) emit(d);
+    for (const l of legacy) emit(l);
+    out.close();
+  } catch (e) { out.abort(); throw e; }
   write0600(placesPath(o.store), JSON.stringify(places));
   write0600(legacyAliasesPath(o.store), JSON.stringify(o.legacyVault ?? {}));
 
-  const bySource: Record<string, number> = {};
-  const byVaultHost: Record<string, number> = {};
-  for (const d of all) {
-    for (const src of new Set(d.evidence.map((e) => e.source))) bySource[src] = (bySource[src] ?? 0) + 1;
-    byVaultHost[`${d.vault} / ${d.host}`] = (byVaultHost[`${d.vault} / ${d.host}`] ?? 0) + 1;
-  }
-  const rep: MineReport = { sessions: sessions.size, drafts: all.length, bySource, byVaultHost, legacy: legacy.length, legacyOverlaps: overlaps, incidents };
-  log(`mine: ${rep.sessions} sessions, ${rep.drafts} drafts (${rep.legacy} legacy, ${overlaps} mined turns folded into them)`);
+  const rep: MineReport = { sessions: mains.size, drafts: out.count, bySource, byVaultHost, legacy: legacy.length, legacyOverlaps, legacyDispatchSkipped: legacyReport.dispatchSkipped, incidents };
+  log(`mine: ${rep.sessions} sessions, ${rep.drafts} drafts (${rep.legacy} legacy, ${rep.legacyOverlaps} mined turns folded into them)`);
+  log(`  legacy dispatch cases skipped: ${rep.legacyDispatchSkipped} (no dispatch replay; reported as not measured)`);
   for (const [k, n] of Object.entries(bySource).sort()) log(`  source ${k}: ${n}`);
   for (const [k, n] of Object.entries(byVaultHost).sort()) log(`  ${k}: ${n}`);
   log(`  corrections placed ${incidents.placed}/${incidents.corrections}, rule repeats placed ${incidents.samePlaced}/${incidents.sameEvents}${incidents.doc.length ? `, Doc: ${incidents.doc.join('; ')}` : ''}`);
@@ -498,9 +609,9 @@ export function mineAll(o: { store: string; home?: string; doc?: DocCases; legac
 }
 
 /** Whether a session ran in the vault itself or a linked repo (by folder name), for the clone's stand-in repo. */
-export function placeOf(cwd: string | null, vault: string, home: string = homedir()): PlacesFile[string] {
+export function placeOf(cwd: string | null, vault: string, home: string = homedir(), registered?: readonly RegisteredVault[]): PlacesFile[string] {
   if (!cwd) return { via: 'vault', repo: null };
-  const rv = registeredVaults(home).find((v) => v.vault === vault);
+  const rv = (registered ?? registeredVaults(home)).find((v) => v.vault === vault);
   if (!rv) return { via: 'vault', repo: null };
   const inside = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
   if (inside(cwd, rv.project)) return { via: 'vault', repo: null };

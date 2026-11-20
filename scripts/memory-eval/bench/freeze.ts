@@ -28,7 +28,7 @@ import { kindsOf, type KindContext } from './kinds.js';
 import { draftsPath, readDrafts, seededShuffle, selectedPath, type Draft, type Selected } from './mine.js';
 import { storePaths } from './paths.js';
 import { KIND_NAMES, sealCase, writeCases, type Case, type ExpectFile, type FileState, type KindName, type Source } from './schema.js';
-import { readS2, s2ManifestPath, turnStates } from './snapshot.js';
+import { hasSnapshotAfter, readS2, s2ManifestPath, turnStates } from './snapshot.js';
 import { surfaceProfile } from './surface-env.js';
 
 export const PER_KIND_DEFAULT = 145;
@@ -257,7 +257,7 @@ export function coverage(cases: readonly Case[]): { rows: CoverageRow[]; perKind
 }
 
 const KNOWN_GAPS: Partial<Record<KindName, string>> = {
-  dispatch: 'a dispatch prompt reaches the agent through the Agent tool, not the prompt hook: not mined',
+  dispatch: 'not measured: the bench has no dispatch replay (a dispatch prompt reaches the agent through the Agent tool, not the prompt hook); no dispatch turn is mined and the legacy dispatch cases are skipped',
   member: 'a member chat carries no reliable marker in the transcript: such turns are filed as owner',
   codex: 'no preserved Codex rollout of a registered vault carried evidence',
   'agent-search': 'no session ran its own `dreamcontext memory recall` and then opened a file',
@@ -350,7 +350,7 @@ function main(): void {
     const sel: Selected = { version: 1, at: new Date().toISOString(), seed, perKind, halves, ids, conflicts };
     write0600(selectedPath(store), JSON.stringify(sel));
     const sessions = Object.values(halves);
-    console.log(`selected ${ids.length} of ${drafts.length} drafts; sessions train ${sessions.filter((h) => h === 'train').length}, held ${sessions.filter((h) => h === 'held').length}; ${drafts.reduce((n, d) => n + (ids.includes(d.id) ? d.candidates.length : 0), 0)} candidates to label`);
+    console.log(`selected ${ids.length} of ${drafts.length} drafts; sessions train ${sessions.filter((h) => h === 'train').length}, held ${sessions.filter((h) => h === 'held').length}; ${((chosen) => drafts.reduce((n, d) => n + (chosen.has(d.id) ? d.candidates.length : 0), 0))(new Set(ids))} candidates to label`);
     for (const c of conflicts) console.log(`  ${c}`);
     return;
   }
@@ -364,7 +364,12 @@ function main(): void {
     const labelsOk = labeller?.model != null && (labeller.kappa ?? 0) >= 0.6;
     const labels = new Map<string, 0 | 1 | 2>(labelsOk ? labelRows.map((r) => [`${r.draftId}:${r.vault}::${r.rel}`, r.grade]) : []);
     const corrections = new Map(readJsonl<{ draftId: string; files: Array<{ rel: string; vault: string }>; skills: Array<{ name: string }> }>(correctionsFile(store)).map((r) => [r.draftId, r]));
-    const stateOf: StateOf = (vault, at, rels) => turnStates(vault, at, rels, { store });
+    // A file of a vault with no snapshot after the turn is unreachable: dropped, counted per vault, said in the notes.
+    const noSnapshot = new Map<string, number>();
+    const stateOf: StateOf = (vault, at, rels) => {
+      if (!hasSnapshotAfter(vault, at, { store })) noSnapshot.set(vault, (noSnapshot.get(vault) ?? 0) + rels.length);
+      return turnStates(vault, at, rels, { store });
+    };
     const cases: Case[] = [];
     let dropped = 0;
     for (const d of drafts) {
@@ -379,7 +384,7 @@ function main(): void {
     for (const v of Object.values(readS2(store)?.vaults ?? {})) inputs[`S2:${v.vault}`] = v.fingerprint;
     const draftKinds = new Map<KindName, number>();
     for (const ks of dk.values()) for (const k of ks) draftKinds.set(k, (draftKinds.get(k) ?? 0) + 1);
-    const set = buildSet({ cases, inputs, seed, draftKinds, labeller: labeller ? { model: labeller.model, kappa: labeller.kappa, n: labeller.n } : null, traceLabels: labels.size, dropped, notes: sel.conflicts });
+    const set = buildSet({ cases, inputs, seed, draftKinds, labeller: labeller ? { model: labeller.model, kappa: labeller.kappa, n: labeller.n } : null, traceLabels: labels.size, dropped, notes: [...sel.conflicts, ...[...noSnapshot].map(([v, n]) => `${n} expected files of vault ${v} dropped: no snapshot of it after their turn (unreachable)`)] });
     write0600(setPath(store), JSON.stringify(set, null, 2));
     printSet(set);
     console.log(`wrote ${setPath(store)} and ${cases.length} cases`);

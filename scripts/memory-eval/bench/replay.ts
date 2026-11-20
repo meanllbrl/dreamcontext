@@ -55,6 +55,12 @@ import { surfaceProfile } from './surface-env.js';
 
 export const SHIM = join(REPO, 'scripts', 'memory-eval', 'bench', 'shim', 'claude.mjs');
 export const SHIM_CONFIG_ENV = 'MEMORY_BENCH_SHIM_CONFIG';
+/**
+ * The variables the shim's forwarded call takes from the config (shim/claude.mjs CALL_ENV_KEYS: its
+ * SHIM_ENV_KEYS without PATH and HOME). Mirrored, the shim being plain node; memory-bench-shim.test.ts
+ * keeps them equal. USER and LOGNAME: the macOS Keychain sign-in lookup fails without them (W3).
+ */
+export const SHIM_CALL_ENV_KEYS: readonly string[] = Object.freeze(['TMPDIR', 'LANG', 'CLAUDE_CONFIG_DIR', 'USER', 'LOGNAME']);
 /** The hook's own cutoff is 120 s; a replayed hook gets a little more before it is a `problem`. */
 export const HOOK_TIMEOUT_MS = 150_000;
 /** One measured turn's booking (a Haiku judge call is a few tenths of a cent; two tries at most). */
@@ -605,7 +611,7 @@ function setupShim(runDir: string, build: Build, o: ReplayOptions): ShimSetup {
   const pending = join(runDir, 'shim-pending');
   const booking = join(runDir, 'booking.json');
   const callEnv: Record<string, string> = {};
-  for (const k of ['TMPDIR', 'LANG', 'CLAUDE_CONFIG_DIR']) { const v = process.env[k]; if (typeof v === 'string' && v) callEnv[k] = v; }
+  for (const k of SHIM_CALL_ENV_KEYS) { const v = process.env[k]; if (typeof v === 'string' && v) callEnv[k] = v; }
   const cfg = {
     realClaude: o.realClaude ?? resolveRealClaude([bin]),
     realHome: homedir(),

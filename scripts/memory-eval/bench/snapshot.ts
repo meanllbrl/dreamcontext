@@ -34,7 +34,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { homedir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { Args, T0, isMain, mkdir0700, realHome, s0Dir, s1Dir, sha256, sha256File, stableJson, write0600 } from '../lib.js';
-import { BINARY_EXT, isCardRel, turnClone as landedTurnClone, type CloneResult, type CloneSources, type FileLabel, type SnapshotSource } from '../turn-clone.js';
+import { BINARY_EXT, isCardRel, snapshotFor, turnClone as landedTurnClone, type CloneResult, type CloneSources, type FileLabel, type SnapshotSource } from '../turn-clone.js';
 import { assertRunnable, ensureFreeSpace, isInside, storePaths } from './paths.js';
 import { cloneFile } from './preserve.js';
 import type { Case, Clone, FileState, TurnClone } from './schema.js';
@@ -257,12 +257,24 @@ export function worstState(states: ReadonlyArray<FileState | null>): FileState |
 }
 
 const dryCache = new Map<string, CloneResult>();
-/** D5 labels of `rels` at a turn, without writing anything (the freeze step). Cached per vault and turn. */
+/** Whether a vault has a snapshot taken after the turn (no snapshot: none of its files is reachable). */
+export function hasSnapshotAfter(vault: string, at: string, o: SourcesOptions & { sources?: CloneSources } = {}): boolean {
+  const src = o.sources ?? sourcesFor(vault, o);
+  return snapshotFor(at, src.snapshots) !== null;
+}
+
+/**
+ * D5 labels of `rels` at a turn, without writing anything (the freeze step). Cached per vault and turn.
+ * A vault with no snapshot after the turn (a legacy peer with no alias, a vault S2 does not hold) gives
+ * null for every file: unreachable, so freeze drops it and says so; it never throws.
+ */
 export function turnStates(vault: string, at: string, rels: readonly string[], o: SourcesOptions & { sources?: CloneSources } = {}): Map<string, FileState | null> {
   const key = `${o.store ?? ""}|${vault}@${at}`;
   let r = dryCache.get(key);
   if (!r) {
-    r = landedTurnClone({ id: `dry-${sha256(key).slice(0, 12)}`, vault, at, mustKeys: [] }, { sources: o.sources ?? sourcesFor(vault, o), dryRun: true });
+    const sources = o.sources ?? sourcesFor(vault, o);
+    if (snapshotFor(at, sources.snapshots) === null) return new Map(rels.map((rel) => [rel, null]));
+    r = landedTurnClone({ id: `dry-${sha256(key).slice(0, 12)}`, vault, at, mustKeys: [] }, { sources, dryRun: true });
     if (dryCache.size > 64) dryCache.clear();
     dryCache.set(key, r);
   }

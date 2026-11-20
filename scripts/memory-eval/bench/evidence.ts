@@ -19,7 +19,8 @@
 //   skillIncident(nextOwnText, known, called)            the skill he had to name himself, or null
 //   replyOf(window)                                      the agent's final reply text in the window
 
-import { readFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import { isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { codexRolloutToClaudeJsonl } from '../../../src/lib/codex-rollout.js';
 import { parseDelivery } from './parse-delivery.js';
@@ -41,9 +42,107 @@ export function readLines(text: string): TLine[] {
   return out;
 }
 
-export function linesOfFile(path: string, host: 'claude' | 'codex'): TLine[] {
-  const raw = readFileSync(path, 'utf-8');
-  return readLines(host === 'codex' ? codexRolloutToClaudeJsonl(raw) : raw);
+// ─── bounded reading ────────────────────────────────────────────────────────
+//
+// A preserved store holds thousands of transcripts and single files of 200 MB and more (sub-agent
+// files full of tool output). Memory must be bounded by one session, never the store: a file is read
+// in fixed chunks, each line parsed and cut down at once to the fields this lane reads (`slimLine`),
+// so neither the whole raw text nor the full parsed objects are ever held.
+
+/** Longest command kept from a tool call (commandText, the recall query and read paths sit at its start). */
+export const COMMAND_MAX = 20_000;
+/** Longest text block kept (an owner prompt is kept whole: raw must be byte-equal; agent text is capped). */
+export const AGENT_TEXT_MAX = 20_000;
+export const CHUNK_BYTES = 8 * 1024 * 1024;
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+function slimInput(input: unknown): Record<string, unknown> {
+  const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of ['file_path', 'skill', 'name']) if (typeof i[k] === 'string') out[k] = i[k];
+  if (typeof i.command === 'string') out.command = i.command.length > COMMAND_MAX ? i.command.slice(0, COMMAND_MAX) : i.command;
+  return out;
+}
+
+/**
+ * Only what sessionTurns, windowOf, promptOf, liveDelivered and mineAll read: line type and flags, time,
+ * uuid, cwd; user text blocks (whole), image and tool_result markers (no content); assistant text (capped)
+ * and tool calls (name, file_path, skill, command); the hook record's event, name and stdout.
+ */
+export function slimLine(v: Record<string, unknown>): TLine {
+  const out: TLine = {};
+  for (const k of ['type', 'subtype', 'uuid', 'timestamp', 'cwd'] as const) { const s = str(v[k]); if (s !== undefined) out[k] = s; }
+  if (v.isMeta === true) out.isMeta = true;
+  if (v.isSidechain === true) out.isSidechain = true;
+  const m = v.message as { role?: unknown; content?: unknown } | undefined;
+  if (m && typeof m === 'object') {
+    const role = str(m.role);
+    const user = v.type === 'user';
+    let content: unknown;
+    if (typeof m.content === 'string') content = user ? m.content : m.content.slice(0, AGENT_TEXT_MAX);
+    else if (Array.isArray(m.content)) {
+      content = m.content.flatMap((b) => {
+        if (!b || typeof b !== 'object') return [];
+        const bb = b as Record<string, unknown>;
+        if (bb.type === 'text') { const t = String(bb.text ?? ''); return [{ type: 'text', text: user ? t : t.slice(0, AGENT_TEXT_MAX) }]; }
+        if (bb.type === 'image' || bb.type === 'tool_result') return [{ type: bb.type }];
+        if (bb.type === 'tool_use') return [{ type: 'tool_use', name: bb.name, input: slimInput(bb.input) }];
+        return [];
+      });
+    }
+    out.message = { ...(role ? { role } : {}), content };
+  }
+  const a = v.attachment as Record<string, unknown> | undefined;
+  if (a && typeof a === 'object') {
+    out.attachment = {};
+    for (const k of ['type', 'hookEvent', 'hookName'] as const) { const s = str(a[k]); if (s !== undefined) out.attachment[k] = s; }
+    // The hook's stdout only for the prompt hook (liveDelivered reads it); other hooks' output is dropped.
+    if (a.hookEvent === 'UserPromptSubmit' && typeof a.stdout === 'string') out.attachment.stdout = a.stdout;
+  }
+  return out;
+}
+
+const parseSlim = (line: string, into: TLine[]): void => {
+  if (!line.trim()) return;
+  try { const v = JSON.parse(line) as unknown; if (v && typeof v === 'object' && !Array.isArray(v)) into.push(slimLine(v as Record<string, unknown>)); } catch { /* torn */ }
+};
+
+/** Every JSONL line of a file, read in chunks and slimmed as it goes (sync; bounded by the longest line). */
+export function readSlimLines(path: string, chunk = CHUNK_BYTES): TLine[] {
+  const out: TLine[] = [];
+  const fd = openSync(path, 'r');
+  try {
+    const buf = Buffer.alloc(chunk);
+    const dec = new StringDecoder('utf8');
+    let rest = '';
+    let pos = 0;
+    for (;;) {
+      const n = readSync(fd, buf, 0, chunk, pos);
+      if (n <= 0) break;
+      pos += n;
+      const text = rest + dec.write(buf.subarray(0, n));
+      const parts = text.split('\n');
+      rest = parts.pop() ?? '';
+      for (const l of parts) parseSlim(l, out);
+    }
+    parseSlim(rest + dec.end(), out);
+  } finally { closeSync(fd); }
+  return out;
+}
+
+/**
+ * A transcript's lines, slimmed (`slimLine`). Claude files are read in chunks whatever their size. A
+ * Codex rollout goes through the product's own reader (which needs the whole text); rollouts are small,
+ * and the raw text is released as soon as it is converted.
+ */
+export function linesOfFile(path: string, host: 'claude' | 'codex', o: { chunk?: number } = {}): TLine[] {
+  if (host === 'claude') return readSlimLines(path, o.chunk);
+  let converted = codexRolloutToClaudeJsonl(readFileSync(path, 'utf-8'));
+  const out: TLine[] = [];
+  for (const l of converted.split('\n')) parseSlim(l, out);
+  converted = '';
+  return out;
 }
 
 // ─── owner prompt lines ─────────────────────────────────────────────────────

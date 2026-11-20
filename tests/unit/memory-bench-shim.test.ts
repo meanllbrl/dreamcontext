@@ -11,6 +11,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { installBin } from '../../scripts/memory-eval/bench/hook-env.js';
+import { MODEL_CALL_ENV_KEYS } from '../../scripts/memory-eval/lib.js';
+import { SHIM_CALL_ENV_KEYS } from '../../scripts/memory-eval/bench/replay.js';
+import { CALL_ENV_KEYS, SHIM_ENV_KEYS, callEnv } from '../../scripts/memory-eval/bench/shim/claude.mjs';
 
 const ROOT = join(__dirname, '..', '..');
 const SHIM = join(ROOT, 'scripts', 'memory-eval', 'bench', 'shim', 'claude.mjs');
@@ -44,7 +47,7 @@ process.stdin.on('end', () => {
 function writeConfig(extra: Record<string, unknown> = {}): void {
   writeFileSync(cfgPath, JSON.stringify({
     realClaude: fake, realHome: fakeHome, realPath: `${join(process.execPath, '..')}:/usr/bin:/bin`, tmpRoot: realpathSync(tmpdir()),
-    callEnv: { LANG: 'en_US.UTF-8', CLAUDE_CONFIG_DIR: join(fakeHome, '.claude-acme') },
+    callEnv: { LANG: 'en_US.UTF-8', CLAUDE_CONFIG_DIR: join(fakeHome, '.claude-acme'), USER: 'kerem', LOGNAME: 'kerem' },
     records, pending: join(dir, 'pending'), booking, build: 'tree-acme01', ...extra,
   }));
 }
@@ -98,7 +101,10 @@ describe('forwarding', () => {
     runShim(JUDGE_ARGV);
     const got = JSON.parse(readFileSync(out, 'utf-8')) as { env: Record<string, string> };
     const keys = Object.keys(got.env).filter((k) => !['PWD', 'SHLVL', '_', 'OLDPWD', '__CF_USER_TEXT_ENCODING'].includes(k));
-    expect(keys.every((k) => ['PATH', 'HOME', 'TMPDIR', 'LANG', 'CLAUDE_CONFIG_DIR'].includes(k)), keys.join(',')).toBe(true);
+    expect(keys.every((k) => (SHIM_ENV_KEYS as readonly string[]).includes(k)), keys.join(',')).toBe(true);
+    // The Keychain sign-in lookup needs the user's name (W3: without it, "OAuth session expired").
+    expect(got.env.USER).toBe('kerem');
+    expect(got.env.LOGNAME).toBe('kerem');
     expect(got.env.HOME).toBe(fakeHome);
     expect(got.env.CLAUDE_CONFIG_DIR).toBe(join(fakeHome, '.claude-acme'));
   });
@@ -124,6 +130,22 @@ describe('forwarding', () => {
     expect(runShim(argv).status).toBe(0);
     expect(JSON.parse(readFileSync(out, 'utf-8')).argv).toEqual(argv);
     expect(readRecords()[0]!.containment).toEqual([]);
+  });
+});
+
+describe('the forward env list (drift)', () => {
+  it('SHIM_ENV_KEYS equals lib.ts MODEL_CALL_ENV_KEYS, and replay passes exactly the non-PATH/HOME keys', () => {
+    expect([...SHIM_ENV_KEYS].sort()).toEqual([...MODEL_CALL_ENV_KEYS].sort());
+    expect([...SHIM_ENV_KEYS]).toEqual(expect.arrayContaining(['USER', 'LOGNAME']));
+    expect([...SHIM_CALL_ENV_KEYS].sort()).toEqual([...CALL_ENV_KEYS].sort());
+    expect(SHIM_CALL_ENV_KEYS).not.toContain('PATH');
+    expect(SHIM_CALL_ENV_KEYS).not.toContain('HOME');
+  });
+
+  it('a config without the user name still gives the call USER and LOGNAME', () => {
+    const env = callEnv({ realPath: '/usr/bin', realHome: '/tmp/acme-home', callEnv: {} }) as Record<string, string>;
+    expect(env.USER).toBeTruthy();
+    expect(env.LOGNAME).toBeTruthy();
   });
 });
 

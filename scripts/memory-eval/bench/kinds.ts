@@ -67,26 +67,29 @@ export function isFiller(text: string): boolean {
   return FILLERS.has(t);
 }
 
-/** A phone number: 10 or more digits in one run of digits, spaces, dots, dashes and brackets. */
-export const PHONE_RE = /\+?\d[\d\s().-]{7,}\d/;
+/** A phone number: 10 to 15 digits in one run of digits, spaces, dots, dashes and brackets (one line: a newline ends it). */
+export const PHONE_RE = /\+?\d[\d \t().-]{7,}\d/;
 export const phoneDigits = (s: string): string | null => {
   const m = PHONE_RE.exec(s);
   if (!m) return null;
   const d = m[0].replace(/\D/g, '');
   return d.length >= 10 && d.length <= 15 ? d : null;
 };
-/** His whole turn is a phone number, with at most one other word. */
+/** C2 `entity`: the turn's subject is the entity when at most this many other words come with it. */
+export const ENTITY_OTHER_WORDS_MAX = 6;
+/**
+ * THE phone-subject predicate (the `entity` kind and Doc's number case both use it): his words carry a
+ * phone number and at most six other words, e.g. a number and "kontrol eder misin".
+ */
 export function isPhoneTurn(text: string): boolean {
-  const d = phoneDigits(text);
-  if (!d) return false;
-  const rest = words(text.replace(PHONE_RE, ' '));
-  return rest.length <= 1;
+  if (!phoneDigits(text)) return false;
+  return words(text.replace(PHONE_RE, ' ')).length <= ENTITY_OTHER_WORDS_MAX;
 }
 
 function isEntity(text: string): boolean {
-  if (phoneDigits(text)) return true;
+  if (isPhoneTurn(text)) return true;
   const ws = words(text);
-  if (ws.length === 0 || ws.length > 7) return false;
+  if (ws.length === 0 || ws.length > ENTITY_OTHER_WORDS_MAX + 1) return false;
   const cap = (w: string): boolean => /^\p{Lu}[\p{Ll}'’-]+$/u.test(w);
   // A bare name: a capitalised word that is not merely the sentence's first word, or the whole turn is names.
   return ws.slice(1).some(cap) || ws.every(cap);

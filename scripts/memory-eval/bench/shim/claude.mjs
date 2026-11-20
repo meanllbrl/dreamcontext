@@ -15,7 +15,7 @@
 //      PATH, the bin folder excluded), with the hook's stdin as the prompt, from a fresh 0700 folder
 //      under the real temp root (never under ~: a `~` git repo stalls `claude -p`), with an allowlisted
 //      environment: PATH, HOME (the real one, only here: the owner's sign-in), TMPDIR, LANG,
-//      CLAUDE_CONFIG_DIR. Nothing else of the hook's environment travels (no recall key, no token).
+//      CLAUDE_CONFIG_DIR, USER, LOGNAME (SHIM_ENV_KEYS; the Keychain sign-in lookup needs the last two). Nothing else of the hook's environment travels (no recall key, no token).
 //   5. It appends one record per call to the records file (inside the bench store): the ShimRecord of
 //      schema.ts plus `build`, `booking`, `promptSha`. No environment and no header is ever recorded.
 //      A pending file is written before the call and removed after it, so a call the hook kills
@@ -27,13 +27,21 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const CONFIG_ENV = 'MEMORY_BENCH_SHIM_CONFIG';
 export const CONFIG_FILE = 'shim-config.json';
 /** Variables the forwarded call may receive, besides PATH and HOME which come from the config. */
-export const CALL_ENV_KEYS = Object.freeze(['TMPDIR', 'LANG', 'CLAUDE_CONFIG_DIR']);
+/**
+ * The forwarded call's whole environment, by key (mirrors MODEL_CALL_ENV_KEYS of scripts/memory-eval/lib.ts;
+ * memory-bench-shim.test.ts keeps them equal). USER and LOGNAME are needed: the macOS Keychain lookup of the
+ * Claude sign-in fails without them ("OAuth session expired", proven with `env -i`, W3).
+ */
+export const SHIM_ENV_KEYS = Object.freeze(['PATH', 'HOME', 'TMPDIR', 'LANG', 'CLAUDE_CONFIG_DIR', 'USER', 'LOGNAME']);
+/** The keys the replay passes through the config (PATH and HOME come from realPath and realHome). */
+export const CALL_ENV_KEYS = Object.freeze(SHIM_ENV_KEYS.filter((k) => k !== 'PATH' && k !== 'HOME'));
 /** Flags recorded as the call's containment. */
 export const CONTAINMENT_FLAGS = Object.freeze(['--tools', '--strict-mcp-config', '--no-session-persistence', '--setting-sources', '--settings', '--disable-slash-commands', '--mcp-config']);
 const LOOSENING = Object.freeze(['--permission-mode', '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions']);
@@ -129,6 +137,12 @@ export function callFolder(cfg) {
 export function callEnv(cfg) {
   const env = { PATH: cfg.realPath || '/usr/bin:/bin', HOME: cfg.realHome };
   for (const k of CALL_ENV_KEYS) if (typeof cfg.callEnv?.[k] === 'string') env[k] = cfg.callEnv[k];
+  // The sign-in lookup needs the user's name: from the config, else this process, else the OS.
+  if (!env.USER || !env.LOGNAME) {
+    let name = env.USER || env.LOGNAME || process.env.USER || process.env.LOGNAME || '';
+    if (!name) { try { name = userInfo().username; } catch { /* none */ } }
+    if (name) { env.USER ||= name; env.LOGNAME ||= name; }
+  }
   return env;
 }
 

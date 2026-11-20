@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { caseOf } from '../../scripts/memory-eval/bench/freeze.js';
 import type { Draft } from '../../scripts/memory-eval/bench/mine.js';
 import { sealCase, type Case } from '../../scripts/memory-eval/bench/schema.js';
-import { copyTree, fileState, makeS2, placesPath, readS2, turnCloneWith, turnStates, worstState } from '../../scripts/memory-eval/bench/snapshot.js';
+import { copyTree, fileState, hasSnapshotAfter, makeS2, placesPath, readS2, turnCloneWith, turnStates, worstState } from '../../scripts/memory-eval/bench/snapshot.js';
 
 const tmps: string[] = [];
 const tmp = (): string => { const d = mkdtempSync(join(tmpdir(), 'memory-bench-snap-')); tmps.push(d); return d; };
@@ -116,6 +116,17 @@ describe('D5 labels', () => {
     expect(st.get('knowledge/notes.md')).toBe('later-state');
     expect(st.get('knowledge/none.md')).toBeNull();
     expect(existsSync(join(store, 'clones'))).toBe(false);
+  });
+
+  it('a vault with no snapshot after the turn gives null for every file instead of throwing', () => {
+    const root = tmp();
+    const store = join(root, 'store');
+    const v = fakeVault(root);
+    makeS2({ store, vaults: [{ vault: 'acme-shop', project: v.project, linked: [] }], freeSpace: BIG, now: () => '2026-11-20T00:00:00.000Z' });
+    expect(hasSnapshotAfter('acme-app', '2026-06-01T00:00:00.000Z', { store })).toBe(false);
+    expect([...turnStates('acme-app', '2026-06-01T00:00:00.000Z', ['knowledge/refunds.md'], { store }).values()]).toEqual([null]);
+    // a turn after the only snapshot: unreachable too
+    expect([...turnStates('acme-shop', '2026-12-01T00:00:00.000Z', ['knowledge/old.md'], { store }).values()]).toEqual([null]);
   });
 
   it('a case whose must file is later-state is reported only (headline false)', () => {

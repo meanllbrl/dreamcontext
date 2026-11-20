@@ -25,9 +25,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Args, OPUS, SpendGuard, append0600, isMain, readJsonl, realHome, runClaude, s1Dir, sha256, write0600 } from '../lib.js';
 import { relOfKey, walkFiles } from '../turn-clone.js';
-import { isExcludedRel, readLines, replyOf, sessionTurns, windowOf } from './evidence.js';
+import { isExcludedRel, readSlimLines, replyOf, sessionTurns, windowOf } from './evidence.js';
 import { ownerText } from './kinds.js';
-import { readDrafts, seededShuffle, selectedPath, type Draft, type Selected } from './mine.js';
+import { readDrafts, readLegacySet, seededShuffle, selectedPath, type Draft, type Selected } from './mine.js';
 import { storePaths } from './paths.js';
 import { readCases, relabelCases, type Case, type ExpectFile, type FileState } from './schema.js';
 import { readS2 } from './snapshot.js';
@@ -152,23 +152,23 @@ export async function gradePair(call: ModelCall, model: string, maxUsd: number, 
 // ─── --validate ─────────────────────────────────────────────────────────────
 
 interface GoldRow { id: string; half: string; session: string; record_uuid: string; vault: string; at: string }
-interface LegacyExtract { id: string; half: string; vault: string; session: string; raw: string; must: Record<string, { rel: string | null }>; labelled: Record<string, number> }
 
 /** Legacy TRAIN gold items (never sealed): turn, the agent's reply after it, the file's matching section, the Opus grade. */
 export function legacyGoldItems(home: string = realHome()): Array<GradeItem & { gold: 0 | 1 | 2 }> {
   const epoch = join(home, '.dreamcontext', 'eval-frozen', 'dc-202611');
-  const set = JSON.parse(readFileSync(join(epoch, 'fixed', 'set.json'), 'utf-8')) as { cases: Record<string, { extract: LegacyExtract }> };
+  const set = readLegacySet(home);
+  if (!set) throw new Error(`no legacy set under ${epoch}: the labeller is validated against the dc-202611 gold`);
   const gold = new Map(readJsonl<GoldRow>(join(epoch, 'gold', 'train.jsonl')).map((g) => [g.id, g]));
   const relsOf = new Map<string, Set<string>>();
   const rels = (v: string): Set<string> => { if (!relsOf.has(v)) relsOf.set(v, new Set(walkFiles(join(s1Dir(v, home), '_dream_context')))); return relsOf.get(v)!; };
   const out: Array<GradeItem & { gold: 0 | 1 | 2 }> = [];
-  for (const { extract: e } of Object.values(set.cases)) {
+  for (const e of set.cases) {
     if (e.half !== 'train') continue;
     const g = gold.get(e.id);
     let reply = '';
     const tp = join(epoch, 'fixed', 'transcripts', `${e.session}.jsonl`);
     if (g && existsSync(tp)) {
-      const lines = readLines(readFileSync(tp, 'utf-8'));
+      const lines = readSlimLines(tp);
       const turns = sessionTurns(lines);
       const i = turns.findIndex((t) => t.uuid === g.record_uuid);
       if (i >= 0) reply = replyOf(windowOf(lines, turns[i]!.line + 1, turns[i + 1]?.line ?? lines.length));

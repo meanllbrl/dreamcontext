@@ -6,18 +6,19 @@
  * hindsight labeller prints kappa against the gold, refuses to write labels under 0.6, books spend
  * before a call and calls the model only through the library's wrapper. Fictional acme-shop only.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { codexRolloutToClaudeJsonl } from '../../src/lib/codex-rollout.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SpendGuard } from '../../scripts/memory-eval/lib.js';
 import {
-  brainRel, commandText, isExcludedRel, linesOfFile, readLines, sessionTurns, skillIncident, type BrainPlace,
+  brainRel, commandText, isExcludedRel, linesOfFile, readLines, readSlimLines, sessionTurns, skillIncident, slimLine, type BrainPlace,
 } from '../../scripts/memory-eval/bench/evidence.js';
-import { mineIncidents, mineSession, seededShuffle, type Draft, type MineContext, type SessionInput } from '../../scripts/memory-eval/bench/mine.js';
+import { BadDraft, DraftWriter, draftsPath, legacyCasesOf, legacyDrafts, mineAll, mineIncidents, mineSession, readDrafts, seededShuffle, type Draft, type MineContext, type SessionInput } from '../../scripts/memory-eval/bench/mine.js';
 import { caseOf, coverage, emptyKinds, provisionalKinds, selectDrafts, splitSessions, type Grades } from '../../scripts/memory-eval/bench/freeze.js';
 import {
-  KAPPA_MIN, LabellerRefused, assertLabeller, chooseLabeller, cohenKappa, labelPrompt, labellerPath, parseCorrection, parseGrade,
+  KAPPA_MIN, LabellerRefused, assertLabeller, chooseLabeller, cohenKappa, labelPrompt, labellerPath, legacyGoldItems, parseCorrection, parseGrade,
   runLabelCall, sectionFor, validate, type ModelCall,
 } from '../../scripts/memory-eval/bench/hindsight.js';
 import type { Case, KindName } from '../../scripts/memory-eval/bench/schema.js';
@@ -158,6 +159,27 @@ describe('incidents', () => {
     expect(t.get(1)!.half).toBe('train');
     expect(t.get(7)!.rules).toEqual([{ id: 'r_acme1', source: 'incident' }]); // a bare draft: the turn had no trace evidence
     expect(t.get(6)!.half).toBe('train');
+  });
+});
+
+describe("Doc's number case", () => {
+  it('lands on the owner turn whose subject is a phone number, even with a short ask beside it', () => {
+    const sid = '7c3d9e10-2222-4a5b-8c6d-7e8f9a0b1c2d';
+    const lines = readLines([
+      { type: 'user', uuid: 'n0', timestamp: '2026-11-12T10:00:00.000Z', cwd: '/srv/acme-shop', message: { role: 'user', content: 'what changed on the stock page' } },
+      { type: 'assistant', uuid: 'n0a', timestamp: '2026-11-12T10:00:05.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'Two columns.' }] } },
+      { type: 'user', uuid: 'n1', timestamp: '2026-11-12T10:01:00.000Z', message: { role: 'user', content: '+1 202 555 0143\nkontrol eder misin' } },
+      { type: 'assistant', uuid: 'n1a', timestamp: '2026-11-12T10:01:05.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'Whose number is it?' }] } },
+    ].map((l) => JSON.stringify(l)).join('\n'));
+    const s: SessionInput = { lines, session: sid, host: 'claude', vault: 'acme-shop', cwd: '/srv/acme-shop', place: { via: 'vault', repo: null } };
+    const drafts = new Map(mineSession(s, ctx).map((d) => [d.id, d]));
+    const rep = mineIncidents(drafts, new Map([[sid, s]]), ctx, { corrections: [], same: [], doc: { number: { session: sid, skill: 'acme-contacts' } } });
+    expect(rep.doc).toEqual(['number placed']);
+    const d = [...drafts.values()].find((x) => x.turnIndex === 1)!;
+    expect(d.raw).toBe('+1 202 555 0143\nkontrol eder misin');
+    expect(d.skills).toEqual([{ name: 'acme-contacts', source: 'incident' }]);
+    expect(d.half).toBe('train');
+    expect(casesOf([d])[0]!.kinds).toEqual(expect.arrayContaining(['entity', 'skill', 'tr']));
   });
 });
 
@@ -310,5 +332,126 @@ describe('hindsight labeller', () => {
     const s = sectionFor(text, 'what is the refund policy for late parcels', 500);
     expect(s).toContain('Late parcels get a full refund');
     expect(s.startsWith('---\nname: Acme notes')).toBe(true);
+  });
+});
+
+describe('bounded mining (memory bounded by one session, never the store)', () => {
+  const SUB = [
+    { type: 'user', isSidechain: true, uuid: 'sa-1', timestamp: '2026-11-10T09:05:12.000Z', message: { role: 'user', content: 'find the video script' } },
+    { type: 'assistant', isSidechain: true, uuid: 'sa-2', timestamp: '2026-11-10T09:05:15.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'sx1', name: 'Read', input: { file_path: '/srv/acme-shop/_dream_context/knowledge/video-script.md' } }] } },
+    { type: 'user', isSidechain: true, uuid: 'sa-3', timestamp: '2026-11-10T09:05:16.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'sx1', content: 'x'.repeat(50_000) }] } },
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n';
+
+  it('the chunked, slimmed reader gives the same lines at any chunk size, UTF-8 split across chunks included', () => {
+    const full = readLines(readFileSync(CLAUDE, 'utf-8')).map((l) => slimLine(l as Record<string, unknown>));
+    expect(readSlimLines(CLAUDE, 64)).toEqual(full);
+    expect(readSlimLines(CLAUDE, 7)).toEqual(full);
+    expect(linesOfFile(CLAUDE, 'claude')).toEqual(full);
+  });
+
+  it('slimming keeps what the miner reads and drops tool output', () => {
+    const l = slimLine({ type: 'user', uuid: 'u', timestamp: 't', cwd: '/srv/acme-shop', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: 'y'.repeat(10_000) }] }, toolUseResult: { stdout: 'z'.repeat(10_000) } });
+    expect(JSON.stringify(l).length).toBeLessThan(200);
+    expect(l).toEqual({ type: 'user', uuid: 'u', timestamp: 't', cwd: '/srv/acme-shop', message: { role: 'user', content: [{ type: 'tool_result' }] } });
+  });
+
+  it('mineAll over a synthetic store yields the same drafts as mining each fully parsed session (behaviour-neutral)', () => {
+    const root = tmp();
+    const home = join(root, 'home');
+    const store = join(root, 'store');
+    mkdirSync(join(home, '.dreamcontext', 'me'), { recursive: true });
+    writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'acme-shop', path: '/srv/acme-shop' }] }));
+    writeFileSync(join(home, '.dreamcontext', 'me', 'rules.json'), JSON.stringify({ version: 1, rules: [{ id: 'r_acme1', scope: 'me', created: {}, events: [{ eid: 'e1', op: 'same', at: '2026-11-10T09:45:00.000Z', conversation: SID }] }] }));
+    const files: Record<string, { host: string; vault: string; source: string }> = {};
+    const place = (rel: string, src: string | null, text?: string, host = 'claude'): void => {
+      const dst = join(store, 'transcripts', rel);
+      mkdirSync(dirname(dst), { recursive: true });
+      if (src) copyFileSync(src, dst); else writeFileSync(dst, text!);
+      files[rel] = { host, vault: 'acme-shop', source: 'synthetic' };
+    };
+    place(`claude/acme-shop/default/-srv-acme-shop/${SID}.jsonl`, CLAUDE);
+    place(`claude/acme-shop/default/-srv-acme-shop/${SID}/subagents/agent-a1.jsonl`, null, SUB);
+    place(`codex/acme-shop/sessions/2026/11/11/rollout-2026-11-11T08-00-00-${CODEX_SID}.jsonl`, CODEX, undefined, 'codex');
+    writeFileSync(join(store, 'transcripts', 'manifest.json'), JSON.stringify({ version: 1, updatedAt: '2026-11-20T00:00:00.000Z', files }));
+
+    const prev = process.env.MEMORY_EVAL_HOME;
+    process.env.MEMORY_EVAL_HOME = home; // no legacy epoch under this home
+    try {
+      const doc = { agenda: { session: SID, file: 'state/promo-video.md' } };
+      const rep = mineAll({ store, home, doc, log: () => {} });
+      const got = readDrafts(store).sort((a, b) => (a.id < b.id ? -1 : 1));
+
+      // The same sessions, fully parsed (no slimming, no chunking), mined the old way.
+      const c2: MineContext = { places: [{ vault: 'acme-shop', brain: '/srv/acme-shop/_dream_context', aliases: [] }], skills: ['acme-deploy'], ledgerSurface: new Map() };
+      const pl = { via: 'vault' as const, repo: null };
+      const cs: SessionInput = { lines: readLines(readFileSync(CLAUDE, 'utf-8')), subLines: readLines(SUB), session: SID, host: 'claude', vault: 'acme-shop', cwd: '/srv/acme-shop', place: pl };
+      const xs: SessionInput = { lines: readLines(codexRolloutToClaudeJsonl(readFileSync(CODEX, 'utf-8'))), session: CODEX_SID, host: 'codex', vault: 'acme-shop', cwd: '/srv/acme-shop', place: pl };
+      const want = new Map<string, Draft>();
+      for (const s of [cs, xs]) for (const d of mineSession(s, c2)) want.set(d.id, d);
+      mineIncidents(want, new Map([[SID, cs], [CODEX_SID, xs]]), c2, { corrections: [], same: [{ ruleId: 'r_acme1', eid: 'e1', at: '2026-11-10T09:45:00.000Z', conversation: SID }], doc });
+      const exp = [...want.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+
+      expect(got.map((d) => d.id)).toEqual(exp.map((d) => d.id));
+      expect(got).toEqual(JSON.parse(JSON.stringify(exp)));
+      expect(rep.sessions).toBe(2);
+      expect(rep.drafts).toBe(exp.length);
+      // the sub-agent's read counted for the turn it ran in
+      expect(got.find((d) => d.session === SID && d.turnIndex === 1)!.candidates.map((c) => c.rel)).toEqual(['state/promo-video.md', 'knowledge/video-script.md']);
+      expect(readFileSync(draftsPath(store), 'utf-8').split('\n').filter(Boolean)).toHaveLength(exp.length);
+    } finally {
+      if (prev === undefined) delete process.env.MEMORY_EVAL_HOME; else process.env.MEMORY_EVAL_HOME = prev;
+    }
+  });
+});
+
+describe('legacy dispatch cases and the draft guard', () => {
+  const extract = (id: string, surface: string, raw: unknown) => ({
+    extract: { id, half: 'train' as const, surface, vault: 'acme-shop', at: '2026-11-05T10:00:00.000Z', session: `s-${id}`, raw: raw as string, prior: [], must: {}, nothingFits: true, labelled: {} },
+  });
+
+  const legacySet = () => ({ cases: {
+    a: extract('grt-own-001', 'owner', 'how does the checkout flow work?'),
+    b: extract('grt-dis-001', 'dispatch', { description: 'look up', subagent_type: 'Explore', prompt: 'find the checkout file' }),
+    c: extract('grt-dis-002', 'dispatch', { description: 'look up', prompt: 'find the stock file' }),
+  } });
+
+  it('the one legacy reader skips the dispatch surface (no dispatch replay), counts it, and asserts a string raw', () => {
+    const r = legacyCasesOf(legacySet());
+    expect(r.cases.map((c) => c.id)).toEqual(['grt-own-001']);
+    expect(r.dispatchSkipped).toBe(2);
+    expect(legacyDrafts(r.cases, () => null, (v) => v).map((d) => d.id)).toEqual(['legacy-grt-own-001']);
+    expect(() => legacyCasesOf({ cases: { x: extract('grt-own-002', 'owner', { prompt: 'x' }) } })).toThrow(/grt-own-002: raw is not a string \(object\)/);
+    expect(() => legacyCasesOf({ cases: { x: { extract: { ...extract('grt-own-003', 'owner', 'ok').extract, vault: '' } } } })).toThrow(/grt-own-003: no vault/);
+  });
+
+  it('--validate\'s gold items come from the same reader: no dispatch case among them', () => {
+    const home = tmp();
+    const epoch = join(home, '.dreamcontext', 'eval-frozen', 'dc-202611');
+    const set = legacySet();
+    set.cases.a.extract.labelled = { 'knowledge/checkout': 2 } as never;
+    set.cases.a.extract.must = { 'knowledge/checkout': { rel: 'knowledge/checkout.md', label: 'exact' } } as never;
+    (set.cases.b.extract as { labelled: unknown }).labelled = { 'knowledge/checkout': 2 };
+    mkdirSync(join(epoch, 'fixed', 'S1', 'acme-shop', '_dream_context', 'knowledge'), { recursive: true });
+    mkdirSync(join(epoch, 'gold'), { recursive: true });
+    writeFileSync(join(epoch, 'fixed', 'set.json'), JSON.stringify(set));
+    writeFileSync(join(epoch, 'fixed', 'S1', 'acme-shop', '_dream_context', 'knowledge', 'checkout.md'), '---\nname: Checkout\n---\nThree steps.\n');
+    writeFileSync(join(epoch, 'gold', 'train.jsonl'), ['grt-own-001', 'grt-dis-001', 'grt-dis-002'].map((id) => JSON.stringify({ id, half: 'train', session: `s-${id}`, record_uuid: 'u', vault: 'acme-shop', at: '2026-11-05T10:00:00.000Z' })).join('\n'));
+    const items = legacyGoldItems(home);
+    expect(items.map((i) => i.key)).toEqual(['grt-own-001:knowledge/checkout']);
+    expect(items[0]).toMatchObject({ rel: 'knowledge/checkout.md', gold: 2, turn: 'how does the checkout flow work?' });
+  });
+
+  it('the writer and the reader refuse a draft whose raw is not a string, naming it', () => {
+    const store = tmp();
+    const good = mineSession(claudeSession(), ctx)[0]!;
+    const bad = { ...good, id: 'legacy-grt-dis-009', raw: { prompt: 'find the checkout file' } } as unknown as Draft;
+    const w = new DraftWriter(draftsPath(store));
+    w.write(good);
+    expect(() => w.write(bad)).toThrow(BadDraft);
+    expect(() => w.write(bad)).toThrow(/legacy-grt-dis-009: raw is not a string \(object\)/);
+    w.close();
+    expect(readDrafts(store).map((d) => d.id)).toEqual([good.id]);
+    writeFileSync(draftsPath(store), `${JSON.stringify(good)}\n${JSON.stringify(bad)}\n`);
+    expect(() => readDrafts(store)).toThrow(/legacy-grt-dis-009: raw is not a string/);
   });
 });
