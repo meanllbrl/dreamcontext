@@ -900,9 +900,12 @@ export function unjudgedStrongHits(search: string, corpus: CorpusDoc[], inContex
     .filter((h) => strongRecallHit(h, terms) && !inContext.has(docKey(h.doc)) && !isRecallNoise(h.doc));
 }
 
+/** The label the unjudged block's header carries, in the recall header's one shape (`(<label>, top N)`). */
+export const UNJUDGED_LABEL = 'not judged · keyword match only, open one only if it fits this turn';
+
 /** The unjudged block: one line per file, under a header that says nothing judged them. */
 export function renderUnjudgedBlock(hits: readonly RecallHit[]): string[] {
-  const lines: string[] = ['', `— Memory recall (not judged: keyword matches only, ${hits.length}; open one only if it fits this turn) —`];
+  const lines: string[] = ['', `— Memory recall (${UNJUDGED_LABEL}, top ${hits.length}) —`];
   for (const h of hits) {
     const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.body)})`;
     lines.push(`  [${h.doc.type}] ${h.doc.relPath}${size}`);

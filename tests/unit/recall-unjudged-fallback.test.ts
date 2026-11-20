@@ -56,7 +56,9 @@ describe('a strong keyword match prints when the judge delivered nothing', () =>
   it('the block says it was not judged, one line per file', () => {
     const hits = unjudgedStrongHits(TURN, buildCorpus(root), new Set());
     const lines = renderUnjudgedBlock(hits);
-    expect(lines[1]).toMatch(/^— Memory recall \(not judged: keyword matches only, 1; open one only if it fits this turn\) —$/);
+    expect(lines[1]).toBe('— Memory recall (not judged · keyword match only, open one only if it fits this turn, top 1) —');
+    // The one header shape every reader of the block parses (the exam's parse-delivery among them).
+    expect(lines[1]).toMatch(/^— Memory recall \((.+), top (\d+)\) —$/);
     expect(lines.slice(2)).toEqual([expect.stringMatching(/^ {2}\[knowledge\] knowledge\/refund-policy\.md {2}\(/)]);
   });
 
