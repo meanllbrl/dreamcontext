@@ -46,6 +46,11 @@ const PEERS_HEADER = /^— Connected peers \(live read, top (\d+)\) —$/;
 const PATTERNS_HEADER = /^— Project patterns \((\d+) triggered\) —$/;
 const RULES_HEADER = /^Before you answer him\b.*:$/;
 /** `  [type] rel`, `  [type · must] rel  (3k chars)`, `  [type] rel — Title  (2k chars)`. */
+/**
+ * What ends a recall or peers block besides its blank line: the next block's header. A file's excerpt
+ * (build A's Why lines) can hold a line at column 0, which is still inside the block.
+ */
+const BLOCK_END = /^(?:— |⛔|#|\[[A-Z])/;
 const ENTRY = /^ {2}\[([\w-]+)(?: · must)?\] (\S+)(?: — (.*?))?(?: {2}\([^)]*\))?$/;
 const SKILL_LINE = /^→ SKILL: (\S(?:.*?\S)?) \(/;
 const RULE_LINE = /^- .*\[([A-Za-z0-9_-]+)(?:, [^\]]*)?\](?::.*)?$/;
@@ -127,7 +132,7 @@ export function parseDelivery(stdout: string, shimRecords: readonly ShimRecord[]
       let got = 0;
       for (let j = i + 1; j < lines.length; j++) {
         const e = lines[j]!;
-        if (e.trim() === '' || /^\S/.test(e)) break;
+        if (e.trim() === '' || BLOCK_END.test(e)) break;
         const en = ENTRY.exec(e);
         if (en) { files.push({ rel: en[2]!, vault: meta.vault, form: en[3] === undefined ? 'full' : 'line' }); got++; }
       }
@@ -141,7 +146,7 @@ export function parseDelivery(stdout: string, shimRecords: readonly ShimRecord[]
       let got = 0;
       for (let j = i + 1; j < lines.length; j++) {
         const e = lines[j]!;
-        if (e.trim() === '' || /^\S/.test(e)) break;
+        if (e.trim() === '' || BLOCK_END.test(e)) break;
         const en = ENTRY.exec(e);
         if (!en) continue;
         const at = en[2]!.indexOf('::');

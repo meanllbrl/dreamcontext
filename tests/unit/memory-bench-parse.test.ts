@@ -42,6 +42,22 @@ describe('an empty hook output', () => {
 });
 
 describe('build A (0.41.16)', () => {
+  it('a file excerpt with a line at column 0 stays inside the recall block (A prints raw Why lines)', () => {
+    const text = [
+      '— Memory recall (BM25, top 3) —',
+      '  [task] state/acme-checkout.md',
+      '    Why: - **[2026-01-10]** the address step',
+      '- **[2026-01-09]** an older line of the same excerpt, at column 0',
+      '  [knowledge] knowledge/refund-policy.md',
+      '  [task] state/assets/acme-checkout/plan-r2.md — plan-r2',
+      '',
+      '⛔ Before you act, get the full picture.',
+      '  [task] state/not-in-the-block.md',
+    ].join('\n');
+    const d = ok(parseDelivery(text, [], meta()));
+    expect(d.files.map((f) => f.rel)).toEqual(['state/acme-checkout.md', 'knowledge/refund-policy.md', 'state/assets/acme-checkout/plan-r2.md']);
+  });
+
   it('files with their form, patterns, no rules, no skill; judge fields not applicable', () => {
     const d = ok(parseDelivery(out('a'), [], meta()));
     expect(d.recallHeader).toBe('BM25');

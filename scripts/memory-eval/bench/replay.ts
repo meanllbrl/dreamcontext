@@ -549,7 +549,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     /** With `keepCopy`, every hook run of this replay lands in <run>/trace.jsonl (cwd, in, out, err) for a look. */
     const trace = (event: string, input: string, r: HookRun): void => {
       if (!o.keepCopy) return;
-      appendFileSync(join(runDir, 'trace.jsonl'), `${JSON.stringify({ event, cwd, input, code: r.code, ms: Math.round(r.ms), stdout: r.stdout.slice(0, 4000), stderr: r.stderr.slice(0, 2000) })}\n`, { mode: 0o600 });
+      appendFileSync(join(runDir, 'trace.jsonl'), `${JSON.stringify({ event, cwd, input, code: r.code, ms: Math.round(r.ms), stdout: r.stdout.slice(0, 200_000), stderr: r.stderr.slice(0, 20_000) })}\n`, { mode: 0o600 });
     };
     // Every hook start goes through one of these two, and each installs/checks the shim first.
     const start = async (at: string, source: string): Promise<void> => {
