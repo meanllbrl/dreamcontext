@@ -76,10 +76,20 @@ describe('ensureFreeSpace', () => {
     expect(() => ensureFreeSpace(undefined, () => 1.4e9, root)).toThrow(/Free some disk/);
     expect(ensureFreeSpace(undefined, () => 2e9, root)).toBe(2e9);
   });
-  it('the temp root is an allowed write place, a project folder is not', () => {
-    expect(isAllowedWritePlace(join(tmpdir(), 'dreamcontext-judge-calls'), root)).toBe(true);
-    expect(isAllowedWritePlace(join(root, 'projects', 'acme-shop'), root)).toBe(false);
-    expect(isAllowedWritePlace(join(root, '.dreamcontext', 'eval-frozen', 'bench-202611', 'results'), root)).toBe(true);
+  it('the temp root is an allowed write place; a registered place is refused even under it', () => {
+    const vault = join(root, 'projects', 'acme-shop');
+    const repo = join(root, 'projects', 'storefront');
+    const live = [vault, repo];
+    expect(isAllowedWritePlace(join(tmpdir(), 'dreamcontext-judge-calls'), { home: root, live })).toBe(true);
+    // root sits under the temp folder, so only the registry can refuse these.
+    expect(isAllowedWritePlace(join(vault, '_dream_context', 'state', 'x.md'), { home: root, live })).toBe(false);
+    expect(isAllowedWritePlace(repo, { home: root, live })).toBe(false);
+    expect(isAllowedWritePlace(join(root, 'projects'), { home: root, live })).toBe(false); // holds a registered place
+    expect(isAllowedWritePlace(join(root, '.dreamcontext', 'eval-frozen', 'bench-202611', 'results'), { home: root, live })).toBe(true);
+    expect(isAllowedWritePlace(join(root, 'scratch-home', '.dreamcontext'), { home: root, live, scratchHome: join(root, 'scratch-home') })).toBe(true);
+  });
+  it('outside the store, the scratch HOME and the temp root is refused', () => {
+    expect(isAllowedWritePlace('/usr/local/lib/node_modules/dreamcontext/dist/index.js', { home: root, live: [] })).toBe(false);
   });
 });
 

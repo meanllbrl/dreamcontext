@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import {
-  Args, REPO, SpendGuard, cloneRootDir, epochDir, isMain, mkdir0700, pool, readJsonl, realHome, resultsDir,
+  Args, REPO, SpendGuard, cloneRootDir, legacyVaults, epochDir, isMain, mkdir0700, pool, readJsonl, realHome, resultsDir,
   rmrf, setJsonPath, sha256, write0600, writeJsonl,
 } from './lib.js';
 import { readSet, verifySet, type CaseExtract, type FixedSet } from './fixed-set.js';
@@ -221,7 +221,7 @@ let seeds: Map<string, Float32Array> | null = null;
 export function seedPool(): Map<string, Float32Array> {
   if (seeds) return seeds;
   seeds = new Map();
-  for (const v of ['dreamcontext', 'Tilki']) { addRows(seeds, join(epochDir(), 'vaults', v, '_dream_context')); addRows(seeds, join(epochDir(), 'fixed', 'S1', v, '_dream_context')); }
+  for (const v of legacyVaults()) { addRows(seeds, join(epochDir(), 'vaults', v, '_dream_context')); addRows(seeds, join(epochDir(), 'fixed', 'S1', v, '_dream_context')); }
   if (existsSync(cloneRootDir())) for (const n of readdirSync(cloneRootDir())) if (existsSync(join(cloneRootDir(), n, '.ready'))) addRows(seeds, join(cloneRootDir(), n, '_dream_context'));
   return seeds;
 }

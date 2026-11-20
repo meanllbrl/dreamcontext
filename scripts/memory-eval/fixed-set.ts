@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
-  Args, epochDir, goldDir, isMain, mkdir0700, readJsonl, s0Dir, s1Dir, setJsonPath, sha256, sha256File,
+  Args, epochDir, fixedDir, goldDir, isMain, legacyVaults, mkdir0700, readJsonl, s0Dir, s1Dir, setJsonPath, sha256, sha256File,
   stableJson, transcriptsDir, write0600,
 } from './lib.js';
 import { defaultSources, turnClone, type MustLabel } from './turn-clone.js';
@@ -103,7 +103,7 @@ const S1_EXCLUDES = ['*.png', '*.jpg', '*.jpeg', '*.gif', '*.webp', '*.mp4', '*.
 
 /**
  * S1, made once (15 Nov 00:33 UTC for this epoch): each live brain's `_dream_context/` only (never the
- * project root: Tilki's root holds `.env*`), text only, mtimes kept (`rsync -a`), the S0 folder set,
+ * project root: a project root can hold `.env*`), text only, mtimes kept (`rsync -a`), the S0 folder set,
  * and births by the S0 freeze's rule (a frontmatter created date first, else the file's birth time).
  */
 export function makeS1(sources: Record<string, string>, out: string): void {
@@ -261,17 +261,19 @@ export function buildSet(log: (s: string) => void = console.log): FixedSet {
   const turns = new Map(halves.flatMap((h) => readJsonl<{ id: string; raw: string }>(join(goldDir(), `${h}.turns.jsonl`))).map((t) => [t.id, t.raw]));
   const tc = copyTranscripts(new Set(gold.map((g) => g.session)));
   log(`transcripts: ${tc.copied} copied now, ${tc.kept} already copied, ${tc.missing.length} missing${tc.missing.length ? `: ${tc.missing.join(', ')}` : ''}`);
-  for (const v of ['dreamcontext', 'Tilki']) if (!existsSync(join(s1Dir(v), '_dream_context'))) throw new Error(`S1 for ${v} is missing (${s1Dir(v)}).`);
+  const vaults = legacyVaults();
+  if (vaults.length === 0) throw new Error(`no legacy vaults under ${join(epochDir(), 'vaults')}: the set's S0 copy is missing.`);
+  for (const v of vaults) if (!existsSync(join(s1Dir(v), '_dream_context'))) throw new Error(`S1 for ${v} is missing (${s1Dir(v)}).`);
 
   const inputs: Record<string, string> = {};
   const addInput = (p: string): void => { if (existsSync(p)) inputs[p] = sha256File(p); };
   for (const h of halves) { addInput(join(goldDir(), `${h}.jsonl`)); addInput(join(goldDir(), `${h}.turns.jsonl`)); }
   addInput(join(epochDir(), 'behaviour', 'scenarios.json'));
-  for (const v of ['dreamcontext', 'Tilki']) {
+  for (const v of vaults) {
     addInput(join(s0Dir(v), 'FINGERPRINT.json')); addInput(join(s0Dir(v), 'births.json'));
     addInput(join(s1Dir(v), 'births.json'));
   }
-  addInput(join(s1Dir('dreamcontext'), '..', 'T1.txt'));
+  addInput(join(fixedDir(), 'S1', 'T1.txt'));
 
   const tcache = new Map<string, TLine[]>();
   const cases: FixedSet['cases'] = {};

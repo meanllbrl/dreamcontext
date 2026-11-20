@@ -530,4 +530,8 @@ export const WINDOWS_SKIPS: readonly WindowsSkip[] = [
     test: 'never reads a store file that is not 0600',
     reason: 'The 0600 gate is POSIX only: Windows has no mode to read (mcp-store.ts storeFileProblem), the same entry as mcp-store.test.ts.',
   },
+  {
+    file: 'tests/integration/memory-gate.test.ts',
+    reason: 'The public memory gate slice puts an extensionless `claude` stub (a /bin/sh script, hook-env.ts installBin) first on PATH. Windows PATH lookup only finds .com/.exe/.cmd files and cannot run a sh script, so the stub would not be reached and the judge call would fail instead of being recorded.',
+  },
 ];

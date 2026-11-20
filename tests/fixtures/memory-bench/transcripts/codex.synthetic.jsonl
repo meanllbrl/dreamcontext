@@ -1,0 +1,7 @@
+{"timestamp":"2026-11-11T08:00:00.000Z","type":"session_meta","payload":{"id":"0b6c2a7e-1111-4c2d-9e3f-5a6b7c8d9e0f","cwd":"/srv/acme-shop"}}
+{"timestamp":"2026-11-11T08:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>cwd /srv/acme-shop</environment_context>"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["environment_context"]}}}
+{"timestamp":"2026-11-11T08:00:05.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"where do we keep the shipping rates?"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}
+{"timestamp":"2026-11-11T08:00:09.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cat /srv/acme-shop/_dream_context/knowledge/shipping.md\"}"}}
+{"timestamp":"2026-11-11T08:00:15.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Shipping rates live in the shipping knowledge file."}]}}
+{"timestamp":"2026-11-11T08:01:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"ok"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}
+{"timestamp":"2026-11-11T08:01:05.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]}}

@@ -19,8 +19,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import {
-  BRAIN_REPOS, T0, cloneRootDir, localDay, mkdir0700, requireFreeDisk, rmrf, s0Dir, s1Dir, write0600,
-  type VaultName,
+  T0, brainRepoOf, cloneRootDir, localDay, mkdir0700, requireFreeDisk, rmrf, s0Dir, s1Dir, write0600,
 } from './lib.js';
 
 export type FileLabel = 'exact' | 'edited-after' | 'commit-version';
@@ -246,7 +245,7 @@ export function defaultSources(vault: string): CloneSources {
   const s1At = (() => { try { return readFileSync(join(s1Dir(vault), '..', 'T1.txt'), 'utf-8').trim(); } catch { return null; } })();
   const snaps: SnapshotSource[] = [{ dir: s0Dir(vault), at: T0 }];
   if (s1At) snaps.push({ dir: s1Dir(vault), at: s1At });
-  return { snapshots: snaps, repo: (BRAIN_REPOS as Record<string, string>)[vault as VaultName] ?? null };
+  return { snapshots: snaps, repo: brainRepoOf(vault) };
 }
 
 /** The earliest snapshot taken after the turn. */

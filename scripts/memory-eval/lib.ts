@@ -5,7 +5,7 @@
 // Measurement code only: nothing here is imported by `src/`. Owner data lives under
 // ~/.dreamcontext/eval-frozen/dc-202611/ and never enters the repo; only a synthetic fixture does.
 
-import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
@@ -17,8 +17,8 @@ export const EPOCH = 'dc-202611';
 export const T0 = '2026-11-13T00:03:52.150Z';
 /** Changelog headings and "the turn's day" are the owner's local (+03:00) dates; `at` is UTC. */
 export const LOCAL_OFFSET_MS = 3 * 3600_000;
-export const VAULTS = ['dreamcontext', 'Tilki'] as const;
-export type VaultName = typeof VAULTS[number];
+/** A vault's name as the owner's registry and the legacy set's data name it (never written in source). */
+export type VaultName = string;
 
 export const realHome = (): string => process.env.MEMORY_EVAL_HOME ?? homedir();
 export const epochDir = (home = realHome()): string => join(home, '.dreamcontext', 'eval-frozen', EPOCH);
@@ -27,7 +27,7 @@ export const fixedDir = (home = realHome()): string => join(epochDir(home), 'fix
 export const transcriptsDir = (home = realHome()): string => join(fixedDir(home), 'transcripts');
 /** S0: the 13 Nov frozen copy. */
 export const s0Dir = (v: string, home = realHome()): string => join(epochDir(home), 'vaults', v);
-/** S1: the text snapshot of both live brains made at G1 (fixed-set.ts). */
+/** S1: the text snapshot of the legacy set's live brains made at G1 (fixed-set.ts). */
 export const s1Dir = (v: string, home = realHome()): string => join(fixedDir(home), 'S1', v);
 /** Where turn clones live: the existing vector-seed path (`isUnderEvalFrozenDir` passes there). */
 export const cloneRootDir = (home = realHome()): string => join(home, '.dreamcontext', 'eval-frozen', `${EPOCH}-t`);
@@ -35,10 +35,25 @@ export const spendLedgerPath = (home = realHome()): string => join(fixedDir(home
 export const setJsonPath = (home = realHome()): string => join(fixedDir(home), 'set.json');
 export const resultsDir = (home = realHome()): string => join(fixedDir(home), 'results');
 
-export const BRAIN_REPOS: Record<VaultName, string> = {
-  dreamcontext: join(homedir(), 'projects', 'dreamcontext-brain'),
-  Tilki: join(homedir(), 'projects', 'tilki_dreamcontext'),
-};
+/**
+ * The legacy set's vaults, read from its own data: the folder names of the frozen S0 copy
+ * (`<epoch>/vaults/<name>`). No vault name lives in source (plan hafiza-en-iyi SG1).
+ */
+export function legacyVaults(home = realHome()): VaultName[] {
+  const dir = join(epochDir(home), 'vaults');
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  } catch { return []; }
+}
+
+/** A vault's brain repo (its project folder, holding `_dream_context/`), from the registry ~/.dreamcontext/vaults.json; null when not registered. */
+export function brainRepoOf(vault: VaultName, home = homedir()): string | null {
+  try {
+    const reg = JSON.parse(readFileSync(join(home, '.dreamcontext', 'vaults.json'), 'utf-8')) as { vaults?: Array<{ name?: unknown; path?: unknown }> };
+    const hit = (reg.vaults ?? []).find((v) => v?.name === vault && typeof v.path === 'string' && v.path);
+    return hit ? (hit.path as string) : null;
+  } catch { return null; }
+}
 
 // ─── IO ─────────────────────────────────────────────────────────────────────
 
@@ -311,10 +326,13 @@ export function modelCallDir(home: string = homedir()): string {
  * folder are fixed here and cannot be passed in.
  */
 export function runClaude(argv: readonly string[], o: { guard: SpendGuard; id: string; maxUsd: number; timeoutMs: number; input?: string; bin?: string }): Promise<ClaudeRun> {
-  const args = modelCallArgv(argv); // refuse before anything is booked
-  o.guard.book(o.id, o.maxUsd);
+  // Refused before anything is booked; a refusal (like every failure here) is a rejected promise, never a throw.
+  let args: string[];
+  try { args = modelCallArgv(argv); } catch (e) { return Promise.reject(e); }
+  let cwd: string;
+  try { cwd = modelCallDir(); } catch (e) { return Promise.reject(e); }
+  try { o.guard.book(o.id, o.maxUsd); } catch (e) { rmrf(cwd); return Promise.reject(e); }
   const started = Date.now();
-  const cwd = modelCallDir();
   return new Promise((res) => {
     const child = spawn(o.bin ?? whichClaude(), args, { cwd, env: modelCallEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
     let out = ''; let err = ''; let timedOut = false;

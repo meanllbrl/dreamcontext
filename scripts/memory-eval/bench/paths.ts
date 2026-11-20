@@ -10,8 +10,10 @@
 //                                    linked-repos.json lists
 //   ensureFreeSpace(minBytes = 1.5e9, reader?, dir?)
 //                                    throws DiskFullError with a plain message under the minimum
-//   isAllowedWritePlace(path, home?) the store, or the system temp root (judge and shim call folders live
-//                                    there by design, outside both store and scratch HOME)
+//   isAllowedWritePlace(path, { home?, scratchHome?, live? })
+//                                    the store, the scratch HOME or the system temp root (judge and shim call
+//                                    folders live there by design), never a registered vault or linked repo:
+//                                    registered places win over the temp-root allowance
 //
 // Owner data lives only under the store (D14). Nothing here is imported by `src/`.
 
@@ -112,8 +114,15 @@ export function ensureFreeSpace(minBytes: number = MIN_FREE_BYTES, reader: (dir:
   return have;
 }
 
-/** Where a harness step may write: the store, or the system temp root (the 0700 call folders). */
-export function isAllowedWritePlace(p: string, home: string = realHome()): boolean {
+/**
+ * Where a harness step may write: the store, the scratch HOME, or the system temp root (the 0700
+ * call folders), and never a registered place. A path inside (or holding) a registered vault or
+ * linked repo is refused even when it sits under the temp root: registered places win.
+ */
+export function isAllowedWritePlace(p: string, o: { home?: string; scratchHome?: string; live?: readonly string[] } = {}): boolean {
   const real = realOf(p);
-  return isInside(real, realOf(storeDir(home))) || isInside(real, realOf(tmpdir()));
+  const live = o.live ?? livePaths(homedir());
+  if (live.some((l) => isInside(real, l) || isInside(l, real))) return false;
+  const allowed = [realOf(storeDir(o.home ?? realHome())), realOf(tmpdir()), ...(o.scratchHome ? [realOf(o.scratchHome)] : [])];
+  return allowed.some((a) => isInside(real, a));
 }

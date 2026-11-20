@@ -16,8 +16,9 @@
  *   dirtyMemoryFiles(repoRoot)   matched files whose working tree differs from HEAD, or that are untracked
  *                                (buildOf refuses a tree with any)
  *   unmatchedRecallImporters(repoRoot)
- *                                the drift check: tracked or untracked src files that import recall.js,
- *                                recall-judge.js or recall-judged.js and are neither matched nor ignored
+ *                                the drift check: tracked or untracked src files whose relative imports
+ *                                RESOLVE to src/lib/recall.ts, recall-judge.ts or recall-judged.ts and are
+ *                                neither matched nor ignored
  *
  * Limit (stated in eval/memory-gate/README.md): package-lock.json and the build config are not hashed,
  * so a dependency bump in the embedding or tokenizer path changes recall without changing this hash.
@@ -27,7 +28,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** Memory code: the hook command, the recall engine and judge, embeddings, rules delivery and store,
@@ -72,6 +73,7 @@ export const IGNORE = Object.freeze({
   'src/server/routes/recall-cloud.ts': 'dashboard route (cloud-index settings)',
   'src/server/routes/recall-options.ts': 'dashboard route (recall settings page)',
   'src/server/routes/recall.ts': 'dashboard route; it runs the same hybridPromptRecall the hook runs, which is hashed',
+  'src/server/index.ts': 'wires the dashboard routes (recall via the live server); the measured hooks never ask a live server',
 });
 
 /** A glob of this file's form (`*` within a segment, `**` across segments) as a regex. */
@@ -136,7 +138,19 @@ export function dirtyMemoryFiles(repoRoot) {
   return [...dirty].sort();
 }
 
-const RECALL_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](?:\.{1,2}\/)+(?:[\w.-]+\/)*(?:recall|recall-judge|recall-judged)\.js['"]/;
+/** The recall engine's entry points: an import counts only when it RESOLVES to one of these (a route file named recall.js is not the engine). */
+export const RECALL_ENGINE = Object.freeze(['src/lib/recall.ts', 'src/lib/recall-judge.ts', 'src/lib/recall-judged.ts']);
+const IMPORT_SPEC = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
+
+/** Repo paths of the recall engine a source file imports (relative specifiers resolved, `.js` read as `.ts`). */
+export function recallEngineImports(fileRel, text) {
+  const out = new Set();
+  for (const m of text.matchAll(IMPORT_SPEC)) {
+    const target = posix.normalize(posix.join(posix.dirname(fileRel), m[1])).replace(/\.js$/, '.ts');
+    if (RECALL_ENGINE.includes(target)) out.add(target);
+  }
+  return [...out];
+}
 
 export function unmatchedRecallImporters(repoRoot) {
   const root = resolve(repoRoot);
@@ -146,7 +160,7 @@ export function unmatchedRecallImporters(repoRoot) {
     if (isMemoryPath(p) || Object.prototype.hasOwnProperty.call(IGNORE, p)) continue;
     const abs = join(root, p);
     if (!existsSync(abs)) continue;
-    if (RECALL_IMPORT.test(readFileSync(abs, 'utf-8'))) out.push(p);
+    if (recallEngineImports(p, readFileSync(abs, 'utf-8')).length > 0) out.push(p);
   }
   return out;
 }

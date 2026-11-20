@@ -109,6 +109,14 @@ describe('the drift check', () => {
     expect(unmatchedRecallImporters(repo)).toEqual(['src/lib/planted-dyn.ts', 'src/lib/planted.ts']);
   });
 
+  it('counts an import only when it resolves to the recall engine, not a route file named recall.js', () => {
+    put('src/server/wiring.ts', "import { handleRecallGet } from './routes/recall.js';\n");
+    put('src/server/routes/recall.ts', 'export const handleRecallGet = () => null;\n');
+    expect(unmatchedRecallImporters(repo)).toEqual([]);
+    put('src/server/uses-engine.ts', "import { bm25Search } from '../lib/recall.js';\n");
+    expect(unmatchedRecallImporters(repo)).toEqual(['src/server/uses-engine.ts']);
+  });
+
   it('is clean on this repo', () => {
     expect(unmatchedRecallImporters(ROOT)).toEqual([]);
   });

@@ -19,6 +19,7 @@
 // $0: no model call, no network.
 
 import { chmodSync, closeSync, constants, copyFileSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { Args, isMain, mkdir0700, sha256File, write0600 } from '../lib.js';
@@ -59,7 +60,28 @@ export function sourceRoots(home: string = homedir()): SourceRoot[] {
   }
   const cx = join(home, '.codex', 'sessions');
   if (existsSync(cx)) out.push({ host: 'codex', label: 'sessions', dir: cx });
-  return out;
+  // Account folders usually link `projects` to ~/.claude/projects: one real folder is read once,
+  // or every transcript would be cloned and mined once per account.
+  const seen = new Set<string>();
+  return out.filter((r) => {
+    const real = safeReal(r.dir);
+    if (seen.has(real)) return false;
+    seen.add(real);
+    return true;
+  });
+}
+
+/**
+ * An APFS clone (`cp -c`: clonefile), so preserving the owner's transcripts costs no disk. Node's
+ * COPYFILE_FICLONE silently falls back to a full copy on macOS (measured: 13 GB written for 14 GB
+ * of transcripts) and COPYFILE_FICLONE_FORCE is ENOSYS there. Elsewhere, a plain copy.
+ */
+export function cloneFile(src: string, dst: string): void {
+  if (process.platform === 'darwin') {
+    execFileSync('/bin/cp', ['-c', src, dst], { stdio: 'ignore' });
+    return;
+  }
+  copyFileSync(src, dst);
 }
 
 const safeReal = (p: string): string => { try { return realpathSync(p); } catch { return resolve(p); } };
@@ -231,7 +253,7 @@ export function preserve(o: PreserveOptions = {}): PreserveReport {
       if (existsSync(dst) && manifest.files[rel]?.sha256 === sha && sha256File(dst) === sha) { c.skipped++; continue; }
       if (o.dry) { c.cloned++; continue; }
       mkdir0700(dirname(dst));
-      copyFileSync(src, dst, constants.COPYFILE_FICLONE);
+      cloneFile(src, dst);
       chmodSync(dst, 0o600);
       const got = sha256File(dst);
       if (got !== sha) throw new Error(`a cloned transcript changed while it was copied (${rel}): run again`);
