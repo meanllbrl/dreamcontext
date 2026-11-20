@@ -81,7 +81,7 @@
         "at": "2026-01-12T09:32:00.000Z",
         "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000003",
         "turnIndex": 0,
-        "raw": "hediye paketi secenegi odeme adiminda nasil calisiyor",
+        "raw": "yilbasi siparislerinde kagidi kim seciyor",
         "prior": [],
         "env": "cli",
         "kinds": ["tr-ascii", "tr", "owner", "claude", "all"],

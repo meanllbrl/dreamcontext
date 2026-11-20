@@ -215,10 +215,10 @@ describe.skipIf(!HAVE_CLI)('memory gate public slice: the branch\'s own hook', (
       // The topic of an About/Reply/card/task header reaches the judge's input.
       if (e.topic && c.host === 'claude') expect(d.judgeInputHasTopic, `${c.id}: topic in the judge's input`).toBe(true);
 
-      // The parsed record: what the stub picked (or what a W4 step must deliver) arrived.
-      for (const f of own) {
-        if (e.stubPick.includes(f.rel) || e.since !== null) expect(allFiles, `${c.id}: ${f.rel} delivered`).toContain(f.rel);
-      }
+      // The parsed record: every own must file arrived, whether the stub judge picked it or the build's
+      // own rule must deliver it (a judge that picks nothing, a turn with no judge). Keyed on `since`
+      // this switched off the moment a W4 step turned its case on.
+      for (const f of own) expect(allFiles, `${c.id}: ${f.rel} delivered`).toContain(f.rel);
       for (const f of peer) expect(d.peerFiles, `${c.id}: peer file`).toContainEqual({ vault: f.vault, rel: f.rel });
       for (const sk of c.expect.skills) expect(d.skills, `${c.id}: → SKILL line`).toContain(sk.name);
       for (const r of c.expect.rules) expect(d.rules, `${c.id}: rule line`).toContain(r.id);
