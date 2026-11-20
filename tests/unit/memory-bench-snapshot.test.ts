@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { caseOf } from '../../scripts/memory-eval/bench/freeze.js';
 import type { Draft } from '../../scripts/memory-eval/bench/mine.js';
 import { sealCase, type Case } from '../../scripts/memory-eval/bench/schema.js';
-import { copyTree, fileState, hasSnapshotAfter, makeS2, placesPath, readS2, turnCloneWith, turnStates, worstState } from '../../scripts/memory-eval/bench/snapshot.js';
+import { carryEmbeddingCache, copyTree, dropLaterDigests, fileState, hasSnapshotAfter, makeS2, placesPath, readS2, turnCloneWith, turnStates, worstState } from '../../scripts/memory-eval/bench/snapshot.js';
 
 const tmps: string[] = [];
 const tmp = (): string => { const d = mkdtempSync(join(tmpdir(), 'memory-bench-snap-')); tmps.push(d); return d; };
@@ -208,5 +208,36 @@ describe('turnClone', () => {
   it('refuses a clone that would sit on a live registered path', async () => {
     const { store } = storeWithS2();
     await expect(turnCloneWith(caseFor('claude-acme-3'), { store, freeSpace: BIG, live: [realpathSync(store)] })).rejects.toThrow(/live registered path/);
+  });
+});
+
+describe('a clone carries what the live hook had, and nothing written after the turn', () => {
+  const tmp = (): string => realpathSync(mkdtempSync(join(tmpdir(), 'bench-carry-')));
+
+  it('the embedding cache travels, its doc paths pointed at the clone', () => {
+    const snap = join(tmp(), 'acme', '_dream_context');
+    const clone = join(tmp(), 'case-1', '_dream_context');
+    mkdirSync(join(snap, '.embeddings'), { recursive: true });
+    mkdirSync(clone, { recursive: true });
+    const cache = { version: 1, model: 'm', docs: { 'knowledge/a': { path: join(snap, 'knowledge', 'a.md'), mtimeMs: 1, sizeBytes: 2, hashes: ['h1'] } }, vectors: { h1: 'AAAA' } };
+    writeFileSync(join(snap, '.embeddings', 'cache.json'), JSON.stringify(cache));
+    expect(carryEmbeddingCache(snap, clone)).toBe(true);
+    const got = JSON.parse(readFileSync(join(clone, '.embeddings', 'cache.json'), 'utf-8'));
+    expect(got.docs['knowledge/a'].path).toBe(join(clone, 'knowledge', 'a.md'));
+    expect(got.vectors).toEqual({ h1: 'AAAA' });
+    expect(carryEmbeddingCache(join(tmp(), 'none'), clone)).toBe(false);
+  });
+
+  it('a session digest written at or after the turn is dropped, an older one stays', () => {
+    const clone = join(tmp(), '_dream_context');
+    const dir = join(clone, 'state', '.session-digests');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'old.md'), 'before');
+    writeFileSync(join(dir, 'later.md'), 'after');
+    utimesSync(join(dir, 'old.md'), new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z'));
+    utimesSync(join(dir, 'later.md'), new Date('2026-01-03T00:00:00Z'), new Date('2026-01-03T00:00:00Z'));
+    expect(dropLaterDigests(clone, '2026-01-02T00:00:00Z')).toEqual(['state/.session-digests/later.md']);
+    expect(existsSync(join(dir, 'old.md'))).toBe(true);
+    expect(existsSync(join(dir, 'later.md'))).toBe(false);
   });
 });

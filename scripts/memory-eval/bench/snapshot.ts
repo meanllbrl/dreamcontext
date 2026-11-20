@@ -30,7 +30,7 @@
 //   setLegacyAliases(map)             vault name -> legacy dc-202611 vault name (S0/S1)
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { Args, T0, isMain, mkdir0700, realHome, s0Dir, s1Dir, sha256, sha256File, stableJson, write0600 } from '../lib.js';
@@ -317,6 +317,52 @@ export function peerVaultsOf(c: Case, s2: S2Manifest | null): string[] {
 }
 
 /** The case's clone inside the store (C4). Implements TurnClone; options are for tests. */
+/**
+ * The vault's local embedding cache, carried into a clone. The landed clone drops it as born after the
+ * turn (S2 first saw it on 19 Nov), so every replay searched by keyword alone while the live hook used
+ * local search (fidelity, 20 Nov: 'Haiku · local search' live, 'keyword search' replayed). It is safe to
+ * carry: the hook's refresh builds the index from the clone's own files only, vectors are keyed by chunk
+ * content, so a file the clone lacks never enters and a rolled-back file is re-embedded from its own
+ * text. Doc paths are pointed at the clone so unchanged files are reused, not re-chunked.
+ */
+export function carryEmbeddingCache(snapRoot: string, cloneRoot: string): boolean {
+  const src = join(snapRoot, '.embeddings', 'cache.json');
+  if (!existsSync(src) || lstatSync(src).isSymbolicLink()) return false;
+  let cache: { docs?: Record<string, { path?: string }> } & Record<string, unknown>;
+  try { cache = JSON.parse(readFileSync(src, 'utf-8')); } catch { return false; }
+  if (!cache || typeof cache !== 'object' || !cache.docs || typeof cache.docs !== 'object') return false;
+  for (const d of Object.values(cache.docs)) {
+    if (typeof d?.path !== 'string') continue;
+    const at = d.path.lastIndexOf(`${sep}_dream_context${sep}`);
+    if (at >= 0) d.path = join(cloneRoot, d.path.slice(at + `${sep}_dream_context${sep}`.length));
+  }
+  mkdir0700(join(cloneRoot, '.embeddings'));
+  write0600(join(cloneRoot, '.embeddings', 'cache.json'), JSON.stringify(cache));
+  return true;
+}
+
+/**
+ * Session digests written at or after the turn leave the clone. A digest is rewritten as its session goes
+ * on and keeps no history, so one written later says what the turn could not know; the case's own
+ * session's digest was the replay's top pick on a fidelity case (20 Nov; births dates it by day only).
+ */
+export function dropLaterDigests(cloneRoot: string, at: string): string[] {
+  const dir = join(cloneRoot, 'state', '.session-digests');
+  const t = Date.parse(at);
+  const gone: string[] = [];
+  let names: string[] = [];
+  try { names = readdirSync(dir); } catch { return gone; }
+  for (const n of names) {
+    const p = join(dir, n);
+    let st;
+    try { st = lstatSync(p); } catch { continue; }
+    if (!st.isFile() || st.mtimeMs < t) continue;
+    rmSync(p, { force: true });
+    gone.push(`state/.session-digests/${n}`);
+  }
+  return gone;
+}
+
 export async function turnCloneWith(c: Case, o: TurnCloneOptions = {}): Promise<CloneWithPeers> {
   const store = o.store ?? storePaths(o.home).root;
   const s2 = readS2(store);
@@ -325,6 +371,11 @@ export async function turnCloneWith(c: Case, o: TurnCloneOptions = {}): Promise<
   ensureFreeSpace(undefined, o.freeSpace, store);
   mkdir0700(outRoot);
   const r = landedTurnClone({ id: c.id, vault: c.vault, at: c.at, mustKeys: [] }, { sources, outRoot, freeDisk: o.freeSpace });
+  {
+    const snapE = [...sources.snapshots].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).find((x) => Date.parse(x.at) > Date.parse(c.at));
+    if (snapE) carryEmbeddingCache(join(snapE.dir, '_dream_context'), r.root);
+  }
+  dropLaterDigests(r.root, c.at);
 
   // The landed clone neutralises sleep and forces `hybrid`; put the vault's own recall mode back.
   const snap = [...sources.snapshots].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).find((s) => Date.parse(s.at) > Date.parse(c.at));
@@ -360,6 +411,10 @@ export async function turnCloneWith(c: Case, o: TurnCloneOptions = {}): Promise<
   const peers: PeerClone[] = [];
   for (const pv of peerVaultsOf(c, s2)) {
     const pr = landedTurnClone({ id: `${c.id}.peer-${vaultDirName(pv)}`, vault: pv, at: c.at, mustKeys: [] }, { sources: sourcesFor(pv, { store, home: o.home, s2 }), outRoot, freeDisk: o.freeSpace });
+    const psrc = sourcesFor(pv, { store, home: o.home, s2 });
+    const psnap = [...psrc.snapshots].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).find((x) => Date.parse(x.at) > Date.parse(c.at));
+    if (psnap) carryEmbeddingCache(join(psnap.dir, '_dream_context'), pr.root);
+    dropLaterDigests(pr.root, c.at);
     peers.push({ name: pv, dir: pr.dir });
   }
   assertRunnable({ cwd: repoDir ?? r.dir, brain: r.root, peers: peers.map((p) => p.dir) }, { store, live: o.live });
