@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bm25Search, buildCorpus, corpusBuildFingerprint, phoneTokens, stemToken, tokenize } from '../../src/lib/recall.js';
+import { bm25Search, buildCorpus, corpusBuildFingerprint, isPhoneNumber, phoneTokens, stemToken, tokenize } from '../../src/lib/recall.js';
 
 describe('tokens are folded to ascii on both sides', () => {
   it('a name and a word with Turkish letters equal their ascii spelling', () => {
@@ -50,6 +50,15 @@ describe('a phone number is one token in its digit form', () => {
     expect(phoneTokens('2026-11-20 10:30')).toBe('2026-11-20 10:30');
     expect(phoneTokens('v0.41.23')).toBe('v0.41.23');
     expect(phoneTokens('order 4411 shipped')).toBe('order 4411 shipped');
+  });
+
+  it('a signed count, a long id or a bare digit run stays as written (review w4 r1)', () => {
+    for (const s of ['+150 ms slower', '+1445/-112 lines', '+200 users', '5000000000', 'order 0012345678901']) {
+      expect(phoneTokens(s), s).toBe(s);
+    }
+    expect(isPhoneNumber('+905550000000')).toBe(true);
+    expect(isPhoneNumber('0012345678901')).toBe(false);
+    expect(isPhoneNumber('+150')).toBe(false);
   });
 });
 

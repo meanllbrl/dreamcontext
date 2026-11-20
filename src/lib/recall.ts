@@ -445,14 +445,33 @@ export function stemToken(token: string): string {
 }
 
 /**
- * A phone number as people write it: with a country code (`+44 20 7946 0000`, `0044 …`), with a
- * trunk 0 (`020 7946 0000`), or a mobile in its bare grouping (`5xx xxx xx xx`). A date
- * (`2026-11-20`), a version or a plain id never matches (none starts with `+`, `00` or a 0 trunk in
- * this shape).
+ * The candidate shape of a phone number as people write it: with a country code (`+44 20 7946 0000`,
+ * `0044 …`), with a trunk 0 (`020 7946 0000`), or a mobile in its bare grouping (`5xx xxx xx xx`).
+ * A candidate is a phone number only when `isPhoneNumber` says so; the tokenizer and the skill check
+ * both read this one shape.
  */
-const PHONE_TOKEN_RE = /(?<![\w+])(?:(?:\+|00)\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.-]?\d{2,4}){2,4}|0\(?\d{2,4}\)?(?:[\s.-]?\d{2,4}){2,4}|5\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2})(?![\w])/g;
+const PHONE_SHAPE_RE = /(?<![\w+])(?:(?:\+|00)\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.-]?\d{2,4}){2,4}|0\(?\d{2,4}\)?(?:[\s.-]?\d{2,4}){2,4}|5\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2})(?![\w])/g;
 /** Digits a phone number keeps as its one token: the last ten (country code and trunk 0 dropped). */
 export const PHONE_TOKEN_DIGITS = 10;
+/** The most digits a phone number has (E.164 is 15 with the country code; written ones stop at 14 here). */
+const PHONE_MAX_DIGITS = 14;
+
+/**
+ * A candidate from PHONE_SHAPE_RE is a phone number: 10 to 14 digits, and written in groups unless it
+ * starts with `+` (`+905551234567` is one, `5000000000` or an order id `0012345678901` is not).
+ * So `+150 ms`, `+200 users`, a date or a version is never one.
+ */
+export function isPhoneNumber(candidate: string): boolean {
+  const digits = candidate.replace(/\D/g, '').length;
+  if (digits < PHONE_TOKEN_DIGITS || digits > PHONE_MAX_DIGITS) return false;
+  return candidate.startsWith('+') || /[\s.()-]/.test(candidate);
+}
+
+/** The turn holds a phone number (the shape the tokenizer folds into one token). */
+export function hasPhoneNumber(text: string): boolean {
+  for (const m of text.matchAll(PHONE_SHAPE_RE)) if (isPhoneNumber(m[0])) return true;
+  return false;
+}
 
 /**
  * Every phone number in a text as ONE token in its digit form (step I3): `+44 20 7946 0000` and
@@ -460,10 +479,7 @@ export const PHONE_TOKEN_DIGITS = 10;
  * number that shared a `0000`. A match with fewer than ten digits is left as it was.
  */
 export function phoneTokens(text: string): string {
-  return text.replace(PHONE_TOKEN_RE, (m) => {
-    const digits = m.replace(/\D/g, '');
-    return digits.length >= PHONE_TOKEN_DIGITS && digits.length <= 14 ? ` ${digits.slice(-PHONE_TOKEN_DIGITS)} ` : m;
-  });
+  return text.replace(PHONE_SHAPE_RE, (m) => (isPhoneNumber(m) ? ` ${m.replace(/\D/g, '').slice(-PHONE_TOKEN_DIGITS)} ` : m));
 }
 
 export function tokenize(text: string): string[] {
@@ -1121,10 +1137,8 @@ export const SKILL_DISTINCT_MAX_DF = 2;
 const GENERIC_SKILL_WORDS = new Set(['manager', 'maker', 'generator', 'helper', 'tool', 'tools', 'skill', 'kit', 'setup',
   'standard', 'builder', 'writer', 'runner', 'pipeline', 'flow', 'social', 'media', 'verify', 'check', 'kontrol', 'test',
   'new', 'yeni', 'app', 'web', 'data', 'api', 'hatti', 'hattı']);
-/** A phone number in the turn: an international one (`+44 20 7946 0000`) or a national mobile one (`0 5xx xxx xx xx`). */
-const PHONE_RE = /(?<![\w+])\+\d{1,3}(?:[\s.-]?\(?\d{1,4}\)?){2,5}(?!\w)|(?<!\d)0?5\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}(?!\d)/;
-/** A skill whose description names phone numbers or messenger contacts. */
-const PHONE_SKILL_RE = /phone|telefon|numara|\bnumber\b|whatsapp/i;
+/** A skill whose description names phone numbers or messenger contacts, as whole words (never iPhone or headphones). */
+const PHONE_SKILL_RE = /\b(?:tele)?phones?\b|\btelefon|\bnumara|\bnumbers?\b|\bwhatsapp/i;
 /** A request for a video (any inflection: "video", "videoya", "a reel"). */
 const VIDEO_TURN_RE = /\bvideo|\breels?\b/i;
 /** A skill that MAKES videos: video or reel in its name, or in its description beside a making word. */
@@ -1196,7 +1210,7 @@ export function namedProjectSkills(query: string, docs: readonly CorpusDoc[], ow
     const named = [...tokenize(d.slug), ...tokenize(basename(dirname(d.path)))];
     if (named.some((t) => t.length >= 4 && q.has(t) && !GENERIC_SKILL_WORDS.has(t) && (df.get(t) ?? 0) <= SKILL_DISTINCT_MAX_DF)) picked.push(d);
   }
-  if (PHONE_RE.test(query)) for (const d of own) if (PHONE_SKILL_RE.test(d.description)) picked.push(d);
+  if (hasPhoneNumber(query)) for (const d of own) if (PHONE_SKILL_RE.test(d.description)) picked.push(d);
   if (VIDEO_TURN_RE.test(query)) {
     for (const d of own) {
       if (VIDEO_SKILL_NAME_RE.test(d.slug) || VIDEO_SKILL_NAME_RE.test(basename(dirname(d.path))) || (VIDEO_SKILL_DESC_RE.test(d.description) && MAKING_RE.test(d.description))) picked.push(d);
@@ -1402,9 +1416,10 @@ export function corpusBuildFingerprint(): string {
     [...STOPWORDS].sort().join(','),
     TR_SUFFIXES.join(','),
     JSON.stringify(FIELD_WEIGHTS),
+    PHONE_SHAPE_RE.source,
   ];
   const sources: Array<(...args: never[]) => unknown> = [
-    stemEn, stemTrOnce, stemTr, stemToken, tokenize, foldAscii, phoneTokens, buildFields, parseLinks, tagIndexValue,
+    stemEn, stemTrOnce, stemTr, stemToken, tokenize, foldAscii, phoneTokens, isPhoneNumber, buildFields, parseLinks, tagIndexValue,
     starLevel, priorityLevel, deriveLevel, readUpdatedAt, readStatus, productFromRelPath,
     loadMarkdownDocs, loadChangelogEntries, loadDigestDocs, readFrontmatter, featureProductFromRelPath,
     extractExcalidrawText, isDarkDiagramSibling, diagramFolderDirs, isExcalidrawPath,

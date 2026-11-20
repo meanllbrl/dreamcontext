@@ -78,7 +78,7 @@ function denseSims(index: DenseIndex | null, qv: Float32Array | null): Map<strin
 }
 
 /** Patterns arrive through their own block; never a recall candidate. */
-function isPattern(doc: CorpusDoc): boolean {
+export function isPattern(doc: CorpusDoc): boolean {
   return doc.relPath.replace(/\\/g, '/').startsWith('knowledge/patterns/');
 }
 

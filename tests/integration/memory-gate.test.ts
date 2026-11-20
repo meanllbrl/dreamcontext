@@ -41,7 +41,7 @@ const STUB = join(FIXTURE, 'stub', 'claude.mjs');
 const HAVE_CLI = existsSync(CLI);
 const ENABLED = new Set((process.env.MEMORY_GATE_ENABLE ?? '').split(',').map((s) => s.trim()).filter(Boolean));
 
-interface Entry { since: 'I0' | 'I1' | 'I2' | 'I3' | null; topic: string | null; stubPick: string[]; case: Omit<Case, 'sha'> }
+interface Entry { since: 'I0' | 'I1' | 'I2' | 'I3' | null; topic: string | null; stubPick: string[]; stubFail?: boolean; case: Omit<Case, 'sha'> }
 interface Fixture { vault: string; peer: string; notCovered: Record<string, string>; cases: Entry[] }
 
 const fixture = JSON.parse(readFileSync(join(FIXTURE, 'cases.synthetic.json'), 'utf-8')) as Fixture;
@@ -97,7 +97,7 @@ function scratch(id: string): { home: string; bin: string; stubLog: string } {
   return { home, bin, stubLog: join(dir, 'stub-calls.jsonl') };
 }
 
-function runTurn(c: Case, prompt: string, at: string, s: { home: string; bin: string; stubLog: string }, pick: string[]): TurnRun {
+function runTurn(c: Case, prompt: string, at: string, s: { home: string; bin: string; stubLog: string }, pick: string[], fail = false): TurnRun {
   const env = hookEnv({
     scratchHome: s.home,
     binDir: s.bin,
@@ -108,6 +108,7 @@ function runTurn(c: Case, prompt: string, at: string, s: { home: string; bin: st
       DREAMCONTEXT_PROMPT_ONCE: '0',
       MEMORY_GATE_STUB_LOG: s.stubLog,
       MEMORY_GATE_STUB_PICK: JSON.stringify(pick),
+      ...(fail ? { MEMORY_GATE_STUB_FAIL: '1' } : {}),
     },
   });
   // Appended AFTER hookEnv (which puts the stub first): a judge that walked past the stub would land here.
@@ -173,8 +174,8 @@ describe.skipIf(!HAVE_CLI)('memory gate public slice: the branch\'s own hook', (
       const s = scratch(c.id);
       const turns: Delivered[] = [];
       // The session as it ran: each earlier prompt through the same build, same session, same HOME.
-      for (const p of c.prior) turns.push(parsed(c, runTurn(c, p.text, p.at, s, e.stubPick), null));
-      const last = runTurn(c, c.raw, c.at, s, e.stubPick);
+      for (const p of c.prior) turns.push(parsed(c, runTurn(c, p.text, p.at, s, e.stubPick, e.stubFail), null));
+      const last = runTurn(c, c.raw, c.at, s, e.stubPick, e.stubFail);
       const d = parsed(c, last, e.topic);
       turns.push(d);
 

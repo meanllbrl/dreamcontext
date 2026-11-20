@@ -10,6 +10,8 @@
 //   MEMORY_GATE_STUB_LOG    the JSONL file one record per call is appended to (required: no log, exit 3)
 //   MEMORY_GATE_STUB_PICK   a JSON array of brain-relative paths the judge picks as must (level 2);
 //                           unset or [] = the judge answers an empty object (nothing needed)
+//   MEMORY_GATE_STUB_FAIL   '1' = the call fails this once (an error result, a cause that is not a
+//                           lasting one), so the hook sees a judge that decided nothing
 //
 // Any call that is not a judge call (no `<candidate>` in its prompt) is recorded and answered with an
 // empty result, so a build that calls the model for something else is still counted.
@@ -63,9 +65,13 @@ const record = {
   inputTokens: 0,
   outputTokens: 0,
   ms: Date.now() - t0,
-  outcome: 'answered',
+  outcome: process.env.MEMORY_GATE_STUB_FAIL === '1' ? 'failed' : 'answered',
   containment: argv.filter((a) => CONTAINMENT.includes(a)),
 };
 appendFileSync(log, `${JSON.stringify(record)}\n`);
 
-process.stdout.write(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0 })}\n`);
+if (process.env.MEMORY_GATE_STUB_FAIL === '1') {
+  process.stdout.write(`${JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'internal error', total_cost_usd: 0 })}\n`);
+} else {
+  process.stdout.write(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0 })}\n`);
+}

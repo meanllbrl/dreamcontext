@@ -271,6 +271,24 @@ describe('(a) a project skill is named only on a strong, specific match', () => 
     expect(namedProjectSkills('the price went from 1200 to 1450 today', docs, OWNED)).toEqual([]);
   });
 
+  it('a signed count, a long id or a bare digit run is no phone number (review w4 r1)', () => {
+    const docs = loadSkillDocs(skillDir(dir, ACME_SKILLS));
+    for (const q of ['the page is +150 ms slower now', 'the diff is +1445/-112 lines', 'we got +200 users this week', 'id 5000000000 is stuck', 'parcel 0012345678901 is stuck']) {
+      expect(namedProjectSkills(q, docs, OWNED), q).toEqual([]);
+    }
+    for (const q of ['+44 20 7946 0000 can you check', '020 7946 0000 can you check', '555 000 00 00 kontrol et', '+905550000000 kontrol et']) {
+      expect(namedProjectSkills(q, docs, OWNED).map((n) => n.name), q).toEqual(['customer-chat']);
+    }
+  });
+
+  it('a skill whose description only says iPhone or headphones is not a messenger skill', () => {
+    const docs = loadSkillDocs(skillDir(dir, [
+      ...ACME_SKILLS,
+      ['device-photos', 'Acme catalogue photos shot on an iPhone, with headphones and smartphone cases in frame.'],
+    ]));
+    expect(namedProjectSkills('+44 20 7946 0000 can you check', docs, OWNED).map((n) => n.name)).toEqual(['customer-chat']);
+  });
+
   it('a video request names the video-production skill, also when the video is only in the agenda line', () => {
     const docs = loadSkillDocs(skillDir(dir, ACME_SKILLS));
     expect(namedProjectSkills('is this tested, shall we move to the video', docs, OWNED).map((n) => n.name)).toEqual(['promo-reel']);

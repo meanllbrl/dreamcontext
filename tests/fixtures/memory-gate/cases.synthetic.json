@@ -468,6 +468,7 @@
       "since": null,
       "topic": null,
       "stubPick": [],
+      "stubFail": true,
       "case": {
         "id": "gate-judge-silent-strong-hit",
         "half": "train",

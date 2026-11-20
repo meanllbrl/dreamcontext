@@ -62,7 +62,19 @@ describe('a strong keyword match prints when the judge delivered nothing', () =>
     expect(lines.slice(2)).toEqual([expect.stringMatching(/^ {2}\[knowledge\] knowledge\/refund-policy\.md {2}\(/)]);
   });
 
-  it('only a judge that delivered nothing it decided on hands over: never nothing_new or no_candidates', () => {
-    expect([...UNJUDGED_OUTCOMES].sort()).toEqual(['judge_failed', 'judge_no_time', 'judge_timeout', 'judge_unusable', 'picked']);
+  it('only a judge that decided nothing hands over: never picked, nothing_new or no_candidates', () => {
+    // A judge that saw the files and chose none decided: printing them as "not judged" would be false.
+    expect([...UNJUDGED_OUTCOMES].sort()).toEqual(['judge_failed', 'judge_no_time', 'judge_timeout', 'judge_unusable']);
+  });
+
+  it('a pattern and a file an earlier judge passed over never print, as with the judge own candidates', () => {
+    mkdirSync(join(root, 'knowledge', 'patterns'), { recursive: true });
+    writeFileSync(join(root, 'knowledge', 'patterns', 'refund-shipping.md'), '---\nname: refund-shipping\ndescription: refund window for unopened items and return shipping for damaged parcels\ntype: pattern\n---\n## Rule\nRefund window for unopened items; return shipping for damaged parcels.\n');
+    const corpus = buildCorpus(root);
+    const all = unjudgedStrongHits(TURN, corpus, new Set()).map((h) => h.doc.relPath);
+    expect(all).toContain('knowledge/refund-policy.md');
+    expect(all).not.toContain('knowledge/patterns/refund-shipping.md');
+    const refund = corpus.find((d) => d.relPath === 'knowledge/refund-policy.md')!;
+    expect(unjudgedStrongHits(TURN, corpus, new Set(), new Set([docKey(refund)])).map((h) => h.doc.relPath)).not.toContain('knowledge/refund-policy.md');
   });
 });
