@@ -282,9 +282,39 @@ export function sharedModels(store: string): string | null {
  * A scratch HOME: the real spend settings (no key, no other vault's consent: SG4), the models link,
  * and, for a peer case, a registry of the peer clones only.
  */
-export function makeScratchHome(dir: string, o: { models: string | null; peers: readonly PeerClone[] }): string {
+/**
+ * The owner's personal rules store as it stood at `at`: every event after it dropped, a rule with none left
+ * gone. The live hook delivered these (`~/.dreamcontext/me/rules.json`) and a replay home without them made
+ * every rule id differ from the transcript (fidelity, 20 Nov). me.json travels beside it (the hook shows them only when
+ * its email matches the brain's person); both stay in the local scratch home, mode 0600.
+ */
+export function rulesStoreAsOf(store: unknown, at: string): unknown {
+  if (!store || typeof store !== 'object' || !Array.isArray((store as { rules?: unknown }).rules)) return null;
+  const t = Date.parse(at);
+  if (!Number.isFinite(t)) return null;
+  const rules = ((store as { rules: unknown[] }).rules)
+    .map((r) => {
+      const ev = Array.isArray((r as { events?: unknown }).events) ? (r as { events: Array<{ at?: unknown }> }).events : [];
+      return { ...(r as object), events: ev.filter((e) => typeof e.at === 'string' && Date.parse(e.at) <= t) };
+    })
+    .filter((r) => r.events.length > 0);
+  const { view_hash: _drop, ...rest } = store as Record<string, unknown>;
+  return { ...rest, rules };
+}
+
+export function makeScratchHome(dir: string, o: { models: string | null; peers: readonly PeerClone[]; at?: string; meRules?: string | null }): string {
   rmrf(dir);
   mkdir0700(join(dir, '.dreamcontext'));
+  const meFile = o.meRules === undefined ? join(realHome(), '.dreamcontext', 'me', 'rules.json') : o.meRules;
+  if (meFile && o.at) {
+    let asOf: unknown = null;
+    try { asOf = rulesStoreAsOf(JSON.parse(readFileSync(meFile, 'utf-8')), o.at); } catch { /* no personal store */ }
+    if (asOf) {
+      mkdir0700(join(dir, '.dreamcontext', 'me'));
+      write0600(join(dir, '.dreamcontext', 'me', 'rules.json'), JSON.stringify(asOf, null, 2));
+      try { write0600(join(dir, '.dreamcontext', 'me', 'me.json'), readFileSync(join(dirname(meFile), 'me.json'), 'utf-8')); } catch { /* no identity: the hook hides them, as live */ }
+    }
+  }
   let spend: unknown = undefined;
   try { spend = (JSON.parse(readFileSync(join(realHome(), '.dreamcontext', 'recall-cloud.json'), 'utf-8')) as { spend?: unknown }).spend; } catch { /* none */ }
   write0600(join(dir, '.dreamcontext', 'recall-cloud.json'), JSON.stringify(spend === undefined ? { vaults: {} } : { spend, vaults: {} }, null, 2));
@@ -465,6 +495,8 @@ export interface ReplayOptions {
   keyEnv?: () => Record<string, string>;
   /** The shared models folder (default sharedModels(store)); null = none. */
   models?: string | null;
+  /** The personal rules store to rebuild as of the case time (default the real home's; null: none). */
+  meRules?: string | null;
   shim?: string;
   realClaude?: string;
   /** Keep the run folder (tests, debugging). */
@@ -536,7 +568,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     const peers = peersOf(clone);
     assertRunnable({ cwd, brain, peers: peers.map((p) => p.dir) }, { store, ...(o.live ? { live: o.live } : {}) });
 
-    const home = makeScratchHome(join(runDir, 'home'), { models: o.models === undefined ? sharedModels(store) : o.models, peers });
+    const home = makeScratchHome(join(runDir, 'home'), { models: o.models === undefined ? sharedModels(store) : o.models, peers, at: c.at, ...(o.meRules !== undefined ? { meRules: o.meRules } : {}) });
     const consent = (o.cloudConsent ?? liveCloudConsent)(c.vault);
     if (consent) await (o.grant ?? defaultGrant)(build, brain, home, consent);
     const keyEnv = consent ? (o.keyEnv ?? recallKeyEnv)() : {};

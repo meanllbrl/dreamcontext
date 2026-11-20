@@ -18,7 +18,7 @@ import { RefusedPath } from '../../scripts/memory-eval/bench/paths.js';
 import { buildIdentity, sealCase, validatePublicReceipt, writeCases, type Case, type Clone, type TreeBuild } from '../../scripts/memory-eval/bench/schema.js';
 import {
   BuildRefused, InstalledChanged, ReplayLocked, assertInstalledUnchanged, buildOf, entryShaOf, gateHash, installedBuild, lockPath,
-  relocate, replay, replayRuns, runHook, topicOf, type ReplayOptions,
+  relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
 } from '../../scripts/memory-eval/bench/replay.js';
 import { SURFACE_PROFILES, UnknownProfile, surfaceProfile, validateProfiles } from '../../scripts/memory-eval/bench/surface-env.js';
 import { freezeGateSlice, runGate } from '../../scripts/memory-eval/bench/gate.js';
@@ -85,7 +85,7 @@ const guard = (): SpendGuard => {
 };
 
 const opts = (g: SpendGuard, extra: Partial<ReplayOptions> = {}): ReplayOptions => ({
-  guard: g, store, live: [], cloudConsent: () => null, models: null, realClaude: fakeClaude, freeBytes: () => 1e12, ...extra,
+  guard: g, store, live: [], cloudConsent: () => null, models: null, meRules: null, realClaude: fakeClaude, freeBytes: () => 1e12, ...extra,
 });
 
 const clone = (): Clone => ({ dir: cloneDir, repoDir: null, label: 'exact' });
@@ -409,3 +409,23 @@ describe('runGate', () => {
   });
 });
 
+
+describe('rulesStoreAsOf', () => {
+  const store = {
+    version: 1, view_hash: 'abc',
+    rules: [
+      { id: 'old', events: [{ at: '2026-01-01T00:00:00Z', op: 'create', status: 'active' }, { at: '2026-01-09T00:00:00Z', op: 'undo' }] },
+      { id: 'later', events: [{ at: '2026-01-07T00:00:00Z', op: 'create', status: 'active' }] },
+    ],
+  };
+  it('keeps the store as it stood at the turn: later events and later rules gone, the view hash dropped', () => {
+    const r = rulesStoreAsOf(store, '2026-01-05T00:00:00Z') as { rules: Array<{ id: string; events: unknown[] }>; view_hash?: string };
+    expect(r.rules.map((x) => x.id)).toEqual(['old']);
+    expect(r.rules[0]!.events).toHaveLength(1);
+    expect(r.view_hash).toBeUndefined();
+  });
+  it('is null for a store it does not know or a bad time', () => {
+    expect(rulesStoreAsOf({ nope: 1 }, '2026-01-05T00:00:00Z')).toBeNull();
+    expect(rulesStoreAsOf(store, 'not a time')).toBeNull();
+  });
+});
