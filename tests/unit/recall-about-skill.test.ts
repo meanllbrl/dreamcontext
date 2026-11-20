@@ -281,6 +281,11 @@ describe('(a) a project skill is named only on a strong, specific match', () => 
     }
   });
 
+  it('"reel" inside a longer slug word is no video skill (freelance-invoices)', () => {
+    const docs = loadSkillDocs(skillDir(dir, [...ACME_SKILLS, ['freelance-invoices', 'Acme invoices for outside contractors.']]));
+    expect(namedProjectSkills('is this tested, shall we move to the video', docs, OWNED).map((n) => n.name)).toEqual(['promo-reel']);
+  });
+
   it('a skill whose description only says iPhone or headphones is not a messenger skill', () => {
     const docs = loadSkillDocs(skillDir(dir, [
       ...ACME_SKILLS,

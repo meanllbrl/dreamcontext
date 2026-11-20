@@ -1142,7 +1142,7 @@ const PHONE_SKILL_RE = /\b(?:tele)?phones?\b|\btelefon|\bnumara|\bnumbers?\b|\bw
 /** A request for a video (any inflection: "video", "videoya", "a reel"). */
 const VIDEO_TURN_RE = /\bvideo|\breels?\b/i;
 /** A skill that MAKES videos: video or reel in its name, or in its description beside a making word. */
-const VIDEO_SKILL_NAME_RE = /video|reel/i;
+const VIDEO_SKILL_NAME_RE = /video|(?:^|[^a-z])reels?(?![a-z])/i;
 const VIDEO_SKILL_DESC_RE = /\bvideo|\breel/i;
 const MAKING_RE = /produc|üret|render|\bmake|\byap|promo|tanıtım|reklam|\bedit/i;
 
