@@ -84,7 +84,8 @@ function gitEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-export function buildDenylist(o: { home: string; repo: string; store?: string }): Denylist {
+/** `baseRef`: the tree whose tracked files count as already public (main/dev); without it no line is dropped for it. */
+export function buildDenylist(o: { home: string; repo: string; store?: string; baseRef?: string }): Denylist {
   const words = new Set<string>();
   const addWord = (w: unknown): void => {
     if (typeof w !== 'string') return;
@@ -122,11 +123,52 @@ export function buildDenylist(o: { home: string; repo: string; store?: string })
       const texts = [c.raw, ...(Array.isArray(c.prior) ? c.prior.map((p) => p?.text) : [])];
       for (const t of texts) {
         if (typeof t !== 'string') continue;
-        for (const l of t.split('\n')) { const s = l.trim(); if (s.length >= MIN_LINE) lines.add(s); }
+        for (const l of t.split('\n')) { const s = l.trim(); if (s.length >= MIN_LINE && isOwnWords(s)) lines.add(s); }
       }
     }
+    // A line the base tree already holds is public product text (a task-notification frame, a
+    // pasted hook line), not his words.
+    if (o.baseRef && lines.size) for (const l of publicLines(o.repo, o.baseRef, [...lines])) lines.delete(l);
   }
   return { words: [...words], lines: [...lines], patterns: [TR_MOBILE] };
+}
+
+/** At least this many natural-language words (letters only, 3+ letters) for a line to be his words. */
+const MIN_NATURAL_WORDS = 4;
+/** More than this share of symbol characters (not a letter, digit or space): code or markup. */
+const MAX_SYMBOL_SHARE = 0.3;
+
+/**
+ * A case line that is the owner's own words, not pasted code or markup: at least
+ * {@link MIN_NATURAL_WORDS} letters-only words, at most {@link MAX_SYMBOL_SHARE} symbol characters,
+ * and not wholly inside one XML-like tag (`<status>completed</status>`, `<voice-take id="v1">`).
+ */
+export function isOwnWords(line: string): boolean {
+  const s = line.trim();
+  if (/^<[^<>]+>$/.test(s) || /^<([A-Za-z][\w:-]*)\b[^<>]*>[^<>]*<\/\1>$/.test(s)) return false;
+  // Code that keeps under the symbol share (`if (!x) { return { ok: false }; }`): braces, arrows,
+  // strict equality, a call written `name(…)`, a statement ending in `;`.
+  if (/[{}]|=>|[!=]==|;\s*$|[A-Za-z_$][\w$]*\([^()]*\)/.test(s)) return false;
+  const chars = [...s];
+  const symbols = chars.filter((ch) => !/[\p{L}\p{N}\s]/u.test(ch)).length;
+  if (chars.length === 0 || symbols / chars.length > MAX_SYMBOL_SHARE) return false;
+  const natural = s.split(/\s+/)
+    .map((w) => w.replace(/^[.,;:!?'"“”‘’()…«»-]+|[.,;:!?'"“”‘’()…«»-]+$/gu, ''))
+    .filter((w) => /^\p{L}{3,}$/u.test(w)).length;
+  return natural >= MIN_NATURAL_WORDS;
+}
+
+/**
+ * The candidate lines that are a line of a tracked text file of `baseRef`'s tree, both trimmed (one
+ * `git grep -e ''` dump of the base, about 1.5M lines in 0.2 s). An exact-line match, not a substring
+ * search: `git grep -F -f` with the store's ~30k case lines did not finish in five minutes, and a
+ * pasted frame or hook line is a whole line of the file it came from.
+ */
+function publicLines(repo: string, baseRef: string, candidates: readonly string[]): Set<string> {
+  const r = spawnSync('git', ['-C', repo, 'grep', '-h', '-I', '--no-color', '-e', '', baseRef, '--'], { encoding: 'utf-8', maxBuffer: 1 << 30, env: gitEnv() });
+  const base = new Set<string>();
+  for (const l of (r.stdout ?? '').split('\n')) { const s = l.trim(); if (s.length >= MIN_LINE) base.add(s); }
+  return new Set(candidates.filter((c) => base.has(c)));
 }
 
 // ─── counting ───────────────────────────────────────────────────────────────
@@ -219,7 +261,7 @@ const HAS_BASE = spawnSync('git', ['-C', ROOT, 'rev-parse', '--verify', '--quiet
 describe('SG1: no owner data in the repo', () => {
   it.skipIf(!HAS_REGISTRY || !HAS_BASE)('no file gains a denylisted token against main/dev, and no branch commit message holds one', () => {
     const base = git(ROOT, ['merge-base', 'main/dev', 'HEAD']).trim();
-    const deny = buildDenylist({ home: HOME, repo: ROOT, store: join(HOME, '.dreamcontext', 'eval-frozen', 'bench-202611') });
+    const deny = buildDenylist({ home: HOME, repo: ROOT, store: join(HOME, '.dreamcontext', 'eval-frozen', 'bench-202611'), baseRef: 'main/dev' });
     const r = scanLeaks({ repo: ROOT, base, range: 'main/dev..HEAD', deny });
     expect(r.gains, 'files that gained a denylisted token').toEqual([]);
     expect(r.messages, 'commit messages that hold a denylisted token').toEqual([]);
@@ -338,6 +380,29 @@ describe('SG1 scanner proof', () => {
     const d = buildDenylist({ home, repo });
     for (const w of ['Owner', 'KULLANICI', 'ADMIN', 'Team', 'Sahip']) expect(d.words, w).not.toContain(w);
     for (const w of ['Owner Team Lead', 'Zorbaville', 'acme-shop', 'Kerem Çınar']) expect(d.words, w).toContain(w);
+  });
+
+  it('a case line that is pasted code, markup or already public base text is not denylisted; his own sentence is', () => {
+    // Public product text already in the base tree.
+    writeFileSync(join(repo, 'frame.md'), 'The finished-task frame: the background task finished and its summary follows below\n');
+    const b = commit('product text');
+    const store = join(dir, 'store');
+    mkdirSync(store, { recursive: true });
+    writeFileSync(join(store, 'set.json'), '{}');
+    const raw = [
+      '<status>completed</status>',
+      '<task-notification><task-id>bg01</task-id></task-notification>',
+      'const rows = readJsonl(join(store, "cases.jsonl")).filter((r) => r.half === "train");',
+      'if (!existsSync(p)) { return { ok: false, why: "missing" }; }',
+      'The finished-task frame: the background task finished and its summary follows below',
+      'kerem said the blue gift paper must ship before friday or the launch slips',
+    ].join('\n');
+    writeFileSync(join(store, 'cases.jsonl'), `${JSON.stringify({ raw, prior: [] })}\n`);
+    const d = buildDenylist({ home, repo, store, baseRef: b });
+    expect(d.lines).toEqual(['kerem said the blue gift paper must ship before friday or the launch slips']);
+    expect(isOwnWords('<status>completed</status>')).toBe(false);
+    expect(isOwnWords('const rows = readJsonl(join(store, "cases.jsonl")).filter((r) => r.half === "train");')).toBe(false);
+    expect(isOwnWords('hediye paketi ödeme adımında görünmüyor, yarın sabaha kadar düzelt')).toBe(true);
   });
 
   it('reads no store lines when the store has no set.json', () => {
