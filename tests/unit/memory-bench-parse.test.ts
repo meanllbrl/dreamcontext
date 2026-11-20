@@ -38,6 +38,11 @@ describe('an empty hook output', () => {
     const d = ok(parseDelivery('', [], meta({ silentOk: true })));
     expect(d.files).toEqual([]);
     expect(isProblem(parseDelivery('', [], meta({ silentOk: true, exit: 1 })))).toBe(true);
+    // A build that lost an input past 8 KB printed nothing: its real delivery, counted as nothing.
+    const lost = ok(parseDelivery('', [], meta({ inputBytes: 9000 })));
+    expect(lost.lostInput).toBe(true);
+    expect(lost.files).toEqual([]);
+    expect(isProblem(parseDelivery('', [], meta({ inputBytes: 8000 })))).toBe(true);
   });
 });
 

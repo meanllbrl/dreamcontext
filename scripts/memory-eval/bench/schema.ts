@@ -226,6 +226,8 @@ export interface PeerFile { rel: string; vault: string }
 export type JudgedState = 'picked' | 'none' | 'late' | 'unusable' | 'absent';
 
 export interface Delivered {
+  /** The build got its input as nothing (over LOST_INPUT_BYTES before c47829827) and printed nothing. */
+  lostInput?: true;
   files: DeliveredFile[];
   skills: string[];
   rules: string[];

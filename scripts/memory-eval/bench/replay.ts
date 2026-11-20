@@ -365,6 +365,11 @@ export function topicOf(raw: string): string | null {
 export interface HookRun { stdout: string; stderr: string; code: number | null; ms: number; timedOut: boolean }
 
 /** One hook process in its own process group (the whole group is killed at the timeout). */
+/** The bytes `runHook` writes to a prompt hook's stdin for this text (same object as the spawn below). */
+export function promptInputBytes(c: { session: string }, text: string, cwd: string): number {
+  return Buffer.byteLength(JSON.stringify({ session_id: c.session, prompt: text, cwd, hook_event_name: 'UserPromptSubmit' }));
+}
+
 export function runHook(dist: string, event: string, input: Record<string, unknown>, o: { cwd: string; env: Record<string, string>; shape: 'claude' | 'codex'; timeoutMs?: number }): Promise<HookRun> {
   // The spawn site's own check (SG3): the first PATH folder holds the shim and the recording npm NOW,
   // so no caller (replay, gate, latency sample, a fidelity replay) can start a hook without them.
@@ -590,7 +595,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
       if (i === 0 || p.start) await start(p.at || c.at, i === 0 ? 'startup' : 'compact');
       if (long) {
         const { run: r, records } = await booked(p.text, p.at || c.at, `p${i}`);
-        const d = parseDelivery(r.stdout, records, { exit: r.code, ms: r.ms, timedOut: r.timedOut, shape, vault: c.vault, stderr: r.stderr, topic: topicOf(p.text), silentOk });
+        const d = parseDelivery(r.stdout, records, { exit: r.code, ms: r.ms, timedOut: r.timedOut, shape, vault: c.vault, stderr: r.stderr, topic: topicOf(p.text), silentOk, inputBytes: promptInputBytes(c, p.text, cwd) });
         row.prior!.push(isProblem(d) ? null : d);
       } else {
         // Warming: no booking open, so the shim refuses any model call (every build alike, D11).
@@ -602,7 +607,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
 
     const { run: turn, records } = await booked(c.raw, c.at, 't');
     row.shimCalls = records.filter((x) => x.outcome !== 'refused').length;
-    const d = parseDelivery(turn.stdout, records, { exit: turn.code, ms: turn.ms, timedOut: turn.timedOut, shape, vault: c.vault, stderr: turn.stderr, topic, silentOk });
+    const d = parseDelivery(turn.stdout, records, { exit: turn.code, ms: turn.ms, timedOut: turn.timedOut, shape, vault: c.vault, stderr: turn.stderr, topic, silentOk, inputBytes: promptInputBytes(c, c.raw, cwd) });
     if (isProblem(d)) row.problem = d.problem; else row.delivered = d;
     row.npmCalls = npmCalls(shim.bin).length;
     if (!isTreeBuild(build)) assertInstalledUnchanged(build);

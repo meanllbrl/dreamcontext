@@ -39,7 +39,16 @@ export interface HookRunMeta {
   topic?: string | null;
   /** The surface prints no must line (the Super's own chat): empty output is a delivery of nothing, not a problem. */
   silentOk?: boolean;
+  /** Bytes of the hook's stdin input. */
+  inputBytes?: number;
 }
+
+/**
+ * A hook input past this many bytes reached builds before c47829827 as nothing (fd 0 non-blocking, the
+ * read stopped at EAGAIN after the pipe's first 8 KB), so they printed nothing: that is the build's real
+ * delivery (nothing), not a harness problem. Reproduced on the installed 0.41.23 CLI, 20 Nov.
+ */
+export const LOST_INPUT_BYTES = 8192;
 
 const RECALL_HEADER = /^— Memory recall \((.+), top (\d+)\) —$/;
 const PEERS_HEADER = /^— Connected peers \(live read, top (\d+)\) —$/;
@@ -111,7 +120,8 @@ export function parseDelivery(stdout: string, shimRecords: readonly ShimRecord[]
   if (meta.exit !== 0) return { problem: `hook exit ${meta.exit}${meta.stderr ? `: ${meta.stderr.trim().slice(0, 200)}` : ''}` };
   const text = textOf(stdout, meta.shape);
   if (text === null) return { problem: 'codex output is not the hook JSON' };
-  if (text.trim() === '' && !meta.silentOk) return { problem: `hook printed nothing (every prompt turn prints at least its dispatch line)${meta.stderr?.trim() ? `; stderr: ${meta.stderr.trim().slice(-300)}` : ''}` };
+  const lostInput = text.trim() === '' && (meta.inputBytes ?? 0) > LOST_INPUT_BYTES;
+  if (text.trim() === '' && !meta.silentOk && !lostInput) return { problem: `hook printed nothing (every prompt turn prints at least its dispatch line)${meta.stderr?.trim() ? `; stderr: ${meta.stderr.trim().slice(-300)}` : ''}` };
 
   const lines = text.split('\n');
   const files: DeliveredFile[] = [];
@@ -205,6 +215,7 @@ export function parseDelivery(stdout: string, shimRecords: readonly ShimRecord[]
   const usd = shimRecords.reduce((a, r) => a + (Number.isFinite(r.usd) ? r.usd : 0), 0);
 
   return {
+    ...(lostInput ? { lostInput: true as const } : {}),
     files: dedupe(files, (f) => `${f.vault}\u0000${f.rel}`),
     skills: [...new Set(skills)],
     rules: [...new Set(rules)],

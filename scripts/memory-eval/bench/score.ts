@@ -127,7 +127,7 @@ export function scoreGroup(build: Build, half: 'train' | 'held', run: number, ki
     if (!row || row.problem || !row.delivered) { problems++; continue; }
     const d = row.delivered;
     usd.push(d.usd);
-    ms.push(d.ms);
+    if (!d.lostInput) ms.push(d.ms); // a lost-input row's time was re-read, not measured
     const must = mustFiles(c);
     if (must.length) {
       const got = must.filter((f) => arrived(row, f)).length;
