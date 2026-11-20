@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { IGNORE, MEMORY_GLOBS, dirtyMemoryFiles, globToRegex, memoryFiles, memoryHash, unmatchedRecallImporters } from '../../scripts/memory-gate-hash.mjs';
+import { EXCLUDE, IGNORE, MEMORY_GLOBS, dirtyMemoryFiles, globToRegex, importsOf, memoryFiles, memoryHash, repoPaths, unmatchedRecallImporters } from '../../scripts/memory-gate-hash.mjs';
 
 const ROOT = join(__dirname, '..', '..');
 let repo: string;
@@ -87,6 +87,86 @@ describe('memoryHash', () => {
   });
 });
 
+describe('the import closure (class: memory-hash-coverage)', () => {
+  it('a module reached only through the closure is hashed, type-only imports included', () => {
+    put('src/lib/patterns.ts', "import { fold } from './helper.js';\nexport const p = fold;\n");
+    put('src/lib/helper.ts', "import { deep } from './deep.js';\nimport type { Shape } from './typed.js';\nexport const fold = deep;\n");
+    put('src/lib/deep.ts', 'export const deep = 1;\n');
+    put('src/lib/typed.ts', 'export interface Shape { a: number }\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'closure');
+    expect(memoryFiles(repo)).toEqual(expect.arrayContaining(['src/lib/patterns.ts', 'src/lib/helper.ts', 'src/lib/deep.ts', 'src/lib/typed.ts']));
+    const a = memoryHash(repo);
+    put('src/lib/deep.ts', 'export const deep = 2;\n');
+    expect(memoryHash(repo)).not.toBe(a);
+    expect(dirtyMemoryFiles(repo)).toEqual(['src/lib/deep.ts']);
+  });
+
+  it('a new import of a memory module is hashed the moment it is written, committed or not', () => {
+    const a = memoryHash(repo);
+    put('src/lib/fresh-helper.ts', 'export const h = 1;\n');
+    expect(memoryHash(repo)).toBe(a); // nothing imports it yet
+    put('src/lib/recall.ts', "import { h } from './fresh-helper.js';\nexport const bm25Search = () => [h];\n");
+    expect(memoryFiles(repo)).toContain('src/lib/fresh-helper.ts');
+    expect(dirtyMemoryFiles(repo)).toEqual(['src/lib/fresh-helper.ts', 'src/lib/recall.ts']);
+  });
+
+  it('the hook command is walked: what it alone imports is hashed', () => {
+    put('src/cli/commands/hook.ts', "import { bm25Search } from '../../lib/recall.js';\nimport { only } from '../../lib/only-hook.js';\nexport const x = only;\n");
+    put('src/lib/only-hook.ts', "import { deeper } from './hook-deeper.js';\nexport const only = deeper;\n");
+    put('src/lib/hook-deeper.ts', 'export const deeper = 1;\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'hook imports');
+    expect(memoryFiles(repo)).toEqual(expect.arrayContaining(['src/cli/commands/hook.ts', 'src/lib/only-hook.ts', 'src/lib/hook-deeper.ts']));
+    const a = memoryHash(repo);
+    put('src/lib/hook-deeper.ts', 'export const deeper = 2;\n');
+    expect(memoryHash(repo)).not.toBe(a);
+    expect(dirtyMemoryFiles(repo)).toEqual(['src/lib/hook-deeper.ts']);
+  });
+
+  it('an EXCLUDE module is not hashed and the walk stops there', () => {
+    const ex = 'src/lib/onboarding/download.ts';
+    expect(Object.keys(EXCLUDE)).toContain(ex);
+    put('src/lib/recall.ts', "import { downloadVerified } from './onboarding/download.js';\nexport const bm25Search = () => [downloadVerified];\n");
+    put(ex, "import { past } from '../past-exclude.js';\nexport const downloadVerified = past;\n");
+    put('src/lib/past-exclude.ts', 'export const past = 1;\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'exclude');
+    const files = memoryFiles(repo);
+    expect(files).not.toContain(ex);
+    expect(files).not.toContain('src/lib/past-exclude.ts');
+    const a = memoryHash(repo);
+    put(ex, "import { past } from '../past-exclude.js';\nexport const downloadVerified = past + 1;\n");
+    put('src/lib/past-exclude.ts', 'export const past = 2;\n');
+    expect(memoryHash(repo)).toBe(a);
+    expect(dirtyMemoryFiles(repo)).toEqual([]);
+  });
+
+  it('on this repo: every direct import of the hook is hashed or excluded, and the turn writers are hashed', () => {
+    const files = new Set(memoryFiles(ROOT));
+    const have = new Set(repoPaths(ROOT));
+    const direct = importsOf(ROOT, 'src/cli/commands/hook.ts', have) as string[];
+    expect(direct.length).toBeGreaterThan(40);
+    for (const d of direct) expect(files.has(d) || Object.prototype.hasOwnProperty.call(EXCLUDE, d), d).toBe(true);
+    const writers = ['src/cli/commands/snapshot.ts', 'src/lib/apps/tool-index.ts', 'src/lib/remember-intent.ts', 'src/lib/salience.ts', 'src/lib/super/tools-block.ts', 'src/lib/sleep-prompt.ts', 'src/lib/overrides.ts', 'src/lib/task-status.ts'];
+    for (const w of writers) {
+      expect(Object.keys(EXCLUDE), w).not.toContain(w);
+      expect(files.has(w), w).toBe(true);
+    }
+    for (const f of ['src/lib/fold-ascii.ts', 'src/lib/claude-path.ts', 'src/lib/frontmatter.ts', 'src/lib/connections.ts', 'src/lib/apps/tools.ts', 'src/cli/commands/sleep.ts']) expect(files.has(f), f).toBe(true);
+    for (const e of Object.keys(EXCLUDE)) expect(files.has(e), e).toBe(false);
+  });
+
+  it('on this repo: the closure is the whole hook process, within its measured bounds', () => {
+    // Measured 468 files on 0.41.23 (472 reachable, 2 EXCLUDE entries and what only they reach).
+    // Below the lower bound, the walk lost a root or a door; above the upper one, a new import pulled a
+    // subsystem into the hook process: measure it, and exclude it only with a verified reason.
+    const n = memoryFiles(ROOT).length;
+    expect(n).toBeGreaterThan(400);
+    expect(n).toBeLessThan(560);
+  });
+});
+
 describe('globs', () => {
   it('a star stays in one segment, a double star crosses them', () => {
     expect(globToRegex('src/lib/recall*.ts').test('src/lib/recall-judge.ts')).toBe(true);
@@ -105,6 +185,7 @@ describe('the drift check', () => {
     expect(unmatchedRecallImporters(repo)).toEqual([]); // memory.ts is on the ignore list
     expect(Object.keys(IGNORE)).toContain('src/cli/commands/memory.ts');
     put('src/lib/planted.ts', "import { bm25Search } from './recall.js';\n");
+    put('src/lib/recall-judged.ts', 'export const judged = 1;\n'); // an import resolves only to a file that exists
     put('src/lib/planted-dyn.ts', "const m = await import('./recall-judged.js');\n");
     expect(unmatchedRecallImporters(repo)).toEqual(['src/lib/planted-dyn.ts', 'src/lib/planted.ts']);
   });

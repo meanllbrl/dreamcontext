@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import {
   GATE_COMMAND, KIND_NAMES, PATTERNS, RECEIPT_KEYS, RECEIPT_KIND_KEYS, RECEIPT_REFERENCE_KEYS, WAIVER_ENV,
-  checkMemoryGate, sanitizeWaiver, validateReceipt,
+  checkMemoryGate, isGenuineCi, sanitizeWaiver, validateReceipt, workflowsPublishToNpm,
 } from '../../scripts/check-memory-gate.mjs';
 import { memoryHash } from '../../scripts/memory-gate-hash.mjs';
 import * as schema from '../../scripts/memory-eval/bench/schema';
@@ -203,13 +203,49 @@ describe('check-memory-gate: the waiver (criterion 14)', () => {
     expect(no.code).toBe(1);
   });
 
-  it('in a GitHub workflow: taken from env, printed, no confirmation asked', async () => {
+  const CI_ENV = { GITHUB_ACTIONS: 'true', GITHUB_RUN_ID: '1234567890', GITHUB_WORKFLOW: 'desktop-release', RUNNER_OS: 'Linux' };
+
+  it('in a genuine GitHub workflow run: taken from env, printed with the warning, no confirmation asked', async () => {
     let asked = false;
-    const r = await check({ env: { [WAIVER_ENV]: WORDS, GITHUB_ACTIONS: 'true' }, confirm: async () => { asked = true; return false; } });
+    const r = await check({ env: { [WAIVER_ENV]: WORDS, ...CI_ENV }, confirm: async () => { asked = true; return false; } });
     expect(r.code).toBe(0);
+    expect(r.waived).toBe(true);
     expect(asked).toBe(false);
     expect(r.lines.join('\n')).toContain(WORDS);
     expect(r.lines.some((l) => l.startsWith('::warning::'))).toBe(true);
+  });
+
+  it('GITHUB_ACTIONS alone (set in a shell) with no terminal: refused', async () => {
+    const r = await check({ env: { [WAIVER_ENV]: WORDS, GITHUB_ACTIONS: 'true' }, interactive: false, confirm: async () => true });
+    expect(r.code).toBe(1);
+    expect(r.waived).toBe(false);
+    expect(r.lines.some((l) => l.startsWith('::warning::'))).toBe(false);
+    expect(r.lines.join('\n')).toMatch(/Refused/);
+  });
+
+  it('a CI env with any runner variable missing or blank: refused', async () => {
+    for (const k of ['GITHUB_RUN_ID', 'GITHUB_WORKFLOW', 'RUNNER_OS']) {
+      for (const env of [{ ...CI_ENV, [k]: '' }, Object.fromEntries(Object.entries(CI_ENV).filter(([n]) => n !== k))]) {
+        expect((await check({ env: { [WAIVER_ENV]: WORDS, ...env } })).code, k).toBe(1);
+      }
+    }
+  });
+
+  it('under prepublishOnly the CI branch counts only when a workflow here runs npm publish', async () => {
+    const env = { [WAIVER_ENV]: WORDS, ...CI_ENV, npm_lifecycle_event: 'prepublishOnly' };
+    expect(isGenuineCi(env, repo)).toBe(false);
+    expect((await check({ env })).code).toBe(1);
+    put('.github/workflows/build.yml', 'on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n');
+    expect((await check({ env })).code).toBe(1);
+    put('.github/workflows/release.yml', 'on: workflow_dispatch\njobs:\n  p:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm publish --access public\n');
+    expect(isGenuineCi(env, repo)).toBe(true);
+    expect((await check({ env })).code).toBe(0);
+  });
+
+  it("this repo's own workflows run no npm publish, so a faked CI env never passes prepublishOnly here", () => {
+    expect(workflowsPublishToNpm(ROOT)).toBe(false);
+    expect(isGenuineCi({ ...CI_ENV, npm_lifecycle_event: 'prepublishOnly' }, ROOT)).toBe(false);
+    expect(isGenuineCi(CI_ENV, ROOT)).toBe(true);
   });
 
   it('a blank waiver is no waiver, and a waiver is not needed when the gate passes', async () => {

@@ -6,13 +6,19 @@ right file, skill and rule to the agent on each turn. The gate is how that rule 
 
 ## What is memory code
 
-These are the files `scripts/memory-gate-hash.mjs` lists in `MEMORY_GLOBS`: the prompt hook, the recall
+Memory code is everything the hook process can run. The roots are the files
+`scripts/memory-gate-hash.mjs` lists in `MEMORY_GLOBS`: the prompt hook and sleep commands, the recall
 engine and its judge, embeddings, rules delivery and the rule store, patterns, hook delivery, the team
-roster, the About-header module and the recall mode resolver. The **memory hash** is a sha256 over the
-sorted path and working-tree content of every matching file, tracked or untracked. It is the hash of the
-tree that gets built and packed, whether committed or not. That script is the only place the hash is
-computed. A drift test fails when a source file that imports the recall engine is neither matched nor on
-the script's `IGNORE` list.
+roster, the About-header module and the recall mode resolver. The hash covers those roots plus every
+module they import, followed through relative imports to the end, the hook and sleep commands included.
+That set covers everything that writes a session-start brief, a prompt turn's text, a sub-agent briefing
+or what recall and the judge read. The only way out is the script's frozen `EXCLUDE` list: each entry is a
+module that cannot shape a hook turn, with its reason checked against its call sites. The walk stops
+there. The **memory hash** is a sha256 over the sorted path and working-tree content of every file in that
+set, tracked or untracked. It is the hash of the tree that gets built and packed, whether committed or
+not. That script is the only place the hash is computed. A new import anywhere in the set is hashed as
+soon as it is written. A second drift test fails when a source file that imports the recall engine is
+neither in the set nor on the script's `IGNORE` list.
 
 ## The receipt
 
@@ -58,6 +64,12 @@ It runs in three places:
 - **Dependency bumps do not change the hash.** `package-lock.json` and the build config are not hashed. A
   dependency bump in the embedding or tokenizer path can change recall without changing the memory hash.
   Run the gate by hand after such a bump.
+- **A change in an excluded module does not change the hash.** The modules on `EXCLUDE` in
+  `scripts/memory-gate-hash.mjs` are not hashed, and the walk stops at them, so a change in one of them, or
+  in a file only they import, leaves the hash as it was. Today there are two: the GitHub app-sharing host
+  and the pinned-binary downloader. Each is listed with the call-site check that shows it cannot shape a
+  hook turn. Measured on 0.41.23, the walk covers 468 files. Adding an entry needs the same check. When in
+  doubt, a module stays hashed, because an extra exam run is cheaper than an unmeasured regression.
 - For the installed build used as the reference, the guards against a replay touching the machine are the
   hook's own kill switches and a re-read of the entry file's sha before every run. The recording `npm` that
   the harness puts on PATH only sees an upgrade that runs plain `npm` from PATH.

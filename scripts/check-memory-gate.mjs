@@ -20,14 +20,17 @@
  * The one way past it is a waiver: DREAMCONTEXT_MEMORY_GATE_WAIVER holding the owner's own words. It is
  * printed as a red line. Locally it also needs a typed `yes` in an interactive terminal (prepublishOnly
  * runs in his own terminal, since `npm publish` is his step); with no terminal it is refused. In a
- * GitHub workflow (GITHUB_ACTIONS=true) it arrives from a dispatch input mapped through `env:` and is
- * accepted as given, printed in the log. A waiver needs his word (eval/memory-gate/README.md).
+ * genuine GitHub workflow run (isGenuineCi: GITHUB_ACTIONS=true plus the runner's GITHUB_RUN_ID,
+ * GITHUB_WORKFLOW and RUNNER_OS; under prepublishOnly only if a workflow here runs `npm publish`) it
+ * arrives from a dispatch input mapped through `env:` and is accepted as given, printed in the log.
+ * A waiver needs his word (eval/memory-gate/README.md).
  *
  * Exports (for tests/unit/memory-gate-check.test.ts): the mirrored key sets and patterns,
- * validateReceipt, sanitizeWaiver, checkMemoryGate. Plain node, no dependencies.
+ * validateReceipt, sanitizeWaiver, isGenuineCi, workflowsPublishToNpm, checkMemoryGate. Plain node, no
+ * dependencies.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -115,6 +118,30 @@ export function sanitizeWaiver(raw) {
 
 const RED = (s) => `\x1b[31m${s}\x1b[0m`;
 
+/** A workflow of this repo that runs `npm publish` (only then can prepublishOnly run inside CI at all). */
+export function workflowsPublishToNpm(root) {
+  const dir = join(root, '.github', 'workflows');
+  let names = [];
+  try { names = readdirSync(dir).filter((n) => /\.ya?ml$/.test(n)); } catch { return false; }
+  return names.some((n) => {
+    try { return /\bnpm\s+publish\b/.test(readFileSync(join(dir, n), 'utf-8')); } catch { return false; }
+  });
+}
+
+/**
+ * THE one test for a non-interactive waiver: honoured only inside a genuine GitHub Actions run.
+ * GITHUB_ACTIONS alone is one variable anyone can set in a shell, so the runner's own run id,
+ * workflow name and runner OS must be there too. And under npm's prepublishOnly, which on this
+ * repo only ever runs in the owner's terminal, it is never honoured unless some workflow here
+ * really runs `npm publish`. Every non-interactive branch of the waiver goes through this.
+ */
+export function isGenuineCi(env, root) {
+  const has = (k) => typeof env[k] === 'string' && env[k].trim() !== '';
+  if (env.GITHUB_ACTIONS !== 'true' || !has('GITHUB_RUN_ID') || !has('GITHUB_WORKFLOW') || !has('RUNNER_OS')) return false;
+  if (env.npm_lifecycle_event === 'prepublishOnly' && !workflowsPublishToNpm(root)) return false;
+  return true;
+}
+
 /** The store's root, as lib.realHome finds it (MEMORY_EVAL_HOME moves it, for tests). */
 export const storeDirOf = (env, home) => join(home ?? env.MEMORY_EVAL_HOME ?? homedir(), '.dreamcontext', 'eval-frozen', STORE_EPOCH);
 
@@ -177,7 +204,7 @@ export async function checkMemoryGate(o = {}) {
   if (!waiver) return { code: 1, lines, waived: false };
 
   say(RED(`MEMORY GATE WAIVED by the owner's words: "${waiver}"`));
-  if (env.GITHUB_ACTIONS === 'true') {
+  if (isGenuineCi(env, root)) {
     say('::warning::The memory gate was waived for this run (the waiver text is in the log above).');
     return { code: 0, lines, waived: true };
   }
