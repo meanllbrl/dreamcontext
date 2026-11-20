@@ -50,16 +50,16 @@ describe('v3 Turkish stemming: two-hop suffix folding', () => {
     // seviye-ler-i: folds to the SAME stem as the bare form (final-e fold is
     // applied symmetrically after a TR strip, so index and query stay aligned).
     expect(stemToken('seviyeleri')).toBe(stemToken('seviye'));
-    expect(stemToken('açıkları')).toBe('açık');        // açık-lar-ı
+    expect(stemToken('açıkları')).toBe('acik');        // açık-lar-ı, folded to ascii (step I3)
     expect(stemToken('oturumdaki')).toBe('oturum');    // -daki relative
     expect(stemToken('kutusunun')).toBe('kutu');       // kutu-su-nun compound
-    expect(stemToken('başında')).toBe('baş');          // -ında locative
+    expect(stemToken('başında')).toBe('bas');          // -ında locative, folded
   });
 
   it('keeps short tokens and unsuffixed words intact', () => {
     expect(stemToken('veri')).toBe('veri');
     expect(stemToken('uyku')).toBe('uyku');
-    expect(stemToken('baş')).toBe('baş');
+    expect(stemToken('baş')).toBe('bas');
   });
 
   it('never double-mangles plain English tokens (second hop gated on first)', () => {
@@ -87,8 +87,8 @@ describe('v3 Turkish question/filler stopwords', () => {
     const toks = tokenize('dashboard sunucusu güvenlik açıkları nelerdi');
     expect(toks).not.toContain('nelerdi');
     expect(toks).toContain('sunucu');
-    expect(toks).toContain('güvenlik');
-    expect(toks).toContain('açık');
+    expect(toks).toContain('guvenlik');
+    expect(toks).toContain('acik');
   });
 
   it('drops nasıl / hangi / şey across inflections listed', () => {

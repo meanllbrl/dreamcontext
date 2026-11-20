@@ -69,7 +69,7 @@
       }
     },
     {
-      "since": "I3",
+      "since": null,
       "topic": null,
       "stubPick": ["knowledge/gift-wrap.md"],
       "case": {
