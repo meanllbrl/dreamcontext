@@ -455,16 +455,19 @@ const PHONE_SHAPE_RE = /(?<![\w+])(?:(?:\+|00)\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.
 export const PHONE_TOKEN_DIGITS = 10;
 /** The most digits a phone number has (E.164 is 15 with the country code; written ones stop at 14 here). */
 const PHONE_MAX_DIGITS = 14;
+/** A national mobile written without spaces, trunk 0 included (`05321234567`): a phone number with no group. */
+const UNGROUPED_MOBILE_RE = /^05\d{9}$/;
 
 /**
  * A candidate from PHONE_SHAPE_RE is a phone number: 10 to 14 digits, and written in groups unless it
- * starts with `+` (`+905551234567` is one, `5000000000` or an order id `0012345678901` is not).
- * So `+150 ms`, `+200 users`, a date or a version is never one.
+ * starts with `+` or is a national mobile with its trunk 0 (`+905551234567` and `05321234567` are
+ * one; a bare `5000000000` or an order id `0012345678901` is not). So `+150 ms`, `+200 users`, a
+ * date or a version is never one.
  */
 export function isPhoneNumber(candidate: string): boolean {
   const digits = candidate.replace(/\D/g, '').length;
   if (digits < PHONE_TOKEN_DIGITS || digits > PHONE_MAX_DIGITS) return false;
-  return candidate.startsWith('+') || /[\s.()-]/.test(candidate);
+  return candidate.startsWith('+') || /[\s.()-]/.test(candidate) || UNGROUPED_MOBILE_RE.test(candidate);
 }
 
 /** The turn holds a phone number (the shape the tokenizer folds into one token). */
@@ -1141,9 +1144,13 @@ const GENERIC_SKILL_WORDS = new Set(['manager', 'maker', 'generator', 'helper', 
 const PHONE_SKILL_RE = /\b(?:tele)?phones?\b|\btelefon|\bnumara|\bnumbers?\b|\bwhatsapp/i;
 /** A request for a video (any inflection: "video", "videoya", "a reel"). */
 const VIDEO_TURN_RE = /\bvideo|\breels?\b/i;
-/** A skill that MAKES videos: video or reel in its name, or in its description beside a making word. */
-const VIDEO_SKILL_NAME_RE = /video|(?:^|[^a-z])reels?(?![a-z])/i;
-const VIDEO_SKILL_DESC_RE = /\bvideo|\breel/i;
+/**
+ * A skill that MAKES videos: video or reel in its name, or in its description beside a making word.
+ * Each starts a word (`promo-video`, `videomaker`, `tanitim-videosu`); reel is a whole word, so
+ * `freelance-invoices` is none.
+ */
+const VIDEO_SKILL_NAME_RE = /(?:^|[^a-z])(?:video|reels?(?![a-z]))/i;
+const VIDEO_SKILL_DESC_RE = /\bvideo|\breels?\b/i;
 const MAKING_RE = /produc|üret|render|\bmake|\byap|promo|tanıtım|reklam|\bedit/i;
 
 /** The words a skill's author wrote as its triggers: tags, and the text after "Triggers:" / "Tetikleyici:". */
@@ -1417,6 +1424,8 @@ export function corpusBuildFingerprint(): string {
     TR_SUFFIXES.join(','),
     JSON.stringify(FIELD_WEIGHTS),
     PHONE_SHAPE_RE.source,
+    UNGROUPED_MOBILE_RE.source,
+    `phone digits ${PHONE_TOKEN_DIGITS}-${PHONE_MAX_DIGITS}`,
   ];
   const sources: Array<(...args: never[]) => unknown> = [
     stemEn, stemTrOnce, stemTr, stemToken, tokenize, foldAscii, phoneTokens, isPhoneNumber, buildFields, parseLinks, tagIndexValue,

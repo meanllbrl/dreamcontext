@@ -276,13 +276,13 @@ describe('(a) a project skill is named only on a strong, specific match', () => 
     for (const q of ['the page is +150 ms slower now', 'the diff is +1445/-112 lines', 'we got +200 users this week', 'id 5000000000 is stuck', 'parcel 0012345678901 is stuck']) {
       expect(namedProjectSkills(q, docs, OWNED), q).toEqual([]);
     }
-    for (const q of ['+44 20 7946 0000 can you check', '020 7946 0000 can you check', '555 000 00 00 kontrol et', '+905550000000 kontrol et']) {
+    for (const q of ['+44 20 7946 0000 can you check', '020 7946 0000 can you check', '555 000 00 00 kontrol et', '+905550000000 kontrol et', '05550000000 kontrol et']) {
       expect(namedProjectSkills(q, docs, OWNED).map((n) => n.name), q).toEqual(['customer-chat']);
     }
   });
 
   it('"reel" inside a longer slug word is no video skill (freelance-invoices)', () => {
-    const docs = loadSkillDocs(skillDir(dir, [...ACME_SKILLS, ['freelance-invoices', 'Acme invoices for outside contractors.']]));
+    const docs = loadSkillDocs(skillDir(dir, [...ACME_SKILLS, ['freelance-invoices', 'Acme invoices for outside contractors.'], ['xvideos-filter', 'Acme content filter lists.']]));
     expect(namedProjectSkills('is this tested, shall we move to the video', docs, OWNED).map((n) => n.name)).toEqual(['promo-reel']);
   });
 

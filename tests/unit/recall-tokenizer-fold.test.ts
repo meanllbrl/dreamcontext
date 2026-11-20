@@ -57,6 +57,10 @@ describe('a phone number is one token in its digit form', () => {
       expect(phoneTokens(s), s).toBe(s);
     }
     expect(isPhoneNumber('+905550000000')).toBe(true);
+    // A national mobile written without spaces is one, and the same token as its grouped form.
+    expect(isPhoneNumber('05550000000')).toBe(true);
+    expect(tokenize('05550000000')).toEqual(tokenize('0555 000 00 00'));
+    expect(isPhoneNumber('5000000000')).toBe(false);
     expect(isPhoneNumber('0012345678901')).toBe(false);
     expect(isPhoneNumber('+150')).toBe(false);
   });
