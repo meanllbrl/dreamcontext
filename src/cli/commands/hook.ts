@@ -30,7 +30,7 @@ import {
   markSessionRecall, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
 } from '../../lib/hook-delivery.js';
-import { judgedRecall, type JudgedHit, type JudgedRecall } from '../../lib/recall-judged.js';
+import { isRecallNoise, judgedRecall, type JudgedHit, type JudgedRecall } from '../../lib/recall-judged.js';
 import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
 import { callDir as judgeCallDir, type RunJudgeOpts } from '../../lib/recall-judge.js';
 import type { SleepState, Bookmark, SessionRecord } from './sleep.js';
@@ -877,6 +877,35 @@ export function renderJudgedBlock(hits: readonly JudgedHit[], label: string): st
     const at = h.section.heading ? `§ ${capLine(h.section.heading, 80)}: ` : '';
     const text = h.section.text.slice(0, 200);
     if (text) lines.push(`    > ${at}${text}${h.section.text.length > 200 ? '…' : ''}`);
+  }
+  return lines;
+}
+
+/**
+ * The judge outcomes that delivered nothing it decided on, where a strong keyword match still prints
+ * unjudged (plan hafiza-en-iyi step I2): it picked nothing, or it was late, failed this once or answered
+ * badly. Not `nothing_new` (every strong file is already here or was passed over) or `no_candidates`.
+ */
+export const UNJUDGED_OUTCOMES: ReadonlySet<JudgedRecall['outcome']> = new Set(['picked', 'judge_timeout', 'judge_no_time', 'judge_failed', 'judge_unusable']);
+
+/**
+ * The files a turn matches strongly on its words plus what it points at (`strongRecallHit`, the same rule
+ * the model-free gate uses), minus what this context already holds and the brain's bookkeeping
+ * (`isRecallNoise`). What prints when the judge delivered nothing: a lexically obvious file is not lost
+ * to a silent or late judge.
+ */
+export function unjudgedStrongHits(search: string, corpus: CorpusDoc[], inContext: ReadonlySet<string>): RecallHit[] {
+  const terms = queryTermCount(search);
+  return bm25Search(search, corpus, RECALL_INJECT_TOP_K, { collapseFamilies: true })
+    .filter((h) => strongRecallHit(h, terms) && !inContext.has(docKey(h.doc)) && !isRecallNoise(h.doc));
+}
+
+/** The unjudged block: one line per file, under a header that says nothing judged them. */
+export function renderUnjudgedBlock(hits: readonly RecallHit[]): string[] {
+  const lines: string[] = ['', `— Memory recall (not judged: keyword matches only, ${hits.length}; open one only if it fits this turn) —`];
+  for (const h of hits) {
+    const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.body)})`;
+    lines.push(`  [${h.doc.type}] ${h.doc.relPath}${size}`);
   }
   return lines;
 }
@@ -3890,18 +3919,26 @@ export function registerHookCommand(program: Command): void {
                   console.error(JSON.stringify({ judged: r.outcome, channel: r.channel, shown: r.shown.length, picked: r.hits.length, searchMs: r.searchMs, judgeMs: r.judgeMs, usd: r.usd }));
                 }
                 if (process.env.DREAMCONTEXT_DEBUG && r.cause) console.error(`[recall] judge: ${r.outcome} (${r.cause})`);
-                if (r.hits.length > 0) {
-                  emitPromptBlock('recall', renderJudgedBlock(r.hits, judged.label).join('\n'));
-                  hadRecallHits = true;
-                }
-                // Passed over only when the judge decided: a failed or late judge looked at nothing.
-                markSessionRecall(recallSid, r.hits.map((h) => docKey(h.doc)), r.outcome === 'picked' ? r.shown : []);
                 // A judge that was late or answered badly this once: JUDGE_FALLBACK (nothing extra). A judge
                 // that cannot run at all (no claude, signed out, out of quota) makes this a no-model machine:
                 // the model-free rule answers, as it does for every user without a model.
                 const failed = r.outcome === 'judge_failed' || r.outcome === 'judge_timeout' || r.outcome === 'judge_unusable' || r.outcome === 'judge_no_time';
                 const lasting = r.outcome === 'judge_failed' && /not found|not signed in|rate limited|could not start/.test(r.cause ?? '');
-                if (failed && (JUDGE_FALLBACK === 'search' || lasting)) judged = null;
+                // Nothing judged arrives (it picked nothing, or was late or failed this once): a file the turn
+                // matches strongly still prints, one line each, marked as not judged (step I2).
+                const unjudged = r.hits.length === 0 && UNJUDGED_OUTCOMES.has(r.outcome) && !lasting
+                  ? unjudgedStrongHits(prompt, buildCorpusCached(root), seen.inContext) : [];
+                if (r.hits.length > 0) {
+                  emitPromptBlock('recall', renderJudgedBlock(r.hits, judged.label).join('\n'));
+                  hadRecallHits = true;
+                } else if (unjudged.length > 0) {
+                  emitPromptBlock('recall', renderUnjudgedBlock(unjudged).join('\n'));
+                  hadRecallHits = true;
+                }
+                // Passed over only when the judge decided: a failed or late judge looked at nothing.
+                const unjudgedKeys = unjudged.map((h) => docKey(h.doc));
+                markSessionRecall(recallSid, [...r.hits.map((h) => docKey(h.doc)), ...unjudgedKeys], r.outcome === 'picked' ? r.shown.filter((k) => !unjudgedKeys.includes(k)) : []);
+                if (unjudged.length === 0 && failed && (JUDGE_FALLBACK === 'search' || lasting)) judged = null;
               }
               if (judged === null) {
                 const picked = await selectPromptRecall(prompt, root, recallMode);
