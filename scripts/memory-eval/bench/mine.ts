@@ -26,7 +26,7 @@ import { basename, dirname, join, sep } from 'node:path';
 import { Args, isMain, mkdir0700, readJsonl, realHome, sha256, write0600 } from '../lib.js';
 import { relOfKey, walkFiles } from '../turn-clone.js';
 import {
-  agentSearches, brainRel, liveDelivered, linesOfFile, readsOf, replyOf, sessionStartOf, sessionTurns, skillCalls, skillIncident, slashCommandsIn, windowOf,
+  actionsOf, agentSearches, brainRel, briefOf, liveDelivered, linesOfFile, readsOf, replyOf, sessionStartOf, sessionTurns, skillCalls, skillIncident, slashCommandsIn, windowOf,
   type BrainPlace, type SessionTurn, type TLine,
 } from './evidence.js';
 import { isCardAnswer, isFiller, isMachineRaw, isPhoneTurn, ownerText } from './kinds.js';
@@ -70,6 +70,10 @@ export interface Draft {
   evidence: Evidence[];
   /** The agent's final reply before his next turn (the labeller's hindsight). */
   reply: string;
+  /** What the agent did before his next turn, one tool call per line (evidence.actionsOf); '' when unknown. */
+  actions: string;
+  /** The brief the turn points at ("Read and follow <path>"), read from the live brain; null when none. */
+  brief: string | null;
   /** His next turn's words (an incident's correction). */
   next: string | null;
   /** An owner correction to turn into expect entries (hindsight.ts --correct). */
@@ -224,7 +228,7 @@ export function mineSession(s: SessionInput, ctx: MineContext): Draft[] {
     out.push({
       id: draftId(s.host, s.session, t.index), vault: s.vault, host: s.host, surface, at: t.at, session: s.session, turnIndex: t.index,
       raw: t.raw, prior: t.prior, env: envOf(s.host, surface), images: t.images, sessionStartedAt: startedAt, place: s.place,
-      candidates: [...cands.values()], files: [], skills, rules: [], silence, evidence, reply: replyOf(w), next: nextOwn,
+      candidates: [...cands.values()], files: [], skills, rules: [], silence, evidence, reply: replyOf(w), actions: actionsOf(w), brief: briefOf(t.raw, ctx.places, s.cwd ?? undefined), next: nextOwn,
       correction: null, half: null, legacyId: null,
     });
   }
@@ -241,7 +245,7 @@ export function bareDraft(s: SessionInput, turns: readonly SessionTurn[], i: num
   return {
     id: draftId(s.host, s.session, t.index), vault: s.vault, host: s.host, surface, at: t.at, session: s.session, turnIndex: t.index,
     raw: t.raw, prior: t.prior, env: envOf(s.host, surface), images: t.images, sessionStartedAt: sessionStartOf(s.lines), place: s.place,
-    candidates: [], files: [], skills: [], rules: [], silence: false, evidence: [], reply: replyOf(w),
+    candidates: [], files: [], skills: [], rules: [], silence: false, evidence: [], reply: replyOf(w), actions: actionsOf(w), brief: briefOf(t.raw, ctx.places, s.cwd ?? undefined),
     next: next && !isMachineRaw(next.raw) ? ownerText(next.raw) : null, correction: null, half: null, legacyId: null,
   };
 }
@@ -438,7 +442,7 @@ export function legacyDrafts(cases: readonly LegacyExtract[], relOf: (vault: str
     out.push({
       id: `legacy-${e.id}`, vault, host: 'claude', surface, at: new Date(e.at).toISOString(), session: e.session, turnIndex: e.prior.length,
       raw: e.raw, prior: e.prior, env: envOf('claude', surface), images: false, sessionStartedAt: e.prior[0]?.at ?? null, place: { via: 'vault', repo: null },
-      candidates: [], files, skills: [], rules: [], silence: e.nothingFits === true, evidence: legacyEvidence, reply: '', next: null,
+      candidates: [], files, skills: [], rules: [], silence: e.nothingFits === true, evidence: legacyEvidence, reply: '', actions: '', brief: null, next: null,
       correction: null, half: e.half === 'sealed' ? 'held' : 'train', legacyId: e.id,
     });
   }
@@ -589,7 +593,7 @@ export function mineAll(o: { store: string; home?: string; doc?: DocCases; legac
       l.evidence.push(...hit.evidence.filter((e) => e.source === 'incident'));
       if (hit.correction) l.correction = hit.correction;
       l.files.push(...hit.files.filter((f) => !l.files.some((x) => x.vault === f.vault && x.rel === f.rel)));
-      l.reply = hit.reply; l.next = hit.next; l.place = hit.place; l.sessionStartedAt = hit.sessionStartedAt;
+      l.reply = hit.reply; l.actions = hit.actions; l.brief = hit.brief; l.next = hit.next; l.place = hit.place; l.sessionStartedAt = hit.sessionStartedAt;
       kept.delete(hit.id);
     }
     for (const d of kept.values()) emit(d);

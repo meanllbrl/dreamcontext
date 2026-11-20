@@ -305,6 +305,63 @@ export function windowOf(lines: readonly TLine[], from: number, to: number, extr
 
 export const replyOf = (w: Window): string => w.texts.at(-1) ?? '';
 
+/** Cap of the agent-actions list a grader sees (D4: what the agent ended up doing, beside its reply). */
+export const ACTIONS_MAX = 3000;
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+
+/**
+ * What the agent did in the window, one line per tool call, in order: `Read <path>`, `Skill <name>`,
+ * `Bash <first 120 chars>`, `Edit|Write <path>`, else the tool's name. Capped at ACTIONS_MAX (whole lines).
+ */
+export function actionsOf(w: Window, max = ACTIONS_MAX): string {
+  const out: string[] = [];
+  let len = 0;
+  for (const t of w.tools) {
+    const fp = typeof t.input.file_path === 'string' ? t.input.file_path : '';
+    let line: string;
+    if (t.name === 'Read') line = `Read ${fp}`;
+    else if (t.name === 'Skill') line = `Skill ${String(t.input.skill ?? t.input.name ?? t.input.command ?? '')}`;
+    else if (t.name === 'Bash') line = `Bash ${commandText(String(t.input.command ?? '')).replace(/\s+/g, ' ').slice(0, 120)}`;
+    else if (EDIT_TOOLS.has(t.name)) line = `${t.name} ${fp}`;
+    else line = t.name;
+    if (len + line.length + 1 > max) { out.push(`… ${w.tools.length - out.length} more`); break; }
+    out.push(line);
+    len += line.length + 1;
+  }
+  return out.join('\n');
+}
+
+// ─── a brief the turn points at ─────────────────────────────────────────────
+
+/** Cap of a brief's text a grader sees. */
+export const BRIEF_MAX = 6000;
+/** "Read and follow <path>" (the Super's child brief), or any `…/_dream_context/…brief.md` path in the turn. */
+const BRIEF_RE = /(?:Read and follow\s+(\S+\.md))|((?:\/|~\/)\S*_dream_context\/\S*brief\.md)/i;
+
+/** The path of the brief a turn points at, or null. */
+export function briefPathOf(raw: string): string | null {
+  const m = BRIEF_RE.exec(raw);
+  const p = m ? (m[1] ?? m[2] ?? null) : null;
+  return p ? p.replace(/[`'".,;:)]+$/, '') : null;
+}
+
+/**
+ * The brief's text (capped) for a turn that points at one under a registered brain, or null. Briefs sit
+ * in the brain's tmp/, which no snapshot keeps, so the text is read from the live brain (read only):
+ * it may have changed after the turn, which the caller states.
+ */
+export function briefOf(raw: string, places: readonly BrainPlace[], cwd?: string, read: (p: string) => string | null = (p) => { try { return readFileSync(p, 'utf-8'); } catch { return null; } }): string | null {
+  const p = briefPathOf(raw);
+  if (!p) return null;
+  const abs = isAbsolute(p) ? p : cwd ? resolve(cwd, p) : null;
+  if (!abs) return null;
+  const n = normalize(abs);
+  const inBrain = places.some((pl) => [pl.brain, ...(pl.aliases ?? [])].some((b) => n.startsWith(b.endsWith(sep) ? b : `${b}${sep}`)));
+  if (!inBrain && !/\/_dream_context\//.test(n)) return null;
+  const text = read(n);
+  return text === null ? null : text.length > BRIEF_MAX ? `${text.slice(0, BRIEF_MAX)}…` : text;
+}
+
 /** The skills the agent loaded in the window (`Skill` tool calls). */
 export function skillCalls(w: Window): string[] {
   const out = new Set<string>();

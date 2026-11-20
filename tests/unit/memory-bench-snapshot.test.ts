@@ -49,7 +49,7 @@ function draft(over: Partial<Draft> = {}): Draft {
   return {
     id: 'claude-acme-1', vault: 'acme-shop', host: 'claude', surface: 'owner', at: '2026-06-01T00:00:00.000Z', session: 's1', turnIndex: 1,
     raw: 'how does the checkout flow work?', prior: [], env: 'owner', images: false, sessionStartedAt: null, place: { via: 'vault', repo: null },
-    candidates: [], files: [], skills: [], rules: [], silence: false, evidence: [{ source: 'trace', kind: 'read', ref: 'x' }], reply: '', next: null,
+    candidates: [], files: [], skills: [], rules: [], silence: false, evidence: [{ source: 'trace', kind: 'read', ref: 'x' }], reply: '', actions: '', brief: null, next: null,
     correction: null, half: null, legacyId: null, ...over,
   };
 }
