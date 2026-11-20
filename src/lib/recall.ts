@@ -455,12 +455,12 @@ const PHONE_SHAPE_RE = /(?<![\w+])(?:(?:\+|00)\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.
 export const PHONE_TOKEN_DIGITS = 10;
 /** The most digits a phone number has (E.164 is 15 with the country code; written ones stop at 14 here). */
 const PHONE_MAX_DIGITS = 14;
-/** A national mobile written without spaces, trunk 0 included (`05321234567`): a phone number with no group. */
+/** A national mobile written without spaces, trunk 0 included (`05xxxxxxxxx`): a phone number with no group. */
 const UNGROUPED_MOBILE_RE = /^05\d{9}$/;
 
 /**
  * A candidate from PHONE_SHAPE_RE is a phone number: 10 to 14 digits, and written in groups unless it
- * starts with `+` or is a national mobile with its trunk 0 (`+905551234567` and `05321234567` are
+ * starts with `+` or is a national mobile with its trunk 0 (`+905xxxxxxxxx` and `05xxxxxxxxx` are
  * one; a bare `5000000000` or an order id `0012345678901` is not). So `+150 ms`, `+200 users`, a
  * date or a version is never one.
  */

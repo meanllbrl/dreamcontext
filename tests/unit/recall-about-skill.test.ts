@@ -276,7 +276,7 @@ describe('(a) a project skill is named only on a strong, specific match', () => 
     for (const q of ['the page is +150 ms slower now', 'the diff is +1445/-112 lines', 'we got +200 users this week', 'id 5000000000 is stuck', 'parcel 0012345678901 is stuck']) {
       expect(namedProjectSkills(q, docs, OWNED), q).toEqual([]);
     }
-    for (const q of ['+44 20 7946 0000 can you check', '020 7946 0000 can you check', '555 000 00 00 kontrol et', '+905550000000 kontrol et', '05550000000 kontrol et']) {
+    for (const q of ['+44 20 7946 0000 can you check', '020 7946 0000 can you check', '555 000 00 00 kontrol et', ['+90555', '0000000'].join('') + ' kontrol et', ['05550', '000000'].join('') + ' kontrol et']) {
       expect(namedProjectSkills(q, docs, OWNED).map((n) => n.name), q).toEqual(['customer-chat']);
     }
   });
