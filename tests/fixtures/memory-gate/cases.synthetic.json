@@ -325,7 +325,7 @@
       }
     },
     {
-      "since": "I0",
+      "since": null,
       "topic": null,
       "stubPick": ["knowledge/refund-policy.md"],
       "case": {
@@ -353,7 +353,7 @@
       }
     },
     {
-      "since": "I0",
+      "since": null,
       "topic": "Gift wrap launch for the holiday season",
       "stubPick": ["state/gift-wrap-launch.md"],
       "case": {
@@ -381,7 +381,7 @@
       }
     },
     {
-      "since": "I0",
+      "since": null,
       "topic": "The refund window is 30 days for unopened items",
       "stubPick": ["knowledge/refund-policy.md"],
       "case": {
@@ -409,7 +409,7 @@
       }
     },
     {
-      "since": "I0",
+      "since": null,
       "topic": "gift-wrap-launch",
       "stubPick": ["state/gift-wrap-launch.md"],
       "case": {
@@ -489,6 +489,177 @@
           "never": { "modelCall": false, "peerFiles": true }
         },
         "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": "Gift wrap launch for the holiday season",
+      "stubPick": ["state/gift-wrap-launch.md"],
+      "case": {
+        "id": "gate-agenda-item-no-line",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:50:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000030",
+        "turnIndex": 0,
+        "raw": "[About agenda line item=q7 section=waiting]\n\nis this one done?\n\nYanıtlanan mesaj: \"Gift wrap launch for the holiday season: is the kraft paper stock in?\"",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["agenda", "short", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [
+            {
+              "rel": "state/gift-wrap-launch.md",
+              "vault": "acme-shop",
+              "grade": 2,
+              "source": "incident",
+              "state": "exact",
+              "deliveredLive": null
+            }
+          ],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": {
+            "modelCall": false,
+            "peerFiles": true
+          }
+        },
+        "evidence": [
+          {
+            "source": "incident",
+            "kind": "synthetic",
+            "ref": "fixture"
+          }
+        ],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": "The refund window is 30 days for unopened items",
+      "stubPick": ["knowledge/refund-policy.md"],
+      "case": {
+        "id": "gate-long-quote-reply",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:51:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000031",
+        "turnIndex": 0,
+        "raw": "[Reply to message ref=d4e5f6 from=super]\nquote: \"The refund window is 30 days for unopened items, and that is the line the returns page shows today. Before the holiday rush we also looked at the shipping zones, the wholesale partner list that Kerem Çınar keeps, the gift wrap papers for the holiday orders, the kraft paper stock, the confirmation email line, the note field on the payment step, the courier pickup hours, the warehouse labels, the size chart on the product pages, the newsletter footer, the cookie banner wording, the coupon codes for the January sale, the photo sizes for the catalogue, the order numbers on the packing slips and the colour of the checkout button. None of those changed this week. **Return shipping for damaged parcels**\"\n\nso?",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["quote", "short", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [
+            {
+              "rel": "knowledge/refund-policy.md",
+              "vault": "acme-shop",
+              "grade": 2,
+              "source": "incident",
+              "state": "exact",
+              "deliveredLive": null
+            }
+          ],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": {
+            "modelCall": false,
+            "peerFiles": true
+          }
+        },
+        "evidence": [
+          {
+            "source": "incident",
+            "kind": "synthetic",
+            "ref": "fixture"
+          }
+        ],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": [],
+      "case": {
+        "id": "gate-phone-number-skill",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:52:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000032",
+        "turnIndex": 0,
+        "raw": "+44 20 7946 0000 can you check this one",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["skill", "short", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [],
+          "skills": [
+            {
+              "name": "customer-chat",
+              "source": "incident"
+            }
+          ],
+          "rules": [],
+          "silence": false,
+          "never": {
+            "modelCall": false,
+            "peerFiles": true
+          }
+        },
+        "evidence": [
+          {
+            "source": "incident",
+            "kind": "synthetic",
+            "ref": "fixture"
+          }
+        ],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["core/CHANGELOG.json", "state/.sleep.json"],
+      "case": {
+        "id": "gate-noise-files-never-candidates",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:53:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000033",
+        "turnIndex": 0,
+        "raw": "valentine bundle ribbon colour swap: pink velvet or red satin?",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["silence", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [],
+          "skills": [],
+          "rules": [],
+          "silence": true,
+          "never": {
+            "modelCall": false,
+            "peerFiles": true
+          }
+        },
+        "evidence": [
+          {
+            "source": "incident",
+            "kind": "synthetic",
+            "ref": "fixture"
+          }
+        ],
         "headline": true
       }
     }
