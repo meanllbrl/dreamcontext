@@ -63,6 +63,21 @@ describe('build A (0.41.16)', () => {
     expect(d.files.map((f) => f.rel)).toEqual(['state/acme-checkout.md', 'knowledge/refund-policy.md', 'state/assets/acme-checkout/plan-r2.md']);
   });
 
+  it('a changelog heading at column 0 inside an excerpt does not end the block; after the last file it does', () => {
+    const text = [
+      '— Memory recall (BM25, top 2) —',
+      '  [task] state/acme-checkout.md',
+      '    Why: ### 2026-01-10 - Session Update',
+      '- the address step landed',
+      '### 2026-01-09 - Created',
+      '  [knowledge] knowledge/refund-policy.md',
+      '# Agent Context',
+      '  [task] state/not-in-the-block.md',
+    ].join('\n');
+    const d = ok(parseDelivery(text, [], meta()));
+    expect(d.files.map((f) => f.rel)).toEqual(['state/acme-checkout.md', 'knowledge/refund-policy.md']);
+  });
+
   it('files with their form, patterns, no rules, no skill; judge fields not applicable', () => {
     const d = ok(parseDelivery(out('a'), [], meta()));
     expect(d.recallHeader).toBe('BM25');
