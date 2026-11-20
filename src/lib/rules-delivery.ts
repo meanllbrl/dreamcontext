@@ -18,7 +18,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { promptOwnerText } from './agents/team-roster.js';
+import { cardAnswer, promptOwnerText } from './agents/team-roster.js';
 import { SUPER_EVENT_PREFIXES } from './super/types.js';
 import { foldAscii } from './fold-ascii.js';
 import { loadPatterns, type PatternDoc } from './patterns.js';
@@ -75,11 +75,12 @@ export function jobText(input: DeliverInput): string {
 }
 
 /**
- * Which surface a prompt-hook turn is: `owner` when it carries his words, `finished` for a task
- * notification or a Super event (ended work being reported), `machine` for anything else.
+ * Which surface a prompt-hook turn is: `owner` when it carries his words or is his card answer (a tap
+ * with no note is still his decision), `finished` for a task notification or a Super event (ended
+ * work being reported), `machine` for anything else.
  */
 export function promptSurface(prompt: string): DeliverySurface {
-  if (promptOwnerText(prompt) !== null) return 'owner';
+  if (promptOwnerText(prompt) !== null || cardAnswer(prompt) !== null) return 'owner';
   if (prompt.includes('<task-notification>') || SUPER_EVENT_PREFIXES.some((p) => prompt.startsWith(p))) return 'finished';
   return 'machine';
 }

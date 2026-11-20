@@ -437,7 +437,7 @@
       }
     },
     {
-      "since": "I1",
+      "since": null,
       "topic": "Which paper should holiday gift wrap use?",
       "stubPick": ["knowledge/gift-wrap.md"],
       "case": {
@@ -449,7 +449,7 @@
         "at": "2026-01-12T09:45:00.000Z",
         "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000016",
         "turnIndex": 0,
-        "raw": "[super answer] item=c9 \"Which paper should holiday gift wrap use?\"=\"Recycled kraft\" notes: \"only for the holiday orders\"\nRecord his pick and go on.",
+        "raw": "[super answer] item=q-c9\nUser has answered your questions: \"Which paper should holiday gift wrap use?\"=\"Recycled kraft\" notes: \"only for the holiday orders\". You can now continue with the user's answers in mind.\n<owner-msg ref=\"c9c9c9\"/>",
         "prior": [],
         "env": "cli",
         "kinds": ["card", "owner", "claude", "all"],

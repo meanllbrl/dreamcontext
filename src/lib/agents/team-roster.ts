@@ -327,9 +327,67 @@ export function teamRouteOf(raw: string | undefined): TeamRoute | null {
  *  (context-watch.ts `handoffContinuePrompt`): server-written, never the owner's words. */
 export const HANDOFF_TURN_PREFIX = 'Handoff: ';
 
+/** A card answer's head (super/answer.ts `superAnswerText`, `superUnclearText`, `superAlreadyText`). */
+const CARD_ANSWER_HEAD_RE = /^\[super answer\] item=[A-Za-z0-9_-]{1,64}( unclear| already)?(?=\s|$)/;
+/** One `"<question>"="<pick>"` pair of a card answer, with the note he typed after it. */
+const CARD_PAIR_RE = /("(?:[^"\\\n]|\\.)*")=("(?:[^"\\\n]|\\.)*")(?: notes: ("(?:[^"\\\n]|\\.)*"))?/g;
+/** What he typed on an "Unclear? Ask again" tap (super/answer.ts `unclearMessage`). */
+const CARD_UNCLEAR_SAID_RE = / They wrote: "([^\n]*?)"\. Ask again/;
+
+/** A card answer read as a turn: what he typed, and what the card asked and he picked. */
+export interface CardAnswer {
+  /** The notes he typed (and the words of an "Unclear" tap), one per line; '' when he only tapped. */
+  words: string;
+  /** Each question with its pick (`question → pick`), one per line; '' when there is none. */
+  about: string;
+}
+
+/**
+ * A tapped card answer (`[super answer] item=<id>`, the Super's own `super ask` answered on the Mac,
+ * the phone or Telegram) as a turn, or null for any other prompt. The whole turn used to read as
+ * server text (the `[super ` cut), so a card answer got no recall, no patterns and no skill line.
+ * The note he typed is his words; the question and the option he picked are what the turn is about
+ * (an option label is the asking agent's text, so it reaches the judge fenced, never as his words).
+ * A child's escalated question names no question (`"answer"="<pick>"`): its pick alone is the about.
+ */
+export function cardAnswer(prompt: string): CardAnswer | null {
+  if (typeof prompt !== 'string') return null;
+  const head = CARD_ANSWER_HEAD_RE.exec(prompt);
+  if (!head) return null;
+  // Every string in the answer is JSON-escaped, so it holds no newline of its own; the blocks the
+  // server adds after it (`<owner-msg>`, `<owner-language>`) start a line with `<`.
+  const rest = prompt.slice(head[0].length);
+  const cut = /\n\s*</.exec(rest);
+  const body = cut ? rest.slice(0, cut.index) : rest;
+  const words: string[] = [];
+  const about: string[] = [];
+  const said = (raw: string | undefined): string => {
+    if (!raw) return '';
+    try { const v: unknown = JSON.parse(raw); return typeof v === 'string' ? v.trim() : ''; } catch { return ''; }
+  };
+  if (head[1] === ' unclear') {
+    const m = CARD_UNCLEAR_SAID_RE.exec(body);
+    if (m?.[1].trim()) words.push(m[1].trim());
+  } else if (!head[1]) {
+    for (const m of body.matchAll(CARD_PAIR_RE)) {
+      const q = said(m[1]);
+      const pick = said(m[2]);
+      const note = said(m[3]);
+      const picked = pick && pick !== '(no answer)' ? pick : '';
+      if (q && q !== 'answer') about.push(picked ? `${q} → ${picked}` : q);
+      else if (picked) about.push(picked);
+      if (note) words.push(note);
+    }
+  }
+  return { words: words.join('\n'), about: about.join('\n') };
+}
+
 /** The owner's part of a prompt (before the first server-written block), or null for a server-written turn. */
 function ownerPart(prompt: string): string | null {
   if (SUPER_EVENT_PREFIXES.some((p) => prompt.startsWith(p)) || prompt.startsWith(HANDOFF_TURN_PREFIX)) return null;
+  // A card answer: the notes he typed are his part; the rest of its text is the server's.
+  const card = cardAnswer(prompt);
+  if (card) return card.words;
   let text = prompt;
   const cut = /(^|\n)(<super-|<owner-|\[super )/.exec(text);
   if (cut) text = text.slice(0, cut.index);
@@ -358,6 +416,8 @@ export function ownerWords(prompt: string): string | null {
  * leaves it out, and the recall judge reads it fenced as data (`<about>`, recall-judge.ts).
  */
 export function promptAbout(prompt: string): string | null {
+  const card = cardAnswer(prompt);
+  if (card) return card.about || null;
   const part = ownerPart(prompt);
   if (part === null) return null;
   // A header inside a block a machine wrote (a task notification's result) is not one he pointed at.
