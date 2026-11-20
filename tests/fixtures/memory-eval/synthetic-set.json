@@ -1,0 +1,57 @@
+{
+  "_note": "Synthetic fixture for the memory measurement's set and report tests: a fictional bakery project (Crumbline), no real owner data.",
+  "inputFiles": {
+    "gold/train.jsonl": "{\"id\":\"syn-own-001\",\"labels\":{\"task/oven-timer-alerts\":2}}\n",
+    "gold/train.turns.jsonl": "{\"id\":\"syn-own-001\",\"raw\":\"the oven timer alert, where were we?\"}\n"
+  },
+  "cases": {
+    "syn-own-001": {
+      "id": "syn-own-001", "half": "train", "surface": "owner", "vault": "crumbline", "at": "2026-01-10T09:00:00.000Z",
+      "session": "00000000-0000-4000-8000-000000000001", "raw": "the oven timer alert, where were we?",
+      "prior": [{ "text": "open the oven timer task", "at": "2026-01-10T08:50:00.000Z", "start": true }],
+      "startBeforeTurn": false, "history": [], "queued": 0,
+      "must": {
+        "task/oven-timer-alerts": { "rel": "state/oven-timer-alerts.md", "label": "edited-after" },
+        "feature/kitchen-display": { "rel": "knowledge/features/kitchen-display.md", "label": "commit-version" },
+        "task/flour-supplier-switch": { "rel": null, "label": "missing" },
+        "peer::task/other-vault": { "rel": null, "label": "exact" }
+      },
+      "label": "edited-after", "nothingFits": false,
+      "labelled": { "task/oven-timer-alerts": 2, "feature/kitchen-display": 1, "knowledge/recipe-costing": 0 }
+    },
+    "syn-own-002": {
+      "id": "syn-own-002", "half": "train", "surface": "owner", "vault": "crumbline", "at": "2026-01-11T09:00:00.000Z",
+      "session": "00000000-0000-4000-8000-000000000002", "raw": "tamam",
+      "prior": [], "startBeforeTurn": false, "history": [], "queued": 0,
+      "must": {}, "label": null, "nothingFits": true,
+      "labelled": { "knowledge/recipe-costing": 0 }
+    }
+  },
+  "scenarios": [],
+  "rows": [
+    {
+      "id": "syn-own-001", "build": "base", "commit": "c0ffee", "distSha": "d1", "shape": "claude", "label": "edited-after",
+      "tierLabel": "Hybrid · cloud-index, top 5", "timing": null,
+      "delivered": [
+        { "type": "task", "rel": "state/oven-timer-alerts.md", "title": null, "full": true, "key": "task/oven-timer-alerts" },
+        { "type": "knowledge", "rel": "knowledge/recipe-costing.md", "title": null, "full": true, "key": "knowledge/recipe-costing" },
+        { "type": "task", "rel": "state/archive/sleep-cleanup.md", "title": "sleep-cleanup", "full": false, "key": "task/sleep-cleanup" }
+      ],
+      "blockChars": 900, "promptChars": 1400,
+      "whyLines": ["    Why: <!-- What problem does this solve? -->", "    Why: The oven timer pings the baker 2 minutes early."],
+      "excerptLines": 2, "sleepLines": [], "sessionStartSleepLines": [], "hookMs": 400, "priorRuns": 1, "retries": 0,
+      "problem": null, "turnSha": "a", "startSha": "b"
+    },
+    {
+      "id": "syn-own-002", "build": "base", "commit": "c0ffee", "distSha": "d1", "shape": "claude", "label": null,
+      "tierLabel": "Hybrid · cloud-index, top 5", "timing": null,
+      "delivered": [{ "type": "knowledge", "rel": "knowledge/recipe-costing.md", "title": "recipe-costing", "full": false, "key": "knowledge/recipe-costing" }],
+      "blockChars": 300, "promptChars": 700, "whyLines": [], "excerptLines": 0, "sleepLines": [], "sessionStartSleepLines": [],
+      "hookMs": 900, "priorRuns": 0, "retries": 0, "problem": null, "turnSha": "c", "startSha": "d"
+    }
+  ],
+  "blocks": {
+    "syn-own-001": "Pre-authorized by the user: sub-agents for sleep.\n\n— Memory recall (Hybrid · cloud-index, top 5) —\n  [feature] knowledge/features/sleep-consolidation.md  (9k chars)\n    Why: run a sleep when debt is high\n  [task] state/archive/sleep-cleanup.md — sleep-cleanup  (2k chars)\n\n⛔ Before acting: read the matching sections.\n",
+    "syn-own-002": "Sleep debt is high: consolidate before starting new work.\n"
+  }
+}
