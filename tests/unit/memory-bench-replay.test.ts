@@ -9,7 +9,7 @@
  * only (acme-shop). No model, no network.
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -227,6 +227,33 @@ describe('replay', () => {
     expect(rows).toHaveLength(4);
     expect(new Set(rows.map((r) => r.identity))).toEqual(new Set([buildIdentity(a), buildIdentity(b)]));
     expect(existsSync(lockPath(store))).toBe(false);
+  });
+
+  it('replayRuns journals each row, resumes past the rows it holds, and drops a store clone once its case is done', async () => {
+    const a = fakeBuild('acme13');
+    const journal = join(store, 'results', 'acme-resume', 'rows.partial.jsonl');
+    const o = { live: [], cloudConsent: () => null, models: null, realClaude: fakeClaude, freeBytes: () => 1e12 };
+    // A store clone per case, as turnClone makes them.
+    const made: string[] = [];
+    const storeClone = async (c: Case): Promise<Clone> => {
+      const d = join(store, 'clones', `made-${c.id}`);
+      rmSync(d, { recursive: true, force: true });
+      cpSync(cloneDir, d, { recursive: true });
+      made.push(c.id);
+      return { dir: d, repoDir: null, label: 'exact' };
+    };
+    const cases = [mkCase(), mkCase({ id: 'acme-case-2' })];
+    const first = await replayRuns({ builds: [a], cases: cases.slice(0, 1), runs: 2, guard: guard(), store, parallel: 1, cloneOf: storeClone, dropClones: true, journal, options: o, log: () => {} });
+    expect(first).toHaveLength(2);
+    expect(readFileSync(journal, 'utf-8').trim().split('\n')).toHaveLength(2);
+    expect(existsSync(join(store, 'clones', `made-${cases[0]!.id}`))).toBe(false);
+    // A torn last line (a stop mid-write) is replayed, never trusted.
+    writeFileSync(journal, readFileSync(journal, 'utf-8') + '{"caseId":"acme-case-2"');
+    const again = await replayRuns({ builds: [a], cases, runs: 2, guard: guard(), store, parallel: 1, cloneOf: storeClone, dropClones: true, journal, options: o, log: () => {} });
+    expect(again).toHaveLength(4);
+    expect(made).toEqual([cases[0]!.id, 'acme-case-2']); // the done case is not cloned again
+    expect(new Set(again.map((r) => `${r.caseId}.r${r.run}`))).toEqual(new Set([`${cases[0]!.id}.r0`, `${cases[0]!.id}.r1`, 'acme-case-2.r0', 'acme-case-2.r1']));
+    expect(existsSync(join(store, 'clones', 'made-acme-case-2'))).toBe(false);
   });
 });
 

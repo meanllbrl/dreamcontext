@@ -35,9 +35,9 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, loadavg, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import {
@@ -658,36 +658,91 @@ export interface RunPlan {
   cloneOf?: TurnClone;
   options?: Omit<ReplayOptions, 'guard' | 'store' | 'shape'>;
   log?: (s: string) => void;
+  /**
+   * A JSONL file each row is appended to the moment it lands (0600). Rows already in it are not
+   * replayed again, so a run stopped by a full disk or a crash resumes where it stopped.
+   */
+  journal?: string;
+  /** Delete a case's clone once all its runs are done (default: when the clone is the store's own, i.e. no `cloneOf`; a clone is rebuilt on every replay anyway). */
+  dropClones?: boolean;
+}
+
+/** The key a journal row is known by: one case on one build in one run and shape. */
+const rowKey = (caseId: string, build: string, run: number, shape: string): string => `${caseId}\u0000${build}\u0000${run}\u0000${shape}`;
+
+/** The rows a journal already holds (a torn last line, from a stop mid-write, is dropped). */
+export function readJournal(path: string): ReplayRow[] {
+  let text = '';
+  try { text = readFileSync(path, 'utf-8'); } catch { return []; }
+  const rows: ReplayRow[] = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try { rows.push(JSON.parse(line) as ReplayRow); } catch { /* a torn line: replayed again */ }
+  }
+  return rows;
+}
+
+/** A clone folder is deleted only when it really lies inside the store's clones folder. */
+function dropClone(store: string, clone: Clone): void {
+  const root = join(store, 'clones');
+  const peers = (clone as Clone & { peers?: Array<{ dir: string }> }).peers ?? [];
+  for (const d of [clone.dir, ...peers.map((x) => x.dir)]) {
+    let real: string;
+    try { real = realpathSync(d); } catch { continue; }
+    let rootReal: string;
+    try { rootReal = realpathSync(root); } catch { return; }
+    if (real.startsWith(rootReal + sep) && !lstatSync(d).isSymbolicLink()) rmSync(real, { recursive: true, force: true });
+  }
 }
 
 /**
- * Every case on every build, `runs` times, builds interleaved per case (the order flips per case and per
- * run so drift in Haiku or the machine falls on both), at most `parallel` cases at once, under the
- * replay lock. The clone of a case is made once and copied per replay.
+ * Every case on every build, `runs` times, at most `parallel` cases at once, under the replay lock.
+ * A case runs all its runs in turn, builds interleaved (the order flips per case and per run so drift
+ * in Haiku or the machine falls on both), then its clone is deleted: 503 clones held for hours filled
+ * the disk once (20 Nov, at 470 of 503). Each row lands in `journal` as it is made; rows already there
+ * are skipped, so a stopped run resumes.
  */
 export async function replayRuns(plan: RunPlan): Promise<ReplayRow[]> {
   const store = plan.store ?? storeRoot();
   const release = acquireReplayLock(store);
   const cloneOf = plan.cloneOf ?? await loadTurnClone();
-  const clones = new Map<string, Promise<Clone>>();
-  const cloneFor = (c: Case): Promise<Clone> => { if (!clones.has(c.id)) clones.set(c.id, cloneOf(c)); return clones.get(c.id)!; };
   const log = plan.log ?? ((s: string) => console.log(s));
-  const out: ReplayRow[] = [];
+  const shapeOf = plan.shape ?? 'claude';
+  const prior = plan.journal ? readJournal(plan.journal) : [];
+  const have = new Set(prior.map((r) => rowKey(r.caseId, r.build, r.run, r.shape)));
+  if (prior.length) log(`  resuming: ${prior.length} rows already in ${plan.journal}`);
+  const keep = (row: ReplayRow): void => {
+    if (!plan.journal) return;
+    mkdir0700(dirname(plan.journal));
+    appendFileSync(plan.journal, `${JSON.stringify(row)}\n`, { mode: 0o600 });
+  };
+  const out: ReplayRow[] = [...prior];
   try {
-    for (let r = 0; r < plan.runs; r++) {
-      const t0 = Date.now();
-      let done = 0;
-      const rows = await pool(plan.cases, plan.parallel ?? 4, async (c, i) => {
-        const clone = await cloneFor(c);
-        const order = (i + r) % 2 === 0 ? plan.builds : [...plan.builds].reverse();
-        const mine: ReplayRow[] = [];
-        for (const b of order) mine.push(await replay(b, c, r, clone, { ...(plan.options ?? {}), guard: plan.guard, store, ...(plan.shape ? { shape: plan.shape } : {}) }));
-        done++;
-        if (done % 10 === 0 || done === plan.cases.length) log(`  run ${r}: ${done}/${plan.cases.length} cases (${Math.round((Date.now() - t0) / 1000)} s)`);
-        return mine;
-      });
-      out.push(...rows.flat());
-    }
+    const t0 = Date.now();
+    let done = 0;
+    const rows = await pool(plan.cases, plan.parallel ?? 4, async (c, i) => {
+      const mine: ReplayRow[] = [];
+      const todo = (r: number, b: Build): boolean => !have.has(rowKey(c.id, b.id, r, shapeOf));
+      let clone: Clone | null = null;
+      try {
+        for (let r = 0; r < plan.runs; r++) {
+          const order = (i + r) % 2 === 0 ? plan.builds : [...plan.builds].reverse();
+          for (const b of order) {
+            if (!todo(r, b)) continue;
+            clone ??= await cloneOf(c);
+            const row = await replay(b, c, r, clone, { ...(plan.options ?? {}), guard: plan.guard, store, ...(plan.shape ? { shape: plan.shape } : {}) });
+            keep(row);
+            mine.push(row);
+          }
+        }
+      } finally {
+        if (clone && (plan.dropClones ?? !plan.cloneOf)) dropClone(store, clone);
+      }
+      done++;
+      if (done % 10 === 0 || done === plan.cases.length) log(`  ${done}/${plan.cases.length} cases, all ${plan.runs} runs (${Math.round((Date.now() - t0) / 1000)} s)`);
+      return mine;
+    });
+    out.push(...rows.flat());
   } finally { release(); }
   return out;
 }
@@ -746,7 +801,7 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(s, null, 2));
     return;
   }
-  const rows = await replayRuns(plan);
+  const rows = await replayRuns({ ...plan, journal: join(dir, 'rows.partial.jsonl') });
   writeJsonl(join(dir, 'rows.jsonl'), rows);
   write0600(join(dir, 'meta.json'), JSON.stringify({ builds: builds.map((b) => ({ id: b.id, identity: buildIdentity(b) })), runs, shape: shape ?? 'host', cases: cases.length, at: new Date().toISOString(), spendUsd: guard.runTotal() }, null, 2));
   const problems = rows.filter((r) => r.problem);
