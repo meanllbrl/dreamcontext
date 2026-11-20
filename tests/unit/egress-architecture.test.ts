@@ -31,6 +31,9 @@ const OPENROUTER = 'src/lib/embeddings/openrouter.ts';
 const VOICE_OPENROUTER = 'src/lib/voice/openrouter.ts';
 const AGENT_VOICE = 'src/server/routes/agent-voice.ts';
 const JEV = ['scripts/verify/jev-spike-empty-field.mjs', 'scripts/verify/jev-spike-recall-settings.mjs', 'scripts/verify/jev-walk-funnel.mjs'];
+// The memory exam (plan hafiza-en-iyi): eval-only scripts, never shipped, that copy his recall settings
+// into an isolated scratch home (0600) so a replayed hook keeps its tier and key; they open no network.
+const MEMORY_EVAL = ['scripts/memory-eval/bench/replay.ts', 'scripts/memory-eval/delivery.ts'];
 
 describe('the OpenRouter endpoint', () => {
   it('is named only by the recall client, the voice client and the three jev verify scripts', () => {
@@ -59,11 +62,11 @@ describe('the recall key and the egress minting', () => {
   });
 
   it('touches recall-cloud.json only in the config module', () => {
-    expect(holders(/recall-cloud\.json/)).toEqual(['src/lib/recall-cloud-config.ts']);
+    expect(holders(/recall-cloud\.json/)).toEqual(['src/lib/recall-cloud-config.ts', ...MEMORY_EVAL].sort());
   });
 
-  it('reads a stored OpenRouter key (.openRouterKey) only in the config module, voice, and the jev scripts', () => {
-    expect(holders(/\.openRouterKey/)).toEqual(['src/lib/recall-cloud-config.ts', 'src/lib/voice/config.ts', AGENT_VOICE, ...JEV].sort());
+  it('reads a stored OpenRouter key (.openRouterKey) only in the config module, voice, the jev scripts and the memory exam', () => {
+    expect(holders(/\.openRouterKey/)).toEqual(['src/lib/recall-cloud-config.ts', 'src/lib/voice/config.ts', AGENT_VOICE, ...JEV, 'scripts/memory-eval/delivery.ts'].sort());
   });
 
   it('calls voiceApiKey( only inside voice, its route, the spoken-summary speaker, and the explicit copy in the config module', () => {
