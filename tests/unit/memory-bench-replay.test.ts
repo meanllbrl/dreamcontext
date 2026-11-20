@@ -220,6 +220,18 @@ describe('replay', () => {
     expect(readFileSync(join(repo, '.dreamcontext-link.json'), 'utf-8')).toContain(cloneDir); // the original is untouched
   });
 
+  it('a stand-in repo inside the clone stays inside the brain copy, so the hook walks up to the brain', async () => {
+    const repo = join(cloneDir, 'repos', 'acme-web');
+    mkdirSync(join(repo, '.claude', 'skills', 'checkout'), { recursive: true });
+    writeFileSync(join(repo, '.dreamcontext-link.json'), JSON.stringify({ brain: join(cloneDir, '_dream_context') }));
+    const r = await replay(fakeBuild('acme14'), mkCase(), 0, { dir: cloneDir, repoDir: repo, label: 'exact' }, opts(guard(), { keepCopy: true }));
+    expect(r.problem).toBeNull();
+    const cwd = (JSON.parse(readFileSync(envOut, 'utf-8').split('\n')[0]!) as { cwd: string }).cwd;
+    expect(cwd.endsWith('/brain/repos/acme-web')).toBe(true);
+    expect(existsSync(join(cwd, '..', '..', '_dream_context'))).toBe(true);
+    expect(readFileSync(join(cwd, '.dreamcontext-link.json'), 'utf-8')).not.toContain(cloneDir);
+  });
+
   it('replayRuns interleaves builds and releases the replay lock', async () => {
     const a = fakeBuild('acme11');
     const b = fakeBuild('acme12');

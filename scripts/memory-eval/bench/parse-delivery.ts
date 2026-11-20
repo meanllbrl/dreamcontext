@@ -37,6 +37,8 @@ export interface HookRunMeta {
   stderr?: string;
   /** The turn's topic (an About/Reply/card/task header's subject); null when it has none. */
   topic?: string | null;
+  /** The surface prints no must line (the Super's own chat): empty output is a delivery of nothing, not a problem. */
+  silentOk?: boolean;
 }
 
 const RECALL_HEADER = /^— Memory recall \((.+), top (\d+)\) —$/;
@@ -104,7 +106,7 @@ export function parseDelivery(stdout: string, shimRecords: readonly ShimRecord[]
   if (meta.exit !== 0) return { problem: `hook exit ${meta.exit}${meta.stderr ? `: ${meta.stderr.trim().slice(0, 200)}` : ''}` };
   const text = textOf(stdout, meta.shape);
   if (text === null) return { problem: 'codex output is not the hook JSON' };
-  if (text.trim() === '') return { problem: 'hook printed nothing (every prompt turn prints at least its dispatch line)' };
+  if (text.trim() === '' && !meta.silentOk) return { problem: `hook printed nothing (every prompt turn prints at least its dispatch line)${meta.stderr?.trim() ? `; stderr: ${meta.stderr.trim().slice(-300)}` : ''}` };
 
   const lines = text.split('\n');
   const files: DeliveredFile[] = [];

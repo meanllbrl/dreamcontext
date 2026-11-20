@@ -37,7 +37,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, loadavg, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import {
@@ -517,8 +517,13 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     copyTree(clone.dir, brainCopy);
     let repoCopy: string | null = null;
     if (clone.repoDir) {
-      repoCopy = join(runDir, 'repo');
-      copyTree(clone.repoDir, repoCopy);
+      // The stand-in repo sits inside the clone (turnClone: <clone>/repos/<name>) so the hook walks up from
+      // it to the brain, as it does from a real linked repo under the brain's folder. The brain copy already
+      // holds it at the same place; copying it beside the brain broke that walk (the hook found no brain
+      // and printed nothing on 57 of 87 linked-repo cases, 20 Nov).
+      const rel = relative(clone.dir, clone.repoDir);
+      if (rel && !rel.startsWith('..') && !isAbsolute(rel)) repoCopy = join(brainCopy, rel);
+      else { repoCopy = join(runDir, 'repo'); copyTree(clone.repoDir, repoCopy); }
       relocate(repoCopy, clone.dir, brainCopy);
     }
     const cwd = repoCopy ?? brainCopy;
@@ -534,19 +539,28 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     const shim = setupShim(runDir, build, o);
     let profile: Record<string, string>;
     try { profile = surfaceProfile(c.env || c.surface); } catch (e) { row.problem = `harness: ${(e as Error).message}`; return row; }
+    // The Super's own chat prints no dispatch line (hook.ts superChat): a turn there with nothing to deliver is silent.
+    const silentOk = profile.DREAMCONTEXT_TEAM_ROUTE === 'super';
     const envAt = (at: string): Record<string, string> => hookEnv({
       scratchHome: home, binDir: shim.bin, profile, at,
       extra: { ...keyEnv, [SHIM_CONFIG_ENV]: shim.cfgPath, DREAMCONTEXT_SERVER_PID: String(process.pid), ...(o.extra ?? {}) },
     });
     const timeoutMs = o.timeoutMs ?? HOOK_TIMEOUT_MS;
+    /** With `keepCopy`, every hook run of this replay lands in <run>/trace.jsonl (cwd, in, out, err) for a look. */
+    const trace = (event: string, input: string, r: HookRun): void => {
+      if (!o.keepCopy) return;
+      appendFileSync(join(runDir, 'trace.jsonl'), `${JSON.stringify({ event, cwd, input, code: r.code, ms: Math.round(r.ms), stdout: r.stdout.slice(0, 4000), stderr: r.stderr.slice(0, 2000) })}\n`, { mode: 0o600 });
+    };
     // Every hook start goes through one of these two, and each installs/checks the shim first.
     const start = async (at: string, source: string): Promise<void> => {
       shim.ensure();
-      await runHook(build.dist, 'session-start', { session_id: c.session, source, cwd, hook_event_name: 'SessionStart' }, { cwd, env: envAt(at), shape, timeoutMs });
+      const r = await runHook(build.dist, 'session-start', { session_id: c.session, source, cwd, hook_event_name: 'SessionStart' }, { cwd, env: envAt(at), shape, timeoutMs });
+      trace('session-start', source, r);
     };
     const prompt = (text: string, at: string): Promise<HookRun> => {
       shim.ensure();
-      return runHook(build.dist, 'user-prompt-submit', { session_id: c.session, prompt: text, cwd, hook_event_name: 'UserPromptSubmit' }, { cwd, env: envAt(at), shape, timeoutMs });
+      return runHook(build.dist, 'user-prompt-submit', { session_id: c.session, prompt: text, cwd, hook_event_name: 'UserPromptSubmit' }, { cwd, env: envAt(at), shape, timeoutMs })
+        .then((r) => { trace('user-prompt-submit', text.slice(0, 200), r); return r; });
     };
 
     /** A booked turn: book, open the booking file, run, close it, settle with what the shim recorded. */
@@ -576,7 +590,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
       if (i === 0 || p.start) await start(p.at || c.at, i === 0 ? 'startup' : 'compact');
       if (long) {
         const { run: r, records } = await booked(p.text, p.at || c.at, `p${i}`);
-        const d = parseDelivery(r.stdout, records, { exit: r.code, ms: r.ms, timedOut: r.timedOut, shape, vault: c.vault, stderr: r.stderr, topic: topicOf(p.text) });
+        const d = parseDelivery(r.stdout, records, { exit: r.code, ms: r.ms, timedOut: r.timedOut, shape, vault: c.vault, stderr: r.stderr, topic: topicOf(p.text), silentOk });
         row.prior!.push(isProblem(d) ? null : d);
       } else {
         // Warming: no booking open, so the shim refuses any model call (every build alike, D11).
@@ -588,7 +602,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
 
     const { run: turn, records } = await booked(c.raw, c.at, 't');
     row.shimCalls = records.filter((x) => x.outcome !== 'refused').length;
-    const d = parseDelivery(turn.stdout, records, { exit: turn.code, ms: turn.ms, timedOut: turn.timedOut, shape, vault: c.vault, stderr: turn.stderr, topic });
+    const d = parseDelivery(turn.stdout, records, { exit: turn.code, ms: turn.ms, timedOut: turn.timedOut, shape, vault: c.vault, stderr: turn.stderr, topic, silentOk });
     if (isProblem(d)) row.problem = d.problem; else row.delivered = d;
     row.npmCalls = npmCalls(shim.bin).length;
     if (!isTreeBuild(build)) assertInstalledUnchanged(build);

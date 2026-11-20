@@ -31,6 +31,16 @@ const ok = (r: ReturnType<typeof parseDelivery>): Delivered => {
   return validateDelivered(r);
 };
 
+describe('an empty hook output', () => {
+  it('is a problem on a surface that always prints, a delivery of nothing in the Super chat', () => {
+    const r = parseDelivery('', [], meta());
+    expect(isProblem(r) && r.problem).toMatch(/hook printed nothing/);
+    const d = ok(parseDelivery('', [], meta({ silentOk: true })));
+    expect(d.files).toEqual([]);
+    expect(isProblem(parseDelivery('', [], meta({ silentOk: true, exit: 1 })))).toBe(true);
+  });
+});
+
 describe('build A (0.41.16)', () => {
   it('files with their form, patterns, no rules, no skill; judge fields not applicable', () => {
     const d = ok(parseDelivery(out('a'), [], meta()));
