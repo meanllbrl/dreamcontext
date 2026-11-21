@@ -17,7 +17,7 @@
 //
 // Owner data lives only under the store (D14). Nothing here is imported by `src/`.
 
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { DiskFullError, freeBytes, mkdir0700, realHome } from '../lib.js';
@@ -29,9 +29,28 @@ export const MIN_FREE_BYTES = 1.5e9;
 
 export class RefusedPath extends Error {}
 
-/** The store root, created 0700 on first use. `MEMORY_EVAL_HOME` (lib.realHome) moves it for tests. */
+/** The file at the store root (and its parent) that tells a disk cleanup this is not a cache. */
+export const KEEP_NOTE = 'DO-NOT-DELETE.md';
+export const KEEP_TEXT = [
+  '# Do not delete: this is not a cache',
+  '',
+  'The memory exam of dreamcontext lives here. It holds the ONLY copies of session transcripts',
+  'Claude Code has since expired (30 days), the frozen case set and every measured run. None of it',
+  'can be rebuilt. A disk cleanup deleted bench-202611 on 21 Nov 2026 and lost all of it.',
+  '',
+  'Need disk space? Ask the owner first. Safe to delete inside it: only `scratch/` and `clones/`',
+  '(rebuilt per run).',
+  '',
+].join('\n');
+
+/** The store root, created 0700 on first use, with its keep note. `MEMORY_EVAL_HOME` (lib.realHome) moves it for tests. */
 export function storeRoot(home: string = realHome()): string {
-  return mkdir0700(storeDir(home));
+  const root = mkdir0700(storeDir(home));
+  for (const dir of [root, dirname(root)]) {
+    const note = join(dir, KEEP_NOTE);
+    if (!existsSync(note)) writeFileSync(note, KEEP_TEXT, { mode: 0o644 });
+  }
+  return root;
 }
 
 /** The store root's path, without creating it. */

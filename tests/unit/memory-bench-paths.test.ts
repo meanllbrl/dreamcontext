@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  DiskFullError, MIN_FREE_BYTES, RefusedPath, assertRunnable, ensureFreeSpace, isAllowedWritePlace, livePaths, storeRoot,
+  DiskFullError, KEEP_NOTE, KEEP_TEXT, MIN_FREE_BYTES, RefusedPath, assertRunnable, ensureFreeSpace, isAllowedWritePlace, livePaths, storeRoot,
 } from '../../scripts/memory-eval/bench/paths.js';
 import { cwdOf, preserve, reportLines, vaultOfCwd, worktreeMain, type Manifest } from '../../scripts/memory-eval/bench/preserve.js';
 
@@ -23,6 +23,16 @@ describe('storeRoot', () => {
     const s = storeRoot(root);
     expect(s).toBe(join(root, '.dreamcontext', 'eval-frozen', 'bench-202611'));
     expect(statSync(s).mode & 0o777).toBe(0o700);
+  });
+
+  it('writes the keep note in the store and in eval-frozen, and never rewrites one that is there', () => {
+    const s = storeRoot(root);
+    for (const dir of [s, join(root, '.dreamcontext', 'eval-frozen')]) {
+      expect(readFileSync(join(dir, KEEP_NOTE), 'utf-8')).toBe(KEEP_TEXT);
+    }
+    writeFileSync(join(s, KEEP_NOTE), 'edited by hand');
+    storeRoot(root);
+    expect(readFileSync(join(s, KEEP_NOTE), 'utf-8')).toBe('edited by hand');
   });
 });
 
