@@ -188,6 +188,11 @@ describe('scoring the result dirs', () => {
     expect(worse.comparison.verdicts.find((v) => v.kind === 'all' && v.metric === 'mustArrive')).toMatchObject({ verdict: 'worse', gates: false });
     writeJsonl(join(store, 'results', 'half', 'rows.jsonl'), [row('c1', 'tree-cand', A_ID, 0, hit()), ...['c1', 'c2'].map((c) => row(c, 'installed-0.41.23', B_ID, 0, hit()))]);
     expect(() => compareStep(store, 'half', cases, 'tree-cand')).toThrow(/finish the run first/);
+    // The reference may come from another dir: the candidate alone in one, B's three runs in 'ab'.
+    writeJsonl(join(store, 'results', 'cand-only', 'rows.jsonl'), ['c1', 'c2', 'c3'].map((c) => row(c, 'tree-cand', A_ID, 0, hit())));
+    const two = compareStep(store, 'cand-only,ab', cases, 'tree-cand', 'installed-0.41.23');
+    expect(two.ref.runs).toEqual([0, 1, 2]);
+    expect(two.comparison.pass).toBe(true);
   });
 
   it('a recorded-live row scores under its stand-in build; an unknown identity is refused', () => {

@@ -6,7 +6,7 @@
 //   vite-node scripts/memory-eval/bench/baseline.ts --recorded-live [--name recorded-live]
 //   vite-node scripts/memory-eval/bench/baseline.ts --score <name>[,<name>…]
 //   vite-node scripts/memory-eval/bench/baseline.ts --slice-spread <B run>          B's spread on the gate slice's cases
-//   vite-node scripts/memory-eval/bench/baseline.ts --compare <run> --candidate <id>  a step's keep-or-revert read
+//   vite-node scripts/memory-eval/bench/baseline.ts --compare <run>[,<run>] --candidate <id> [--reference <id>]  a step's keep-or-revert read
 //   vite-node scripts/memory-eval/bench/baseline.ts --fidelity <name> --since <ISO> [--build <build id>] [--live recorded-live]
 //
 // Exports (stable):
@@ -344,11 +344,14 @@ export function sliceSpread(store: string, name: string, cases: readonly Case[])
 }
 
 /**
- * A step's keep-or-revert read: the candidate tree against the reference, both replayed in the same
- * run (interleaved, D10) on the full train half, tolerance = the baseline's full-train spread of B.
+ * A step's keep-or-revert read: the candidate tree against the reference on the full train half,
+ * tolerance = the baseline's full-train spread of B. Interleaved in one run (D10), or the reference's
+ * rows from another result dir of the same day (`names` lists every dir to read).
  */
-export function compareStep(store: string, name: string, cases: readonly Case[], candidateId: string, referenceId?: string): { cand: ScoredBuild; ref: ScoredBuild; comparison: Comparison } {
-  const scored = scoreDirs(store, [name], cases).filter((s) => s.role !== RECORDED_LIVE);
+export function compareStep(store: string, names: string | readonly string[], cases: readonly Case[], candidateId: string, referenceId?: string): { cand: ScoredBuild; ref: ScoredBuild; comparison: Comparison } {
+  const list = typeof names === 'string' ? names.split(',').map((x) => x.trim()).filter(Boolean) : names;
+  const name = list.join('+');
+  const scored = scoreDirs(store, list, cases).filter((s) => s.role !== RECORDED_LIVE);
   const cand = scored.find((s) => s.build.id === candidateId);
   const ref = scored.find((s) => s !== cand && (referenceId ? s.build.id === referenceId : true));
   if (!cand || !ref) throw new Error(`${name}: need the candidate ${candidateId} and a reference${referenceId ? ` ${referenceId}` : ''}; found ${scored.map((s) => s.build.id).join(', ') || 'none'}`);
