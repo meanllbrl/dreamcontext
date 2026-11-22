@@ -1765,8 +1765,24 @@ export function bm25Search(
   const hits = scored.map((s) => s.hit);
   hits.sort((a, b) => b.rankScore - a.rankScore);
   const top = opts.collapseFamilies === true ? collapseTaskFamilies(hits, topK) : hits.slice(0, topK);
-  for (const hit of top) hit.snippet = extractSnippet(hit.doc, queryTerms);
+  for (const hit of top) lazySnippet(hit, queryTerms);
   return top;
+}
+
+/**
+ * The snippet is worked out the first time it is read, then kept. Picking it tokenizes every line of
+ * the doc, and most callers read only a few hits' snippets or none (the judge's shortlist asks 450
+ * hits for their keys): done eagerly it was ~95% of a shortlist on a 2,400-doc brain (7.6 of 7.9 s
+ * per prompt, 22 Nov profile). Same text as before, an own enumerable property, and still writable.
+ */
+function lazySnippet(hit: RecallHit, queryTerms: string[]): void {
+  let v: string | undefined;
+  Object.defineProperty(hit, 'snippet', {
+    enumerable: true,
+    configurable: true,
+    get: () => (v ??= extractSnippet(hit.doc, queryTerms)),
+    set: (x: string) => { v = x; },
+  });
 }
 
 // ─── Task families (audit MM-8) ──────────────────────────────────────────────
