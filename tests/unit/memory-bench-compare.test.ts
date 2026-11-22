@@ -3,7 +3,7 @@
  * C10, D8, D10; criteria 11, 12), on hand-computed score rows: the spread is the largest pairwise
  * difference among runs; "not worse" is paired and spread-aware; judge-free checks allow no difference;
  * a low-sample kind never gates alone; rows of another identity are refused; the three headline
- * sentences follow the rule; the gate slice builder refuses a held case and puts incidents first; the
+ * sentences follow the rule; the gate slice builder refuses a held case, puts owner corrections first and skill incidents first inside their kind; the
  * baseline is train only; the report fills every placeholder and refuses implementation words and em
  * dashes. Fictional cast only.
  */
@@ -183,6 +183,20 @@ describe('gate slice', () => {
     expect(new Set(ids).size).toBe(ids.length);
     // Seeded: the same set gives the same slice.
     expect(buildGateSlice([inc, ...quote, ...agenda], { perCaseMs: 45_000, parallel: 1 })).toEqual(ids);
+  });
+
+  it('skill incidents compete inside their kind: many of them never crowd agenda and quote out', () => {
+    const skillInc = Array.from({ length: 40 }, (_, i) => mkCase(`s${i}`, { kinds: ['skill'], headline: false, evidence: [{ source: 'incident', kind: 'skill-named-next', ref: 'video-edit' }], expect: { files: [], skills: [{ name: 'video-edit', source: 'incident' }], rules: [], silence: false, never: { modelCall: false, peerFiles: true } } }));
+    const skillTrace = Array.from({ length: 5 }, (_, i) => mkCase(`t${i}`, { kinds: ['skill'] }));
+    const agenda = Array.from({ length: 30 }, (_, i) => mkCase(`a${i}`));
+    const quote = Array.from({ length: 30 }, (_, i) => mkCase(`q${i}`, { kinds: ['quote'] }));
+    const ids = buildGateSlice([...skillInc, ...skillTrace, ...agenda, ...quote], { perCaseMs: 45_000, parallel: 1 });
+    expect(ids).toHaveLength(10);
+    expect(ids.filter((x) => x.startsWith('a')).length).toBeGreaterThanOrEqual(2);
+    expect(ids.filter((x) => x.startsWith('q')).length).toBeGreaterThanOrEqual(2);
+    // Inside the skill kind its incidents come before its trace cases.
+    expect(ids.filter((x) => x.startsWith('t'))).toHaveLength(0);
+    expect(ids.filter((x) => x.startsWith('s')).length).toBeGreaterThanOrEqual(2);
   });
 });
 

@@ -4,7 +4,7 @@
 //
 //   vite-node scripts/memory-eval/bench/gate.ts --candidate <tree> [--reference <tree>] [--runs 2]
 //       [--parallel 4] [--cap 6] [--confirm] [--public <path>]
-//   vite-node scripts/memory-eval/bench/gate.ts --freeze-slice [--per-case-ms 8000] [--parallel 4]
+//   vite-node scripts/memory-eval/bench/gate.ts --freeze-slice [--per-case-ms 8000] [--parallel 4] [--budget-min 15]
 //
 // Exports (stable):
 //   buildGateSlice(cases, o)     the slice's case ids: every train incident case, then the train cases of every
@@ -42,6 +42,11 @@ export const receiptPath = (store: string, memoryHash: string): string => join(s
 
 export class HeldCaseRefused extends Error {}
 
+/** An owner correction (a file or rule he had to supply): always in the slice. */
+const isCorrection = (c: Case): boolean =>
+  c.evidence.some((e) => e.source === 'incident' && e.kind !== 'skill-named-next')
+  || c.expect.files.some((f) => f.source === 'incident') || c.expect.rules.some((r) => r.source === 'incident');
+
 const isIncident = (c: Case): boolean =>
   c.evidence.some((e) => e.source === 'incident') || c.expect.files.some((f) => f.source === 'incident')
   || c.expect.skills.some((s) => s.source === 'incident') || c.expect.rules.some((r) => r.source === 'incident');
@@ -56,9 +61,10 @@ export interface SliceOptions {
 }
 
 /**
- * The gate slice (C8): train incident cases first (all of them), then the train headline cases of each
- * gated kind round-robin in a seeded order (case sha), until one interleaved pair of runs (each case on
- * both builds once) fits the budget at `parallel` cases at once. A held case anywhere is refused.
+ * The gate slice (C8): train owner corrections first (all of them), then each gated kind round-robin in
+ * a seeded order (case sha), its incident cases before its headline cases, until one interleaved pair of
+ * runs (each case on both builds once) fits the budget at `parallel` cases at once. A held case anywhere
+ * is refused.
  */
 export function buildGateSlice(cases: readonly Case[], o: SliceOptions = {}): string[] {
   const held = cases.filter((c) => c.half !== 'train');
@@ -68,9 +74,13 @@ export function buildGateSlice(cases: readonly Case[], o: SliceOptions = {}): st
   const order = [...cases].sort((a, b) => a.sha.localeCompare(b.sha));
   const ids: string[] = [];
   const seen = new Set<string>();
-  for (const c of order) if (isIncident(c)) { ids.push(c.id); seen.add(c.id); }
-  const kinds = (o.kinds ?? KIND_NAMES.filter((k) => k !== 'all')).filter((k) => order.some((c) => c.headline && kindsOf(c).includes(k)));
-  const queues = kinds.map((k) => order.filter((c) => c.headline && kindsOf(c).includes(k)));
+  for (const c of order) if (isCorrection(c)) { ids.push(c.id); seen.add(c.id); }
+  // Per gated kind: its incident cases first (a skill the owner typed after the agent missed it), then
+  // its headline cases. Skill incidents were 264 of 468 train cases on bench-202611: taken all first
+  // they alone overran the budget fourfold and left agenda and quote out of the slice.
+  const eligible = (c: Case, k: KindName): boolean => (c.headline || isIncident(c)) && kindsOf(c).includes(k);
+  const kinds = (o.kinds ?? KIND_NAMES.filter((k) => k !== 'all')).filter((k) => order.some((c) => eligible(c, k)));
+  const queues = kinds.map((k) => [...order.filter((c) => eligible(c, k) && isIncident(c)), ...order.filter((c) => eligible(c, k) && !isIncident(c))]);
   let progressed = true;
   while (ids.length < capacity && progressed) {
     progressed = false;
@@ -85,7 +95,16 @@ export function buildGateSlice(cases: readonly Case[], o: SliceOptions = {}): st
   return ids;
 }
 
-export interface GateSliceFile { version: 1; at: string; setSha: string; ids: string[]; perCaseMs: number; parallel: number }
+export interface GateSliceFile {
+  version: 1; at: string; setSha: string; ids: string[]; perCaseMs: number; parallel: number;
+  /** B's run-to-run spread on exactly these cases (baseline.ts --slice-spread); the full-train spread understates a slice's noise. */
+  spread?: Spread; spreadFrom?: string;
+}
+
+export function readGateSliceFile(store: string): GateSliceFile | null {
+  const p = slicePath(store);
+  return existsSync(p) ? (JSON.parse(readFileSync(p, 'utf-8')) as GateSliceFile) : null;
+}
 
 export function setShaOf(store: string): string {
   return sha256File(casesPath(store));
@@ -157,7 +176,9 @@ export async function runGate(o: GateOptions): Promise<GateResult | null> {
   const slice = readGateSlice(store, train);
   const setSha = setShaOf(store);
   if (baseline.setSha !== setSha) log(`note: the baseline was measured on set ${baseline.setSha.slice(0, 12)}, the set is now ${setSha.slice(0, 12)}`);
-  const spread: Spread = baseline.spread;
+  const sliceFile = readGateSliceFile(store);
+  const spread: Spread = sliceFile?.spread ?? baseline.spread;
+  if (sliceFile?.spread) log(`gate: tolerance = B's spread on the slice itself (from ${sliceFile.spreadFrom ?? '?'})`);
   const runs = o.runs ?? 2;
   const turns = slice.reduce((s, c) => s + 1 + (c.kinds.includes('long-session') ? c.prior.length : 0), 0);
 
@@ -231,9 +252,9 @@ async function main(): Promise<void> {
     const train = readCases(store, { half: 'train', caller: 'gate-freeze' });
     const per = a.num('per-case-ms', DEFAULT_PER_CASE_MS);
     const parallel = a.num('parallel', 4);
-    const ids = buildGateSlice(train, { perCaseMs: per, parallel });
+    const ids = buildGateSlice(train, { perCaseMs: per, parallel, budgetMs: a.num('budget-min', GATE_BUDGET_MS / 60_000) * 60_000 });
     const f = freezeGateSlice(store, ids, { perCaseMs: per, parallel });
-    console.log(`gate slice frozen: ${f.ids.length} train cases (${train.filter(isIncident).length} incident) -> ${slicePath(store)}`);
+    console.log(`gate slice frozen: ${f.ids.length} train cases (${ids.filter((id) => isIncident(train.find((c) => c.id === id)!)).length} incident, ${train.filter(isCorrection).length} owner corrections) -> ${slicePath(store)}`);
     return;
   }
   const candidate = a.str('candidate');

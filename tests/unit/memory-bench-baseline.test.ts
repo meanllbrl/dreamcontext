@@ -15,8 +15,9 @@ import { writeJsonl } from '../../scripts/memory-eval/lib.js';
 import { heldReadsPath, sealCase, writeCases, type Case, type Delivered } from '../../scripts/memory-eval/bench/schema.js';
 import type { SessionTurn } from '../../scripts/memory-eval/bench/evidence.js';
 import type { ReplayRow } from '../../scripts/memory-eval/bench/replay.js';
+import { freezeGateSlice, readGateSliceFile } from '../../scripts/memory-eval/bench/gate.js';
 import {
-  RECORDED_LIVE, buildBaseline, buildOfIdentity, fidelity, matchTurn, problemCause, recordedLive, recordedLiveRows, scoreDirs, trainCases,
+  RECORDED_LIVE, buildBaseline, buildOfIdentity, compareStep, fidelity, sliceSpread, matchTurn, problemCause, recordedLive, recordedLiveRows, scoreDirs, trainCases,
 } from '../../scripts/memory-eval/bench/baseline.js';
 
 const V = 'acme-shop';
@@ -156,6 +157,37 @@ describe('scoring the result dirs', () => {
     expect(t).toMatch(/^all\s+A: n=3\*/m);
     expect(t).not.toContain('how does the checkout work');
     expect(t).not.toContain('knowledge/');
+  });
+
+  it('slice spread is B\'s spread on the slice\'s own cases, stored beside the slice', () => {
+    const cases = writeDirs();
+    freezeGateSlice(store, ['c2', 'c3'], { perCaseMs: 8000, parallel: 2 });
+    const r = sliceSpread(store, 'ab', cases);
+    // On c2+c3, B must-arrive per run: 1/2, 1/2, 2/2 -> spread 1/2 (the full train's is 1/3).
+    expect(r.spread.all!.mustArrive).toBeCloseTo(1 / 2);
+    expect(r).toMatchObject({ build: 'installed-0.41.23', runs: 3, cases: 2 });
+    const f = readGateSliceFile(store)!;
+    expect(f.ids).toEqual(['c2', 'c3']);
+    expect(f.spread!.all!.mustArrive).toBeCloseTo(1 / 2);
+    expect(f.spreadFrom).toContain('ab');
+  });
+
+  it('a step compare reads candidate and reference from one run, with the baseline spread', () => {
+    const cases = writeDirs();
+    buildBaseline(store, scoreDirs(store, ['ab'], cases), { spendUsd: 0 });
+    writeJsonl(join(store, 'results', 'step', 'rows.jsonl'), [
+      ...['c1', 'c2', 'c3'].map((c) => row(c, 'tree-cand', A_ID, 0, hit())),
+      ...['c1', 'c2', 'c3'].map((c) => row(c, 'installed-0.41.23', B_ID, 0, c === 'c1' ? hit() : dl())),
+    ]);
+    const better = compareStep(store, 'step', cases, 'tree-cand');
+    expect(better.ref.build.id).toBe('installed-0.41.23');
+    expect(better.comparison.pass).toBe(true);
+    expect(better.comparison.verdicts.find((v) => v.kind === 'all' && v.metric === 'mustArrive')!.verdict).toBe('better');
+    const worse = compareStep(store, 'step', cases, 'installed-0.41.23', 'tree-cand');
+    // Three cases are a low sample: the verdict is reported, it does not gate alone.
+    expect(worse.comparison.verdicts.find((v) => v.kind === 'all' && v.metric === 'mustArrive')).toMatchObject({ verdict: 'worse', gates: false });
+    writeJsonl(join(store, 'results', 'half', 'rows.jsonl'), [row('c1', 'tree-cand', A_ID, 0, hit()), ...['c1', 'c2'].map((c) => row(c, 'installed-0.41.23', B_ID, 0, hit()))]);
+    expect(() => compareStep(store, 'half', cases, 'tree-cand')).toThrow(/finish the run first/);
   });
 
   it('a recorded-live row scores under its stand-in build; an unknown identity is refused', () => {

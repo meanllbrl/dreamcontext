@@ -5,6 +5,8 @@
 //
 //   vite-node scripts/memory-eval/bench/baseline.ts --recorded-live [--name recorded-live]
 //   vite-node scripts/memory-eval/bench/baseline.ts --score <name>[,<name>…]
+//   vite-node scripts/memory-eval/bench/baseline.ts --slice-spread <B run>          B's spread on the gate slice's cases
+//   vite-node scripts/memory-eval/bench/baseline.ts --compare <run> --candidate <id>  a step's keep-or-revert read
 //   vite-node scripts/memory-eval/bench/baseline.ts --fidelity <name> --since <ISO> [--build <build id>] [--live recorded-live]
 //
 // Exports (stable):
@@ -20,13 +22,13 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Args, isMain, ledgerTotal, readJsonl, write0600, writeJsonl } from '../lib.js';
-import { assertIdentity, meanRows, spreadOf, writeBaseline, type BaselineFile, type Spread } from './compare.js';
+import { assertIdentity, compareRuns, meanRows, readBaseline, spreadOf, writeBaseline, type BaselineFile, type Comparison, type Spread } from './compare.js';
 import { linesOfFile, sessionTurns, type SessionTurn } from './evidence.js';
 import { parseDelivery } from './parse-delivery.js';
 import { storeRoot } from './paths.js';
 import { buildIdentity, isProblem, isTreeBuild, readCases, type Build, type Case, type Delivered, type KindName, type ScoreRow } from './schema.js';
 import { rate, scoreBuild } from './score.js';
-import { setShaOf } from './gate.js';
+import { readGateSliceFile, setShaOf, slicePath } from './gate.js';
 import type { ReplayRow } from './replay.js';
 
 export const RECORDED_LIVE = 'recorded-live';
@@ -327,6 +329,33 @@ export function fidelity(cases: readonly Case[], replayRows: readonly ReplayRow[
   };
 }
 
+/**
+ * B's spread on the frozen gate slice's own cases, from a run of B with at least two runs (W3's B3).
+ * The gate compares slice means, whose run-to-run noise is larger than the full train's.
+ */
+export function sliceSpread(store: string, name: string, cases: readonly Case[]): { spread: Spread; build: string; runs: number; cases: number } {
+  const f = readGateSliceFile(store);
+  if (!f) throw new Error(`${slicePath(store)} does not exist: freeze the gate slice first`);
+  const want = new Set(f.ids);
+  const b = scoreDirs(store, [name], cases.filter((c) => want.has(c.id))).find((s) => s.role === 'B');
+  if (!b || b.runs.length < 2) throw new Error(`${name} holds no installed build with two or more runs on the slice`);
+  write0600(slicePath(store), JSON.stringify({ ...f, spread: spreadOf(b.rows), spreadFrom: `${name} (${b.build.id}, ${b.runs.length} runs, ${b.cases} cases)` }, null, 2) + '\n');
+  return { spread: spreadOf(b.rows), build: b.build.id, runs: b.runs.length, cases: b.cases };
+}
+
+/**
+ * A step's keep-or-revert read: the candidate tree against the reference, both replayed in the same
+ * run (interleaved, D10) on the full train half, tolerance = the baseline's full-train spread of B.
+ */
+export function compareStep(store: string, name: string, cases: readonly Case[], candidateId: string, referenceId?: string): { cand: ScoredBuild; ref: ScoredBuild; comparison: Comparison } {
+  const scored = scoreDirs(store, [name], cases).filter((s) => s.role !== RECORDED_LIVE);
+  const cand = scored.find((s) => s.build.id === candidateId);
+  const ref = scored.find((s) => s !== cand && (referenceId ? s.build.id === referenceId : true));
+  if (!cand || !ref) throw new Error(`${name}: need the candidate ${candidateId} and a reference${referenceId ? ` ${referenceId}` : ''}; found ${scored.map((s) => s.build.id).join(', ') || 'none'}`);
+  if (cand.cases !== ref.cases) throw new Error(`${name}: candidate covers ${cand.cases} cases, reference ${ref.cases}: finish the run first`);
+  return { cand, ref, comparison: compareRuns({ build: cand.build, rows: cand.rows }, { build: ref.build, rows: ref.rows }, readBaseline(store).spread) };
+}
+
 // ─── CLI ────────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
@@ -356,6 +385,26 @@ async function main(): Promise<void> {
     console.log(`-> ${join(store, 'baseline.json')}, ${join(store, 'BASELINE.md')}`);
     return;
   }
+  if (a.has('slice-spread')) {
+    const r = sliceSpread(store, a.str('slice-spread'), trainCases(store));
+    console.log(`slice spread from ${r.build}: ${r.runs} runs on ${r.cases} slice cases -> ${slicePath(store)}`);
+    for (const [k, m] of Object.entries(r.spread)) console.log(`  ${k}: must ${pct(m?.mustArrive)} skill ${pct(m?.skillNamed)} zero ${pct(m?.zeroRecall)}`);
+    return;
+  }
+  if (a.has('compare')) {
+    const { cand, ref, comparison } = compareStep(store, a.str('compare'), trainCases(store), a.str('candidate'), a.has('reference') ? a.str('reference') : undefined);
+    const cm = meanRows(cand.rows); const rm = meanRows(ref.rows);
+    console.log(`step ${cand.build.id} (${cand.runs.length} runs) vs ${ref.build.id} (${ref.runs.length} runs) on ${cand.cases} train cases, tolerance = baseline spread`);
+    for (const [kind, c] of cm) {
+      const r = rm.get(kind); if (!r) continue;
+      const v = comparison.verdicts.filter((x) => x.kind === kind && x.verdict !== 'same' && x.verdict !== 'n/a').map((x) => `${x.metric} ${x.verdict}${x.gates ? '' : ' (low sample)'}`);
+      console.log(`  ${kind} n=${c.cases}: must ${pct(r.values.mustArrive)} -> ${pct(c.values.mustArrive)}, skill ${pct(r.values.skillNamed)} -> ${pct(c.values.skillNamed)}, zero ${pct(r.values.zeroRecall)} -> ${pct(c.values.zeroRecall)}${v.length ? `; ${v.join(', ')}` : ''}`);
+    }
+    console.log(`verdict: ${comparison.pass ? 'no gated kind worse' : 'WORSE'}`);
+    for (const f of comparison.failures) console.log(`  worse: ${f}`);
+    if (!comparison.pass) process.exitCode = 1;
+    return;
+  }
   if (a.has('fidelity')) {
     const name = a.str('fidelity');
     const since = a.str('since');
@@ -379,7 +428,7 @@ async function main(): Promise<void> {
     console.log(`-> ${join(store, 'results', 'fidelity.json')}`);
     return;
   }
-  console.error('usage: baseline.ts --recorded-live [--name recorded-live] | --score <name>[,<name>…] | --fidelity <name> --since <ISO> [--build <id>]');
+  console.error('usage: baseline.ts --recorded-live [--name recorded-live] | --score <name>[,<name>…] | --fidelity <name> --since <ISO> [--build <id>] | --slice-spread <B run> | --compare <run> --candidate <build id> [--reference <build id>]');
   process.exit(2);
 }
 
