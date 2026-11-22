@@ -18,7 +18,7 @@ import { RefusedPath } from '../../scripts/memory-eval/bench/paths.js';
 import { buildIdentity, sealCase, validatePublicReceipt, writeCases, type Case, type Clone, type TreeBuild } from '../../scripts/memory-eval/bench/schema.js';
 import {
   BuildRefused, InstalledChanged, ReplayLocked, assertInstalledUnchanged, buildOf, entryShaOf, gateHash, installedBuild, lockPath,
-  relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
+  JournalBuildChanged, relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
 } from '../../scripts/memory-eval/bench/replay.js';
 import { SURFACE_PROFILES, UnknownProfile, surfaceProfile, validateProfiles } from '../../scripts/memory-eval/bench/surface-env.js';
 import { freezeGateSlice, runGate } from '../../scripts/memory-eval/bench/gate.js';
@@ -266,6 +266,18 @@ describe('replay', () => {
     expect(made).toEqual([cases[0]!.id, 'acme-case-2']); // the done case is not cloned again
     expect(new Set(again.map((r) => `${r.caseId}.r${r.run}`))).toEqual(new Set([`${cases[0]!.id}.r0`, `${cases[0]!.id}.r1`, 'acme-case-2.r0', 'acme-case-2.r1']));
     expect(existsSync(join(store, 'clones', 'made-acme-case-2'))).toBe(false);
+  });
+
+  it('replayRuns refuses to resume a journal whose rows came from another build of the same id', async () => {
+    const a = fakeBuild('acme15');
+    const journal = join(store, 'results', 'acme-reinstalled', 'rows.partial.jsonl');
+    const o = { live: [], cloudConsent: () => null, models: null, realClaude: fakeClaude, freeBytes: () => 1e12 };
+    await replayRuns({ builds: [a], cases: [mkCase()], runs: 1, guard: guard(), store, parallel: 1, cloneOf: async () => clone(), journal, options: o, log: () => {} });
+    const reinstalled = { ...a, memoryHash: 'f'.repeat(64) } as typeof a;
+    await expect(replayRuns({ builds: [reinstalled], cases: [mkCase(), mkCase({ id: 'acme-case-2' })], runs: 1, guard: guard(), store, parallel: 1, cloneOf: async () => clone(), journal, options: o, log: () => {} }))
+      .rejects.toThrow(JournalBuildChanged);
+    expect(existsSync(lockPath(store))).toBe(false);
+    expect(readFileSync(journal, 'utf-8').trim().split('\n')).toHaveLength(1);
   });
 });
 

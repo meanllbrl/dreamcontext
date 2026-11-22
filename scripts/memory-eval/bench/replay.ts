@@ -69,6 +69,7 @@ export const buildsRoot = (): string => join(tmpdir(), 'hafiza-en-iyi', 'builds'
 
 export class BuildRefused extends Error {}
 export class InstalledChanged extends Error {}
+export class JournalBuildChanged extends Error {}
 export class ReplayLocked extends Error {}
 
 // ─── the memory hash (plain node module, loaded at run time) ────────────────
@@ -760,6 +761,15 @@ export async function replayRuns(plan: RunPlan): Promise<ReplayRow[]> {
   const log = plan.log ?? ((s: string) => console.log(s));
   const shapeOf = plan.shape ?? 'claude';
   const prior = plan.journal ? readJournal(plan.journal) : [];
+  // A resume continues the SAME builds: the installed package reinstalled between two starts keeps
+  // its id (installed-0.41.23) but not its identity, and mixing the two halves would score as one.
+  for (const r of prior) {
+    const b = plan.builds.find((x) => x.id === r.build);
+    if (b && r.identity && r.identity !== buildIdentity(b)) {
+      release();
+      throw new JournalBuildChanged(`${plan.journal}: its rows of ${b.id} are ${r.identity}, this start is ${buildIdentity(b)}; the build changed between starts, so the journal cannot be resumed: start a new run name (or rebuild the old build).`);
+    }
+  }
   const have = new Set(prior.map((r) => rowKey(r.caseId, r.build, r.run, r.shape)));
   if (prior.length) log(`  resuming: ${prior.length} rows already in ${plan.journal}`);
   const keep = (row: ReplayRow): void => {
