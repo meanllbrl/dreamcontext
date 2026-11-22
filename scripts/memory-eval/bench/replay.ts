@@ -10,8 +10,10 @@
 //                              $TMPDIR/hafiza-en-iyi/builds/<commit>, node_modules linked, `npm run build:cli`),
 //                              refuses when a file the memory hash matches is dirty or untracked, and stamps
 //                              { commit, memoryHash } on the build; refuses while a replay runs
-//   installedBuild(o?)         the installed global package (`npm root -g`/dreamcontext); its entry sha is
-//                              re-read before every replay (assertInstalledUnchanged) and a change stops the run
+//   installedBuild(o?)         an installed package under a global root; its entry sha is re-read before
+//                              every replay (assertInstalledUnchanged) and a change stops the run
+//   pinPackage(store, tgz)     installs one npm pack tarball into the store as the exam's B (`--pin <tgz>`)
+//   pinnedBuild(store)         the exam's B, `--build installed`: the pinned copy, never the global install
 //   entryShaOf(root)           sha256 over the entry file `dist/index.js` and the bundle it loads `dist/cli.js`
 //   replay(build, case, run, clone, o) -> ReplayRow
 //   replayRuns(plan)           many cases x builds x runs, interleaved, four at a time, under the replay lock
@@ -217,6 +219,52 @@ export function installedBuild(o: { globalRoot?: string } = {}): Installed {
   if (!existsSync(dist)) throw new Error(`${root} holds no dist/index.js: is dreamcontext installed globally?`);
   const version = packageVersion(root);
   return { id: `installed-${version || 'unknown'}`, dist, entrySha: entryShaOf(root), root, version };
+}
+
+// ─── the exam's own pinned copy of B ────────────────────────────────────────
+//
+// B is never the machine's global install: that one is reinstalled by other work (20 Nov 23:26 and
+// 22 Nov 11:11, both mid-run, each voiding or stopping a B run). The exam installs ONE npm pack
+// tarball into its own store (`pinned/<tarball sha>/prefix`, a `npm i -g --prefix` exactly as the
+// global install is made) and `installed` means that copy; nothing outside the exam changes it.
+
+export const pinnedRoot = (store: string): string => join(store, 'pinned');
+const pinnedCurrent = (store: string): string => join(pinnedRoot(store), 'CURRENT');
+const pinnedPrefix = (store: string, id: string): string => join(pinnedRoot(store), id, 'prefix');
+
+export class NoPinnedBuild extends Error {}
+
+export type NpmInstall = (prefix: string, tarball: string) => { status: number | null; stderr: string };
+const npmInstallGlobal: NpmInstall = (prefix, tarball) => {
+  const r = spawnSync('npm', ['install', '-g', '--prefix', prefix, tarball, '--no-audit', '--no-fund', '--prefer-offline'], { encoding: 'utf-8' });
+  return { status: r.status, stderr: r.stderr || '' };
+};
+
+/** Installs `tarball` as the exam's B (idempotent per tarball sha) and makes it the current pin. */
+export function pinPackage(store: string, tarball: string, o: { install?: NpmInstall } = {}): Installed {
+  const bytes = readFileSync(tarball);
+  const id = sha256(bytes).slice(0, 16);
+  const dir = join(pinnedRoot(store), id);
+  const prefix = pinnedPrefix(store, id);
+  if (!existsSync(join(prefix, 'lib', 'node_modules', 'dreamcontext', 'dist', 'index.js'))) {
+    rmrf(dir);
+    mkdir0700(dir);
+    const copy = join(dir, 'package.tgz');
+    writeFileSync(copy, bytes, { mode: 0o600 });
+    const r = (o.install ?? npmInstallGlobal)(prefix, copy);
+    if (r.status !== 0) { rmrf(dir); throw new Error(`pinning ${basename(tarball)} failed: ${r.stderr.trim().slice(-400)}`); }
+  }
+  const b = installedBuild({ globalRoot: join(prefix, 'lib', 'node_modules') });
+  write0600(join(dir, 'pin.json'), JSON.stringify({ tarball: basename(tarball), tarballSha: sha256(bytes), entrySha: b.entrySha, version: b.version, pinnedAt: new Date().toISOString() }, null, 2));
+  write0600(pinnedCurrent(store), `${id}\n`);
+  return b;
+}
+
+/** The exam's B: the current pinned copy; no pin refuses (never falls back to the global install). */
+export function pinnedBuild(store: string): Installed {
+  const id = existsSync(pinnedCurrent(store)) ? readFileSync(pinnedCurrent(store), 'utf-8').trim() : '';
+  if (!/^[0-9a-f]{16}$/.test(id)) throw new NoPinnedBuild(`no pinned B in ${pinnedRoot(store)}: pin one with replay.ts --pin <dreamcontext-x.y.z.tgz> (the exam never measures the global install)`);
+  return installedBuild({ globalRoot: join(pinnedPrefix(store, id), 'lib', 'node_modules') });
 }
 
 /** Re-read before every run: the installed package changed under the run (an upgrade ran) = stop. */
@@ -832,18 +880,23 @@ export async function latencySample(plan: RunPlan, n = 40): Promise<LatencySampl
 
 // ─── CLI ────────────────────────────────────────────────────────────────────
 
-/** `installed` or a tree path -> its build (the only two makers). */
-export async function buildFromArg(arg: string): Promise<Build> {
-  return arg === 'installed' ? installedBuild() : buildOf(arg);
+/** `installed` (the exam's pinned copy, never the global install) or a tree path -> its build. */
+export async function buildFromArg(arg: string, store: string = storeRoot()): Promise<Build> {
+  return arg === 'installed' ? pinnedBuild(store) : buildOf(arg);
 }
 
 async function main(): Promise<void> {
   const a = new Args();
   const store = storeRoot();
+  if (a.has('pin')) {
+    const b = pinPackage(store, resolve(a.str('pin')));
+    console.log(`pinned B: ${b.id} entry ${b.entrySha.slice(0, 12)} at ${b.root}`);
+    return;
+  }
   const buildArgs = process.argv.slice(2).flatMap((x, i, all) => (x === '--build' && all[i + 1] ? [all[i + 1]!] : x.startsWith('--build=') ? [x.slice(8)] : []));
-  if (!buildArgs.length) { console.error('usage: replay.ts --build <tree>|installed [--build …] [--runs 1] [--cases id,id] [--kinds k,k] [--shape codex] [--parallel 4] [--cap 5] [--confirm] [--latency 40] [--name label]'); process.exit(2); }
+  if (!buildArgs.length) { console.error('usage: replay.ts --pin <tgz> | --build <tree>|installed [--build …] [--runs 1] [--cases id,id] [--kinds k,k] [--shape codex] [--parallel 4] [--cap 5] [--confirm] [--latency 40] [--name label]'); process.exit(2); }
   const builds: Build[] = [];
-  for (const b of buildArgs) builds.push(await buildFromArg(b));
+  for (const b of buildArgs) builds.push(await buildFromArg(b, store));
   let cases = readCases(store, { half: 'train', caller: 'replay' });
   if (a.has('cases')) { const want = new Set(a.str('cases').split(',')); cases = cases.filter((c) => want.has(c.id)); }
   if (a.has('kinds')) { const want = a.str('kinds').split(','); cases = cases.filter((c) => c.kinds.some((k) => want.includes(k))); }

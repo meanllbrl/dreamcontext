@@ -17,7 +17,7 @@
 //   runGate(o)                   the whole gate; returns the verdict and both receipt paths
 //
 // The candidate is built by buildOf (so the receipt's hash is the hash of the code that ran, and a dirty
-// matched file refuses). The reference is installedBuild() unless --reference names a tree. The allowed
+// matched file refuses). The reference is the exam's pinned B (pinnedBuild) unless --reference names a tree. The allowed
 // difference per metric is the spread in <store>/baseline.json (W3). Held cases never enter (D8).
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -30,7 +30,7 @@ import {
   type Build, type Case, type KindName, type PublicReceipt, type ReceiptKind, type ScoreRow, type TurnClone,
 } from './schema.js';
 import {
-  TURN_MAX_USD, buildOf, entryShaOf, installedBuild, packageVersion, replayRuns, rootOfBuild, type ReplayOptions, type ReplayRow,
+  TURN_MAX_USD, buildOf, entryShaOf, packageVersion, pinnedBuild, replayRuns, rootOfBuild, type ReplayOptions, type ReplayRow,
 } from './replay.js';
 import { kindsOf, scoreBuild } from './score.js';
 
@@ -167,7 +167,7 @@ export async function runGate(o: GateOptions): Promise<GateResult | null> {
 
   const candidate = o.builds?.candidate ?? await buildOf(o.candidate, { store });
   if (!isTreeBuild(candidate)) throw new Error('the candidate must be a tree build (buildOf): the receipt binds a commit and a memory hash');
-  const reference = o.builds?.reference ?? (o.reference ? await buildOf(o.reference, { store }) : installedBuild());
+  const reference = o.builds?.reference ?? (o.reference ? await buildOf(o.reference, { store }) : pinnedBuild(store));
   log(`gate: candidate ${candidate.id} (${candidate.memoryHash.slice(0, 12)}) against ${reference.id}`);
 
   const rows = await replayRuns({ builds: [reference, candidate], cases: slice, runs, guard, store, parallel: o.parallel ?? 4, ...(o.cloneOf ? { cloneOf: o.cloneOf } : {}), ...(o.replayOptions ? { options: o.replayOptions } : {}), log });

@@ -18,7 +18,7 @@ import { RefusedPath } from '../../scripts/memory-eval/bench/paths.js';
 import { buildIdentity, sealCase, validatePublicReceipt, writeCases, type Case, type Clone, type TreeBuild } from '../../scripts/memory-eval/bench/schema.js';
 import {
   BuildRefused, InstalledChanged, ReplayLocked, assertInstalledUnchanged, buildOf, entryShaOf, gateHash, installedBuild, lockPath,
-  JournalBuildChanged, relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
+  JournalBuildChanged, NoPinnedBuild, buildFromArg, pinPackage, pinnedBuild, relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
 } from '../../scripts/memory-eval/bench/replay.js';
 import { SURFACE_PROFILES, UnknownProfile, surfaceProfile, validateProfiles } from '../../scripts/memory-eval/bench/surface-env.js';
 import { freezeGateSlice, runGate } from '../../scripts/memory-eval/bench/gate.js';
@@ -342,6 +342,49 @@ describe('installedBuild', () => {
     writeFileSync(join(g, 'dreamcontext', 'dist', 'cli.js'), '// upgraded bundle\n');
     expect(() => assertInstalledUnchanged(b)).toThrow(InstalledChanged);
     await expect(replay(b, mkCase(), 0, clone(), opts(guard()))).rejects.toThrow(InstalledChanged);
+  });
+});
+
+describe('pinned B', () => {
+  // A fake `npm i -g --prefix`: unpacks nothing, writes the package the tarball names.
+  const fakeInstall = (calls: string[]) => (prefix: string, tarball: string) => {
+    calls.push(tarball);
+    const pkg = join(prefix, 'lib', 'node_modules', 'dreamcontext');
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: 'dreamcontext', version: '0.41.23', type: 'module' }));
+    writeFileSync(join(pkg, 'dist', 'index.js'), readFileSync(fakeBuild('acme14').dist));
+    writeFileSync(join(pkg, 'dist', 'cli.js'), readFileSync(tarball));
+    return { status: 0, stderr: '' };
+  };
+
+  it('installed means the store\'s pinned copy, never the global install, and no pin refuses', async () => {
+    expect(() => pinnedBuild(store)).toThrow(NoPinnedBuild);
+    await expect(buildFromArg('installed', store)).rejects.toThrow(NoPinnedBuild);
+    const tgz = join(root, 'dreamcontext-0.41.23.tgz');
+    writeFileSync(tgz, 'acme tarball one');
+    const calls: string[] = [];
+    const b = pinPackage(store, tgz, { install: fakeInstall(calls) });
+    expect(b.root.startsWith(join(store, 'pinned'))).toBe(true);
+    expect(b.id).toBe('installed-0.41.23');
+    const again = await buildFromArg('installed', store);
+    expect(again.dist).toBe(b.dist);
+    expect(buildIdentity(again)).toBe(buildIdentity(b));
+    pinPackage(store, tgz, { install: fakeInstall(calls) });
+    expect(calls).toHaveLength(1);
+    const ok = await replay(b, mkCase(), 0, clone(), opts(guard()));
+    expect(ok.identity).toBe(`installed:${b.entrySha}`);
+  });
+
+  it('a second tarball becomes the pin with its own identity; a failed install leaves no pin behind', () => {
+    const one = join(root, 'one.tgz'); writeFileSync(one, 'acme tarball one');
+    const two = join(root, 'two.tgz'); writeFileSync(two, 'acme tarball two');
+    const a = pinPackage(store, one, { install: fakeInstall([]) });
+    const b = pinPackage(store, two, { install: fakeInstall([]) });
+    expect(buildIdentity(b)).not.toBe(buildIdentity(a));
+    expect(pinnedBuild(store).dist).toBe(b.dist);
+    const bad = join(root, 'bad.tgz'); writeFileSync(bad, 'acme broken');
+    expect(() => pinPackage(store, bad, { install: () => ({ status: 1, stderr: 'E404' }) })).toThrow(/E404/);
+    expect(pinnedBuild(store).dist).toBe(b.dist);
   });
 });
 
