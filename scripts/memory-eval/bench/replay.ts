@@ -527,6 +527,12 @@ export interface ReplayRow {
   refusedCalls: number;
   /** Of shimCalls: answers served from another build's identical call (--reuse); absent = none. */
   reusedCalls?: number;
+  /**
+   * Where the row's wall time went (ms): clone = the case's turn-time clone (first row of a case only),
+   * copy = the APFS copy of brain and repo, setup = scratch home, consent and shim, warm = session start
+   * and every prior prompt, turn = the measured hook, judge = the shim's forwarded calls inside it.
+   */
+  phaseMs?: { clone?: number; copy: number; setup: number; warm: number; turn: number; judge: number };
   usd: number;
 }
 
@@ -605,6 +611,9 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
   assertRunnable({ cwd: clone.repoDir ?? clone.dir, brain: join(clone.dir, '_dream_context'), peers: peersOf(clone).map((p) => p.dir) }, { store, ...(o.live ? { live: o.live } : {}) });
   const runDir = join(store, 'scratch', 'runs', `${safe(c.id)}.${safe(build.id)}.r${run}.${shape}.${randomBytes(3).toString('hex')}`);
   mkdir0700(runDir);
+  const ph = { copy: 0, setup: 0, warm: 0, turn: 0, judge: 0 };
+  let tp = performance.now();
+  const lap = (k: keyof typeof ph): void => { const now = performance.now(); ph[k] += Math.round(now - tp); tp = now; };
   try {
     const brainCopy = join(runDir, 'brain');
     copyTree(clone.dir, brainCopy);
@@ -619,6 +628,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
       else { repoCopy = join(runDir, 'repo'); copyTree(clone.repoDir, repoCopy); }
       relocate(repoCopy, clone.dir, brainCopy);
     }
+    lap('copy');
     const cwd = repoCopy ?? brainCopy;
     const brain = join(brainCopy, '_dream_context');
     const peers = peersOf(clone);
@@ -675,6 +685,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
       return { run: r, records };
     };
 
+    lap('setup');
     const long = c.kinds.includes('long-session' as KindName);
     const topic = topicOf(c.raw);
     if (long) row.prior = [];
@@ -692,8 +703,12 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     }
     if (c.prior.length === 0) await start(c.at, 'startup');
     row.refusedCalls = readRecords(shim.records).filter((x) => x.outcome === 'refused').length;
+    lap('warm');
 
     const { run: turn, records } = await booked(c.raw, c.at, 't');
+    lap('turn');
+    ph.judge = records.reduce((a, x) => a + (Number.isFinite(x.ms) ? x.ms : 0), 0);
+    row.phaseMs = ph;
     row.shimCalls = records.filter((x) => x.outcome !== 'refused').length;
     const reused = records.filter((x) => (x as { reused?: boolean }).reused === true).length;
     if (reused) row.reusedCalls = reused;
@@ -849,8 +864,12 @@ export async function replayRuns(plan: RunPlan): Promise<ReplayRow[]> {
           const order = (i + r) % 2 === 0 ? plan.builds : [...plan.builds].reverse();
           for (const b of order) {
             if (!todo(r, b)) continue;
+            const tc = performance.now();
+            const fresh = clone === null;
             clone ??= await cloneOf(c);
+            const cloneMs = fresh ? Math.round(performance.now() - tc) : 0;
             const row = await replay(b, c, r, clone, { ...(plan.options ?? {}), guard: plan.guard, store, ...(plan.shape ? { shape: plan.shape } : {}) });
+            if (fresh && row.phaseMs) row.phaseMs.clone = cloneMs;
             keep(row);
             mine.push(row);
           }
