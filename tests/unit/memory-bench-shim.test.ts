@@ -80,6 +80,50 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+describe('reuse (--reuse)', () => {
+  it('serves an identical call from ANOTHER build in the SAME run index, never the same build or another run', () => {
+    const reuse = join(dir, 'store', 'reuse');
+    openBooking();
+    writeConfig({ reuse, run: 0, build: 'tree-acme01' });
+    const first = runShim(JUDGE_ARGV);
+    expect(first.status).toBe(0);
+    expect(existsSync(out)).toBe(true);
+    rmSync(out);
+    // Another build, same run, same input: no model call, the same stdout, recorded as reused.
+    writeConfig({ reuse, run: 0, build: 'tree-acme02' });
+    const second = runShim(JUDGE_ARGV);
+    expect(second.status).toBe(0);
+    expect(second.stdout).toBe(first.stdout);
+    expect(existsSync(out)).toBe(false);
+    const recs = readRecords();
+    expect(recs[1]).toMatchObject({ outcome: 'answered', reused: true, reusedFrom: 'tree-acme01', usd: 0 });
+    // A different input is a real call.
+    runShim(JUDGE_ARGV, 'pick the files for: how do refunds work');
+    expect(existsSync(out)).toBe(true);
+    rmSync(out);
+    // The same build again (its own second run would lose its spread): a real call.
+    writeConfig({ reuse, run: 0, build: 'tree-acme01' });
+    runShim(JUDGE_ARGV);
+    expect(existsSync(out)).toBe(true);
+    rmSync(out);
+    // Another build in another run index: a real call.
+    writeConfig({ reuse, run: 1, build: 'tree-acme03' });
+    runShim(JUDGE_ARGV);
+    expect(existsSync(out)).toBe(true);
+    expect(readRecords().filter((r) => r.reused)).toHaveLength(1);
+  });
+
+  it('without a reuse folder nothing is kept and every call is real', () => {
+    openBooking();
+    runShim(JUDGE_ARGV);
+    rmSync(out);
+    writeConfig({ build: 'tree-acme02' });
+    runShim(JUDGE_ARGV);
+    expect(existsSync(out)).toBe(true);
+    expect(readRecords().some((r) => r.reused)).toBe(false);
+  });
+});
+
 describe('forwarding', () => {
   it('forwards argv unchanged with the prompt on stdin, from a fresh 0700 temp folder outside the home folder, and passes the answer through', () => {
     openBooking();

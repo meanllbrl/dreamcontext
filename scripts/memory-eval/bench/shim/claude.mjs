@@ -21,12 +21,17 @@
 //      A pending file is written before the call and removed after it, so a call the hook kills
 //      (SIGKILL on its deadline) is still found by the replay and counted as a timeout.
 //   stdout and the exit code are the real call's, so the hook sees exactly what `claude` answered.
+//   6. Reuse (only when the config names a `reuse` folder, replay.ts --reuse): an answered call is kept
+//      under its input key (sha256 of argv and prompt). A later call with the SAME input from ANOTHER
+//      build in the SAME run index gets the kept stdout instead of a model call, and is recorded as
+//      answered with `reused: true` and usd 0. Never across runs of one build (that would erase the
+//      run-to-run spread), never a failed or timed-out answer.
 //
 // Plain node, no dependencies. Nothing in src/ imports it.
 
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -180,6 +185,14 @@ async function main() {
   if (spent >= booking.maxUsd) refuse(`booking ${booking.id} reached its limit`, booking.id);
   if (!cfg.realClaude || !existsSync(cfg.realClaude)) refuse('the real claude binary is not configured', booking.id);
 
+  const key = sha256(`${JSON.stringify(argv)}\u0000${prompt}`);
+  const kept = reusable(cfg, key);
+  if (kept) {
+    process.stdout.write(kept.stdout);
+    appendRecord(cfg, { ...base, booking: booking.id, usd: 0, inputTokens: 0, outputTokens: 0, ms: 0, outcome: 'answered', reused: true, reusedFrom: kept.build });
+    process.exit(0);
+  }
+
   let cwd;
   try { cwd = callFolder(cfg); } catch (e) { refuse(String(e.message ?? e), booking.id); }
   const pendingDir = cfg.pending || join(dirname(cfg.records), 'shim-pending');
@@ -195,6 +208,7 @@ async function main() {
     if (finished) return;
     finished = true;
     const u = usageOf(out);
+    if (code === 0 && !u.isError && outcome === undefined) keep(cfg, key, out);
     appendRecord(cfg, {
       ...base, booking: booking.id, usd: u.usd, inputTokens: u.inputTokens, outputTokens: u.outputTokens, ms: Date.now() - t0,
       outcome: outcome ?? (code === 0 && !u.isError ? 'answered' : 'failed'),
@@ -215,6 +229,29 @@ async function main() {
   child.stdin.end(prompt);
   child.on('error', (e) => { process.stderr.write(`claude (memory bench shim): could not start the real claude: ${e.message}\n`); finish(1, 'failed'); process.exit(1); });
   child.on('close', (code) => { finish(code); process.exit(code ?? 1); });
+}
+
+/** A kept answer for this input from another build in the same run index, or null. */
+export function reusable(cfg, key) {
+  if (!cfg.reuse) return null;
+  try {
+    const k = JSON.parse(readFileSync(join(cfg.reuse, `${key}.json`), 'utf-8'));
+    if (k && typeof k.stdout === 'string' && k.build !== cfg.build && k.run === cfg.run) return k;
+  } catch { /* none kept */ }
+  return null;
+}
+
+/** Keeps an answered call's stdout under its input key (first answer wins, written atomically). */
+export function keep(cfg, key, stdout) {
+  if (!cfg.reuse) return;
+  try {
+    mkdirSync(cfg.reuse, { recursive: true, mode: 0o700 });
+    const dest = join(cfg.reuse, `${key}.json`);
+    if (existsSync(dest)) return;
+    const tmp = `${dest}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ build: cfg.build ?? '', run: cfg.run, stdout, at: new Date().toISOString() }), { mode: 0o600 });
+    renameSync(tmp, dest);
+  } catch { /* keeping is best effort */ }
 }
 
 /** Pending files of killed calls (the replay turns each into a 'timeout' record). */

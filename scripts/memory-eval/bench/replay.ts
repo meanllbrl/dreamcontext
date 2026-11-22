@@ -525,6 +525,8 @@ export interface ReplayRow {
   /** Model calls the shim forwarded on the measured turn, and calls it refused during warming. */
   shimCalls: number;
   refusedCalls: number;
+  /** Of shimCalls: answers served from another build's identical call (--reuse); absent = none. */
+  reusedCalls?: number;
   usd: number;
 }
 
@@ -553,6 +555,11 @@ export interface ReplayOptions {
   freeBytes?: (dir: string) => number;
   /** Extra hook variables of a run (never a reserved key: hookEnv refuses). */
   extra?: Record<string, string>;
+  /**
+   * A folder of kept judge answers (--reuse): a call whose argv and prompt equal an answer another
+   * build got in the same run index is served from it (shim step 6) and counted in `reusedCalls`.
+   */
+  reuse?: string;
 }
 
 const safe = (s: string): string => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80);
@@ -622,7 +629,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     if (consent) await (o.grant ?? defaultGrant)(build, brain, home, consent);
     const keyEnv = consent ? (o.keyEnv ?? recallKeyEnv)() : {};
 
-    const shim = setupShim(runDir, build, o);
+    const shim = setupShim(runDir, build, run, o);
     let profile: Record<string, string>;
     try { profile = surfaceProfile(c.env || c.surface); } catch (e) { row.problem = `harness: ${(e as Error).message}`; return row; }
     // The Super's own chat prints no dispatch line (hook.ts superChat): a turn there with nothing to deliver is silent.
@@ -688,6 +695,8 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
 
     const { run: turn, records } = await booked(c.raw, c.at, 't');
     row.shimCalls = records.filter((x) => x.outcome !== 'refused').length;
+    const reused = records.filter((x) => (x as { reused?: boolean }).reused === true).length;
+    if (reused) row.reusedCalls = reused;
     const d = parseDelivery(turn.stdout, records, { exit: turn.code, ms: turn.ms, timedOut: turn.timedOut, shape, vault: c.vault, stderr: turn.stderr, topic, silentOk, inputBytes: promptInputBytes(c, c.raw, cwd) });
     if (isProblem(d)) row.problem = d.problem; else row.delivered = d;
     row.npmCalls = npmCalls(shim.bin).length;
@@ -704,7 +713,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
   }
 }
 
-function setupShim(runDir: string, build: Build, o: ReplayOptions): ShimSetup {
+function setupShim(runDir: string, build: Build, run: number, o: ReplayOptions): ShimSetup {
   const bin = join(runDir, 'bin');
   installBin(bin, { claude: o.shim ?? SHIM, npmRecorder: true });
   const records = join(runDir, 'shim-records.jsonl');
@@ -720,6 +729,8 @@ function setupShim(runDir: string, build: Build, o: ReplayOptions): ShimSetup {
     callEnv,
     records, pending, booking,
     build: build.id,
+    run,
+    ...(o.reuse ? { reuse: o.reuse } : {}),
   };
   const cfgPath = join(bin, 'shim-config.json');
   const text = JSON.stringify(cfg, null, 2);
@@ -894,7 +905,7 @@ async function main(): Promise<void> {
     return;
   }
   const buildArgs = process.argv.slice(2).flatMap((x, i, all) => (x === '--build' && all[i + 1] ? [all[i + 1]!] : x.startsWith('--build=') ? [x.slice(8)] : []));
-  if (!buildArgs.length) { console.error('usage: replay.ts --pin <tgz> | --build <tree>|installed [--build …] [--runs 1] [--cases id,id] [--kinds k,k] [--shape codex] [--parallel 4] [--cap 5] [--confirm] [--latency 40] [--name label]'); process.exit(2); }
+  if (!buildArgs.length) { console.error('usage: replay.ts --pin <tgz> | --build <tree>|installed [--build …] [--runs 1] [--cases id,id] [--kinds k,k] [--shape codex] [--parallel 4] [--cap 5] [--confirm] [--latency 40] [--name label] [--reuse]'); process.exit(2); }
   const builds: Build[] = [];
   for (const b of buildArgs) builds.push(await buildFromArg(b, store));
   let cases = readCases(store, { half: 'train', caller: 'replay' });
@@ -908,7 +919,9 @@ async function main(): Promise<void> {
   if (!a.has('confirm')) return;
   const name = a.str('name', builds.map((b) => b.id).join('+'));
   const dir = join(store, 'results', safe(name));
-  const plan: RunPlan = { builds, cases, runs, guard, store, parallel: a.num('parallel', 4), ...(shape ? { shape } : {}) };
+  const reuse = a.has('reuse') ? join(dir, 'reuse') : undefined;
+  if (reuse) console.log(`reuse: an identical judge call from another build in the same run index is served from ${reuse}`);
+  const plan: RunPlan = { builds, cases, runs, guard, store, parallel: a.num('parallel', 4), ...(shape ? { shape } : {}), ...(reuse ? { options: { reuse } } : {}) };
   if (a.has('latency')) {
     const s = await latencySample(plan, a.num('latency', 40));
     write0600(join(dir, 'latency.json'), JSON.stringify(s, null, 2));
