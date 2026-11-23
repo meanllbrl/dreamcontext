@@ -363,6 +363,41 @@ export function dropLaterDigests(cloneRoot: string, at: string): string[] {
   return gone;
 }
 
+/** Pointed briefs live in `tmp/`, which no snapshot keeps; a brief edited more than this after the turn is not carried. */
+export const BRIEF_LATE_MS = 5 * 60_000;
+const MD_PATH_RE = /[^\s`'"()[\]<>«»]+\.md(?![\w-])/g;
+
+/**
+ * The brief a case's turn hands over (`Read and follow _dream_context/tmp/super-prompts/<job>/brief.md`),
+ * copied from the live vault into the clone at the same rel, the way the product finds it
+ * (team-roster `pointedBrief`). Only a regular file reached without a symlink, inside the vault, last
+ * changed no later than {@link BRIEF_LATE_MS} after the turn (a later edit could carry the answer).
+ */
+export function carryPointedBrief(raw: string, at: string, project: string, cloneRoot: string): 'carried' | 'late' | 'missing' | 'none' {
+  const srcRoot = join(project, '_dream_context');
+  const realSrc = safeReal(srcRoot);
+  for (const m of raw.matchAll(MD_PATH_RE)) {
+    const path = m[0];
+    const base = path.slice(path.lastIndexOf('/') + 1);
+    if (!/brief/i.test(base) && !/(?:^|\/)tmp\/super-prompts\//.test(path)) continue;
+    const i = path.lastIndexOf('_dream_context/');
+    const rel = i >= 0 ? path.slice(i + '_dream_context/'.length) : (/^[/~]/.test(path) ? null : path.replace(/^\.\//, ''));
+    if (!rel || rel.split('/').includes('..') || !realSrc) continue;
+    const src = join(srcRoot, rel);
+    let st;
+    try { st = lstatSync(src); } catch { return 'missing'; }
+    const real = safeReal(src);
+    if (!st.isFile() || !real || !isInside(real, realSrc) || relative(realSrc, real) !== rel.split('/').join(sep)) return 'missing';
+    if (st.mtimeMs > Date.parse(at) + BRIEF_LATE_MS) return 'late';
+    const dst = join(cloneRoot, rel);
+    mkdirSync(dirname(dst), { recursive: true, mode: 0o700 });
+    writeFileSync(dst, readFileSync(src), { mode: 0o600 });
+    utimesSync(dst, st.atime, st.mtime);
+    return 'carried';
+  }
+  return 'none';
+}
+
 export async function turnCloneWith(c: Case, o: TurnCloneOptions = {}): Promise<CloneWithPeers> {
   const store = o.store ?? storePaths(o.home).root;
   const s2 = readS2(store);
@@ -376,6 +411,10 @@ export async function turnCloneWith(c: Case, o: TurnCloneOptions = {}): Promise<
     if (snapE) carryEmbeddingCache(join(snapE.dir, '_dream_context'), r.root);
   }
   dropLaterDigests(r.root, c.at);
+  {
+    const live = s2?.vaults[c.vault]?.project;
+    if (live) carryPointedBrief(c.raw, c.at, live, r.root);
+  }
 
   // The landed clone neutralises sleep and forces `hybrid`; put the vault's own recall mode back.
   const snap = [...sources.snapshots].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).find((s) => Date.parse(s.at) > Date.parse(c.at));
