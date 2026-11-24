@@ -34,7 +34,7 @@ import { assertPicturesHeld } from '../../lib/whiteboards/ops.js';
 import { searchPages } from '../../lib/whiteboards/pages.js';
 import type { PageKind } from '../../lib/whiteboards/widgets.js';
 import { parseGroupInput, readGroup } from '../../lib/whiteboards/validate.js';
-import { readGroupOrder, writeGroupOrder } from '../../lib/whiteboards/group-order.js';
+import { editEmptyFolders, readGroupsFile, writeGroupOrder } from '../../lib/whiteboards/group-order.js';
 import { closeBoardShares } from '../shares/board-kind.js';
 import {
   WHITEBOARD_MAX_BODY_BYTES,
@@ -477,14 +477,15 @@ export async function handleWhiteboardGroupRename(
   }
 }
 
-/** GET /api/whiteboards/groups/order → `{order}`: the explorer's group order, top first (group-order.ts). */
+/** GET /api/whiteboards/groups/order → `{order, empty}`: the explorer's group order, top first,
+ *  and the empty folders the owner made (group-order.ts). */
 export async function handleWhiteboardGroupOrderGet(
   _req: IncomingMessage,
   res: ServerResponse,
   _params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
-  sendJson(res, 200, { order: readGroupOrder(contextRoot) });
+  sendJson(res, 200, readGroupsFile(contextRoot));
 }
 
 /** PUT /api/whiteboards/groups/order `{order}` → `{order}`. Replaces the whole order. */
@@ -501,6 +502,27 @@ export async function handleWhiteboardGroupOrderPut(
   }
   try {
     sendJson(res, 200, { order: await writeGroupOrder(contextRoot, body.order) });
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/** POST /api/whiteboards/groups/empty `{add}` | `{remove}` → `{empty}`: make an empty folder, or
+ *  forget one and the empty folders inside it (a folder with boards is renamed or deleted
+ *  through /groups/rename, which moves its empty folders too). */
+export async function handleWhiteboardEmptyFolders(
+  req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const body = await parseJsonBody(req);
+  if (!body || (!('add' in body) && !('remove' in body))) {
+    sendError(res, 400, 'invalid', 'Send {add} or {remove}: a folder path.');
+    return;
+  }
+  try {
+    sendJson(res, 200, { empty: await editEmptyFolders(contextRoot, { add: body.add, remove: body.remove }) });
   } catch (err) {
     sendWhiteboardError(res, err);
   }

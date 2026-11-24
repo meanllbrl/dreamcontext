@@ -740,7 +740,7 @@ export function registerWhiteboardCommand(program: Command): void {
 
   // --- list ---
   wb.command('list', { isDefault: true })
-    .description('List whiteboards, by folder (two levels: "Folder" and "Folder/Sub-folder")')
+    .description('List whiteboards, by folder ("Folder", "Folder/Sub-folder", as deep as folders go)')
     .option('-f, --folder <path>', 'Only the boards in this folder and its sub-folders ("Pazarlama" or "Pazarlama/Reklamlar")')
     .option('--json', 'Machine-readable output')
     .action(run((opts: { folder?: string; json?: boolean }) => {
@@ -795,7 +795,7 @@ export function registerWhiteboardCommand(program: Command): void {
   wb.command('create <name>')
     .description('Create a whiteboard (the name is kept verbatim; the slug is derived from it)')
     .option('-d, --description <text>', 'One-line description', '')
-    .option('-f, --folder <path>', 'Put it in this folder: "Folder" or "Folder/Sub-folder" (an existing folder\'s spelling wins)')
+    .option('-f, --folder <path>', 'Put it in this folder: "Folder", "Folder/Sub-folder" or deeper (an existing folder\'s spelling wins)')
     .option('-g, --group <name>', 'The same as --folder (the older name)')
     .option('--json', 'Machine-readable output')
     .action(run((name: string, opts: { description: string; folder?: string; group?: string; json?: boolean }) => {
@@ -829,7 +829,7 @@ export function registerWhiteboardCommand(program: Command): void {
   // --- group ---
   // --- move ---
   wb.command('move <slug>')
-    .description('Move a board into a folder ("Folder" or "Folder/Sub-folder"), or out of every folder with --out. A board the owner placed is refused without --force.')
+    .description('Move a board into a folder ("Folder", "Folder/Sub-folder" or deeper), or out of every folder with --out. A board the owner placed is refused without --force.')
     .option('-f, --folder <path>', 'The folder to move it into')
     .option('--out', 'Take it out of its folder')
     .option('--force', 'Move it even though the owner placed it (only when the owner asked)')
@@ -843,7 +843,7 @@ export function registerWhiteboardCommand(program: Command): void {
     }));
 
   const group = wb.command('group').alias('folder')
-    .description('The folders boards sit in (frontmatter `group`), two levels deep: "Folder" or "Folder/Sub-folder". `folder` is the same command. A board the owner placed is refused without --force.');
+    .description('The folders boards sit in (frontmatter `group`), a path as deep as you like: "Folder", "Folder/Sub-folder", … `folder` is the same command. A board the owner placed is refused without --force.');
 
   group.command('list', { isDefault: true })
     .description('List the folders (a sub-folder as "Folder/Sub-folder") and how many boards each holds')
@@ -867,7 +867,7 @@ export function registerWhiteboardCommand(program: Command): void {
     }));
 
   group.command('set <slug> <name>')
-    .description('Put a board in a folder, "Folder" or "Folder/Sub-folder" (an existing folder with the same letters keeps its spelling)')
+    .description('Put a board in a folder, "Folder", "Folder/Sub-folder" or deeper (an existing folder with the same letters keeps its spelling)')
     .option('--force', 'Move it even though the owner placed it (only when the owner asked)')
     .option('--json', 'Machine-readable output')
     .action(run(async (slug: string, name: string, opts: { force?: boolean; json?: boolean }) => {

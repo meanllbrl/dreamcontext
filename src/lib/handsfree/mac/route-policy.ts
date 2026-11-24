@@ -654,6 +654,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/whiteboards/groups/rename': allow(PROJECT_WRITE),
   'GET /api/whiteboards/groups/order': allow(READ),
   'PUT /api/whiteboards/groups/order': allow(PROJECT_WRITE),
+  'POST /api/whiteboards/groups/empty': allow(PROJECT_WRITE),
   'GET /api/whiteboards/:slug/rev': allow(READ),
   // The quick edit (plan tahta-hizli-duzenle D14): the signed-in phone already runs bypass chats
   // on this Mac, so starting one adds no capability; an app is refused by deniedForEveryone.

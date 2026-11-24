@@ -9,7 +9,7 @@ import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
 import { safeChildPath } from '../../server/safe-path.js';
 import { emptyWhiteboard, parseWhiteboard, serializeWhiteboard, sortElements, type Whiteboard } from './format.js';
 import { stripTombstones } from './merge.js';
-import { FOLDER_DEPTH, FOLDER_SEP, foldGroup, folderParts, isValidWhiteboardSlug, parseGroupInput, readGroup, topFolder, validateElement } from './validate.js';
+import { FOLDER_SEP, GROUP_PATH_MAX, foldGroup, folderParts, groupLength, isValidWhiteboardSlug, parentFolder, parseGroupInput, readGroup, validateElement } from './validate.js';
 import {
   WhiteboardConflictError,
   WhiteboardCorruptError,
@@ -639,14 +639,14 @@ function inFolder(group: string, key: string): boolean {
 }
 
 /**
- * Rename a folder, or move it (owner, 2026-11-13: folders two levels deep). Every board in the
- * folder AND in its sub-folders moves with it: "Pazarlama" -> "Marketing" takes
- * "Pazarlama/Reklamlar" to "Marketing/Reklamlar". `to` may name a top folder or a sub-folder
- * ("Pazarlama/Reklamlar" -> "Ürün" makes it a top folder; "Funnel" -> "Pazarlama/Funnel" makes it
- * a sub-folder). `to: null` deletes the folder and nothing else: its own boards come out one
- * level (a sub-folder's into its parent, a top folder's to no folder) and a top folder's
- * sub-folders become top folders. A move that would make a third level is refused before any
- * board is touched.
+ * Rename a folder, or move it into any other folder (folders nest as deep as the owner likes).
+ * Every board in the folder AND in its sub-folders moves with it: "Pazarlama" -> "Marketing"
+ * takes "Pazarlama/Reklamlar" to "Marketing/Reklamlar". `to` may name a top folder or a folder
+ * at any depth ("Pazarlama/Reklamlar" -> "Ürün" makes it a top folder; "Funnel" ->
+ * "Pazarlama/Funnel" puts it inside). `to: null` deletes the folder and nothing else: its
+ * contents come out one level, into the folder it sat in (a top folder's boards to no folder,
+ * its sub-folders become top folders). A move into itself, or one that would make any path
+ * longer than {@link GROUP_PATH_MAX}, is refused before any board is touched.
  *
  * The new name is resolved ONCE, before any board is touched: a case-, accent- or ı-only change
  * ("Satis" -> "Satış") is taken as typed, and only a name that folds to a DIFFERENT existing
@@ -667,20 +667,23 @@ export async function renameWhiteboardGroup(
   const key = foldGroup(source);
   const boards = listWhiteboards(root).filter((b) => b.group && inFolder(b.group, key));
   const sourceDepth = folderParts(source).length;
-  const hasSubs = boards.some((b) => folderParts(b.group as string).length > sourceDepth);
-  if (asked !== null && folderParts(asked).length + (hasSubs ? 1 : 0) > FOLDER_DEPTH) {
-    throw new WhiteboardValidationError(`'${source}' has sub-folders, so it cannot go inside another folder (folders are two levels deep)`);
-  }
   if (asked !== null && inFolder(asked, key) && foldGroup(asked) !== key) {
     throw new WhiteboardValidationError(`'${source}' cannot go inside itself`);
+  }
+  if (asked !== null) {
+    const longest = Math.max(0, ...boards.map((b) => groupLength(folderParts(b.group as string).slice(sourceDepth).join(FOLDER_SEP))));
+    if (groupLength(asked) + (longest > 0 ? longest + 1 : 0) > GROUP_PATH_MAX) {
+      throw new WhiteboardValidationError(`moving '${source}' there would make a folder path longer than ${GROUP_PATH_MAX} characters`);
+    }
   }
   // The new spelling, against folders other than the one being renamed (a case-only change is taken as typed).
   const target = asked !== null && foldGroup(asked) !== key
     ? adoptGroupSpelling(root, asked, null, (b) => !!b.group && inFolder(b.group, key))
     : asked;
-  // The parent a deleted sub-folder's own boards fall into, in the spelling the boards under it
-  // carry (the sub-folder's own boards vote too: they carry the parent's spelling).
-  const parent = sourceDepth > 1 ? adoptGroupSpelling(root, topFolder(source), null) : null;
+  // The folder a deleted folder's contents fall into, in the spelling the boards under it carry
+  // (the deleted folder's own boards vote too: they carry the parent's spelling).
+  const up = parentFolder(source);
+  const parent = up !== null ? adoptGroupSpelling(root, up, null) : null;
   const moved: string[] = [];
   const skipped: string[] = [];
   const failed: { slug: string; reason: string }[] = [];
@@ -689,9 +692,9 @@ export async function renameWhiteboardGroup(
     const rest = folderParts(current).slice(sourceDepth);
     const next = target !== null
       ? [...folderParts(target), ...rest].join(FOLDER_SEP)
-      : rest.length > 0 ? rest.join(FOLDER_SEP) : parent;
+      : rest.length > 0 ? [...(parent !== null ? folderParts(parent) : []), ...rest].join(FOLDER_SEP) : parent;
     try {
-      // A sub-folder lifted to the top (a deleted parent) adopts an existing top folder's spelling.
+      // A sub-folder lifted one level (a deleted parent) adopts an existing folder's spelling there.
       const write = target === null && rest.length > 0 && next !== null ? adoptGroupSpelling(root, next, b.slug, (x) => !!x.group && inFolder(x.group, key)) : next;
       await setWhiteboardGroup(root, b.slug, write, { by: opts.by, force: opts.force, expect: current, adopt: false });
       moved.push(b.slug);
@@ -700,9 +703,10 @@ export async function renameWhiteboardGroup(
       failed.push({ slug: b.slug, reason: err instanceof WhiteboardConflictError ? err.code : (err as Error).message });
     }
   }
-  // The folder keeps its place in the explorer under its new name (a delete drops it).
-  // Best-effort: the boards moved, a busy order file must not turn that into an error.
-  if (moved.length > 0 && failed.length === 0) {
+  // The folder keeps its place in the explorer under its new name (a delete drops it), and its
+  // empty sub-folders move with it. Best-effort: the boards moved, a busy order file must not
+  // turn that into an error.
+  if (failed.length === 0) {
     try { await renameInGroupOrder(root, source, target); } catch { /* order is a preference */ }
   }
   return { from: source, to: target, moved, skipped, failed };

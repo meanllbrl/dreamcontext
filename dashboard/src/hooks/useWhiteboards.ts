@@ -237,12 +237,29 @@ export function useRenameWhiteboardGroup(moved: (group: string, from: string, to
  * The explorer's group order (`whiteboards/.groups.json`, synced with the brain like the boards'
  * groups), top first. A failed read is the empty order: groups then sort by name.
  */
-export function useWhiteboardGroupOrder() {
+/** `whiteboards/.groups.json`: the folder order and the empty folders (synced). */
+export interface WhiteboardGroupsFile { order: string[]; empty: string[] }
+const NO_GROUPS: WhiteboardGroupsFile = { order: [], empty: [] };
+
+function useWhiteboardGroupsFile<R>(select: (f: WhiteboardGroupsFile) => R) {
   const api = useApi();
   return useQuery({
     queryKey: GROUP_ORDER_KEY,
-    queryFn: async () => (await api.get<{ order?: string[] }>(GROUP_ORDER_PATH)).order ?? [],
+    queryFn: async (): Promise<WhiteboardGroupsFile> => {
+      const r = await api.get<{ order?: string[]; empty?: string[] }>(GROUP_ORDER_PATH);
+      return { order: r.order ?? [], empty: r.empty ?? [] };
+    },
+    select,
   });
+}
+
+export function useWhiteboardGroupOrder() {
+  return useWhiteboardGroupsFile((f) => f.order);
+}
+
+/** The empty folders the owner made (no board in them yet), shared with the team. */
+export function useWhiteboardEmptyFolders() {
+  return useWhiteboardGroupsFile((f) => f.empty);
 }
 
 /** Store a new group order; shown at once, rolled back if the write fails. */
@@ -253,11 +270,34 @@ export function useSetWhiteboardGroupOrder() {
     mutationFn: (order: string[]) => api.put<{ order: string[] }>(GROUP_ORDER_PATH, { order }),
     onMutate: async (order) => {
       await qc.cancelQueries({ queryKey: GROUP_ORDER_KEY, exact: true });
-      const before = qc.getQueryData<string[]>(GROUP_ORDER_KEY);
-      qc.setQueryData<string[]>(GROUP_ORDER_KEY, order);
+      const before = qc.getQueryData<WhiteboardGroupsFile>(GROUP_ORDER_KEY);
+      qc.setQueryData<WhiteboardGroupsFile>(GROUP_ORDER_KEY, { ...(before ?? NO_GROUPS), order });
       return { before };
     },
-    onError: (_err, _order, ctx) => { qc.setQueryData(GROUP_ORDER_KEY, ctx?.before ?? []); },
+    onError: (_err, _order, ctx) => { qc.setQueryData(GROUP_ORDER_KEY, ctx?.before ?? NO_GROUPS); },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: GROUP_ORDER_KEY, exact: true }); },
+    scope: { id: 'whiteboard-group-order' },
+  });
+}
+
+/** Make an empty folder (`add`) or forget one with the empty folders in it (`remove`); shown at once. */
+export function useEditEmptyFolder() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (edit: { add: string } | { remove: string }) => api.post<{ empty: string[] }>(`${LIST_PATH}/groups/empty`, edit),
+    onMutate: async (edit) => {
+      await qc.cancelQueries({ queryKey: GROUP_ORDER_KEY, exact: true });
+      const before = qc.getQueryData<WhiteboardGroupsFile>(GROUP_ORDER_KEY);
+      const cur = before ?? NO_GROUPS;
+      const fold = (x: string) => x.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/ı/g, 'i');
+      const empty = 'add' in edit
+        ? (cur.empty.some((g) => fold(g) === fold(edit.add)) ? cur.empty : [...cur.empty, edit.add])
+        : cur.empty.filter((g) => fold(g) !== fold(edit.remove) && !fold(g).startsWith(`${fold(edit.remove)}/`));
+      qc.setQueryData<WhiteboardGroupsFile>(GROUP_ORDER_KEY, { ...cur, empty });
+      return { before };
+    },
+    onError: (_err, _edit, ctx) => { qc.setQueryData(GROUP_ORDER_KEY, ctx?.before ?? NO_GROUPS); },
     onSettled: () => { void qc.invalidateQueries({ queryKey: GROUP_ORDER_KEY, exact: true }); },
     scope: { id: 'whiteboard-group-order' },
   });
