@@ -995,6 +995,10 @@ export interface SuperQueueItem {
    *  (`memberItemForOwnerOnly`): born on his list, never an event for the Super Agent, never held
    *  for its turn, and on Telegram through the member's own bot when it has one. */
   ownerTalk?: true;
+  /** A `gone` item of a child whose finished result (its `done` item, after its row went done) was
+   *  already queued: the process closing after it is no news for the owner (owner 25 Nov, "telegram
+   *  mesajları hala kalabalık ve tekrara düşüyor"). Never awaited=owner, never a result debt. */
+  afterDone?: true;
   /** A Super `ask`'s report cards: the `--show` cards the owner READS to answer it (a page, a
    *  task, knowledge, a board; `isReadKind`), so his question card points at them ("To read:
    *  <card> →", owner 2026-10-30). Server-written by `super ask`; at most MAX_ASK_READS. */

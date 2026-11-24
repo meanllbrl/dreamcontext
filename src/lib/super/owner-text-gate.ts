@@ -62,10 +62,13 @@ export const OWNER_TEXT_GATE_TAG = 'owner-text-gate';
  * `splitReplySections`), so a section the hub held is a section asked for again (review r1,
  * held-without-retell).
  */
-export function ownerTextFeedback(texts: readonly string[], opts: { lang?: OwnerLanguage | null; isOwnerProse: (t: string) => boolean; sections?: (t: string) => string[] }): string | null {
+export function ownerTextFeedback(texts: readonly string[], opts: { lang?: OwnerLanguage | null; isOwnerProse: (t: string) => boolean; sections?: (t: string) => string[]; quiet?: readonly boolean[] }): string | null {
   const split = opts.sections ?? ((t: string) => [t]);
+  // A text written while the turn was folded (`quiet[i]`, inbox.ts `superTurnQuiet`) reaches his
+  // phone only as owner prose, the hub's own rule: anything else was never his to get, so it is
+  // never asked again (owner 25 Nov: a silent permission turn's line came back in Turkish).
   const facing = texts
-    .filter((t, i) => plain(t) && (i === texts.length - 1 || opts.isOwnerProse(t)))
+    .filter((t, i) => plain(t) && (opts.quiet?.[i] ? opts.isOwnerProse(t) : (i === texts.length - 1 || opts.isOwnerProse(t))))
     .flatMap((t) => split(t))
     .filter((t) => plain(t));
   const lines: string[] = [];

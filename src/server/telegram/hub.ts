@@ -68,7 +68,7 @@ import { identityFor } from './identity.js';
 import { TelegramTransport, type FetchLike } from '../../lib/telegram/transport.js';
 import { TelegramPoller, type PollStateIO, type UpdateDisposition } from '../../lib/telegram/poller.js';
 import { hasHiddenChars, showHiddenChars } from '../../lib/hidden-chars.js';
-import { escapeHtml, redactSecrets, showsAsWritten, splitReplySections, stripReplyMarks, toTelegramMessages } from '../../lib/telegram/format.js';
+import { escapeHtml, markedOnly, redactSecrets, showsAsWritten, splitReplySections, stripReplyMarks, toTelegramMessages } from '../../lib/telegram/format.js';
 import { SILENT, noticeHtml, permissionHtml, voiceEchoHtml, type NoticeKind } from '../../lib/telegram/system-lines.js';
 import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes } from '../../lib/telegram/ask-format.js';
 import { appendAskLog } from './ask-log.js';
@@ -1831,7 +1831,7 @@ export class TelegramHub implements TelegramHubApi {
   }
 
   /** True when a message of this text landed on Telegram. */
-  async onAssistantText(sessionId: string, text: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean }): Promise<boolean> {
+  async onAssistantText(sessionId: string, whole: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean }): Promise<boolean> {
     // A new text: the short one held before it was a step between tools, never his answer.
     if (!at?.tail) this.tails.delete(sessionId);
     const turns = at?.turns ?? this.turnsOf(sessionId);
@@ -1846,6 +1846,12 @@ export class TelegramHub implements TelegramHubApi {
     // folds by; a result he waits on, a job waiting on him, an owed answer are owner batches.
     // A reply written for him (`isOwnerProse`) goes out whatever the turn: the Mac draws it too.
     const mark = at?.mark ?? superTurnMark(sessionId);
+    // A recap retells, for the Mac he just came back to, what his phone was already sent (owner
+    // 25 Nov, "telegram mesajları hala kalabalık ve tekrara düşüyor"): none of it goes again, by
+    // any path below (sections, hands-free, the held tail). A section under a `re:` mark is an
+    // owed answer, not a retelling: only those go.
+    const text = mark.recap ? markedOnly(whole) : whole;
+    if (mark.recap && !text) return false;
     if (!isOwnerProse(text)) {
       const st = await this.readBound(ab);
       if (st && superTurnFolds(mark, st.ownerBatches)) return false;
@@ -1864,7 +1870,7 @@ export class TelegramHub implements TelegramHubApi {
       if (!all.trim() || hold(all)) return false;
       const refs = splitReplySections(text).flatMap((s) => s.refs);
       try {
-        return await this.onceThisTurn(ab, sessionId, all, refs, turn, cards, () => this.answerFor(turns, ab!, all, sessionId, { ref: msgRef(text), quote: all, answers: turns[0]?.ref }, this.extrasMode(), [...refs, ...turns.map((t) => t.ref)]));
+        return await this.onceThisTurn(ab, sessionId, all, refs, turn, cards, () => this.answerFor(turns, ab!, all, sessionId, { ref: msgRef(whole), quote: all, answers: turns[0]?.ref }, this.extrasMode(), [...refs, ...turns.map((t) => t.ref)]));
       } catch (e) {
         noteUndelivered(sessionId, 'text', LOST_TEXT);
         throw e;
@@ -1889,14 +1895,14 @@ export class TelegramHub implements TelegramHubApi {
       tried = true;
       if (hold(s.text)) continue;
       // One section that does not land does not stop the next.
-      try { if (await this.onceThisTurn(ab, sessionId, s.text, s.refs, turn, cards, () => this.answerFor(turns, ab!, s.text, sessionId, { ref: msgRef(text), quote: s.text, answers: hit ?? turns[0]?.ref }, this.extrasMode(), [hit, ...s.refs, ...turns.map((t) => t.ref)]))) sent = true; } catch { noteUndelivered(sessionId, 'text', LOST_TEXT); continue; }
+      try { if (await this.onceThisTurn(ab, sessionId, s.text, s.refs, turn, cards, () => this.answerFor(turns, ab!, s.text, sessionId, { ref: msgRef(whole), quote: s.text, answers: hit ?? turns[0]?.ref }, this.extrasMode(), [hit, ...s.refs, ...turns.map((t) => t.ref)]))) sent = true; } catch { noteUndelivered(sessionId, 'text', LOST_TEXT); continue; }
     }
     // A section tried (landed or not) is this text's one way out: never sent again as a whole.
     if (tried || sections.some((s) => s.refs.length)) return sent;
     // No `re:` section: the whole text, only when the turn held Telegram text alone.
     if (!turns.length || inputs?.mac || !text.trim() || hold(text)) return false;
     try {
-      return await this.onceThisTurn(ab, sessionId, text, [], turn, cards, () => this.answerFor(turns, ab!, text, sessionId, { ref: msgRef(text), answers: turns[0]?.ref }, this.extrasMode(), turns.map((t) => t.ref)));
+      return await this.onceThisTurn(ab, sessionId, text, [], turn, cards, () => this.answerFor(turns, ab!, text, sessionId, { ref: msgRef(whole), answers: turns[0]?.ref }, this.extrasMode(), turns.map((t) => t.ref)));
     } catch (e) {
       noteUndelivered(sessionId, 'text', LOST_TEXT);
       throw e;
