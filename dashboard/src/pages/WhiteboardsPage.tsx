@@ -459,11 +459,12 @@ function BoardTitle({ slug, name, group }: { slug: string; name: string; group: 
       className="wbp-title"
       data-testid="wb-top-name"
       title={t('whiteboard.top.rename')}
-      onClick={() => { setValue(name); setEditing(true); }}
+      onClick={() => { setValue(name); rename.reset(); setEditing(true); }}
     >
       {group && <span className="wbp-title-path">{group.split('/').join(' / ')} /&nbsp;</span>}
       <span className="wbp-title-name">{name}</span>
       <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m4 6 4 4 4-4" /></svg>
+      {rename.isError && <span className="wbp-title-error" role="alert" data-testid="wb-top-name-error">{t('whiteboard.top.renameError')}</span>}
     </button>
   );
 }

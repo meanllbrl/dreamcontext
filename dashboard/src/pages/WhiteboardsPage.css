@@ -360,3 +360,6 @@
   grid-row: 1;
   grid-column: 2;
 }
+
+/* A rename that failed says so beside the name (it stays the old one). */
+.wbp-title-error { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--color-error-ink); }

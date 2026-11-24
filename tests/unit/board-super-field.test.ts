@@ -136,26 +136,47 @@ describe('the component wiring', () => {
   });
 
   it('one send in flight: a second Enter while one is starting or running is held, never a second job', () => {
-    expect(src).toMatch(/if \(busyRef\.current \|\| startingRef\.current\) \{ setHeld\(\(cur\) => \[\.\.\.cur, h\]\); return true; \}/);
-    expect(src).toMatch(/startingRef\.current = true;[\s\S]{0,80}void startQuick\(h\)\.finally\(\(\) => \{ startingRef\.current = false;/);
-    // Held messages drain one at a time, only when the box is idle again.
-    expect(src).toMatch(/if \(busy \|\| held\.length === 0\) return;/);
+    // The in-flight count is synchronous: set in run, read by Enter and by the drain in the same commit.
+    expect(src).toMatch(/if \(busyRef\.current \|\| inFlightRef\.current > 0\) \{ setHeld\(\(cur\) => \[\.\.\.cur, h\]\); return true; \}/);
+    const runFn = src.slice(src.indexOf('const run = (h: Held) =>'), src.indexOf('const busy = '));
+    expect(runFn).toMatch(/inFlightRef\.current \+= 1;/);
+    // Super: released when its send is refused; else when its work track ends (once).
+    expect(runFn).toMatch(/void startSuper\(h\)\s*\.then\(\(sent\) => \{ if \(!sent\) release\(\); \}/);
+    expect(src).toMatch(/if \(!shown\) \{ setTrack\(null\); if \(track\.flight\) \{ track\.flight = false; release\(\); \} \}/);
+    expect(src).toMatch(/setTrack\(\(cur\) => \{ if \(cur\?\.flight\) \{ cur\.flight = false; release\(\); \} return next; \}\)/);
+    // Quick: released when startQuick ends (its job landed, failed or was refused).
+    expect(runFn).toMatch(/void startQuick\(h, [\s\S]{0,120}\.finally\(\(\) => \{[^}]*\}?[^}]*release\(\); \}\);/);
+    // Held messages drain one at a time, only when nothing is in flight.
+    expect(src).toMatch(/if \(busy \|\| inFlightRef\.current > 0 \|\| held\.length === 0\) return;/);
+    expect(src).toMatch(/\}, \[busy, held, freed\]\);/);
   });
 
-  it('a refused send keeps the words: the Super refusal returns false (the composer keeps the draft), a quick refusal restores them', () => {
+  it('the Super send settles the save first: a deleted board refuses, an unsaved one notes it', () => {
+    const fn = src.slice(src.indexOf('const startSuper = async'), src.indexOf('const startQuick'));
+    expect(fn.indexOf('await settleSave(')).toBeGreaterThan(-1);
+    expect(fn.indexOf('await settleSave(')).toBeLessThan(fn.indexOf('sendFromPage('));
+    expect(fn).toMatch(/saved === 'deleted'\) \{ setNote\(\{ text: t\('whiteboard\.field\.deleted'\), bad: true \}\); restore\(h\.text\); return false; \}/);
+    expect(fn).toMatch(/if \(saved === 'unsaved'\) setNote\(\{ text: t\('whiteboard\.field\.unsaved'\), bad: false \}\);/);
+    // The selection read at Enter rides as its structured tail (every id, its box).
+    expect(fn).toMatch(/composeFieldMessage\(h\.text, board, h\.sel, h\.area\)/);
+    expect(src).toMatch(/sel: mode === 'super' \? sel : null,/);
+  });
+
+  it('a refused send keeps the words: a sync refusal keeps the draft, a later one gives them back after the composer clears', () => {
     // The Chat composer clears its draft only when the host's send returns true.
     const composer = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/chat/Composer.tsx', import.meta.url)), 'utf-8');
     expect(composer).toMatch(/else if \(session\.send\(message\) === false\) refused = true;\s*\}\);\s*if \(refused\) return;\s*sent\(\);/);
     expect(src).toMatch(/send: \(text\) => deliverRef\.current\(text\),/);
-    expect(src).toMatch(/if \(!res\.accepted\) \{ setNote\(\{ text: refusal\(res\.reason\), bad: true \}\); return false; \}/);
+    expect(src).toMatch(/if \(!res\.accepted\) \{ setNote\(\{ text: refusal\(res\.reason\), bad: true \}\); restore\(h\.text\); return false; \}/);
     // The quick edit starts after the box let go: every refusal before the job gives the words back.
     const startQ = src.indexOf('const startQuick');
     const taken = src.indexOf('const job = r.job;', startQ);
     const block = src.slice(startQ, taken);
     expect(block.match(/restore\(h\.text\)/g)?.length).toBe(3);
-    expect(src).toMatch(/const restore = \(text: string\) => \{ if \(!draftRef\.current\.trim\(\)\) setDraftExternal\(text\); \};/);
+    // Deferred past the composer's clear; words typed meanwhile stay, the returned ones after them.
+    expect(src).toMatch(/const restore = \(text: string\) => \{\s*window\.setTimeout\(\(\) => \{[\s\S]{0,200}setDraftExternal\(cur\.trim\(\) \? `\$\{cur\.replace\(/);
     // A refused hold (the box's own queue) gives them back too.
-    expect(src).toMatch(/enqueue: \(text\) => \{ if \(!deliverRef\.current\(text\) && !draftRef\.current\.trim\(\)\)/);
+    expect(src).toMatch(/enqueue: \(text\) => \{ if \(!deliverRef\.current\(text\)\) giveBackRef\.current\(text\); \},/);
   });
 
   it('it tells the page it is mounted, so the corner pill steps aside', () => {
@@ -414,7 +435,7 @@ describe('the empty region (Decision 12; criterion 2)', () => {
     expect(composeFieldMessage('buraya elma', 'q3', null, [1, 2, 30, 40])).toBe('buraya elma\n\n[On page whiteboards board=q3 area=1,2,30,40]');
     const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardSuperField.tsx', import.meta.url)), 'utf-8');
     expect(src).toMatch(/quick\.start\(\{ text: h\.text, scope: h\.scope, area: areaOf\(h\.area\), attachments: quickAttachmentPaths\(h\.atts\), tool: qModel\.tool, model: qModel\.model \}\)/);
-    expect(src).toMatch(/composeFieldMessage\(h\.text, board, null, h\.area\)/);
+    expect(src).toMatch(/composeFieldMessage\(h\.text, board, h\.sel, h\.area\)/);
   });
 
   it('Escape, a shape selection and another board clear it; the canvas never saves it', () => {

@@ -55,10 +55,10 @@ export interface FieldWork {
 }
 
 /** What a quick edit asked, kept so "Ask Super" can send the same words and area. */
-interface LastAsk { message: string; area: Region | null }
+interface LastAsk { message: string; area: Region | null; sel: SelectionRef | null }
 
 /** One message held while a run works: everything it needs is read when it was written. */
-interface Held { id: number; text: string; mode: FieldMode; area: Region | null; scope: QuickScope | null; atts: Attachment[]; box: Region | null }
+interface Held { id: number; text: string; mode: FieldMode; area: Region | null; sel: SelectionRef | null; scope: QuickScope | null; atts: Attachment[]; box: Region | null }
 
 const storage = (): Storage | null => { try { return window.localStorage; } catch { return null; } };
 
@@ -91,7 +91,8 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
   const { t } = useI18n();
   const presence = useSuperPresence(bus);
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
-  const [track, setTrack] = useState<(WorkTrack & { box: FieldWork['box'] | null }) | null>(null);
+  /** `flight`: this track holds one in-flight count, released once when it ends. */
+  const [track, setTrack] = useState<(WorkTrack & { box: FieldWork['box'] | null; flight: boolean }) | null>(null);
   const [working, setWorking] = useState(false);
   const saveRef = useRef(saveKind);
   saveRef.current = saveKind;
@@ -111,6 +112,7 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const focusRef = useRef<HTMLElement | null>(null);
   const deliverRef = useRef<(message: string) => boolean>(() => false);
+  const giveBackRef = useRef<(text: string) => void>(() => undefined);
   const stopRef = useRef<() => void>(() => undefined);
   /** The chips' order follows the draft: re-read whenever the composer hands its text back. */
   const reorderRef = useRef<() => void>(() => undefined);
@@ -129,7 +131,7 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
     send: (text) => deliverRef.current(text),
     steer: () => false,
     // The box's own queue: a refusal gives the words back (the composer has already let go).
-    enqueue: (text) => { if (!deliverRef.current(text) && !draftRef.current.trim()) { draftRef.current = text; epochRef.current += 1; rerender(); } },
+    enqueue: (text) => { if (!deliverRef.current(text)) giveBackRef.current(text); },
     interrupt: () => stopRef.current(),
   }), [conv]);
   // A new board starts an empty box (its chips are under its own conversation id).
@@ -162,10 +164,14 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
   const [lastAsk, setLastAsk] = useState<LastAsk | null>(null);
   const [held, setHeld] = useState<Held[]>([]);
   const heldSeq = useRef(0);
-  /** A quick edit between Enter and the server taking it (the save, the start): the box is busy
-   *  already, so a second Enter in that window is held, never a second job. */
-  const startingRef = useRef(false);
-  const [starting, setStarting] = useState(false);
+  /** Messages between `run` and their end (a quick edit's job landing, the Super's work track
+   *  ending), counted synchronously: the drain and a second Enter read it in the same commit,
+   *  before any state flips, so held messages go strictly one at a time. */
+  const inFlightRef = useRef(0);
+  const [freed, setFreed] = useState(0);
+  const release = () => { inFlightRef.current = Math.max(0, inFlightRef.current - 1); setFreed((n) => n + 1); };
+  /** Between Enter and the work starting (the save, the server taking it): shown as busy. */
+  const [starting, setStarting] = useState(0);
   const followers = useRef<{ stopped: boolean }[]>([]);
   useEffect(() => () => { followers.current.forEach((f) => { f.stopped = true; }); onQuickBoxRef.current(null); onChipMarksRef.current([]); }, []);
   // The running box goes when the last run ends (not at mount: nothing ran yet).
@@ -220,7 +226,7 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
       const shown = now - lastGoing < WORK_HYSTERESIS_MS;
       setWorking(shown);
       if (reported !== shown) { reported = shown; onWorkRef.current(shown ? { box: track.box ?? [0, 0, 0, 0] } : null); }
-      if (!shown) setTrack(null);
+      if (!shown) { setTrack(null); if (track.flight) { track.flight = false; release(); } }
     };
     tick();
     const id = window.setInterval(tick, 1000);
@@ -229,8 +235,16 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
   useEffect(() => () => onWorkRef.current(null), []);
 
   const refusal = (reason: SuperPageRefusal) => t(`whiteboard.field.${reason}`);
-  /** A send that was refused after the box emptied: the words come back. */
-  const restore = (text: string) => { if (!draftRef.current.trim()) setDraftExternal(text); };
+  /** A send refused after the box let go: the words come back, never lost. Deferred, so the
+   *  composer's own clear after a send lands first; words the owner typed meanwhile stay, the
+   *  returned ones after them. */
+  const restore = (text: string) => {
+    window.setTimeout(() => {
+      const cur = draftRef.current;
+      setDraftExternal(cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${text}` : text);
+    }, 0);
+  };
+  giveBackRef.current = restore;
 
   // ── element chips: every element selected drops a chip; unselecting takes it off ──
   const prevSel = useRef<string[]>([]);
@@ -283,17 +297,24 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
   }, [chipIds]);
 
   // ── the two deliveries ──
-  const startSuper = (h: Held): boolean => {
-    const text = composeFieldMessage(h.text, board, null, h.area);
+  /** The Super: the board reaches the disk first (the Super edits the file), then one send. */
+  const startSuper = async (h: Held): Promise<boolean> => {
+    const saved = await settleSave(() => saveRef.current, flush);
+    if (saved === 'deleted') { setNote({ text: t('whiteboard.field.deleted'), bad: true }); restore(h.text); return false; }
+    // The selection read at Enter rides as its structured tail (every id and its box).
+    const text = composeFieldMessage(h.text, board, h.sel, h.area);
     if (!text) return false;
     const res = sendFromPage(bus, text);
-    if (!res.accepted) { setNote({ text: refusal(res.reason), bad: true }); return false; }
-    setTrack({ ...startTrack(msgRef(text), presenceRef.current, Date.now()), box: h.box });
+    if (!res.accepted) { setNote({ text: refusal(res.reason), bad: true }); restore(h.text); return false; }
+    if (saved === 'unsaved') setNote({ text: t('whiteboard.field.unsaved'), bad: false });
+    const next = { ...startTrack(msgRef(text), presenceRef.current, Date.now()), box: h.box, flight: true };
+    // A "Send now" over a live track replaces it: the old track's flight ends here, once.
+    setTrack((cur) => { if (cur?.flight) { cur.flight = false; release(); } return next; });
     return true;
   };
 
   /** The quick edit: save first (the identities it sends must be on disk), start, follow, apply. */
-  const startQuick = async (h: Held) => {
+  const startQuick = async (h: Held, onStarted: () => void) => {
     const saved = await settleSave(() => saveRef.current, flush);
     if (saved === 'deleted') { setNote({ text: t('whiteboard.field.deleted'), bad: true }); restore(h.text); return; }
     if (h.scope && h.scope.ids.length > QUICK_SCOPE_MAX) { setNote({ text: t('whiteboard.quick.tooBig'), bad: true }); restore(h.text); return; }
@@ -306,9 +327,10 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
       return;
     }
     const job = r.job;
-    setLastAsk({ message: h.text, area: h.area });
+    setLastAsk({ message: h.text, area: h.area, sel: h.sel });
     setLine(null);
     setRuns((cur) => [...cur, { job, startedAt: Date.now() }]);
+    onStarted();
     onQuickBoxRef.current(h.box);
     const before = canvasApi()?.sceneIds() ?? new Set<string>();
     const signal = { stopped: false };
@@ -335,16 +357,24 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
     setLine(lineOfJob(view, t));
   };
 
-  const run = (h: Held): boolean => {
+  /** Start one message. A quick edit's flight ends when its job lands (or is refused); the
+   *  Super's when its work track ends (or the send is refused). */
+  const run = (h: Held) => {
     setNote(null);
-    if (h.mode === 'super') return startSuper(h);
-    startingRef.current = true;
-    setStarting(true);
-    void startQuick(h).finally(() => { startingRef.current = false; setStarting(false); });
-    return true;
+    inFlightRef.current += 1;
+    setStarting((n) => n + 1);
+    if (h.mode === 'super') {
+      void startSuper(h)
+        .then((sent) => { if (!sent) release(); }, () => release())
+        .finally(() => setStarting((n) => n - 1));
+      return;
+    }
+    let started = false;
+    void startQuick(h, () => { if (!started) { started = true; setStarting((n) => n - 1); } })
+      .finally(() => { if (!started) setStarting((n) => n - 1); release(); });
   };
 
-  const busy = runs.length > 0 || working || starting;
+  const busy = runs.length > 0 || working || starting > 0;
   const busyRef = useRef(busy);
   busyRef.current = busy;
   // What the box sends: read now (the selection, the area, the files), run now or held.
@@ -355,21 +385,24 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
     const area = region;
     const box: Region | null = area ?? (sel && (mode === 'quick' || selectionSendable(sel)) ? sel.box : null);
     const h: Held = {
-      id: ++heldSeq.current, text: message, mode, area, box,
+      id: ++heldSeq.current, text: message, mode, area, box, sel: mode === 'super' ? sel : null,
       scope: mode === 'quick' ? canvasApi()?.quickScope() ?? null : null,
       atts: fieldAttachments(readScratch(conv).attachments),
     };
     quietUntil.current = Date.now() + SENT_QUIET_MS;
-    if (busyRef.current || startingRef.current) { setHeld((cur) => [...cur, h]); return true; }
-    return run(h);
+    if (mode === 'super' && !composeFieldMessage(message, board, h.sel, area)) return false;
+    if (busyRef.current || inFlightRef.current > 0) { setHeld((cur) => [...cur, h]); return true; }
+    run(h);
+    return true;
   };
-  // Held messages go one at a time, each when the box is idle again.
+  // Held messages go one at a time, each when nothing is in flight (read synchronously: the
+  // effect can fire again in the same commit, before `busy` flips).
   useEffect(() => {
-    if (busy || held.length === 0) return;
+    if (busy || inFlightRef.current > 0 || held.length === 0) return;
     const [next, ...rest] = held;
     setHeld(rest);
     run(next);
-  }, [busy, held]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [busy, held, freed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stopAll = useCallback(() => {
     for (const r of runsRef.current) void quick.stop(r.job);
@@ -386,7 +419,9 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
 
   const askSuper = (ask: LastAsk) => {
     setLine(null);
-    run({ id: ++heldSeq.current, text: ask.message, mode: 'super', area: ask.area, scope: null, atts: [], box: ask.area });
+    const h: Held = { id: ++heldSeq.current, text: ask.message, mode: 'super', area: ask.area, sel: ask.sel, scope: null, atts: [], box: ask.area ?? (ask.sel && selectionSendable(ask.sel) ? ask.sel.box : null) };
+    if (inFlightRef.current > 0) setHeld((cur) => [...cur, h]);
+    else run(h);
   };
 
   const offReason = !quickOk && !superOn ? t('whiteboard.quick.noClaude') : null;
@@ -427,10 +462,10 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
           <div className="chat-queue-head">
             <span className="chat-queue-glyph" aria-hidden>◷</span>
             <span className="chat-queue-title">
-              {held.length} message{held.length === 1 ? '' : 's'} held
-              <span className="chat-queue-when"> · sends when this turn ends</span>
+              {held.length === 1 ? t('whiteboard.queue.heldOne') : t('whiteboard.queue.held').replace('{n}', String(held.length))}
+              <span className="chat-queue-when"> · {t('whiteboard.queue.when')}</span>
             </span>
-            <button type="button" className="chat-queue-btn" onClick={() => setHeld([])}>Clear</button>
+            <button type="button" className="chat-queue-btn" onClick={() => setHeld([])}>{t('whiteboard.queue.clear')}</button>
           </div>
           <ul className="chat-queue-rows">
             {held.map((h, i) => (
