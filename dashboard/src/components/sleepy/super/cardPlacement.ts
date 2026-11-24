@@ -132,3 +132,14 @@ export function anchorOwnerCards(drawn: readonly ChatItem[], cards: readonly Sup
   }
   return out;
 }
+
+/**
+ * The owner cards still waiting on him that the transcript did NOT draw in place (`placed`: what
+ * the segments rendered under their anchors): posted before the first drawn message, or anchored
+ * under an item the chat does not render. They are older than what is on screen, so the chat draws
+ * them FIRST, in time order, never at its tail where every later message of his would land above
+ * them (owner 2026-11-24, member chats: a stack of "needs you" cards under his messages).
+ */
+export function unplacedWaitingCards(timed: PlacedByTime, placed: ReadonlySet<string>): SuperQueueItem[] {
+  return timed.items.filter((q) => !!q.card && tailHolds(q) && !placed.has(q.id) && !timed.questions.has(q.id) && !timed.members.has(q.id));
+}
