@@ -11,7 +11,7 @@ type Stage = 'menu' | 'insight' | 'lab-card' | 'knowledge' | 'task' | 'web' | 'a
  * Positioned in the canvas wrapper's own pixel space. The last item hands the same right-click
  * back to Excalidraw, so paste and select-all stay one step away.
  */
-export function WidgetPalette({ left, top, onPick, onClose, onCanvasMenu, onNewAgent }: {
+export function WidgetPalette({ left, top, onPick, onClose, onCanvasMenu, onNewAgent, onLibrary }: {
   left: number;
   top: number;
   onPick: (payload: WidgetPayload) => void;
@@ -20,6 +20,8 @@ export function WidgetPalette({ left, top, onPick, onClose, onCanvasMenu, onNewA
   onCanvasMenu?: () => void;
   /** "New agent" in the agent stage: the canvas opens the create dialog for this board. */
   onNewAgent: () => void;
+  /** Excalidraw's shape library, opened from the bottom of the palette (its corner button is gone). */
+  onLibrary?: () => void;
 }) {
   const tx = useWbText();
   const [stage, setStage] = useState<Stage>('menu');
@@ -71,12 +73,9 @@ export function WidgetPalette({ left, top, onPick, onClose, onCanvasMenu, onNewA
           {item(tx('whiteboard.palette.agent', 'Agent…'), () => setStage('agent'))}
           {/* A wiki card starts empty and is filled from inside it; each one keeps its own list. */}
           {item(tx('whiteboard.palette.wiki', 'Wiki'), () => onPick({ v: 1, kind: 'wiki', title: tx('whiteboard.kind.wiki', 'Wiki'), sections: [] }))}
-          {onCanvasMenu && (
-            <>
-              <hr className="wb-palette-sep" />
-              {item(tx('whiteboard.palette.canvasMenu', 'Canvas menu'), onCanvasMenu)}
-            </>
-          )}
+          {(onCanvasMenu || onLibrary) && <hr className="wb-palette-sep" />}
+          {onLibrary && item(tx('whiteboard.add.library', 'Library'), () => { onClose(); onLibrary(); })}
+          {onCanvasMenu && item(tx('whiteboard.palette.canvasMenu', 'Canvas menu'), onCanvasMenu)}
         </>
       ) : (
         <>

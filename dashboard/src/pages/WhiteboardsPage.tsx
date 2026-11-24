@@ -7,7 +7,7 @@ import { useI18n } from '../context/I18nContext';
 import { useApi, useInstanceEvent, useVault } from '../context/VaultContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
 import { usePublishOpenItem } from '../lib/openItem';
-import { useDefaultWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../hooks/useWhiteboards';
+import { useDefaultWhiteboard, useRenameWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../hooks/useWhiteboards';
 import type { SaveState } from '../hooks/whiteboardSaveLoop';
 import type { ExportNote } from '../lib/exportDownload';
 import { LazyWhiteboardCanvas } from '../components/whiteboard/LazyWhiteboardCanvas';
@@ -24,7 +24,8 @@ import { DEFAULT_BOARD_SLUG, goneBoardTarget } from './whiteboards/boardSwitcher
 import { useIsMobile } from '../hooks/useIsMobile';
 import { clearBoardHash, forgetLoadBoardHash, formatBoardHash, loadBoardHash } from './whiteboards/boardHash';
 import { publishPageDetail } from '../lib/pageContext';
-import { BoardSuperField, type FieldWork } from '../components/whiteboard/BoardSuperField';
+import { BoardSuperField, type FieldSeed, type FieldWork } from '../components/whiteboard/BoardSuperField';
+import type { ChipMark } from '../components/whiteboard/WhiteboardCanvas';
 import type { Region } from '../components/whiteboard/quickEditLogic';
 import { useCanvasBox } from './whiteboards/useCanvasBox';
 import { useTopRowFit } from './whiteboards/useTopRowFit';
@@ -155,7 +156,8 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
   // The new shell's drawer button and ⌘B on this page: its own explorer, not the chat drawer.
   useInstanceEvent(TOGGLE_PAGE_DRAWER_EVENT, () => setExplorerOpen(!explorerOpen));
 
-  const toggle = explorerOpen ? null : (
+  // In the window's sidebar the list is the sidebar's: the page draws no show toggle of its own.
+  const toggle = explorerOpen || inSidebar ? null : (
     <button
       type="button"
       className="wbp-explorer-toggle"
@@ -238,6 +240,10 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
   }
 }
 
+/** Below this canvas width the tools go to a second row under the name and Share (Tur 1:
+ *  nothing in the top strip overlaps). */
+const TWO_ROW_CANVAS_PX = 1100;
+
 // ── one board, full-bleed ────────────────────────────────────────────────────────────────────
 
 function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerToggle }: {
@@ -261,6 +267,11 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
   const [region, setRegion] = useState<Region | null>(null);
   const [quickBox, setQuickBox] = useState<Region | null>(null);
   useEffect(() => { setRegion(null); setQuickBox(null); }, [slug]);
+  // The composer's element chips, framed on the canvas in their colours (Tur 3).
+  const [chipMarks, setChipMarks] = useState<ChipMark[]>([]);
+  // An empty board invites a start; its two composer buttons seed the box.
+  const [empty, setEmpty] = useState(false);
+  const [seed, setSeed] = useState<FieldSeed | null>(null);
   // The canvas, measured once: the writing field's place and whether the page's controls fit
   // in Excalidraw's top row both read it.
   const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
@@ -277,9 +288,6 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
   }, [onApi]);
   const getCanvasApi = useCallback(() => canvasRef.current, []);
   const clearRegion = useCallback(() => setRegion(null), []);
-  const clearSelection = useCallback(() => {
-    canvasRef.current?.excalidraw.updateScene({ appState: { selectedElementIds: {} } as never });
-  }, []);
   const [exportNote, setExportNote] = useState<ExportNote | null>(null);
   const boards = useWhiteboardList();
   useBoardHash(slug);
@@ -287,6 +295,7 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
   const doExport = async () => setExportNote(await exportFile());
   // The list first: a rename patches it, never the loaded board.
   const listed = boards.data?.find((b) => b.slug === slug)?.name;
+  const group = boards.data?.find((b) => b.slug === slug)?.group ?? null;
   const name = listed || (load.kind === 'ready' ? load.name : slug);
 
   // The open board went from disk (the CLI, an agent, another window; useWhiteboardEditor): the
@@ -340,13 +349,14 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
   const canExport = saveState.kind === 'failed' || saveState.kind === 'deleted';
   // The page's controls in the canvas's own top-right row, before "+ Add": the save state, quiet
   // until it fails, and the Sync button (the brain sync, boards merged element by element).
+  // Tur 1: Sync as its glyph, then Share filled; the save state only when it is not "Saved".
   const controls = (
-    <>
-      <SaveStatus state={saveState} />
+    <span className="wbp-top-right" data-testid="wb-top-right">
+      {saveState.kind !== 'saved' && <SaveStatus state={saveState} />}
+      <BoardSyncButton ref={setToggleEl} flushAndWait={flushAndWait} refresh={refresh} iconOnly />
       {/* Live link (tunel-paylasim): the board, live and read-only, for whoever gets the link. */}
-      {vault && !isMacPhoneSurface() && <LiveShareButton kind="board" vault={vault} slug={slug} name={name} />}
-      <BoardSyncButton ref={setToggleEl} flushAndWait={flushAndWait} refresh={refresh} />
-    </>
+      {vault && !isMacPhoneSurface() && <LiveShareButton kind="board" vault={vault} slug={slug} name={name} label={t('whiteboard.top.share')} className="wbp-share-btn" />}
+    </span>
   );
 
   return (
@@ -367,15 +377,24 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
       <div className="wbp-body">
         {/* Pages open in a panel on the board's right; the board stays in view on its left. */}
         <PagePopupProvider>
-          <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''}>
+          <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} />
+              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} chipMarks={chipMarks} onEmpty={setEmpty} />
             </Suspense>
             {controlsAside && <div className="wbp-float-right" data-testid="wbp-controls-aside">{controls}</div>}
-            {explorerToggle && (
-              <div className="wbp-float-left">
-                {explorerToggle}
-                <span className="wbp-float-name" title={name}>{name}</span>
+            <div className="wbp-float-left">
+              {explorerToggle}
+              <BoardTitle slug={slug} name={name} group={group} />
+            </div>
+            {empty && placed && (
+              <div className="wbp-empty" data-testid="wb-empty-invite">
+                <p className="wbp-empty-title">{t('whiteboard.top.emptyTitle')}</p>
+                <p className="wbp-empty-body">{t('whiteboard.top.emptyBody')}</p>
+                <div className="wbp-empty-actions">
+                  <button type="button" className="wbp-btn" onClick={() => canvasRef.current?.addNote()}>{t('whiteboard.top.emptyNote')}</button>
+                  <button type="button" className="wbp-btn" onClick={() => setSeed((s) => ({ n: (s?.n ?? 0) + 1, mode: 'quick', text: t('whiteboard.top.flowPrompt') }))}>{t('whiteboard.top.emptyFlow')}</button>
+                  <button type="button" className="wbp-btn" onClick={() => setSeed((s) => ({ n: (s?.n ?? 0) + 1, mode: 'super', text: '' }))}>{t('whiteboard.top.emptySuper')}</button>
+                </div>
               </div>
             )}
             {/* Mounted whatever Super's state: Hızlı düzenle needs no Super (Decision 2). */}
@@ -384,9 +403,7 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
                 key={slug}
                 bus={bus}
                 board={slug}
-                boardName={name}
                 selection={selection}
-                onClearSelection={clearSelection}
                 saveKind={saveState.kind}
                 flush={flush}
                 onWork={setWork}
@@ -395,12 +412,59 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
                 onClearRegion={clearRegion}
                 canvasApi={getCanvasApi}
                 onQuickBox={setQuickBox}
+                onChipMarks={setChipMarks}
+                seed={seed}
               />
             )}
           </div>
         </PagePopupProvider>
       </div>
     </div>
+  );
+}
+
+/** The board's name in the top strip: its folder path, then the name; a click renames it. */
+function BoardTitle({ slug, name, group }: { slug: string; name: string; group: string | null }) {
+  const { t } = useI18n();
+  const rename = useRenameWhiteboard();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(name);
+  const commit = () => {
+    setEditing(false);
+    const next = value.trim();
+    if (next && next !== name) rename.mutate({ slug, name: next });
+  };
+  if (editing) {
+    return (
+      <input
+        className="wbp-title-input"
+        data-testid="wb-top-name-input"
+        aria-label={t('whiteboard.top.rename')}
+        value={value}
+        autoFocus
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') { e.preventDefault(); commit(); }
+          else if (e.key === 'Escape') { e.preventDefault(); setValue(name); setEditing(false); }
+        }}
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="wbp-title"
+      data-testid="wb-top-name"
+      title={t('whiteboard.top.rename')}
+      onClick={() => { setValue(name); setEditing(true); }}
+    >
+      {group && <span className="wbp-title-path">{group.split('/').join(' / ')} /&nbsp;</span>}
+      <span className="wbp-title-name">{name}</span>
+      <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m4 6 4 4 4-4" /></svg>
+    </button>
   );
 }
 

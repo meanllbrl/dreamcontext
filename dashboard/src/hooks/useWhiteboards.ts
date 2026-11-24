@@ -483,6 +483,14 @@ export function useWhiteboardEditor(slug: string) {
       // A fit cancelled before it placed the board runs again on the next canvas (a remount).
       if (!placedRef.current) fittedRef.current = false;
     }
+    // A second canvas before the open placed the board (the first Excalidraw was torn down
+    // under it, e.g. a dev double mount): the fit waiting on the dead one moves to this one,
+    // else it waits on an empty scene and gives up, and the board opens at 100%.
+    if (canvas && canvas !== canvasRef.current && fittedRef.current && !placedRef.current) {
+      cancelFitRef.current?.();
+      cancelFitRef.current = null;
+      fittedRef.current = false;
+    }
     canvasRef.current = canvas;
     // Fit the content once, when the canvas is sized and the scene is in: opening Control
     // Panel, switching boards and a deep link all land centred. Never again for this open.

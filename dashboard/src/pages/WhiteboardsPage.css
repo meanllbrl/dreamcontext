@@ -62,28 +62,106 @@
 
 .wbp-float-right > * { pointer-events: auto; }
 
-/* Excalidraw's phone layout: its toolbar fills the top row and a tools column (Library, lock,
-   hand) hangs on the right edge under it. The page's overlays move under the toolbar, the
-   toggle and name on the left, the save state and Agents left of that column, a row lower. */
+/* Excalidraw's phone layout: its toolbar fills the top row and a tools column (lock, hand)
+   hangs on the right edge under it. The page's overlays move under the toolbar onto one line
+   (Tur 3 frame ma1): the name on the left, Sync and Share on the right, left of that column. */
 .wbp-canvas:has(.excalidraw--mobile) .wbp-float-left {
   top: calc(var(--space-4) + var(--space-12));
   left: var(--space-4);
 }
 
 .wbp-canvas:has(.excalidraw--mobile) .wbp-float-right {
-  top: calc(var(--space-4) + 2 * var(--space-12));
+  top: calc(var(--space-4) + var(--space-12));
   right: calc(var(--space-4) + var(--space-12));
 }
 
-.wbp-float-name {
+/* The board's name in the top strip: "Folder / Name ⌄", a click renames it (Tur 1). */
+.wbp-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  height: var(--space-8);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.wbp-title:hover { background: var(--color-bg-hover, var(--color-bg-tertiary)); }
+.wbp-title-path { flex: none; color: var(--color-text-secondary); white-space: nowrap; }
+.wbp-title-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-semibold);
 }
+.wbp-title svg { flex: none; color: var(--color-text-tertiary); }
+.wbp-title-input {
+  height: var(--space-8);
+  min-width: 160px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-focus);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Top right: Sync as its glyph, Share filled. */
+.wbp-top-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.wbp-canvas .wbp-sync-btn[data-icon-only] {
+  width: var(--space-9, 36px);
+  justify-content: center;
+  padding: 0;
+}
+.wbp-canvas .wbp-share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--space-9, 36px);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+.wbp-canvas .wbp-share-btn:hover { background: var(--color-accent-strong); }
+
+/* An empty board: one quiet invitation in the middle, gone with the first element. */
+.wbp-empty {
+  position: absolute;
+  z-index: var(--wbp-overlay-z);
+  top: 42%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: min(420px, calc(100% - 2 * var(--space-4)));
+  text-align: center;
+  pointer-events: none;
+}
+.wbp-empty > * { pointer-events: auto; }
+.wbp-empty-title { margin: 0; font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.wbp-empty-body { margin: 0; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.wbp-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-2); }
 
 /* The save state and the Sync button in the canvas's top-right row, beside "+ Add". */
 .wbp-canvas .wbp-status {
@@ -267,3 +345,18 @@
 
 .wbp-explorer-toggle:hover { color: var(--color-text); border-color: var(--color-border-hover); }
 .wbp-explorer-toggle:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--color-accent); }
+
+/* A narrower canvas: the name and Share keep the first row, the tools take the second. */
+.wbp-canvas[data-two-rows] .excalidraw .App-menu_top {
+  grid-template-columns: 1fr auto;
+  row-gap: var(--space-2);
+}
+.wbp-canvas[data-two-rows] .excalidraw .App-menu_top > *:nth-child(2) {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+.wbp-canvas[data-two-rows] .excalidraw .App-menu_top > *:last-child {
+  grid-row: 1;
+  grid-column: 2;
+}

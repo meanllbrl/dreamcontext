@@ -502,6 +502,11 @@ describe('fit on open (A15/A16 gate): once per board open, never on polls or sav
     expect(fit).toHaveBeenCalledTimes(1);
   });
 
+  it('a second canvas before the board is placed moves the waiting fit to it (the first Excalidraw died under it)', () => {
+    const src = readFileSync(join(import.meta.dirname, '..', '..', 'dashboard/src/hooks/useWhiteboards.ts'), 'utf-8');
+    expect(src).toMatch(/if \(canvas && canvas !== canvasRef\.current && fittedRef\.current && !placedRef\.current\) \{\s*cancelFitRef\.current\?\.\(\);\s*cancelFitRef\.current = null;\s*fittedRef\.current = false;\s*\}\s*canvasRef\.current = canvas;/);
+  });
+
   it('leaves an empty board alone and stops', () => {
     const f = frames();
     const { t, fit } = target({ sized: true, live: 0 });

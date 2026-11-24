@@ -104,6 +104,9 @@ export function isChatReply(a: Pick<Attachment, 'kind' | 'text'>): boolean {
   return a.kind === 'about' && (a.text ?? '').startsWith('> ');
 }
 
+/** The block a whiteboard element's chip carries: `[Board element <id> on <board>: …]`. */
+export const BOARD_ELEMENT_RE = /^\[Board element ([^\s\]]+) on ([^\s:\]]+):/;
+
 /** What a ref names, for "the same target twice": `note:n7`, `item:q-1`, `reply:k3f9q0`, a chat
  *  reply's `quote:> …`. */
 export function refKey(att: Pick<Attachment, 'text'>): string | null {
@@ -116,6 +119,9 @@ export function refKey(att: Pick<Attachment, 'text'>): string | null {
   if (r) return `reply:${r[1]}${text.slice(r[0].length)}`;
   const c = ABOUT_CARD_RE.exec(text);
   if (c) return `card:${c[1]}${text.slice(c[0].length)}`;
+  // A whiteboard element the owner selected (the board's composer): the element is the target.
+  const el = BOARD_ELEMENT_RE.exec(text);
+  if (el) return `el:${el[2]}/${el[1]}`;
   // A normal chat's ↩: the quote is the target (the same message twice is one chip).
   return text.startsWith('> ') ? `quote:${text}` : null;
 }

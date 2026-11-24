@@ -449,8 +449,18 @@ export function Composer({
   modelMenu,
   activeAccountId = '', onAccountChange, superView = false, onRefJump,
   contextHandoff, onContextHandoffChange, folded = false, onFieldTap, onQueued,
+  leadSlot, modelSlot, quietRefs = false,
 }: {
   session: ComposerHost;
+  /** A surface's own leading control in place of the mode trigger (the whiteboard's Quick /
+   *  Super pick, owner 2026-11-24: "the chat composer, overridden in one or two places"). */
+  leadSlot?: ReactNode;
+  /** A surface's own model control in place of the model + effort trigger (the whiteboard's
+   *  quick edit runs on its own model pick, any tool). */
+  modelSlot?: ReactNode;
+  /** A ref chip staged from outside (a board element selected on the canvas) and a draft the
+   *  host replaced land without moving the keyboard into the box: the canvas keeps its keys. */
+  quietRefs?: boolean;
   /** Phone: the reader has scrolled up, so an empty composer folds to one row. */
   folded?: boolean;
   /** Phone: a tap on the text field, which takes the transcript to its end. A tap and not focus:
@@ -715,13 +725,14 @@ export function Composer({
   // replacement paths — the `@` menu, the `/`
   // menu, and a prompt recalled with ↑ (whose caret goes to the end, so it also asks the field
   // to scroll there).
-  const pendingCaret = useRef<{ pos: number; scrollToEnd?: boolean } | null>(null);
+  const pendingCaret = useRef<{ pos: number; scrollToEnd?: boolean; quiet?: boolean } | null>(null);
   useLayoutEffect(() => {
     const want = pendingCaret.current;
     const ta = taRef.current;
     if (!want || !ta) return;
     pendingCaret.current = null;
-    ta.focus();
+    // A quiet insert (a board element's chip) places the caret without taking the keyboard.
+    if (!want.quiet || document.activeElement === ta) ta.focus();
     ta.setSelectionRange(want.pos, want.pos);
     if (want.scrollToEnd) ta.scrollTop = ta.scrollHeight;
   }, [draft]);
@@ -808,7 +819,7 @@ export function Composer({
       // exists, and ↓ restoring it would throw the new text away.
       setNavBoth(NO_HISTORY_NAV);
       const ta = taRef.current;
-      if (ta) {
+      if (ta && !quietRefs) {
         ta.focus();
         // The caret follows an external append to the end of the text.
         requestAnimationFrame(() => { try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch { /* detached */ } });
@@ -923,7 +934,7 @@ export function Composer({
     session.syncDraft(next);
     setNavBoth(NO_HISTORY_NAV);
     lastCaretRef.current = caret;
-    pendingCaret.current = { pos: caret };
+    pendingCaret.current = { pos: caret, quiet: quietRefs };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reacts to staged refs only; the draft is read live
   }, [attachments, superView]);
 
@@ -2305,7 +2316,7 @@ export function Composer({
   // channel has neither: its agents are headless runs, briefed by the delivery path's own
   // prompt. `onModeChange` is the tell, and the peer panel passes an inert one deliberately
   // (see PeerSessionCard) rather than losing the trigger it has always shown.
-  const showMode = !!onModeChange;
+  const showMode = !!onModeChange && !leadSlot;
   // ATTACH — a project to put bytes in. Every attachment reaches the agent as a PATH, and a
   // pasted image's bytes go to `uploadAgentFile(vault, …)` first; with no vault there is
   // nowhere to write them and nothing to name. So this follows the vault, not a flag: every
@@ -2765,6 +2776,7 @@ export function Composer({
             briefed to WORK, and what may it do without asking. Everything after it is about
             composing the message; this is about who you are talking to. Absent on a surface
             with no mode and no permission gate to set — see `showMode`. */}
+        {leadSlot}
         {showMode && (
           <ModeTrigger
             mode={mode}
@@ -2864,7 +2876,8 @@ export function Composer({
 
         {/* Model and effort as ONE trigger: they are read together ("Opus, Xhigh") and set
             together, and two adjacent text pills for one decision was half this row's width. */}
-        {showModel && (
+        {modelSlot}
+        {showModel && !modelSlot && (
           <ModelTrigger
             modelLabel={modelLabel}
             // A model with no effort levels (Haiku 4.5) names none.
