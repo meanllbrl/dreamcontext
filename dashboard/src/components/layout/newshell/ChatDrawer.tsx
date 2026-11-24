@@ -530,7 +530,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         data-dragging={drag?.name === row.name ? 'true' : undefined}>
         {/* A drag-reorder started on a project row is a move too (`data-move`): it never cancels a
             prepare. A right-click (menu) is input and does. */}
-        <ProjectRowShell row={row} className={`ns-dr-row ns-dr-proj${row.active || busy ? ' is-cur' : ''}`}
+        <ProjectRowShell row={row} quiet={mode === 'boards'} className={`ns-dr-row ns-dr-proj${row.active || busy ? ' is-cur' : ''}`}
           data-row-key={projectRowKey(row.name)} data-move="true" aria-busy={busy ? true : undefined}
           onPointerDown={(e) => { if (!searching && !inGroup) startDrag(e, row.name); }}
           onClick={(e) => {
@@ -562,7 +562,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
               {count !== null && <span className="ns-sb-count" data-testid="sidebar-board-count">{count}</span>}
               {row.otherWindow && <span className="ns-dr-note">{t('shell.drawer.otherWindow')}</span>}
               {row.asleep && <span className="ns-dr-note">{t('shell.drawer.asleep')}</span>}
-              <ProjectMark row={row} />
+              <ProjectMark row={row} quiet={mode === 'boards'} />
             </button>
             <span className="ns-dr-acts">
               <button type="button" className="ns-dr-act ns-dr-more" aria-label={`${t('shell.drawer.projectMore')}: ${row.name}`} title={t('shell.drawer.projectMore')}
@@ -787,7 +787,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         {drag && drag.over >= shownRows.length && <div className="ns-dr-drop-end" aria-hidden="true" />}
         {hiddenRows.length > 0 && (
           <div className="ns-dr-hidden" data-open={hiddenOpen ? 'true' : undefined} data-testid="drawer-hidden-group">
-            <HiddenGroupRow rows={hiddenRows} open={hiddenOpen} label={t('shell.drawer.hiddenGroup')} onToggle={() => setHiddenOpen((o) => !o)} />
+            <HiddenGroupRow rows={hiddenRows} open={hiddenOpen} label={t('shell.drawer.hiddenGroup')} onToggle={() => setHiddenOpen((o) => !o)} quiet={mode === 'boards'} />
             {hiddenOpen && hiddenRows.map((row, i) => (navMode ? navRow(row, i, true) : projectRow(row, i, true)))}
           </div>
         )}
@@ -935,35 +935,36 @@ function windowIds(row: DrawerProjectRow): string[] {
   return row.children.flatMap((c) => (c.kind === 'window' ? [c.id] : []));
 }
 
-/** A folded project's mark: what its rows would say, plus its Super Agent's unread replies. */
-function useProjectMark(row: DrawerProjectRow): MarkState {
+/** A folded project's mark: what its rows would say, plus its Super Agent's unread replies.
+ *  `quiet` (the Whiteboards list: boards only) says nothing at all. */
+function useProjectMark(row: DrawerProjectRow, quiet = false): MarkState {
   const superUnread = useSuperUnreadCount(row.name);
-  if (row.expanded) return { asking: 0, working: false, unread: 0 };
+  if (quiet || row.expanded) return { asking: 0, working: false, unread: 0 };
   const m = row.mark ?? { asking: 0, working: false, unread: 0 };
   return { ...m, unread: m.unread + superUnread };
 }
 
 /** The project row's frame: the asking look and the mark's words come from the same mark. */
-function ProjectRowShell({ row, className, children, ...rest }: {
-  row: DrawerProjectRow; className: string; children: (words: string) => ReactNode;
+function ProjectRowShell({ row, className, children, quiet, ...rest }: {
+  row: DrawerProjectRow; className: string; children: (words: string) => ReactNode; quiet?: boolean;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {
   const { t } = useI18n();
-  const mark = useProjectMark(row);
+  const mark = useProjectMark(row, quiet);
   return <div className={className} {...askRow(mark.asking)} {...rest}>{children(markWords(t, mark))}</div>;
 }
 
 /** The Hidden group's row: a chevron, the eye, "Hidden" and how many. Closed, it carries ONE mark
  *  summed from every hidden project (a question in red, work as the spinner, unread replies), so
  *  hiding a project never hides what waits on the owner. */
-function HiddenGroupRow({ rows, open, label, onToggle }: { rows: readonly DrawerProjectRow[]; open: boolean; label: string; onToggle: () => void }) {
+function HiddenGroupRow({ rows, open, label, onToggle, quiet }: { rows: readonly DrawerProjectRow[]; open: boolean; label: string; onToggle: () => void; quiet?: boolean }) {
   const { t } = useI18n();
   const superUnread = useSuperUnreadTotal(rows.map((r) => r.name));
-  const mark: MarkState = (open ? undefined : hiddenGroupMark(rows, superUnread)) ?? { asking: 0, working: false, unread: 0 };
+  const mark: MarkState = (open || quiet ? undefined : hiddenGroupMark(rows, superUnread)) ?? { asking: 0, working: false, unread: 0 };
   const words = markWords(t, mark);
   return (
     <HiddenGroupToggle open={open} label={label} count={rows.length} onToggle={onToggle} data-testid="drawer-hidden-row" {...askRow(mark.asking)}
       aria-label={`${label} (${rows.length}${words ? `, ${words}` : ''})`}
-      end={<span className="ns-dr-end" data-testid="drawer-hidden-mark"><StatusMark {...mark} /></span>} />
+      end={quiet ? undefined : <span className="ns-dr-end" data-testid="drawer-hidden-mark"><StatusMark {...mark} /></span>} />
   );
 }
 
@@ -977,8 +978,9 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-function ProjectMark({ row }: { row: DrawerProjectRow }) {
-  const mark = useProjectMark(row);
+function ProjectMark({ row, quiet }: { row: DrawerProjectRow; quiet?: boolean }) {
+  const mark = useProjectMark(row, quiet);
+  if (quiet) return null;
   return <span className="ns-dr-end" data-testid="drawer-project-mark"><StatusMark {...mark} /></span>;
 }
 
