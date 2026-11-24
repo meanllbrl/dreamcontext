@@ -20,7 +20,7 @@ import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writ
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isSafeSessionId } from './transcript-locate.js';
-import { RELAUNCH_PREFIX, cardAnswer, promptOwnerText } from './agents/team-roster.js';
+import { RELAUNCH_PREFIX, cardAnswer, isCardReceipt, promptOwnerText } from './agents/team-roster.js';
 import { SUPER_EVENT_PREFIXES } from './super/types.js';
 import { foldAscii } from './fold-ascii.js';
 import { loadPatterns, type PatternDoc } from './patterns.js';
@@ -84,11 +84,12 @@ export function jobText(input: DeliverInput): string {
 /**
  * Which surface a prompt-hook turn is: `owner` when it carries his words or is his card answer (a tap
  * with no note is still his decision), `finished` for a task notification, a Super event (ended
- * work being reported) or a relaunch's continue turn (the job goes on and will report), `machine` for anything else.
+ * work being reported), a relaunch's continue turn or a card's receipt (the job goes on and will
+ * report: its search is gone, its rules stay), `machine` for anything else.
  */
 export function promptSurface(prompt: string): DeliverySurface {
   if (promptOwnerText(prompt) !== null || cardAnswer(prompt) !== null) return 'owner';
-  if (prompt.includes('<task-notification>') || SUPER_EVENT_PREFIXES.some((p) => prompt.startsWith(p)) || prompt.startsWith(RELAUNCH_PREFIX)) return 'finished';
+  if (prompt.includes('<task-notification>') || SUPER_EVENT_PREFIXES.some((p) => prompt.startsWith(p)) || prompt.startsWith(RELAUNCH_PREFIX) || isCardReceipt(prompt)) return 'finished';
   return 'machine';
 }
 
