@@ -428,9 +428,16 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
     const into = findFolder(target);
     return !!into && canMoveFolder(f.name, into.name, longestRest(f));
   };
-  const placeTip = (e: DragEvent) => {
+  /** The pointer at the last dragover: the tip is drawn after the event that names it, so it
+   *  takes its place from here when it mounts, then follows every later event. */
+  const tipAt = useRef({ x: 0, y: 0 });
+  const moveTip = () => {
     const tip = tipRef.current;
-    if (tip) tip.style.transform = `translate(${Math.round(e.clientX + 14)}px, ${Math.round(e.clientY + 18)}px)`;
+    if (tip) tip.style.transform = `translate(${Math.round(tipAt.current.x + 14)}px, ${Math.round(tipAt.current.y + 18)}px)`;
+  };
+  const placeTip = (e: DragEvent) => {
+    tipAt.current = { x: e.clientX, y: e.clientY };
+    moveTip();
   };
   const onDragOver = (e: DragEvent, target: string) => {
     if (!drag) return;
@@ -693,6 +700,8 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
   const menuGroup = menu?.kind === 'group' ? findFolder(menu.key) : undefined;
   const menuSiblings = menuGroup ? (menuGroup.parent ? findFolder(menuGroup.parent)?.subs ?? [] : view.groups) : [];
   const sheet = phone;
+  /** A phone sheet sits over the whole window, the tab bar too (iOS action sheet): on the body. */
+  const onTop = (node: ReactNode) => (sheet ? createPortal(node, document.body) : node);
 
   /** "Move to ›": the whole tree, one step in per level, the current place marked. */
   const moveTree = (): ReactNode => {
@@ -833,7 +842,7 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
         {!view.searching && <TrashSection onRestored={open} />}
       </div>
 
-      {tipText && createPortal(<div className="wbx-drag-tip" ref={tipRef} role="status">{tipText}</div>, document.body)}
+      {tipText && createPortal(<div className="wbx-drag-tip" ref={(el) => { tipRef.current = el; moveTip(); }} role="status">{tipText}</div>, document.body)}
 
       {(() => {
         const foot = (
@@ -850,8 +859,8 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
         return footSlot ? createPortal(foot, footSlot) : null;
       })()}
 
-      {menu && sheet && <button type="button" className="wbx-sheet-scrim" aria-label={t('whiteboard.explorer.dismiss')} onClick={() => closeMenu(false)} />}
-      {menu && (
+      {menu && sheet && createPortal(<button type="button" className="wbx-sheet-scrim" aria-label={t('whiteboard.explorer.dismiss')} onClick={() => closeMenu(false)} />, document.body)}
+      {menu && onTop(
         <div
           className="wbx-menu"
           role="menu"
@@ -939,7 +948,7 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
             </>
           ))}
           </>)}
-        </div>
+        </div>,
       )}
     </aside>
   );

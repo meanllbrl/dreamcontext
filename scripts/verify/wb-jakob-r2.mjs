@@ -49,7 +49,7 @@ mk('Launch plan', 'Product'); mk('Onboarding screens', 'Product'); mk('Checkout 
 mk('Annual vs monthly', 'Product/Experiments'); mk('Widget tour', 'Product');
 mk('Competitor map', 'Research'); mk('Customer interviews', 'Research');
 mk('Retro', 'Team'); mk('Weekly check-in', 'Team');
-mk('Brainstorm');
+mk('Brainstorm'); mk('Q1 prices', 'Product/Experiments/Pricing/Q1');
 for (const n of ['Mimari', 'API', 'Riskler', 'Yol haritası']) dc(['whiteboard', 'create', n], projDir('northwind'));
 for (const n of ['Fikirler', 'Akış']) dc(['whiteboard', 'create', n], projDir('orbit'));
 const spec = join(dirname(app.proj), 'launch.json');
@@ -195,6 +195,158 @@ try {
       check(`C ${theme}: nothing selected, no chip, no frame`, r.chips.length === 0 && r.frames.length === 0, JSON.stringify(r));
       await context.close();
     }
+  }
+  if (ONLY.has('E')) {
+    const t = 'acik';
+    const { context, page } = await open(1440, 900, 'light');
+    const ex = page.locator('[data-testid="board-explorer-scroll"]').first();
+    const boardRow = (name) => ex.locator('.wbx-row:not(.wbx-row--group)', { has: page.locator('.wbx-name', { hasText: new RegExp(`^${name}$`) }) }).first();
+    const folderRow = (name) => ex.locator('.wbx-row--group', { has: page.locator('.wbx-name', { hasText: new RegExp(`^${name}$`) }) }).first();
+    /** The folder a row sits in: the label of the nearest `.wbx-group` (its header is first). */
+    const folderOf = (name, kind = 'board') => page.evaluate(([n, k]) => {
+      const rows = [...document.querySelectorAll('[data-testid="board-explorer-scroll"] .wbx-row')].filter((r) => (k === 'board') !== r.classList.contains('wbx-row--group'));
+      const row = rows.find((r) => r.querySelector('.wbx-name')?.textContent?.trim() === n);
+      if (!row) return '(missing)';
+      const g = (k === 'board' ? row : row.closest('.wbx-group')?.parentElement)?.closest('.wbx-group');
+      return g?.querySelector('.wbx-name')?.textContent?.trim() ?? '(top)';
+    }, [name, kind]);
+    const menuItems = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="board-explorer-menu"] [role="menuitem"] .wbx-menu-text')].map((e) => e.textContent?.trim()));
+    const menus = () => page.evaluate(() => document.querySelectorAll('[role="menu"]').length);
+    await page.waitForTimeout(800);
+    await shot(page, `result-E-tree-${t}.png`);
+    const rows = await page.evaluate(() => [...document.querySelectorAll('[data-testid="board-explorer-scroll"] .wbx-row, [data-testid="board-explorer-scroll"] .wbx-label')].map((r) => `${Math.round(r.getBoundingClientRect().y)}:${r.textContent?.trim().slice(0, 24)}`));
+    console.log(`E rows: ${rows.join(' | ')}`);
+    check('E: the board with no folder shows', rows.some((r) => /Brainstorm/.test(r)), rows.join(' | '));
+    const deep = await ex.locator('.wbx-group[data-depth="3"]').count();
+    check('E: a fourth-level folder draws', deep > 0, `depth-3 groups ${deep}`);
+
+    // Board right-click: its menu at the pointer.
+    await boardRow('Checkout test').click({ button: 'right' });
+    await page.waitForTimeout(300);
+    let items = await menuItems();
+    check('E: board right-click menu', items.some((i) => /Move to/.test(i)) && items.some((i) => /Rename/.test(i)) && items.some((i) => /Delete/.test(i)), JSON.stringify(items));
+    check('E: one menu only', (await menus()) === 1, `menus ${await menus()}`);
+    await shot(page, `result-E-board-menu-${t}.png`);
+    await page.locator('[data-testid="board-explorer-menu"] [role="menuitem"]', { hasText: 'Move to' }).first().click();
+    await page.waitForTimeout(300);
+    items = await menuItems();
+    check('E: Move to shows the whole tree', items.includes('Experiments') && items.includes('Q1') && items.some((i) => /No folder/.test(i)), JSON.stringify(items));
+    await shot(page, `result-E-move-to-${t}.png`);
+    await page.locator('[data-testid="board-explorer-menu"] [role="menuitem"]', { hasText: /^Research$/ }).first().click();
+    await page.waitForTimeout(1200);
+    check('E: Move to moves the board', (await folderOf('Checkout test')) === 'Research', await folderOf('Checkout test'));
+
+    // Folder right-click.
+    await folderRow('Team').click({ button: 'right' });
+    await page.waitForTimeout(300);
+    items = await menuItems();
+    check('E: folder right-click menu', items.some((i) => /New board here/.test(i)) && items.some((i) => /New folder here/.test(i)) && items.some((i) => /Delete folder/.test(i)), JSON.stringify(items));
+    await shot(page, `result-E-folder-menu-${t}.png`);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    // Blank-area right-click: New board / New folder, and never the project's own menu.
+    await ex.locator('.wbx-label').last().click({ button: 'right' });
+    await page.waitForTimeout(300);
+    items = await menuItems();
+    check('E: blank right-click menu', items.length === 2 && items.some((i) => /New board/.test(i)) && items.some((i) => /New folder/.test(i)), JSON.stringify(items));
+    check('E: blank right-click opens one menu', (await menus()) === 1, `menus ${await menus()}`);
+    await shot(page, `result-E-blank-menu-${t}.png`);
+    await page.locator('[data-testid="board-explorer-menu"] [role="menuitem"]', { hasText: 'New folder' }).first().click();
+    await page.waitForTimeout(300);
+    const sel = await page.evaluate(() => { const a = document.activeElement; return a instanceof HTMLInputElement ? { v: a.value, s: a.selectionStart, e: a.selectionEnd } : null; });
+    check('E: new folder in place, name selected', !!sel && sel.v === 'Untitled folder' && sel.s === 0 && sel.e === sel.v.length, JSON.stringify(sel));
+    await shot(page, `result-E-new-folder-${t}.png`);
+    await page.keyboard.type('Archive');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(1200);
+    check('E: the new empty folder stays', (await folderRow('Archive').count()) === 1);
+
+    // Drag a board onto a collapsed folder: the tip, the held folder opens, the board moves.
+    await folderRow('Research').locator('.wbx-row-open').click();
+    await page.waitForTimeout(300);
+    const from = await boardRow('Brainstorm').boundingBox();
+    const to = await folderRow('Research').boundingBox();
+    await page.mouse.move(from.x + 40, from.y + from.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++) { await page.mouse.move(from.x + 40, from.y + from.height / 2 + ((to.y - from.y) * i) / 12); await page.waitForTimeout(30); }
+    await page.mouse.move(to.x + 60, to.y + to.height / 2);
+    await page.waitForTimeout(150);
+    await page.mouse.move(to.x + 64, to.y + to.height / 2);
+    const tip = await page.evaluate(() => document.querySelector('.wbx-drag-tip')?.textContent ?? '');
+    check('E: the drag tip names the folder', /Research/.test(tip), tip);
+    const tipBox = await page.locator('.wbx-drag-tip').boundingBox();
+    check('E: the drag tip sits by the pointer', !!tipBox && Math.abs(tipBox.x - (to.x + 64 + 14)) < 30 && Math.abs(tipBox.y - (to.y + to.height / 2 + 18)) < 30, JSON.stringify(tipBox));
+    await shot(page, `result-E-drag-${t}.png`);
+    await page.waitForTimeout(900);
+    await page.mouse.move(to.x + 66, to.y + to.height / 2);
+    const opened = await folderRow('Research').locator('.wbx-row-open').getAttribute('aria-expanded');
+    check('E: a held folder opens', opened === 'true', String(opened));
+    await page.mouse.up();
+    await page.waitForTimeout(1200);
+    check('E: drag moves the board', (await folderOf('Brainstorm')) === 'Research', await folderOf('Brainstorm'));
+
+    // Drag a folder into a folder.
+    const f1 = await folderRow('Team').boundingBox();
+    const f2 = await folderRow('Research').boundingBox();
+    await page.mouse.move(f1.x + 40, f1.y + f1.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++) { await page.mouse.move(f1.x + 40, f1.y + f1.height / 2 + ((f2.y - f1.y) * i) / 12); await page.waitForTimeout(30); }
+    await page.mouse.move(f2.x + 60, f2.y + f2.height / 2);
+    await page.waitForTimeout(200);
+    await page.mouse.move(f2.x + 62, f2.y + f2.height / 2);
+    await shot(page, `result-E-drag-folder-${t}.png`);
+    await page.mouse.up();
+    await page.waitForTimeout(1500);
+    check('E: a folder drops into a folder', (await folderOf('Team', 'folder')) === 'Research', await folderOf('Team', 'folder'));
+    await shot(page, `result-E-after-${t}.png`);
+    await context.close();
+
+    // Dark tree.
+    const d = await open(1440, 900, 'dark');
+    await d.page.waitForTimeout(800);
+    await d.page.locator('.wbx-row--group').first().click({ button: 'right' });
+    await d.page.waitForTimeout(300);
+    await shot(d.page, 'result-E-tree-koyu.png');
+    await d.context.close();
+
+    // Phone: a long press opens the sheet; no drag.
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await setTheme(ctx, 'light');
+    await markAnnouncementsSeen(ctx, app.base);
+    const ph = await ctx.newPage();
+    ph.on('pageerror', (e) => app.findings.push(`390 crash: ${String(e.message).slice(0, 200)}`));
+    // The phone shell: a page by its URL (its tab bar keeps Whiteboard under More).
+    await ph.goto(`${app.base}/?vault=${BIG}#whiteboard=launch-plan`, { waitUntil: 'domcontentloaded' });
+    await ph.getByTestId('ns-rail-more').waitFor({ timeout: 60_000 });
+    if (await ph.getByTestId('ns-rail-whiteboards').count()) await ph.getByTestId('ns-rail-whiteboards').click();
+    else { await ph.getByTestId('ns-rail-more').click(); await ph.getByTestId('ns-more-whiteboards').click(); }
+    await ph.waitForSelector('.excalidraw', { timeout: 30_000 }).catch(() => {});
+    await ph.waitForTimeout(1200);
+    if (await ph.locator('.wbp-explorer-toggle').count()) await ph.locator('.wbp-explorer-toggle').first().click().catch(() => {});
+    else await ph.getByTestId('ns-drawer-toggle').click().catch(() => {});
+    await ph.waitForTimeout(600);
+    const prow = ph.locator('.wbx-row:not(.wbx-row--group)', { hasText: 'Launch plan' }).first();
+    await shot(ph, 'result-E-390-list-acik.png');
+    const phInfo = await ph.evaluate(() => ({ rows: document.querySelectorAll('.wbx-row').length, toggles: [...document.querySelectorAll('button')].filter((b) => /board|list|sidebar|drawer/i.test(`${b.className} ${b.getAttribute('aria-label') ?? ''} ${b.dataset.testid ?? ''}`)).map((b) => `${b.className}|${b.getAttribute('aria-label')}|${b.dataset.testid ?? ''}`).slice(0, 12) }));
+    check('E 390: the list opens', (await prow.count()) === 1, JSON.stringify(phInfo));
+    if (await prow.count()) {
+      const b = await prow.boundingBox();
+      const at = { clientX: b.x + 40, clientY: b.y + b.height / 2, pointerType: 'touch', isPrimary: true, bubbles: true };
+      await prow.dispatchEvent('pointerdown', at);
+      await ph.waitForTimeout(800);
+      await prow.dispatchEvent('pointerup', at);
+      await ph.waitForTimeout(300);
+      const sheet = await ph.locator('[data-testid="board-explorer-menu"][data-sheet]').count();
+      check('E 390: a long press opens the sheet', sheet === 1, `sheets ${sheet}`);
+      check('E 390: no drag on the phone', (await prow.getAttribute('draggable')) !== 'true');
+      await shot(ph, 'result-E-390-sheet-acik.png');
+      const del = await ph.locator('[data-testid="board-explorer-menu"] [role="menuitem"]', { hasText: 'Delete' }).first();
+      const box = await del.boundingBox();
+      const onTopOf = box ? await ph.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[role="menuitem"]')?.textContent?.trim() ?? document.elementFromPoint(x, y)?.className ?? '', [box.x + box.width / 2, box.y + box.height / 2]) : '';
+      check('E 390: the sheet sits over the tab bar (Delete reachable)', /Delete/.test(onTopOf), String(onTopOf));
+    }
+    await ctx.close();
   }
 } catch (err) {
   app.findings.push(`run: ${String(err?.stack ?? err).slice(0, 400)}`);
