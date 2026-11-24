@@ -57,7 +57,8 @@ export interface FieldWork {
 /** What a quick edit asked, kept so "Ask Super" can send the same words and area. */
 interface LastAsk { message: string; area: Region | null; sel: SelectionRef | null }
 
-/** One message held while a run works: everything it needs is read when it was written. */
+/** One message held while a run works: everything it needs is read when it was written (the
+ *  selection in every mode: a quick edit's "Ask Super" sends the same selection tail). */
 interface Held { id: number; text: string; mode: FieldMode; area: Region | null; sel: SelectionRef | null; scope: QuickScope | null; atts: Attachment[]; box: Region | null }
 
 const storage = (): Storage | null => { try { return window.localStorage; } catch { return null; } };
@@ -385,7 +386,7 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
     const area = region;
     const box: Region | null = area ?? (sel && (mode === 'quick' || selectionSendable(sel)) ? sel.box : null);
     const h: Held = {
-      id: ++heldSeq.current, text: message, mode, area, box, sel: mode === 'super' ? sel : null,
+      id: ++heldSeq.current, text: message, mode, area, box, sel,
       scope: mode === 'quick' ? canvasApi()?.quickScope() ?? null : null,
       atts: fieldAttachments(readScratch(conv).attachments),
     };

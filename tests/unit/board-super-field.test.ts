@@ -159,7 +159,10 @@ describe('the component wiring', () => {
     expect(fn).toMatch(/if \(saved === 'unsaved'\) setNote\(\{ text: t\('whiteboard\.field\.unsaved'\), bad: false \}\);/);
     // The selection read at Enter rides as its structured tail (every id, its box).
     expect(fn).toMatch(/composeFieldMessage\(h\.text, board, h\.sel, h\.area\)/);
-    expect(src).toMatch(/sel: mode === 'super' \? sel : null,/);
+    // Read at Enter for EVERY mode: a quick edit's "Ask Super" re-sends the same selection and box.
+    expect(src).toMatch(/id: \+\+heldSeq\.current, text: message, mode, area, box, sel,/);
+    expect(src).toMatch(/setLastAsk\(\{ message: h\.text, area: h\.area, sel: h\.sel \}\);/);
+    expect(src).toMatch(/mode: 'super', area: ask\.area, sel: ask\.sel,[^\n]*box: ask\.area \?\? \(ask\.sel && selectionSendable\(ask\.sel\) \? ask\.sel\.box : null\)/);
   });
 
   it('a refused send keeps the words: a sync refusal keeps the draft, a later one gives them back after the composer clears', () => {
