@@ -91,3 +91,20 @@ export function litTab(page: Page, chatOpen: boolean, narrow: boolean): TabEntry
   const { tabs } = tabsModel(narrow);
   return (tabs as string[]).includes(page) ? page : 'more';
 }
+
+/** ⌘1 … ⌘9 (Ctrl on Windows/Linux) open the Nth tab of the bar, More excluded. Matched on the
+ *  PHYSICAL digit key (`event.code`), so a Turkish layout, where ⌥ rewrites `event.key`, still works.
+ *  Null when the chord is not a tab chord or the bar has no Nth tab. */
+export function tabShortcutTarget(
+  e: { code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean },
+  visible: readonly ('chat' | Page)[],
+): 'chat' | Page | null {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return null;
+  const m = /^Digit([1-9])$/.exec(e.code);
+  return m ? visible[Number(m[1]) - 1] ?? null : null;
+}
+
+/** The hint a tab's tooltip carries: `⌘2` on a Mac, `Ctrl+2` elsewhere. Null past the ninth tab. */
+export function tabShortcutHint(index: number, mac: boolean): string | null {
+  return index >= 0 && index < 9 ? (mac ? `⌘${index + 1}` : `Ctrl+${index + 1}`) : null;
+}

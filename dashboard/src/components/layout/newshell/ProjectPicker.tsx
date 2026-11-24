@@ -3,6 +3,7 @@ import { useI18n } from '../../../context/I18nContext';
 import { VaultLogo } from '../VaultLogo';
 import { routeSwitcherKey } from '../../../lib/switcherKeys';
 import { shortcutFor, splitPickerRows } from '../../../lib/pickerRows';
+import { readDeviceShell } from '../../../lib/uxMode';
 import { HiddenGroupToggle } from './HiddenGroupToggle';
 
 export interface PickerRow {
@@ -125,7 +126,7 @@ export function ProjectPicker({ anchor, rows: allRows, onPick, onClose, onNewPro
         <span className="ns-menu-label">{r.name}</span>
         {r.otherWindow && <span className="ns-menu-note">{t('shell.picker.otherWindow')}</span>}
         {!r.otherWindow && r.asleep && <span className="ns-menu-note">{t('shell.picker.asleep')}</span>}
-        {shortcutFor(allRows, r.name) !== null && <kbd className="ns-menu-kbd">⌘{shortcutFor(allRows, r.name)}</kbd>}
+        {shortcutFor(allRows, r.name) !== null && <kbd className="ns-menu-kbd">{readDeviceShell() ? '⌘' : '⌥⌘'}{shortcutFor(allRows, r.name)}</kbd>}
       </button>
   );
 
