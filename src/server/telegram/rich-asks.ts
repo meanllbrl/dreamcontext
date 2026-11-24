@@ -112,7 +112,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
   async function sendQuestion(ab: ActiveBinding, a: RichAsk, qi: number, head: { title?: string; lead?: string }, drawn: ReadonlySet<string>): Promise<void> {
     const q = a.questions[qi];
     const n = a.questions.length > 1 ? ` (${qi + 1}/${a.questions.length})` : '';
-    const html = formatAskQuestionHtml(withDrawingNotes(q, qi, drawn), { ...head, suffix: n, footer: q.multiSelect ? '<i>Birden fazla seçebilirsin.</i>' : undefined });
+    const html = formatAskQuestionHtml(withDrawingNotes(q, qi, drawn), { ...head, project: ab.projectName, suffix: n, footer: q.multiSelect ? '<i>Birden fazla seçebilirsin.</i>' : undefined });
     const rec = await hub.sendButtons(ab, html, keyboard(a, qi), { kind: 'confirm', singleUse: false }, { rich: a.id, q: qi });
     a.messages[qi] = { messageId: hub.buttonMessageId(rec) ?? 0, html };
   }

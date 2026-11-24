@@ -27,6 +27,12 @@ describe('formatAskQuestionHtml', () => {
     ].join('\n'));
   });
 
+  it('names the project that asks, escaped, under the title', () => {
+    const html = formatAskQuestionHtml({ question: 'Devam?' }, { title: 'Fiyat', project: 'kitup <dreamco>' });
+    expect(html).toBe('❓ <b>Fiyat</b>\n<i>kitup &lt;dreamco&gt;</i>\nDevam?');
+    expect(formatAskCardMessages([{ question: 'A?' }, { question: 'B?' }], { project: 'lina' }).every((m) => m.includes('<i>lina</i>'))).toBe(true);
+  });
+
   it('adds no empty lines for missing descriptions, and skips undescribed options', () => {
     expect(formatAskQuestionHtml({ question: 'Q?', options: [{ label: 'A' }, { label: 'B', description: '  ' }] })).toBe('❓ Q?');
     expect(formatAskQuestionHtml({ question: 'Q?', options: [{ label: 'A' }, { label: 'B', description: 'why' }] })).toBe('❓ Q?\n\n• <b>B</b>: why');

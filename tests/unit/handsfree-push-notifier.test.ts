@@ -61,7 +61,7 @@ describe('the three pushes', () => {
     await settle();
     expect(sent.map((s) => s.endpoint).sort()).toEqual(['https://web.push.apple.com/ipad', 'https://web.push.apple.com/phone']);
     const p = sent[0].payload;
-    expect(p).toMatchObject({ kind: 'question', vault: 'proj', conversationId: CONV, title: 'Claude is asking', body: 'Which file?' });
+    expect(p).toMatchObject({ kind: 'question', vault: 'proj', conversationId: CONV, title: 'Claude is asking · proj', body: 'Which file?' });
     expect(p.url).toBe(pushUrl('proj', CONV));
     // The link is the app's own session link, opening that conversation.
     const open = new URL(p.url, 'https://x').searchParams.get('open')!;
@@ -89,7 +89,7 @@ describe('the three pushes', () => {
     expect(sent).toHaveLength(2);
     const p = sent[0].payload;
     expect(p.kind).toBe('permission');
-    expect(p.title).toBe('Permission needed');
+    expect(p.title).toBe('Permission needed · proj');
     expect(p.body).toContain('Bash');
     expect(JSON.stringify(p)).not.toMatch(/rm -rf|secret\/path/);
   });

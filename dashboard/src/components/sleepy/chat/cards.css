@@ -829,6 +829,19 @@ video.chat-msg-user-media-el { cursor: default; }
   font-size: 12.5px;
   line-height: 1.45;
 }
+/* Which project asks: a quiet line above the question, never louder than the question itself. */
+.chat-surveycard-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.chat-surveycard-project > span[aria-hidden] { color: var(--color-accent); font-size: 9px; }
+.chat-surveycard-project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-surveycard-context-label {
   flex: 0 0 auto;
   color: var(--color-text-tertiary);

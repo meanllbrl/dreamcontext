@@ -368,7 +368,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     const spec = item.ask ?? askSpecFromLegacy(item.ownerText ?? '', item.options ?? []);
     const card = simpleCard(spec);
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: spec.title }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: spec.title, project: ab.projectName }), card.labels,
         { kind: 'question', requestId: item.id, sessionId: superSession, singleUse: true },
         { queue: true, item: item.id, itemKind: 'ask', session: superSession, question: card.question, labels: card.labels, questions: spec.questions });
       remember(item.id, { ab, messages: [{ ...m, question: card.question }] });
@@ -380,7 +380,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
       return { ok: true };
     }
     const htmls = spec.questions.length
-      ? formatAskCardMessages(macDrawn(hub, item.id, spec.questions), { title: spec.title, footer: escapeHtml(LINES.waitingOnMac) })
+      ? formatAskCardMessages(macDrawn(hub, item.id, spec.questions), { title: spec.title, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) })
       : [escapeHtml(`❓ ${redactSecrets(item.ownerText ?? 'Bir sorum var')}\n${LINES.waitingOnMac}`)];
     remember(item.id, { ab, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: spec.questions[i]?.question })) });
     return { ok: true };
@@ -396,7 +396,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     const base = { ab, sessionId: item.sessionId, requestId: item.requestId };
     const card = simpleCard({ questions: qs as SuperAskSpec['questions'] });
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: pq?.title, lead }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: pq?.title, lead, project: ab.projectName }), card.labels,
         { kind: 'question', requestId: item.requestId, sessionId: item.sessionId, singleUse: true },
         { queue: true, item: item.id, itemKind: 'question', question: card.question, labels: card.labels, questions: qs });
       remember(item.id, { ...base, messages: [{ ...m, question: card.question }] });
@@ -407,7 +407,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
       remember(item.id, { ...base, askId: r.askId, messages: r.messages.map((m, i) => ({ ...m, question: qs[i]?.question })) });
       return { ok: true };
     }
-    const htmls = formatAskCardMessages(macDrawn(hub, item.id, qs), { title: pq?.title, lead, footer: escapeHtml(LINES.waitingOnMac) });
+    const htmls = formatAskCardMessages(macDrawn(hub, item.id, qs), { title: pq?.title, lead, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) });
     remember(item.id, { ...base, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: qs[i]?.question })) });
     return { ok: true };
   }
@@ -472,7 +472,7 @@ async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession:
   if (questions.length) {
     const card = simpleCard({ questions });
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(card.card, { title, lead }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(card.card, { title, lead, project: ab.projectName }), card.labels,
         { kind: 'question', requestId: item.id, sessionId: item.sessionId, singleUse: true },
         { ...data, question: card.question, labels: card.labels, questions });
       remember(item.id, { ab, messages: [{ ...m, question: card.question }] }, item);
@@ -483,7 +483,7 @@ async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession:
       remember(item.id, { ab, askId: r.askId, messages: r.messages.map((m, i) => ({ ...m, question: questions[i]?.question })) }, item);
       return { ok: true };
     }
-    const htmls = formatAskCardMessages(questions, { title, lead, footer: escapeHtml(LINES.waitingOnMac) });
+    const htmls = formatAskCardMessages(questions, { title, lead, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) });
     remember(item.id, { ab, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: questions[i]?.question })) }, item);
     return { ok: true };
   }
