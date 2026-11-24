@@ -326,6 +326,17 @@ describe('AC-A1-3 account protection', () => {
     expect(pick).toEqual({ account: expect.objectContaining({ id: 'three' }) });
   });
 
+  it('threshold 100 ("use it all"): a 97% account still serves; only a full window waits', async () => {
+    account('one', true);
+    const probe = probeWith({ one: [97, 97] });
+    const held = await protectedAutomationAccount({ home, probe, now: T, threshold: 90 });
+    expect('waitUntil' in held).toBe(true);
+    const open = await protectedAutomationAccount({ home, probe, now: T, threshold: 100 });
+    expect('account' in open && open.account.id).toBe('one');
+    const full = await protectedAutomationAccount({ home, probe: probeWith({ one: [100, 40] }), now: T, threshold: 100 });
+    expect('waitUntil' in full).toBe(true);
+  });
+
   it('skips Only mine, signed-out and refused accounts', async () => {
     account('one', true); account('two'); account('three'); account('four');
     setAccountOwnerOnly('one', true, home);

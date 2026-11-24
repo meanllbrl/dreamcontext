@@ -118,10 +118,10 @@ describe('limit rules', () => {
     expect(rules).toMatch(/onSave\(\{ \[k\]: n \}\)/);
   });
 
-  it('a stored threshold outside 70/80/90 stays an option', () => {
-    expect(thresholdChoices(80)).toEqual([70, 80, 90]);
-    expect(thresholdChoices(75)).toEqual([70, 75, 80, 90]);
-    expect(thresholdChoices(undefined)).toEqual([70, 80, 90]);
+  it('a stored threshold outside 70/80/90/100 stays an option, and 100 ("use it all") is a choice', () => {
+    expect(thresholdChoices(80)).toEqual([70, 80, 90, 100]);
+    expect(thresholdChoices(75)).toEqual([70, 75, 80, 90, 100]);
+    expect(thresholdChoices(undefined)).toEqual([70, 80, 90, 100]);
   });
 });
 

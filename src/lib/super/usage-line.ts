@@ -2,6 +2,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readUsageMeter } from '../claude-usage-meter.js';
+import { agentThresholdFor } from '../claude-accounts.js';
 
 /**
  * C5 (plan iyilesme-360 D11): the main Super's prompt hook line while its account's window is
@@ -34,6 +35,8 @@ export function nearLimitLine(opts: { contextRoot: string; ids: readonly string[
   try {
     if (!mainSuperSession(opts.contextRoot, opts.ids)) return null;
     const home = opts.home ?? homedir();
+    // Owner chose "use it all" (Start agent jobs only under 100%): children are never held back.
+    if (agentThresholdFor(home) >= 100) return null;
     const reading = readUsageMeter(opts.configDir || home, home);
     if (!reading) return null;
     const now = opts.now ?? Date.now();
