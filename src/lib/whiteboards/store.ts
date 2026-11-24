@@ -551,20 +551,20 @@ function pickSpelling(votes: Map<string, number>): string | null {
  * `ignore` (a folder being renamed away) never votes either.
  */
 export function adoptGroupSpelling(root: string, name: string, skip: string | null, ignore?: (b: WhiteboardSummary) => boolean): string {
-  const [top, sub] = folderParts(name);
-  const topKey = foldGroup(top);
-  const subKey = sub === undefined ? null : foldGroup(sub);
-  const topVotes = new Map<string, number>();
-  const subVotes = new Map<string, number>();
+  // Level by level, at any depth: level i takes the spelling most boards whose path matches the
+  // name's first i+1 parts (by fold) carry; a level no board has keeps the spelling given.
+  const parts = folderParts(name);
+  const keys = parts.map(foldGroup);
+  const votes = parts.map(() => new Map<string, number>());
   for (const b of listWhiteboards(root)) {
     if (b.slug === skip || !b.group || ignore?.(b)) continue;
-    const [bTop, bSub] = folderParts(b.group);
-    if (foldGroup(bTop) !== topKey) continue;
-    topVotes.set(bTop, (topVotes.get(bTop) ?? 0) + 1);
-    if (subKey !== null && bSub !== undefined && foldGroup(bSub) === subKey) subVotes.set(bSub, (subVotes.get(bSub) ?? 0) + 1);
+    const bParts = folderParts(b.group);
+    for (let i = 0; i < parts.length && i < bParts.length; i += 1) {
+      if (foldGroup(bParts[i]) !== keys[i]) break;
+      votes[i].set(bParts[i], (votes[i].get(bParts[i]) ?? 0) + 1);
+    }
   }
-  const t = pickSpelling(topVotes) ?? top;
-  return sub === undefined ? t : `${t}${FOLDER_SEP}${pickSpelling(subVotes) ?? sub}`;
+  return parts.map((p, i) => pickSpelling(votes[i]) ?? p).join(FOLDER_SEP);
 }
 
 export interface SetGroupOptions {

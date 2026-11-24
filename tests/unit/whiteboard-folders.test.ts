@@ -8,6 +8,9 @@ import { readGroupOrder, renameInGroupOrder, writeGroupOrder } from '../../src/l
 import { WhiteboardValidationError } from '../../src/lib/whiteboards/errors.js';
 import { createProgram } from '../../src/cli/program.js';
 
+/** A folder path over GROUP_PATH_MAX (240 code points): depth is free, only the whole path is bounded. */
+const TOO_LONG = `${'abcdefghij/'.repeat(25)}z`;
+
 /**
  * Board folders, two levels deep (owner, 2026-11-13): a group is "Folder" or "Folder/Sub-folder".
  * Scratch context roots only; nothing reaches the real brain.
@@ -37,12 +40,17 @@ const groupOf = (slug: string) => listWhiteboards(root).find((b) => b.slug === s
 const make = (name: string, group?: string) => createWhiteboard(root, name, '', { group, by: 'owner' }).slug;
 
 describe('a folder path', () => {
-  it('is one or two names; spaces around the slash are trimmed; a third level or an empty part is refused', () => {
+  it('nests as deep as wanted; spaces around the slash are trimmed; an empty part or a path over 240 is refused', () => {
     expect(parseGroupInput('Pazarlama')).toBe('Pazarlama');
     expect(parseGroupInput(' Pazarlama / Reklamlar ')).toBe('Pazarlama/Reklamlar');
-    for (const bad of ['a/b/c', '/a', 'a/', 'a//b', 'a／b']) expect(() => parseGroupInput(bad)).toThrow(WhiteboardValidationError);
-    // Read leniently: a three-level hand edit reads as no folder, never throws.
-    expect(readGroup('a/b/c')).toBeNull();
+    expect(parseGroupInput(' a / b / c ')).toBe('a/b/c');
+    const at = `${'abcdefghij/'.repeat(21)}${'x'.repeat(9)}`;
+    expect(at.length).toBe(240);
+    expect(parseGroupInput(at)).toBe(at);
+    for (const bad of [TOO_LONG, '/a', 'a/', 'a//b', 'a／b']) expect(() => parseGroupInput(bad)).toThrow(WhiteboardValidationError);
+    // Read leniently: a hand edit over the cap reads as no folder, never throws.
+    expect(readGroup(TOO_LONG)).toBeNull();
+    expect(readGroup('a/b/c')).toBe('a/b/c');
     expect(readGroup('Pazarlama/Reklamlar')).toBe('Pazarlama/Reklamlar');
   });
 
@@ -51,6 +59,14 @@ describe('a folder path', () => {
     const old = make('Old', 'Tilki');
     expect(groupOf(loose)).toBeNull();
     expect(groupOf(old)).toBe('Tilki');
+  });
+
+  it('adopts the existing spelling at every level, however deep, and never shortens the path', async () => {
+    make('A', 'Ops/Kur/Yeni');
+    const b = make('B', 'OPS/kur/YENI/Alt');
+    expect(groupOf(b)).toBe('Ops/Kur/Yeni/Alt');
+    const c = make('C', 'ops/Başka/x');
+    expect(groupOf(c)).toBe('Ops/Başka/x');
   });
 
   it('adopts the existing spelling level by level', async () => {
@@ -76,14 +92,35 @@ describe('renameWhiteboardGroup on folders', () => {
     expect(groupOf(other)).toBe('Ürün');
   });
 
-  it('a folder without sub-folders can become a sub-folder; one with sub-folders cannot, and nothing moves', async () => {
+  it('any folder can move inside another, sub-folders and all; never into itself', async () => {
     const f = make('F', 'Funnel');
     await renameWhiteboardGroup(root, 'Funnel', 'Pazarlama/Funnel', { by: 'owner' });
     expect(groupOf(f)).toBe('Pazarlama/Funnel');
     const s = make('S', 'Ürün/Ekranlar');
-    await expect(renameWhiteboardGroup(root, 'Ürün', 'Pazarlama/Ürün', { by: 'owner' })).rejects.toThrow(/two levels/);
-    expect(groupOf(s)).toBe('Ürün/Ekranlar');
+    await renameWhiteboardGroup(root, 'Ürün', 'Pazarlama/Ürün', { by: 'owner' });
+    expect(groupOf(s)).toBe('Pazarlama/Ürün/Ekranlar');
     await expect(renameWhiteboardGroup(root, 'Pazarlama', 'Pazarlama/X', { by: 'owner' })).rejects.toThrow(/sub-folders|itself/);
+  });
+
+  it('deleting a nested folder lifts its contents one level, into its parent (never to the top)', async () => {
+    const deep = make('Deep', 'A/B/C');
+    const mid = make('Mid', 'A/B');
+    const top = make('Top', 'A');
+    await renameWhiteboardGroup(root, 'A/B', null, { by: 'owner' });
+    expect(groupOf(deep)).toBe('A/C');
+    expect(groupOf(mid)).toBe('A');
+    expect(groupOf(top)).toBe('A');
+    await renameWhiteboardGroup(root, 'A', null, { by: 'owner' });
+    expect(groupOf(deep)).toBe('C');
+    expect(groupOf(top)).toBeNull();
+  });
+
+  it('a move that would make a path over 240 is refused and nothing moves', async () => {
+    const long = `${'abcdefghij/'.repeat(21)}end`; // 234: valid alone
+    const s = make('S', 'X/YYYYYYYYYY'); // under it at long/X: 247
+    make('L', long);
+    await expect(renameWhiteboardGroup(root, 'X', `${long}/X`, { by: 'owner' })).rejects.toThrow(WhiteboardValidationError);
+    expect(groupOf(s)).toBe('X/YYYYYYYYYY');
   });
 
   it('a sub-folder can move to the top', async () => {
@@ -184,6 +221,7 @@ describe('the CLI', () => {
     expect((await run(['whiteboard', 'move', 'loose'])).code).toBe(1);
     expect((await run(['whiteboard', 'folder', 'delete', 'Pazarlama/Reklamlar'])).code).toBe(0);
     expect(groupOf('meta')).toBe('Pazarlama');
-    expect((await run(['whiteboard', 'create', 'Deep', '--folder', 'a/b/c'])).code).toBe(1);
+    expect((await run(['whiteboard', 'create', 'Deep', '--folder', TOO_LONG])).code).toBe(1);
+    expect((await run(['whiteboard', 'create', 'Deeper', '--folder', 'a/b/c'])).code).toBe(0);
   });
 });

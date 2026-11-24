@@ -3,9 +3,13 @@ import {
   GROUP_MAX, addEmptyGroup, buildExplorer, emptyExplorerPrefs, groupLength, groupSpelling, keepGroupIfEmptied,
   pruneExplorerPrefs, realGroupNames, renameGroupInPrefs, sanitizeExplorerPrefs, toggleCollapsed, togglePin,
   touchRecent, validGroupName, RECENT_MAX, moveGroup, stepGroup, composeOrder, expandFolder, movedFolderPath, removeEmptyGroup,
+  canMoveFolder, emptiedFolder, folderPrefixes,
 } from '../../dashboard/src/pages/whiteboards/explorerLogic';
 import { fold } from '../../dashboard/src/pages/whiteboards/boardSwitcherLogic';
 import * as server from '../../src/lib/whiteboards/validate.js';
+
+/** A folder path over GROUP_PATH_MAX (240 code points): depth is free, only the whole path is bounded. */
+const TOO_LONG = `${'abcdefghij/'.repeat(25)}z`;
 
 /** The board explorer's pure half (dashboard/src/pages/whiteboards/explorerLogic.ts). */
 
@@ -27,7 +31,7 @@ describe('mirrors of the server rules', () => {
 describe('prefs', () => {
   it('sanitize keeps only the shape; nothing is pruned on read', () => {
     expect(sanitizeExplorerPrefs(null)).toEqual(emptyExplorerPrefs());
-    const p = sanitizeExplorerPrefs({ open: 'yes', pinned: ['a', 'a', 3, 'gone'], recent: ['1', '2', '3', '4', '5', '6'], emptyGroups: ['ok', 'a/b/c'], collapsed: ['x'] });
+    const p = sanitizeExplorerPrefs({ open: 'yes', pinned: ['a', 'a', 3, 'gone'], recent: ['1', '2', '3', '4', '5', '6'], emptyGroups: ['ok', TOO_LONG], collapsed: ['x'] });
     expect(p).toEqual({ open: null, pinned: ['a', 'gone'], recent: ['1', '2', '3', '4', '5'], emptyGroups: ['ok'], collapsed: ['x'] });
   });
 
@@ -181,7 +185,7 @@ describe('folders, two levels deep', () => {
   ];
 
   it('the server and the dashboard agree on a folder path', () => {
-    for (const s of ['A/B', ' A / B ', 'a/b/c', '/b', 'a/', 'a／b', 'Pazarlama/Reklamlar']) {
+    for (const s of ['A/B', ' A / B ', 'a/b/c', TOO_LONG, '/b', 'a/', 'a／b', 'Pazarlama/Reklamlar']) {
       expect(validGroupName(s)).toBe(server.readGroup(s));
     }
   });
@@ -256,5 +260,38 @@ describe('deleting an empty folder keeps what the dialog promises', () => {
     p = addEmptyGroup(p, 'A/B', []);
     expect(renameGroupInPrefs(p, 'A', null).emptyGroups).toEqual(['B']);
     expect(renameGroupInPrefs(p, 'A/B', null).emptyGroups).toEqual(['A']);
+  });
+});
+
+describe('folders as deep as wanted (whiteboard Tur 2)', () => {
+  it('builds every level, each with its depth and its own count', () => {
+    const v = buildExplorer([b('d', 'A/B/C/D'), b('c', 'A/B/C'), b('a', 'A')], emptyExplorerPrefs(), '', null);
+    const a = v.groups.find((g) => g.key === 'a')!;
+    expect([a.depth, a.total]).toEqual([0, 3]);
+    const bb = a.subs[0];
+    expect([bb.label, bb.depth, bb.total, bb.parent]).toEqual(['B', 1, 2, 'a']);
+    const c = bb.subs[0];
+    expect([c.label, c.depth, c.total, c.boards.map((x) => x.slug)]).toEqual(['C', 2, 2, ['c']]);
+    expect([c.subs[0].label, c.subs[0].depth]).toEqual(['D', 3]);
+  });
+
+  it('every prefix of a path is a folder', () => {
+    expect(folderPrefixes('A/B/C')).toEqual(['A', 'A/B', 'A/B/C']);
+  });
+
+  it('a folder moves anywhere but into itself, its own place, or past 240', () => {
+    expect(canMoveFolder('A/B', 'C')).toBe(true);
+    expect(canMoveFolder('A/B', null)).toBe(true);
+    expect(canMoveFolder('A/B', 'A')).toBe(false); // already there
+    expect(canMoveFolder('A', 'A/B/C')).toBe(false); // into itself
+    expect(canMoveFolder('A', 'a')).toBe(false);
+    const long = `${'abcdefghij/'.repeat(21)}x`; // 232
+    expect(canMoveFolder('Q', long)).toBe(true);
+    expect(canMoveFolder('Q', long, 10)).toBe(false); // its deepest sub-folder would pass the cap
+  });
+
+  it('a board leaving its folder empties it only when no sub-folder holds a board', () => {
+    expect(emptiedFolder([b('x', 'A/B'), b('y', 'A/B/C')], 'x')).toBeNull();
+    expect(emptiedFolder([b('x', 'A/B'), b('y', 'A')], 'x')).toBe('A/B');
   });
 });
