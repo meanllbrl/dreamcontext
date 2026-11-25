@@ -700,8 +700,13 @@ export class RoomRunner {
     cur.status = 'approved';
     // His words are in his Super's turn now; the room keeps no copy of them.
     if (cur.own) cur.words = '';
+    // His first own message in this group: the group hears ONCE that his answers here are public
+    // to it (a notice, never a lock: his tools and MCP stay open). Marked before it is said.
+    const notice = cur.own && now.ownNoticed !== true;
+    if (notice) now.ownNoticed = true;
     writeRoom(ab.scope, ab.target, now, this.hub.home);
     await this.line(ab, chatId, cur.own ? ROOM_LINES.started : ROOM_LINES.approved(owner));
+    if (notice) await this.line(ab, chatId, ROOM_LINES.ownVisible);
     this.inFlight.delete(requestId);
     // Answered: the next waiting request is asked now (D9), never left behind a later one.
     await this.promoteHeld(ab, chatId);
