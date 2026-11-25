@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   afterSave, draftDiffers, draftKey, isConflictAnswer, onFileChanged, parseDraft, resolveConflict,
-  retryDelay, saveDelay, SAVE_DEBOUNCE_MS, SAVE_MAX_WAIT_MS, type ConflictAnswer,
+  retryDelay, saveDelay, shouldOfferDraft, DRAFT_LIVE_MS, SAVE_DEBOUNCE_MS, SAVE_MAX_WAIT_MS, type ConflictAnswer,
 } from '../../dashboard/src/pages/knowledge/autosaveLogic.js';
 
 describe('saveDelay', () => {
@@ -76,6 +76,29 @@ describe('drafts', () => {
     expect(draftDiffers(d, 'b')).toBe(false);
     expect(draftDiffers(d, 'a')).toBe(true);
     expect(draftDiffers(null, 'a')).toBe(false);
+  });
+  it('keeps the window and session that wrote it', () => {
+    expect(parseDraft(JSON.stringify({ rev: 'r', baseBody: 'a', body: 'b', at: 5, win: 'w', mount: 'm' }))).toEqual({ rev: 'r', baseBody: 'a', body: 'b', at: 5, win: 'w', mount: 'm' });
+  });
+  it('never offers this session its own draft (a body-first page saving its first words)', () => {
+    const now = 1_000_000;
+    const own = { rev: 'r', baseBody: 'a', body: 'abc', at: now, win: 'w1', mount: 'm1' };
+    expect(shouldOfferDraft(own, 'a', { win: 'w1', mount: 'm1' }, now)).toBe(false);
+  });
+  it('offers a draft a reload of the same window left behind', () => {
+    const now = 1_000_000;
+    const left = { rev: 'r', baseBody: 'a', body: 'abc', at: now - 1000, win: 'w1', mount: 'm-old' };
+    expect(shouldOfferDraft(left, 'a', { win: 'w1', mount: 'm2' }, now)).toBe(true);
+  });
+  it('leaves another live window its draft; offers it once that window has gone quiet', () => {
+    const now = 1_000_000;
+    const other = { rev: 'r', baseBody: 'a', body: 'abc', at: now - 5000, win: 'w2', mount: 'm9' };
+    expect(shouldOfferDraft(other, 'a', { win: 'w1', mount: 'm1' }, now)).toBe(false);
+    expect(shouldOfferDraft({ ...other, at: now - DRAFT_LIVE_MS - 1 }, 'a', { win: 'w1', mount: 'm1' }, now)).toBe(true);
+  });
+  it('an old draft with no window or session is offered when it differs', () => {
+    expect(shouldOfferDraft({ rev: 'r', baseBody: 'a', body: 'b', at: 0 }, 'a', { win: 'w', mount: 'm' })).toBe(true);
+    expect(shouldOfferDraft({ rev: 'r', baseBody: 'a', body: 'b', at: 0 }, 'b', { win: 'w', mount: 'm' })).toBe(false);
   });
 });
 

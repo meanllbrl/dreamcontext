@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../context/VaultContext';
+import { slugPath } from '../lib/knowledgeUrl';
 
 export interface KnowledgeEntry {
   slug: string;
@@ -43,7 +44,7 @@ export function useKnowledge(slug: string) {
   const api = useApi();
   return useQuery({
     queryKey: ['knowledge', slug],
-    queryFn: () => api.get<KnowledgeResponse>(`/knowledge/${slug}`),
+    queryFn: () => api.get<KnowledgeResponse>(`/knowledge/${slugPath(slug)}`),
     select: (data) => data.entry,
     enabled: !!slug,
     // The open document must NOT ride the global 15s poll: re-fetching its body
@@ -71,7 +72,7 @@ export function useKnowledgeAssets(slug: string, enabled: boolean) {
   const api = useApi();
   return useQuery({
     queryKey: ['knowledge-assets', slug],
-    queryFn: () => api.get<KnowledgeAssetsResponse>(`/knowledge-assets/${slug}`),
+    queryFn: () => api.get<KnowledgeAssetsResponse>(`/knowledge-assets/${slugPath(slug)}`),
     select: (data) => data.files,
     enabled: enabled && !!slug,
     staleTime: Infinity,
@@ -112,7 +113,7 @@ export function useToggleKnowledgePin() {
   const api = useApi();
   return useMutation({
     mutationFn: ({ slug, pinned }: { slug: string; pinned: boolean }) =>
-      api.patch<KnowledgeResponse>(`/knowledge/${slug}`, { pinned }),
+      api.patch<KnowledgeResponse>(`/knowledge/${slugPath(slug)}`, { pinned }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['knowledge'] });
     },
@@ -129,7 +130,7 @@ export function usePatchKnowledge() {
   const api = useApi();
   return useMutation({
     mutationFn: ({ slug, patch }: { slug: string; patch: KnowledgePatch }) =>
-      api.patch<KnowledgeResponse>(`/knowledge/${slug}`, patch),
+      api.patch<KnowledgeResponse>(`/knowledge/${slugPath(slug)}`, patch),
     onSuccess: (res, { slug }) => {
       queryClient.setQueryData(['knowledge', slug], res);
       queryClient.invalidateQueries({ queryKey: ['knowledge'], exact: true });
@@ -158,7 +159,7 @@ export function useTrashKnowledge() {
   const queryClient = useQueryClient();
   const api = useApi();
   return useMutation({
-    mutationFn: (slug: string) => api.del<{ id: string }>(`/knowledge/${slug}`),
+    mutationFn: (slug: string) => api.del<{ id: string }>(`/knowledge/${slugPath(slug)}`),
     onSuccess: (_res, slug) => {
       queryClient.removeQueries({ queryKey: ['knowledge', slug], exact: true });
       queryClient.invalidateQueries({ queryKey: ['knowledge'], exact: true });
@@ -195,7 +196,7 @@ export function useMoveKnowledge() {
   const api = useApi();
   return useMutation({
     mutationFn: ({ slug, folder }: { slug: string; folder: string }) =>
-      api.post<{ slug: string; rewritten: number }>(`/knowledge/${slug}/move`, { folder }),
+      api.post<{ slug: string; rewritten: number }>(`/knowledge/${slugPath(slug)}/move`, { folder }),
     onSuccess: (_res, { slug }) => {
       queryClient.removeQueries({ queryKey: ['knowledge', slug], exact: true });
       queryClient.invalidateQueries({ queryKey: ['knowledge'] });
@@ -210,7 +211,7 @@ export function useKnowledgeBacklinks(slug: string | null) {
   const api = useApi();
   return useQuery({
     queryKey: ['knowledge-backlinks', slug],
-    queryFn: () => api.get<{ links: KnowledgeBacklink[] }>(`/knowledge/${slug}/backlinks`),
+    queryFn: () => api.get<{ links: KnowledgeBacklink[] }>(`/knowledge/${slugPath(slug ?? '')}/backlinks`),
     select: (d) => d.links,
     enabled: !!slug,
     refetchInterval: false,

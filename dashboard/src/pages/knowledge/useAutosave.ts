@@ -3,10 +3,24 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../context/VaultContext';
 import type { KnowledgeEntry } from '../../hooks/useKnowledge';
 import { savedRevKey } from './knowledgeModel';
+import { slugPath } from '../../lib/knowledgeUrl';
 import {
   afterSave, draftDiffers, draftKey, isConflictAnswer, onFileChanged, parseDraft, resolveConflict,
-  retryDelay, saveDelay, type ConflictAnswer, type Draft, type SaveStatus, type SyncBase,
+  retryDelay, saveDelay, shouldOfferDraft, type ConflictAnswer, type Draft, type SaveStatus, type SyncBase,
 } from './autosaveLogic';
+
+const randomId = () => Math.random().toString(36).slice(2, 10);
+/** This window's id, kept across its reloads (sessionStorage), so a reload's draft is offered. */
+const windowId = (() => {
+  try {
+    const k = 'dc.knowledge.win';
+    const old = sessionStorage.getItem(k);
+    if (old) return old;
+    const id = randomId();
+    sessionStorage.setItem(k, id);
+    return id;
+  } catch { return randomId(); }
+})();
 
 const readLocal = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
 const writeLocal = (key: string, value: string): void => { try { localStorage.setItem(key, value); } catch { /* full or private */ } };
@@ -59,6 +73,7 @@ export function useAutosave({ vault, slug, file, onShow }: Options): Autosave {
   const blocked = useRef(false); // a conflict or a 413 waits for the owner
   const alive = useRef(true);
   const slugRef = useRef(slug);
+  const mountId = useRef(randomId()).current;
   const onShowRef = useRef(onShow);
   onShowRef.current = onShow;
 
@@ -70,7 +85,7 @@ export function useAutosave({ vault, slug, file, onShow }: Options): Autosave {
     const k = s ? keyFor(s) : null;
     if (!k || !base.current) return;
     if (!dirty()) { dropLocal(k); return; }
-    const d: Draft = { rev: base.current.rev, baseBody: base.current.body, body: current.current, at: Date.now() };
+    const d: Draft = { rev: base.current.rev, baseBody: base.current.body, body: current.current, at: Date.now(), win: windowId, mount: mountId };
     writeLocal(k, JSON.stringify(d));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault]);
@@ -90,7 +105,7 @@ export function useAutosave({ vault, slug, file, onShow }: Options): Autosave {
     const sent = req.body;
     let res: { status: number; data: unknown };
     try {
-      res = await api.send('PUT', `/knowledge/${s}/body`, req);
+      res = await api.send('PUT', `/knowledge/${slugPath(s)}/body`, req);
     } catch {
       res = { status: 0, data: null };
     }
@@ -214,13 +229,14 @@ export function useAutosave({ vault, slug, file, onShow }: Options): Autosave {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileRev, fileBody]);
 
-  // A copy left on this Mac by a save that never landed: offer it once, on open.
+  // A copy LEFT on this Mac by a save that never landed: offer it once, on open. Never this
+  // session's own (a body-first page saving its first words) nor one another window is saving.
   useEffect(() => {
     if (!slug || fileBody === undefined) return;
     const k = keyFor(slug);
     const d = k ? parseDraft(readLocal(k)) : null;
-    if (draftDiffers(d, fileBody)) setDraftOffer(d);
-    else if (d && k) dropLocal(k);
+    if (shouldOfferDraft(d, fileBody, { win: windowId, mount: mountId })) setDraftOffer(d);
+    else if (d && k && !draftDiffers(d, fileBody)) dropLocal(k);
     // Only on open: later drafts are this session's own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, fileBody === undefined]);

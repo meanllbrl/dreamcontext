@@ -64,8 +64,11 @@ export function resolveConflict(answer: ConflictAnswer, choice: 'mine' | 'theirs
   return out;
 }
 
-/** The saved-but-not-sent copy kept on this Mac (C9). */
-export interface Draft { rev: string; baseBody: string; body: string; at: number }
+/**
+ * The saved-but-not-sent copy kept on this Mac (C9). `win` is the window that wrote it (kept
+ * across a reload of that window), `mount` the editor session that wrote it.
+ */
+export interface Draft { rev: string; baseBody: string; body: string; at: number; win?: string; mount?: string }
 
 export const draftKey = (vault: string, slug: string) => `dc.knowledge.draft.${vault}.${slug}`;
 
@@ -74,7 +77,10 @@ export function parseDraft(raw: string | null): Draft | null {
   try {
     const d = JSON.parse(raw) as Record<string, unknown>;
     if (typeof d.rev !== 'string' || typeof d.baseBody !== 'string' || typeof d.body !== 'string') return null;
-    return { rev: d.rev, baseBody: d.baseBody, body: d.body, at: typeof d.at === 'number' ? d.at : 0 };
+    const out: Draft = { rev: d.rev, baseBody: d.baseBody, body: d.body, at: typeof d.at === 'number' ? d.at : 0 };
+    if (typeof d.win === 'string') out.win = d.win;
+    if (typeof d.mount === 'string') out.mount = d.mount;
+    return out;
   } catch {
     return null;
   }
@@ -83,6 +89,26 @@ export function parseDraft(raw: string | null): Draft | null {
 /** A draft is worth offering only when its text is not what the file already says. */
 export function draftDiffers(draft: Draft | null, fileBody: string): boolean {
   return !!draft && draft.body !== fileBody;
+}
+
+/**
+ * A live editor rewrites its draft at every keystroke and every retry (at most 60 s apart), so a
+ * draft another window wrote less than this long ago belongs to an editor that is still saving it.
+ */
+export const DRAFT_LIVE_MS = 90_000;
+
+/**
+ * Offer a draft only when it was LEFT behind: never one this editor session wrote itself (a
+ * body-first page saving its first words), never one another window is still saving. A reload of
+ * the same window, or a window that has gone quiet, leaves a draft worth offering.
+ */
+export function shouldOfferDraft(
+  draft: Draft | null, fileBody: string, me: { win: string; mount: string }, now = Date.now(),
+): boolean {
+  if (!draft || !draftDiffers(draft, fileBody)) return false;
+  if (draft.mount === me.mount) return false;
+  if (draft.win && draft.win !== me.win && now - draft.at < DRAFT_LIVE_MS) return false;
+  return true;
 }
 
 /** What the editor tracks about the file it edits. */

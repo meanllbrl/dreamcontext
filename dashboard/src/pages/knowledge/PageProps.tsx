@@ -50,7 +50,7 @@ export function PageProps(p: PagePropsProps) {
           {p.tags.map((tag) => (
             <span key={tag} className="task-tag kp-tag" data-hue={tagHue(tag)}>
               {tag}
-              <button type="button" className="kp-tag-x" aria-label={t('knowledge.removeTag').replace('{tag}', tag)}
+              <button type="button" className="kp-tag-x" aria-label={t('knowledge.removeTag').replace('{tag}', () => tag)}
                 onClick={() => p.onTags(p.tags.filter((x) => x !== tag))}>×</button>
             </span>
           ))}
@@ -83,7 +83,7 @@ export function PageProps(p: PagePropsProps) {
                   {typed && !exists && (
                     <li>
                       <button type="button" className="kp-pop-row" onClick={() => add(typed)}>
-                        <span>{t('knowledge.newTag').replace('{tag}', typed)}</span>
+                        <span>{t('knowledge.newTag').replace('{tag}', () => typed)}</span>
                       </button>
                     </li>
                   )}

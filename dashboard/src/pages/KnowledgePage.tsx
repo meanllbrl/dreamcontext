@@ -147,7 +147,8 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
 
   /** Body typed under an empty title (decision 6): the page is made then, as `untitled-<date>`. */
   const createFromBody = useCallback((body: string) => {
-    if (!draft || creatingFromBody.current) return;
+    // A titled create already out makes the file; the typed body is its first save, not a 2nd page.
+    if (!draft || create.isPending || creatingFromBody.current) return;
     creatingFromBody.current = true;
     create.mutate({ folder: draft.folder, name: '', body }, {
       onSuccess: (res) => {
@@ -297,7 +298,7 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
             <PinIcon />
           </button>
           <button type="button" className="kn-icon-btn" aria-label={t('knowledge.askClaude')} title={t('knowledge.askClaude')} data-testid="knowledge-ask"
-            onClick={() => askAgent(bus, t('knowledge.askText').replace('{path}', `_dream_context/knowledge/${detail.slug}.md`).replace('{name}', detail.name),
+            onClick={() => askAgent(bus, t('knowledge.askText').replace('{path}', () => `_dream_context/knowledge/${detail.slug}.md`).replace('{name}', () => detail.name),
               { fallback: { vault: vault ?? '', title: detail.name } })}>
             <AskIcon />
           </button>

@@ -12,7 +12,7 @@
  * Also checks the files on disk: a rename and a new page land; trash + Undo puts the page back.
  *   dreamcontext builder heavy --max-wait 1200 -- node scripts/verify/knowledge-jakob.mjs [--build]
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { openApp } from './lib/app.mjs';
@@ -123,6 +123,18 @@ try {
     await page.locator('[data-testid="knowledge-title"]').press('Enter');
     await sleep(1000);
     check('a typed title makes the page', existsSync(join(K, 'launch-checklist.md')));
+
+    // Body first, typed fast: the page is made as untitled-<date>, every word lands, and no
+    // "kept on this Mac" banner offers this session's own words back (W3 review r1).
+    await page.locator('[data-testid="knowledge-new-page"]').click();
+    await page.locator('[data-testid="knowledge-draft-row"]').waitFor();
+    await page.locator('[data-testid="knowledge-editor"] .cm-content').click();
+    await page.keyboard.type('Body first words typed quickly here.', { delay: 15 });
+    await sleep(2500);
+    const untitled = readdirSync(K).filter((f) => /^untitled-.*\.md$/.test(f));
+    check('body first makes one untitled page', untitled.length === 1, untitled.join(','));
+    check('every body-first word is in it', untitled.length === 1 && readFileSync(join(K, untitled[0]), 'utf-8').includes('Body first words typed quickly here.'));
+    check('no draft banner offers my own words back', (await page.locator('[data-testid="knowledge-draft"]').count()) === 0);
 
     // A diagram page opens read-only and goes full screen; Esc brings it back.
     await page.locator('[data-testid="sidebar-knowledge-search"]').fill('Receipts table');
