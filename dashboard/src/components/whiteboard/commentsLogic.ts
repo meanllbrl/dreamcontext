@@ -5,6 +5,27 @@
 
 export interface CommentPlace { x: number; y: number; elementId?: string; ox?: number; oy?: number }
 
+/** Who wrote a comment: the owner, an agent from the CLI, or a live-link guest (wb-paylasim-yetki G9). */
+export type CommentBy = 'owner' | 'agent' | 'guest';
+export interface CommentAuthor { author: string; by: CommentBy }
+
+export interface CommentReply extends CommentAuthor {
+  id: string;
+  at: string;
+  text: string;
+}
+
+/** One comment as the server sends it (the owner's route and a live link's guest route alike). */
+export interface BoardComment extends CommentAuthor, CommentPlace {
+  id: string;
+  at: string;
+  text: string;
+  resolvedAt?: string;
+  replies: CommentReply[];
+}
+
+export type CommentAction = 'reply' | 'resolve' | 'reopen' | 'delete';
+
 /** The little of an Excalidraw element these rules read. */
 export interface PlaceElement {
   id: string;

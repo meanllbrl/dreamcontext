@@ -81,9 +81,8 @@ describe('board link levels and guest rounds', () => {
     share: 'a', round: 1, names: ['Ayşe'], count: 3, at: '2026-11-25T11:20:00.000Z', undone: false, open: true, ...patch,
   });
 
-  it('the sheet offers View and Edit until Comment lands (W2), View first', () => {
-    expect(shownLevels()).toEqual(['view', 'edit']);
-    expect(shownLevels(true)).toEqual(['view', 'comment', 'edit']);
+  it('the sheet offers View, Comment and Edit (W2), View first', () => {
+    expect(shownLevels()).toEqual(['view', 'comment', 'edit']);
   });
 
   it('the level reads the row; none or unknown is View (an older server, a broken row)', () => {

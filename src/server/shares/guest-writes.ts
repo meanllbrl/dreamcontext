@@ -11,11 +11,14 @@
  *   POST /__share/name   {name}       the session's name (D2), Comment and Edit only
  *   PUT  /__share/board  {elements}   an Edit-level save: guestFilter, merge, guest-text marks, the
  *                                     round's undo record (written before the board), 5 MB cap
+ *   POST /__share/comments            a comment (G9, Comment and Edit), author stamped by the server
+ *   POST /__share/comments/:id        reply, resolve or reopen (never delete)
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { guestFilter, GuestEditRefusal } from '../../lib/whiteboards/guest-edit.js';
 import { GUEST_NAME_MAX, GuestRecordInvalidError, guestNameLength, openGuestRound, recordGuestWrite, writeGuestRecord, type GuestRecord } from '../../lib/whiteboards/guest-journal.js';
 import { guestScene } from '../../lib/whiteboards/guest-view.js';
+import { actOnGuestComment, addGuestComment, GuestCommentRefusal, type GuestCommentInput } from '../../lib/whiteboards/guest-comments.js';
 import { mergeElements } from '../../lib/whiteboards/merge.js';
 import { elementRecallText, GUEST_TEXT_KEY, readGuestMarks, recallTextHash } from '../../lib/whiteboards/recall-text.js';
 import { mutateWhiteboard } from '../../lib/whiteboards/store.js';
@@ -195,6 +198,52 @@ export function guestMarksFor(won: readonly WhiteboardElement[], diskBefore: Rea
     out.push(mark);
   }
   return out;
+}
+
+// ─── comments (G9, W2) ───────────────────────────────────────────────────────
+
+/** A guest comment body: the words (2000 characters at most) and a place, nothing else. */
+export const GUEST_COMMENT_BODY_MAX = 16 * 1024;
+
+function commentRefusal(e: unknown): GuestRefusal | null {
+  if (e instanceof GuestCommentRefusal) return new GuestRefusal(e.code === 'not_found' ? 404 : 400, e.code);
+  return refusalOf(e);
+}
+
+function sendCommentRefusal(res: ServerResponse, e: unknown): void {
+  const r = commentRefusal(e);
+  if (!r) throw e;
+  sendGuestJson(res, r.status, { error: r.code });
+}
+
+/**
+ * POST /__share/comments `{text, x, y, elementId?, ox?, oy?}` (Comment and Edit): a new comment,
+ * its author the session's name with `by: 'guest'`. 201 `{comment}`.
+ */
+export async function handleGuestCommentAdd(share: Share, req: IncomingMessage, res: ServerResponse, root: string): Promise<void> {
+  let pass: GuestPass;
+  try { pass = guestWriteGate(share, req, 'comment'); } catch (e) { req.resume(); sendCommentRefusal(res, e); return; }
+  try {
+    const body = await readGuestJson(req, GUEST_COMMENT_BODY_MAX);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new GuestRefusal(400, 'bad_body');
+    recheck(share, pass.key, 'comment');
+    const name = pass.session.name!;
+    const comment = await addGuestComment(root, share.slug, body as GuestCommentInput, { name, access: share.access }, () => recheck(share, pass.key, 'comment'));
+    sendGuestJson(res, 201, { comment });
+  } catch (e) { sendCommentRefusal(res, e); }
+}
+
+/** POST /__share/comments/:id `{action: reply|resolve|reopen, text?}`: never delete. 200 `{comment}`. */
+export async function handleGuestCommentAction(share: Share, req: IncomingMessage, res: ServerResponse, root: string, id: string): Promise<void> {
+  let pass: GuestPass;
+  try { pass = guestWriteGate(share, req, 'comment'); } catch (e) { req.resume(); sendCommentRefusal(res, e); return; }
+  try {
+    const body = await readGuestJson(req, GUEST_COMMENT_BODY_MAX);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new GuestRefusal(400, 'bad_body');
+    recheck(share, pass.key, 'comment');
+    const comment = await actOnGuestComment(root, share.slug, id, body as { action?: unknown; text?: unknown }, { name: pass.session.name! }, () => recheck(share, pass.key, 'comment'));
+    sendGuestJson(res, 200, { comment });
+  } catch (e) { sendCommentRefusal(res, e); }
 }
 
 /** PUT /__share/board (G3, G5, G10). `root` is the board's context root. */

@@ -3,7 +3,7 @@ import { CaptureUpdateAction, Excalidraw, reconcileElements, restoreElements } f
 import '@excalidraw/excalidraw/index.css';
 import './ShareViewer.css';
 import {
-  accessChip, accessOf, accessToast, initialOf, initialViewer, kindLabel, nextPollMs, onAccess, onBoard, onPoll, POLL_MS,
+  accessChip, accessOf, accessToast, commentsRevOf, initialOf, initialViewer, kindLabel, nextPollMs, onAccess, onBoard, onPoll, openCount, POLL_MS,
   saveOutcome, type GuestAccess, type PollAnswer, type ViewerState,
 } from './viewerModel';
 import {
@@ -11,6 +11,8 @@ import {
   trackServerLocks, type GuestEl,
 } from './guestEdit';
 import { NamePrompt } from './NamePrompt';
+import { guestTx, useGuestComments } from './GuestComments';
+import { CommentsLayer, type CommentsCanvasApi } from '../components/whiteboard/CommentsLayer';
 import type { ReconcileFns } from '../components/whiteboard/sceneSync';
 
 /**
@@ -76,6 +78,19 @@ function dataUrlOf(blob: Blob): Promise<string> {
 }
 
 const prefersDark = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+/** The phone layout (the page's own 600 px breakpoint): comment threads and the list open as sheets. */
+function usePhone(): boolean {
+  const query = '(max-width: 600px)';
+  const [phone, setPhone] = useState(() => typeof matchMedia === 'function' && matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return undefined;
+    const mq = matchMedia(query);
+    const on = () => setPhone(mq.matches);
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
+  return phone;
+}
 const nameOf = (body: BoardBody | null): string | null => (typeof body?.me?.name === 'string' && body.me.name ? body.me.name : null);
 const ownerOf = (body: BoardBody | null): string | null => (typeof body?.owner === 'string' && body.owner ? body.owner : null);
 
@@ -139,6 +154,16 @@ export default function ShareViewer(): ReactNode {
   const saveTimer = useRef(0);
   const toastTimer = useRef(0);
   const inFlight = useRef(false);
+  // Comments (W2): the layer's canvas API, the canvas box, the tool's place, the panel's asks.
+  const [canvasApi, setCanvasApi] = useState<CommentsCanvasApi | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [toolSlot, setToolSlot] = useState<HTMLElement | null>(null);
+  const [panelAsk, setPanelAsk] = useState(0);
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
+  const barRef = useCallback((el: HTMLDivElement | null) => setBarSlot(el), []);
+  const phone = usePhone();
+  // A comment waiting for the name: resolved true when it is given, false when the guest backs out.
+  const nameWaiter = useRef<((ok: boolean) => void) | null>(null);
   stateRef.current = state;
   accessRef.current = access;
   meRef.current = me;
@@ -149,9 +174,16 @@ export default function ShareViewer(): ReactNode {
     toastTimer.current = window.setTimeout(() => setToast(null), TOAST_MS);
   }, []);
 
+  const settleName = useCallback((ok: boolean) => {
+    const w = nameWaiter.current;
+    nameWaiter.current = null;
+    w?.(ok);
+  }, []);
+
   // Gone unmounts the canvas: its API and pictures are dropped, a reopen mounts a fresh one.
   useEffect(() => {
     if (state.phase !== 'gone') return;
+    setCanvasApi(null);
     apiRef.current = null;
     loaded.current.clear();
     pending.current = [];
@@ -243,9 +275,10 @@ export default function ShareViewer(): ReactNode {
     accessRef.current = level;
     setAccess(level);
     setSaveStatus('idle');
-    if (level !== 'edit') setAskName(false);
+    // The name prompt stays only for a comment still waiting on it, where comments still exist.
+    if (level === 'view') { setAskName(false); settleName(false); } else if (level !== 'edit' && !nameWaiter.current) setAskName(false);
     if (level !== from) showToast(accessToast(level, ownerRef.current, unsaved && level !== 'edit'));
-  }, [fetchBoard, showToast]);
+  }, [fetchBoard, showToast, settleName]);
 
   const save = useCallback(async (): Promise<void> => {
     const api = apiRef.current;
@@ -302,14 +335,42 @@ export default function ShareViewer(): ReactNode {
       setMe(body.me.name);
       setNameError(null);
       setAskName(false);
+      settleName(true);
       void save();
       return;
     }
     const outcome = saveOutcome(a.status, a.body);
-    if (outcome === 'closed') { setState((s) => onPoll(s, { status: 410, body: null }, Date.now()).state); return; }
-    if (outcome === 'level') { setAskName(false); await changeLevel(null); return; }
+    if (outcome === 'closed') { settleName(false); setState((s) => onPoll(s, { status: 410, body: null }, Date.now()).state); return; }
+    if (outcome === 'level') { setAskName(false); settleName(false); await changeLevel(null); return; }
     setNameError(a.status === 400 ? 'Bu ad kullanılamaz: 1-40 karakter, tek satır.' : 'Ad kaydedilemedi, yeniden dene.');
-  }, [changeLevel, save]);
+  }, [changeLevel, save, settleName]);
+
+  const cancelName = useCallback(() => { setAskName(false); setNameError(null); settleName(false); }, [settleName]);
+
+  /** A comment needs the name: asked once (the prompt), then every later write goes straight on. */
+  const ensureName = useCallback((): Promise<boolean> => {
+    if (meRef.current) return Promise.resolve(true);
+    settleName(false);
+    setNameError(null);
+    setAskName(true);
+    return new Promise<boolean>((resolve) => { nameWaiter.current = resolve; });
+  }, [settleName]);
+
+  const guest = useGuestComments(access !== 'view' && state.phase !== 'closed' && state.phase !== 'gone', {
+    ensureName,
+    nameLost: () => { meRef.current = null; setMe(null); },
+    levelMoved: () => { void changeLevel(null); },
+    closed: () => setState((s) => onPoll(s, { status: 410, body: null }, Date.now()).state),
+  });
+  const noteCommentsRev = guest.noteRev;
+
+  // Desktop at Comment: the list opens with the page (frame g-comment); on a phone and at Edit it waits for the button.
+  const panelOpened = useRef(false);
+  useEffect(() => {
+    if (!guest.loaded || panelOpened.current || phone || access !== 'comment') return;
+    panelOpened.current = true;
+    setPanelAsk((n) => n + 1);
+  }, [guest.loaded, phone, access]);
 
   useEffect(() => { void fetchBoard(); }, [fetchBoard]);
 
@@ -327,12 +388,31 @@ export default function ShareViewer(): ReactNode {
       const lvl = onAccess(accessRef.current, a);
       if (lvl.changed && apiRef.current) await changeLevel(lvl.access);
       else if (step.refetch) await fetchBoard();
+      // A comment never moves the board's rev: the answer carries the comments file's own.
+      noteCommentsRev(commentsRevOf(a));
       // Gone keeps asking, slower, and opens again when the board answers.
       t = window.setTimeout(tick, nextPollMs(step.state));
     };
     t = window.setTimeout(tick, POLL_MS);
     return () => { stop = true; window.clearTimeout(t); };
-  }, [changeLevel, fetchBoard]);
+  }, [changeLevel, fetchBoard, noteCommentsRev]);
+
+  // At Edit the Comment tool sits in Excalidraw's own toolbar, after the drawing tools (frame g-edit).
+  useEffect(() => {
+    if (access !== 'edit' || !canvasApi) return undefined;
+    const wrap = wrapRef.current;
+    if (!wrap) return undefined;
+    const slot = document.createElement('span');
+    slot.className = 'sv-tool-slot';
+    const place = () => {
+      const row = wrap.querySelector('.App-toolbar-content') ?? wrap.querySelector('.App-toolbar .Stack_horizontal');
+      if (row && slot.parentElement !== row) { row.appendChild(slot); setToolSlot(slot); }
+    };
+    place();
+    const mo = new MutationObserver(place);
+    mo.observe(wrap, { childList: true, subtree: true });
+    return () => { mo.disconnect(); slot.remove(); setToolSlot(null); };
+  }, [access, canvasApi]);
 
   useEffect(() => {
     if (first?.name) document.title = first.name;
@@ -353,6 +433,9 @@ export default function ShareViewer(): ReactNode {
   if (state.phase === 'closed' || state.phase === 'gone') return <ClosedPage />;
 
   const edit = access === 'edit';
+  // Comment and Edit both carry comments (Edit includes Comment, A2).
+  const comments = access !== 'view';
+  const open = openCount(guest.comments);
   const chipIcon = edit ? PEN : access === 'comment' ? CHAT : EYE;
   const initial = first ? applyGuestLocks((first.elements ?? []) as SceneEl[], serverLocked.current) : [];
 
@@ -363,6 +446,11 @@ export default function ShareViewer(): ReactNode {
         <span className="sv-chip"><Icon d={chipIcon} />{accessChip(access)}</span>
         <span className="sv-spacer" />
         {edit && saveStatus !== 'idle' ? <span className="sv-saved" aria-live="polite">{SAVE_LABEL[saveStatus]}</span> : null}
+        {comments ? (
+          <button type="button" className="sv-count" data-testid="sv-comments" aria-label={`Yorumlar: ${open} açık`} onClick={() => setPanelAsk((n) => n + 1)}>
+            <Icon d={CHAT} size={14} />{open}
+          </button>
+        ) : null}
         {me ? (
           <span className="sv-me" title={`${me} (misafir)`}>
             <span className="sv-av" aria-hidden="true">{initialOf(me)}</span>
@@ -370,11 +458,12 @@ export default function ShareViewer(): ReactNode {
           </span>
         ) : null}
       </header>
-      <div className="sv-canvas" onDropCapture={edit ? onDropCapture : undefined}>
+      <div className="sv-canvas" ref={wrapRef} onDropCapture={edit ? onDropCapture : undefined}>
         {first ? (
           <Excalidraw
             excalidrawAPI={(api) => {
               apiRef.current = api as unknown as Api;
+              setCanvasApi(api as unknown as CommentsCanvasApi);
               if (pending.current.length) { apiRef.current.addFiles(pending.current); pending.current = []; }
               try { apiRef.current.scrollToContent(undefined, { fitToContent: true, animate: false }); } catch { /* not ready */ }
             }}
@@ -391,6 +480,26 @@ export default function ShareViewer(): ReactNode {
             }}
           />
         ) : <div className="sv-loading">Pano açılıyor…</div>}
+        {/* At Comment the drawing tools are gone: the Comment tool gets its own small bar (frame g-comment). */}
+        {access === 'comment' && first ? <div className="sv-tools" ref={barRef} /> : null}
+        {comments && first ? (
+          <CommentsLayer
+            slug="share"
+            comments={guest.comments}
+            add={guest.add}
+            act={guest.act}
+            api={canvasApi}
+            wrapRef={wrapRef}
+            toolSlot={edit ? toolSlot : barSlot}
+            phone={phone}
+            panelAsk={panelAsk}
+            badge={false}
+            canDelete={false}
+            tx={guestTx}
+            locale="tr-TR"
+            toast={(m) => showToast({ lead: m, rest: '' })}
+          />
+        ) : null}
       </div>
       <span className="sv-brand">dreamcontext canlı link</span>
       {toast ? (
@@ -399,7 +508,7 @@ export default function ShareViewer(): ReactNode {
           <span><b>{toast.lead}</b> {toast.rest}</span>
         </div>
       ) : null}
-      {askName && edit ? <NamePrompt onSubmit={submitName} error={nameError} /> : null}
+      {askName && comments ? <NamePrompt onSubmit={submitName} onCancel={cancelName} error={nameError} /> : null}
     </div>
   );
 }

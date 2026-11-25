@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
  */
 export const NAME_MAX = 40;
 
-export function NamePrompt({ onSubmit, error }: { onSubmit: (name: string) => Promise<void> | void; error: string | null }): ReactNode {
+export function NamePrompt({ onSubmit, onCancel, error }: { onSubmit: (name: string) => Promise<void> | void; /** Esc: the guest backs out (a comment waiting on the name is not sent). */ onCancel?: () => void; error: string | null }): ReactNode {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement | null>(null);
@@ -23,7 +23,7 @@ export function NamePrompt({ onSubmit, error }: { onSubmit: (name: string) => Pr
 
   return (
     <div className="sv-dim" role="presentation">
-      <form className="sv-modal" role="dialog" aria-modal="true" aria-labelledby="sv-name-title" onSubmit={submit}>
+      <form className="sv-modal" role="dialog" aria-modal="true" aria-labelledby="sv-name-title" onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Escape' && onCancel) { e.preventDefault(); e.stopPropagation(); onCancel(); } }}>
         <h2 id="sv-name-title">Adın ne?</h2>
         <p className="sv-muted">Yorumlarında ve değişikliklerinde görünecek. Yalnız bu link için.</p>
         <input

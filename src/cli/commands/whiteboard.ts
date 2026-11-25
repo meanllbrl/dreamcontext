@@ -832,12 +832,14 @@ export function registerWhiteboardCommand(program: Command): void {
     .description('The comments on a board (pins with a thread, open or resolved), stored beside it in <slug>.comments.json');
 
   const numbered = (list: BoardComment[]) => list.map((c, i) => ({ n: i + 1, ...c }));
+  // A live-link guest's name is a label, never an identity (wb-paylasim-yetki D2): always "(guest)".
+  const who = (m: { author: string; by: BoardComment['by'] }) => (m.by === 'guest' ? `${chalk.bold(m.author)} ${chalk.dim('(guest)')}` : chalk.bold(m.author));
   const printComment = (c: BoardComment & { n: number }) => {
     const state = c.resolvedAt ? chalk.green('resolved') : chalk.yellow('open');
     const on = c.elementId ? ` on ${c.elementId}` : ` at ${Math.round(c.x)},${Math.round(c.y)}`;
-    console.log(`  ${chalk.bold(`#${c.n}`)} ${chalk.dim(c.id)} ${state}${chalk.dim(on)}  ${chalk.bold(c.author)} ${chalk.dim(c.at)}`);
+    console.log(`  ${chalk.bold(`#${c.n}`)} ${chalk.dim(c.id)} ${state}${chalk.dim(on)}  ${who(c)} ${chalk.dim(c.at)}`);
     console.log(`     ${c.text.replace(/\n/g, '\n     ')}`);
-    for (const r of c.replies) console.log(`     ${chalk.dim('↳')} ${chalk.bold(r.author)} ${chalk.dim(r.at)}: ${r.text.replace(/\n/g, '\n       ')}`);
+    for (const r of c.replies) console.log(`     ${chalk.dim('↳')} ${who(r)} ${chalk.dim(r.at)}: ${r.text.replace(/\n/g, '\n       ')}`);
   };
   /** A comment named by its id or its pin number (#2 or 2). */
   const commentId = (root: string, slug: string, ref: string): string => {

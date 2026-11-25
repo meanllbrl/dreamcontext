@@ -172,6 +172,17 @@
 .wbc-msgs { display: grid; gap: var(--space-3); max-height: 320px; overflow-y: auto; padding: var(--space-3); }
 .wbc-msg { display: grid; grid-template-columns: 32px 1fr; gap: var(--space-2); }
 .wbc-who b { font-weight: var(--font-weight-semibold); }
+.wbc-guest {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 16px;
+  vertical-align: 1px;
+}
 .wbc-text { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wbc-reply { position: relative; padding: 0 var(--space-3) var(--space-3); }
 .wbc-reply .wbc-input { padding-right: 40px; }

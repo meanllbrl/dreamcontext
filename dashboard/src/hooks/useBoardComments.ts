@@ -7,28 +7,8 @@ import { useApi } from '../context/VaultContext';
  * Read once on open, then again whenever the open board's 2 s rev poll reports a new comments
  * rev (another window, the CLI, an agent, a teammate's sync): {@link noteCommentsRev}.
  */
-export interface CommentReply {
-  id: string;
-  author: string;
-  by: 'owner' | 'agent';
-  at: string;
-  text: string;
-}
-
-export interface BoardComment {
-  id: string;
-  author: string;
-  by: 'owner' | 'agent';
-  at: string;
-  x: number;
-  y: number;
-  elementId?: string;
-  ox?: number;
-  oy?: number;
-  text: string;
-  resolvedAt?: string;
-  replies: CommentReply[];
-}
+export type { BoardComment, CommentAction, CommentReply } from '../components/whiteboard/commentsLogic';
+import type { BoardComment, CommentAction } from '../components/whiteboard/commentsLogic';
 
 interface CommentsDoc { comments: BoardComment[]; rev: string }
 
@@ -41,8 +21,6 @@ export function noteCommentsRev(qc: QueryClient, slug: string, rev: string | und
   const held = qc.getQueryData<CommentsDoc>(commentsKey(slug));
   if (held && held.rev !== rev) void qc.invalidateQueries({ queryKey: commentsKey(slug), exact: true });
 }
-
-export type CommentAction = 'reply' | 'resolve' | 'reopen' | 'delete';
 
 export function useBoardComments(slug: string) {
   const api = useApi();

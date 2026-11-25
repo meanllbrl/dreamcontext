@@ -145,6 +145,23 @@ export function saveOutcome(status: number, body: unknown): SaveOutcome {
   return 'retry';
 }
 
+/** A comment write's answer (POST /__share/comments, 201 for a new one): as a save's otherwise. */
+export function commentWriteOutcome(status: number, body: unknown): SaveOutcome {
+  return status === 201 ? 'saved' : saveOutcome(status, body);
+}
+
+/** The comments file's rev a `/__share/rev` answer carries (Comment and Edit only), else null. */
+export function commentsRevOf(answer: PollAnswer): string | null {
+  if (answer.status !== 200) return null;
+  const c = answer.body && typeof answer.body === 'object' ? (answer.body as { comments?: unknown }).comments : null;
+  return typeof c === 'string' ? c : null;
+}
+
+/** The open threads' count for the top bar's comment button. */
+export function openCount(comments: readonly { resolvedAt?: string }[]): number {
+  return comments.filter((c) => !c.resolvedAt).length;
+}
+
 /** One initial letter for the guest's avatar (a grapheme, upper-cased the Turkish way). */
 export function initialOf(name: string): string {
   const first = [...name.trim()][0] ?? '?';

@@ -76,9 +76,9 @@ export function pillState(rows: readonly LiveShare[] | undefined): { count: numb
 
 // ─── Board link levels (wb-paylasim-yetki, frames s1, s2, o-menu) ───────────
 
-/** The levels the board sheet offers, in order. Comment joins at W2 (its guest page lands then). */
-export function shownLevels(commentReady = false): ShareAccess[] {
-  return commentReady ? ['view', 'comment', 'edit'] : ['view', 'edit'];
+/** The levels the board sheet offers, in order (frames s1, s2): View, Comment (W2), Edit. */
+export function shownLevels(): ShareAccess[] {
+  return ['view', 'comment', 'edit'];
 }
 
 /** A share's level as the sheet reads it (an older server's row has none: view). */

@@ -338,7 +338,7 @@ const LEVEL_ICON: Record<ShareAccess, ReactNode> = {
   edit: <><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></>,
 };
 
-/** "Guests can: View | Edit" (frames s1, s2): native radios, so arrows and the screen reader work. */
+/** "Guests can: View | Comment | Edit" (frames s1, s2): native radios, so arrows and the screen reader work. */
 function LevelPicker({ value, onChange, busy = false }: { value: ShareAccess; onChange: (l: ShareAccess) => void; busy?: boolean }) {
   const t = useShareT();
   const name = useId();

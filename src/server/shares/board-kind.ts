@@ -7,7 +7,12 @@
  *   GET  /excalidraw-assets/*   Excalidraw's self-hosted fonts (the build copies them there)
  *   GET  /__share/board         {name, rev, access, elements, me: {name}, owner}: elements from
  *                               guestScene (guest-view.ts), the one projection
- *   GET  /__share/rev           {rev, access} only, never the owner route's board list
+ *   GET  /__share/rev           {rev, access, comments?} only, never the owner route's board list;
+ *                               `comments` (the comments file's rev) at Comment and Edit only
+ *   GET  /__share/comments      {comments, rev} at Comment and Edit (guest-comments.ts's
+ *                               projection, field by field); a 404 at View (G9)
+ *   POST /__share/comments      a guest comment; POST /__share/comments/:id reply / resolve /
+ *                               reopen (guest-writes.ts, behind its gate; never delete)
  *   GET  /__share/files/:id     a picture a LIVE image element of THIS board draws, from its
  *                               `files/` folder or its scene `files`, typed by a fixed table
  *   PUT  /__share/board         an Edit-level save (guest-writes.ts, behind its gate)
@@ -26,9 +31,11 @@ import { boardName, readWhiteboard, resolveWhiteboardPath, whiteboardRev } from 
 import { readBoardFile, IMAGE_TYPES } from '../../lib/whiteboards/files.js';
 import { WhiteboardNotFoundError } from '../../lib/whiteboards/errors.js';
 import { guestElements, guestPictureIds, guestScene } from '../../lib/whiteboards/guest-view.js';
-import { handleGuestBoardPut, handleGuestName } from './guest-writes.js';
+import { commentsRev, listComments } from '../../lib/whiteboards/comments.js';
+import { guestCommentView } from '../../lib/whiteboards/guest-comments.js';
+import { handleGuestBoardPut, handleGuestCommentAction, handleGuestCommentAdd, handleGuestName } from './guest-writes.js';
 import { sessionOf } from './door.js';
-import { closeShare, closeSharesFor, registerShareKind, shareDeps, ShareError, type Share } from './registry.js';
+import { accessAllows, closeShare, closeSharesFor, registerShareKind, shareDeps, ShareError, type Share } from './registry.js';
 
 export const VIEWER_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'";
 /** Two 404 reads this far apart end the share (a single 404 may be a save in flight). */
@@ -145,7 +152,10 @@ function sendPicture(res: ServerResponse, bytes: Buffer, mimeType: string, head:
 }
 
 const GET_PATHS = (path: string): boolean => path === '/' || path === '/index.html' || path.startsWith('/assets/')
-  || path.startsWith('/excalidraw-assets/') || path === '/__share/board' || path === '/__share/rev' || path.startsWith('/__share/files/');
+  || path.startsWith('/excalidraw-assets/') || path === '/__share/board' || path === '/__share/rev' || path.startsWith('/__share/files/')
+  || path === '/__share/comments';
+/** `/__share/comments/<id>`: a comment id's shape only (comments.ts ids); anything else is a 404. */
+const COMMENT_PATH = /^\/__share\/comments\/(c[0-9a-z]{6,24})$/;
 
 export async function serveBoardGuest(share: Share, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   const method = (req.method ?? 'GET').toUpperCase();
@@ -159,9 +169,31 @@ export async function serveBoardGuest(share: Share, req: IncomingMessage, res: S
     return;
   }
   if (path === '/__share/name' && method === 'POST') { await handleGuestName(share, req, res); return; }
+  const commentId = COMMENT_PATH.exec(path)?.[1];
+  if ((path === '/__share/comments' || commentId) && method === 'POST') {
+    const root = contextRootOf(share.vault);
+    if (!root) { req.resume(); boardMissing(share, res, false); return; }
+    if (commentId) await handleGuestCommentAction(share, req, res, root, commentId);
+    else await handleGuestCommentAdd(share, req, res, root);
+    return;
+  }
   req.resume();
   if (!GET_PATHS(path)) { sendJson(res, 404, { error: 'not_found' }, head); return; }
   if (method !== 'GET' && !head) { sendJson(res, 405, { error: 'method' }); return; }
+
+  if (path === '/__share/comments') {
+    // Comments are a Comment / Edit surface: at View they do not exist (G9).
+    if (!accessAllows(share.access, 'comment')) { sendJson(res, 404, { error: 'not_found' }, head); return; }
+    const root = contextRootOf(share.vault);
+    if (!root) { boardMissing(share, res, head); return; }
+    try {
+      sendJson(res, 200, { comments: listComments(root, share.slug).map(guestCommentView), rev: commentsRev(root, share.slug) }, head);
+    } catch (e) {
+      if (e instanceof WhiteboardNotFoundError) { boardMissing(share, res, head); return; }
+      sendJson(res, 503, { error: 'board_unreadable' }, head);
+    }
+    return;
+  }
 
   if (path === '/' || path === '/index.html') {
     const dir = viewerDir();
@@ -192,7 +224,9 @@ export async function serveBoardGuest(share: Share, req: IncomingMessage, res: S
       if (path === '/__share/rev') {
         const rev = whiteboardRev(root, share.slug);
         delete share.data.missAt;
-        sendJson(res, 200, { rev, access: share.access }, head);
+        // The comments file's own rev, only where comments exist for the guest (a comment never moves the board's rev).
+        const extra = accessAllows(share.access, 'comment') ? { comments: commentsRev(root, share.slug) } : {};
+        sendJson(res, 200, { rev, access: share.access, ...extra }, head);
         return;
       }
       const { board, rev } = readWhiteboard(root, share.slug);
