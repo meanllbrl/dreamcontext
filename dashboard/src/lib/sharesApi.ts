@@ -10,6 +10,8 @@ import type { ApiClient } from '../api/client';
 export type ShareKind = 'app' | 'board';
 export type ShareState = 'starting' | 'open' | 'closing' | 'broken';
 export type ShareStage = 'download' | 'tunnel' | 'probe';
+/** What a board link's guests may do (wb-paylasim-yetki D1); an app link is always `view`. */
+export type ShareAccess = 'view' | 'comment' | 'edit';
 
 /** `GET /api/shares` row (server `PublicShare`). */
 export interface LiveShare {
@@ -22,12 +24,15 @@ export interface LiveShare {
   stage: ShareStage | null;
   error?: string;
   people: number;
+  /** The connected guests' names (plain text, shown with the guest label). */
+  guests: string[];
+  access: ShareAccess;
   password: boolean;
   ai: boolean;
   openedAt: string;
 }
 
-export interface OpenShareInput { kind: ShareKind; vault: string; slug: string; password?: string | null; ai?: boolean }
+export interface OpenShareInput { kind: ShareKind; vault: string; slug: string; password?: string | null; ai?: boolean; access?: ShareAccess }
 
 export const LIVE_SHARES_KEY = ['live-shares'] as const;
 
@@ -52,6 +57,37 @@ export function openLiveShare(api: ApiClient, input: OpenShareInput): Promise<Li
 
 export function revealLiveShare(api: ApiClient, id: string): Promise<{ link: string; password?: string }> {
   return api.ownerPost(`/shares/${encodeURIComponent(id)}/reveal`, {});
+}
+
+/** The owner changes an open board link's level; it applies to every connected guest at once (D6). */
+export function setShareAccess(api: ApiClient, id: string, access: ShareAccess): Promise<LiveShare> {
+  return api.ownerPost(`/shares/${encodeURIComponent(id)}/access`, { access });
+}
+
+/** One guest round on a board (server `GET /api/whiteboards/:slug/guest-changes`). */
+export interface GuestRound {
+  share: string;
+  round: number;
+  names: string[];
+  /** Shapes the guests added or changed in this round. */
+  count: number;
+  /** When the round began. */
+  at: string;
+  undone: boolean;
+  /** Its link is still open (the sheet offers it; the board's top row offers the closed ones). */
+  open: boolean;
+}
+
+export const guestChangesKey = (vault: string, slug: string) => ['guest-changes', vault, slug] as const;
+
+/** A board's guest rounds younger than 30 days, read through the board's own project. */
+export function fetchGuestChanges(api: ApiClient, slug: string): Promise<GuestRound[]> {
+  return api.get<{ rounds: GuestRound[] }>(`/whiteboards/${encodeURIComponent(slug)}/guest-changes`).then((r) => r.rounds ?? []);
+}
+
+/** "Undo all" of one guest round; what someone changed since is left and named. */
+export function undoGuestRound(api: ApiClient, slug: string, share: string, round: number): Promise<{ undone: number; skipped: string[]; skippedLabels: string[] }> {
+  return api.post(`/whiteboards/${encodeURIComponent(slug)}/guest-undo`, { share, round });
 }
 
 export function closeLiveShare(api: ApiClient, id: string): Promise<unknown> {

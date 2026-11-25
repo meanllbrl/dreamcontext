@@ -35,6 +35,7 @@ import { BoardSyncButton } from './whiteboards/BoardSyncButton';
 import type { SelectionRef } from '../components/whiteboard/agentDrop';
 import type { WhiteboardCanvasApi } from '../components/whiteboard/LazyWhiteboardCanvas';
 import { LiveShareButton } from '../components/shares/ShareSheet';
+import { GuestChangesButton } from '../components/whiteboard/GuestChangesButton';
 import { isMacPhoneSurface } from '../lib/phoneSurface';
 import './WhiteboardsPage.css';
 
@@ -361,6 +362,8 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
       {saveState.kind !== 'saved' && <SaveStatus state={saveState} />}
       <BoardSyncButton ref={setToggleEl} flushAndWait={flushAndWait} refresh={refresh} iconOnly />
       {/* Live link (tunel-paylasim): the board, live and read-only, for whoever gets the link. */}
+      {/* Guest changes of a closed live link, undone in one go (wb-paylasim-yetki D5). */}
+      {vault && !isMacPhoneSurface() && <GuestChangesButton vault={vault} slug={slug} />}
       {vault && !isMacPhoneSurface() && <LiveShareButton kind="board" vault={vault} slug={slug} name={name} label={t('whiteboard.top.share')} className="wbp-share-btn" />}
     </span>
   );

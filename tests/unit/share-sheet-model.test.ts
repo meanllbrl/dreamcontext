@@ -3,13 +3,14 @@
 // line, the password rule and suggestion, the age and the pill.
 import { describe, it, expect } from 'vitest';
 import {
-  errorKey, minutesOpen, passwordOk, pillState, sheetPhase, shareFor, stageStep, suggestPassword, PASSWORD_MIN,
+  clock, closedRounds, connectedNames, dayOf, errorKey, levelOf, minutesOpen, openRound, passwordOk, pillState, sheetPhase, shareFor,
+  shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
 } from '../../dashboard/src/components/shares/shareSheetModel.js';
-import type { LiveShare } from '../../dashboard/src/lib/sharesApi.js';
+import type { GuestRound, LiveShare } from '../../dashboard/src/lib/sharesApi.js';
 
 const row = (patch: Partial<LiveShare>): LiveShare => ({
   id: 'a', kind: 'app', vault: 'northwind', slug: 'funnel', name: 'Funnel Masası', state: 'open', stage: null,
-  people: 0, password: false, ai: false, openedAt: '2026-11-22T10:00:00.000Z', ...patch,
+  people: 0, guests: [], access: 'view', password: false, ai: false, openedAt: '2026-11-22T10:00:00.000Z', ...patch,
 });
 
 describe('share sheet model', () => {
@@ -70,5 +71,64 @@ describe('share sheet model', () => {
     expect(pillState([row({ state: 'closing' })])).toBeNull();
     expect(pillState([row({}), row({ id: 'b', state: 'starting' })])).toEqual({ count: 2, bad: false });
     expect(pillState([row({}), row({ id: 'b', state: 'broken' })])).toEqual({ count: 2, bad: true });
+  });
+});
+
+// wb-paylasim-yetki W1 (frames s1, s2, o-menu): the board link's level, the connected guests'
+// names with the guest label, and which guest round the sheet and the board's top row offer.
+describe('board link levels and guest rounds', () => {
+  const r = (patch: Partial<GuestRound>): GuestRound => ({
+    share: 'a', round: 1, names: ['Ayşe'], count: 3, at: '2026-11-25T11:20:00.000Z', undone: false, open: true, ...patch,
+  });
+
+  it('the sheet offers View and Edit until Comment lands (W2), View first', () => {
+    expect(shownLevels()).toEqual(['view', 'edit']);
+    expect(shownLevels(true)).toEqual(['view', 'comment', 'edit']);
+  });
+
+  it('the level reads the row; none or unknown is View (an older server, a broken row)', () => {
+    expect(levelOf(null)).toBe('view');
+    expect(levelOf(row({ access: 'edit' }))).toBe('edit');
+    expect(levelOf(row({ access: 'comment' }))).toBe('comment');
+    expect(levelOf({ access: 'admin' as never })).toBe('view');
+    expect(levelOf({} as never)).toBe('view');
+  });
+
+  it('connected names: each with the guest label, unnamed sessions as +N, none = empty', () => {
+    const label = (n: string) => `${n} (guest)`;
+    expect(connectedNames({ people: 2, guests: ['Ayşe', 'Can'] }, label)).toBe('Ayşe (guest), Can (guest)');
+    expect(connectedNames({ people: 3, guests: ['Ayşe'] }, label)).toBe('Ayşe (guest), +2');
+    expect(connectedNames({ people: 0, guests: [] }, label)).toBe('');
+    expect(connectedNames({ people: 1, guests: undefined as never }, label)).toBe('+1');
+    expect(connectedNames({ people: 1, guests: ['  '] }, label)).toBe('+1');
+  });
+
+  it('the open link offers its newest round not undone with changes; another link\'s or an undone one never', () => {
+    expect(openRound(undefined, 'a')).toBeNull();
+    expect(openRound([r({ undone: true }), r({ share: 'b', round: 4 }), r({ round: 2, count: 0 })], 'a')).toBeNull();
+    expect(openRound([r({ round: 1, undone: true }), r({ round: 2, count: 14 })], 'a')).toMatchObject({ round: 2, count: 14 });
+  });
+
+  it('the top row offers closed links\' rounds not undone, newest first; open, undone and empty ones never', () => {
+    const out = closedRounds([
+      r({ open: false, round: 1, at: '2026-11-24T09:00:00.000Z' }),
+      r({ open: false, round: 2, at: '2026-11-25T09:00:00.000Z' }),
+      r({ open: true, round: 3 }),
+      r({ open: false, round: 4, undone: true }),
+      r({ open: false, round: 5, count: 0 }),
+    ]);
+    expect(out.map((x) => x.round)).toEqual([2, 1]);
+    expect(closedRounds(undefined)).toEqual([]);
+  });
+
+  it('clock and day are local; an unreadable time is quiet', () => {
+    const at = new Date(2026, 10, 25, 14, 5).toISOString();
+    expect(clock(at)).toBe('14:05');
+    expect(clock('nope')).toBe('');
+    const now = new Date(2026, 10, 25, 18, 0).getTime();
+    expect(dayOf(at, now)).toBe('today');
+    expect(dayOf(new Date(2026, 10, 24, 23, 59).toISOString(), now)).toBe('yesterday');
+    expect(dayOf(new Date(2026, 10, 23, 12, 0).toISOString(), now)).toBe('earlier');
+    expect(dayOf('nope', now)).toBe('earlier');
   });
 });

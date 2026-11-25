@@ -4,7 +4,7 @@ import { useApi } from '../../context/VaultContext';
 import { useShareT } from '../apps/Sheet';
 import { copyPreservingUnicode } from '../../lib/clipboard';
 import { closeAllLiveShares, closeLiveShare, revealLiveShare, useLiveShares, useRefreshShares, type LiveShare } from '../../lib/sharesApi';
-import { minutesOpen, pillState, stageStep } from './shareSheetModel';
+import { connectedNames, levelOf, minutesOpen, pillState, stageStep } from './shareSheetModel';
 import { ShareSheet } from './ShareSheet';
 import './ShareSheet.css';
 
@@ -44,7 +44,7 @@ export function LiveSharesPill({ variant, collapsed = false }: { variant: 'sideb
         </button>
       ))}
       {open && pill && <SharesPopover anchor={btn.current} side={glyphFace ? 'right' : 'above'} rows={rows.data ?? []} onClose={() => setOpen(false)} onAgain={(s) => { setOpen(false); setAgain(s); }} />}
-      {again && <ShareSheet kind={again.kind} vault={again.vault} slug={again.slug} name={again.name} prior={{ ai: again.ai, password: again.password }} onClose={() => setAgain(null)} />}
+      {again && <ShareSheet kind={again.kind} vault={again.vault} slug={again.slug} name={again.name} prior={{ ai: again.ai, password: again.password, access: levelOf(again) }} onClose={() => setAgain(null)} />}
     </>
   );
 }
@@ -98,7 +98,7 @@ function SharesPopover({ anchor, side, rows, onClose, onAgain }: { anchor: HTMLE
         const mins = minutesOpen(s.openedAt, now);
         return (
           <div key={s.id} className="live-pop__row">
-            <span className="live-pop__name">{s.name} · {kind}</span>
+            <span className="live-pop__name">{s.name} · {kind}{s.kind === 'board' ? ` · ${t(`liveShare.level.${levelOf(s)}`)}` : ''}</span>
             <span className="live-pop__meta">
               {s.state === 'broken' ? (
                 <span className="live-share__live"><span className="live-share__dot live-share__dot--bad" aria-hidden="true" />{t('liveShare.pop.broken')}</span>
@@ -110,7 +110,10 @@ function SharesPopover({ anchor, side, rows, onClose, onAgain }: { anchor: HTMLE
               ) : (
                 <>
                   {s.people > 0
-                    ? <span className="live-share__live"><span className="live-share__dot" aria-hidden="true" />{t('liveShare.people.n', { n: String(s.people) })}</span>
+                    ? <span className="live-share__live"><span className="live-share__dot" aria-hidden="true" />{(() => {
+                        const names = connectedNames(s, (n) => t('liveShare.guestLabel', { name: n }));
+                        return names ? t('liveShare.people.nNames', { n: String(s.people), names }) : t('liveShare.people.n', { n: String(s.people) });
+                      })()}</span>
                     : <span>{t('liveShare.people.none')}</span>}
                   <span>· {t(s.password ? 'liveShare.pop.withPw' : 'liveShare.pop.noPw')}</span>
                   <span>· {mins === 0 ? t('liveShare.pop.justNow') : t('liveShare.pop.age', { n: String(mins) })}</span>
