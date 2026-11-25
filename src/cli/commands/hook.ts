@@ -27,7 +27,7 @@ import { detectDrawIntent, drawDirective, excalidrawHandWriteRefusal } from '../
 import {
   enterHookProject, firstActInSession, firstInSession, fitPromptContext, hookContextRoot, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput,
   resetSessionOnce, takeSessionStartPart, writePromptOverflow, writeSessionStartParts, writeStdoutSync, readStdinSync,
-  markSessionRecall, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn,
+  markSessionRecall, markSessionUnjudged, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
 } from '../../lib/hook-delivery.js';
 import { isPattern, isRecallNoise, judgedRecall, type JudgedHit, type JudgedRecall } from '../../lib/recall-judged.js';
@@ -900,6 +900,11 @@ export function unjudgedStrongHits(search: string, corpus: CorpusDoc[], inContex
   const terms = queryTermCount(search);
   return bm25Search(search, corpus, RECALL_INJECT_TOP_K, { collapseFamilies: true })
     .filter((h) => strongRecallHit(h, terms) && !inContext.has(docKey(h.doc)) && !passedOver.has(docKey(h.doc)) && !isRecallNoise(h.doc) && !isPattern(h.doc));
+}
+
+/** The files no unjudged line may print again: those a judge delivered and those already printed unjudged. */
+export function heldOrPrinted(seen: SessionRecall): Set<string> {
+  return new Set([...seen.inContext, ...seen.unjudged]);
 }
 
 /** The label the unjudged block's header carries, in the recall header's one shape (`(<label>, top N)`). */
@@ -3932,7 +3937,7 @@ export function registerHookCommand(program: Command): void {
                 // Nothing was judged (the judge was late or failed this once): a file the turn
                 // matches strongly still prints, one line each, marked as not judged (step I2).
                 const unjudged = r.hits.length === 0 && UNJUDGED_OUTCOMES.has(r.outcome) && !lasting
-                  ? unjudgedStrongHits(prompt, buildCorpusCached(root), seen.inContext, seen.passedOver) : [];
+                  ? unjudgedStrongHits(prompt, buildCorpusCached(root), heldOrPrinted(seen), seen.passedOver) : [];
                 if (r.hits.length > 0) {
                   emitPromptBlock('recall', renderJudgedBlock(r.hits, judged.label).join('\n'));
                   hadRecallHits = true;
@@ -3940,9 +3945,10 @@ export function registerHookCommand(program: Command): void {
                   emitPromptBlock('recall', renderUnjudgedBlock(unjudged).join('\n'));
                   hadRecallHits = true;
                 }
-                // Passed over only when the judge decided: a failed or late judge looked at nothing.
-                const unjudgedKeys = unjudged.map((h) => docKey(h.doc));
-                markSessionRecall(recallSid, [...r.hits.map((h) => docKey(h.doc)), ...unjudgedKeys], r.outcome === 'picked' ? r.shown.filter((k) => !unjudgedKeys.includes(k)) : []);
+                // Passed over only when the judge decided: a failed or late judge looked at nothing. What
+                // printed unjudged is never marked delivered: a later judge still has it as a candidate.
+                markSessionRecall(recallSid, r.hits.map((h) => docKey(h.doc)), r.outcome === 'picked' ? r.shown : []);
+                markSessionUnjudged(recallSid, unjudged.map((h) => docKey(h.doc)));
                 if (unjudged.length === 0 && failed && (JUDGE_FALLBACK === 'search' || lasting)) judged = null;
               }
               if (judged === null) {
@@ -3950,8 +3956,9 @@ export function registerHookCommand(program: Command): void {
                 const timingLine = recallTimingLine(picked.timing);
                 if (timingLine) console.error(timingLine);
                 const haiku = picked.haiku;
-                // A file this context already holds is not delivered again.
-                const hits = picked.hits.filter((h) => !seen.inContext.has(docKey(h.doc)));
+                // A file this context already holds, or this path already printed, is not delivered again.
+                const held = heldOrPrinted(seen);
+                const hits = picked.hits.filter((h) => !held.has(docKey(h.doc)));
 
                 // Hits are ordered by rankScore (field/recency/synonym signals), but the
                 // gate must test the RAW BM25 score, which may not sit at index 0 after
@@ -3960,7 +3967,8 @@ export function registerHookCommand(program: Command): void {
                   const lines = renderRecallBlock(hits, picked.label);
                   emitPromptBlock('recall', lines.join('\n'));
                   hadRecallHits = true;
-                  markSessionRecall(recallSid, hits.map((h) => docKey(h.doc)), []);
+                  // No judge chose these: a later judge still has them as candidates.
+                  markSessionUnjudged(recallSid, hits.map((h) => docKey(h.doc)));
                   // No knowledge_access bump here (audit MM-13): a hit printed is not a file read, and
                   // counting every printed hit gave pinned files 300+ "accesses" of pure recall noise.
                   // `knowledge touch` still counts.

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildCorpus, docKey } from '../../src/lib/recall.js';
-import { renderUnjudgedBlock, UNJUDGED_OUTCOMES, unjudgedStrongHits } from '../../src/cli/commands/hook.js';
+import { heldOrPrinted, renderUnjudgedBlock, UNJUDGED_OUTCOMES, unjudgedStrongHits } from '../../src/cli/commands/hook.js';
 
 vi.mock('../../src/lib/embeddings/embedder.js', () => ({
   EMBED_MODEL: 'test-model',
@@ -47,6 +47,13 @@ describe('a strong keyword match prints when the judge delivered nothing', () =>
     const corpus = buildCorpus(root);
     const held = corpus.find((d) => d.relPath === 'knowledge/refund-policy.md')!;
     expect(unjudgedStrongHits(TURN, corpus, new Set([docKey(held)])).map((h) => h.doc.relPath)).not.toContain('knowledge/refund-policy.md');
+  });
+
+  it('a file already printed unjudged this session does not print unjudged again', () => {
+    const corpus = buildCorpus(root);
+    const refund = docKey(corpus.find((d) => d.relPath === 'knowledge/refund-policy.md')!);
+    const held = heldOrPrinted({ inContext: new Set(), passedOver: new Set(), unjudged: new Set([refund]) });
+    expect(unjudgedStrongHits(TURN, corpus, held).map((h) => h.doc.relPath)).not.toContain('knowledge/refund-policy.md');
   });
 
   it('a weak match (one common word) prints nothing', () => {
