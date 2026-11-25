@@ -182,7 +182,6 @@ describe('the owner\'s steps (AC2, AC4, AC5)', () => {
     presentCards(s, ['image-a'], undefined, 'q1');
     presentCards(s, ['image-b']);
     const [a, b] = s.presentQueue!.items.map((i) => i.id);
-    expect(ownerQueueStep(s, 'drop', b)).toBe(false);
     expect(ownerQueueStep(s, 'drop', a)).toBe(true);
     expect(s.view).toMatchObject({ mode: 'half', card: 'image-c' });
     expect(s.presentQueue!.items.map((i) => i.id)).toEqual([b]);

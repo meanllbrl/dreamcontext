@@ -1,0 +1,209 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PresentQueue, SuperView } from '../../../lib/superTypes';
+import type { LayoutPatch } from './superLayout';
+import type { PageOptions } from './superPage';
+import {
+  activeTab, closeTabs, keptAfter, opensSideBySide, pageTabs, pairOf, presentKey, reopenable, sameSet, stepIndex,
+  type PageTab,
+} from './presentTabs';
+
+/**
+ * The Super page's tabs as window state (owner 25 Nov, "bir sunum bir sekme"): what the window
+ * keeps on top of the server's one view and queue (presentTabs.ts holds the rules, pure). Kept
+ * presentations and opened jobs survive a reload (localStorage, per vault and Super); the closed
+ * stack (⇧⌘T), the picture picked in each presentation and its Tek / Yan yana are this window's.
+ */
+export interface PageTabsInput {
+  on: boolean;
+  storeKey: string;
+  view: SuperView;
+  queue?: PresentQueue;
+  /** Every card on the record. */
+  known: ReadonlySet<string>;
+  /** A presentation's picture labels, in order (opensSideBySide reads them). */
+  labelsOf: (cards: readonly string[]) => string[];
+  /** Cards the record keeps in Others: they float when he reopens their presentation. */
+  inOthers: (id: string) => boolean;
+  onLayout: (patch: LayoutPatch) => void;
+  exitPatch: () => LayoutPatch;
+}
+
+export interface PageTabs {
+  tabs: PageTab[];
+  active: PageTab | null;
+  /** The cards the active tab draws (one picture, two side by side, a job's chat; empty = Today). */
+  show: string[];
+  pair: boolean;
+  /** The active presentation's picked picture. */
+  slide: string | null;
+  plan: NonNullable<PageOptions['tabs']>;
+  pick: (key: string | 'today') => void;
+  close: (key: string | null, scope: 'one' | 'others' | 'all') => void;
+  reopen: () => boolean;
+  canReopen: boolean;
+  step: (d: -1 | 1) => void;
+  setSlide: (id: string) => void;
+  setPair: (pair: boolean) => void;
+  openJob: (cardId: string) => void;
+}
+
+interface Mem { kept: string[][]; jobs: string[] }
+
+const FLOAT: SuperView = { mode: 'float' };
+
+const readMem = (key: string): Mem => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) ?? 'null') as Partial<Mem> | null;
+    const ok = (a: unknown): a is string[] => Array.isArray(a) && a.every((x) => typeof x === 'string');
+    return {
+      kept: Array.isArray(raw?.kept) ? raw!.kept.filter(ok).slice(-40) : [],
+      jobs: ok(raw?.jobs) ? raw!.jobs.slice(-20) : [],
+    };
+  } catch { return { kept: [], jobs: [] }; }
+};
+
+export function usePageTabs(input: PageTabsInput): PageTabs {
+  const { on, storeKey, view, queue, known, onLayout } = input;
+  const [mem, setMemState] = useState<Mem>(() => (on ? readMem(storeKey) : { kept: [], jobs: [] }));
+  const memKeyRef = useRef(storeKey);
+  useEffect(() => {
+    if (memKeyRef.current === storeKey) return;
+    memKeyRef.current = storeKey;
+    setMemState(on ? readMem(storeKey) : { kept: [], jobs: [] });
+  }, [storeKey, on]);
+  const setMem = (next: Mem) => {
+    setMemState(next);
+    try { localStorage.setItem(storeKey, JSON.stringify(next)); } catch { /* private mode: window only */ }
+  };
+  const [closed, setClosed] = useState<string[][]>([]);
+  const [pickKey, setPickKey] = useState<string | null>(null);
+  const [slides, setSlides] = useState<Record<string, string>>({});
+  const [pairs, setPairs] = useState<Record<string, boolean>>({});
+  // A presentation he closed while the server still shows it (its exit is on its way): the view
+  // must not bring its tab back meanwhile.
+  const closingRef = useRef(new Set<string>());
+
+  const knownKey = [...known].sort().join(',');
+  const shownKey = view.mode === 'present' ? presentKey(view.cards ?? []) : '';
+  if (!shownKey || !closingRef.current.has(shownKey)) {
+    for (const k of [...closingRef.current]) if (k !== shownKey) closingRef.current.delete(k);
+  }
+  const effView: SuperView = shownKey && closingRef.current.has(shownKey) ? FLOAT : view;
+
+  // Every presentation he sees joins the kept tabs.
+  useEffect(() => {
+    if (!on) return;
+    const next = keptAfter(mem.kept, effView, known);
+    const same = next.length === mem.kept.length && next.every((k, i) => sameSet(k, mem.kept[i]));
+    if (!same) setMem({ ...mem, kept: next });
+  }, [on, shownKey, knownKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const tabs = useMemo(
+    () => (on ? pageTabs({ view: effView, queue, kept: mem.kept, jobs: mem.jobs, known }) : []),
+    [on, effView, queue, mem, known], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const prevTabs = useRef<PageTab[]>(tabs);
+  const active = activeTab(tabs, pickKey, prevTabs.current);
+  useEffect(() => { prevTabs.current = tabs; }, [tabs]);
+
+  // A new view: his own press follows it; the Super's new presentation opens unless he is on a tab
+  // of his own (then it waits with its tab, Chrome's background tab).
+  const viewKey = `${view.mode}:${view.mode === 'half' ? view.card ?? '' : shownKey}@${view.by === 'owner' ? view.ownerAt ?? 0 : ''}`;
+  const firstView = useRef(true);
+  useEffect(() => {
+    if (firstView.current) { firstView.current = false; return; }
+    // His own press that shows something is followed; his close (the view floats) keeps the tab
+    // he is on (the neighbour the close picked).
+    if (view.by === 'owner' && view.mode !== 'float') { setPickKey(null); return; }
+    if (view.by === 'owner') return;
+    setPickKey((p) => (p === 'today' || !p ? null : tabs.some((t) => t.key === p) ? p : null));
+  }, [viewKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const labels = active?.kind === 'present' ? input.labelsOf(active.cards) : [];
+  const slide = active?.kind === 'present'
+    ? (slides[active.key] && active.cards.includes(slides[active.key]) ? slides[active.key] : active.cards[0] ?? null)
+    : null;
+  const pair = active?.kind === 'present' && active.cards.length >= 2
+    ? pairs[active.key] ?? opensSideBySide(labels, view.mode === 'present' && active.live ? view.layout : undefined)
+    : false;
+  const show = !active ? []
+    : active.kind !== 'present' ? [...active.cards]
+    : pair ? [...(pairOf(active.cards, slide) ?? [])] : slide ? [slide] : [];
+
+  const showPresentation = (cards: readonly string[]) => {
+    const float = cards.filter(input.inOthers).map((id) => ({ id, place: 'float' as const }));
+    onLayout({ ...(float.length ? { cards: float } : {}), view: { mode: 'present', cards: [...cards] } });
+  };
+
+  const pick = (key: string | 'today') => {
+    if (key === 'today') { setPickKey('today'); return; }
+    const t = tabs.find((x) => x.key === key);
+    if (!t) return;
+    if (t.queued) onLayout({ queue: { op: 'show', item: t.queued } });
+    else if (t.kind === 'present' && !t.live) showPresentation(t.cards);
+    setPickKey(key);
+  };
+
+  const close = (key: string | null, scope: 'one' | 'others' | 'all') => {
+    const target = key ?? active?.key ?? null;
+    if (scope !== 'all' && !target) return;
+    const intent = closeTabs(tabs, target, scope, { kept: mem.kept, jobs: mem.jobs, queue });
+    const patch: LayoutPatch = {};
+    if (intent.exit) {
+      Object.assign(patch, input.exitPatch());
+      if (shownKey) closingRef.current.add(shownKey);
+    } else if (intent.float) patch.view = { mode: 'float' };
+    if (intent.present) {
+      const float = intent.present.filter(input.inOthers).map((id) => ({ id, place: 'float' as const }));
+      if (float.length) patch.cards = float;
+      patch.view = { mode: 'present', cards: intent.present };
+    }
+    if (intent.queue) patch.queue = intent.queue;
+    if (Object.keys(patch).length) onLayout(patch);
+    setMem({ kept: intent.kept, jobs: intent.jobs });
+    if (intent.closed.length) setClosed((c) => [...c, ...intent.closed].slice(-20));
+    // The tab shown next: Chrome's neighbour for one, the kept one for "others", Today for all.
+    if (scope === 'all') setPickKey('today');
+    else if (scope === 'others') setPickKey(target);
+    else if (target === active?.key) {
+      const at = tabs.findIndex((t) => t.key === target);
+      const n = tabs[at + 1] ?? tabs[at - 1];
+      setPickKey(n ? n.key : 'today');
+    }
+  };
+
+  const reopenNext = reopenable(closed, known);
+  const reopen = () => {
+    if (!reopenNext) return false;
+    setClosed(reopenNext.rest);
+    setMem({ ...mem, kept: [...mem.kept.filter((k) => !sameSet(k, reopenNext.cards)), reopenNext.cards] });
+    showPresentation(reopenNext.cards);
+    setPickKey(presentKey(reopenNext.cards));
+    return true;
+  };
+
+  const setSlide = (id: string) => { if (active?.kind === 'present') setSlides((s) => ({ ...s, [active.key]: id })); };
+  const step = (d: -1 | 1) => {
+    if (active?.kind !== 'present' || active.cards.length < 2) return;
+    const at = Math.max(0, slide ? active.cards.indexOf(slide) : 0);
+    setSlide(active.cards[stepIndex(at, d, active.cards.length)]);
+  };
+  const setPair = (p: boolean) => { if (active?.kind === 'present') setPairs((s) => ({ ...s, [active.key]: p })); };
+  const openJob = (cardId: string) => {
+    if (!mem.jobs.includes(cardId)) setMem({ ...mem, jobs: [...mem.jobs, cardId] });
+    setPickKey(`j:${cardId}`);
+  };
+
+  const cardsKey = [...new Set(tabs.flatMap((t) => t.cards))].join('\n');
+  const showKey = show.join('\n');
+  const count = active?.kind === 'present' ? active.cards.length : 0;
+  const plan = useMemo(() => ({
+    cards: cardsKey ? cardsKey.split('\n') : [],
+    show: showKey ? showKey.split('\n') : [],
+    ...(count ? { present: { count } } : {}),
+  }), [cardsKey, showKey, count]);
+  return {
+    tabs, active, show, pair, slide, plan,
+    pick, close, reopen, canReopen: !!reopenNext, step, setSlide, setPair, openJob,
+  };
+}
