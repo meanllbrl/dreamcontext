@@ -330,7 +330,7 @@ const SAFETY_SYNTAX_RE = /\$\(|`|<\(|<<|\bmapfile\b|\breadarray\b|\$\{[^}]*\[[@*
 /** A call that could WRITE or reach a hidden path: a redirect to anything but /dev/null or a stream,
  *  a file-writing verb, or any dot-file or dot-folder in it (shell startup, git config, .mcp.json,
  *  .vscode, .claude ...). Such a stop keeps the owner's card: closed by shape, not by a name list. */
-const SAFETY_WRITE_RE = /(?:^|[^<>&\d])>>?(?!\s*(?:\/dev\/null|&\d))|\b(tee|cp|mv|ln|install|sed\s+-i|perl\s+-i|curl|wget|scp|rsync|eval|source|exec|ssh|nc|osascript)\b|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
+const SAFETY_WRITE_RE = /(?:^|[^<>&])>>?(?!\s*(?:\/dev\/null|&\d))|\b(tee|cp|mv|ln|install|sed\s+-i|perl\s+-i|curl|wget|scp|rsync|eval|source|exec|ssh|nc|osascript)\b|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
 function safetyRewritable(tool: string, text: string, pd: Record<string, unknown> | null): boolean {
   return tool === 'Bash' && !str(pd?.circuit_breaker) && !str(pd?.circuitBreaker) && SAFETY_SYNTAX_RE.test(text)
     && !SAFETY_REMOVAL_RE.test(text) && !SAFETY_WRITE_RE.test(text);
@@ -1469,7 +1469,8 @@ function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string
       // The same call stopped again, or no live process to tell: the wait stays, as before.
       // Only a Bash call stopped for its shell syntax; every edit, removal, protected path or
       // circuit-breaker stop keeps the owner's card, as does a turn he stopped.
-      const text = typeof input === 'string' ? input : JSON.stringify(input ?? '');
+      // The raw command (a JSON text would hide a second line's first word behind `\n`).
+      const text = typeof input === 'string' ? input : isObj(input) && typeof input.command === 'string' ? input.command : JSON.stringify(input ?? '');
       if (source === 'safety' && !interrupted && safetyRewritable(tool, text, pd) && !(e.safetyRewritten ?? []).includes(wid) && crewHandles.has(e.sessionId)) {
         e.safetyRewritten = [...(e.safetyRewritten ?? []), wid].slice(-MAX_ANSWERED);
         const w = refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) });
