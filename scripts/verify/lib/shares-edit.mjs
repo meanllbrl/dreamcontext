@@ -1,0 +1,342 @@
+/**
+ * Board live link levels end to end (wb-paylasim-yetki W1, K1 K3 K6 K7 K8 K10 K13), run by
+ * scripts/verify/shares.mjs over the real tunnel it already has up. The owner opens the link
+ * from the board's own sheet in a browser that holds the owner key (the Mac shell faked as in
+ * apps-share-trial), picks Edit and presses Open link; real guests draw at 390 and 1440 px; the
+ * owner's side is read and written through the dashboard API the owner's canvas uses.
+ *
+ * Proves: the sheet starts at View with no Comment yet (K1); a guest's rectangle, pen stroke and
+ * text reach the owner within 6 s after the name prompt (K3, K8); the owner's move reaches the
+ * guest within 6 s; the owner's deletion reaches the guest within 6 s and a guest select-all
+ * move never sends it back; a same-shape race leaves one copy and the guest's other changes
+ * land, saving goes on (K3); lowering to View turns the page read-only within 5 s with a toast and
+ * a guest write is refused, raising works the same way (K6); Undo all of the open round, a second
+ * round undone again, and a closed link's round undone from the board's top row (K7); a close
+ * right after a drawing shows the closed page within 5 s and writes nothing (K10); screenshots of
+ * every face at 390/1440, light and dark (K13).
+ */
+import { join } from 'node:path';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const j = async (r) => { try { return await r.json(); } catch { return null; } };
+const shell = (key) => `window.__TAURI_INTERNALS__ = { invoke: async (cmd) => (cmd === 'owner_key' ? ${JSON.stringify(key)} : cmd === 'confirm_dialog' ? true : null), transformCallback: () => 0, metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } }; window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };`;
+
+export async function verifyBoardEdit({ browser, local, owner, plain, slug, key, shots, check, step, timings, listShares, findings }) {
+  const boardUrl = `${local}/api/whiteboards/${encodeURIComponent(slug)}`;
+  const ownerBoard = async () => ((await j(await fetch(boardUrl, { headers: owner }))) ?? {}).elements ?? [];
+  const live = (els) => els.filter((e) => !e.isDeleted);
+  const ownerPut = async (els) => {
+    const r = await fetch(boardUrl, { method: 'PUT', headers: owner, body: JSON.stringify({ elements: els }) });
+    check(r.ok, `owner PUT answered ${r.status} ${JSON.stringify(await j(r))}`);
+  };
+  const bump = (e, patch) => ({ ...e, ...patch, version: e.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31), updated: Date.now() });
+  const waitFor = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return Date.now() - t; await sleep(150); } return null; };
+
+  // ─── the owner's page (Mac shell faked: the owner key answers owner_key) ───
+  const ownerPage = async (width, theme) => {
+    const ctx = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, colorScheme: theme });
+    await ctx.addInitScript((t) => { try { localStorage.setItem('dreamcontext-theme', t); } catch { /* private */ } }, theme);
+    await ctx.addInitScript(shell(key));
+    const page = await ctx.newPage();
+    const errs = [];
+    page.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) errs.push(m.text().slice(0, 160)); });
+    page.on('pageerror', (e) => errs.push(`crash: ${e.message.slice(0, 160)}`));
+    await page.goto(`${local}/?vault=proj#whiteboard=${encodeURIComponent(slug)}`, { waitUntil: 'domcontentloaded' });
+    for (let i = 0; i < 3; i++) { const x = page.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await sleep(300); }
+    return { ctx, page, errs, where: `${width}-${theme}` };
+  };
+  const openSheet = async (page) => {
+    const btn = page.locator('[data-testid="live-share-board"]').first();
+    const there = await btn.waitFor({ timeout: 30_000 }).then(() => true, () => false);
+    if (!there) {
+      await page.screenshot({ path: join(shots, `owner-no-share-${Date.now()}.png`) });
+      const text = (await page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 400);
+      throw new Error(`no Share button on the board page (url ${page.url()}; page reads: ${text})`);
+    }
+    await btn.click();
+    await page.locator('[data-testid="live-share-level"]').first().waitFor({ timeout: 10_000 });
+    await sleep(400);
+  };
+
+  step('Yetki K1 + K13: the owner sheet at 390/1440, light/dark; View first, no Comment, Edit adds its note');
+  for (const [width, theme] of [[1440, 'dark'], [390, 'light'], [390, 'dark']]) {
+    const o = await ownerPage(width, theme);
+    try {
+      await openSheet(o.page);
+      await o.page.locator('[data-testid="live-share-level"] label').nth(1).click();
+      await sleep(300);
+      await o.page.screenshot({ path: join(shots, `owner-sheet-form-${o.where}.png`) });
+    } catch (e) { check(false, `owner sheet @${o.where}: ${e.message}`); }
+    for (const e of o.errs) findings.push(`owner console @${o.where}: ${e}`);
+    await o.ctx.close();
+  }
+  const o1 = await ownerPage(1440, 'light');
+  let shareId = null;
+  try {
+    await openSheet(o1.page);
+    const values = await o1.page.locator('[data-testid="live-share-level"] input[type=radio]').evaluateAll((els) => els.map((e) => `${e.value}:${e.checked}`));
+    check(JSON.stringify(values) === JSON.stringify(['view:true', 'edit:false']), `K1: the sheet's levels are ${JSON.stringify(values)} (want View checked, then Edit, no Comment)`);
+    await o1.page.screenshot({ path: join(shots, 'owner-sheet-form-view-1440-light.png') });
+    await o1.page.locator('[data-testid="live-share-level"] label').nth(1).click();
+    await sleep(300);
+    check(await o1.page.getByText('Anyone with the link can change this board').count() > 0, 'K1: picking Edit did not show its note');
+    await o1.page.screenshot({ path: join(shots, 'owner-sheet-form-1440-light.png') });
+    await o1.page.locator('.app-card__launch', { hasText: 'Open link' }).click();
+    const until = Date.now() + 240_000;
+    while (Date.now() < until) {
+      const row = (await listShares()).find((x) => x.kind === 'board' && x.slug === slug && x.state !== 'closing');
+      if (row?.state === 'open') { shareId = row.id; check(row.access === 'edit', `K1: the link opened at ${row.access}, not edit`); break; }
+      if (row?.state === 'broken') break;
+      await sleep(500);
+    }
+  } catch (e) { check(false, `owner open from the sheet: ${e.message}`); }
+  if (!check(!!shareId, 'the edit link never opened from the sheet')) { await o1.ctx.close(); return; }
+  const rev = await j(await fetch(`${local}/api/shares/${shareId}/reveal`, { method: 'POST', headers: owner, body: '{}' }));
+  const link = rev?.link;
+  if (!check(!!link, `reveal of the edit link: ${JSON.stringify(rev)}`)) { await o1.ctx.close(); return; }
+
+  // ─── the guests ──────────────────────────────────────────────────────────
+  const guestPage = async (width, theme = 'light') => {
+    const ctx = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, colorScheme: theme });
+    const page = await ctx.newPage();
+    const errs = [];
+    page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 160)); });
+    page.on('pageerror', (e) => errs.push(`crash: ${e.message.slice(0, 160)}`));
+    const puts = [];
+    const boards = [];
+    page.on('request', (r) => { if (r.method() === 'PUT' && r.url().includes('/__share/board')) { try { puts.push(JSON.parse(r.postData() ?? '{}')); } catch { /* not json */ } } });
+    page.on('response', async (r) => {
+      if (r.request().method() !== 'GET' || !new URL(r.url()).pathname.startsWith('/__share/board')) return;
+      const b = await r.json().catch(() => null);
+      if (b?.elements) boards.push({ at: Date.now(), elements: b.elements });
+    });
+    await page.goto(link, { waitUntil: 'domcontentloaded' });
+    await page.locator('canvas').first().waitFor({ timeout: 30_000 });
+    await sleep(2_500);
+    return { ctx, page, errs, puts, boards, where: `${width}-${theme}` };
+  };
+  const canvas = async (page) => page.locator('.excalidraw canvas.interactive, .excalidraw canvas').last().boundingBox();
+  const drag = async (page, from, to, steps = 8) => { await page.mouse.move(from[0], from[1]); await page.mouse.down(); await page.mouse.move(to[0], to[1], { steps }); await page.mouse.up(); await sleep(150); };
+  const tool = async (page, k) => { await page.keyboard.press('Escape'); await page.keyboard.press(k); await sleep(120); };
+  const drawThree = async (page, box, w) => {
+    const x0 = box.x + (w < 600 ? 30 : 260); const y0 = box.y + box.height * 0.62;
+    await page.mouse.click(x0 - 10, y0 - 40);
+    await tool(page, 'r'); await drag(page, [x0, y0], [x0 + 90, y0 + 60]);
+    await tool(page, 'p');
+    await page.mouse.move(x0 + 120, y0); await page.mouse.down();
+    for (let i = 1; i <= 40; i++) await page.mouse.move(x0 + 120 + i * 3, y0 + Math.round(20 * Math.sin(i / 4)));
+    await page.mouse.up(); await sleep(150);
+    await tool(page, 't'); await page.mouse.click(x0 + 20, y0 + 100); await sleep(200);
+    await page.keyboard.type('Misafir notu'); await page.keyboard.press('Escape'); await sleep(200);
+  };
+  const giveName = async (g, name) => {
+    const input = g.page.locator('input[aria-label="Adın"]');
+    const asked = await input.waitFor({ timeout: 6_000 }).then(() => true, () => false);
+    check(asked, `K8 @${g.where}: the name prompt never came at the first write`);
+    if (!asked) return 0;
+    await g.page.screenshot({ path: join(shots, `guest-name-${g.where}.png`) });
+    await input.fill(name);
+    await g.page.getByRole('button', { name: 'Devam' }).click();
+    return Date.now();
+  };
+  const newOf = (before, els, type) => live(els).filter((e) => !before.has(e.id) && e.type === type);
+
+  const ids = { rect: null, pen: null, text: null };
+  let named = 0;
+  for (const [width, name] of [[390, 'Ayşe'], [1440, 'Can']]) {
+    step(`Yetki K3 @${width}: a guest draws a rectangle, a long pen stroke and a text`);
+    const g = await guestPage(width);
+    const chip = await g.page.getByText('Düzenleyebilirsin').count();
+    check(chip > 0, `K3 @${g.where}: the edit page shows no "Düzenleyebilirsin" chip`);
+    await g.page.screenshot({ path: join(shots, `guest-edit-${g.where}.png`) });
+    const before = new Set((await ownerBoard()).map((e) => e.id));
+    const box = await canvas(g.page);
+    await drawThree(g.page, box, width);
+    const t = await giveName(g, name);
+    const ms = t ? await waitFor(async () => { const els = await ownerBoard(); return ['rectangle', 'freedraw', 'text'].every((ty) => newOf(before, els, ty).length > 0); }, 10_000) : null;
+    timings[`yetkiGuestToOwner_${width}`] = ms;
+    check(ms !== null && ms <= 6_000, `K3 @${g.where}: the guest's three drawings reached the owner in ${ms} ms (want <= 6000)`);
+    const els = await ownerBoard();
+    const people = (await listShares()).find((x) => x.id === shareId);
+    check((people?.guests ?? []).includes(name), `K8: the list names ${JSON.stringify(people?.guests)} without ${name}`);
+    await g.page.screenshot({ path: join(shots, `guest-edit-drawn-${g.where}.png`) });
+    for (const e of g.errs) findings.push(`guest console @${g.where}: ${e}`);
+    if (width === 390) { named++; await g.ctx.close(); continue; }
+
+    // The desktop guest goes on with every two-sided case.
+    ids.rect = newOf(before, els, 'rectangle')[0]?.id;
+    ids.pen = newOf(before, els, 'freedraw')[0]?.id;
+    ids.text = newOf(before, els, 'text')[0]?.id;
+
+    step('Yetki K13: the guest edit page in the dark at 390 and 1440');
+    for (const w of [390, 1440]) {
+      const d = await guestPage(w, 'dark');
+      await d.page.screenshot({ path: join(shots, `guest-edit-${d.where}.png`) });
+      for (const e of d.errs) findings.push(`guest console @${d.where}: ${e}`);
+      await d.ctx.close();
+    }
+
+    step('Yetki K7 + K8 + K13: the open sheet shows the guests by name and their changes with Undo all');
+    await o1.page.reload({ waitUntil: 'domcontentloaded' });
+    await openSheet(o1.page).catch(() => {});
+    const boxShown = await o1.page.locator('[data-testid="live-share-changes"]').waitFor({ timeout: 10_000 }).then(() => true, () => false);
+    check(boxShown, 'K7: the open sheet shows no "Guests changed N shapes" box');
+    check(await o1.page.getByText(/connected now: .*\(guest\)/).count() > 0, 'K8: the open sheet does not name the connected guests with the guest label');
+    await o1.page.screenshot({ path: join(shots, 'owner-sheet-open-1440-light.png') });
+    for (const [w, th] of [[390, 'light'], [1440, 'dark'], [390, 'dark']]) {
+      const o = await ownerPage(w, th);
+      await openSheet(o.page).catch(() => {});
+      await o.page.locator('[data-testid="live-share-changes"]').waitFor({ timeout: 10_000 }).catch(() => {});
+      await o.page.screenshot({ path: join(shots, `owner-sheet-open-${o.where}.png`) });
+      for (const e of o.errs) findings.push(`owner console @${o.where}: ${e}`);
+      await o.ctx.close();
+    }
+    await o1.page.keyboard.press('Escape');
+
+    step('Yetki K3: the owner moves the guest rectangle; the guest sees it within 6 s');
+    {
+      const r = (await ownerBoard()).find((e) => e.id === ids.rect);
+      const nx = r.x + 150;
+      const t0 = Date.now();
+      await ownerPut([bump(r, { x: nx })]);
+      const ms = await waitFor(() => g.boards.some((b) => b.at >= t0 && b.elements.some((e) => e.id === ids.rect && e.x === nx)), 10_000);
+      timings.yetkiOwnerMoveToGuest = ms;
+      check(ms !== null && ms <= 6_000, `K3: the owner's move reached the guest in ${ms} ms (want <= 6000)`);
+    }
+
+    step('Yetki K3: the owner deletes the pen stroke; it leaves the guest within 6 s and a guest move never brings it back');
+    {
+      const p = (await ownerBoard()).find((e) => e.id === ids.pen);
+      const t0 = Date.now();
+      await ownerPut([bump(p, { isDeleted: true })]);
+      const ms = await waitFor(() => g.boards.some((b) => b.at >= t0 && !b.elements.some((e) => e.id === ids.pen && !e.isDeleted)), 10_000);
+      timings.yetkiOwnerDeleteToGuest = ms;
+      check(ms !== null && ms <= 6_000, `K3: the owner's deletion reached the guest in ${ms} ms (want <= 6000)`);
+      await sleep(500);
+      const n = g.puts.length;
+      await tool(g.page, 'v'); await g.page.keyboard.press('ControlOrMeta+a'); await g.page.keyboard.press('ArrowRight'); await g.page.keyboard.press('ArrowRight');
+      await waitFor(() => g.puts.length > n, 6_000);
+      const sent = g.puts.slice(n).flatMap((b) => b.elements ?? []);
+      check(!sent.some((e) => e.id === ids.pen && !e.isDeleted), 'K3: after the owner deleted it, the guest page still sent the pen stroke');
+      await sleep(1_500);
+      check(((await ownerBoard()).find((e) => e.id === ids.pen) ?? { isDeleted: true }).isDeleted === true, 'K3: a guest move brought the deleted pen stroke back');
+    }
+
+    step('Yetki K3: the owner and the guest move the same shape at once; one copy stays, the guest\'s other drawing lands, saving goes on');
+    {
+      const before2 = new Set((await ownerBoard()).map((e) => e.id));
+      const r = (await ownerBoard()).find((e) => e.id === ids.rect);
+      await ownerPut([bump(r, { y: r.y + 80 })]);
+      await g.page.keyboard.press('ControlOrMeta+a'); await g.page.keyboard.press('ArrowDown'); await g.page.keyboard.press('ArrowDown');
+      const b2 = await canvas(g.page);
+      await tool(g.page, 'l'); await drag(g.page, [b2.x + 300, b2.y + b2.height * 0.3], [b2.x + 420, b2.y + b2.height * 0.35]);
+      const ms = await waitFor(async () => newOf(before2, await ownerBoard(), 'line').length > 0, 10_000);
+      check(ms !== null && ms <= 6_000, `K3: in the race the guest's line reached the owner in ${ms} ms`);
+      await sleep(3_500);
+      const server = (await ownerBoard()).find((e) => e.id === ids.rect);
+      const lastGuest = [...g.boards].reverse().find((b) => b.elements.some((e) => e.id === ids.rect));
+      const theirs = lastGuest?.elements.find((e) => e.id === ids.rect);
+      check(!!theirs && theirs.version === server.version && theirs.x === server.x && theirs.y === server.y, `K3: after the race the guest holds ${JSON.stringify(theirs && { v: theirs.version, x: theirs.x, y: theirs.y })}, the server ${JSON.stringify({ v: server.version, x: server.x, y: server.y })}`);
+      check((await g.page.locator('.sv-saved').textContent().catch(() => '')) !== 'Kaydedilemedi, yeniden deneniyor', 'K3: the guest page stopped saving after the race');
+      const before3 = new Set((await ownerBoard()).map((e) => e.id));
+      const b3 = await canvas(g.page);
+      await tool(g.page, 'o'); await drag(g.page, [b3.x + 600, b3.y + b3.height * 0.3], [b3.x + 680, b3.y + b3.height * 0.38]);
+      const ms2 = await waitFor(async () => newOf(before3, await ownerBoard(), 'ellipse').length > 0, 10_000);
+      check(ms2 !== null && ms2 <= 6_000, `K3: after the race a new guest drawing reached the owner in ${ms2} ms`);
+    }
+
+    step('Yetki K6: the owner lowers Edit to View; the page turns read-only within 5 s and says so; raising works the same way');
+    {
+      const t0 = Date.now();
+      const r = await fetch(`${local}/api/shares/${shareId}/access`, { method: 'POST', headers: owner, body: JSON.stringify({ access: 'view' }) });
+      check(r.ok, `K6: lowering answered ${r.status}`);
+      const toast = await g.page.locator('.sv-toast').filter({ hasText: 'görüntüleyebilirsin' }).first().waitFor({ timeout: 5_000 }).then(() => Date.now() - t0, () => null);
+      timings.yetkiLowerToastMs = toast;
+      check(toast !== null, 'K6: the guest page did not say it turned read-only within 5 s');
+      check(await g.page.getByText('Yalnız görüntüleme').count() > 0, 'K6: the chip did not turn to "Yalnız görüntüleme"');
+      await g.page.screenshot({ path: join(shots, 'guest-lowered-1440-light.png') });
+      const refused = await g.page.evaluate(async () => (await fetch('/__share/board', { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ elements: [] }) })).status);
+      check(refused === 403, `K6: a guest write at View answered ${refused}, not 403`);
+      const v = await guestPage(390);
+      await v.page.screenshot({ path: join(shots, `guest-view-${v.where}.png`) });
+      await v.ctx.close();
+      const vd = await guestPage(390, 'dark');
+      await vd.page.screenshot({ path: join(shots, `guest-view-${vd.where}.png`) });
+      await vd.ctx.close();
+      const t1 = Date.now();
+      await fetch(`${local}/api/shares/${shareId}/access`, { method: 'POST', headers: owner, body: JSON.stringify({ access: 'edit' }) });
+      const up = await g.page.locator('.sv-toast').filter({ hasText: 'düzenleyebilirsin' }).first().waitFor({ timeout: 5_000 }).then(() => Date.now() - t1, () => null);
+      timings.yetkiRaiseToastMs = up;
+      check(up !== null, 'K6: raising back to Edit did not reach the guest page within 5 s');
+    }
+
+    step('Yetki K7: Undo all of the open round, then a second round undone again');
+    const changesUrl = `${boardUrl}/guest-changes`;
+    const undo = async (label) => {
+      const rounds = (await j(await fetch(changesUrl, { headers: owner })))?.rounds ?? [];
+      const open = rounds.filter((x) => x.share === shareId && !x.undone && x.count > 0).sort((a, b) => b.round - a.round)[0];
+      if (!check(!!open, `K7 ${label}: no open round to undo (${JSON.stringify(rounds)})`)) return null;
+      const res = await j(await fetch(`${boardUrl}/guest-undo`, { method: 'POST', headers: owner, body: JSON.stringify({ share: shareId, round: open.round }) }));
+      check((res?.undone ?? 0) > 0, `K7 ${label}: undo answered ${JSON.stringify(res)}`);
+      const again = (await j(await fetch(changesUrl, { headers: owner })))?.rounds ?? [];
+      check(again.some((x) => x.share === shareId && x.round === open.round && x.undone), `K7 ${label}: the round is still offered after its undo`);
+      return open.round;
+    };
+    const guestMade = live(await ownerBoard()).filter((e) => !before.has(e.id) && !e.customData).map((e) => e.id);
+    const r1 = await undo('round 1');
+    await sleep(500);
+    const after1 = await ownerBoard();
+    check(guestMade.every((id) => !live(after1).some((e) => e.id === id)), `K7: after Undo all guest shapes are still on the board: ${guestMade.filter((id) => live(after1).some((e) => e.id === id)).join(', ')}`);
+    await sleep(4_000);
+    const b4 = await canvas(g.page);
+    const before4 = new Set(after1.map((e) => e.id));
+    await tool(g.page, 'd'); await drag(g.page, [b4.x + 300, b4.y + b4.height * 0.5], [b4.x + 380, b4.y + b4.height * 0.58]);
+    await waitFor(async () => newOf(before4, await ownerBoard(), 'diamond').length > 0, 8_000);
+    const r2 = await undo('round 2');
+    check(r1 !== null && r2 !== null && r2 > r1, `K7: the second round is ${r2} after ${r1}`);
+    check(newOf(before4, await ownerBoard(), 'diamond').length === 0, 'K7: the second round\'s diamond is still on the board after its undo');
+
+    step('Yetki K10 + K7: a closed link\'s round waits on the board\'s top row; a close right after a drawing writes nothing');
+    await sleep(4_000);
+    const b5 = await canvas(g.page);
+    const before5 = new Set((await ownerBoard()).map((e) => e.id));
+    await tool(g.page, 'o'); await drag(g.page, [b5.x + 500, b5.y + b5.height * 0.5], [b5.x + 560, b5.y + b5.height * 0.56]);
+    await waitFor(async () => newOf(before5, await ownerBoard(), 'ellipse').length > 0, 8_000);
+    const kept = newOf(before5, await ownerBoard(), 'ellipse').map((e) => e.id);
+    check(kept.length === 1, `K7: the third round's ellipse did not land (${kept.length})`);
+    const before6 = new Set((await ownerBoard()).map((e) => e.id));
+    await tool(g.page, 'r'); await drag(g.page, [b5.x + 650, b5.y + b5.height * 0.5], [b5.x + 720, b5.y + b5.height * 0.56]);
+    const tc = Date.now();
+    await fetch(`${local}/api/shares/${shareId}/close`, { method: 'POST', headers: plain, body: '{}' });
+    const closed = await g.page.getByText('Bu paylaşım kapandı').first().waitFor({ timeout: 5_000 }).then(() => Date.now() - tc, () => null);
+    timings.yetkiClosedFaceMs = closed;
+    check(closed !== null, 'K10: the editing guest did not see "Bu paylaşım kapandı" within 5 s');
+    await sleep(2_000);
+    check(newOf(before6, await ownerBoard(), 'rectangle').length === 0, 'K10: a drawing made just before the close was written after it');
+    await g.page.screenshot({ path: join(shots, 'guest-edit-closed-1440-light.png') });
+    for (const e of g.errs) findings.push(`guest console @${g.where}: ${e}`);
+    await g.ctx.close();
+
+    await o1.page.reload({ waitUntil: 'domcontentloaded' });
+    const top = o1.page.locator('[data-testid="wb-guest-undo"]');
+    const offered = await top.waitFor({ timeout: 40_000 }).then(() => true, () => false);
+    check(offered, 'K7: the board\'s top row does not offer "Undo guest changes" for the closed link\'s round');
+    if (offered) {
+      await o1.page.screenshot({ path: join(shots, 'owner-top-undo-1440-light.png') });
+      await top.click();
+      await o1.page.locator('[data-testid="wb-guest-undo-pop"]').waitFor({ timeout: 5_000 });
+      check(await o1.page.locator('[data-testid="wb-guest-undo-pop"] .live-pop__name', { hasText: 'Can' }).count() > 0, 'K7: the top row popover does not name the guest');
+      check(await o1.page.getByText(/^today \d\d:\d\d · \d+ shapes?$/).count() > 0, 'K7: the top row popover does not read "today HH:MM · N shapes"');
+      await o1.page.screenshot({ path: join(shots, 'owner-top-undo-open-1440-light.png') });
+      await o1.page.locator('[data-testid="wb-guest-undo-pop"] button', { hasText: 'Undo all' }).click();
+      const gone = await waitFor(async () => !live(await ownerBoard()).some((e) => kept.includes(e.id)), 6_000);
+      check(gone !== null, 'K7: Undo from the top row left the closed round\'s ellipse');
+      await o1.page.keyboard.press('Escape');
+      const hidden = await top.waitFor({ state: 'detached', timeout: 5_000 }).then(() => true, () => false);
+      check(hidden, 'K7: the top row still offers a round already undone');
+    }
+  }
+  for (const e of o1.errs) findings.push(`owner console @${o1.where}: ${e}`);
+  await o1.ctx.close();
+  check(named === 1, 'the phone guest did not finish');
+}

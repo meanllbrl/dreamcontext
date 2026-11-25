@@ -15,7 +15,9 @@
  * K6 close: closed page within 1 s, cloudflared and the share dir gone within 70 s; K7 the board
  * guest sees an owner edit within ~5 s, widget titles only, closed within 5 s; K10 quitting kills
  * every cloudflared within 5 s; K11 caffeinate while open; K12 list shows no secret, a request
- * without the owner key is refused.
+ * without the owner key is refused. Board link levels (wb-paylasim-yetki W1): lib/shares-edit.mjs
+ * (the owner's sheet, guests editing at 390 and 1440, deletion, race, lowering, undo rounds, a
+ * close right after a drawing, the top row's undo).
  */
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -26,6 +28,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { scratchDir } from './lib/measure.mjs';
+import { verifyBoardEdit } from './lib/shares-edit.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SHOTS = join(REPO, 'tmp', 'verify', 'shares', String(process.pid));
@@ -149,6 +152,12 @@ try {
   for (let i = 0; i < 300; i++) { try { if ((await fetch(`${local}/api/health`)).ok) break; } catch { /* not yet */ } await sleep(300); }
   const sentinel = (await j(await fetch(`${local}/api/health`)))?.version;
   check(!!sentinel, 'the dashboard health has no version sentinel');
+  // `--only-edit`: just the board link levels section (a quick rerun while building it).
+  if (process.argv.includes('--only-edit')) {
+    browser = await chromium.launch();
+    await verifyBoardEdit({ browser, local, owner, plain, slug: boardSlug, key: KEY, shots: SHOTS, check, step, timings, listShares, findings });
+    throw Object.assign(new Error('only-edit'), { onlyEdit: true });
+  }
 
   step('K12: without the owner key, open and reveal are refused');
   const noKey = await fetch(`${local}/api/shares`, { method: 'POST', headers: plain, body: JSON.stringify({ kind: 'app', vault: 'proj', slug: 'funnel' }) });
@@ -299,6 +308,9 @@ try {
   check(leftDirs.length === 0, `K6: share dirs left: ${leftDirs.map((d) => d.name).join(', ')}`);
   check(serverCaff().length === 0, `K11: the server's caffeinate still held 70 s after the last close`);
 
+  // wb-paylasim-yetki W1: a board link at Edit, opened from the owner's own sheet (lib/shares-edit.mjs).
+  await verifyBoardEdit({ browser, local, owner, plain, slug: boardSlug, key: KEY, shots: SHOTS, check, step, timings, listShares, findings });
+
   step('K12: shares list prints no secret');
   const third = await openAndReveal({ kind: 'board', vault: 'proj', slug: boardSlug }, 'board again');
   const listed = dc('shares', 'list');
@@ -333,7 +345,7 @@ try {
   timings.k10QuitMs = Date.now() - t2;
   check(cloudflareds().length === 0, 'K10: cloudflared survived the quit by 5 s');
 } catch (e) {
-  findings.push(`crashed: ${e?.stack ?? e}`);
+  if (!e?.onlyEdit) findings.push(`crashed: ${e?.stack ?? e}`);
 } finally {
   await browser?.close().catch(() => {});
   killAll();
