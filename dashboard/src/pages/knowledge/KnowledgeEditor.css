@@ -1,0 +1,202 @@
+/*
+ * The Knowledge editor (knowledge-jakob W3): CodeMirror dressed as the reader. Type sizes,
+ * colours and spacing follow MarkdownPreview.css so a page looks the same read or edited.
+ * Tokens only, both themes.
+ */
+.kne { position: relative; }
+.kne-host .cm-editor {
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
+  color: var(--color-text);
+  background: transparent;
+}
+.kne-host .cm-editor.cm-focused { outline: none; }
+.kne-host .cm-scroller { font-family: inherit; overflow: visible; }
+.kne-host .cm-content { padding: 0 0 var(--space-8); caret-color: var(--color-text); min-height: 120px; }
+.kne-host .cm-line { padding: 0; }
+.kne-host .cm-placeholder { color: var(--color-text-tertiary); }
+.kne-host .cm-selectionBackground,
+.kne-host .cm-editor.cm-focused .cm-selectionBackground { background: var(--color-accent-soft); }
+.kne-host .cm-cursor { border-left-color: var(--color-text); }
+
+/* Headings, as the reader draws them. */
+.kne-host .cm-kh { font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.kne-host .cm-kh1 { font-size: var(--font-size-xl); font-weight: var(--font-weight-bold); padding-top: var(--space-4); }
+.kne-host .cm-kh2 { font-size: var(--font-size-lg); padding-top: var(--space-4); }
+.kne-host .cm-kh3 { font-size: var(--font-size-base); padding-top: var(--space-3); }
+
+.kne-host .cm-kem { font-style: italic; }
+.kne-host .cm-kstrong { font-weight: var(--font-weight-semibold); }
+.kne-host .cm-kstrike { text-decoration: line-through; color: var(--color-text-secondary); }
+.kne-host .cm-kcode {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--color-bg-secondary);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.kne-host .cm-klink { color: var(--color-accent-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.kne-host .cm-klink-raw { color: var(--color-accent-ink); }
+.kne-host .cm-klist-mark { color: var(--color-text-tertiary); }
+.kne-host .cm-kbullet { display: inline-block; width: 1ch; color: var(--color-text-secondary); }
+.kne-host .cm-kcheck { margin: 0 var(--space-2) 0 0; vertical-align: -2px; accent-color: var(--color-accent); cursor: pointer; }
+.kne-host .cm-khr { display: inline-block; width: 100%; height: 0; border-top: 1px solid var(--color-border); vertical-align: middle; }
+.kne-host .cm-kquote { border-left: 3px solid var(--color-accent); padding-left: var(--space-4) !important; color: var(--color-text-secondary); font-style: italic; }
+
+/* Code fences: monospaced text on a tinted band, the fences dimmed (no rendered box, decision 2). */
+.kne-host .cm-kfence {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--color-bg-secondary);
+  padding: 0 var(--space-3) !important;
+}
+.kne-host .cm-kfence-mark { color: var(--color-text-tertiary); }
+
+/* [[page]] off the caret line: a chip. */
+.kne-host .cm-kchip {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  color: var(--color-accent-ink);
+  cursor: pointer;
+  line-height: 1.5;
+}
+.kne-host .cm-kchip:hover { background: var(--color-bg-tertiary); text-decoration: underline; }
+.kne-host .cm-kwiki { color: var(--color-accent-ink); }
+
+/* Rendered blocks (tables, images, mermaid): the reader's own styles, without its box. */
+.kne-host .cm-kwidget.md-preview {
+  border: none;
+  border-radius: 0;
+  padding: var(--space-1) 0;
+  background: none;
+  overflow: visible;
+  cursor: text;
+}
+.kne-host .cm-kwidget img { max-width: 100%; }
+
+/* The block handle: + and the grip, left of the hovered block. */
+.kne-host .cm-khandle {
+  position: absolute;
+  left: -52px;
+  display: flex;
+  gap: 2px;
+  z-index: 2;
+}
+.kne-host .cm-khandle[hidden] { display: none; }
+.kne-host .cm-khandle-btn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.kne-host .cm-khandle-btn:hover { background: var(--color-bg-secondary); color: var(--color-text); }
+.kne-host .cm-khandle-grip { cursor: grab; letter-spacing: -3px; touch-action: none; }
+.kne-host .cm-kdrop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--color-accent);
+  border-radius: 1px;
+  pointer-events: none;
+  z-index: 2;
+}
+.kne-host .cm-kdrop[hidden] { display: none; }
+
+/* The `/` menu and the `[[` picker. */
+.kne-menu {
+  position: fixed;
+  z-index: 1000;
+  width: 280px;
+  max-height: 340px;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--font-size-sm);
+}
+.kne-menu-scroll { overflow-y: auto; min-height: 0; }
+.kne-menu-group + .kne-menu-group { border-top: 1px solid var(--color-border); margin-top: var(--space-1); padding-top: var(--space-1); }
+.kne-menu-head {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+.kne-menu-empty { margin: 0; padding: var(--space-2); color: var(--color-text-secondary); }
+.kne-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.kne-menu-row[aria-selected='true'] { background: var(--color-bg-secondary); }
+.kne-menu-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+.kne-menu-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kne-menu-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-secondary);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+.kne-menu-kind { flex: none; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+.kne-menu-new { color: var(--color-accent-ink); }
+
+/* Phone: the keyboard bar, on top of the keyboard. */
+.kne-kbd {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg);
+  overflow-x: auto;
+}
+.kne-kbd button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+.kne-kbd .kne-kbd-done { margin-left: auto; color: var(--color-accent-ink); font-weight: 500; }

@@ -1177,6 +1177,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const navMode = newShell && !deviceShell && sidebarModeNow !== 'chat';
   const boardsMode = newShell && !deviceShell && sidebarModeNow === 'boards';
   const [boardQuery, setBoardQuery] = useState('');
+  // One query box serves Whiteboards and Knowledge: a mode change starts it empty.
+  useEffect(() => { setBoardQuery(''); }, [sidebarModeNow]);
   useEffect(() => {
     if (!arrivingVault) return undefined;
     if (drawerFacts[arrivingVault]?.chatOpen) { setArrivingVault(null); return undefined; }

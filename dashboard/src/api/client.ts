@@ -189,6 +189,28 @@ export class ApiClient {
     return this.request<T>(path);
   }
 
+  /**
+   * A request whose error answers carry data the caller needs (the Knowledge body save's 409
+   * `conflict` holds both versions): never throws on an HTTP status, only on a network failure.
+   * The phone gate still answers locally, as `request` does.
+   */
+  async send<T = unknown>(method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
+    if (!phoneAllows(method, `${BASE_URL}${path}`)) {
+      countPhoneRefusal();
+      return { status: 403, data: { error: 'phone_unavailable' } as T };
+    }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.vault) headers['X-Dreamcontext-Vault'] = this.vault;
+    const res = await fetch(`${BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let data: T;
+    try { data = await res.json() as T; } catch { data = {} as T; }
+    return { status: res.status, data };
+  }
+
   post<T>(path: string, body: unknown): Promise<T> {
     return this.request<T>(path, {
       method: 'POST',

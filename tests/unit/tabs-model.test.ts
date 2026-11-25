@@ -1,6 +1,6 @@
 /**
- * The local new shell's page tabs (tek-kenar C7): Chat, Tasks, Insights, Whiteboards, Apps, More;
- * More = Roadmap, Hypotheses, Knowledge, Map, then Council, Core, Sleep, Stats; Settings at the
+ * The local new shell's page tabs (tek-kenar C7, knowledge-jakob): Chat, Tasks, Insights, Whiteboards, Apps, Knowledge, More;
+ * More = Roadmap, Hypotheses, Map, then Council, Core, Sleep, Stats; Settings at the
  * sidebar's foot. Every classic page reachable exactly once; at ≤900 Insights and Apps join More.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -17,9 +17,10 @@ const classic = (): string[] => {
 };
 
 describe('page tabs', () => {
-  it('are Chat, Tasks, Insights, Whiteboards, Apps, then More', () => {
-    expect(TAB_PAGES).toEqual(['chat', 'tasks', 'lab', 'whiteboards', 'apps']);
-    expect(TAB_MORE.slice(0, 4)).toEqual(['roadmap', 'hypotheses', 'knowledge', 'brain']);
+  it('are Chat, Tasks, Insights, Whiteboards, Apps, Knowledge, then More', () => {
+    expect(TAB_PAGES).toEqual(['chat', 'tasks', 'lab', 'whiteboards', 'apps', 'knowledge']);
+    expect(TAB_MORE.slice(0, 3)).toEqual(['roadmap', 'hypotheses', 'brain']);
+    expect(TAB_MORE).not.toContain('knowledge');
     expect(RAIL_FOOT).toBe('settings');
   });
 
@@ -32,7 +33,7 @@ describe('page tabs', () => {
 
   it('at 900 and below Insights and Apps move into More', () => {
     const { tabs, more } = tabsModel(true);
-    expect(tabs).toEqual(['chat', 'tasks', 'whiteboards']);
+    expect(tabs).toEqual(['chat', 'tasks', 'whiteboards', 'knowledge']);
     expect(more.slice(0, 2)).toEqual(['lab', 'apps']);
   });
 
@@ -52,7 +53,10 @@ describe('page tabs', () => {
     expect(tabShortcutTarget(chord('Digit2'), tabs)).toBe('tasks');
     expect(tabShortcutTarget(chord('Digit4'), tabs)).toBe('whiteboards');
     expect(tabShortcutTarget(chord('Digit5'), tabs)).toBe('apps');
-    expect(tabShortcutTarget(chord('Digit6'), tabs)).toBeNull();
+    expect(tabShortcutTarget(chord('Digit6'), tabs)).toBe('knowledge');
+    expect(tabShortcutTarget(chord('Digit7'), tabs)).toBeNull();
+    // At ≤900 Insights and Apps fold into More: Knowledge is ⌘4.
+    expect(tabShortcutTarget(chord('Digit4'), tabsModel(true).tabs)).toBe('knowledge');
     expect(tabShortcutTarget(chord('Digit2', { metaKey: false, ctrlKey: true }), tabs)).toBe('tasks');
     // The numbers follow what the bar shows: without Chat, ⌘1 is Tasks.
     expect(tabShortcutTarget(chord('Digit1'), tabs.filter((t) => t !== 'chat'))).toBe('tasks');

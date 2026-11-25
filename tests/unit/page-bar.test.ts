@@ -22,7 +22,6 @@ const INLINE: Record<string, [string, string, RegExp]> = {
   roadmap: ['components/roadmap/RoadmapBoard.tsx', 'nav.roadmap', /pageTitle=\{newShell \? t\('nav\.roadmap'\) : undefined\}/],
   hypotheses: ['components/theses/ThesisBoard.tsx', 'nav.hypotheses', /pageTitle=\{newShell \? t\('nav\.hypotheses'\) : undefined\}/],
   lab: ['components/lab/board/BoardPage.tsx', 'nav.labpage', /\{newShell && <PageTitle title=\{t\('nav\.labpage'\)\} \/>\}/],
-  knowledge: ['pages/KnowledgePage.tsx', 'nav.knowledge', /pageTitle=\{newShell \? t\('nav\.knowledge'\) : undefined\}/],
   brain: ['pages/BrainPage.tsx', 'nav.brain', /newShell \? \(\s*<>\s*<PageTitle title=\{t\('nav\.brain'\)\} \/>/],
   council: ['components/council/CouncilHall.tsx', 'nav.council', /\{newShell && <PageTitle title=\{t\('nav\.council'\)\} \/>\}/],
   // No rail row any more (plan-r10 1d): the `automations`/`agents` alias page is titled by what it
@@ -32,7 +31,7 @@ const INLINE: Record<string, [string, string, RegExp]> = {
 const TITLE_ONLY = ['core', 'sleep'];
 /** Full-bleed pages with no title row: the rail marks the page (the whiteboard's tabs row went,
  *  2026-11-11: the canvas starts under the shell bar). */
-const NO_TITLE: Record<string, string> = { whiteboards: 'pages/WhiteboardsPage.tsx' };
+const NO_TITLE: Record<string, string> = { whiteboards: 'pages/WhiteboardsPage.tsx', knowledge: 'pages/KnowledgePage.tsx' };
 
 describe('page headers', () => {
   it('every inline title sits in its row, from the rail label (the alias page: what it opens), gated on the new shell', () => {

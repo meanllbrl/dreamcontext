@@ -16,6 +16,10 @@ export interface KnowledgeEntry {
   type?: string;
   /** Frontmatter `status` — feature PRDs carry planning/active/…/shipped. */
   status?: string;
+  /** Detail only (GET /knowledge/:slug, C2): the body after the frontmatter, the file's content rev, and whether the app may edit it (diagram pages may not). */
+  body?: string;
+  rev?: string;
+  readOnly?: boolean;
 }
 
 interface KnowledgeListResponse {
@@ -112,5 +116,103 @@ export function useToggleKnowledgePin() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['knowledge'] });
     },
+  });
+}
+
+/* ── The notebook's writes (knowledge-jakob W2, contracts C3-C6, C10) ── */
+
+/** C4: pin, rename, summary, tags. The answer carries the new `rev` and `body`. */
+export interface KnowledgePatch { pinned?: boolean; name?: string; description?: string; tags?: string[] }
+
+export function usePatchKnowledge() {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: ({ slug, patch }: { slug: string; patch: KnowledgePatch }) =>
+      api.patch<KnowledgeResponse>(`/knowledge/${slug}`, patch),
+    onSuccess: (res, { slug }) => {
+      queryClient.setQueryData(['knowledge', slug], res);
+      queryClient.invalidateQueries({ queryKey: ['knowledge'], exact: true });
+    },
+  });
+}
+
+/** C5: a new page in `folder` ('' = the root). The slug comes back from the server. */
+export function useCreateKnowledge() {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: (req: { folder: string; name: string; body?: string }) =>
+      api.post<KnowledgeResponse>('/knowledge', { folder: req.folder, name: req.name, body: req.body ?? '' }),
+    onSuccess: (res) => {
+      queryClient.setQueryData(['knowledge', res.entry.slug], res);
+      queryClient.invalidateQueries({ queryKey: ['knowledge'], exact: true });
+    },
+  });
+}
+
+export interface KnowledgeTrashEntry { id: string; slug: string; name: string; deletedAt: string }
+
+/** C6: move a page into the local trash; the answer's id restores it. */
+export function useTrashKnowledge() {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: (slug: string) => api.del<{ id: string }>(`/knowledge/${slug}`),
+    onSuccess: (_res, slug) => {
+      queryClient.removeQueries({ queryKey: ['knowledge', slug], exact: true });
+      queryClient.invalidateQueries({ queryKey: ['knowledge'], exact: true });
+      queryClient.invalidateQueries({ queryKey: ['knowledge-trash'] });
+    },
+  });
+}
+
+export function useRestoreKnowledge() {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: (id: string) => api.post<{ slug: string }>(`/knowledge/trash/${encodeURIComponent(id)}/restore`, {}),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['knowledge'], exact: true });
+      queryClient.invalidateQueries({ queryKey: ['knowledge-trash'] });
+    },
+  });
+}
+
+export function useKnowledgeTrash() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['knowledge-trash'],
+    queryFn: () => api.get<{ entries: KnowledgeTrashEntry[] }>('/knowledge/trash'),
+    select: (d) => d.entries,
+    refetchInterval: false,
+  });
+}
+
+/** C6: move to an existing folder ('' = Pages); inbound [[links]] are rewritten. */
+export function useMoveKnowledge() {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: ({ slug, folder }: { slug: string; folder: string }) =>
+      api.post<{ slug: string; rewritten: number }>(`/knowledge/${slug}/move`, { folder }),
+    onSuccess: (_res, { slug }) => {
+      queryClient.removeQueries({ queryKey: ['knowledge', slug], exact: true });
+      queryClient.invalidateQueries({ queryKey: ['knowledge'] });
+    },
+  });
+}
+
+export interface KnowledgeBacklink { kind: 'page' | 'feature' | 'task' | 'board'; slug: string; name: string; status?: string }
+
+/** C10: what links here (pages, features, tasks with status, boards). */
+export function useKnowledgeBacklinks(slug: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['knowledge-backlinks', slug],
+    queryFn: () => api.get<{ links: KnowledgeBacklink[] }>(`/knowledge/${slug}/backlinks`),
+    select: (d) => d.links,
+    enabled: !!slug,
+    refetchInterval: false,
   });
 }

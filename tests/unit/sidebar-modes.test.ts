@@ -17,6 +17,8 @@ describe('sidebar mode', () => {
   it('is chat while Chat is open, boards on Whiteboards, projects anywhere else', () => {
     expect(sidebarMode({ onChat: true, page: 'whiteboards' })).toBe('chat');
     expect(sidebarMode({ onChat: false, page: 'whiteboards' })).toBe('boards');
+    expect(sidebarMode({ onChat: false, page: 'knowledge' })).toBe('knowledge');
+    expect(sidebarMode({ onChat: true, page: 'knowledge' })).toBe('chat');
     expect(sidebarMode({ onChat: false, page: 'tasks' })).toBe('projects');
     expect(sidebarMode({ onChat: false, page: 'roadmap' })).toBe('projects');
     expect(sidebarMode({ onChat: false, page: undefined })).toBe('projects');
