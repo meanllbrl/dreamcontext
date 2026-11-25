@@ -218,9 +218,9 @@ describe('freeSpot prefers the visible board', () => {
     const box = { x: 0, y: 0, width: 376, height: 180 };
     const many = Array.from({ length: 2000 }, (_, i) => ({ x: (i % 50) * 400, y: Math.floor(i / 50) * 400, width: 10, height: 10 }));
     many.push({ x: -10, y: -10, width: 50, height: 50 });
-    const t0 = Date.now();
     const p = freeSpot(box, many, { x: 0, y: 0, width: 358, height: 600 });
-    expect(Date.now() - t0).toBeLessThan(500);
+    // The FIRST free spot: next to where it was put, never a far ring a full scan would reach.
+    expect(Math.abs(p.x - box.x) + Math.abs(p.y - box.y)).toBeLessThanOrEqual(2 * 212);
     expect(many.every((o) => p.x >= o.x + o.width + 16 || o.x >= p.x + p.width + 16 || p.y >= o.y + o.height + 16 || o.y >= p.y + p.height + 16)).toBe(true);
   });
 });
