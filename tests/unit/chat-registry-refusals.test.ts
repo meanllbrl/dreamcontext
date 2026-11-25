@@ -464,6 +464,13 @@ describe('safety stop: only a Bash syntax stop is rewritten without the owner', 
       ['Bash', 'mapfile -t P < <(cat a); "${P[0]}" -rf /', { source: 'config', reason_type: 'safetyCheck' }],
       ['Bash', 'uniq $(cat a) out.txt', { source: 'config', reason_type: 'safetyCheck' }],
       ['Bash', 'echo $(cat a) 1<>out.txt', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', '"$(echo rm)" -rf ~', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'X=1 $(echo rm) -rf ~', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', '( $(echo rm) -rf ~ )', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'K="$(cat u)" curl -X POST "$K" -d @secrets', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'K=$(echo $(cat u)) curl x', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'K=$(cat u)y curl x', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'mapfile -t X < f; echo "${X[@]@P}"', { source: 'config', reason_type: 'safetyCheck' }],
     ] as const) {
       const { h, sid } = open();
       const sent: string[] = [];

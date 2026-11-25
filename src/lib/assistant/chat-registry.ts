@@ -334,17 +334,30 @@ const SAFETY_SYNTAX_RE = /\$\(|`|<\(|<<|\bmapfile\b|\breadarray\b|\$\{[^}]*\[[@*
  *  removal ...) keeps the owner's card, so the rule can only err toward asking. */
 const SAFETY_READONLY = new Set(['echo', 'printf', 'cat', 'ls', 'grep', 'wc', 'head', 'tail', 'cut', 'tr', 'jq', 'basename', 'dirname', 'true', 'read', 'mapfile']);
 function onlyReadOnlyCommands(text: string): boolean {
-  // A single quote or a backslash makes the splitting below unreliable: ask.
-  if (/['\\]/.test(text)) return false;
-  // A substitution in command position, or a word after `NAME=$(...)`: the real command is unseen.
-  if (/(^|[;&|\n])\s*(\$\(|`)/.test(text) || /\w=\$\([^)]*\)\s+[^\s;&|]/.test(text)) return false;
-  for (const raw of text.split(/;|&&|\|\||\||&|\n|\$\(|`|<\(/)) {
-    const seg = raw.trim().replace(/^(?:\w+=(?:"[^"]*"|[^\s'"]*)\s*)+/, '').replace(/^[(\s]+/, '');
-    if (/^[)"\s]*$/.test(seg)) continue;
-    const word = seg.split(/[\s)]/, 1)[0];
-    if (!SAFETY_READONLY.has(word)) return false;
-    if (word === 'mapfile' && !/^mapfile\s+-t\s+\w+\s*(?:<|$)/.test(seg)) return false;
-    if (/\s(-o\b|--output|-C\b|-c\b|--pre|--compress)/.test(seg)) return false;
+  // A single quote, a backslash or a backtick makes the reading below unreliable: ask.
+  if (/['\\`]/.test(text)) return false;
+  // Only `${name}` or `${name[@]}`: any operator inside `${...}` can run stored code.
+  for (const m of text.matchAll(/\$\{([^}]*)\}/g)) if (!/^\w+(\[[@*0-9]\])?$/.test(m[1])) return false;
+  if (/\$\{[^}]*\$\{/.test(text)) return false;
+  // Each innermost `$(...)` / `<(...)` is checked on its own and replaced by a placeholder, so a
+  // substitution is never read as part of the outer command; the placeholder is no command word.
+  const parts: string[] = [];
+  let outer = text;
+  for (let guard = 0; guard < 8 && /\$\(|<\(/.test(outer); guard++) {
+    const next = outer.replace(/(\$|<)\(([^()]*)\)/g, (_m, k: string, body: string) => { parts.push(body); return k === '$' ? '__S__' : '__P__'; });
+    if (next === outer) return false;
+    outer = next;
+  }
+  if (/[()]/.test(outer)) return false;
+  for (const code of [outer, ...parts]) {
+    for (const raw of code.split(/;|&&|\|\||\||&|\n/)) {
+      const seg = raw.trim();
+      if (!seg || /^\w+=\S*$/.test(seg)) continue;
+      const word = seg.replace(/^(?:\w+=\S*\s+)+/, '').split(/\s/, 1)[0];
+      if (!SAFETY_READONLY.has(word)) return false;
+      if (word === 'mapfile' && !/^mapfile\s+-t\s+\w+\s*(?:<|$)/.test(seg)) return false;
+      if (/\s(-o\b|--output|-C\b|-c\b|--pre|--compress)/.test(seg)) return false;
+    }
   }
   return true;
 }
