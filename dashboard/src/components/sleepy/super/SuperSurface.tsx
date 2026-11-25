@@ -59,8 +59,9 @@ import { PAGE, planPage, type PagePanel } from './superPage';
 import { JobRing, TodayTerminals, terminalAsks, type TodayJob } from './TodayJobs';
 import { usePageTabs, type PageTabs } from './usePageTabs';
 import { presentName, slideLabel, stepIndex, type PageTab } from './presentTabs';
-import { CloseGlyph, PresentBar, PresentThumbs, StackGlyph, TabMenu, type Slide, type TabMenuItem } from './PresentTabParts';
-import { KIND_GLYPH, fullscreenOf } from './SuperContainer';
+import { CloseGlyph, DetachGlyph, DetachedLine, PresentBar, PresentThumbs, StackGlyph, TabMenu, type Slide, type TabMenuItem } from './PresentTabParts';
+import { KIND_GLYPH, fullscreenOf, whiteboardPath as whiteboardPathOf } from './SuperContainer';
+import { openPresentWindow } from '../../../lib/desktop';
 import { agentFileUrl } from '../../../api/client';
 import { inlineMediaKind } from '../chat/chatEntities';
 import './SuperSurface.css';
@@ -469,6 +470,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const [pageSide, setPageSide] = useState<'chat' | 'panel'>('chat');
   useEffect(() => { if (view.mode !== 'float' && view.by === 'owner') setPageSide('panel'); }, [foldKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // The page's tabs (owner 25 Nov, "bir sunum bir sekme"): presentTabs.ts + usePageTabs.ts.
+  // A tab in its own window (W3): its name and how to close the window; off the row meanwhile.
+  const [detached, setDetached] = useState<Record<string, { name: string; close: () => void }>>({});
+  const detachedKeys = useMemo(() => new Set(Object.keys(detached)), [detached]);
   const knownCards = useMemo(() => new Set(state.containers.map((c) => c.id)), [state.containers]);
   const quickTitle = (id: string) => {
     const c = state.containers.find((k) => k.id === id);
@@ -484,6 +488,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
     inOthers: (id) => state.containers.find((c) => c.id === id)?.place === 'others',
     onLayout,
     exitPatch,
+    hidden: detachedKeys,
   });
   const plan: StagePlan & { page?: PagePanel } = useMemo(
     () => props.page ? planPage(items, view, size, { side: pageSide, tabs: ptabs.plan }) : planStage(items, view, size, { dragging: pinned, terminals: props.terminals.length, agendaPill, selected, stripStart, railStart, asking: ownerAsk, layoutChoices: layoutChoices.length, groupExit: !!shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, recent: topped, leanRight: props.leanRight, miniRail: props.miniRail, folded: !sheetOpen }),
@@ -1340,6 +1345,54 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const fullOfCard = (id: string) => { const c = byId.get(id); return c ? fullscreenOf(c, titleOf(c), null) : null; };
   const pageKeysRef = useRef({ ptabs, activePresent, full, fullOfCard, setFull });
   pageKeysRef.current = { ptabs, activePresent, full, fullOfCard, setFull };
+  // A presentation tab taken to its own window (owner 25 Nov: "O tablar window halinde de
+  // olabilmeli"): the window shows its pictures; closing it closes the tab, "Buraya al" brings it back.
+  const closeTabRef = useRef(ptabs.close);
+  closeTabRef.current = ptabs.close;
+  const detachTab = (tab: PageTab) => {
+    if (tab.kind !== 'present' || plan.page?.switch) return;
+    const name = tabName(tab);
+    const slides = tab.cards.map((id) => {
+      const c = byId.get(id);
+      const title = c ? titleOf(c) : id;
+      const label = slideLabel(title, name);
+      if (!c) return { id, title, label };
+      if (c.kind === 'whiteboard') { const path = whiteboardPathOf(c.ref); return path ? { id, title, label, path } : { id, title, label }; }
+      if (/^https?:\/\//i.test(c.ref)) return { id, title, label, href: c.ref };
+      return ['image', 'web', 'pdf', 'board', 'video'].includes(c.kind) ? { id, title, label, path: c.ref } : { id, title, label };
+    });
+    const at = Math.max(0, ptabs.active?.key === tab.key && ptabs.slide ? tab.cards.indexOf(ptabs.slide) : 0);
+    const pair = ptabs.active?.key === tab.key ? ptabs.pair : false;
+    if (ptabs.active?.key === tab.key) {
+      const i = ptabs.tabs.findIndex((x) => x.key === tab.key);
+      const n = ptabs.tabs[i + 1] ?? ptabs.tabs[i - 1];
+      ptabs.pick(n ? n.key : 'today');
+    }
+    void openPresentWindow(props.vault, tab.key, { name, slides, pair, at }, () => {
+      setDetached((d) => { const { [tab.key]: _gone, ...rest } = d; return rest; });
+      closeTabRef.current(tab.key, 'one');
+    }).then((h) => setDetached((d) => ({ ...d, [tab.key]: { name, close: h.close } })))
+      .catch((err) => console.warn('[super] could not open the presentation window:', err));
+  };
+  const bringBack = (key: string) => {
+    const d = detached[key];
+    if (!d) return;
+    d.close();
+    bringRef.current = key;
+    setDetached((x) => { const { [key]: _gone, ...rest } = x; return rest; });
+    setPageSide('panel');
+  };
+  const bringRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = bringRef.current;
+    if (!key || detached[key]) return;
+    bringRef.current = null;
+    pageKeysRef.current.ptabs.pick(key);
+  }, [detached]);
+  // The page gone (another project, the stage folded for good): its windows go with it.
+  const detachedRef = useRef(detached);
+  detachedRef.current = detached;
+  useEffect(() => () => { for (const d of Object.values(detachedRef.current)) d.close(); }, []);
   // The page's keys (Chrome's): ⌘W closes the tab shown, ⌥⌘W every tab, ⇧⌘T reopens the last
   // closed presentation; Esc closes the presentation shown (from the composer too); ← → walk its
   // pictures (in the composer only while it is empty), Space opens the picture full screen, where
@@ -1703,6 +1756,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
       })()}
       {plan.page && <PagePanelView panel={plan.page} jobs={todayJobs} waiting={todayWaiting}
         tabs={ptabs} nameOf={tabName}
+        onDetach={plan.page.switch ? undefined : detachTab}
+        detached={Object.entries(detached).map(([key, d]) => ({ key, name: d.name }))} onBringBack={bringBack}
         side={pageSide} onSide={setPageSide}
         today={renderAgenda('column', {
           jobs: todayJobs, canOpen: (sid) => !!chatOf(sid), onOpen: openJob,
@@ -1739,7 +1794,10 @@ export function SuperSurface(props: SuperSurfaceProps) {
  * The card itself is drawn by the stage loop at the panel's body rect; this draws the tab row and
  * Today. In the one-column form (the phone) a "Chat · Today" switch picks the side.
  */
-function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today }: {
+function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today, onDetach, detached, onBringBack }: {
+  onDetach?: (tab: PageTab) => void;
+  detached: readonly { key: string; name: string }[];
+  onBringBack: (key: string) => void;
   panel: PagePanel;
   jobs: readonly TodayJob[];
   waiting: number;
@@ -1760,6 +1818,10 @@ function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today
     { key: 'others', label: t('super.tabs.closeOthers'), disabled: tabs.tabs.length < 2, go: () => tabs.close(key, 'others') },
     { key: 'all', label: t('super.tabs.closeAll'), keys: '⌥⌘W', go: () => tabs.close(key, 'all') },
     { key: 'reopen', label: t('super.tabs.reopen'), keys: '⇧⌘T', sep: true, disabled: !tabs.canReopen, go: () => { tabs.reopen(); } },
+    ...(() => {
+      const tab = tabs.tabs.find((x) => x.key === key);
+      return onDetach && tab?.kind === 'present' ? [{ key: 'detach', label: t('super.tabs.detach'), sep: true, go: () => onDetach(tab) }] : [];
+    })(),
   ];
   // The phone's presentation is a full page with its own ✕ (PresentBar): no panel chrome over it.
   if (panel.full) return null;
@@ -1805,14 +1867,25 @@ function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today
                 );
               })}
               {tabs.tabs.length > 0 && (
-                <span className="super-page-tabs-end"><button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-more" aria-label={t('super.tabs.menu')} title={t('super.tabs.menu')}
+                <span className="super-page-tabs-end">
+                  {onDetach && tabs.active?.kind === 'present' && (
+                    <button type="button" className="super-page-tabs-btn" data-testid="super-page-tab-detach" aria-label={t('super.tabs.detach')} title={t('super.tabs.detach')}
+                      onClick={() => { if (tabs.active) onDetach(tabs.active); }}>
+                      <DetachGlyph />
+                    </button>
+                  )}<button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-more" aria-label={t('super.tabs.menu')} title={t('super.tabs.menu')}
                   onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ key: activeKey ?? tabs.tabs[tabs.tabs.length - 1].key, at: { x: b.right - 220, y: b.bottom + 4 } }); }}>
                   ⋯
                 </button></span>
               )}
             </div>
           )}
-          {panel.open === null && <div className="super-page-body">{today}</div>}
+          {panel.open === null && (
+            <div className="super-page-body">
+              {detached.map((d) => <DetachedLine key={d.key} name={d.name} onBack={() => onBringBack(d.key)} />)}
+              {today}
+            </div>
+          )}
         </aside>
       )}
       {menu && <TabMenu at={menu.at} items={menuItems(menu.key)} onClose={closeMenu} />}

@@ -26,6 +26,8 @@ export interface PageTabsInput {
   inOthers: (id: string) => boolean;
   onLayout: (patch: LayoutPatch) => void;
   exitPatch: () => LayoutPatch;
+  /** Tabs in their own window: off the row, never the active one. */
+  hidden?: ReadonlySet<string>;
 }
 
 export interface PageTabs {
@@ -98,10 +100,12 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     if (!same) setMem({ ...mem, kept: next });
   }, [on, shownKey, knownKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const tabs = useMemo(
+  const allTabs = useMemo(
     () => (on ? pageTabs({ view: effView, queue, kept: mem.kept, jobs: mem.jobs, known }) : []),
     [on, effView, queue, mem, known], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const hidden = input.hidden;
+  const tabs = useMemo(() => (hidden?.size ? allTabs.filter((t) => !hidden.has(t.key)) : allTabs), [allTabs, hidden]);
   const prevTabs = useRef<PageTab[]>(tabs);
   const active = activeTab(tabs, pickKey, prevTabs.current);
   useEffect(() => { prevTabs.current = tabs; }, [tabs]);
@@ -147,7 +151,8 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
   const close = (key: string | null, scope: 'one' | 'others' | 'all') => {
     const target = key ?? active?.key ?? null;
     if (scope !== 'all' && !target) return;
-    const intent = closeTabs(tabs, target, scope, { kept: mem.kept, jobs: mem.jobs, queue });
+    // A tab in its own window closes by its key (its window went away); the row's menu closes the row's.
+    const intent = closeTabs(scope === 'one' ? allTabs : tabs, target, scope, { kept: mem.kept, jobs: mem.jobs, queue });
     const patch: LayoutPatch = {};
     if (intent.exit) {
       Object.assign(patch, input.exitPatch());
