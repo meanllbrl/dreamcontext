@@ -126,7 +126,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     const n = a.questions.length;
     const max = Math.floor(3800 / n);
     const html = a.questions.map((q, qi) => formatAskQuestionHtml(withDrawingNotes(q, qi, drawn), {
-      ...(qi === 0 ? head : {}), max, suffix: n > 1 ? ` (${qi + 1}/${n})` : undefined,
+      ...(qi === 0 ? { ...head, project: ab.projectName } : {}), max, suffix: n > 1 ? ` (${qi + 1}/${n})` : undefined,
       footer: q.multiSelect ? '<i>Birden fazla seçebilirsin.</i>' : undefined,
     })).join('\n\n');
     const rec = await hub.sendButtons(ab, html, layout(a).rows, { kind: 'confirm', singleUse: false }, { rich: a.id });

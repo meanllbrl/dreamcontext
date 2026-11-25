@@ -116,6 +116,8 @@ export function SurveyCard({ item, session, draftKey, connected, reads }: {
   reads?: readonly SurveyRead[];
 }) {
   const { t } = useI18n();
+  // Which project is asking (owner 2026-11-24: a question read as if it came from another project).
+  const { vault: projectName } = useVaultId();
   // An app chat draws no assistant-written HTML (`appChatContext.ts`): the options keep their
   // labels and descriptions, the previews go, and the card says so.
   const htmlOff = useInAppChat();
@@ -304,6 +306,13 @@ export function SurveyCard({ item, session, draftKey, connected, reads }: {
       {swipe && (
         <div className="chat-surveycard-head">
           <span className="chat-surveycard-pill"><span aria-hidden>❓</span> {t('chat.survey.swipe')}</span>
+        </div>
+      )}
+
+      {projectName && (
+        <div className="chat-surveycard-project" data-testid="survey-project">
+          <span aria-hidden>◆</span>
+          <span className="chat-surveycard-project-name">{projectName}</span>
         </div>
       )}
 

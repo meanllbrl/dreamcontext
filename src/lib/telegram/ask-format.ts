@@ -5,6 +5,7 @@
  * what the Mac card shows, in this order:
  *
  *   ❓ <b>title</b>
+ *   project (the project that asks, italic)
  *   lead (who asks, when a sender has one)
  *   question
  *
@@ -30,6 +31,8 @@ export interface AskCardQuestion {
 }
 
 export interface AskCardOpts {
+  /** The project that asks, a plain line right under the title so a phone never mixes two projects. */
+  project?: string;
   /** The card's title, drawn bold. */
   title?: string;
   /** A plain line before the question (who asks: a job's name). */
@@ -47,6 +50,7 @@ export interface AskCardOpts {
 const QUESTION_MAX = 1500;
 const TITLE_MAX = 200;
 const LEAD_MAX = 300;
+const PROJECT_MAX = 60;
 const DESC_MAX = 1000;
 const OPTION_DESC_MAX = 300;
 
@@ -105,6 +109,8 @@ export function formatAskQuestionHtml(q: AskCardQuestion, opts: AskCardOpts = {}
   const head: string[] = [];
   const title = clip(opts.title, TITLE_MAX);
   if (title) head.push(`<b>${escapeHtml(title)}</b>`);
+  const project = clip(opts.project, PROJECT_MAX);
+  if (project) head.push(`<i>${escapeHtml(project)}</i>`);
   const lead = clip(opts.lead, LEAD_MAX);
   if (lead) head.push(escapeHtml(lead));
   head.push(`${escapeHtml(clip(q.question, QUESTION_MAX))}${opts.suffix ? escapeHtml(opts.suffix) : ''}`);
@@ -145,6 +151,7 @@ export function formatAskCardMessages(questions: readonly AskCardQuestion[], opt
   const n = questions.length;
   return questions.map((q, i) => formatAskQuestionHtml(q, {
     ...(i === 0 ? { title: opts.title, lead: opts.lead, prefix: opts.prefix } : { prefix: opts.prefix }),
+    ...(opts.project ? { project: opts.project } : {}),
     ...(n > 1 ? { suffix: ` (${i + 1}/${n})` } : {}),
     ...(i === n - 1 && opts.footer ? { footer: opts.footer } : {}),
     ...(opts.max ? { max: opts.max } : {}),
