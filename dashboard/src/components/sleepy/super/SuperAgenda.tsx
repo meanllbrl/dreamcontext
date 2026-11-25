@@ -13,7 +13,7 @@ import { ownerSlotMounted, showOwnerSlot } from './superJobsStore';
 import { indexStopLine } from '../../../lib/indexStop';
 import type { SuperQueueItem } from '../../../lib/superTypes';
 import {
-  TODAY_GROUPS, agendaProgress, bindJobs, dayGroups, filterEntries, holdOrder, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
+  TODAY_GROUPS, agendaProgress, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
   type AgendaEntry, type AgendaFilter, type AgendaGroup, type DayGroup, type RowActions,
 } from './agendaGroups';
 import { AgendaRowView, type AgendaSize } from './AgendaRow';
@@ -759,8 +759,6 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     // The Super page's Today column (Yön 2, round 4 frames): a segmented filter, then flat
     // sections by who acts next, each a disclosure (Slack sections); the running jobs are the
     // Working section; Up next and Done today start closed; "Add to agenda" is the last row.
-    // His own messages the Super still owes an answer to are the Super's next work, never
-    // "waiting on you" (round 4 diagnosis: 3 of 6 there were his own messages).
     // One row per piece of work (owner 25 Nov, option A): a line that names a running job is the
     // title and the job's agents sit under it, in the section of its most urgent state.
     const jobs = working?.jobs ?? [];
@@ -776,7 +774,10 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     const free = { earlier: groups.earlier.filter((e) => !isBound(e)), mine: groups.mine.filter((e) => !isBound(e)), done: groups.done.filter((e) => !isBound(e)) };
     const terms = working?.terms;
     const waitingRows = groups.waiting.filter((e) => e.kind !== 'owed' && !isBound(e));
-    const upNext = [...groups.waiting.filter((e) => e.kind === 'owed'), ...groups.super.filter((e) => !isBound(e) && !(e.row?.for && jobBy.has(e.row.for)))];
+    // His own messages the Super still owes an answer to are the Super's next work, never
+    // "waiting on you". A Super line hides only when another line already holds its job;
+    // a line he moved by hand never claims one, so it always keeps its own row (end review r2).
+    const upNext = [...groups.waiting.filter((e) => e.kind === 'owed'), ...groups.super.filter((e) => !isBound(e) && !(claimsJob(e) && bound.has(e.row!.for!)))];
     const counts = { waiting: waitingRows.length + boundAsking.length + (terms?.nWaiting ?? 0), working: boundWorking.length + loose.length + (terms?.nWorking ?? 0) };
     const workRows = (rows: AgendaEntry[]) => rows.map((e) => (
       <WorkRow key={e.key} title={e.row?.text ?? ''} jobs={agentsOf(e)} canOpen={working!.canOpen} onOpen={working!.onOpen} />

@@ -199,15 +199,18 @@ export interface WorkJob { sid: string; task?: string; asking?: boolean }
  * Waiting line, his own line and a line he moved by hand keep their row and their section, as the
  * server's settlePad keeps them (src/lib/super/pad.ts). The first such line claims a job. Pure.
  */
+export function claimsJob(e: Pick<AgendaEntry, 'kind' | 'live' | 'row'>): boolean {
+  const r = e.row;
+  return e.kind === 'line' && e.live && r?.section === 'now' && r.author !== 'owner' && !r.byOwner && !!r.for;
+}
+
 export function bindJobs(groups: Record<AgendaGroup, AgendaEntry[]>, jobs: readonly WorkJob[]): { agents: Map<string, string[]>; bound: Set<string> } {
   const agents = new Map<string, string[]>();
   const bound = new Set<string>();
   const bySid = new Map(jobs.map((j) => [j.sid, j]));
   for (const g of ['waiting', 'earlier', 'super', 'mine', 'done'] as const) {
     for (const e of groups[g]) {
-      const r = e.row;
-      const follows = e.kind === 'line' && e.live && r?.section === 'now' && r.author !== 'owner' && !r.byOwner;
-      const f = follows ? r?.for : undefined;
+      const f = claimsJob(e) ? e.row?.for : undefined;
       const main = f ? bySid.get(f) : undefined;
       if (!main || bound.has(main.sid)) continue;
       const mine = jobs.filter((j) => !bound.has(j.sid) && (j.sid === main.sid || (!!main.task && j.task === main.task)));

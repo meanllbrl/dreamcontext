@@ -375,10 +375,19 @@ describe('Today: one row per piece of work (owner 25 Nov, option A)', () => {
     }), jobs);
     expect(r.bound.size).toBe(0);
   });
-  it('the notepad and the day model both carry a hand move', () => {
-    const today = G.localDay(NOW);
+  it('a hand-moved Now line with a running job still draws in the column (end review r2)', () => {
+    // The column reads the real clock: the line is born today so it sits under Up next.
+    const t0 = Date.now();
+    const state = { queue: [], owed: [], pad: [{ id: 'h', section: 'now', text: 'Hand moved line', at: t0 - 1000, for: 'c1', by: 'owner' }], children: {} };
+    const job = { sid: 'c1', title: 'job c1', startedAt: t0 - 60_000, brief: 'b' };
+    const html = renderToStaticMarkup(createElement(SuperAgenda as never, { state, look, size: 'column', working: { jobs: [job], canOpen: () => false, onOpen: () => {} } } as never));
+    // Up next starts closed: its count says the line is there; the job keeps its own Working row.
+    expect(html).toMatch(/data-testid="super-agenda-count-super">1</);
+    expect(html).toContain('job c1');
+  });
+  it('the notepad carries a hand move', () => {
     const g = G.todayGroups({ notepad: superNotepad({ queue: [], pad: [{ id: 'x', section: 'now', text: 'x', at: NOW - 1000, for: 'c1', by: 'owner' }], owed: [] } as never, look, NOW), unanswered: [], pad: [], now: NOW });
     expect(g.super[0]?.row?.byOwner).toBe(true);
-    expect(today).toBe('2026-11-14');
+    expect(G.claimsJob(g.super[0]!)).toBe(false);
   });
 });
