@@ -63,6 +63,20 @@ function syncReason(row: OwnerInboxRow): string {
   }
 }
 
+/** A brain sync stuck at one place for days (brain-auto-sync.ts marks it `stuck` in `detail`):
+ *  how many days, and the place its note names; null when it is a first stop. */
+export function syncStuck(row: Pick<OwnerInboxRow, 'detail'>, now: number): { days: number; place: string } | null {
+  try {
+    const d = JSON.parse(row.detail ?? '') as { stuck?: unknown; since?: unknown; note?: unknown };
+    if (d.stuck !== true) return null;
+    const since = typeof d.since === 'string' ? Date.parse(d.since) : NaN;
+    const days = Number.isFinite(since) ? Math.max(2, Math.ceil((now - since) / 86_400_000)) : 2;
+    return { days, place: typeof d.note === 'string' ? d.note : '' };
+  } catch {
+    return null;
+  }
+}
+
 /** A Waiting line whose item is a card a child left (K7): it opens that card in the Super chat's
  *  slot, the same card the bar and the slot draw. */
 export function agendaOpensSlot(queue: readonly Pick<SuperQueueItem, 'id' | 'card' | 'state'>[], itemId: string | undefined | null): boolean {
@@ -392,10 +406,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       );
     }
     if (e.kind === 'sync' && e.inbox) {
-      const line = tr(t, `super.agenda.sync.${syncReason(e.inbox)}`, e.inbox.title);
+      const stuck = syncStuck(e.inbox, now);
+      const line = stuck
+        ? tr(t, syncReason(e.inbox) === 'conflict' ? 'super.agenda.sync.stuck-conflict' : 'super.agenda.sync.stuck', e.inbox.title, { days: String(stuck.days) })
+        : tr(t, `super.agenda.sync.${syncReason(e.inbox)}`, e.inbox.title);
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line}
+          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={stuck?.place || undefined}
           chips={<span className="super-agenda-chip" data-kind="sync">{tr(t, 'super.agenda.chip.sync', 'Brain sync')}</span>}
           time={e.at !== null ? fmtTime(e.at) : ''} onHover={{}}
         />

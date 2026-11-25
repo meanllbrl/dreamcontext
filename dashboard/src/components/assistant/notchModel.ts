@@ -352,7 +352,8 @@ export interface RunningAutomation {
   superJob?: true;
 }
 
-/** A task job's row waiting on the owner (M1), across projects: it opens its task. */
+/** A task job's row waiting on the owner (M1), across projects: it opens its task. A stuck brain
+ *  sync (`kind: 'brain-sync-paused'`, `task: ''`) opens its project instead. */
 export interface OwnerTaskRow {
   key: string;
   vault: string;
@@ -433,9 +434,11 @@ export function readInbox(raw: unknown): Inbox {
   const tasks: OwnerTaskRow[] = [];
   for (const r of arr('tasks')) {
     const x = rec(r);
-    if (!x || typeof x.key !== 'string' || typeof x.vault !== 'string' || !TASK_RE.test(str(x.task))) continue;
+    // A stuck brain sync row (kind `brain-sync-paused`) names no task: it opens its project.
+    const syncRow = x?.kind === 'brain-sync-paused';
+    if (!x || typeof x.key !== 'string' || typeof x.vault !== 'string' || (!syncRow && !TASK_RE.test(str(x.task)))) continue;
     tasks.push({
-      key: x.key, vault: x.vault, task: str(x.task), agent: typeof x.agent === 'string' ? x.agent : null, kind: str(x.kind),
+      key: x.key, vault: x.vault, task: syncRow ? '' : str(x.task), agent: typeof x.agent === 'string' ? x.agent : null, kind: str(x.kind),
       title: unwrapUntrusted(x.title) || str(x.task), detail: unwrapUntrusted(x.detail), at: str(x.at),
     });
   }

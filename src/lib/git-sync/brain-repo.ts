@@ -296,6 +296,11 @@ export const FULL_REPO_LOCAL_GITIGNORE_ENTRIES = [
   '_dream_context/state/.auto-sleep.lock',
   '_dream_context/state/.auto-sleep.json',
   '_dream_context/tmp/',
+  // A Develop run's logs, review packets and check output (`tmp/develop/<run>/`, the recipe writes it
+  // at the project root): scratch of this Mac, never the project's (2026-11-25: 488 files, 91 MB of
+  // audio among them, waited to go out of one project). Rooted: a `tmp/develop/` of the owner's own
+  // deeper in the tree is his.
+  '/tmp/develop/',
   // Lab analytics credentials — the example (key names only) still syncs.
   '_dream_context/lab/credentials.json',
   '_dream_context/lab/credentials.*',

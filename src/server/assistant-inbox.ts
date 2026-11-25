@@ -183,6 +183,12 @@ export function ownerTaskRows(): OwnerTaskRow[] {
     let rows: ReturnType<typeof listInboxRows> = [];
     try { rows = listInboxRows(v.path); } catch { continue; }
     for (const r of rows) {
+      // A brain sync stuck at one place for two days (brain-auto-sync.ts): listed from every
+      // project, so one he never opens is not silent. It opens that project; no task.
+      if (r.kind === 'brain-sync-paused') {
+        if (isStuckSyncRow(r.detail)) out.push({ key: `${v.name}::${r.id}`, vault: v.name, task: '', agent: null, kind: r.kind, title: clip(r.title), detail: '', at: r.createdAt });
+        continue;
+      }
       if (!r.kind.startsWith('task-') || !notchShowsNews({ kind: 'task-row', row: r.kind })) continue;
       // The task's slug now (found by id): a rename since the row was raised still opens it.
       let task = r.ref;
@@ -191,6 +197,10 @@ export function ownerTaskRows(): OwnerTaskRow[] {
     }
   }
   return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, POSTS_CAP);
+}
+
+function isStuckSyncRow(detail: string | undefined): boolean {
+  try { return (JSON.parse(detail ?? '') as { stuck?: unknown }).stuck === true; } catch { return false; }
 }
 
 /** A seen or mute write changed what the next read must say. */
