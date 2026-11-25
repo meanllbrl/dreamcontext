@@ -65,7 +65,8 @@ export function AskIcon() {
   );
 }
 
-export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full';
+/** `column`: the Super page's Today column (Yön 2): flat rows, a second line, the time on the right. */
+export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full' | 'column';
 
 /**
  * One agenda row at any size. Everything it may do comes from `actions` (rowActions, C8): it
@@ -73,7 +74,7 @@ export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full';
  * nested buttons. Hover shows Ask over the time (small, medium: a round icon button with a
  * tooltip; large up: labelled); Done and the rest live in the row's detail (owner 2026-11-17).
  */
-export function AgendaRowView({ entry, actions, size, label, mark, line, chips, time, selected, threadOn, onPress, onMenu, onHover, testId }: {
+export function AgendaRowView({ entry, actions, size, label, mark, line, chips, time, selected, threadOn, onPress, onMenu, onMarkMenu, onHover, testId }: {
   entry: AgendaEntry;
   actions: RowActions;
   size: AgendaSize;
@@ -93,6 +94,8 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
   onPress?: () => void;
   /** The status circle (only when `actions.menu`). */
   onMenu?: (anchor: HTMLElement) => void;
+  /** The circle's right click (the Today column: a click ticks it Done, the five statuses stay here). */
+  onMarkMenu?: (anchor: HTMLElement) => void;
   /** One hover action; absent handler = that action is not drawn. */
   onHover: Partial<Record<HoverAction, () => void>>;
   testId?: string;
@@ -143,6 +146,7 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
             aria-label={`${t('super.agenda.statusTitle')}: ${t(`super.agenda.status.${status}`)}`}
             title={t(`super.agenda.status.${status}`)}
             onClick={(e) => onMenu(e.currentTarget)}
+            onContextMenu={onMarkMenu ? (e) => { e.preventDefault(); onMarkMenu(e.currentTarget); } : undefined}
           >
             <StatusGlyph status={status} />
           </button>

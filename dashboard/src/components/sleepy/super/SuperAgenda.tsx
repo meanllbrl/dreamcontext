@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../../context/I18nContext';
 import { KIND_GLYPH } from '../../../lib/cardMention';
@@ -88,7 +88,7 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  * Nothing polls: the record is pushed; a day's archived Done lines come from `loadDay` (today's
  * merge on open, on a day change and after a pad change).
  */
-export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra }: {
+export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working }: {
   /** The record (the stage), or the phone's digest of it (PhoneAgenda): only these read. */
   state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & { children?: Readonly<Record<string, SuperChild>> };
   /** The drawn size (small, medium, large, wide) or the full / side-by-side view. */
@@ -135,6 +135,9 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   canOpenMember?: boolean;
   /** The phone: a refused command cannot be allowed from its web view. */
   remote?: boolean;
+  /** The Today column (size `column`): the running jobs' rows, drawn as the Working section; a
+   *  Super line about one of them (`for`) is that row, never listed twice. */
+  working?: { node: ReactNode; count: number; sids: ReadonlySet<string> };
 }) {
   const { t, locale } = useI18n();
   const size: AgendaSize = sizeProp ?? (variant === 'tile' ? (wide ? 'medium' : 'small') : 'full');
@@ -264,6 +267,15 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     return () => projectBus.removeEventListener(OPEN_ROW_DETAIL, on);
   }, [readOnly, projectBus]);
   const [menu, setMenu] = useState<{ key: string; anchor: HTMLElement } | null>(null);
+  // The Today column ticks a line Done with one click and offers Undo in place (Reminders, Gmail).
+  const [colFilter, setColFilter] = useState<'all' | 'waiting' | 'working'>('all');
+  const [colClosed, setColClosed] = useState<Record<string, boolean>>({});
+  const [undo, setUndo] = useState<{ id: string; prev: PadStatus; text: string } | null>(null);
+  useEffect(() => {
+    if (!undo) return undefined;
+    const id = window.setTimeout(() => setUndo(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [undo]);
   const [filter, setFilter] = useState<AgendaFilter>('waiting');
   // List or board (owner 15 Nov: "büyük görünümdeyken board görünümü de opsiyon olarak kalsın"):
   // his pick, kept on this Mac; the list is the default.
@@ -309,10 +321,10 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     return code === 'unknown_note' ? t('super.agenda.detail.archived') : code === 'pad_full' ? t('super.agenda.full') : (e instanceof Error && e.message) || t('super.agenda.failed');
   };
   const fail = (e: unknown, note?: string) => setError({ text: explain(e), ...(note ? { note } : {}) });
-  const setStatus = async (id: string, status: PadStatus) => {
-    if (!onPadStatus) return;
+  const setStatus = async (id: string, status: PadStatus): Promise<boolean> => {
+    if (!onPadStatus) return false;
     setError(null);
-    try { await onPadStatus(id, status); } catch (e) { fail(e, id); }
+    try { await onPadStatus(id, status); return true; } catch (e) { fail(e, id); return false; }
   };
 
   // A question's own press, as today: a card a child left opens in the Super chat's slot; a
@@ -353,7 +365,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   };
   const groupName = (g: AgendaGroup | DayGroup) => t(`super.agenda.group.${g}`);
 
-  const inlineDetail = size === 'wide' || size === 'full';
+  const inlineDetail = size === 'wide' || size === 'full' || size === 'column';
   // An archived line keeps its day file's id: a message about it joins its thread (C3).
   const aboutRow = (e: AgendaEntry): AgendaRow => (e.live || e.kind !== 'line' ? e.row! : { ...e.row!, archived: true });
   /** A thread row's press: filter (or, the same row, unfilter); a question or owner-card row then
@@ -474,7 +486,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
             if (inlineDetail && a.detail !== 'none') { setMenu(null); setSelected(on ? e.key : null); }
           }
           : a.press === 'detail' || a.press === 'thread' ? toggleDetail : undefined}
-        onMenu={a.menu && onPadStatus ? (anchor) => setMenu({ key: e.key, anchor }) : undefined}
+        onMenu={a.menu && onPadStatus ? (anchor) => {
+          const id = r.note as string | undefined;
+          if (size !== 'column' || !id || !r.status || r.status === 'done') { setMenu({ key: e.key, anchor }); return; }
+          const prev = r.status;
+          void setStatus(id, 'done').then((ok) => { if (ok) setUndo({ id, prev, text: r.text }); });
+        } : undefined}
+        onMarkMenu={size === 'column' && a.menu && onPadStatus ? (anchor) => setMenu({ key: e.key, anchor }) : undefined}
         onHover={{ ask }}
       />
     );
@@ -734,6 +752,81 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     'aria-label': t('super.agenda.label'),
   };
 
+  if (size === 'column') {
+    // The Super page's Today column (Yön 2, round 4 frames): a segmented filter, then flat
+    // sections by who acts next, each a disclosure (Slack sections); the running jobs are the
+    // Working section; Up next and Done today start closed; "Add to agenda" is the last row.
+    const sids = working?.sids;
+    const upNext = groups.super.filter((e) => !(e.row?.for && sids?.has(e.row.for)));
+    const counts = { waiting: groups.waiting.length, working: working?.count ?? 0 };
+    const shows = (f: 'waiting' | 'working' | 'rest') => colFilter === 'all' || colFilter === f;
+    const withDetail = (rows: AgendaEntry[]) => order(rows).map((e) => (
+      <Fragment key={e.key}>
+        {rowOf(e)}
+        {selected === e.key && actionsOf(e).detail !== 'none' && <div className="today-detail" data-testid="today-detail">{detailBody(e)}</div>}
+      </Fragment>
+    ));
+    const section = (key: string, label: string, n: number, body: ReactNode) => {
+      const isClosed = colClosed[key] ?? (key === 'super' || key === 'done');
+      return (
+        <section key={key} className="today-sec super-agenda-sec" data-section={key} data-testid={`super-agenda-section-${key}`} data-closed={isClosed ? 'true' : undefined}>
+          <button type="button" className="today-sec-h" aria-expanded={!isClosed} onClick={() => setColClosed((m) => ({ ...m, [key]: !isClosed }))}>
+            <span className="today-chev" aria-hidden />
+            <span>{label}</span>
+            <span className="super-agenda-n" data-testid={`super-agenda-count-${key}`}>{n}</span>
+          </button>
+          {!isClosed && body}
+        </section>
+      );
+    };
+    const undoLine = undo && (
+      <div className="today-undo" role="status" data-testid="today-undo">
+        <span>{tr(t, 'super.today.markedDone', '{name} marked done', { name: undo.text })}</span>
+        <button type="button" data-testid="today-undo-btn" onClick={() => { const u = undo; setUndo(null); void setStatus(u.id, u.prev); }}>{tr(t, 'super.today.undo', 'Undo')}</button>
+      </div>
+    );
+    const browsing = !!past || !!results;
+    const empty = !browsing && TODAY_GROUPS.every((g) => groups[g].length === 0) && counts.working === 0;
+    return (
+      <div className="super-agenda today-col" {...common}>
+        <div className="today-head" data-find={findOn}>
+          <h2 className="today-title">{day === today ? tr(t, 'super.today.title', 'Today') : fmtDay(day)}</h2>
+          {find}
+          {loadDay && <AgendaDayNav day={day} onDay={onDay} locale={locale} long={false} />}
+        </div>
+        {!browsing && (
+          <div className="today-seg" role="group" aria-label={tr(t, 'super.agenda.view.label', 'View')}>
+            {(['all', 'waiting', 'working'] as const).map((f) => (
+              <button key={f} type="button" className="today-seg-btn" data-testid={`today-filter-${f}`} aria-pressed={colFilter === f} data-on={colFilter === f ? 'true' : undefined} onClick={() => setColFilter(f)}>
+                {tr(t, `super.today.filter.${f}`, f)}
+                {f !== 'all' && counts[f] > 0 && <em>{counts[f]}</em>}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="today-scroll agenda-scroll" {...listHandlers}>
+          {errorLine}
+          {browsing ? lines(true) : (
+            <>
+              {empty && <div className="super-agenda-empty">{t('super.agenda.emptyHint')}</div>}
+              {shows('waiting') && groups.waiting.length > 0 && section('waiting', groupName('waiting'), groups.waiting.length, withDetail(groups.waiting))}
+              {shows('waiting') && undoLine}
+              {shows('rest') && groups.earlier.length > 0 && section('earlier', groupName('earlier'), groups.earlier.length, withDetail(groups.earlier))}
+              {shows('working') && counts.working > 0 && section('working', tr(t, 'super.today.filter.working', 'Working'), counts.working, working?.node)}
+              {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Up next'), upNext.length, withDetail(upNext))}
+              {shows('rest') && groups.mine.length > 0 && section('mine', groupName('mine'), groups.mine.length, withDetail(groups.mine))}
+              {shows('rest') && groups.done.length > 0 && section('done', tr(t, 'super.today.doneToday', 'Done today'), groups.done.length, withDetail(groups.done))}
+              {colFilter !== 'all' && !undoLine && null}
+              {extra}
+            </>
+          )}
+          {onPadAdd && !readOnly && day === today && !browsing && <AgendaFab row onAdd={onPadAdd} explain={explain} onStart={() => setError(null)} />}
+        </div>
+        {statusMenu}
+      </div>
+    );
+  }
+
   if (size === 'small') {
     const rows = past ? [...past.dayOpen, ...past.dayDone].slice(0, sade ? 2 : 3) : smallEntries(groups, sade ? 2 : 3);
     return (
@@ -890,7 +983,9 @@ const VIEW_EVENT = 'dc-super-agenda-view';
  *  adds, Escape or leaving the box cancels. Read-only while its request runs, so a double Enter
  *  writes one line and the box keeps its focus. Its own component, so a pushed record never wipes
  *  what he is typing. */
-function AgendaFab({ onAdd, explain, onStart }: {
+function AgendaFab({ onAdd, explain, onStart, row = false }: {
+  /** The Today column's last row ("Add to agenda", Reminders' New Reminder) instead of the round +. */
+  row?: boolean;
   onAdd: (text: string) => Promise<void>;
   /** A refusal's words; the box shows them over itself, where he is typing. */
   explain: (e: unknown) => string;
@@ -916,7 +1011,7 @@ function AgendaFab({ onAdd, explain, onStart }: {
   };
   const label = t('super.agenda.addTitle');
   return (
-    <div className="agenda-fab" data-open={open ? 'true' : undefined}>
+    <div className={row ? 'agenda-fab today-add' : 'agenda-fab'} data-open={open ? 'true' : undefined}>
       {open ? (
         <form
           className="agenda-fab-form"
@@ -942,7 +1037,12 @@ function AgendaFab({ onAdd, explain, onStart }: {
           </button>
         </form>
       ) : (
-        <button ref={btnRef} type="button" className="agenda-fab-btn" data-testid="super-agenda-plus" aria-label={label} title={label} onClick={() => setOpen(true)}>
+        row ? (
+          <button ref={btnRef} type="button" className="today-add-btn" data-testid="super-agenda-plus" onClick={() => setOpen(true)}>
+            <span className="today-add-circle" aria-hidden />
+            <span>{tr(t, 'super.today.add', 'Add to agenda')}</span>
+          </button>
+        ) : <button ref={btnRef} type="button" className="agenda-fab-btn" data-testid="super-agenda-plus" aria-label={label} title={label} onClick={() => setOpen(true)}>
           <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden><path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
         </button>
       )}
