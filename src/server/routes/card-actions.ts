@@ -30,7 +30,7 @@ import { parseJsonBody, sendJson } from '../middleware.js';
 import { hasOwnerKey } from '../owner-key.js';
 import { mintCardTicket } from '../card-ticket.js';
 import {
-  checklistReceipt, closeOwnerItemForCard, deliverOwnerReceipt, dropOwnerReceipts, holdOwnerReceipt, newSubmitId,
+  checklistReceipt, closeOwnerItemOutcome, deliverOwnerReceipt, dropOwnerReceipts, holdOwnerReceipt, newSubmitId,
   ownerReceiptViews, type OwnerDeliverOutcome,
 } from '../owner-receipts.js';
 import { fromOwnerPage } from './assistant.js';
@@ -149,8 +149,10 @@ export async function handleCardNotNeeded(req: IncomingMessage, res: ServerRespo
   if (!c) { sendJson(res, 400, { error: 'bad_request', message: 'A card is required.' }); return; }
   const { rec, lookup } = resolveCardRecord(c.session, c.card);
   if (!lookup) { sendJson(res, 404, { error: 'not_found', message: 'Nothing waits on this card.' }); return; }
-  const closed = await closeOwnerItemForCard(lookup, 'not_needed');
-  if (!closed) { sendJson(res, 409, { error: 'already_answered', message: 'This card was already dealt with.' }); return; }
+  const closed = await closeOwnerItemOutcome(lookup, 'not_needed');
+  if (closed === 'already_answered') { sendJson(res, 409, { error: 'already_answered', message: 'This card was already dealt with.' }); return; }
+  // The close itself failed: say so and leave the card, its receipts and its record as they were.
+  if (closed === 'failed') { sendJson(res, 500, { error: 'not_closed', message: 'Not needed did not go through; the card is still open. Try again.' }); return; }
   dropOwnerReceipts(lookup.target, { cardRef: lookup.handle.cardRef });
   if (rec && rec.state === 'open' && !rec.run) closeCard(rec.sessionId, rec.cardRef, 'dropped');
   sendJson(res, 200, { ok: true });

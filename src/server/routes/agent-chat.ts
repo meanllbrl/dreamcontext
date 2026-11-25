@@ -1365,11 +1365,13 @@ registerOwnerCardLookup((postingSession, cardRef) => {
   return l ? { handle: l.handle, target: l.target, itemId: l.itemId, itemOpen: l.itemOpen, superSession: l.superSession } : null;
 });
 registerOwnerItemCloser(async (l, by) => {
-  if (by !== 'not_needed' || !l.itemOpen) return false;
+  if (by !== 'not_needed') return 'failed';
+  if (!l.itemOpen) return false;
   const rec = ownerItemRecord(l.itemId);
-  if (!rec) return false;
+  if (!rec) return 'failed';
   const r = await answerOwnerItem(rec.root, { record: rec.record, item: l.itemId, via: 'bar', answer: { kind: 'dismiss' } });
-  return r.ok;
+  // Only a real "answered already" is the already-handled line; any other refusal is a failure.
+  return r.ok ? true : r.error === 'already_answered' ? false : 'failed';
 });
 
 let deviceRevocationArmed = false;
