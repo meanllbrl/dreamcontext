@@ -80,6 +80,7 @@ import { bm25Search, docKey, loadSkillDocs, namedProjectSkills, queryTermCount, 
 import { RECALL_QUERY_MIN_CHARS, promptOwnerText, recallQuery, recallTurn, stripSuperTeamBlocks, teamPromptDirectives, teamRouteOf } from '../../lib/agents/team-roster.js';
 import { REMEMBER_INTENT_LINE, detectRememberIntent } from '../../lib/remember-intent.js';
 import { nearLimitLine } from '../../lib/super/usage-line.js';
+import { SUPER_CHILD_SLEEP_LINE, isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
 import {
   actKind, actRefusal, appendToDispatch, deliverForTurn, helperLines, momentLines, newSinceLines, promptSurface, stampSession,
 } from '../../lib/rules-delivery.js';
@@ -3276,7 +3277,9 @@ export function registerHookCommand(program: Command): void {
       // A spawned session (builder, automation run, nested `claude -p`) gets no
       // sleep directive: it has no human to tell and cannot run a sleep.
       const selfSpawn = selfSpawnMarker(root, sid || null, state);
-      const directive = getConsolidationDirective(
+      // A Super's delegated child is told once that sleep is not its job, instead of the debt nudge.
+      const superChild = isDelegatedSuperChild(root, [sid || null, process.env.DREAMCONTEXT_TAB_SESSION, process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID]);
+      const directive = superChild ? SUPER_CHILD_SLEEP_LINE : getConsolidationDirective(
         state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), readAutoSleepNagState(root),
         { spawned: selfSpawn !== null || inAppChat() },
       );
@@ -3921,7 +3924,9 @@ export function registerHookCommand(program: Command): void {
       // A spawned session gets no sleep line at all (see selfSpawnMarker).
       const promptSessionId = typeof input.session_id === 'string' ? input.session_id : null;
       const selfSpawn = selfSpawnMarker(root, promptSessionId, state);
-      const reminder = userPromptReminder(
+      // A Super's delegated child never gets the per-prompt sleep nudge (sleep is not its job).
+      const superChildPrompt = isDelegatedSuperChild(root, [promptSessionId, process.env.DREAMCONTEXT_TAB_SESSION, process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID]);
+      const reminder = superChildPrompt ? null : userPromptReminder(
         state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), readAutoSleepNagState(root),
         { spawned: selfSpawn !== null || inAppChat() },
       );
