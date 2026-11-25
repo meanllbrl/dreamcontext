@@ -29,13 +29,12 @@ import { useAgentTools } from '../../hooks/useAgentCapabilities';
 import { useQuickEdit } from '../../hooks/useQuickEdit';
 import type { WhiteboardCanvasApi, ChipMark } from './WhiteboardCanvas';
 import { insertRef, nextAttachmentId, readScratch, subscribeScratch, type Attachment } from '../sleepy/chat/composerScratch';
-import { refTokenId } from '../sleepy/chat/composerRefs';
 import type { ComposerHost, ComposerHostModel } from '../sleepy/chat/composerHost';
 import { Composer } from '../sleepy/chat/Composer';
 import { QueuedRow } from '../sleepy/chat/QueuedMessages';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { boardAttachConv, fieldAttachments, quickAttachmentPaths } from './boardAttachments';
-import { chipFor, chipOrder, elementIdOf, elementRefText, selectionDiff, slotOf, withoutToken, type ChipElement } from './boardComposerLogic';
+import { chipFor, chipOrder, elementRefText, newlySelected, slotOf, type ChipElement } from './boardComposerLogic';
 import '../sleepy/chat/composer.css';
 import '../sleepy/chat/cards.css';
 import './BoardSuperField.css';
@@ -247,25 +246,18 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
   };
   giveBackRef.current = restore;
 
-  // ── element chips: every element selected drops a chip; unselecting takes it off ──
+  // ── element chips: every element selected drops a chip, and the chip STAYS when the canvas
+  //    selection moves on (owner 26 Nov video: "ikinci görseli seçtim birinci gitti"). Clicking a
+  //    second picture replaces Excalidraw's selection, but the first chip is words he already wrote
+  //    about: only its ✕ or Backspace in the text takes it off. ──
   const prevSel = useRef<string[]>([]);
   const quietUntil = useRef(0);
   useEffect(() => { prevSel.current = []; }, [conv]);
   useEffect(() => {
     const next = selection?.ids ?? [];
-    const { added, removed } = selectionDiff(prevSel.current, next);
+    const added = newlySelected(prevSel.current, next);
     prevSel.current = next;
-    if (!added.length && !removed.length) return;
-    const staged = readScratch(conv).attachments;
-    let draft = draftRef.current;
-    let rewrote = false;
-    for (const id of removed) {
-      const att = staged.find((a) => elementIdOf(a, board) === id);
-      if (!att) continue;
-      const d = withoutToken(draft, refTokenId(att));
-      if (d !== draft) { draft = d; rewrote = true; }
-    }
-    if (rewrote) setDraftExternal(draft);
+    if (!added.length) return;
     const els = (canvasApi()?.getElements() ?? []) as unknown as readonly ChipElement[];
     for (const id of added) {
       const chip = chipFor(id, els);

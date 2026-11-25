@@ -1,8 +1,8 @@
 /**
  * The board's composer (whiteboard Tur 3, owner 2026-11-24): the Chat composer itself, and every
  * element the owner selects on the canvas drops a chip into its text ("her element seçtiğimde o
- * chip düşmeli"). The pure half: what a chip carries, which chip is which element, and how the
- * canvas selection and the chips stay one list.
+ * chip düşmeli"). The pure half: what a chip carries, which chip is which element, and which
+ * selection changes add a chip (a chip stays until the owner takes it off).
  *
  * A chip is an About ref (composerScratch): it wears the Chat's slot colour by its order, the same
  * target twice flashes the chip already there (`insertRef`), and the message carries its block
@@ -110,17 +110,11 @@ export function slotOf(k: number): number {
   return (k % REF_SLOTS) + 1;
 }
 
-/** What changed between two selections, in the new selection's order. */
-export function selectionDiff(prev: readonly string[], next: readonly string[]): { added: string[]; removed: string[] } {
+/** The elements a selection change drops a chip for: the newly selected ones, in the new
+ *  selection's order. Nothing here takes a chip off (owner 26 Nov video, "ikinci görseli seçtim
+ *  birinci gitti"): clicking a second element replaces the canvas selection, yet the first chip is
+ *  part of what he wrote; only its ✕ or Backspace in the words removes it. */
+export function newlySelected(prev: readonly string[], next: readonly string[]): string[] {
   const p = new Set(prev);
-  const n = new Set(next);
-  return { added: next.filter((id) => !p.has(id)), removed: prev.filter((id) => !n.has(id)) };
-}
-
-/** The draft without one chip's token (and the one space the composer put after it). */
-export function withoutToken(draft: string, attId: string): string {
-  const span = parseRefTokens(draft).find((t) => t.id === attId);
-  if (!span) return draft;
-  const after = draft.slice(span.end);
-  return draft.slice(0, span.start) + (after.startsWith(' ') ? after.slice(1) : after);
+  return next.filter((id) => !p.has(id));
 }
