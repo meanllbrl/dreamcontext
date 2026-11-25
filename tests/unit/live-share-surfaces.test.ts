@@ -190,5 +190,13 @@ describe('a board link\'s level, its guests and their changes on the owner\'s sc
     expect(html).toContain('data-testid="wb-guest-undo"');
     expect(html).toContain('whiteboard.guestUndo.button');
   });
-});
 
+  it('K8: every owner surface that lists guest names labels each one (sheet, pill, the top row\'s rounds); no bare join', async () => {
+    const { readFileSync } = await import('node:fs');
+    for (const f of ['components/shares/ShareSheet.tsx', 'components/shares/LiveSharesPill.tsx', 'components/whiteboard/GuestChangesButton.tsx']) {
+      const src = readFileSync(new URL(`../../dashboard/src/${f}`, import.meta.url), 'utf8');
+      expect(src, f).toContain("'liveShare.guestLabel'");
+      expect(src, f).not.toMatch(/(names|guests)\.join\(/);
+    }
+  });
+});

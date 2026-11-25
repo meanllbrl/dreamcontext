@@ -243,7 +243,8 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
       await sleep(500);
       const n = g.puts.length;
       await focusCanvas(g.page); await tool(g.page, 'v'); await g.page.keyboard.press('ControlOrMeta+a'); await g.page.keyboard.press('ArrowRight'); await g.page.keyboard.press('ArrowRight');
-      await waitFor(() => g.puts.length > n, 6_000);
+      const went = await waitFor(() => g.puts.length > n, 6_000);
+      check(went !== null, 'K3: the guest move after the owner\'s deletion sent no save, so it proved nothing');
       const sent = g.puts.slice(n).flatMap((b) => b.elements ?? []);
       check(!sent.some((e) => e.id === ids.pen && !e.isDeleted), 'K3: after the owner deleted it, the guest page still sent the pen stroke');
       await sleep(1_500);
@@ -255,7 +256,9 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
       const before2 = new Set((await ownerBoard()).map((e) => e.id));
       const raceAt = Date.now();
       const r = (await ownerBoard()).find((e) => e.id === ids.rect);
-      await ownerPut([bump(r, { y: r.y + 80 })]);
+      const mine = bump(r, { y: r.y + 80 });
+      const putsBeforeMove = g.puts.length;
+      await ownerPut([mine]);
       await focusCanvas(g.page); await g.page.keyboard.press('ControlOrMeta+a'); await g.page.keyboard.press('ArrowDown'); await g.page.keyboard.press('ArrowDown');
       const b2 = await canvas(g.page);
       await tool(g.page, 'l'); await drag(g.page, [b2.x + 300, b2.y + b2.height * 0.3], [b2.x + 420, b2.y + b2.height * 0.35]);
@@ -266,6 +269,13 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
       check(ms !== null && ms <= 6_000, `K3: in the race the guest's line reached the owner in ${ms} ms; guest saves since: ${JSON.stringify(g.answers.filter((a) => a.at >= raceAt).map((a) => `${a.status} ${a.body}`))}; toast: ${await g.page.locator('.sv-toast').textContent().catch(() => '-')}`);
       await sleep(3_500);
       const server = (await ownerBoard()).find((e) => e.id === ids.rect);
+      const guestCopies = g.puts.slice(putsBeforeMove).flatMap((b) => b.elements ?? []).filter((e) => e.id === ids.rect);
+      check(guestCopies.length > 0, 'K3: in the race the guest page never sent its move of the shared shape, so no race happened');
+      const guestTop = Math.max(0, ...guestCopies.map((e) => e.version));
+      const winner = server.version === mine.version && server.y === mine.y ? 'owner' : guestCopies.some((e) => e.version === server.version && e.y === server.y) ? 'guest' : 'neither';
+      timings.yetkiRaceWinner = `${winner} (owner v${mine.version}, guest v${guestTop}, server v${server.version})`;
+      check(winner !== 'neither', `K3: after the race the server holds a copy neither side sent: ${JSON.stringify({ v: server.version, y: server.y })}`);
+      check(server.version === Math.max(mine.version, guestTop), `K3: the race kept v${server.version}, not the higher of owner v${mine.version} and guest v${guestTop}`);
       const lastGuest = [...g.boards].reverse().find((b) => b.elements.some((e) => e.id === ids.rect));
       const theirs = lastGuest?.elements.find((e) => e.id === ids.rect);
       check(!!theirs && theirs.version === server.version && theirs.x === server.x && theirs.y === server.y, `K3: after the race the guest holds ${JSON.stringify(theirs && { v: theirs.version, x: theirs.x, y: theirs.y })}, the server ${JSON.stringify({ v: server.version, x: server.x, y: server.y })}`);
@@ -338,14 +348,24 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
     const kept = newOf(before5, await ownerBoard(), 'ellipse').map((e) => e.id);
     check(kept.length === 1, `K7: the third round's ellipse did not land (${kept.length})`);
     const before6 = new Set((await ownerBoard()).map((e) => e.id));
+    // The page's save is held 1.5 s between the page and the server, so the close lands while it is on its way.
+    await g.page.route('**/__share/board', async (route) => {
+      if (route.request().method() !== 'PUT') { await route.continue().catch(() => {}); return; }
+      await sleep(1_500);
+      await route.continue().catch(() => {});
+    });
+    const n6 = g.puts.length;
     await tool(g.page, 'r'); await drag(g.page, [b5.x + 650, b5.y + b5.height * 0.5], [b5.x + 720, b5.y + b5.height * 0.56]);
+    const onItsWay = await waitFor(() => g.puts.slice(n6).some((b) => (b.elements ?? []).some((e) => e.type === 'rectangle' && !before6.has(e.id))), 6_000);
+    check(onItsWay !== null, 'K10: the guest page never sent the drawing made before the close, so the close caught no save');
     const tc = Date.now();
     await fetch(`${local}/api/shares/${shareId}/close`, { method: 'POST', headers: plain, body: '{}' });
     const closed = await g.page.getByText('Bu paylaşım kapandı').first().waitFor({ timeout: 5_000 }).then(() => Date.now() - tc, () => null);
     timings.yetkiClosedFaceMs = closed;
     check(closed !== null, 'K10: the editing guest did not see "Bu paylaşım kapandı" within 5 s');
     await sleep(2_000);
-    check(newOf(before6, await ownerBoard(), 'rectangle').length === 0, 'K10: a drawing made just before the close was written after it');
+    check(newOf(before6, await ownerBoard(), 'rectangle').length === 0, 'K10: a save on its way when the link closed was written after the close');
+    await g.page.unroute('**/__share/board').catch(() => {});
     await g.page.screenshot({ path: join(shots, 'guest-edit-closed-1440-light.png') });
     for (const e of g.errs) findings.push(`guest console @${g.where}: ${e}`);
     await g.ctx.close();

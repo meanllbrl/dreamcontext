@@ -5,7 +5,7 @@ import { ApiClient } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { useShareT } from '../apps/Sheet';
 import { fetchGuestChanges, guestChangesKey, undoGuestRound, type GuestRound } from '../../lib/sharesApi';
-import { clock, closedRounds, dayOf } from '../shares/shareSheetModel';
+import { clock, closedRounds, connectedNames, dayOf } from '../shares/shareSheetModel';
 import '../shares/ShareSheet.css';
 
 /**
@@ -119,7 +119,7 @@ function RoundsPopover({ anchor, rounds, note, onClose, vault, slug, api, onNote
       <h3>{t('whiteboard.guestUndo.button')}</h3>
       {rounds.map((r) => (
         <div key={`${r.share}.${r.round}`} className="live-pop__row">
-          <span className="live-pop__name">{r.names.length ? r.names.join(', ') : t('whiteboard.guestUndo.guests')}</span>
+          <span className="live-pop__name">{connectedNames({ people: 0, guests: r.names }, (n) => t('liveShare.guestLabel', { name: n })) || t('whiteboard.guestUndo.guests')}</span>
           <span className="live-pop__meta">{when(r.at)} · {t(r.count === 1 ? 'whiteboard.guestUndo.shapes.one' : 'whiteboard.guestUndo.shapes.other', { n: String(r.count) })}</span>
           <span className="live-pop__acts">
             <button type="button" className="app-card__stop" disabled={busy !== null} onClick={() => void undo(r)}>{t('liveShare.changes.undo')}</button>
