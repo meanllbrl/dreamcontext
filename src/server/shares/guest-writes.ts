@@ -1,0 +1,235 @@
+/**
+ * Guest writes on a board live link (wb-paylasim-yetki G2, G3, G5, G6, G10). Every one passes ONE
+ * gate, {@link guestWriteGate}, BEFORE its body is read, in this order: the share is open; a live
+ * session; `Origin` = the share's public origin; `Content-Type: application/json`; the level allows
+ * the write (403 `read_only` at View, `access_changed` otherwise); the session has a name (409
+ * `name_required`, but for the name route itself); a client address; three request limits (per
+ * session 120, per address 300, per share 600 a minute). Then the body is read with its cap, and
+ * INSIDE the board lock {@link recheck} repeats open / session / level, so a level lowered or a
+ * link closed while the body was read or the lock awaited writes nothing.
+ *
+ *   POST /__share/name   {name}       the session's name (D2), Comment and Edit only
+ *   PUT  /__share/board  {elements}   an Edit-level save: guestFilter, merge, guest-text marks, the
+ *                                     round's undo record (written before the board), 5 MB cap
+ */
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { guestFilter, GuestEditRefusal } from '../../lib/whiteboards/guest-edit.js';
+import { openGuestRound, recordGuestWrite, writeGuestRecord, type GuestRecord } from '../../lib/whiteboards/guest-journal.js';
+import { guestScene } from '../../lib/whiteboards/guest-view.js';
+import { mergeElements } from '../../lib/whiteboards/merge.js';
+import { elementRecallText, GUEST_TEXT_KEY, readGuestMarks, recallTextHash } from '../../lib/whiteboards/recall-text.js';
+import { mutateWhiteboard } from '../../lib/whiteboards/store.js';
+import { WHITEBOARD_MAX_BODY_BYTES } from '../../lib/whiteboards/validate.js';
+import {
+  WhiteboardCorruptError, WhiteboardLockError, WhiteboardNotFoundError, WhiteboardTooLargeError, WhiteboardValidationError,
+} from '../../lib/whiteboards/errors.js';
+import type { WhiteboardElement } from '../../lib/whiteboards/widgets.js';
+import { clientIp, limiterKey, LoginLimiter, sessionOf } from './door.js';
+import { accessAllows, allShares, shareDeps, type GuestSession, type Share } from './registry.js';
+
+export const GUEST_BODY_MAX = 1024 * 1024;
+export const GUEST_NAME_BODY_MAX = 4096;
+export const GUEST_NAME_MAX = 40;
+/** The board's `guest-text` list may not grow past this through guest writes (bytes, as JSON). */
+export const GUEST_TEXT_MAX_BYTES = 256 * 1024;
+export const WRITES_PER_SESSION_MINUTE = 120;
+export const WRITES_PER_IP_MINUTE = 300;
+export const WRITES_PER_SHARE_MINUTE = 600;
+
+export type GuestNeed = 'comment' | 'edit';
+
+/** A typed refusal: its status and code are the answer, nothing was written. */
+export class GuestRefusal extends Error {
+  constructor(readonly status: number, readonly code: string, message = code) { super(message); }
+}
+
+export function sendGuestJson(res: ServerResponse, status: number, body: unknown): void {
+  if (res.headersSent) { res.destroy(); return; }
+  const text = JSON.stringify(body);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Length': String(Buffer.byteLength(text)) });
+  res.end(text);
+}
+
+interface WriteLimiters { session: LoginLimiter; ip: LoginLimiter; share: LoginLimiter }
+const limiters = new WeakMap<Share, WriteLimiters>();
+function limitersOf(share: Share): WriteLimiters {
+  let l = limiters.get(share);
+  if (!l) {
+    l = { session: new LoginLimiter(WRITES_PER_SESSION_MINUTE), ip: new LoginLimiter(WRITES_PER_IP_MINUTE), share: new LoginLimiter(WRITES_PER_SHARE_MINUTE) };
+    limiters.set(share, l);
+  }
+  return l;
+}
+
+export interface GuestPass { key: string; session: GuestSession; ip: string }
+
+/** G2: the one gate, before any body byte is read. Throws {@link GuestRefusal}. */
+export function guestWriteGate(share: Share, req: IncomingMessage, need: GuestNeed, opts: { nameRoute?: boolean } = {}): GuestPass {
+  if (share.state !== 'open') throw new GuestRefusal(410, 'share_closed');
+  const live = sessionOf(share, req);
+  if (!live) throw new GuestRefusal(401, 'share_unavailable');
+  if (!share.origin || req.headers.origin !== share.origin) throw new GuestRefusal(403, 'bad_origin');
+  const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/json') throw new GuestRefusal(415, 'json_only');
+  if (!accessAllows(share.access, need)) throw new GuestRefusal(403, share.access === 'view' ? 'read_only' : 'access_changed');
+  if (!opts.nameRoute && !live.session.name) throw new GuestRefusal(409, 'name_required');
+  const ip = clientIp(req);
+  if (!ip) throw new GuestRefusal(403, 'no_client');
+  const now = shareDeps().now();
+  const l = limitersOf(share);
+  const ipKey = limiterKey(ip);
+  const a = l.session.admit(live.key, now);
+  const b = a === null ? null : l.ip.admit(ipKey, now);
+  const c = b === null ? null : l.share.admit('*', now);
+  if (a === null || b === null || c === null) {
+    if (a !== null) l.session.refund(live.key, a);
+    if (b !== null) l.ip.refund(ipKey, b);
+    throw new GuestRefusal(429, 'too_many');
+  }
+  return { key: live.key, session: live.session, ip };
+}
+
+/**
+ * G2's second check, inside the board lock: open, the same session alive, the level still allows.
+ * A level that changed while this write waited is `access_changed`, whatever it changed to.
+ */
+export function recheck(share: Share, key: string, need: GuestNeed): void {
+  if (share.state !== 'open') throw new GuestRefusal(410, 'share_closed');
+  if (!share.sessions.has(key)) throw new GuestRefusal(410, 'share_closed');
+  if (!accessAllows(share.access, need)) throw new GuestRefusal(403, 'access_changed');
+}
+
+/**
+ * The body as JSON, capped; a body over the cap is 413 (read and thrown away up to 4x the cap, so
+ * the browser reads the answer, then the socket is cut), a broken one 400.
+ */
+export function readGuestJson(req: IncomingMessage, max: number): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    let over = false;
+    let done = false;
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > max * 4) { done = true; req.destroy(); reject(new GuestRefusal(413, 'too_large')); return; }
+    req.on('data', (c: Buffer) => {
+      if (done) return;
+      n += c.length;
+      if (n > max * 4) { done = true; req.destroy(); reject(new GuestRefusal(413, 'too_large')); return; }
+      if (n > max) { over = true; chunks.length = 0; return; }
+      if (!over) chunks.push(c);
+    });
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      if (over) { reject(new GuestRefusal(413, 'too_large')); return; }
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new GuestRefusal(400, 'bad_body')); }
+    });
+    req.on('error', () => { if (!done) { done = true; reject(new GuestRefusal(400, 'bad_body')); } });
+  });
+}
+
+// Control characters, line/paragraph separators, bidi overrides and isolates (D2).
+const NAME_BAD = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
+/** A guest name (D2): 1-40 characters after trim, one line, no bidi override. Null: refused. */
+export function checkGuestName(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const name = v.normalize('NFC').trim();
+  if (!name || [...name].length > GUEST_NAME_MAX || NAME_BAD.test(name)) return null;
+  return name;
+}
+
+function refusalOf(e: unknown): GuestRefusal | null {
+  if (e instanceof GuestRefusal) return e;
+  if (e instanceof GuestEditRefusal || e instanceof WhiteboardCorruptError || e instanceof WhiteboardValidationError) return new GuestRefusal(400, 'bad_element', (e as Error).message);
+  if (e instanceof WhiteboardTooLargeError) return new GuestRefusal(413, 'too_large');
+  if (e instanceof WhiteboardLockError) return new GuestRefusal(503, 'busy');
+  if (e instanceof WhiteboardNotFoundError) return new GuestRefusal(404, 'board_gone');
+  return null;
+}
+
+function sendRefusal(res: ServerResponse, e: unknown): void {
+  const r = refusalOf(e);
+  if (!r) throw e;
+  sendGuestJson(res, r.status, { error: r.code });
+}
+
+/** POST /__share/name (G6). */
+export async function handleGuestName(share: Share, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  let pass: GuestPass;
+  try { pass = guestWriteGate(share, req, 'comment', { nameRoute: true }); } catch (e) { req.resume(); sendRefusal(res, e); return; }
+  try {
+    const body = await readGuestJson(req, GUEST_NAME_BODY_MAX);
+    recheck(share, pass.key, 'comment');
+    const name = checkGuestName(body && typeof body === 'object' ? (body as { name?: unknown }).name : undefined);
+    if (!name) throw new GuestRefusal(400, 'bad_name');
+    pass.session.name = name;
+    sendGuestJson(res, 200, { me: { name } });
+  } catch (e) { sendRefusal(res, e); }
+}
+
+/** The hosts a guest link may never point at: every live link's own public host. */
+function selfHosts(): string[] {
+  return allShares().map((s) => s.host).filter((h): h is string => typeof h === 'string' && h !== '');
+}
+
+/**
+ * G10: the marks one guest write adds. An element whose guest copy won gets `<id>:<hash>` when its
+ * recall text is non-empty and new or different from the disk copy's. Not when the guest typed back
+ * exactly this round's unmarked `before` text (the owner's own words), so a guest cannot push the
+ * owner's text out of recall that way.
+ */
+export function guestMarksFor(won: readonly WhiteboardElement[], diskBefore: ReadonlyMap<string, WhiteboardElement>, rec: GuestRecord, marks: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  for (const el of won) {
+    const text = elementRecallText(el);
+    if (!text) continue;
+    const disk = diskBefore.get(el.id);
+    if (disk && elementRecallText(disk) === text) continue;
+    const mark = `${el.id}:${recallTextHash(text)}`;
+    const prev = rec.before[el.id];
+    if (prev && elementRecallText(prev) === text && !marks.has(mark)) continue;
+    out.push(mark);
+  }
+  return out;
+}
+
+/** PUT /__share/board (G3, G5, G10). `root` is the board's context root. */
+export async function handleGuestBoardPut(share: Share, req: IncomingMessage, res: ServerResponse, root: string): Promise<void> {
+  let pass: GuestPass;
+  try { pass = guestWriteGate(share, req, 'edit'); } catch (e) { req.resume(); sendRefusal(res, e); return; }
+  try {
+    const body = await readGuestJson(req, GUEST_BODY_MAX);
+    const incoming = body && typeof body === 'object' && !Array.isArray(body) ? (body as { elements?: unknown }).elements : undefined;
+    if (!Array.isArray(incoming)) throw new GuestRefusal(400, 'bad_body');
+    const sentIds = incoming.map((e) => (e && typeof e === 'object' ? (e as { id?: unknown }).id : undefined)).filter((id): id is string => typeof id === 'string');
+    const now = shareDeps().now();
+    let dropped: string[] = [];
+    let record: GuestRecord | null = null;
+    const result = await mutateWhiteboard(root, share.slug, (board) => {
+      recheck(share, pass.key, 'edit');
+      const disk = board.elements;
+      const outcome = guestFilter(disk, incoming, { selfHosts: selfHosts() });
+      dropped = outcome.dropped;
+      if (outcome.accepted.length === 0) return;
+      const diskBefore = new Map(disk.map((e) => [e.id, e]));
+      board.elements = mergeElements(disk, outcome.accepted).elements;
+      const round = openGuestRound(root, share.slug, share.id, now);
+      const marks = readGuestMarks(board.frontmatter[GUEST_TEXT_KEY]);
+      const add = guestMarksFor(outcome.accepted, diskBefore, round, marks);
+      if (add.length) {
+        const list = [...new Set([...marks, ...add])].sort();
+        if (Buffer.byteLength(JSON.stringify(list)) > GUEST_TEXT_MAX_BYTES) throw new GuestRefusal(413, 'too_large');
+        board.frontmatter = { ...board.frontmatter, [GUEST_TEXT_KEY]: list };
+      }
+      record = recordGuestWrite(round, diskBefore, outcome.accepted, pass.session.name, now);
+    }, {
+      maxBytes: WHITEBOARD_MAX_BODY_BYTES,
+      // The undo record lands BEFORE the board: a guest change is never on disk without it.
+      beforeRename: () => { if (record) writeGuestRecord(root, share.slug, record, now); },
+    });
+    const scene = guestScene(result.board.elements, 'edit');
+    const want = new Set(sentIds);
+    sendGuestJson(res, 200, { rev: result.rev, access: share.access, elements: scene.filter((e) => want.has(e.id)), dropped });
+  } catch (e) { sendRefusal(res, e); }
+}

@@ -19,6 +19,7 @@ import { parseWhiteboard, serializeWhiteboard, type Whiteboard } from '../whiteb
 import { mergeElements, stripTombstones } from '../whiteboards/merge.js';
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
 import { mergeCommentsJson } from '../whiteboards/comments.js';
+import { GUEST_TEXT_KEY, readGuestMarks } from '../whiteboards/recall-text.js';
 import { parkConflictCopy } from '../agents/agent-sync.js';
 import { WhiteboardCorruptError } from '../whiteboards/errors.js';
 import {
@@ -583,6 +584,12 @@ export function mergeWhiteboardMd(base: string, ours: string, theirs: string): {
     const v = sameValue(ov, tv) ? ov : sameValue(ov, bv) ? tv : ov;
     if (v !== undefined) frontmatter[key] = v;
   }
+  // Guest-text marks are add-only (wb-paylasim-yetki G10): the union of both sides, never the
+  // 3-way rule, so a mark made on either copy survives. A mark coming back through a merge is
+  // expected, not a bug.
+  if (o.frontmatter[GUEST_TEXT_KEY] !== undefined || t.frontmatter[GUEST_TEXT_KEY] !== undefined) {
+    frontmatter[GUEST_TEXT_KEY] = [...new Set([...readGuestMarks(o.frontmatter[GUEST_TEXT_KEY]), ...readGuestMarks(t.frontmatter[GUEST_TEXT_KEY])])].sort();
+  }
   const merged: Whiteboard = {
     frontmatter,
     elements: stripTombstones(mergeElements(o.elements, t.elements).elements),
@@ -590,7 +597,13 @@ export function mergeWhiteboardMd(base: string, ours: string, theirs: string): {
     files: { ...t.files, ...o.files },
     embeddedFiles: o.embeddedFiles ?? t.embeddedFiles,
   };
-  return { merged: serializeWhiteboard(merged), needsAgent: false };
+  try {
+    return { merged: serializeWhiteboard(merged), needsAgent: false };
+  } catch (err) {
+    // G11: the merged bytes would read back as another board: the agent merges it by hand.
+    if (err instanceof WhiteboardCorruptError) return { merged: null, needsAgent: true };
+    throw err;
+  }
 }
 
 // ─── lab/boards/*.md — cards unioned by id, strictly validated ──────────────

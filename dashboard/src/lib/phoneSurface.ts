@@ -53,6 +53,7 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'GET /api/shares',
   'POST /api/shares',
   'POST /api/shares/:id/reveal',
+  'POST /api/shares/:id/access',
   'POST /api/shares/:id/close',
   'POST /api/tasks/token',
   'POST /api/tasks/:slug/assets',

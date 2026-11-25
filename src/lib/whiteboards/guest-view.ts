@@ -85,3 +85,30 @@ export function guestPictureIds(elements: readonly WhiteboardElement[]): Set<str
   }
   return ids;
 }
+
+/** A guest's level on a board link (registry.ts ShareAccess, repeated so this module stays pure). */
+export type GuestAccess = 'view' | 'comment' | 'edit';
+
+/**
+ * The ONE projection every `/__share/*` answer's elements come from (wb-paylasim-yetki G4): the
+ * live elements through {@link guestElements}, and at Edit a tombstone for every deleted element
+ * but an HTML frame, so a deletion on disk also removes the shape from an editing guest's page
+ * (Excalidraw's reconcile keeps a local element the server no longer lists). A tombstone is the
+ * disk copy (already stripped of its text payload on every write) without `customData`, with
+ * `link` and a frame's `name` emptied: its type, geometry and identity only. No raw disk element
+ * ever leaves through it.
+ */
+export function guestScene(elements: readonly WhiteboardElement[], access: GuestAccess): WhiteboardElement[] {
+  const out = guestElements(elements);
+  if (access !== 'edit') return out;
+  for (const el of elements) {
+    if (!el || typeof el !== 'object' || el.isDeleted !== true || el.type === 'iframe') continue;
+    const copy: WhiteboardElement = { ...el };
+    delete copy.customData;
+    copy.link = null;
+    for (const k of ['text', 'originalText', 'rawText'] as const) if (typeof copy[k] === 'string') copy[k] = '';
+    if (typeof copy.name === 'string') copy.name = null;
+    out.push(copy);
+  }
+  return out;
+}

@@ -1,16 +1,19 @@
 /**
- * The `board` kind of a live link (tunel-paylasim C7, D5): a guest sees one whiteboard, live and
- * read-only. A CLOSED table, GET/HEAD only:
+ * The `board` kind of a live link (tunel-paylasim C7; wb-paylasim-yetki G2, G4): a guest sees one
+ * whiteboard, live, at the link's level (View, Comment, Edit). A CLOSED table:
  *
- *   /                      the viewer page (the dashboard build's `share.html`), its own CSP
- *   /assets/*              only files the build manifest lists for the `share.html` entry
- *   /excalidraw-assets/*   Excalidraw's self-hosted fonts (the build copies them there)
- *   /__share/board         {name, rev, elements}: the projected scene (guest-view.ts)
- *   /__share/rev           {rev} only, never the owner route's board list
- *   /__share/files/:id     a picture a LIVE image element of THIS board draws, from its `files/`
- *                          folder or its scene `files`, typed by a fixed table, `nosniff`
+ *   GET  /                      the viewer page (the dashboard build's `share.html`), its own CSP
+ *   GET  /assets/*              only files the build manifest lists for the `share.html` entry
+ *   GET  /excalidraw-assets/*   Excalidraw's self-hosted fonts (the build copies them there)
+ *   GET  /__share/board         {name, rev, access, elements, me: {name}, owner}: elements from
+ *                               guestScene (guest-view.ts), the one projection
+ *   GET  /__share/rev           {rev, access} only, never the owner route's board list
+ *   GET  /__share/files/:id     a picture a LIVE image element of THIS board draws, from its
+ *                               `files/` folder or its scene `files`, typed by a fixed table
+ *   PUT  /__share/board         an Edit-level save (guest-writes.ts, behind its gate)
+ *   POST /__share/name          the guest's name (guest-writes.ts, behind its gate)
  *
- * Every other path is a 404. A board read that 404s on two polls at least 5 s apart closes the
+ * Every other path is a 404; a listed path with another method is a 405. A board read that 404s on two polls at least 5 s apart closes the
  * share (`board_gone`); the trash route closes it at once.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -22,7 +25,9 @@ import { realPath } from '../../lib/real-path.js';
 import { boardName, readWhiteboard, resolveWhiteboardPath, whiteboardRev } from '../../lib/whiteboards/store.js';
 import { readBoardFile, IMAGE_TYPES } from '../../lib/whiteboards/files.js';
 import { WhiteboardNotFoundError } from '../../lib/whiteboards/errors.js';
-import { guestElements, guestPictureIds } from '../../lib/whiteboards/guest-view.js';
+import { guestElements, guestPictureIds, guestScene } from '../../lib/whiteboards/guest-view.js';
+import { handleGuestBoardPut, handleGuestName } from './guest-writes.js';
+import { sessionOf } from './door.js';
 import { closeShare, closeSharesFor, registerShareKind, shareDeps, ShareError, type Share } from './registry.js';
 
 export const VIEWER_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'";
@@ -139,12 +144,24 @@ function sendPicture(res: ServerResponse, bytes: Buffer, mimeType: string, head:
   res.end(head ? undefined : bytes);
 }
 
+const GET_PATHS = (path: string): boolean => path === '/' || path === '/index.html' || path.startsWith('/assets/')
+  || path.startsWith('/excalidraw-assets/') || path === '/__share/board' || path === '/__share/rev' || path.startsWith('/__share/files/');
+
 export async function serveBoardGuest(share: Share, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-  req.resume();
   const method = (req.method ?? 'GET').toUpperCase();
   const head = method === 'HEAD';
-  if (method !== 'GET' && !head) { sendJson(res, 405, { error: 'read_only' }); return; }
   const path = url.pathname;
+  // The writes, each behind guest-writes.ts's gate (the body is read only past it).
+  if (path === '/__share/board' && method === 'PUT') {
+    const root = contextRootOf(share.vault);
+    if (!root) { req.resume(); boardMissing(share, res, false); return; }
+    await handleGuestBoardPut(share, req, res, root);
+    return;
+  }
+  if (path === '/__share/name' && method === 'POST') { await handleGuestName(share, req, res); return; }
+  req.resume();
+  if (!GET_PATHS(path)) { sendJson(res, 404, { error: 'not_found' }, head); return; }
+  if (method !== 'GET' && !head) { sendJson(res, 405, { error: 'method' }); return; }
 
   if (path === '/' || path === '/index.html') {
     const dir = viewerDir();
@@ -175,13 +192,17 @@ export async function serveBoardGuest(share: Share, req: IncomingMessage, res: S
       if (path === '/__share/rev') {
         const rev = whiteboardRev(root, share.slug);
         delete share.data.missAt;
-        sendJson(res, 200, { rev }, head);
+        sendJson(res, 200, { rev, access: share.access }, head);
         return;
       }
       const { board, rev } = readWhiteboard(root, share.slug);
       delete share.data.missAt;
       if (path === '/__share/board') {
-        sendJson(res, 200, { name: boardName(board, share.slug), rev, elements: guestElements(board.elements) }, head);
+        const me = sessionOf(share, req)?.session.name ?? null;
+        sendJson(res, 200, {
+          name: boardName(board, share.slug), rev, access: share.access,
+          elements: guestScene(board.elements, share.access), me: { name: me }, owner: share.ownerName,
+        }, head);
         return;
       }
       let id: string;

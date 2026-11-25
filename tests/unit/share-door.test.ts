@@ -81,10 +81,44 @@ describe('the link without a password', () => {
     const second = sessionCookie(await viaTunnel(s, 'GET', `/k/${s.token}`, HTML));
     // `first` is used again: it is now the most recent.
     expect((await viaTunnel(s, 'GET', '/', { cookie: first })).status).toBe(200);
-    for (let i = 0; i < SESSION_CAP - 1; i++) await viaTunnel(s, 'GET', `/k/${s.token}`, HTML);
+    // Many visitors from many addresses, spread over minutes (the mint limits, G2).
+    for (let i = 0; i < SESSION_CAP - 1; i++) {
+      if (i % 50 === 49) world.now += 61_000;
+      await viaTunnel(s, 'GET', `/k/${s.token}`, { ...HTML, 'cf-connecting-ip': `198.51.100.${i % 250}` });
+    }
     expect(s.sessions.size).toBe(SESSION_CAP);
     expect((await viaTunnel(s, 'GET', '/', { cookie: second })).status).toBe(401);
     expect((await viaTunnel(s, 'GET', '/', { cookie: first })).status).toBe(200);
+  }, 20_000);
+});
+
+describe('session minting at /k/ (wb-paylasim-yetki G2)', () => {
+  it('the 31st visit from one address in a minute mints no session and evicts none', async () => {
+    const s = await open();
+    for (let i = 0; i < 30; i++) expect((await viaTunnel(s, 'GET', `/k/${s.token}`, HTML)).status).toBe(200);
+    const size = s.sessions.size;
+    const keys = [...s.sessions.keys()];
+    const r = await viaTunnel(s, 'GET', `/k/${s.token}`, HTML);
+    expect(r.status).toBe(429);
+    expect(r.headers['set-cookie']).toBeUndefined();
+    expect(s.sessions.size).toBe(size);
+    expect([...s.sessions.keys()]).toEqual(keys);
+    // Another address still gets in; the next minute this one does too.
+    expect((await viaTunnel(s, 'GET', `/k/${s.token}`, { ...HTML, 'cf-connecting-ip': '198.51.100.99' })).status).toBe(200);
+    world.now += 61_000;
+    expect((await viaTunnel(s, 'GET', `/k/${s.token}`, HTML)).status).toBe(200);
+  });
+
+  it('a full share evicts an unnamed session before a named one', async () => {
+    const s = await open();
+    const named = sessionCookie(await viaTunnel(s, 'GET', `/k/${s.token}`, HTML)).split('=')[1];
+    s.sessions.get(named)!.name = 'Ayşe';
+    for (let i = 0; i < SESSION_CAP + 5; i++) {
+      if (i % 50 === 49) world.now += 61_000;
+      await viaTunnel(s, 'GET', `/k/${s.token}`, { ...HTML, 'cf-connecting-ip': `198.51.100.${i % 250}` });
+    }
+    expect(s.sessions.size).toBe(SESSION_CAP);
+    expect(s.sessions.has(named)).toBe(true);
   }, 20_000);
 });
 

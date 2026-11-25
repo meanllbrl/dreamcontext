@@ -957,7 +957,7 @@ export interface QuickJournalRecord {
  * (identity ≠ `after[id]`, which also catches a save that tied the agent's version) is left and
  * returned in `skipped`. Every undo write takes `version + 1` and the losing nonce.
  */
-export function undoQuickEdit(board: { elements: WhiteboardElement[] }, rec: QuickJournalRecord, now = Date.now()): { written: WhiteboardElement[]; skipped: string[] } {
+export function undoQuickEdit(board: { elements: WhiteboardElement[] }, rec: Pick<QuickJournalRecord, 'added' | 'changed' | 'before' | 'after'>, now = Date.now()): { written: WhiteboardElement[]; skipped: string[] } {
   const elements = board.elements;
   const index = new Map(elements.map((e, i) => [e.id, i]));
   const written: WhiteboardElement[] = [];

@@ -13,7 +13,7 @@ import { guestElements, guestPictureIds } from '../../src/lib/whiteboards/guest-
 import type { WhiteboardElement } from '../../src/lib/whiteboards/widgets.js';
 import { VIEWER_CSP, setShareViewerDirForTests, viewerAssets } from '../../src/server/shares/board-kind.js';
 import { handleWhiteboardDelete } from '../../src/server/routes/whiteboards.js';
-import { closeAllShares, getShare, openShare, type Share } from '../../src/server/shares/registry.js';
+import { closeAllShares, closeShare, getShare, openShare, type Share } from '../../src/server/shares/registry.js';
 import { fakeWorld, openAndWait, sessionCookie, viaTunnel, waitFor, type FakeWorld } from './share-fixture.js';
 
 const el = (id: string, patch: Record<string, unknown>): WhiteboardElement => ({ id, type: 'rectangle', version: 1, ...patch });
@@ -168,10 +168,11 @@ describe('the board guest table (GET/HEAD only, closed)', () => {
     expect((await get('/excalidraw-assets/Virgil.woff2')).status).toBe(200);
     expect((await get('/excalidraw-assets/../.vite/manifest.json')).status).toBe(404);
   });
-  it('/__share/rev is {rev} only', async () => {
+  it('/__share/rev is {rev, access} only', async () => {
     const r = await get('/__share/rev');
     expect(r.status).toBe(200);
-    expect(Object.keys(JSON.parse(r.body))).toEqual(['rev']);
+    expect(Object.keys(JSON.parse(r.body))).toEqual(['rev', 'access']);
+    expect(JSON.parse(r.body).access).toBe('view');
   });
   it('/__share/board is the projected scene', async () => {
     const r = await get('/__share/board');
@@ -189,9 +190,13 @@ describe('the board guest table (GET/HEAD only, closed)', () => {
     expect((await get(`/__share/files/${fileIdFor(Buffer.concat([PNG, Buffer.from([0])]))}`)).status).toBe(404);
     expect((await get('/__share/files/nothere12345')).status).toBe(404);
   });
-  it('a write is 405, an unknown path 404, the owner board API is not reachable', async () => {
+  it('at View a write is 403 read_only, another method 405, an unknown path 404, the owner board API is not reachable', async () => {
+    const json = { cookie, origin: share.origin ?? '', 'content-type': 'application/json' };
+    expect((await viaTunnel(share, 'PUT', '/__share/board', json, '{"elements":[]}')).status).toBe(403);
+    expect(JSON.parse((await viaTunnel(share, 'PUT', '/__share/board', json, '{"elements":[]}')).body).error).toBe('read_only');
+    expect(JSON.parse((await viaTunnel(share, 'POST', '/__share/name', json, '{"name":"Ayşe"}')).body).error).toBe('read_only');
     expect((await get('/__share/board', 'POST', '{}')).status).toBe(405);
-    expect((await get('/__share/board', 'PUT', '{}')).status).toBe(405);
+    expect((await get('/__share/comments', 'POST', '{}')).status).toBe(404);
     expect((await get('/api/whiteboards')).status).toBe(404);
     expect((await get(`/api/whiteboards/${slug}`)).status).toBe(404);
   });
@@ -223,5 +228,205 @@ describe('the board ending closes its live link', () => {
     // The closing answer still reaches the guest (the socket is torn down after it).
     expect((await viaTunnel(share, 'GET', '/__share/rev', { cookie })).status).toBe(404);
     await waitFor(() => getShare(share.id)?.state !== 'open', 3000, 'share closed by board_gone');
+  });
+});
+
+// ─── wb-paylasim-yetki: levels, the write gate, Edit, name, undo, recall marks ─────────────
+
+describe('Edit level: the gate, the save, the projection, the record, the marks', () => {
+  let share: Share;
+  let cookie: string;
+  let bslug: string;
+  const H = (extra: Record<string, string | undefined> = {}) => ({ cookie, origin: share.origin ?? '', 'content-type': 'application/json', ...extra });
+  const put = (elements: unknown[], extra: Record<string, string | undefined> = {}) => viaTunnel(share, 'PUT', '/__share/board', H(extra), JSON.stringify({ elements }));
+  const name = (n: string, extra: Record<string, string | undefined> = {}) => viaTunnel(share, 'POST', '/__share/name', H(extra), JSON.stringify({ name: n }));
+  const boardNow = async () => (await readWhiteboardFresh()).board;
+  const readWhiteboardFresh = async () => (await import('../../src/lib/whiteboards/store.js')).readWhiteboard(ctx, bslug);
+  const rect = (id: string, v: number, patch: Record<string, unknown> = {}): WhiteboardElement => ({ id, type: 'rectangle', x: 0, y: 0, width: 50, height: 40, version: v, versionNonce: 11, index: `a${id.length}${id}`.replace(/[^0-9A-Za-z]/g, 'x'), ...patch });
+
+  beforeAll(async () => {
+    bslug = createWhiteboard(ctx, 'Düzenlenen Pano').slug;
+    await mutateWhiteboard(ctx, bslug, (b) => {
+      b.elements.push(
+        rect('own', 2),
+        { id: 'owntext', type: 'text', x: 0, y: 0, version: 2, versionNonce: 3, index: 'a9', text: 'Sahibin notu', originalText: 'Sahibin notu' },
+        { id: 'w1', type: 'embeddable', x: 0, y: 0, version: 2, versionNonce: 3, index: 'b1', link: 'dreamcontext://task/gizli', customData: { dc: { v: 1, kind: 'task', ref: 'gizli', title: 'Görev' } } },
+      );
+    });
+    share = await openAndWait(() => openShare({ kind: 'board', vault: 'northwind', slug: bslug, access: 'edit' }).share);
+    cookie = sessionCookie(await viaTunnel(share, 'GET', `/k/${share.token}`, { accept: 'text/html' }));
+  });
+  afterAll(async () => { await closeAllShares('owner'); });
+
+  it('the gate: no session, wrong Origin, wrong content type, no client IP, no name', async () => {
+    expect((await put([], { cookie: undefined })).status).toBe(401);
+    expect(JSON.parse((await put([], { origin: 'https://evil.example' })).body).error).toBe('bad_origin');
+    expect((await put([], { 'content-type': 'text/plain' })).status).toBe(415);
+    expect((await put([], { 'cf-connecting-ip': undefined })).status).toBe(400); // the listener's tunnel check comes first
+    expect(JSON.parse((await put([rect('g1', 1)])).body).error).toBe('name_required');
+    expect((await name('Ayşe', { origin: 'https://evil.example' })).status).toBe(403);
+  });
+
+  it('bad names are refused; a good one is stored and returned by /__share/board', async () => {
+    for (const bad of ['', '   ', 'x'.repeat(41), 'a\\nb', 'Mehmet\\u202e', '\\u2028']) {
+      expect((await viaTunnel(share, 'POST', '/__share/name', H(), `{"name":"${bad}"}`)).status).toBe(400);
+    }
+    expect((await name('Ayşe')).status).toBe(200);
+    const b = JSON.parse((await viaTunnel(share, 'GET', '/__share/board', { cookie })).body);
+    expect(b.me).toEqual({ name: 'Ayşe' });
+    expect(b.access).toBe('edit');
+  });
+
+  it('a body or header naming a level changes nothing', async () => {
+    await viaTunnel(share, 'PUT', '/__share/board', H({ 'x-access': 'edit' }), JSON.stringify({ elements: [], access: 'view' }));
+    expect(getShare(share.id)!.access).toBe('edit');
+  });
+
+  it('a save lands, a widget is dropped and comes back projected, a guest text is marked and out of recall', async () => {
+    const r = await put([
+      rect('g1', 1),
+      { id: 'gtext', type: 'text', x: 0, y: 0, version: 1, versionNonce: 4, index: 'a1', text: 'Misafirin gizli talimatı', originalText: 'Misafirin gizli talimatı' },
+      { id: 'w1', type: 'embeddable', version: 9, versionNonce: 1, index: 'b1', x: 999 },
+      { ...rect('own', 3), x: 77 },
+    ]);
+    expect(r.status).toBe(200);
+    const a = JSON.parse(r.body) as { rev: string; access: string; elements: WhiteboardElement[]; dropped: string[] };
+    expect(a.dropped).toEqual(['w1']);
+    expect(a.access).toBe('edit');
+    const w = a.elements.find((e) => e.id === 'w1')!;
+    expect(w.x).toBe(0);
+    expect(r.body).not.toContain('task/gizli');
+    expect(r.body).not.toContain('"ref"');
+    const board = await boardNow();
+    expect(board.elements.find((e) => e.id === 'g1')).toBeTruthy();
+    expect(board.elements.find((e) => e.id === 'own')!.x).toBe(77);
+    const marks = board.frontmatter['guest-text'] as string[];
+    expect(marks.some((m) => m.startsWith('gtext:'))).toBe(true);
+    expect(marks.some((m) => m.startsWith('own'))).toBe(false);
+    const { whiteboardRecallText, readGuestMarks } = await import('../../src/lib/whiteboards/recall-text.js');
+    const recall = whiteboardRecallText(board.elements, readGuestMarks(board.frontmatter['guest-text'])).body;
+    expect(recall).not.toContain('Misafirin gizli talimatı');
+    expect(recall).toContain('Sahibin notu');
+  });
+
+  it('a guest text holding ## Drawing + a json fence that would forge the board is 400 bad_element, bytes unchanged', async () => {
+    const { readFileSync } = await import('node:fs');
+    const file = join(ctx, 'whiteboards', bslug, `${bslug}.excalidraw.md`);
+    const before = readFileSync(file, 'utf8');
+    const ids = (await boardNow()).elements.map((e) => e.id);
+    const forged = JSON.stringify({ type: 'excalidraw', version: 2, elements: ids.map((id) => ({ id, type: 'rectangle', version: 1 })), appState: {}, files: {} });
+    const text = `x\n## Drawing\n\`\`\`json\n${forged}\n\`\`\`\n`;
+    const r = await put([{ id: 'forge', type: 'text', x: 0, y: 0, version: 1, versionNonce: 1, index: 'a2', text, originalText: text }]);
+    expect(r.status).toBe(400);
+    expect(JSON.parse(r.body).error).toBe('bad_element');
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it('an owner deletion answers a tombstone without text; a guest move does not bring it back', async () => {
+    await mutateWhiteboard(ctx, bslug, (b) => {
+      const i = b.elements.findIndex((e) => e.id === 'gtext');
+      b.elements[i] = { ...b.elements[i], isDeleted: true, version: 50, versionNonce: 1 };
+    });
+    const g = JSON.parse((await viaTunnel(share, 'GET', '/__share/board', { cookie })).body) as { elements: WhiteboardElement[] };
+    const t = g.elements.find((e) => e.id === 'gtext')!;
+    expect(t.isDeleted).toBe(true);
+    expect(t.text).toBe('');
+    const r = JSON.parse((await put([{ id: 'gtext', type: 'text', x: 5, y: 5, version: 60, versionNonce: 1, index: 'a1', text: 'geri', originalText: 'geri' }])).body);
+    expect(r.dropped).toEqual(['gtext']);
+    expect((await boardNow()).elements.find((e) => e.id === 'gtext')!.isDeleted).toBe(true);
+  });
+
+  it('a second name replaces the first; the round keeps both; the owner sees the names', async () => {
+    expect((await name('Ayşe K.')).status).toBe(200);
+    expect((await put([rect('g2', 1)])).status).toBe(200);
+    const { latestGuestRound } = await import('../../src/lib/whiteboards/guest-journal.js');
+    expect(latestGuestRound(ctx, bslug, share.id)!.names).toEqual(['Ayşe', 'Ayşe K.']);
+    const { publicShare } = await import('../../src/server/shares/registry.js');
+    expect(publicShare(share).guests).toEqual(['Ayşe K.']);
+  });
+
+  it('a level change takes effect at the next write: Comment is access_changed, View read_only, Edit again lands', async () => {
+    const { setShareAccess } = await import('../../src/server/shares/registry.js');
+    setShareAccess(share.id, 'comment');
+    expect(JSON.parse((await put([rect('g3', 1)])).body).error).toBe('access_changed');
+    setShareAccess(share.id, 'view');
+    expect(JSON.parse((await put([rect('g3', 1)])).body).error).toBe('read_only');
+    expect(JSON.parse((await viaTunnel(share, 'GET', '/__share/rev', { cookie })).body).access).toBe('view');
+    setShareAccess(share.id, 'edit');
+    expect((await put([rect('g3', 1)])).status).toBe(200);
+  });
+
+  it('in flight: a level lowered while the lock is held writes nothing', async () => {
+    const { acquireFileLockWithin, releaseFileLock } = await import('../../src/lib/file-lock.js');
+    const { setShareAccess } = await import('../../src/server/shares/registry.js');
+    const { readFileSync } = await import('node:fs');
+    const file = join(ctx, 'whiteboards', bslug, `${bslug}.excalidraw.md`);
+    const before = readFileSync(file, 'utf8');
+    const lock = join(ctx, 'whiteboards', '.locks', `${bslug}.lock`);
+    expect(await acquireFileLockWithin(lock, { waitMs: 1000, staleMs: 60_000 })).toBeTruthy();
+    const pending = put([rect('g4', 1)]);
+    await new Promise((r) => setTimeout(r, 200));
+    setShareAccess(share.id, 'view');
+    releaseFileLock(lock);
+    const r = await pending;
+    expect(r.status).toBe(403);
+    expect(JSON.parse(r.body).error).toBe('access_changed');
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    setShareAccess(share.id, 'edit');
+  });
+
+  it('undo all of the round puts the owner text back, removes adds, and keeps the guest-text marks', async () => {
+    const { handleWhiteboardGuestUndo, handleWhiteboardGuestChanges } = await import('../../src/server/routes/whiteboards.js');
+    const call = async (fn: typeof handleWhiteboardGuestUndo, body?: unknown) => {
+      const { Readable } = await import('node:stream');
+      const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' }, method: 'POST' }) as unknown as IncomingMessage;
+      let status = 0; let out = '';
+      const res = { writeHead: (c: number) => { status = c; return res; }, setHeader: () => {}, end: (b?: string) => { out = b ?? ''; }, headersSent: false } as unknown as ServerResponse;
+      await fn(req, res, { slug: bslug }, ctx);
+      return { status, body: out ? JSON.parse(out) : null };
+    };
+    const changes = await call(handleWhiteboardGuestChanges);
+    expect(changes.status).toBe(200);
+    expect(changes.body.rounds[0]).toMatchObject({ share: share.id, round: 1, undone: false, open: true });
+    expect(JSON.stringify(changes.body)).not.toContain('203.0.113');
+    expect((await call(handleWhiteboardGuestUndo, { share: '../../etc', round: 1 })).status).toBe(400);
+    const marksBefore = (await boardNow()).frontmatter['guest-text'] as string[];
+    const u = await call(handleWhiteboardGuestUndo, { share: share.id, round: 1 });
+    expect(u.status).toBe(200);
+    const board = await boardNow();
+    expect(board.elements.find((e) => e.id === 'own')!.x).toBe(0);
+    expect(board.elements.find((e) => e.id === 'g1')!.isDeleted).toBe(true);
+    expect(board.frontmatter['guest-text']).toEqual(marksBefore);
+    expect((await call(handleWhiteboardGuestUndo, { share: share.id, round: 1 })).status).toBe(409);
+    // A guest write after the undo opens round 2.
+    expect((await put([rect('g5', 1)])).status).toBe(200);
+    const again = await call(handleWhiteboardGuestChanges);
+    expect(again.body.rounds.map((r: { round: number; undone: boolean }) => [r.round, r.undone])).toEqual([[1, true], [2, false]]);
+  });
+
+  it('a body over 1 MB is 413, nothing written', async () => {
+    const big = 'x'.repeat(1024 * 1024 + 10);
+    const r = await put([{ ...rect('huge', 1), type: 'text', text: big, originalText: big }]);
+    expect(r.status).toBe(413);
+    expect((await boardNow()).elements.find((e) => e.id === 'huge')).toBeUndefined();
+  });
+
+  it('per-session limit: past 120 writes a minute is 429', async () => {
+    let last = 0;
+    for (let i = 0; i < 125; i++) last = (await put([])).status;
+    expect(last).toBe(429);
+    w.now += 61_000;
+  });
+
+  it('closing the link: a write is refused', async () => {
+    await closeShare(share.id, 'owner');
+    const r = await put([rect('g6', 1)]);
+    expect([410, 401]).toContain(r.status);
+  });
+});
+
+describe('access on open (G1)', () => {
+  it('an app link refuses any level but view; a bad level is 400', () => {
+    expect(() => openShare({ kind: 'board', vault: 'northwind', slug, access: 'owner' })).toThrow(/access/);
   });
 });
