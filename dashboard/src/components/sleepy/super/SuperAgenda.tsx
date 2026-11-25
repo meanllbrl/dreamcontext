@@ -26,6 +26,7 @@ import { searchDays, searchSources } from './agendaSearch';
 import { AgendaFind } from './AgendaFind';
 import type { AgendaDay } from './superApi';
 import './SuperAgenda.css';
+import './TodayColumn.css';
 
 export type { AgendaSize } from './AgendaRow';
 
@@ -816,7 +817,6 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
               {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Up next'), upNext.length, withDetail(upNext))}
               {shows('rest') && groups.mine.length > 0 && section('mine', groupName('mine'), groups.mine.length, withDetail(groups.mine))}
               {shows('rest') && groups.done.length > 0 && section('done', tr(t, 'super.today.doneToday', 'Done today'), groups.done.length, withDetail(groups.done))}
-              {colFilter !== 'all' && !undoLine && null}
               {extra}
             </>
           )}

@@ -2,6 +2,7 @@ import { useEffect, useReducer, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import type { ChatSession } from '../chatSession';
 import { jobProgress, type JobProgress } from './jobSteps';
+import { pollMs } from '../../../lib/windowActivity';
 
 /**
  * Today's running jobs (Yön 2, round 4 frames `yon2-main`, `yon2-agenda`, `yon2-dogus-*`): one
@@ -75,7 +76,7 @@ function JobRow({ job, now, open, onToggle, onOpen, canOpen }: {
         <span className="today-mark"><JobRing progress={prog?.progress ?? null} born={born} /></span>
         <span className="today-name" title={job.title}>{job.title}</span>
         <span className="today-time">{born ? t('super.today.now') : elapsed(now - job.startedAt, t)}</span>
-        <span className="today-line" data-live={job.asking ? undefined : 'true'}>{line}{born ? '…' : ''}</span>
+        <span className="today-line" data-live={job.asking ? undefined : 'true'}>{line}</span>
       </button>
       {canOpen && onOpen && (
         <button type="button" className="today-open" data-testid="today-job-open" title={t('super.today.openTitle')} onClick={onOpen}>
@@ -107,7 +108,8 @@ export function TodayJobs({ jobs, canOpen, onOpen }: {
   const [now, setNow] = useState(() => Date.now());
   const young = jobs.some((j) => Date.now() - j.startedAt < BORN_MS);
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), young ? 1000 : 30_000);
+    const tick = () => setNow(Date.now());
+    const id = window.setInterval(tick, pollMs(young ? 1000 : 30_000));
     return () => window.clearInterval(id);
   }, [young]);
   const sorted = [...jobs].sort((a, b) => b.startedAt - a.startedAt);

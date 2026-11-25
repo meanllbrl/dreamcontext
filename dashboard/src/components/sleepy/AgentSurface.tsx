@@ -7551,6 +7551,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             key={activeSuperId}
             state={stageView}
             member={stageMemberInfo}
+            // Yön 2 (owner 25 Nov): the main Super is a page with Today at its right; a member's
+            // stage and the phone's remote screen keep the stage for now.
+            page={!stageMember && !remoteDesktop}
             focusCard={cardFocus}
             onFocusCardDone={() => setCardFocus(null)}
             initialWidth={superWidth || hostRef.current?.clientWidth || 0}

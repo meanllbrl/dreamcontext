@@ -23,6 +23,8 @@ export const PAGE = {
   TIGHT_PX: 1040,
   /** Below this the page is one column with a "Chat · Today" switch (the phone's form). */
   SWITCH_PX: 720,
+  /** The one-column form's "Chat · Today" switch, above both sides. */
+  SWITCH: 52,
   /** The panel's tab row. */
   TABS: 48,
   /** The chat keeps at least this much beside an open panel. */
@@ -105,7 +107,8 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
     panelX = chatW;
   }
   const tabsOn = ids.length > 0;
-  const bodyY = tabsOn ? PAGE.TABS : 0;
+  const top = oneColumn ? PAGE.SWITCH : 0;
+  const bodyY = top + (tabsOn ? PAGE.TABS : 0);
   const body: Rect = { x: panelX, y: bodyY, width: panelW, height: Math.max(0, H - bodyY) };
   const cards: Record<string, CardPlan> = {};
   const others: string[] = [];
@@ -122,10 +125,10 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
       z: i + 1,
     };
   });
-  const centre: Rect = { x: 0, y: 0, width: chatW, height: H };
+  const centre: Rect = { x: 0, y: top, width: chatW, height: Math.max(0, H - top) };
   const panel: PagePanel = {
-    rect: { x: panelX, y: 0, width: panelW, height: H },
-    ...(tabsOn ? { tabs: { x: panelX, y: 0, width: panelW, height: PAGE.TABS } } : {}),
+    rect: { x: panelX, y: top, width: panelW, height: Math.max(0, H - top) },
+    ...(tabsOn ? { tabs: { x: panelX, y: top, width: panelW, height: PAGE.TABS } } : {}),
     ids,
     open,
     switch: oneColumn,

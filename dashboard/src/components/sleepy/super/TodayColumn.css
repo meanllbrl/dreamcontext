@@ -1,0 +1,138 @@
+/* The Super page's Today column (Yön 2, round 4 frames yon2-*.png): one hairline at its left,
+   flat rows (Apple Reminders / Slack sidebar), no card anywhere. Pink means it waits on the
+   owner, blue means a job is working; nothing else is coloured. */
+.today-col {
+  --today-blue: var(--color-electric-blue, #0091ff);
+  --today-pink: var(--mood-waiting, #ff5fc4);
+  --today-rowbg: var(--color-bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--color-bg);
+}
+.today-head { height: 48px; flex: 0 0 48px; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-4) 0 var(--space-5); }
+.today-title { margin: 0; flex: 1 1 auto; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.today-head[data-find='open'] .today-title { display: none; }
+
+/* All · Waiting on you · Working: a segmented control (Things / iOS). */
+.today-seg { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; margin: 0 var(--space-4) var(--space-3) var(--space-4); background: var(--color-bg-tertiary); border-radius: var(--radius-md); }
+.today-seg-btn { border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); padding: 4px 10px; border-radius: var(--radius-sm); white-space: nowrap; cursor: pointer; }
+.today-seg-btn[data-on='true'] { background: var(--color-bg); color: var(--color-text); font-weight: var(--font-weight-semibold); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.today-seg-btn em { font-style: normal; margin-left: 4px; color: var(--color-text-tertiary); font-weight: var(--font-weight-medium); }
+.today-seg-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+.today-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 var(--space-3) var(--space-4); display: flex; flex-direction: column; }
+
+/* A section: a disclosure head, quiet grey (Slack sidebar sections). */
+.today-sec { display: flex; flex-direction: column; margin-top: var(--space-2); }
+.today-sec:first-child { margin-top: 0; }
+.today-sec-h { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 var(--space-2); border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text-tertiary); cursor: pointer; text-align: left; border-radius: var(--radius-sm); }
+.today-sec-h:hover { color: var(--color-text-secondary); }
+.today-sec-h .super-agenda-n { font-weight: var(--font-weight-medium); }
+.today-chev { width: 10px; height: 10px; display: inline-block; position: relative; flex: none; }
+.today-chev::before { content: ''; position: absolute; left: 2px; top: 1px; width: 5px; height: 5px; border-right: 1.25px solid currentColor; border-bottom: 1.25px solid currentColor; transform: rotate(45deg); transition: transform 120ms ease; }
+.today-sec[data-closed='true'] .today-chev::before { transform: rotate(-45deg); left: 1px; top: 2px; }
+
+/* Agenda lines in the column: name 14, a grey second line, the time on the right. */
+.today-col .super-agenda-row { grid-template-columns: 24px minmax(0, 1fr); border-radius: var(--radius-md); min-height: 32px; }
+.today-col .super-agenda-row .super-agenda-name { font-size: var(--font-size-sm); line-height: 18px; }
+.today-col .super-agenda-row .super-agenda-line { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); }
+.today-col .super-agenda-row .agenda-time { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+.today-col .agenda-glyph:is([data-kind='question'], [data-kind='approval']),
+.today-col .agenda-glyph[data-status='waiting'] { color: var(--today-pink); }
+.today-col .super-agenda-row[data-flash='true'] { background: color-mix(in srgb, var(--today-pink) 10%, transparent); }
+.today-detail { margin: 0 0 var(--space-2) 32px; padding: var(--space-2) 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); }
+
+/* A running job: ring, name, time; under it the step in hand, shimmering (Claude's thinking line). */
+.today-job { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-radius: var(--radius-md); }
+.today-job:hover, .today-job[data-open='true'] { background: var(--color-bg-secondary); --today-rowbg: var(--color-bg-secondary); }
+.today-job-btn { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 1px; align-items: center; width: 100%; min-height: 40px; padding: 6px var(--space-2); border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: inherit; }
+.today-job-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.today-mark { grid-row: 1; display: grid; place-items: center; }
+.today-name { font-size: var(--font-size-sm); line-height: 18px; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.today-time { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+.today-line { grid-column: 2 / 4; font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.today-job[data-asking='true'] .today-line { color: var(--today-pink); }
+.today-line[data-live='true'], .today-step-text[data-live='true'] {
+  background: linear-gradient(90deg, var(--color-text-tertiary) 0%, var(--color-text-tertiary) 35%, var(--color-text) 50%, var(--color-text-tertiary) 65%, var(--color-text-tertiary) 100%);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: today-shimmer 2.4s linear infinite;
+}
+@keyframes today-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+
+/* "Aç": shown on hover or focus, where the time sits (opens the job's live chat at the right). */
+.today-open { position: absolute; right: var(--space-2); top: 6px; height: 22px; padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); font: inherit; font-size: var(--font-size-2xs); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); cursor: pointer; opacity: 0; transition: opacity 120ms ease; }
+.today-job:is(:hover, :focus-within) .today-open { opacity: 1; }
+.today-job:is(:hover, :focus-within) .today-time { visibility: hidden; }
+.today-open:hover { color: var(--color-text); }
+
+/* The ring: blue fill by the job's to-do list, a breathing dot in it; spins when unknown. */
+.today-ring { display: block; overflow: visible; }
+.today-ring-track { stroke: color-mix(in srgb, var(--today-blue) 24%, transparent); }
+.today-ring-fill { stroke: var(--today-blue); transition: stroke-dasharray 400ms ease; }
+.today-ring-dot { fill: var(--today-blue); animation: today-breathe 1.6s ease-in-out infinite; }
+.today-ring[data-spin='true'] { animation: today-spin 1.1s linear infinite; }
+.today-ring[data-spin='true'] .today-ring-track { stroke: var(--today-blue); stroke-dasharray: 10 30; }
+.today-ring[data-born='true'] .today-ring-track { stroke: var(--today-blue); stroke-dasharray: 2.5 2.5; }
+.today-ring[data-born='true'] { animation: none; }
+@keyframes today-breathe { 50% { opacity: 0.45; } }
+@keyframes today-spin { to { transform: rotate(360deg); } }
+
+/* Born: a fading blue trace with an edge bar (yon2-dogus-1..3). */
+.today-job[data-born='true'] { background: color-mix(in srgb, var(--today-blue) 11%, transparent); animation: today-born 6s ease-out forwards; }
+.today-job[data-born='true']::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--today-blue); animation: today-born-bar 6s ease-out forwards; }
+@keyframes today-born { from { background: color-mix(in srgb, var(--today-blue) 11%, transparent); } to { background: transparent; } }
+@keyframes today-born-bar { 70% { opacity: 1; } to { opacity: 0; } }
+
+/* Its steps, under the row (Claude Code's to-do list). */
+.today-steps { grid-column: 1 / -1; list-style: none; margin: 0 0 var(--space-2); padding: 0 var(--space-2) 0 34px; display: flex; flex-direction: column; gap: 4px; }
+.today-step { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.today-step-mark { width: 12px; height: 12px; flex: 0 0 12px; border-radius: 3px; border: 1.25px solid var(--color-text-tertiary); box-sizing: border-box; }
+.today-step[data-state='done'] { color: var(--color-text-tertiary); text-decoration: line-through; }
+.today-step[data-state='done'] .today-step-mark { border-color: transparent; background: var(--color-text-tertiary); }
+.today-step[data-state='now'] .today-step-mark { border-radius: 50%; border-color: var(--today-blue); border-right-color: transparent; animation: today-spin 0.9s linear infinite; }
+.today-step[data-state='now'] { color: var(--color-text); }
+
+/* Done + Undo (Reminders): one quiet line where the row was. */
+.today-undo { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.today-undo span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-undo button { border: 0; background: transparent; font: inherit; font-weight: var(--font-weight-semibold); color: var(--color-accent); cursor: pointer; padding: 0; }
+
+/* The right panel's tab row (Claude Artifacts): Today first, then what the Super shows. */
+.super-page-panel { position: absolute; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--color-border); background: var(--color-bg); z-index: 2; }
+.super-page-panel[data-phone='true'] { border-left: 0; }
+.super-page-tabs { height: 48px; flex: 0 0 48px; display: flex; align-items: stretch; gap: var(--space-5); padding: 0 var(--space-4) 0 var(--space-5); border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
+.super-page-tab { position: relative; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); cursor: pointer; white-space: nowrap; max-width: 220px; padding: 0; }
+.super-page-tab > .super-page-tab-name { overflow: hidden; text-overflow: ellipsis; }
+.super-page-tab[aria-selected='true'] { color: var(--color-text); font-weight: var(--font-weight-semibold); }
+.super-page-tab[aria-selected='true']::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--color-text); }
+.super-page-tabwrap { display: flex; align-items: stretch; gap: 2px; flex: none; }
+.super-page-tab-x { border: 0; background: transparent; color: var(--color-text-tertiary); cursor: pointer; font: inherit; font-size: var(--font-size-sm); padding: 0 2px; line-height: 1; }
+.super-page-tab-x:hover { color: var(--color-text); }
+.super-page-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mood-waiting, #ff5fc4); flex: none; }
+.super-page-body { flex: 1 1 auto; min-height: 0; position: relative; }
+
+/* Phone: Chat · Today, one switch at the top (iOS segmented control). */
+.super-page-switch { position: absolute; z-index: 3; display: flex; gap: 2px; padding: 3px; background: var(--color-bg-tertiary); border-radius: var(--radius-md); }
+.super-page-switch button { flex: 1; border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); padding: 6px 10px; border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.super-page-switch button[aria-pressed='true'] { background: var(--color-bg); color: var(--color-text); font-weight: var(--font-weight-semibold); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+
+/* The page has no card anywhere (owner 25 Nov: "kartlar yoruyor"): the chat is the page itself,
+   and a card shown in the panel is the panel's content, so neither wears a frame. */
+.super-surface[data-page] .super-centre-bg { border: 0; border-radius: 0; box-shadow: none; background: var(--color-bg); }
+.super-surface[data-page] .super-centre-clip { border-radius: 0; }
+.super-surface[data-page] .super-card-frame[data-where='present'] { border-radius: 0; box-shadow: none; border: 0; }
+
+/* The question the Waiting row jumped to: a short pink band (Slack's jump highlight). */
+[data-flash='true'].super-question-card, .super-chat [data-flash='true'] { animation: today-flash 1.6s ease-out; }
+@keyframes today-flash { 0%, 40% { background: color-mix(in srgb, var(--mood-waiting, #ff5fc4) 10%, transparent); } to { background: transparent; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .today-line[data-live='true'], .today-step-text[data-live='true'] { animation: none; background: none; color: var(--color-text-tertiary); }
+  .today-ring, .today-ring-dot, .today-step[data-state='now'] .today-step-mark, .today-job[data-born='true'], .today-job[data-born='true']::before { animation: none; }
+  .today-ring-fill { transition: none; }
+}

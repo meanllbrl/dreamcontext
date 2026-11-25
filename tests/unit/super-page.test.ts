@@ -59,6 +59,10 @@ describe('planPage', () => {
     expect(panel.centre.width).toBe(0);
     expect(panel.cards.a.where).toBe('present');
     expect(panel.page.switch).toBe(true);
+    // The "Chat · Today" switch sits above both sides: nothing is planned under it.
+    expect(chat.centre.y).toBe(PAGE.SWITCH);
+    expect(chat.centre.height).toBe(800 - PAGE.SWITCH);
+    expect(panel.cards.a.rect.y).toBe(PAGE.SWITCH + PAGE.TABS);
   });
 
   it('a tight window keeps the chat its minimum beside a card', () => {
