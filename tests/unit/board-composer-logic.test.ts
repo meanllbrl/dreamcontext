@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  chipFor, chipOrder, elementIdOf, elementRefText, newlySelected, slotOf, type ChipElement,
+  chipFor, chipOrder, elementIdOf, elementRefText, newlySelected, sendIds, slotOf, type ChipElement,
 } from '../../dashboard/src/components/whiteboard/boardComposerLogic.js';
 import { refKey, refToken } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
 import type { Attachment } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
@@ -77,6 +77,14 @@ describe('selection changes', () => {
   it('the newly selected, in the new order', () => {
     expect(newlySelected(['a', 'b'], ['b', 'c', 'd'])).toEqual(['c', 'd']);
     expect(newlySelected([], [])).toEqual([]);
+  });
+  it('a send is about every chipped element plus the live selection (review r1)', () => {
+    const chip = (id: string, board = 'b'): Pick<Attachment, 'kind' | 'text'> => ({ kind: 'about', text: `[Board element ${id} on ${board}: Image "Image"]` });
+    // The video: picture 1 chipped, then a click on picture 2 (selection [p2], two chips).
+    expect(sendIds([chip('p1'), chip('p2')], 'b', ['p2'])).toEqual(['p1', 'p2']);
+    // Selected but not chipped yet still counts; another board's chip and a non-element ref do not.
+    expect(sendIds([chip('p1'), chip('x', 'other'), { kind: 'about', text: 'a reply' }], 'b', ['p3'])).toEqual(['p1', 'p3']);
+    expect(sendIds([], 'b', [])).toEqual([]);
   });
   it('a second picture clicked adds its chip and takes none off (owner video 26 Nov)', () => {
     // Click picture 1, then picture 2: Excalidraw's selection goes [p1] -> [p2].

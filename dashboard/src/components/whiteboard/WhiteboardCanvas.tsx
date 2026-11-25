@@ -76,9 +76,9 @@ export interface WhiteboardCanvasApi {
   getElements: () => readonly OrderedExcalidrawElement[];
   /** {@link sceneSignature} of that list: equal means a save would write nothing new. */
   getSceneVersion: () => number;
-  /** The quick edit's scope (C3): the live selection grown by bound text and group members,
-   *  with this page's identities; null with nothing selected. */
-  quickScope: () => QuickScope | null;
+  /** The quick edit's scope (C3): these ids (else the live selection) grown by bound text and
+   *  group members, with this page's identities; null with nothing to scope. */
+  quickScope: (ids?: readonly string[]) => QuickScope | null;
   /** Every element id the scene holds now, tombstones included. */
   sceneIds: () => Set<string>;
   /** Select exactly these ids (an added drawing becomes the selection, Decision 8). */
@@ -360,9 +360,9 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       },
       getElements: () => api.getSceneElementsIncludingDeleted(),
       getSceneVersion: () => sceneSignature(api.getSceneElementsIncludingDeleted()),
-      quickScope: () => {
+      quickScope: (given) => {
         const sel = api.getAppState().selectedElementIds;
-        const ids = Object.keys(sel).filter((id) => sel[id]);
+        const ids = given ? [...given] : Object.keys(sel).filter((id) => sel[id]);
         return quickEditScope(api.getSceneElementsIncludingDeleted() as unknown as readonly ScopeElement[], ids);
       },
       sceneIds: () => new Set(api.getSceneElementsIncludingDeleted().map((e) => e.id)),

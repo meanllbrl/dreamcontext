@@ -286,8 +286,10 @@ describe('where the field sits (review r1/r2: one rule decides the painted box)'
   });
 
   it('what goes is read at send time (selection, area, files); the track knows a steered turn', () => {
-    expect(src).toMatch(/atts: fieldAttachments\(readScratch\(conv\)\.attachments\),/);
-    expect(src).toMatch(/scope: mode === 'quick' \? canvasApi\(\)\?\.quickScope\(\) \?\? null : null,/);
+    expect(src).toMatch(/const staged = readScratch\(conv\)\.attachments;[\s\S]*atts: fieldAttachments\(staged\),/);
+    // The scope and the Super's selection are every chipped element plus the live selection.
+    expect(src).toMatch(/const ids = sendIds\(staged, board, selection\?\.ids \?\? \[\]\);/);
+    expect(src).toMatch(/scope: mode === 'quick' \? api\?\.quickScope\(ids\) \?\? null : null,/);
     expect(src).toMatch(/startTrack\(msgRef\(text\), presenceRef\.current/);
   });
 });
@@ -555,7 +557,7 @@ describe('the quick edit\'s lines (criteria 5, 6, 10, 11)', () => {
     const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardSuperField.tsx', import.meta.url)), 'utf-8');
     expect(src).toMatch(/api\.applyRemoteElements\(written\);\s*const added = addedIds\(written, before\);\s*if \(added\.length\) api\.selectIds\(added\);/);
     // The save settles before the scope's identities are read.
-    expect(src.indexOf('await settleSave(() => saveRef.current, flush);', src.indexOf('const sendQuick'))).toBeLessThan(src.indexOf('canvasApi()?.quickScope()'));
+    expect(src.indexOf('await settleSave(() => saveRef.current, flush);', src.indexOf('const sendQuick'))).toBeLessThan(src.indexOf('api?.quickScope(ids)'));
   });
 
   it('every string the field shows exists in both languages', () => {
