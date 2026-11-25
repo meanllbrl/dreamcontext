@@ -343,7 +343,7 @@ describe('a line reads across the whole row; its chips sit in one small line und
 });
 
 describe('Today: one row per piece of work (owner 25 Nov, option A)', () => {
-  const line = (key: string, f?: string, live = true) => ({ key, kind: 'line', group: 'super', at: 1, live, row: { key, text: key, for: f } }) as never;
+  const line = (key: string, f?: string, live = true, over: Record<string, unknown> = {}) => ({ key, kind: 'line', group: 'super', at: 1, live, row: { key, text: key, section: 'now', for: f, ...over } }) as never;
   const groups = (over: Record<string, unknown[]>) => ({ earlier: [], waiting: [], super: [], mine: [], done: [], ...over }) as never;
 
   it('a line that names a running job owns it; the job is bound once', () => {
@@ -357,16 +357,28 @@ describe('Today: one row per piece of work (owner 25 Nov, option A)', () => {
     expect(r.bound.has('c3')).toBe(false);
   });
   it('the first line to claim a job keeps it; a line whose job is not running binds nothing', () => {
-    const r = G.bindJobs(groups({ waiting: [line('w', 'c1')], super: [line('s', 'c1'), line('g', 'gone')] }), [{ sid: 'c1' }]);
-    expect(r.agents.get('w')).toEqual(['c1']);
+    const r = G.bindJobs(groups({ earlier: [line('e', 'c1')], super: [line('s', 'c1'), line('g', 'gone')] }), [{ sid: 'c1' }]);
+    expect(r.agents.get('e')).toEqual(['c1']);
     expect(r.agents.has('s')).toBe(false);
     expect(r.agents.has('g')).toBe(false);
   });
   it('an archived line (not live) never claims a job', () => {
     expect(G.bindJobs(groups({ done: [line('d', 'c1', false)] }), [{ sid: 'c1' }]).bound.size).toBe(0);
   });
-  it('the most urgent state picks the section', () => {
-    expect(G.workSection(true)).toBe('waiting');
-    expect(G.workSection(false)).toBe('working');
+  it('his marks hold (end review r1): a Done, Waiting, his own or hand-moved line keeps its job out', () => {
+    const jobs = [{ sid: 'c1' }, { sid: 'c2' }, { sid: 'c3' }, { sid: 'c4' }];
+    const r = G.bindJobs(groups({
+      done: [line('d', 'c1', true, { section: 'done' })],
+      waiting: [line('w', 'c2', true, { section: 'waiting' })],
+      mine: [line('m', 'c3', true, { author: 'owner' })],
+      super: [line('h', 'c4', true, { byOwner: true })],
+    }), jobs);
+    expect(r.bound.size).toBe(0);
+  });
+  it('the notepad and the day model both carry a hand move', () => {
+    const today = G.localDay(NOW);
+    const g = G.todayGroups({ notepad: superNotepad({ queue: [], pad: [{ id: 'x', section: 'now', text: 'x', at: NOW - 1000, for: 'c1', by: 'owner' }], owed: [] } as never, look, NOW), unanswered: [], pad: [], now: NOW });
+    expect(g.super[0]?.row?.byOwner).toBe(true);
+    expect(today).toBe('2026-11-14');
   });
 });

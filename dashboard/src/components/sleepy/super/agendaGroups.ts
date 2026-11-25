@@ -59,6 +59,7 @@ const lineRow = (p: SuperPadItem): AgendaRow => ({
   ...(typeof p.bornAt === 'number' ? { bornAt: p.bornAt } : {}),
   ...(p.for ? { for: p.for } : {}),
   ...(p.section === 'done' && p.by === 'auto' ? { auto: true } : {}),
+  ...(p.by === 'owner' ? { byOwner: true as const } : {}),
   // Its thread in the Super chat (ajanda-filtre C5): Done and past-day lines press into it too.
   thread: threadKeyOf({ line: p })!,
 });
@@ -194,7 +195,9 @@ export interface WorkJob { sid: string; task?: string; asking?: boolean }
  * The Today column's one-row-per-piece-of-work rule (owner 25 Nov, option A): an agenda line tied
  * to a job (`for`) is the row's title, and the live agents of that work go under it. The agents
  * of a line are the job it names plus the jobs on the same task (two agents, one piece of work).
- * A job belongs to the first line (Waiting, earlier, Super, mine, Done) that claims it. Pure.
+ * Only a line whose place follows its job claims it: the Super's live Now line. A Done line, a
+ * Waiting line, his own line and a line he moved by hand keep their row and their section, as the
+ * server's settlePad keeps them (src/lib/super/pad.ts). The first such line claims a job. Pure.
  */
 export function bindJobs(groups: Record<AgendaGroup, AgendaEntry[]>, jobs: readonly WorkJob[]): { agents: Map<string, string[]>; bound: Set<string> } {
   const agents = new Map<string, string[]>();
@@ -202,7 +205,9 @@ export function bindJobs(groups: Record<AgendaGroup, AgendaEntry[]>, jobs: reado
   const bySid = new Map(jobs.map((j) => [j.sid, j]));
   for (const g of ['waiting', 'earlier', 'super', 'mine', 'done'] as const) {
     for (const e of groups[g]) {
-      const f = e.kind === 'line' && e.live ? e.row?.for : undefined;
+      const r = e.row;
+      const follows = e.kind === 'line' && e.live && r?.section === 'now' && r.author !== 'owner' && !r.byOwner;
+      const f = follows ? r?.for : undefined;
       const main = f ? bySid.get(f) : undefined;
       if (!main || bound.has(main.sid)) continue;
       const mine = jobs.filter((j) => !bound.has(j.sid) && (j.sid === main.sid || (!!main.task && j.task === main.task)));
@@ -212,9 +217,6 @@ export function bindJobs(groups: Record<AgendaGroup, AgendaEntry[]>, jobs: reado
   }
   return { agents, bound };
 }
-
-/** The section a line with live agents belongs to: the most urgent state wins (waiting > working). */
-export function workSection(asking: boolean): 'waiting' | 'working' { return asking ? 'waiting' : 'working'; }
 
 /** Medium's three counts are filters (local UI state): waiting, on it (every open line), done. */
 export type AgendaFilter = 'waiting' | 'onit' | 'done';

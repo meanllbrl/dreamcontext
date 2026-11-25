@@ -773,6 +773,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     const boundWorking = boundAll.filter((e) => !boundAsking.includes(e));
     const isBound = (e: AgendaEntry) => agents.has(e.key);
     const loose = jobs.filter((j) => !bound.has(j.sid));
+    const free = { earlier: groups.earlier.filter((e) => !isBound(e)), mine: groups.mine.filter((e) => !isBound(e)), done: groups.done.filter((e) => !isBound(e)) };
     const terms = working?.terms;
     const waitingRows = groups.waiting.filter((e) => e.kind !== 'owed' && !isBound(e));
     const upNext = [...groups.waiting.filter((e) => e.kind === 'owed'), ...groups.super.filter((e) => !isBound(e) && !(e.row?.for && jobBy.has(e.row.for)))];
@@ -832,11 +833,11 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
               {empty && <div className="super-agenda-empty">{t('super.agenda.emptyHint')}</div>}
               {shows('waiting') && counts.waiting > 0 && section('waiting', groupName('waiting'), counts.waiting, <>{withDetail(waitingRows)}{workRows(boundAsking)}{terms?.nWaiting ? terms.waiting : null}</>)}
               {shows('waiting') && undoLine}
-              {shows('rest') && groups.earlier.filter((e) => !isBound(e)).length > 0 && section('earlier', groupName('earlier'), groups.earlier.filter((e) => !isBound(e)).length, withDetail(groups.earlier.filter((e) => !isBound(e))))}
+              {shows('rest') && free.earlier.length > 0 && section('earlier', groupName('earlier'), free.earlier.length, withDetail(free.earlier))}
               {shows('working') && counts.working > 0 && section('working', tr(t, 'super.today.filter.working', 'Working'), counts.working, <>{workRows(boundWorking)}{working && loose.length > 0 && <TodayJobs jobs={loose} canOpen={working.canOpen} onOpen={working.onOpen} />}{terms?.nWorking ? terms.working : null}</>)}
               {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Up next'), upNext.length, withDetail(upNext))}
-              {shows('rest') && groups.mine.filter((e) => !isBound(e)).length > 0 && section('mine', groupName('mine'), groups.mine.filter((e) => !isBound(e)).length, withDetail(groups.mine.filter((e) => !isBound(e))))}
-              {shows('rest') && groups.done.filter((e) => !isBound(e)).length > 0 && section('done', tr(t, 'super.today.doneToday', 'Done today'), groups.done.filter((e) => !isBound(e)).length, withDetail(groups.done.filter((e) => !isBound(e))))}
+              {shows('rest') && free.mine.length > 0 && section('mine', groupName('mine'), free.mine.length, withDetail(free.mine))}
+              {shows('rest') && free.done.length > 0 && section('done', tr(t, 'super.today.doneToday', 'Done today'), free.done.length, withDetail(free.done))}
               {extra}
             </>
           )}
