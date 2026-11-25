@@ -150,6 +150,8 @@ export const MAX_TEXT_PICTURES = 10;
 export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text: string, pictures: boolean, deps: Pick<BlocksDeps, 'mediaRoots' | 'isGitIgnored'> = {}, sessionId: string | null = null): Promise<number> {
   const local = markdownImages(text).filter((i) => !i.web);
   const docSeen = new Set<string>();
+  // A PDF link `markdownImages` already returns as a link item goes through that path (one document, never two).
+  for (const i of local) docSeen.add(i.src);
   const docs = markdownFileLinks(text).filter((d) => (docSeen.has(d.src) ? false : (docSeen.add(d.src), true)));
   const root = hub.rootOf(ab);
   if (!local.length && !docs.length) return 0;
