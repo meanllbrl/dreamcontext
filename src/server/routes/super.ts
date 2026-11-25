@@ -12,7 +12,7 @@ import {
 import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
 import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receipts.js';
 import { JOB_RISKS, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
-import { childPolicy, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
+import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
 import { setCutChildResumer } from '../../lib/super/inbox.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
@@ -21,7 +21,7 @@ import { crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
 import {
   CONTAINER_KINDS, CONTAINER_SHAPES, imagesInPreviews, presentCards, groupPresentCards, CONTAINER_SIZES, MAX_ASK_OPTION, MAX_ASK_OPTIONS, MAX_BRIEF, MAX_CONTAINERS, MAX_FLOAT, MAX_OWNER_TEXT,
   MAX_LIVE_CHILDREN, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_PRESENT, MAX_READ_BYTES, SUPER_FRAME_CUE,
-  MAX_TITLE, MIN_GROUP_CARDS, MSG_REF_RE, SUPER_SLUG_RE, OWED_ID_RE, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, MAX_OPEN_REQUESTS, QUEUE_ID_RE, parseWorkOrigin, SESSION_ID_RE, SUPER_VERBS, TASK_SLUG_RE, TEAM_JOB_ID_RE, applyGroupOp, askLine, askSpecFromLegacy, askSummary, cleanAskOptions, cleanAskSpec, cleanGroupName,
+  MAX_TITLE, MIN_GROUP_CARDS, MSG_REF_RE, msgRef, SUPER_SLUG_RE, OWED_ID_RE, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, MAX_OPEN_REQUESTS, QUEUE_ID_RE, parseWorkOrigin, SESSION_ID_RE, SUPER_VERBS, TASK_SLUG_RE, TEAM_JOB_ID_RE, applyGroupOp, askLine, askSpecFromLegacy, askSummary, cleanAskOptions, cleanAskSpec, cleanGroupName,
   AGENDA_REF, MAX_PAD, PAD_ID_RE, PAD_SECTIONS, PAD_STATUSES, cleanPadText, nextPadId, atLeastSize, defaultShape, defaultSizeFor, dissolveGroups, floatCount, isMediaKind, isPageKind, leaveGroups, minSizeFor, viewWithout,
   MAX_ASK_PICTURES, MAX_ASK_READS, MAX_FILMSTRIP, PRESENT_LAYOUTS, isReadKind, applyOwnerViewFields, layoutFits, layoutRule, readOwnerViewFields, sameCardSet, type PresentLayout,
   PRESENT_ITEM_ID_RE, QUEUE_STEP_OPS, notePresentLayout, ownerQueueStep, withdrawPresent, type QueueStepOp,
@@ -1137,8 +1137,30 @@ function riskArg(b: Record<string, unknown>): { risk?: JobRisk } | { error: stri
   return typeof b.risk === 'string' && (JOB_RISKS as readonly string[]).includes(b.risk) ? { risk: b.risk as JobRisk } : { error: `--risk is one of ${JOB_RISKS.join(' | ')}` };
 }
 /** C10: his words a job's settings may rest on (S1: only what the server recorded). */
-function jobWords(ctx: JobContext | undefined, extra?: { words: string } | null): string[] {
-  return [ctx?.origin?.words, ...(ctx?.policy?.grants ?? []).map((g) => g.words), extra?.words].filter((w): w is string => !!w);
+function jobWords(ctx: JobContext | undefined, extra?: { words: string } | null, quoted?: { words: string } | null): string[] {
+  return [ctx?.origin?.words, ...(ctx?.policy?.grants ?? []).map((g) => g.words), extra?.words, quoted?.words].filter((w): w is string => !!w);
+}
+const OWNER_WORDS_UNVERIFIED = 'those words are not in his message of this turn, nor in a message of his you still owe an answer, nor typed in this chat: copy them exactly from his message, or drop the effort';
+/**
+ * `--owner-words "<quote>"`: his words, repeated by the Super, as the grant for an effort or model
+ * the plan refuses. They count only when they are his: inside this turn's message, inside a message
+ * of his the Super still owes an answer, or typed in this Super's chat (the owner-words ledger).
+ * Never trusted as given. No flag: `{}`.
+ */
+function ownerWordsArg(c: SuperCaller, b: Record<string, unknown>): { grant?: { ref: string; words: string; at: number }; error?: string } {
+  if (b.ownerWords === undefined || b.ownerWords === null || b.ownerWords === '') return {};
+  if (typeof b.ownerWords !== 'string') return { error: '--owner-words is his exact words, as text' };
+  const quote = b.ownerWords.replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (quote.length < 8) return { error: '--owner-words is his exact words, as text' };
+  // Only a quote that itself asks for the effort (or names Fable) can be the grant; any other piece of his message proves nothing.
+  if (!asksForEffort(quote) && !FABLE_WORD_RE.test(quote.toLowerCase())) return { error: '--owner-words must be the part of his message that asks for the higher effort (or names Fable)' };
+  const sid = c.state.session;
+  const entry = sid ? superOwnerMsgEntry(sid) : null;
+  const debts = (c.state.owed ?? []).filter((d) => d.kind === 'msg').map((d) => d.gist ?? '');
+  const found = (entry && quoteWithin(quote, entry.full)) || debts.some((g) => quoteWithin(quote, g))
+    || quoteTypedHere(quote, { keys: [c.who.sessionId, sid].filter((k): k is string => !!k) });
+  if (!found) return { error: 'owner_words_unverified' };
+  return { grant: { ref: msgRef(quote), words: quote, at: Date.now() } };
 }
 /** C10: his message of this turn (or the `--origin` one) as a possible grant. */
 function turnGrant(c: SuperCaller, ref: string | undefined): { ref: string; words: string; at: number } | null {
@@ -1171,13 +1193,18 @@ export function resolveJobContext(c: Pick<SuperCaller, 'state'>, ref: string | u
   const msgs = (c.state.owed ?? []).filter((d) => d.kind === 'msg');
   const debt = msgs.find((d) => d.ref === ref || (d.parts ?? []).includes(ref));
   let at: number | undefined; let words = ''; let own: string[] = [];
-  if (entry && (entry.ref === ref || entry.parts.includes(ref))) { at = entry.at; words = entry.words; own = entry.pictures; }
+  if (entry && (entry.ref === ref || entry.parts.includes(ref))) {
+    at = entry.at; words = entry.words; own = entry.pictures;
+    // The gist stops at 300 chars; an ask for depth or Fable that comes later in his message still counts.
+    const asked = entry.full.length > words.length ? askedWords(entry.full) : '';
+    if (asked && !quoteWithin(asked, words)) words = `${words} … ${asked}`;
+  }
   else if (debt) { at = debt.at; words = debt.gist; own = debt.pictures ?? []; }
   if (at === undefined) return undefined;
   const from = at - PICTURE_WINDOW_MS;
   const before = msgs.filter((d) => d !== debt && d.at >= from && d.at < at!).sort((x, y) => x.at - y.at).flatMap((d) => d.pictures ?? []);
   const pictures = [...new Set([...own, ...before])].slice(0, 8);
-  return { origin: { ref, at, words: words.slice(0, 300) }, pictures };
+  return { origin: { ref, at, words: words.slice(0, 480) }, pictures };
 }
 
 /** D8: copy his pictures into `tmp/super-prompts/<name>/ref/` (S3 checked again; never through a link). */
@@ -2535,10 +2562,12 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const rk = riskArg(b);
       if ('error' in rk) { refuse(res, 400, 'invalid_args', rk.error); return; }
       const trusted = fromRow ? !explicit : pred ? (!!pred.context?.policy && pred.context.policy.model === job.model && pred.context.policy.effort === (job.effort ?? pred.context.policy.effort)) || (!pred.context && !str(b.model) && !str(b.effort)) : false;
+      const ow = ownerWordsArg(c, b);
+      if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
       if (!trusted && !(fromRow && !fromRow.context && !explicit)) {
-        const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk ?? pred?.context?.policy?.risk, full: b.full === true || job.laneIntent === 'full' || (!!pred && childLaneFull(pred)), ...(pred ? { prior: childPrior(pred) } : {}) }, jobWords(context));
+        const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk ?? pred?.context?.policy?.risk, full: b.full === true || job.laneIntent === 'full' || (!!pred && childLaneFull(pred)), ownerAsked: !!ow.grant, ...(pred ? { prior: childPrior(pred) } : {}) }, jobWords(context, null, ow.grant));
         if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
-        if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null); }
+        if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, ow.grant ?? (context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null)); }
       }
       await delegateJob(c, res, root, job, fromRow, succeeds, note, origin.ref, childOrigin, outward, { context });
     } finally {
@@ -3197,9 +3226,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     let context = resolveJobContext(c, origin.ref);
     const rk = riskArg(b);
     if ('error' in rk) { refuse(res, 400, 'invalid_args', rk.error); return; }
-    const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk, full: b.full === true || job.laneIntent === 'full' }, jobWords(context));
+    const ow = ownerWordsArg(c, b);
+    if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
+    const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk, full: b.full === true || job.laneIntent === 'full', ownerAsked: !!ow.grant }, jobWords(context, null, ow.grant));
     if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
-    if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null); }
+    if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, ow.grant ?? (context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null)); }
     const kept = await keepInPool(root, job, { note, ...(named.grant ? { outward: named.grant } : {}), context }, c.superId);
     if ('error' in kept) { refuse(res, 409, 'pool_full', `the pool is full (at most ${MAX_POOL} jobs, ${MAX_POOL_BYTES / 1024} KB); the job was NOT kept`); return; }
     ok(res, { pooled: kept.id, reused: kept.reused });
@@ -3571,8 +3602,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!ch.adopted && (str(b.mode) || str(b.model) || str(b.effort))) {
       const rk = riskArg(b);
       if ('error' in rk) { refuse(res, 400, 'invalid_args', rk.error); return; }
-      const grant = turnGrant(c, originArg.ref);
-      const v = childPolicy({ tool: ch.tool, mode, model, effort, risk: rk.risk ?? ch.context?.policy?.risk, full: childLaneFull(ch), prior: childPrior(ch) }, jobWords(ch.context, grant),
+      const ow = ownerWordsArg(c, b);
+      if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
+      const grant = ow.grant ?? turnGrant(c, originArg.ref);
+      const v = childPolicy({ tool: ch.tool, mode, model, effort, risk: rk.risk ?? ch.context?.policy?.risk, full: childLaneFull(ch), ownerAsked: !!ow.grant, prior: childPrior(ch) }, jobWords(ch.context, grant),
         { lowerOnModeSwitch: !!str(b.mode) && !str(b.effort) && mode !== (ch.mode ?? 'basic'), modelKept: true });
       if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
       if (!v.skipped) { effort = v.effort; policyCtx = withPolicy(ch.context, v, grant); }
@@ -3698,9 +3731,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (originArg.error) { refuse(res, 400, 'invalid_args', originArg.error); return; }
       const rk = riskArg(b);
       if ('error' in rk) { refuse(res, 400, 'invalid_args', rk.error); return; }
-      const grant = turnGrant(c, originArg.ref);
+      const ow = ownerWordsArg(c, b);
+      if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
+      const grant = ow.grant ?? turnGrant(c, originArg.ref);
       const nextMode = mode ?? ch.mode ?? 'basic';
-      const v = childPolicy({ tool: ch.tool, mode: nextMode, model: model ?? ch.model, effort: effort ?? ch.effort, risk: rk.risk ?? ch.context?.policy?.risk, full: b.full === true || childLaneFull(ch), prior: childPrior(ch) },
+      const v = childPolicy({ tool: ch.tool, mode: nextMode, model: model ?? ch.model, effort: effort ?? ch.effort, risk: rk.risk ?? ch.context?.policy?.risk, full: b.full === true || childLaneFull(ch), ownerAsked: !!ow.grant, prior: childPrior(ch) },
         jobWords(ch.context, grant), { lowerOnModeSwitch: !!mode && !effort && nextMode !== (ch.mode ?? 'basic'), modelKept: true });
       if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
       if (!v.skipped) {

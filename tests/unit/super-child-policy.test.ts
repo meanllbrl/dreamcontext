@@ -39,7 +39,7 @@ import { emptySuperState, msgRef } from '../../src/lib/super/types.js';
 import { _resetSuperInbox, markSuperEventTurn, noteSuperOwnerMsg } from '../../src/lib/super/inbox.js';
 import { handleSuperVerb } from '../../src/server/routes/super.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
-import { childPolicy, MODEL_REQUIRED_LINE } from '../../src/lib/model-facts.js';
+import { askedWords, childPolicy, MODEL_REQUIRED_LINE, quoteWithin } from '../../src/lib/model-facts.js';
 
 describe('childPolicy (pure)', () => {
   it('a Claude child with no model is refused with the table', () => {
@@ -120,7 +120,42 @@ beforeEach(() => {
 });
 afterEach(() => { markSuperEventTurn(SUPER, false); rmSync(dir, { recursive: true, force: true }); });
 
+describe('his words as the grant (pure)', () => {
+  it('askedWords finds an ask the 300-char gist cuts off, and nothing in a plain message', () => {
+    const long = `${'orbit ödeme ekranı hakkında uzun bir açıklama. '.repeat(10)}Opus xhigh kullanabilirsin bunun için.`;
+    expect(askedWords(long)).toContain('xhigh kullanabilirsin');
+    expect(askedWords('orbit ödeme ekranını düzelt')).toBe('');
+  });
+  it('quoteWithin folds case, Turkish letters and spacing, and refuses a tiny quote', () => {
+    expect(quoteWithin('KULLANABİLİRSİN  bunun için', 'opus xhigh kullanabilirsin bunun için')).toBe(true);
+    expect(quoteWithin('başka söz', 'opus xhigh kullanabilirsin')).toBe(false);
+    expect(quoteWithin('ab', 'ab cd')).toBe(false);
+  });
+});
+
 describe('the verbs apply it (criterion 14)', () => {
+  it('an ask for xhigh that comes after the 300-char gist still allows the effort', async () => {
+    const words = `${'orbit ödeme ekranı hakkında uzun bir açıklama. '.repeat(10)}Opus xhigh kullanabilirsin bunun için.`;
+    markSuperEventTurn(SUPER, false);
+    noteSuperOwnerMsg(SUPER, msgRef(words), { words });
+    const r = await verb('delegate', { ...job, model: 'opus', effort: 'xhigh' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect((await readSuperState(root)).children['child-1'].context?.policy).toMatchObject({ allowedBy: 'words', effort: 'xhigh' });
+  });
+
+  it('--owner-words: verified against his message, refused when it is not his', async () => {
+    const words = 'orbit için tam güç ver, sonuna kadar zorla';
+    markSuperEventTurn(SUPER, false);
+    noteSuperOwnerMsg(SUPER, msgRef(words), { words });
+    expect((await verb('delegate', { ...job, model: 'opus', effort: 'xhigh' })).json.error).toBe('effort_refused');
+    const fake = await verb('delegate', { ...job, model: 'opus', effort: 'xhigh', ownerWords: 'xhigh kullan dedi' });
+    expect(fake.json.error).toBe('owner_words_unverified');
+    const harmless = await verb('delegate', { ...job, model: 'opus', effort: 'xhigh', ownerWords: 'orbit için' });
+    expect(harmless.json.error).toBe('invalid_args');
+    const ok = await verb('delegate', { ...job, model: 'opus', effort: 'xhigh', ownerWords: 'Tam güç ver' });
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect((await readSuperState(root)).children['child-1'].context?.policy).toMatchObject({ effort: 'xhigh', allowedBy: 'words', grants: [{ words: 'Tam güç ver' }] });
+  });
   it('delegate and pool add: no model refused, a high develop needs --risk, which the record keeps', async () => {
     markSuperEventTurn(SUPER, false);
     noteSuperOwnerMsg(SUPER, msgRef('orbit ödeme ekranını düzelt'), { words: 'orbit ödeme ekranını düzelt' });
