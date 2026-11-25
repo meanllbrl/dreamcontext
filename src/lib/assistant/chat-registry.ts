@@ -323,7 +323,13 @@ export const CARD_OVERFLOW_TEXT = (w: Pick<OwnerWait, 'kind' | 'id'>): string =>
   `[server] Your ${w.kind} card "${w.id}" is not tracked: the owner already has ${MAX_OWNER_WAITS} open cards from you. Wait until one of them is done, then post it again.`;
 
 /** A call that removes things: its safety stop always goes to the owner. */
-const SAFETY_REMOVAL_RE = /\b(rm|rmdir|unlink|shred|trash)\b|-delete\b/;
+const SAFETY_REMOVAL_RE = /\b(rm|rmdir|unlink|shred|trash|rimraf|truncate|mkfs|dd|chmod|chown|sudo)\b|-delete\b|git\s+(clean|reset|checkout|push)|rmtree|rmSync|unlinkSync|os\.remove|\.claude|\.git\b|\.ssh|\.(bash|zsh)rc|settings/;
+/** The shell constructs a stop of the syntax kind is about (the field case: `mapfile`, `$(cat …)`,
+ *  `${arr[@]}`). Only such a Bash call is rewritten without the owner. */
+const SAFETY_SYNTAX_RE = /\$\(|`|<\(|<<|\bmapfile\b|\breadarray\b|\$\{[^}]*\[[@*]\]/;
+function safetyRewritable(tool: string, text: string, pd: Record<string, unknown> | null): boolean {
+  return tool === 'Bash' && !str(pd?.circuit_breaker) && !str(pd?.circuitBreaker) && SAFETY_SYNTAX_RE.test(text) && !SAFETY_REMOVAL_RE.test(text);
+}
 
 /** The turn a live agent reads when a built-in safety check stopped its call: no owner involved. */
 export function safetyRewriteText(tool: string, input: string): string {
@@ -1456,12 +1462,20 @@ function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string
       // A built-in safety check no Allow can lift: the owner's only answer would be "rewrite it",
       // so there is no card (owner 2026-11-25). The live agent is told to rewrite it and goes on.
       // The same call stopped again, or no live process to tell: the wait stays, as before.
-      // Never for a removal (the owner sees those), nor for a turn he stopped.
+      // Only a Bash call stopped for its shell syntax; every edit, removal, protected path or
+      // circuit-breaker stop keeps the owner's card, as does a turn he stopped.
       const text = typeof input === 'string' ? input : JSON.stringify(input ?? '');
-      if (source === 'safety' && !interrupted && !SAFETY_REMOVAL_RE.test(text) && !(e.safetyRewritten ?? []).includes(wid) && crewHandles.has(e.sessionId)) {
+      if (source === 'safety' && !interrupted && safetyRewritable(tool, text, pd) && !(e.safetyRewritten ?? []).includes(wid) && crewHandles.has(e.sessionId)) {
         e.safetyRewritten = [...(e.safetyRewritten ?? []), wid].slice(-MAX_ANSWERED);
         const w = refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) });
-        tellSafetyRewrite(e.sessionId, tool, text, () => { if (entries.get(e.sessionId) === e) setOwnerWaits(e, [...(e.ownerWaits ?? []), w]); });
+        tellSafetyRewrite(e.sessionId, tool, text, () => {
+          if (entries.get(e.sessionId) !== e) return;
+          // The same bookkeeping as a wait born at the result.
+          const k = new Set([waitKey(w)]);
+          if (e.ownerAnswered) e.ownerAnswered = e.ownerAnswered.filter((x) => !k.has(x));
+          forgetAllowed(e, k);
+          setOwnerWaits(e, [...(e.ownerWaits ?? []).filter((x) => !k.has(waitKey(x))), w]);
+        });
         continue;
       }
       fresh.push(refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) }));

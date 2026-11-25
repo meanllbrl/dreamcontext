@@ -426,3 +426,23 @@ describe('safety stop: the owner still sees removals, interrupted turns and unse
     expect(waitsOf(sid)).toHaveLength(1);
   });
 });
+
+describe('safety stop: only a Bash syntax stop is rewritten without the owner', () => {
+  it('an Edit of a protected path, a python rmtree and a circuit breaker keep the card', async () => {
+    for (const [tool, input, meta] of [
+      ['Edit', '.claude/settings.json', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'python3 -c "import shutil; shutil.rmtree(x)"; echo $(pwd)', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'echo $(cat a)', { source: 'config', reason_type: 'safetyCheck', circuit_breaker: 'dangerousRemoval' }],
+    ] as const) {
+      const { h, sid } = open();
+      const sent: string[] = [];
+      registerCrewHandle(sid, { sendServerTurn: (t: string) => { sent.push(t); return true; } });
+      const id = 'x1';
+      const c: Frame = tool === 'Bash' ? call(id, input) : { type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: tool, input: { file_path: input } }] } };
+      for (const f of [c, rejected(id, meta, undefined, 'denied by a built-in Claude Code safety check'), result]) h.observe(f);
+      await new Promise((r) => setTimeout(r, 5));
+      expect(sent).toEqual([]);
+      expect(waitsOf(sid)).toHaveLength(1);
+    }
+  });
+});
