@@ -138,7 +138,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   remote?: boolean;
   /** The Today column (size `column`): the running jobs' rows, drawn as the Working section; a
    *  Super line about one of them (`for`) is that row, never listed twice. */
-  working?: { node: ReactNode; count: number; sids: ReadonlySet<string> };
+  working?: { node: ReactNode; count: number; sids: ReadonlySet<string>; waiting?: { node: ReactNode; count: number } };
 }) {
   const { t, locale } = useI18n();
   const size: AgendaSize = sizeProp ?? (variant === 'tile' ? (wide ? 'medium' : 'small') : 'full');
@@ -762,7 +762,10 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     // "waiting on you" (round 4 diagnosis: 3 of 6 there were his own messages).
     const waitingRows = groups.waiting.filter((e) => e.kind !== 'owed');
     const upNext = [...groups.waiting.filter((e) => e.kind === 'owed'), ...groups.super.filter((e) => !(e.row?.for && sids?.has(e.row.for)))];
-    const counts = { waiting: waitingRows.length, working: working?.count ?? 0 };
+    // A running piece of work waiting on his answer (a terminal asking) sits with what waits on
+    // him, counted once there and not under Working.
+    const waitingLive = working?.waiting;
+    const counts = { waiting: waitingRows.length + (waitingLive?.count ?? 0), working: working?.count ?? 0 };
     const shows = (f: 'waiting' | 'working' | 'rest') => colFilter === 'all' || colFilter === f;
     const withDetail = (rows: AgendaEntry[]) => order(rows).map((e) => (
       <Fragment key={e.key}>
@@ -790,7 +793,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       </div>
     );
     const browsing = !!past || !!results;
-    const empty = !browsing && TODAY_GROUPS.every((g) => groups[g].length === 0) && counts.working === 0;
+    const empty = !browsing && TODAY_GROUPS.every((g) => groups[g].length === 0) && counts.working === 0 && (waitingLive?.count ?? 0) === 0;
     return (
       <div className="super-agenda today-col" {...common}>
         <div className="today-head" data-find={findOn}>
@@ -813,7 +816,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           {browsing ? lines(true) : (
             <>
               {empty && <div className="super-agenda-empty">{t('super.agenda.emptyHint')}</div>}
-              {shows('waiting') && waitingRows.length > 0 && section('waiting', groupName('waiting'), waitingRows.length, withDetail(waitingRows))}
+              {shows('waiting') && counts.waiting > 0 && section('waiting', groupName('waiting'), counts.waiting, <>{withDetail(waitingRows)}{waitingLive?.count ? waitingLive.node : null}</>)}
               {shows('waiting') && undoLine}
               {shows('rest') && groups.earlier.length > 0 && section('earlier', groupName('earlier'), groups.earlier.length, withDetail(groups.earlier))}
               {shows('working') && counts.working > 0 && section('working', tr(t, 'super.today.filter.working', 'Working'), counts.working, working?.node)}

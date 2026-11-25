@@ -89,9 +89,12 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
   /** Bumped when a send to the super wrote nothing: a fresh card, answerable again. */
   const [attempt, setAttempt] = useState(0);
 
+  const { t } = useI18n();
   const own = childQuestionOf(item, child);
+  // The Super page draws the card flat (TodayColumn.css): its context line ends "· a decision from you".
+  const lead = { '--super-q-lead': JSON.stringify(`· ${t('super.today.decisionLead')}`) } as React.CSSProperties;
   const wrap = (card: React.ReactNode) => (
-    <div data-testid="super-question-card" data-state="open" data-item={item.id} data-kind={item.kind}>
+    <div data-testid="super-question-card" data-state="open" data-item={item.id} data-kind={item.kind} style={lead}>
       {card}
     </div>
   );

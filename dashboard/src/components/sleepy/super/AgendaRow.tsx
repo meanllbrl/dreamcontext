@@ -1,8 +1,11 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import type { PadStatus } from '../../../lib/superTypes';
 import type { AgendaEntry, HoverAction, RowActions } from './agendaGroups';
 import { highlightParts } from './agendaSearch';
+
+/** How long a touch holds the status circle before its five statuses open. */
+export const LONG_PRESS_MS = 500;
 
 /** A line's status as a 16px circle (owner 14 Nov: five statuses, the Günlük app's marks). */
 export function StatusGlyph({ status }: { status: PadStatus }) {
@@ -94,13 +97,19 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
   onPress?: () => void;
   /** The status circle (only when `actions.menu`). */
   onMenu?: (anchor: HTMLElement) => void;
-  /** The circle's right click (the Today column: a click ticks it Done, the five statuses stay here). */
+  /** The circle's right click, or a long press on a touch screen (the Today column: a click ticks
+   *  it Done, the five statuses stay here). */
   onMarkMenu?: (anchor: HTMLElement) => void;
   /** One hover action; absent handler = that action is not drawn. */
   onHover: Partial<Record<HoverAction, () => void>>;
   testId?: string;
 }) {
   const { t } = useI18n();
+  // A touch screen has no right click: holding the circle LONG_PRESS_MS opens the same five
+  // statuses, and the click that follows the hold does not tick it Done.
+  const press = useRef<{ timer: number | null; fired: boolean }>({ timer: null, fired: false });
+  const clearPress = () => { if (press.current.timer !== null) { window.clearTimeout(press.current.timer); press.current.timer = null; } };
+  useEffect(() => () => clearPress(), []);
   const r = entry.row;
   const status = r?.status;
   const hover = actions.hover.filter((a) => !!onHover[a]);
@@ -145,8 +154,22 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
             aria-haspopup="menu"
             aria-label={`${t('super.agenda.statusTitle')}: ${t(`super.agenda.status.${status}`)}`}
             title={t(`super.agenda.status.${status}`)}
-            onClick={(e) => onMenu(e.currentTarget)}
-            onContextMenu={onMarkMenu ? (e) => { e.preventDefault(); onMarkMenu(e.currentTarget); } : undefined}
+            onClick={(e) => {
+              if (press.current.fired) { press.current.fired = false; return; }
+              onMenu(e.currentTarget);
+            }}
+            onContextMenu={onMarkMenu ? (e) => { e.preventDefault(); if (press.current.timer !== null) press.current.fired = true; clearPress(); onMarkMenu(e.currentTarget); } : undefined}
+            onPointerDown={onMarkMenu ? (e) => {
+              press.current.fired = false;
+              if (e.pointerType === 'mouse') return;
+              const el = e.currentTarget;
+              clearPress();
+              press.current.fired = false;
+              press.current.timer = window.setTimeout(() => { press.current.timer = null; press.current.fired = true; onMarkMenu(el); }, LONG_PRESS_MS);
+            } : undefined}
+            onPointerUp={onMarkMenu ? clearPress : undefined}
+            onPointerLeave={onMarkMenu ? clearPress : undefined}
+            onPointerCancel={onMarkMenu ? clearPress : undefined}
           >
             <StatusGlyph status={status} />
           </button>

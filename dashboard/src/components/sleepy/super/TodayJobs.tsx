@@ -125,6 +125,9 @@ export function TodayJobs({ jobs, canOpen, onOpen }: {
   );
 }
 
+/** A terminal waiting on the owner's answer belongs to "Waiting on you", the rest to "Working". */
+export const terminalAsks = (term: TerminalRowItem) => term.status === 'asking';
+
 /**
  * The tabs a hand-over cannot adopt (terminals) on the page: on the stage they were the dock's
  * pills; here they are Working rows, so one waiting on the owner stays in sight and one click
