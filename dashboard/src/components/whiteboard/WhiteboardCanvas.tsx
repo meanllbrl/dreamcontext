@@ -1,5 +1,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { BoardComments } from './BoardComments';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import {
   CaptureUpdateAction, Excalidraw, getCommonBounds, getSceneVersion, newElementWith,
   reconcileElements, restoreElements,
@@ -167,6 +169,7 @@ const UI_OPTIONS = {
 export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, region, onRegion, quickBox, chipMarks, onEmpty }: WhiteboardCanvasProps) {
   const tx = useWbText();
   const theme = useDataTheme();
+  const phone = useIsMobile();
   const { bus, vault } = useVault();
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -487,14 +490,18 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   // "+ Add" stands at the end of Excalidraw's own toolbar (its island has no slot for one): a
   // node of ours appended to the toolbar's content row, found again whenever Excalidraw redraws it.
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
+  // The Comment tool (W3) stands just before "+ Add", in a node of its own.
+  const [commentSlot, setCommentSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return undefined;
     const slot = document.createElement('span');
     slot.className = 'wb-toolbar-add';
+    const cslot = document.createElement('span');
+    cslot.className = 'wb-toolbar-comment';
     const place = () => {
       const row = wrap.querySelector('.App-toolbar-content') ?? wrap.querySelector('.App-toolbar .Stack_horizontal');
-      if (row && slot.parentElement !== row) { row.appendChild(slot); setToolbarSlot(slot); }
+      if (row && slot.parentElement !== row) { row.appendChild(cslot); row.appendChild(slot); setToolbarSlot(slot); setCommentSlot(cslot); }
       // Excalidraw's undo/redo and zoom groups read as one capsule (bottom left).
       const foot = wrap.querySelector('.layer-ui__wrapper__footer-left');
       if (foot && !foot.hasAttribute('data-testid')) foot.setAttribute('data-testid', 'wb-zoom-capsule');
@@ -502,7 +509,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     place();
     const mo = new MutationObserver(place);
     mo.observe(wrap, { childList: true, subtree: true });
-    return () => { mo.disconnect(); slot.remove(); };
+    return () => { mo.disconnect(); slot.remove(); cslot.remove(); };
   }, []);
 
   useCanvasWrapEffects(wrapRef, apiRef);
@@ -568,6 +575,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           toolbarSlot,
         )}
         {view && markBoxes.map((m) => <ChipFrame key={m.id} mark={m} view={view} />)}
+        <BoardComments slug={boardSlug} api={readyApi} wrapRef={wrapRef} toolSlot={commentSlot} phone={phone} />
         {view && (quickBox || region) && (
           <RegionOutline
             box={(quickBox ?? region) as Region}

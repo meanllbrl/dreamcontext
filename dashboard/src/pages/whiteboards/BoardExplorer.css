@@ -221,6 +221,17 @@
 
 .wbx-badge--bad { color: var(--color-error-ink); }
 
+/* Open comments on the board (W3): the bubble and the count, in the accent. */
+.wbx-comments {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-accent-ink, var(--color-accent));
+  font-size: var(--font-size-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
 .wbx-twisty {
   display: grid;
   place-items: center;

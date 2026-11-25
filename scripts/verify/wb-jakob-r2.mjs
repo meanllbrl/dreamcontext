@@ -386,6 +386,170 @@ try {
       await context.close();
     }
   }
+  if (ONLY.has('M')) {
+    /** The flow step ids by their words (bound text, or a text lying inside the shape). */
+    const idsOf = (page, words) => page.evaluate((ws) => {
+      const api = window.__dcBoardApi;
+      if (!api) return null;
+      const els = api.getSceneElements();
+      const inside = (t, s) => t.x >= s.x && t.y >= s.y && t.x + t.width <= s.x + s.width + 1 && t.y + t.height <= s.y + s.height + 1;
+      return ws.map((txt) => {
+        const t = els.find((e) => e.type === 'text' && (e.originalText ?? e.text).trim() === txt);
+        if (!t) return null;
+        if (t.containerId) return t.containerId;
+        return els.find((e) => (e.type === 'rectangle' || e.type === 'ellipse' || e.type === 'diamond') && inside(t, e))?.id ?? null;
+      });
+    }, words);
+    const state = (page) => page.evaluate(() => ({
+      pins: document.querySelectorAll('[data-testid="wb-comment-pin"]').length,
+      openPins: document.querySelectorAll('[data-testid="wb-comment-pin"]:not([data-resolved])').length,
+      count: document.querySelector('[data-testid="wb-comment-count"]')?.textContent ?? '',
+      row: document.querySelector('[data-testid="wbx-comments"]')?.textContent?.trim() ?? '',
+      panel: !!document.querySelector('[data-testid="wb-comments-panel"]'),
+      rows: document.querySelectorAll('[data-testid="wb-comment-row"]').length,
+      thread: document.querySelector('[data-testid="wb-comment-thread"]')?.textContent ?? '',
+      draft: !!document.querySelector('[data-testid="wb-comment-draft"]'),
+      capture: !!document.querySelector('[data-testid="wb-comment-capture"]'),
+    }));
+    let seeded = false;
+    /** The phone shell (a finger, a small screen): the board by its page under More. */
+    const openPhone = async (theme) => {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      await setTheme(context, theme);
+      await markAnnouncementsSeen(context, app.base);
+      const page = await context.newPage();
+      page.on('pageerror', (e) => app.findings.push(`390 crash: ${String(e.message).slice(0, 200)}`));
+      await page.goto(`${app.base}/?vault=${BIG}#whiteboard=launch-plan`, { waitUntil: 'domcontentloaded' });
+      await page.getByTestId('ns-rail-more').waitFor({ timeout: 60_000 });
+      if (await page.getByTestId('ns-rail-whiteboards').count()) await page.getByTestId('ns-rail-whiteboards').click();
+      else { await page.getByTestId('ns-rail-more').click(); await page.getByTestId('ns-more-whiteboards').click(); }
+      await page.waitForSelector('.excalidraw', { timeout: 30_000 }).catch(() => {});
+      await page.waitForTimeout(1500);
+      return { context, page };
+    };
+    for (const [w, h, theme] of [[1440, 900, 'light'], [1440, 900, 'dark'], [390, 844, 'light'], [390, 844, 'dark']]) {
+      const t = theme === 'light' ? 'acik' : 'koyu';
+      const where = `M ${w} ${theme}`;
+      const { context, page } = w === 390 ? await openPhone(theme) : await open(w, h, theme);
+      const ids = await idsOf(page, ['Waitlist', 'Invite email', 'Risks']);
+      check(`${where}: the flow's elements are there`, Array.isArray(ids) && ids[0] && ids[1], JSON.stringify(ids));
+      if (!seeded && Array.isArray(ids)) {
+        seeded = true;
+        dc(['whiteboard', 'comments', 'add', 'launch-plan', 'Is Tuesday a hard date? Support cannot cover launch day.', '--element', ids[0], '--as', 'Elif'], P);
+        dc(['whiteboard', 'comments', 'reply', 'launch-plan', '1', 'Moving it to Wednesday, I will fix the arrow label.', '--as', 'Mehmet'], P);
+        dc(['whiteboard', 'comments', 'add', 'launch-plan', 'Add the invite-email subject line here before we send.', '--element', ids[1], '--as', 'Mehmet'], P);
+        dc(['whiteboard', 'comments', 'add', 'launch-plan', 'Risks card repeats the paywall point, merge them?', ...(ids[2] ? ['--element', ids[2]] : ['--x', '0', '--y', '0']), '--as', 'Super'], P);
+        dc(['whiteboard', 'comments', 'resolve', 'launch-plan', '3'], P);
+        const listed = dc(['whiteboard', 'comments', 'list', 'launch-plan', '--all', '--json'], P);
+        check('M CLI: three comments, one resolved, numbered', (() => { try { const r = JSON.parse(listed); return r.length === 3 && r.filter((c) => c.resolvedAt).length === 1 && r[0].n === 1 && r[0].replies.length === 1; } catch { return false; } })(), listed.slice(0, 200));
+      }
+      // The 2 s poll carries the comments rev: the pins come without a reload.
+      await page.waitForTimeout(3500);
+      let s = await state(page);
+      // The light pass adds one comment: later passes see four, three open.
+      const later = !(w === 1440 && theme === 'light');
+      const want = later ? { pins: 4, open: 3 } : { pins: 3, open: 2 };
+      if (w !== 390) check(`${where}: ${want.pins} pins, ${want.open} open`, s.pins === want.pins && s.openPins === want.open, JSON.stringify(s));
+      if (w === 390) {
+        // The phone opens where the board was left: the pins on screen may be fewer.
+        check(`${where}: pins on the board`, s.pins >= 1, JSON.stringify(s));
+        check(`${where}: the badge is there`, await page.getByTestId('wb-comment-badge').isVisible().catch(() => false));
+        await page.locator('[data-testid="wb-comment-pin"]:not([data-resolved])').first().click();
+        await page.waitForTimeout(500);
+        s = await state(page);
+        check(`${where}: a pin's thread opens as a sheet`, s.thread.length > 10 && !!(await page.locator('.wbc-sheet [data-testid="wb-comment-thread"]').count()), JSON.stringify(s));
+        await shot(page, `result-M-thread-${w}-${t}.png`);
+        await page.locator('.wbc-scrim').click({ position: { x: 20, y: 20 } });
+        await page.getByTestId('wb-comment-badge').click();
+        await page.waitForTimeout(400);
+        s = await state(page);
+        check(`${where}: the badge opens the list`, s.panel && s.rows >= 2, JSON.stringify(s));
+        await shot(page, `result-M-list-${w}-${t}.png`);
+        await context.close();
+        continue;
+      }
+      check(`${where}: the tool shows the open count`, s.count === String(want.open), JSON.stringify(s));
+      check(`${where}: the explorer row shows the open count`, s.row === String(want.open), JSON.stringify(s));
+      await page.getByTestId('wb-comment-tool').click();
+      await page.waitForTimeout(400);
+      s = await state(page);
+      check(`${where}: the tool opens the panel and the capture layer`, s.panel && s.capture && s.rows === want.open, JSON.stringify(s));
+      await shot(page, `result-M-panel-${t}.png`);
+      if (theme === 'dark') {
+        await page.locator('[data-testid="wb-comment-row"]').last().click();
+        await page.waitForTimeout(500);
+        await shot(page, `result-M-thread-${t}.png`);
+        await context.close();
+        continue;
+      }
+      // A click on empty board: a pin and the box; Enter posts.
+      const canvas = await page.locator('.wbp-canvas').boundingBox();
+      await page.mouse.click(canvas.x + canvas.width * 0.45, canvas.y + canvas.height * 0.72);
+      await page.waitForTimeout(300);
+      s = await state(page);
+      check(`${where}: a click leaves a box`, s.draft, JSON.stringify(s));
+      await page.keyboard.type('Can we show the date on the arrow here, not only the label?');
+      await shot(page, `result-M-draft-${t}.png`);
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(800);
+      s = await state(page);
+      check(`${where}: Enter posts: four pins, three open`, s.pins === 4 && s.openPins === 3 && !s.draft && s.count === '3', JSON.stringify(s));
+      // Esc steps out of the tool and the panel.
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+      s = await state(page);
+      check(`${where}: Esc leaves the tool and the panel`, !s.capture && !s.panel, JSON.stringify(s));
+      // A pin opens its thread; a reply lands.
+      await page.locator('[data-testid="wb-comment-pin"]').first().click();
+      await page.waitForTimeout(400);
+      await page.getByTestId('wb-comment-reply').fill('Done, see the new label.');
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(800);
+      s = await state(page);
+      check(`${where}: the thread shows the reply`, /Wednesday/.test(s.thread) && /new label/.test(s.thread), s.thread.slice(0, 200));
+      await shot(page, `result-M-thread-${t}.png`);
+      // Resolve: the pin greys, the open count drops.
+      await page.getByTestId('wb-comment-resolve').click();
+      await page.waitForTimeout(800);
+      s = await state(page);
+      check(`${where}: resolve greys the pin and drops the count`, s.openPins === 2 && s.count === '2', JSON.stringify(s));
+      // The pin rides on its element.
+      const before = await page.locator('[data-testid="wb-comment-pin"]').nth(1).boundingBox();
+      await page.evaluate((id) => {
+        const api = window.__dcBoardApi;
+        api.updateScene({ elements: api.getSceneElementsIncludingDeleted().map((e) => (e.id === id ? { ...e, x: e.x + 120, version: e.version + 1, versionNonce: e.versionNonce + 1 } : e)) });
+      }, ids[1]);
+      await page.waitForTimeout(400);
+      const after = await page.locator('[data-testid="wb-comment-pin"]').nth(1).boundingBox();
+      const zoom = await page.evaluate(() => window.__dcBoardApi.getAppState().zoom.value);
+      check(`${where}: the pin follows its element`, !!before && !!after && Math.abs(after.x - before.x - 120 * zoom) < 2, JSON.stringify({ before, after, zoom }));
+      await page.evaluate((id) => {
+        const api = window.__dcBoardApi;
+        api.updateScene({ elements: api.getSceneElementsIncludingDeleted().map((e) => (e.id === id ? { ...e, x: e.x - 120, version: e.version + 1, versionNonce: e.versionNonce + 1 } : e)) });
+      }, ids[1]);
+      // Resolved tab, Reopen, the show toggle.
+      await page.getByTestId('wb-comment-tool').click();
+      await page.getByTestId('wb-comments-tab-resolved').click();
+      await page.waitForTimeout(300);
+      s = await state(page);
+      check(`${where}: Resolved lists two`, s.rows === 2, JSON.stringify(s));
+      await shot(page, `result-M-resolved-${t}.png`);
+      await page.locator('[data-testid="wb-comment-row"]').first().click();
+      await page.waitForTimeout(400);
+      await page.getByTestId('wb-comment-reopen').click();
+      await page.waitForTimeout(800);
+      s = await state(page);
+      check(`${where}: Reopen brings the pin back`, s.openPins === 3, JSON.stringify(s));
+      await page.getByTestId('wb-comments-show').click();
+      await page.waitForTimeout(300);
+      s = await state(page);
+      check(`${where}: the toggle hides the pins`, s.pins === 0, JSON.stringify(s));
+      await page.getByTestId('wb-comments-show').click();
+      // The board's own bytes never changed for a comment: the save state stays quiet.
+      check(`${where}: no save error`, !(await page.locator('.wbp-banner--action').count()));
+      await context.close();
+    }
+  }
 } catch (err) {
   app.findings.push(`run: ${String(err?.stack ?? err).slice(0, 400)}`);
 } finally {

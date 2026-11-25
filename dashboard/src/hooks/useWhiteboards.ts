@@ -10,6 +10,7 @@ import { adoptBoardCards } from '../components/whiteboard/boardAgentScratch';
 import { agentCardsOf } from '../components/whiteboard/agentCards';
 import { sceneSignature } from '../components/whiteboard/sceneSync';
 import { boardIsGone, listIsStale } from './whiteboardListSync';
+import { noteCommentsRev } from './useBoardComments';
 import {
   POLL_INTERVAL_MS, WhiteboardSaveLoop, fitWhenReady, reasonOf, type SaveState, type SceneResponse,
 } from './whiteboardSaveLoop';
@@ -26,6 +27,8 @@ export interface WhiteboardSummary {
   corrupt?: string;
   /** The explorer group (frontmatter `group`); absent = Ungrouped. */
   group?: string;
+  /** Open comments on the board (absent = none): the explorer row's badge. */
+  comments?: number;
 }
 
 interface WhiteboardDoc {
@@ -454,7 +457,9 @@ export function useWhiteboardEditor(slug: string) {
         return api.put<{ rev: string; elements?: unknown[] }>(url, { elements: out });
       },
       getRev: async () => {
-        const res = await api.get<{ rev: string; boards?: string[] }>(`${url}/rev`);
+        const res = await api.get<{ rev: string; boards?: string[]; commentsRev?: string }>(`${url}/rev`);
+        // Comments changed elsewhere (the CLI, an agent, a teammate): the pins follow.
+        noteCommentsRev(qc, slug, res.commentsRev);
         // A board deleted or made elsewhere: the list (tabs, All boards, explorer) follows now,
         // not at its next slow refresh (whiteboardListSync.ts).
         if (listIsStale(qc.getQueryData<WhiteboardSummary[]>(LIST_KEY), res.boards)) {

@@ -1,0 +1,75 @@
+import { useCallback } from 'react';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useApi } from '../context/VaultContext';
+
+/**
+ * A board's comments (whiteboard Tur 2 §R2), stored beside the board in `<slug>.comments.json`.
+ * Read once on open, then again whenever the open board's 2 s rev poll reports a new comments
+ * rev (another window, the CLI, an agent, a teammate's sync): {@link noteCommentsRev}.
+ */
+export interface CommentReply {
+  id: string;
+  author: string;
+  by: 'owner' | 'agent';
+  at: string;
+  text: string;
+}
+
+export interface BoardComment {
+  id: string;
+  author: string;
+  by: 'owner' | 'agent';
+  at: string;
+  x: number;
+  y: number;
+  elementId?: string;
+  ox?: number;
+  oy?: number;
+  text: string;
+  resolvedAt?: string;
+  replies: CommentReply[];
+}
+
+interface CommentsDoc { comments: BoardComment[]; rev: string }
+
+export const commentsKey = (slug: string) => ['whiteboards', 'comments', slug] as const;
+const commentsPath = (slug: string) => `/whiteboards/${encodeURIComponent(slug)}/comments`;
+
+/** The rev poll saw this comments rev: re-read when it is not the one held. */
+export function noteCommentsRev(qc: QueryClient, slug: string, rev: string | undefined): void {
+  if (typeof rev !== 'string') return;
+  const held = qc.getQueryData<CommentsDoc>(commentsKey(slug));
+  if (held && held.rev !== rev) void qc.invalidateQueries({ queryKey: commentsKey(slug), exact: true });
+}
+
+export type CommentAction = 'reply' | 'resolve' | 'reopen' | 'delete';
+
+export function useBoardComments(slug: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: commentsKey(slug),
+    queryFn: () => api.get<CommentsDoc>(commentsPath(slug)),
+    staleTime: Infinity,
+  });
+  const settle = useCallback(() => {
+    void qc.invalidateQueries({ queryKey: commentsKey(slug), exact: true });
+    // The explorer row's open count.
+    void qc.invalidateQueries({ queryKey: ['whiteboards'], exact: true });
+  }, [qc, slug]);
+  const add = useCallback(async (input: { text: string; x: number; y: number; elementId?: string; ox?: number; oy?: number }) => {
+    try {
+      return (await api.post<{ comment: BoardComment }>(commentsPath(slug), input)).comment;
+    } finally {
+      settle();
+    }
+  }, [api, slug, settle]);
+  const act = useCallback(async (id: string, action: CommentAction, text?: string) => {
+    try {
+      await api.post(`${commentsPath(slug)}/${encodeURIComponent(id)}`, text === undefined ? { action } : { action, text });
+    } finally {
+      settle();
+    }
+  }, [api, slug, settle]);
+  return { comments: query.data?.comments ?? [], loaded: query.isSuccess, add, act };
+}

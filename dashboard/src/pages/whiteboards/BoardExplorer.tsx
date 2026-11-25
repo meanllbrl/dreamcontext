@@ -592,6 +592,12 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
         >
           <BoardGlyph />
           <span className="wbx-name">{b.name || b.slug}</span>
+          {(b.comments ?? 0) > 0 && (
+            <span className="wbx-comments" data-testid="wbx-comments" title={t('whiteboard.comments.openCount').replace('{n}', String(b.comments))}>
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" /></svg>
+              {b.comments}
+            </span>
+          )}
           {isDefaultBoard(b.slug) && where !== 'recent' && <span className="wbx-badge">{t('whiteboard.switcher.default')}</span>}
           {b.corrupt && <span className="wbx-badge wbx-badge--bad">{t('whiteboard.page.corruptBadge')}</span>}
         </button>
