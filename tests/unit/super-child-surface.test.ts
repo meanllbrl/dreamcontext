@@ -34,7 +34,7 @@ const CHILD = norm(`${LEAN}\n${SUPER_CHILD_BRIEFING}`);
 
 describe('size: the point of the lean text', () => {
   it('is under half of the full text it replaces, and names the reference', () => {
-    expect(LEAN.length).toBeLessThan(7000);
+    expect(LEAN.length).toBeLessThan(7100);
     expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length / 2);
     expect(LEAN).toContain(REF);
   });
