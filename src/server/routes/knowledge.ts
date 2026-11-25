@@ -1,12 +1,24 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, basename, extname } from 'node:path';
 import { buildKnowledgeIndex } from '../../lib/knowledge-index.js';
-import { readFrontmatter, updateFrontmatterFields } from '../../lib/frontmatter.js';
+import { readFrontmatter } from '../../lib/frontmatter.js';
 import { parseJsonBody, sendJson, sendError } from '../middleware.js';
 import { safeChildPath } from '../safe-path.js';
-import { recordDashboardChange, buildFieldSummary } from '../change-tracker.js';
-import type { FieldChange } from '../change-tracker.js';
+import { recordDashboardChange, recordKnowledgeEdit, buildFieldSummary } from '../change-tracker.js';
+import type { FieldChange, FieldValue } from '../change-tracker.js';
+import { readCappedBody } from '../capped-body.js';
+import { KnowledgePathError, isDiagramPage, knowledgeDir, resolveExistingPage, resolveFolder } from '../../lib/knowledge-paths.js';
+import {
+  KnowledgeWriteError, MAX_PAGE_BODY_BYTES, createKnowledgePage, headData, listKnowledgeTrash,
+  parseFrontmatterUpdate, patchKnowledgeFrontmatter, readPageState, rememberBody, restoreKnowledgeTrash,
+  saveKnowledgeBody, splitPage as splitHead, trashKnowledgePage, withPageLock, writeFileThroughGate, type PageState,
+} from '../../lib/knowledge-write.js';
+import { moveKnowledgeFile } from '../../lib/knowledge-move.js';
+import { migrateKnowledgeAccessKey } from '../../cli/commands/sleep.js';
+import { whiteboardSlugs, readWhiteboard, boardName } from '../../lib/whiteboards/store.js';
+import { widgetPayloadOf } from '../../lib/whiteboards/widgets.js';
+import fg from '../../lib/glob.js';
 
 function getKnowledgeDir(contextRoot: string): string {
   return join(contextRoot, 'knowledge');
@@ -156,33 +168,15 @@ export async function handleKnowledgeGet(
   contextRoot: string,
 ): Promise<void> {
   const { slug } = params;
-  const filePath = safeChildPath(getKnowledgeDir(contextRoot), `${slug}.md`);
-  if (!filePath) { sendError(res, 400, 'invalid_path', `Invalid knowledge slug: ${slug}`); return; }
-
-  if (!existsSync(filePath)) {
-    sendError(res, 404, 'not_found', `Knowledge file not found: ${slug}`);
-    return;
+  try {
+    const state = readPageState(contextRoot, slug);
+    rememberBody(state.page.real, state.rev, state.body);
+    // Invariant: `content` stays the RAW body (frontmatter stripped, scene JSON intact) for the
+    // Excalidraw renderer; `body` is the byte-exact split the editor saves against.
+    sendJson(res, 200, { entry: entryOf(slug, state) });
+  } catch (e) {
+    sendKnowledgeError(res, e);
   }
-
-  // Invariant: detail route returns RAW body (frontmatter stripped, scene JSON
-  // intact). The ExcalidrawPreview renderer (dashboard) needs the full Drawing
-  // block to parse the scene. Memory extraction (extracted text, not JSON)
-  // happens only in knowledge-index.ts (entry.content) and recall.ts (body).
-  const { data, content } = readFrontmatter<Record<string, unknown>>(filePath);
-  sendJson(res, 200, {
-    entry: {
-      slug,
-      name: data.name ?? slug,
-      description: data.description ?? '',
-      tags: Array.isArray(data.tags) ? data.tags : [],
-      date: data.date ?? '',
-      pinned: data.pinned === true,
-      content,
-      // mtime lets the dashboard compare the rendered version against the polled
-      // list and live-refetch this doc only when its file actually changed.
-      mtime: statSync(filePath).mtimeMs,
-    },
-  });
 }
 
 /**
@@ -255,9 +249,14 @@ export async function handleKnowledgeAssets(
   contextRoot: string,
 ): Promise<void> {
   const { slug } = params;
-  const filePath = safeChildPath(getKnowledgeDir(contextRoot), `${slug}.md`);
-  if (!filePath) { sendError(res, 400, 'invalid_path', `Invalid knowledge slug: ${slug}`); return; }
-  if (!existsSync(filePath)) { sendError(res, 404, 'not_found', `Knowledge file not found: ${slug}`); return; }
+  // C1: the page through the one path rule (no symlink anywhere on the way, realpath inside).
+  let filePath: string;
+  try {
+    filePath = resolveExistingPage(contextRoot, slug).abs;
+  } catch (e) {
+    sendKnowledgeError(res, e);
+    return;
+  }
 
   const { content } = readFrontmatter<Record<string, unknown>>(filePath);
 
@@ -281,8 +280,59 @@ export async function handleKnowledgeAssets(
   sendJson(res, 200, { files });
 }
 
+/** A page response: today's fields plus `rev` and the byte-exact `body`. */
+function entryOf(slug: string, state: PageState & { page: { abs: string } }) {
+  const data = headData(state.head);
+  const { content } = readFrontmatter<Record<string, unknown>>(state.page.abs);
+  return {
+    slug,
+    name: typeof data.name === 'string' && data.name ? data.name : slug,
+    description: typeof data.description === 'string' ? data.description : '',
+    tags: Array.isArray(data.tags) ? data.tags.filter((t) => typeof t === 'string') : [],
+    date: data.date instanceof Date ? data.date.toISOString().slice(0, 10) : (data.date ?? ''),
+    pinned: data.pinned === true,
+    type: typeof data.type === 'string' ? data.type : undefined,
+    status: typeof data.status === 'string' ? data.status : undefined,
+    content,
+    body: state.body,
+    rev: state.rev,
+    readOnly: isDiagramPage(slug, state.body),
+    mtime: statSync(state.page.abs).mtimeMs,
+  };
+}
+
+/** One error mapping for every knowledge write route. */
+function sendKnowledgeError(res: ServerResponse, e: unknown): void {
+  if (e instanceof KnowledgePathError) {
+    if (e.code === 'not_found') { sendError(res, 404, 'not_found', e.message); return; }
+    sendError(res, 400, 'invalid_path', e.message);
+    return;
+  }
+  if (e instanceof KnowledgeWriteError) {
+    const status = e.code === 'invalid_body' ? 400 : e.code === 'not_found' ? 404 : 409;
+    sendJson(res, status, { error: e.code, message: e.message, ...e.extra });
+    return;
+  }
+  throw e;
+}
+
+/** Read a JSON request body through the shared capped reader (413 `too_large`). */
+async function readJson(req: IncomingMessage, res: ServerResponse, cap: number): Promise<Record<string, unknown> | null> {
+  const raw = await readCappedBody(req, cap, () => sendError(res, 413, 'too_large', 'Too large to save here.'));
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw.toString('utf-8') || '{}');
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch { /* fall through */ }
+  sendError(res, 400, 'invalid_body', 'Request body must be a JSON object.');
+  return null;
+}
+
+const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
+
 /**
- * PATCH /api/knowledge/:slug - Update knowledge file (e.g., pin/unpin)
+ * PATCH /api/knowledge/*slug - frontmatter: `{ pinned?, name?, description?, tags? }` (C4).
+ * Goes through the page-write gate; the body bytes never change.
  */
 export async function handleKnowledgeUpdate(
   req: IncomingMessage,
@@ -291,61 +341,279 @@ export async function handleKnowledgeUpdate(
   contextRoot: string,
 ): Promise<void> {
   const { slug } = params;
-  const filePath = safeChildPath(getKnowledgeDir(contextRoot), `${slug}.md`);
-  if (!filePath) { sendError(res, 400, 'invalid_path', `Invalid knowledge slug: ${slug}`); return; }
-
-  if (!existsSync(filePath)) {
-    sendError(res, 404, 'not_found', `Knowledge file not found: ${slug}`);
-    return;
-  }
-
+  try {
+    resolveExistingPage(contextRoot, slug);
+  } catch (e) { sendKnowledgeError(res, e); return; }
   const body = await parseJsonBody(req);
   if (!body) {
     sendError(res, 400, 'invalid_body', 'Request body must be JSON.');
     return;
   }
-
-  // Read old values BEFORE mutation for change tracking
-  const { data: oldData } = readFrontmatter<Record<string, unknown>>(filePath);
-
-  const updates: Record<string, unknown> = {};
-  const fieldChanges: FieldChange[] = [];
-
-  if (typeof body.pinned === 'boolean') {
-    const oldPinned = oldData.pinned === true;
-    if (oldPinned !== body.pinned) {
-      updates.pinned = body.pinned;
-      fieldChanges.push({ field: 'pinned', from: oldPinned, to: body.pinned });
+  try {
+    const update = parseFrontmatterUpdate(body);
+    const { state, changes } = patchKnowledgeFrontmatter(contextRoot, slug, update);
+    if (changes.length > 0) {
+      const fields: FieldChange[] = changes.map((c) => ({ field: c.field, from: c.from as FieldValue, to: c.to as FieldValue }));
+      recordDashboardChange(contextRoot, {
+        entity: 'knowledge',
+        action: 'update',
+        target: `knowledge/${slug}.md`,
+        field: fields.map((f) => f.field).join(', '),
+        fields,
+        summary: buildFieldSummary('knowledge', `knowledge/${slug}.md`, fields),
+      });
     }
+    sendJson(res, 200, { entry: entryOf(slug, state) });
+  } catch (e) {
+    sendKnowledgeError(res, e);
   }
+}
 
-  if (fieldChanges.length === 0) {
-    sendError(res, 400, 'no_changes', 'No valid fields to update.');
+/**
+ * PUT /api/knowledge/*slug/body - `{ rev, baseBody, body }` (C3). rev current → written; rev
+ * moved → block merge; a same-block clash writes nothing and answers 409 `conflict`.
+ */
+export async function handleKnowledgeBodyPut(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const { slug } = params;
+  const body = await readJson(req, res, MAX_REQUEST_BYTES);
+  if (!body) return;
+  if (typeof body.rev !== 'string' || typeof body.body !== 'string' || (body.baseBody !== undefined && typeof body.baseBody !== 'string')) {
+    sendError(res, 400, 'invalid_body', '`rev` and `body` are required strings.');
     return;
   }
+  // The base is held to the same cap as the body: it feeds the merge's diff too.
+  if (Buffer.byteLength(body.body, 'utf-8') > MAX_PAGE_BODY_BYTES
+    || (typeof body.baseBody === 'string' && Buffer.byteLength(body.baseBody, 'utf-8') > MAX_PAGE_BODY_BYTES)) {
+    sendError(res, 413, 'too_large', 'Too large to save here.');
+    return;
+  }
+  try {
+    const r = saveKnowledgeBody(contextRoot, slug, { rev: body.rev, baseBody: body.baseBody as string | undefined, body: body.body });
+    // The page is saved: a change-log row that cannot be written never turns that into a 500.
+    if (r.changed) { try { recordKnowledgeEdit(contextRoot, `knowledge/${slug}.md`, `knowledge '${slug}': edited`); } catch { /* the save stands */ } }
+    sendJson(res, 200, { rev: r.rev, body: r.body, merged: r.merged });
+  } catch (e) {
+    sendKnowledgeError(res, e);
+  }
+}
 
-  updateFrontmatterFields(filePath, updates);
+/** POST /api/knowledge - `{ folder, name, body }` (C5): a new page, slug from the name. */
+export async function handleKnowledgeCreate(
+  req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const body = await readJson(req, res, MAX_REQUEST_BYTES);
+  if (!body) return;
+  const folder = body.folder ?? '';
+  const name = body.name ?? '';
+  const text = body.body ?? '';
+  if (typeof folder !== 'string' || typeof name !== 'string' || typeof text !== 'string') {
+    sendError(res, 400, 'invalid_body', '`folder`, `name` and `body` must be strings.');
+    return;
+  }
+  if (Buffer.byteLength(text, 'utf-8') > MAX_PAGE_BODY_BYTES) {
+    sendError(res, 413, 'too_large', 'Too large to save here.');
+    return;
+  }
+  try {
+    const { slug } = createKnowledgePage(contextRoot, folder, name, text);
+    recordDashboardChange(contextRoot, {
+      entity: 'knowledge', action: 'create', target: `knowledge/${slug}.md`, summary: `knowledge '${slug}': created`,
+    });
+    const state = readPageState(contextRoot, slug);
+    sendJson(res, 201, { entry: entryOf(slug, state) });
+  } catch (e) {
+    sendKnowledgeError(res, e);
+  }
+}
 
-  recordDashboardChange(contextRoot, {
-    entity: 'knowledge',
-    action: 'update',
-    target: `knowledge/${slug}.md`,
-    field: fieldChanges.map(f => f.field).join(', '),
-    fields: fieldChanges,
-    summary: buildFieldSummary('knowledge', `knowledge/${slug}.md`, fieldChanges),
-  });
+/** DELETE /api/knowledge/*slug (C6): into the local trash, with a sidecar. */
+export async function handleKnowledgeDelete(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const { slug } = params;
+  try {
+    const { id } = trashKnowledgePage(contextRoot, slug);
+    recordDashboardChange(contextRoot, {
+      entity: 'knowledge', action: 'delete', target: `knowledge/${slug}.md`, summary: `knowledge '${slug}': moved to trash`,
+    });
+    sendJson(res, 200, { id });
+  } catch (e) {
+    sendKnowledgeError(res, e);
+  }
+}
 
-  const { data, content } = readFrontmatter<Record<string, unknown>>(filePath);
-  sendJson(res, 200, {
-    entry: {
-      slug,
-      name: data.name ?? slug,
-      description: data.description ?? '',
-      tags: Array.isArray(data.tags) ? data.tags : [],
-      date: data.date ?? '',
-      pinned: data.pinned === true,
-      content,
-      mtime: statSync(filePath).mtimeMs,
-    },
-  });
+/** GET /api/knowledge/trash → `{ entries: [{ id, slug, name, deletedAt }] }`, newest first. */
+export async function handleKnowledgeTrashList(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  sendJson(res, 200, { entries: listKnowledgeTrash(contextRoot) });
+}
+
+/** POST /api/knowledge/trash/:id/restore → `{ slug }` (its own slug when free). */
+export async function handleKnowledgeTrashRestore(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    const { slug } = restoreKnowledgeTrash(contextRoot, params.id);
+    recordDashboardChange(contextRoot, {
+      entity: 'knowledge', action: 'create', target: `knowledge/${slug}.md`, summary: `knowledge '${slug}': restored from trash`,
+    });
+    sendJson(res, 200, { slug });
+  } catch (e) {
+    sendKnowledgeError(res, e);
+  }
+}
+
+/** POST /api/knowledge/*slug/move `{ folder }` ('' = root) → `{ slug }` (C6). */
+export async function handleKnowledgeMove(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const { slug } = params;
+  const body = await parseJsonBody(req);
+  const folder = body?.folder ?? '';
+  if (typeof folder !== 'string') { sendError(res, 400, 'invalid_body', '`folder` must be a string.'); return; }
+  try {
+    const page = resolveExistingPage(contextRoot, slug);
+    const cur = readPageState(contextRoot, slug);
+    if (isDiagramPage(slug, cur.body)) throw new KnowledgeWriteError('read_only', 'Diagram pages are not moved here.');
+    resolveFolder(contextRoot, folder);
+    // The source page's lock is held around the rewrite and the rename; each file the rewrite
+    // touches goes through the page-write gate (a symlinked file is skipped by the walk).
+    const result = withPageLock(contextRoot, page.real, () => moveKnowledgeFile(contextRoot, slug, folder, {
+      writer: (file, transform) => {
+        let changed = false;
+        writeFileThroughGate(contextRoot, file, (s) => {
+          const next = transform(s.text);
+          changed = next !== s.text;
+          return next;
+        });
+        return changed;
+      },
+    }));
+    if (!result.ok) {
+      const status = result.code === 'not-found' ? 404 : result.code === 'unsafe-slug' || result.code === 'unsafe-folder' ? 400 : 409;
+      sendError(res, status, result.code, result.message);
+      return;
+    }
+    try { migrateKnowledgeAccessKey(contextRoot, result.oldSlug, result.newSlug); } catch { /* best-effort */ }
+    recordDashboardChange(contextRoot, {
+      entity: 'knowledge', action: 'update', target: `knowledge/${result.newSlug}.md`,
+      summary: `knowledge '${result.oldSlug}': moved to ${result.newSlug}`,
+    });
+    sendJson(res, 200, { slug: result.newSlug, rewritten: result.wikilinksRewritten.length });
+  } catch (e) {
+    sendKnowledgeError(res, e);
+  }
+}
+
+// ─── C10 backlinks ───────────────────────────────────────────────────────────
+
+const MAX_SCAN_BYTES = 2 * 1024 * 1024;
+const WIKILINK_RE = /\[\[([^\]]+)\]\]/g;
+
+/** Every wikilink target a text names (`[[t]]`, `[[t|…]]`, `[[t#…]]`), trimmed. */
+export function wikilinkTargets(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of text.matchAll(WIKILINK_RE)) {
+    out.add(m[1].split('|')[0].split('#')[0].trim());
+  }
+  return out;
+}
+
+function readCapped(file: string): string | null {
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > MAX_SCAN_BYTES) return null;
+    return readFileSync(file, 'utf-8');
+  } catch {
+    return null;
+  }
+}
+
+export interface Backlink { kind: 'page' | 'feature' | 'task' | 'board'; slug: string; name: string; status?: string }
+
+export function findBacklinks(contextRoot: string, slug: string): Backlink[] {
+  const out: Backlink[] = [];
+  const kdir = knowledgeDir(contextRoot);
+  const pages = fg.sync('**/*.md', { cwd: kdir, dot: false, followSymbolicLinks: false, onlyFiles: true });
+  for (const rel of pages.sort()) {
+    const other = rel.replace(/\.md$/, '');
+    if (other === slug) continue;
+    const text = readCapped(join(kdir, rel));
+    if (text === null || !wikilinkTargets(text).has(slug)) continue;
+    const { head } = splitHead(text);
+    const data = headData(head);
+    const isFeature = other.startsWith('features/') || data.type === 'feature';
+    out.push({ kind: isFeature ? 'feature' : 'page', slug: other, name: typeof data.name === 'string' && data.name ? data.name : other });
+  }
+  const stateDir = join(contextRoot, 'state');
+  let tasks: string[] = [];
+  try { tasks = readdirSync(stateDir).filter((f) => f.endsWith('.md')).sort(); } catch { /* no state */ }
+  for (const f of tasks) {
+    const text = readCapped(join(stateDir, f));
+    if (text === null || !wikilinkTargets(text).has(slug)) continue;
+    const data = headData(splitHead(text).head);
+    const task = f.replace(/\.md$/, '');
+    out.push({
+      kind: 'task', slug: task,
+      name: typeof data.name === 'string' && data.name ? data.name : task,
+      status: typeof data.status === 'string' ? data.status : undefined,
+    });
+  }
+  const refs = new Set([slug, `knowledge/${slug}.md`, `_dream_context/knowledge/${slug}.md`]);
+  for (const board of whiteboardSlugs(contextRoot)) {
+    let read;
+    try { read = readWhiteboard(contextRoot, board); } catch { continue; }
+    const hit = read.board.elements.some((el) => {
+      if (el.isDeleted === true) return false;
+      const dc = widgetPayloadOf(el) as Record<string, unknown> | null;
+      if (!dc) return false;
+      if (dc.kind === 'knowledge' && typeof dc.ref === 'string' && refs.has(dc.ref)) return true;
+      if (dc.kind === 'wiki' && Array.isArray(dc.sections)) {
+        for (const section of dc.sections as Array<{ pages?: Array<{ ref?: unknown }> }>) {
+          for (const p of Array.isArray(section?.pages) ? section.pages : []) {
+            if (typeof p?.ref === 'string' && refs.has(p.ref)) return true;
+          }
+        }
+      }
+      return false;
+    });
+    if (hit) out.push({ kind: 'board', slug: board, name: boardName(read.board, board) });
+  }
+  return out;
+}
+
+/** GET /api/knowledge/*slug/backlinks → `{ links: Backlink[] }`. */
+export async function handleKnowledgeBacklinks(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    resolveExistingPage(contextRoot, params.slug);
+    sendJson(res, 200, { links: findBacklinks(contextRoot, params.slug) });
+  } catch (e) {
+    sendKnowledgeError(res, e);
+  }
 }

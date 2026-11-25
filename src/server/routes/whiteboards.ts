@@ -1,6 +1,7 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import type { TLSSocket } from 'node:tls';
 import { parseJsonBody, sendJson, sendError } from '../middleware.js';
+import { readCappedBody as readCappedBodyShared } from '../capped-body.js';
 import { isSameOriginAsHost } from '../remote-access.js';
 import {
   boardName,
@@ -88,51 +89,13 @@ export function requestSelfOrigin(req: IncomingMessage): string | undefined {
   return `${scheme}://${host}`;
 }
 
-/** How much of an oversized upload is read and discarded after the 413 before the socket is cut. */
-const DRAIN_FACTOR = 4;
-
 /**
- * Stream the body with a per-chunk cap (the `agent-drop.ts` shape): an oversized body is
- * refused before it is buffered, not after. A declared Content-Length over the cap is refused
- * without reading a byte. Resolves null once the 413 has been sent.
- *
- * After the 413 the rest of the upload is drained (discarded, bounded), not cut: a client still
- * writing would otherwise get EPIPE / a network error instead of the 413, and the page treats
- * 413 as a terminal "Not saved: too large" rather than a retryable failure (D11).
+ * The shared capped reader ({@link readCappedBodyShared}) with the whiteboard 413 shape: the page
+ * treats 413 as a terminal "Not saved: too large" rather than a retryable failure (D11).
  */
 function readCappedBody(req: IncomingMessage, res: ServerResponse, cap = WHITEBOARD_MAX_BODY_BYTES): Promise<Buffer | null> {
-  const refuse = (bytes: number) => {
+  return readCappedBodyShared(req, cap, (bytes) => {
     sendWhiteboardError(res, new WhiteboardTooLargeError(`request body is over ${bytes} bytes (max ${cap})`));
-    let drained = 0;
-    req.on('data', (chunk: Buffer) => {
-      drained += chunk.length;
-      if (drained > DRAIN_FACTOR * cap) req.destroy();
-    });
-    req.resume();
-  };
-  const declared = Number(req.headers['content-length']);
-  if (Number.isFinite(declared) && declared > cap) {
-    refuse(declared);
-    return Promise.resolve(null);
-  }
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let done = false;
-    const finish = (v: Buffer | null) => { if (!done) { done = true; resolve(v); } };
-    req.on('data', (chunk: Buffer) => {
-      if (done) return;
-      size += chunk.length;
-      if (size > cap) {
-        chunks.length = 0;
-        refuse(size);
-        finish(null);
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => finish(Buffer.concat(chunks)));
-    req.on('error', () => finish(null));
   });
 }
 

@@ -57,7 +57,11 @@ import {
   handlePersonGet,
   handlePersonUpdate,
 } from './routes/core.js';
-import { handleKnowledgeList, handleKnowledgeGet, handleKnowledgeUpdate, handleKnowledgeAssets } from './routes/knowledge.js';
+import {
+  handleKnowledgeList, handleKnowledgeGet, handleKnowledgeUpdate, handleKnowledgeAssets, handleKnowledgeCreate,
+  handleKnowledgeTrashList, handleKnowledgeTrashRestore, handleKnowledgeBacklinks, handleKnowledgeBodyPut,
+  handleKnowledgeMove, handleKnowledgeDelete,
+} from './routes/knowledge.js';
 import { handleChangelogGet, handleReleasesGet, handleUnreleasedGet, handleReleaseGet, handleReleasesCreate, handleReleasesUpdate, handleReleasesDelete, handleActiveVersionGet, handleActiveVersionSet } from './routes/changelog.js';
 import { handleGraphGet, handleGraphContentGet } from './routes/graph.js';
 import { handleCouncilList, handleCouncilGet, handleCouncilResearchGet } from './routes/council.js';
@@ -499,8 +503,18 @@ export function buildRouter(): Router {
   // catch-all `*slug` GET so it isn't shadowed (distinct `knowledge-assets`
   // prefix, but keep it explicit).
   router.get('/api/knowledge-assets/*slug', handleKnowledgeAssets);
+  // Notebook writes (C3-C6, C10). The trash and backlinks routes are registered BEFORE the
+  // catch-all `*slug` routes: first match wins (a root page named `trash` is reserved, and a
+  // slug ending in `/backlinks` is shadowed by the backlinks route).
+  router.post('/api/knowledge', handleKnowledgeCreate);
+  router.get('/api/knowledge/trash', handleKnowledgeTrashList);
+  router.post('/api/knowledge/trash/:id/restore', handleKnowledgeTrashRestore);
+  router.get('/api/knowledge/*slug/backlinks', handleKnowledgeBacklinks);
+  router.put('/api/knowledge/*slug/body', handleKnowledgeBodyPut);
+  router.post('/api/knowledge/*slug/move', handleKnowledgeMove);
   router.get('/api/knowledge/*slug', handleKnowledgeGet);
   router.patch('/api/knowledge/*slug', handleKnowledgeUpdate);
+  router.delete('/api/knowledge/*slug', handleKnowledgeDelete);
 
   // Recall — local BM25 search across the brain (powers the Sleepy view).
   // The /haiku variant adds intent-aware, LLM-filtered recall for Ask mode.

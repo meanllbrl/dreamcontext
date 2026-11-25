@@ -1,6 +1,7 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname } from 'node:path';
 import { readSleepState, writeSleepState } from '../../cli/commands/sleep.js';
+import { withSleepStateLock } from '../../lib/sleep-state-lock.js';
 import { effectiveDebt, resolveSleepThresholds } from '../../lib/sleep-consolidation.js';
 import type { SleepState, SleepThresholds } from '../../lib/sleep-consolidation.js';
 import { readSetupConfig, readBrainLocal, writeBrainLocal, SLEEP_SPECIALISTS } from '../../lib/setup-config.js';
@@ -91,9 +92,11 @@ export async function handleSleepUpdate(
     return;
   }
 
+  const fieldChanges: FieldChange[] = [];
+  // The read-modify-write under the .sleep.json lock (a Stop hook may write in between).
+  const { value: state } = withSleepStateLock(contextRoot, () => {
   const state = readSleepState(contextRoot);
   const oldDebt = state.debt;
-  const fieldChanges: FieldChange[] = [];
 
   if (typeof body.debt === 'number' && body.debt !== oldDebt) {
     state.debt = body.debt;
@@ -109,6 +112,8 @@ export async function handleSleepUpdate(
   }
 
   writeSleepState(contextRoot, state);
+  return state;
+  });
 
   if (fieldChanges.length > 0) {
     recordDashboardChange(contextRoot, {

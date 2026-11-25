@@ -167,6 +167,14 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/knowledge-assets/*slug': allow(READ),
   'GET /api/knowledge/*slug': allow(READ),
   'PATCH /api/knowledge/*slug': allow(PROJECT_WRITE),
+  // The Knowledge notebook (C7): writes are project writes; the trash list and backlinks read.
+  'POST /api/knowledge': allow(PROJECT_WRITE),
+  'GET /api/knowledge/trash': allow(READ),
+  'POST /api/knowledge/trash/:id/restore': allow(PROJECT_WRITE),
+  'GET /api/knowledge/*slug/backlinks': allow(READ),
+  'PUT /api/knowledge/*slug/body': allow(PROJECT_WRITE),
+  'POST /api/knowledge/*slug/move': allow(PROJECT_WRITE),
+  'DELETE /api/knowledge/*slug': allow(PROJECT_WRITE),
 
   // Recall
   'GET /api/recall/haiku': allow('a recall query over this project; side-effect free'),
