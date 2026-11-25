@@ -5,7 +5,7 @@
  * apps-share-trial), picks Edit and presses Open link; real guests draw at 390 and 1440 px; the
  * owner's side is read and written through the dashboard API the owner's canvas uses.
  *
- * Proves: the sheet starts at View with no Comment yet (K1); a guest's rectangle, pen stroke and
+ * Proves: the sheet offers View, Comment, Edit and starts at View (K1); a guest's rectangle, pen stroke and
  * text reach the owner within 6 s after the name prompt (K3, K8); the owner's move reaches the
  * guest within 6 s; the owner's deletion reaches the guest within 6 s and a guest select-all
  * move never sends it back; a same-shape race leaves one copy and the guest's other changes
@@ -13,7 +13,10 @@
  * a guest write is refused, raising works the same way (K6); Undo all of the open round, a second
  * round undone again, and a closed link's round undone from the board's top row (K7); a close
  * right after a drawing shows the closed page within 5 s and writes nothing (K10); screenshots of
- * every face at 390/1440, light and dark (K13).
+ * every face at 390/1440, light and dark (K13). W2 (K12): lowered to Comment the guest page drops
+ * its drawing tools; a new guest leaves a comment from the page (name asked at the first one),
+ * replies and resolves; a drawing write is 403; the owner panel and `whiteboard comments list` name
+ * the guest with the guest label; Comment pages at 390/1440, light and dark.
  */
 import { join } from 'node:path';
 
@@ -21,7 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const j = async (r) => { try { return await r.json(); } catch { return null; } };
 const shell = (key) => `window.__TAURI_INTERNALS__ = { invoke: async (cmd) => (cmd === 'owner_key' ? ${JSON.stringify(key)} : cmd === 'confirm_dialog' ? true : null), transformCallback: () => 0, metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } }; window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };`;
 
-export async function verifyBoardEdit({ browser, local, ownerBase = local, owner, plain, slug, key, shots, check, step, timings, listShares, findings }) {
+export async function verifyBoardEdit({ browser, local, ownerBase = local, owner, plain, slug, key, shots, check, step, timings, listShares, findings, dc = null }) {
   const boardUrl = `${local}/api/whiteboards/${encodeURIComponent(slug)}`;
   const ownerBoard = async () => ((await j(await fetch(boardUrl, { headers: owner }))) ?? {}).elements ?? [];
   const live = (els) => els.filter((e) => !e.isDeleted);
@@ -72,12 +75,12 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
     await sleep(400);
   };
 
-  step('Yetki K1 + K13: the owner sheet at 390/1440, light/dark; View first, no Comment, Edit adds its note');
+  step('Yetki K1 + K13: the owner sheet at 390/1440, light/dark; View first, then Comment and Edit, Edit adds its note');
   for (const [width, theme] of [[1440, 'dark'], [390, 'light'], [390, 'dark']]) {
     const o = await ownerPage(width, theme);
     try {
       await openSheet(o.page);
-      await o.page.locator('[data-testid="live-share-level"] label').nth(1).click();
+      await o.page.locator('[data-testid="live-share-level"] label').nth(2).click();
       await sleep(300);
       await o.page.screenshot({ path: join(shots, `owner-sheet-form-${o.where}.png`) });
     } catch (e) { check(false, `owner sheet @${o.where}: ${e.message}`); }
@@ -89,9 +92,9 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
   try {
     await openSheet(o1.page);
     const values = await o1.page.locator('[data-testid="live-share-level"] input[type=radio]').evaluateAll((els) => els.map((e) => `${e.value}:${e.checked}`));
-    check(JSON.stringify(values) === JSON.stringify(['view:true', 'edit:false']), `K1: the sheet's levels are ${JSON.stringify(values)} (want View checked, then Edit, no Comment)`);
+    check(JSON.stringify(values) === JSON.stringify(['view:true', 'comment:false', 'edit:false']), `K1: the sheet's levels are ${JSON.stringify(values)} (want View checked, then Comment, then Edit)`);
     await o1.page.screenshot({ path: join(shots, 'owner-sheet-form-view-1440-light.png') });
-    await o1.page.locator('[data-testid="live-share-level"] label').nth(1).click();
+    await o1.page.locator('[data-testid="live-share-level"] label').nth(2).click();
     await sleep(300);
     check(await o1.page.getByText('Anyone with the link can change this board').count() > 0, 'K1: picking Edit did not show its note');
     await o1.page.screenshot({ path: join(shots, 'owner-sheet-form-1440-light.png') });
@@ -310,6 +313,104 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
       const up = await g.page.locator('.sv-toast').filter({ hasText: 'düzenleyebilirsin' }).first().waitFor({ timeout: 5_000 }).then(() => Date.now() - t1, () => null);
       timings.yetkiRaiseToastMs = up;
       check(up !== null, 'K6: raising back to Edit did not reach the guest page within 5 s');
+    }
+
+    step('Yetki K12 + K13: lowered to Comment; a new guest comments, replies and resolves from the page; drawing is refused; the owner sees the guest label');
+    {
+      const commentsUrl = `${boardUrl}/comments`;
+      const ownerComments = async () => ((await j(await fetch(commentsUrl, { headers: owner }))) ?? {}).comments ?? [];
+      const t0 = Date.now();
+      const r = await fetch(`${local}/api/shares/${shareId}/access`, { method: 'POST', headers: owner, body: JSON.stringify({ access: 'comment' }) });
+      check(r.ok, `K12: lowering to Comment answered ${r.status}`);
+      const toast = await g.page.locator('.sv-toast').filter({ hasText: 'yorum yapabilirsin' }).first().waitFor({ timeout: 5_000 }).then(() => Date.now() - t0, () => null);
+      timings.yetkiCommentToastMs = toast;
+      check(toast !== null, 'K12: the editing guest was not told within 5 s that it may only comment now');
+      check(await g.page.locator('.sv-tools [data-testid="wb-comment-tool"]').count() > 0, 'K12: at Comment the guest page shows no Comment tool bar');
+      check(await g.page.locator('.App-toolbar').count() === 0, 'K12: at Comment the guest page still shows the drawing tools');
+      await g.page.screenshot({ path: join(shots, 'guest-lowered-comment-1440-light.png') });
+
+      const c = await guestPage(1440);
+      const box = await c.page.locator('.sv-canvas').boundingBox();
+      try {
+        check(await c.page.getByText('Yorum yapabilirsin').count() > 0, 'K12: the Comment page shows no "Yorum yapabilirsin" chip');
+        await c.page.locator('[data-testid="wb-comment-tool"]').first().click();
+        await sleep(300);
+        await c.page.locator('[data-testid="wb-comment-capture"]').click({ position: { x: Math.round(box.width * 0.22), y: Math.round(box.height * 0.78) } });
+        const draft = c.page.locator('[data-testid="wb-comment-draft"] textarea');
+        await draft.waitFor({ timeout: 5_000 });
+        await draft.fill('Bu kutuya bir "Yenileme" adımı da ekleyelim mi?');
+        await c.page.screenshot({ path: join(shots, 'guest-comment-draft-1440-light.png') });
+        await c.page.locator('[data-testid="wb-comment-post"]').click();
+        await giveName(c, 'Deniz');
+        const landed = await waitFor(async () => (await ownerComments()).some((x) => x.author === 'Deniz' && x.by === 'guest'), 8_000);
+        check(landed !== null, 'K12: the guest\'s comment never reached the owner\'s comments');
+        const mine = (await ownerComments()).find((x) => x.author === 'Deniz' && x.by === 'guest');
+        await c.page.screenshot({ path: join(shots, 'guest-comment-posted-1440-light.png') });
+        if (mine) {
+          // The thread: open it from its pin, reply, then resolve it.
+          if (!(await c.page.locator('[data-testid="wb-comment-reply"]').count())) await c.page.locator('[data-testid="wb-comment-pin"]').last().click();
+          const reply = c.page.locator('[data-testid="wb-comment-reply"]');
+          await reply.waitFor({ timeout: 5_000 });
+          await reply.fill('Ben de öyle düşünüyorum.');
+          await c.page.locator('.wbc-send').click();
+          const replied = await waitFor(async () => ((await ownerComments()).find((x) => x.id === mine.id)?.replies ?? []).some((x) => x.author === 'Deniz' && x.by === 'guest'), 8_000);
+          check(replied !== null, 'K12: the guest\'s reply never reached the owner\'s comments');
+          await c.page.screenshot({ path: join(shots, 'guest-comment-thread-1440-light.png') });
+          await c.page.locator('[data-testid="wb-comment-resolve"]').first().click();
+          const resolved = await waitFor(async () => !!(await ownerComments()).find((x) => x.id === mine.id)?.resolvedAt, 8_000);
+          check(resolved !== null, 'K12: the guest\'s resolve never reached the owner\'s comments');
+          check(await c.page.locator('[data-testid="wb-comment-delete"]').count() === 0, 'K12: the guest page offers Delete thread');
+        }
+        const drawing = await c.page.evaluate(async () => {
+          const res = await fetch('/__share/board', { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ elements: [] }) });
+          return { status: res.status, body: await res.text() };
+        });
+        check(drawing.status === 403, `K12: a drawing write at Comment answered ${drawing.status} ${drawing.body}`);
+        const deleted = await c.page.evaluate(async (id) => (await fetch(`/__share/comments/${id}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'delete' }) })).status, mine?.id ?? 'cnothere1');
+        check(deleted === 400 || deleted === 404, `K12: a guest delete answered ${deleted}`);
+        check((await ownerComments()).some((x) => x.id === mine?.id), 'K12: the guest\'s comment is gone after its delete was refused');
+        await c.page.screenshot({ path: join(shots, 'guest-comment-1440-light.png') });
+      } catch (e) { check(false, `K12 guest comment flow: ${e.message}`); await c.page.screenshot({ path: join(shots, 'guest-comment-failed-1440-light.png') }).catch(() => {}); }
+      for (const e of c.errs) findings.push(`guest console @comment-${c.where}: ${e}`);
+      await c.ctx.close();
+
+      for (const [w, th] of [[390, 'light'], [390, 'dark'], [1440, 'dark']]) {
+        const p = await guestPage(w, th);
+        if (w < 600) {
+          await p.page.screenshot({ path: join(shots, `guest-comment-${p.where}.png`) });
+          await p.page.locator('[data-testid="sv-comments"]').click().catch(() => {});
+          await p.page.locator('[data-testid="wb-comments-panel"]').waitFor({ timeout: 5_000 }).catch(() => {});
+          await sleep(300);
+          await p.page.screenshot({ path: join(shots, `guest-comment-list-${p.where}.png`) });
+        } else {
+          await p.page.locator('[data-testid="wb-comments-panel"]').waitFor({ timeout: 5_000 }).catch(() => {});
+          await p.page.screenshot({ path: join(shots, `guest-comment-${p.where}.png`) });
+        }
+        for (const e of p.errs) findings.push(`guest console @comment-${p.where}: ${e}`);
+        await p.ctx.close();
+      }
+
+      // The owner: the Comments panel names the guest with its label; the CLI says "(guest)".
+      await o1.page.reload({ waitUntil: 'domcontentloaded' });
+      await o1.page.locator('[data-testid="live-share-board"]').first().waitFor({ timeout: 30_000 }).catch(() => {});
+      await foldChat(o1.page);
+      const opener = o1.page.locator('[data-testid="wb-comment-badge"], [data-testid="wb-comment-tool"]').first();
+      if (await opener.count()) await opener.click().catch(() => {});
+      await o1.page.locator('[data-testid="wb-comments-tab-resolved"]').click({ timeout: 5_000 }).catch(() => {});
+      const label = await o1.page.locator('[data-testid="wb-comment-guest"]').first().waitFor({ timeout: 8_000 }).then(() => true, () => false);
+      check(label, 'K12: the owner\'s Comments panel shows no guest label');
+      await o1.page.screenshot({ path: join(shots, 'owner-comments-guest-1440-light.png') });
+      await o1.page.keyboard.press('Escape');
+      if (dc) {
+        const listed = dc('whiteboard', 'comments', 'list', slug, '--all');
+        check(listed.ok && /Deniz \(guest\)/.test(listed.out.replace(/\u001b\[[0-9;]*m/g, '')), `K12: whiteboard comments list does not say "Deniz (guest)": ${listed.out.slice(-300)}`);
+      }
+
+      const t1 = Date.now();
+      await fetch(`${local}/api/shares/${shareId}/access`, { method: 'POST', headers: owner, body: JSON.stringify({ access: 'edit' }) });
+      const up = await g.page.locator('.sv-toast').filter({ hasText: 'düzenleyebilirsin' }).first().waitFor({ timeout: 6_000 }).then(() => Date.now() - t1, () => null);
+      check(up !== null, 'K12: raising Comment back to Edit did not reach the guest page within 6 s');
+      await sleep(1_000);
     }
 
     step('Yetki K7: Undo all of the open round, then a second round undone again');

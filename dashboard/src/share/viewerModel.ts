@@ -145,9 +145,16 @@ export function saveOutcome(status: number, body: unknown): SaveOutcome {
   return 'retry';
 }
 
-/** A comment write's answer (POST /__share/comments, 201 for a new one): as a save's otherwise. */
+/**
+ * A comment write's answer (POST /__share/comments, 201 for a new one): as a save's otherwise,
+ * except that a 404 from the server (`not_found`: the comment was deleted; `board_gone`) is a
+ * refusal the guest is told about, never a retry.
+ */
 export function commentWriteOutcome(status: number, body: unknown): SaveOutcome {
-  return status === 201 ? 'saved' : saveOutcome(status, body);
+  if (status === 201) return 'saved';
+  const code = body && typeof body === 'object' ? (body as { error?: unknown }).error : null;
+  if (status === 404 && (code === 'not_found' || code === 'board_gone')) return 'refused';
+  return saveOutcome(status, body);
 }
 
 /** The comments file's rev a `/__share/rev` answer carries (Comment and Edit only), else null. */

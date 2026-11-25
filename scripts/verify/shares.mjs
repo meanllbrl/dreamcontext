@@ -171,7 +171,7 @@ try {
   // `--only-edit`: just the board link levels section (a quick rerun while building it).
   if (process.argv.includes('--only-edit')) {
     browser = await chromium.launch();
-    await verifyBoardEdit({ browser, local, ownerBase: await ownerSite(), owner, plain, slug: boardSlug, key: KEY, shots: SHOTS, check, step, timings, listShares, findings });
+    await verifyBoardEdit({ browser, local, ownerBase: await ownerSite(), owner, plain, slug: boardSlug, key: KEY, shots: SHOTS, check, step, timings, listShares, findings, dc });
     throw Object.assign(new Error('only-edit'), { onlyEdit: true });
   }
 
@@ -325,7 +325,7 @@ try {
   check(serverCaff().length === 0, `K11: the server's caffeinate still held 70 s after the last close`);
 
   // wb-paylasim-yetki W1: a board link at Edit, opened from the owner's own sheet (lib/shares-edit.mjs).
-  await verifyBoardEdit({ browser, local, ownerBase: await ownerSite(), owner, plain, slug: boardSlug, key: KEY, shots: SHOTS, check, step, timings, listShares, findings });
+  await verifyBoardEdit({ browser, local, ownerBase: await ownerSite(), owner, plain, slug: boardSlug, key: KEY, shots: SHOTS, check, step, timings, listShares, findings, dc });
 
   step('K12: shares list prints no secret');
   const third = await openAndReveal({ kind: 'board', vault: 'proj', slug: boardSlug }, 'board again');

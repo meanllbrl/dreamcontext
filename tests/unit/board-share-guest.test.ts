@@ -196,7 +196,10 @@ describe('the board guest table (GET/HEAD only, closed)', () => {
     expect(JSON.parse((await viaTunnel(share, 'PUT', '/__share/board', json, '{"elements":[]}')).body).error).toBe('read_only');
     expect(JSON.parse((await viaTunnel(share, 'POST', '/__share/name', json, '{"name":"Ayşe"}')).body).error).toBe('read_only');
     expect((await get('/__share/board', 'POST', '{}')).status).toBe(405);
-    expect((await get('/__share/comments', 'POST', '{}')).status).toBe(404);
+    // Comment writes exist from W2 on; at View they are read_only like every write (G9).
+    expect(JSON.parse((await viaTunnel(share, 'POST', '/__share/comments', json, '{"text":"x","x":1,"y":1}')).body).error).toBe('read_only');
+    expect((await get('/__share/comments')).status).toBe(404);
+    expect((await get('/__share/nothere', 'POST', '{}')).status).toBe(404);
     expect((await get('/api/whiteboards')).status).toBe(404);
     expect((await get(`/api/whiteboards/${slug}`)).status).toBe(404);
   });
