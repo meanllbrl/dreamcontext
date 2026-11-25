@@ -59,10 +59,15 @@ export function BoardComments({ slug, api, wrapRef, toolSlot, phone, ask }: Prop
   // A new board starts with nothing open.
   useEffect(() => { setMode(false); setPanel(false); setDraft(null); setOpenId(null); }, [slug]);
 
-  // The viewport and the elements the pins ride on, followed live.
+  // The viewport and the elements the pins ride on, followed live, but only while something of
+  // this layer is on screen: a pin, the write box, a thread or the panel. With nothing drawn, a
+  // scroll or a change would cost a second React commit per wheel event and a key built over
+  // every element, on the board's hottest path (measured 25 Nov: 361 commits per 180 wheel
+  // events, 181 without). Turned on, it reads the view and the elements at once.
+  const following = (shown && comments.length > 0) || mode || panel || draft !== null || openId !== null;
   const elKey = useRef('');
   useEffect(() => {
-    if (!api) return undefined;
+    if (!api || !following) return undefined;
     const readView = () => {
       const s = api.getAppState();
       setView((prev) => (prev && prev.scrollX === s.scrollX && prev.scrollY === s.scrollY && prev.zoom === s.zoom.value ? prev : { scrollX: s.scrollX, scrollY: s.scrollY, zoom: s.zoom.value }));
@@ -74,11 +79,13 @@ export function BoardComments({ slug, api, wrapRef, toolSlot, phone, ask }: Prop
       if (key !== elKey.current) { elKey.current = key; setElements(live); }
     };
     readView();
+    // Turned on again: what changed while nobody followed (a renamed shape's label) is read now.
+    elKey.current = '';
     readElements(api.getSceneElements());
     const offScroll = api.onScrollChange(() => readView());
     const offChange = api.onChange((els) => { readView(); readElements(els.filter((e) => !e.isDeleted)); });
     return () => { offScroll(); offChange(); };
-  }, [api]);
+  }, [api, following]);
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return undefined;
