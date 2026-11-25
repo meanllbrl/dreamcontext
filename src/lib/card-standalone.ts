@@ -16,9 +16,16 @@
  * on a card, can only mean "something you are not looking at" count, and each is cleared by
  * the card itself carrying the thing (an example marker, a preview, a picture, content right
  * after a "below").
+ *
+ * 2026-11-24 (owner, a Tilki plan card: "bu tip sorular sorarak darlıyor hala beni"): a card
+ * that names a picture or a page by its PATH ("Ekran maketleri: `tmp/super/plan.html`") points
+ * off itself too: a path opens nothing on his card, his bar or his phone, so the mockup he had to
+ * judge never reached him. Measured on 448 field cards: 12 named such a path with no preview, and
+ * every one was a mockup or report he could not see from the card. Cleared only by `--show` (the
+ * page on his stage beside the card): beside a preview the path is still noise he cannot open.
  */
 
-export type OffCardKind = 'example' | 'earlier' | 'below';
+export type OffCardKind = 'example' | 'earlier' | 'below' | 'file';
 
 export interface OffCardFinding {
   /** The question (its text, as written) whose card points off itself. */
@@ -61,6 +68,11 @@ const EARLIER_REF = word([
 
 /** "The messages below", which the card must then carry below it. */
 const BELOW_REF = word(['a[şs]a[ğg][ıi]daki', 'a[şs]a[ğg][ıi]da', 'below', 'the\\s+following'].join('|'));
+
+/** A picture or a page named by its path (`tmp/super/plan.html`, `mockup.png`): nothing on a card
+ *  opens it. A web address is not a path (dropped first, `NOT_A_PATH`). */
+const FILE_REF = /(?<![\p{L}\p{N}_/.~-])[\p{L}\p{N}_.~/-]*[\p{L}\p{N}_-]\.(?:html?|png|jpe?g|gif|webp|svg|excalidraw)(?![\p{L}\p{N}_])/giu;
+const NOT_A_PATH = /[a-z][a-z0-9+.-]*:\/\/\S+/giu;
 
 /** Options sit below the question on every card: "the options below" is on the card. */
 const BELOW_IS_OPTIONS = /^\s*(?:\d+\s+)?(?:se[çc]enek|[şs][ıi]k|yol|option|choice)/iu;
@@ -114,15 +126,7 @@ export function offCardReferences(ask: unknown, extra: { shows?: boolean } = {})
     const question = str(q.question);
     const description = str(q.description);
     const options = optionsOf(q);
-    if (options.some((o) => str(o.preview).trim())) continue; // a picture of its own
     const optionWords = options.map((o) => `${str(o.label)} ${str(o.description)}`).join(' ');
-    // The options sit under the question and its description: "each step below" may be them.
-    const optionChars = options.map((o) => str(o.description)).join('').trim().length;
-    const whole = lower([title, question, description, optionWords].join('\n'));
-    const fields: Array<{ text: string; later: number }> = [
-      { text: lower(question), later: description.trim().length + optionChars },
-      { text: lower(description), later: optionChars },
-    ];
     const seen = new Set<string>();
     const add = (phrase: string, kind: OffCardKind) => {
       const key = `${kind}:${phrase}`;
@@ -130,6 +134,16 @@ export function offCardReferences(ask: unknown, extra: { shows?: boolean } = {})
       seen.add(key);
       findings.push({ question, phrase, kind });
     };
+    // A path opens nothing even beside a preview: the preview IS the picture, the path is noise.
+    for (const m of [question, description, optionWords].join('\n').replace(NOT_A_PATH, ' ').matchAll(FILE_REF)) add(m[0], 'file');
+    if (options.some((o) => str(o.preview).trim())) continue; // a picture of its own
+    // The options sit under the question and its description: "each step below" may be them.
+    const optionChars = options.map((o) => str(o.description)).join('').trim().length;
+    const whole = lower([title, question, description, optionWords].join('\n'));
+    const fields: Array<{ text: string; later: number }> = [
+      { text: lower(question), later: description.trim().length + optionChars },
+      { text: lower(description), later: optionChars },
+    ];
     const examplePresent = EXAMPLE_PRESENT.test(whole);
     EXAMPLE_PRESENT.lastIndex = 0;
     for (const f of fields) {
@@ -162,6 +176,7 @@ export function offCardRefusal(findings: readonly OffCardFinding[]): string {
   return [
     `Not shown to the owner: this card points at something that is not on it (${phrases}).`,
     'He reads cards cold, from a notification or the bar, without your chat, your thinking or any report you read, so he cannot see what you mean.',
+    ...(kinds.has('file') ? ['A file path opens nothing on his card or his phone, so drop it: a screen or mockup he must judge goes ON the card as each option\'s `preview` (inline HTML in the real product\'s look, "draft, not the final version"), what he must read inside the question or its description; a Super\'s own card shows a report page with `--show <its card>`.'] : []),
     `Put ${what}, then ask again with the same options.`,
   ].join(' ');
 }
