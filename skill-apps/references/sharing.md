@@ -145,8 +145,12 @@ sürüm var." and "Güncellemeyi yayınla", which hands you the same job as Shar
   says it, or owner/repo, or the link), one step, no preview first and no trial runs: the card it
   prints goes in your reply, and his one tap installs it right here, even when he already asked for
   it in words (his words never stand in for the tap). An invitation not accepted yet needs nothing
-  else: the same tap accepts it, reads the content, and installs; if the content has an MCP server,
-  a risky action or a package problem, nothing is installed and a second card shows exactly that.
+  else: the same tap accepts it, reads the content, and installs (owner, 2026-11-26: "Kalksın,
+  kullanım anındaki onay yeter"): an MCP server or a risky action opens no second card. Each asks
+  him at use instead: an app installed from someone else reaches none of his MCP servers (store,
+  machine or project) until he approves that server for it on its Apps card ("needs your approval
+  in the notch"), and a risky action asks every time. Only what can never install (a gate block,
+  a package problem) stops it, and nothing is installed then.
   Several apps with that name, or one from an unknown inviter: the command lists them and opens
   nothing; ask him which, or install by owner/repo (the card warns). Already installed: it says so.
   The preview alone (`apps install <name>` with no flag) is for "what is this app?".

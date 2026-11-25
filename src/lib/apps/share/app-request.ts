@@ -59,8 +59,9 @@ export interface InstallPlan {
 /**
  * An install from an invitation not accepted yet (app-ux-genel K2): a pending invitation gives no
  * read access, so there is no sha to bind to. The plan binds to the invitation itself (its id AND
- * its repo's id); the spend accepts exactly it, previews, and installs only when the content has
- * nothing on the warn list; otherwise it stops and a normal sha-bound card shows the facts.
+ * its repo's id); the spend accepts exactly it, previews, and installs. MCP servers and risky
+ * actions ask at use (owner 2026-11-26, superseding K2's second card); only a gate block (a
+ * package problem included) stops it, with nothing installed.
  */
 export interface InviteInstallPlan {
   action: 'install-invite';

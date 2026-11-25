@@ -206,7 +206,7 @@ registerGatewayRoute('/__dc/mcp', { cookie: false, bearer: true }, async (gw, re
   try {
     const out = await callMcpTool({
       home: homeDir, projectRoot: rt.rec.projectRoot, appRoot: rt.rec.root, appHash: rt.hash, allowed: rt.manifest.mcp,
-      server, tool, args: args as Record<string, unknown>,
+      installed: rt.rec.origin === 'installed', server, tool, args: args as Record<string, unknown>,
       deps: { loginPath, onStderr: (l) => rt.log.push(`[mcp ${server}] ${l}`) },
     });
     rt.addMcpSecrets(server, out.secrets);
