@@ -105,7 +105,7 @@ describe('the cards a child sends: its rule and an example the parser accepts', 
 
   it('carries the scripts rule as a bullet, never a stray heading', () => {
     expect(LEAN).not.toContain('## Scripts');
-    expect(norm(LEAN)).toContain(norm('A script over a line or two goes into a file (Write tool), then Bash runs it'));
+    expect(norm(LEAN)).toContain(norm('A script or any text over a line or two (a brief, a note) goes into a file with the Write tool, then Bash runs it'));
   });
 
   it('keeps the must-not-miss rule of each card in the prompt itself', () => {

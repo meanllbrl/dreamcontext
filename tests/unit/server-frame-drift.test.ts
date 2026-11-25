@@ -90,7 +90,7 @@ const SITES: Array<{ file: string; re: RegExp; count: number; writes: string }> 
 
 const SERVER_TURN_CALLERS: Array<{ file: string; count: number; writes: string }> = [
   { file: 'src/server/routes/super.ts', count: 1, writes: 'a Super request or reply to a live member (its batch text: ask or continuation)' },
-  { file: 'src/lib/assistant/chat-registry.ts', count: 1, writes: 'CARD_OVERFLOW_TEXT (continuation)' },
+  { file: 'src/lib/assistant/chat-registry.ts', count: 2, writes: 'CARD_OVERFLOW_TEXT (continuation) · heredocWriteTurnText, a refused heredoc write told to use the Write tool (continuation: "[dreamcontext server]")' },
   { file: 'src/lib/super/inbox.ts', count: 2, writes: 'the Super\'s notes (owed, answer: continuation) · the Allow turn (continuation)' },
   { file: 'src/lib/super/answer.ts', count: 1, writes: 'SUPER_ANSWER_PREFIX (continuation)' },
 ];

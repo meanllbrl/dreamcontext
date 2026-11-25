@@ -152,9 +152,10 @@ describe('every owner input on the Mac passes the one call; nothing released lat
   it('the composer says so once, right after it knows there is a message, before any delivery', () => {
     expect(called).toBeGreaterThan(commit.indexOf('if (!quoted.trim()) return;'));
     expect(commit.match(/noteOwnerWrote\(/g)).toHaveLength(1);
-    // Nothing but a disconnected box or an empty message returns before it.
+    // Nothing but a refused send (an unattached picture, resim-ulasmadi), one that waits for an upload
+    // and submits again, a disconnected box or an empty message returns before it.
     const before = commit.slice(0, called);
-    expect(before.match(/return;/g)).toHaveLength(2);
+    expect(before.match(/return;/g)).toHaveLength(4);
   });
 
   it('path 1, ⏎ while a card is open: the refused steer queues it, after the call', () => {

@@ -91,6 +91,7 @@ export const REWORDED: ReadonlyArray<readonly [string, string]> = [
 
 /** Ledgered to the reference file, under the same heading the full text has (it IS the full text). */
 export const TO_REFERENCE: readonly string[] = [
+  "on telegram a link to a local picture, v",
   "use it.",
   "test: delete the block and keep the pros",
   "clear, not clever.",
