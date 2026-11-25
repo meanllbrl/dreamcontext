@@ -324,23 +324,25 @@ export const CARD_OVERFLOW_TEXT = (w: Pick<OwnerWait, 'kind' | 'id'>): string =>
 
 /** A call that could WRITE or reach a hidden path: a redirect to anything but /dev/null or a stream,
  *  or any dot-file or dot-folder in it (shell startup, git config, .mcp.json, .vscode, .claude ...). */
-const SAFETY_WRITE_RE = /(?:^|[^<>])>>?(?!\s*(?:\/dev\/null|&\d))|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
+const SAFETY_WRITE_RE = /(?:^|[^<>])>>?(?!\s*(?:\/dev\/null(?![\w./-])|&\d(?!\w)))|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
 /** The shell constructs a stop of the syntax kind is about (the field case: `mapfile`, `$(cat …)`,
  *  `${arr[@]}`). Only such a Bash call is rewritten without the owner. */
 const SAFETY_SYNTAX_RE = /\$\(|`|<\(|<<|\bmapfile\b|\breadarray\b|\$\{[^}]*\[[@*]\]/;
-/** The only command words a rewritten call may hold: read-only ones. Any other word (an
- *  interpreter, a removal, a git/gh/npm/db subcommand ...) keeps the owner's card, so this list
- *  can only err toward asking. */
-const SAFETY_READONLY = new Set(['echo', 'printf', 'cat', 'ls', 'grep', 'rg', 'wc', 'head', 'tail', 'sort', 'uniq', 'cut', 'tr', 'jq', 'basename', 'dirname', 'test', '[', '[[', ':', 'true', 'read', 'mapfile', 'readarray', 'for', 'while', 'until', 'if', 'elif', 'done', 'fi', 'in', 'do', 'then', 'else']);
-const SAFETY_GIT_READ_RE = /^git\s+(status|log|diff|show|ls-files|rev-parse)\b/;
+/** The only command words a rewritten call may hold: read-only ones, no control keywords, no
+ *  git/find/rg/sort, `mapfile` only as `mapfile -t NAME`. A shape this small cannot hide a
+ *  second command; anything else (a quote the check cannot read, a loop, an interpreter, a
+ *  removal ...) keeps the owner's card, so the rule can only err toward asking. */
+const SAFETY_READONLY = new Set(['echo', 'printf', 'cat', 'ls', 'grep', 'wc', 'head', 'tail', 'uniq', 'cut', 'tr', 'jq', 'basename', 'dirname', 'true', 'read', 'mapfile']);
 function onlyReadOnlyCommands(text: string): boolean {
-  for (const raw of text.replace(/'[^']*'/g, "'X'").split(/;|&&|\|\||\||&|\n|\$\(|`|<\(/)) {
-    let seg = raw.trim().replace(/^(?:\w+=(?:"[^"]*"|\S*)\s*)+/, '').replace(/^[!({"'\s]+/, '');
-    if (!seg || /^[)}"']/.test(seg)) continue;
-    const word = seg.split(/\s/, 1)[0];
-    if (word === 'git') { if (!SAFETY_GIT_READ_RE.test(seg)) return false; continue; }
-    if (word === 'find') { if (/\s-(exec|execdir|ok|okdir|delete|fprint\w*|fls)\b/.test(seg)) return false; continue; }
-    if (!SAFETY_READONLY.has(word) || /\s(-o\b|--output)/.test(seg)) return false;
+  // A single quote or a backslash makes the splitting below unreliable: ask.
+  if (/['\\]/.test(text)) return false;
+  for (const raw of text.split(/;|&&|\|\||\||&|\n|\$\(|`|<\(/)) {
+    const seg = raw.trim().replace(/^(?:\w+=(?:"[^"]*"|[^\s'"]*)\s*)+/, '').replace(/^[(\s]+/, '');
+    if (!seg || /^[)"]/.test(seg)) continue;
+    const word = seg.split(/[\s)]/, 1)[0];
+    if (!SAFETY_READONLY.has(word)) return false;
+    if (word === 'mapfile' && !/^mapfile\s+-t\s+\w+\s*(?:<|$)/.test(seg)) return false;
+    if (/\s(-o\b|--output|-C\b|-c\b|--pre|--compress)/.test(seg)) return false;
   }
   return true;
 }
