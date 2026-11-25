@@ -42,7 +42,7 @@ vi.mock('../../dashboard/src/components/sleepy/chat/InlineTerminal.js', () => ({
 
 const { SuperQuestionTail } = await import('../../dashboard/src/components/sleepy/super/SuperQuestionCard.js');
 const { publishSuperQuestions, _resetOwnerSlots, slotCardItems } = await import('../../dashboard/src/components/sleepy/super/superJobsStore.js');
-const { placeOwnerCards, anchorOwnerCards, tailHolds, ownerCardItemsOf, placedByTime } = await import('../../dashboard/src/components/sleepy/super/cardPlacement.js');
+const { placeOwnerCards, anchorOwnerCards, tailHolds, ownerCardItemsOf, placedByTime, unplacedWaitingCards } = await import('../../dashboard/src/components/sleepy/super/cardPlacement.js');
 const { openOwnerQuestions, openMemberMirrors } = await import('../../dashboard/src/components/sleepy/super/superQuestions.js');
 const { refusalItemsOf, _resetOwnerItems } = await import('../../dashboard/src/components/sleepy/super/ownerAnswer.js');
 const { _resetCardRecords } = await import('../../dashboard/src/lib/cardRecords.js');
@@ -360,5 +360,16 @@ describe("the Super's own question stays where it was asked, above his next mess
 
   it('a question asked before the first message on screen has no place: left to the tail', () => {
     expect(anchorOwnerCards(TRANSCRIPT, [ask({ createdAt: 500 })]).size).toBe(0);
+  });
+});
+
+describe('a waiting card the transcript did not draw in place goes to the chat\'s head, never its tail (owner 2026-11-24)', () => {
+  it('lists only waiting cards with no drawn place; settled and drawn ones are left out', () => {
+    const early = card('run', { id: 'q-early', createdAt: 100 });
+    const drawn = card('secret', { id: 'q-drawn', createdAt: 2_000 });
+    const settled = card('checklist', { id: 'q-settled', createdAt: 200, state: 'done', delivery: 'sent' as never });
+    const timed = placedByTime(null, [early, drawn, settled], new Set());
+    expect(unplacedWaitingCards(timed, new Set(['q-drawn'])).map((q) => q.id)).toEqual(['q-early']);
+    expect(unplacedWaitingCards(timed, new Set(['q-drawn', 'q-early']))).toEqual([]);
   });
 });
