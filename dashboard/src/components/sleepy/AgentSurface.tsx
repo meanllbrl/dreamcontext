@@ -79,7 +79,7 @@ import { ReadinessChecklist } from '../../pages/onboarding/ReadinessChecklist';
 import { clearPins } from '../../lib/pinStore';
 import { allDrafts, clearDraft, seedAllDrafts, subscribeAnyDrafts, type SavedDraft } from './chat/composerDrafts';
 import { traceRespawn, traceOrphan, clearOrphan, installRespawnTraceGlobal } from '../../lib/respawnTrace';
-import { addAttachments, dropScratch, nextAttachmentId, insertRef, setPageContext, settleAttachment, stageUpload, trackUpload } from './chat/composerScratch';
+import { STAGE_UPLOAD_TIMEOUT_MS, addAttachments, dropScratch, nextAttachmentId, insertRef, setPageContext, settleAttachment, stageUpload, trackUpload } from './chat/composerScratch';
 import { dataUrlBlob, pickBlock, pickChipName, type WebPick } from '../../lib/webPick';
 import { deliverToChat, postToSession } from './chat/postToSession';
 import { parseChatActions } from './chat/chatActions';
@@ -6578,7 +6578,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
         for (const file of files) {
           stageUpload(convId, file, (f) => {
             const job = chain.then(() => uploadAgentFile(vault, f, f.name));
-            chain = job.catch(() => null);
+            // One file whose bytes never come (a screenshot thumbnail the page cannot read) must not
+            // hold the files after it: the next one starts once this one is answered or timed out.
+            chain = Promise.race([job.catch(() => null), new Promise((r) => { setTimeout(r, STAGE_UPLOAD_TIMEOUT_MS); })]);
             return job;
           });
         }

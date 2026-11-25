@@ -171,7 +171,9 @@ describe('the composer and the server use it', () => {
   });
 
   it('a submit refused while another waits on its upload leaves that spoken take armed', () => {
-    expect(composer).toMatch(/if \(sendingRef\.current\) return;\n\s*if \(!canCompose \|\| !hasSendableContent\) \{ spokenRef\.current = false; return; \}/);
+    // The refusal comes first (nothing touched); a box with a picture that is not attached is
+    // refused next with the reason (resim-ulasmadi), still leaving the take armed.
+    expect(composer).toMatch(/if \(sendingRef\.current\) return;\n(?:\s*\/\/[^\n]*\n)*\s*if \(canCompose && unattachedInText\([^\n]*\{ unattachedGate\(\); return; \}\n\s*if \(!canCompose \|\| !hasSendableContent\) \{ spokenRef\.current = false; return; \}/);
   });
 
   it('a spoken take is armed with the message as sent, block included, so it is still read aloud', () => {
