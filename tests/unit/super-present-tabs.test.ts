@@ -1,0 +1,173 @@
+/**
+ * The Super page's presentation tabs (owner 25 Nov: "her sunumu önce sonrasını ayrı tab olarak
+ * açman çok kötü... 5 kere çarpıya basacak"; maketler "Onayla, yap"): a presentation is one tab,
+ * its pictures are walked inside it, one × closes it, Close others / Close all are one gesture, a
+ * job opens as its own tab and never replaces the presentation, a waiting one never takes focus.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  activeTab, closeTabs, keptAfter, opensSideBySide, pageTabs, pairOf, presentKey, presentName, reopenable, slideLabel, stepIndex,
+} from '../../dashboard/src/components/sleepy/super/presentTabs.js';
+import { PAGE, planPage } from '../../dashboard/src/components/sleepy/super/superPage.js';
+import type { StageItem } from '../../dashboard/src/components/sleepy/super/superLayout.js';
+import type { PresentQueue } from '../../dashboard/src/lib/superTypes.js';
+
+const known = new Set(['a', 'b', 'c', 'd', 'e', 'job']);
+const q = (...items: Array<[string, string[]]>): PresentQueue => ({ items: items.map(([id, cards]) => ({ id, cards, at: 1 })), seen: 0, seq: 9, showing: items[0]?.[0] });
+
+describe('one presentation = one tab (event 1)', () => {
+  it('three pictures presented are ONE tab, not three', () => {
+    const tabs = pageTabs({ view: { mode: 'present', cards: ['a', 'b', 'c'] }, kept: [], jobs: [], known });
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]).toMatchObject({ kind: 'present', cards: ['a', 'b', 'c'], live: true });
+  });
+  it('a presentation waiting in the queue is a second tab, with its item (the dot, never the focus)', () => {
+    const tabs = pageTabs({ view: { mode: 'present', cards: ['a', 'b', 'c'] }, queue: q(['pq1', ['a', 'b', 'c']], ['pq2', ['d', 'e']]), kept: [], jobs: [], known });
+    expect(tabs.map((t) => t.cards)).toEqual([['a', 'b', 'c'], ['d', 'e']]);
+    expect(tabs[0].queued).toBeUndefined();
+    expect(tabs[1]).toMatchObject({ queued: 'pq2' });
+    expect(activeTab(tabs, null)?.key).toBe(tabs[0].key);
+  });
+  it('a job opened from Today is its own tab beside the presentation (events 6, 7)', () => {
+    const tabs = pageTabs({ view: { mode: 'present', cards: ['a', 'b'] }, kept: [], jobs: ['job'], known });
+    expect(tabs.map((t) => t.kind)).toEqual(['present', 'job']);
+    expect(activeTab(tabs, 'j:job')?.kind).toBe('job');
+    // The presentation is still there: going back is one click.
+    expect(activeTab(tabs, presentKey(['a', 'b']))?.live).toBe(true);
+  });
+  it('a presentation he saw keeps its tab after the view moved on', () => {
+    const kept = keptAfter([], { mode: 'present', cards: ['a', 'b'] }, known);
+    const tabs = pageTabs({ view: { mode: 'present', cards: ['d'] }, kept, jobs: [], known });
+    expect(tabs.map((t) => [t.cards, !!t.live])).toEqual([[['a', 'b'], false], [['d'], true]]);
+  });
+  it('a presentation that grew in place replaces its smaller self, a closed card leaves it', () => {
+    expect(keptAfter([['a', 'b'], ['d']], { mode: 'present', cards: ['a', 'b', 'c'] }, known)).toEqual([['a', 'b', 'c'], ['d']]);
+    expect(keptAfter([['a', 'x']], { mode: 'float' }, known)).toEqual([['a']]);
+    expect(keptAfter([['x']], { mode: 'float' }, known)).toEqual([]);
+  });
+  it('a page the Super put side by side is a tab', () => {
+    const tabs = pageTabs({ view: { mode: 'half', card: 'e' }, kept: [], jobs: [], known });
+    expect(tabs).toEqual([{ key: 'h:e', kind: 'half', cards: ['e'], live: true }]);
+  });
+  it('a closed tab falls to its right neighbour, then its left (Chrome)', () => {
+    const before = pageTabs({ view: { mode: 'float' }, kept: [['a'], ['b'], ['c']], jobs: [], known });
+    const after = before.filter((t) => t.key !== presentKey(['b']));
+    expect(activeTab(after, presentKey(['b']), before)?.key).toBe(presentKey(['c']));
+    const last = before.filter((t) => t.key !== presentKey(['c']));
+    expect(activeTab(last, presentKey(['c']), before)?.key).toBe(presentKey(['b']));
+    expect(activeTab(before, 'today')).toBeNull();
+  });
+});
+
+describe('closing (events 8, 9, 11)', () => {
+  const ctx = (queue?: PresentQueue) => ({ kept: [['a', 'b', 'c']], jobs: ['job'], ...(queue ? { queue } : {}) });
+  const tabs = (queue?: PresentQueue) => pageTabs({ view: { mode: 'present', cards: ['a', 'b', 'c'] }, queue, kept: [['a', 'b', 'c']], jobs: ['job'], known });
+  it('the × of a 3-picture presentation is ONE close: the exit, its cards kept, reopenable', () => {
+    const t = tabs();
+    const r = closeTabs(t, t[0].key, 'one', ctx());
+    expect(r.exit).toBe(true);
+    expect(r.kept).toEqual([]);
+    expect(r.jobs).toEqual(['job']);
+    expect(r.closed).toEqual([['a', 'b', 'c']]);
+  });
+  it('a waiting tab\'s × drops its item and leaves the screen', () => {
+    const queue = q(['pq1', ['a', 'b', 'c']], ['pq2', ['d', 'e']]);
+    const t = tabs(queue);
+    const r = closeTabs(t, t[1].key, 'one', ctx(queue));
+    expect(r).toMatchObject({ queue: { op: 'drop', item: 'pq2' } });
+    expect(r.exit).toBeUndefined();
+  });
+  it('Close all (2 presentations + 1 job) is one gesture: exit + clear in one body, nothing kept', () => {
+    const queue = q(['pq1', ['a', 'b', 'c']], ['pq2', ['d', 'e']]);
+    const r = closeTabs(tabs(queue), null, 'all', ctx(queue));
+    expect(r).toMatchObject({ exit: true, queue: { op: 'clear', item: 'pq1' }, kept: [], jobs: [] });
+    expect(r.closed).toHaveLength(2);
+  });
+  it('Close others on a job keeps the job and leaves the presentation', () => {
+    const t = tabs();
+    const r = closeTabs(t, 'j:job', 'others', ctx());
+    expect(r).toMatchObject({ exit: true, jobs: ['job'], kept: [] });
+  });
+  it('Close others on a kept presentation the view does not show makes it his presentation', () => {
+    const t = pageTabs({ view: { mode: 'present', cards: ['d'] }, kept: [['a', 'b'], ['d']], jobs: [], known });
+    const r = closeTabs(t, presentKey(['a', 'b']), 'others', { kept: [['a', 'b'], ['d']], jobs: [] });
+    expect(r.present).toEqual(['a', 'b']);
+    expect(r.exit).toBeUndefined();
+    expect(r.kept).toEqual([['a', 'b']]);
+  });
+  it('Reopen closed tab brings back the newest one whose cards are still there', () => {
+    expect(reopenable([['a'], ['x'], ['b', 'x']], known)).toEqual({ cards: ['b'], rest: [['a'], ['x']] });
+    expect(reopenable([['x']], known)).toBeNull();
+  });
+});
+
+describe('names, labels, walking (events 2, 3, 4)', () => {
+  it('the tab is named by what its titles share; a picture by what is left', () => {
+    expect(presentName(['Ödeme: önce', 'Ödeme: sonra', 'Ödeme: telefon'])).toBe('Ödeme');
+    expect(presentName(['Ödeme ekranı · önce', 'Ödeme ekranı · sonra'])).toBe('Ödeme ekranı');
+    expect(presentName(['Kupon', 'Fatura'])).toBe('Kupon');
+    expect(presentName(['a', 'b'], 'Grup')).toBe('Grup');
+    expect(slideLabel('Ödeme: önce', 'Ödeme')).toBe('Önce');
+    expect(slideLabel('ilk', 'Ödeme')).toBe('İlk');
+  });
+  it('a before / after pair, or a compare layout, opens side by side', () => {
+    expect(opensSideBySide(['Önce', 'Sonra', 'Telefon'])).toBe(true);
+    expect(opensSideBySide(['Before', 'After'])).toBe(true);
+    expect(opensSideBySide(['Kupon', 'Fatura'])).toBe(false);
+    expect(opensSideBySide(['Kupon', 'Fatura'], 'compare')).toBe(true);
+    expect(opensSideBySide(['Önce'])).toBe(false);
+  });
+  it('← → wrap, and side by side pairs the picked picture with the next', () => {
+    expect(stepIndex(0, -1, 3)).toBe(2);
+    expect(stepIndex(2, 1, 3)).toBe(0);
+    expect(pairOf(['a', 'b', 'c'], 'a')).toEqual(['a', 'b']);
+    expect(pairOf(['a', 'b', 'c'], 'c')).toEqual(['b', 'c']);
+    expect(pairOf(['a'], 'a')).toBeNull();
+  });
+});
+
+describe('planPage with the tab model', () => {
+  const card = (id: string): StageItem => ({ id, kind: 'image', place: 'float', shape: 'square' } as StageItem);
+  const items = ['a', 'b', 'c', 'job'].map(card);
+  const S = { width: 1208, height: 840 };
+  it('a presentation tab: one picture under its bar, the strip at the bottom, the others behind the tab', () => {
+    const p = planPage(items, { mode: 'present', cards: ['a', 'b', 'c'] }, S, { tabs: { cards: ['a', 'b', 'c', 'job'], show: ['b'], present: { count: 3 } } });
+    expect(p.cards.b.where).toBe('present');
+    expect(p.cards.a.where).toBe('tab');
+    expect(p.cards.job.where).toBe('tab');
+    expect(p.page.bar?.y).toBe(PAGE.TABS);
+    expect(p.page.thumbs?.height).toBe(PAGE.THUMBS);
+    expect(p.cards.b.rect.y).toBe(PAGE.TABS + PAGE.BAR);
+    expect(p.cards.b.rect.y + p.cards.b.rect.height).toBeLessThanOrEqual(S.height - PAGE.THUMBS);
+  });
+  it('side by side: two pictures share the body, neither overlaps', () => {
+    const p = planPage(items, { mode: 'present', cards: ['a', 'b', 'c'] }, S, { tabs: { cards: ['a', 'b', 'c'], show: ['a', 'b'], present: { count: 3 } } });
+    const a = p.cards.a.rect;
+    const b = p.cards.b.rect;
+    expect(p.cards.a.where).toBe('present');
+    expect(p.cards.b.where).toBe('present');
+    expect(a.width).toBe(b.width);
+    expect(a.x + a.width).toBeLessThan(b.x);
+  });
+  it('a job tab: its chat takes the whole body, no bar, no strip', () => {
+    const p = planPage(items, { mode: 'present', cards: ['a', 'b', 'c'] }, S, { tabs: { cards: ['a', 'b', 'c', 'job'], show: ['job'] } });
+    expect(p.cards.job.where).toBe('present');
+    expect(p.cards.a.where).toBe('tab');
+    expect(p.page.bar).toBeUndefined();
+  });
+  it('Today: nothing shown, the column is Today with the tab row', () => {
+    const p = planPage(items, { mode: 'present', cards: ['a'] }, S, { tabs: { cards: ['a'], show: [] } });
+    expect(p.page.open).toBeNull();
+    expect(p.page.rect.width).toBe(PAGE.TODAY);
+    expect(p.page.tabs).toBeDefined();
+  });
+  it('the phone: a presentation is a full page with no switch and no tab row', () => {
+    const p = planPage(items, { mode: 'present', cards: ['a', 'b'] }, { width: 390, height: 800 }, { side: 'panel', tabs: { cards: ['a', 'b'], show: ['a'], present: { count: 2 } } });
+    expect(p.page.full).toBe(true);
+    expect(p.page.switch).toBe(false);
+    expect(p.page.tabs).toBeUndefined();
+    expect(p.page.bar?.y).toBe(0);
+    expect(p.cards.a.rect.x).toBe(PAGE.PAD);
+    expect(p.page.thumbs?.height).toBe(PAGE.THUMBS_PHONE);
+  });
+});

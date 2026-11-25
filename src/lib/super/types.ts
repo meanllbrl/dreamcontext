@@ -568,9 +568,11 @@ export function presentCards(
   return counter(item, true);
 }
 
-/** The owner's queue gestures: `next`, `leave`, `resume`, and `drop` (the waiting strip's ✕). */
-export type QueueStepOp = 'next' | 'leave' | 'resume' | 'drop';
-export const QUEUE_STEP_OPS: readonly QueueStepOp[] = ['next', 'leave', 'resume', 'drop'];
+/** The owner's queue gestures: `next`, `leave`, `resume`, `drop` (a waiting tab's ✕), `show` (a
+ *  waiting presentation's tab clicked: it opens now, ahead of the others) and `clear` (Close all,
+ *  Close others: every item not on screen leaves). */
+export type QueueStepOp = 'next' | 'leave' | 'resume' | 'drop' | 'show' | 'clear';
+export const QUEUE_STEP_OPS: readonly QueueStepOp[] = ['next', 'leave', 'resume', 'drop', 'show', 'clear'];
 
 /**
  * An item waiting this long, never seen, is stale (owner 2026-11-18, "şu takılı kalıyor": a picture
@@ -592,8 +594,26 @@ export function ownerQueueStep(
 ): boolean {
   const q = s.presentQueue;
   const head = q?.items[0];
+  // A presentation tab (owner 25 Nov, "bir sunum bir sekme"): any waiting item opens on its tab's
+  // click, and its ✕ drops it without showing it. The one on screen before it is passed (it keeps
+  // its tab in the window), never back in the queue as unseen.
+  const any = q?.items.find((x) => x.id === item);
+  if (q && any && op === 'clear') {
+    const keep = headShowing(s) ? q.items[0] : undefined;
+    if (!keep) delete q.showing;
+    q.items = keep ? [keep] : [];
+    if (!q.items.length) q.seen = 0;
+    return true;
+  }
+  if (q && any && any !== head && (op === 'show' || op === 'drop')) {
+    if (op === 'drop') { q.items = q.items.filter((x) => x !== any); return true; }
+    if (headShowing(s)) { q.items.shift(); q.seen += 1; delete q.showing; }
+    q.items = [any, ...q.items.filter((x) => x !== any)];
+    showHead(s);
+    return true;
+  }
   if (!q || !head || head.id !== item) return false;
-  if (op === 'resume') { showHead(s); return true; }
+  if (op === 'resume' || op === 'show') { showHead(s); return true; }
   const onScreen = headShowing(s);
   if (op !== 'drop' && !onScreen) return false;
   q.items.shift();

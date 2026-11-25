@@ -103,6 +103,50 @@ describe('the owner\'s steps (AC2, AC4, AC5)', () => {
     expect(s.view).toEqual({ mode: 'float' });
     expect(s.presentQueue).toMatchObject({ items: [], seen: 0 });
   });
+  it('show opens any waiting tab now; the one on screen is passed, the others keep waiting (sunum sekmeleri)', () => {
+    const s = three();
+    const [a, b, c] = s.presentQueue!.items.map((i) => i.id);
+    expect(ownerQueueStep(s, 'show', c)).toBe(true);
+    expect(s.view).toMatchObject({ mode: 'present', cards: ['image-c'] });
+    expect(s.presentQueue!.items.map((i) => i.id)).toEqual([c, b]);
+    expect(s.presentQueue!.showing).toBe(c);
+    expect(s.presentQueue!.items.some((i) => i.id === a)).toBe(false);
+    // The record keeps it that way.
+    const r = store(s);
+    expect(r.view).toMatchObject({ mode: 'present', cards: ['image-c'] });
+    expect(r.presentQueue!.items.map((i) => i.id)).toEqual([c, b]);
+  });
+  it('show on a waiting item while the stage floats opens it; an unknown item changes nothing', () => {
+    const s = three();
+    const [a, , c] = s.presentQueue!.items.map((i) => i.id);
+    ownerQueueStep(s, 'leave', a);
+    expect(ownerQueueStep(s, 'show', 'pq999')).toBe(false);
+    expect(ownerQueueStep(s, 'show', c)).toBe(true);
+    expect(s.view.cards).toEqual(['image-c']);
+    expect(queueCounter(s.presentQueue)).toMatchObject({ showing: true, waiting: 1 });
+  });
+  it('drop takes a waiting tab that is not first off the queue and leaves the screen alone', () => {
+    const s = three();
+    const [, b, c] = s.presentQueue!.items.map((i) => i.id);
+    expect(ownerQueueStep(s, 'drop', c)).toBe(true);
+    expect(s.view.cards).toEqual(['image-a']);
+    expect(s.presentQueue!.items.map((i) => i.id)).not.toContain(c);
+    expect(s.presentQueue!.items.map((i) => i.id)).toContain(b);
+  });
+  it('clear (Close others) drops every waiting item and keeps the one on screen', () => {
+    const s = three();
+    const [a, , c] = s.presentQueue!.items.map((i) => i.id);
+    expect(ownerQueueStep(s, 'clear', c)).toBe(true);
+    expect(s.view.cards).toEqual(['image-a']);
+    expect(s.presentQueue!.items.map((i) => i.id)).toEqual([a]);
+  });
+  it('Close all: the exit and clear in one body float the stage and empty the queue (no next opens)', () => {
+    const s = three();
+    const [a] = s.presentQueue!.items.map((i) => i.id);
+    const r = applyOwnerLayout(s, { exit: { cards: ['image-a'], closing: [] }, queue: { op: 'clear', item: a } });
+    expect(r.view.mode).toBe('float');
+    expect(r.presentQueue?.items ?? []).toEqual([]);
+  });
   it('leave floats the stage with the rest waiting; resume opens the first waiting', () => {
     const s = three();
     ownerQueueStep(s, 'leave', s.presentQueue!.items[0].id);

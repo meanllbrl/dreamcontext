@@ -5018,7 +5018,7 @@ export function applyOwnerLayout(s: SuperState, body: Record<string, unknown>): 
   return s;
 }
 
-/** The owner's queue gesture in a layout body: `{ op: next|leave|resume|drop, item: pq… }`. */
+/** The owner's queue gesture in a layout body: `{ op: next|leave|resume|drop|show|clear, item: pq… }`. */
 export function readQueueStep(body: Record<string, unknown>): { op: QueueStepOp; item: string } | null {
   const v = body.queue;
   const r = v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
