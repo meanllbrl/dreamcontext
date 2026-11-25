@@ -167,6 +167,7 @@ closes the wave. Never open a sub-task yourself.
 
 ## Hard limits
 
+- **Dangerous command examples are text, never shell.** Never hand one to Bash (no heredoc, echo, printf, `node -e` or quotes around it). With the Write tool, write them as strings in a test file; without it, do not run them at all: reason from the code and name the cases for the implementer to add as test strings. On 2026-11-25 a heredoc of such examples ended early and ran a delete of the home folder.
 - **Do not expand scope.** A nice-to-have you noticed is not in the criteria — note it,
   don't build it.
 - **Do not touch another lane's files.** If your task genuinely requires it, that's a

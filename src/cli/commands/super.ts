@@ -378,7 +378,7 @@ export function registerSuperCommand(program: Command): void {
       run('answer', { child, requestId, choices: choice, text: o.text }));
 
   s.command('allow <child> <requestId>')
-    .description('Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> "<why>"` hands it to the owner. A child not in Bypass: the owner\'s alone')
+    .description('Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> "<why>"` hands it to the owner. A child not in Bypass: the owner\'s alone. An allow is refused (unsafe_command) for an rm of a home or root folder, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner')
     .option('--deny', 'Deny the request instead of allowing it')
     .option('--why <text>', 'With --deny: one line the child reads as the reason')
     .action((child: string, requestId: string, o: { deny?: boolean; why?: string }) =>

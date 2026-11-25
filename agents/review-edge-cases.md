@@ -128,6 +128,7 @@ code). For code diffs, omit it entirely.
 
 ## Hard rules
 
+- **Dangerous command examples are text, never shell.** Never hand one to Bash (no heredoc, echo, printf, `node -e` or quotes around it). With the Write tool, write them as strings in a test file; without it, do not run them at all: reason from the code and name the cases for the implementer to add as test strings. On 2026-11-25 a heredoc of such examples ended early and ran a delete of the home folder.
 - **Be concrete**. "Edge case on input" is not a finding. "Empty string input
   to `parseInt` returns NaN, used as array index, throws" is a finding.
 - **Name the rule** when one backs the call (e.g. "retries need an idempotency key").

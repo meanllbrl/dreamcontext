@@ -22,6 +22,9 @@ export const CODE_REVIEW_RULES = `## Code review rules
 
 - Read the change yourself with the \`git diff\` lines the packet gives; a file with status A is
   new: read it whole. Never review from a summary, and never from a pasted diff.
+- Dangerous command examples (a delete, an injection) are text, never shell input: no heredoc,
+  echo, printf, \`node -e\` or quotes around one. With the Write tool, write them as strings in a
+  test file; without it, do not run them at all: reason from the code and name the cases.
 - From round 2: read every reviewer's raw review of the previous round and the lead's fix note.
   Re-check each of YOUR open ids against the fix, then read the fix itself for holes it opened.
 - First line exactly \`PASS\` or \`FAIL\`. Out of turns: \`PARTIAL\`, then a \`Not reviewed:\` line.

@@ -69,6 +69,7 @@ import { listStaleRecs } from '../../lib/marketing/snapshot.js';
 import { isMarketingEnvPath } from '../../lib/marketing/path-guards.js';
 import { codexProjectOptedIn } from '../../lib/t3-bridge/codex-user-gate.js';
 import { memberFileRefusal, memberFileWriteTarget, ownerStoreRefusal, ownerStoreWriteTarget, shellWriteTarget } from '../../lib/agents/member-file-guard.js';
+import { shellWipeRefusal } from '../../lib/shell-wipe-guard.js';
 import { cwdInRoots, realProcSys, whoAmI, type ProcSys } from '../../lib/grants/binding.js';
 import { match } from '../../lib/grants/match.js';
 import { realResolver, type Resolver } from '../../lib/grants/eligible.js';
@@ -3490,6 +3491,14 @@ export function registerHookCommand(program: Command): void {
           deny('Blocked: this file holds Meta access tokens, or this command touches dreamcontext\'s gate or its own program files. Agents never write them: setup is `mk init`, and rotation is the owner\'s. To verify config, run `dreamcontext mk config check`.');
           return;
         }
+      }
+
+      // Gate 0 (incident 2026-11-25): a shell command that could wipe a home or root folder, or a
+      // heredoc whose body holds its own end line (the rest would run as commands), never runs.
+      // Read on the raw text, every format, before any other gate (shell-wipe-guard.ts).
+      if (toolName === 'Bash') {
+        const wipe = shellWipeRefusal(typeof toolInput.command === 'string' ? toolInput.command : '');
+        if (wipe) { deny(wipe); return; }
       }
 
       // Gate 1: block direct writes/edits to _dream_context/marketing/.env

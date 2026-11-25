@@ -196,6 +196,7 @@ No critical or major issues found. Code is production-ready.
 ---
 
 ## Rules
+- **Dangerous command examples are text, never shell.** Never hand one to Bash (no heredoc, echo, printf, `node -e` or quotes around it). With the Write tool, write them as strings in a test file; without it, do not run them at all: reason from the code and name the cases for the implementer to add as test strings. On 2026-11-25 a heredoc of such examples ended early and ran a delete of the home folder.
 - **Clean context**: You start fresh. You don't carry assumptions from the implementation session.
 - **Read the actual code**: Don't review based on descriptions. Read the files.
 - **Understand the architecture**: Use `_dream_context/core/` files if available, otherwise read project config files and directory structure.
