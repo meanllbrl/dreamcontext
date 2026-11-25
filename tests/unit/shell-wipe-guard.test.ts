@@ -24,7 +24,7 @@ const INCIDENT = [
 const LEAK_SAME_WORD = ["cat > /tmp/r/cases.txt <<'EOF'", 'x', 'EOF', 'rm -rf ~/.claude-worktrees', 'cat <<EOF', 'EOF'].join('\n');
 const LEAK_OTHER_WORD = ["cat > /tmp/r/cases.txt <<'EOF'", 'x', 'EOF', 'rm -rf ~/.claude-worktrees', 'cat <<END', 'EOF'].join('\n');
 
-describe('wipesHomeOrRoot: a forced or recursive rm of a home or root folder, wherever it is', () => {
+describe('wipesHomeOrRoot: a forced or recursive rm of root, a home folder or a folder directly under it, wherever it is', () => {
   it.each([
     'rm -rf ~',
     'rm -rf ~/',
@@ -47,6 +47,21 @@ describe('wipesHomeOrRoot: a forced or recursive rm of a home or root folder, wh
     '"rm" -rf ~',
     'rm -rf ~>/dev/null',
     'rm -rf "a #b" ~',
+    // A folder DIRECTLY under home, whole (owner 2026-11-25: the incident lost ~/.claude-worktrees).
+    'rm -rf ~/.claude-worktrees',
+    'rm -rf ~/.claude-worktrees/',
+    'rm -rf ~/.claude-worktrees/*',
+    'rm -rf ~/projects',
+    'rm -rf ~/.claude',
+    'rm -rf ~/Documents',
+    'rm -r "$HOME/projects"',
+    'rm -rf "${HOME}/.claude"',
+    'rm -rf "${HOME:?}/Documents"',
+    'rm -rf /Users/someone/projects',
+    'rm -rf /home/someone/.ssh',
+    'cd /tmp && rm -fr $HOME/Desktop; ls',
+    'rm -rf ~//projects',
+    'rm -rf ~/./projects',
     'rm -rf \\\n  ~',
     'echo $(ls) "$(rm -rf ~)"',
     'echo "`rm -rf ~`"',
@@ -63,6 +78,12 @@ describe('wipesHomeOrRoot: a forced or recursive rm of a home or root folder, wh
     'rm -rf /tmp/gate-review',
     'rm -rf ~/projects/app/node_modules',
     'rm -rf "$HOME/.cache/thing"',
+    // Deeper than one folder under home passes (owner 2026-11-25).
+    'rm -rf ~/.claude-worktrees/dreamcontext-super-one',
+    'rm -rf ~/projects/a/tmp',
+    'rm -rf $HOME/projects/a',
+    'rm -rf /Users/someone/projects/app/dist',
+    'rm ~/projects',
     'rm -rf ./dist',
     'rm -rf ./dist 2>/dev/null',
     'rm ~/notes.txt',
@@ -124,7 +145,9 @@ describe('superAllowRefusal: what the Super never allows for a Bypass child', ()
   });
   it('the incident and a home wipe', () => {
     expect(superAllowRefusal(INCIDENT)).not.toBeNull();
-    expect(superAllowRefusal('rm -rf ~')).toMatch(/home or root/);
+    expect(superAllowRefusal('rm -rf ~')).toMatch(/home folder, a folder directly under it, or root/);
+    expect(superAllowRefusal('rm -rf ~/.claude-worktrees')).toMatch(/directly under it/);
+    expect(superAllowRefusal('rm -rf ~/.claude-worktrees/one-job')).toBeNull();
   });
   it('ordinary temp-folder work stays the Super\'s to allow', () => {
     for (const cmd of [
@@ -139,6 +162,7 @@ describe('the rules the agents read', () => {
   it('the Super never allows such a command', () => {
     expect(PERMISSION_LINE).toContain('never allow, even into the temp folder, a heredoc whose body holds a forced or recursive rm or its own end word on a line alone');
     expect(PERMISSION_LINE).toContain('the server refuses that allow');
+    expect(PERMISSION_LINE).toContain('an rm of a home folder, a folder directly under it (~/X) or root');
   });
   it('the refusal tells an agent with and without the Write tool what to do', () => {
     for (const r of [shellWipeRefusal('rm -rf ~'), shellWipeRefusal(INCIDENT)]) {

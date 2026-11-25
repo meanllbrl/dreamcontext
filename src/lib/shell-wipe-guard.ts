@@ -1,5 +1,6 @@
 /**
- * shell-wipe-guard — a shell command that could wipe a home or root folder is never run.
+ * shell-wipe-guard — a shell command that could wipe a home folder, a folder directly under it,
+ * or root is never run.
  *
  * Incident 2026-11-25: a reviewer checking the security gate wrote dangerous command EXAMPLES
  * into a Bash heredoc (`cat > /tmp/... <<'EOF' … EOF`). One example was a bare `EOF` line, so
@@ -12,8 +13,9 @@
  * costs the home folder.
  *
  *   wipesHomeOrRoot     an `rm` with -r/-f (or --recursive/--force) whose target is `~`, `~/`,
- *                       `$HOME`, `${HOME:?}`, `/`, `/Users/<name>`, `/home/<name>` (or one of them
- *                       + `/*` or `/.*`).
+ *                       `$HOME`, `${HOME:?}`, `/`, `/Users/<name>`, `/home/<name>`, or ONE folder
+ *                       directly under a home (`~/X`, `$HOME/X`, `/Users/<name>/X`; owner
+ *                       2026-11-25), each also + `/*` or `/.*`. Deeper paths (`~/X/Y`) pass.
  *   heredocUnclear      a heredoc that may not end where it looks: an end word left standing as a
  *                       command line after its heredoc closed (a body held its own end line), an
  *                       end word used by two heredocs of the command (a leaked opener with the same
@@ -31,15 +33,19 @@ const SEPARATORS = /[;&|\n`)]/;
 /** What the guard tells an agent: test data is text in a file, never shell input. */
 const EXAMPLES_ARE_TEXT = 'Test data and dangerous command examples go into a file as plain text with the Write tool, never to the shell; an agent without the Write tool does not run them at all: it reasons from the code and names the cases for the implementer to add as test strings.';
 
-/** A home or root folder, after quotes are taken off. */
+/** Root, a home folder, or one folder DIRECTLY under a home folder (owner, 2026-11-25: the
+ *  incident lost `~/.claude-worktrees`, so `~/X` whole counts; `~/X/Y` and deeper do not), after
+ *  quotes are taken off. */
 function isHomeOrRoot(raw: string): boolean {
   // `${HOME}` and `${HOME:?msg}` are `$HOME`; other braces stay (`xargs ... {}/*` is no home).
   const t = raw.replace(/["']/g, '').replace(/^\$\{HOME(?::[^}]*)?\}/, '$HOME');
   if (t === '') return false;
-  // `~/*`, `~/.*` -> `~`, `/` -> ``, `$HOME/` -> `$HOME`: the folder itself, its slash or glob off.
-  const bare = t.replace(/\/\.?\*$/, '').replace(/\/+$/, '');
-  if (bare === '' || bare === '~' || bare === '$HOME') return true;
-  return /^\/(Users|home)(\/[^/]+)?$/.test(bare) || bare === '/root' || bare === '/var/root';
+  // `~/*`, `~/X/.*` -> `~`, `~/X`, `/` -> ``, `$HOME/` -> `$HOME`: the folder itself, slash or glob off.
+  const bare = t.replace(/\/(\.\/)+/g, '/').replace(/\/{2,}/g, '/').replace(/\/\.?\*$/, '').replace(/\/+$/, '');
+  if (bare === '') return true;
+  // `~`, `$HOME`, `/root`, `/var/root`, `/Users/<name>`, `/home/<name>` (and `/Users`, `/home`),
+  // each alone or with ONE folder under it.
+  return /^(~|\$HOME|\/root|\/var\/root)(\/[^/]+)?$/.test(bare) || /^\/(Users|home)(\/[^/]+){0,2}$/.test(bare);
 }
 
 function isForceOrRecursiveFlag(tok: string): boolean {
@@ -65,7 +71,8 @@ function rmCalls(text: string): string[][] {
   return out;
 }
 
-/** An `rm` with a force or recursive flag aimed at a home or root folder, anywhere in the text. */
+/** An `rm` with a force or recursive flag aimed at root, a home folder or a folder directly under
+ *  it, anywhere in the text. */
 export function wipesHomeOrRoot(command: string): boolean {
   return rmCalls(command).some((args) => args.some(isForceOrRecursiveFlag) && args.some((a) => !a.startsWith('-') && isHomeOrRoot(a)));
 }
@@ -133,7 +140,7 @@ export function heredocBodies(command: string): string[] {
 export function shellWipeRefusal(command: string): string | null {
   if (!command) return null;
   if (wipesHomeOrRoot(command)) {
-    return `Blocked by dreamcontext: this command holds a forced or recursive rm of a home or root folder (~, $HOME, /, /Users/<name>), wherever it appears: in quotes, a heredoc or $(...). Nothing ran. ${EXAMPLES_ARE_TEXT}`;
+    return `Blocked by dreamcontext: this command holds a forced or recursive rm of a home folder, a folder directly under it (~/X, $HOME/X) or root (/), wherever it appears: in quotes, a heredoc or $(...). Nothing ran. ${EXAMPLES_ARE_TEXT}`;
   }
   if (heredocUnclear(command)) {
     return `Blocked by dreamcontext: a heredoc in this command may not end where it looks (its end word stands alone in a body, two heredocs share one end word, or one never closes), so lines meant as data could run as commands. Nothing ran. Give each heredoc its own end word, or write the file with the Write tool. ${EXAMPLES_ARE_TEXT}`;
@@ -145,7 +152,7 @@ export function shellWipeRefusal(command: string): string | null {
  *  hand it to the owner. */
 export function superAllowRefusal(command: string): string | null {
   if (!command) return null;
-  if (wipesHomeOrRoot(command)) return 'this command holds a forced or recursive rm of a home or root folder';
+  if (wipesHomeOrRoot(command)) return 'this command holds a forced or recursive rm of a home folder, a folder directly under it, or root';
   if (heredocUnclear(command)) return 'a heredoc in this command may not end where it looks, so lines meant as data could run as commands';
   if (heredocBodies(command).some(hasForcedOrRecursiveRm)) return 'a heredoc in this command holds a forced or recursive rm';
   return null;

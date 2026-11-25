@@ -3493,7 +3493,7 @@ export function registerHookCommand(program: Command): void {
         }
       }
 
-      // Gate 0 (incident 2026-11-25): a shell command that could wipe a home or root folder, or a
+      // Gate 0 (incident 2026-11-25): a shell command that could wipe a home folder, one directly under it or root, or a
       // heredoc whose body holds its own end line (the rest would run as commands), never runs.
       // Read on the raw text, every format, before any other gate (shell-wipe-guard.ts).
       if (toolName === 'Bash') {
