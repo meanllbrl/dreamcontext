@@ -3,7 +3,7 @@
  * does, the grey line under its name is the step in hand, and its steps open under the row (done
  * struck, running spinning, next empty), the Claude Code to-do list. Read from the job's own chat
  * (its latest TodoWrite), never invented: a job with no list has no fill (`progress` null) and
- * its line is the step its tools are on. Pure: jobSteps.test.ts.
+ * its line is the step its tools are on. Pure.
  */
 import type { ChatItem, ChatToolItem } from '../chatSession';
 import { nowStep } from './superSteps';

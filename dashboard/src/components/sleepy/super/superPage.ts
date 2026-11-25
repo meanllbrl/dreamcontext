@@ -8,7 +8,7 @@
  * The plan keeps the stage's shape (StagePlan) so every existing mechanism (the cards' views, the
  * shown child's slot, the web budget, Others, the present queue, the owner's gestures) runs
  * unchanged: a card the panel does not show is `others` (reached from the head's Others button)
- * or `tab` (presented, waiting behind its tab). Pure: tested in superPage.test.ts.
+ * or `tab` (presented, waiting behind its tab). Pure: tests/unit/super-page.test.ts.
  */
 import type { SuperView } from '../../../lib/superTypes';
 import type { CardPlan, Rect, StageItem, StagePlan } from './superLayout';

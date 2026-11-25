@@ -3,6 +3,7 @@ import { useI18n } from '../../../context/I18nContext';
 import type { ChatSession } from '../chatSession';
 import { jobProgress, type JobProgress } from './jobSteps';
 import { pollMs } from '../../../lib/windowActivity';
+import type { TerminalRowItem } from './TerminalsRow';
 
 /**
  * Today's running jobs (Yön 2, round 4 frames `yon2-main`, `yon2-agenda`, `yon2-dogus-*`): one
@@ -120,6 +121,33 @@ export function TodayJobs({ jobs, canOpen, onOpen }: {
           onToggle={() => setOpen((o) => (o === j.sid ? null : j.sid))}
           canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} />
       ))}
+    </>
+  );
+}
+
+/**
+ * The tabs a hand-over cannot adopt (terminals) on the page: on the stage they were the dock's
+ * pills; here they are Working rows, so one waiting on the owner stays in sight and one click
+ * takes him back to it (end review r1).
+ */
+export function TodayTerminals({ terminals, onOpen }: { terminals: readonly TerminalRowItem[]; onOpen: (sid: string) => void }) {
+  const { t } = useI18n();
+  return (
+    <>
+      {terminals.map((term) => {
+        const asking = term.status === 'asking';
+        const working = term.status === 'working';
+        return (
+          <div key={term.id} className="today-job" data-testid="today-terminal" data-asking={asking ? 'true' : undefined}>
+            <button type="button" className="today-job-btn" title={t('super.terminals.open')} onClick={() => onOpen(term.id)}>
+              <span className="today-mark today-term-glyph" aria-hidden>{term.kind === 'shell' ? '>_' : '◇'}</span>
+              <span className="today-name" title={term.title}>{term.title}</span>
+              <span className="today-time" />
+              <span className="today-line">{asking ? t('super.today.asking') : working ? t('super.steps.working') : t('super.terminals.label')}</span>
+            </button>
+          </div>
+        );
+      })}
     </>
   );
 }

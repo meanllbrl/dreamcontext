@@ -147,3 +147,4 @@
 .super-surface[data-page] :is(.super-centre, .super-card-frame)::after { display: none; }
 /* A card open in the panel is named by its tab: its own window lights are not drawn there. */
 .super-surface[data-page] .super-card-frame[data-where='present'] .super-card-lights { display: none; }
+.today-term-glyph { font: 600 10px var(--font-mono, ui-monospace, monospace); color: var(--color-text-tertiary); width: 16px; text-align: center; }

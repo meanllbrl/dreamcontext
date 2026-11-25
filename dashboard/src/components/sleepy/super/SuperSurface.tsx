@@ -56,7 +56,7 @@ import { pageFitKey, pageFitOf, pageFitsVersion, subscribePageFits } from '../..
 import { MemberAgendaTasks, MemberApprovalBand, MemberRefusalLine, MemberStageHead, type MemberStageInfo } from './MemberStage';
 import { TaskStrip } from './TaskStrip';
 import { PAGE, planPage, type PagePanel } from './superPage';
-import { JobRing, TodayJobs, type TodayJob } from './TodayJobs';
+import { JobRing, TodayJobs, TodayTerminals, type TodayJob } from './TodayJobs';
 import './SuperSurface.css';
 import './superTone.css';
 
@@ -1594,7 +1594,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
         onTab={(id) => { setPageTab(id ?? 'today'); if (id) setSelected(id); }}
         onCloseTab={(id) => { if (view.mode === 'present' && (view.cards ?? []).length > 1) onLayout({ view: { ...view, cards: (view.cards ?? []).filter((x) => x !== id) } }); else if (view.mode === 'present') exitPresentation(); else onLayout({ view: { mode: 'float' } }); setPageTab(null); }}
         side={pageSide} onSide={setPageSide}
-        today={renderAgenda('column', { node: <TodayJobs jobs={todayJobs} canOpen={(sid) => !!chatOf(sid)} onOpen={openJob} />, count: todayJobs.length, sids: new Set(todayJobs.map((j) => j.sid)) })} />}
+        today={renderAgenda('column', { node: <><TodayJobs jobs={todayJobs} canOpen={(sid) => !!chatOf(sid)} onOpen={openJob} />{!remote && <TodayTerminals terminals={props.terminals} onOpen={props.onTerminal} />}</>, count: todayJobs.length + (remote ? 0 : props.terminals.length), sids: new Set(todayJobs.map((j) => j.sid)) })} />}
       <div ref={layerRef} className="super-stage-layer" aria-hidden />
       {inOthersNote > 0 && <div className="super-add-note" role="status" data-testid="super-add-note" data-note={inOthersNote}>{t('super.add.inOthers')}</div>}
       {addMenu && <SuperAddMenu at={addMenu} stage={{ width: plan.width, height: plan.height }} toggleRef={noToggle} busy={addBusy} onOpen={openCard} onClose={closeAddMenu} />}
