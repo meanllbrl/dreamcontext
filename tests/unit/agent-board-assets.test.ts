@@ -424,9 +424,13 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * the Asking section (`ASK_RULES_SHORT`, lib/ask-rules.ts: a card only when the work is truly
    * blocked, the two kind lists word for word). No briefing line said when NOT to ask, and plain
    * chats asked half as many cards again as the Super. Ceiling 12,400 → 13,500; actual 13,443.
+   * 2026-11-25 (kural öğrenme, owner "saçma sapan önerilerle geliyor"): +371 for the one learn
+   * instruction (lib/learn-instruction.ts): a reminder is `--same`, a job's word is done and never
+   * recorded, `--replaces` only when the meaning changes, his words whole. Ceiling 13,500 → 13,900;
+   * actual 13,814.
    */
   it('stays small enough to ride in every chat turn', () => {
-    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(13500);
+    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(13900);
   });
 
   /**
@@ -437,7 +441,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * is.
    */
   it('is the length its docstring claims — within a wording tweak', () => {
-    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 13443)).toBeLessThanOrEqual(20);
+    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 13814)).toBeLessThanOrEqual(20);
   });
 
   /**
