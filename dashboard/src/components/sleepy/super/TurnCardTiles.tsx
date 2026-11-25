@@ -3,7 +3,7 @@ import { useI18n } from '../../../context/I18nContext';
 import { useVaultId } from '../../../context/VaultContext';
 import { agentFileUrl } from '../../../api/client';
 import { cardGlyph } from '../../../lib/cardMention';
-import { cardName, isProjectFileCard, presentRowCards, turnTiles, type KnownCard, type TurnCards, type TurnTile } from '../../../lib/turnCards';
+import { cardName, isPresentationTile, isProjectFileCard, presentRowCards, turnTiles, type KnownCard, type TurnCards, type TurnTile } from '../../../lib/turnCards';
 import type { SuperContainer as Container } from '../../../lib/superTypes';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { PictureChip } from '../chat/ComposerRefLayer';
@@ -85,7 +85,8 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
     tile.kind === 'card' ? [tile.card] : tile.cards;
   const clickOf = (tile: TurnTile): (() => void) | null => {
     const first = cardsOf(tile)[0];
-    if (onStage) {
+    // A presentation of pictures opens as one wherever a stage is up (the phone's Super page too).
+    if (onStage || (stage && isPresentationTile(tile))) {
       if (tile.kind === 'reopen') return () => { void stage!.reopen(tile.cards); };
       return () => stage!.bring(tile.kind === 'group' ? { group: tile.group.id } : { card: tile.card.id });
     }
@@ -109,7 +110,9 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
           );
         }
         const click = clickOf(tile);
+        const asPresentation = !!stage && isPresentationTile(tile);
         const hint = !click ? name
+          : asPresentation ? t('super.turnCards.present')
           : !onStage ? t('super.turnCards.full')
           : tile.kind === 'reopen' ? t('super.turnCards.reopen')
           : t(tile.kind === 'group' ? 'super.turnCards.present' : 'super.turnCards.bring');
@@ -124,7 +127,9 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
               img={img}
               icon={img ? undefined : cardGlyph(kind)}
               lead={GLYPH_IMAGE}
-              rest={` ${name}${count > 1 ? ` · ${count}` : ''}`}
+              rest={asPresentation
+                ? ` ${name} · ${t('super.present.pictures').replace('{n}', String(count))} · ${t('super.present.open')}`
+                : ` ${name}${count > 1 ? ` · ${count}` : ''}`}
               state={click ? 'ready' : 'gone'}
               title={`${name}. ${hint}`}
               onOpen={click ?? undefined}

@@ -99,6 +99,10 @@ describe('closing (events 8, 9, 11)', () => {
     expect(closeTabs(only, presentKey(['d']), 'one', { kept: [['d']], jobs: [], active: presentKey(['d']) }).next).toBe('today');
     const withJob = pageTabs({ view: { mode: 'present', cards: ['d'] }, kept: [['d']], jobs: ['job'], known });
     expect(closeTabs(withJob, presentKey(['d']), 'one', { kept: [['d']], jobs: ['job'], active: presentKey(['d']) }).next).toBe('j:job');
+    // A presentation in its own window is never the one picked next.
+    const hid = closeTabs(t, presentKey(['d']), 'one', { kept: [['a', 'b'], ['d']], jobs: [], active: presentKey(['d']), hidden: new Set([presentKey(['a', 'b'])]) });
+    expect(hid.next).toBe('today');
+    expect(hid.present).toBeUndefined();
   });
   it('× on a tab in the background changes nothing on screen', () => {
     const queue = q(['pq1', ['a', 'b', 'c']], ['pq2', ['d', 'e']]);

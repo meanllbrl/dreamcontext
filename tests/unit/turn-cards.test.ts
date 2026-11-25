@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bringPatch, cardName, cardsOfCall, isProjectFileCard, presentRowCards, reopenBody, jsonObjectsIn, sameTurnCards, turnCardsByAnswer, turnTiles,
+  bringPatch, cardName, cardsOfCall, isPresentationTile, isProjectFileCard, presentRowCards, reopenBody, jsonObjectsIn, sameTurnCards, turnCardsByAnswer, turnTiles,
   type StageNow, type TurnItem,
 } from '../../dashboard/src/lib/turnCards.js';
 
@@ -190,6 +190,16 @@ describe('turnTiles: the turn against the stage as it is now', () => {
     expect(presentRowCards(two.slice(0, 1))).toBeNull();
     const closed = turnTiles(turn, stage({ groups: [], containers: [stage().containers[1]] })).filter((t) => t.kind !== 'card' || t.card.kind === 'image');
     expect(presentRowCards(closed)).toBeNull();
+  });
+
+  it('a presented group of pictures, open or closed, is a presentation tile (the phone presents it, never one picture)', () => {
+    const open = turnTiles(turn, stage());
+    expect(open.map(isPresentationTile)).toEqual([false, true]);
+    const closed = turnTiles(turn, stage({ containers: [], groups: [] }));
+    expect(closed.map(isPresentationTile)).toEqual([false, true]);
+    // One picture left of the group is not a presentation.
+    const one = turnTiles(turn, stage({ containers: [stage().containers[2]], groups: [] }));
+    expect(one.filter(isPresentationTile)).toHaveLength(0);
   });
 
   it('a closed group comes back as ONE reopen tile holding all its cards', () => {

@@ -150,6 +150,8 @@ export function closeTabs(tabs: readonly PageTab[], target: string | null, scope
   queue?: PresentQueue;
   /** The tab on screen: closing it picks its neighbour (Chrome). */
   active?: string | null;
+  /** Tabs in their own window: never the neighbour picked here. */
+  hidden?: ReadonlySet<string>;
 }): CloseIntent {
   const keep = scope === 'one' ? tabs.filter((t) => t.key !== target)
     : scope === 'others' ? tabs.filter((t) => t.key === target) : [];
@@ -175,7 +177,8 @@ export function closeTabs(tabs: readonly PageTab[], target: string | null, scope
       const at = tabs.findIndex((t) => t.key === target);
       const side = (ok: (t: PageTab) => boolean) =>
         tabs.slice(at + 1).find(ok) ?? [...tabs.slice(0, Math.max(0, at))].reverse().find(ok);
-      const next = side((t) => t.kind === 'present' && t.key !== target) ?? side((t) => t.key !== target);
+      const here = (t: PageTab) => t.key !== target && !ctx.hidden?.has(t.key);
+      const next = side((t) => t.kind === 'present' && here(t)) ?? side(here);
       out.next = next?.key ?? 'today';
       if (next?.kind === 'present' && !next.live) {
         if (next.queued) out.queue = { op: 'show', item: next.queued };

@@ -327,6 +327,17 @@ export function presentRowCards(tiles: readonly TurnTile[]): KnownCard[] | null 
   return cards;
 }
 
+/**
+ * A tile that is a presentation of two or more pictures (a group the Super presented, the same
+ * group after he closed it): like the loose row above, it says "<name> · n resim · Aç" and opens
+ * as a presentation on every surface with a stage, the phone too, never one picture full screen
+ * (owner 25-26 Nov, "bir sunum bir sekme", "önce sonra tek bir tab olmalı").
+ */
+export function isPresentationTile(tile: TurnTile): boolean {
+  if (tile.kind === 'card') return false;
+  return tile.cards.length >= 2 && tile.cards.every((c) => c.kind === 'image');
+}
+
 /** What the owner's own open (`POST /api/super/open`) takes to bring a closed card back: a kind
  *  and a ref, or a project file by its path. Null for a card he cannot open himself (a chat, a
  *  browser, a member): those never come back from a tile. */

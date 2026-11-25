@@ -167,7 +167,7 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     const target = key ?? active?.key ?? null;
     if (scope !== 'all' && !target) return;
     // A tab in its own window closes by its key (its window went away); the row's menu closes the row's.
-    const intent = closeTabs(scope === 'one' ? allTabs : tabs, target, scope, { kept: mem.kept, jobs: mem.jobs, queue, active: active?.key ?? null });
+    const intent = closeTabs(scope === 'one' ? allTabs : tabs, target, scope, { kept: mem.kept, jobs: mem.jobs, queue, active: active?.key ?? null, hidden });
     const patch: LayoutPatch = {};
     if (intent.exit) {
       Object.assign(patch, input.exitPatch());

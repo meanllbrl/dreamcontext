@@ -1420,8 +1420,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
         return;
       }
       if (!e.metaKey || e.ctrlKey || k.full) return;
-      // The physical key: on a Mac, Option turns e.key into its own letter (⌥W gives "∑").
-      const key = e.code === 'KeyW' ? 'w' : e.code === 'KeyT' ? 't' : e.key.toLowerCase();
+      // The letter he typed; with Option held, the physical key (a Mac's Option turns ⌥W into "∑").
+      const key = e.altKey && (e.code === 'KeyW' || e.code === 'KeyT') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
       if (key === 'w' && !e.shiftKey && k.ptabs.active) {
         e.preventDefault(); e.stopPropagation();
         k.ptabs.close(null, e.altKey ? 'all' : 'one');
