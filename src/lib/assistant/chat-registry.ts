@@ -324,7 +324,7 @@ export const CARD_OVERFLOW_TEXT = (w: Pick<OwnerWait, 'kind' | 'id'>): string =>
 
 /** A call that could WRITE or reach a hidden path: a redirect to anything but /dev/null or a stream,
  *  or any dot-file or dot-folder in it (shell startup, git config, .mcp.json, .vscode, .claude ...). */
-const SAFETY_WRITE_RE = /(?:^|[^<>])>>?(?!\s*(?:\/dev\/null(?![\w./-])|&\d(?!\w)))|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
+const SAFETY_WRITE_RE = /<>|(?:^|[^<>])>>?(?!\s*(?:\/dev\/null(?![\w./-])|&\d(?!\w)))|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
 /** The shell constructs a stop of the syntax kind is about (the field case: `mapfile`, `$(cat …)`,
  *  `${arr[@]}`). Only such a Bash call is rewritten without the owner. */
 const SAFETY_SYNTAX_RE = /\$\(|`|<\(|<<|\bmapfile\b|\breadarray\b|\$\{[^}]*\[[@*]\]/;
@@ -332,13 +332,15 @@ const SAFETY_SYNTAX_RE = /\$\(|`|<\(|<<|\bmapfile\b|\breadarray\b|\$\{[^}]*\[[@*
  *  git/find/rg/sort, `mapfile` only as `mapfile -t NAME`. A shape this small cannot hide a
  *  second command; anything else (a quote the check cannot read, a loop, an interpreter, a
  *  removal ...) keeps the owner's card, so the rule can only err toward asking. */
-const SAFETY_READONLY = new Set(['echo', 'printf', 'cat', 'ls', 'grep', 'wc', 'head', 'tail', 'uniq', 'cut', 'tr', 'jq', 'basename', 'dirname', 'true', 'read', 'mapfile']);
+const SAFETY_READONLY = new Set(['echo', 'printf', 'cat', 'ls', 'grep', 'wc', 'head', 'tail', 'cut', 'tr', 'jq', 'basename', 'dirname', 'true', 'read', 'mapfile']);
 function onlyReadOnlyCommands(text: string): boolean {
   // A single quote or a backslash makes the splitting below unreliable: ask.
   if (/['\\]/.test(text)) return false;
+  // A substitution in command position, or a word after `NAME=$(...)`: the real command is unseen.
+  if (/(^|[;&|\n])\s*(\$\(|`)/.test(text) || /\w=\$\([^)]*\)\s+[^\s;&|]/.test(text)) return false;
   for (const raw of text.split(/;|&&|\|\||\||&|\n|\$\(|`|<\(/)) {
     const seg = raw.trim().replace(/^(?:\w+=(?:"[^"]*"|[^\s'"]*)\s*)+/, '').replace(/^[(\s]+/, '');
-    if (!seg || /^[)"]/.test(seg)) continue;
+    if (/^[)"\s]*$/.test(seg)) continue;
     const word = seg.split(/[\s)]/, 1)[0];
     if (!SAFETY_READONLY.has(word)) return false;
     if (word === 'mapfile' && !/^mapfile\s+-t\s+\w+\s*(?:<|$)/.test(seg)) return false;
