@@ -157,6 +157,8 @@ export function BoardComments({ slug, api, wrapRef, toolSlot, phone }: Props) {
       if (action === 'delete') setOpenId(null);
     } catch (err) {
       host.toast((err as Error).message || tx('whiteboard.comments.failed', 'The comment could not be saved.'));
+      // A reply that failed keeps its words in the box (the thread clears it only on success).
+      if (action === 'reply') throw err;
     }
   };
 
@@ -397,7 +399,7 @@ function Thread({ c, label, when, tx, phone, onAction, onClose }: {
     const text = reply.trim();
     if (!text || sending) return;
     setSending(true);
-    try { await onAction('reply', text); setReply(''); } finally { setSending(false); }
+    try { await onAction('reply', text); setReply(''); } catch { /* said by a toast; the words stay */ } finally { setSending(false); }
   };
   return (
     <div className="wbc-thread" data-testid="wb-comment-thread">

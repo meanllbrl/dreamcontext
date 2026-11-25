@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createWhiteboard, mutateWhiteboard, nextIndices, trashWhiteboard, whiteboardRev, whiteboardsDir } from '../../src/lib/whiteboards/store.js';
+import { COMMENTS_FILE_SUFFIX, createWhiteboard, mutateWhiteboard, nextIndices, restoreWhiteboard, trashWhiteboard, whiteboardRev, whiteboardsDir } from '../../src/lib/whiteboards/store.js';
 import {
   COMMENTS_SUFFIX, COMMENT_TEXT_MAX, addComment, commentsRev, deleteComment, listComments, mergeCommentsJson, openCommentCount,
   parseComments, replyToComment, serializeComments, setCommentResolved, type BoardComment,
@@ -198,5 +198,19 @@ describe('comments routes', () => {
     for (const k of ['GET /api/whiteboards/:slug/comments', 'POST /api/whiteboards/:slug/comments', 'POST /api/whiteboards/:slug/comments/:id']) {
       expect(ROUTE_POLICY[k as keyof typeof ROUTE_POLICY]).toBeTruthy();
     }
+  });
+});
+
+describe('a board restored under a new slug', () => {
+  it('keeps its comments (the comments file follows the board file)', async () => {
+    expect(COMMENTS_FILE_SUFFIX).toBe(COMMENTS_SUFFIX);
+    await addComment(root, slug, { text: 'Keep me', x: 1, y: 2, author: 'Mehmet', by: 'owner' });
+    const { id } = await trashWhiteboard(root, slug);
+    createWhiteboard(root, 'Launch plan');
+    const restored = await restoreWhiteboard(root, id);
+    expect(restored.slug).toBe(`${slug}-2`);
+    expect(listComments(root, restored.slug).map((c) => c.text)).toEqual(['Keep me']);
+    expect(existsSync(join(whiteboardsDir(root), restored.slug, `${slug}${COMMENTS_SUFFIX}`))).toBe(false);
+    expect(listComments(root, slug)).toEqual([]);
   });
 });

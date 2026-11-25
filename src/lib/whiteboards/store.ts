@@ -827,6 +827,9 @@ export function listTrashedWhiteboards(root: string): TrashedWhiteboard[] {
   return out.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
 }
 
+/** The comments file beside a board (comments.ts COMMENTS_SUFFIX; a test pins them equal). */
+export const COMMENTS_FILE_SUFFIX = '.comments.json';
+
 /**
  * Bring a trashed board back. It returns under its old slug when that is free; a board made
  * since under the same slug keeps it, and the restored one takes `<slug>-2`, `-3`….
@@ -846,7 +849,15 @@ export async function restoreWhiteboard(root: string, id: string): Promise<{ slu
       if (!entry) throw new WhiteboardNotFoundError(`nothing in the trash named '${id}'`);
       const dir = join(base, slug);
       renameSync(entry.dir, dir);
-      if (slug !== entry.slug) renameSync(join(dir, `${entry.slug}${BOARD_SUFFIX}`), join(dir, `${slug}${BOARD_SUFFIX}`));
+      if (slug !== entry.slug) {
+        renameSync(join(dir, `${entry.slug}${BOARD_SUFFIX}`), join(dir, `${slug}${BOARD_SUFFIX}`));
+        // Every file named for the board follows it (its comments, W3): a plain file only,
+        // never a link. The comments file name is spelled here so store.ts imports no comments code.
+        const oldComments = join(dir, `${entry.slug}${COMMENTS_FILE_SUFFIX}`);
+        if (existsSync(oldComments) && !isSymlink(oldComments) && lstatSync(oldComments).isFile()) {
+          renameSync(oldComments, join(dir, `${slug}${COMMENTS_FILE_SUFFIX}`));
+        }
+      }
       return true;
     });
     if (done) return { slug };
