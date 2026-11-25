@@ -807,7 +807,7 @@ function mcpRows(root: string): { mcpServers: string[]; mcpConnectors?: Array<{ 
     mcpServers: names,
     ...(rows.length ? {
       mcpConnectors: rows,
-      mcpConnectorsDo: 'claude.ai connectors of the owner\'s Claude account: give one by its short name (`--mcp notion`); Claude children only (a Codex or Antigravity child cannot have them), and only on an account that has it (`accounts`, when not every account does)',
+      mcpConnectorsDo: 'claude.ai connectors of the owner\'s Claude account: a Claude child has them already; name one a job depends on by its short name (`--mcp notion`); Claude children only (a Codex or Antigravity child cannot have them), and only on an account that has it (`accounts`, when not every account does)',
     } : {}),
     ...(signIn.length ? { mcpSignIn: signIn, mcpSignInDo: 'only the owner can sign these in: tell him once (Settings → MCP → Connect, or claude.ai for a connector), and hold the job until he has' } : {}),
   };

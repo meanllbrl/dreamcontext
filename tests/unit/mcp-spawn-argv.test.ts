@@ -138,15 +138,15 @@ describe('chat', () => {
     expect(chatStoreMcp({ scopedCard: false, lean: true, projectRoot, platform: 'win32' }).refs).toEqual([]);
   });
 
-  it('a lean Super child under a HOME that is not shell-safe is refused, never spawned with a store', () => {
-    const before = spawned.length;
-    const ws = new FakeWs();
-    startChatSession(ws as unknown as import('ws').WebSocket, projectRoot, {
-      bypass: false, sessionId: '', resumeId: '', model: '', effort: '', mode: 'develop', account: '',
-      initialPrompt: '', deferPrompt: false, vault: 'demo-vault', leanMcp: ['whatsapp'],
-    });
-    expect(spawned.length).toBe(before);
-    expect(ws.send.mock.calls.map((c) => String(c[0])).join('\n')).toContain('mcp_refused');
+  // Owner 2026-11-26: a Super child takes the project's stores like any chat, by env reference,
+  // so a HOME that is not shell-safe never reaches its script (it used to refuse the lean subset).
+  it('a Super child under a HOME that is not shell-safe spawns with the stores by env reference, the path text never in the script', () => {
+    const child = spawnChat({ leanMcp: ['whatsapp'] });
+    const a = argvOf(child.script);
+    const win = process.platform === 'win32';
+    expect(after(a, '--mcp-config').slice(0, 2)).toEqual(win ? [computerStorePath(fakeHome), projectStorePath(projectRoot, fakeHome)] : ['$DREAMCONTEXT_MCP_CFG_0', '$DREAMCONTEXT_MCP_CFG_1']);
+    expect(child.script).not.toContain('--strict-mcp-config');
+    if (!win) expect(child.script).not.toContain(fakeHome);
   });
 });
 

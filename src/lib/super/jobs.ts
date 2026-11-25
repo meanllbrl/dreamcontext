@@ -28,8 +28,9 @@ export interface Job {
   slug?: string;
   base?: string;
   task?: string;
-  /** The user's MCP servers this child may use (`--mcp a,b`, orchestration plan r5 D14); a
-   *  delegated child gets ONLY these. Syntax here; existence is the route's (it needs the vault). */
+  /** The user's MCP servers the job depends on (`--mcp a,b`), for the sign-in check. Since owner
+   *  2026-11-26 a delegated child starts with the project's whole set; these never narrow it
+   *  (lean-mcp.ts `childMcpNarrowed`). Syntax here; existence is the route's (it needs the vault). */
   mcp?: string[];
   /** The child runs on this tool (Track T W4). Absent = Claude. */
   tool?: SuperChildTool;

@@ -67,6 +67,8 @@ describe('the room envelope (G5)', () => {
     expect(args.indexOf('--setting-sources')).toBeGreaterThan(-1);
     expect(at('--setting-sources')).toBe('');
     expect(args).toContain('--strict-mcp-config');
+    // Still no MCP at all (owner 2026-11-26: Super children get the project's set, this room agent does not).
+    expect(args).not.toContain('--mcp-config');
     expect(args).toContain('--disable-slash-commands');
     expect(at('--system-prompt')).toBe('S');
     expect(JSON.parse(at('--json-schema'))).toMatchObject({ required: ['say'] });

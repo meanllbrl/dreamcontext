@@ -166,7 +166,7 @@ import { buildLiveContextParts } from '../../lib/assistant/live-context.js';
 import { seedForConversation } from '../../lib/assistant/chat-seed.js';
 import { ensureComputerMcpConfig } from '../../lib/assistant/computer-mcp.js';
 import {
-  childMcpNeedingSignIn, childMcpOfferLine, connectorListSettled, connectorOnAccount, connectorListSettleMs, connectorRulesFor, knownChildMcp, knownMcpServers, leanAllowlist, mcpFileNames, mcpCardServers, mcpDrift, mcpGrantFor, parseMcpNames, projectMcpJson, removeLeanMcpConfig, sweepLeanMcpDir, unloadedConnectors, writeLeanMcpConfig,
+  childMcpNarrowed, childMcpNeedingSignIn, childMcpOfferLine, connectorListSettled, connectorOnAccount, connectorListSettleMs, connectorRulesFor, knownChildMcp, knownMcpServers, leanAllowlist, mcpFileNames, mcpCardServers, mcpDrift, mcpGrantFor, parseMcpNames, projectMcpJson, removeLeanMcpConfig, sweepLeanMcpDir, unloadedConnectors, writeLeanMcpConfig,
 } from '../../lib/super/lean-mcp.js';
 import { openRequest } from '../../lib/super/request-answer.js';
 import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowToken, setWindowControlBase } from '../../lib/window-control.js';
@@ -2590,6 +2590,10 @@ export function startChatSession(
   // scoped card (no MCP at all).
   // A lean child's own MCP subset (D14): written per spawn, removed when it exits. A name the
   // user no longer has (the config changed since the upgrade) is dropped: narrower, never wider.
+  // Only the project's first read is narrowed now (owner 2026-11-26, `childMcpNarrowed`): every other
+  // Super child starts with the project's whole MCP set, as an ordinary chat does. `opts.leanMcp`
+  // still marks a Super child for everything else (its briefing, crew, envelope, record).
+  const narrowMcp = childMcpNarrowed(opts);
   let leanMcpPath: string | null = null;
   // Every lean path rides the double-quoted login-shell script: only a shell-safe one may
   // (security review r1). The project's `.mcp.json` under an odd project folder name is left
@@ -2598,7 +2602,7 @@ export function startChatSession(
   const noteLeanChildFailed = (why: string): void => {
     if (opts.leanMcp && pinId) void noteChildStartFailed(contextRoot, pinId, why).catch((err) => { console.warn(`[super] child ${pinId}: its start failure was not recorded: ${(err as Error).message}`); });
   };
-  const leanProjectMcp = opts.leanMcp && !opts.firstRead ? projectMcpJson(projectRoot) : null;
+  const leanProjectMcp = narrowMcp && !opts.firstRead ? projectMcpJson(projectRoot) : null;
   const leanProjectMcpSafe = leanProjectMcp && tmpPathOk(leanProjectMcp) ? leanProjectMcp : null;
   /** The claude.ai connectors a lean Claude child was given (`--mcp notion`), each with the URL its
    *  allowlist entry needs (lean-mcp.ts `connectorRulesFor`). Never for a Codex or Antigravity child:
@@ -2606,20 +2610,20 @@ export function startChatSession(
   let leanConnectorRules: Array<{ alias: string; name: string; url: string }> = [];
   /** The servers a lean child may still ask for, for its briefing (`childMcpOfferLine`). */
   let leanMcpOffer = '';
-  if (opts.leanMcp && !scopedCard) {
+  if (narrowMcp && !scopedCard) {
     try {
       const childMcp = knownChildMcp(projectRoot);
       if (!app) {
         try {
           leanMcpOffer = childMcpOfferLine({
-            have: opts.leanMcp, local: childMcp.local, connectors: childMcp.connectors, bridge: !!bridgeTool,
+            have: narrowMcp, local: childMcp.local, connectors: childMcp.connectors, bridge: !!bridgeTool,
             accountId: activeAccountId || (listClaudeAccounts().length ? '' : 'default'), read: childMcp.read,
           });
         } catch { leanMcpOffer = ''; }
       }
       const known = childMcp.local;
-      leanMcpPath = writeLeanMcpConfig(opts.leanMcp.filter((n) => known.has(n)), known);
-      if (!bridgeTool && !app) leanConnectorRules = connectorRulesFor(opts.leanMcp.filter((n) => !known.has(n)), childMcp.connectors, activeAccountId || (listClaudeAccounts().length ? '' : 'default'), childMcp.read);
+      leanMcpPath = writeLeanMcpConfig(narrowMcp.filter((n) => known.has(n)), known);
+      if (!bridgeTool && !app) leanConnectorRules = connectorRulesFor(narrowMcp.filter((n) => !known.has(n)), childMcp.connectors, activeAccountId || (listClaudeAccounts().length ? '' : 'default'), childMcp.read);
       if (leanMcpPath && !tmpPathOk(leanMcpPath)) {
         removeLeanMcpConfig(leanMcpPath);
         leanMcpPath = null;
@@ -2635,7 +2639,7 @@ export function startChatSession(
   }
   const browserOverride = scopedCard || app?.own || opts.firstRead ? null : prepareBrowserOverride(projectRoot);
   // The MCP stores every account shares (task mcp-management), by env reference.
-  const storeMcp = chatStoreMcp({ scopedCard: scopedCard || !!app?.own, lean: !!opts.leanMcp, projectRoot });
+  const storeMcp = chatStoreMcp({ scopedCard: scopedCard || !!app?.own, lean: !!narrowMcp, projectRoot });
   // A set-up server this chat was started without, asked for on its own `mcp` card, joins it on
   // an in-place respawn at the turn's end (lean-mcp.ts `mcpGrantFor`; owner 2026-11-12, a Super
   // child blind to a configured Slack). Ordinary Claude chats and lean children only: a scoped
@@ -2652,7 +2656,7 @@ export function startChatSession(
   const mcpSpawnedAt = Date.now();
   /** The user servers this process carries: the lean subset, else the stores as spawned. */
   const spawnedMcp: string[] = !mcpGrantable && !mcpFollows ? []
-    : opts.leanMcp ? [...opts.leanMcp]
+    : narrowMcp ? [...narrowMcp]
       : (() => { try { return [...storeServers(projectRoot).keys()]; } catch { return []; } })();
   /** Granted since this spawn, for the successor (a lean child's subset grows by these). */
   const mcpGranted: string[] = [];
@@ -3051,10 +3055,10 @@ export function startChatSession(
     // No MCP for a scoped card (its allowlist names no MCP tool; out of scope by decision).
     // The browser override rides LAST: between two `--mcp-config` files the later one wins,
     // and the stores may carry the owner's headed `playwright` too.
-    // A LEAN child (D14) instead: strict, and only its subset, the project's own `.mcp.json`
-    // (strict would drop it) and the browser override, LAST as above. Never a store.
+    // A Super child takes these same stores (owner 2026-11-26). Only a NARROWED child (the first
+    // read, `childMcpNarrowed`): strict, and only its subset and the browser override, LAST as above.
     // An app's own assistant: strict, and only the manifest's servers.
-    ...(scopedCard ? [] : leanChildMcpArgs(app?.own ? { leanMcpPath: app.mcpConfig, projectMcp: null, browser: null } : opts.leanMcp ? { leanMcpPath, projectMcp: leanProjectMcpSafe, browser: browserOverride?.configPath ?? null, allowlisted: leanAllowlisted && !scopedCard } : null, [...storeMcp.refs, computerMcpPath, browserOverride?.configPath ?? null])),
+    ...(scopedCard ? [] : leanChildMcpArgs(app?.own ? { leanMcpPath: app.mcpConfig, projectMcp: null, browser: null } : narrowMcp ? { leanMcpPath, projectMcp: leanProjectMcpSafe, browser: browserOverride?.configPath ?? null, allowlisted: leanAllowlisted && !scopedCard } : null, [...storeMcp.refs, computerMcpPath, browserOverride?.configPath ?? null])),
   ];
   // Quoted for the login-shell script string exactly like the terminal/title/capture
   // spawns: every element here is either a fixed flag literal or a whitelist-sanitized
@@ -3090,7 +3094,7 @@ export function startChatSession(
   }
   const bridgeMode = assistantConfig ? 'default' : crewBridge ?? (opts.leanMcp ? HEADLESS_ENVELOPES['super-child'].codex ?? 'default' : permissionModeFor(bypass));
   const bridgeCommand = bridgeTool && bridgeNodePath && !noEnvGate && !codexMissing
-    ? bridgeChatCommand({ tool: bridgeTool, model: spawnModel, effort: spawnEffort, mode: bridgeMode, pane: pinId, resume: resumeTarget, briefingArg, node: bridgeNodePath, extraRoots: linkedWritableRoots(projectRoot), ...(carryThread ? { carry: carryThread } : {}), ...(leanMcpPath ? { mcpConfig: leanMcpPath } : {}), ...(opts.leanMcp ? { strictMcp: true, unattended: true } : {}), ...(!assistantConfig && !opts.leanMcp && !scopedCard ? { storeMcp: true } : {}), ...(toolAccountId ? { account: toolAccountId } : {}) })
+    ? bridgeChatCommand({ tool: bridgeTool, model: spawnModel, effort: spawnEffort, mode: bridgeMode, pane: pinId, resume: resumeTarget, briefingArg, node: bridgeNodePath, extraRoots: linkedWritableRoots(projectRoot), ...(carryThread ? { carry: carryThread } : {}), ...(leanMcpPath ? { mcpConfig: leanMcpPath } : {}), ...(narrowMcp ? { strictMcp: true } : {}), ...(opts.leanMcp ? { unattended: true } : {}), ...(!assistantConfig && !narrowMcp && !scopedCard ? { storeMcp: true } : {}), ...(toolAccountId ? { account: toolAccountId } : {}) })
     : null;
   const bridgeScript = bridgeCommand ? `exec ${[bridgeCommand.file, ...bridgeCommand.args].map((a) => `"${a}"`).join(' ')}` : null;
   if (bridgeTool && !bridgeScript) {
@@ -3929,9 +3933,9 @@ export function startChatSession(
   /** `apiKeySource` from this child's `system:init` (`none` on a claude.ai sign-in): an API key
    *  takes precedence over the sign-in and no claude.ai connector loads (CLI 2.1.323). */
   let chatApiKeySource = '';
-  /** A chat that carries the account's claude.ai connectors: not a lean child (it names its own
-   *  set), an app's own assistant, a scoped card or a bridge tool. */
-  const mcpCarriesConnectors = !opts.leanMcp && !app?.own && !scopedCard && !bridgeTool;
+  /** A chat that carries the account's claude.ai connectors: not a narrowed child (the first
+   *  read), an app's own assistant, a scoped card or a bridge tool. A Super child does. */
+  const mcpCarriesConnectors = !narrowMcp && !app?.own && !scopedCard && !bridgeTool;
   /**
    * The tab's health file, the hook's only source. Beyond the rows: the account's connectors this
    * chat does not carry (owner 2026-11-13, claude.ai's outage), so the hook says why, never a bare
@@ -3961,9 +3965,9 @@ export function startChatSession(
     sendMeta({ subtype: 'mcp_status', servers, at: mcpLastAt });
     if (mcpDriftDue) followMcpDrift(servers);
     mcpWriteHealth(servers);
-    // A lean child sees only its subset: not the account's truth, so it writes no cell. Nor does a
+    // A narrowed child sees only its subset: not the account's truth, so it writes no cell. Nor does a
     // Codex or Antigravity chat: the cache is Claude's account's.
-    if (mcpAccount && !opts.leanMcp && !app?.own && !bridgeTool) {
+    if (mcpAccount && !narrowMcp && !app?.own && !bridgeTool) {
       try { writeStatusCache(mcpAccount, servers, redactContextFor(projectRoot)); } catch { /* shown anyway */ }
     }
   };
@@ -3974,7 +3978,7 @@ export function startChatSession(
       const servers = redactStatus(raw, redactContextFor(projectRoot));
       // Where each claude.ai connector lives, for a lean child's allowlist (mcp-connectors.ts):
       // only a chat that carries the account's whole connector list, as the status cache.
-      if (mcpAccount && !opts.leanMcp && !app?.own && !bridgeTool && !scopedCard) {
+      if (mcpAccount && !narrowMcp && !app?.own && !bridgeTool && !scopedCard) {
         try { recordConnectorUrls(mcpAccount, raw); } catch { /* the last list stays */ }
       }
       if (alive) mcpPublish(servers);
@@ -6126,12 +6130,12 @@ export function startChatSession(
     try {
       // A lean Claude child may be granted a claude.ai connector too (`notion`); an ordinary chat
       // already carries the account's connectors, so only the project's servers are news to it.
-      const known = opts.leanMcp && !bridgeTool ? knownChildMcp(projectRoot).all : knownMcpServers(projectRoot);
-      grant = mcpGrantFor({ asked, have: [...spawnedMcp, ...mcpGranted], known, lean: !!opts.leanMcp });
+      const known = narrowMcp && !bridgeTool ? knownChildMcp(projectRoot).all : knownMcpServers(projectRoot);
+      grant = mcpGrantFor({ asked, have: [...spawnedMcp, ...mcpGranted], known, lean: !!narrowMcp });
     } catch { return; }
     if (!grant.length) return;
     mcpGranted.push(...grant);
-    if (opts.leanMcp) void noteChildMcpGrant(chatRegistryId, grant).catch((err) => { console.warn(`[super] child ${chatRegistryId}: its MCP grant was not recorded: ${(err as Error).message}`); });
+    if (narrowMcp) void noteChildMcpGrant(chatRegistryId, grant).catch((err) => { console.warn(`[super] child ${chatRegistryId}: its MCP grant was not recorded: ${(err as Error).message}`); });
     // The card's receipt only when it is wholly true: every name it asked for is in the successor
     // and none waits on the owner's sign-in. Otherwise the card stays his (owner-wait.ts closes a
     // wait on a receipt), and the successor's live status shows what is still missing.
