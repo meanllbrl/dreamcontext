@@ -201,6 +201,7 @@ describe('replay', () => {
     const r = await replay(b, mkCase(), 0, clone(), opts(guard(), { bookPriors: true }));
     expect(r.refusedCalls).toBe(0);
     expect(r.prior).toBeNull();
+    expect(r.priorProblems).toBeUndefined();
     expect(r.shimCalls).toBe(1);
     expect(r.usd).toBeCloseTo(0.002);
     expect(ledgerTotal(join(store, 'spend.jsonl'))).toEqual({ spent: 0.002, open: 0, total: 0.002 });

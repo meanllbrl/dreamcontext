@@ -521,6 +521,8 @@ export interface ReplayRow {
   problem: string | null;
   /** `long-session` cases: what each prior prompt delivered (null for a prior that was a problem); else null. */
   prior: Array<Delivered | null> | null;
+  /** --book-priors, a case that is not `long-session`: its prior prompts that timed out or exited non-zero (absent = none). */
+  priorProblems?: number;
   /** Calls the recording `npm` saw (must stay 0, SG2). */
   npmCalls: number;
   /** Model calls the shim forwarded on the measured turn, and calls it refused during warming. */
@@ -702,7 +704,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
       if (i === 0 || p.start) await start(p.at || c.at, i === 0 ? 'startup' : 'compact');
       if (long || o.bookPriors) {
         const { run: r, records } = await booked(p.text, p.at || c.at, `p${i}`);
-        if (!long) continue;
+        if (!long) { if (r.timedOut || r.code !== 0) row.priorProblems = (row.priorProblems ?? 0) + 1; continue; }
         const d = parseDelivery(r.stdout, records, { exit: r.code, ms: r.ms, timedOut: r.timedOut, shape, vault: c.vault, stderr: r.stderr, topic: topicOf(p.text), silentOk, inputBytes: promptInputBytes(c, p.text, cwd) });
         row.prior!.push(isProblem(d) ? null : d);
       } else {
