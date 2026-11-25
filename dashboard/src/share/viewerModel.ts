@@ -157,6 +157,9 @@ export function commentWriteOutcome(status: number, body: unknown): SaveOutcome 
   return saveOutcome(status, body);
 }
 
+/** The server's cap on a guest comment or reply (guest-comments.ts GUEST_COMMENT_TEXT_MAX): the box stops there. */
+export const GUEST_COMMENT_TEXT_MAX = 2000;
+
 /** The comments file's rev a `/__share/rev` answer carries (Comment and Edit only), else null. */
 export function commentsRevOf(answer: PollAnswer): string | null {
   if (answer.status !== 200) return null;

@@ -48,6 +48,8 @@ export interface CommentsLayerProps {
   badge?: boolean;
   /** Whether a thread offers "Delete thread" (a guest never deletes, G9). */
   canDelete?: boolean;
+  /** The longest comment or reply the box takes (the owner's 4000; a guest's server cap is 2000). */
+  maxText?: number;
   tx: (key: string, fallback: string) => string;
   locale: string;
   toast: (message: string) => void;
@@ -62,7 +64,7 @@ const readShown = () => { try { return localStorage.getItem(SHOWN_KEY) !== '0'; 
 type Draft = CommentPlace & { text: string };
 
 export function CommentsLayer({
-  slug, comments, add, act, api, wrapRef, toolSlot, phone, ask, panelAsk = 0, badge = true, canDelete = true, tx, locale, toast, wheelBoard,
+  slug, comments, add, act, api, wrapRef, toolSlot, phone, ask, panelAsk = 0, badge = true, canDelete = true, maxText = 4000, tx, locale, toast, wheelBoard,
 }: CommentsLayerProps) {
   const host = { toast, wheelBoard };
   const [mode, setMode] = useState(false);
@@ -286,7 +288,7 @@ export function CommentsLayer({
                 autoFocus
                 ref={focusSoon}
                 rows={2}
-                maxLength={4000}
+                maxLength={maxText}
                 value={draft.text}
                 placeholder={tx('whiteboard.comments.placeholder', 'Add a comment')}
                 onChange={(e) => setDraft((d) => (d ? { ...d, text: e.target.value } : d))}
@@ -310,6 +312,7 @@ export function CommentsLayer({
             tx={tx}
             phone={phone}
             canDelete={canDelete}
+            maxText={maxText}
             onAction={(action, text) => run(current.id, action, text)}
             onClose={() => setOpenId(null)}
           />
@@ -419,13 +422,14 @@ function Panel({ phone, onClose, children }: { phone: boolean; onClose: () => vo
   return <aside className="wbc-panel" data-testid="wb-comments-panel" onPointerDown={(e) => e.stopPropagation()}>{children}</aside>;
 }
 
-function Thread({ c, label, when, tx, phone, canDelete, onAction, onClose }: {
+function Thread({ c, label, when, tx, phone, canDelete, maxText, onAction, onClose }: {
   c: BoardComment;
   label: string;
   when: (at: string) => string;
   tx: (k: string, f: string) => string;
   phone: boolean;
   canDelete: boolean;
+  maxText: number;
   onAction: (action: CommentAction, text?: string) => Promise<void>;
   onClose: () => void;
 }) {
@@ -470,7 +474,7 @@ function Thread({ c, label, when, tx, phone, canDelete, onAction, onClose }: {
         <textarea
           className="wbc-input"
           rows={1}
-          maxLength={4000}
+          maxLength={maxText}
           value={reply}
           data-testid="wb-comment-reply"
           placeholder={tx('whiteboard.comments.reply', 'Reply…')}

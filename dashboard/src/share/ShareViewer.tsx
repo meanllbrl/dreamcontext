@@ -3,7 +3,7 @@ import { CaptureUpdateAction, Excalidraw, reconcileElements, restoreElements } f
 import '@excalidraw/excalidraw/index.css';
 import './ShareViewer.css';
 import {
-  accessChip, accessOf, accessToast, commentsRevOf, initialOf, initialViewer, kindLabel, nextPollMs, onAccess, onBoard, onPoll, openCount, POLL_MS,
+  accessChip, accessOf, accessToast, commentsRevOf, GUEST_COMMENT_TEXT_MAX, initialOf, initialViewer, kindLabel, nextPollMs, onAccess, onBoard, onPoll, openCount, POLL_MS,
   saveOutcome, type GuestAccess, type PollAnswer, type ViewerState,
 } from './viewerModel';
 import {
@@ -495,6 +495,7 @@ export default function ShareViewer(): ReactNode {
             panelAsk={panelAsk}
             badge={false}
             canDelete={false}
+            maxText={GUEST_COMMENT_TEXT_MAX}
             tx={guestTx}
             locale="tr-TR"
             toast={(m) => showToast({ lead: m, rest: '' })}

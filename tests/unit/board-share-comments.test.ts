@@ -10,12 +10,13 @@ import { Command } from 'commander';
 import { addVault } from '../../src/lib/vaults.js';
 import { createWhiteboard, mutateWhiteboard, whiteboardRev } from '../../src/lib/whiteboards/store.js';
 import { addComment, listComments, COMMENTS_SUFFIX, COMMENTS_FILE_MAX_BYTES } from '../../src/lib/whiteboards/comments.js';
-import { cleanGuestText, guestCommentView, GUEST_COMMENTS_MAX_BYTES } from '../../src/lib/whiteboards/guest-comments.js';
+import { cleanGuestText, guestCommentView, GUEST_COMMENTS_MAX_BYTES, GUEST_OWNER_FALLBACK } from '../../src/lib/whiteboards/guest-comments.js';
 import type { WhiteboardElement } from '../../src/lib/whiteboards/widgets.js';
 import { setShareViewerDirForTests } from '../../src/server/shares/board-kind.js';
 import { closeAllShares, closeShare, openShare, setShareAccess, type Share } from '../../src/server/shares/registry.js';
 import { acquireFileLockWithin, releaseFileLock } from '../../src/lib/file-lock.js';
-import { commentWriteOutcome, commentsRevOf } from '../../dashboard/src/share/viewerModel.js';
+import { commentWriteOutcome, commentsRevOf, GUEST_COMMENT_TEXT_MAX as PAGE_TEXT_MAX } from '../../dashboard/src/share/viewerModel.js';
+import { GUEST_COMMENT_TEXT_MAX } from '../../src/lib/whiteboards/guest-comments.js';
 import { fakeWorld, openAndWait, sessionCookie, viaTunnel, type FakeWorld } from './share-fixture.js';
 
 // ─── the guest page's answers ───────────────────────────────────────────────
@@ -63,14 +64,19 @@ describe('commentsRevOf: the comments rev a /__share/rev answer carries', () => 
 describe('cleanGuestText and guestCommentView', () => {
   it('control, line-separator and bidi characters are taken out; CRLF is a newline; 3+ blank lines fold', () => {
     expect(cleanGuestText('a\u0000b\u0007c')).toBe('abc');
-    expect(cleanGuestText('Ödeme‮ gnp.exe')).toBe('Ödeme gnp.exe');
-    expect(cleanGuestText('x y⁦z‏')).toBe('xyz');
+    expect(cleanGuestText('Ödeme\u202e gnp.exe')).toBe('Ödeme gnp.exe');
+    expect(cleanGuestText('x\u2028y\u2066z\u200f')).toBe('xyz');
+    expect(cleanGuestText('a\u200bd\ufeffm\u2060i\u061cn')).toBe('admin');
+    expect(cleanGuestText('👨\u200d👩\u200d👧')).toBe('👨\u200d👩\u200d👧');
     expect(cleanGuestText('bir\r\niki\rüç')).toBe('bir\niki\nüç');
     expect(cleanGuestText('a\n\n\n\nb')).toBe('a\n\nb');
     expect(cleanGuestText('\tsekme\tkalır ')).toBe('sekme\tkalır');
   });
+  it('the guest page\'s comment box stops where the server does', () => {
+    expect(PAGE_TEXT_MAX).toBe(GUEST_COMMENT_TEXT_MAX);
+  });
   it('empty after cleaning, not a string or over 2000 characters is null; 2000 (counted by code point) is kept', () => {
-    expect(cleanGuestText('  ‮\u0001 ')).toBeNull();
+    expect(cleanGuestText('  \u202e\u0001 ')).toBeNull();
     expect(cleanGuestText(42)).toBeNull();
     expect(cleanGuestText(null)).toBeNull();
     expect(cleanGuestText('x'.repeat(2001))).toBeNull();
@@ -82,12 +88,30 @@ describe('cleanGuestText and guestCommentView', () => {
       replies: [{ id: 'cdef5678', author: 'Claude', by: 'agent' as const, at: '2026-11-25T10:01:00.000Z', text: 'Tamam', email: 'gizli@x.test' }],
       email: 'gizli@x.test', person: 'mehmet-nuraydin', agentId: 'sess-123',
     };
-    const v = guestCommentView(c as never);
+    const ctx = { owner: 'Mehmet', visible: new Set(['r1']) };
+    const v = guestCommentView({ ...c, author: 'Mehmet Nuraydın' } as never, ctx);
     expect(Object.keys(v).sort()).toEqual(['at', 'author', 'by', 'id', 'replies', 'text', 'x', 'y']);
     expect(Object.keys(v.replies[0]).sort()).toEqual(['at', 'author', 'by', 'id', 'text']);
     expect(JSON.stringify(v)).not.toMatch(/gizli|mehmet-nuraydin|sess-123/);
-    const pinned = guestCommentView({ ...c, elementId: 'r1', ox: 3, oy: 4, resolvedAt: '2026-11-25T11:00:00.000Z' } as never);
+    const pinned = guestCommentView({ ...c, elementId: 'r1', ox: 3, oy: 4, resolvedAt: '2026-11-25T11:00:00.000Z' } as never, ctx);
     expect(pinned).toMatchObject({ elementId: 'r1', ox: 3, oy: 4, resolvedAt: '2026-11-25T11:00:00.000Z' });
+  });
+  it('the owner is named as the share names them, never the brain\'s full name or the login name; agents and guests keep theirs', () => {
+    const base = { id: 'cabc1234', at: '2026-11-25T10:00:00.000Z', x: 1, y: 2, text: 'x' };
+    const owner = { ...base, author: 'Mehmet Nuraydın', by: 'owner' as const, replies: [{ id: 'cdef5678', author: 'mehmetnuraydin', by: 'owner' as const, at: base.at, text: 'y' }] };
+    const v = guestCommentView(owner, { owner: 'Mehmet', visible: new Set() });
+    expect([v.author, v.replies[0].author]).toEqual(['Mehmet', 'Mehmet']);
+    expect(guestCommentView(owner, { owner: null, visible: new Set() }).author).toBe(GUEST_OWNER_FALLBACK);
+    expect(JSON.stringify(guestCommentView(owner, { owner: null, visible: new Set() }))).not.toMatch(/Nuraydın|mehmetnuraydin/);
+    expect(guestCommentView({ ...base, author: 'Claude', by: 'agent', replies: [] }, { owner: 'Mehmet', visible: new Set() }).author).toBe('Claude');
+    expect(guestCommentView({ ...base, author: 'Ayşe', by: 'guest', replies: [] }, { owner: 'Mehmet', visible: new Set() }).author).toBe('Ayşe');
+  });
+  it('a pin on an element the guest does not see keeps its place, never the element id', () => {
+    const c = { id: 'cabc1234', author: 'Mehmet', by: 'owner' as const, at: '2026-11-25T10:00:00.000Z', x: 5, y: 6, elementId: 'hidden', ox: 1, oy: 2, text: 'x', replies: [] };
+    const v = guestCommentView(c, { owner: 'Mehmet', visible: new Set(['shape']) });
+    expect(v).toMatchObject({ x: 5, y: 6 });
+    expect(v.elementId).toBeUndefined();
+    expect(v.ox).toBeUndefined();
   });
 });
 
@@ -130,13 +154,15 @@ async function boardWithComment(name: string): Promise<{ slug: string; ownerComm
       { ...rect('card'), type: 'embeddable', link: 'dreamcontext://task/gizli', customData: { dc: { v: 1, kind: 'task', ref: 'gizli', title: 'Görev' } } },
     );
   });
-  const c = await addComment(ctx, slug, { text: 'Sahibin sorusu', x: 10, y: 20, author: 'Mehmet', by: 'owner' });
+  const c = await addComment(ctx, slug, { text: 'Sahibin sorusu', x: 10, y: 20, author: 'Mehmet Nuraydın', by: 'owner' });
+  await addComment(ctx, slug, { text: 'Bu kartın içi', elementId: 'card', author: 'Mehmet Nuraydın', by: 'owner' });
+  await addComment(ctx, slug, { text: 'Gömülü sayfa', elementId: 'frame', author: 'Mehmet Nuraydın', by: 'owner' });
   return { slug, ownerComment: c.id };
 }
 
 interface Guest { share: Share; h: Record<string, string> }
 async function openAt(slug: string, access: 'view' | 'comment' | 'edit'): Promise<Guest> {
-  const share = await openAndWait(() => openShare({ kind: 'board', vault: 'northwind', slug, access }).share);
+  const share = await openAndWait(() => openShare({ kind: 'board', vault: 'northwind', slug, access, ownerName: 'Mehmet' }).share);
   expect(share.state).toBe('open');
   const cookie = sessionCookie(await viaTunnel(share, 'GET', `/k/${share.token}`, { accept: 'text/html' }));
   return { share, h: { cookie, origin: share.origin ?? '', 'content-type': 'application/json' } };
@@ -192,8 +218,13 @@ describe('Comment: the gate, add, reply, resolve, reopen; drawing refused; no de
   it('GET lists the comments through the projection; the rev poll carries the comments rev', async () => {
     const r = await get(g, '/__share/comments');
     expect(r.status).toBe(200);
-    const body = JSON.parse(r.body) as { comments: { id: string; author: string; by: string }[]; rev: string };
-    expect(body.comments.map((c) => [c.id, c.author, c.by])).toEqual([[ownerId, 'Mehmet', 'owner']]);
+    const body = JSON.parse(r.body) as { comments: { id: string; author: string; by: string; elementId?: string; text: string }[]; rev: string };
+    expect(body.comments.find((c) => c.id === ownerId)).toMatchObject({ author: 'Mehmet', by: 'owner' });
+    expect(r.body).not.toContain('Nuraydın');
+    // The card is on the guest's board (title only): its pin keeps the id; the iframe is not: its pin keeps only its place.
+    expect(body.comments.find((c) => c.text === 'Bu kartın içi')?.elementId).toBe('card');
+    expect(body.comments.find((c) => c.text === 'Gömülü sayfa')?.elementId).toBeUndefined();
+    expect(r.body).not.toContain('"frame"');
     expect(body.rev).toMatch(/^[0-9a-f]{40}$/);
     const rev = JSON.parse((await get(g, '/__share/rev')).body);
     expect(rev).toMatchObject({ access: 'comment', comments: body.rev });
@@ -208,14 +239,14 @@ describe('Comment: the gate, add, reply, resolve, reopen; drawing refused; no de
     expect((await post(g, '/__share/comments', add, { 'cf-connecting-ip': undefined })).status).toBe(400);
     const r = await post(g, '/__share/comments', add);
     expect([r.status, errorOf(r)]).toEqual([409, 'name_required']);
-    expect(listComments(ctx, slug)).toHaveLength(1);
+    expect(listComments(ctx, slug)).toHaveLength(3);
   });
 
   it('a named guest adds a comment: the author is the session name with by guest, whatever the body says', async () => {
     expect((await post(g, '/__share/name', { name: 'Ayşe' })).status).toBe(200);
     const boardRev = whiteboardRev(ctx, slug);
     const before = JSON.parse((await get(g, '/__share/rev')).body).comments as string;
-    const r = await post(g, '/__share/comments', { text: 'Bu kutu‮ neden burada?', x: 300, y: 40, author: 'Mehmet', by: 'owner', id: 'cforged01', access: 'edit' });
+    const r = await post(g, '/__share/comments', { text: 'Bu kutu\u202e neden burada?', x: 300, y: 40, author: 'Mehmet', by: 'owner', id: 'cforged01', access: 'edit' });
     expect(r.status).toBe(201);
     const c = (JSON.parse(r.body) as { comment: { id: string; author: string; by: string; text: string } }).comment;
     expect(c).toMatchObject({ author: 'Ayşe', by: 'guest', text: 'Bu kutu neden burada?' });
@@ -243,7 +274,7 @@ describe('Comment: the gate, add, reply, resolve, reopen; drawing refused; no de
 
   it('bad words or places are 400; a body over 16 KB is 413; nothing is written', async () => {
     const before = fileText(slug);
-    for (const body of [{ text: '', x: 1, y: 1 }, { text: '‮\u0001', x: 1, y: 1 }, { text: 'x'.repeat(2001), x: 1, y: 1 }, { text: 5, x: 1, y: 1 }]) {
+    for (const body of [{ text: '', x: 1, y: 1 }, { text: '\u202e\u0001', x: 1, y: 1 }, { text: 'x'.repeat(2001), x: 1, y: 1 }, { text: 5, x: 1, y: 1 }]) {
       expect(errorOf(await post(g, '/__share/comments', body))).toBe('bad_comment');
     }
     for (const body of [{ text: 'x' }, { text: 'x', x: 'a', y: 1 }, { text: 'x', x: 1e9, y: 1 }, { text: 'x', x: Infinity, y: 1 }]) {
@@ -260,6 +291,8 @@ describe('Comment: the gate, add, reply, resolve, reopen; drawing refused; no de
     expect(reply.status).toBe(200);
     const rc = (JSON.parse(reply.body) as { comment: { replies: { author: string; by: string; text: string }[] } }).comment;
     expect(rc.replies.at(-1)).toMatchObject({ author: 'Ayşe', by: 'guest', text: 'Bence doğru' });
+    expect((JSON.parse(reply.body) as { comment: { author: string } }).comment.author).toBe('Mehmet');
+    expect(reply.body).not.toContain('Nuraydın');
     expect((await post(g, `/__share/comments/${ownerId}`, { action: 'resolve' })).status).toBe(200);
     expect(listComments(ctx, slug).find((c) => c.id === ownerId)!.resolvedAt).toBeTruthy();
     const once = fileText(slug);

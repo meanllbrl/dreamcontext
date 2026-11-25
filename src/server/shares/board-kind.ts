@@ -32,7 +32,7 @@ import { readBoardFile, IMAGE_TYPES } from '../../lib/whiteboards/files.js';
 import { WhiteboardNotFoundError } from '../../lib/whiteboards/errors.js';
 import { guestElements, guestPictureIds, guestScene } from '../../lib/whiteboards/guest-view.js';
 import { commentsRev, listComments } from '../../lib/whiteboards/comments.js';
-import { guestCommentView } from '../../lib/whiteboards/guest-comments.js';
+import { guestCommentView, guestViewContext } from '../../lib/whiteboards/guest-comments.js';
 import { handleGuestBoardPut, handleGuestCommentAction, handleGuestCommentAdd, handleGuestName } from './guest-writes.js';
 import { sessionOf } from './door.js';
 import { accessAllows, closeShare, closeSharesFor, registerShareKind, shareDeps, ShareError, type Share } from './registry.js';
@@ -187,7 +187,8 @@ export async function serveBoardGuest(share: Share, req: IncomingMessage, res: S
     const root = contextRootOf(share.vault);
     if (!root) { boardMissing(share, res, head); return; }
     try {
-      sendJson(res, 200, { comments: listComments(root, share.slug).map(guestCommentView), rev: commentsRev(root, share.slug) }, head);
+      const ctx = guestViewContext(root, share.slug, share.access, share.ownerName);
+      sendJson(res, 200, { comments: listComments(root, share.slug).map((c) => guestCommentView(c, ctx)), rev: commentsRev(root, share.slug) }, head);
     } catch (e) {
       if (e instanceof WhiteboardNotFoundError) { boardMissing(share, res, head); return; }
       sendJson(res, 503, { error: 'board_unreadable' }, head);

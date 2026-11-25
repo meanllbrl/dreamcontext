@@ -228,7 +228,7 @@ export async function handleGuestCommentAdd(share: Share, req: IncomingMessage, 
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new GuestRefusal(400, 'bad_body');
     recheck(share, pass.key, 'comment');
     const name = pass.session.name!;
-    const comment = await addGuestComment(root, share.slug, body as GuestCommentInput, { name, access: share.access }, () => recheck(share, pass.key, 'comment'));
+    const comment = await addGuestComment(root, share.slug, body as GuestCommentInput, { name, access: share.access, owner: share.ownerName }, () => recheck(share, pass.key, 'comment'));
     sendGuestJson(res, 201, { comment });
   } catch (e) { sendCommentRefusal(res, e); }
 }
@@ -241,7 +241,7 @@ export async function handleGuestCommentAction(share: Share, req: IncomingMessag
     const body = await readGuestJson(req, GUEST_COMMENT_BODY_MAX);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new GuestRefusal(400, 'bad_body');
     recheck(share, pass.key, 'comment');
-    const comment = await actOnGuestComment(root, share.slug, id, body as { action?: unknown; text?: unknown }, { name: pass.session.name! }, () => recheck(share, pass.key, 'comment'));
+    const comment = await actOnGuestComment(root, share.slug, id, body as { action?: unknown; text?: unknown }, { name: pass.session.name!, access: share.access, owner: share.ownerName }, () => recheck(share, pass.key, 'comment'));
     sendGuestJson(res, 200, { comment });
   } catch (e) { sendCommentRefusal(res, e); }
 }
