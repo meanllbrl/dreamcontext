@@ -116,6 +116,38 @@ describe('the judge refuses a job instruction, a narrowing --replaces, and a sil
     expect(r.lines.join('\n')).toMatch(/Proposed, not in force: .*waits for his "tut"/);
   });
 
+  it('a gray hold lasts: a re-run or a later --same never puts it in force, only his keep (review r1)', async () => {
+    const own = 'build this screen as an app';
+    const t1 = turn(own);
+    const first = await learnJudged('Screens are built as apps', { scope: 'project', quote: [own] }, ctx([t1]), judging({ kind: 'job', id: '', sure: false, why: '' }));
+    expect(first.status).toBe('proposed');
+    const id = first.id!;
+    // The identical call again: the judge now sees the stored twin and says same.
+    const again = await learnJudged('Screens are built as apps', { scope: 'project', quote: [own] }, ctx([t1]), judging({ kind: 'same', id, sure: true, why: '' }));
+    expect(again.code, again.lines.join('\n')).toBe(0);
+    expect(rule(id).status).toBe('proposed');
+    expect(again.lines.join('\n')).not.toContain('zaten vardı');
+    // His words on another occasion, merged by the judge: his words join it, it still waits for his keep.
+    const other = 'screens of this kind are apps, I said it before';
+    const t2 = turn(other);
+    const later = await learnJudged('Screens of this kind are apps', { scope: 'project', quote: [other] }, ctx([t1, t2]), judging({ kind: 'same', id, sure: true, why: '' }));
+    expect(later.code, later.lines.join('\n')).toBe(0);
+    expect(rule(id).status).toBe('proposed');
+    expect(rule(id).sayings.map((s) => s.text)).toContain(other);
+  });
+
+  it('a gray --replaces leaves the old rule in force until his card (review r1)', async () => {
+    const t1 = turn(LIVE_OWN);
+    const id = seedLive([t1]);
+    const remind = 'not one finished job stays off live, this is about the new pages';
+    const t2 = turn(remind);
+    const r = await learnJudged('On the new pages finished work is followed until live', { scope: 'project', replaces: id, quote: [remind] }, ctx([t1, t2]), judging({ kind: 'same', id, sure: false, why: '' }));
+    expect(r.code, r.lines.join('\n')).toBe(0);
+    expect(r.status).toBe('proposed');
+    expect(rule(id).status).toBe('active');
+    expect(r.lines.join('\n')).toContain(`The rule it replaces (${id}) stays in force until his card keeps this one.`);
+  });
+
   it('narrower + --replaces of that rule: refused, the old rule untouched', async () => {
     const t1 = turn(LIVE_OWN);
     const id = seedLive([t1]);

@@ -82,6 +82,7 @@ import {
   type AtTag,
   type RuleBy,
   type RuleEdit,
+  judgeHeld,
   type RuleEvent,
   type RuleQuote,
   type RuleRecord,
@@ -527,7 +528,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         : creatingTurns.length === 0;
       if (sameTurns && sameText(v, rec)) {
         if (v.status === 'undone') return { result: { outcome: refuse(`he undid ${v.id} ("${v.headline}")`) }, changed: false };
-        if (v.status === 'proposed' && gate === 'active') {
+        if (v.status === 'proposed' && gate === 'active' && !judgeHeld(rec)) {
           rec.events.push({ ...stamp(), op: 'same', status: 'active', quotes });
           return { result: { rec }, changed: true };
         }
@@ -542,7 +543,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         if (!cited.every((t) => v.cited_turns.includes(t))) continue;
         if (twinScore(headline, text, v) < TWIN_BAR) continue;
         if (v.status === 'undone') return { result: { outcome: refuse(`he undid ${v.id} ("${v.headline}"), which cites the same words`) }, changed: false };
-        if (v.status === 'proposed' && gate === 'active') {
+        if (v.status === 'proposed' && gate === 'active' && !judgeHeld(rec)) {
           rec.events.push({ ...stamp(), op: 'same', status: 'active', quotes });
           return { result: { rec }, changed: true };
         }
@@ -570,6 +571,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         ...stamp(),
         op,
         status: flags.proposedWhy ? 'proposed' : gate,
+        ...(flags.proposedWhy ? { held: true } : {}),
         headline,
         text,
         ...(says ? { says } : {}),
@@ -599,6 +601,13 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       }
       const ov = deriveRule(old, ctx.now);
       const rec = create('replace', old.id);
+      // Waiting for his card (the gate or the judge held it): the old rule stays in force; his keep
+      // supersedes it then (rules-store supersedeReplaced), exactly as the member and cross-store paths do.
+      if (eventsOf(rec)[0]?.status === 'proposed') {
+        if (ov.status === 'superseded') return { result: { outcome: refuse(`${old.id} was already replaced by ${ov.superseded_by}: replace that one`) }, changed: false };
+        store.rules.push(rec);
+        return { result: { rec, replaced: ov.headline }, changed: true };
+      }
       // The one place that decides status (rules-store applyStatusOp): it refuses a rule already
       // replaced or moved, and a later undo gives the old rule back the status it had, never more.
       const step = applyStatusOp(store, old.id, 'supersede', actor, { ref: rec.id, scope });
@@ -670,9 +679,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       extra.push(`The old rule ${crossReplace.view.id} (${crossReplace.ref.scope}) is still active beside this one: ${(e as Error).message}.`);
     }
   } else if (view.status === 'proposed' && view.replaces) {
-    extra.push(member && !ownerProcess(ctx.env)
-      ? `The rule it replaces (${view.replaces}) stays in force until his card keeps this one.`
-      : `The rule it replaces (${view.replaces}) is paused until his card.`);
+    extra.push(`The rule it replaces (${view.replaces}) stays in force until his card keeps this one.`);
   }
   if (member && (view.status === 'active' || view.status === 'proposed')) {
     const n = instructionLinesNotice(ctx, member.slug, view.headline, view.text);
@@ -796,7 +803,7 @@ export type LearnJudgeFn = (input: JudgeInput) => Promise<JudgeOutcome>;
 export async function learnJudged(rawText: string, flags: LearnFlags, ctx: LearnContext, judge: LearnJudgeFn | null = judgeRule): Promise<LearnOutcome> {
   const scope = flags.scope;
   const text = oneLine(rawText ?? '');
-  const quotes = (flags.quote ?? []).map(oneLine).filter(Boolean);
+  const quotes = (flags.quote ?? []).map((q) => redactSecrets(oneLine(q))).filter(Boolean); // redacted like the stored quote
   if (!judge || flags.same || !text || quotes.length === 0 || !learnJudgeEnabled(ctx.env)
     || (scope !== 'me' && scope !== 'project' && scope !== 'member')) {
     return learn(rawText, flags, ctx);

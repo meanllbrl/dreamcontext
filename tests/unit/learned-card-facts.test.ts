@@ -114,7 +114,8 @@ describe('the learned card facts (c)', () => {
     expect(card).toMatchObject({ again: true, status: 'active', quote: { text: remind } });
     const tg = learnedMessage(root, JSON.stringify({ type: 'learned', id: a.id }), home)!;
     expect(tg.line).toBe('Bu kural zaten vardı, sözün eklendi: "Yapılıp yayına gitmemiş iş bırakılmaz" · bu projenin kuralları');
-    expect(tg.undo).toBe(true);
+    // Undo here would take the whole older rule out of force (review r1): the card offers none.
+    expect(tg.undo).toBe(false);
   });
 
   it('the dashboard copy: Turkish says "yerine geçti", never "saklandı"; both locales carry the again line', () => {

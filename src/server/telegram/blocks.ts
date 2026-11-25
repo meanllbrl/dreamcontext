@@ -28,7 +28,7 @@ import { superMediaRoots } from './media-roots.js';
 import { secretPending } from './present.js';
 import { LINES, type ActiveBinding, type TelegramHub } from './hub.js';
 import { RULE_ID_RE, undoRule } from '../../lib/rules-store.js';
-import { ownerLine } from '../../cli/commands/learn.js';
+import { ownerLine, saidAgain } from '../../cli/commands/learn.js';
 import { locateRule } from '../routes/learned.js';
 import { sendAutomationCard } from './automation-approvals.js';
 
@@ -112,7 +112,8 @@ export function learnedMessage(contextRoot: string, body: string, home?: string)
   if (!found) return { line: 'Bu kural bu projede yok.', id: v.id, undo: false };
   const active = found.view.status === 'active';
   const line = ownerLine(found.view, found.replacedHeadline ?? undefined).replace(/ · yanlışsa "geri al" de$/, '');
-  return { line: found.view.status === 'proposed' ? `${line} · Mac'te tut ya da bırak` : line, id: v.id, undo: active };
+  // A rule he said again (`--same`, or the judge's merge): Undo would take the whole older rule out of force.
+  return { line: found.view.status === 'proposed' ? `${line} · Mac'te tut ya da bırak` : line, id: v.id, undo: active && !saidAgain(found.view) };
 }
 
 /** The "Geri al" tap on a learned rule's Telegram line: his own chat, his tap. */

@@ -137,9 +137,9 @@ function LearnedCardBody({ f, phase, tap }: { f: LearnedCardFacts; phase: Phase;
         : f.replaced && <p className="chat-learnedcard-note">{SLOT(t('chat.learned.replaced'), { old: f.replaced })}</p>}
       {phase === 'refused' && <p className="chat-learnedcard-error">{t('chat.learned.refused')}</p>}
       {phase === 'failed' && <p className="chat-learnedcard-error">{t('chat.learned.failed')}</p>}
-      {(f.status === 'active' || f.status === 'proposed') && (
+      {((f.status === 'active' && !f.again) || f.status === 'proposed') && (
         <div className="chat-learnedcard-foot">
-          {f.status === 'active' && (
+          {f.status === 'active' && !f.again && (
             <button type="button" className="chat-btn pill" disabled={phase === 'busy'} onClick={() => { void tap('undo'); }}>
               {t('chat.learned.undo')}
             </button>
