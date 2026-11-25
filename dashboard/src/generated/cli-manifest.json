@@ -4315,6 +4315,7 @@
         "--model",
         "--effort",
         "--risk",
+        "--owner-words",
         "--worktree",
         "--slug",
         "--base",
@@ -4479,6 +4480,7 @@
         "--model",
         "--effort",
         "--risk",
+        "--owner-words",
         "--worktree",
         "--slug",
         "--base",
@@ -4569,6 +4571,7 @@
         "--model",
         "--effort",
         "--risk",
+        "--owner-words",
         "--origin"
       ]
     },
@@ -4781,6 +4784,7 @@
         "--model",
         "--effort",
         "--risk",
+        "--owner-words",
         "--origin"
       ]
     },
