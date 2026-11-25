@@ -66,3 +66,8 @@ process.env.DREAMCONTEXT_PROMPT_ONCE = '0';
 //    the default mode then answers with its model-free rule. A test of the judged path sets
 //    DREAMCONTEXT_RECALL_JUDGE=on and points DREAMCONTEXT_RECALL_JUDGE_BIN at a stub.
 process.env.DREAMCONTEXT_RECALL_JUDGE = 'off';
+
+// 7. `super delegate` waits for the child the window named to be really running before it says
+//    `started: true` (super.ts liveCheck). The suite's fake windows spawn nothing, so every
+//    delegate would wait its full 8 s: off here; the test of that check sets its own wait.
+process.env.DREAMCONTEXT_DELEGATE_LIVE_MS = '0';

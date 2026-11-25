@@ -4669,7 +4669,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       if (delegateExpired(args)) return { ok: false, error: 'expired' };
       // Follows the vault's permission switch like any chat (decision 13): no explicit bypass.
       if (!admitTab()) return { ok: false, error: 'tabs_full' };
-      const childId = newClaudeId();
+      // The id the server named: if this answer is lost, the server still finds the child by it
+      // and never starts a twin without a window (field 2026-11-25).
+      const childId = d.childId && !chatByClaudeId(d.childId) ? d.childId : newClaudeId();
       leanOpeningRef.current.set(childId, d.mcp);
       if (d.tool) bindChatTool(childId, d.tool);
       // A member Super's child: the server's crew ticket rides on its connection (main's frames
