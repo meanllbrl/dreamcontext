@@ -115,7 +115,8 @@ import { DEFAULT_WHITEBOARD, ensureDefaultWhiteboard, listWhiteboards, resolveWh
 import { noteDismissed } from '../../lib/super/proactive.js';
 import { RECORD_FULL_MESSAGE, cardCounts, cardOutcome, makeRoom, noCardWarnings, roomPossible } from '../../lib/super/room.js';
 import { childIsLive, isLiveChatCard } from '../../lib/super/live.js';
-import { activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds } from '../../lib/assistant/chat-registry.js';
+import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds } from '../../lib/assistant/chat-registry.js';
+import { superAllowRefusal } from '../../lib/shell-wipe-guard.js';
 import { permissionResponse, questionResponse, superAnswerPicks, type OpenRequest, type RequestResponse } from '../../lib/super/request-answer.js';
 import { noteSuperSend } from '../../lib/super/owner-wait.js';
 import { wrapUntrusted } from '../../lib/assistant/autonomy.js';
@@ -2959,6 +2960,16 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const item = c.state.queue.find((q) => q.kind === 'permission' && q.sessionId === child && q.requestId === requestId && q.toSuper && q.state !== 'done');
     if (!item) { refuse(res, 409, 'escalated', 'that permission is the owner\'s now (escalated, or past your time to decide): he answers it'); return; }
     const deny = b.deny === true;
+    // Incident 2026-11-25: an allowed heredoc held its own end line and an example `rm` of the
+    // home folder ran. Such a command is never the Super's to allow: deny it or hand it to the owner.
+    // A command cut past the cap is not read whole, so it is not allowed either.
+    const unsafe = deny ? null
+      : (pq.fullText ?? '').length > PERMISSION_FULL_CAP ? 'this command was cut short, so it was not read whole'
+        : superAllowRefusal(pq.fullText ?? pq.text);
+    if (unsafe) {
+      refuse(res, 403, 'unsafe_command', `${unsafe}: never allow it, even into the temp folder. Deny it (\`super allow <child> <request> --deny --why "<reason>"\`) or hand it to the owner (\`super queue ask <item> "<why>"\`)`);
+      return;
+    }
     const why = oneLine(typeof b.why === 'string' ? b.why : '').slice(0, 300);
     const behavior = deny ? 'deny' : 'allow';
     const message = deny ? `Denied by the Super Agent${why ? `: ${why}` : '.'}` : undefined;

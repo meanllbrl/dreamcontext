@@ -68,10 +68,10 @@ const token = (contextRoot: string, sessionId: string, mode: string, vault = 'ac
   }).token;
   return t;
 };
-const askPermission = (sid: string, bypass: boolean, requestId = 'perm-1') => {
+const askPermission = (sid: string, bypass: boolean, requestId = 'perm-1', command = 'rm -rf x') => {
   const h = registerChat({ sessionId: sid, conversationId: sid, vault: 'acme', mode: 'basic', bypass });
   h.userSent('go');
-  h.observe({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf x' }, tool_use_id: 'tu-1' } });
+  h.observe({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command }, tool_use_id: 'tu-1' } });
   return h;
 };
 async function allow(headers: Record<string, string>, body: Record<string, unknown> = { child: CHILD, requestId: 'perm-1' }) {
@@ -168,6 +168,28 @@ describe('super allow: which permission', () => {
     const r = await allow(H(token(vaultA, 'sess-a', 'super')), { child: CHILD, requestId: 'perm-1', deny: true, why: 'outside its worktree' });
     expect(r.json.result).toMatchObject({ answered: 'deny' });
     expect(frames.find((f) => f.frame.subtype === 'super_command')?.frame.args).toMatchObject({ behavior: 'deny', message: 'Denied by the Super Agent: outside its worktree' });
+  });
+});
+
+// Incident 2026-11-25: the Super allowed a heredoc whose body held its own end line, and an
+// example delete of the home folder ran. Such a command is never the Super's to allow. The
+// commands below are strings handed to the route; no shell sees them.
+describe('super allow: a command the Super never allows (unsafe_command)', () => {
+  const INCIDENT = "cat > /tmp/gate-review/cases.txt <<'EOF'\nls\nEOF\necho \"$(rm -rf ~)\"\nEOF";
+  it.each([
+    ['the incident', INCIDENT],
+    ['a forced rm inside a heredoc body, into the temp folder', "cat > /tmp/job/c.sh <<'EOF'\nrm -rf /tmp/job/x\nEOF\nbash /tmp/job/c.sh"],
+    ['a command cut short', `echo ${'a'.repeat(17_000)}`],
+  ])('%s: 403, nothing relayed, the item stays open; --deny still answers', async (_name, command) => {
+    askPermission(CHILD, true, 'perm-1', command);
+    const t = token(vaultA, 'sess-a', 'super');
+    const r = await allow(H(t));
+    expect(r.status).toBe(403);
+    expect(r.json.error).toBe('unsafe_command');
+    expect(frames).toEqual([]);
+    expect((await readSuperState(vaultA)).queue[0].state).toBe('delivered');
+    const d = await allow(H(t), { child: CHILD, requestId: 'perm-1', deny: true, why: 'unsafe' });
+    expect(d.json.result).toMatchObject({ answered: 'deny' });
   });
 });
 
