@@ -571,6 +571,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(q.kind === 'question' && !team && q.direct === true ? { direct: true as const } : {}),
       ...(q.kind === 'question' && !team && q.superAsked === true ? { superAsked: true as const } : {}),
       ...((isAsk || isMirror) && q.ownerTalk === true ? { ownerTalk: true as const } : {}),
+      ...(q.kind === 'gone' && q.afterDone === true ? { afterDone: true as const } : {}),
       ...(q.kind === 'permission' && q.toSuper === true ? { toSuper: true as const } : {}),
       ...(options.length ? { options } : {}),
       ...(askSpec && askSpec.ok ? { ask: askSpec.spec } : {}),

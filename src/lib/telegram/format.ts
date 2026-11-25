@@ -120,6 +120,12 @@ export function splitReplySections(text: string): ReplySection[] {
   return sections.filter((s, i) => i > 0 || s.text);
 }
 
+/** Only the sections under a reply mark, each rebuilt with its own mark ('' when none): what a
+ *  recap turn may still send, its owed answers, never its retelling (owner 25 Nov). */
+export function markedOnly(text: string): string {
+  return splitReplySections(text).filter((s) => s.refs.length && s.text).map((s) => `<!-- re:${s.refs.join(' ')} -->\n${s.text}`).join('\n\n');
+}
+
 /** Every reply mark line removed (hands-free streaming sends the whole text, B1). */
 export function stripReplyMarks(text: string): string {
   return splitReplySections(text).map((s) => s.text).filter(Boolean).join('\n\n');

@@ -229,6 +229,24 @@ describe('the Super target', () => {
         expect(tg.texts()).not.toContain('İzni verdim: kendi worktree içinde git add.');
       });
 
+      it('a recap turn (he came back to the Mac) never retells on the phone; an owed section in it still goes (owner 25 Nov)', async () => {
+        const { h } = await onTelegram();
+        await ownerBatches();
+        _openEventTurnForTests(SID, 'b-recap', root, true);
+        const n = tg.texts().length;
+        const retell = 'B seçeneği hazır. A ve C çizimlerini bitirdi, ikisi de ekran resmini almak için senin iznini bekliyor. İki izin kartı Mac\'teki çubuğunda duruyor. Her biri yalnız kendi çizim dosyasını resme çeviren bir komut, başka hiçbir şeye dokunmuyor. İkisine izin ver, üçü tamamlanınca yan yana açıp hangisini istediğini soracağım.';
+        assistant(h, retell);
+        turnEnd(h);
+        await quiet();
+        expect(tg.texts().length).toBe(n);
+        // One text, the retelling and then an owed section, on Telegram (wide): only the owed one goes.
+        _openEventTurnForTests(SID, 'b-recap2', root, true);
+        assistant(h, `${retell}\n\n<!-- re:abc123 -->\nBorçlu cevap: iş bitti.`);
+        await vi.waitFor(() => expect(tg.texts()).toContain('Borçlu cevap: iş bitti.'));
+        await quiet();
+        expect(tg.texts().some((t) => t.includes('B seçeneği hazır'))).toBe(false);
+      });
+
       it('an awaited=owner result (owner batch) under its ref sends', async () => {
         const { h } = await onTelegram();
         await ownerBatches('b-done');

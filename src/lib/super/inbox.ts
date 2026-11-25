@@ -1171,7 +1171,7 @@ const carried = new Map<string, Carried[]>();
 const turnsEnded = new Map<string, TurnEnd[]>();
 /** The event turn running in each super session (plan r4 D8): set at deliver, cleared at its
  *  end, its process's exit, or when the owner speaks. */
-const openBatch = new Map<string, { batch: string; inboxId: string; root: string }>();
+const openBatch = new Map<string, { batch: string; inboxId: string; root: string; recap?: true }>();
 
 function endTurn(sessionId: string, inboxId: string | null, exited: boolean, stopped = false): void {
   ownSendDebt.delete(sessionId);
@@ -1366,17 +1366,36 @@ export function isSuperEventTurn(sessionId: string): boolean {
  * folds by this (dashboard `groupSuperEventTurns`), and Telegram sends by the same call, so the
  * two surfaces never disagree.
  */
-export interface SuperTurnMark { event: boolean; batch: string | null }
+export interface SuperTurnMark {
+  event: boolean;
+  batch: string | null;
+  /** The turn is a `[super recap]`: the owner came back to the Mac and it retells what he was
+   *  already sent; its text is for the Mac, never the phone again (owner 25 Nov, "tekrara düşüyor"). */
+  recap?: boolean;
+}
 
 /** The running turn as it is NOW, read synchronously where a text is emitted: the turn may end
  *  (and forget its batch) before a later send decides, so the decision uses this snapshot. */
 export function superTurnMark(sessionId: string): SuperTurnMark {
-  return { event: isSuperEventTurn(sessionId), batch: superOpenBatch(sessionId) };
+  const ob = openBatch.get(sessionId);
+  return { event: isSuperEventTurn(sessionId), batch: ob?.batch ?? null, ...(ob?.recap ? { recap: true } : {}) };
 }
 
 export function superTurnFolds(mark: SuperTurnMark, ownerBatches: readonly string[]): boolean {
   if (!mark.event) return false;
   return !mark.batch || !ownerBatches.includes(mark.batch);
+}
+
+/** Is the Super's running turn folded right now (`superTurnFolds` on its record as last written)?
+ *  Read where a text is emitted, like `superTurnMark`: a text of a folded turn that is not
+ *  `isOwnerProse` never reaches his phone, so nothing may ask to write it again (owner 25 Nov: a
+ *  permission turn's English line was asked again in Turkish and went out). Unknown record: false. */
+export function superTurnQuiet(sessionId: string): boolean {
+  const mark = superTurnMark(sessionId);
+  if (!mark.event) return false;
+  const root = superKeyOfSession(sessionId);
+  const st = root ? lastStates.get(keyOf(root)) : undefined;
+  return !!st && superTurnFolds(mark, st.ownerBatches);
 }
 
 /** A Super text at or above this many characters is a reply, whether or not it carries a mark. */
@@ -2136,7 +2155,8 @@ function memberDecisionLines(root: string, item: SuperQueueItem): string[] {
   return [`${head} state=${state}`, `  title: ${JSON.stringify(m.agentTitle || m.title)}`];
 }
 
-/** A done/stuck/gone item of a job the owner waits on: its result goes to him. */
+/** A done/stuck/gone item of a job the owner waits on: its result goes to him. A gone right after
+ *  a finished turn whose done was queued is not one: that done already carries the result. */
 function awaitedItem(s: SuperState, item: SuperQueueItem): boolean {
   // A progress item is no result (C5): it opens no result debt.
   if (progressItem(item)) return false;
@@ -2144,6 +2164,7 @@ function awaitedItem(s: SuperState, item: SuperQueueItem): boolean {
   if (firstReadDoneItem(s, item)) return true;
   // A child cut off mid-background-work: no result (owner 2026-11-23), it is resumed.
   if (item.cut) return false;
+  if (item.kind === 'gone' && item.afterDone) return false;
   return (item.kind === 'done' || item.kind === 'stuck' || item.kind === 'gone') && s.children[item.sessionId]?.awaited === true;
 }
 
@@ -2164,6 +2185,15 @@ export function firstReadDoneItem(s: Pick<SuperState, 'children'>, item: Pick<Su
 export function batchHasFirstReadDone(s: Pick<SuperState, 'children' | 'queue'>, batch: string | null): boolean {
   if (!batch) return false;
   return s.queue.some((q) => q.batch === batch && firstReadDoneItem(s, q));
+}
+
+/** Did this child's last turn finish (row `done`) with its `done` item queued at or after that
+ *  row? Then its exit only closes a job already reported. */
+export function goneAfterDone(s: SuperState, sid: string): boolean {
+  const ch = s.children[sid];
+  if (!ch || ch.row !== 'done') return false;
+  const since = ch.rowAt ?? 0;
+  return s.queue.some((q) => q.sessionId === sid && !q.team && q.kind === 'done' && (q.state === 'pending' || q.createdAt >= since));
 }
 
 // ─── The owed ledger's server side (owed.ts holds the rules) ────────────────────
@@ -2265,6 +2295,32 @@ export function childHandoffLine(contextRoot: string, sid: string, now = Date.no
   if (!Number.isFinite(at) || now - at < 0 || now - at > CHILD_HANDOFF_LINE_MS) return null;
   const size = rec.contextTokens ? ` at ~${Math.round(rec.contextTokens / 1000)}k tokens` : '';
   return `It handed off${size} (${rec.actedAt.slice(0, 16).replace('T', ' ')} UTC): a fresh session continues in the same pane as the same child, nothing to do.`;
+}
+
+/** A turn end this close to its pane's rotation (`actedAt`, stamped at that same \`result\`) is the
+ *  rotation's own: the turn that handed off, or the \`/clear\` right after it. */
+export const ROTATION_TURN_SLACK_MS = 15_000;
+/** Past this after the rotation, an idle child whose last turn is still the rotation's never got
+ *  its fresh session going: it settles as usual, never a row held working forever. */
+export const ROTATION_SETTLE_GRACE_MS = 2 * 60_000;
+
+/**
+ * Did this child's latest turn end because it handed off (a task handoff, never the Super's own),
+ * so a fresh session in the same pane goes on with the job? The old session's last turn ends at
+ * the very \`result\` that rotates the pane, and an idle settle could read that end as the job
+ * finished (owner 25 Nov, 22:20: event=done awaited=owner two seconds after the handoff, and the
+ * Super had to tell him "it did not finish, it goes on"). A turn of the fresh session ends well
+ * after the rotation (field 24 Nov 16:03 -> 16:06, a real result) and is never this.
+ */
+export function rotationTurnEnd(root: string, sid: string, e: ChatEntry | null, now = Date.now()): boolean {
+  const ended = e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
+  if (!Number.isFinite(ended)) return false;
+  let rec: HandoffRecord | null = null;
+  try { rec = readHandoffRecord(rootOf(root), sid); } catch { return false; }
+  if (!rec?.actedAt || rec.kind === 'super') return false;
+  const acted = Date.parse(rec.actedAt);
+  if (!Number.isFinite(acted) || now - acted > ROTATION_SETTLE_GRACE_MS) return false;
+  return Math.abs(ended - acted) <= ROTATION_TURN_SLACK_MS;
 }
 
 function childLine(vault: string, s: SuperState, sid: string, now: number, contextRoot?: string): string[] {
@@ -4140,7 +4196,7 @@ async function pumpOnce(key: string): Promise<void> {
     // A member's own question rides this turn: its ring waits for the turn's end (K9).
     for (const q of items) { const f = superFirst.get(q.id); if (f) f.batch = batch; }
     turnOrigins.set(session, turnOrigin);
-    openBatch.set(session, { batch, inboxId: inbox.id, root: key });
+    openBatch.set(session, { batch, inboxId: inbox.id, root: key, ...(solo && items[0].kind === 'recap' ? { recap: true as const } : {}) });
     // Carried BEFORE the record write, so an end arriving while it waits still finds it; a
     // carried item the write did not mark `delivered` is skipped when settled.
     carried.set(key, [...(carried.get(key) ?? []), ...items.map((q) => ({ itemId: q.id, inboxId: inbox.id, seq, batch }))]);
@@ -4815,7 +4871,7 @@ export function resumeAwaited(ch: Pick<SuperChild, 'resuming'>, e: ChatEntry | n
 
 /** The settle window ran out: still idle → `done` (or `stuck` for an error turn), exactly once:
  *  a row that already left working/asking adds nothing. */
-function settleDraft(s: SuperState, sid: string, now: number): boolean {
+function settleDraft(s: SuperState, sid: string, now: number, root?: string): boolean {
   const ch = s.children[sid];
   if (!ch || ch.endedAt !== undefined) return false;
   delete ch.settling;
@@ -4823,6 +4879,9 @@ function settleDraft(s: SuperState, sid: string, now: number): boolean {
   if (ch.row !== undefined && ch.row !== 'working' && ch.row !== 'asking' && ch.row !== 'waiting' && !newerEnd(ch, e)) return false;
   // Cut off by a relaunch and not yet resumed: idle is not finished (the reconcile decides it).
   if (resumeAwaited(ch, e)) { setRow(ch, 'working', undefined, now); return false; }
+  // Its last turn was the one that handed off: a fresh session goes on with the same job, so it
+  // did not finish and nothing is his to hear (owner 25 Nov: "handoff done'u awaited sonucu saymayın").
+  if (root && rotationTurnEnd(root, sid, e, now)) { setRow(ch, 'working', undefined, now); return false; }
   // Something only the owner can do is still open: it waits on him, it is not done.
   if (hasOpenOwnerWait(s, sid)) { setRow(ch, 'waiting', undefined, now); return false; }
   // He pressed ▶ Run on its card and the run still goes (run-bildirim-hemen): no longer his,
@@ -4842,7 +4901,7 @@ async function settleChild(root: string, sid: string): Promise<void> {
   let added = false;
   await writeSuper(root, (s) => {
     if (!s.enabled || !s.children[sid] || !settledIdle(getChat(sid), Date.now())) return;
-    added = settleDraft(s, sid, Date.now());
+    added = settleDraft(s, sid, Date.now(), root);
   });
   if (added) void pumpSuper(root);
 }
@@ -4875,7 +4934,7 @@ function armSettle(root: string, sid: string, ms = settleWindow(getChat(sid))): 
  * idle settles at once when its turn ended long enough ago, else arms the window; one gone
  * `stale` becomes `stuck` once; a `stuck` or `done` row that works again is `working`.
  */
-export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) => boolean): { changed: boolean; added: boolean; arm: Array<{ sid: string; ms: number }> } {
+export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) => boolean, root?: string): { changed: boolean; added: boolean; arm: Array<{ sid: string; ms: number }> } {
   let changed = false;
   // A `running` card whose run is gone (a restart cut it): no false "running" (run-bildirim-hemen).
   if (clearStaleRunning(s)) changed = true;
@@ -4938,7 +4997,7 @@ export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) 
         const ended = quietSince(e);
         const window = settleWindow(e);
         if (Number.isFinite(ended) && now - ended >= window) {
-          if (settleDraft(s, sid, now)) added = true;
+          if (settleDraft(s, sid, now, root)) added = true;
           changed = true;
         } else {
           arm.push({ sid, ms: Number.isFinite(ended) ? window - (now - ended) : window });
@@ -5254,7 +5313,7 @@ export async function reconcileRows(contextRoot: string, now = Date.now()): Prom
   // The progress pass reads its team statuses here, outside the write draft (C7).
   const teams = progressTeamStatuses(key, s);
   const draft = (d: SuperState) => {
-    const rows = reconcileDraft(d, now, armed);
+    const rows = reconcileDraft(d, now, armed, key);
     const prog = progressDraft(d, now, teams);
     return { ...rows, changed: rows.changed || prog.changed, added: rows.added || prog.added };
   };
@@ -5465,6 +5524,7 @@ async function addGone(root: string, sid: string, seenExit = false): Promise<voi
     // It finished and its done is not told yet: the done says it all (its chat closing is no news).
     const wasDone = ch.row === 'done';
     const doneWaits = wasDone && s.queue.some((q) => q.sessionId === sid && q.kind === 'done' && q.state === 'pending');
+    const afterDone = goneAfterDone(s, sid);
     resolveAnswered(s, sid, null);
     closeOwnerItems(s, sid);
     setRow(s.children[sid], 'gone');
@@ -5472,7 +5532,7 @@ async function addGone(root: string, sid: string, seenExit = false): Promise<voi
     if (s.queue.some((q) => q.sessionId === sid && q.kind === 'gone' && q.state === 'pending')) return;
     // A finished child is no cut, whatever its roster said (review r2: its job would run twice).
     plainCut = cut && !wasDone && ch.endedAt === undefined;
-    s.queue.push({ id: newQueueId(), sessionId: sid, kind: 'gone', state: 'pending', createdAt: Date.now(), ...(plainCut ? { cut: true as const } : {}) });
+    s.queue.push({ id: newQueueId(), sessionId: sid, kind: 'gone', state: 'pending', createdAt: Date.now(), ...(plainCut ? { cut: true as const } : {}), ...(afterDone ? { afterDone: true as const } : {}) });
     countEvent(s);
     added = true;
   });
@@ -5954,9 +6014,9 @@ export async function _superInboxDrained(): Promise<void> {
 
 /** Tests only. */
 /** Test seam: an event turn running in `sessionId` under `batch`, as `pump` opens one at delivery. */
-export function _openEventTurnForTests(sessionId: string, batch: string, root: string): void {
+export function _openEventTurnForTests(sessionId: string, batch: string, root: string, recap = false): void {
   markSuperEventTurn(sessionId, true);
-  openBatch.set(sessionId, { batch, inboxId: 'test', root });
+  openBatch.set(sessionId, { batch, inboxId: 'test', root, ...(recap ? { recap: true as const } : {}) });
 }
 
 export function _resetSuperInbox(): void {
