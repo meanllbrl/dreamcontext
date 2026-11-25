@@ -33,7 +33,10 @@ export async function parseJsonBody(req: IncomingMessage): Promise<Record<string
       }
       try {
         const body = Buffer.concat(chunks).toString('utf-8');
-        resolve(JSON.parse(body));
+        const parsed: unknown = JSON.parse(body);
+        // Only an object is a body: a bare `5`, `"x"` or `[...]` is no body (every route answers
+        // 400), never a value an `'x' in body` check throws on.
+        resolve(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null);
       } catch {
         resolve(null);
       }

@@ -65,6 +65,7 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
   web: 'Web',
   wiki: 'Wiki',
   'lab-card': 'Lab card',
+  board: 'Board',
   unknown: 'Widget',
 };
 

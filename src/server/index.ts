@@ -231,8 +231,11 @@ import {
   handleWhiteboardPut, handleWhiteboardDelete, handleWhiteboardDefault, handleWhiteboardRename,
   handleWhiteboardPages, handleWhiteboardTrashList, handleWhiteboardRestore,
   handleWhiteboardFilePost, handleWhiteboardFileGet, handleWhiteboardGroupRename,
-  handleWhiteboardGroupOrderGet, handleWhiteboardGroupOrderPut,
+  handleWhiteboardGroupOrderGet, handleWhiteboardGroupOrderPut, handleWhiteboardEmptyFolders,
   handleQuickEditStatus, handleQuickEditStart, handleQuickEditLast, handleQuickEditJob, handleQuickEditStop, handleQuickEditUndo,
+  handleWhiteboardCommentsList,
+  handleWhiteboardCommentAdd,
+  handleWhiteboardCommentAction,
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
 import {
@@ -1208,7 +1211,11 @@ export function buildRouter(): Router {
   router.post('/api/whiteboards/groups/rename', handleWhiteboardGroupRename);
   router.get('/api/whiteboards/groups/order', handleWhiteboardGroupOrderGet);
   router.put('/api/whiteboards/groups/order', handleWhiteboardGroupOrderPut);
+  router.post('/api/whiteboards/groups/empty', handleWhiteboardEmptyFolders);
   router.get('/api/whiteboards/:slug/rev', handleWhiteboardRev);
+  router.get('/api/whiteboards/:slug/comments', handleWhiteboardCommentsList);
+  router.post('/api/whiteboards/:slug/comments', handleWhiteboardCommentAdd);
+  router.post('/api/whiteboards/:slug/comments/:id', handleWhiteboardCommentAction);
   router.post('/api/whiteboards/:slug/quick-edit', handleQuickEditStart);
   router.get('/api/whiteboards/:slug/quick-edit/last', handleQuickEditLast);
   router.get('/api/whiteboards/:slug/quick-edit/:job', handleQuickEditJob);

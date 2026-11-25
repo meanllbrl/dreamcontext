@@ -257,7 +257,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
 }
 
 /** "Canlı link" beside an app's Open/Stop/Share or on a board's top row; "● Canlı link açık" while one is live. */
-export function LiveShareButton(props: Omit<ShareSheetProps, 'onClose'> & { className?: string }) {
+export function LiveShareButton(props: Omit<ShareSheetProps, 'onClose'> & { className?: string; label?: string }) {
   const t = useShareT();
   const rows = useLiveShares();
   const [open, setOpen] = useState(false);
@@ -267,7 +267,7 @@ export function LiveShareButton(props: Omit<ShareSheetProps, 'onClose'> & { clas
     <>
       <button type="button" className={`${props.className ?? 'app-card__stop'} live-share-btn`} data-live={live ? 'true' : undefined} onClick={() => setOpen(true)} data-testid={`live-share-${props.kind}`}>
         {live && <span className="live-share__dot" aria-hidden="true" />}
-        {t(live ? 'liveShare.buttonOn' : 'liveShare.button')}
+        {live || !props.label ? t(live ? 'liveShare.buttonOn' : 'liveShare.button') : props.label}
       </button>
       {open && <ShareSheet {...props} onClose={() => setOpen(false)} />}
     </>

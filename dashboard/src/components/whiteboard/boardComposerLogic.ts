@@ -1,0 +1,126 @@
+/**
+ * The board's composer (whiteboard Tur 3, owner 2026-11-24): the Chat composer itself, and every
+ * element the owner selects on the canvas drops a chip into its text ("her element seçtiğimde o
+ * chip düşmeli"). The pure half: what a chip carries, which chip is which element, and how the
+ * canvas selection and the chips stay one list.
+ *
+ * A chip is an About ref (composerScratch): it wears the Chat's slot colour by its order, the same
+ * target twice flashes the chip already there (`insertRef`), and the message carries its block
+ * before the words written after it (`composeOutgoing`).
+ */
+import { BOARD_ELEMENT_RE, parseRefTokens, refTokenId } from '../sleepy/chat/composerRefs';
+import type { Attachment } from '../sleepy/chat/composerScratch';
+
+/** How many colour slots the Chat's chips have (`--ref-slot-1` … `--ref-slot-5`). */
+export const REF_SLOTS = 5;
+
+/** One selected unit, as its chip names it. */
+export interface ElementChip {
+  id: string;
+  /** The element's kind as a word ("Rectangle", "Note"). */
+  kind: string;
+  /** What the chip reads: the element's own text, else its kind. */
+  label: string;
+}
+
+/** The minimum of an Excalidraw element this file reads. */
+export interface ChipElement {
+  id: string;
+  type: string;
+  isDeleted?: boolean;
+  text?: string;
+  containerId?: string | null;
+  x?: number; y?: number; width?: number; height?: number;
+  customData?: { dc?: { kind?: string; title?: string; text?: string } } | null;
+}
+
+const KIND_WORDS: Record<string, string> = {
+  rectangle: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond', arrow: 'Arrow', line: 'Line',
+  freedraw: 'Drawing', text: 'Text', image: 'Image', frame: 'Frame', embeddable: 'Card',
+};
+
+const WIDGET_WORDS: Record<string, string> = {
+  note: 'Note', todo: 'To-do', task: 'Task', insight: 'Insight', knowledge: 'Page', html: 'HTML',
+  web: 'Web embed', wiki: 'Wiki', agent: 'Agent', 'lab-card': 'Lab card', board: 'Board link',
+};
+
+/** One line, trimmed: what a chip may show of an element's text. */
+function oneLine(s: string | undefined | null): string {
+  return (s ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/** `t` lies wholly within `s` (scene boxes; a pixel of slack for rounding). */
+function inside(t: ChipElement, s: ChipElement): boolean {
+  const [tx, ty, tw, th] = [t.x ?? 0, t.y ?? 0, t.width ?? 0, t.height ?? 0];
+  const [sx, sy, sw, sh] = [s.x ?? 0, s.y ?? 0, s.width ?? 0, s.height ?? 0];
+  return tw > 0 && sw > 0 && tx >= sx - 1 && ty >= sy - 1 && tx + tw <= sx + sw + 1 && ty + th <= sy + sh + 1;
+}
+
+/** The chip for one selected unit: its text (a shape's bound label, a text element, a card's
+ *  title), else its kind. */
+export function chipFor(id: string, elements: readonly ChipElement[]): ElementChip | null {
+  const el = elements.find((e) => e.id === id && !e.isDeleted);
+  if (!el) return null;
+  const dc = el.customData?.dc;
+  const kind = el.type === 'embeddable' && dc?.kind ? (WIDGET_WORDS[dc.kind] ?? 'Card') : (KIND_WORDS[el.type] ?? 'Shape');
+  let text = '';
+  if (el.type === 'text') text = oneLine(el.text);
+  else if (el.type === 'embeddable') text = oneLine(dc?.title) || oneLine(dc?.text).replace(/^#+\s*/, '');
+  else {
+    const bound = elements.find((e) => !e.isDeleted && e.type === 'text' && e.containerId === el.id)
+      // A drawn flow's step words are a free text lying inside the shape, not bound to it.
+      ?? (el.type === 'rectangle' || el.type === 'ellipse' || el.type === 'diamond' ? elements.find((e) => !e.isDeleted && e.type === 'text' && !e.containerId && inside(e, el)) : undefined);
+    text = oneLine(bound?.text);
+  }
+  return { id, kind, label: text ? text.slice(0, 60) : kind };
+}
+
+/** The block a chip's message part opens with. Never empty: an About without text is no ref. */
+export function elementRefText(board: string, chip: ElementChip): string {
+  const label = chip.label.replace(/"/g, "'");
+  return `[Board element ${chip.id} on ${board}: ${chip.kind} "${label}"]`;
+}
+
+/** The element a staged chip names on this board, or null (another ref, another board). */
+export function elementIdOf(att: Pick<Attachment, 'kind' | 'text'>, board: string): string | null {
+  if (att.kind !== 'about') return null;
+  const m = BOARD_ELEMENT_RE.exec(att.text ?? '');
+  return m && m[2] === board ? m[1] : null;
+}
+
+/** The element chips in the order their tokens stand in the draft (pending ones last, in the
+ *  order they were staged): each one's slot is its place in this list. */
+export function chipOrder(draft: string, staged: readonly Attachment[], board: string): { id: string; att: Attachment }[] {
+  const mine = staged
+    .map((att) => ({ att, id: elementIdOf(att, board) }))
+    .filter((x): x is { att: Attachment; id: string } => !!x.id);
+  // Every About chip takes a slot by its place among all of them (the Chat's rule), so an element
+  // chip after a reply chip wears the second colour, as it does in the text.
+  const tokenIds = parseRefTokens(draft).map((t) => t.id);
+  const placed = mine.filter((x) => !x.att.pending && tokenIds.includes(refTokenId(x.att)));
+  placed.sort((a, b) => tokenIds.indexOf(refTokenId(a.att)) - tokenIds.indexOf(refTokenId(b.att)));
+  // Staged but its token not in the draft this host holds yet (the composer marks a chip placed
+  // a moment before it hands the new draft back): it keeps its place, after the placed ones.
+  const waiting = mine.filter((x) => !placed.includes(x));
+  return [...placed, ...waiting];
+}
+
+/** The 1-based colour slot of the k-th chip (k from 0). */
+export function slotOf(k: number): number {
+  return (k % REF_SLOTS) + 1;
+}
+
+/** What changed between two selections, in the new selection's order. */
+export function selectionDiff(prev: readonly string[], next: readonly string[]): { added: string[]; removed: string[] } {
+  const p = new Set(prev);
+  const n = new Set(next);
+  return { added: next.filter((id) => !p.has(id)), removed: prev.filter((id) => !n.has(id)) };
+}
+
+/** The draft without one chip's token (and the one space the composer put after it). */
+export function withoutToken(draft: string, attId: string): string {
+  const span = parseRefTokens(draft).find((t) => t.id === attId);
+  if (!span) return draft;
+  const after = draft.slice(span.end);
+  return draft.slice(0, span.start) + (after.startsWith(' ') ? after.slice(1) : after);
+}

@@ -452,8 +452,10 @@ describe('useWhiteboards request paths', () => {
       'get TRASH_PATH', 'post restoreUrl(id',
       // Group order: read and saved through its own path.
       'get GROUP_ORDER_PATH', 'put GROUP_ORDER_PATH',
+      // Empty folders (W2): kept in whiteboards/.groups.json through their own path.
+      'post `${LIST_PATH}/groups/empty`',
     ]));
-    for (const call of calls) expect(call, call).toMatch(/ (LIST_PATH|TRASH_PATH|restoreUrl\(id|boardUrl\(slug|GROUP_ORDER_PATH|url|`\$\{url\}\/rev`|`\$\{LIST_PATH\}\/default`|`\$\{LIST_PATH\}\/groups\/rename`)$/);
+    for (const call of calls) expect(call, call).toMatch(/ (LIST_PATH|TRASH_PATH|restoreUrl\(id|boardUrl\(slug|GROUP_ORDER_PATH|url|`\$\{url\}\/rev`|`\$\{LIST_PATH\}\/default`|`\$\{LIST_PATH\}\/groups\/rename`|`\$\{LIST_PATH\}\/groups\/empty`)$/);
   });
 });
 
@@ -500,6 +502,11 @@ describe('fit on open (A15/A16 gate): once per board open, never on polls or sav
     state.live = 9;
     f.tick(10);
     expect(fit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second canvas before the board is placed moves the waiting fit to it (the first Excalidraw died under it)', () => {
+    const src = readFileSync(join(import.meta.dirname, '..', '..', 'dashboard/src/hooks/useWhiteboards.ts'), 'utf-8');
+    expect(src).toMatch(/if \(canvas && canvas !== canvasRef\.current && fittedRef\.current && !placedRef\.current\) \{\s*cancelFitRef\.current\?\.\(\);\s*cancelFitRef\.current = null;\s*fittedRef\.current = false;\s*\}\s*canvasRef\.current = canvas;/);
   });
 
   it('leaves an empty board alone and stops', () => {

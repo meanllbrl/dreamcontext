@@ -107,7 +107,8 @@ export function flushWhiteboardPrefs(): void {
   for (const vault of hydrated.keys()) flush(vault);
 }
 
-if (typeof window !== 'undefined') window.addEventListener('pagehide', flushWhiteboardPrefs);
+// A stubbed window (render tests) may have no addEventListener: importing this must never throw.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('pagehide', flushWhiteboardPrefs);
 
 /** Tests only: forget every project. */
 export function resetWhiteboardPrefsForTest(): void {

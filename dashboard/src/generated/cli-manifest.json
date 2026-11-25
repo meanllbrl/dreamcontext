@@ -5657,7 +5657,7 @@
     },
     {
       "path": "whiteboard add",
-      "desc": "Add a widget: insight | knowledge | task | todo | note | html | web | wiki | lab-card | agent; or a picture: image --file <png|jpg|gif|webp>",
+      "desc": "Add a widget: insight | knowledge | task | todo | note | html | web | wiki | lab-card | agent | board; or a picture: image --file <png|jpg|gif|webp>",
       "args": [
         "<slug>",
         "<kind>"
@@ -5676,6 +5676,65 @@
         "--size",
         "--tag",
         "--color"
+      ]
+    },
+    {
+      "path": "whiteboard comments",
+      "desc": "The comments on a board (pins with a thread, open or resolved), stored beside it in <slug>.comments.json",
+      "args": [],
+      "group": true,
+      "aliases": [
+        "comment"
+      ]
+    },
+    {
+      "path": "whiteboard comments add",
+      "desc": "Leave a comment on an element (--element) or at a place on the board (--x and --y)",
+      "args": [
+        "<slug>",
+        "<text>"
+      ],
+      "valueFlags": [
+        "-e",
+        "--element",
+        "--x",
+        "--y",
+        "--as"
+      ]
+    },
+    {
+      "path": "whiteboard comments delete",
+      "desc": "Delete a comment and its thread",
+      "args": [
+        "<slug>",
+        "<comment>"
+      ]
+    },
+    {
+      "path": "whiteboard comments list",
+      "desc": "List a board's comments, numbered like their pins (open ones; --all adds the resolved)",
+      "args": [
+        "<slug>"
+      ]
+    },
+    {
+      "path": "whiteboard comments reply",
+      "desc": "Reply in a comment's thread (the comment by id or pin number)",
+      "args": [
+        "<slug>",
+        "<comment>",
+        "<text>"
+      ],
+      "valueFlags": [
+        "--as"
+      ]
+    },
+    {
+      "path": "whiteboard comments resolve",
+      "desc": "Mark a comment resolved (--reopen brings it back)",
+      "args": [
+        "<slug>",
+        "<comment>"
       ]
     },
     {
@@ -5723,7 +5782,7 @@
     },
     {
       "path": "whiteboard group",
-      "desc": "The folders boards sit in (frontmatter `group`), two levels deep: \"Folder\" or \"Folder/Sub-folder\". `folder` is the same command. A board the owner placed is refused without --force.",
+      "desc": "The folders boards sit in (frontmatter `group`), a path as deep as you like: \"Folder\", \"Folder/Sub-folder\", … `folder` is the same command. A board the owner placed is refused without --force.",
       "args": [],
       "group": true,
       "aliases": [
@@ -5759,7 +5818,7 @@
     },
     {
       "path": "whiteboard group set",
-      "desc": "Put a board in a folder, \"Folder\" or \"Folder/Sub-folder\" (an existing folder with the same letters keeps its spelling)",
+      "desc": "Put a board in a folder, \"Folder\", \"Folder/Sub-folder\" or deeper (an existing folder with the same letters keeps its spelling)",
       "args": [
         "<slug>",
         "<name>"
@@ -5772,7 +5831,7 @@
     },
     {
       "path": "whiteboard list",
-      "desc": "List whiteboards, by folder (two levels: \"Folder\" and \"Folder/Sub-folder\")",
+      "desc": "List whiteboards, by folder (\"Folder\", \"Folder/Sub-folder\", as deep as folders go)",
       "args": [],
       "valueFlags": [
         "-f",
@@ -5781,7 +5840,7 @@
     },
     {
       "path": "whiteboard move",
-      "desc": "Move a board into a folder (\"Folder\" or \"Folder/Sub-folder\"), or out of every folder with --out. A board the owner placed is refused without --force.",
+      "desc": "Move a board into a folder (\"Folder\", \"Folder/Sub-folder\" or deeper), or out of every folder with --out. A board the owner placed is refused without --force.",
       "args": [
         "<slug>"
       ],

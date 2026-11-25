@@ -6,11 +6,14 @@ import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createWhiteboard, listWhiteboards, renameWhiteboardGroup, whiteboardsDir } from '../../src/lib/whiteboards/store.js';
 import {
-  GROUP_ORDER_FILE, mergeGroupOrderJson, parseGroupOrder, readGroupOrder, renameInGroupOrder, serializeGroupOrder, writeGroupOrder,
+  GROUP_ORDER_FILE, editEmptyFolders, mergeGroupOrderJson, parseGroupOrder, parseGroupsFile, readGroupOrder, readGroupsFile, renameInGroupOrder, serializeGroupOrder, writeGroupOrder,
 } from '../../src/lib/whiteboards/group-order.js';
 import { WhiteboardValidationError } from '../../src/lib/whiteboards/errors.js';
 import { classifyPath } from '../../src/lib/git-sync/semantic-merge.js';
-import { handleWhiteboardGroupOrderGet, handleWhiteboardGroupOrderPut } from '../../src/server/routes/whiteboards.js';
+import { handleWhiteboardEmptyFolders, handleWhiteboardGroupOrderGet, handleWhiteboardGroupOrderPut } from '../../src/server/routes/whiteboards.js';
+
+/** A folder path over GROUP_PATH_MAX (240 code points): depth is free, only the whole path is bounded. */
+const TOO_LONG = `${'abcdefghij/'.repeat(25)}z`;
 
 /** The explorer's group order (`whiteboards/.groups.json`), against a scratch context root. */
 let root: string;
@@ -35,7 +38,7 @@ describe('group order file', () => {
   });
 
   it('a write refuses a bad name instead of dropping it, and keeps one spelling per fold', async () => {
-    await expect(writeGroupOrder(root, ['ok', 'a/b/c'])).rejects.toBeInstanceOf(WhiteboardValidationError);
+    await expect(writeGroupOrder(root, ['ok', TOO_LONG])).rejects.toBeInstanceOf(WhiteboardValidationError);
     await expect(writeGroupOrder(root, ['ok', 3])).rejects.toBeInstanceOf(WhiteboardValidationError);
     await expect(writeGroupOrder(root, 'ok')).rejects.toBeInstanceOf(WhiteboardValidationError);
     expect(await writeGroupOrder(root, ['Satış', 'SATIS', ' Ops '])).toEqual(['Satış', 'Ops']);
@@ -44,7 +47,9 @@ describe('group order file', () => {
   it('a broken or hand-mangled file reads as what is valid in it, never throws', () => {
     expect(parseGroupOrder('not json')).toEqual([]);
     expect(parseGroupOrder('[1,2]')).toEqual([]);
-    expect(parseGroupOrder('{"order":["A",4,"a/b/c","a","B"]}')).toEqual(['A', 'B']);
+    expect(parseGroupOrder(JSON.stringify({ order: ['A', 4, TOO_LONG, 'a', 'B'] }))).toEqual(['A', 'B']);
+    // Depth is free: a deep path is a folder like any other.
+    expect(parseGroupOrder('{"order":["A","a/b/c"]}')).toEqual(['A', 'a/b/c']);
   });
 
   it('a symlinked order file is never read nor written through', async () => {
@@ -113,11 +118,69 @@ async function call(
 
 describe('group order routes', () => {
   it('GET reads, PUT replaces, a bad body is a 400', async () => {
-    expect(await call(handleWhiteboardGroupOrderGet)).toEqual({ status: 200, body: { order: [] } });
+    expect(await call(handleWhiteboardGroupOrderGet)).toEqual({ status: 200, body: { order: [], empty: [] } });
     expect(await call(handleWhiteboardGroupOrderPut, { method: 'PUT', body: { order: ['B', 'A'] } })).toEqual({ status: 200, body: { order: ['B', 'A'] } });
-    expect((await call(handleWhiteboardGroupOrderGet)).body).toEqual({ order: ['B', 'A'] });
+    expect((await call(handleWhiteboardGroupOrderGet)).body).toEqual({ order: ['B', 'A'], empty: [] });
     expect((await call(handleWhiteboardGroupOrderPut, { method: 'PUT', body: {} })).status).toBe(400);
-    expect((await call(handleWhiteboardGroupOrderPut, { method: 'PUT', body: { order: ['x/y/z'] } })).status).toBe(400);
-    expect((await call(handleWhiteboardGroupOrderGet)).body).toEqual({ order: ['B', 'A'] });
+    expect((await call(handleWhiteboardGroupOrderPut, { method: 'PUT', body: { order: [TOO_LONG] } })).status).toBe(400);
+    expect((await call(handleWhiteboardGroupOrderGet)).body).toEqual({ order: ['B', 'A'], empty: [] });
+  });
+});
+
+describe('empty folders (whiteboard Tur 2: they sync, never one Mac\'s prefs)', () => {
+  it('an old file stays byte-identical: `empty` is written only when there is one', async () => {
+    await writeGroupOrder(root, ['A']);
+    expect(readFileSync(file(), 'utf-8')).toBe(serializeGroupOrder(['A']));
+    expect(JSON.parse(readFileSync(file(), 'utf-8'))).toEqual({ order: ['A'] });
+    expect(await editEmptyFolders(root, { add: 'Ideas' })).toEqual(['Ideas']);
+    expect(JSON.parse(readFileSync(file(), 'utf-8'))).toEqual({ order: ['A'], empty: ['Ideas'] });
+    // A reorder keeps the empty folders.
+    await writeGroupOrder(root, ['B', 'A']);
+    expect(readGroupsFile(root)).toEqual({ order: ['B', 'A'], empty: ['Ideas'] });
+  });
+
+  it('add is once per fold, at any depth; remove forgets the folder and every empty one inside it', async () => {
+    await editEmptyFolders(root, { add: 'Ops/Kur/Yeni' });
+    await editEmptyFolders(root, { add: 'ops/kur/yeni' });
+    await editEmptyFolders(root, { add: 'Ops/Kur/Eski' });
+    await editEmptyFolders(root, { add: 'Ürün' });
+    expect(readGroupsFile(root).empty).toEqual(['Ops/Kur/Yeni', 'Ops/Kur/Eski', 'Ürün']);
+    expect(await editEmptyFolders(root, { remove: 'OPS/kur' })).toEqual(['Ürün']);
+    await expect(editEmptyFolders(root, {})).rejects.toBeInstanceOf(WhiteboardValidationError);
+    await expect(editEmptyFolders(root, { add: TOO_LONG })).rejects.toBeInstanceOf(WhiteboardValidationError);
+  });
+
+  it('a rename moves its empty folders with it; a delete lifts them one level', async () => {
+    await editEmptyFolders(root, { add: 'Pazarlama/Fikirler' });
+    await editEmptyFolders(root, { add: 'Pazarlama/Reklamlar/Taslak' });
+    // No board in any of them: the rename still runs on the file.
+    await renameWhiteboardGroup(root, 'Pazarlama', 'Marketing', { by: 'owner' });
+    expect(readGroupsFile(root).empty).toEqual(['Marketing/Fikirler', 'Marketing/Reklamlar/Taslak']);
+    await renameInGroupOrder(root, 'Marketing/Reklamlar', null);
+    expect(readGroupsFile(root).empty).toEqual(['Marketing/Fikirler', 'Marketing/Taslak']);
+    await renameInGroupOrder(root, 'Marketing/Fikirler', null);
+    expect(readGroupsFile(root).empty).toEqual(['Marketing/Taslak']);
+  });
+
+  it('a hand-mangled `empty` reads as what is valid in it', () => {
+    expect(parseGroupsFile(JSON.stringify({ order: ['A'], empty: ['x', 3, TOO_LONG, 'a/b/c'] }))).toEqual({ order: ['A'], empty: ['x', 'a/b/c'] });
+    expect(parseGroupsFile('{"order":["A"]}')).toEqual({ order: ['A'], empty: [] });
+  });
+
+  it('two machines: each list merges by the order rule, on its own', () => {
+    const base = serializeGroupOrder(['A'], ['E1']);
+    const ours = serializeGroupOrder(['A', 'B'], ['E1', 'E2']);
+    const theirs = serializeGroupOrder(['A'], ['E3']); // dropped E1, added E3
+    expect(parseGroupsFile(mergeGroupOrderJson(base, ours, theirs))).toEqual({ order: ['A', 'B'], empty: ['E3', 'E2'] }); // E3 has no neighbour above it there: the top
+    // Neither side has empties: the merged file stays the old shape.
+    expect(mergeGroupOrderJson(serializeGroupOrder(['A']), serializeGroupOrder(['A']), serializeGroupOrder(['A']))).toBe(serializeGroupOrder(['A']));
+  });
+
+  it('POST /groups/empty adds or removes; a body with neither is a 400', async () => {
+    expect(await call(handleWhiteboardEmptyFolders, { method: 'POST', body: { add: 'Ideas' } })).toEqual({ status: 200, body: { empty: ['Ideas'] } });
+    expect((await call(handleWhiteboardGroupOrderGet)).body).toEqual({ order: [], empty: ['Ideas'] });
+    expect(await call(handleWhiteboardEmptyFolders, { method: 'POST', body: { remove: 'ideas' } })).toEqual({ status: 200, body: { empty: [] } });
+    expect((await call(handleWhiteboardEmptyFolders, { method: 'POST', body: {} })).status).toBe(400);
+    expect((await call(handleWhiteboardEmptyFolders, { method: 'POST', body: { add: TOO_LONG } })).status).toBe(400);
   });
 });

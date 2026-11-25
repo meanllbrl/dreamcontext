@@ -73,6 +73,7 @@ export function kindLabel(kind: unknown): string {
     case 'knowledge': return 'Sayfa';
     case 'lab-card': return 'Lab kartı';
     case 'agent': return 'Ajan kartı';
+    case 'board': return 'Board bağlantısı';
     case 'note': return 'Not';
     case 'todo': return 'Yapılacaklar';
     case 'html': return 'HTML kartı';

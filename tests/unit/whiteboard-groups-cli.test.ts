@@ -69,7 +69,7 @@ describe('whiteboard group', () => {
 
   it('an invalid name exits 1 and changes nothing', async () => {
     const { slug } = createWhiteboard(root, 'X');
-    const r = await run(['whiteboard', 'group', 'set', slug, 'a/b/c']);
+    const r = await run(['whiteboard', 'group', 'set', slug, `${'abcdefghij/'.repeat(25)}z`]); // a path over 240
     expect(r.code).toBe(1);
     expect(groupOf(slug)).toBeUndefined();
   });

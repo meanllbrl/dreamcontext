@@ -11,9 +11,12 @@ import { WhiteboardLockError, WhiteboardValidationError } from './errors.js';
  * of its own; its PLACE lives here, in `whiteboards/.groups.json`, beside the boards, and
  * syncs with the brain the same way they do. The dot keeps it out of the board list.
  *
- * Shape: `{ "order": ["Tilki", "Ops"] }`. Names are matched by {@link foldGroup}; a group not
- * listed sorts after the listed ones, by name. An entry no board carries is harmless and is
- * dropped by the next reorder (the dashboard sends the whole order it shows).
+ * Shape: `{ "order": ["Tilki", "Ops"], "empty": ["Ops/Ideas"] }`. Names are matched by
+ * {@link foldGroup}; a group not listed sorts after the listed ones, by name. An entry no board
+ * carries is harmless and is dropped by the next reorder (the dashboard sends the whole order it
+ * shows). `empty` holds the folders the owner made that no board carries yet (whiteboard Tur 2:
+ * they used to live in one Mac's prefs; here they sync to teammates); written only when there
+ * is one, so an old file stays byte-identical.
  *
  * A two-sided edit is merged by {@link mergeGroupOrderJson} (semantic-merge.ts), never handed
  * to an agent: the order is a preference, not prose.
@@ -42,40 +45,57 @@ function cleanOrder(raw: unknown): string[] {
   return out;
 }
 
-/** The order inside a file's text; anything unreadable is the empty order. */
-export function parseGroupOrder(text: string): string[] {
+/** The whole file: the order and the empty folders. */
+export interface GroupsFile {
+  order: string[];
+  empty: string[];
+}
+
+/** The file inside its text; anything unreadable is empty. */
+export function parseGroupsFile(text: string): GroupsFile {
   try {
     const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
-    return cleanOrder((parsed as Record<string, unknown>).order);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { order: [], empty: [] };
+    const r = parsed as Record<string, unknown>;
+    return { order: cleanOrder(r.order), empty: cleanOrder(r.empty) };
   } catch {
-    return [];
+    return { order: [], empty: [] };
   }
 }
 
-export function serializeGroupOrder(order: readonly string[]): string {
-  return `${JSON.stringify({ order }, null, 2)}\n`;
+/** The order inside a file's text; anything unreadable is the empty order. */
+export function parseGroupOrder(text: string): string[] {
+  return parseGroupsFile(text).order;
+}
+
+export function serializeGroupOrder(order: readonly string[], empty: readonly string[] = []): string {
+  return `${JSON.stringify(empty.length > 0 ? { order, empty } : { order }, null, 2)}\n`;
 }
 
 function orderFile(root: string): string {
   return join(whiteboardsDir(root), GROUP_ORDER_FILE);
 }
 
-/** The stored order. A missing, broken or symlinked file reads as no order (never followed). */
-export function readGroupOrder(root: string): string[] {
+/** The stored file. A missing, broken or symlinked file reads as empty (never followed). */
+export function readGroupsFile(root: string): GroupsFile {
   const file = orderFile(root);
   try {
     const st = lstatSync(whiteboardsDir(root));
-    if (!st.isDirectory()) return [];
+    if (!st.isDirectory()) return { order: [], empty: [] };
     const f = lstatSync(file);
-    if (!f.isFile()) return [];
-    return parseGroupOrder(readFileSync(file, 'utf-8'));
+    if (!f.isFile()) return { order: [], empty: [] };
+    return parseGroupsFile(readFileSync(file, 'utf-8'));
   } catch {
-    return [];
+    return { order: [], empty: [] };
   }
 }
 
-async function withOrderLock(root: string, fn: (current: string[]) => string[] | null): Promise<string[]> {
+/** The stored order. */
+export function readGroupOrder(root: string): string[] {
+  return readGroupsFile(root).order;
+}
+
+async function withOrderLock(root: string, fn: (current: GroupsFile) => GroupsFile | null): Promise<GroupsFile> {
   const base = ensureWhiteboardsDir(root);
   const file = join(base, GROUP_ORDER_FILE);
   try {
@@ -87,10 +107,10 @@ async function withOrderLock(root: string, fn: (current: string[]) => string[] |
   const held = await acquireFileLockWithin(lockPath, { waitMs: LOCK_WAIT_MS, staleMs: LOCK_STALE_MS });
   if (!held) throw new WhiteboardLockError('the group order is busy (another write holds its lock); try again');
   try {
-    const current = readGroupOrder(root);
+    const current = readGroupsFile(root);
     const next = fn(current);
     if (next === null) return current;
-    const out = serializeGroupOrder(next);
+    const out = serializeGroupOrder(next.order, next.empty);
     let before: string | null = null;
     try { before = readFileSync(file, 'utf-8'); } catch { /* not there yet */ }
     if (before === out) return next;
@@ -120,7 +140,26 @@ export async function writeGroupOrder(root: string, order: unknown): Promise<str
     return parseGroupInput(x) as string;
   });
   const clean = cleanOrder(names);
-  return withOrderLock(root, () => clean);
+  return (await withOrderLock(root, (cur) => ({ order: clean, empty: cur.empty }))).order;
+}
+
+/**
+ * Make an empty folder (`add`), or forget one and every empty folder inside it (`remove`). A
+ * name already there (by fold) is not added twice. Returns the empty folders now stored.
+ */
+export async function editEmptyFolders(root: string, edit: { add?: unknown; remove?: unknown }): Promise<string[]> {
+  const add = edit.add === undefined ? null : parseGroupInput(edit.add);
+  const remove = edit.remove === undefined ? null : parseGroupInput(edit.remove);
+  if (add === null && remove === null) throw new WhiteboardValidationError('send {add} or {remove}: a folder path');
+  return (await withOrderLock(root, (cur) => {
+    let empty = cur.empty;
+    if (remove !== null) empty = empty.filter((g) => !underKey(g, foldGroup(remove)));
+    if (add !== null && !empty.some((g) => foldGroup(g) === foldGroup(add))) {
+      if (empty.length >= GROUP_ORDER_MAX) throw new WhiteboardValidationError(`at most ${GROUP_ORDER_MAX} empty folders`);
+      empty = [...empty, add];
+    }
+    return empty.length === cur.empty.length && empty.every((g, i) => g === cur.empty[i]) ? null : { order: cur.order, empty };
+  })).empty;
 }
 
 /** Is `name` the folder `key` (folded) or one of its sub-folders? */
@@ -130,28 +169,43 @@ function underKey(name: string, key: string): boolean {
 }
 
 /**
+ * Where a listed folder `g` goes when the folder `from` (at `depth`) is renamed or moved to `to`,
+ * or deleted (`to: null`: its contents come out one level, into the folder it sat in; the
+ * folder itself leaves). Mirrors `movedFolderPath` in the dashboard's explorerLogic.ts.
+ */
+function movedEntry(g: string, from: string, to: string | null): string | null {
+  const fromParts = from.split(FOLDER_SEP);
+  const rest = g.split(FOLDER_SEP).slice(fromParts.length);
+  if (to !== null) return [to, ...rest].join(FOLDER_SEP);
+  return rest.length > 0 ? [...fromParts.slice(0, -1), ...rest].join(FOLDER_SEP) : null;
+}
+
+/** One list after a rename: an entry folding onto one already listed outside the moved folder gives way. */
+function renameList(current: string[], key: string, from: string, to: string | null): string[] {
+  const kept = new Set(current.filter((g) => !underKey(g, key)).map(foldGroup));
+  const next: string[] = [];
+  for (const g of current) {
+    if (!underKey(g, key)) { next.push(g); continue; }
+    const moved = movedEntry(g, from, to);
+    if (moved !== null && !kept.has(foldGroup(moved))) next.push(moved);
+  }
+  return cleanOrder(next);
+}
+
+/**
  * A folder renamed or moved keeps its place, and so do its sub-folders ("Pazarlama/Reklamlar"
- * follows "Pazarlama" -> "Marketing"). A deleted folder (`to: null`) leaves the order; a deleted
- * top folder's sub-folders keep their place as top folders. If a new name folds onto a folder
- * already listed, that one keeps its place and the old entry goes. No file, or nothing listed:
- * nothing written.
+ * follows "Pazarlama" -> "Marketing"); its empty folders move with it. A deleted folder
+ * (`to: null`) leaves both lists; its sub-folders keep their place one level up. If a new name
+ * folds onto a folder already listed, that one keeps its place and the old entry goes. No file,
+ * or nothing listed: nothing written.
  */
 export async function renameInGroupOrder(root: string, from: string, to: string | null): Promise<void> {
   const key = foldGroup(from);
-  const depth = from.split(FOLDER_SEP).length;
-  if (!readGroupOrder(root).some((g) => underKey(g, key))) return;
+  const listed = (f: GroupsFile) => f.order.some((g) => underKey(g, key)) || f.empty.some((g) => underKey(g, key));
+  if (!listed(readGroupsFile(root))) return;
   await withOrderLock(root, (current) => {
-    if (!current.some((g) => underKey(g, key))) return null;
-    // A folder already listed outside the moved one keeps its place over a renamed entry.
-    const kept = new Set(current.filter((g) => !underKey(g, key)).map(foldGroup));
-    const next: string[] = [];
-    for (const g of current) {
-      if (!underKey(g, key)) { next.push(g); continue; }
-      const rest = g.split(FOLDER_SEP).slice(depth);
-      const moved = to !== null ? [to, ...rest].join(FOLDER_SEP) : rest.length > 0 ? rest.join(FOLDER_SEP) : null;
-      if (moved !== null && !kept.has(foldGroup(moved))) next.push(moved);
-    }
-    return cleanOrder(next);
+    if (!listed(current)) return null;
+    return { order: renameList(current.order, key, from, to), empty: renameList(current.empty, key, from, to) };
   });
 }
 
@@ -161,9 +215,15 @@ export async function renameInGroupOrder(root: string, from: string, to: string 
  * a group either side dropped since the base stays dropped.
  */
 export function mergeGroupOrderJson(base: string, ours: string, theirs: string): string {
-  const b = new Set(parseGroupOrder(base).map(foldGroup));
-  const o = parseGroupOrder(ours);
-  const t = parseGroupOrder(theirs);
+  const B = parseGroupsFile(base);
+  const O = parseGroupsFile(ours);
+  const T = parseGroupsFile(theirs);
+  return serializeGroupOrder(mergeOrder(B.order, O.order, T.order), mergeOrder(B.empty, O.empty, T.empty));
+}
+
+/** One list's three-way merge (the rule above). */
+function mergeOrder(base: string[], o: string[], t: string[]): string[] {
+  const b = new Set(base.map(foldGroup));
   const tKeys = new Set(t.map(foldGroup));
   const result = o.filter((g) => !b.has(foldGroup(g)) || tKeys.has(foldGroup(g)));
   const has = (k: string) => result.some((g) => foldGroup(g) === k);
@@ -178,5 +238,5 @@ export function mergeGroupOrderJson(base: string, ours: string, theirs: string):
     }
     result.splice(at, 0, t[i]);
   }
-  return serializeGroupOrder(cleanOrder(result));
+  return cleanOrder(result);
 }

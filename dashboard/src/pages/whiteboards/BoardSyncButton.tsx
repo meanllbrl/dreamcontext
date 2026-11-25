@@ -14,6 +14,8 @@ interface Props {
   flushAndWait: () => Promise<void>;
   /** Read the open board from disk again. */
   refresh: () => Promise<void>;
+  /** The board's top strip: the glyph alone, its words in the tooltip and the accessible name. */
+  iconOnly?: boolean;
 }
 
 /**
@@ -22,7 +24,7 @@ interface Props {
  * element, and other files a team merge leaves wait for sleep (the server's board exchange).
  * The open board then reads its file again, so a teammate's drawing shows at once.
  */
-export const BoardSyncButton = forwardRef<HTMLSpanElement, Props>(function BoardSyncButton({ flushAndWait, refresh }, ref) {
+export const BoardSyncButton = forwardRef<HTMLSpanElement, Props>(function BoardSyncButton({ flushAndWait, refresh, iconOnly = false }, ref) {
   const { t } = useI18n();
   const { bus } = useVault();
   const qc = useQueryClient();
@@ -74,9 +76,11 @@ export const BoardSyncButton = forwardRef<HTMLSpanElement, Props>(function Board
         aria-disabled={busy}
         aria-busy={busy}
         title={t('whiteboard.sync.tip')}
+        aria-label={iconOnly ? (busy ? t('whiteboard.sync.running') : t('whiteboard.sync.button')) : undefined}
+        data-icon-only={iconOnly ? 'true' : undefined}
       >
         <SyncGlyph spinning={busy} />
-        {busy ? t('whiteboard.sync.running') : t('whiteboard.sync.button')}
+        {!iconOnly && (busy ? t('whiteboard.sync.running') : t('whiteboard.sync.button'))}
       </button>
       {outcome && (
         <span className={`wbp-sync-note wbp-sync-note--${outcome.tone}`} role={outcome.tone === 'bad' ? 'alert' : 'status'}>

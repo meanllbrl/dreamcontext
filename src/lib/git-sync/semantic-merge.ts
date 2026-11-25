@@ -18,6 +18,7 @@ import { DEFAULT_STATUSES, pickMergedStatus, type StatusDef } from '../task-stat
 import { parseWhiteboard, serializeWhiteboard, type Whiteboard } from '../whiteboards/format.js';
 import { mergeElements, stripTombstones } from '../whiteboards/merge.js';
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
+import { mergeCommentsJson } from '../whiteboards/comments.js';
 import { parkConflictCopy } from '../agents/agent-sync.js';
 import { WhiteboardCorruptError } from '../whiteboards/errors.js';
 import {
@@ -63,6 +64,8 @@ export type MergeClass =
   | 'whiteboard-md'
   /** `whiteboards/.groups.json`: the explorer's group order, ours first (mergeGroupOrderJson). */
   | 'whiteboard-group-order'
+  /** `whiteboards/<slug>/<slug>.comments.json`: record by record (mergeCommentsJson). */
+  | 'whiteboard-comments'
   /** `lab/boards/*.md`: union of cards by id (mergeLabBoard). `lab/blocks/*.md` stays on the prose path. */
   | 'lab-board'
   /** `agents/*.md`, `automations/*.md` (AI Team v2 B1-8): never blended. Same id: the owner's copy
@@ -113,6 +116,7 @@ export function classifyPath(relPath: string): MergeClass {
   if (/^knowledge\//.test(norm)) return 'knowledge-md';
   if (/^whiteboards\/([^/]+)\/\1\.excalidraw\.md$/.test(norm)) return 'whiteboard-md';
   if (norm === 'whiteboards/.groups.json') return 'whiteboard-group-order';
+  if (/^whiteboards\/([^/]+)\/\1\.comments\.json$/.test(norm)) return 'whiteboard-comments';
   if (/^lab\/boards\/[^/]+\.md$/.test(norm)) return 'lab-board';
   if (/^agents\/\.active\/[a-z0-9][a-z0-9-]*\.json$/.test(norm)) return 'agent-active';
   if (/^(?:agents|automations)\/[a-z0-9][a-z0-9-]*\.md$/.test(norm)) return 'agent-manifest';
@@ -939,6 +943,9 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         break;
       case 'whiteboard-group-order':
         mergedContent = mergeGroupOrderJson(base, ours, theirs);
+        break;
+      case 'whiteboard-comments':
+        mergedContent = mergeCommentsJson(base, ours, theirs);
         break;
       case 'task-md': {
         const taskResult = mergeTaskMd(base, ours, theirs, { statuses: statusSet() });

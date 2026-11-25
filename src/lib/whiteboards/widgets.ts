@@ -8,7 +8,7 @@ import { nanoid } from 'nanoid';
  * build roots). `tests/unit/whiteboard-widget-mirror.test.ts` fails the moment the two drift.
  */
 
-export const WIDGET_KINDS = ['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent'] as const;
+export const WIDGET_KINDS = ['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent', 'board'] as const;
 export type WidgetKind = (typeof WIDGET_KINDS)[number];
 
 export const WIDGET_LINK_PREFIX = 'dreamcontext://';
@@ -23,7 +23,7 @@ export function isCardColor(v: unknown): v is CardColor {
 }
 
 /** Kinds whose payload points at a dreamcontext entity by slug. */
-export const REF_KINDS: readonly WidgetKind[] = ['insight', 'knowledge', 'task', 'lab-card', 'agent'];
+export const REF_KINDS: readonly WidgetKind[] = ['insight', 'knowledge', 'task', 'lab-card', 'agent', 'board'];
 
 /** File types a page (a `knowledge` widget, a page on a wiki card) may point at by path. */
 export const PAGE_FILE_EXTENSIONS = ['.md', '.pdf', '.html', '.htm'] as const;
@@ -144,6 +144,7 @@ export const DEFAULT_WIDGET_SIZES: Readonly<Record<WidgetKind, WidgetSize>> = {
   wiki: 'l',
   'lab-card': 'xl',
   agent: 'l',
+  board: 'm',
 };
 
 /**
