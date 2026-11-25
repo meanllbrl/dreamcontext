@@ -412,7 +412,8 @@ export function composeOrder(
   const walk = (list: readonly OrderNode[], here: string | null): string[] => {
     const byName = new Map(list.map((t) => [t.name, t]));
     const seq = here === parent ? names.map((n) => byName.get(n) ?? { key: '', name: n, subs: [] }) : list;
-    return seq.flatMap((t) => [t.name, ...walk(t.subs, t.key || null)]);
+    // A name the tree no longer has (keyless) has nothing below it: never walked, never a loop.
+    return seq.flatMap((t) => [t.name, ...(t.key ? walk(t.subs, t.key) : [])]);
   };
   return walk(tops, null);
 }

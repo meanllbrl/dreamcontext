@@ -252,6 +252,11 @@ describe('folders, two levels deep', () => {
     const tops = composeOrder(v.groups, null, moveGroup(v.groups, 'urun', 'ops', false));
     expect(tops).toEqual(['Ürün', 'Ops', 'Ops/Kur', 'Pazarlama', 'Pazarlama/Funnel', 'Pazarlama/Reklamlar']);
   });
+
+  it('a top name the tree no longer has is kept in place and never walked (no endless loop)', () => {
+    const v = buildExplorer(tree, emptyExplorerPrefs(), '', null);
+    expect(composeOrder(v.groups, null, ['Gone', 'Ops'])).toEqual(['Gone', 'Ops', 'Ops/Kur']);
+  });
 });
 
 describe('deleting an empty folder keeps what the dialog promises', () => {

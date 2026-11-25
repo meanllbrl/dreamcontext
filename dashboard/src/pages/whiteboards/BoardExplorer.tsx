@@ -31,7 +31,7 @@ import { TrashSection } from './BoardTrash';
 import { DEFAULT_BOARD_SLUG, canDeleteBoard, fold, isDefaultBoard, newBoardName } from './boardSwitcherLogic';
 import {
   buildExplorer, canMoveFolder, composeOrder, emptiedFolder, expandFolder, groupLength, movedFolderPath, pruneExplorerPrefs,
-  removeEmptyGroup, renameGroupInPrefs, stepGroup, toggleCollapsed, togglePin, validFolderName, FOLDER_SEP,
+  renameGroupInPrefs, stepGroup, toggleCollapsed, togglePin, validFolderName, FOLDER_SEP,
   GROUP_MAX, type ExplorerGroup, type ExplorerPrefs,
 } from './explorerLogic';
 import './BoardExplorer.css';
@@ -210,7 +210,9 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
   }, [list.isSuccess, list.isFetching, groupMutations, boards, change]);
 
   // Empty folders made before Tur 2 lived in this Mac's prefs: each moves to the shared file
-  // once, and leaves the prefs only when the file has it (a failed write keeps it here).
+  // once per visit, and leaves the prefs only when the file has it (a failed write keeps it here
+  // for the next visit, never a retry loop). Only that exact folder leaves: one inside it waits
+  // for its own write.
   const migrating = useRef(new Set<string>());
   useEffect(() => {
     if (!serverEmpty.isSuccess) return;
@@ -218,11 +220,9 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
       const k = fold(g);
       if (migrating.current.has(k)) continue;
       migrating.current.add(k);
-      if ((serverEmpty.data ?? []).some((x) => fold(x) === k)) { change((p) => removeEmptyGroup(p, g)); continue; }
-      editEmpty.mutate({ add: g }, {
-        onSuccess: () => change((p) => removeEmptyGroup(p, g)),
-        onError: () => migrating.current.delete(k),
-      });
+      const forget = () => change((p) => ({ ...p, emptyGroups: p.emptyGroups.filter((x) => fold(x) !== k) }));
+      if ((serverEmpty.data ?? []).some((x) => fold(x) === k)) { forget(); continue; }
+      editEmpty.mutate({ add: g }, { onSuccess: forget });
     }
   }, [serverEmpty.isSuccess, serverEmpty.data, prefs.emptyGroups]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -241,13 +241,14 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
   const flatFolders = useMemo(() => flatten(allFolders), [allFolders]);
   const findFolder = (key: string): Folder | undefined => flatFolders.find((g) => g.key === key) ?? flatten(view.groups).find((g) => g.key === key);
   const bySlug = useMemo(() => new Map(boards.map((b) => [b.slug, b])), [boards]);
-  /** The longest path a folder's boards carry below it: a move must keep every one within 240. */
+  /** The longest path below a folder, its boards' and its empty folders': a move must keep every
+   *  one within 240 (the server's rule). */
   const longestRest = (f: Folder): number => {
     const depth = f.name.split(FOLDER_SEP).length;
     let n = 0;
-    for (const b of boards) {
-      if (!b.group) continue;
-      const parts = b.group.split(FOLDER_SEP);
+    for (const g of [...boards.map((b) => b.group), ...(serverEmpty.data ?? [])]) {
+      if (!g) continue;
+      const parts = g.split(FOLDER_SEP);
       if (parts.length <= depth || fold(parts.slice(0, depth).join(FOLDER_SEP)) !== f.key) continue;
       n = Math.max(n, groupLength(parts.slice(depth).join(FOLDER_SEP)));
     }

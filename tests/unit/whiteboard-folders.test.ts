@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createWhiteboard, listWhiteboards, renameWhiteboardGroup, setWhiteboardGroup } from '../../src/lib/whiteboards/store.js';
 import { parseGroupInput, readGroup } from '../../src/lib/whiteboards/validate.js';
-import { readGroupOrder, renameInGroupOrder, writeGroupOrder } from '../../src/lib/whiteboards/group-order.js';
+import { editEmptyFolders, readGroupOrder, readGroupsFile, renameInGroupOrder, writeGroupOrder } from '../../src/lib/whiteboards/group-order.js';
 import { WhiteboardValidationError } from '../../src/lib/whiteboards/errors.js';
 import { createProgram } from '../../src/cli/program.js';
 
@@ -121,6 +121,15 @@ describe('renameWhiteboardGroup on folders', () => {
     make('L', long);
     await expect(renameWhiteboardGroup(root, 'X', `${long}/X`, { by: 'owner' })).rejects.toThrow(WhiteboardValidationError);
     expect(groupOf(s)).toBe('X/YYYYYYYYYY');
+  });
+
+  it('an empty folder under it counts too: a move that would push it past 240 is refused', async () => {
+    const long = `${'abcdefghij/'.repeat(21)}end`; // 234
+    make('S', 'X'); // the board alone fits at long/X (236)
+    make('L', long);
+    await editEmptyFolders(root, { add: 'X/YYYYYYYYYY' }); // long/X/YYYYYYYYYY: 247
+    await expect(renameWhiteboardGroup(root, 'X', `${long}/X`, { by: 'owner' })).rejects.toThrow(WhiteboardValidationError);
+    expect(readGroupsFile(root).empty).toEqual(['X/YYYYYYYYYY']);
   });
 
   it('a sub-folder can move to the top', async () => {

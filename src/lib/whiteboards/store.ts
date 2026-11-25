@@ -18,7 +18,7 @@ import {
   WhiteboardValidationError,
 } from './errors.js';
 import type { WhiteboardElement } from './widgets.js';
-import { renameInGroupOrder } from './group-order.js';
+import { readGroupsFile, renameInGroupOrder } from './group-order.js';
 import { realPath } from '../real-path.js';
 
 /**
@@ -671,7 +671,9 @@ export async function renameWhiteboardGroup(
     throw new WhiteboardValidationError(`'${source}' cannot go inside itself`);
   }
   if (asked !== null) {
-    const longest = Math.max(0, ...boards.map((b) => groupLength(folderParts(b.group as string).slice(sourceDepth).join(FOLDER_SEP))));
+    // Every path under the folder moves with it: its boards' and its empty folders' alike.
+    const below = [...boards.map((b) => b.group as string), ...readGroupsFile(root).empty.filter((g) => inFolder(g, key))];
+    const longest = Math.max(0, ...below.map((g) => groupLength(folderParts(g).slice(sourceDepth).join(FOLDER_SEP))));
     if (groupLength(asked) + (longest > 0 ? longest + 1 : 0) > GROUP_PATH_MAX) {
       throw new WhiteboardValidationError(`moving '${source}' there would make a folder path longer than ${GROUP_PATH_MAX} characters`);
     }
