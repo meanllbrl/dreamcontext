@@ -1,7 +1,8 @@
 import type { OwnerInboxRow } from './useAgents';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { useApi, useVaultId } from '../context/VaultContext';
+import type { ApiClient } from '../api/client';
 import { pollMs } from '../lib/windowActivity';
 import { buildStatusModel, DEFAULT_STATUSES, type StatusDef, type StatusModel } from '../lib/statusModel';
 
@@ -238,11 +239,24 @@ export const TASK_LIST_KEY = ['tasks', { view: 'summary' }] as const;
  * project is slow: the full list was the whole text of every task (19.9 MB for 867 tasks),
  * refetched every 15 s while an agent worked. Polls every 15 s while a job is live.
  */
+const taskListFn = (api: ApiClient) => () => api.get<{ tasks: TaskListItem[] }>('/tasks?view=summary');
+const TASK_MEMBERS_KEY = ['task-members'] as const;
+const taskMembersFn = (api: ApiClient) => () => api.get<{ members: RemoteMember[] }>('/tasks/members');
+
+/**
+ * Load the task board's data into the cache without drawing it: the board under the window's
+ * first Chat loads while idle, so the first switch to it does not wait (useCoveredPageHold).
+ */
+export function prefetchTaskBoard(queryClient: QueryClient, api: ApiClient): void {
+  void queryClient.prefetchQuery({ queryKey: TASK_LIST_KEY, queryFn: taskListFn(api) });
+  void queryClient.prefetchQuery({ queryKey: TASK_MEMBERS_KEY, queryFn: taskMembersFn(api), staleTime: 5 * 60 * 1000 });
+}
+
 export function useTaskList() {
   const api = useApi();
   return useQuery({
     queryKey: TASK_LIST_KEY,
-    queryFn: () => api.get<{ tasks: TaskListItem[] }>('/tasks?view=summary'),
+    queryFn: taskListFn(api),
     select: (data) => data.tasks,
     refetchInterval: (q) => ((q.state.data?.tasks ?? []).some((t) => LIVE_JOB_STATES.has(t.agent_job?.state ?? '')) ? pollMs(15_000) : false),
   });
@@ -545,8 +559,8 @@ export interface RemoteMember {
 export function useTaskMembers() {
   const api = useApi();
   return useQuery({
-    queryKey: ['task-members'],
-    queryFn: () => api.get<{ members: RemoteMember[] }>('/tasks/members'),
+    queryKey: TASK_MEMBERS_KEY,
+    queryFn: taskMembersFn(api),
     select: (d) => d.members,
     staleTime: 5 * 60 * 1000,
   });

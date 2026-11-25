@@ -680,7 +680,9 @@ export function ProjectInstance({
                 preparing={isActive ? null : preparing} onPrepared={handlePrepared}>
                 {(nav) => (
                   <>
-                    {newShell ? (
+                    {/* Under the window's first Chat the page is not built until it can be seen
+                        (Shell, useCoveredPageHold.ts); the bridges below stay. */}
+                    {nav.pageHeld ? null : newShell ? (
                       <NewShellPage nav={nav}>
                         <PageRouter
                           nav={nav}
