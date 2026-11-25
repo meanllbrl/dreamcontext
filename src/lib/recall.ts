@@ -9,6 +9,7 @@ import { readFrontmatter } from './frontmatter.js';
 import { AGENT_CORE_SKILL } from './catalog.js';
 import { readJsonArray } from './json-file.js';
 import { expandQueryTerms } from './recall-synonyms.js';
+import { foldAscii } from './fold-ascii.js';
 import { loadDigestDocs } from './session-digest.js';
 import { tagIndexValue } from './taxonomy.js';
 import { featuresDir, featureProductFromRelPath } from './features-path.js';
@@ -347,7 +348,7 @@ const STOPWORDS = new Set([
   'başla','başlayalım',
   'ok','okay','yeah','yep','sure','please','thanks','thank','lgtm','go','ahead','continue',
   'looks','good','great','fine','nice','just','let','lets',
-]);
+].flatMap((w) => [w, foldAscii(w)]));
 
 // ── B4: conservative morphological folding ──────────────────────────────────
 // Applied to BOTH index and query (so the base flat-haystack BM25 also benefits
@@ -386,7 +387,9 @@ const TR_SUFFIXES = [
   'daki', 'deki', 'taki', 'teki',
   // instrumental: hook'la → hookla / sunucuyla
   'yla', 'yle',
-].sort((a, b) => b.length - a.length);
+].map(foldAscii).filter((v, i, all) => all.indexOf(v) === i).sort((a, b) => b.length - a.length);
+// Folded to ascii (step I3), as every token is before it is stemmed: `adımında` and `adiminda` lose the
+// same suffix, so a Turkish word typed without its letters finds the doc that has them, and back.
 
 // English suffix strip: only the safest plural/verb inflections, len gate > 4.
 // v3 fix: the old `-es` rule made e-final words unfindable from their plural
@@ -432,21 +435,23 @@ function stemTr(token: string): string {
  * for the index/query, keeping them aligned.
  */
 export function stemToken(token: string): string {
-  const t = stemTr(stemEn(token));
+  const f = foldAscii(token);
+  const t = stemTr(stemEn(f));
   // If the TR strip exposed a trailing `e`, apply the same final-e fold stemEn
   // applies to uninflected forms — otherwise `seviyeleri` → `seviye` while the
   // doc's `seviye` → `seviy`, splitting the family across index and query.
-  if (t !== token && t.endsWith('e') && t.length > 5) return t.slice(0, -1);
+  if (t !== f && t.endsWith('e') && t.length > 5) return t.slice(0, -1);
   return t;
 }
 
 /**
  * The candidate shape of a phone number as people write it: with a country code (`+44 20 7946 0000`,
  * `0044 …`), with a trunk 0 (`020 7946 0000`), or a mobile in its bare grouping (`5xx xxx xx xx`).
- * A candidate is a phone number only when `isPhoneNumber` says so; the skill check reads this shape.
+ * A candidate is a phone number only when `isPhoneNumber` says so; the tokenizer and the skill check
+ * both read this one shape.
  */
 const PHONE_SHAPE_RE = /(?<![\w+])(?:(?:\+|00)\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.-]?\d{2,4}){2,4}|0\(?\d{2,4}\)?(?:[\s.-]?\d{2,4}){2,4}|5\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2})(?![\w])/g;
-/** The fewest digits a phone number has (country code and trunk 0 not counted). */
+/** Digits a phone number keeps as its one token: the last ten (country code and trunk 0 dropped). */
 export const PHONE_TOKEN_DIGITS = 10;
 /** The most digits a phone number has (E.164 is 15 with the country code; written ones stop at 14 here). */
 const PHONE_MAX_DIGITS = 14;
@@ -471,12 +476,19 @@ export function hasPhoneNumber(text: string): boolean {
   return false;
 }
 
+/**
+ * Every phone number in a text as ONE token in its digit form (step I3): `+44 20 7946 0000` and
+ * `020 7946 0000` are the same `2079460000` on both sides; written apart, its groups matched any
+ * number that shared a `0000`. A match with fewer than ten digits is left as it was.
+ */
+export function phoneTokens(text: string): string {
+  return text.replace(PHONE_SHAPE_RE, (m) => (isPhoneNumber(m) ? ` ${m.replace(/\D/g, '').slice(-PHONE_TOKEN_DIGITS)} ` : m));
+}
+
 export function tokenize(text: string): string[] {
-  // Step I3's ascii fold and phone token were taken out on 23 Nov: on the memory exam they halved
-  // how often the file a message needed arrived (28.4% -> 13.2%, Turkish 41.7% -> 16.3%).
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9çğıöşü_\-\s]/g, ' ')
+  // Folded to ascii first (step I3): `Çınar` and `Cinar`, `seçeneği` and `secenegi` are one token.
+  return phoneTokens(foldAscii(text))
+    .replace(/[^a-z0-9_\-\s]/g, ' ')
     .split(/[\s_\-]+/)
     .filter((t) => t.length > 1 && !STOPWORDS.has(t))
     .map(stemToken)
@@ -1416,7 +1428,7 @@ export function corpusBuildFingerprint(): string {
     `phone digits ${PHONE_TOKEN_DIGITS}-${PHONE_MAX_DIGITS}`,
   ];
   const sources: Array<(...args: never[]) => unknown> = [
-    stemEn, stemTrOnce, stemTr, stemToken, tokenize, isPhoneNumber, buildFields, parseLinks, tagIndexValue,
+    stemEn, stemTrOnce, stemTr, stemToken, tokenize, foldAscii, phoneTokens, isPhoneNumber, buildFields, parseLinks, tagIndexValue,
     starLevel, priorityLevel, deriveLevel, readUpdatedAt, readStatus, productFromRelPath,
     loadMarkdownDocs, loadChangelogEntries, loadDigestDocs, readFrontmatter, featureProductFromRelPath,
     extractExcalidrawText, isDarkDiagramSibling, diagramFolderDirs, isExcalidrawPath,

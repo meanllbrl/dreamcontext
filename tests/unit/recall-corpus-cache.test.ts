@@ -242,7 +242,7 @@ describe.skipIf(!existsSync(FROZEN_DC))('buildCorpusCached on a copy of the real
   }, 120_000);
 });
 
-describe('buildCorpusCached: the lazy on-disk shape (format 7)', () => {
+describe('buildCorpusCached: the lazy on-disk shape (format 8)', () => {
   it('writes a pure-ASCII file whose non-ASCII text (and astral characters) survive the round trip', () => {
     write('knowledge/emoji.md', md('Emoji', 'Zamanlayıcı notları — «quoted» 🚀 and café.'));
     buildCorpusCached(root);
@@ -258,7 +258,7 @@ describe('buildCorpusCached: the lazy on-disk shape (format 7)', () => {
     const parsed = JSON.parse(readFileSync(CACHE_FILE(root), 'utf-8')) as {
       v: number; entries: Array<{ docs: Array<{ terms: string[]; tf: number[]; ff: number[] }> }>;
     };
-    expect(parsed.v).toBe(7);
+    expect(parsed.v).toBe(8);
     for (const entry of parsed.entries) for (const doc of entry.docs) {
       expect(doc.terms).toEqual([...doc.terms].sort());
       expect(doc.tf).toHaveLength(doc.terms.length);
