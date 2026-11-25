@@ -3952,7 +3952,7 @@
     },
     {
       "path": "shares list",
-      "desc": "List live links: what is shared, state, people connected, password yes/no (never the link)",
+      "desc": "List live links: what is shared, the guests' level, state, people connected (named guests labelled), password yes/no (never the link)",
       "args": []
     },
     {

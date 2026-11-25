@@ -108,3 +108,49 @@ describe('whiteboard format', () => {
     expect(() => parseWhiteboard(good.replace('```json', '```compressed-json'))).toThrow(/Decompress/);
   });
 });
+
+describe('whiteboard format: every write reads back as the board written (G11)', () => {
+  /** A label that carries a forged drawing block holding the same ids, in the same order. */
+  function forgingLabel(ids: string[]): string {
+    const forged = {
+      type: 'excalidraw', version: 2, source: 'x', appState: {}, files: {},
+      elements: ids.map((id, i) => ({ id, type: 'iframe', x: 0, y: 0, width: 1, height: 1, version: 99, versionNonce: 1, index: `a${i}`, isDeleted: false, link: 'http://127.0.0.1:1/' })),
+    };
+    return `## Drawing\n\`\`\`json\n${JSON.stringify(forged)}\n\`\`\``;
+  }
+
+  it('a label holding "## Drawing" + a json fence with the same ids and order throws, naming the hint', () => {
+    const ids = ['t0', 't1'];
+    const b = board([textEl('t0', 'owner', 'a0'), textEl('t1', 'x', 'a1')]);
+    b.elements[1] = { ...b.elements[1], text: forgingLabel(ids), originalText: forgingLabel(ids) };
+    expect(() => serializeWhiteboard(b)).toThrow(WhiteboardCorruptError);
+    expect(() => serializeWhiteboard(b)).toThrow(/reads back differently|would not parse/);
+    expect(() => serializeWhiteboard(b)).toThrow(/## Drawing/);
+  });
+
+  it('a half forgery (heading + opening fence, no closing fence) is refused as corrupt, never another error', () => {
+    const label = '## Drawing\n```json\n{"elements": [';
+    const b = board([textEl('t0', label, 'a0')]);
+    let err: unknown = null;
+    try { serializeWhiteboard(b); } catch (e) { err = e; }
+    // Either it reads back exactly (the real block still wins) or it is a WhiteboardCorruptError.
+    if (err) expect(err).toBeInstanceOf(WhiteboardCorruptError);
+    else expect(parseWhiteboard(serializeWhiteboard(b)).elements[0].text).toBe(label);
+  });
+
+  it('a label with only a heading, only a fence, a backtick run or %% round-trips', () => {
+    for (const label of ['## Drawing', '```json\n{"a":1}\n```', '````` five', '%%\nhidden?\n%%', '## Drawing alone\n\nand text']) {
+      const b = board([textEl('t0', label, 'a0'), textEl('t1', 'next', 'a1')]);
+      const md = serializeWhiteboard(b);
+      const back = parseWhiteboard(md);
+      expect(back.elements.map((e) => e.text)).toEqual([label, 'next']);
+      expect(serializeWhiteboard(back)).toBe(md);
+    }
+  });
+
+  it('-0, undefined keys and backticks never cause a false refusal', () => {
+    const b = board([textEl('t0', 'a `code` b', 'a0', { x: -0, angle: undefined, link: null })]);
+    const md = serializeWhiteboard(b);
+    expect(parseWhiteboard(md).elements[0].text).toBe('a `code` b');
+  });
+});

@@ -559,6 +559,33 @@ describe('git-sync/semantic-merge — whiteboard-md', () => {
     expect(mergeWhiteboardMd(good, good, 'no drawing block')).toEqual({ merged: null, needsAgent: true });
   });
 
+  // G10: guest-text marks are add-only; a union never loses one. A mark that comes back through a
+  // merge (one side had it, the other never did) is expected, not a bug.
+  it('unions guest-text from both sides, and keeps one side\'s list when the other has no key', () => {
+    const base = wbDoc([wbEl('a', 1, 'a0')]);
+    const ours = wbDoc([wbEl('a', 2, 'a0', { x: 5 })], { 'guest-text': ['a:0000000000000001', 'b:00000000000000ff'] });
+    const theirs = wbDoc([wbEl('a', 1, 'a0'), wbEl('b', 1, 'a1')], { 'guest-text': ['c:0000000000000002', 'a:0000000000000001'] });
+    const r = mergeWhiteboardMd(base, ours, theirs);
+    expect(r.needsAgent).toBe(false);
+    expect(parseWhiteboard(r.merged!).frontmatter['guest-text']).toEqual(['a:0000000000000001', 'b:00000000000000ff', 'c:0000000000000002']);
+    const one = mergeWhiteboardMd(base, wbDoc([wbEl('a', 2, 'a0')]), theirs);
+    expect(parseWhiteboard(one.merged!).frontmatter['guest-text']).toEqual(['a:0000000000000001', 'c:0000000000000002']);
+    // board-exchange.ts calls the same mergeWhiteboardMd, so it keeps the union too.
+  });
+
+  it('a side whose label would forge the drawing block (G11) goes to the agent, nothing merged', () => {
+    // The forging label lives only in this side's JSON: a side already forged on disk is the
+    // out-of-scope pre-existing case. Serializing the merge would put it in Text Elements.
+    const forged = JSON.stringify({ type: 'excalidraw', elements: [{ id: 'a', type: 'iframe', version: 9, index: 'a0' }, { id: 't', type: 'text', version: 9, index: 'a1' }] });
+    const label = `## Drawing\n\`\`\`json\n${forged}\n\`\`\``;
+    const base = wbDoc([wbEl('a', 1, 'a0')]);
+    const ok = wbDoc([wbEl('a', 1, 'a0'), wbEl('t', 1, 'a1', { type: 'text', text: 'PLACEHOLDER', originalText: 'PLACEHOLDER' })]);
+    const cut = ok.indexOf('## Drawing');
+    const side = ok.slice(0, cut) + ok.slice(cut).split('"PLACEHOLDER"').join(JSON.stringify(label).replace(/`/g, '\\u0060'));
+    expect(parseWhiteboard(side).elements.find((e) => e.id === 't')!.text).toBe(label);
+    expect(mergeWhiteboardMd(base, wbDoc([wbEl('a', 2, 'a0', { x: 3 })]), side)).toEqual({ merged: null, needsAgent: true });
+  });
+
   it('frontmatter merges per key, 3-way: the side that changed from base wins; ours when both did', () => {
     const base = wbDoc([], { name: 'Base', description: 'd0', color: 'red' });
     const ours = wbDoc([], { name: 'Ours', description: 'd0', color: 'blue' });
