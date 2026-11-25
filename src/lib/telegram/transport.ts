@@ -8,6 +8,7 @@
  * - the token never appears in an error, a log line or a thrown message (the URL carries it);
  * - HTML Telegram refuses (400 "can't parse entities") is resent once as the plain text it shows.
  */
+import * as net from 'node:net';
 import { TG_DOWNLOAD_MAX_BYTES, TG_UPLOAD_MAX_BYTES, type TgUserRef } from './contract.js';
 import { redactToken } from './config.js';
 import { redactSecrets, telegramHtmlToPlain } from './format.js';
@@ -96,6 +97,29 @@ export function plainParams(params: Record<string, unknown>): Record<string, unk
   return changed ? out : null;
 }
 
+/**
+ * How long one connection attempt may take before Node gives up on that address (slow links).
+ *
+ * Node's fetch connects with happy eyeballs (`autoSelectFamily`, on since Node 20): every
+ * address but the last gets `autoSelectFamilyAttemptTimeout`, 250 ms by default, and is then
+ * CLOSED, not raced. api.telegram.org answers with an IPv6 and an IPv4 address; behind a VPN
+ * that drops IPv6 and adds ~500 ms (a Brazil exit, a phone hotspot), the IPv4 attempt is cut at
+ * 250 ms before its handshake ends, the IPv6 one never answers, and every poll fails with
+ * UND_ERR_CONNECT_TIMEOUT (measured: 10.5 s fail at 250 ms, 2.6 s success at 5 s; owner's
+ * report 2026-11-25). A few seconds keeps a slow address. The cost: an address that silently
+ * drops (a black-holed IPv6) now holds a NEW connection up to this long before the next one is
+ * tried; one that refuses still fails at once, and kept-alive connections are not affected.
+ */
+export const TG_CONNECT_ATTEMPT_MS = 5_000;
+
+/** Raises the process's per-address connect attempt to `ms` (never lowers it). Process-wide:
+ *  Node's fetch takes no per-request socket options without the undici package. */
+export function widenConnectAttempts(ms: number = TG_CONNECT_ATTEMPT_MS): void {
+  const n = net as unknown as { getDefaultAutoSelectFamilyAttemptTimeout?: () => number; setDefaultAutoSelectFamilyAttemptTimeout?: (v: number) => void };
+  if (typeof n.getDefaultAutoSelectFamilyAttemptTimeout !== 'function' || typeof n.setDefaultAutoSelectFamilyAttemptTimeout !== 'function') return;
+  try { if (n.getDefaultAutoSelectFamilyAttemptTimeout() < ms) n.setDefaultAutoSelectFamilyAttemptTimeout(ms); } catch { /* an older Node: its default is fine */ }
+}
+
 export class TelegramTransport {
   private readonly token: string;
   private readonly fetchImpl: FetchLike;
@@ -107,6 +131,7 @@ export class TelegramTransport {
     this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
     this.baseUrl = (opts.baseUrl ?? 'https://api.telegram.org').replace(/\/+$/, '');
     this.timeoutMs = opts.timeoutMs ?? 15_000;
+    widenConnectAttempts();
   }
 
   /** The bot id is the token's prefix: known without a request. */

@@ -122,6 +122,10 @@ const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.is
 
 /** The pairing target the manager uses on the wire (W3 route proposal): never a member slug. */
 export const MANAGER_PAIRING_TARGET = '@manager';
+/** Telegram out of reach this long raises one Mac banner (a blip does not). */
+export const REACH_BANNER_MS = 2 * 60_000;
+export const REACH_LOST_BANNER = "Telegram'a ulaşılamıyor: bağlantı yavaş ya da kapalı (VPN?). Yeniden deneniyor; bu arada yazılanlar bağlanınca gelir.";
+export const REACH_BACK_BANNER = 'Telegram bağlantısı geri geldi; bekleyen mesajlar işleniyor.';
 /** How long a reopened Super has to register its injector (A3). */
 export const INJECTOR_WAIT_MS = 45_000;
 /** An owner message that cannot reach a closed Super waits this long for it, never dropped at the
@@ -423,6 +427,9 @@ export class TelegramHub implements TelegramHubApi {
 
   /** Last identity issue per binding (name or photo not set), for the status row. */
   private identityIssues = new Map<BindingKey, IdentityIssue>();
+  /** One "Telegram'a ulaşılamıyor" banner per outage, for every poller of this hub (they share
+   *  the network): set when it is shown, cleared with a "geri geldi" banner once all answer. */
+  private reachBannered = false;
   private identityChains = new Map<BindingKey, Promise<void>>();
 
   /** Bots whose command menu this process has already set, by bot id and menu kind: once per
@@ -531,6 +538,7 @@ export class TelegramHub implements TelegramHubApi {
       allowedUpdates: TG_ALLOWED_UPDATES,
       onUpdate: (u) => this.onUpdate(key, u),
       onStop: (why) => { reported = true; if (why !== 'stopped') void this.loseBinding(key, why === 'conflict' ? 'conflict' : 'unauthorized'); },
+      onReach: () => this.noteReach(),
       home: this.home,
       now: this.now,
       sleep: this.deps.sleep,
@@ -567,6 +575,9 @@ export class TelegramHub implements TelegramHubApi {
   halt(ab: ActiveBinding): void {
     ab.halted = true;
     ab.poller?.stop();
+    // The failing loop is gone: the next outage gets its banner again (no "back" banner here,
+    // nothing came back).
+    if (this.unreachableSince() === null) this.reachBannered = false;
   }
 
   /** Shutdown: stop every loop and drop the token locks synchronously (the run's own finally
@@ -577,16 +588,39 @@ export class TelegramHub implements TelegramHubApi {
     this.manager?.releaseNow();
   }
 
+  /** Since when the longest-failing poller of this hub (bindings and the manager) has not
+   *  reached Telegram; null while every one answers. */
+  private unreachableSince(): number | null {
+    const all = [...[...this.active.values()].map((ab) => (ab.disabled || ab.halted ? null : ab.poller?.unreachableSince() ?? null)), this.manager?.unreachableSince() ?? null];
+    const out = all.filter((v): v is number => v !== null);
+    return out.length ? Math.min(...out) : null;
+  }
+
+  /** A poller's reach changed: one banner when Telegram has been out of reach for
+   *  `REACH_BANNER_MS`, one when it answers again (never silent, owner 2026-11-25). */
+  noteReach(): void {
+    const since = this.unreachableSince();
+    if (since !== null && !this.reachBannered && this.now() - since >= REACH_BANNER_MS) {
+      this.reachBannered = true;
+      this.deps.banner?.('Telegram', REACH_LOST_BANNER);
+    } else if (since === null && this.reachBannered) {
+      this.reachBannered = false;
+      this.deps.banner?.('Telegram', REACH_BACK_BANNER);
+    }
+  }
+
   status(): TelegramStatusRow[] {
     const rows: TelegramStatusRow[] = [];
     for (const ab of this.active.values()) {
       const asks = this.liveGroupAsks(ab).map((a) => ({ id: a.id, title: a.title }));
+      const out = ab.disabled || ab.halted ? null : ab.poller?.unreachableSince() ?? null;
       rows.push({
         scope: ab.scope, target: ab.target, state: ab.disabled ? 'disabled' : 'active', botUsername: ab.binding.botUsername,
         ...(ab.binding.managed ? { managed: true } : {}), ...(ab.disabled ? { disabledReason: ab.disabled } : {}),
         ...(this.identityIssues.has(ab.key) ? { identityIssue: this.identityIssues.get(ab.key) } : {}),
         ...(ab.binding.groups?.length ? { groups: ab.binding.groups.map((g) => ({ chatId: g.chatId, title: g.title, boundAt: g.boundAt })) } : {}),
         ...(asks.length ? { groupAsks: asks } : {}),
+        ...(out !== null ? { unreachableSince: new Date(out).toISOString() } : {}),
       });
     }
     for (const p of this.pairings.values()) {

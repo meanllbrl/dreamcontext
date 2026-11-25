@@ -206,6 +206,9 @@ export interface TelegramStatusRow {
   /** A `/bagla` the owner wrote in a group, waiting for the Mac's native confirm (its id is what the
    *  shell confirms, `confirm_telegram_group`). */
   groupAsks?: { id: string; title: string }[];
+  /** Telegram has not answered this bot's poll since then (ISO; slow link, VPN, no network). The
+   *  loop keeps retrying; what was sent meanwhile is delivered once it reconnects. */
+  unreachableSince?: string;
 }
 
 /** What `GET /api/telegram-group/<id>` returns to Rust for a group bind (tg-grup D3). Never a token. */

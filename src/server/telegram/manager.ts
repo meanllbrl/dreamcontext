@@ -130,6 +130,7 @@ export class TelegramManager {
       // A failed adoption (network blip on the token fetch) is retried by the poller (3 tries).
       onUpdate: async (u) => { try { await this.onUpdate(b, u); return 'accepted'; } catch { return 'retry'; } },
       onStop: (why) => { reported = true; if (why === 'conflict') this.raise('conflict'); if (why === 'unauthorized') this.raise('unauthorized'); },
+      onReach: () => this.hub.noteReach(),
       home: this.hub.home, now: this.hub.now, sleep: this.hub.deps.sleep, timeoutS: this.hub.deps.pollTimeoutS,
     });
     this.poller = poller;
@@ -160,9 +161,15 @@ export class TelegramManager {
     return m.ok ? m.binding.userId : null;
   }
 
+  /** Since when the manager's poll has not reached Telegram (epoch ms), or null. */
+  unreachableSince(): number | null {
+    return this.halted || this.alarm ? null : this.poller?.unreachableSince() ?? null;
+  }
+
   row(): TelegramStatusRow | null {
     const m = readManagerBinding(this.hub.home);
-    if (m.ok) return { scope: 'global', target: MANAGER_PAIRING_TARGET, state: this.alarm ? 'disabled' : 'active', botUsername: m.binding.botUsername, ...(this.alarm ? { disabledReason: this.alarm } : {}) };
+    const out = this.unreachableSince();
+    if (m.ok) return { scope: 'global', target: MANAGER_PAIRING_TARGET, state: this.alarm ? 'disabled' : 'active', botUsername: m.binding.botUsername, ...(this.alarm ? { disabledReason: this.alarm } : {}), ...(out !== null ? { unreachableSince: new Date(out).toISOString() } : {}) };
     if (m.reason === 'tamper') return { scope: 'global', target: MANAGER_PAIRING_TARGET, state: 'disabled', botUsername: '', disabledReason: 'tamper' };
     return null;
   }
