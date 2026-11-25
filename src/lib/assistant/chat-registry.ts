@@ -327,8 +327,13 @@ const SAFETY_REMOVAL_RE = /\b(rm|rmdir|unlink|shred|trash|rimraf|truncate|mkfs|d
 /** The shell constructs a stop of the syntax kind is about (the field case: `mapfile`, `$(cat …)`,
  *  `${arr[@]}`). Only such a Bash call is rewritten without the owner. */
 const SAFETY_SYNTAX_RE = /\$\(|`|<\(|<<|\bmapfile\b|\breadarray\b|\$\{[^}]*\[[@*]\]/;
+/** A call that could WRITE or reach a hidden path: a redirect to anything but /dev/null or a stream,
+ *  a file-writing verb, or any dot-file or dot-folder in it (shell startup, git config, .mcp.json,
+ *  .vscode, .claude ...). Such a stop keeps the owner's card: closed by shape, not by a name list. */
+const SAFETY_WRITE_RE = /(?:^|[^<>&\d])>>?(?!\s*(?:\/dev\/null|&\d))|\b(tee|cp|mv|ln|install|sed\s+-i|perl\s+-i|curl|wget|scp|rsync|eval|source|exec|ssh|nc|osascript)\b|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
 function safetyRewritable(tool: string, text: string, pd: Record<string, unknown> | null): boolean {
-  return tool === 'Bash' && !str(pd?.circuit_breaker) && !str(pd?.circuitBreaker) && SAFETY_SYNTAX_RE.test(text) && !SAFETY_REMOVAL_RE.test(text);
+  return tool === 'Bash' && !str(pd?.circuit_breaker) && !str(pd?.circuitBreaker) && SAFETY_SYNTAX_RE.test(text)
+    && !SAFETY_REMOVAL_RE.test(text) && !SAFETY_WRITE_RE.test(text);
 }
 
 /** The turn a live agent reads when a built-in safety check stopped its call: no owner involved. */

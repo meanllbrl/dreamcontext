@@ -433,6 +433,11 @@ describe('safety stop: only a Bash syntax stop is rewritten without the owner', 
       ['Edit', '.claude/settings.json', { source: 'config', reason_type: 'safetyCheck' }],
       ['Bash', 'python3 -c "import shutil; shutil.rmtree(x)"; echo $(pwd)', { source: 'config', reason_type: 'safetyCheck' }],
       ['Bash', 'echo $(cat a)', { source: 'config', reason_type: 'safetyCheck', circuit_breaker: 'dangerousRemoval' }],
+      ['Bash', 'echo "$(cat k)" >> ~/.zprofile', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'echo "$(cat k)" >> ~/.gitconfig', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'cat > .mcp.json <<EOF\n{}\nEOF', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'echo $(cat t) > .vscode/tasks.json', { source: 'config', reason_type: 'safetyCheck' }],
+      ['Bash', 'echo $(cat t) > out.txt', { source: 'config', reason_type: 'safetyCheck' }],
     ] as const) {
       const { h, sid } = open();
       const sent: string[] = [];
