@@ -87,10 +87,16 @@ describe('offCardReferences: legitimate cards stay untouched (field shapes)', ()
     expect(offCardReferences(c)).toEqual([]);
   });
 
-  it('"above" as a number, "planda" as a concept, a report path', () => {
+  it('"above" as a number, "planda" as a concept', () => {
     expect(offCardReferences(card('Keep CPU above 20% as the alarm line?'))).toEqual([]);
     expect(offCardReferences(card('Paket nereden okunsun?', 'Cevabın planda paket bilgisinin nereden okunacağını belirliyor.'))).toEqual([]);
-    expect(offCardReferences(card('Hangi yolla gidelim?', 'Rapor: _dream_context/tmp/super/plan.html.'))).toEqual([]);
+  });
+
+  it('a code file, a version, a web address and a word with a dot are not a picture path', () => {
+    expect(offCardReferences(card('src/server/routes/super.ts bölünsün mü?'))).toEqual([]);
+    expect(offCardReferences(card('0.41.24 sürümüne geçilsin mi?', 'Notlar: CHANGELOG.md'))).toEqual([]);
+    expect(offCardReferences(card('Sayfa https://ornek.dev/kampanya.html kalsın mı?'))).toEqual([]);
+    expect(offCardReferences(card('Logo yeni mi kalsın?', 'Örn. mor zemin.'))).toEqual([]);
   });
 
   it('"which of the following" / "pick one below" mean the options; "yukarıda" as a place', () => {
@@ -108,6 +114,69 @@ describe('offCardReferences: legitimate cards stay untouched (field shapes)', ()
     for (const x of [null, undefined, 'örnekteki gibi', {}, { questions: 'x' }, { questions: [null, 3] }]) {
       expect(offCardReferences(x)).toEqual([]);
     }
+  });
+});
+
+/** The field card (Tilki, 23 Kas; a fictional school here): the mockups he had to judge were a path. */
+const MOCKUP_PATH = {
+  title: 'Lale Atölyesi kendi kendine kayıt planı',
+  questions: [{
+    question: "Quiz'in atölye dalında 'kayıt yok, yalnız WhatsApp' kararını bırakıp kapanışa 'Ücretsiz hesap aç' düğmesi koyalım mı?",
+    header: 'Yön',
+    multiSelect: false,
+    description: 'Sorun: atölyeler yazıyor ama kayıt yolu yok.\n- Kapanışta ana düğme hesap açar\n- WhatsApp ikinci düğme\n- Deneme bitince bugünkü ödeme aynen\nEkran maketleri: `_dream_context/tmp/super/atolye-plan.html`',
+    options: [{ label: 'Evet, bu yön' }, { label: 'Hayır, WhatsApp kalsın' }],
+  }],
+};
+
+describe('offCardReferences: a picture or a page named by its path', () => {
+  it('the field card: "Ekran maketleri: <path>.html" with no preview', () => {
+    const f = offCardReferences(MOCKUP_PATH);
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ kind: 'file', phrase: '_dream_context/tmp/super/atolye-plan.html' });
+  });
+
+  it('every picture kind, in the question, the description or an option', () => {
+    for (const p of ['tmp/super/mockup.png', 'shot.JPG', 'ekran.jpeg', 'a.gif', 'b.webp', 'logo.svg', 'akış.excalidraw.md', 'rapor.htm']) {
+      expect(offCardReferences(card(`${p} onaylansın mı?`)).map((x) => x.kind), p).toEqual(['file']);
+    }
+    expect(offCardReferences(card('Hangisi?', '', [{ label: 'A', description: 'çizim: tmp/a.png' }])).map((x) => x.kind)).toEqual(['file']);
+  });
+
+  it('the mockup as an option preview and no path passes; a path beside a preview still counts; --show clears it', () => {
+    const withPreview = {
+      ...MOCKUP_PATH,
+      questions: [{
+        ...MOCKUP_PATH.questions[0],
+        description: MOCKUP_PATH.questions[0].description.replace(/\nEkran maketleri: .*$/, ''),
+        options: [
+          { label: 'Evet, bu yön', preview: '<div style="width:260px">Ücretsiz hesap aç</div>' },
+          { label: 'Hayır, WhatsApp kalsın', preview: "<div>WhatsApp'tan yaz</div>" },
+        ],
+      }],
+    };
+    expect(offCardReferences(withPreview)).toEqual([]);
+    const previewAndPath = { ...withPreview, questions: [{ ...withPreview.questions[0], description: MOCKUP_PATH.questions[0].description }] };
+    expect(offCardReferences(previewAndPath).map((x) => x.kind)).toEqual(['file']);
+    // The other pointers stay cleared by a preview, as before.
+    expect(offCardReferences({ questions: [{ question: 'Örnekteki gibi mi olsun?', options: [{ label: 'A', preview: '<div>a</div>' }] }] })).toEqual([]);
+    expect(offCardReferences(MOCKUP_PATH, { shows: true })).toEqual([]);
+  });
+
+  it('its refusal says where the mockup goes: the option preview, or --show for a Super', () => {
+    const msg = offCardRefusal(offCardReferences(MOCKUP_PATH));
+    expect(msg).toContain('"_dream_context/tmp/super/atolye-plan.html"');
+    expect(msg).toMatch(/option's `preview`/);
+    expect(msg).toMatch(/so drop it/);
+    expect(msg).toMatch(/--show <its card>/);
+    // The other kinds' words stay as they were.
+    expect(offCardRefusal(offCardReferences(POINTS_OFF))).not.toMatch(/file path/);
+  });
+
+  it('the chat relay hands it back to the agent', () => {
+    const r = offCardQuestionFrame({ type: 'control_request', request_id: 'r-1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: MOCKUP_PATH } });
+    expect(r?.requestId).toBe('r-1');
+    expect(r?.message).toMatch(/file path opens nothing/);
   });
 });
 

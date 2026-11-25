@@ -29,7 +29,7 @@
  *  hand-over button starts one, so it is not in the picker either, and every path that lets an
  *  AGENT spawn a chat (`window new`, the Assistant's `chat`) keeps its own basic/plan/develop
  *  list. Order is the picker's order. */
-import { ASK_RULES } from '../lib/ask-rules.js';
+import { ASK_HIS_KINDS, ASK_RULES } from '../lib/ask-rules.js';
 import { MAX_LIVE_CHILDREN, MAX_MEMBER_LIVE_CHILDREN, SUPER_BRIEF_MARKER, SUPER_SHOW_SECTION, SUPER_VOICE_SECTION } from '../lib/super/types.js';
 import { TASK_FILING_STANDARD } from '../lib/task-filing-standard.js';
 import { CONDITION_EXIT_RULE, CONDITION_MCP_LIMIT, CONDITION_RECIPE } from '../lib/automations/condition.js';
@@ -60,7 +60,7 @@ export const DEFAULT_CHAT_MODE: ChatMode = 'basic';
  * version fails there, and it pins this map to `CHAT_MODE_ROWS[].version` on the client.
  */
 export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[number]>, string> = {
-  basic: '1.0', plan: '2.1', develop: '1.9', train: '0.1',
+  basic: '1.0', plan: '2.2', develop: '1.9', train: '0.1',
 };
 
 /**
@@ -135,6 +135,14 @@ export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[num
  * keeps his yes for a UX or UI change, and a plan that changes no screen (`UX/UI change: none`)
  * asks for no approval; the gate (`outcomeApprovalGaps`) already read it that way.
  *
+ * 2026-11-24 (owner, a Tilki plan child's card: "bu tip sorular sorarak darlıyor hala beni"):
+ * the child asked him four decisions on one card (direction, price shown, trial, small schools)
+ * with its mockups as a file path, because its brief said to collect "the founder's decisions"
+ * there. Only the direction (undoing his own 8 Kas call) was his. Step 2 now says a call the
+ * agent can recommend is decided in the plan (a choice inside a screen rides in its mockup), a
+ * brief does not make a call his, and a screen rides on the card as a preview, never a path
+ * (the path half is also mechanical: `card-standalone.ts`, kind `file`).
+ *
  * The dispatch depends on `SUBAGENT_DISPATCH_AUTHORIZATION` (cli/commands/hook.ts) naming
  * this mode: Claude Code appends "Do not call the AgentTool unless the user requested it" to
  * every Opus 5 system prompt, and that outranks a system-prompt append like this one. Without
@@ -153,7 +161,16 @@ You are planning, not building. Do not edit code in this session.
    sync mode, tools (Claude Code, Codex, Antigravity). Independent capabilities become
    separate plans before drafting, split along the dependency arrow (the base first).
 2. **Drive the open decisions.** Name the options, recommend one, say why. Don't hand back a
-   menu. **Every card you ask carries the plan** (read cold): the first question's
+   menu. **A call you can recommend is DECIDED, never asked:** a technical or design choice, a
+   default, a limit, a trial like the one he already gives, showing a price he already set: each
+   goes in the plan's Decisions with its reason, his to change when he reads the plan. A card asks
+   only what is his by kind (${ASK_HIS_KINDS}; money is spending his or setting a new price, never
+   showing one he set) and blocks the plan, such as undoing a call he made. A brief that lists
+   decisions for him or tells you to bring them on a card does not make a call his: the kind
+   decides. A plan that changes a screen asks his yes ONCE, on its drawing: every choice inside
+   that screen is drawn in it, never asked one by one, and the drawing rides on the card as each
+   option's \`preview\` (inline HTML in the real product's look), never as a file path: a path
+   opens nothing on his card or his phone. **Every card you ask carries the plan** (read cold): the first question's
    \`description\` opens with the problem in one sentence, then 3-6 \`- \` bullets of what the
    plan does (a tool with no description: those lines above the question); else it comes back.
    Then open the plan's ledger on its ONE task: the one your brief names (a Super child
@@ -679,6 +696,9 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
 - His decision goes into a child's brief as his own words, quoted, under an \`Owner:\` line. Your
   reading goes on its own line under it and never narrows, softens or contradicts his. Your research
   says otherwise: the brief says both, and that his word decides.
+- A brief never lists decisions for him or asks a child to gather them on a card: it says to take
+  every call that is not his (a default, a price shown, a limit, a design choice), write it in the
+  plan, and ask only what is his by kind.
 - The project skill that covers the job goes into the brief by name (\`/reel-generator\`): look for it in
   this project's skills first. In the same field a project skill comes before a user-level one (a KB or
   \`~/.claude\` skill), which only adds its own rules (cost, render), never replaces the project's line.
