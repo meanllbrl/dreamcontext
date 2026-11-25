@@ -1,9 +1,12 @@
 /* The Super page's Today column (Yön 2, round 4 frames yon2-*.png): one hairline at its left,
    flat rows (Apple Reminders / Slack sidebar), no card anywhere. Pink means it waits on the
    owner, blue means a job is working; nothing else is coloured. */
-.today-col {
+/* The two colours live on the whole surface: the tab row and the phone switch draw a ring too. */
+.super-surface, .today-col {
   --today-blue: var(--color-electric-blue, #0091ff);
   --today-pink: var(--mood-waiting, #ff5fc4);
+}
+.today-col {
   --today-rowbg: var(--color-bg);
   display: flex;
   flex-direction: column;
@@ -136,3 +139,11 @@
   .today-ring, .today-ring-dot, .today-step[data-state='now'] .today-step-mark, .today-job[data-born='true'], .today-job[data-born='true']::before { animation: none; }
   .today-ring-fill { transition: none; }
 }
+
+/* The page is the page: no card gutter around it (the shell's chat frame) and no status glow on
+   the chat's edge (the glow was the floating centre's; on the page the Today rows carry it). */
+.project-instance[data-shell="new"][data-instance] .agent-surface.expanded:has(.super-surface[data-page][data-page]) { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
+.super-surface[data-page] :is(.super-centre, .super-card-frame)::before,
+.super-surface[data-page] :is(.super-centre, .super-card-frame)::after { display: none; }
+/* A card open in the panel is named by its tab: its own window lights are not drawn there. */
+.super-surface[data-page] .super-card-frame[data-where='present'] .super-card-lights { display: none; }

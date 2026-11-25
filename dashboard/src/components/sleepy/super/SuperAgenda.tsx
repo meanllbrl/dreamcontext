@@ -758,8 +758,11 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     // sections by who acts next, each a disclosure (Slack sections); the running jobs are the
     // Working section; Up next and Done today start closed; "Add to agenda" is the last row.
     const sids = working?.sids;
-    const upNext = groups.super.filter((e) => !(e.row?.for && sids?.has(e.row.for)));
-    const counts = { waiting: groups.waiting.length, working: working?.count ?? 0 };
+    // His own messages the Super still owes an answer to are the Super's next work, never
+    // "waiting on you" (round 4 diagnosis: 3 of 6 there were his own messages).
+    const waitingRows = groups.waiting.filter((e) => e.kind !== 'owed');
+    const upNext = [...groups.waiting.filter((e) => e.kind === 'owed'), ...groups.super.filter((e) => !(e.row?.for && sids?.has(e.row.for)))];
+    const counts = { waiting: waitingRows.length, working: working?.count ?? 0 };
     const shows = (f: 'waiting' | 'working' | 'rest') => colFilter === 'all' || colFilter === f;
     const withDetail = (rows: AgendaEntry[]) => order(rows).map((e) => (
       <Fragment key={e.key}>
@@ -810,7 +813,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           {browsing ? lines(true) : (
             <>
               {empty && <div className="super-agenda-empty">{t('super.agenda.emptyHint')}</div>}
-              {shows('waiting') && groups.waiting.length > 0 && section('waiting', groupName('waiting'), groups.waiting.length, withDetail(groups.waiting))}
+              {shows('waiting') && waitingRows.length > 0 && section('waiting', groupName('waiting'), waitingRows.length, withDetail(waitingRows))}
               {shows('waiting') && undoLine}
               {shows('rest') && groups.earlier.length > 0 && section('earlier', groupName('earlier'), groups.earlier.length, withDetail(groups.earlier))}
               {shows('working') && counts.working > 0 && section('working', tr(t, 'super.today.filter.working', 'Working'), counts.working, working?.node)}
