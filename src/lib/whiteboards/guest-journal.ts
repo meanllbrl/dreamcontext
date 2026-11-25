@@ -19,8 +19,16 @@ export const GUEST_RECORD_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** A record is read only below this size (it holds at most a few boards' worth of copies). */
 export const GUEST_RECORD_MAX_BYTES = 16 * 1024 * 1024;
 const IDENTITY_RE = /^-?\d{1,15}:-?\d{1,15}$/;
-const NAME_MAX = 40;
+/** A guest name's ceiling, in characters (code points): the one measure the writer and this reader share. */
+export const GUEST_NAME_MAX = 40;
 const NAMES_MAX = 200;
+/** A guest name's length in characters (code points), never UTF-16 units. */
+export const guestNameLength = (n: string): number => [...n].length;
+
+/** A record that would not read back: the guest write that made it is refused, nothing is written. */
+export class GuestRecordInvalidError extends Error {
+  constructor(readonly reason: string) { super(`guest record would not read back: ${reason}`); }
+}
 
 export interface GuestRecord {
   share: string;
@@ -44,7 +52,7 @@ export function readGuestRecord(raw: unknown): GuestRecord | null {
   if (typeof o.round !== 'number' || !Number.isInteger(o.round) || o.round < 1) return null;
   if (typeof o.at !== 'string' || Number.isNaN(Date.parse(o.at))) return null;
   if (o.undoneAt !== null && (typeof o.undoneAt !== 'string' || Number.isNaN(Date.parse(o.undoneAt)))) return null;
-  if (!Array.isArray(o.names) || o.names.length > NAMES_MAX || !o.names.every((n) => typeof n === 'string' && n.length <= NAME_MAX)) return null;
+  if (!Array.isArray(o.names) || o.names.length > NAMES_MAX || !o.names.every((n) => typeof n === 'string' && guestNameLength(n) <= GUEST_NAME_MAX)) return null;
   const ids = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string' && ELEMENT_ID_RE.test(x));
   if (!ids(o.added) || !ids(o.changed)) return null;
   if (!o.after || typeof o.after !== 'object' || Array.isArray(o.after)) return null;
@@ -95,12 +103,28 @@ export function latestGuestRound(root: string, slug: string, share: string): Gue
   return best;
 }
 
+/** The highest round number a file of this share holds on disk, readable or not (0: none). */
+function highestRoundOnDisk(root: string, slug: string, share: string): number {
+  let dir: string;
+  try { dir = guestJournalDir(root); } catch { return 0; }
+  if (!existsSync(dir)) return 0;
+  let best = 0;
+  const prefix = `${slug}.${share}.`;
+  for (const name of readdirSync(dir)) {
+    if (!name.startsWith(prefix) || !name.endsWith('.json')) continue;
+    const m = /^(\d{1,7})$/.exec(name.slice(prefix.length, -'.json'.length));
+    if (m) best = Math.max(best, Number(m[1]));
+  }
+  return best;
+}
+
 /** The record a guest write extends: the open round, or a new one after an undone (or no) round. */
 export function openGuestRound(root: string, slug: string, share: string, now: number): GuestRecord {
   const latest = latestGuestRound(root, slug, share);
-  if (latest && latest.undoneAt === null) return structuredClone(latest);
+  const onDisk = highestRoundOnDisk(root, slug, share);
+  if (latest && latest.undoneAt === null && latest.round >= onDisk) return structuredClone(latest);
   return {
-    share, round: latest ? latest.round + 1 : 1, names: [], at: new Date(now).toISOString(), undoneAt: null,
+    share, round: Math.max(latest?.round ?? 0, onDisk) + 1, names: [], at: new Date(now).toISOString(), undoneAt: null,
     added: [], changed: [], before: {}, after: {},
   };
 }
@@ -113,7 +137,7 @@ export function openGuestRound(root: string, slug: string, share: string, now: n
  */
 export function recordGuestWrite(rec: GuestRecord, diskBefore: ReadonlyMap<string, WhiteboardElement>, won: readonly WhiteboardElement[], name: string | null, now: number): GuestRecord {
   const out = structuredClone(rec);
-  if (name && !out.names.includes(name) && out.names.length < NAMES_MAX) out.names.push(name);
+  if (name && guestNameLength(name) <= GUEST_NAME_MAX && !out.names.includes(name) && out.names.length < NAMES_MAX) out.names.push(name);
   out.at = new Date(now).toISOString();
   const added = new Set(out.added);
   const changed = new Set(out.changed);
@@ -136,10 +160,15 @@ export function recordGuestWrite(rec: GuestRecord, diskBefore: ReadonlyMap<strin
 
 /** Write a record atomically (temp + rename), pruning the board's records older than 30 days. */
 export function writeGuestRecord(root: string, slug: string, rec: GuestRecord, now: number): void {
+  // A record is written only when it reads back (the reader's own checks): a write that would
+  // leave an unreadable record would drop its round from Undo and let the next write overwrite it.
+  const bytes = JSON.stringify(rec);
+  if (Buffer.byteLength(bytes, 'utf-8') > GUEST_RECORD_MAX_BYTES) throw new GuestRecordInvalidError('too large');
+  if (!readGuestRecord(JSON.parse(bytes))) throw new GuestRecordInvalidError('off shape');
   const file = guestRecordPath(root, slug, rec.share, rec.round, { create: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify(rec), 'utf-8');
+    writeFileSync(tmp, bytes, 'utf-8');
     renameSync(tmp, file);
   } catch (err) {
     rmSync(tmp, { force: true });

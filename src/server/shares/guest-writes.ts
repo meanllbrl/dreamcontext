@@ -14,7 +14,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { guestFilter, GuestEditRefusal } from '../../lib/whiteboards/guest-edit.js';
-import { openGuestRound, recordGuestWrite, writeGuestRecord, type GuestRecord } from '../../lib/whiteboards/guest-journal.js';
+import { GUEST_NAME_MAX, GuestRecordInvalidError, guestNameLength, openGuestRound, recordGuestWrite, writeGuestRecord, type GuestRecord } from '../../lib/whiteboards/guest-journal.js';
 import { guestScene } from '../../lib/whiteboards/guest-view.js';
 import { mergeElements } from '../../lib/whiteboards/merge.js';
 import { elementRecallText, GUEST_TEXT_KEY, readGuestMarks, recallTextHash } from '../../lib/whiteboards/recall-text.js';
@@ -29,7 +29,7 @@ import { accessAllows, allShares, shareDeps, type GuestSession, type Share } fro
 
 export const GUEST_BODY_MAX = 1024 * 1024;
 export const GUEST_NAME_BODY_MAX = 4096;
-export const GUEST_NAME_MAX = 40;
+export { GUEST_NAME_MAX };
 /** The board's `guest-text` list may not grow past this through guest writes (bytes, as JSON). */
 export const GUEST_TEXT_MAX_BYTES = 256 * 1024;
 export const WRITES_PER_SESSION_MINUTE = 120;
@@ -135,13 +135,16 @@ const NAME_BAD = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u20
 export function checkGuestName(v: unknown): string | null {
   if (typeof v !== 'string') return null;
   const name = v.normalize('NFC').trim();
-  if (!name || [...name].length > GUEST_NAME_MAX || NAME_BAD.test(name)) return null;
+  if (!name || guestNameLength(name) > GUEST_NAME_MAX || NAME_BAD.test(name)) return null;
   return name;
 }
 
 function refusalOf(e: unknown): GuestRefusal | null {
   if (e instanceof GuestRefusal) return e;
   if (e instanceof GuestEditRefusal || e instanceof WhiteboardCorruptError || e instanceof WhiteboardValidationError) return new GuestRefusal(400, 'bad_element', (e as Error).message);
+  if (e instanceof GuestRecordInvalidError) return new GuestRefusal(400, 'bad_element', e.message);
+  // A body nested past what structuredClone / JSON walk (a guest's own bytes): refused, not a 500.
+  if (e instanceof RangeError) return new GuestRefusal(400, 'bad_element', 'too deeply nested');
   if (e instanceof WhiteboardTooLargeError) return new GuestRefusal(413, 'too_large');
   if (e instanceof WhiteboardLockError) return new GuestRefusal(503, 'busy');
   if (e instanceof WhiteboardNotFoundError) return new GuestRefusal(404, 'board_gone');

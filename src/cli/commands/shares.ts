@@ -19,7 +19,7 @@ export interface ShareRow {
 
 const ACCESS: Record<string, string> = { view: 'view only', comment: 'comment', edit: 'edit' };
 /** A guest name as plain, labelled text (a guest typing the owner's name cannot pass as the owner). */
-const guestLabel = (n: string): string => `${n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 40)} (misafir / guest)`;
+const guestLabel = (n: string): string => `${[...n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')].slice(0, 40).join('')} (misafir / guest)`;
 
 export class SharesCliError extends Error {
   constructor(readonly code: string, message: string) { super(message); }

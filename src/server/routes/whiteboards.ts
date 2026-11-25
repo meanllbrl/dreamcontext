@@ -856,8 +856,9 @@ export async function handleWhiteboardGuestUndo(
       labels = undo.skipped.map((id) => elementLabel(byId.get(id), id));
     }, {
       selfOrigin: requestSelfOrigin(req),
-      beforeRename: markUndone,
-      onCommitted: (r) => { if (!r.changed) markUndone(); },
+      // Marked once the board is written (or nothing changed): a failed rename leaves the round
+      // offered, and undoing it again only skips what is already back.
+      onCommitted: markUndone,
     });
     if (refusal) { const r = refusal as { status: number; error: string; message: string }; sendError(res, r.status, r.error, r.message); return; }
     const done = undo as { written: WhiteboardElement[]; skipped: string[] } | null;

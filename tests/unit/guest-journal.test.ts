@@ -1,9 +1,11 @@
 // wb-paylasim-yetki D5, G5: guest-change records per share and round, and "Undo all" of a round.
 import { describe, it, expect } from 'vitest';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { checkGuestName } from '../../src/server/shares/guest-writes.js';
 import {
+  GuestRecordInvalidError,
   latestGuestRound, listGuestRecords, openGuestRound, readGuestRecord, recordGuestWrite, undoableGuestRounds, undoGuestRound, writeGuestRecord,
   type GuestRecord,
 } from '../../src/lib/whiteboards/guest-journal.js';
@@ -119,6 +121,46 @@ describe('records on disk', () => {
     expect(listGuestRecords(root, slug).map((r) => r.share)).toEqual(['ZZZZZZZZZZZZ']);
     await trashWhiteboard(root, slug);
     expect(listGuestRecords(root, slug)).toEqual([]);
+  });
+
+  it('a name of 40 astral characters the name route accepts writes a round that is offered and undoes', () => {
+    const name = checkGuestName('😀'.repeat(40));
+    expect(name).not.toBeNull();
+    expect(name!.length).toBe(80);
+    expect(checkGuestName('😀'.repeat(41))).toBeNull();
+    const root = ctx();
+    const slug = createWhiteboard(root, 'Emoji').slug;
+    const now = Date.now();
+    const board = [rect('A', 2)];
+    writeGuestRecord(root, slug, guestWrite(board, openGuestRound(root, slug, SHARE, now), [rect('A', 3, { x: 5 })], name!), now);
+    const offered = undoableGuestRounds(root, slug, now);
+    expect(offered.map((r) => [r.round, r.names])).toEqual([[1, [name]]]);
+    undoGuestRound({ elements: board }, offered[0]);
+    expect(board[0].x).toBe(0);
+  });
+
+  it('a record that would not read back is never written', () => {
+    const root = ctx();
+    const slug = createWhiteboard(root, 'Kayıt').slug;
+    const bad = { ...fresh(), names: ['x'.repeat(41)], added: ['A'], after: { A: '1:1' } };
+    expect(() => writeGuestRecord(root, slug, bad, Date.now())).toThrow(GuestRecordInvalidError);
+    expect(existsSync(join(guestJournalDir(root), `${slug}.${SHARE}.1.json`))).toBe(false);
+    // recordGuestWrite never folds in a name the reader would refuse
+    expect(recordGuestWrite(fresh(), new Map(), [rect('A', 1)], 'x'.repeat(41), Date.now()).names).toEqual([]);
+  });
+
+  it('an unreadable record on disk is never overwritten: the next write opens a higher round', () => {
+    const root = ctx();
+    const slug = createWhiteboard(root, 'Bozuk').slug;
+    const now = Date.now();
+    writeGuestRecord(root, slug, { ...fresh(), added: ['A'], after: { A: '1:1' } }, now);
+    const file = join(guestJournalDir(root), `${slug}.${SHARE}.1.json`);
+    writeFileSync(file, '{"share":"broken"');
+    const next = openGuestRound(root, slug, SHARE, now);
+    expect(next.round).toBe(2);
+    writeGuestRecord(root, slug, guestWrite([rect('B', 2)], next, [rect('B', 3)]), now);
+    expect(readFileSync(file, 'utf-8')).toBe('{"share":"broken"');
+    expect(undoableGuestRounds(root, slug, now).map((r) => r.round)).toEqual([2]);
   });
 
   it('a symlinked .locks/guest is refused', () => {
