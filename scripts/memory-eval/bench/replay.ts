@@ -31,7 +31,8 @@
 // hookEnv() and the case's surface profile. The session is warmed with the case's prior prompts, output
 // discarded and NO booking open (the shim refuses their model calls, the same for every build, D11; the
 // hook still records the previous owner turn); a `long-session` case instead replays its priors with
-// real delivery, booked, and keeps what each delivered. The measured turn books first (SpendGuard), opens
+// real delivery, booked, and keeps what each delivered. `--book-priors` books every case's priors as
+// live runs them (their judges decide, so the session state the measured turn meets is live's). The measured turn books first (SpendGuard), opens
 // the booking file the shim checks, and settles with what the shim recorded; a call the hook killed
 // leaves its booking open at its limit.
 
@@ -566,6 +567,13 @@ export interface ReplayOptions {
    * build got in the same run index is served from it (shim step 6) and counted in `reusedCalls`.
    */
   reuse?: string;
+  /**
+   * Book every prior prompt's judge calls, as live runs them (--book-priors). Without it a case's
+   * priors warm the session with the shim refusing their calls, so a prior turn's judge never decided
+   * and what it would have delivered never shaped the measured turn (23 Nov: every case with priors
+   * was off live this way). A `long-session` case books its priors either way.
+   */
+  bookPriors?: boolean;
 }
 
 const safe = (s: string): string => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80);
@@ -692,8 +700,9 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     for (let i = 0; i < c.prior.length; i++) {
       const p = c.prior[i]!;
       if (i === 0 || p.start) await start(p.at || c.at, i === 0 ? 'startup' : 'compact');
-      if (long) {
+      if (long || o.bookPriors) {
         const { run: r, records } = await booked(p.text, p.at || c.at, `p${i}`);
+        if (!long) continue;
         const d = parseDelivery(r.stdout, records, { exit: r.code, ms: r.ms, timedOut: r.timedOut, shape, vault: c.vault, stderr: r.stderr, topic: topicOf(p.text), silentOk, inputBytes: promptInputBytes(c, p.text, cwd) });
         row.prior!.push(isProblem(d) ? null : d);
       } else {
@@ -924,15 +933,18 @@ async function main(): Promise<void> {
     return;
   }
   const buildArgs = process.argv.slice(2).flatMap((x, i, all) => (x === '--build' && all[i + 1] ? [all[i + 1]!] : x.startsWith('--build=') ? [x.slice(8)] : []));
-  if (!buildArgs.length) { console.error('usage: replay.ts --pin <tgz> | --build <tree>|installed [--build …] [--runs 1] [--cases id,id] [--kinds k,k] [--shape codex] [--parallel 4] [--cap 5] [--confirm] [--latency 40] [--name label] [--reuse]'); process.exit(2); }
+  if (!buildArgs.length) { console.error('usage: replay.ts --pin <tgz> | --build <tree>|installed [--build …] [--runs 1] [--cases id,id] [--kinds k,k] [--shape codex] [--parallel 4] [--cap 5] [--confirm] [--latency 40] [--name label] [--reuse] [--book-priors] [--priors with|without]'); process.exit(2); }
   const builds: Build[] = [];
   for (const b of buildArgs) builds.push(await buildFromArg(b, store));
   let cases = readCases(store, { half: 'train', caller: 'replay' });
   if (a.has('cases')) { const want = new Set(a.str('cases').split(',')); cases = cases.filter((c) => want.has(c.id)); }
   if (a.has('kinds')) { const want = a.str('kinds').split(','); cases = cases.filter((c) => c.kinds.some((k) => want.includes(k))); }
+  // --priors with|without: only the cases that have prior prompts in their session, or only those that have none.
+  if (a.has('priors')) { const w = a.str('priors'); if (w !== 'with' && w !== 'without') { console.error('--priors takes with or without'); process.exit(2); } cases = cases.filter((c) => (c.prior.length > 0) === (w === 'with')); }
+  const bookPriors = a.has('book-priors');
   const runs = a.num('runs', 1);
   const shape = a.str('shape', '') === 'codex' ? 'codex' as const : undefined;
-  const turns = cases.reduce((s, c) => s + 1 + (c.kinds.includes('long-session') ? c.prior.length : 0), 0);
+  const turns = cases.reduce((s, c) => s + 1 + (bookPriors || c.kinds.includes('long-session') ? c.prior.length : 0), 0);
   const guard = new SpendGuard({ script: 'bench-replay', capUsd: a.num('cap', 5), ledger: join(store, 'spend.jsonl'), confirm: a.has('confirm') });
   guard.announce(turns * builds.length * runs, 0.004, TURN_MAX_USD, `${cases.length} train cases x ${builds.length} builds x ${runs} runs (judge calls through the shim)`);
   if (!a.has('confirm')) return;
@@ -940,7 +952,9 @@ async function main(): Promise<void> {
   const dir = join(store, 'results', safe(name));
   const reuse = a.has('reuse') ? join(dir, 'reuse') : undefined;
   if (reuse) console.log(`reuse: an identical judge call from another build in the same run index is served from ${reuse}`);
-  const plan: RunPlan = { builds, cases, runs, guard, store, parallel: a.num('parallel', 4), ...(shape ? { shape } : {}), ...(reuse ? { options: { reuse } } : {}) };
+  if (bookPriors) console.log('book-priors: every prior prompt books its judge calls, as live runs them');
+  const options = { ...(reuse ? { reuse } : {}), ...(bookPriors ? { bookPriors } : {}) };
+  const plan: RunPlan = { builds, cases, runs, guard, store, parallel: a.num('parallel', 4), ...(shape ? { shape } : {}), ...(Object.keys(options).length ? { options } : {}) };
   if (a.has('latency')) {
     const s = await latencySample(plan, a.num('latency', 40));
     write0600(join(dir, 'latency.json'), JSON.stringify(s, null, 2));
@@ -949,7 +963,7 @@ async function main(): Promise<void> {
   }
   const rows = await replayRuns({ ...plan, journal: join(dir, 'rows.partial.jsonl') });
   writeJsonl(join(dir, 'rows.jsonl'), rows);
-  write0600(join(dir, 'meta.json'), JSON.stringify({ builds: builds.map((b) => ({ id: b.id, identity: buildIdentity(b) })), runs, shape: shape ?? 'host', cases: cases.length, at: new Date().toISOString(), spendUsd: guard.runTotal() }, null, 2));
+  write0600(join(dir, 'meta.json'), JSON.stringify({ builds: builds.map((b) => ({ id: b.id, identity: buildIdentity(b) })), runs, shape: shape ?? 'host', cases: cases.length, bookPriors, at: new Date().toISOString(), spendUsd: guard.runTotal() }, null, 2));
   const problems = rows.filter((r) => r.problem);
   const npm = rows.reduce((s, r) => s + r.npmCalls, 0);
   console.log(`replay ${name}: ${rows.length} rows, ${problems.length} problems, ${npm} npm calls, booked $${guard.runTotal().toFixed(2)} -> ${dir}`);

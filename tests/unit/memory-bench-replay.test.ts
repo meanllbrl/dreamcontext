@@ -196,6 +196,16 @@ describe('replay', () => {
     expect(r.prior![0]!.files.map((f) => f.rel)).toEqual(['knowledge/checkout.md']);
   });
 
+  it('--book-priors: a prior prompt books its judge call as live runs it (nothing refused), and only a long-session case keeps what it delivered', async () => {
+    const b = fakeBuild('acme07b');
+    const r = await replay(b, mkCase(), 0, clone(), opts(guard(), { bookPriors: true }));
+    expect(r.refusedCalls).toBe(0);
+    expect(r.prior).toBeNull();
+    expect(r.shimCalls).toBe(1);
+    expect(r.usd).toBeCloseTo(0.002);
+    expect(ledgerTotal(join(store, 'spend.jsonl'))).toEqual({ spent: 0.002, open: 0, total: 0.002 });
+  });
+
   it('an unknown surface profile is a problem row, never a guess', async () => {
     const r = await replay(fakeBuild('acme08'), mkCase({ env: 'no-such-surface' }), 0, clone(), opts(guard()));
     expect(r.problem).toMatch(/unknown surface profile/);
