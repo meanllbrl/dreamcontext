@@ -217,7 +217,7 @@ describe('the question band in the dock', () => {
     const gone = { querySelectorAll: () => [card('q-1', false)] };
     expect(showQuestionCard('q-1', gone as never)).toBe(false);
     // The stage's agenda passes the same root.
-    expect(read('dashboard/src/components/sleepy/super/SuperSurface.tsx')).toMatch(/if \(showQuestionCard\(item, superSession\?\.container\)\) return;/);
+    expect(read('dashboard/src/components/sleepy/super/SuperSurface.tsx')).toMatch(/if \(showQuestionCard\(item, superSession\?\.container\)\) (return;|\{)/);
   });
 });
 
@@ -226,7 +226,9 @@ describe('the wiring', () => {
   it('the stage draws no band while the dock has it, and lends the dock its showChild', () => {
     expect(src).toMatch(/queueElsewhere=\{dockOpen\}\s*stageShowChild=\{stageShowChild\}/);
     const surface = read('dashboard/src/components/sleepy/super/SuperSurface.tsx');
-    expect(surface).toMatch(/\{!props\.queueElsewhere && <JobBar/);
+    // The stage's band, and the page's (Yön 2: in the chat's flow), both give way to the dock.
+    expect(surface).toMatch(/\{!props\.queueElsewhere && (!props\.page && )?<JobBar/);
+    expect(surface).toMatch(/\{props\.page && !props\.queueElsewhere && \(\s*<JobBar/);
     expect(surface).toMatch(/if \(props\.stageShowChild\) props\.stageShowChild\.current = \{ show: showChild, showCard: actions\.onSideBySide, ready: plan\.width > 0 && props\.visible \};/);
   });
 

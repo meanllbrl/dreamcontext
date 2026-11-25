@@ -1,8 +1,11 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import type { PadStatus } from '../../../lib/superTypes';
 import type { AgendaEntry, HoverAction, RowActions } from './agendaGroups';
 import { highlightParts } from './agendaSearch';
+
+/** How long a touch holds the status circle before its five statuses open. */
+export const LONG_PRESS_MS = 500;
 
 /** A line's status as a 16px circle (owner 14 Nov: five statuses, the Günlük app's marks). */
 export function StatusGlyph({ status }: { status: PadStatus }) {
@@ -65,7 +68,8 @@ export function AskIcon() {
   );
 }
 
-export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full';
+/** `column`: the Super page's Today column (Yön 2): flat rows, a second line, the time on the right. */
+export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full' | 'column';
 
 /**
  * One agenda row at any size. Everything it may do comes from `actions` (rowActions, C8): it
@@ -73,7 +77,7 @@ export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full';
  * nested buttons. Hover shows Ask over the time (small, medium: a round icon button with a
  * tooltip; large up: labelled); Done and the rest live in the row's detail (owner 2026-11-17).
  */
-export function AgendaRowView({ entry, actions, size, label, mark, line, chips, time, selected, threadOn, onPress, onMenu, onHover, testId }: {
+export function AgendaRowView({ entry, actions, size, label, mark, line, chips, time, selected, threadOn, onPress, onMenu, onMarkMenu, onHover, testId }: {
   entry: AgendaEntry;
   actions: RowActions;
   size: AgendaSize;
@@ -93,11 +97,19 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
   onPress?: () => void;
   /** The status circle (only when `actions.menu`). */
   onMenu?: (anchor: HTMLElement) => void;
+  /** The circle's right click, or a long press on a touch screen (the Today column: a click ticks
+   *  it Done, the five statuses stay here). */
+  onMarkMenu?: (anchor: HTMLElement) => void;
   /** One hover action; absent handler = that action is not drawn. */
   onHover: Partial<Record<HoverAction, () => void>>;
   testId?: string;
 }) {
   const { t } = useI18n();
+  // A touch screen has no right click: holding the circle LONG_PRESS_MS opens the same five
+  // statuses, and the click that follows the hold does not tick it Done.
+  const press = useRef<{ timer: number | null; fired: boolean }>({ timer: null, fired: false });
+  const clearPress = () => { if (press.current.timer !== null) { window.clearTimeout(press.current.timer); press.current.timer = null; } };
+  useEffect(() => () => clearPress(), []);
   const r = entry.row;
   const status = r?.status;
   const hover = actions.hover.filter((a) => !!onHover[a]);
@@ -142,7 +154,22 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
             aria-haspopup="menu"
             aria-label={`${t('super.agenda.statusTitle')}: ${t(`super.agenda.status.${status}`)}`}
             title={t(`super.agenda.status.${status}`)}
-            onClick={(e) => onMenu(e.currentTarget)}
+            onClick={(e) => {
+              if (press.current.fired) { press.current.fired = false; return; }
+              onMenu(e.currentTarget);
+            }}
+            onContextMenu={onMarkMenu ? (e) => { e.preventDefault(); if (press.current.timer !== null) press.current.fired = true; clearPress(); onMarkMenu(e.currentTarget); } : undefined}
+            onPointerDown={onMarkMenu ? (e) => {
+              press.current.fired = false;
+              if (e.pointerType === 'mouse') return;
+              const el = e.currentTarget;
+              clearPress();
+              press.current.fired = false;
+              press.current.timer = window.setTimeout(() => { press.current.timer = null; press.current.fired = true; onMarkMenu(el); }, LONG_PRESS_MS);
+            } : undefined}
+            onPointerUp={onMarkMenu ? clearPress : undefined}
+            onPointerLeave={onMarkMenu ? clearPress : undefined}
+            onPointerCancel={onMarkMenu ? clearPress : undefined}
           >
             <StatusGlyph status={status} />
           </button>
