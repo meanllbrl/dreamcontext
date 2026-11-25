@@ -1389,7 +1389,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // child keeps the work until a window is there.
     // Only a window that is really gone: one reconnecting opens the tab itself (AC14).
     if (!r.ok && r.error === 'no_window' && r.sent === false && !succeeds && windowGone(c.token)) {
-      const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+      const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), ...(extra.firstRead ? { firstRead: true } : {}) });
       appendOpenLog('delegate_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
       if (h.ok && SESSION_ID_RE.test(h.sessionId)) { ok(res, { ...(await recordStart(h.sessionId)), headless: true }); return; }
     }

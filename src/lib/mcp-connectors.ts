@@ -6,7 +6,8 @@ import { mcpFilesHome } from './mcp-store.js';
 
 /**
  * Where each claude.ai connector of an account lives (owner 2026-11-14: a Super could not give
- * its child Notion). A Super child runs lean, and `--strict-mcp-config` drops every claude.ai
+ * its child Notion). A narrowed child (since owner 2026-11-26 only the project's first read; every
+ * other Super child carries the account's connectors) runs strict, and `--strict-mcp-config` drops every claude.ai
  * connector (measured on CLI 2.1.325: init lists none, and `ENABLE_CLAUDEAI_MCP_SERVERS=true`
  * does not bring them back). What keeps exactly one connector is an `allowedMcpServers` entry
  * by its URL; a name entry does not match a connector. The URL is in the live `mcp_status`
