@@ -16,6 +16,18 @@ const known = new Set(['a', 'b', 'c', 'd', 'e', 'job']);
 const q = (...items: Array<[string, string[]]>): PresentQueue => ({ items: items.map(([id, cards]) => ({ id, cards, at: 1 })), seen: 0, seq: 9, showing: items[0]?.[0] });
 
 describe('one presentation = one tab (event 1)', () => {
+  it('the owner\'s case (26 Nov): Önce and Sonra presented as one group are ONE tab, side by side, named for both', () => {
+    const tabs = pageTabs({ view: { mode: 'present', cards: ['a', 'b'], layout: 'compare' }, kept: [], jobs: [], known });
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]).toMatchObject({ kind: 'present', cards: ['a', 'b'], live: true });
+    expect(opensSideBySide(['Önce', 'Sonra'])).toBe(true);
+    expect(opensSideBySide(['Önce', 'Sonra'], 'compare')).toBe(true);
+    expect(presentName(['Önce', 'Sonra'])).toBe('Önce / Sonra');
+    expect(presentName(['Önce', 'Sonra'], 'Ana sayfa')).toBe('Ana sayfa');
+    expect(presentName(['Ödeme: önce', 'Ödeme: sonra'])).toBe('Ödeme');
+    // Without the compare layout the pair still opens side by side, one tab.
+    expect(pageTabs({ view: { mode: 'present', cards: ['a', 'b'] }, kept: [], jobs: [], known })).toHaveLength(1);
+  });
   it('three pictures presented are ONE tab, not three', () => {
     const tabs = pageTabs({ view: { mode: 'present', cards: ['a', 'b', 'c'] }, kept: [], jobs: [], known });
     expect(tabs).toHaveLength(1);
@@ -69,6 +81,31 @@ describe('closing (events 8, 9, 11)', () => {
     expect(r.kept).toEqual([]);
     expect(r.jobs).toEqual(['job']);
     expect(r.closed).toEqual([['a', 'b', 'c']]);
+  });
+  it('the owner\'s flow (26 Nov): two presentations arrive, × on the one shown selects the next one, never Today', () => {
+    const queue = q(['pq1', ['a', 'b', 'c']], ['pq2', ['d', 'e']]);
+    const t = tabs(queue);
+    const r = closeTabs(t, t[0].key, 'one', { ...ctx(queue), active: t[0].key });
+    // Right neighbour is the job tab, but a presentation wins: the waiting one, shown in the same body.
+    expect(r.next).toBe(presentKey(['d', 'e']));
+    expect(r).toMatchObject({ exit: true, queue: { op: 'show', item: 'pq2' } });
+  });
+  it('× on the last presentation: a kept one on its left is shown again; with none left, Today (or the job)', () => {
+    const t = pageTabs({ view: { mode: 'present', cards: ['d'] }, kept: [['a', 'b'], ['d']], jobs: [], known });
+    const r = closeTabs(t, presentKey(['d']), 'one', { kept: [['a', 'b'], ['d']], jobs: [], active: presentKey(['d']) });
+    expect(r.next).toBe(presentKey(['a', 'b']));
+    expect(r).toMatchObject({ exit: true, present: ['a', 'b'] });
+    const only = pageTabs({ view: { mode: 'present', cards: ['d'] }, kept: [['d']], jobs: [], known });
+    expect(closeTabs(only, presentKey(['d']), 'one', { kept: [['d']], jobs: [], active: presentKey(['d']) }).next).toBe('today');
+    const withJob = pageTabs({ view: { mode: 'present', cards: ['d'] }, kept: [['d']], jobs: ['job'], known });
+    expect(closeTabs(withJob, presentKey(['d']), 'one', { kept: [['d']], jobs: ['job'], active: presentKey(['d']) }).next).toBe('j:job');
+  });
+  it('× on a tab in the background changes nothing on screen', () => {
+    const queue = q(['pq1', ['a', 'b', 'c']], ['pq2', ['d', 'e']]);
+    const t = tabs(queue);
+    const r = closeTabs(t, t[1].key, 'one', { ...ctx(queue), active: t[0].key });
+    expect(r.next).toBeUndefined();
+    expect(r).toMatchObject({ queue: { op: 'drop', item: 'pq2' } });
   });
   it('a waiting tab\'s × drops its item and leaves the screen', () => {
     const queue = q(['pq1', ['a', 'b', 'c']], ['pq2', ['d', 'e']]);

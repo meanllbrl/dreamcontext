@@ -607,7 +607,7 @@ export function ownerQueueStep(
   }
   if (q && any && any !== head && (op === 'show' || op === 'drop')) {
     if (op === 'drop') { q.items = q.items.filter((x) => x !== any); return true; }
-    if (headShowing(s)) { q.items.shift(); q.seen += 1; delete q.showing; }
+    if (q.showing && head?.id === q.showing) { q.items.shift(); q.seen += 1; delete q.showing; }
     q.items = [any, ...q.items.filter((x) => x !== any)];
     showHead(s);
     return true;

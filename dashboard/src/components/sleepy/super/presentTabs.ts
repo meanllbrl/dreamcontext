@@ -127,8 +127,11 @@ export interface CloseIntent {
   float?: boolean;
   /** Show these cards as his own presentation (Close others on a tab that is not live). */
   present?: string[];
-  /** The queue's step: drop one waiting tab, or clear every one not on screen. */
-  queue?: { op: 'drop' | 'clear'; item: string };
+  /** The queue's step: drop one waiting tab, clear every one not on screen, or show the waiting
+   *  tab picked next. */
+  queue?: { op: 'drop' | 'clear' | 'show'; item: string };
+  /** The tab shown after closing the active one ('today' only when no other tab is left). */
+  next?: string;
   /** The kept presentations and the jobs that stay. */
   kept: string[][];
   jobs: string[];
@@ -145,6 +148,8 @@ export function closeTabs(tabs: readonly PageTab[], target: string | null, scope
   kept: readonly (readonly string[])[];
   jobs: readonly string[];
   queue?: PresentQueue;
+  /** The tab on screen: closing it picks its neighbour (Chrome). */
+  active?: string | null;
 }): CloseIntent {
   const keep = scope === 'one' ? tabs.filter((t) => t.key !== target)
     : scope === 'others' ? tabs.filter((t) => t.key === target) : [];
@@ -163,6 +168,20 @@ export function closeTabs(tabs: readonly PageTab[], target: string | null, scope
     if (liveGone) out.exit = true;
     else if (halfGone) out.float = true;
     else if (queuedGone[0]?.queued) out.queue = { op: 'drop', item: queuedGone[0].queued };
+    if (target && target === ctx.active) {
+      // Closing the tab on screen shows its neighbour (owner 26 Nov: "kapattığımda direkt sıradaki
+      // seçili olurdu"): the presentation to its right, else to its left, else any tab; Today only
+      // when none is left. That presentation is put on screen in the same body.
+      const at = tabs.findIndex((t) => t.key === target);
+      const side = (ok: (t: PageTab) => boolean) =>
+        tabs.slice(at + 1).find(ok) ?? [...tabs.slice(0, Math.max(0, at))].reverse().find(ok);
+      const next = side((t) => t.kind === 'present' && t.key !== target) ?? side((t) => t.key !== target);
+      out.next = next?.key ?? 'today';
+      if (next?.kind === 'present' && !next.live) {
+        if (next.queued) out.queue = { op: 'show', item: next.queued };
+        else out.present = [...next.cards];
+      }
+    }
     return out;
   }
   // Close others on a presentation the view does not show: it becomes his presentation.
@@ -195,6 +214,9 @@ export function presentName(titles: readonly string[], group?: string): string {
   if (titles.length < 2) return first;
   const heads = titles.map((t) => t.split(SEP)[0]?.trim() ?? '');
   if (heads[0] && heads.every((h) => h === heads[0]) && titles.every((t) => SEP.test(t))) return heads[0];
+  // A bare before / after pair (owner 26 Nov, "önce sonra tek bir tab olmalı"): the tab is named
+  // for both, never for its first picture alone.
+  if (opensSideBySide(titles)) return `${titles[0]} / ${titles[1]}`;
   return first;
 }
 

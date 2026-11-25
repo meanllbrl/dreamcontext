@@ -167,7 +167,7 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     const target = key ?? active?.key ?? null;
     if (scope !== 'all' && !target) return;
     // A tab in its own window closes by its key (its window went away); the row's menu closes the row's.
-    const intent = closeTabs(scope === 'one' ? allTabs : tabs, target, scope, { kept: mem.kept, jobs: mem.jobs, queue });
+    const intent = closeTabs(scope === 'one' ? allTabs : tabs, target, scope, { kept: mem.kept, jobs: mem.jobs, queue, active: active?.key ?? null });
     const patch: LayoutPatch = {};
     if (intent.exit) {
       Object.assign(patch, input.exitPatch());
@@ -185,11 +185,7 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     // The tab shown next: Chrome's neighbour for one, the kept one for "others", Today for all.
     if (scope === 'all') setPickKey('today');
     else if (scope === 'others') setPickKey(target);
-    else if (target === active?.key) {
-      const at = tabs.findIndex((t) => t.key === target);
-      const n = tabs[at + 1] ?? tabs[at - 1];
-      setPickKey(n ? n.key : 'today');
-    }
+    else if (intent.next) setPickKey(intent.next);
   };
 
   const reopenNext = reopenable(closed, known);

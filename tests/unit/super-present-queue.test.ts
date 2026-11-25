@@ -367,6 +367,18 @@ describe('the store and a remote screen (AC7)', () => {
     expect(shown.presentQueue).toMatchObject({ items: [{ id: 'pq1' }], showing: 'pq1' });
     expect(shown.view).toMatchObject({ mode: 'present', cards: ['image-a'] });
   });
+  it('× on the shown presentation with the next tab picked (exit + show in one body): the next is on screen, the closed one never waits again', () => {
+    const s = stage({ containers: [img('image-a'), img('image-b'), img('image-c')] });
+    presentCards(s, ['image-a']);
+    presentCards(s, ['image-b']);
+    presentCards(s, ['image-c']);
+    const [a, , c] = s.presentQueue!.items.map((x) => x.id);
+    const st = store(applyOwnerLayout(s, { exit: { cards: ['image-a'], closing: [] }, queue: { op: 'show', item: c } }));
+    expect(st.view).toMatchObject({ mode: 'present', cards: ['image-c'] });
+    expect(st.presentQueue?.showing).toBe(c);
+    expect(st.presentQueue?.items.map((x) => x.id)).not.toContain(a);
+    expect(st.presentQueue?.items).toHaveLength(2);
+  });
   it('Close others on a waiting tab: its item leaves with his view, closing it later brings no dotted tab back', () => {
     const s = stage({ containers: [img('image-a'), img('image-b')] });
     presentCards(s, ['image-a']);

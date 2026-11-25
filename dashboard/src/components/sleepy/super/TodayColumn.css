@@ -126,8 +126,20 @@
 .super-page-tab[aria-selected='true'] { color: var(--color-text); font-weight: var(--font-weight-semibold); }
 .super-page-tab[aria-selected='true']::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--color-text); }
 .super-page-tabwrap { display: flex; align-items: stretch; gap: 2px; flex: none; }
-.super-page-tab-x { border: 0; background: transparent; color: var(--color-text-tertiary); cursor: pointer; font: inherit; font-size: var(--font-size-sm); padding: 0 2px; line-height: 1; }
-.super-page-tab-x:hover { color: var(--color-text); }
+/* A browser tab's ×, by Jakob's law (owner 26 Nov, "çarpı daha efektif olmalı"): a 24px round
+   target, always shown on the active tab, on the others when the pointer is over the tab (always
+   on a touch screen); a round fill under the pointer. Middle click and ⌘W close too. */
+.super-page-tab-x {
+  flex: none; align-self: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
+  display: inline-grid; place-items: center; background: transparent; color: var(--color-text-secondary);
+  cursor: pointer; opacity: 0; transition: opacity 120ms ease, background-color 120ms ease;
+}
+.super-page-tabwrap:hover .super-page-tab-x,
+.super-page-tabwrap[data-active='true'] .super-page-tab-x,
+.super-page-tab-x:focus-visible { opacity: 1; }
+.super-page-tab-x:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.super-page-tab-x:active { background: var(--color-border-hover); }
+@media (hover: none) { .super-page-tab-x { opacity: 1; } }
 .super-page-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mood-waiting, #ff5fc4); flex: none; }
 .super-page-body { flex: 1 1 auto; min-height: 0; position: relative; }
 

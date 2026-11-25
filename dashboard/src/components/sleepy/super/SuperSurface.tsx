@@ -1878,7 +1878,7 @@ function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today
               {tabs.tabs.map((tab) => {
                 const name = nameOf(tab);
                 return (
-                  <span key={tab.key} className="super-page-tabwrap" role="presentation"
+                  <span key={tab.key} className="super-page-tabwrap" role="presentation" data-active={activeKey === tab.key ? 'true' : undefined}
                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ key: tab.key, at: { x: e.clientX, y: e.clientY } }); }}
                     onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); tabs.close(tab.key, 'one'); } }}>
                     <button type="button" role="tab" className="super-page-tab" aria-selected={activeKey === tab.key} data-testid="super-page-tab"
@@ -1889,7 +1889,7 @@ function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today
                       {(tab.queued || tab.unseen) && <span className={`super-page-tab-dot${tab.queued ? "" : " super-page-tab-dot--new"}`} data-testid="super-page-tab-dot" aria-hidden />}
                     </button>
                     <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${name}`} title={t('super.tabs.close')} data-testid="super-page-tab-close" onClick={() => tabs.close(tab.key, 'one')}>
-                      <CloseGlyph size={12} />
+                      <CloseGlyph size={14} />
                     </button>
                   </span>
                 );
