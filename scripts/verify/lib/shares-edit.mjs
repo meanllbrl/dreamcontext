@@ -21,7 +21,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const j = async (r) => { try { return await r.json(); } catch { return null; } };
 const shell = (key) => `window.__TAURI_INTERNALS__ = { invoke: async (cmd) => (cmd === 'owner_key' ? ${JSON.stringify(key)} : cmd === 'confirm_dialog' ? true : null), transformCallback: () => 0, metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } }; window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };`;
 
-export async function verifyBoardEdit({ browser, local, owner, plain, slug, key, shots, check, step, timings, listShares, findings }) {
+export async function verifyBoardEdit({ browser, local, ownerBase = local, owner, plain, slug, key, shots, check, step, timings, listShares, findings }) {
   const boardUrl = `${local}/api/whiteboards/${encodeURIComponent(slug)}`;
   const ownerBoard = async () => ((await j(await fetch(boardUrl, { headers: owner }))) ?? {}).elements ?? [];
   const live = (els) => els.filter((e) => !e.isDeleted);
@@ -41,9 +41,22 @@ export async function verifyBoardEdit({ browser, local, owner, plain, slug, key,
     const errs = [];
     page.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) errs.push(m.text().slice(0, 160)); });
     page.on('pageerror', (e) => errs.push(`crash: ${e.message.slice(0, 160)}`));
-    await page.goto(`${local}/?vault=proj#whiteboard=${encodeURIComponent(slug)}`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${ownerBase}/?vault=proj&page=whiteboards#wb=${encodeURIComponent(slug)}`, { waitUntil: 'domcontentloaded' });
     for (let i = 0; i < 3; i++) { const x = page.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await sleep(300); }
+    await page.locator('[data-testid="live-share-board"]').first().waitFor({ timeout: 30_000 }).catch(() => {});
+    await foldChat(page);
     return { ctx, page, errs, where: `${width}-${theme}` };
+  };
+  // The new shell opens on its Chat page (the expanded agent surface over the board): the
+  // Whiteboard tab brings the board forward; Esc folds the old shell's overlay.
+  const foldChat = async (page) => {
+    const tab = page.getByTestId('ns-tab-whiteboards');
+    if (await tab.count()) { await tab.first().click().catch(() => {}); await sleep(800); }
+    for (let i = 0; i < 5 && (await page.locator('.agent-surface.expanded').count()); i++) {
+      await page.evaluate(() => { const a = document.activeElement; if (a && a instanceof HTMLElement) a.blur(); });
+      await page.keyboard.press('Escape');
+      await sleep(500);
+    }
   };
   const openSheet = async (page) => {
     const btn = page.locator('[data-testid="live-share-board"]').first();
@@ -53,6 +66,7 @@ export async function verifyBoardEdit({ browser, local, owner, plain, slug, key,
       const text = (await page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 400);
       throw new Error(`no Share button on the board page (url ${page.url()}; page reads: ${text})`);
     }
+    await foldChat(page);
     await btn.click();
     await page.locator('[data-testid="live-share-level"]').first().waitFor({ timeout: 10_000 });
     await sleep(400);
@@ -96,16 +110,28 @@ export async function verifyBoardEdit({ browser, local, owner, plain, slug, key,
   if (!check(!!link, `reveal of the edit link: ${JSON.stringify(rev)}`)) { await o1.ctx.close(); return; }
 
   // ─── the guests ──────────────────────────────────────────────────────────
+  // A 390 px guest is a phone (touch, coarse pointer): Excalidraw then draws its phone layout.
   const guestPage = async (width, theme = 'light') => {
-    const ctx = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, colorScheme: theme });
+    const phone = width < 600;
+    const ctx = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, colorScheme: theme, isMobile: phone, hasTouch: phone });
     const page = await ctx.newPage();
     const errs = [];
-    page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 160)); });
+    // A refused write at View (403) and the closed link (410) are cases under test: the browser
+    // logs their status lines itself.
+    page.on('console', (m) => { if (m.type() === 'error' && !/^Failed to load resource: the server responded with a status of (403|410) /.test(m.text())) errs.push(m.text().slice(0, 160)); });
     page.on('pageerror', (e) => errs.push(`crash: ${e.message.slice(0, 160)}`));
     const puts = [];
     const boards = [];
     page.on('request', (r) => { if (r.method() === 'PUT' && r.url().includes('/__share/board')) { try { puts.push(JSON.parse(r.postData() ?? '{}')); } catch { /* not json */ } } });
+    const answers = [];
     page.on('response', async (r) => {
+      if (r.request().method() === 'PUT' && new URL(r.url()).pathname.startsWith('/__share/board')) {
+        const text = await r.text().catch(() => '');
+        answers.push({ at: Date.now(), status: r.status(), body: text.slice(0, 200) });
+        // A save's answer is the board the guest page folds in too (path b).
+        try { const b = JSON.parse(text); if (Array.isArray(b?.elements)) boards.push({ at: Date.now(), elements: b.elements }); } catch { /* not json */ }
+        return;
+      }
       if (r.request().method() !== 'GET' || !new URL(r.url()).pathname.startsWith('/__share/board')) return;
       const b = await r.json().catch(() => null);
       if (b?.elements) boards.push({ at: Date.now(), elements: b.elements });
@@ -113,10 +139,12 @@ export async function verifyBoardEdit({ browser, local, owner, plain, slug, key,
     await page.goto(link, { waitUntil: 'domcontentloaded' });
     await page.locator('canvas').first().waitFor({ timeout: 30_000 });
     await sleep(2_500);
-    return { ctx, page, errs, puts, boards, where: `${width}-${theme}` };
+    return { ctx, page, errs, puts, boards, answers, where: `${width}-${theme}` };
   };
   const canvas = async (page) => page.locator('.excalidraw canvas.interactive, .excalidraw canvas').last().boundingBox();
   const drag = async (page, from, to, steps = 8) => { await page.mouse.move(from[0], from[1]); await page.mouse.down(); await page.mouse.move(to[0], to[1], { steps }); await page.mouse.up(); await sleep(150); };
+  // Excalidraw hears its keys only while its canvas holds the focus: click an empty corner first.
+  const focusCanvas = async (page) => { const b = await canvas(page); await page.keyboard.press('Escape'); await page.mouse.click(b.x + b.width * 0.85, b.y + b.height * 0.72); await sleep(120); };
   const tool = async (page, k) => { await page.keyboard.press('Escape'); await page.keyboard.press(k); await sleep(120); };
   const drawThree = async (page, box, w) => {
     const x0 = box.x + (w < 600 ? 30 : 260); const y0 = box.y + box.height * 0.62;
@@ -214,7 +242,7 @@ export async function verifyBoardEdit({ browser, local, owner, plain, slug, key,
       check(ms !== null && ms <= 6_000, `K3: the owner's deletion reached the guest in ${ms} ms (want <= 6000)`);
       await sleep(500);
       const n = g.puts.length;
-      await tool(g.page, 'v'); await g.page.keyboard.press('ControlOrMeta+a'); await g.page.keyboard.press('ArrowRight'); await g.page.keyboard.press('ArrowRight');
+      await focusCanvas(g.page); await tool(g.page, 'v'); await g.page.keyboard.press('ControlOrMeta+a'); await g.page.keyboard.press('ArrowRight'); await g.page.keyboard.press('ArrowRight');
       await waitFor(() => g.puts.length > n, 6_000);
       const sent = g.puts.slice(n).flatMap((b) => b.elements ?? []);
       check(!sent.some((e) => e.id === ids.pen && !e.isDeleted), 'K3: after the owner deleted it, the guest page still sent the pen stroke');
@@ -225,13 +253,17 @@ export async function verifyBoardEdit({ browser, local, owner, plain, slug, key,
     step('Yetki K3: the owner and the guest move the same shape at once; one copy stays, the guest\'s other drawing lands, saving goes on');
     {
       const before2 = new Set((await ownerBoard()).map((e) => e.id));
+      const raceAt = Date.now();
       const r = (await ownerBoard()).find((e) => e.id === ids.rect);
       await ownerPut([bump(r, { y: r.y + 80 })]);
-      await g.page.keyboard.press('ControlOrMeta+a'); await g.page.keyboard.press('ArrowDown'); await g.page.keyboard.press('ArrowDown');
+      await focusCanvas(g.page); await g.page.keyboard.press('ControlOrMeta+a'); await g.page.keyboard.press('ArrowDown'); await g.page.keyboard.press('ArrowDown');
       const b2 = await canvas(g.page);
       await tool(g.page, 'l'); await drag(g.page, [b2.x + 300, b2.y + b2.height * 0.3], [b2.x + 420, b2.y + b2.height * 0.35]);
+      const putsAt = g.puts.length;
+      await g.page.screenshot({ path: join(shots, 'guest-race-1440-light.png') });
       const ms = await waitFor(async () => newOf(before2, await ownerBoard(), 'line').length > 0, 10_000);
-      check(ms !== null && ms <= 6_000, `K3: in the race the guest's line reached the owner in ${ms} ms`);
+      if (ms === null) findings.push(`race diag: PUT requests since ${g.puts.length - putsAt}, the guest scene has ${await g.page.evaluate(() => document.querySelectorAll('.sv-saved').length)} status, status reads "${await g.page.locator('.sv-saved').textContent().catch(() => '-')}"`);
+      check(ms !== null && ms <= 6_000, `K3: in the race the guest's line reached the owner in ${ms} ms; guest saves since: ${JSON.stringify(g.answers.filter((a) => a.at >= raceAt).map((a) => `${a.status} ${a.body}`))}; toast: ${await g.page.locator('.sv-toast').textContent().catch(() => '-')}`);
       await sleep(3_500);
       const server = (await ownerBoard()).find((e) => e.id === ids.rect);
       const lastGuest = [...g.boards].reverse().find((b) => b.elements.some((e) => e.id === ids.rect));
@@ -282,7 +314,8 @@ export async function verifyBoardEdit({ browser, local, owner, plain, slug, key,
       check(again.some((x) => x.share === shareId && x.round === open.round && x.undone), `K7 ${label}: the round is still offered after its undo`);
       return open.round;
     };
-    const guestMade = live(await ownerBoard()).filter((e) => !before.has(e.id) && !e.customData).map((e) => e.id);
+    // The owner moved the guest rectangle (and raced it): an undo leaves what the owner changed since.
+    const guestMade = live(await ownerBoard()).filter((e) => !before.has(e.id) && !e.customData && e.id !== ids.rect).map((e) => e.id);
     const r1 = await undo('round 1');
     await sleep(500);
     const after1 = await ownerBoard();
@@ -318,6 +351,8 @@ export async function verifyBoardEdit({ browser, local, owner, plain, slug, key,
     await g.ctx.close();
 
     await o1.page.reload({ waitUntil: 'domcontentloaded' });
+    await o1.page.locator('[data-testid="live-share-board"]').first().waitFor({ timeout: 30_000 }).catch(() => {});
+    await foldChat(o1.page);
     const top = o1.page.locator('[data-testid="wb-guest-undo"]');
     const offered = await top.waitFor({ timeout: 40_000 }).then(() => true, () => false);
     check(offered, 'K7: the board\'s top row does not offer "Undo guest changes" for the closed link\'s round');

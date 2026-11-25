@@ -42,6 +42,8 @@ const bin = join(home, '.local', 'bin');
 mkdirSync(bin, { recursive: true });
 writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n');
 chmodSync(join(bin, 'claude'), 0o755);
+// The chat overlay off: a fresh project would open it over the board page the owner checks.
+writeFileSync(join(home, '.dreamcontext', 'agent-ui.json'), JSON.stringify({ enabled: false, restoreTabs: false, defaultAgent: 'claude', autoTitle: false, hotkey: 'Ctrl+A', renderer: 'dom', chatView: true, screenMigrated: true, chatPermissionMode: 'auto', chatDefaultModel: '', chatDefaultEffort: '', lightMode: 'off', superAgent: false }));
 // The pinned cloudflared this Mac already has (the product re-checks its sha256 before use).
 const pins = JSON.parse(readFileSync(join(REPO, 'assets', 'cloudflared-pins.json'), 'utf8'));
 const pinVersion = pins.cloudflared?.version;
@@ -147,6 +149,20 @@ async function openAndReveal(body, label) {
   return { id: s.id, ...rev, origin: new URL(rev.link).origin };
 }
 
+// The owner's page: the server run from source serves the API but no dashboard build, so the
+// board page comes from a Vite dev server pointed at it (the apps-share-trial pattern).
+let ownerBase = null;
+async function ownerSite() {
+  if (ownerBase) return ownerBase;
+  const vitePort = await freePort();
+  const vite = spawn(join(REPO, 'dashboard', 'node_modules', '.bin', 'vite'), ['--port', String(vitePort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(REPO, 'dashboard'), env: { ...clean, DC_API_TARGET: `http://localhost:${apiPort}` }, stdio: 'ignore', detached: true });
+  procs.push(vite);
+  const base = `http://127.0.0.1:${vitePort}`;
+  for (let i = 0; i < 300; i++) { try { if ((await fetch(base)).ok) break; } catch { /* not yet */ } await sleep(300); }
+  ownerBase = base;
+  return base;
+}
+
 let browser;
 try {
   for (let i = 0; i < 300; i++) { try { if ((await fetch(`${local}/api/health`)).ok) break; } catch { /* not yet */ } await sleep(300); }
@@ -155,7 +171,7 @@ try {
   // `--only-edit`: just the board link levels section (a quick rerun while building it).
   if (process.argv.includes('--only-edit')) {
     browser = await chromium.launch();
-    await verifyBoardEdit({ browser, local, owner, plain, slug: boardSlug, key: KEY, shots: SHOTS, check, step, timings, listShares, findings });
+    await verifyBoardEdit({ browser, local, ownerBase: await ownerSite(), owner, plain, slug: boardSlug, key: KEY, shots: SHOTS, check, step, timings, listShares, findings });
     throw Object.assign(new Error('only-edit'), { onlyEdit: true });
   }
 
@@ -309,7 +325,7 @@ try {
   check(serverCaff().length === 0, `K11: the server's caffeinate still held 70 s after the last close`);
 
   // wb-paylasim-yetki W1: a board link at Edit, opened from the owner's own sheet (lib/shares-edit.mjs).
-  await verifyBoardEdit({ browser, local, owner, plain, slug: boardSlug, key: KEY, shots: SHOTS, check, step, timings, listShares, findings });
+  await verifyBoardEdit({ browser, local, ownerBase: await ownerSite(), owner, plain, slug: boardSlug, key: KEY, shots: SHOTS, check, step, timings, listShares, findings });
 
   step('K12: shares list prints no secret');
   const third = await openAndReveal({ kind: 'board', vault: 'proj', slug: boardSlug }, 'board again');
