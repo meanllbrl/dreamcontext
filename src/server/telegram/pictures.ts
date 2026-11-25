@@ -9,7 +9,7 @@
  *    the first item (Telegram puts no buttons on an album: the caller sends them after).
  * Every caption is escaped and redacted (the transport redacts again as the last fence).
  */
-import { RENDER_MAX_SLICES } from '../../lib/telegram/contract.js';
+import { RENDER_MAX_SLICES, TG_UPLOAD_MAX_BYTES } from '../../lib/telegram/contract.js';
 import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import { sendHubCommand, superTokenOfSession, tokenOfSession } from '../../lib/window-control.js';
 import type { UploadFile } from '../../lib/telegram/transport.js';
@@ -57,9 +57,9 @@ export function caption(text: string): string {
   return `${out.replace(/&[a-z#0-9]*$/i, '')}…`;
 }
 
-/** Telegram's limits: a photo ≤10 MB, one request ≤50 MB (the transport's upload fence). */
+/** Telegram's limits: a photo ≤10 MB, one request ≤ the one send limit (49 MB, the transport's upload fence). */
 export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
-export const REQUEST_MAX_BYTES = 50 * 1024 * 1024;
+export const REQUEST_MAX_BYTES = TG_UPLOAD_MAX_BYTES;
 
 /** Can Telegram take this item in its form? (A larger photo fails `sendPhoto`.) */
 export function fitsTelegram(item: MediaItem): boolean {

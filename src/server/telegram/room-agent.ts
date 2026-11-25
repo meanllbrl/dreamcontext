@@ -189,7 +189,7 @@ export function splitEscaped(text: string, max = TG_TEXT_MAX): string[] {
   return out;
 }
 
-/** The most one `room say` may attach in all (Telegram's 50 MB per request). */
+/** The most one `room say` may attach in all (the one send limit, 49 MB). */
 export const ROOM_FILES_MAX_BYTES = TG_UPLOAD_MAX_BYTES;
 const PHOTO_EXT: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
 const CONTENT_EXT: Record<string, string> = { ...PHOTO_EXT, '.gif': 'image/gif', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
@@ -250,7 +250,7 @@ export function readRoomFiles(paths: readonly string[], rules: RoomFileRules): {
       if (!made && !quickReadable(rel)) return { ok: false, message: `${name} is a private page of the brain` };
     }
     total += r.file.data.length;
-    if (total > ROOM_FILES_MAX_BYTES) return { ok: false, message: 'the files are larger than Telegram takes (50 MB in all)' };
+    if (total > ROOM_FILES_MAX_BYTES) return { ok: false, message: 'the files are larger than Telegram takes (49 MB in all)' };
     const ext = extname(name).toLowerCase();
     const type = CONTENT_EXT[ext];
     out.push({ file: { name: r.file.name, data: r.file.data, ...(type ? { contentType: type } : {}) }, photo: !!PHOTO_EXT[ext] });

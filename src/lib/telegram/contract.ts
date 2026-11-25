@@ -22,8 +22,8 @@ export const TG_CALLBACK_DATA_MAX_BYTES = 64;
 export const TG_START_PAYLOAD_MAX = 64;
 /** What a bot may download through `getFile`. */
 export const TG_DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024;
-/** What a bot may upload in one request. */
-export const TG_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
+/** The ONE limit for anything we send to Telegram (a file, a video, all files of one request): 49 MB, just under the Bot API's 50 MB so the multipart envelope still fits. Video briefs and skills quote this same number. */
+export const TG_UPLOAD_MAX_BYTES = 49 * 1024 * 1024;
 /** Long-poll wait, seconds. */
 export const TG_LONG_POLL_TIMEOUT_S = 50;
 /** A poll gap longer than this (wall clock vs monotonic) means the Mac slept: drain, never process (H10, I5). */

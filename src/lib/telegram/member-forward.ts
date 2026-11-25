@@ -36,7 +36,7 @@ import { formatAskQuestionHtml } from './ask-format.js';
 import { escapeHtml, redactSecrets, toTelegramMessages, wouldRedact } from './format.js';
 import { readOutbound, refusalLine, type OutboundFile } from './files.js';
 import { TelegramTransport, type FetchLike } from './transport.js';
-import { RATE_PROMPT_LINE, rateKeyboard } from './contract.js';
+import { RATE_PROMPT_LINE, TG_UPLOAD_MAX_BYTES, rateKeyboard } from './contract.js';
 
 /** The env var the runner hands its child (Claude and Codex alike: Codex's default
  *  `shell_environment_policy` drops names containing KEY, Z3). */
@@ -250,7 +250,7 @@ export function buildRoutineForward(input: ForwardInput): (() => Promise<void>) 
       if (isAbsolute(rel) || !isContainedBrainRel(input.contextRoot, rel)) { messages.push(escapeHtml(refusalLine(name, 'outside_root'))); continue; }
       const abs = resolve(input.contextRoot, rel);
       if (!resolvesInsideBrain(input.contextRoot, abs)) { messages.push(escapeHtml(refusalLine(name, 'outside_root'))); continue; }
-      const r = readOutbound(abs, { roots: [projectRoot], projectRoot, maxBytes: 20 * 1024 * 1024 });
+      const r = readOutbound(abs, { roots: [projectRoot], projectRoot, maxBytes: TG_UPLOAD_MAX_BYTES });
       if (!r.ok) { messages.push(escapeHtml(refusalLine(name, r.reason))); continue; }
       if (TEXT_DOC.test(name) && wouldRedact(r.file.data.toString('utf-8'))) { messages.push(escapeHtml(`Mac'te: ${name} (gizli bilgi içeriyor, gönderilmez)`)); continue; }
       files.push(r.file);
