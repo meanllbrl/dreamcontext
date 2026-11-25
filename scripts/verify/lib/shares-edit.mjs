@@ -391,6 +391,16 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
       for (const [w, th] of [[390, 'light'], [390, 'dark'], [1440, 'light'], [1440, 'dark']]) {
         const p = await guestPage(w, th);
         if (w < 600) {
+          // Frame g-comment 390: the first open thread waits in a bottom sheet with its answer, the board
+          // stays in view (no dim), the one Comment tool sits at the right and Excalidraw's empty strip is gone.
+          const sheet = p.page.locator('[data-testid="wb-comment-sheet"]');
+          const sheetUp = await sheet.waitFor({ timeout: 5_000 }).then(() => true, () => false);
+          check(sheetUp && /Ekleyelim, Çarşamba bakarım\./.test(await sheet.innerText().catch(() => '')), `K13 @${p.where}: the open thread with its answer is not in the bottom sheet`);
+          check(await p.page.locator('.wbc-scrim').count() === 0, `K13 @${p.where}: the open thread dims the board`);
+          const strip = await p.page.locator('.excalidraw .App-bottom-bar .App-toolbar-content').first().isVisible().catch(() => false);
+          check(!strip, `K13 @${p.where}: Excalidraw's empty bottom strip still shows`);
+          const tool = await p.page.locator('.sv-tools').boundingBox();
+          check(!!tool && tool.x + tool.width > w - 24, `K13 @${p.where}: the Comment tool is not at the right (${JSON.stringify(tool)})`);
           await p.page.screenshot({ path: join(shots, `guest-comment-open-${p.where}.png`) });
           await p.page.locator('[data-testid="sv-comments"]').click().catch(() => {});
           await p.page.locator('[data-testid="wb-comments-panel"]').waitFor({ timeout: 5_000 }).catch(() => {});
@@ -398,7 +408,21 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
           await p.page.screenshot({ path: join(shots, `guest-comment-open-list-${p.where}.png`) });
         } else {
           await p.page.locator('[data-testid="wb-comments-panel"]').waitFor({ timeout: 5_000 }).catch(() => {});
+          // Frame g-comment 1440: a fixed 360 px column the board gives room to, every thread open with
+          // its answers, and Hand | Comment over the board.
+          const dock = await p.page.locator('.sv-dock--on').boundingBox();
+          const board = await p.page.locator('.sv-canvas').boundingBox();
+          check(!!dock && Math.round(dock.width) === 360 && Math.round(dock.x + dock.width) === w, `K13 @${p.where}: the comments are not a fixed column at the right (${JSON.stringify(dock)})`);
+          check(!!board && Math.round(board.x + board.width) === w - 360, `K13 @${p.where}: the board runs under the column (${JSON.stringify(board)})`);
+          check(/Ekleyelim, Çarşamba bakarım\./.test(await p.page.locator('.sv-dock--on').innerText().catch(() => '')), `K13 @${p.where}: the column does not show the thread's answer open`);
+          check(await p.page.locator('.sv-tools [data-testid="wb-hand-tool"]').count() === 1, `K13 @${p.where}: no Hand tool beside the Comment tool`);
+          await sleep(300);
           await p.page.screenshot({ path: join(shots, `guest-comment-open-${p.where}.png`) });
+          // The count button folds the column away and the board takes the whole width again.
+          await p.page.locator('[data-testid="sv-comments"]').click();
+          await sleep(300);
+          const full = await p.page.locator('.sv-canvas').boundingBox();
+          check(await p.page.locator('.sv-dock--on').count() === 0 && !!full && Math.round(full.width) === w, `K13 @${p.where}: the count button does not fold the column`);
         }
         for (const e of p.errs) findings.push(`guest console @comment-${p.where}: ${e}`);
         await p.ctx.close();

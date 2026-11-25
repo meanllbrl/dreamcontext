@@ -161,6 +161,11 @@ export default function ShareViewer(): ReactNode {
   const [panelAsk, setPanelAsk] = useState(0);
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const barRef = useCallback((el: HTMLDivElement | null) => setBarSlot(el), []);
+  // Desktop: the list is a fixed column right of the board (frame g-comment); the board gives it room.
+  const [dockSlot, setDockSlot] = useState<HTMLElement | null>(null);
+  const dockRef = useCallback((el: HTMLDivElement | null) => setDockSlot(el), []);
+  const [docked, setDocked] = useState(false);
+  const [panelCloseAsk, setPanelCloseAsk] = useState(0);
   const phone = usePhone();
   // A comment waiting for the name: resolved true when it is given, false when the guest backs out.
   const nameWaiter = useRef<((ok: boolean) => void) | null>(null);
@@ -418,6 +423,17 @@ export default function ShareViewer(): ReactNode {
     if (first?.name) document.title = first.name;
   }, [first?.name]);
 
+  // The column opening with the page narrows the board: the drawing is fitted again into what is left.
+  const refitted = useRef(false);
+  useEffect(() => {
+    if (!docked || refitted.current) return undefined;
+    refitted.current = true;
+    const t = window.setTimeout(() => {
+      try { apiRef.current?.scrollToContent(undefined, { fitToContent: true, animate: false }); } catch { /* not ready */ }
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [docked]);
+
   const onChange = useCallback((elements: readonly unknown[]) => {
     if (accessRef.current !== 'edit') return;
     if (saved.current.changed(elements as readonly SceneEl[]).length) scheduleSave();
@@ -437,17 +453,18 @@ export default function ShareViewer(): ReactNode {
   const comments = access !== 'view';
   const open = openCount(guest.comments);
   const chipIcon = edit ? PEN : access === 'comment' ? CHAT : EYE;
+  const dockShown = comments && !phone && docked;
   const initial = first ? applyGuestLocks((first.elements ?? []) as SceneEl[], serverLocked.current) : [];
 
   return (
-    <div className={`sv-root${dark ? ' sv-dark' : ''}${edit ? ' sv-edit' : ''}`}>
+    <div className={`sv-root${dark ? ' sv-dark' : ''}${edit ? ' sv-edit' : ''}${dockShown ? ' sv-docked' : ''}`}>
       <header className="sv-head">
         <span className="sv-name">{first?.name ?? ''}</span>
         <span className="sv-chip"><Icon d={chipIcon} />{accessChip(access)}</span>
         <span className="sv-spacer" />
         {edit && saveStatus !== 'idle' ? <span className="sv-saved" aria-live="polite">{SAVE_LABEL[saveStatus]}</span> : null}
         {comments ? (
-          <button type="button" className="sv-count" data-testid="sv-comments" aria-label={`Yorumlar: ${open} açık`} onClick={() => setPanelAsk((n) => n + 1)}>
+          <button type="button" className="sv-count" data-testid="sv-comments" aria-label={`Yorumlar: ${open} açık`} aria-expanded={phone ? undefined : dockShown} onClick={() => (dockShown ? setPanelCloseAsk((n) => n + 1) : setPanelAsk((n) => n + 1))}>
             <Icon d={CHAT} size={14} />{open}
           </button>
         ) : null}
@@ -493,6 +510,12 @@ export default function ShareViewer(): ReactNode {
             toolSlot={edit ? toolSlot : barSlot}
             phone={phone}
             panelAsk={panelAsk}
+            panelCloseAsk={panelCloseAsk}
+            handTool={!edit && !phone}
+            dock={phone ? undefined : dockSlot}
+            onPanel={setDocked}
+            threadScrim={false}
+            startThread={access === 'comment'}
             badge={false}
             canDelete={false}
             maxText={GUEST_COMMENT_TEXT_MAX}
@@ -502,6 +525,7 @@ export default function ShareViewer(): ReactNode {
           />
         ) : null}
       </div>
+      {comments && !phone && first ? <div className={`sv-dock${dockShown ? ' sv-dock--on' : ''}`} ref={dockRef} /> : null}
       <span className="sv-brand">dreamcontext canlı link</span>
       {toast ? (
         <div className="sv-toast" role="status" onClick={() => setToast(null)}>
