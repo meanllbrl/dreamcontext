@@ -25,9 +25,9 @@ import { installPictureLod } from './pictureLod';
 import { useBoardPictureLoader } from './useBoardPictureLoader';
 import { WidgetPalette } from './WidgetPalette';
 import { LinkPaste, type PasteAs, type PasteState } from './LinkPaste';
-import { linkPayload, looksLikeUrl } from './paletteLogic';
+import { BOARD_DRAG_TYPE, linkPayload, looksLikeUrl } from './paletteLogic';
 import {
-  WIDGET_STROKE, hasWidgetStroke, isWidgetLink, newElementId, newTodoItemId, readWidgetPayload, selectionIsOnlyWidgets,
+  WIDGET_STROKE, hasWidgetStroke, isValidRefFor, isWidgetLink, newElementId, newTodoItemId, readWidgetPayload, selectionIsOnlyWidgets,
   widgetLink,
 } from './widgetModel';
 import { placeNewWidget, widgetSizeOf } from './widgetSize';
@@ -589,6 +589,35 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     });
   }, [paste]);
   const cancelPaste = useCallback(() => setPaste(null), []);
+
+  // ── a board dragged in from the left list: a Board link card where it lands (rapor §R3) ───
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return undefined;
+    const ours = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes(BOARD_DRAG_TYPE);
+    const onOver = (e: DragEvent) => {
+      if (!ours(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!ours(e)) return;
+      // Before Excalidraw's own drop, which would write the board's name as text.
+      e.preventDefault();
+      e.stopPropagation();
+      const slug = e.dataTransfer?.getData(BOARD_DRAG_TYPE) ?? '';
+      if (!slug || slug === boardSlug || !isValidRefFor('board', slug)) return;
+      const scene = sceneAt(e.clientX, e.clientY);
+      if (scene) addWidgetRef.current?.({ v: 1, kind: 'board', ref: slug }, scene);
+    };
+    wrap.addEventListener('dragover', onOver, true);
+    wrap.addEventListener('drop', onDrop, true);
+    return () => {
+      wrap.removeEventListener('dragover', onOver, true);
+      wrap.removeEventListener('drop', onDrop, true);
+    };
+  }, [boardSlug, sceneAt]);
   addWidgetRef.current = addWidget;
   // "+ Add" stands at the end of Excalidraw's own toolbar (its island has no slot for one): a
   // node of ours appended to the toolbar's content row, found again whenever Excalidraw redraws it.

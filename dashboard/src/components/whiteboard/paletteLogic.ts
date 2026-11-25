@@ -42,6 +42,9 @@ const T: Record<TileId, Tile> = {
 };
 
 /** The desktop palette: Basics, From this project, Advanced (rapor d1). */
+/** The drag type a board row from the left list carries (its slug): dropped on a board, a Board link card. */
+export const BOARD_DRAG_TYPE = 'application/x-dreamcontext-board';
+
 export const DESKTOP_GROUPS: readonly { group: TileGroup; label: string; tiles: readonly Tile[] }[] = [
   { group: 'basics', label: 'Basics', tiles: [T.note, T.todo, T.image, T.embed, T.board, T.page] },
   { group: 'project', label: 'From this project', tiles: [T.insight, T['lab-card'], T.task] },

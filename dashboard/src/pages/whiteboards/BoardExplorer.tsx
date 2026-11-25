@@ -16,6 +16,7 @@
  * search, its fields and its scroll. The pure half is explorerLogic.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { BOARD_DRAG_TYPE } from '../../components/whiteboard/paletteLogic';
 import { createPortal } from 'react-dom';
 import { useIsMutating } from '@tanstack/react-query';
 import { useI18n } from '../../context/I18nContext';
@@ -569,8 +570,10 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
         data-dragging={drag?.kind === 'board' && drag.slug === b.slug ? '' : undefined}
         draggable={!b.corrupt && !phone}
         onDragStart={(e) => {
-          e.dataTransfer.effectAllowed = 'move';
+          // copyMove: a folder row takes it as a move, the open board as a Board link card (copy).
+          e.dataTransfer.effectAllowed = 'copyMove';
           e.dataTransfer.setData('text/plain', b.name);
+          e.dataTransfer.setData(BOARD_DRAG_TYPE, b.slug);
           setGhost(e, b.name || b.slug, null);
           setMenu(null);
           setDrag({ kind: 'board', slug: b.slug });
