@@ -49,6 +49,7 @@ import { agentTaskById } from '../../migrations/index.js';
 import { migrationEventLine } from './migration-ids.js';
 import { ASK_HIS_KINDS } from '../ask-rules.js';
 import { detectOwnerLanguage, withOwnerLanguage, type OwnerLanguage } from './owner-language.js';
+import { ownerLanguageRule } from './owner-language-rule.js';
 import { isServerTurnText } from '../usage-readers.js';
 import { MAX_LEAN_MCP, MCP_NAME_RE } from './lean-mcp.js';
 import { appendRelayLine, learnedOnRelay, ownerRelayBlock } from './owner-relay.js';
@@ -1451,7 +1452,10 @@ export function superOwnerLanguage(sessionId: string, text: string): OwnerLangua
   if (isServerTurnText(text)) return superKnownLanguage(sessionId);
   const root = superKeyOfSession(sessionId);
   const words = ownerWords(text);
-  const detected = words ? detectOwnerLanguage(words) : null;
+  // His own language rule outranks what a message contains: a pasted English report is never his
+  // language (owner-language-rule.ts).
+  const ruled = root ? ownerLanguageRule(rootOf(keyOf(root))) : null;
+  const detected = ruled ?? (words ? detectOwnerLanguage(words) : null);
   if (!root) return detected;
   const key = keyOf(root);
   if (!detected) return languageOfKey(key);
@@ -1467,6 +1471,8 @@ export function superKnownLanguage(sessionId: string): OwnerLanguage | null {
 /** A super's own language (memory, then its record); a member Super he never wrote to directly
  *  takes main's: its text sits on a stage he reads. */
 function languageOfKey(key: string): OwnerLanguage | null {
+  const ruled = ownerLanguageRule(rootOf(key));
+  if (ruled) return ruled;
   const own = ownerLanguages.get(key) ?? lastStates.get(key)?.ownerLanguage;
   if (own) return own;
   const main = keyOf(rootOf(key));
@@ -1476,7 +1482,7 @@ function languageOfKey(key: string): OwnerLanguage | null {
 function ownerLanguageOf(key: string, state: SuperState): OwnerLanguage | null {
   // Its own memory, then the record this turn was built from, and only then main's.
   const k = keyOf(key);
-  return ownerLanguages.get(k) ?? state.ownerLanguage ?? languageOfKey(k);
+  return ownerLanguageRule(rootOf(k)) ?? ownerLanguages.get(k) ?? state.ownerLanguage ?? languageOfKey(k);
 }
 
 /** The Super Agent escalated a question to the owner in the turn now running (`super queue
