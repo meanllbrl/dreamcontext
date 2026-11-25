@@ -749,7 +749,7 @@ function ensureTrashDir(root: string): string {
   return trash;
 }
 
-async function withBoardLock<T>(root: string, slug: string, fn: () => T): Promise<T> {
+export async function withBoardLock<T>(root: string, slug: string, fn: () => T): Promise<T> {
   const base = ensureWhiteboardsDir(root);
   const lockPath = join(base, '.locks', `${slug}.lock`);
   const held = await acquireFileLockWithin(lockPath, { waitMs: LOCK_WAIT_MS, staleMs: LOCK_STALE_MS });

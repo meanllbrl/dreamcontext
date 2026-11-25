@@ -18,6 +18,7 @@ import {
   setWhiteboardGroup,
 } from '../../lib/whiteboards/store.js';
 import { WhiteboardError, WhiteboardValidationError } from '../../lib/whiteboards/errors.js';
+import { addComment, deleteComment, listComments, replyToComment, setCommentResolved, type BoardComment } from '../../lib/whiteboards/comments.js';
 import { pageExists, widgetBox, widgetElementAt, widgetPayloadFor, widgetRefExists } from '../../lib/whiteboards/widget-add.js';
 import { AGENT_BOARD_ENV, AGENT_SCRATCH_ENV, AGENT_SELF_ENV } from '../../lib/automations/types.js';
 import { agentsOnElements } from '../../lib/whiteboards/agents.js';
@@ -824,6 +825,95 @@ export function registerWhiteboardCommand(program: Command): void {
         return;
       }
       success(`Renamed ${chalk.dim(slug)} → ${chalk.bold(renamed.name)}`);
+    }));
+
+  // --- comments ---
+  const comments = wb.command('comments').alias('comment')
+    .description('The comments on a board (pins with a thread, open or resolved), stored beside it in <slug>.comments.json');
+
+  const numbered = (list: BoardComment[]) => list.map((c, i) => ({ n: i + 1, ...c }));
+  const printComment = (c: BoardComment & { n: number }) => {
+    const state = c.resolvedAt ? chalk.green('resolved') : chalk.yellow('open');
+    const on = c.elementId ? ` on ${c.elementId}` : ` at ${Math.round(c.x)},${Math.round(c.y)}`;
+    console.log(`  ${chalk.bold(`#${c.n}`)} ${chalk.dim(c.id)} ${state}${chalk.dim(on)}  ${chalk.bold(c.author)} ${chalk.dim(c.at)}`);
+    console.log(`     ${c.text.replace(/\n/g, '\n     ')}`);
+    for (const r of c.replies) console.log(`     ${chalk.dim('↳')} ${chalk.bold(r.author)} ${chalk.dim(r.at)}: ${r.text.replace(/\n/g, '\n       ')}`);
+  };
+  /** A comment named by its id or its pin number (#2 or 2). */
+  const commentId = (root: string, slug: string, ref: string): string => {
+    const m = /^#?(\d+)$/.exec(ref);
+    if (!m) return ref;
+    const c = listComments(root, slug)[Number(m[1]) - 1];
+    if (!c) throw new WhiteboardValidationError(`this board has no comment #${m[1]}`);
+    return c.id;
+  };
+
+  comments.command('list <slug>', { isDefault: true })
+    .description('List a board\'s comments, numbered like their pins (open ones; --all adds the resolved)')
+    .option('--all', 'Show resolved comments too')
+    .option('--json', 'Machine-readable output')
+    .action(run((slug: string, opts: { all?: boolean; json?: boolean }) => {
+      assertBoardInScope(slug);
+      const rows = numbered(listComments(ensureContextRoot(), slug)).filter((c) => opts.all || !c.resolvedAt);
+      if (opts.json) { console.log(JSON.stringify(rows, null, 2)); return; }
+      if (rows.length === 0) { info(opts.all ? 'No comments on this board.' : 'No open comments on this board.'); return; }
+      for (const c of rows) printComment(c);
+    }));
+
+  comments.command('add <slug> <text>')
+    .description('Leave a comment on an element (--element) or at a place on the board (--x and --y)')
+    .option('-e, --element <id>', 'The element the pin rides on (it follows the element when it moves)')
+    .option('--x <n>', 'Board x of the pin')
+    .option('--y <n>', 'Board y of the pin')
+    .option('--as <name>', 'The name shown on the comment', 'Claude')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (slug: string, text: string, opts: { element?: string; x?: string; y?: string; as: string; json?: boolean }) => {
+      assertBoardInScope(slug);
+      if (!opts.element && (opts.x === undefined || opts.y === undefined)) throw new WhiteboardValidationError('give --element <id>, or --x and --y');
+      const c = await addComment(ensureContextRoot(), slug, {
+        text,
+        elementId: opts.element,
+        x: opts.x === undefined ? undefined : Number(opts.x),
+        y: opts.y === undefined ? undefined : Number(opts.y),
+        author: opts.as,
+        by: 'agent',
+      });
+      if (opts.json) { console.log(JSON.stringify(c, null, 2)); return; }
+      success(`Comment ${chalk.dim(c.id)} left on ${chalk.bold(slug)}`);
+    }));
+
+  comments.command('reply <slug> <comment> <text>')
+    .description('Reply in a comment\'s thread (the comment by id or pin number)')
+    .option('--as <name>', 'The name shown on the reply', 'Claude')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (slug: string, ref: string, text: string, opts: { as: string; json?: boolean }) => {
+      assertBoardInScope(slug);
+      const root = ensureContextRoot();
+      const c = await replyToComment(root, slug, commentId(root, slug, ref), { text, author: opts.as, by: 'agent' });
+      if (opts.json) { console.log(JSON.stringify(c, null, 2)); return; }
+      success(`Replied on ${chalk.dim(c.id)}`);
+    }));
+
+  comments.command('resolve <slug> <comment>')
+    .description('Mark a comment resolved (--reopen brings it back)')
+    .option('--reopen', 'Reopen a resolved comment')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (slug: string, ref: string, opts: { reopen?: boolean; json?: boolean }) => {
+      assertBoardInScope(slug);
+      const root = ensureContextRoot();
+      const c = await setCommentResolved(root, slug, commentId(root, slug, ref), !opts.reopen);
+      if (opts.json) { console.log(JSON.stringify(c, null, 2)); return; }
+      success(`${chalk.dim(c.id)} is ${opts.reopen ? 'open again' : 'resolved'}`);
+    }));
+
+  comments.command('delete <slug> <comment>')
+    .description('Delete a comment and its thread')
+    .action(run(async (slug: string, ref: string) => {
+      assertBoardInScope(slug);
+      const root = ensureContextRoot();
+      const id = commentId(root, slug, ref);
+      await deleteComment(root, slug, id);
+      success(`Deleted ${chalk.dim(id)}`);
     }));
 
   // --- group ---

@@ -656,6 +656,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'PUT /api/whiteboards/groups/order': allow(PROJECT_WRITE),
   'POST /api/whiteboards/groups/empty': allow(PROJECT_WRITE),
   'GET /api/whiteboards/:slug/rev': allow(READ),
+  'GET /api/whiteboards/:slug/comments': allow(READ),
+  'POST /api/whiteboards/:slug/comments': allow(PROJECT_WRITE),
+  'POST /api/whiteboards/:slug/comments/:id': allow(PROJECT_WRITE),
   // The quick edit (plan tahta-hizli-duzenle D14): the signed-in phone already runs bypass chats
   // on this Mac, so starting one adds no capability; an app is refused by deniedForEveryone.
   'GET /api/whiteboards/quick-edit/status': allow(READ),
