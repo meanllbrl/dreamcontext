@@ -14,7 +14,8 @@ import {
   MAX_DRAFT_TEXT, MAX_DRAFT_QUOTE, MAX_DRAFT_CHIPS, MAX_DRAFT_CONVERSATIONS, DRAFTS_BUDGET_BYTES, restoreDraftBody,
 } from '../../dashboard/src/components/sleepy/chat/composerDrafts.js';
 import type { Attachment } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
-import { parseRefTokens, refToken, refTokenId } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
+import { parseRefTokens, reconcileRefs, refToken, refTokenId } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
+import { composeOutgoing } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 import * as server from '../../src/server/routes/agent-sessions.js';
 
 const V = 'proj-a';
@@ -25,7 +26,7 @@ const box = (text: string, attachments: Attachment[] = [], quote: string | null 
 beforeEach(() => __resetDraftsForTests());
 
 describe('persistDraft — one slot per conversation, mirroring the box', () => {
-  it('keeps text, sendable chips and the quote, never an object URL', () => {
+  it('keeps text, sendable chips, not-attached pictures and the quote, never an object URL', () => {
     const chips: Attachment[] = [
       { id: 'a1', kind: 'image', name: 'shot.png', url: 'blob:x', path: '/tmp/shot.png' },
       { id: 'a2', kind: 'file', name: 'a.ts', path: '/p/a.ts' },
@@ -35,7 +36,11 @@ describe('persistDraft — one slot per conversation, mirroring the box', () => 
     expect(persistDraft(V, U1, box('when it finishes: rerun the tests', chips, 'earlier answer'), 7)).toBe('kept');
     expect(readDraft(V, U1)).toEqual({
       text: 'when it finishes: rerun the tests',
-      chips: [{ kind: 'image', name: 'shot.png', path: '/tmp/shot.png' }, { kind: 'file', name: 'a.ts', path: '/p/a.ts' }],
+      chips: [
+        { kind: 'image', name: 'shot.png', path: '/tmp/shot.png' }, { kind: 'file', name: 'a.ts', path: '/p/a.ts' },
+        // Never left out: a picture whose bytes did not reach disk comes back saying so.
+        { kind: 'image', name: 'up.png', failed: true }, { kind: 'image', name: 'bad.png', failed: true },
+      ],
       quote: 'earlier answer',
       savedAt: 7,
     });
@@ -220,4 +225,29 @@ describe('inline chips survive a restart (taslak-mesaj on top of the inline-chip
     expect(back.attachments.map((a) => a.id)).not.toContain('a1');
     expect(back.text.replace(/[^\u0020-\u007e]/g, '')).toContain('look');
   });
+});
+
+// Owner report 2026-11-24 (Super chat): two dropped screenshots reached the Super as the words
+// "🖼 Screenshot 2026-11-24 a…" with no path. Their bytes never reached the drop folder, so the
+// chips had no path; the kept draft left them out, and once the box was put back the composer's
+// reconcile turned each orphaned token into its glyph and name, which then went out as text.
+describe('a picture that has not reached disk never turns into words (resim-ulasmadi)', () => {
+  const NAME = 'Screenshot 2026-11-24 at 00.25.13.png';
+  for (const state of ['uploading', 'failed'] as const) {
+    it(`a ${state} picture chip survives a restore as a not-attached chip, never as "🖼 name" text`, () => {
+      const pic: Attachment = { id: 'a7', kind: 'image', name: NAME, inline: true, ...(state === 'uploading' ? { uploading: true } : { failed: true }) };
+      const text = `${refToken(pic)} bu side panel'de divider fazla`;
+      expect(persistDraft(V, U1, box(text, [pic]), 1)).toBe('kept');
+      const saved = readDraft(V, U1)!;
+      // The roster round trip keeps it too.
+      expect(server.coerceDraft(JSON.parse(JSON.stringify(saved)))!.chips).toEqual(saved.chips);
+      const back = restoreDraftBody(saved);
+      const r = reconcileRefs(back.text, back.attachments);
+      expect(r.draft).not.toContain('🖼');
+      expect(r.keep.map((a) => [a.kind, a.failed, a.path])).toEqual([['image', true, undefined]]);
+      // The send never carries the picture's name as his words.
+      const out = composeOutgoing(r.draft, back.attachments, null, (p) => p, { superView: true });
+      expect(out.message).not.toContain('Screenshot');
+    });
+  }
 });
