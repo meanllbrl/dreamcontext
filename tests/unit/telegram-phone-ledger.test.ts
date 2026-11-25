@@ -145,6 +145,19 @@ describe('the ledger outlives the process', () => {
     expect(PhoneLedger.forDir(dir, home, clock).unitOfMessage(CHAT, 41)).toBeNull();
   });
 
+  it("a job's folded lines outlive a restart and a later note of its messages (review r2)", () => {
+    const a = PhoneLedger.forDir(dir, home, clock);
+    a.setUnitState(CHAT, 'status:job-1', { notes: ['yok'] });
+    expect(a.unitState(CHAT, 'status:job-1')).toBeNull();
+    a.noteUnit(CHAT, 'status:job-1', 'status', [50]);
+    a.setUnitState(CHAT, 'status:job-1', { notes: ['B hazır.', 'C yeniden.'] });
+    a.noteUnit(CHAT, 'status:job-1', 'status', [51]);
+    const b = PhoneLedger.forDir(dir, home, clock);
+    expect(b.unitState(CHAT, 'status:job-1')).toEqual({ notes: ['B hazır.', 'C yeniden.'] });
+    b.setUnitState(CHAT, 'status:job-1', { notes: [] });
+    expect(PhoneLedger.forDir(dir, home, clock).unitState(CHAT, 'status:job-1')).toEqual({ notes: [] });
+  });
+
   it('a once-a-day line goes once a day, restart or not; a failed send gives it back', () => {
     const a = PhoneLedger.forDir(dir, home, clock);
     expect(a.once(CHAT, 'notice:x', 24 * 3600_000)).toBe(true);

@@ -35,7 +35,9 @@ export const LEDGER_FILE = 'defter.json';
 export type UnitKind = 'question' | 'status' | 'prompt' | 'answer';
 
 interface FileEntry { m: number; at: number }
-interface UnitEntry { kind: UnitKind; m: number[]; at: number }
+/** A unit's messages, and for a job's status the event lines folded into it (`n`), so a restart
+ *  does not forget them. */
+interface UnitEntry { kind: UnitKind; m: number[]; at: number; n?: string[] }
 interface ChatBook {
   last: number;
   files: Record<string, FileEntry>;
@@ -60,7 +62,10 @@ function bookOf(v: unknown): ChatBook {
     for (const [k, e] of Object.entries(v.units)) {
       if (!isObj(e) || typeof e.kind !== 'string' || !KINDS.has(e.kind) || !Array.isArray(e.m) || typeof e.at !== 'number') continue;
       const m = e.m.filter(isId);
-      if (m.length) b.units[k] = { kind: e.kind as UnitKind, m, at: e.at };
+      if (!m.length) continue;
+      const u: UnitEntry = { kind: e.kind as UnitKind, m, at: e.at };
+      if (Array.isArray(e.n)) { const n = e.n.filter((x): x is string => typeof x === 'string'); if (n.length) u.n = n; }
+      b.units[k] = u;
     }
   }
   if (isObj(v.once)) for (const [k, at] of Object.entries(v.once)) if (typeof at === 'number') b.once[k] = at;
@@ -171,7 +176,23 @@ export class PhoneLedger {
     if (!ids.length) return;
     const b = this.chat(chatId);
     const had = b.units[unit];
-    b.units[unit] = { kind, m: [...new Set([...(had?.kind === kind ? had.m : []), ...ids])], at: this.now() };
+    const same = had?.kind === kind ? had : undefined;
+    b.units[unit] = { kind, m: [...new Set([...(same?.m ?? []), ...ids])], at: this.now(), ...(same?.n ? { n: same.n } : {}) };
+    this.save();
+  }
+
+  /** A unit's own state (a job's status: its folded event lines). */
+  unitState(chatId: number, unit: string): { notes: string[] } | null {
+    const e = this.chat(chatId).units[unit];
+    return e ? { notes: [...(e.n ?? [])] } : null;
+  }
+
+  /** Writes a unit's own state; a unit with no messages yet has none. */
+  setUnitState(chatId: number, unit: string, s: { notes: readonly string[] }): void {
+    const e = this.chat(chatId).units[unit];
+    if (!e) return;
+    const n = s.notes.filter((x) => typeof x === 'string');
+    if (n.length) e.n = [...n]; else delete e.n;
     this.save();
   }
 

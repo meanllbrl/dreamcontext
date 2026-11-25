@@ -208,7 +208,12 @@ function remember(itemId: string, copy: Copy, item?: SuperQueueItem): void {
   copy.kind ??= kindOf.get(itemId);
   copy.sentAt ??= Date.now();
   copies.set(itemId, item && oneAtATime(item) ? { ...copy, turn: true } : copy);
-  while (copies.size > COPIES_CAP) copies.delete(copies.keys().next().value as string);
+  while (copies.size > COPIES_CAP) {
+    const old = copies.keys().next().value as string;
+    const gone = copies.get(old);
+    copies.delete(old);
+    if (gone?.pinned) void gone.ab.transport.call('unpinChatMessage', { chat_id: gone.ab.binding.chatId, message_id: gone.pinned }).catch(() => undefined);
+  }
   save(copy.ab.contextRoot);
   // A question's messages are its unit in the phone ledger: a reply to one finds it after a restart.
   if (isQuestionKind(copy.kind)) copy.ab.transport.ledger?.noteUnit(copy.ab.binding.chatId, unitOf(itemId), 'question', copy.messages.map((m) => m.messageId));

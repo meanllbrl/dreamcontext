@@ -453,16 +453,27 @@ describe("a job's status message outlives a restart and takes its events (owner 
     await vi.waitFor(() => expect(hub.active.size).toBe(1), { timeout: 5000 });
   }
   const block = (h: reg.ChatHandle, info: string, now: string) => assistant(h, `\`\`\`dream-status ${info}\nRapor işi\n${now}\n\`\`\``);
+  /** The message id of the status message showing `title`, once it went. */
+  async function statusId(title: string): Promise<number> {
+    let id = 0;
+    await vi.waitFor(() => {
+      const c = tg.sent('sendMessage').find((x) => String(x.params.text).includes(title));
+      expect(c).toBeTruthy();
+      id = (c!.result as { message_id: number }).message_id;
+    }, { timeout: 5000 });
+    return id;
+  }
 
-  it('pinned while it runs, unpinned when done', async () => {
+  it('never pinned: only a question is pinned (owner 2026-11-26, "durum iğnesini çıkar")', async () => {
     await start();
     const { h } = await hisMessage('işi başlat');
     block(h, 'rapor', 'Veri okunuyor');
-    await vi.waitFor(() => expect(tg.sent('pinChatMessage')).toHaveLength(1), { timeout: 5000 });
-    const mid = tg.sent('pinChatMessage')[0].params.message_id;
-    expect(tg.sent('pinChatMessage')[0].params.disable_notification).toBe(true);
+    const mid = await statusId('Rapor işi');
     block(h, 'rapor done', 'Bitti');
-    await vi.waitFor(() => expect(tg.sent('unpinChatMessage').map((c) => c.params.message_id)).toEqual([mid]), { timeout: 5000 });
+    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => c.params.message_id === mid && String(c.params.text).includes('Bitti'))).toBe(true), { timeout: 5000 });
+    await quiet();
+    expect(tg.sent('pinChatMessage')).toHaveLength(0);
+    expect(tg.sent('unpinChatMessage')).toHaveLength(0);
   });
 
   it('after a restart the next block of the same job edits its old message, never a second one', async () => {
@@ -485,8 +496,7 @@ describe("a job's status message outlives a restart and takes its events (owner 
     await start();
     const { h } = await hisMessage('işi başlat');
     block(h, 'rapor', 'Veri okunuyor');
-    await vi.waitFor(() => expect(tg.sent('pinChatMessage')).toHaveLength(1), { timeout: 5000 });
-    const mid = tg.sent('pinChatMessage')[0].params.message_id;
+    const mid = await statusId('Rapor işi');
     result(h);
     await quiet();
     writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerBatches: ['b1'] }));
@@ -494,7 +504,10 @@ describe("a job's status message outlives a restart and takes its events (owner 
     await readSuperState(root);
     const n = tg.sent().length;
     const mark = { event: true, batch: 'b1' };
-    expect(await hub.onAssistantText(SID, 'B hazır, C yeniden başladı.', { turns: [], inputs: undefined, mark })).toBe(true);
+    // A line between tool calls is not the turn's last word: never folded (review r1).
+    expect(await hub.onAssistantText(SID, 'B hazır, C yeniden başladı.', { turns: [], inputs: undefined, mark })).toBe(false);
+    expect(tg.sent('editMessageText').some((c) => String(c.params.text).includes('B hazır'))).toBe(false);
+    expect(await hub.onAssistantText(SID, 'B hazır, C yeniden başladı.', { turns: [], inputs: undefined, mark, tail: true })).toBe(true);
     expect(tg.sent().length).toBe(n);
     const edit = tg.sent('editMessageText').at(-1)!;
     expect(edit.params.message_id).toBe(mid);
@@ -505,6 +518,68 @@ describe("a job's status message outlives a restart and takes its events (owner 
     const long = `**Rapor bitti.** ${'Üç bölüm yazıldı, her biri kaynaklarıyla birlikte, sayılar kontrol edildi. '.repeat(5)}`;
     await hub.onAssistantText(SID, long, { turns: [], inputs: undefined, mark });
     await vi.waitFor(() => expect(tg.texts().some((t) => t.includes('Rapor bitti.'))).toBe(true), { timeout: 5000 });
+  });
+
+  /** A server event turn of the Super whose batch is the owner's (it is not folded away). */
+  async function eventTurn(): Promise<{ event: true; batch: string }> {
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerBatches: ['b1'] }));
+    resetSuperIndex();
+    await readSuperState(root);
+    return { event: true, batch: 'b1' };
+  }
+  const blockOf = (h: reg.ChatHandle, info: string, title: string, now: string) => assistant(h, `\`\`\`dream-status ${info}\n${title}\n${now}\n\`\`\``);
+
+  it('every folded event line stays on the status message, its next block too (review r1)', async () => {
+    await start();
+    const { h } = await hisMessage('işi başlat');
+    block(h, 'rapor', 'Veri okunuyor');
+    const mid = await statusId('Rapor işi');
+    result(h);
+    await quiet();
+    const mark = await eventTurn();
+    expect(await hub.onAssistantText(SID, 'B hazır.', { turns: [], inputs: undefined, mark, tail: true })).toBe(true);
+    expect(await hub.onAssistantText(SID, 'C yeniden başladı.', { turns: [], inputs: undefined, mark, tail: true })).toBe(true);
+    block(h, 'rapor', 'Yazılıyor');
+    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => String(c.params.text).includes('Yazılıyor'))).toBe(true), { timeout: 5000 });
+    const last = String(tg.sent('editMessageText').filter((c) => c.params.message_id === mid).at(-1)!.params.text);
+    expect(last).toContain('B hazır.');
+    expect(last).toContain('C yeniden başladı.');
+  });
+
+  it('with two running jobs a line folds only into the job it names; one naming neither goes as a message (review r1)', async () => {
+    await start();
+    const { h } = await hisMessage('işleri başlat');
+    blockOf(h, 'rapor', 'Rapor işi', 'Veri okunuyor');
+    blockOf(h, 'tasarim', 'Tasarım işi', 'Çiziliyor');
+    const ra = await statusId('Rapor işi');
+    const ta = await statusId('Tasarım işi');
+    result(h);
+    await quiet();
+    const mark = await eventTurn();
+    expect(await hub.onAssistantText(SID, 'Tasarım işi ikinci ekrana geçti.', { turns: [], inputs: undefined, mark, tail: true })).toBe(true);
+    const edits = tg.sent('editMessageText').filter((c) => String(c.params.text).includes('ikinci ekrana'));
+    expect(edits.map((c) => c.params.message_id)).toEqual([ta]);
+    expect(tg.sent('editMessageText').some((c) => c.params.message_id === ra && String(c.params.text).includes('ikinci ekrana'))).toBe(false);
+    await hub.onAssistantText(SID, 'Bir şey daha hazır.', { turns: [], inputs: undefined, mark, tail: true });
+    expect(tg.sent('editMessageText').some((c) => String(c.params.text).includes('Bir şey daha'))).toBe(false);
+  });
+
+
+
+  it('event lines folded before a restart are still on the status message after its next block (review r2)', async () => {
+    await start();
+    const { h } = await hisMessage('işi başlat');
+    block(h, 'rapor', 'Veri okunuyor');
+    const mid = await statusId('Rapor işi');
+    result(h);
+    await quiet();
+    const mark = await eventTurn();
+    expect(await hub.onAssistantText(SID, 'B hazır.', { turns: [], inputs: undefined, mark, tail: true })).toBe(true);
+    await restart();
+    block(h, 'rapor', 'Yazılıyor');
+    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => c.params.message_id === mid && String(c.params.text).includes('Yazılıyor'))).toBe(true), { timeout: 5000 });
+    const last = String(tg.sent('editMessageText').filter((c) => c.params.message_id === mid).at(-1)!.params.text);
+    expect(last).toContain('B hazır.');
   });
 
   it('a notice said today is not said again after a restart', async () => {

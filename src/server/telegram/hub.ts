@@ -321,10 +321,24 @@ export const EVENT_LINE_MAX = 200;
 /** A status message touched within this long takes an event line. */
 export const EVENT_FOLD_MS = 12 * 60 * 60 * 1000;
 
-/** What a job's status message shows: its block, then the newest event line folded into it. */
-function statusWant(e: { lines: readonly string[]; done: boolean; note?: string }): string {
+/** The event lines a status message shows under its block fit in this many characters (the
+ *  newest first in, an older one leaves when they no longer fit). */
+export const EVENT_NOTES_MAX_CHARS = 1200;
+
+/** What a job's status message shows: its block, then the event lines folded into it, oldest
+ *  first. A line the block itself now says is not repeated under it. */
+function statusWant(e: { lines: readonly string[]; done: boolean; notes: string[] }): string {
   const html = jobStatusHtml(e.lines, e.done);
-  return e.note ? `${html}\n<i>${escapeHtml(e.note.slice(0, EVENT_LINE_MAX))}</i>` : html;
+  const said = new Set(e.lines.map((l) => l.replace(/\s+/g, ' ').trim().toLowerCase()));
+  const shown: string[] = [];
+  let room = EVENT_NOTES_MAX_CHARS;
+  for (const n of [...e.notes].reverse()) {
+    if (said.has(n.toLowerCase())) continue;
+    if (n.length > room) break;
+    room -= n.length;
+    shown.unshift(n);
+  }
+  return shown.length ? `${html}\n${shown.map((n) => `<i>${escapeHtml(n)}</i>`).join('\n')}` : html;
 }
 
 export interface SuperTurnSpan { startedAt: number; before: number }
@@ -382,9 +396,10 @@ export class TelegramHub implements TelegramHubApi {
    *  one message). `interim` = a tool call came after it. Memory only. */
   private held = new Map<string, { text: string; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark: SuperTurnMark; turn: number; cards: number; ask: { landed: boolean; inTurn?: boolean } | undefined; interim: boolean; timer: ReturnType<typeof setTimeout> | null }>();
   /** `${binding}:${job id}` → that job's one status message (telegram-sade). Memory only. */
-  /** Per `${binding}:${job id}`: a job's ONE status message. `lines`/`done` are its block, `note`
-   *  the newest event line folded into it (`foldEvent`), `pinned` while it runs. */
-  private statusMsgs = new Map<string, { messageId?: number; shown: string; want: string; at: number; lines: string[]; done: boolean; note?: string; pinned?: number }>();
+  /** Per `${binding}:${job id}`: a job's ONE status message. `lines`/`done` are its block, `notes`
+   *  the event lines folded into it (`foldEvent`), kept in its phone-ledger unit too (`keepStatus`):
+   *  a restart does not forget them. Never pinned (owner 2026-11-26: only a question is pinned). */
+  private statusMsgs = new Map<string, { messageId?: number; shown: string; want: string; at: number; lines: string[]; done: boolean; notes: string[] }>();
   /** Per status message: its draws, one at a time (`drawStatus`). */
   private statusChains = new Map<string, Promise<boolean>>();
   /** Per bot: the agenda pin's look in progress (`refreshPin` runs one at a time). */
@@ -2145,17 +2160,26 @@ export class TelegramHub implements TelegramHubApi {
     if (!ab || !this.serving(ab)) return false;
     const key = `${ab.key}:${b.id}`;
     const had = this.statusMsgs.get(key);
-    if (had) { had.lines = b.lines; had.done = b.done; had.note = undefined; had.want = statusWant(had); had.at = this.now(); }
+    if (had) { had.lines = b.lines; had.done = b.done; had.want = statusWant(had); had.at = this.now(); }
     else {
       // Its message from before a restart (phone ledger): edited, never a second one.
       const kept = this.ledgerOf(ab).unit(ab.binding.chatId, `status:${b.id}`)?.messageIds.at(-1);
       if (kept === undefined && !(this.onTelegram(ab) || this.telegramTurnOf(sessionId) || this.deps.handsfree?.streamsTo(ab.scope, ab.target))) return false;
-      const e = { shown: '', want: '', at: this.now(), lines: b.lines, done: b.done, ...(kept !== undefined ? { messageId: kept } : {}) };
+      const st = kept !== undefined ? this.ledgerOf(ab).unitState(ab.binding.chatId, `status:${b.id}`) : null;
+      const e = { shown: '', want: '', at: this.now(), lines: b.lines, done: b.done, notes: st?.notes ?? [], ...(kept !== undefined ? { messageId: kept } : {}) };
       e.want = statusWant(e);
       this.statusMsgs.set(key, e);
     }
-    for (const [k, v] of this.statusMsgs) if (this.now() - v.at > NOTICE_ONCE_MS) this.statusMsgs.delete(k);
+    for (const [k, v] of [...this.statusMsgs]) if (k.startsWith(`${ab.key}:`) && this.now() - v.at > NOTICE_ONCE_MS) this.statusMsgs.delete(k);
     return this.drawStatus(ab, key);
+  }
+
+  /** A status message's notes written to its phone-ledger unit (after a restart the next block
+   *  draws the same lines). */
+  private keepStatus(ab: ActiveBinding, key: string): void {
+    const e = this.statusMsgs.get(key);
+    if (!e) return;
+    this.ledgerOf(ab).setUnitState(ab.binding.chatId, `status:${key.slice(ab.key.length + 1)}`, { notes: e.notes });
   }
 
   /**
@@ -2163,23 +2187,34 @@ export class TelegramHub implements TelegramHubApi {
    * C yeniden, B hazır, B kapandı" came as eight bubbles): a short line of a server event turn,
    * with no Telegram message of his in flight, updates that status message in place (its last
    * line) instead of a new bubble. Never a result: a long text, a picture, a block or a question
-   * goes as a message. True when it was folded (the status message shows it now).
+   * goes as a message. Called only with the turn's last word that passed the same checks as a
+   * message (the language gate, never an interim line between tool calls), redacted like one.
+   * Its job: the one running job of this bot, or with several the one the line names (its id or
+   * its first line); a line tied to no job goes as a message. Every folded line stays on the
+   * status message, its later blocks too. True when it was folded (the status message shows it).
    */
-  private async foldEvent(ab: ActiveBinding, sessionId: string, text: string, turns: readonly TgTurn[], mark: SuperTurnMark): Promise<boolean> {
+  private async foldEvent(ab: ActiveBinding, text: string, turns: readonly TgTurn[], mark: SuperTurnMark, held: (part: string) => boolean): Promise<boolean> {
     if (turns.length || !mark.event) return false;
-    const line = stripReplyMarks(text).replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
-    if (!line || line.length >= EVENT_LINE_MAX || /!\[|```|~~~|\]\(/.test(text)) return false;
-    // The job of this bot whose status moved last and is still running.
-    let key: string | null = null;
-    let at = -1;
-    for (const [k, v] of this.statusMsgs) {
-      if (!k.startsWith(`${ab.key}:`) || v.done || v.messageId === undefined || this.now() - v.at > EVENT_FOLD_MS) continue;
-      if (v.at > at) { at = v.at; key = k; }
-    }
-    if (!key) return false;
-    const e = this.statusMsgs.get(key)!;
-    e.note = line;
+    const line = redactSecrets(stripReplyMarks(text)).replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
+    if (!line || line.length >= EVENT_LINE_MAX || /!\[|```|~~~|\]\(/.test(text) || held(line)) return false;
+    const running = [...this.statusMsgs].filter(([k, v]) => k.startsWith(`${ab.key}:`) && !v.done && v.messageId !== undefined && this.now() - v.at <= EVENT_FOLD_MS);
+    const low = line.toLowerCase();
+    const named = (k: string, v: { lines: string[] }): boolean => {
+      const id = k.slice(ab.key.length + 1).toLowerCase();
+      const title = (v.lines[0] ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+      return (id.length >= 2 && low.includes(id)) || (title.length >= 3 && low.includes(title));
+    };
+    const tied = running.length === 1 ? running : running.filter(([k, v]) => named(k, v));
+    if (tied.length !== 1) return false;
+    const [key, e] = tied[0];
+    e.notes.push(line);
+    // Only the lines it can show are kept (characters, never a count).
+    let room = EVENT_NOTES_MAX_CHARS;
+    let from = e.notes.length;
+    while (from > 0 && e.notes[from - 1].length <= room) { room -= e.notes[from - 1].length; from--; }
+    e.notes = e.notes.slice(from);
     e.want = statusWant(e);
+    this.keepStatus(ab, key);
     return this.drawStatus(ab, key);
   }
 
@@ -2214,18 +2249,11 @@ export class TelegramHub implements TelegramHubApi {
         now.messageId = sent.message_id; now.shown = target;
         // Its message is the job's unit in the phone ledger: after a restart the next block edits it.
         this.ledgerOf(ab).noteUnit(ab.binding.chatId, `status:${key.slice(ab.key.length + 1)}`, 'status', [sent.message_id]);
+        if (now.notes.length) this.keepStatus(ab, key);
       }
       return false;
     };
-    // While the job runs its status is pinned (the bar shows where it is); done, it leaves the bar.
-    const pin = async (shown: boolean): Promise<boolean> => {
-      const e = this.statusMsgs.get(key);
-      if (!shown || !e || e.messageId === undefined) return shown;
-      if (!e.done && e.pinned !== e.messageId && await this.pinQuestion(ab, e.messageId)) e.pinned = e.messageId;
-      if (e.done && e.pinned !== undefined) { await this.unpinQuestion(ab, e.pinned); e.pinned = undefined; }
-      return shown;
-    };
-    const next = (this.statusChains.get(key) ?? Promise.resolve(false)).then(run, run).then(pin).catch(() => false);
+    const next = (this.statusChains.get(key) ?? Promise.resolve(false)).then(run, run).catch(() => false);
     this.statusChains.set(key, next);
     void next.then(() => { if (this.statusChains.get(key) === next) this.statusChains.delete(key); });
     return next;
@@ -2367,8 +2395,6 @@ export class TelegramHub implements TelegramHubApi {
         throw e;
       }
     }
-    // A short event line about a running job updates its status message, never a new bubble.
-    if (await this.foldEvent(ab, sessionId, text, turns, mark)) return true;
     const sections = splitReplySections(text);
     // A short text with no reply mark is the Super talking to itself between tool calls ("No rm in
     // the command ... Allowing.", Doc's report finding 5) until the turn proves it the last word:
@@ -2377,6 +2403,8 @@ export class TelegramHub implements TelegramHubApi {
       if (text.trim()) this.tails.set(sessionId, { text, turns, inputs, mark, turn, cards });
       return false;
     }
+    // A short event line about a running job updates its status message, never a new bubble.
+    if (await this.foldEvent(ab, text, turns, mark, hold)) return true;
     // On Telegram, every owner-facing section goes, whatever ref it opens with (a job's result
     // under a Mac ref, an owed answer), and they go TOGETHER as one message (Doc 2026-11-21: 913
     // bubbles came within 3 s of the one before), a reply to the first message they answer.
