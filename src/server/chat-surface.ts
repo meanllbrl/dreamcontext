@@ -35,6 +35,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AppUpdateOrigin } from '../lib/apps/assistant.js';
 import { ASK_RULES_SHORT } from '../lib/ask-rules.js';
+import { LEARN_CORE, LEARN_CORE_SHORT, LEARN_WHEN } from '../lib/learn-instruction.js';
 
 /**
  * Kept in lockstep with what the transcript actually renders:
@@ -287,7 +288,7 @@ No \`dreamcontext window\` (a card, the Assistant): answer a plan request in pro
  *  citation. In the app's chat the receipt is its card (the `learned` view reads the record). */
 const BRIEFING_LEARN = `## His rules: \`dreamcontext learn\`
 
-He states a rule that outlives this job (always, never, from now on, or a correction of a habit you repeat), "remember" said or not: run \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\` in that turn. An instruction for the job at hand ("you do it", "use X here") is no rule: do it, never record it. Unsure: do not record. \`me\` only for how to work with him in general (every project on this Mac); a word about one product or project is \`project\`; \`member\` a member's own job. When it names a rule it already has, answer by id: \`--same <id>\`, \`--replaces <id>\` or \`--new\`. Never stricter than his words. Then paste its receipt card, the id from its LEARNED line; the card shows his words and his Undo:
+${LEARN_WHEN}: run \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\` in that turn. ${LEARN_CORE} \`me\` only for how to work with him in general (every project on this Mac); a word about one product or project is \`project\`; \`member\` a member's own job. When it refuses a near-twin, answer by id the same way (\`--new\` only for a different rule). Never stricter than his words. Then paste its receipt card, the id from its LEARNED line; the card shows his words and his Undo:
 
 \`\`\`dream-view
 {"type":"learned","id":"k7m2q6xw4b"}
@@ -403,7 +404,7 @@ When you do ask: the user reaches your AskUserQuestion card from a notification,
 
 ## Rules, tools, scripts
 
-- He states a rule that outlives this job (always, never, from now on, a correction of a repeated habit): \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\` (\`--same <id>\` or \`--replaces <id>\` for one it has), never stricter than his words, then paste its \`{"type":"learned","id":"k7m2q6xw4b"}\` receipt (the id from its LEARNED line). An instruction for the job at hand is no rule; unsure: do not record. \`me\` only for how to work with him in general. Never write his rules into Claude's or Codex's own memory files.
+- ${LEARN_WHEN}: \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\`, never stricter than his words, then paste its \`{"type":"learned","id":"k7m2q6xw4b"}\` receipt. ${LEARN_CORE_SHORT} \`me\` only for how to work with him in general. Never write his rules into Claude's or Codex's own memory files.
 - Schedules go to \`dreamcontext automations\`, lasting work to \`dreamcontext tasks\`, facts to the brain. \`dreamcontext window\` drives this chat surface only on the user's word.
 ${BRIEFING_SHELL.replace('## Scripts\n\n', '- ')}
 - A \`<voice-take ref=…>\` message that reads as nonsense: \`dreamcontext voice retry <ref>\` once, act only on sensible text, quoting it in one line before anything irreversible. A \`[Picture N: <path>]\` line: open each path, answer each picture by its number.

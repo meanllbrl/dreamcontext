@@ -82,6 +82,7 @@ import {
   type AtTag,
   type RuleBy,
   type RuleEdit,
+  judgeHeld,
   type RuleEvent,
   type RuleQuote,
   type RuleRecord,
@@ -93,6 +94,7 @@ import {
   type StoreRef,
 } from '../../lib/rules-store.js';
 import { redactSecrets } from '../../lib/telegram/format.js';
+import { judgeRule, learnJudgeEnabled, type JudgeInput, type JudgeOutcome, type RuleVerdict } from '../../lib/learn-judge.js';
 import { inspectSleepLock, type SleepState } from '../../lib/sleep-consolidation.js';
 import { realPath } from '../../lib/real-path.js';
 
@@ -132,6 +134,8 @@ export interface LearnFlags {
   member?: string;
   by?: string;
   when?: string;
+  /** Set by {@link learnJudged}, never a command flag: the judge found it gray, so it waits for his word. */
+  proposedWhy?: string;
 }
 
 /** A near-twin: this share of the smaller rule's content terms, and at least two terms, in common. */
@@ -209,8 +213,10 @@ export function ownerLine(v: RuleView, replacedHeadline?: string, memberTitle?: 
       const where = v.scope === 'me' ? 'senin tercihlerin, her projede'
         : v.scope === 'member' ? `${memberTitle || v.member || 'üye'}'nın kuralı, her projede`
           : 'bu projenin kuralları';
-      if (v.scope === 'member') return `Kaydedildi: "${v.headline}" · ${where}${replacedHeadline ? ` · eskisi saklandı: "${replacedHeadline}"` : ''} · yanlışsa geri al de`;
-      const old = replacedHeadline ? ` · eskisi saklandı: "${replacedHeadline}"` : '';
+      // He said a rule it already had (`--same`): nothing new was recorded, his words joined it.
+      if (saidAgain(v)) return `Bu kural zaten vardı, sözün eklendi: "${v.headline}" · ${where}`;
+      const old = replacedHeadline ? ` · eskisinin yerine geçti: "${replacedHeadline}"` : '';
+      if (v.scope === 'member') return `Kaydedildi: "${v.headline}" · ${where}${old} · yanlışsa geri al de`;
       return `Kaydedildi: "${v.headline}" · ${where}${old} · yanlışsa "geri al" de`;
     }
     case 'proposed':
@@ -222,6 +228,12 @@ export function ownerLine(v: RuleView, replacedHeadline?: string, memberTitle?: 
     default:
       return `Kaydedilemedi: "${v.headline}" · kural geçersiz`;
   }
+}
+
+/** His newest words on this rule came after it was made (a `--same`): the rule was already there. */
+export function saidAgain(v: RuleView): boolean {
+  const last = [...v.sayings].reverse().find((s) => s.text);
+  return !!last && !last.creating;
 }
 
 function memberTitleOf(ctx: LearnContext, slug: string | undefined): string {
@@ -270,6 +282,9 @@ export function instructionLinesNotice(ctx: LearnContext, slug: string, headline
 
 // ─── Twins ──────────────────────────────────────────────────────────────────
 
+/** The refusal of a near-twin in the same store: the reminder first, since it is the common case. */
+export const TWIN_REFUSAL = 'this reads like a rule already stored. He reminded you of it, scolded you for breaking it or said it in other words: --same <id> (his words join it; tell him "this rule was already there, your words are added"). His new word changes or contradicts what it says: --replaces <id> (never to narrow it to this job, never across scopes). A different standing rule: --new. A word about this job only is no rule: do it, record nothing.';
+
 function termSet(...parts: string[]): Set<string> {
   return new Set(tokenize(parts.join(' ')));
 }
@@ -315,8 +330,16 @@ function supersedesEntry(contextRoot: string, arg: string, ruleText: string): Ru
 
 // ─── learn "<text>" ─────────────────────────────────────────────────────────
 
-function cleanQuote(q: string): string {
-  return redactSecrets(oneLine(q)).slice(0, TEXT_LIMITS.quote);
+/**
+ * His words as stored: the agent passes them WHOLE and the CLI trims (Doc 2026-11-25: agents cut
+ * his words themselves mid-word, "gerçekten öğretmen gibi dü"). Over the limit it ends at a word.
+ */
+export function cleanQuote(q: string): string {
+  const t = redactSecrets(oneLine(q));
+  if (t.length <= TEXT_LIMITS.quote) return t;
+  const cut = t.slice(0, TEXT_LIMITS.quote - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > TEXT_LIMITS.quote * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.\-]+$/, '')}…`;
 }
 
 export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): LearnOutcome {
@@ -442,6 +465,14 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
           `${v.id} is a ${v.scope} rule every agent follows; a member's rule never replaces it. He said it again: --scope ${v.scope} --same ${v.id}. His word is for this member only: --new (it rides beside it). It changes for everyone: --scope ${v.scope} --replaces ${v.id}.`,
         );
       }
+      // Never across scopes (owner 2026-11-25, 6wb2y5khff: a `me` rule replaced by a `project` one
+      // narrowed it to one project). His own shell may still move a rule's scope.
+      if (crossReplace && crossReplace.ref.scope !== scope && !ownerProcess(ctx.env)) {
+        const v = crossReplace.view;
+        return refuse(
+          `${v.id} is a ${v.scope === 'me' ? 'personal (me)' : v.scope} rule; a ${scope} rule never replaces it (never across scopes). He reminded you of it: --scope ${v.scope} --same ${v.id}. A narrower case for ${scope === 'me' ? 'him' : 'this ' + scope}: --new (it rides beside it). His word changes it everywhere: --scope ${v.scope} --replaces ${v.id}.`,
+        );
+      }
     }
     if (!flags.new && !flags.same && !flags.replaces) {
       const visibleOthers = others.filter((o) => o.scope !== 'member' || o.member?.slug === member?.slug || scope !== 'member');
@@ -456,7 +487,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       }
       if (twins.length > 0) {
         return refuse(
-          `this reads like a rule already stored in another store. Answer with one of: --same <id> with that rule's --scope (he said it again; it stays in force where it is), --new (a different rule)${scope === 'member' ? ', or --replaces <id> only for a rule of this member\'s own store' : ', or --replaces <id> (his new word replaces it; it may name a rule of another store)'}.`,
+          `this reads like a rule already stored in another store. He reminded you of it, scolded you for breaking it or said it in other words: --same <id> with that rule's --scope (his words join it; it stays in force where it is). A different rule: --new${scope === 'member' ? '. --replaces <id> only for a rule of this member\'s own store' : '. --replaces <id> only of a rule in this same scope, when his new word changes or contradicts what it says'}. Never narrow a rule to this job.`,
           ...twins,
         );
       }
@@ -497,7 +528,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         : creatingTurns.length === 0;
       if (sameTurns && sameText(v, rec)) {
         if (v.status === 'undone') return { result: { outcome: refuse(`he undid ${v.id} ("${v.headline}")`) }, changed: false };
-        if (v.status === 'proposed' && gate === 'active') {
+        if (v.status === 'proposed' && gate === 'active' && !judgeHeld(rec)) {
           rec.events.push({ ...stamp(), op: 'same', status: 'active', quotes });
           return { result: { rec }, changed: true };
         }
@@ -512,7 +543,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         if (!cited.every((t) => v.cited_turns.includes(t))) continue;
         if (twinScore(headline, text, v) < TWIN_BAR) continue;
         if (v.status === 'undone') return { result: { outcome: refuse(`he undid ${v.id} ("${v.headline}"), which cites the same words`) }, changed: false };
-        if (v.status === 'proposed' && gate === 'active') {
+        if (v.status === 'proposed' && gate === 'active' && !judgeHeld(rec)) {
           rec.events.push({ ...stamp(), op: 'same', status: 'active', quotes });
           return { result: { rec }, changed: true };
         }
@@ -539,7 +570,8 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       events: [{
         ...stamp(),
         op,
-        status: gate,
+        status: flags.proposedWhy ? 'proposed' : gate,
+        ...(flags.proposedWhy ? { held: true } : {}),
         headline,
         text,
         ...(says ? { says } : {}),
@@ -562,8 +594,20 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       }
       const old = findRecord(store, flags.replaces);
       if (!old) return { result: { outcome: refuse(`no rule ${flags.replaces} in any store here`) }, changed: false };
+      // The twin check runs on a --replaces too: another live rule that already says this is his reminder of IT.
+      const others = views.filter(({ rec, v }) => rec.id !== old.id && (v.status === 'active' || v.status === 'proposed') && !v.moved_to && twinScore(headline, text, v) >= TWIN_BAR);
+      if (others.length > 0) {
+        return { result: { outcome: refuse(`${TWIN_REFUSAL} It replaces ${old.id}, but another stored rule already reads like it:`, ...others.map(({ v }) => `  ${v.id}  ${v.status}  "${v.headline}"`)) }, changed: false };
+      }
       const ov = deriveRule(old, ctx.now);
       const rec = create('replace', old.id);
+      // Waiting for his card (the gate or the judge held it): the old rule stays in force; his keep
+      // supersedes it then (rules-store supersedeReplaced), exactly as the member and cross-store paths do.
+      if (eventsOf(rec)[0]?.status === 'proposed') {
+        if (ov.status === 'superseded') return { result: { outcome: refuse(`${old.id} was already replaced by ${ov.superseded_by}: replace that one`) }, changed: false };
+        store.rules.push(rec);
+        return { result: { rec, replaced: ov.headline }, changed: true };
+      }
       // The one place that decides status (rules-store applyStatusOp): it refuses a rule already
       // replaced or moved, and a later undo gives the old rule back the status it had, never more.
       const step = applyStatusOp(store, old.id, 'supersede', actor, { ref: rec.id, scope });
@@ -580,7 +624,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         return {
           result: {
             outcome: refuse(
-              'this reads like a rule already stored. Answer with one of: --same <id> (he said it again), --replaces <id> (his new word replaces it), --new (a different rule).',
+              TWIN_REFUSAL,
               ...twins.map((v) => `  ${v.id}  ${v.status}  "${v.headline}"`),
             ),
           },
@@ -613,6 +657,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
   if (done.result.outcome) return done.result.outcome;
   const view = deriveRule(done.result.rec!, ctx.now);
   const extra: string[] = done.gated.filter((g) => g.id === view.id).map((g) => `Proposed, not in force: ${g.reason}.`);
+  if (flags.proposedWhy && view.status === 'proposed' && !flags.same) extra.push(`Proposed, not in force: ${flags.proposedWhy}. It waits for his "tut" on its card.`);
 
   // The cross-store supersede, in the old rule's own store (D11). If it fails, the old rule stays
   // active beside the new one and the receipt says so: nothing is lost.
@@ -634,15 +679,158 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       extra.push(`The old rule ${crossReplace.view.id} (${crossReplace.ref.scope}) is still active beside this one: ${(e as Error).message}.`);
     }
   } else if (view.status === 'proposed' && view.replaces) {
-    extra.push(member && !ownerProcess(ctx.env)
-      ? `The rule it replaces (${view.replaces}) stays in force until his card keeps this one.`
-      : `The rule it replaces (${view.replaces}) is paused until his card.`);
+    extra.push(`The rule it replaces (${view.replaces}) stays in force until his card keeps this one.`);
   }
   if (member && (view.status === 'active' || view.status === 'proposed')) {
     const n = instructionLinesNotice(ctx, member.slug, view.headline, view.text);
     if (n) extra.push(n);
   }
+  if (!flags.same) extra.push(...nearestLines(ctx, view.id, headline, text, flags.scope as RuleScope, member));
   return receipt(ctx, view, { replaced: done.result.replaced, notice: done.notice, extra });
+}
+
+/** Content terms with a 4-letter stem, so Turkish suffixes still meet ("yayına" / "yayınlanan"). */
+function stems(s: string): Set<string> {
+  return new Set(tokenize(s).map((t) => (t.length > 4 ? t.slice(0, 4) : t)));
+}
+
+/**
+ * The live rules nearest a text, by shared stems (D, Doc 2026-11-25): the agent sees only 60-char
+ * headlines in its snapshot, so every learn call shows the 3 nearest in FULL. A twin it missed is
+ * then in front of it; the fix is `--same <id>` (his words join it), never a second rule.
+ */
+export function nearestRules(ctx: LearnContext, headline: string, text: string, scope: RuleScope, member?: { slug: string }, exclude = ''): RuleView[] {
+  const want = stems(`${headline} ${text}`);
+  const scored: { v: RuleView; s: number }[] = [];
+  const seen = new Set<string>();
+  for (const v of judgeStoreViews(ctx, scope, member)) {
+    if (v.id === exclude || seen.has(v.id)) continue;
+    seen.add(v.id);
+    const have = stems(`${v.text} ${v.says.join(' ')}`);
+    let shared = 0;
+    for (const t of want) if (have.has(t)) shared += 1;
+    if (shared > 0) scored.push({ v, s: shared / Math.max(1, Math.min(want.size, have.size)) });
+  }
+  return scored.sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.v);
+}
+
+function nearestLines(ctx: LearnContext, id: string, headline: string, text: string, scope: RuleScope, member?: { slug: string }): string[] {
+  let near: RuleView[];
+  try { near = nearestRules(ctx, headline, text, scope, member, id); } catch { return []; }
+  if (near.length === 0) return [];
+  return [
+    'Nearest stored rules (full text). If one already says this, he reminded you of it: `dreamcontext learn undo ' + id + '` and `--same <that id>` instead:',
+    ...near.map((v) => `  ${v.id}  ${v.scope}${v.member ? ` (${v.member})` : ''}  ${v.status}  ${v.text}`),
+  ];
+}
+
+/**
+ * Every live rule a new one of `scope` sits beside: its own store, his personal store where this
+ * vault shows it, the project's, and (for a member rule, or in a member's session) that member's own.
+ */
+export function judgeStoreViews(ctx: LearnContext, scope: RuleScope, member?: { slug: string }): RuleView[] {
+  const own = member?.slug ?? sessionMemberSlug(ctx.env) ?? '';
+  const out: RuleView[] = [];
+  for (const r of locator(ctx).refs()) {
+    if (r.scope === 'member' && r.member?.slug !== own) continue;
+    if (r.scope === 'me' && ctx.contextRoot && !personalRulesVisible(ctx.contextRoot, ctx.home).visible && scope !== 'me') continue;
+    let views: RuleView[];
+    try { views = deriveAll(readStore(r), ctx.now); } catch { continue; }
+    for (const v of views) if ((v.status === 'active' || v.status === 'proposed') && !v.moved_to) out.push(v);
+  }
+  return out;
+}
+
+// ─── The judge (Doc 2026-11-25, §4 b) ───────────────────────────────────────
+
+/** What the judge's verdict does to the agent's call: new flags, or a refusal; plus the lines it adds. */
+export type VerdictStep = { flags: LearnFlags; lines: string[] } | { refuse: LearnOutcome };
+
+const JOB_REFUSAL = 'his words are an instruction for the job at hand, not a standing rule: do it, record nothing (no rule, no card). A rule is what he says to hold beyond this job (always, never, from now on).';
+
+/**
+ * The one place a verdict meets the agent's flags. `same` (sure) turns the call into `--same <id>`
+ * in that rule's own store, whatever flag the agent chose: a reminder never becomes a new rule or a
+ * `--replaces`. `job` (sure) refuses. A `--replaces` of the rule it only narrows refuses. A flagless
+ * or `--new` call whose word changes a stored rule refuses with `--replaces <id>`. Gray: the rule is
+ * stored as the agent asked, but proposed, waiting for his word.
+ */
+export function applyVerdict(flags: LearnFlags, verdict: RuleVerdict, rules: readonly RuleView[]): VerdictStep {
+  const byId = new Map(rules.map((r) => [r.id, r]));
+  const target = verdict.id ? byId.get(verdict.id) : undefined;
+  const named = target ? `${target.id} (${target.scope}${target.member ? ` ${target.member}` : ''}): "${target.text}"` : '';
+  const gray = (why: string): VerdictStep => ({ flags: { ...flags, proposedWhy: why }, lines: [] });
+  switch (verdict.kind) {
+    case 'job':
+      return verdict.sure ? { refuse: refuse(JOB_REFUSAL) } : gray('the judge read his words as possibly this job\'s instruction');
+    case 'same': {
+      if (!target) return { flags, lines: [] };
+      if (!verdict.sure) {
+        if (flags.replaces || flags.new) return gray(`it may only repeat ${target.id}`);
+        return { refuse: refuse(TWIN_REFUSAL, `  ${target.id}  ${target.status}  ${target.scope}  "${target.text}"`) };
+      }
+      const next: LearnFlags = { ...flags, same: target.id, replaces: undefined, new: undefined, scope: target.scope, member: target.scope === 'member' ? target.member : undefined };
+      return { flags: next, lines: [`Judged a reminder of ${named}: recorded as --same ${target.id}, his words joined it. Tell him: this rule was already there, his words are added. Then do what his words ask for this job.`] };
+    }
+    case 'replaces': {
+      if (!target) return { flags, lines: [] };
+      if (flags.replaces === target.id) return { flags, lines: [] };
+      if (!verdict.sure) return gray(`it may change ${target.id}`);
+      const scopeFlag = target.scope !== flags.scope ? ` --scope ${target.scope}` : '';
+      if (flags.replaces) return { refuse: refuse(`his words change ${named}, not ${flags.replaces}: --replaces ${target.id}${scopeFlag}.`) };
+      return { refuse: refuse(`his words change or contradict ${named}: two rules saying opposite things cannot both stand. --replaces ${target.id}${scopeFlag} (the old one stays in the history), or --same ${target.id} if he only said it again.`) };
+    }
+    case 'narrower':
+      if (target && flags.replaces === target.id) {
+        return { refuse: refuse(`it only narrows ${named}, which stays true as it is: never --replaces it. A standing narrower rule: --new (it rides beside it). His word about this job only: do it, record nothing.`) };
+      }
+      return { flags, lines: [] };
+    case 'new':
+      if (flags.replaces && verdict.sure) return gray(`the judge found it unrelated to ${flags.replaces}`);
+      return { flags, lines: [] };
+  }
+}
+
+/** The judge for one call (tests inject one). */
+export type LearnJudgeFn = (input: JudgeInput) => Promise<JudgeOutcome>;
+
+/**
+ * `learn` with the judge in front (the command's path; `learn` itself stays the synchronous core
+ * every test and in-process caller uses). The judge runs on every flagless, `--new` and `--replaces`
+ * call; `--same` is already the answer it would give. Judge down (timeout, not signed in,
+ * `DREAMCONTEXT_LEARN_JUDGE=0`): the call goes on with the term matcher, as before.
+ */
+export async function learnJudged(rawText: string, flags: LearnFlags, ctx: LearnContext, judge: LearnJudgeFn | null = judgeRule): Promise<LearnOutcome> {
+  const scope = flags.scope;
+  const text = oneLine(rawText ?? '');
+  const quotes = (flags.quote ?? []).map((q) => redactSecrets(oneLine(q))).filter(Boolean); // redacted like the stored quote
+  if (!judge || flags.same || !text || quotes.length === 0 || !learnJudgeEnabled(ctx.env)
+    || (scope !== 'me' && scope !== 'project' && scope !== 'member')) {
+    return learn(rawText, flags, ctx);
+  }
+  let member: { slug: string } | undefined;
+  if (scope === 'member') {
+    const m = resolveMember(ctx, flags.member);
+    if (typeof m === 'string') return learn(rawText, flags, ctx);
+    member = m;
+  }
+  let rules: RuleView[];
+  try { rules = judgeStoreViews(ctx, scope, member); } catch { return learn(rawText, flags, ctx); }
+  const input: JudgeInput = {
+    words: quotes,
+    text,
+    scope,
+    rules: rules.map((v) => ({ id: v.id, scope: v.scope, ...(v.member ? { member: v.member } : {}), status: v.status as 'active' | 'proposed', text: v.text, says: v.says })),
+  };
+  const out = await judge(input);
+  if (!out.verdict) {
+    const r = learn(rawText, flags, ctx);
+    return out.cause ? { ...r, lines: [...r.lines, `(The rule judge did not answer: ${out.cause}; the term check ran alone.)`] } : r;
+  }
+  const step = applyVerdict(flags, out.verdict, rules);
+  if ('refuse' in step) return step.refuse;
+  const r = learn(rawText, step.flags, ctx);
+  return r.code === 0 ? { ...r, lines: [...r.lines, ...step.lines] } : r;
 }
 
 /**
@@ -992,9 +1180,10 @@ export function registerLearnCommand(program: Command): void {
     .option('--member <slug>', 'With --scope member: the member whose rule this is (default: this session\'s member)')
     .option('--by <who>', 'sleep (a sleep run proposing from his words)')
     .option('--json', 'Machine-readable receipt')
-    .action((text: string | undefined, opts: LearnFlags & { json?: boolean }) => {
+    .action(async (text: string | undefined, opts: LearnFlags & { json?: boolean }) => {
       if (!text) { learnCmd.help(); return; }
-      print(learn(text, opts, liveContext()), opts.json);
+      // `proposedWhy` is the judge's, never a flag a caller passes.
+      print(await learnJudged(text, { ...opts, proposedWhy: undefined }, liveContext()), opts.json);
     });
 
   learnCmd

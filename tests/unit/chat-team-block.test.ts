@@ -6,6 +6,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
+import { LEARN_CORE, LEARN_WHEN } from '../../src/lib/learn-instruction.js';
+
 
 vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -502,12 +504,12 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '- A text he approved that has not gone out yet (a message, a post, a release note): save it as a file',
       '  under `_dream_context/state/.super/approved/` when he approves it, and remove the file once the send',
       '  is confirmed. Every handoff lists the files there by itself.',
-      '- He states a rule that outlives this job (always, never, from now on, or a correction of a habit you repeat),',
-      '  "remember" said or not: `dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"` in that turn',
+      // 2026-11-25 (learn-kalite): the trigger and the same/replaces/job paragraph come from lib/learn-instruction.ts.
+      `- ${LEARN_WHEN}: \`dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"\` in that turn`,
       '  (`me` only for how to work with him in general; a word about one product or project is `project`).',
-      '  An instruction for the job at hand ("you do it", "use X here") is no rule: do it, never record it. Unsure: do not record.',
+      `  ${LEARN_CORE}`,
       // rev 44 (2026-11-13, ogrenme-dongusu W2 L3): the receipt is its card; Telegram draws it with Geri al.
-      "  (`--same <id>` or `--replaces <id>` for one it has). Never stricter than his words. Paste its",
+      '  Never stricter than his words. Paste its',
       "  receipt card (`{\"type\":\"learned\",\"id\":\"<id>\"}`; Telegram shows it with Geri al); never Claude's or Codex's own memory.",
       '- A global agent (this Mac\'s; `agents list` marks it) is an AI Team member too: `super team ask`',
       '  it, never a child or a sub-agent.',
