@@ -136,6 +136,6 @@ export function pageStaysHeld(cover: CoverState, startNonce: number, nonce: numb
 }
 
 /** Whether a project mounting now starts under the window's first Chat (see the hook). */
-export function startsUnderFirstChat(newShell: boolean, isActive: boolean, preparing: boolean): boolean {
-  return newShell && isActive && !preparing && !chatRestoreDone() && !wasOpenedForLink();
+export function startsUnderFirstChat(shellIsNew: boolean, isActive: boolean, preparing: boolean): boolean {
+  return shellIsNew && isActive && !preparing && !chatRestoreDone() && !wasOpenedForLink();
 }
