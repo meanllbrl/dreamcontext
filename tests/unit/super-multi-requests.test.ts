@@ -30,7 +30,7 @@ import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState, superKey, withSuperState } from '../../src/lib/super/store.js';
-import { MAX_QUEUE, emptySuperState, trimTeamJobs, type SuperQueueItem, type SuperState } from '../../src/lib/super/types.js';
+import { MAX_QUEUE, MAX_REQUEST_TEXT, emptySuperState, trimTeamJobs, type SuperQueueItem, type SuperState } from '../../src/lib/super/types.js';
 import {
   REQUEST_FROM, REQUEST_QUIET_MS, REQUEST_UNSTARTED_MS, TEAM_LINE, _resetSuperInbox, _superInboxDrained, attachSuperInbox, bootRequests, checkQuietRequests, isRequestQuestion, nextBatch,
   noteOwnerActivity, ownerQuestionOpen, setMemberGateForTest, superBatchText, superQueueHead, superOwnerSpoke, superTurnEnded, superTurnOrigin, superView, wireSuperInbox, writeSuper,
@@ -151,6 +151,18 @@ describe('team ask is a request in the member\'s own Super', () => {
     expect(full.status).toBe(429);
     expect(full.json.error).toBe('member_queue_full');
     expect((await rota()).queue.filter((q) => q.kind === 'request')).toHaveLength(20);
+  });
+
+  it('a job longer than the member queue keeps is refused whole, never cut; one at the line lands whole', async () => {
+    const long = `${'iş tanımı '.repeat(3_000)}SON`;
+    const r = await verb(tokenFor(MAIN), 'team-ask', { member: 'rota', text: long });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toBe('text_too_long');
+    expect(String(r.json.message)).toContain('nothing was sent');
+    expect((await readSuperState(root, 'm:rota').catch(() => ({ queue: [] }))).queue).toEqual([]);
+    const fits = `${'x'.repeat(MAX_REQUEST_TEXT - 3)}SON`;
+    await askRota(fits);
+    expect((await rota()).queue.find((q) => q.kind === 'request')?.text).toBe(fits);
   });
 
   it('asking the same member again follows up on its ONE card', async () => {

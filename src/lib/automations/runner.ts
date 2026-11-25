@@ -544,7 +544,10 @@ export function sanitizeAutomationPrompt(s: string): string {
   const stripped = s.replace(/\u0000/g, '');
   const buf = Buffer.from(stripped, 'utf-8');
   if (buf.length <= MAX_PROMPT_BYTES) return stripped;
-  return buf.subarray(0, MAX_PROMPT_BYTES).toString('utf-8');
+  // Over the ceiling the end is lost, so the run is TOLD, in its own prompt: never a silent cut.
+  const note = `\n\n[dreamcontext: this prompt was ${buf.length} bytes and is cut here at ${MAX_PROMPT_BYTES}; its end did not reach you. Say so in your result.]`;
+  const head = buf.subarray(0, MAX_PROMPT_BYTES - Buffer.byteLength(note, 'utf-8')).toString('utf-8').replace(/�+$/u, '');
+  return head + note;
 }
 
 /**

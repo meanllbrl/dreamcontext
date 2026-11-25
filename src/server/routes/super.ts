@@ -2348,6 +2348,12 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const text = typeof b.text === 'string' ? b.text.trim() : '';
     if (!id || !QUEUE_ID_RE.test(id)) { refuse(res, 404, 'unknown_item', 'name a member\'s question in your queue (`dreamcontext super state`)'); return; }
     if (!text) { refuse(res, 400, 'invalid_args', 'write the answer'); return; }
+    // Same line as `team ask`: the member's queue keeps MAX_REQUEST_TEXT, so a longer answer is
+    // refused whole, never cut on its way.
+    if (text.length > MAX_REQUEST_TEXT) {
+      refuse(res, 400, 'text_too_long', `the answer is ${text.length} characters; at most ${MAX_REQUEST_TEXT} reach a member, so nothing was sent. Put the long part in a file and answer with its path`);
+      return;
+    }
     // A member's question to the OWNER, mirrored into this queue (owner 2026-11-10): the Super may
     // answer it like a child's, as its own words; what only he decides stays his.
     const mirror = c.state.queue.find((q) => q.id === id && q.kind === 'member');
@@ -3876,6 +3882,12 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     }
     const text = typeof b.text === 'string' ? b.text : '';
     if (!text.trim()) { refuse(res, 400, 'invalid_args', 'write the job for the member'); return; }
+    // The member's queue keeps at most MAX_REQUEST_TEXT of a request (store.ts `cap`): a longer
+    // job would reach it head-only, without a word. Refused whole instead, with the way through.
+    if (text.length > MAX_REQUEST_TEXT) {
+      refuse(res, 400, 'text_too_long', `the job is ${text.length} characters; at most ${MAX_REQUEST_TEXT} reach a member, so nothing was sent. Write the long part to a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`) and give the member a short job naming that path`);
+      return;
+    }
     const origin = jobOrigin(c, b);
     if (origin.error) { refuse(res, 400, 'invalid_args', origin.error); return; }
     // Refused before anything starts, queues or reaches the thread. `model` / `effort` are this

@@ -80,7 +80,7 @@ export interface PeerMessage {
   /** Registered vault name of the receiver (the vault this file lives in). */
   to: string;
   kind: PeerMessageKind;
-  /** The message text, control-stripped and length-capped by {@link sanitizeBody}. */
+  /** The message text, control-stripped by {@link sanitizeBody}. */
   body: string;
   createdAt: string;
   /** Id of the message this replies to; `null` for a thread root. */
@@ -99,11 +99,19 @@ const MAIL_REL = join('state', '.peer-mail');
 const ARCHIVE_DIRNAME = 'archive';
 
 /**
- * Hard cap on a message body, matching the chat spawn's `MAX_PROMPT_CHARS`. A
+ * Ceiling on a message body, matching the chat spawn's `MAX_PROMPT_CHARS`. A
  * message becomes the initial prompt of a headless run, so the two limits must
- * agree or a message that stores fine would fail to deliver.
+ * agree or a message that stores fine would fail to deliver. A REFUSAL line, never
+ * a slice: {@link bodyOverCap} lets the sender refuse out loud (`sendToPeer`), and
+ * {@link sanitizeBody} never shortens a body (it used to cut at 8000, silently).
  */
-export const MAX_BODY_CHARS = 8000;
+export const MAX_BODY_CHARS = 100_000;
+
+/** The body's length when it is over {@link MAX_BODY_CHARS} after cleaning, else 0. */
+export function bodyOverCap(raw: string): number {
+  const n = sanitizeBody(raw).length;
+  return n > MAX_BODY_CHARS ? n : 0;
+}
 
 /** Absolute path to a context root's peer-mail directory. */
 export function mailDir(contextRoot: string): string {
@@ -121,7 +129,8 @@ export function ensureMail(contextRoot: string): void {
 }
 
 /**
- * Strip anything that would corrupt the message downstream and cap the length.
+ * Strip anything that would corrupt the message downstream. Never shortens it: the
+ * size gate is the sender's refusal ({@link bodyOverCap}).
  *
  * The body is eventually passed to `claude` as a positional argv element, so the
  * same rules as `sanitizePrompt` apply and for the same reasons: a NUL truncates
@@ -135,7 +144,6 @@ export function sanitizeBody(raw: string): string {
     .replace(/[\r\n\t]+/g, ' ')
     // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x1f\x7f]/g, '')
-    .slice(0, MAX_BODY_CHARS)
     .trim();
 }
 
