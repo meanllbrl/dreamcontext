@@ -45,6 +45,7 @@ import { WidgetFrame, WidgetNotice } from './widgets/WidgetFrame';
 import { sameWidgetSlot, widgetSlotProps, type WidgetSlotProps } from './widgetSlot';
 import { installImageThemeShim } from '../../lib/excalidrawImageTheme';
 import { selectionRef, type DropElement, type SelectionRef } from './agentDrop';
+import { sendIds } from './boardComposerLogic';
 import { RegionOutline, useRegionCapture } from './RegionOutline';
 import { quickEditScope, type QuickScope, type Region, type ScopeElement } from './quickEditLogic';
 import './WhiteboardCanvas.css';
@@ -76,9 +77,11 @@ export interface WhiteboardCanvasApi {
   getElements: () => readonly OrderedExcalidrawElement[];
   /** {@link sceneSignature} of that list: equal means a save would write nothing new. */
   getSceneVersion: () => number;
-  /** The quick edit's scope (C3): these ids (else the live selection) grown by bound text and
-   *  group members, with this page's identities; null with nothing to scope. */
-  quickScope: (ids?: readonly string[]) => QuickScope | null;
+  /** What a send is about (the one place it is built): the chipped elements plus the FULL live
+   *  selection (uncapped), as the quick edit's scope (C3: grown by bound text and group members,
+   *  with this page's identities) and as the Super's selection (its wire tail capped by
+   *  `selectionRef` itself). Null parts with nothing to send about. */
+  sendTargets: (chipped: readonly string[]) => { scope: QuickScope | null; sel: SelectionRef | null };
   /** Every element id the scene holds now, tombstones included. */
   sceneIds: () => Set<string>;
   /** Select exactly these ids (an added drawing becomes the selection, Decision 8). */
@@ -360,10 +363,14 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       },
       getElements: () => api.getSceneElementsIncludingDeleted(),
       getSceneVersion: () => sceneSignature(api.getSceneElementsIncludingDeleted()),
-      quickScope: (given) => {
-        const sel = api.getAppState().selectedElementIds;
-        const ids = given ? [...given] : Object.keys(sel).filter((id) => sel[id]);
-        return quickEditScope(api.getSceneElementsIncludingDeleted() as unknown as readonly ScopeElement[], ids);
+      sendTargets: (chipped) => {
+        const live = api.getAppState().selectedElementIds;
+        const ids = sendIds(chipped, Object.keys(live).filter((id) => live[id]));
+        const els = api.getSceneElementsIncludingDeleted();
+        return {
+          scope: quickEditScope(els as unknown as readonly ScopeElement[], ids),
+          sel: ids.length ? selectionRef(els as unknown as readonly DropElement[], ids) : null,
+        };
       },
       sceneIds: () => new Set(api.getSceneElementsIncludingDeleted().map((e) => e.id)),
       selectIds: (ids) => {

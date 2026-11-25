@@ -110,15 +110,22 @@ export function slotOf(k: number): number {
   return (k % REF_SLOTS) + 1;
 }
 
-/** What a send is about: every element chipped in the box, then whatever else is selected now.
- *  Since a chip outlives the selection, the selection alone would leave a chipped element out of
- *  the quick edit's scope (refused as out of scope) and out of the Super's selection tail. */
-export function sendIds(staged: readonly Pick<Attachment, 'kind' | 'text'>[], board: string, selected: readonly string[]): string[] {
+/** The elements chipped in the box for this board, in staged order, once each. */
+export function chippedIds(staged: readonly Pick<Attachment, 'kind' | 'text'>[], board: string): string[] {
   const out: string[] = [];
   for (const att of staged) {
     const id = elementIdOf(att, board);
     if (id && !out.includes(id)) out.push(id);
   }
+  return out;
+}
+
+/** What a send is about: the chipped elements, then every id of the canvas's FULL live selection
+ *  (never a capped list). A chip outlives the selection, so the selection alone would leave a
+ *  chipped element out of the quick edit's scope and the Super's selection tail. The canvas
+ *  applies this (`sendTargets`), the one place both are built. */
+export function sendIds(chipped: readonly string[], selected: readonly string[]): string[] {
+  const out = [...new Set(chipped)];
   for (const id of selected) if (!out.includes(id)) out.push(id);
   return out;
 }

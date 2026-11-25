@@ -18,7 +18,7 @@ import {
   openSuperFromPage, publishFieldMounted, sendFromPage, startTrack, useSuperPresence, workGoing,
   type SuperPageRefusal, type WorkTrack,
 } from '../../lib/superPageBridge';
-import { selectionRef, type DropElement, type SelectionRef } from './agentDrop';
+import type { SelectionRef } from './agentDrop';
 import { composeFieldMessage, fieldLayout, selectionSendable, settleSave, type CanvasBox, type SaveKind } from './superFieldLogic';
 import {
   QUICK_SCOPE_MAX, addedIds, areaOf, effectiveMode, lineOfJob, quickReady, readFieldMode, readQuickModel, startRefusalKey, undoRefusalKey, writeFieldMode,
@@ -34,7 +34,7 @@ import { Composer } from '../sleepy/chat/Composer';
 import { QueuedRow } from '../sleepy/chat/QueuedMessages';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { boardAttachConv, fieldAttachments, quickAttachmentPaths } from './boardAttachments';
-import { chipFor, chipOrder, elementRefText, newlySelected, sendIds, slotOf, type ChipElement } from './boardComposerLogic';
+import { chipFor, chipOrder, chippedIds, elementRefText, newlySelected, slotOf, type ChipElement } from './boardComposerLogic';
 import '../sleepy/chat/composer.css';
 import '../sleepy/chat/cards.css';
 import './BoardSuperField.css';
@@ -374,17 +374,16 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
   deliverRef.current = (message: string): boolean => {
     const usable = mode === 'quick' ? quickOk : superOn;
     if (!usable) { setNote({ text: t(mode === 'quick' ? 'whiteboard.quick.noClaude' : 'whiteboard.quick.superOff'), bad: true }); return false; }
-    // What the send is about: every chipped element (a chip outlives the selection) and the live
-    // selection, one list for the quick edit's scope and the Super's selection tail and box.
+    // What the send is about: every chipped element (a chip outlives the selection) and the full
+    // live selection, built in one place by the canvas (`sendTargets`).
     const staged = readScratch(conv).attachments;
-    const api = canvasApi();
-    const ids = sendIds(staged, board, selection?.ids ?? []);
-    const sel = ids.length && api ? selectionRef(api.getElements() as unknown as readonly DropElement[], ids) : selection;
+    const targets = canvasApi()?.sendTargets(chippedIds(staged, board)) ?? null;
+    const sel = targets ? targets.sel : selection;
     const area = region;
     const box: Region | null = area ?? (sel && (mode === 'quick' || selectionSendable(sel)) ? sel.box : null);
     const h: Held = {
       id: ++heldSeq.current, text: message, mode, area, box, sel,
-      scope: mode === 'quick' ? api?.quickScope(ids) ?? null : null,
+      scope: mode === 'quick' ? targets?.scope ?? null : null,
       atts: fieldAttachments(staged),
     };
     quietUntil.current = Date.now() + SENT_QUIET_MS;
