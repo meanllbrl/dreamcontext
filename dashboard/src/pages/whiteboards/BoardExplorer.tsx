@@ -24,7 +24,8 @@ import {
   useCreateWhiteboard, useDeleteWhiteboard, useEditEmptyFolder, useRenameWhiteboard, useRenameWhiteboardGroup, useSetWhiteboardGroup,
   useSetWhiteboardGroupOrder, useWhiteboardEmptyFolders, useWhiteboardGroupOrder, useWhiteboardList, type GroupMoveNote, type WhiteboardSummary,
 } from '../../hooks/useWhiteboards';
-import { BoardGlyph, ChevronRightGlyph, ClockGlyph, DotsGlyph, FolderGlyph, PinGlyph, PlusGlyph, SearchGlyph, SidebarGlyph, TrashGlyph } from './boardGlyphs';
+import { BoardGlyph, ChevronRightGlyph, ClockGlyph, DotsGlyph, FolderGlyph, PinGlyph, PlusGlyph, SearchGlyph, SidebarGlyph, TrashGlyph, GridGlyph } from './boardGlyphs';
+import { ALL_BOARDS, isAllBoards } from './galleryLogic';
 import { LoadingSkeleton } from '../../components/common/LoadingSkeleton';
 import { TrashSection } from './BoardTrash';
 import { DEFAULT_BOARD_SLUG, canDeleteBoard, fold, isDefaultBoard, newBoardName } from './boardSwitcherLogic';
@@ -802,6 +803,15 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
         {list.isLoading && <LoadingSkeleton shape="list" label={t('common.loading')} />}
         {list.isError && <p className="wbx-hint wbx-hint--bad">{t('whiteboard.page.loadFailed')} {list.error?.message}</p>}
 
+        {!view.searching && boards.length > 0 && (
+          <div className="wbx-row wbx-row--all" data-current={isAllBoards(openSlug) ? 'true' : undefined} data-testid="wb-all-boards">
+            <button type="button" className="wbx-row-open" aria-current={isAllBoards(openSlug) ? 'page' : undefined} onClick={() => open(ALL_BOARDS)}>
+              <GridGlyph />
+              <span className="wbx-name">{t('whiteboard.gallery.title')}</span>
+              <span className="wbx-count">{boards.length}</span>
+            </button>
+          </div>
+        )}
         {view.pinned.length > 0 && (
           <Section label={t('whiteboard.explorer.pinned')} icon={<PinGlyph />}>{view.pinned.map((b) => row(b, 'pinned'))}</Section>
         )}

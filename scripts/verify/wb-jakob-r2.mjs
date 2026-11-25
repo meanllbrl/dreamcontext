@@ -11,6 +11,7 @@
  *   E   explorer: right-click menus (board, folder, empty area), Move to, deep folders, drag.
  *   M   comments: the comment tool, a pin, the thread, resolve, the panel.
  *   W   components: the Add palette (grid + search), the board link card.
+ *   G   All boards: the picture grid, its sections, pictures drawn, a card opens its board.
  *
  *   WBJ_OUT=<dir> WBJ_ONLY=L,C dreamcontext builder heavy -- node scripts/verify/wb-jakob-r2.mjs
  */
@@ -23,7 +24,7 @@ import { markAnnouncementsSeen, setTheme } from './lib/measure.mjs';
 
 const REPO = join(dirname(new URL(import.meta.url).pathname), '..', '..');
 const OUT = process.env.WBJ_OUT ?? null;
-const ONLY = new Set((process.env.WBJ_ONLY ?? 'L,C,E,M,W').split(',').map((s) => s.trim()).filter(Boolean));
+const ONLY = new Set((process.env.WBJ_ONLY ?? 'L,C,E,G,M,W').split(',').map((s) => s.trim()).filter(Boolean));
 const BIG = 'pocket-ledger';
 
 const app = await openApp({ suite: 'wb-jakob-r2' });
@@ -347,6 +348,43 @@ try {
       check('E 390: the sheet sits over the tab bar (Delete reachable)', /Delete/.test(onTopOf), String(onTopOf));
     }
     await ctx.close();
+  }
+  if (ONLY.has('G')) {
+    for (const [w, h, theme] of [[1440, 900, 'light'], [1440, 900, 'dark'], [1180, 820, 'light'], [390, 844, 'light']]) {
+      const t = theme === 'light' ? 'acik' : 'koyu';
+      const where = `G ${w} ${theme}`;
+      const { context, page } = await open(w, h, theme);
+      let entry = page.getByTestId('wb-all-boards').first();
+      if (!(await entry.isVisible().catch(() => false))) {
+        // A narrow window: the board list is behind its own button or the window's drawer.
+        if (await page.locator('.wbp-explorer-toggle').count()) await page.locator('.wbp-explorer-toggle').first().click().catch(() => {});
+        else await page.getByTestId('ns-drawer-toggle').click().catch(() => {});
+        await page.waitForTimeout(500);
+        entry = page.getByTestId('wb-all-boards').first();
+      }
+      check(`${where}: the All boards row is there`, await entry.isVisible().catch(() => false));
+      await entry.click().catch(() => {});
+      await page.getByTestId('wb-gallery').waitFor({ timeout: 10_000 }).catch(() => {});
+      await page.waitForTimeout(2500);
+      const g = await page.evaluate(() => ({
+        cards: document.querySelectorAll('[data-testid="wb-gallery-card"]').length,
+        ready: document.querySelectorAll('.wbg-thumb[data-state="ready"]').length,
+        bad: document.querySelectorAll('.wbg-thumb[data-state="bad"]').length,
+        sections: [...document.querySelectorAll('.wbg-sec-head')].map((e) => e.textContent?.trim()),
+        overflow: document.querySelector('.wbg')?.scrollWidth > (document.querySelector('.wbg')?.clientWidth ?? 0) + 1,
+      }));
+      check(`${where}: the grid draws`, g.cards >= 10, JSON.stringify(g));
+      check(`${where}: pictures drawn, none broken`, g.ready >= 2 && g.bad === 0, JSON.stringify(g));
+      check(`${where}: sections Recent, folders, No folder`, /Recent/.test(g.sections[0] ?? '') && g.sections.some((s) => /Product/.test(s)) && g.sections.some((s) => /No folder/.test(s)), JSON.stringify(g.sections));
+      check(`${where}: nothing runs off sideways`, !g.overflow);
+      await shot(page, `result-G-${w}-${t}.png`);
+      if (w === 1440 && theme === 'light') {
+        await page.locator('[data-testid="wb-gallery-card"]', { hasText: 'Widget tour' }).first().click();
+        await page.waitForTimeout(1500);
+        check(`${where}: a card opens its board`, (await page.locator('[data-testid="wb-top-name"]').textContent().catch(() => '')).includes('Widget tour'));
+      }
+      await context.close();
+    }
   }
 } catch (err) {
   app.findings.push(`run: ${String(err?.stack ?? err).slice(0, 400)}`);

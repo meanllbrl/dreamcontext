@@ -1,4 +1,6 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { BoardGallery } from './whiteboards/BoardGallery';
+import { isAllBoards } from './whiteboards/galleryLogic';
 import { createPortal } from 'react-dom';
 import { TOGGLE_PAGE_DRAWER_EVENT, readDeviceShell, useIsNewShell } from '../lib/uxMode';
 import { useChromeSlots } from '../components/layout/chromeSlots';
@@ -121,17 +123,18 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
   }, [openSlug, remembered, boards.data, boards.isError, fallback.data]);
 
   useEffect(() => {
-    if (openSlug && vault) writeLastBoard(vault, openSlug);
+    if (openSlug && vault && !isAllBoards(openSlug)) writeLastBoard(vault, openSlug);
   }, [openSlug, vault]);
   // The open board, for the window's places (navigation B, C4): `navigate('whiteboards', slug)`
   // opens it again (the focus target above).
-  usePublishOpenItem(bus, 'whiteboards', openSlug, boards.data?.find((b) => b.slug === openSlug)?.name ?? null);
+  const boardSlug = isAllBoards(openSlug) ? null : openSlug;
+  usePublishOpenItem(bus, 'whiteboards', boardSlug, boards.data?.find((b) => b.slug === boardSlug)?.name ?? null);
   // The open board, for the Super dock's page chip (lib/pageContext.ts).
   useEffect(() => {
-    if (!openSlug) return undefined;
-    publishPageDetail(bus, 'whiteboards', { page: 'whiteboards', board: openSlug });
+    if (!boardSlug) return undefined;
+    publishPageDetail(bus, 'whiteboards', { page: 'whiteboards', board: boardSlug });
     return () => publishPageDetail(bus, 'whiteboards', null);
-  }, [bus, openSlug]);
+  }, [bus, boardSlug]);
 
   // The board explorer (left sidebar) lives HERE, above the slug-keyed editor, so a board
   // switch keeps its search, its fields and its scroll, and it is there in every state.
@@ -151,7 +154,7 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
     if (!next) requestAnimationFrame(() => document.querySelector<HTMLElement>('.wbp-explorer-toggle')?.focus());
   }, [phone, changePrefs]);
   useEffect(() => {
-    if (openSlug) changePrefs((p) => touchRecent(p, openSlug));
+    if (openSlug && !isAllBoards(openSlug)) changePrefs((p) => touchRecent(p, openSlug));
   }, [openSlug, changePrefs]);
   // The new shell's drawer button and ⌘B on this page: its own explorer, not the chat drawer.
   useInstanceEvent(TOGGLE_PAGE_DRAWER_EVENT, () => setExplorerOpen(!explorerOpen));
@@ -208,6 +211,9 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
   );
 
   function renderMain(explorerToggle: ReactNode) {
+  if (isAllBoards(openSlug)) {
+    return <div className="wbp-editor"><BoardGallery recent={prefs.recent} onOpen={setOpenSlug} explorerToggle={explorerToggle} /></div>;
+  }
   if (openSlug) {
     // Keyed on the slug: switching boards unmounts this editor first, so its save loop's
     // dispose flushes the unsaved scene while the canvas handle is still there.
