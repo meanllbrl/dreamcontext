@@ -130,6 +130,7 @@ const BRIEFING_REST = `## The rest of the surface
 
 - **Picture, clip, sound** — \`![caption](docs/shot.png)\` draws it inline. Video and audio
   must be a LINK, \`[demo](tmp/demo.mp4)\` — markdown has no video syntax; both play in place.
+  On Telegram a link to a local picture, video or PDF reaches the phone as that file.
 - **Excalidraw board** — \`![board](path/to/x.excalidraw.md)\` draws the actual board on a live
   pan/zoom canvas. Write that instead of saying where the board is.
 - **A path in backticks** is already a chip that opens a preview of that file.

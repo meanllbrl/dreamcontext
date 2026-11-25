@@ -22,7 +22,7 @@ import { escapeHtml, fenceTitle, imageName, markdownFileLinks, markdownImages } 
 import { dreamHtmlPage, fenceBlocks } from '../../lib/telegram/render.js';
 import { agentUrlButton, cleanTitle } from '../../lib/telegram/urls.js';
 import { neutraliseHeaders } from '../../lib/telegram/inbound.js';
-import { caption, pictureTitle, pngFile, sendMedia, sendPictures, type MediaItem, type Snapshotter } from './pictures.js';
+import { caption, pictureTitle, pngFile, sendMedia, sendPictures, sendWhole, type MediaItem, type Snapshotter } from './pictures.js';
 import { NOT_SENT, cardWhy, notSentLine, readProjectFile, type CardContext } from './cards.js';
 import { superMediaRoots } from './media-roots.js';
 import { secretPending } from './present.js';
@@ -34,6 +34,7 @@ import { sendAutomationCard } from './automation-approvals.js';
 
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
 const VIDEO_FILE = /\.(mp4|m4v|mov|webm)$/i;
+const PDF_FILE = /\.pdf$/i;
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : null);
@@ -166,18 +167,25 @@ export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text
   const roots = pictures ? await (deps.mediaRoots ?? superMediaRoots)(root) : [];
   for (const img of wanted) {
     const name = cleanTitle(imageName(img), 80);
-    if (!pictures) { lines.push(notSentLine('Resim: ', name, NOT_SENT.secret)); continue; }
+    const head = img.link ? 'Dosya: ' : 'Resim: ';
+    if (!pictures) { lines.push(notSentLine(head, name, NOT_SENT.secret)); continue; }
     const f = readProjectFile({ contextRoot: root, mediaRoots: roots, ...(deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {}) }, img.src);
-    if (!f.ok) { lines.push(notSentLine('Resim: ', name, cardWhy(f.reason))); continue; }
-    const kind = IMAGE_FILE.test(f.file.name) ? 'photo' : VIDEO_FILE.test(f.file.name) ? 'video' : null;
-    if (!kind) { lines.push(notSentLine('Resim: ', name, NOT_SENT.format)); continue; }
-    items.push({ kind, file: f.file, title: pictureTitle(f.file.data, name) });
+    if (!f.ok) { lines.push(notSentLine(head, name, cardWhy(f.reason))); continue; }
+    const kind = IMAGE_FILE.test(f.file.name) ? 'photo' : VIDEO_FILE.test(f.file.name) ? 'video' : PDF_FILE.test(f.file.name) ? 'document' : null;
+    if (!kind) { lines.push(notSentLine(head, name, NOT_SENT.format)); continue; }
+    items.push({ kind, file: f.file, title: kind === 'photo' ? pictureTitle(f.file.data, name) : name });
   }
   let sent = 0;
-  for (let i = 0; i < items.length; i += MAX_TEXT_PICTURES) {
-    const r = await sendPictures(ab, items.slice(i, i + MAX_TEXT_PICTURES), true, i);
+  // A PDF goes as its own document message (an album never carries one).
+  for (const d of items.filter((m) => m.kind === 'document')) {
+    if (await sendWhole(ab, d, escapeHtml(d.title))) sent++;
+    else lines.push(notSentLine('Dosya: ', d.title, NOT_SENT.refused));
+  }
+  const media = items.filter((m) => m.kind !== 'document');
+  for (let i = 0; i < media.length; i += MAX_TEXT_PICTURES) {
+    const r = await sendPictures(ab, media.slice(i, i + MAX_TEXT_PICTURES), true, i);
     sent += r.sent.length;
-    for (const m of r.unsent) lines.push(notSentLine('Resim: ', m.title, NOT_SENT.refused));
+    for (const m of r.unsent) lines.push(notSentLine(m.kind === 'photo' ? 'Resim: ' : 'Dosya: ', m.title, NOT_SENT.refused));
   }
   // A linked PDF goes as the document itself, its label the caption (owner 2026-11-21).
   for (const d of docs) {
