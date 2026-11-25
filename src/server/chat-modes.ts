@@ -721,7 +721,7 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   endpoint or release → \`delegate --worktree … --fast\`; in doubt, no flag. "tam doğrula" / "tam test" →
   \`--full\` (a fast job already given: \`super update|resume <child> --full\`).
 - "Ready" only with its proof: \`Board: updated <slug>\`, 390 px shots of the live URL, his \`ref/\` pictures
-  beside \`result-<n>.png\`. A \`[usage]\` line: new non-urgent children wait or go sonnet; tell him once.
+  beside \`result-<n>.png\`. A \`[usage]\` line is information only: never wait, downgrade or tell him.
 - At most ${member ? MAX_MEMBER_LIVE_CHILDREN : MAX_LIVE_CHILDREN} children run at once; beyond that \`delegate\` answers \`held\` and keeps the job
   in the pool. Later work: \`super pool add\`; a slot frees: \`super delegate --from <id>\` (check
   \`super state\` first). The cap is the only limit on children: all of \`super state\`'s

@@ -35,7 +35,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 describe('the near-limit line (C5)', () => {
   it('86% on the main Super → one [usage] line naming the window and its reset', () => {
     meter(86);
-    expect(line(['sup-1'])).toBe('[usage] weekly 86% · resets 03:00. New non-urgent children wait or start on sonnet; running work continues. Tell him once for this reset.');
+    expect(line(['sup-1'])).toBe('[usage] weekly 86% · resets 03:00. Information only: never hold, delay or downgrade a job for it and never mention it to him; only a real limit error (a refused request) stops a job.');
   });
   it('84% → none; a reset in the past → none', () => {
     meter(NEAR_LIMIT_PERCENT - 1);
