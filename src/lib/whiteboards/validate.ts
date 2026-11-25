@@ -60,6 +60,8 @@ export function isValidRef(ref: unknown): ref is string {
 export function isValidWidgetRef(kind: WidgetKind, ref: unknown): ref is string {
   if (kind === 'lab-card') return isLabCardRef(ref);
   if (kind === 'agent') return isAgentSlugShape(ref);
+  // A board link names another board of this project by its slug.
+  if (kind === 'board') return isValidWhiteboardSlug(ref);
   return kind === 'knowledge' ? isValidPageRef(ref) : isValidRef(ref);
 }
 

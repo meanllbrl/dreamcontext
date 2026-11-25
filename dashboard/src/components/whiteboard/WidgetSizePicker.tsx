@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { CARD_COLORS, type CardColor, type WidgetSize } from '../../lib/whiteboardWidgets';
 import { WIDGET_SIZE_ORDER } from './widgetSize';
 import { useWbText } from './whiteboardHost';
@@ -23,8 +23,12 @@ const NAME: Record<WidgetSize, string> = { s: 'Small', m: 'Medium', l: 'Large', 
  * control on the widget, so another widget selected starts with the row closed (a pan or zoom
  * only moves it). Keyboard: the row takes focus on its current swatch, ←/→ move, Escape closes
  * it back onto the colour button.
+ *
+ * Whiteboard Tur 2 §R3 (rapor d4) makes it the selected card's small bar: lock first, then the
+ * sizes and the colour, then comment, copy and delete (each present only when the canvas hands
+ * its action in).
  */
-export function WidgetSizePicker({ left, top, size, custom, color, onPick, onColor }: {
+export function WidgetSizePicker({ left, top, size, custom, color, onPick, onColor, onLock, onComment, onCopy, onDelete }: {
   left: number;
   top: number;
   size: WidgetSize;
@@ -32,6 +36,10 @@ export function WidgetSizePicker({ left, top, size, custom, color, onPick, onCol
   color: CardColor | null;
   onPick: (size: WidgetSize) => void;
   onColor: (color: CardColor | null) => void;
+  onLock?: () => void;
+  onComment?: () => void;
+  onCopy?: () => void;
+  onDelete?: () => void;
 }) {
   const tx = useWbText();
   const [colors, setColors] = useState(false);
@@ -69,6 +77,12 @@ export function WidgetSizePicker({ left, top, size, custom, color, onPick, onCol
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
+      {onLock && (
+        <>
+          <BarButton label={tx('whiteboard.card.lock', 'Lock')} testId="wb-card-lock" onClick={onLock}><LockIcon /></BarButton>
+          <span className="wb-size-sep" aria-hidden="true" />
+        </>
+      )}
       <div className="wb-size-segments" role="radiogroup" aria-label={tx('whiteboard.size.label', 'Widget size')}>
         {WIDGET_SIZE_ORDER.map((s) => {
           const current = !custom && s === size;
@@ -100,6 +114,10 @@ export function WidgetSizePicker({ left, top, size, custom, color, onPick, onCol
       >
         <span className="wb-color-dot" data-card-color={color ?? undefined} aria-hidden="true" />
       </button>
+      {(onComment || onCopy || onDelete) && <span className="wb-size-sep" aria-hidden="true" />}
+      {onComment && <BarButton label={tx('whiteboard.card.comment', 'Comment')} testId="wb-card-comment" onClick={onComment}><CommentIcon /></BarButton>}
+      {onCopy && <BarButton label={tx('whiteboard.card.copy', 'Duplicate')} testId="wb-card-copy" onClick={onCopy}><CopyIcon /></BarButton>}
+      {onDelete && <BarButton label={tx('whiteboard.card.delete', 'Delete')} testId="wb-card-delete" danger onClick={onDelete}><TrashIcon /></BarButton>}
       {colors && (
         <div
           ref={rowRef}
@@ -135,3 +153,17 @@ export function WidgetSizePicker({ left, top, size, custom, color, onPick, onCol
     </div>
   );
 }
+
+function BarButton({ label, testId, danger, onClick, children }: { label: string; testId: string; danger?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" className={`wb-bar-btn${danger ? ' is-danger' : ''}`} data-testid={testId} title={label} aria-label={label} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
+const ICON = { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
+function LockIcon() { return <svg {...ICON}><rect x="3.5" y="7" width="9" height="6.5" rx="1.2" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></svg>; }
+function CommentIcon() { return <svg {...ICON}><path d="M3 3.5h10v7H7.5L4.5 13v-2.5H3z" /></svg>; }
+function CopyIcon() { return <svg {...ICON}><rect x="5.5" y="5.5" width="8" height="8" rx="1.2" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></svg>; }
+function TrashIcon() { return <svg {...ICON}><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 9h5.8l.6-9M7 7v4M9 7v4" /></svg>; }

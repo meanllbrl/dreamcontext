@@ -5,7 +5,7 @@ import { useI18n } from '../../context/I18nContext';
 import { useBoardComments, type BoardComment, type CommentAction } from '../../hooks/useBoardComments';
 import { useWbText, useWhiteboardHost } from './whiteboardHost';
 import {
-  authorSlot, centreOn, commentTime, elementLabel, pinNumbers, pinScenePos, placeAt, sceneToScreen, screenToScene,
+  authorSlot, centreOn, commentTime, elementLabel, pinNumbers, pinScenePos, placeAt, placeOnElement, sceneToScreen, screenToScene,
   type CommentPlace, type PlaceElement, type View,
 } from './commentsLogic';
 import './BoardComments.css';
@@ -28,6 +28,9 @@ interface Props {
   /** Where the Comment tool goes in Excalidraw's toolbar (before "+ Add"). */
   toolSlot: HTMLElement | null;
   phone: boolean;
+  /** Turn the tool on from outside (the phone's Add › Comment, a card bar's comment button):
+   *  each new `n` is one ask; with `elementId` the write box opens pinned to that element. */
+  ask?: { n: number; elementId?: string } | null;
 }
 
 const SHOWN_KEY = 'dc-wb-comments-shown';
@@ -37,7 +40,7 @@ const readShown = () => { try { return localStorage.getItem(SHOWN_KEY) !== '0'; 
 
 type Draft = CommentPlace & { text: string };
 
-export function BoardComments({ slug, api, wrapRef, toolSlot, phone }: Props) {
+export function BoardComments({ slug, api, wrapRef, toolSlot, phone, ask }: Props) {
   const tx = useWbText();
   const { locale } = useI18n();
   const host = useWhiteboardHost();
@@ -97,6 +100,15 @@ export function BoardComments({ slug, api, wrapRef, toolSlot, phone }: Props) {
   const screenOf = useCallback((c: CommentPlace) => (view ? sceneToScreen(pinScenePos(c, byId), view) : null), [view, byId]);
 
   const stop = useCallback(() => { setMode(false); setDraft(null); }, []);
+  // An ask from outside: the tool on, and with an element, its write box already pinned there.
+  const askN = ask?.n ?? 0;
+  useEffect(() => {
+    if (!askN || !ask) return;
+    setOpenId(null);
+    setMode(true);
+    const place = ask.elementId && api ? placeOnElement(api.getSceneElements() as unknown as readonly PlaceElement[], ask.elementId) : null;
+    setDraft(place ? { ...place, text: '' } : null);
+  }, [askN]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleMode = useCallback(() => {
     setMode((m) => {
       if (m) { setDraft(null); return false; }

@@ -8,3 +8,14 @@
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
+
+/* A board link card (whiteboard Tur 2 §R3): its picture beside (M) or above (L, XL) its name. */
+.wb-board-link { display: flex; gap: var(--space-3); min-width: 0; height: 100%; }
+.wb-board-link--m { flex-direction: row; align-items: stretch; }
+.wb-board-link--l, .wb-board-link--xl { flex-direction: column; }
+.wb-board-link-pic { flex: none; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.wb-board-link--m .wb-board-link-pic { width: 45%; }
+.wb-board-link--l .wb-board-link-pic, .wb-board-link--xl .wb-board-link-pic { flex: 1; min-height: 0; }
+.wb-board-link-pic .wbg-thumb { height: 100%; padding: var(--space-2); border-bottom: none; }
+.wb-board-link-text { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; }
+.wb-board-link-text .wb-entity-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

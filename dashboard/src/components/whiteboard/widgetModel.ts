@@ -12,7 +12,7 @@ export type WidgetKind = WidgetPayload['kind'];
 export type TodoItem = NonNullable<WidgetPayload['items']>[number];
 
 /** The kinds whose payload points at a dreamcontext entity by slug. */
-export const REF_KINDS: readonly WidgetKind[] = ['insight', 'knowledge', 'task', 'lab-card', 'agent'];
+export const REF_KINDS: readonly WidgetKind[] = ['insight', 'knowledge', 'task', 'lab-card', 'agent', 'board'];
 
 /** The server's ref rule (security invariants), re-checked here before a ref reaches a fetch. */
 // Room for any task slug (src/lib/task-slug.ts MAX_TASK_SLUG_LENGTH = 252), pinned by task-slug-limit.test.ts.
@@ -32,9 +32,13 @@ export function isValidWidgetRef(ref: unknown): ref is string {
  * a lab-card's is `<board>/<card-id>`; an agent's is an automation slug; every other kind
  * takes a slug.
  */
+/** A board link's ref: a whiteboard slug (the server's SLUG_RE in validate.ts). */
+const BOARD_REF_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
 export function isValidRefFor(kind: WidgetKind, ref: unknown): ref is string {
   if (kind === 'lab-card') return isLabCardRef(ref);
   if (kind === 'agent') return isAgentSlugShape(ref);
+  if (kind === 'board') return typeof ref === 'string' && BOARD_REF_RE.test(ref);
   return kind === 'knowledge' ? isValidPageRef(ref) : isValidWidgetRef(ref);
 }
 
@@ -97,6 +101,29 @@ export function addTodoItem(payload: WidgetPayload, text: string): WidgetPayload
   const clean = text.trim();
   if (!clean) return payload;
   return { ...payload, items: [...(payload.items ?? []), { id: newTodoItemId(), text: clean, done: false }] };
+}
+
+/** A copy with item `id`'s words replaced (kept as typed; an empty item is allowed while edited). */
+export function editTodoItem(payload: WidgetPayload, id: string, text: string): WidgetPayload {
+  return { ...payload, items: (payload.items ?? []).map((it) => (it.id === id ? { ...it, text } : it)) };
+}
+
+/** A copy with a new empty item right after `afterId` (at the end when it is not there). */
+export function insertTodoItemAfter(payload: WidgetPayload, afterId: string, id: string): WidgetPayload {
+  const items = [...(payload.items ?? [])];
+  const at = items.findIndex((it) => it.id === afterId);
+  items.splice(at < 0 ? items.length : at + 1, 0, { id, text: '', done: false });
+  return { ...payload, items };
+}
+
+/** A copy with item `id` moved to `to` (an index in the list without it, clamped). */
+export function moveTodoItem(payload: WidgetPayload, id: string, to: number): WidgetPayload {
+  const items = [...(payload.items ?? [])];
+  const from = items.findIndex((it) => it.id === id);
+  if (from < 0) return payload;
+  const [it] = items.splice(from, 1);
+  items.splice(Math.max(0, Math.min(to, items.length)), 0, it);
+  return { ...payload, items };
 }
 
 export function removeTodoItem(payload: WidgetPayload, id: string): WidgetPayload {

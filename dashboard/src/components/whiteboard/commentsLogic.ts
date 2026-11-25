@@ -133,3 +133,11 @@ export function authorSlot(name: string): number {
 export function centreOn(p: { x: number; y: number }, w: number, h: number, zoom: number): { scrollX: number; scrollY: number } {
   return { scrollX: w / (2 * zoom) - p.x, scrollY: h / (2 * zoom) - p.y };
 }
+
+/** A comment started from a card's bar: pinned to the element's top-right corner, riding on it. */
+export function placeOnElement(elements: readonly PlaceElement[], id: string): CommentPlace | null {
+  const el = elements.find((e) => e.id === id && !e.isDeleted);
+  if (!el) return null;
+  const [x, y, w] = elementBox(el);
+  return { x: x + w, y, elementId: el.id, ox: x + w - el.x, oy: y - el.y };
+}

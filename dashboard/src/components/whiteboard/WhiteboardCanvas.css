@@ -300,3 +300,74 @@
 .wb-canvas-wrap .help-icon {
   display: none;
 }
+
+/* The selected card's small bar (whiteboard Tur 2 §R3, rapor d4): lock, comment, copy, delete. */
+.wb-bar-btn {
+  display: grid;
+  place-items: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.wb-bar-btn:hover,
+.wb-bar-btn:focus-visible {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+  outline: none;
+}
+.wb-bar-btn.is-danger { color: var(--color-error, #d92d20); }
+.wb-bar-btn.is-danger:hover { background: color-mix(in srgb, var(--color-error, #d92d20) 12%, transparent); color: var(--color-error, #d92d20); }
+
+/* A pasted web address: Embed | Link card | Text, and where the card will land (rapor d3). */
+.wb-paste {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  pointer-events: none;
+}
+.wb-paste-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 3px;
+  padding-left: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-md);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family);
+  font-size: var(--font-size-sm);
+  pointer-events: auto;
+}
+.wb-paste-opts { display: flex; gap: 2px; margin-left: var(--space-1); padding: 2px; border-radius: var(--radius-sm); background: var(--color-bg-tertiary); }
+.wb-paste-opt {
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.wb-paste-opt:hover { color: var(--color-text); }
+.wb-paste-opt.is-default { background: var(--color-bg-elevated); color: var(--color-text); font-weight: var(--font-weight-semibold); box-shadow: var(--shadow-sm); }
+.wb-paste-ghost {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: var(--space-2);
+  border: 1.5px dashed var(--color-border);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family);
+  font-size: var(--font-size-sm);
+}

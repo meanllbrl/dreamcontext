@@ -175,7 +175,7 @@ export function thumbElements(raw: readonly unknown[]): ThumbElements {
 }
 
 /** A board's picture, drawn once it is near the screen and kept per version and theme. */
-function BoardThumb({ board }: { board: WhiteboardSummary }) {
+export function BoardThumb({ board }: { board: WhiteboardSummary }) {
   const { t } = useI18n();
   const api = useApi();
   const { vault } = useVault();

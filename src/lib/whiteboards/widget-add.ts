@@ -59,6 +59,7 @@ export function widgetRefExists(root: string, kind: WidgetKind, ref: string): bo
   if (kind === 'agent') {
     try { return !!getAgent(root, ref); } catch { return false; }
   }
+  if (kind === 'board') return isValidWidgetRef('board', ref) && existsSync(join(root, 'whiteboards', ref, `${ref}.excalidraw.md`));
   return true;
 }
 
@@ -78,8 +79,8 @@ export function widgetPayloadFor(
     size: input.size,
     color: input.color,
   };
-  if (kind === 'insight' || kind === 'knowledge' || kind === 'task' || kind === 'lab-card') {
-    if (!input.ref) throw new WidgetInputError('missing', `${kind} widget needs --ref ${kind === 'lab-card' ? '<board>/<card-id>' : '<slug>'}`);
+  if (kind === 'insight' || kind === 'knowledge' || kind === 'task' || kind === 'lab-card' || kind === 'board') {
+    if (!input.ref) throw new WidgetInputError('missing', `${kind} widget needs --ref ${kind === 'lab-card' ? '<board>/<card-id>' : kind === 'board' ? '<board-slug>' : '<slug>'}`);
     if (!isValidWidgetRef(kind, input.ref)) {
       throw new WidgetInputError('invalid', kind === 'knowledge'
         ? `invalid page ref '${input.ref}' (a knowledge slug, or a project-relative .md/.pdf/.html path with no '..')`

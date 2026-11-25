@@ -149,7 +149,7 @@ export function prepareQuickWidgets(root: string, widgets: readonly QuickWidget[
     checkLengths(w);
     const title = w.title?.trim() || undefined;
     let ref = w.ref?.trim();
-    if (w.kind === 'insight' || w.kind === 'task' || w.kind === 'lab-card' || w.kind === 'agent' || w.kind === 'knowledge') {
+    if (w.kind === 'insight' || w.kind === 'task' || w.kind === 'lab-card' || w.kind === 'agent' || w.kind === 'knowledge' || w.kind === 'board') {
       if (!ref) throw new QuickWidgetRefusal(w.kind, 'bad', '');
       // A page may also be a project file (a .md/.pdf/.html path): the same inside-the-project rule
       // as a web card. Anything else is a slug or the owner's own words for its title (review r2).

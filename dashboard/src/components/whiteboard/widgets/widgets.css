@@ -605,3 +605,37 @@
 .wb-insight-fill {
   height: 100%;
 }
+
+/* A checklist written in place (whiteboard Tur 2 §R3, rapor d4): a grip, the box, the line. */
+.wb-todo-grip {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 12px;
+  height: var(--space-6);
+  color: var(--color-text-tertiary);
+  cursor: grab;
+  opacity: 0;
+}
+.wb-todo-item:hover .wb-todo-grip,
+.wb-todo-item:focus-within .wb-todo-grip { opacity: 1; }
+.wb-todo-item.is-dragging { opacity: 0.4; }
+.wb-todo-item.is-drop { box-shadow: inset 0 2px 0 var(--color-accent-strong); }
+.wb-todo-line {
+  flex: 1;
+  min-width: 0;
+  padding: 2px var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.wb-todo-line:hover { border-color: var(--color-border); }
+.wb-todo-line:focus { border-color: var(--color-accent-strong); outline: none; }
+.wb-todo-item.is-done .wb-todo-line { color: var(--color-text-tertiary); text-decoration: line-through; }
+.wb-todo-hint {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-2xs);
+}
