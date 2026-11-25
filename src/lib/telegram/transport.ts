@@ -174,7 +174,7 @@ export class TelegramTransport {
     }
   }
 
-  /** One multipart call: `files` are attached under their field names (≤50 MB in total). */
+  /** One multipart call: `files` are attached under their field names (≤ the one send limit, 49 MB, in total). */
   async upload<T = unknown>(method: string, params: Record<string, unknown>, files: Record<string, UploadFile>): Promise<T> {
     let total = 0;
     for (const f of Object.values(files)) total += f.data.length;
