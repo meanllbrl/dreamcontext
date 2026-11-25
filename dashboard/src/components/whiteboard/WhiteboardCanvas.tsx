@@ -30,7 +30,7 @@ import {
   WIDGET_STROKE, hasWidgetStroke, isValidRefFor, isWidgetLink, newElementId, newTodoItemId, readWidgetPayload, selectionIsOnlyWidgets,
   widgetLink,
 } from './widgetModel';
-import { placeNewWidget, widgetSizeOf } from './widgetSize';
+import { freeSpot, placeNewWidget, widgetSizeOf } from './widgetSize';
 import { WidgetSizePicker } from './WidgetSizePicker';
 import {
   linkOpenerId, samePicker, setWidgetColor, setWidgetSize, sizePickerFor, subscribeWidgetActivation,
@@ -457,7 +457,12 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     // A kind with its own default box (the tall agent card) comes in at that box, free-form.
     const own = payload.size ? undefined : DEFAULT_WIDGET_BOXES[payload.kind];
     const size = payload.size ?? (own ? nearestWidgetSize(own[0], own[1]) : DEFAULT_WIDGET_SIZES[payload.kind]);
-    const box = placeNewWidget(at, own ? { width: own[0], height: own[1] } : size);
+    const live = api.getSceneElements().filter((e) => !e.isDeleted);
+    const st = api.getAppState();
+    // The visible board in scene units, clear of the top strip (72 px) and the writing box (150 px).
+    const z = st.zoom.value;
+    const view = { x: -st.scrollX + 16 / z, y: -st.scrollY + 72 / z, width: (st.width - 32) / z, height: (st.height - 72 - 150) / z };
+    const box = freeSpot(placeNewWidget(at, own ? { width: own[0], height: own[1] } : size), live, view);
     // `convertToExcalidrawElements` passes an embeddable skeleton through untouched (it needs a
     // complete element), so `restoreElements` is what fills the schema defaults here.
     const [el] = restoreElements([{

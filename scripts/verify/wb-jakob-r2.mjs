@@ -85,6 +85,8 @@ async function open(width, height, theme) {
   page.on('response', (r) => {
     if (r.status() < 400) return;
     const u = r.url().replace(app.base, '');
+    // W puts an insight card whose insight is gone on purpose: its 404 is the case under test.
+    if (r.status() === 404 && u === '/api/lab/ghost-metric') return;
     if (!(r.status() === 403 && /^\/api\/super\/first-read/.test(u))) app.findings.push(`${where} HTTP ${r.status()} ${r.request().method()} ${u}`);
   });
   await page.goto(`${app.base}/?vault=${BIG}#whiteboard=launch-plan`, { waitUntil: 'domcontentloaded' });
@@ -547,6 +549,243 @@ try {
       await page.getByTestId('wb-comments-show').click();
       // The board's own bytes never changed for a comment: the save state stays quiet.
       check(`${where}: no save error`, !(await page.locator('.wbp-banner--action').count()));
+      await context.close();
+    }
+  }
+  if (ONLY.has('W')) {
+    /** Live widgets on the board: id, kind, ref, title, items, locked. */
+    const widgets = (page) => page.evaluate(() => {
+      const api = window.__dcBoardApi;
+      if (!api) return null;
+      return api.getSceneElements().filter((e) => e.customData?.dc).map((e) => ({
+        id: e.id, kind: e.customData.dc.kind, ref: e.customData.dc.ref ?? null, title: e.customData.dc.title ?? null,
+        items: (e.customData.dc.items ?? []).length, locked: !!e.locked, x: e.x, y: e.y, w: e.width, h: e.height,
+      }));
+    });
+    const select = (page, id) => page.evaluate((i) => {
+      const api = window.__dcBoardApi;
+      api.updateScene({ appState: { selectedElementIds: { [i]: true } } });
+    }, id);
+    /** Excalidraw's own "this embeddable takes the pointer" state, set on its App instance. */
+    const activate = (page, id) => page.evaluate((i) => {
+      const root = document.querySelector('.wbp-canvas .excalidraw');
+      const key = Object.keys(root).find((k) => k.startsWith('__reactFiber$'));
+      let f = key ? root[key] : null;
+      while (f) {
+        const s = f.stateNode;
+        if (s && s.scene && s.state && s.state.zoom) {
+          const el = s.scene.getNonDeletedElements().find((e) => e.id === i);
+          s.setState({ activeEmbeddable: { element: el, state: 'active' }, selectedElementIds: { [i]: true } });
+          return true;
+        }
+        f = f.return;
+      }
+      return false;
+    }, id);
+    const palOpen = (page) => page.locator('[data-testid="wb-palette"]').isVisible().catch(() => false);
+    /** A point on the board, in client pixels, with no element within 60 px (scene boxes read live). */
+    const emptySpot = async (page) => {
+      const c = await page.locator('.wbp-canvas').boundingBox();
+      const boxes = await page.evaluate(() => {
+        const api = window.__dcBoardApi;
+        const st = api.getAppState();
+        return { z: st.zoom.value, sx: st.scrollX, sy: st.scrollY, ox: st.offsetLeft, oy: st.offsetTop,
+          els: api.getSceneElements().map((e) => [e.x, e.y, e.x + e.width, e.y + e.height]) };
+      });
+      const toScene = (x, y) => [(x - boxes.ox) / boxes.z - boxes.sx, (y - boxes.oy) / boxes.z - boxes.sy];
+      const pad = 60 / boxes.z;
+      for (const fy of [0.3, 0.45, 0.6, 0.25]) {
+        for (const fx of [0.15, 0.85, 0.3, 0.7, 0.5]) {
+          const x = c.x + c.width * fx;
+          const y = c.y + c.height * fy;
+          const [px, py] = toScene(x, y);
+          if (!boxes.els.some(([x1, y1, x2, y2]) => px > x1 - pad && px < x2 + pad && py > y1 - pad && py < y2 + pad)) return { x, y };
+        }
+      }
+      return { x: c.x + c.width * 0.15, y: c.y + c.height * 0.3 };
+    };
+    for (const theme of ['light', 'dark']) {
+      const t = theme === 'light' ? 'acik' : 'koyu';
+      const where = `W 1440 ${theme}`;
+      const { context, page } = await open(1440, 900, theme);
+      await page.locator('.wbx-row', { hasText: 'Widget tour' }).first().click();
+      await page.waitForTimeout(1800);
+      let ws = await widgets(page);
+      check(`${where}: the tour board has its to-do and note`, Array.isArray(ws) && ws.some((w) => w.kind === 'todo') && ws.some((w) => w.kind === 'note'), JSON.stringify(ws));
+      // + Add opens the grid palette: three groups, Board link marked New.
+      await page.getByTestId('wb-add').click();
+      await page.waitForTimeout(300);
+      check(`${where}: + Add opens the palette`, await palOpen(page));
+      const tiles = await page.locator('[data-testid^="wb-tile-"]').count();
+      check(`${where}: the grid has 12 tiles`, tiles === 12, String(tiles));
+      check(`${where}: Board link is New`, (await page.getByTestId('wb-tile-board').textContent()).includes('New'));
+      await shot(page, `result-W-palette-${t}.png`);
+      if (theme === 'dark') {
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(300);
+        await shot(page, `result-W-board-${t}.png`);
+        await context.close();
+        continue;
+      }
+      // A single letter puts its tile first; a word finds boards; Enter adds the first.
+      await page.getByTestId('wb-palette-search').fill('b');
+      await page.waitForTimeout(150);
+      const firstB = await page.locator('[data-testid^="wb-hit-"]').first().getAttribute('data-testid');
+      check(`${where}: 'b' puts Board link first`, firstB === 'wb-hit-tile:board', String(firstB));
+      await page.getByTestId('wb-palette-search').fill('laun');
+      await page.waitForTimeout(150);
+      check(`${where}: 'laun' finds the Launch plan board`, await page.getByTestId('wb-hit-board:launch-plan').isVisible().catch(() => false));
+      await shot(page, `result-W-search-${t}.png`);
+      const n0 = ws.length;
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(900);
+      ws = await widgets(page);
+      const link = ws.find((w) => w.kind === 'board' && w.ref === 'launch-plan');
+      check(`${where}: Enter adds a Board link card`, !!link && ws.length === n0 + 1 && !(await palOpen(page)), JSON.stringify(ws));
+      check(`${where}: the Board link card shows the board`, (await page.locator('[data-widget-kind="board"]').first().textContent().catch(() => '')).includes('Launch plan'));
+      // '/' and a double-click on empty board open the same palette.
+      const spot = await emptySpot(page);
+      await page.mouse.move(spot.x, spot.y);
+      await page.keyboard.press('/');
+      await page.waitForTimeout(300);
+      check(`${where}: / opens the palette`, await palOpen(page));
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+      await page.mouse.dblclick(spot.x, spot.y);
+      await page.waitForTimeout(300);
+      check(`${where}: a double-click on empty board opens the palette`, await palOpen(page));
+      const textAfterDbl = await page.evaluate(() => !!window.__dcBoardApi.getAppState().editingTextElement);
+      check(`${where}: the double-click wrote no text`, !textAfterDbl);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+      // A pasted web address: the chip, then Link card.
+      await page.mouse.click(spot.x, spot.y);
+      await page.evaluate(() => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', 'https://example.com/pricing');
+        document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      });
+      await page.waitForTimeout(300);
+      check(`${where}: a pasted link shows Embed | Link card | Text`, await page.getByTestId('wb-paste').isVisible().catch(() => false)
+        && (await page.locator('[data-testid^="wb-paste-"]').count()) >= 3);
+      await shot(page, `result-W-paste-${t}.png`);
+      const n1 = (await widgets(page)).length;
+      await page.getByTestId('wb-paste-card').click();
+      await page.waitForTimeout(800);
+      ws = await widgets(page);
+      const card = ws.find((w) => w.kind === 'note' && w.title === 'example.com');
+      check(`${where}: Link card is a note titled by the host`, !!card && ws.length === n1 + 1, JSON.stringify(ws.map((w) => [w.kind, w.title])));
+      // It lands where it was pasted, on screen and clear of the top strip, never behind another card.
+      const cb = await page.evaluate((id) => {
+        const api = window.__dcBoardApi; const st = api.getAppState(); const e = api.getSceneElements().find((x) => x.id === id);
+        return { left: (e.x + st.scrollX) * st.zoom.value, top: (e.y + st.scrollY) * st.zoom.value, w: e.width * st.zoom.value, h: e.height * st.zoom.value, cw: st.width, ch: st.height };
+      }, card.id);
+      check(`${where}: the link card lands on screen`, cb.left >= 0 && cb.top >= 72 && cb.left + cb.w <= cb.cw && cb.top + cb.h <= cb.ch, JSON.stringify(cb));
+      // The selected card's bar: duplicate, delete, comment, lock.
+      await select(page, card.id);
+      await page.waitForTimeout(300);
+      check(`${where}: the bar shows on a selected card`, await page.getByTestId('wb-card-copy').isVisible().catch(() => false));
+      await shot(page, `result-W-bar-${t}.png`);
+      await page.getByTestId('wb-card-copy').click();
+      await page.waitForTimeout(600);
+      ws = await widgets(page);
+      check(`${where}: Duplicate adds one`, ws.length === n1 + 2, String(ws.length));
+      const copy = ws.find((w) => w.kind === 'note' && w.title === 'example.com' && w.id !== card.id);
+      await select(page, copy.id);
+      await page.waitForTimeout(300);
+      await page.getByTestId('wb-card-delete').click();
+      await page.waitForTimeout(600);
+      ws = await widgets(page);
+      check(`${where}: Delete removes it`, ws.length === n1 + 1 && !ws.some((w) => w.id === copy.id), String(ws.length));
+      await select(page, card.id);
+      await page.waitForTimeout(300);
+      await page.getByTestId('wb-card-comment').click();
+      await page.waitForTimeout(500);
+      check(`${where}: Comment opens a box pinned to the card`, await page.getByTestId('wb-comment-draft').isVisible().catch(() => false));
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(300);
+      await select(page, card.id);
+      await page.waitForTimeout(300);
+      await page.getByTestId('wb-card-lock').click();
+      await page.waitForTimeout(500);
+      ws = await widgets(page);
+      check(`${where}: Lock locks the card`, !!ws.find((w) => w.id === card.id)?.locked);
+      // To-do: Enter adds a line below, Backspace on the empty line removes it.
+      const todo = ws.find((w) => w.kind === 'todo');
+      await activate(page, todo.id);
+      await page.waitForTimeout(500);
+      const lines = page.locator('[data-widget-kind="todo"] .wb-todo-line');
+      check(`${where}: an active to-do writes its lines in place`, (await lines.count()) >= 2, String(await lines.count()));
+      const before = todo.items;
+      await lines.first().click();
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(600);
+      ws = await widgets(page);
+      check(`${where}: Enter adds a line`, ws.find((w) => w.id === todo.id)?.items === before + 1, JSON.stringify(ws.find((w) => w.id === todo.id)));
+      await shot(page, `result-W-todo-${t}.png`);
+      await page.keyboard.press('Backspace');
+      await page.waitForTimeout(600);
+      ws = await widgets(page);
+      check(`${where}: Backspace on the empty line removes it`, ws.find((w) => w.id === todo.id)?.items === before, JSON.stringify(ws.find((w) => w.id === todo.id)));
+      await page.keyboard.press('Escape');
+      // An insight card whose insight is gone: calm, with Pick another.
+      await page.evaluate(() => {
+        const api = window.__dcBoardApi;
+        const els = api.getSceneElementsIncludingDeleted();
+        const note = els.find((e) => !e.isDeleted && e.customData?.dc?.kind === 'note' && e.customData.dc.title !== 'example.com');
+        const ghost = { ...note, id: 'ghostinsight01', x: note.x, y: note.y + note.height + 40, width: 300, height: 180, link: 'dreamcontext://insight/ghost-metric', customData: { dc: { v: 1, kind: 'insight', ref: 'ghost-metric', size: 'm' } }, version: 1, versionNonce: 7 };
+        api.updateScene({ elements: [...els, ghost] });
+      });
+      await page.waitForTimeout(1500);
+      const missing = page.locator('[data-widget-kind="insight"] .wb-missing');
+      check(`${where}: a missing insight is a calm card with Pick another`, (await missing.count()) === 1 && (await missing.textContent()).includes('Pick another'), String(await missing.count()));
+      check(`${where}: no red box for it`, !(await page.locator('[data-widget-kind="insight"] .wb-widget-notice--missing').count()));
+      // A board dragged in from the left list: a Board link card where it lands.
+      const n2 = (await widgets(page)).length;
+      const row = await page.locator('.wbx-row', { hasText: 'Retro' }).first().boundingBox();
+      const drop = await emptySpot(page);
+      await page.mouse.move(row.x + 40, row.y + row.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(row.x + 80, row.y + row.height / 2, { steps: 4 });
+      await page.mouse.move(drop.x - 60, drop.y - 140, { steps: 12 });
+      await page.mouse.up();
+      await page.waitForTimeout(900);
+      ws = await widgets(page);
+      check(`${where}: a board dropped from the list is a Board link card`, ws.length === n2 + 1 && ws.some((w) => w.kind === 'board' && w.ref === 'retro'), JSON.stringify(ws.map((w) => [w.kind, w.ref])));
+      await page.evaluate(() => window.__dcBoardApi.scrollToContent(undefined, { fitToViewport: true, viewportZoomFactor: 0.9 }));
+      await page.waitForTimeout(800);
+      await shot(page, `result-W-board-${t}.png`);
+      check(`${where}: no save error`, !(await page.locator('.wbp-banner--action').count()));
+      await context.close();
+    }
+    // Phone: the Add sheet, big tiles, Review > Comment.
+    for (const theme of ['light', 'dark']) {
+      const t = theme === 'light' ? 'acik' : 'koyu';
+      const where = `W 390 ${theme}`;
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      await setTheme(context, theme);
+      await markAnnouncementsSeen(context, app.base);
+      const page = await context.newPage();
+      page.on('pageerror', (e) => app.findings.push(`390 crash: ${String(e.message).slice(0, 200)}`));
+      await page.goto(`${app.base}/?vault=${BIG}#whiteboard=widget-tour`, { waitUntil: 'domcontentloaded' });
+      await page.getByTestId('ns-rail-more').waitFor({ timeout: 60_000 });
+      if (await page.getByTestId('ns-rail-whiteboards').count()) await page.getByTestId('ns-rail-whiteboards').click();
+      else { await page.getByTestId('ns-rail-more').click(); await page.getByTestId('ns-more-whiteboards').click(); }
+      await page.waitForSelector('.excalidraw', { timeout: 30_000 }).catch(() => {});
+      await page.waitForTimeout(1500);
+      await page.getByTestId('wb-add').click();
+      await page.waitForTimeout(400);
+      check(`${where}: + Add opens a bottom sheet`, await page.getByTestId('wb-palette-sheet').isVisible().catch(() => false));
+      check(`${where}: the sheet has Review > Comment`, await page.getByTestId('wb-tile-comment').isVisible().catch(() => false));
+      await shot(page, `result-W-sheet-${t}.png`);
+      if (theme === 'light') {
+        await page.getByTestId('wb-tile-comment').click();
+        await page.waitForTimeout(400);
+        check(`${where}: Comment turns the comment tool on`, !(await page.getByTestId('wb-palette-sheet').isVisible().catch(() => false))
+          && (await page.locator('[data-testid="wb-comment-capture"]').count()) === 1);
+      }
       await context.close();
     }
   }

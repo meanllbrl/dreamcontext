@@ -14,6 +14,7 @@ import {
   insertTodoItemAfter, moveTodoItem, removeTodoItem, editTodoItem,
 } from '../../dashboard/src/components/whiteboard/widgetModel';
 import { placeOnElement } from '../../dashboard/src/components/whiteboard/commentsLogic';
+import { freeSpot } from '../../dashboard/src/components/whiteboard/widgetSize';
 import { widgetPayloadFor, widgetRefExists } from '../../src/lib/whiteboards/widget-add.js';
 import type { WidgetPayload } from '../../dashboard/src/lib/whiteboardWidgets';
 
@@ -164,5 +165,51 @@ describe('Board link card ref', () => {
     expect(() => widgetPayloadFor(root, 'board', {})).toThrow(/--ref <board-slug>/);
     expect(() => widgetPayloadFor(root, 'board', { ref: 'Bad Slug!' })).toThrow(/invalid ref/);
     expect(widgetPayloadFor(root, 'board', { ref: 'plan' }).ref).toBe('plan');
+  });
+});
+
+describe('freeSpot: a new card never covers another', () => {
+  const box = { x: 0, y: 0, width: 200, height: 100 };
+  it('keeps the place when nothing is under it', () => {
+    expect(freeSpot(box, [{ x: 400, y: 400, width: 50, height: 50 }])).toEqual(box);
+  });
+  it('moves to the nearest free spot, clear of every element by the gap', () => {
+    const others = [{ x: -50, y: -20, width: 300, height: 150 }, { x: 300, y: -20, width: 200, height: 150 }];
+    const p = freeSpot(box, others);
+    expect(p.width).toBe(200);
+    for (const o of others) {
+      const apart = p.x >= o.x + o.width + 16 || o.x >= p.x + p.width + 16 || p.y >= o.y + o.height + 16 || o.y >= p.y + p.height + 24;
+      expect(apart).toBe(true);
+    }
+    expect(Math.hypot(p.x, p.y)).toBeLessThan(600);
+  });
+  it('finds room on a crowded board', () => {
+    const grid = Array.from({ length: 100 }, (_, i) => ({ x: (i % 10) * 150 - 700, y: Math.floor(i / 10) * 150 - 700, width: 140, height: 140 }));
+    const p = freeSpot(box, grid);
+    expect(grid.every((o) => p.x >= o.x + o.width + 16 || o.x >= p.x + p.width + 16 || p.y >= o.y + o.height + 16 || o.y >= p.y + p.height + 16)).toBe(true);
+  });
+});
+
+describe('freeSpot prefers the visible board', () => {
+  it('takes a free spot on screen over a nearer one off screen', () => {
+    const box = { x: 0, y: 0, width: 100, height: 100 };
+    const blocker = [{ x: -10, y: -10, width: 120, height: 120 }];
+    const view = { x: 0, y: 0, width: 800, height: 800 };
+    const p = freeSpot(box, blocker, view);
+    expect(p.x >= 0 && p.y >= 0 && p.x + 100 <= 800 && p.y + 100 <= 800).toBe(true);
+  });
+  it('goes off screen only when the screen is full', () => {
+    const box = { x: 0, y: 0, width: 100, height: 100 };
+    const p = freeSpot(box, [{ x: -10, y: -10, width: 300, height: 300 }], { x: 0, y: 0, width: 200, height: 200 });
+    expect(p.x >= 314 || p.y >= 314 || p.x <= -134 || p.y <= -134).toBe(true);
+  });
+  it('a free card half under the top strip moves onto the screen', () => {
+    const box = { x: 0, y: -60, width: 100, height: 100 };
+    const p = freeSpot(box, [], { x: 0, y: 0, width: 800, height: 800 });
+    expect(p.y >= 0 && p.x >= 0).toBe(true);
+  });
+  it('a card bigger than the screen stays where it was put', () => {
+    const box = { x: 0, y: 0, width: 1000, height: 1000 };
+    expect(freeSpot(box, [], { x: 0, y: 0, width: 800, height: 800 })).toEqual(box);
   });
 });

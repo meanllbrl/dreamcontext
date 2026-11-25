@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { CARD_COLORS, type CardColor, type WidgetSize } from '../../lib/whiteboardWidgets';
 import { WIDGET_SIZE_ORDER } from './widgetSize';
 import { useWbText } from './whiteboardHost';
@@ -45,6 +45,17 @@ export function WidgetSizePicker({ left, top, size, custom, color, onPick, onCol
   const [colors, setColors] = useState(false);
   const [up, setUp] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  // Centred under the card, but never past the board's edge: a card at the edge keeps its whole bar.
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    const room = (el?.offsetParent as HTMLElement | null)?.clientWidth ?? 0;
+    if (!el || !room) return;
+    const w = el.offsetWidth;
+    const base = left - w / 2;
+    const clamped = Math.min(Math.max(base, 8), Math.max(8, room - w - 8));
+    setShift(clamped - base);
+  }, [left]);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -73,7 +84,7 @@ export function WidgetSizePicker({ left, top, size, custom, color, onPick, onCol
     <div
       className="wb-size-picker"
       ref={rootRef}
-      style={{ left, top }}
+      style={{ left, top, transform: `translateX(calc(-50% + ${shift}px))` }}
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
