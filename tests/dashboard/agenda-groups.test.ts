@@ -341,3 +341,32 @@ describe('a line reads across the whole row; its chips sit in one small line und
     expect(src).toMatch(/\.super-agenda-meta:not\(:empty\) \+ \.agenda-time::before \{ content: '·';/);
   });
 });
+
+describe('Today: one row per piece of work (owner 25 Nov, option A)', () => {
+  const line = (key: string, f?: string, live = true) => ({ key, kind: 'line', group: 'super', at: 1, live, row: { key, text: key, for: f } }) as never;
+  const groups = (over: Record<string, unknown[]>) => ({ earlier: [], waiting: [], super: [], mine: [], done: [], ...over }) as never;
+
+  it('a line that names a running job owns it; the job is bound once', () => {
+    const r = G.bindJobs(groups({ super: [line('a', 'c1')] }), [{ sid: 'c1' }, { sid: 'c9' }]);
+    expect(r.agents.get('a')).toEqual(['c1']);
+    expect([...r.bound]).toEqual(['c1']);
+  });
+  it('jobs on the same task are one piece of work: two agents under one line', () => {
+    const r = G.bindJobs(groups({ super: [line('a', 'c1')] }), [{ sid: 'c1', task: 't' }, { sid: 'c2', task: 't' }, { sid: 'c3', task: 'x' }]);
+    expect(r.agents.get('a')).toEqual(['c1', 'c2']);
+    expect(r.bound.has('c3')).toBe(false);
+  });
+  it('the first line to claim a job keeps it; a line whose job is not running binds nothing', () => {
+    const r = G.bindJobs(groups({ waiting: [line('w', 'c1')], super: [line('s', 'c1'), line('g', 'gone')] }), [{ sid: 'c1' }]);
+    expect(r.agents.get('w')).toEqual(['c1']);
+    expect(r.agents.has('s')).toBe(false);
+    expect(r.agents.has('g')).toBe(false);
+  });
+  it('an archived line (not live) never claims a job', () => {
+    expect(G.bindJobs(groups({ done: [line('d', 'c1', false)] }), [{ sid: 'c1' }]).bound.size).toBe(0);
+  });
+  it('the most urgent state picks the section', () => {
+    expect(G.workSection(true)).toBe('waiting');
+    expect(G.workSection(false)).toBe('working');
+  });
+});
