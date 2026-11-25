@@ -452,8 +452,10 @@ describe('useWhiteboards request paths', () => {
       'get TRASH_PATH', 'post restoreUrl(id',
       // Group order: read and saved through its own path.
       'get GROUP_ORDER_PATH', 'put GROUP_ORDER_PATH',
+      // Empty folders (W2): kept in whiteboards/.groups.json through their own path.
+      'post `${LIST_PATH}/groups/empty`',
     ]));
-    for (const call of calls) expect(call, call).toMatch(/ (LIST_PATH|TRASH_PATH|restoreUrl\(id|boardUrl\(slug|GROUP_ORDER_PATH|url|`\$\{url\}\/rev`|`\$\{LIST_PATH\}\/default`|`\$\{LIST_PATH\}\/groups\/rename`)$/);
+    for (const call of calls) expect(call, call).toMatch(/ (LIST_PATH|TRASH_PATH|restoreUrl\(id|boardUrl\(slug|GROUP_ORDER_PATH|url|`\$\{url\}\/rev`|`\$\{LIST_PATH\}\/default`|`\$\{LIST_PATH\}\/groups\/rename`|`\$\{LIST_PATH\}\/groups\/empty`)$/);
   });
 });
 

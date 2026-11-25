@@ -29,8 +29,8 @@
   height: 14px;
   padding: 0 3px;
   border-radius: var(--radius-full);
-  background: var(--color-accent);
-  color: var(--color-text-on-accent, #fff);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
   font-size: 9px;
   font-weight: var(--font-weight-semibold);
   line-height: 14px;
@@ -79,8 +79,8 @@
   transform: translate(0, -100%);
   border: 2px solid var(--color-bg-elevated);
   border-radius: 50% 50% 50% 2px;
-  background: var(--color-accent);
-  color: var(--color-text-on-accent, #fff);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
   box-shadow: var(--shadow-md);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
@@ -133,8 +133,8 @@
   cursor: pointer;
 }
 .wbc-btn:hover { background: var(--color-bg-tertiary); }
-.wbc-btn--primary { background: var(--color-accent); color: var(--color-text-on-accent, #fff); }
-.wbc-btn--primary:hover { background: color-mix(in srgb, var(--color-accent) 88%, #000); }
+.wbc-btn--primary { background: var(--color-accent-strong); color: var(--color-accent-text); }
+.wbc-btn--primary:hover { background: color-mix(in srgb, var(--color-accent-strong) 88%, #000); }
 .wbc-btn:disabled { opacity: 0.5; cursor: default; }
 .wbc-icon-btn {
   display: inline-grid;
@@ -189,7 +189,7 @@
   color: var(--color-text-primary);
   cursor: pointer;
 }
-.wbc-send:not(:disabled) { background: var(--color-accent); color: var(--color-text-on-accent, #fff); }
+.wbc-send:not(:disabled) { background: var(--color-accent-strong); color: var(--color-accent-text); }
 .wbc-menu-wrap { position: relative; }
 .wbc-menu {
   position: absolute;
@@ -287,8 +287,8 @@
   width: 18px;
   height: 18px;
   border-radius: 50% 50% 50% 2px;
-  background: var(--color-accent);
-  color: var(--color-text-on-accent, #fff);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
   font-size: 10px;
   font-weight: var(--font-weight-semibold);
 }

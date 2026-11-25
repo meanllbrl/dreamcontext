@@ -15,7 +15,7 @@ const src = (p: string) => readFileSync(join(__dirname, '../../dashboard/src', p
 describe('place items: each page publishes what its focus target opens', () => {
   it.each([
     // [file, the state the focus target sets, the publish call reading that same state]
-    ['pages/WhiteboardsPage.tsx', 'useFocusTarget(focus, setOpenSlug)', "usePublishOpenItem(bus, 'whiteboards', openSlug,"],
+    ['pages/WhiteboardsPage.tsx', 'useFocusTarget(focus, setOpenSlug)', "usePublishOpenItem(bus, 'whiteboards', boardSlug,"],
     ['components/tasks/KanbanBoard.tsx', 'useFocusTarget(focus, (slug) => setSelectedSlug(slug))', "usePublishOpenItem(bus, 'tasks', selectedTask ? selectedTask.slug : null,"],
     ['pages/KnowledgePage.tsx', 'setSelected(slug);', "usePublishOpenItem(bus, 'knowledge', selectedEntry ? selectedEntry.slug : null,"],
     ['pages/AppsPage.tsx', 'if (action === \'open\') openPage(wantSlug);', "usePublishOpenItem(bus, 'apps', pageApp ? pageApp.slug : null,"],
