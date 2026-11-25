@@ -640,6 +640,31 @@ describe('Not needed', () => {
     expect(getCard(SID, l.handle.cardRef)?.state).toBe('closed');
   });
 
+  it('a close that FAILS says so, keeps the card live and its receipts (never "already dealt with")', async () => {
+    const l = crew('store');
+    holdOwnerReceipt(target, { id: 's-2', cardRef: l.handle.cardRef, kind: 'checklist', text: 'kept', full: 'full' });
+    registerOwnerItemCloser(async () => 'failed');
+    const r = await call(handleCardNotNeeded, 'POST', '/api/agent/cards/not-needed', { session: SID, card: l.handle.cardRef }, OWNER_PAGE);
+    expect(r.status).toBe(500);
+    expect((r.body as { error: string }).error).toBe('not_closed');
+    expect((r.body as { message: string }).message).not.toMatch(/already dealt with/);
+    expect(readOwnerReceipts(target)).toHaveLength(1);
+    expect(getCard(SID, l.handle.cardRef)?.state).not.toBe('closed');
+  });
+
+  it('a closer that throws is a failure too', async () => {
+    const l = crew('store');
+    registerOwnerItemCloser(async () => { throw new Error('boom'); });
+    expect((await call(handleCardNotNeeded, 'POST', '/api/agent/cards/not-needed', { session: SID, card: l.handle.cardRef }, OWNER_PAGE)).status).toBe(500);
+  });
+
+  it("a really handled item keeps today's 409 line", async () => {
+    const l = crew('store');
+    registerOwnerItemCloser(async () => false);
+    const r = await call(handleCardNotNeeded, 'POST', '/api/agent/cards/not-needed', { session: SID, card: l.handle.cardRef }, OWNER_PAGE);
+    expect(r).toEqual({ status: 409, body: { error: 'already_answered', message: 'This card was already dealt with.' } });
+  });
+
   it('a card nothing waits on is 404', async () => {
     const r = await call(handleCardNotNeeded, 'POST', '/api/agent/cards/not-needed', { session: SID, card: refOf('store') }, OWNER_PAGE);
     expect(r.status).toBe(404);
