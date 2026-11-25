@@ -39,6 +39,7 @@ import { closeCardsById, noteAssistantCards } from '../cards/records.js';
 import { answeredBy, isOwnerCardKind, MAX_OWNER_WAITS, ownerCardsIn, refusalsOfCommand, refusalsSettledByRun, refusalWait, refusalWaitId, runReceiptCommand, supersedesCard, takeSuperSend, type OwnerCardKind, type OwnerWait, type OwnerWaitKind } from '../super/owner-wait.js';
 import { imagesInPreviews, NO_VERDICT_RE, SAFETY_CHECK_RE, stripReplyMark, type PreviewImage, type RefusalFact } from '../super/types.js';
 import { canonicalInput } from '../grants/canonical.js';
+import { heredocOnlyWrite, heredocWriteTurnText, inProjectTmp, sameWrittenFile } from '../heredoc-write.js';
 import type { OpenRequest, RequestResponse } from '../super/request-answer.js';
 import {
   parseTelegramPrefix, telegramSideSource, TG_PENDING_REF_TTL_MS,
@@ -172,6 +173,9 @@ export interface ChatEntry {
    *  Allow turn ends without its call, the child moved on, and the item closes instead of being
    *  offered again (a new card for a call nobody will run is the same ghost). */
   ownerAllowedPassed?: string[];
+  /** Refused heredoc writes into the project's tmp the server already sent to the Write tool
+   *  (wait ids): refused again, the call is his card like any refusal (heredoc-write.ts). */
+  heredocRedirected?: string[];
   /** Set when the Assistant started this chat (a delegation). Rides the entry's own lifetime:
    *  a respawn of the same conversation inherits it via {@link isDelegatedConversation}. */
   origin?: 'assistant';
@@ -959,7 +963,7 @@ export function registerChat(init: {
       if (frame.type === 'result' && topLevel) {
         // The turn's refusals become owner waits once the whole turn is in: a call refused and
         // then run after all was never his to settle.
-        if (e.crew && !isLocalCommandFrame(frame)) settleTurnRefusals(e, refusals, frame);
+        if (e.crew && !isLocalCommandFrame(frame)) settleTurnRefusals(e, refusals, frame, interruptAsked || limitAsked || frame.is_error === true);
         e.pendingQuestion = null;
         delete e.earlierPending;
         openTools.clear();
@@ -1244,14 +1248,17 @@ interface TurnRefusals {
   rejected: Map<string, { seq: number; meta: Record<string, unknown>; text?: string }>;
   /** Refusal-wait ids of calls that RAN this turn, and when. */
   ran: Array<{ id: string; seq: number }>;
+  /** Files a file tool (Write, Edit) wrote this turn, and when: a refused heredoc write of the
+   *  same file was made good another way (heredoc-write.ts). */
+  wrote: Array<{ path: string; seq: number }>;
 }
 const MAX_TURN_FACTS = 256;
 
 function newTurnRefusals(): TurnRefusals {
-  return { seq: 0, calls: new Map(), denied: new Map(), rejected: new Map(), ran: [] };
+  return { seq: 0, calls: new Map(), denied: new Map(), rejected: new Map(), ran: [], wrote: [] };
 }
 function resetTurnRefusals(t: TurnRefusals): void {
-  t.seq = 0; t.calls.clear(); t.denied.clear(); t.rejected.clear(); t.ran.length = 0;
+  t.seq = 0; t.calls.clear(); t.denied.clear(); t.rejected.clear(); t.ran.length = 0; t.wrote.length = 0;
 }
 function boundedSet<V>(m: Map<string, V>, k: string, v: V): void {
   m.delete(k);
@@ -1377,6 +1384,11 @@ function noteRefusalFacts(e: ChatEntry, t: TurnRefusals, frame: Record<string, u
     const wid = refusalWaitId(call.tool, canonOf(call.tool, call.input));
     t.ran.push({ id: wid, seq: ++t.seq });
     if (t.ran.length > MAX_TURN_FACTS) t.ran.shift();
+    const written = FILE_WRITERS.has(call.tool) && isObj(call.input) ? str(call.input.file_path) || str(call.input.notebook_path) : '';
+    if (written) {
+      t.wrote.push({ path: written, seq: t.seq });
+      if (t.wrote.length > MAX_TURN_FACTS) t.wrote.shift();
+    }
     // Waits are born only at a turn's `result` (settleTurnRefusals), so every refusal wait held
     // now is from an earlier turn: this call running means the child is no longer stopped on it.
     // One he ALLOWED waits for its own call (his grant is spent only by it, or re-offered).
@@ -1389,9 +1401,51 @@ function noteRefusalFacts(e: ChatEntry, t: TurnRefusals, frame: Record<string, u
   }
 }
 
+/** Tools whose `file_path` is a file they wrote. */
+const FILE_WRITERS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+/** The heredoc-only write a refused Bash call was (heredoc-write.ts), or null. */
+function heredocOnlyOf(input: unknown): ReturnType<typeof heredocOnlyWrite> {
+  const command = isObj(input) ? str(input.command) : '';
+  return command.includes('<<') ? heredocOnlyWrite(command) : null;
+}
+
+/** Did a file tool write, after it, every file this refused heredoc-only write was for? */
+function madeGoodByWrite(t: TurnRefusals, input: unknown, after: number): boolean {
+  const w = heredocOnlyOf(input);
+  return !!w && w.targets.every((target) => t.wrote.some((x) => x.seq > after && sameWrittenFile(x.path, target)));
+}
+
+/**
+ * A refused heredoc-only write whose files and folders all sit in the project's own
+ * `_dream_context/tmp/`: told to the live session as a server turn (after the frame that ended its
+ * turn), once per call. False when it is not that shape, was redirected before, or no live process
+ * can hear it: then it is his card as before. The caller never asks after a turn he stopped or a
+ * limit ended: a server turn then would start the session against his Stop.
+ */
+function redirectHeredocWrite(e: ChatEntry, input: unknown, wait: OwnerWait): boolean {
+  const wid = wait.id;
+  const w = heredocOnlyOf(input);
+  if (!w || !w.targets.every(inProjectTmp) || !w.dirs.every(inProjectTmp)) return false;
+  const targets = w.targets;
+  if (e.heredocRedirected?.includes(wid)) return false;
+  const h = crewHandles.get(e.sessionId);
+  if (!h) return false;
+  e.heredocRedirected = [...(e.heredocRedirected ?? []), wid].slice(-MAX_ANSWERED);
+  const text = heredocWriteTurnText(targets);
+  const timer = setTimeout(() => {
+    let sent = false;
+    try { sent = h.sendServerTurn(text); } catch { sent = false; }
+    // The process could not hear it (ending, handed off): his card after all, never nothing.
+    if (!sent && e.status !== 'gone' && !(e.ownerWaits ?? []).some((w) => waitKey(w) === waitKey(wait))) setOwnerWaits(e, [...(e.ownerWaits ?? []), wait]);
+  }, 0);
+  timer.unref?.();
+  return true;
+}
+
 /** The turn's `result`: every refusal the owner must settle, and not run later in the turn,
  *  becomes an owner wait (deduped by call, newest kept up to MAX_OWNER_WAITS). */
-function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string, unknown>): void {
+function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string, unknown>, stopped = false): void {
   try {
     const backstop = new Map<string, { tool: string; input: unknown }>();
     if (Array.isArray(result.permission_denials)) {
@@ -1421,11 +1475,18 @@ function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string
       const canon = canonOf(tool, input);
       const wid = refusalWaitId(tool, canon);
       if (t.ran.some((r) => r.id === wid && r.seq > seqOf(id))) continue;
+      // A heredoc file write the turn then made with a file tool: nothing is left for him, and an
+      // Allow would only write the old text over the new.
+      if (tool === 'Bash' && madeGoodByWrite(t, input, seqOf(id))) continue;
       if (fresh.some((w) => w.id === wid)) continue;
       const pd = isObj(rej?.meta.permission_decision) ? rej!.meta.permission_decision as Record<string, unknown> : null;
       const category = str(pd?.classifier_category) || str(ev?.classifier_category);
       const reason = str(ev?.message) || rej?.text || '';
-      fresh.push(refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) }));
+      const wait = refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) });
+      // A heredoc write into the project's tmp that auto mode's review refused: the server sends
+      // the session to the Write tool at once, and he is never asked about a scratch file.
+      if (tool === 'Bash' && source === 'classifier' && !stopped && redirectHeredocWrite(e, input, wait)) continue;
+      fresh.push(wait);
     }
     if (!fresh.length) return;
     const ids2 = new Set(fresh.map(waitKey));

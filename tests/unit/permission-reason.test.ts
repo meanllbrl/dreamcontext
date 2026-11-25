@@ -102,6 +102,6 @@ describe('the rules the agents read', () => {
   });
   it('the chat briefing sends scripts to a file, never a heredoc', () => {
     expect(CHAT_SURFACE_BRIEFING).toContain('## Scripts');
-    expect(CHAT_SURFACE_BRIEFING).toContain('goes into a file (Write tool), then Bash runs it; never a heredoc');
+    expect(CHAT_SURFACE_BRIEFING).toContain('goes into a file with the Write tool, then Bash runs it if it is a script; never a heredoc');
   });
 });

@@ -262,7 +262,7 @@ export function registerSuperCommand(program: Command): void {
 
   job(s.command('delegate')
     .description(`Start a child chat in THIS project and open its card; returns its session id. At the cap (${MAX_LIVE_CHILDREN} live children, the only limit), the job is kept in the pool (\`held\`). With --worktree/--slug, refused (\`worktree_busy\`, naming the child) while a live child already works in that worktree`)
-    .option('--prompt <text>', 'The child\'s first message, complete and self-contained')
+    .option('--prompt <text>', 'The child\'s first message, complete and self-contained; a longer brief is a file you write with the Write tool, named here in one line')
     .option('--from <pool id>', 'Start a job the pool kept (`super pool list`), exactly as it was kept')
     .option('--force', 'With --from: start a job whose earlier start went unconfirmed')
     .option('--succeeds <child>', 'It takes this child\'s work over (a context handoff): the card, brief and task pass to it, and the old child is ended (told to stop first if busy)')

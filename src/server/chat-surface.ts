@@ -301,7 +301,7 @@ Never write his rule into Claude's or Codex's own memory files.`;
  *  a `safetyCheck` no rule or Bypass skips). A script written to a file and run asks nothing. */
 const BRIEFING_SHELL = `## Scripts
 
-A script over a line or two goes into a file (Write tool), then Bash runs it; never a heredoc or \`python3 -c\`: text Claude Code cannot parse asks the user even in Bypass.`;
+A script or any text over a line or two (a brief, a note) goes into a file with the Write tool, then Bash runs it if it is a script; never a heredoc (\`cat > f <<EOF\`) or \`python3 -c\`: text Claude Code cannot parse asks the user even in Bypass, and auto mode's review can refuse it.`;
 
 /** A dictated message the agent cannot read (task sesli-giris-bozuk…, owner 2026-10-24): retry
  *  the SAME audio once, then ask. The block is server-written from a bound take (agent-chat.ts). */
