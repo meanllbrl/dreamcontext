@@ -523,6 +523,12 @@ export interface ReplayRow {
   prior: Array<Delivered | null> | null;
   /** --book-priors, a case that is not `long-session`: its prior prompts that timed out or exited non-zero (absent = none). */
   priorProblems?: number;
+  /**
+   * Booked priors (--book-priors or `long-session`): the files (`vault:rel`) they delivered since the
+   * session's last start, i.e. what the context already holds when the measured turn runs. A file a
+   * prior delivered is not delivered again (the session marker), so scoring the turn alone would miss it.
+   */
+  priorFiles?: string[];
   /** Calls the recording `npm` saw (must stay 0, SG2). */
   npmCalls: number;
   /** Model calls the shim forwarded on the measured turn, and calls it refused during warming. */
@@ -699,14 +705,17 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     const long = c.kinds.includes('long-session' as KindName);
     const topic = topicOf(c.raw);
     if (long) row.prior = [];
+    const held = new Set<string>();
     for (let i = 0; i < c.prior.length; i++) {
       const p = c.prior[i]!;
-      if (i === 0 || p.start) await start(p.at || c.at, i === 0 ? 'startup' : 'compact');
+      if (i === 0 || p.start) { await start(p.at || c.at, i === 0 ? 'startup' : 'compact'); held.clear(); }
       if (long || o.bookPriors) {
         const { run: r, records } = await booked(p.text, p.at || c.at, `p${i}`);
-        if (!long) { if (r.timedOut || r.code !== 0) row.priorProblems = (row.priorProblems ?? 0) + 1; continue; }
         const d = parseDelivery(r.stdout, records, { exit: r.code, ms: r.ms, timedOut: r.timedOut, shape, vault: c.vault, stderr: r.stderr, topic: topicOf(p.text), silentOk, inputBytes: promptInputBytes(c, p.text, cwd) });
-        row.prior!.push(isProblem(d) ? null : d);
+        if (!isProblem(d)) for (const f of d.files) held.add(`${f.vault || c.vault}:${f.rel}`);
+        row.priorFiles = [...held];
+        if (long) row.prior!.push(isProblem(d) ? null : d);
+        else if (r.timedOut || r.code !== 0) row.priorProblems = (row.priorProblems ?? 0) + 1;
       } else {
         // Warming: no booking open, so the shim refuses any model call (every build alike, D11).
         await prompt(p.text, p.at || c.at);

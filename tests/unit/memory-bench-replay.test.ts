@@ -202,6 +202,8 @@ describe('replay', () => {
     expect(r.refusedCalls).toBe(0);
     expect(r.prior).toBeNull();
     expect(r.priorProblems).toBeUndefined();
+    // What the prior delivered is in the context the measured turn meets.
+    expect(r.priorFiles).toEqual([expect.stringMatching(/:knowledge\/checkout\.md$/)]);
     expect(r.shimCalls).toBe(1);
     expect(r.usd).toBeCloseTo(0.002);
     expect(ledgerTotal(join(store, 'spend.jsonl'))).toEqual({ spent: 0.002, open: 0, total: 0.002 });
