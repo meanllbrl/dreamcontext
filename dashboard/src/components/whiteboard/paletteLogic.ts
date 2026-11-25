@@ -4,6 +4,8 @@
  */
 import type { WidgetPayload } from '../../lib/whiteboardWidgets';
 import { validateWebUrl } from './webUrl';
+// One fold for every board search: accents off, Turkish ı to i ('yapila' finds 'Yapılacaklar').
+import { fold } from '../../pages/whiteboards/boardSwitcherLogic';
 
 export type TileId =
   | 'note' | 'todo' | 'image' | 'embed' | 'board' | 'page'
@@ -83,7 +85,6 @@ export interface SearchResult {
   flat: Hit[];
 }
 
-const fold = (s: string) => s.toLocaleLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
 
 /** A pasted or typed web address (http(s)://… or a bare host with a dot and no spaces). */
 export function looksLikeUrl(q: string): string | null {
@@ -114,10 +115,12 @@ export function searchPalette(
   }
   const needle = fold(q);
   const has = (s: string | undefined) => !!s && fold(s).includes(needle);
+  const unhyphen = (s: string) => fold(s).replace(/-/g, '');
 
   const tiles = tilesOf(opts.phone)
     .map((tile) => ({ tile, label: opts.tileLabel(tile) }))
-    .filter(({ tile, label }) => (needle.length === 1 && tile.key === needle) || fold(label).includes(needle) || fold(tile.label).includes(needle))
+    // Hyphens do not count for a tile name: 'todo' finds To-do.
+    .filter(({ tile, label }) => (needle.length === 1 && tile.key === needle) || unhyphen(label).includes(unhyphen(q)) || unhyphen(tile.label).includes(unhyphen(q)))
     // The tile whose letter was typed alone comes first; then those whose name starts with it.
     .sort((a, b) => rank(b) - rank(a));
   function rank({ tile, label }: { tile: Tile; label: string }): number {
@@ -175,6 +178,7 @@ export function linkPayload(url: string, as: 'embed' | 'card', ownOrigin: string
   }
   let host = url;
   try { host = new URL(url).host || url; } catch { /* a bare text stays as typed */ }
-  const safe = url.replace(/[()\s]/g, encodeURIComponent);
+  // encodeURIComponent leaves ( ) alone; a bare ) would end the markdown link early.
+  const safe = url.replace(/\s/g, encodeURIComponent).replace(/\(/g, '%28').replace(/\)/g, '%29');
   return { v: 1, kind: 'note', title: host, markdown: `[${url.replace(/[[\]]/g, '')}](${safe})`, size: 's' };
 }
