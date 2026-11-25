@@ -82,6 +82,8 @@ For every branch point in the diff, ask: "what input or state would break this?"
 
 ## What you DO NOT flag
 
+- A lock, refusal or strip of a capability the owner asked for, or a guard sized for strangers
+  on a surface only he and his people reach: weigh it by `REVIEWER_SHARED.md` §3a first.
 - Pure security defects (security specialist).
 - Cloud-Function-runtime-specific hazards (cloud-functions specialist).
 - Frontend-specific hazards (frontend specialist).

@@ -56,7 +56,9 @@ Built in: there is no skill to load for it. A change that breaks one of these is
 export const PLAN_STANDARD = `## What a plan owes the code standard
 
 - **Threat-model it.** For each new surface ask how someone could abuse it, and plan the guard
-  (auth, validation, rate limit) as a step of its own.
+  (auth, validation, rate limit) as a step of its own. A guard never takes away what the goal
+  asks for: a risk the product does not own (it is not a payment system or a bank) gets a
+  usable default and one plain warning, never a lock.
 - **Infrastructure** choices name their cost at today's load and at 10x; managed or serverless
   before self-managed, and say why when not. A first production deploy plans its error
   alerting.

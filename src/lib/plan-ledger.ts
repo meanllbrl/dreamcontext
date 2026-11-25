@@ -71,6 +71,8 @@ export interface LensRecord {
   paths?: string[];
   /** Code mode: blocking-shaped findings with no concrete harm, recorded as Minor. */
   downgraded?: Array<{ id: string; cls: string; text: string }>;
+  /** The product's-nature gate's `risk:` lines (a lock weighed down to Minor): for the owner. */
+  risks?: string[];
 }
 
 export interface LedgerRound {
@@ -206,6 +208,8 @@ export interface ParsedReview {
   errors: string[];
   /** Code mode: Majors written without a concrete harm, kept as Minor (never open, never counted). */
   downgraded: Array<{ id: string; cls: string; text: string }>;
+  /** `risk: <what could happen> | <the default kept>` lines, wherever they stand: for the owner. */
+  risks: string[];
   /** Code mode: the reviewer ran out of turns (`PARTIAL`); its text is kept for the re-dispatch. */
   partial?: boolean;
 }
@@ -229,6 +233,8 @@ const FINDING_START_RE = /^\s*\d+\.\s*\[/;
 const FINDING_RE = /^\s*(\d+)\.\s*\[(Critical|Major)\]\s*id:\s*([^|]+?)\s*\|\s*class:\s*([^|]+?)\s*\|\s*kind:\s*([^|]+?)\s*(?:\|\s*(.*))?$/i;
 const CLOSED_RE = /^\s*closed:\s*([^|]+?)\s*\|\s*(.+?)\s*$/i;
 const PROPOSAL_RE = /^\s*-\s*(cut|defer|premise):\s*(.+)$/i;
+/** A product's-nature `risk:` line, as a bullet, under a Minor label or bare. */
+const RISK_RE = /^\s*(?:[-*]\s*)?(?:(?:minor|nit)\s*:\s*)?`?risk`?\s*:\s*(.+?)\s*$/i;
 const SECTION_END_RE = /^\s*(?:#+\s*)?(?:build notes|non-blocking)\b/i;
 /** A severity token that marks a blocking finding, wherever the line starts. */
 const LEVEL_TOKEN_RE = /\[\s*(?:critical|major)\s*\]/i;
@@ -255,6 +261,7 @@ export function parseReview(text: string, ctx: ParseContext): ParsedReview {
   const findings: LedgerFinding[] = [];
   const closed: Array<{ id: string; why: string }> = [];
   const proposals: string[] = [];
+  const risks: string[] = [];
   const restated = new Set<string>();
   let blockingLines = 0;
   let inBlocking = true;
@@ -263,6 +270,9 @@ export function parseReview(text: string, ctx: ParseContext): ParsedReview {
 
   for (const raw of lines.slice(lines.indexOf(first) + 1)) {
     const line = raw.replace(/\*\*/g, '');
+    const rk = RISK_RE.exec(line);
+    // The gate's own template (`risk: <what could happen> | …`) quoted as evidence is no risk.
+    if (rk && !/<what could happen>/i.test(rk[1])) { risks.push(rk[1].replace(/`/g, '').slice(0, 300)); continue; }
     if (SECTION_END_RE.test(line)) { inBlocking = false; current = null; continue; }
     const c = CLOSED_RE.exec(line);
     if (c) { closed.push({ id: c[1].trim(), why: c[2].trim() }); current = null; continue; }
@@ -369,7 +379,27 @@ export function parseReview(text: string, ctx: ParseContext): ParsedReview {
     }
   }
   if (errors.length > 0) verdict = 'UNPARSED';
-  return { verdict, findings, closed: closed.filter((c) => ctx.ownOpen.has(c.id)), proposals, errors, downgraded, ...(partial ? { partial } : {}) };
+  return { verdict, findings, closed: closed.filter((c) => ctx.ownOpen.has(c.id)), proposals, errors, downgraded, risks, ...(partial ? { partial } : {}) };
+}
+
+/**
+ * Every `risk:` line the loop's reviews recorded, once each, as the status lines the lead
+ * carries to the owner word for word (the product's-nature gate kept the capability; the
+ * owner still hears the risk). Empty when there is none.
+ */
+export function ownerRisks(ledger: { rounds: Array<{ n: number; lenses: Record<string, { risks?: string[] }> }> }): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const r of ledger.rounds) {
+    for (const [lens, rec] of Object.entries(r.lenses)) {
+      for (const risk of rec.risks ?? []) {
+        if (seen.has(risk)) continue;
+        seen.add(risk);
+        out.push(`- r${r.n} ${lens}: risk: ${risk}`);
+      }
+    }
+  }
+  return out.length > 0 ? ['Risks for the owner (kept capabilities; say each in your summary, one line):', ...out] : [];
 }
 
 // ─── State ──────────────────────────────────────────────────────────────────
