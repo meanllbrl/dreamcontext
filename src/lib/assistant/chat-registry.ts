@@ -164,6 +164,9 @@ export interface ChatEntry {
    *  closing it (`dropOwnerWait`). Only these close an owner item; a wait the registry merely
    *  does not hold (a respawn, a restart) is re-adopted from the record, never inferred answered. */
   ownerAnswered?: string[];
+  /** Calls a built-in safety check stopped that the agent was told to rewrite (refusal wait ids):
+   *  the same call stopped again falls back to the owner's card instead of looping. */
+  safetyRewritten?: string[];
   /** Refusal waits the owner ALLOWED (`kind:id`): his grant waits for exactly that call, so the
    *  child running something else first never closes it (closing would prune his one-shot grant).
    *  Such a wait closes only when its own call runs, or by the turn-end re-offer. */
@@ -318,6 +321,31 @@ function setOwnerWaits(e: ChatEntry, next: OwnerWait[], changed = false): void {
 /** What the child is told when its card is past the cap (K2): the owner already has that many. */
 export const CARD_OVERFLOW_TEXT = (w: Pick<OwnerWait, 'kind' | 'id'>): string =>
   `[server] Your ${w.kind} card "${w.id}" is not tracked: the owner already has ${MAX_OWNER_WAITS} open cards from you. Wait until one of them is done, then post it again.`;
+
+/** A call that removes things: its safety stop always goes to the owner. */
+const SAFETY_REMOVAL_RE = /\b(rm|rmdir|unlink|shred|trash)\b|-delete\b/;
+
+/** The turn a live agent reads when a built-in safety check stopped its call: no owner involved. */
+export function safetyRewriteText(tool: string, input: string): string {
+  const name = /^[A-Za-z0-9_.:/-]{1,120}$/.test(tool) ? tool : 'tool';
+  return [
+    `[dreamcontext server] Not run: Claude Code's own safety check stopped your ${name} call. Nothing ran, and nobody needs to allow it: rewrite the same work safely and run that.`,
+    'Write anything with command substitution `$(...)`, `mapfile`, array expansion or a heredoc into a script FILE (the Write tool), then run that file; keep a removal on a literal or guarded path (`"${ROOT:?}/x"`).',
+    'Do not hide a removal in a script or another tool to get past the check.',
+    `The call was: ${input.slice(0, 600)}`,
+  ].join('\n');
+}
+
+/** Tell the live agent to rewrite a call a safety check stopped (after the frame that stopped it). */
+function tellSafetyRewrite(sessionId: string, tool: string, input: string, onUnsent: () => void): void {
+  const t = setTimeout(() => {
+    let sent = false;
+    try { sent = crewHandles.get(sessionId)?.sendServerTurn(safetyRewriteText(tool, input)) === true; } catch { sent = false; }
+    // Not heard (a draining or handed-off chat): the owner's card, as before.
+    if (!sent) onUnsent();
+  }, 0);
+  t.unref?.();
+}
 
 /** Tell a crew child its card past the cap is not tracked (after the frame that posted it). */
 function tellCardOverflow(sessionId: string, w: OwnerWait): void {
@@ -959,7 +987,7 @@ export function registerChat(init: {
       if (frame.type === 'result' && topLevel) {
         // The turn's refusals become owner waits once the whole turn is in: a call refused and
         // then run after all was never his to settle.
-        if (e.crew && !isLocalCommandFrame(frame)) settleTurnRefusals(e, refusals, frame);
+        if (e.crew && !isLocalCommandFrame(frame)) settleTurnRefusals(e, refusals, frame, interruptAsked);
         e.pendingQuestion = null;
         delete e.earlierPending;
         openTools.clear();
@@ -1391,7 +1419,7 @@ function noteRefusalFacts(e: ChatEntry, t: TurnRefusals, frame: Record<string, u
 
 /** The turn's `result`: every refusal the owner must settle, and not run later in the turn,
  *  becomes an owner wait (deduped by call, newest kept up to MAX_OWNER_WAITS). */
-function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string, unknown>): void {
+function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string, unknown>, interrupted = false): void {
   try {
     const backstop = new Map<string, { tool: string; input: unknown }>();
     if (Array.isArray(result.permission_denials)) {
@@ -1425,6 +1453,17 @@ function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string
       const pd = isObj(rej?.meta.permission_decision) ? rej!.meta.permission_decision as Record<string, unknown> : null;
       const category = str(pd?.classifier_category) || str(ev?.classifier_category);
       const reason = str(ev?.message) || rej?.text || '';
+      // A built-in safety check no Allow can lift: the owner's only answer would be "rewrite it",
+      // so there is no card (owner 2026-11-25). The live agent is told to rewrite it and goes on.
+      // The same call stopped again, or no live process to tell: the wait stays, as before.
+      // Never for a removal (the owner sees those), nor for a turn he stopped.
+      const text = typeof input === 'string' ? input : JSON.stringify(input ?? '');
+      if (source === 'safety' && !interrupted && !SAFETY_REMOVAL_RE.test(text) && !(e.safetyRewritten ?? []).includes(wid) && crewHandles.has(e.sessionId)) {
+        e.safetyRewritten = [...(e.safetyRewritten ?? []), wid].slice(-MAX_ANSWERED);
+        const w = refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) });
+        tellSafetyRewrite(e.sessionId, tool, text, () => { if (entries.get(e.sessionId) === e) setOwnerWaits(e, [...(e.ownerWaits ?? []), w]); });
+        continue;
+      }
       fresh.push(refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) }));
     }
     if (!fresh.length) return;

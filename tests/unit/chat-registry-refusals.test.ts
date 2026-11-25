@@ -372,3 +372,57 @@ describe('crew handles', () => {
     expect(crewHandle('s2')).toBeNull();
   });
 });
+
+describe('a built-in safety check stop asks no owner (2026-11-25)', () => {
+  const safetyBlock = (id: string, command: string): Frame[] => [
+    call(id, command),
+    rejected(id, { source: 'config', reason_type: 'safetyCheck' }, undefined, 'Permission for this command was denied by a built-in Claude Code safety check, not by the user.'),
+  ];
+  const cmd = 'mapfile -t P < <(cat list.txt); echo "${P[@]}"';
+
+  it('a live agent is told to rewrite it and no owner wait is born; the same call stopped again falls back to the card', async () => {
+    const { h, sid } = open();
+    const sent: string[] = [];
+    registerCrewHandle(sid, { sendServerTurn: (t: string) => { sent.push(t); return true; } });
+    for (const f of [...safetyBlock('t1', cmd), result]) h.observe(f);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(waitsOf(sid)).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/rewrite the same work safely/);
+    expect(sent[0]).toContain('mapfile');
+    for (const f of [...safetyBlock('t2', cmd), result]) h.observe(f);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(sent).toHaveLength(1);
+    expect(waitsOf(sid)).toHaveLength(1);
+    expect(waitsOf(sid)[0].refusal?.source).toBe('safety');
+  });
+
+  it('with no live process to tell, the wait stays (nothing silently lost)', () => {
+    const { h, sid } = open();
+    for (const f of [...safetyBlock('t1', cmd), result]) h.observe(f);
+    expect(waitsOf(sid)).toHaveLength(1);
+  });
+});
+
+describe('safety stop: the owner still sees removals, interrupted turns and unsent turns', () => {
+  const blk = (id: string, command: string): Frame[] => [
+    call(id, command),
+    rejected(id, { source: 'config', reason_type: 'safetyCheck' }, undefined, 'denied by a built-in Claude Code safety check'),
+  ];
+  it('a removal keeps its card', async () => {
+    const { h, sid } = open();
+    const sent: string[] = [];
+    registerCrewHandle(sid, { sendServerTurn: (t: string) => { sent.push(t); return true; } });
+    for (const f of [...blk('r1', 'rm -rf "$ROOT/home"'), result]) h.observe(f);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(sent).toEqual([]);
+    expect(waitsOf(sid)).toHaveLength(1);
+  });
+  it('a turn that could not be told falls back to the card', async () => {
+    const { h, sid } = open();
+    registerCrewHandle(sid, { sendServerTurn: () => false });
+    for (const f of [...blk('u1', 'echo $(cat a)'), result]) h.observe(f);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(waitsOf(sid)).toHaveLength(1);
+  });
+});
