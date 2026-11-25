@@ -145,6 +145,26 @@ describe('long-session arrival', () => {
   });
 });
 
+describe('files a booked prior put in the context (priorFiles)', () => {
+  const c = mk('bp1', { kinds: ['agenda'], expect: { files: [file('k/a.md', 2), file('k/b.md', 2)], skills: [], rules: [], silence: false, never: { modelCall: false, peerFiles: true } } });
+  const score = (r: ReplayRow) => scoreBuild({ build: B, half: 'train', run: 0, cases: [c], rows: [r] }).find((x) => x.kind === 'all')!;
+
+  it('a must a prior delivered since the last start counts as arrived; zero-recall still reads the turn alone', () => {
+    const all = score(row('bp1', dl(), { priorFiles: [`${V}:k/a.md`] }));
+    expect(all.mustArrive).toEqual({ hit: 1, of: 2 });
+    expect(all.zeroRecall).toEqual({ hit: 1, of: 1 });
+  });
+
+  it('the same rel of another vault does not count', () => {
+    expect(score(row('bp1', dl(), { priorFiles: ['other-shop:k/a.md'] })).mustArrive).toEqual({ hit: 0, of: 2 });
+  });
+
+  it('a long-session prior delivered before a restart is not in priorFiles and no longer counts', () => {
+    const r = row('bp1', dl({ files: [f('k/b.md')] }), { prior: [dl({ files: [f('k/a.md')] }), dl()], priorFiles: [] });
+    expect(score(r).mustArrive).toEqual({ hit: 1, of: 2 });
+  });
+});
+
 describe('identity', () => {
   it('refuses a row of another build, another run, or an unknown case', () => {
     expect(() => scoreBuild({ build: B, half: 'train', run: 0, cases, rows: [...rows.slice(0, 5), row('c6', null, {}, OTHER)] })).toThrow(IdentityMismatch);
