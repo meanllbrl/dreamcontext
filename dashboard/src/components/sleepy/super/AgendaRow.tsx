@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import type { PadStatus } from '../../../lib/superTypes';
-import type { AgendaEntry, HoverAction, RowActions } from './agendaGroups';
+import { askVerb, type AgendaEntry, type HoverAction, type RowActions } from './agendaGroups';
 import { highlightParts } from './agendaSearch';
 
 /** A line's status as a 16px circle (owner 14 Nov: five statuses, the Günlük app's marks). */
@@ -113,8 +113,9 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
       {line && size !== 'small' && size !== 'medium' && <span className="super-agenda-line">{line}</span>}
     </>
   );
-  const word = (a: HoverAction) => (a === 'ask' ? t('super.agenda.ask') : t('super.agenda.owed.drop'));
-  const title = (a: HoverAction) => (a === 'ask' ? t('super.agenda.askTitle') : t('super.agenda.owed.dropTitle'));
+  const verb = askVerb(entry);
+  const word = (a: HoverAction) => (a === 'ask' ? t(`super.agenda.${verb}`) : t('super.agenda.owed.drop'));
+  const title = (a: HoverAction) => (a === 'ask' ? t(`super.agenda.${verb}Title`) : t('super.agenda.owed.dropTitle'));
   return (
     <div
       className="super-agenda-row"

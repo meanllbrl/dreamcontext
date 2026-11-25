@@ -9,9 +9,14 @@ import type { OwnerInboxRow } from '../../../hooks/useAgents';
 import type { SuperApproval } from './superApprovals';
 import { agendaUpdatedAt, padStatusOf, threadKeyOf, type AgendaRow } from './superHandover';
 
-/** The groups of today's view, in the order he reads them (decision: by who acts next). */
+/**
+ * The groups of today's view, in the order he reads them (decision: by who acts next). An open
+ * line never leaves its group when the day turns (owner 26 Nov: "from earlier days neden
+ * working'in üstünde"); "From earlier days" holds only lines finished on an earlier day that the
+ * live pad still carries, last and folded.
+ */
 export type AgendaGroup = 'earlier' | 'waiting' | 'super' | 'mine' | 'done';
-export const TODAY_GROUPS: readonly AgendaGroup[] = ['waiting', 'earlier', 'super', 'mine', 'done'];
+export const TODAY_GROUPS: readonly AgendaGroup[] = ['waiting', 'super', 'mine', 'done', 'earlier'];
 /** A past day's two lists (C4). */
 export type DayGroup = 'dayDone' | 'dayOpen';
 
@@ -126,8 +131,9 @@ const inboxAt = (r: OwnerInboxRow): number | null => {
  * Today's view, grouped and sorted (C3, C4). Waiting on you: every row today's Waiting section
  * showed (questions, permissions, refusals, routines, members, unanswered, the Super's waiting
  * lines, approvals, task, recall and sync rows). Super is on it: the Super's open lines. Added by
- * you: his open lines. Done: today's finished lines. From earlier days: open lines opened before
- * today, right under Waiting on you (owner 15 Nov: what waits on him comes first).
+ * you: his open lines. An open line opened on an earlier day stays in its own group with that day
+ * as `fromDay` (owner 26 Nov). Done: today's finished lines. From earlier days: the live pad's
+ * lines finished before today, not yet archived.
  */
 export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[]> {
   const today = localDay(input.now);
@@ -137,8 +143,8 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
   for (const r of [...input.notepad.waiting, ...input.notepad.now]) {
     if (!r.note) { out.waiting.push({ key: r.key, kind: 'question', group: 'waiting', at: Number.isFinite(r.at) ? r.at : null, row: r, live: false }); continue; }
     const born = localDay(r.bornAt ?? r.at);
-    const group: AgendaGroup = born < today ? 'earlier' : r.author === 'owner' ? 'mine' : r.section === 'waiting' ? 'waiting' : 'super';
-    out[group].push({ key: r.key, kind: 'line', group, at: time(r), row: r, live: true, ...(group === 'earlier' ? { fromDay: born } : {}) });
+    const group: AgendaGroup = r.author === 'owner' ? 'mine' : r.section === 'waiting' ? 'waiting' : 'super';
+    out[group].push({ key: r.key, kind: 'line', group, at: time(r), row: r, live: true, ...(born < today ? { fromDay: born } : {}) });
   }
   for (const a of input.approvals ?? []) out.waiting.push({ key: a.key, kind: 'approval', group: 'waiting', at: null, approval: a, live: false });
   for (const r of input.recallRows ?? []) out.waiting.push({ key: r.id, kind: 'recall', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
@@ -148,6 +154,11 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
     const r = lineRow(item);
     const born = localDay(item.bornAt ?? item.at);
     out.done.push({ key: r.key, kind: 'line', group: 'done', at: item.at, row: r, live, ...(born !== today ? { fromDay: born } : {}) });
+  }
+  for (const p of input.pad) {
+    if (p.section !== 'done' || localDay(p.at) >= today) continue;
+    const r = lineRow(p);
+    out.earlier.push({ key: r.key, kind: 'line', group: 'earlier', at: p.at, row: r, live: true, fromDay: localDay(p.at) });
   }
   for (const g of TODAY_GROUPS) out[g] = sortEntries(out[g]);
   return out;
@@ -179,11 +190,12 @@ export function dayGroups(day: string, pad: readonly SuperPadItem[], routeDone: 
   return { dayDone: sortEntries(done), dayOpen: sortEntries(open) };
 }
 
-/** "X of Y done" (criterion 5): today's view plus leftovers; questions count in Y. */
+/** "X of Y done" (criterion 5): today's view; questions count in Y. Lines finished on an earlier
+ *  day are history, not today's work: they count in neither. */
 export function agendaProgress(groups: Record<AgendaGroup, AgendaEntry[]>): { done: number; total: number; working: number; waiting: number } {
   const done = groups.done.length;
   const working = groups.super.filter((e) => e.row?.status === 'in-progress' || e.row?.status === 'almost-done').length;
-  const total = TODAY_GROUPS.reduce((n, g) => n + groups[g].length, 0);
+  const total = TODAY_GROUPS.reduce((n, g) => n + (g === 'earlier' ? 0 : groups[g].length), 0);
   return { done, total, working, waiting: groups.waiting.length };
 }
 
@@ -192,12 +204,12 @@ export type AgendaFilter = 'waiting' | 'onit' | 'done';
 export function filterEntries(groups: Record<AgendaGroup, AgendaEntry[]>, f: AgendaFilter): AgendaEntry[] {
   if (f === 'waiting') return groups.waiting;
   if (f === 'done') return groups.done;
-  return sortEntries([...groups.super, ...groups.mine, ...groups.earlier]);
+  return sortEntries([...groups.super, ...groups.mine]);
 }
 
 /** The small widget's lines: Waiting on you first, then Super is on it, each by the sort. */
 export function smallEntries(groups: Record<AgendaGroup, AgendaEntry[]>, n = 3): AgendaEntry[] {
-  return [...groups.waiting, ...groups.super, ...groups.mine, ...groups.earlier].slice(0, n);
+  return [...groups.waiting, ...groups.super, ...groups.mine].slice(0, n);
 }
 
 // ─── C8: what a row may do ─────────────────────────────────────────────
@@ -209,6 +221,13 @@ export type RowPress = 'detail' | 'legacy' | 'none' | 'thread';
 /** A row's hover holds Ask alone (owner 2026-11-17: Done lives in the detail, the detail is a
  *  press away); an unanswered debt adds Not needed. */
 export type HoverAction = 'ask' | 'notNeeded';
+/**
+ * The word on the 'ask' action (owner 26 Nov: "her zaman ask demesi, bazen sadece cevap
+ * veriyoruz"): Answer on what waits on him (a question, a waiting line), Write on the rest.
+ */
+export function askVerb(entry: Pick<AgendaEntry, 'kind' | 'row'>): 'answer' | 'write' {
+  return entry.kind === 'question' || (entry.kind === 'line' && entry.row?.section === 'waiting') ? 'answer' : 'write';
+}
 export interface RowActions {
   /** The leading mark: a status circle, a plain check (archived), or the row kind's icon. */
   mark: RowMark;
