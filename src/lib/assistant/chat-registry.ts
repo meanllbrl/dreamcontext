@@ -322,18 +322,31 @@ function setOwnerWaits(e: ChatEntry, next: OwnerWait[], changed = false): void {
 export const CARD_OVERFLOW_TEXT = (w: Pick<OwnerWait, 'kind' | 'id'>): string =>
   `[server] Your ${w.kind} card "${w.id}" is not tracked: the owner already has ${MAX_OWNER_WAITS} open cards from you. Wait until one of them is done, then post it again.`;
 
-/** A call that removes things: its safety stop always goes to the owner. */
-const SAFETY_REMOVAL_RE = /\b(rm|rmdir|unlink|shred|trash|rimraf|truncate|mkfs|dd|chmod|chown|sudo)\b|-delete\b|git\s+(clean|reset|checkout|push)|rmtree|rmSync|unlinkSync|os\.remove|\.claude|\.git\b|\.ssh|\.(bash|zsh)rc|settings/;
+/** A call that could WRITE or reach a hidden path: a redirect to anything but /dev/null or a stream,
+ *  or any dot-file or dot-folder in it (shell startup, git config, .mcp.json, .vscode, .claude ...). */
+const SAFETY_WRITE_RE = /(?:^|[^<>])>>?(?!\s*(?:\/dev\/null|&\d))|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
 /** The shell constructs a stop of the syntax kind is about (the field case: `mapfile`, `$(cat …)`,
  *  `${arr[@]}`). Only such a Bash call is rewritten without the owner. */
 const SAFETY_SYNTAX_RE = /\$\(|`|<\(|<<|\bmapfile\b|\breadarray\b|\$\{[^}]*\[[@*]\]/;
-/** A call that could WRITE or reach a hidden path: a redirect to anything but /dev/null or a stream,
- *  a file-writing verb, or any dot-file or dot-folder in it (shell startup, git config, .mcp.json,
- *  .vscode, .claude ...). Such a stop keeps the owner's card: closed by shape, not by a name list. */
-const SAFETY_WRITE_RE = /(?:^|[^<>&])>>?(?!\s*(?:\/dev\/null|&\d))|\b(tee|cp|mv|ln|install|sed\s+-i|perl\s+-i|curl|wget|scp|rsync|eval|source|exec|ssh|nc|osascript)\b|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
+/** The only command words a rewritten call may hold: read-only ones. Any other word (an
+ *  interpreter, a removal, a git/gh/npm/db subcommand ...) keeps the owner's card, so this list
+ *  can only err toward asking. */
+const SAFETY_READONLY = new Set(['echo', 'printf', 'cat', 'ls', 'grep', 'rg', 'wc', 'head', 'tail', 'sort', 'uniq', 'cut', 'tr', 'jq', 'basename', 'dirname', 'test', '[', '[[', ':', 'true', 'read', 'mapfile', 'readarray', 'for', 'while', 'until', 'if', 'elif', 'done', 'fi', 'in', 'do', 'then', 'else']);
+const SAFETY_GIT_READ_RE = /^git\s+(status|log|diff|show|ls-files|rev-parse)\b/;
+function onlyReadOnlyCommands(text: string): boolean {
+  for (const raw of text.replace(/'[^']*'/g, "'X'").split(/;|&&|\|\||\||&|\n|\$\(|`|<\(/)) {
+    let seg = raw.trim().replace(/^(?:\w+=(?:"[^"]*"|\S*)\s*)+/, '').replace(/^[!({"'\s]+/, '');
+    if (!seg || /^[)}"']/.test(seg)) continue;
+    const word = seg.split(/\s/, 1)[0];
+    if (word === 'git') { if (!SAFETY_GIT_READ_RE.test(seg)) return false; continue; }
+    if (word === 'find') { if (/\s-(exec|execdir|ok|okdir|delete|fprint\w*|fls)\b/.test(seg)) return false; continue; }
+    if (!SAFETY_READONLY.has(word) || /\s(-o\b|--output)/.test(seg)) return false;
+  }
+  return true;
+}
 function safetyRewritable(tool: string, text: string, pd: Record<string, unknown> | null): boolean {
   return tool === 'Bash' && !str(pd?.circuit_breaker) && !str(pd?.circuitBreaker) && SAFETY_SYNTAX_RE.test(text)
-    && !SAFETY_REMOVAL_RE.test(text) && !SAFETY_WRITE_RE.test(text);
+    && !SAFETY_WRITE_RE.test(text) && onlyReadOnlyCommands(text);
 }
 
 /** The turn a live agent reads when a built-in safety check stopped its call: no owner involved. */
