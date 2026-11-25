@@ -59,6 +59,7 @@ const lineRow = (p: SuperPadItem): AgendaRow => ({
   ...(typeof p.bornAt === 'number' ? { bornAt: p.bornAt } : {}),
   ...(p.for ? { for: p.for } : {}),
   ...(p.section === 'done' && p.by === 'auto' ? { auto: true } : {}),
+  ...(p.by === 'owner' ? { byOwner: true as const } : {}),
   // Its thread in the Super chat (ajanda-filtre C5): Done and past-day lines press into it too.
   thread: threadKeyOf({ line: p })!,
 });
@@ -185,6 +186,39 @@ export function agendaProgress(groups: Record<AgendaGroup, AgendaEntry[]>): { do
   const working = groups.super.filter((e) => e.row?.status === 'in-progress' || e.row?.status === 'almost-done').length;
   const total = TODAY_GROUPS.reduce((n, g) => n + groups[g].length, 0);
   return { done, total, working, waiting: groups.waiting.length };
+}
+
+/** A running job as the Today column sees it (one record, one live chat). */
+export interface WorkJob { sid: string; task?: string; asking?: boolean }
+
+/**
+ * The Today column's one-row-per-piece-of-work rule (owner 25 Nov, option A): an agenda line tied
+ * to a job (`for`) is the row's title, and the live agents of that work go under it. The agents
+ * of a line are the job it names plus the jobs on the same task (two agents, one piece of work).
+ * Only a line whose place follows its job claims it: the Super's live Now line. A Done line, a
+ * Waiting line, his own line and a line he moved by hand keep their row and their section, as the
+ * server's settlePad keeps them (src/lib/super/pad.ts). The first such line claims a job. Pure.
+ */
+export function claimsJob(e: Pick<AgendaEntry, 'kind' | 'live' | 'row'>): boolean {
+  const r = e.row;
+  return e.kind === 'line' && e.live && r?.section === 'now' && r.author !== 'owner' && !r.byOwner && !!r.for;
+}
+
+export function bindJobs(groups: Record<AgendaGroup, AgendaEntry[]>, jobs: readonly WorkJob[]): { agents: Map<string, string[]>; bound: Set<string> } {
+  const agents = new Map<string, string[]>();
+  const bound = new Set<string>();
+  const bySid = new Map(jobs.map((j) => [j.sid, j]));
+  for (const g of ['waiting', 'earlier', 'super', 'mine', 'done'] as const) {
+    for (const e of groups[g]) {
+      const f = claimsJob(e) ? e.row?.for : undefined;
+      const main = f ? bySid.get(f) : undefined;
+      if (!main || bound.has(main.sid)) continue;
+      const mine = jobs.filter((j) => !bound.has(j.sid) && (j.sid === main.sid || (!!main.task && j.task === main.task)));
+      for (const j of mine) bound.add(j.sid);
+      agents.set(e.key, mine.map((j) => j.sid));
+    }
+  }
+  return { agents, bound };
 }
 
 /** Medium's three counts are filters (local UI state): waiting, on it (every open line), done. */

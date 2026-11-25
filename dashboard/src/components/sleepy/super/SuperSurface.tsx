@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ComponentProps, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useI18n } from '../../../context/I18nContext';
 import { MAX_CONTAINERS, PRESENT_LAYOUTS, groupPresentCards, presentedGroup, queueCounter, resolveLayout, type PresentLayout, type SuperContainer as Container, type SuperGroup, type SuperStateView, type SuperView } from '../../../lib/superTypes';
@@ -56,7 +56,7 @@ import { pageFitKey, pageFitOf, pageFitsVersion, subscribePageFits } from '../..
 import { MemberAgendaTasks, MemberApprovalBand, MemberRefusalLine, MemberStageHead, type MemberStageInfo } from './MemberStage';
 import { TaskStrip } from './TaskStrip';
 import { PAGE, planPage, type PagePanel } from './superPage';
-import { JobRing, TodayJobs, TodayTerminals, terminalAsks, type TodayJob } from './TodayJobs';
+import { JobRing, TodayTerminals, terminalAsks, type TodayJob } from './TodayJobs';
 import './SuperSurface.css';
 import './superTone.css';
 
@@ -1230,7 +1230,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
     return () => ro.disconnect();
   }, [approvalsTop]);
   const { bus } = useVaultId();
-  const renderAgenda = (size: AgendaSize, working?: { node: ReactNode; count: number; sids: ReadonlySet<string>; waiting?: { node: ReactNode; count: number } }) => (
+  const renderAgenda = (size: AgendaSize, working?: ComponentProps<typeof SuperAgenda>['working']) => (
     <SuperAgenda
       state={state}
       look={jobLook}
@@ -1283,6 +1283,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       startedAt: ch.startedAt,
       session: props.sessionFor(ch.sessionId),
       brief: ch.brief,
+      task: ch.task,
       asking: !!asking.get(ch.sessionId) || state.queue.some((q) => q.sessionId === ch.sessionId && q.state !== 'done' && (q.kind === 'permission' || q.kind === 'question' || q.kind === 'owner')),
     })) : [];
   const chatOf = (sid: string) => state.containers.find((k) => k.kind === 'chat' && k.ref === sid);
@@ -1599,10 +1600,11 @@ export function SuperSurface(props: SuperSurfaceProps) {
         onCloseTab={(id) => { if (view.mode === 'present' && (view.cards ?? []).length > 1) onLayout({ view: { ...view, cards: (view.cards ?? []).filter((x) => x !== id) } }); else if (view.mode === 'present') exitPresentation(); else onLayout({ view: { mode: 'float' } }); setPageTab(null); }}
         side={pageSide} onSide={setPageSide}
         today={renderAgenda('column', {
-          node: <><TodayJobs jobs={todayJobs} canOpen={(sid) => !!chatOf(sid)} onOpen={openJob} />{termsWorking.length > 0 && <TodayTerminals terminals={termsWorking} onOpen={props.onTerminal} />}</>,
-          count: todayJobs.length + termsWorking.length,
-          sids: new Set(todayJobs.map((j) => j.sid)),
-          waiting: { node: <TodayTerminals terminals={termsAsking} onOpen={props.onTerminal} />, count: termsAsking.length },
+          jobs: todayJobs, canOpen: (sid) => !!chatOf(sid), onOpen: openJob,
+          terms: {
+            working: <TodayTerminals terminals={termsWorking} onOpen={props.onTerminal} />, nWorking: termsWorking.length,
+            waiting: <TodayTerminals terminals={termsAsking} onOpen={props.onTerminal} />, nWaiting: termsAsking.length,
+          },
         })} />}
       <div ref={layerRef} className="super-stage-layer" aria-hidden />
       {inOthersNote > 0 && <div className="super-add-note" role="status" data-testid="super-add-note" data-note={inOthersNote}>{t('super.add.inOthers')}</div>}

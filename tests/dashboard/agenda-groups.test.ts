@@ -341,3 +341,53 @@ describe('a line reads across the whole row; its chips sit in one small line und
     expect(src).toMatch(/\.super-agenda-meta:not\(:empty\) \+ \.agenda-time::before \{ content: '·';/);
   });
 });
+
+describe('Today: one row per piece of work (owner 25 Nov, option A)', () => {
+  const line = (key: string, f?: string, live = true, over: Record<string, unknown> = {}) => ({ key, kind: 'line', group: 'super', at: 1, live, row: { key, text: key, section: 'now', for: f, ...over } }) as never;
+  const groups = (over: Record<string, unknown[]>) => ({ earlier: [], waiting: [], super: [], mine: [], done: [], ...over }) as never;
+
+  it('a line that names a running job owns it; the job is bound once', () => {
+    const r = G.bindJobs(groups({ super: [line('a', 'c1')] }), [{ sid: 'c1' }, { sid: 'c9' }]);
+    expect(r.agents.get('a')).toEqual(['c1']);
+    expect([...r.bound]).toEqual(['c1']);
+  });
+  it('jobs on the same task are one piece of work: two agents under one line', () => {
+    const r = G.bindJobs(groups({ super: [line('a', 'c1')] }), [{ sid: 'c1', task: 't' }, { sid: 'c2', task: 't' }, { sid: 'c3', task: 'x' }]);
+    expect(r.agents.get('a')).toEqual(['c1', 'c2']);
+    expect(r.bound.has('c3')).toBe(false);
+  });
+  it('the first line to claim a job keeps it; a line whose job is not running binds nothing', () => {
+    const r = G.bindJobs(groups({ earlier: [line('e', 'c1')], super: [line('s', 'c1'), line('g', 'gone')] }), [{ sid: 'c1' }]);
+    expect(r.agents.get('e')).toEqual(['c1']);
+    expect(r.agents.has('s')).toBe(false);
+    expect(r.agents.has('g')).toBe(false);
+  });
+  it('an archived line (not live) never claims a job', () => {
+    expect(G.bindJobs(groups({ done: [line('d', 'c1', false)] }), [{ sid: 'c1' }]).bound.size).toBe(0);
+  });
+  it('his marks hold (end review r1): a Done, Waiting, his own or hand-moved line keeps its job out', () => {
+    const jobs = [{ sid: 'c1' }, { sid: 'c2' }, { sid: 'c3' }, { sid: 'c4' }];
+    const r = G.bindJobs(groups({
+      done: [line('d', 'c1', true, { section: 'done' })],
+      waiting: [line('w', 'c2', true, { section: 'waiting' })],
+      mine: [line('m', 'c3', true, { author: 'owner' })],
+      super: [line('h', 'c4', true, { byOwner: true })],
+    }), jobs);
+    expect(r.bound.size).toBe(0);
+  });
+  it('a hand-moved Now line with a running job still draws in the column (end review r2)', () => {
+    // The column reads the real clock: the line is born today so it sits under Up next.
+    const t0 = Date.now();
+    const state = { queue: [], owed: [], pad: [{ id: 'h', section: 'now', text: 'Hand moved line', at: t0 - 1000, for: 'c1', by: 'owner' }], children: {} };
+    const job = { sid: 'c1', title: 'job c1', startedAt: t0 - 60_000, brief: 'b' };
+    const html = renderToStaticMarkup(createElement(SuperAgenda as never, { state, look, size: 'column', working: { jobs: [job], canOpen: () => false, onOpen: () => {} } } as never));
+    // Up next starts closed: its count says the line is there; the job keeps its own Working row.
+    expect(html).toMatch(/data-testid="super-agenda-count-super">1</);
+    expect(html).toContain('job c1');
+  });
+  it('the notepad carries a hand move', () => {
+    const g = G.todayGroups({ notepad: superNotepad({ queue: [], pad: [{ id: 'x', section: 'now', text: 'x', at: NOW - 1000, for: 'c1', by: 'owner' }], owed: [] } as never, look, NOW), unanswered: [], pad: [], now: NOW });
+    expect(g.super[0]?.row?.byOwner).toBe(true);
+    expect(G.claimsJob(g.super[0]!)).toBe(false);
+  });
+});

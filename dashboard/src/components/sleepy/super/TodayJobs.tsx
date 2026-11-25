@@ -24,6 +24,8 @@ export interface TodayJob {
   brief?: string;
   /** It waits on the owner (a question, a permission): the row says so instead of a step. */
   asking?: boolean;
+  /** The task it works on: agents on one task are one piece of work. */
+  task?: string;
 }
 
 /** Born this recently, a row wears its trace. */
@@ -57,31 +59,29 @@ function elapsed(ms: number, t: (k: string) => string): string {
   return t('super.today.hours').replace('{n}', String(Math.floor(m / 60)));
 }
 
-function JobRow({ job, now, open, onToggle, onOpen, canOpen }: {
-  job: TodayJob; now: number; open: boolean; onToggle: () => void; onOpen?: () => void; canOpen: boolean;
+function JobRow({ job, title, now, open, onToggle, onOpen, canOpen }: {
+  job: TodayJob; title?: string; now: number; open: boolean; onToggle: () => void; onOpen?: () => void; canOpen: boolean;
 }) {
   const { t } = useI18n();
   const prog = useSessionModel(job.session);
   const born = now - job.startedAt < BORN_MS && !prog?.now;
   const line = job.asking ? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.brief || t('super.steps.working');
   const steps = prog?.steps ?? [];
+  const name = title ?? job.title;
+  // A press opens the agent's live chat in the panel (owner 25 Nov); with no chat in this window
+  // it opens the steps instead. The steps have their own small toggle.
+  const press = canOpen && onOpen ? onOpen : steps.length ? onToggle : undefined;
   return (
     <div className="today-job" data-testid="today-job" data-sid={job.sid} data-open={open ? 'true' : undefined} data-born={born ? 'true' : undefined} data-asking={job.asking ? 'true' : undefined}>
-      <button
-        type="button"
-        className="today-job-btn"
-        aria-expanded={steps.length ? open : undefined}
-        onClick={onToggle}
-        onDoubleClick={canOpen && onOpen ? (e) => { e.preventDefault(); onOpen(); } : undefined}
-      >
-        <span className="today-mark"><JobRing progress={prog?.progress ?? null} born={born} /></span>
-        <span className="today-name" title={job.title}>{job.title}</span>
+      <button type="button" className="today-job-btn" onClick={press}>
+        <span className="today-mark">{job.asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={prog?.progress ?? null} born={born} />}</span>
+        <span className="today-name" title={name}>{name}</span>
         <span className="today-time">{born ? t('super.today.now') : elapsed(now - job.startedAt, t)}</span>
         <span className="today-line" data-live={job.asking ? undefined : 'true'}>{line}</span>
       </button>
-      {canOpen && onOpen && (
-        <button type="button" className="today-open" data-testid="today-job-open" title={t('super.today.openTitle')} onClick={onOpen}>
-          {t('super.today.open')}
+      {steps.length > 0 && (
+        <button type="button" className="today-open" data-testid="today-job-steps-toggle" aria-expanded={open} title={t('super.today.stepsTitle')} onClick={onToggle}>
+          {t('super.today.steps')}
         </button>
       )}
       {open && steps.length > 0 && (
@@ -98,14 +98,57 @@ function JobRow({ job, now, open, onToggle, onOpen, canOpen }: {
   );
 }
 
-/** The Working rows, newest first (a new job is born at the top). */
-export function TodayJobs({ jobs, canOpen, onOpen }: {
-  jobs: readonly TodayJob[];
-  canOpen: (sid: string) => boolean;
-  onOpen: (sid: string) => void;
+/** One of several agents under a line: its name, live state and time, one indented row. */
+function AgentSubRow({ job, now, onOpen, canOpen }: { job: TodayJob; now: number; onOpen: () => void; canOpen: boolean }) {
+  const { t } = useI18n();
+  const prog = useSessionModel(job.session);
+  const born = now - job.startedAt < BORN_MS && !prog?.now;
+  const line = job.asking ? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.brief || t('super.steps.working');
+  return (
+    <button type="button" className="today-agent" data-testid="today-agent" data-sid={job.sid} data-asking={job.asking ? 'true' : undefined} onClick={canOpen ? onOpen : undefined}>
+      <span className="today-mark">{job.asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={prog?.progress ?? null} born={born} />}</span>
+      <span className="today-agent-name" title={job.title}>{job.title}</span>
+      <span className="today-agent-line" data-live={job.asking ? undefined : 'true'}>{line}</span>
+      <span className="today-time">{born ? t('super.today.now') : elapsed(now - job.startedAt, t)}</span>
+    </button>
+  );
+}
+
+/**
+ * One piece of work that an agenda line names (Today, option A): the line's words are the title,
+ * its live agents are under it. One agent: its live state is the grey line under the title and a
+ * press opens its chat. Two or more: "2 agents" and each agent on its own indented row.
+ */
+export function WorkRow({ title, jobs, canOpen, onOpen }: {
+  title: string; jobs: readonly TodayJob[]; canOpen: (sid: string) => boolean; onOpen: (sid: string) => void;
 }) {
-  const [open, setOpen] = useState<string | null>(null);
-  // The minute clock, and a quicker one while a row is newborn (its trace fades on time).
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const now = useNow(jobs);
+  if (jobs.length === 0) return null;
+  if (jobs.length === 1) {
+    const j = jobs[0];
+    return <JobRow job={j} title={title} now={now} open={open} onToggle={() => setOpen((o) => !o)} canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} />;
+  }
+  const started = Math.min(...jobs.map((j) => j.startedAt));
+  const asking = jobs.some((j) => j.asking);
+  return (
+    <div className="today-job today-work" data-testid="today-work" data-asking={asking ? 'true' : undefined}>
+      <div className="today-job-btn today-work-head">
+        <span className="today-mark">{asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={null} />}</span>
+        <span className="today-name" title={title}>{title}</span>
+        <span className="today-time">{elapsed(now - started, t)}</span>
+        <span className="today-line">{t('super.today.agents').replace('{n}', String(jobs.length))}</span>
+      </div>
+      {[...jobs].sort((a, b) => b.startedAt - a.startedAt).map((j) => (
+        <AgentSubRow key={j.sid} job={j} now={now} canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} />
+      ))}
+    </div>
+  );
+}
+
+/** The minute clock, and a quicker one while a row is newborn (its trace fades on time). */
+function useNow(jobs: readonly TodayJob[]): number {
   const [now, setNow] = useState(() => Date.now());
   const young = jobs.some((j) => Date.now() - j.startedAt < BORN_MS);
   useEffect(() => {
@@ -113,11 +156,22 @@ export function TodayJobs({ jobs, canOpen, onOpen }: {
     const id = window.setInterval(tick, pollMs(young ? 1000 : 30_000));
     return () => window.clearInterval(id);
   }, [young]);
+  return Math.max(now, Date.now());
+}
+
+/** The Working rows of jobs no agenda line names, newest first (a new job is born at the top). */
+export function TodayJobs({ jobs, canOpen, onOpen }: {
+  jobs: readonly TodayJob[];
+  canOpen: (sid: string) => boolean;
+  onOpen: (sid: string) => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const now = useNow(jobs);
   const sorted = [...jobs].sort((a, b) => b.startedAt - a.startedAt);
   return (
     <>
       {sorted.map((j) => (
-        <JobRow key={j.sid} job={j} now={Math.max(now, Date.now())} open={open === j.sid}
+        <JobRow key={j.sid} job={j} now={now} open={open === j.sid}
           onToggle={() => setOpen((o) => (o === j.sid ? null : j.sid))}
           canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} />
       ))}

@@ -13,7 +13,7 @@ import { ownerSlotMounted, showOwnerSlot } from './superJobsStore';
 import { indexStopLine } from '../../../lib/indexStop';
 import type { SuperQueueItem } from '../../../lib/superTypes';
 import {
-  TODAY_GROUPS, agendaProgress, dayGroups, filterEntries, holdOrder, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
+  TODAY_GROUPS, agendaProgress, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
   type AgendaEntry, type AgendaFilter, type AgendaGroup, type DayGroup, type RowActions,
 } from './agendaGroups';
 import { AgendaRowView, type AgendaSize } from './AgendaRow';
@@ -25,6 +25,7 @@ import { AgendaDayNav, AgendaWeekStrip } from './AgendaDayNav';
 import { searchDays, searchSources } from './agendaSearch';
 import { AgendaFind } from './AgendaFind';
 import type { AgendaDay } from './superApi';
+import { TodayJobs, WorkRow, type TodayJob } from './TodayJobs';
 import './SuperAgenda.css';
 import './TodayColumn.css';
 
@@ -138,7 +139,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   remote?: boolean;
   /** The Today column (size `column`): the running jobs' rows, drawn as the Working section; a
    *  Super line about one of them (`for`) is that row, never listed twice. */
-  working?: { node: ReactNode; count: number; sids: ReadonlySet<string>; waiting?: { node: ReactNode; count: number } };
+  /** The running work (Today column): jobs, how to open one's chat, and the terminal rows. */
+  working?: { jobs: readonly TodayJob[]; canOpen: (sid: string) => boolean; onOpen: (sid: string) => void; terms?: { working: ReactNode; nWorking: number; waiting: ReactNode; nWaiting: number } };
 }) {
   const { t, locale } = useI18n();
   const size: AgendaSize = sizeProp ?? (variant === 'tile' ? (wide ? 'medium' : 'small') : 'full');
@@ -757,15 +759,29 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     // The Super page's Today column (Yön 2, round 4 frames): a segmented filter, then flat
     // sections by who acts next, each a disclosure (Slack sections); the running jobs are the
     // Working section; Up next and Done today start closed; "Add to agenda" is the last row.
-    const sids = working?.sids;
+    // One row per piece of work (owner 25 Nov, option A): a line that names a running job is the
+    // title and the job's agents sit under it, in the section of its most urgent state.
+    const jobs = working?.jobs ?? [];
+    const { agents, bound } = bindJobs(groups, jobs);
+    const jobBy = new Map(jobs.map((j) => [j.sid, j]));
+    const agentsOf = (e: AgendaEntry) => (agents.get(e.key) ?? []).map((sid) => jobBy.get(sid)!).filter(Boolean);
+    const allEntries = TODAY_GROUPS.flatMap((g) => groups[g]);
+    const boundAll = allEntries.filter((e) => agents.has(e.key));
+    const boundAsking = boundAll.filter((e) => agentsOf(e).some((j) => j.asking));
+    const boundWorking = boundAll.filter((e) => !boundAsking.includes(e));
+    const isBound = (e: AgendaEntry) => agents.has(e.key);
+    const loose = jobs.filter((j) => !bound.has(j.sid));
+    const free = { earlier: groups.earlier.filter((e) => !isBound(e)), mine: groups.mine.filter((e) => !isBound(e)), done: groups.done.filter((e) => !isBound(e)) };
+    const terms = working?.terms;
+    const waitingRows = groups.waiting.filter((e) => e.kind !== 'owed' && !isBound(e));
     // His own messages the Super still owes an answer to are the Super's next work, never
-    // "waiting on you" (round 4 diagnosis: 3 of 6 there were his own messages).
-    const waitingRows = groups.waiting.filter((e) => e.kind !== 'owed');
-    const upNext = [...groups.waiting.filter((e) => e.kind === 'owed'), ...groups.super.filter((e) => !(e.row?.for && sids?.has(e.row.for)))];
-    // A running piece of work waiting on his answer (a terminal asking) sits with what waits on
-    // him, counted once there and not under Working.
-    const waitingLive = working?.waiting;
-    const counts = { waiting: waitingRows.length + (waitingLive?.count ?? 0), working: working?.count ?? 0 };
+    // "waiting on you". A Super line hides only when another line already holds its job;
+    // a line he moved by hand never claims one, so it always keeps its own row (end review r2).
+    const upNext = [...groups.waiting.filter((e) => e.kind === 'owed'), ...groups.super.filter((e) => !isBound(e) && !(claimsJob(e) && bound.has(e.row!.for!)))];
+    const counts = { waiting: waitingRows.length + boundAsking.length + (terms?.nWaiting ?? 0), working: boundWorking.length + loose.length + (terms?.nWorking ?? 0) };
+    const workRows = (rows: AgendaEntry[]) => rows.map((e) => (
+      <WorkRow key={e.key} title={e.row?.text ?? ''} jobs={agentsOf(e)} canOpen={working!.canOpen} onOpen={working!.onOpen} />
+    ));
     const shows = (f: 'waiting' | 'working' | 'rest') => colFilter === 'all' || colFilter === f;
     const withDetail = (rows: AgendaEntry[]) => order(rows).map((e) => (
       <Fragment key={e.key}>
@@ -793,7 +809,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       </div>
     );
     const browsing = !!past || !!results;
-    const empty = !browsing && TODAY_GROUPS.every((g) => groups[g].length === 0) && counts.working === 0 && (waitingLive?.count ?? 0) === 0;
+    const empty = !browsing && TODAY_GROUPS.every((g) => groups[g].length === 0) && counts.working === 0 && counts.waiting === 0;
     return (
       <div className="super-agenda today-col" {...common}>
         <div className="today-head" data-find={findOn}>
@@ -816,13 +832,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           {browsing ? lines(true) : (
             <>
               {empty && <div className="super-agenda-empty">{t('super.agenda.emptyHint')}</div>}
-              {shows('waiting') && counts.waiting > 0 && section('waiting', groupName('waiting'), counts.waiting, <>{withDetail(waitingRows)}{waitingLive?.count ? waitingLive.node : null}</>)}
+              {shows('waiting') && counts.waiting > 0 && section('waiting', groupName('waiting'), counts.waiting, <>{withDetail(waitingRows)}{workRows(boundAsking)}{terms?.nWaiting ? terms.waiting : null}</>)}
               {shows('waiting') && undoLine}
-              {shows('rest') && groups.earlier.length > 0 && section('earlier', groupName('earlier'), groups.earlier.length, withDetail(groups.earlier))}
-              {shows('working') && counts.working > 0 && section('working', tr(t, 'super.today.filter.working', 'Working'), counts.working, working?.node)}
+              {shows('rest') && free.earlier.length > 0 && section('earlier', groupName('earlier'), free.earlier.length, withDetail(free.earlier))}
+              {shows('working') && counts.working > 0 && section('working', tr(t, 'super.today.filter.working', 'Working'), counts.working, <>{workRows(boundWorking)}{working && loose.length > 0 && <TodayJobs jobs={loose} canOpen={working.canOpen} onOpen={working.onOpen} />}{terms?.nWorking ? terms.working : null}</>)}
               {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Up next'), upNext.length, withDetail(upNext))}
-              {shows('rest') && groups.mine.length > 0 && section('mine', groupName('mine'), groups.mine.length, withDetail(groups.mine))}
-              {shows('rest') && groups.done.length > 0 && section('done', tr(t, 'super.today.doneToday', 'Done today'), groups.done.length, withDetail(groups.done))}
+              {shows('rest') && free.mine.length > 0 && section('mine', groupName('mine'), free.mine.length, withDetail(free.mine))}
+              {shows('rest') && free.done.length > 0 && section('done', tr(t, 'super.today.doneToday', 'Done today'), free.done.length, withDetail(free.done))}
               {extra}
             </>
           )}

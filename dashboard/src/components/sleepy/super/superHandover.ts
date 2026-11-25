@@ -650,6 +650,8 @@ export interface AgendaRow {
   author?: 'owner';
   bornAt?: number;
   for?: string;
+  /** He moved the line by hand (`by: 'owner'`): no job state moves it (pad.ts settlePad). */
+  byOwner?: true;
   /** A closed line read from its day file (C8): its header names its day-file id (ajanda-filtre C3). */
   archived?: true;
   /** The row's thread in the Super chat (ajanda-filtre C5): pressing the row shows only it.
@@ -891,6 +893,7 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       ...(p.author === 'owner' ? { author: 'owner' as const } : {}),
       ...(typeof p.bornAt === 'number' ? { bornAt: p.bornAt } : {}),
       ...(p.for ? { for: p.for } : {}),
+      ...(p.by === 'owner' ? { byOwner: true as const } : {}),
       ...(p.section === 'done' && p.by === 'auto' ? { auto: true } : {}),
       ...(stale ? { stale: true } : {}),
       thread: threadKeyOf({ line: p })!,
