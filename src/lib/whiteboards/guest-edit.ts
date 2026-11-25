@@ -6,8 +6,9 @@
  *    sends: a bad id, a version or nonce outside the window, a bad fractional index, a duplicate.
  *  - DROP (listed in `dropped`; the answer carries the server copy) an element that loses the merge,
  *    is of a type outside D3, carries `customData`, whose disk copy is a widget, an HTML frame, an
- *    embeddable or locked, that is live over a disk tombstone (no revival), or an image whose
- *    picture the guest does not see.
+ *    embeddable or locked, that is live over a disk tombstone (no revival), or an image the board
+ *    does not already hold as that same picture (a guest adds no image, not even a copy of one on
+ *    the board; he may move or delete one he sees).
  *
  * What it keeps is normalised: a link stays only when it is http(s) to a public host (or is the
  * disk copy's own link, or the projected `null` over a disk link the guest never saw); references
@@ -161,6 +162,7 @@ export function guestFilter(disk: readonly WhiteboardElement[], incoming: unknow
     if (el.customData !== undefined && el.customData !== null) { drop(); continue; }
     if (cur && guestLocked(cur)) { drop(); continue; }
     if (cur && cur.isDeleted === true && el.isDeleted !== true) { drop(); continue; }
+    if (el.type === 'image' && (!cur || cur.type !== 'image' || el.fileId !== cur.fileId)) { drop(); continue; }
     if (el.type === 'image' && el.isDeleted !== true && !(typeof el.fileId === 'string' && pictures.has(el.fileId))) { drop(); continue; }
 
     const out: WhiteboardElement = structuredClone(el);

@@ -60,7 +60,7 @@ describe('guestFilter drops what guests may not write, the rest lands', () => {
     expect(out.dropped.sort()).toEqual(['card', 'emb', 'frame-html', 'locked', 'newemb']);
     expect(out.accepted.map((e) => e.id)).toEqual(['ok']);
   });
-  it('a live copy over a tombstone, customData, an image with an unknown or tombstoned fileId', () => {
+  it('a live copy over a tombstone, customData, any new image (unknown, tombstoned or a copy of a live picture)', () => {
     const out = guestFilter(disk, [
       el('dead', { version: 9 }),
       el('cd', { version: 1, customData: { dc: { v: 1, kind: 'html', html: '<b>x</b>' } } }),
@@ -68,8 +68,17 @@ describe('guestFilter drops what guests may not write, the rest lands', () => {
       el('img-dead', { type: 'image', version: 1, fileId: 'deadbeef99' }),
       el('img-dup', { type: 'image', version: 1, fileId: 'abcdefgh12' }),
     ]);
-    expect(out.dropped.sort()).toEqual(['cd', 'dead', 'img-dead', 'img-new']);
-    expect(out.accepted.map((e) => e.id)).toEqual(['img-dup']);
+    expect(out.dropped.sort()).toEqual(['cd', 'dead', 'img-dead', 'img-dup', 'img-new']);
+    expect(out.accepted).toEqual([]);
+  });
+  it('an image the board holds may be moved or deleted, never pointed at another picture; a shape never turns into an image', () => {
+    const board = [...disk, el('pic', { type: 'image', version: 2, fileId: 'abcdefgh12' })];
+    const moved = guestFilter(board, [el('pic', { type: 'image', version: 3, fileId: 'abcdefgh12', x: 40 })]);
+    expect(moved.accepted.map((e) => e.id)).toEqual(['pic']);
+    const gone = guestFilter(board, [el('pic', { type: 'image', version: 3, fileId: 'abcdefgh12', isDeleted: true })]);
+    expect(gone.accepted.map((e) => e.id)).toEqual(['pic']);
+    expect(guestFilter(board, [el('pic', { type: 'image', version: 3, fileId: 'zzzzzzzz99' })]).dropped).toEqual(['pic']);
+    expect(guestFilter(board, [el('r1', { type: 'image', version: 9, fileId: 'abcdefgh12' })]).dropped).toEqual(['r1']);
   });
   it('a guest deleting a plain element is a tombstone that lands', () => {
     const out = guestFilter(disk, [el('r1', { version: 3, isDeleted: true })]);
