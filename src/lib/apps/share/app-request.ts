@@ -43,7 +43,7 @@ export interface UpdatePlan {
   slug: string;
   sha: string;
   how: 'merge' | 'set-aside' | null;
-  /** Derived (any manifest change), never the agent's word. */
+  /** Derived (a manifest change that widens what the app may do), never the agent's word. */
   approveManifest: boolean;
   manifestChanges: string[];
   edited: string[];

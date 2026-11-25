@@ -169,8 +169,12 @@ asks how to come in (Merge, Keep my changes aside, Make it my own copy) instead 
 card on the app's page in Apps (the page also checks when it opens). Never pull, fetch, merge or
 copy the original's code yourself, and neither does the app's own assistant: that skips every gate
 below. An update is applied by the owner's click or his Onayla on your `apps update <slug> --ask`
-card; any change to the manifest is a line on that card. Auto-update is off unless he turns it on for that app (never for a
-public app), and applies only to an unchanged copy with an unchanged manifest. "Make it my own
+card; a manifest change that widens what the app may do (a new MCP server, schedule, action that
+changes something or stops needing a card, another assistant driving the chat, backend, shared data
+path or a dropped personal carve-out) is a line on that card and asks
+him again; anything else (a new name, icon, settings template, a removed permission) does not.
+Auto-update is off unless he turns it on for that app (never for a
+public app), and applies only to an unchanged copy whose manifest widens nothing. "Make it my own
 copy" stops updates for good. A copy can be published again only if its licence allows (MIT and
 the like), under the new owner's name, with "Derived from <repo>" in its README.
 
