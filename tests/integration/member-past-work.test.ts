@@ -6,7 +6,7 @@
  * client on a real http server. For each must-arrive case the base (today's 8-line history block)
  * has no trace of the earlier job and the new block names it; each precision case gets nothing.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdirSync } from 'node:fs';
@@ -60,6 +60,8 @@ const turn = (project: string, prompt: string, env: NodeJS.ProcessEnv = {}, slug
   });
 
 beforeAll(async () => {
+  // Fixtures carry fixed November dates; pin only Date so the past-work window never slides past them.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-17T09:00:00Z') });
   m = makeMachine();
   process.env.HOME = m.home;
   for (const p of ['kestrel', 'lumen', 'fjord']) addVault(p, m.project(p), m.home);
@@ -135,6 +137,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.useRealTimers();
   await new Promise<void>((r) => server.close(() => r()));
   workIndex.reset();
   workIndex.hooks = {};
