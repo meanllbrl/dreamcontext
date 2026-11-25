@@ -36,7 +36,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import {
   chatInjector, getChat, onChatAssistantText, onChatChange, onChatInjector, onChatTurnHint, onChatUserSent, telegramRefs,
-  type ChatEntry, type PendingQuestion,
+  type AssistantTextFacts, type ChatEntry, type PendingQuestion,
 } from '../../lib/assistant/chat-registry.js';
 import { appLinkForContextRoot } from '../../lib/app-link.js';
 import { listVaults } from '../../lib/vaults.js';
@@ -102,6 +102,13 @@ const lostText = (refs: readonly string[]): string => {
  *  answer before it says "ended silent": the correction turn may never be written (a turn that did
  *  not end cleanly, the answer to a feedback turn), and then he must still hear something. */
 export const HELD_RETELL_GRACE_MS = 120_000;
+/** "HH:MM" of an epoch ms on this machine's clock. */
+const clockOf = (ms: number): string => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+/** How long a limit refusal waits for its pane's switch decision (an account probe takes seconds). */
+const LIMIT_MOVING_WAIT_MS = 20_000;
 
 /**
  * What the owner himself typed or said in one Telegram message (learning loop C3): the cleaned
@@ -401,7 +408,7 @@ export class TelegramHub implements TelegramHubApi {
     if (this.started) return;
     this.started = true;
     this.unsubs.push(
-      onChatAssistantText((sid, text) => this.queueAssistantText(sid, text)),
+      onChatAssistantText((sid, text, facts) => this.queueAssistantText(sid, text, facts)),
       onChatChange((c) => this.onChatChange(c.entry, c.from)),
       onChatUserSent((sid, _text, source) => this.noteUserSent(sid, source)),
       onChatTurnHint((sid, hint) => this.onTurnHint(sid, hint)),
@@ -1983,8 +1990,18 @@ export class TelegramHub implements TelegramHubApi {
     await this.onAssistantText(sessionId, tail.text, { turns: tail.turns, inputs: tail.inputs, mark: tail.mark, turn: tail.turn, cards: tail.cards, tail: true }).catch(() => false);
   }
 
+  /** A limit refusal this pane answers by moving to another account (the switch is owed and
+   *  will be performed): read once the pane decided, at most `LIMIT_MOVING_WAIT_MS`. */
+  private async limitMoving(sessionId: string): Promise<boolean> {
+    const ask = findLiveChat(sessionId)?.limitMoving;
+    if (!ask) return false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const late = new Promise<boolean>((done) => { timer = setTimeout(() => done(false), LIMIT_MOVING_WAIT_MS); timer.unref?.(); });
+    try { return await Promise.race([ask().catch(() => false), late]); } finally { if (timer) clearTimeout(timer); }
+  }
+
   /** One Super text: its turn's inputs read now, as it is written, never after a send. */
-  private queueAssistantText(sessionId: string, raw: string): void {
+  private queueAssistantText(sessionId: string, raw: string, facts?: AssistantTextFacts): void {
     const inputs = this.turnInputs.get(sessionId);
     const mark = superTurnMark(sessionId);
     const ask = this.askInTurn.get(sessionId);
@@ -1992,11 +2009,20 @@ export class TelegramHub implements TelegramHubApi {
     const cards = this.textsSent.cardsOf(sessionId, turn);
     // D12: the usage-limit text, as the whole text, reaches him as one Turkish line, once per
     // (binding, reset); no model turn. A report that quotes it inside other words goes as written.
-    const limit = limitTextReset(raw);
+    // The refusal frame itself (`facts.limit`) is one whatever its wording, its reset read off the
+    // frame (this machine's clock, the bot's zone).
+    const limit = limitTextReset(raw) ?? (facts?.limit ? { reset: facts.limitResetsAtMs ? clockOf(facts.limitResetsAtMs) : '', zone: '' } : null);
     if (limit) {
-      this.queueSend(sessionId, async () => {
+      this.queueSend(sessionId, async (turns) => {
         const ab = this.bindingOfSession(sessionId);
         if (!ab || ab.disabled || !(this.onTelegram(ab) || this.telegramTurnOf(sessionId))) return false;
+        // The pane moves to an account with room and runs the refused turn there (owner
+        // 2026-11-25: "bizim kullanım sınırımız yok"): he hears nothing, and the turn's end says
+        // no "ended silent" either: its answer comes from the resent turn.
+        if (await this.limitMoving(sessionId)) {
+          for (const t of turns) t.answered = true;
+          return false;
+        }
         const clock = resetClock(limit.reset);
         const key = `${ab.key}|limit|${clock ? nextOccurrence(clock, this.now()) : limit.reset}|${limit.zone}`;
         if (this.limitSeen.has(key)) return false;
@@ -2009,6 +2035,10 @@ export class TelegramHub implements TelegramHubApi {
       });
       return;
     }
+    // Any other line the CLI wrote in the model's place ("No response requested.", an error in a
+    // form `isApiErrorText` does not know) is never words for him either; the turn's end tells him
+    // when it left him with nothing.
+    if (facts?.cliOwn && !isApiErrorText(raw)) return;
     // A raw model or network error is never words for him: one plain sentence, once a day.
     if (isApiErrorText(raw)) {
       this.queueSend(sessionId, async () => {

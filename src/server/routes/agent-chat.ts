@@ -100,7 +100,7 @@ import { otherAccountSignedIn, readUsageLimits, usageReadingIsCurrent, type Usag
 import {
   SWITCH_THRESHOLD_PERCENT, chooseAccount, provenPastThreshold, shouldProbe, shouldSwitchAway, type AccountReading, type ChooseResult,
 } from '../../lib/claude-account-switch.js';
-import { readLimitSignal, type LimitSignal } from '../../lib/claude-limit-signal.js';
+import { isCliOwnLine, readLimitSignal, type LimitSignal } from '../../lib/claude-limit-signal.js';
 import { clearSignedOut, isAuthFailureFrame, recordSignedOut } from '../../lib/claude-signed-out.js';
 import { dropFromOutbox } from '../../lib/super/outbox.js';
 import { clearAccountRejection, readAccountRejections, recordAccountRejection } from '../../lib/claude-limit-rejections.js';
@@ -179,6 +179,7 @@ import { BRIDGE_TOOLS, sanitizeTool, type ToolId } from '../../lib/t3-bridge/reg
 import { codexHistoryFor } from '../../lib/t3-bridge/codex-history-route.js';
 import { bridgeChatCommand, bridgeResumeTarget } from '../../lib/t3-bridge/spawn.js';
 import { HEADLESS_ENVELOPES } from '../../lib/t3-bridge/headless-envelope.js';
+import { HeadlessSocket } from '../headless-super.js';
 import { pruneToolHandoffSeeds } from '../../lib/t3-bridge/tool-handoff.js';
 import { NO_ENV_GATE, codexEnvGateGap } from '../../lib/t3-bridge/env-gate.js';
 import { NO_ANTIGRAVITY_GATE, antigravityGateGap } from '../../lib/antigravity-gate.js';
@@ -3621,6 +3622,10 @@ export function startChatSession(
     closeMirrors: () => { mirrors?.closeAll(MIRROR_CLOSE_ENDED, isSuper ? 'super taken back' : 'child taken back'); },
     // Read at call time only (the timer is made further down this function).
     resumeArmed: () => resumeAtReset.armed(),
+    // After every decision already queued on the gate (a refusal's own is queued in the frame
+    // that carried it): a move owed, or one the server is performing.
+    // A detached pane that cannot move yet (background work runs) is not moving: he is told.
+    limitMoving: () => switchGate.then(() => serverMove !== null || (switchPending && (!detached || serverMovesSoon())), () => false),
   } : null;
   if (live) registerLiveChat(live);
   /** A phone joins this Super Agent beside its holder. It reads the turn state like a reattach
@@ -3715,6 +3720,20 @@ export function startChatSession(
   /** The CLI's running background roster (`system:background_tasks_changed`): shells and agents
    *  a park would kill. */
   let backgroundTasks = 0;
+  /**
+   * An owed account switch the SERVER performs, because no window is here to restart the pane
+   * (a closed window, a Super the server started for Telegram): the account it moves to and the
+   * owner texts held for it are read when the successor starts. Null while none runs.
+   *
+   * Until 2026-11-25 only a window performed the restart; a detached pane announced the switch to
+   * nobody, its stall clock never ran (it waits for a socket), and every event turn and Telegram
+   * message went on into the account that refused: ten minutes of "You've hit your weekly limit"
+   * on the owner's phone while the second account sat idle.
+   */
+  let serverMove: { accountId: string } | null = null;
+  /** This pane is one the server can move on its own: a pinned Claude chat (not an app's, not a
+   *  bridge tool's, whose accounts move by their own path, not the Assistant's). */
+  const serverMoves = !!live && !app && !bridgeTool && !isAssistant;
   /** The window's last `focus` frame: the owner looked at or typed in this tab. */
   let focusedAt = 0;
   let parkAsk: { id: string; settle: (o: ParkOutcome) => void; promise: Promise<ParkOutcome> } | null = null;
@@ -4153,7 +4172,12 @@ export function startChatSession(
       ownerReceiptTurns.delete(receiptKey);
       r.resolve(false);
     };
-    switchGate = switchGate.then(() => (o.fromMirror && detached ? Promise.resolve(false)
+    // A phone's or Telegram's words with no window attached bypass the gate only where nobody
+    // could perform a switch's restart soon; a pane the server moves itself (`moveOnServer`),
+    // nothing of its own running, holds them for the move instead (owner 2026-11-25: his "Hey"
+    // went to the refused account). With background work running the move waits for it, so
+    // they go out here as before (and he reads the limit line), never held without a bound.
+    switchGate = switchGate.then(() => (o.fromMirror && detached && !serverMovesSoon() ? Promise.resolve(false)
       // A receipt while a restart is already owed: refused below, never joined to it.
       : isReceipt() ? (switchPending ? Promise.resolve(true) : maybeSwitchAccount(text, { resubmit: false }))
         : maybeSwitchAccount(text))
@@ -4696,6 +4720,9 @@ export function startChatSession(
    *  for lack of a socket, up to `detachBusyCapMs()` (4 h) of one busy run (from its socket going, or its last idle). */
   function armDetachReap(): void {
     if (!detached || !alive) return;
+    // An owed account move with no window to perform it: the server performs it once quiet.
+    moveOnServer();
+    if (handedOff) return;
     // Its background work runs on after the turn: busy, bounded by the same 4 h cap.
     if (!quiet()) {
       if (detachIdleTimer) { clearTimeout(detachIdleTimer); detachIdleTimer = null; }
@@ -4711,6 +4738,60 @@ export function startChatSession(
     if (!detachIdleTimer) {
       detachIdleTimer = setTimeout(() => { detachIdleTimer = null; if (quiet()) serverDrain('detached-idle'); else armDetachReap(); }, detachIdleMs());
     }
+  }
+
+  /**
+   * Perform the owed switch here, with no window: end this child once nothing of its own runs
+   * (no turn, no background work a restart would kill) and start the same conversation on the
+   * account the switch chose, its held texts as its first turns (`spawnSuccessor`). Called
+   * wherever the pane may have become movable: the switch said, the socket gone, a turn's end,
+   * background work ending. Once, by `handedOff`.
+   */
+  /**
+   * The ONE answer to "will the server move this pane soon?", read by everything that holds a
+   * text for the move or keeps quiet about a limit (the gate's detached bypass, `limitMoving`)
+   * and by the move itself. Only background work (a shell, a Monitor, a background agent) keeps a
+   * pane from moving: the refused turn itself ends on its own `result`, which may come after the
+   * decision (review r2), so a turn in flight never answers "no".
+   */
+  function serverMovesSoon(): boolean {
+    return serverMoves && backgroundTasks === 0;
+  }
+  /** The pane can be moved now: detached, a switch owed, its turn over, nothing else running. */
+  function movableOnServer(): boolean {
+    return serverMovesSoon() && turnsInFlight === 0 && switchPending && !!pendingSwitchFrame && alive && detached && !stdinEnding() && respawnTo === null;
+  }
+  function moveOnServer(): void {
+    if (serverMove || !movableOnServer()) return;
+    const accountId = typeof pendingSwitchFrame?.accountId === 'string' ? pendingSwitchFrame.accountId : '';
+    if (!accountId || accountId === activeAccountId) return;
+    serverMove = { accountId };
+    // Every message already queued on the gate is decided first (it is held for the move, never
+    // lost under an ended stdin): the same wait `scheduleRespawn` makes.
+    const gate = switchGate;
+    void gate.then(() => {
+      if (gate !== switchGate) { serverMove = null; moveOnServer(); return; }
+      // A window came back meanwhile (it restarts the pane itself), or the pane got busy.
+      if (!movableOnServer()) { serverMove = null; return; }
+      endForServerMove(accountId);
+    });
+  }
+  function endForServerMove(accountId: string): void {
+    if (switchStallTimer) { clearTimeout(switchStallTimer); switchStallTimer = null; }
+    clearDetachTimers();
+    appendOpenLog('chat_account_move', { session: chatRegistryId.slice(0, 8), from: activeAccountId, to: accountId, held: heldTexts.length });
+    // From here no owner text reaches this process (the injector answers `closed`, the inbox is
+    // blocked): what is held is read when the successor starts.
+    handedOff = true;
+    mirrors?.closeAll(MIRROR_CLOSE_ENDED, 'super restarting');
+    // An idle stream-json child exits on its own at stdin EOF; the kill is the backstop. Its
+    // `close` starts the successor.
+    try { child.stdin.end(); } catch { /* already torn down */ }
+    lingerKillTimer = setTimeout(() => {
+      lingerKillTimer = null;
+      if (!alive) return;
+      try { reapChild(child); } catch { /* already gone */ }
+    }, CLOSE_KILL_GRACE_MS);
   }
 
   /** The pong listener of the socket being pinged, removed with the timer so repeated starts
@@ -5037,18 +5118,20 @@ export function startChatSession(
       const turnStartedBefore = turnsInFlight > 0 ? turnStartedAt : 0;
       if (handoffRun) setHandoffRun(advanceHandoffRun(handoffRun, obj, turnsInFlight));
       cardFeedback.noteFrame(obj);
+      // The API REFUSED this turn. Read ONCE, here, before anything reads the frame as the
+      // model's words and before the result block: the rotation below must see a refusal that
+      // arrives on this very `result` frame (the dispatch further down uses the same read).
+      const limit = readLimitSignal(obj);
       // The Super's own text: its line-start `<!-- re:<ref> -->` sections close what it owed him.
-      if (isSuper && obj.type === 'assistant' && !obj.parent_tool_use_id) void superSaid(chatRegistryId, assistantText(obj));
+      // The CLI's own line (a limit refusal, an API error: `<synthetic>`) is no word of the Super's
+      // and closes nothing (owner 2026-11-25: the limit line was counted as his answer).
+      if (isSuper && obj.type === 'assistant' && !obj.parent_tool_use_id && !limit && !isCliOwnLine(obj)) void superSaid(chatRegistryId, assistantText(obj));
       if (mcpGrantable && obj.type === 'assistant' && !obj.parent_tool_use_id && !handedOff) grantAskedMcp(assistantText(obj));
       if (obj.type === 'assistant' && !obj.parent_tool_use_id) {
         const used = contextTokensFromUsage((obj.message as { usage?: Record<string, unknown> } | undefined)?.usage);
         if (used > 0) lastMainContext = used;
       }
 
-      // The API REFUSED this turn. Read ONCE, here, before the result block: the rotation below
-      // must see a refusal that arrives on this very `result` frame (the dispatch further down
-      // uses the same read).
-      const limit = readLimitSignal(obj);
       /** The ONE main-result predicate this frame uses (rotation, and the latch reset below). */
       const mainResult = obj.type === 'result' && obj.parent_tool_use_id === undefined;
       // C4a: the transcript this result belongs to is derived (queued, debounced), before any rotation.
@@ -5322,6 +5405,7 @@ export function startChatSession(
       ...(isSuper && heldTexts.some((t) => spokenTexts.has(t)) ? { pendingSpoken: heldTexts.filter((t) => spokenTexts.has(t)) } : {}),
     });
     armSwitchStall();
+    moveOnServer();
   };
 
   /** Start the stall clock — only at a turn boundary, only while a socket is attached (a
@@ -6004,7 +6088,9 @@ export function startChatSession(
       deliver: (text, event, cancelled) => new Promise<boolean>((resolve) => {
         // `cancelled`: the inbox gave up waiting (a slow account switch); the items are still
         // pending there, so this turn must never be written late.
-        const blocked = () => !alive || superEventTurnOpen || turnsInFlight > 0 || stdinEnding() || respawnTo !== null || handedOff || !!cancelled?.();
+        // A move owed to another account: the event waits for the moved pane, never runs into
+        // the account that refused (owner 2026-11-25: every event turn earned the limit line).
+        const blocked = () => !alive || superEventTurnOpen || turnsInFlight > 0 || stdinEnding() || respawnTo !== null || handedOff || switchPending || serverMove !== null || !!cancelled?.();
         if (blocked()) return resolve(false);
         switchGate = switchGate.then(() => maybeSwitchAccount(text, { resubmit: false })
           .catch(() => false)
@@ -6253,6 +6339,7 @@ export function startChatSession(
   function spawnSuccessor(): void {
     if (successorStarted) return;
     successorStarted = true;
+    if (serverMove) { spawnMovedSuccessor(serverMove.accountId); return; }
     ws.off('message', holdFrame);
     ws.off('close', holdClose);
     ws.off('error', holdClose);
@@ -6273,6 +6360,39 @@ export function startChatSession(
     // Replayed through the successor's own handler, in arrival order.
     for (const raw of heldForSuccessor.splice(0)) ws.emit('message', raw);
     if (closedDuringHandoff) ws.emit('close');
+  }
+
+  /** The successor of a server-performed account switch (`moveOnServer`): the same conversation
+   *  on the chosen account, on a socket nobody holds (as the server starts a Super for Telegram),
+   *  detached as soon as its held texts are in. A window adopts it later like any detached pane.
+   *  The texts arrive as the window's resubmit would, unmarked, so each takes the source it was
+   *  held with (`takeHeldOwnerMark`): a Telegram message stays his Telegram message. Everything
+   *  held reaches it in arrival order: an MCP grant's receipt, the texts held for the switch,
+   *  then the frames held for a successor. */
+  function spawnMovedSuccessor(accountId: string): void {
+    const conversation = pinId || observedConversation;
+    const sock = new HeadlessSocket();
+    try {
+      startChatSession(sock as unknown as import('ws').WebSocket, projectRoot, {
+        ...opts,
+        ...(opts.leanMcp && mcpGranted.length ? { leanMcp: [...new Set([...opts.leanMcp, ...mcpGranted])] } : {}),
+        ...(mcpFollowedNow.length ? { mcpFollowed: [...new Set([...(opts.mcpFollowed ?? []), ...mcpFollowedNow])] } : {}),
+        account: accountId,
+        serverStarted: true,
+        sessionId: conversation ? '' : opts.sessionId,
+        resumeId: conversation,
+        initialPrompt: '',
+        deferPrompt: false,
+      });
+    } catch (err) {
+      appendOpenLog('chat_account_move_failed', { session: chatRegistryId.slice(0, 8), error: String((err as Error)?.message ?? err).slice(0, 120) });
+      return;
+    }
+    if (mcpGrantReceipt) sock.emit('message', mcpGrantReceipt);
+    for (const text of heldTexts.splice(0)) sock.emit('message', JSON.stringify({ type: 'user', text }));
+    for (const raw of heldForSuccessor.splice(0)) sock.emit('message', raw);
+    const t = setTimeout(() => sock.close(), 0);
+    t.unref?.();
   }
 
   // ── ws → claude stdin (client control frames) ──────────────────────────────────────
