@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
-import { dirname } from 'node:path';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { readSetupConfig, readBrainLocal, writeBrainLocal, type SetupConfig } from '../setup-config.js';
 import * as git from './git.js';
 import { APP_DATA_HELD_NOTE, APP_DATA_PULL_NOTE, appDataInPushRange, appsExcludeSpec, dropStagedAppData, incomingAppData, underApps } from '../apps/data-stage.js';
@@ -16,6 +17,7 @@ import { GitSyncError } from './git.js';
 import { scrubStagedFiles, scrubCommitRange, summarizeScrub, type ScrubHit } from './scrub.js';
 import { resolveConflicts } from './semantic-merge.js';
 import { writeConflictReport, readConflictReport, clearConflictReport } from './conflict-report.js';
+import { autoMergeable, hasConflictMarkers, keepBothMarkedSides, mergeProse, validMarkdown } from './auto-merge.js';
 import { exchangeBoards, type BoardExchangeResult } from './board-exchange.js';
 import {
   resolveBrainSyncToken,
@@ -62,6 +64,7 @@ const DEFAULT_BRANCH = 'main';
 const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const MERGE_COMMIT_MESSAGE = 'chore(brain): merge team updates';
 const AGENT_MERGE_COMMIT_MESSAGE = 'chore(brain): merge team updates (agent-resolved)';
+const AUTO_MERGE_COMMIT_MESSAGE = 'chore(brain): merge team updates (auto-merged, nobody waiting)';
 
 /**
  * Commit-message copy differs by mode: `in-tree` commits only the brain
@@ -120,6 +123,14 @@ export interface SyncOptions {
    * the headless pull does; a full sync never leaves the owner's repo mid-merge unattended.
    */
   headless?: boolean;
+  /**
+   * Nobody can run /dream-sync now (the post-sleep child, the daily background sync, the
+   * session-start pull): prose a teammate also changed is merged here ({@link mergeProse}: a
+   * model, else git's line union, never dropping a side) and the sync goes on. A merge such a
+   * sync left waiting earlier (an open merge with its report, or `pendingAgentMerge`) is finished
+   * the same way (owner, 2026-11-25: teammates stuck on a sleep's merge had left the team).
+   */
+  autoResolve?: boolean;
   /** Commit an IN-PROGRESS merge (requires `MERGE_HEAD`). */
   continue?: boolean;
   /** ATTENDED redo of a pull-only-deferred handoff (requires `pendingAgentMerge && !MERGE_HEAD`). */
@@ -260,6 +271,8 @@ export interface SyncEngineDeps {
   dropMachineLocalFromPushRange: typeof dropMachineLocalFromPushRange;
   /** The sleep-state lock held over the park window. */
   underSleepStateLock: typeof underSleepStateLock;
+  /** An unattended sync's merge of one prose file both sides changed (model, else line union). */
+  mergeProse: typeof mergeProse;
 }
 
 const defaultDeps: SyncEngineDeps = {
@@ -303,6 +316,7 @@ const defaultDeps: SyncEngineDeps = {
   machineLocalInPushRange,
   dropMachineLocalFromPushRange,
   underSleepStateLock,
+  mergeProse,
 };
 
 /** The exchange layer's view of this sync (app-veri-ortak K5). */
@@ -380,12 +394,18 @@ interface Ctx {
   foreground: boolean;
   /** Nobody watches (SyncOptions.headless): a deferred team merge is backed out, never left open. */
   headless: boolean;
+  /** SyncOptions.autoResolve, unless DREAMCONTEXT_BRAIN_AUTO_MERGE=0. */
+  autoResolve: boolean;
   /** Disable the pull-only dirty-tree auto-checkpoint (the on-open "don't touch my WIP" preference). */
   noCheckpoint: boolean;
   /** The home whose `~/.dreamcontext/apps/*` state the app data exchange reads and writes. */
   home: string;
   /** {@link appsPrefix}'s memo. */
   appsPrefixCache?: string | null;
+  /** What {@link autoResolveOpenMerge} merged in this run, for the result's note. */
+  autoNote?: string;
+  /** The ONE model budget of this whole sync (recovery, merge, push-retry re-merge share it). */
+  autoDeadline?: number;
   /**
    * The active token session for THIS run — set by whichever sync function first
    * resolves a token. Carries the stale-per-project-token self-heal state so
@@ -543,6 +563,7 @@ export async function runBrainSync(opts: SyncOptions, depsOverride: Partial<Sync
     strict: !!opts.strict,
     foreground: !!opts.foreground,
     headless: !!opts.headless,
+    autoResolve: !!opts.autoResolve && process.env.DREAMCONTEXT_BRAIN_AUTO_MERGE !== '0',
     noCheckpoint: !!opts.noCheckpoint,
     home: opts.home ?? homedir(),
   };
@@ -701,10 +722,23 @@ async function guardedSync(ctx: Ctx, opts: SyncOptions): Promise<SyncResult> {
         note: codeConflictNote(report.codeConflicts),
       };
     }
-    return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: 'A team merge is awaiting resolution — run /dream-sync to reconcile.' };
-  }
-  if (pending && !hasMerge && !opts.resume) {
-    return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: 'A team merge is awaiting resolution — run /dream-sync to reconcile.' };
+    // Nobody can run /dream-sync now: finish the merge an earlier sync left open (an old
+    // post-sleep sync did, unwatched), then sync as usual. Left as found when it cannot be.
+    if (!ctx.autoResolve) {
+      return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: 'A team merge is awaiting resolution — run /dream-sync to reconcile.' };
+    }
+    const auto = await autoResolveOpenMerge(ctx, opts.mode === 'pull-only' && !ctx.foreground);
+    if (!auto.ok) return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: auto.note };
+    if (auto.result) return auto.result;
+    ctx.autoNote = auto.note;
+  } else if (pending && !hasMerge && !opts.resume) {
+    if (!ctx.autoResolve) {
+      return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: 'A team merge is awaiting resolution — run /dream-sync to reconcile.' };
+    }
+    // A merge an unwatched sync backed out earlier: this sync's own merge redoes it (and merges
+    // the prose on the spot), so the old handoff and its report go first.
+    clearConflictReport(contextRoot);
+    writeBrainLocal(projectRoot, { pendingAgentMerge: false });
   }
 
   if (!hasMerge && !pending && readConflictReport(contextRoot)) {
@@ -720,6 +754,7 @@ async function guardedSync(ctx: Ctx, opts: SyncOptions): Promise<SyncResult> {
   else if (opts.mode === 'pull-only') result = await pullOnlySync(ctx);
   else if (opts.mode === 'push-only') result = await pushOnlySync(ctx);
   else result = await autoSync(ctx);
+  if (ctx.autoNote) result = { ...result, note: [ctx.autoNote, result.note].filter(Boolean).join(' ') };
   // Parked agent files come back at the end of EVERY sync call (renamed once a merge committed).
   const restored = await d.resolvePendingRestores(gitCwd, contextRoot);
   if (restored.length > 0) result = { ...result, note: [result.note, ...restored].filter(Boolean).join(' ') };
@@ -852,6 +887,127 @@ async function mergeWithAppPull(ctx: Ctx, opts: MergeAndMaybeDeferOpts): Promise
         if (fin.finished.includes(slug)) await d.resumeAfterSync(slug, serverOpts).catch(() => false);
       }
     }
+  }
+}
+
+/**
+ * {@link mergeWithAppPull} for every sync that makes a new merge. An unattended sync
+ * (`ctx.autoResolve`) merges the prose it would have left for /dream-sync on the spot
+ * ({@link autoResolveOpenMerge}) and goes on; only when that fails does the caller's defer
+ * (abort, pending) apply, as before. Attended syncs are unchanged.
+ */
+async function mergeResolving(ctx: Ctx, opts: MergeAndMaybeDeferOpts): Promise<MergeOutcome> {
+  if (!ctx.autoResolve) return mergeWithAppPull(ctx, opts);
+  const out = await mergeWithAppPull(ctx, { ...opts, abortOnDefer: false, markPendingOnDefer: false });
+  if (out.result?.action !== 'awaiting-agent') return out;
+  const auto = await autoResolveOpenMerge(ctx, !!opts.effectiveStrict, { fresh: true });
+  if (auto.ok) {
+    if (auto.result) return { result: auto.result, needsTaskSync: out.needsTaskSync };
+    ctx.autoNote = auto.note;
+    return { result: null, needsTaskSync: out.needsTaskSync };
+  }
+  // Not merged here: the caller's defer, exactly as before. A backed-out merge finishes its app
+  // pulls (the park goes back) and the backends it paused start again.
+  if (opts.abortOnDefer) {
+    ctx.d.git.abortMerge(ctx.gitCwd);
+    const fin = ctx.d.finishAppPulls(pullCtx(ctx));
+    for (const slug of fin.finished) await ctx.d.resumeAfterSync(slug, { cwd: ctx.projectRoot, home: ctx.home }).catch(() => false);
+  }
+  if (opts.markPendingOnDefer) writeBrainLocal(ctx.projectRoot, { pendingAgentMerge: true });
+  return { result: { ...out.result, note: auto.note }, needsTaskSync: out.needsTaskSync };
+}
+
+type AutoResolveOutcome = { ok: true; result: SyncResult | null; note?: string } | { ok: false; note: string };
+
+/**
+ * An open merge an attended sync left is somebody's live /dream-sync (or hand) work for this long;
+ * an unattended sync finishes only one older than this (the stuck ones older versions left are
+ * days old).
+ */
+export const STALE_OPEN_MERGE_MS = 12 * 60 * 60 * 1000;
+
+/** The whole auto-merge's time (model calls); past it the line union merges what is left. Well
+ *  under the daily sync's 10-minute cap, so it never dies mid-merge. */
+export const AUTO_MERGE_BUDGET_MS = 4 * 60 * 1000;
+
+/** git writes a conflicted file just before the report: one changed a minute later was written into. */
+function editedSince(abs: string, startedAt: number): boolean {
+  try { return statSync(abs).mtimeMs > startedAt + 60_000; } catch { return false; }
+}
+
+/**
+ * Finish an OPEN merge whose only unmerged files are markdown prose dreamcontext deferred (its
+ * report lists them; {@link autoMergeable}): every merge is computed first, from git's stages, and
+ * only when all succeed and no file changed on disk meanwhile are they written and staged. A file a
+ * person already settled by hand (no markers left, different from this machine's side) is kept as
+ * written. Then the same re-scrub and commit as every merge ({@link scrubAndCommitMerge}), the
+ * report cleared, the handoff flag down. `ok: false` writes nothing: JSON, scripts, binaries, code,
+ * app data, a merge an attended sync opened less than {@link STALE_OPEN_MERGE_MS} ago (`fresh`
+ * unset), or a file neither merge could write leave the merge exactly as it was.
+ */
+async function autoResolveOpenMerge(ctx: Ctx, effectiveStrict: boolean, o: { fresh?: boolean } = {}): Promise<AutoResolveOutcome> {
+  const { d, gitCwd, contextRoot, projectRoot } = ctx;
+  const waitNote = 'run /dream-sync in this project to finish the team merge.';
+  try {
+    const report = readConflictReport(contextRoot);
+    if (!report) return { ok: false, note: `A team merge waits and its report is gone: ${waitNote}` };
+    if (report.codeConflicts && report.codeConflicts.length > 0) return { ok: false, note: codeConflictNote(report.codeConflicts) };
+    if (!o.fresh && Date.now() - (report.startedAt ?? 0) < STALE_OPEN_MERGE_MS) {
+      return { ok: false, note: `A team merge was opened here recently and may be in hand: ${waitNote}` };
+    }
+    const classOf = new Map(report.deferred.map((x) => [x.path, x.class] as const));
+    const left = d.git.listConflictedFiles(gitCwd);
+    const other = left.filter((p) => { const c = classOf.get(p); return c === undefined || !autoMergeable(p, c); });
+    if (other.length > 0) {
+      return { ok: false, note: `A team merge waits on ${other[0]}${other.length > 1 ? ` (+${other.length - 1} more)` : ''}, which is not a note dreamcontext merges by itself: ${waitNote}` };
+    }
+    const deadlineAt = (ctx.autoDeadline ??= Date.now() + AUTO_MERGE_BUDGET_MS);
+    const startedAt = report.startedAt ?? 0;
+    const read = (rel: string): string | null => { try { return readFileSync(join(gitCwd, rel), 'utf-8'); } catch { return null; } };
+    // Phase 1: every merge, nothing written.
+    const plan: { rel: string; seen: string | null; content: string | null; way?: 'model' | 'union' }[] = [];
+    for (const rel of left) {
+      const seen = read(rel);
+      const sides = d.git.readOursTheirsBase(gitCwd, rel);
+      if (seen !== null && !hasConflictMarkers(seen) && seen !== sides.ours) {
+        plan.push({ rel, seen, content: null });
+        continue;
+      }
+      // Written into since the merge opened (an old open merge only): git's stages no longer hold
+      // all of it, so the file itself is kept, both marked sides and every later line.
+      if (!o.fresh && seen !== null && editedSince(join(gitCwd, rel), startedAt)) {
+        const kept = keepBothMarkedSides(seen);
+        if (!validMarkdown(kept)) return { ok: false, note: `${rel} was edited during the team merge: ${waitNote}` };
+        plan.push({ rel, seen, content: kept, way: 'union' });
+        continue;
+      }
+      const m = await d.mergeProse({ path: rel, ...sides }, { deadlineAt });
+      if (!m) return { ok: false, note: `Could not merge ${rel} here: ${waitNote}` };
+      plan.push({ rel, seen, content: m.content, way: m.way });
+    }
+    // A file someone changed while the merges ran is theirs: nothing is written.
+    if (plan.some((x) => read(x.rel) !== x.seen)) return { ok: false, note: `A note of the team merge changed while it was being merged: ${waitNote}` };
+    // Phase 2: write and stage.
+    for (const x of plan) {
+      if (x.content !== null) writeFileSync(join(gitCwd, x.rel), x.content, 'utf-8');
+      d.git.addPath(gitCwd, x.rel);
+    }
+    const blocked = scrubAndCommitMerge(ctx, effectiveStrict, AUTO_MERGE_COMMIT_MESSAGE);
+    if (blocked) return { ok: true, result: blocked };
+    clearConflictReport(contextRoot);
+    writeBrainLocal(projectRoot, { pendingAgentMerge: false });
+    // The merge is committed: its app pulls finish now, as `--continue` does.
+    const fin = d.finishAppPulls(pullCtx(ctx));
+    for (const slug of fin.finished) await d.resumeAfterSync(slug, { cwd: ctx.projectRoot, home: ctx.home }).catch(() => false);
+    const merged = plan.filter((x) => x.content !== null).map((x) => x.rel);
+    const union = plan.filter((x) => x.way === 'union').length;
+    const n = merged.length;
+    const note = n === 0
+      ? undefined
+      : `Merged ${n} note${n === 1 ? '' : 's'} a teammate also changed (${merged.slice(0, 3).join(', ')}${n > 3 ? ` +${n - 3}` : ''})${union > 0 ? `; ${union} kept both versions line by line for the next sleep to tidy` : ''}. Nothing either side wrote was dropped.`;
+    return { ok: true, result: null, note };
+  } catch (err) {
+    return { ok: false, note: `Could not finish the team merge here (${(err as Error).message ?? err}): ${waitNote}` };
   }
 }
 
@@ -1073,7 +1229,7 @@ async function pushWithRetry(
   if (!remoteExists) {
     throw new GitSyncError('Push to the empty brain remote failed — check the token has Contents read/write on that repo and the remote URL is correct.');
   }
-  const outcome = await mergeWithAppPull(ctx, { abortOnDefer: ctx.headless, markPendingOnDefer: ctx.headless });
+  const outcome = await mergeResolving(ctx, { abortOnDefer: ctx.headless, markPendingOnDefer: ctx.headless });
   if (outcome.result) return outcome.result;
   const heldAfterMerge = appDataHeld() ?? sessionFilesHeld();
   if (heldAfterMerge) return heldAfterMerge;
@@ -1121,7 +1277,7 @@ async function autoSync(ctx: Ctx): Promise<SyncResult> {
 
   let needsTaskSync = false;
   if (aheadCount > 0) {
-    const outcome = await mergeWithAppPull(ctx, { abortOnDefer: ctx.headless, markPendingOnDefer: ctx.headless });
+    const outcome = await mergeResolving(ctx, { abortOnDefer: ctx.headless, markPendingOnDefer: ctx.headless });
     if (outcome.result) return withMergeOutcome(outcome.result, scrub);
     needsTaskSync = outcome.needsTaskSync;
   }
@@ -1192,7 +1348,7 @@ async function pullOnlySync(ctx: Ctx): Promise<SyncResult> {
     checkpointSha = d.git.commit(gitCwd, autoCheckpointMessage(ctx), authorFor(ctx)) ?? undefined;
   }
 
-  const outcome = await mergeWithAppPull(ctx, { abortOnDefer: true, markPendingOnDefer: true, effectiveStrict: !ctx.foreground });
+  const outcome = await mergeResolving(ctx, { abortOnDefer: true, markPendingOnDefer: true, effectiveStrict: !ctx.foreground });
   if (outcome.result) return withMergeOutcome(outcome.result, scrub);
 
   const afterSha = d.git.currentSha(gitCwd);
@@ -1287,7 +1443,7 @@ async function resumeHandoff(ctx: Ctx): Promise<SyncResult> {
   }
 
   // Leave the merge IN PROGRESS on a re-defer (classic auto behavior) — do NOT abort here.
-  const outcome = await mergeWithAppPull(ctx, { abortOnDefer: false, markPendingOnDefer: false });
+  const outcome = await mergeResolving(ctx, { abortOnDefer: false, markPendingOnDefer: false });
   if (outcome.result) return withMergeOutcome(outcome.result, scrub);
 
   const pushResult = await pushWithRetry(ctx, scrub, session);

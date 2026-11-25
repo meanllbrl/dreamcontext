@@ -211,9 +211,22 @@ order, BEFORE acquiring the lock:
   (`pushed`/`pulled`, `pendingAgentMerge` flips false, no agent step). If it re-defers, a FRESH
   report + a real `MERGE_HEAD` now exist for the classic `--continue`.
 
-**Unattended callers (`sleep done` autoSync, the session-start pull, the dashboard) NEVER resume or
-continue themselves** — they print the `/dream-sync` instruction on `already-awaiting-agent` and
-stop. Only `/dream-sync` or a human at `brain sync` drives these two flags.
+**Nobody waits on a merge (2026-11-25, `autoResolve`).** The syncs nobody watches (`sleep done`'s
+background child and the daily desktop sync: `--headless`) do not stop at an agent-class conflict
+on a MARKDOWN prose file (`knowledge-md`, `feature-md`, `other`, `.md` only): each is merged on the
+spot (a tool-less Opus call writing the file that carries both sides; when it fails, is
+unavailable or the 4-minute budget is spent, `git merge-file --union` on the body with the
+frontmatter merged key by key, `updated*` taking the later stamp), every merge computed before
+any is written, and nothing written if a file changed on disk meanwhile; the result must parse
+(no markers, readable frontmatter). Then staged, re-scrubbed and committed (`... (auto-merged,
+nobody waiting)`), and the sync goes on. Before a merge they also finish what an older version
+left: an open merge whose report is over 12 hours old and lists only such files (a file without
+markers that differs from ours is a person's own resolution, kept as written) or a
+`pendingAgentMerge` (report cleared, the sync's own merge redoes it). JSON, scripts, binaries,
+whiteboards, agent manifests, code, app data, a scrub block, a merge opened less than 12 hours ago
+or a file neither merge wrote is never forced: backed out, pending, as below. They never pass
+`--resume`/`--continue`; those two flags stay `/dream-sync`'s and a human's. The session-start
+pull is unchanged. `DREAMCONTEXT_BRAIN_AUTO_MERGE=0` restores the old handoff.
 
 ## 12. Pull-only — content delivery, safe headless (P2/C6)
 
@@ -228,7 +241,8 @@ without ever leaving the working tree broken mid-session:
    - **Clean or all-deterministic** → commit → `pulled`, `pulledUpdates>0`. **Never pushes.**
    - **Agent-class conflict** → write the report + snapshots, `git merge --abort` back to a CLEAN
      COMMITTED tree (never left mid-merge), `pendingAgentMerge:true` → `awaiting-agent`. The redo
-     happens later via `--resume` (§11), driven by `/dream-sync` or a human — never automatically.
+     happens via `--resume` (§11), driven by `/dream-sync` or a human, or by the next unattended
+     sync's own merge (§11, `autoResolve`: the next sleep or daily sync).
 
 ## 13. Non-fast-forward push race (C4)
 
