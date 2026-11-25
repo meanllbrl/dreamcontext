@@ -5,7 +5,7 @@
  * body, a web target, a wiki title, an agent that exists). Callers add their own policy on top
  * (the quick edit narrows web targets and requires every ref to exist), never a second builder.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { getBoard } from '../lab/boards.js';
 import { getAgent } from '../agents/store.js';
@@ -59,7 +59,15 @@ export function widgetRefExists(root: string, kind: WidgetKind, ref: string): bo
   if (kind === 'agent') {
     try { return !!getAgent(root, ref); } catch { return false; }
   }
-  if (kind === 'board') return isValidWidgetRef('board', ref) && existsSync(join(root, 'whiteboards', ref, `${ref}.excalidraw.md`));
+  if (kind === 'board') {
+    if (!isValidWidgetRef('board', ref)) return false;
+    // Never through a link: a symlinked board folder or file is not a board (the list skips it too).
+    try {
+      return lstatSync(join(root, 'whiteboards', ref)).isDirectory() && lstatSync(join(root, 'whiteboards', ref, `${ref}.excalidraw.md`)).isFile();
+    } catch {
+      return false;
+    }
+  }
   return true;
 }
 

@@ -169,7 +169,12 @@ export function freeSpot(
   const rings = Math.ceil((far + box.width + box.height) / step) + 1;
   // A free place off screen is kept only when the screen has none (or the card is bigger than it).
   let fallback: { x: number; y: number } | null = hits(box.x, box.y) ? null : box;
+  // Past this ring no spot can be on screen: a card that cannot fit the view takes the first free one.
+  const fits = !view || (box.width <= view.width && box.height <= view.height);
+  if (!fits && fallback) return box;
+  const lastSeenRing = view && fits ? Math.ceil((view.width + view.height + Math.abs(view.x - box.x) + Math.abs(view.y - box.y)) / step) + 1 : rings;
   for (let r = 1; r <= rings; r++) {
+    if (fallback && r > lastSeenRing) break;
     const ring: { x: number; y: number; d: number }[] = [];
     for (let i = -r; i <= r; i++) {
       for (const [dx, dy] of [[i, -r], [i, r], [-r, i], [r, i]] as const) {
@@ -180,6 +185,7 @@ export function freeSpot(
     for (const p of ring) {
       if (hits(p.x, p.y)) continue;
       if (seen(p.x, p.y)) return { ...box, x: p.x, y: p.y };
+      if (!fits) return { ...box, x: p.x, y: p.y };
       fallback ??= p;
     }
   }

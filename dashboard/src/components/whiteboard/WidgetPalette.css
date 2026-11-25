@@ -244,7 +244,11 @@
   font-size: var(--font-size-xs);
   cursor: pointer;
 }
-.wb-pal-tile:hover,
+/* Hover only where a pointer hovers: a tap leaves :hover stuck on the tile under the finger. */
+@media (hover: hover) {
+  .wb-pal-tile:hover { background: var(--color-bg-tertiary); }
+  .wb-pal-tile:hover .wb-pal-icon { background: var(--color-accent-strong); color: var(--color-accent-text); }
+}
 .wb-pal-tile:focus-visible {
   background: var(--color-bg-tertiary);
   outline: none;
@@ -258,7 +262,6 @@
   background: var(--color-bg-tertiary);
   color: var(--color-text-secondary);
 }
-.wb-pal-tile:hover .wb-pal-icon,
 .wb-pal-tile:focus-visible .wb-pal-icon {
   background: var(--color-accent-strong);
   color: var(--color-accent-text);

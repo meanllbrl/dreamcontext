@@ -299,8 +299,12 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       const cur = all.find((el) => el.id === elementId);
       const payload = readWidgetPayload(cur);
       if (!cur || cur.isDeleted || !payload) return;
+      const dc = update(payload);
+      // A new ref (Pick another) moves the element's own link with it, as the CLI does.
+      const link = dc.ref && dc.ref !== payload.ref ? widgetLink(dc.kind, dc.ref) : cur.link;
       const next = newElementWith(cur, {
-        customData: { ...(cur.customData ?? {}), dc: update(payload) },
+        customData: { ...(cur.customData ?? {}), dc },
+        link,
       });
       // ONE call: the new element AND it staying the active embeddable. Excalidraw compares
       // `activeEmbeddable.element` by reference, so without this the second tick needs a

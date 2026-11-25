@@ -3,7 +3,7 @@
  * helpers, a comment started from a card's bar, and the new Board link card's ref check.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -159,6 +159,8 @@ describe('Board link card ref', () => {
     expect(widgetRefExists(root, 'board', 'plan')).toBe(true);
     expect(widgetRefExists(root, 'board', 'other')).toBe(false);
     expect(widgetRefExists(root, 'board', '../plan')).toBe(false);
+    symlinkSync(join(root, 'whiteboards', 'plan'), join(root, 'whiteboards', 'linked'));
+    expect(widgetRefExists(root, 'board', 'linked')).toBe(false);
   });
 
   it('a board card needs a valid ref', () => {
@@ -211,5 +213,14 @@ describe('freeSpot prefers the visible board', () => {
   it('a card bigger than the screen stays where it was put', () => {
     const box = { x: 0, y: 0, width: 1000, height: 1000 };
     expect(freeSpot(box, [], { x: 0, y: 0, width: 800, height: 800 })).toEqual(box);
+  });
+  it('a card wider than the screen (a phone) takes the first free spot, without scanning far', () => {
+    const box = { x: 0, y: 0, width: 376, height: 180 };
+    const many = Array.from({ length: 2000 }, (_, i) => ({ x: (i % 50) * 400, y: Math.floor(i / 50) * 400, width: 10, height: 10 }));
+    many.push({ x: -10, y: -10, width: 50, height: 50 });
+    const t0 = Date.now();
+    const p = freeSpot(box, many, { x: 0, y: 0, width: 358, height: 600 });
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(many.every((o) => p.x >= o.x + o.width + 16 || o.x >= p.x + p.width + 16 || p.y >= o.y + o.height + 16 || o.y >= p.y + p.height + 16)).toBe(true);
   });
 });
