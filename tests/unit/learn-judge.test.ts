@@ -8,7 +8,7 @@ import {
   type LearnContext, type LearnJudgeFn,
 } from '../../src/cli/commands/learn.js';
 import { judgeRule, learnJudgePrompt, parseVerdict, type JudgeInput, type RuleVerdict } from '../../src/lib/learn-judge.js';
-import { LEARN_CORE, LEARN_WHEN } from '../../src/lib/learn-instruction.js';
+import { LEARN_CORE, LEARN_CORE_SHORT, LEARN_WHEN } from '../../src/lib/learn-instruction.js';
 import { AGENTS_MD_BODY } from '../../src/lib/install-agents-md.js';
 import { CHAT_SURFACE_BRIEFING } from '../../src/server/chat-surface.js';
 import { superBriefing } from '../../src/server/chat-modes.js';
@@ -106,6 +106,28 @@ describe('the judge refuses a job instruction, a narrowing --replaces, and a sil
     expect(r.code).toBe(1);
     expect(r.lines[0]).toMatch(/instruction for the job at hand.*record nothing/);
     expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(0);
+  });
+
+  it('a design note on the screen being built (6mk5dndhfc, owner 2026-11-26) is the job\'s: refused, sent to its task', async () => {
+    const words = 'renk paleti olarka da çalışan yeşil olmalı aynı bizm eski yapımız gibi renk sıçmamak lazım';
+    const t1 = turn(words);
+    const r = await learnJudged('Çalışan iş göstergesi her yerde yeşildir (eski yapıdaki gibi)', { scope: 'project', quote: [words] }, ctx([t1]), judging({ kind: 'job', id: '', sure: true, why: 'a design note' }));
+    expect(r.code).toBe(1);
+    expect(r.lines[0]).toMatch(/design note .* is that work's note: pass it to that work \(its task: `dreamcontext tasks log/);
+    expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(0);
+  });
+
+  it('the judge reads a design note as job, his words over the agent\'s widened wording, and keeps product truths as rules', () => {
+    const p = learnJudgePrompt({ words: ['w'], text: 'R', scope: 'project', rules: [] });
+    expect(p).toMatch(/A design note is job too: how a part of what is being built looks or sits/);
+    expect(p).toMatch(/even when the agent's rule widens it to "everywhere" or "always"\. Judge HIS words/);
+    expect(p).toMatch(/A design note goes to that work's task, never into the rules\./);
+    expect(p).toMatch(/A lasting truth about how the product must behave [\s\S]* is a standing rule too;\nonly a design note about the look of one part being built is job\./);
+  });
+
+  it('every agent surface sends a design note to its task, never into the rules', () => {
+    expect(LEARN_CORE).toContain('(this page, PR) or a design note (colour, layout) is the job\'s: do it, never record it.');
+    expect(LEARN_CORE_SHORT).toContain('this job\'s things or a design note is the job\'s');
   });
 
   it('job (gray): stored, but proposed and waiting for his word', async () => {
