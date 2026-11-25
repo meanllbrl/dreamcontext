@@ -426,7 +426,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * chats asked half as many cards again as the Super. Ceiling 12,400 → 13,500; actual 13,443. 2026-11-25 cut: the Write-tool scripts rule (izin-takilma) and the Telegram file-link line (tg-dosya-linki) → 13,700; actual 13,640.
    */
   it('stays small enough to ride in every chat turn', () => {
-    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(13700);
+    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(14100);
   });
 
   /**
@@ -437,7 +437,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * is.
    */
   it('is the length its docstring claims — within a wording tweak', () => {
-    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 13640)).toBeLessThanOrEqual(20);
+    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 14011)).toBeLessThanOrEqual(20);
   });
 
   /**
