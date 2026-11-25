@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../dashboard/src/hooks/useAppsWaiting.js', () => ({ useAppsWaiting: () => 0, APPS_WAITING_KEY: 'apps-waiting' }));
 vi.mock('../../dashboard/src/components/sleepy/AgentSurface.js', () => ({ PROJECT_ROLLUP_EVENT: 'dc-project-rollup' }));
-const { TAB_PAGES, TAB_MORE, RAIL_FOOT, tabsModel, litTab } = await import('../../dashboard/src/components/layout/newshell/railModel.js');
+const { TAB_PAGES, TAB_MORE, RAIL_FOOT, tabsModel, litTab, tabShortcutHint, tabShortcutTarget } = await import('../../dashboard/src/components/layout/newshell/railModel.js');
 const { NAV_GROUPS } = await import('../../dashboard/src/components/layout/Sidebar.js');
 
 const classic = (): string[] => {
@@ -42,5 +42,31 @@ describe('page tabs', () => {
     expect(litTab('roadmap', false, false)).toBe('more');
     expect(litTab('lab', false, true)).toBe('more');
     expect(litTab('lab', false, false)).toBe('lab');
+  });
+
+  it('⌘1-9 open the Nth visible tab, on the physical digit key, More excluded', () => {
+    const chord = (code: string, o: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) =>
+      ({ code, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, ...o });
+    const { tabs } = tabsModel(false);
+    expect(tabShortcutTarget(chord('Digit1'), tabs)).toBe('chat');
+    expect(tabShortcutTarget(chord('Digit2'), tabs)).toBe('tasks');
+    expect(tabShortcutTarget(chord('Digit4'), tabs)).toBe('whiteboards');
+    expect(tabShortcutTarget(chord('Digit5'), tabs)).toBe('apps');
+    expect(tabShortcutTarget(chord('Digit6'), tabs)).toBeNull();
+    expect(tabShortcutTarget(chord('Digit2', { metaKey: false, ctrlKey: true }), tabs)).toBe('tasks');
+    // The numbers follow what the bar shows: without Chat, ⌘1 is Tasks.
+    expect(tabShortcutTarget(chord('Digit1'), tabs.filter((t) => t !== 'chat'))).toBe('tasks');
+    // ⌥⌘N is the project jump; ⇧⌘N and a bare digit are not ours.
+    expect(tabShortcutTarget(chord('Digit1', { altKey: true }), tabs)).toBeNull();
+    expect(tabShortcutTarget(chord('Digit1', { shiftKey: true }), tabs)).toBeNull();
+    expect(tabShortcutTarget(chord('Digit1', { metaKey: false }), tabs)).toBeNull();
+    expect(tabShortcutTarget(chord('KeyA'), tabs)).toBeNull();
+  });
+
+  it('the tooltip hint is ⌘N on a Mac and Ctrl+N elsewhere', () => {
+    expect(tabShortcutHint(1, true)).toBe('⌘2');
+    expect(tabShortcutHint(1, false)).toBe('Ctrl+2');
+    expect(tabShortcutHint(-1, true)).toBeNull();
+    expect(tabShortcutHint(9, true)).toBeNull();
   });
 });
