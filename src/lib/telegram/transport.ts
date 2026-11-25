@@ -12,6 +12,7 @@ import { TG_DOWNLOAD_MAX_BYTES, TG_UPLOAD_MAX_BYTES, type TgUserRef } from './co
 import { redactToken } from './config.js';
 import { redactSecrets, telegramHtmlToPlain } from './format.js';
 import { mp4VideoParams } from './mp4-info.js';
+import { fileKeyOf, type PhoneLedger } from './phone-ledger.js';
 
 export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: unknown; signal?: AbortSignal }) => Promise<{
   ok: boolean;
@@ -44,7 +45,16 @@ export interface TgMe extends TgUserRef { can_join_groups?: boolean; can_manage_
  *  `bot_user_id`); `scripts/telegram-managed-spike.mjs` settles it on a real bot (X1a). */
 export const MANAGED_BOT_TOKEN_PARAM = 'user_id';
 
-export interface UploadFile { name: string; data: Buffer; contentType?: string }
+/** `same`: what the file was made from when its bytes vary per print (a page printed to PDF
+ *  stamps its date): equal `same` = the same file for the phone ledger. Never sent to Telegram. */
+export interface UploadFile { name: string; data: Buffer; contentType?: string; same?: string }
+
+/** The uploads that put a file in the chat: each goes through the phone ledger (`uploadOnce`). */
+const FILE_METHODS: ReadonlySet<string> = new Set(['sendPhoto', 'sendDocument', 'sendVideo', 'sendMediaGroup']);
+/** A file asked for again this soon is the same send (a retry after a network error, a second
+ *  door of one turn): nothing goes. Later, one short line answering the old message points at it. */
+export const FILE_QUIET_MS = 10 * 60 * 1000;
+const SINGLE: Record<string, { method: string; field: string }> = { photo: { method: 'sendPhoto', field: 'photo' }, video: { method: 'sendVideo', field: 'video' }, document: { method: 'sendDocument', field: 'document' } };
 
 export interface TransportOptions {
   token: string;
@@ -109,6 +119,10 @@ export class TelegramTransport {
     this.timeoutMs = opts.timeoutMs ?? 15_000;
   }
 
+  /** The bot's phone ledger (phone-ledger.ts): every file upload reads it first, every send
+   *  writes its message ids to it. Null = no ledger (a pairing bot, a test): files go as asked. */
+  ledger: PhoneLedger | null = null;
+
   /** The bot id is the token's prefix: known without a request. */
   get botId(): number { return Number(this.token.split(':')[0]); }
 
@@ -128,6 +142,7 @@ export class TelegramTransport {
     if (!ids.length) return;
     const top = Math.max(...ids);
     if (top > (this.lastSent.get(chat) ?? 0)) this.lastSent.set(chat, top);
+    this.ledger?.noteSent(chat, ids);
   }
 
   private url(method: string): string { return `${this.baseUrl}/bot${this.token}/${method}`; }
@@ -174,8 +189,113 @@ export class TelegramTransport {
     }
   }
 
-  /** One multipart call: `files` are attached under their field names (≤50 MB in total). */
+  /** One multipart call: `files` are attached under their field names (≤50 MB in total). A file
+   *  upload (photo, document, video, album) without buttons goes through the phone ledger: a file
+   *  already in the chat is not uploaded again (`uploadOnce`). */
   async upload<T = unknown>(method: string, params: Record<string, unknown>, files: Record<string, UploadFile>): Promise<T> {
+    if (this.ledger && FILE_METHODS.has(method) && params.reply_markup === undefined && Number.isSafeInteger(Number(params.chat_id))) {
+      return method === 'sendMediaGroup' ? this.albumOnce<T>(params, files) : this.uploadOnce<T>(method, params, files);
+    }
+    return this.uploadRaw<T>(method, params, files);
+  }
+
+  /**
+   * One file, once in the chat (owner 2026-11-25: "fotoğraflar tekrar düşüyor"). The same file
+   * (`fileKeyOf`) already there: inside {@link FILE_QUIET_MS} nothing goes and the old message is
+   * the result (`reused`); later one silent line answers the old message ("↑ Yukarıda"), and only
+   * when Telegram no longer has it is the file uploaded again. A second door uploading the same
+   * file at the same moment waits for the first.
+   */
+  private async uploadOnce<T>(method: string, params: Record<string, unknown>, files: Record<string, UploadFile>): Promise<T> {
+    const l = this.ledger!;
+    const chat = Number(params.chat_id);
+    const entries = Object.values(files);
+    if (entries.length !== 1) return this.uploadRaw<T>(method, params, files);
+    const key = fileKeyOf(entries[0]);
+    const flight = `${chat}\0${key}`;
+    const before = l.inflight.get(flight);
+    if (before) await before.catch(() => {});
+    const had = l.file(chat, key);
+    if (had) {
+      const reused = { message_id: had.messageId, chat: { id: chat }, reused: true } as unknown as T;
+      if (l.now() - had.at < FILE_QUIET_MS) return reused;
+      if (await this.pointAt(chat, had.messageId, typeof params.caption === 'string' ? params.caption : '', 1)) return reused;
+      l.forgetFile(chat, key);
+    }
+    const p = this.uploadRaw<T>(method, params, files);
+    l.inflight.set(flight, p);
+    try {
+      const r = await p;
+      const id = Number((r as { message_id?: unknown } | null)?.message_id);
+      if (Number.isSafeInteger(id) && id > 0) l.noteFile(chat, key, id);
+      return r;
+    } finally {
+      if (l.inflight.get(flight) === p) l.inflight.delete(flight);
+    }
+  }
+
+  /** An album, each of its files once in the chat: the ones already there are left out (a later
+   *  ask points at them with one line), the rest go as an album, or alone when one is left. The
+   *  result lists a message per item, in order (a reused one is its old message). */
+  private async albumOnce<T>(params: Record<string, unknown>, files: Record<string, UploadFile>): Promise<T> {
+    const l = this.ledger!;
+    const chat = Number(params.chat_id);
+    const media = Array.isArray(params.media) ? (params.media as Record<string, unknown>[]) : [];
+    const rows = media.map((m) => {
+      const name = typeof m?.media === 'string' ? m.media.replace(/^attach:\/\//, '') : '';
+      const f = files[name];
+      return { m, name, f, key: f ? fileKeyOf(f) : null };
+    });
+    if (rows.some((r) => !r.f || !r.key)) return this.uploadRaw<T>('sendMediaGroup', params, files);
+    for (const r of rows) { const b = l.inflight.get(`${chat}\0${r.key}`); if (b) await b.catch(() => {}); }
+    const had = rows.map((r) => l.file(chat, r.key!));
+    const now = l.now();
+    const loud = rows.map((_, i) => i).filter((i) => had[i] && now - had[i]!.at >= FILE_QUIET_MS);
+    if (loud.length && !(await this.pointAt(chat, had[loud[0]]!.messageId, '', loud.length))) {
+      for (const i of loud) { l.forgetFile(chat, rows[i].key!); had[i] = null; }
+    }
+    const fresh = rows.map((_, i) => i).filter((i) => !had[i]);
+    const out: { message_id: number; chat: { id: number }; reused?: true }[] = rows.map((_, i) => ({ message_id: had[i]?.messageId ?? 0, chat: { id: chat }, ...(had[i] ? { reused: true as const } : {}) }));
+    if (!fresh.length) return out as unknown as T;
+    const { media: _m, ...rest } = params;
+    let p: Promise<unknown>;
+    if (fresh.length === 1) {
+      const r = rows[fresh[0]];
+      const one = SINGLE[String(r.m.type)] ?? SINGLE.document;
+      const { type: _t, media: _x, ...itemParams } = r.m;
+      p = this.uploadRaw(one.method, { ...rest, ...itemParams }, { [one.field]: r.f! }).then((x) => [x]);
+    } else {
+      const sub: Record<string, UploadFile> = {};
+      for (const i of fresh) sub[rows[i].name] = rows[i].f!;
+      p = this.uploadRaw('sendMediaGroup', { ...rest, media: fresh.map((i) => rows[i].m) }, sub);
+    }
+    for (const i of fresh) l.inflight.set(`${chat}\0${rows[i].key}`, p);
+    try {
+      const sent = await p;
+      const list = Array.isArray(sent) ? sent : [sent];
+      fresh.forEach((i, j) => {
+        const id = Number((list[j] as { message_id?: unknown } | undefined)?.message_id);
+        if (Number.isSafeInteger(id) && id > 0) { out[i] = { message_id: id, chat: { id: chat } }; l.noteFile(chat, rows[i].key!, id); }
+      });
+      return out as unknown as T;
+    } finally {
+      for (const i of fresh) if (l.inflight.get(`${chat}\0${rows[i].key}`) === p) l.inflight.delete(`${chat}\0${rows[i].key}`);
+    }
+  }
+
+  /** One silent line answering a file's old message, so a file asked for again is found where it
+   *  is. False ONLY when Telegram no longer has that message (then the file goes again); any
+   *  other failure (network, flood limit) is true: the file is in the chat, never uploaded twice. */
+  private async pointAt(chat: number, messageId: number, captionHtml: string, n: number): Promise<boolean> {
+    const name = captionHtml && captionHtml.length <= 200 && !captionHtml.includes('\n') ? captionHtml : '';
+    const html = name ? `↑ Yukarıda: ${name}` : n > 1 ? `↑ Bu ${n} dosya yukarıda.` : '↑ Bu dosya yukarıda.';
+    return this.call('sendMessage', {
+      chat_id: chat, text: html, parse_mode: 'HTML', disable_notification: true,
+      reply_parameters: { message_id: messageId, allow_sending_without_reply: false },
+    }).then(() => true, (err) => !(err instanceof TelegramError && err.code === 400 && /message to be replied not found|replied message not found|message not found|MESSAGE_ID_INVALID/i.test(err.message)));
+  }
+
+  private async uploadRaw<T = unknown>(method: string, params: Record<string, unknown>, files: Record<string, UploadFile>): Promise<T> {
     let total = 0;
     for (const f of Object.values(files)) total += f.data.length;
     if (total > TG_UPLOAD_MAX_BYTES) throw new TelegramError(method, 413, 'file too large');

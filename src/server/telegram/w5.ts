@@ -7,7 +7,7 @@
 import type { MacStatus } from '../../lib/handsfree/mac/contract.js';
 import type { StartedVia } from '../../lib/telegram/contract.js';
 import { setRichAsks } from './asks.js';
-import { onAskButton, onLearnedButton, sendAnswerBlocks } from './blocks.js';
+import { onAskButton, onLearnedButton, sendAnswerBlocks, sendCaptionedAnswer } from './blocks.js';
 import { onAutomationButton } from './automation-approvals.js';
 import { wireCommands, type CommandsDeps } from './commands.js';
 import { LINES, type ActiveBinding, type TelegramHub } from './hub.js';
@@ -64,7 +64,11 @@ export function wireTelegramW5(hub: TelegramHub, deps: W5Deps = {}): () => void 
   setRichAsks(rich);
 
   const prevExtras = hub.answerExtras;
-  hub.answerExtras = (ab, text, sid) => sendAnswerBlocks(hub, ab, text, sid, { snapshot, tunnelHost });
+  // The project's ignore rule reads the answer's pictures as it reads the stage's.
+  const ignore = deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {};
+  hub.answerExtras = (ab, text, sid) => sendAnswerBlocks(hub, ab, text, sid, { snapshot, tunnelHost, ...ignore });
+  const prevAlbum = hub.answerAlbum;
+  hub.answerAlbum = (ab, text, sid) => sendCaptionedAnswer(hub, ab, text, sid, ignore);
   const prevIntercept = hub.interceptText;
   hub.interceptText = async (ab, msg) => (await rich.takeNote(ab, msg)) || (prevIntercept ? prevIntercept(ab, msg) : false);
   const prevRich = hub.richQuestion;
@@ -88,6 +92,7 @@ export function wireTelegramW5(hub: TelegramHub, deps: W5Deps = {}): () => void 
     offCommands();
     setRichAsks(null);
     hub.answerExtras = prevExtras;
+    hub.answerAlbum = prevAlbum;
     hub.interceptText = prevIntercept;
     hub.richQuestion = prevRich;
     hub.richDrawn = prevDrawn;

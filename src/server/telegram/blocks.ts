@@ -18,11 +18,11 @@
  *    active rule (learning loop C9); keeping or dropping a proposed one stays on the Mac.
  */
 import { noteUndelivered } from '../../lib/super/undelivered.js';
-import { escapeHtml, fenceTitle, imageName, markdownFileLinks, markdownImages } from '../../lib/telegram/format.js';
+import { escapeHtml, fenceTitle, imageName, markdownFileLinks, markdownImages, redactSecrets, telegramHtmlToPlain, toTelegramMessages } from '../../lib/telegram/format.js';
 import { dreamHtmlPage, fenceBlocks } from '../../lib/telegram/render.js';
 import { agentUrlButton, cleanTitle } from '../../lib/telegram/urls.js';
 import { neutraliseHeaders } from '../../lib/telegram/inbound.js';
-import { caption, pictureTitle, pngFile, sendMedia, sendPictures, type MediaItem, type Snapshotter } from './pictures.js';
+import { caption, fitsTelegram, isTall, messageOfFile, overPhotoDimensions, pictureTitle, pngFile, sendAlbumMessages, sendMedia, sendPictures, type MediaItem, type Snapshotter } from './pictures.js';
 import { NOT_SENT, cardWhy, notSentLine, readProjectFile, type CardContext } from './cards.js';
 import { superMediaRoots } from './media-roots.js';
 import { secretPending } from './present.js';
@@ -194,6 +194,46 @@ export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text
   // Pictures held back while a secret card waits are not a failure: they go after it (as the card branch).
   if (lines.length && pictures) noteUndelivered(sessionId, 'picture', `${lines.length} of the ${wanted.length} picture(s) in your answer did not reach his phone (${lines.join('; ')}).`);
   return sent;
+}
+
+/** Telegram's limit on a media caption, in visible characters. */
+export const ANSWER_CAPTION_MAX = 1024;
+
+/**
+ * A short answer whose only extras are its own pictures goes as ONE message (owner 2026-11-25
+ * mockup, "sonuç albümün yazısı"): the album, or the one picture, with the answer as its caption.
+ * Only that shape: one message of text within {@link ANSWER_CAPTION_MAX}, 1-10 project pictures
+ * read cleanly as photos an album tile shows whole, none of them already in the chat, no other
+ * block or file link. Anything else is null and the answer takes its usual way (the text, then
+ * its pictures, each failure said). Returns the message his reply to it lands on.
+ */
+export async function sendCaptionedAnswer(hub: TelegramHub, ab: ActiveBinding, md: string, sessionId: string, deps: Pick<BlocksDeps, 'mediaRoots' | 'isGitIgnored'> = {}): Promise<number | null> {
+  if (secretPending(sessionId) || fenceBlocks(md).length || markdownFileLinks(md).length) return null;
+  const imgs = markdownImages(md);
+  if (!imgs.length || imgs.some((i) => i.web)) return null;
+  const srcs = [...new Set(imgs.map((i) => i.src))];
+  if (srcs.length > MAX_TEXT_PICTURES) return null;
+  const htmls = toTelegramMessages(redactSecrets(md), { blocks: 'hub', fold: 'answer' });
+  if (htmls.length !== 1 || !htmls[0].trim() || telegramHtmlToPlain(htmls[0]).length > ANSWER_CAPTION_MAX) return null;
+  const root = hub.rootOf(ab);
+  if (!root) return null;
+  const roots = await (deps.mediaRoots ?? superMediaRoots)(root);
+  const items: MediaItem[] = [];
+  for (const src of srcs) {
+    const f = readProjectFile({ contextRoot: root, mediaRoots: roots, ...(deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {}) }, src);
+    if (!f.ok || !IMAGE_FILE.test(f.file.name)) return null;
+    const it: MediaItem = { kind: 'photo', file: f.file, title: pictureTitle(f.file.data, cleanTitle(imageName(imgs.find((i) => i.src === src)!), 80)) };
+    // A file already in the chat would be left out of the upload, and its caption with it.
+    if (!fitsTelegram(it) || isTall(it) || overPhotoDimensions(it) || messageOfFile(ab, it) !== null) return null;
+    items.push(it);
+  }
+  const html = htmls[0];
+  if (items.length === 1) {
+    const one = await sendMedia(ab, items[0], html).catch(() => null);
+    return one && one.message_id > 0 ? one.message_id : null;
+  }
+  const sent = await sendAlbumMessages(ab, items, (m) => (m === items[0] ? html : '')).catch(() => null);
+  return sent?.[0]?.message_id ? sent[0].message_id : null;
 }
 
 /** The answer's blocks, sent after its text. */

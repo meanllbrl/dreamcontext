@@ -378,6 +378,36 @@ describe('answers: blocks, late results (M1, M5, N7, S1, T3)', () => {
     expect(tg.calls.filter((c) => c.method === 'sendPhoto').length).toBe(photos);
   });
 
+  it('owner 2026-11-25 ("sonuç albümün yazısı"): a short result with its two pictures is ONE album, the result its caption; a long one is its text, then the album', async () => {
+    writeFileSync(join(project, 'once.png'), Buffer.concat([PNG, Buffer.from('once')]));
+    writeFileSync(join(project, 'sonra.png'), Buffer.concat([PNG, Buffer.from('sonra')]));
+    const { h, sent } = chat();
+    superWindow();
+    tg.push(TOKEN, textUpdate(OWNER, 'sonuç?'));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const { ref } = parseTelegramPrefix(sent[0]);
+    const n = tg.texts().length;
+    assistant(h, `<!-- re:${ref} -->\n**Today tasarımları hazır.** Üçü de çizildi.\n\n![Önce](once.png)\n![Sonra](sonra.png)`);
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'sendMediaGroup')).toBe(true));
+    await drained(80);
+    const album = tg.calls.find((c) => c.method === 'sendMediaGroup')!;
+    const media = JSON.parse(String(album.params.media)) as { caption?: string }[];
+    expect(media).toHaveLength(2);
+    expect(media[0].caption).toContain('<b>Today tasarımları hazır.</b>');
+    expect(media[1].caption).toBeUndefined();
+    expect(tg.texts().slice(n).some((t) => t.includes('Today tasarımları'))).toBe(false);
+    tg.dump('sonuc');
+    // A result longer than a caption: its text, then the album under it.
+    writeFileSync(join(project, 'uc.png'), Buffer.concat([PNG, Buffer.from('uc')]));
+    writeFileSync(join(project, 'dort.png'), Buffer.concat([PNG, Buffer.from('dort')]));
+    const long = `**Rapor bitti.** ${'Üç bölüm yazıldı, her biri kaynaklarıyla birlikte ve sayılar tek tek kontrol edildi. '.repeat(14)}`;
+    assistant(h, `<!-- re:${ref} -->\n${long}\n\n![Üç](uc.png)\n![Dört](dort.png)`);
+    await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'sendMediaGroup')).toHaveLength(2));
+    const textAt = tg.calls.findIndex((c) => c.method === 'sendMessage' && String(c.params.text).includes('Rapor bitti.'));
+    expect(textAt).toBeGreaterThan(-1);
+    expect(textAt).toBeLessThan(tg.calls.lastIndexOf(tg.calls.filter((c) => c.method === 'sendMediaGroup')[1]));
+  });
+
   it('dream-actions arrive as buttons, never JSON; an ask needs a confirm tap before it is sent', async () => {
     const { h, sent } = chat();
     tg.push(TOKEN, textUpdate(OWNER, 'ne yapayım'));
