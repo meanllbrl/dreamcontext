@@ -57,15 +57,14 @@
 .today-time { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
 .today-line { grid-column: 2 / 4; font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .today-job[data-asking='true'] .today-line { color: var(--today-pink); }
+/* The step in hand breathes (Claude's thinking line); the endless motion follows the app's motion
+   contract (global.css): transform/opacity only, named and paused through its variables. */
 .today-line[data-live='true'], .today-step-text[data-live='true'] {
-  background: linear-gradient(90deg, var(--color-text-tertiary) 0%, var(--color-text-tertiary) 35%, var(--color-text) 50%, var(--color-text-tertiary) 65%, var(--color-text-tertiary) 100%);
-  background-size: 300% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: today-shimmer 2.4s linear infinite;
+  color: var(--color-text-secondary);
+  animation: var(--dc-motion-status-name, today-glint) 2.4s ease-in-out infinite;
+  animation-play-state: var(--dc-motion-play, running);
 }
-@keyframes today-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+@keyframes today-glint { 50% { opacity: 0.55; } }
 
 /* "Aç": shown on hover or focus, where the time sits (opens the job's live chat at the right). */
 .today-open { position: absolute; right: var(--space-2); top: 6px; height: 22px; padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); font: inherit; font-size: var(--font-size-2xs); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); cursor: pointer; opacity: 0; transition: opacity 120ms ease; }
@@ -77,8 +76,8 @@
 .today-ring { display: block; overflow: visible; }
 .today-ring-track { stroke: color-mix(in srgb, var(--today-blue) 24%, transparent); }
 .today-ring-fill { stroke: var(--today-blue); transition: stroke-dasharray 400ms ease; }
-.today-ring-dot { fill: var(--today-blue); animation: today-breathe 1.6s ease-in-out infinite; }
-.today-ring[data-spin='true'] { animation: today-spin 1.1s linear infinite; }
+.today-ring-dot { fill: var(--today-blue); animation: var(--dc-motion-status-name, today-breathe) 1.6s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
+.today-ring[data-spin='true'] { animation: var(--dc-motion-status-name, today-spin) 1.1s linear infinite; animation-play-state: var(--dc-motion-play, running); }
 .today-ring[data-spin='true'] .today-ring-track { stroke: var(--today-blue); stroke-dasharray: 10 30; }
 .today-ring[data-born='true'] .today-ring-track { stroke: var(--today-blue); stroke-dasharray: 2.5 2.5; }
 .today-ring[data-born='true'] { animation: none; }
@@ -97,7 +96,7 @@
 .today-step-mark { width: 12px; height: 12px; flex: 0 0 12px; border-radius: 3px; border: 1.25px solid var(--color-text-tertiary); box-sizing: border-box; }
 .today-step[data-state='done'] { color: var(--color-text-tertiary); text-decoration: line-through; }
 .today-step[data-state='done'] .today-step-mark { border-color: transparent; background: var(--color-text-tertiary); }
-.today-step[data-state='now'] .today-step-mark { border-radius: 50%; border-color: var(--today-blue); border-right-color: transparent; animation: today-spin 0.9s linear infinite; }
+.today-step[data-state='now'] .today-step-mark { border-radius: 50%; border-color: var(--today-blue); border-right-color: transparent; animation: var(--dc-motion-status-name, today-spin) 0.9s linear infinite; animation-play-state: var(--dc-motion-play, running); }
 .today-step[data-state='now'] { color: var(--color-text); }
 
 /* Done + Undo (Reminders): one quiet line where the row was. */
@@ -135,7 +134,7 @@
 @keyframes today-flash { 0%, 40% { background: color-mix(in srgb, var(--mood-waiting, #ff5fc4) 10%, transparent); } to { background: transparent; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .today-line[data-live='true'], .today-step-text[data-live='true'] { animation: none; background: none; color: var(--color-text-tertiary); }
+  .today-line[data-live='true'], .today-step-text[data-live='true'] { animation: none; }
   .today-ring, .today-ring-dot, .today-step[data-state='now'] .today-step-mark, .today-job[data-born='true'], .today-job[data-born='true']::before { animation: none; }
   .today-ring-fill { transition: none; }
 }
