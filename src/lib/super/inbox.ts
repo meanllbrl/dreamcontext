@@ -1406,8 +1406,9 @@ const ownerMsgAts = new Map<string, number>();
  * `ownerMsgRefs` when an event turn opens. A second message mid-turn overwrites it: the first
  * message's pictures still reach its debt (`superOwnerOwes` reads the full text).
  */
-export interface OwnerMsgEntry { ref: string; parts: string[]; at: number; words: string; pictures: string[] }
+export interface OwnerMsgEntry { ref: string; parts: string[]; at: number; words: string; /** his whole message (capped), for the effort/model grants a 300-char gist would cut off */ full: string; pictures: string[] }
 export const OWNER_MSG_WORDS_MAX = 300;
+export const OWNER_MSG_FULL_MAX = 4000;
 const ownerMsgEntries = new Map<string, OwnerMsgEntry>();
 export function noteSuperOwnerMsg(sessionId: string, ref: string | null, more: { parts?: readonly string[]; words?: string; pictures?: readonly string[] } = {}): void {
   if (ref) {
@@ -1416,6 +1417,7 @@ export function noteSuperOwnerMsg(sessionId: string, ref: string | null, more: {
     ownerMsgEntries.set(sessionId, {
       ref, parts: [...(more.parts ?? [])].filter((p) => MSG_REF_RE.test(p)).slice(0, 16), at,
       words: (more.words ?? '').replace(/\s+/g, ' ').trim().slice(0, OWNER_MSG_WORDS_MAX),
+      full: (more.words ?? '').replace(/\s+/g, ' ').trim().slice(0, OWNER_MSG_FULL_MAX),
       pictures: [...(more.pictures ?? [])].slice(0, 8),
     });
   } else { ownerMsgRefs.delete(sessionId); ownerMsgAts.delete(sessionId); ownerMsgEntries.delete(sessionId); }

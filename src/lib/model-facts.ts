@@ -140,12 +140,34 @@ export const FABLE_WORD_RE = /(?<![a-z0-9])fable(?![a-z0-9])/;
  *  effort with any Turkish suffix or punctuation between ("max eforla", "effort'u high", "efor: high",
  *  "yüksek efor ver"), never "high priority" or "max 3 dosya". Folded text. */
 export const EFFORT_WORD_RE = /(?<![a-z0-9])(?:derin dusun\w*|en yuksek|xhigh|(?:high|max|yuksek)[\s:=]+(?:effort|efor)\w*|(?:effort|efor)[\w'’]*[\s:=]+(?:high|max|yuksek))(?![a-z0-9])/;
+/**
+ * The part of his message that asks for a higher effort or names Fable, as he wrote it (one
+ * sentence-sized window, at most 160 chars), or '' when it says neither. A message's 300-char gist
+ * cuts the ask off when it comes late; the grant rests on this window instead.
+ */
+export function askedWords(full: string): string {
+  const folded = foldTr(full);
+  const m = EFFORT_WORD_RE.exec(folded) ?? FABLE_WORD_RE.exec(folded);
+  if (!m) return '';
+  const from = Math.max(0, m.index - 60);
+  return full.slice(from, from + 160).replace(/\s+/g, ' ').trim();
+}
+/** Do these words ask for more effort or depth, in any of its plain wordings (the pattern above plus "tam güç", "sonuna kadar", "maksimum")? */
+export function asksForEffort(words: string): boolean {
+  const f = foldTr(words);
+  return EFFORT_WORD_RE.test(f) || /(?<![a-z0-9])(?:tam guc\w*|sonuna kadar|maksimum|full guc\w*)(?![a-z0-9])/.test(f);
+}
+/** Does `quote` (his words as the Super repeats them) occur in `text`, case, Turkish letters and spacing folded. */
+export function quoteWithin(quote: string, text: string): boolean {
+  const q = foldTr(quote).replace(/\s+/g, ' ').trim();
+  return q.length >= 3 && foldTr(text).replace(/\s+/g, ' ').includes(q);
+}
 export const MODEL_REQUIRED_LINE = 'name the model from the table: `--model sonnet` for a small fix, merge, build or chore; `--model opus` for multi-file develop, a bug, analysis, security, money, migration or plans';
 
 export type PolicyAllowedBy = 'flags' | 'risk' | 'full' | 'words';
 /** `prior`: the mode and effort the child already runs, as the server's record holds them, and what
  *  allowed that effort. A later change in the same mode that does not raise the effort keeps it. */
-export interface PolicyIn { tool?: string; mode: string; model?: string; effort?: string; risk?: PolicyRisk; full?: boolean; prior?: { mode: string; effort?: string; allowedBy?: PolicyAllowedBy } }
+export interface PolicyIn { tool?: string; mode: string; model?: string; effort?: string; risk?: PolicyRisk; full?: boolean; /** `--owner-words`, checked as his: asks for the effort whatever its wording */ ownerAsked?: boolean; prior?: { mode: string; effort?: string; allowedBy?: PolicyAllowedBy } }
 export type PolicyVerdict =
   | { ok: true; model: string; effort: string; risk?: PolicyRisk; allowedBy: PolicyAllowedBy; effortLowered?: true; skipped?: true }
   | { ok: false; error: 'model_required' | 'model_refused' | 'effort_refused'; message: string };
@@ -177,9 +199,9 @@ export function childPolicy(s: PolicyIn, words: readonly string[], opts: { lower
   if (prior >= 0 && POLICY_EFFORTS.indexOf(effort) <= prior) return { ok: true, model, effort, ...(risk ? { risk } : {}), allowedBy: s.prior?.allowedBy ?? 'flags' };
   if (risk) return { ok: true, model, effort, risk, allowedBy: 'risk' };
   if (s.full) return { ok: true, model, effort, allowedBy: 'full' };
-  if (said.some((w) => EFFORT_WORD_RE.test(w))) return { ok: true, model, effort, allowedBy: 'words' };
+  if (s.ownerAsked || said.some((w) => EFFORT_WORD_RE.test(w))) return { ok: true, model, effort, allowedBy: 'words' };
   if (opts.lowerOnModeSwitch) return { ok: true, model, effort: def, allowedBy: 'flags', effortLowered: true };
-  return { ok: false, error: 'effort_refused', message: `\`--effort ${effort}\` is above ${s.mode}'s \`${def}\`: give \`--risk security|money|migration|contract\`, \`--full\`, or drop it (his own words asking for it count)` };
+  return { ok: false, error: 'effort_refused', message: `\`--effort ${effort}\` is above ${s.mode}'s \`${def}\`: give \`--risk security|money|migration|contract\`, \`--full\`, \`--owner-words "<his exact words asking for it>"\` (checked against his message), or drop it` };
 }
 
 export function factForFamily(family: string): ModelFact | undefined {
