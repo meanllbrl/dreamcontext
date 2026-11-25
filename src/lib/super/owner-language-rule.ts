@@ -14,6 +14,7 @@
  * Both languages left, or none: no rule, detection stands.
  */
 import { homedir } from 'node:os';
+import { readPeople } from '../people-store.js';
 import { deriveAll, readStore, visibleStores, type RuleView } from '../rules-store.js';
 import type { OwnerLanguage } from './owner-language.js';
 
@@ -35,6 +36,18 @@ export function languageOfRuleText(text: string): OwnerLanguage | null {
   return tr ? 'Turkish' : 'English';
 }
 
+const WRITE_CUE = /yaz[ıi]l|cevap|answer|repl(y|ies)|write to|writes to|respond|konu[sş]/i;
+/** The rule is about the person himself (never a commit, a UI text or a customer). */
+const ADDRESSEE = /\b(owner|him|his)\b|sahib|kurucu|founder|\bbana\b|\bona\b|\bmehmet/i;
+
+/** First names of the vault's people (lowercase), so a rule naming him by name is recognised. */
+function ownerNames(contextRoot: string | null): string[] {
+  if (!contextRoot) return [];
+  try {
+    return Object.values(readPeople(contextRoot)).map((p) => p.name.trim().split(/\s+/)[0]!.toLowerCase()).filter((n) => n.length >= 3);
+  } catch { return []; }
+}
+
 const cache = new Map<string, { at: number; lang: OwnerLanguage | null }>();
 const TTL_MS = 30_000;
 
@@ -51,14 +64,19 @@ export function ownerLanguageRule(contextRoot: string | null, home: string = hom
     for (const ref of refs) {
       try { views.push(...deriveAll(readStore(ref), new Date(now))); } catch { /* an unreadable store is no rule */ }
     }
-    // Newest rule first: a later language rule wins over an older one.
-    views.sort((a, b) => (a.changed_at < b.changed_at ? 1 : -1));
+    // Only a rule written ABOUT HIM counts: "commit messages are written in English" is no rule on
+    // how he is written to. Rules that point at different languages cancel out (null): his own
+    // words then decide again.
+    const names = ownerNames(contextRoot);
+    const found = new Set<OwnerLanguage>();
     for (const v of views) {
       if (v.status !== 'active') continue;
-      if (!/yaz[ıi]l|cevap|answer|repl(y|ies)|write to|writes to|respond|konu[sş]/i.test(`${v.headline} ${v.text}`)) continue;
+      const text = `${v.headline} ${v.text}`;
+      if (!WRITE_CUE.test(text) || !(ADDRESSEE.test(text) || names.some((n) => text.toLowerCase().includes(n)))) continue;
       const l = languageOfRuleText(v.text);
-      if (l) { lang = l; break; }
+      if (l) found.add(l);
     }
+    lang = found.size === 1 ? [...found][0]! : null;
   } catch { lang = null; }
   cache.set(key, { at: now, lang });
   return lang;

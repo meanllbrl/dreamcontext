@@ -167,6 +167,23 @@ describe('the owner\'s language is detected from his own words', () => {
 });
 
 describe('the Super is told his language on every turn', { timeout: 30_000 }, () => {
+  it('his language rule outranks a pasted English text (2026-11-25)', async () => {
+    const { writeStore, personalStoreRef, emptyStore } = await import('../../src/lib/rules-store.js');
+    const { resetOwnerLanguageRuleCache } = await import('../../src/lib/super/owner-language-rule.js');
+    const at = '2026-11-01T00:00:00Z';
+    const text = "Mehmet'e her zaman Türkçe yazılır; İngilizce cevap verilmez.";
+    const store = emptyStore();
+    store.rules.push({ id: 'zzzzzzzzzz', scope: 'me', created: { at, by: 'owner', person: 'owner' }, events: [{ eid: 'eeeeeeeeeeee', at, op: 'create', by: 'owner', conversation: '', status: 'active', headline: text, text, says: [], when: '', quotes: [] }] });
+    writeStore(personalStoreRef(), store);
+    resetOwnerLanguageRuleCache();
+    try {
+      expect(superOwnerLanguage(SUPER, 'The report says the app does not save the file and the user can not go back to the list, please check it')).toBe('Turkish');
+      expect(superKnownLanguage(SUPER)).toBe('Turkish');
+    } finally {
+      writeStore(personalStoreRef(), emptyStore());
+      resetOwnerLanguageRuleCache();
+    }
+  });
   it('his message decides it, a message that does not tell keeps it, and the record holds it', async () => {
     expect(superOwnerLanguage(SUPER, 'bu taraf daha çok notion formül arayüzü gibi olmalı')).toBe('Turkish');
     expect(superOwnerLanguage(SUPER, 'ok')).toBe('Turkish');
