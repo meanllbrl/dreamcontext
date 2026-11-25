@@ -52,6 +52,7 @@
 .present-dots { display: flex; justify-content: center; gap: 6px; }
 .present-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--color-border-hover); }
 .present-dots span[data-on='true'] { background: var(--color-text); }
+.present-swipe-hint { text-align: center; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
 
 /* The tab row's additions: the count, the presentation glyph, the row's end (⧉ ⋯). */
 .super-page-tab-count {

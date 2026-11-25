@@ -74,6 +74,7 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     setMemState(on ? readMem(storeKey) : { kept: [], jobs: [] });
   }, [storeKey, on]);
   const setMem = (next: Mem) => {
+    next = { kept: next.kept.slice(-40), jobs: next.jobs.slice(-20) };
     setMemState(next);
     try { localStorage.setItem(storeKey, JSON.stringify(next)); } catch { /* private mode: window only */ }
   };
@@ -81,6 +82,9 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
   const [pickKey, setPickKey] = useState<string | null>(null);
   const [slides, setSlides] = useState<Record<string, string>>({});
   const [pairs, setPairs] = useState<Record<string, boolean>>({});
+  // Presentations the Super opened while he stayed on a tab of his own (Chrome's background tab):
+  // their tab carries the dot until he opens it.
+  const [unseen, setUnseen] = useState<ReadonlySet<string>>(() => new Set());
   // A presentation he closed while the server still shows it (its exit is on its way): the view
   // must not bring its tab back meanwhile.
   const closingRef = useRef(new Set<string>());
@@ -105,7 +109,10 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     [on, effView, queue, mem, known], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const hidden = input.hidden;
-  const tabs = useMemo(() => (hidden?.size ? allTabs.filter((t) => !hidden.has(t.key)) : allTabs), [allTabs, hidden]);
+  const tabs = useMemo(() => {
+    const row = hidden?.size ? allTabs.filter((t) => !hidden.has(t.key)) : allTabs;
+    return unseen.size ? row.map((t) => (unseen.has(t.key) ? { ...t, unseen: true } : t)) : row;
+  }, [allTabs, hidden, unseen]);
   const prevTabs = useRef<PageTab[]>(tabs);
   const active = activeTab(tabs, pickKey, prevTabs.current);
   useEffect(() => { prevTabs.current = tabs; }, [tabs]);
@@ -120,8 +127,16 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     // he is on (the neighbour the close picked).
     if (view.by === 'owner' && view.mode !== 'float') { setPickKey(null); return; }
     if (view.by === 'owner') return;
-    setPickKey((p) => (p === 'today' || !p ? null : tabs.some((t) => t.key === p) ? p : null));
+    const kept = pickKey && pickKey !== 'today' && tabs.some((t) => t.key === pickKey) ? pickKey : null;
+    setPickKey(kept);
+    // He stays on his tab: the Super's new presentation waits there, marked.
+    if (kept && shownKey && shownKey !== kept) setUnseen((u) => (u.has(shownKey) ? u : new Set([...u, shownKey])));
   }, [viewKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened is seen.
+  const activeKey = active?.key ?? null;
+  useEffect(() => {
+    if (activeKey && unseen.has(activeKey)) setUnseen((u) => new Set([...u].filter((k) => k !== activeKey)));
+  }, [activeKey, unseen]);
 
   const labels = active?.kind === 'present' ? input.labelsOf(active.cards) : [];
   const slide = active?.kind === 'present'

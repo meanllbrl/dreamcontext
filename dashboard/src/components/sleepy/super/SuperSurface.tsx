@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type MutableRefObject, type ComponentProps, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useI18n } from '../../../context/I18nContext';
 import { MAX_CONTAINERS, PRESENT_LAYOUTS, groupPresentCards, presentedGroup, queueCounter, resolveLayout, type PresentLayout, type SuperContainer as Container, type SuperGroup, type SuperStateView, type SuperView } from '../../../lib/superTypes';
@@ -255,6 +255,8 @@ const ADD_NOTE_MS = 4000;
 /** A queue step's answer must land this soon to scroll the chat (a late push is not his gesture). */
 const QUEUE_JUMP_MS = 5_000;
 const BACK_TO_GROUP_MS = 3000;
+/** A horizontal finger move this long on the phone's presentation steps its picture. */
+const SWIPE_PX = 48;
 
 /**
  * The cards the owner dropped this window session, last on top, per stage (`vault|super`). Kept
@@ -1418,7 +1420,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
         return;
       }
       if (!e.metaKey || e.ctrlKey || k.full) return;
-      const key = e.key.toLowerCase();
+      // The physical key: on a Mac, Option turns e.key into its own letter (⌥W gives "∑").
+      const key = e.code === 'KeyW' ? 'w' : e.code === 'KeyT' ? 't' : e.key.toLowerCase();
       if (key === 'w' && !e.shiftKey && k.ptabs.active) {
         e.preventDefault(); e.stopPropagation();
         k.ptabs.close(null, e.altKey ? 'all' : 'one');
@@ -1464,6 +1467,29 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // The live jobs with no room on the stage: beside a page or a presentation, or beside Others.
   const moreItems: OthersItem[] = (plan.more?.ids ?? []).filter((id) => byId.has(id)).map(pillItem);
 
+  // The phone's full-page presentation walks by a horizontal swipe on the picture (owner's mockup:
+  // "Kaydır: sonraki resim"); the bar and the strip keep their own taps.
+  const swipeAt = useRef<{ x: number; y: number } | null>(null);
+  const swipeArea = plan.page?.full && plan.page.bar && activePresent && activePresent.cards.length >= 2
+    ? { top: plan.page.bar.y + plan.page.bar.height, bottom: plan.page.thumbs?.y ?? plan.height }
+    : null;
+  const swipe = {
+    onTouchStart: (e: ReactTouchEvent<HTMLDivElement>) => {
+      const p = e.touches[0];
+      if (!swipeArea || !p || e.touches.length > 1) { swipeAt.current = null; return; }
+      const y = p.clientY - e.currentTarget.getBoundingClientRect().top;
+      swipeAt.current = y > swipeArea.top && y < swipeArea.bottom ? { x: p.clientX, y: p.clientY } : null;
+    },
+    onTouchEnd: (e: ReactTouchEvent<HTMLDivElement>) => {
+      const from = swipeAt.current;
+      swipeAt.current = null;
+      const p = e.changedTouches[0];
+      if (!from || !p || !swipeArea) return;
+      const dx = p.clientX - from.x;
+      const dy = p.clientY - from.y;
+      if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) ptabs.step(dx < 0 ? 1 : -1);
+    },
+  };
   return (
     <div
       ref={rootRef}
@@ -1479,6 +1505,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
       data-layout={plan.layout ?? undefined}
       data-page={plan.page ? 'true' : undefined}
       onContextMenu={onStageContextMenu}
+      onTouchStart={swipe.onTouchStart}
+      onTouchEnd={swipe.onTouchEnd}
     >
       <div ref={underRef} className="super-stage-under" aria-hidden />
       {plan.mode === 'float' && !plan.narrow && plan.orbit.length > 0 && <OrbitPath plan={plan} />}
@@ -1833,7 +1861,7 @@ function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today
           <button type="button" aria-pressed={side === 'panel'} data-testid="super-page-switch-today" onClick={() => onSide('panel')}>
             {live && <JobRing progress={null} />}
             {t('super.today.title')}
-            {(waiting > 0 || tabs.tabs.some((x) => x.queued)) && <span className="super-page-tab-dot" aria-hidden />}
+            {(waiting > 0 || tabs.tabs.some((x) => x.queued || x.unseen)) && <span className="super-page-tab-dot" aria-hidden />}
           </button>
         </div>
       )}
@@ -1858,7 +1886,7 @@ function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today
                       {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-glyph"><StackGlyph /></span>}
                       <span className="super-page-tab-name" title={name}>{name}</span>
                       {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-count" data-testid="super-page-tab-count">{tab.cards.length}</span>}
-                      {tab.queued && <span className="super-page-tab-dot" aria-hidden />}
+                      {(tab.queued || tab.unseen) && <span className={`super-page-tab-dot${tab.queued ? "" : " super-page-tab-dot--new"}`} data-testid="super-page-tab-dot" aria-hidden />}
                     </button>
                     <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${name}`} title={t('super.tabs.close')} data-testid="super-page-tab-close" onClick={() => tabs.close(tab.key, 'one')}>
                       <CloseGlyph size={12} />

@@ -312,6 +312,21 @@ export function turnTiles(turn: TurnCards, now: StageNow | null): TurnTile[] {
   return tiles;
 }
 
+/**
+ * The pictures of a turn that presented two or more of them on their own (no group, all still on
+ * the record): ONE presentation, one chat row "<name> · n resim · Aç" (owner 25 Nov, "bir sunum
+ * bir sekme"). Null for anything else (a group has its own tile, a page beside a picture stays two).
+ */
+export function presentRowCards(tiles: readonly TurnTile[]): KnownCard[] | null {
+  if (tiles.length < 2) return null;
+  const cards: KnownCard[] = [];
+  for (const t of tiles) {
+    if (t.kind !== 'card' || t.card.kind !== 'image') return null;
+    cards.push(t.card);
+  }
+  return cards;
+}
+
 /** What the owner's own open (`POST /api/super/open`) takes to bring a closed card back: a kind
  *  and a ref, or a project file by its path. Null for a card he cannot open himself (a chat, a
  *  browser, a member): those never come back from a tile. */

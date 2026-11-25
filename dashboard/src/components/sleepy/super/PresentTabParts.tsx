@@ -103,11 +103,13 @@ export function PresentThumbs({ rect, slides, shown, onPick, phone }: {
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement | null>(null);
-  // The picture shown stays in view when the strip scrolls (a long presentation).
+  // The picture shown stays in view when the strip scrolls (a long presentation): only when the
+  // shown picture changes, never on a re-render, so his own scroll of the strip stays put.
+  const shownKey = shown.join('\n');
   useEffect(() => {
     const el = ref.current?.querySelector<HTMLElement>('[aria-current="true"]');
     el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [shown]);
+  }, [shownKey]);
   const at = slides.findIndex((s) => s.id === shown[0]);
   return (
     <div className="present-thumbs" data-testid="present-thumbs" data-phone={phone ? 'true' : undefined}
@@ -117,6 +119,7 @@ export function PresentThumbs({ rect, slides, shown, onPick, phone }: {
           {slides.map((s, i) => <span key={s.id} data-on={i === at ? 'true' : undefined} />)}
         </div>
       )}
+      {phone && slides.length >= 2 && <div className="present-swipe-hint" data-testid="present-swipe-hint">{t('super.present.swipe')}</div>}
       <div className="present-thumbs-row" ref={ref} role="tablist" aria-label={t('super.present.pictures').replace('{n}', String(slides.length))}>
         {slides.map((s) => (
           <button key={s.id} type="button" role="tab" className="present-thumb" data-testid="present-thumb" data-card={s.id}

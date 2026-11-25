@@ -26,6 +26,8 @@ export interface PageTab {
   queued?: string;
   /** The server's view shows it right now. */
   live?: boolean;
+  /** The Super presented it while he stayed on another tab: its dot until he opens it. */
+  unseen?: boolean;
 }
 
 /** The order-free key of a presentation. */

@@ -884,6 +884,8 @@ export async function openPresentWindow(vault: string, key: string, payload: Pre
     return { close: () => { closing = true; void win.destroy().catch(() => undefined); } };
   }
   const w = window.open(query, '_blank');
+  // A blocked popup is no window: the tab stays where it is (never closed for him).
+  if (!w) throw new Error('the presentation window was blocked');
   let closing = false;
   const timer = window.setInterval(() => {
     if (!w || w.closed) { window.clearInterval(timer); if (!closing) onClosed(); }

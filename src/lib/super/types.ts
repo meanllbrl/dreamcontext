@@ -627,6 +627,26 @@ export function ownerQueueStep(
   return true;
 }
 
+/**
+ * The owner presents a set himself (a kept tab's Close others, Reopen closed tab, a chat row's
+ * Aç): a waiting item holding that same set is seen, so it leaves the queue (owner 25 Nov, "5
+ * kere çarpıya basacak": left there, closing his presentation brought its tab back with a dot).
+ * The item on screen is never touched here. Returns whether anything changed. Mutates `s`.
+ */
+export function passOwnerShown(s: Pick<SuperState, 'view' | 'presentQueue'>): boolean {
+  const q = s.presentQueue;
+  const v = s.view;
+  const shown = v.mode === 'present' && v.by === 'owner' ? v.cards ?? [] : [];
+  if (!q || !shown.length) return false;
+  const onScreen = headShowing(s) ? q.items[0] : undefined;
+  const gone = q.items.filter((x) => x !== onScreen && sameCardSet(x.cards, shown));
+  if (!gone.length) return false;
+  q.items = q.items.filter((x) => !gone.includes(x));
+  if (gone.some((x) => x.id === q.showing)) delete q.showing;
+  q.seen = q.items.length ? q.seen + gone.length : 0;
+  return true;
+}
+
 /** The Super ends its presentation (`present --off`): the item on screen is withdrawn (it is the
  *  Super's to take back), the stage floats, and what waits keeps waiting. Mutates `s`. */
 export function withdrawPresent(s: Pick<SuperState, 'view' | 'presentQueue'>): void {
