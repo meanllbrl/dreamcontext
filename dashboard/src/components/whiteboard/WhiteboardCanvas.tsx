@@ -20,6 +20,7 @@ import { isPictureOf, openViewCentre, type BoardPictures } from './boardPictures
 import { readViewport } from './boardPlace';
 import { installPictureLod } from './pictureLod';
 import { useBoardPictureLoader } from './useBoardPictureLoader';
+import { usePicturesLeaveWhole } from './usePicturesLeaveWhole';
 import { WidgetPalette } from './WidgetPalette';
 import {
   WIDGET_STROKE, hasWidgetStroke, isWidgetLink, newElementId, readWidgetPayload, selectionIsOnlyWidgets,
@@ -188,6 +189,8 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const picturesRef = useRef(pictures);
   picturesRef.current = pictures;
   const loadPictures = useBoardPictureLoader(apiRef, picturesRef);
+  // A picture drawn from its small copy leaves the board whole (export, copy): usePicturesLeaveWhole.ts.
+  const leaveWhole = usePicturesLeaveWhole(apiRef, picturesRef, wrapRef);
 
   // The panel keeps the card that opened it in view (PagePopup.tsx): it reads and pans this
   // board's viewport, never its zoom.
@@ -321,11 +324,18 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
         api.updateScene({ appState: { selectedElementIds } as Pick<AppState, 'selectedElementIds'>, captureUpdate: CaptureUpdateAction.NEVER });
       },
     });
-    // Ordered from where the board will open (the saved view, else the fitted content), not from
-    // the canvas's view: it is still Excalidraw's default until its scene is set up.
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The board's pictures, once its Excalidraw is on the page: the exit guard goes on first, so a
+  // small copy is asked for only when nothing can take it off the board (usePicturesLeaveWhole.ts).
+  // Ordered from where the board will open (the saved view, else the fitted content), not from
+  // the canvas's view: it is still Excalidraw's default until its scene is set up.
+  useEffect(() => {
+    if (!readyApi) return undefined;
+    const off = leaveWhole.guard();
     const saved = vault ? readViewport(vault, boardSlug) : null;
     loadPictures(initial.data.elements, openViewCentre(initial.data.elements, saved, window.innerWidth, window.innerHeight));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    return off;
+  }, [readyApi]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => {
     unsubscribers.current.forEach((off) => off());
     unsubscribers.current = [];
@@ -334,6 +344,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
 
   // ── saves: content changes only ───────────────────────────────────────────────────────────
   const handleChange = useCallback((elements: readonly OrderedExcalidrawElement[], appState: AppState) => {
+    leaveWhole.onAppState(elements, appState);
     // Before the version check: selection, scroll and zoom move the control without a content change.
     const nextPicker = sizePickerFor(elements, appState);
     setSizePicker((prev) => (samePicker(prev, nextPicker) ? prev : nextPicker));
@@ -387,7 +398,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     // save loop drops a change whose signature is the loaded one's, so opening or switching to
     // a board never writes it back. One that the restore repaired still saves.
     onSceneChangeRef.current?.(elements);
-  }, [vault, boardSlug, loadPictures]);
+  }, [vault, boardSlug, loadPictures, leaveWhole.onAppState]);
 
   // ── adding a widget ───────────────────────────────────────────────────────────────────────
   const addWidget = useCallback((payload: WidgetPayload, at: { x: number; y: number }) => {

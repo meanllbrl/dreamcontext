@@ -29,7 +29,8 @@ import { quickEditStatus, readQuickJob, startQuickEdit, stopQuickJob } from '../
 import { QUICK_ATTACH_MAX } from '../../lib/whiteboards/quick-attachments.js';
 import { readQuickPick } from '../../lib/whiteboards/quick-edit-tools.js';
 import type { WhiteboardElement } from '../../lib/whiteboards/widgets.js';
-import { boardFileRelPath, readBoardFile, WHITEBOARD_MAX_FILE_BYTES, writeBoardFile } from '../../lib/whiteboards/files.js';
+import { boardFileRelPath, locateBoardFile, readBoardFile, WHITEBOARD_MAX_FILE_BYTES, writeBoardFile } from '../../lib/whiteboards/files.js';
+import { readSmallCopy, smallCopyFor } from '../../lib/whiteboards/picture-copies.js';
 import { assertPicturesHeld } from '../../lib/whiteboards/ops.js';
 import { searchPages } from '../../lib/whiteboards/pages.js';
 import type { PageKind } from '../../lib/whiteboards/widgets.js';
@@ -422,7 +423,9 @@ export async function handleWhiteboardFilePost(
   try {
     // The board must exist: a picture is never stored for a board that is not there.
     whiteboardRev(contextRoot, params.slug);
-    const { id, mimeType } = writeBoardFile(contextRoot, params.slug, params.id, raw);
+    const { id, mimeType, file } = writeBoardFile(contextRoot, params.slug, params.id, raw);
+    // Its small copy is made now, in the background, for the next time the board opens.
+    smallCopyFor({ file, mimeType });
     sendJson(res, 200, { id, mimeType });
   } catch (err) {
     sendWhiteboardError(res, err);
@@ -432,23 +435,53 @@ export async function handleWhiteboardFilePost(
 /**
  * GET /api/whiteboards/:slug/files/:id → the picture's bytes, typed by what they are. Served
  * `nosniff` under a CSP that runs nothing, and cached for good: an id never changes its picture.
+ *
+ * `?size=small` → the picture's small copy (`picture-copies.ts`) with `X-Picture-Copy: small` and
+ * the ORIGINAL's size in `X-Picture-Width`/`X-Picture-Height`; while there is none (not made
+ * yet, never made for this picture or this machine) the original itself, `X-Picture-Copy: full`.
+ * Revalidated on every use (`no-cache` + ETag): the same URL answers with the copy once it exists.
  */
 export async function handleWhiteboardFileGet(
-  _req: IncomingMessage,
+  req: IncomingMessage,
   res: ServerResponse,
   params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
+  const safe = {
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+  };
   try {
-    const { bytes, mimeType } = readBoardFile(contextRoot, params.slug, params.id);
-    res.writeHead(200, {
-      'Content-Type': mimeType,
-      'Content-Length': String(bytes.length),
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      'Cache-Control': 'private, max-age=31536000, immutable',
-    });
-    res.end(bytes);
+    const small = new URL(req.url ?? '/', 'http://localhost').searchParams.get('size') === 'small';
+    if (!small) {
+      const { bytes, mimeType } = readBoardFile(contextRoot, params.slug, params.id);
+      res.writeHead(200, {
+        'Content-Type': mimeType,
+        'Content-Length': String(bytes.length),
+        ...safe,
+        'Cache-Control': 'private, max-age=31536000, immutable',
+      });
+      res.end(bytes);
+      return;
+    }
+    const src = locateBoardFile(contextRoot, params.slug, params.id);
+    const copy = smallCopyFor(src);
+    const bytes = copy.kind === 'small' ? readSmallCopy(copy.file) : null;
+    const etag = `"${copy.tag}-${bytes ? 'small' : 'full'}"`;
+    const head: Record<string, string> = { ...safe, 'Cache-Control': 'private, no-cache', ETag: etag, 'X-Picture-Copy': bytes ? 'small' : 'full' };
+    if (bytes && copy.kind === 'small') {
+      head['X-Picture-Width'] = String(copy.width);
+      head['X-Picture-Height'] = String(copy.height);
+    }
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, head);
+      res.end();
+      return;
+    }
+    const body = bytes ?? readBoardFile(contextRoot, params.slug, params.id).bytes;
+    const mimeType = bytes && copy.kind === 'small' ? copy.mimeType : src.mimeType;
+    res.writeHead(200, { ...head, 'Content-Type': mimeType, 'Content-Length': String(body.length) });
+    res.end(body);
   } catch (err) {
     sendWhiteboardError(res, err);
   }
