@@ -727,7 +727,7 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
 - Effort: plan \`high\`; \`xhigh\` only for a critical plan whose risk is edge cases (\`--risk contract|money|migration|security\`),
   never develop. Develop \`medium\`; security, money or data migration develop \`--effort high --risk <kind>\`
   (else \`effort_refused\`; no \`--model\` is \`model_required\`). Merge, build, install, brain chores: \`--model sonnet\` \`medium\`; support,
-  analysis, content \`medium\`.
+  analysis, content \`medium\`. Sleep: \`super delegate --job sleep --model sonnet\`, the only child that may run \`sleep start\`.
 - \`card: "not_opened"\` (delegate, resume, adopt) or a \`no-card\` warning in \`super state\`: the
   child RUNS unseen. Never delegate it again: \`super close\` a card he no longer needs, then
   \`super open chat <child>\`, in that turn.

@@ -150,9 +150,11 @@ describe('isDelegatedSuperChild: sleep is never a delegated child\'s job', () =>
   it('is true for a live delegated child, false for the super, an ended child, an adopted chat and strangers', () => {
     writeFileSync(join(contextRoot, SUPER_STATE_REL), JSON.stringify({
       session: SUPER, enabled: true,
-      children: { c1: { sessionId: 'c1' }, c3: { sessionId: 'c3', endedAt: 5 }, c4: { sessionId: 'c4', adopted: true } },
+      children: { c1: { sessionId: 'c1' }, c3: { sessionId: 'c3', endedAt: 5 }, c4: { sessionId: 'c4', adopted: true }, c5: { sessionId: 'c5', sleep: true } },
     }));
     expect(handoffTask.isDelegatedSuperChild(contextRoot, [undefined, 'c1'])).toBe(true);
+    // the child the Super opened with `delegate --job sleep` may run sleep start
+    expect(handoffTask.isDelegatedSuperChild(contextRoot, ['c5'])).toBe(false);
     expect(handoffTask.isDelegatedSuperChild(contextRoot, [SUPER])).toBe(false);
     expect(handoffTask.isDelegatedSuperChild(contextRoot, ['c3'])).toBe(false);
     expect(handoffTask.isDelegatedSuperChild(contextRoot, ['c4'])).toBe(false);

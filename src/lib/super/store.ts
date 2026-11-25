@@ -348,6 +348,7 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     if (child.row === 'stuck' && oneOf(STUCK_REASONS, c.stuckReason)) child.stuckReason = c.stuckReason;
     if (child.row === 'stuck' && typeof c.startError === 'string') child.startError = c.startError.slice(0, MAX_START_ERROR);
     if (c.awaited === true) child.awaited = true;
+    if (c.sleep === true) child.sleep = true;
     if (c.firstRead === true) child.firstRead = true;
     if (typeof c.firstReadAnnounced === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(c.firstReadAnnounced)) child.firstReadAnnounced = c.firstReadAnnounced;
     if (typeof c.origin === 'string' && MSG_REF_RE.test(c.origin)) child.origin = c.origin;
@@ -957,6 +958,7 @@ function sanitizePool(raw: unknown, opts: SanitizeOpts): SuperPoolItem[] {
       ...(j.mcp ? { mcp: j.mcp } : {}),
       ...(j.tool ? { tool: j.tool } : {}),
       ...(j.laneIntent ? { laneIntent: j.laneIntent } : {}),
+      ...(j.sleep ? { sleep: true as const } : {}),
       ...(p.held === true ? { held: true } : {}),
       ...(p.maybeStarted === true ? { maybeStarted: true } : {}),
     };
