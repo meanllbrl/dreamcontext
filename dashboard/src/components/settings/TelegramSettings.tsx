@@ -6,6 +6,7 @@ import { DELETE_ARM_MS } from '../../lib/agentDraft';
 import { MaskedSecretInput } from '../core/MaskedSecretInput';
 import { PairingView, StatusError, TelegramBindSheet, pendingSince } from '../telegram/TelegramBindSheet';
 import { TelegramGroups } from '../telegram/TelegramGroups';
+import { TelegramReachLine, oldestUnreachable } from '../telegram/TelegramReachLine';
 import {
   TelegramShellError, atName, telegramRoutes, telegramShell, useInvalidateTelegram, useTelegramManager, useTelegramStatus,
   type PairingStart,
@@ -174,6 +175,7 @@ export function TelegramSettings() {
 
   return (
     <div className="tg-settings" data-testid="tg-settings">
+      <TelegramReachLine since={oldestUnreachable([project.data?.manager, ...projectBots])} />
       {body}
       {projectBots.map((r) => (
         <div key={r.target} className="tg-group-card" data-testid={`tg-project-bot-${r.target}`}>

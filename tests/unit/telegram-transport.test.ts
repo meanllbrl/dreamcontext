@@ -195,3 +195,23 @@ describe('a message is never lost to formatting (owner, 2026-11-09)', () => {
     expect(f.calls).toHaveLength(1);
   });
 });
+
+describe('slow links: the per-address connect attempt (owner 2026-11-25, a Brazil VPN)', () => {
+  it('a transport raises Node\'s 250 ms happy-eyeballs attempt to seconds, and never lowers a higher one', async () => {
+    const net = await import('node:net');
+    const { TelegramTransport: T, TG_CONNECT_ATTEMPT_MS, widenConnectAttempts } = await import('../../src/lib/telegram/transport.js');
+    if (typeof net.getDefaultAutoSelectFamilyAttemptTimeout !== 'function') return;
+    const before = net.getDefaultAutoSelectFamilyAttemptTimeout();
+    try {
+      net.setDefaultAutoSelectFamilyAttemptTimeout(250);
+      new T({ token: '1:x', fetchImpl: async () => { throw new Error('unused'); } });
+      expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(TG_CONNECT_ATTEMPT_MS);
+      expect(TG_CONNECT_ATTEMPT_MS).toBeGreaterThanOrEqual(3000);
+      net.setDefaultAutoSelectFamilyAttemptTimeout(9000);
+      widenConnectAttempts();
+      expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(9000);
+    } finally {
+      net.setDefaultAutoSelectFamilyAttemptTimeout(before);
+    }
+  });
+});
