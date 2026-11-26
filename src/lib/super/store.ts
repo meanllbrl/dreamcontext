@@ -438,6 +438,26 @@ function sanitizeReturnsAsked(raw: unknown): Record<string, ReturnsAsked> | unde
   return Object.keys(out).length ? out : undefined;
 }
 
+/**
+ * A member's "stopped on its job" item (K6, `st-<request>`) that no longer stands, closed on every
+ * read (uye-yanlis-acik, 2026-11-26): its request closed or is gone, or the member was given a
+ * NEWER job after it and handed that one back before the item rose. Such an item was raised from
+ * a turn about the newer job (the stall check once read the oldest open request, whatever the
+ * turn worked on), and its line is that answer's last sentence, never a stop. An item raised for
+ * the job its own turn worked on (`ofTurn`) is a real stop: only its request's close settles it.
+ * Mutates `queue`.
+ */
+export function settleHandedBackStalls(queue: SuperQueueItem[]): void {
+  for (const q of queue) {
+    if (q.kind !== 'owner' || q.wait?.kind !== 'stalled' || q.state === 'done') continue;
+    const reqId = q.wait.id.slice(3);
+    const req = queue.find((r) => r.kind === 'request' && r.id === reqId);
+    const answeredLater = !!req && !q.ofTurn && queue.some((r) => r.kind === 'request' && r.state === 'done' && r.id !== reqId
+      && r.createdAt > req.createdAt && r.createdAt <= q.createdAt);
+    if (!req || req.state === 'done' || answeredLater) q.state = 'done';
+  }
+}
+
 function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
   if (!Array.isArray(raw)) return [];
   const out: SuperQueueItem[] = [];
@@ -530,6 +550,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     const answers = (isReply || isMirror || (q.kind === 'question' && !!team)) && typeof q.answers === 'string' && QUEUE_ID_RE.test(q.answers) ? q.answers : undefined;
     const result = isRequest ? cap(q.result, MAX_REQUEST_RESULT) : undefined;
     const acceptedAt = isRequest ? finite(q.acceptedAt) : undefined;
+    const doneAt = isRequest && q.state === 'done' ? finite(q.doneAt) : undefined;
     const workOrigin = parseWorkOrigin(q.workOrigin);
     const count = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? Math.min(v, 9) : 0);
     // A result debt's stamp (owed.ts), and an `owed` item's debts; an `owed` item names at least one.
@@ -587,6 +608,8 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(isRequest ? cleanRelayedOwner(q.owner) : {}),
       ...(result ? { result } : {}),
       ...(acceptedAt !== undefined && acceptedAt >= 0 ? { acceptedAt } : {}),
+      ...(doneAt !== undefined && doneAt >= 0 ? { doneAt } : {}),
+      ...(q.kind === 'owner' && q.ofTurn === true && isRecord(q.wait) && q.wait.kind === 'stalled' ? { ofTurn: true as const } : {}),
       ...(answers ? { answers } : {}),
       ...(isReply && q.cancels === true ? { cancels: true as const } : {}),
       ...(workOrigin ? { workOrigin } : {}),
@@ -1104,6 +1127,7 @@ export function sanitizeSuperState(input: unknown, opts: SanitizeOpts = {}): Sup
   }
   const away = isRecord(raw.away) ? raw.away : {};
   const queue = sanitizeQueue(raw.queue, session);
+  settleHandedBackStalls(queue);
   const held = sanitizeHeld(raw.held, queue);
   const pad = sanitizePad(raw.pad);
   const released = sanitizeFormerChildren(Array.isArray(raw.released) ? raw.released : []);

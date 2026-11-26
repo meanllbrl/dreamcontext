@@ -58,7 +58,7 @@ import {
   type OwedEnd,
 } from './owed.js';
 import {
-  childWorktree, dropSuperIndex, isSuperChild, keyOfRef, superHasOpenMainRequest, listMemberSupers, memberOfSuperId, parseSuperKey, primeSuperIndex, readSuperState, superEntry, superIdOfMember, superKey, superOfChild, superOfEnded, superOfSession,
+  MAIN_CLOSED_GRACE_MS, childWorktree, dropSuperIndex, isSuperChild, keyOfRef, superHasOpenMainRequest, listMemberSupers, memberOfSuperId, parseSuperKey, primeSuperIndex, readSuperState, superEntry, superIdOfMember, superKey, superOfChild, superOfEnded, superOfSession,
   updateSuperState, type SanitizeOpts,
 } from './store.js';
 import {
@@ -3759,8 +3759,27 @@ export function notStalledReason(s: SuperState, e: ChatEntry | null, now = Date.
   // Its own waits: a refused member is never nudged before its refusal item exists.
   if ((e.ownerWaits ?? []).some((w) => w.kind !== 'stalled') || ownerItems(s).some((q) => !(q.kind === 'owner' && q.wait?.kind === 'stalled'))) return 'it waits on the owner';
   if (s.queue.some((q) => q.kind === 'schedule' && q.state !== 'done')) return 'a schedule of its own is pending';
-  if (!isMainWork(memberTurnOrigin(s.session))) return 'a reply to the owner';
+  const origin = memberTurnOrigin(s.session);
+  if (!isMainWork(origin)) return 'a reply to the owner';
+  if (!jobOfTurn(s, origin, now)) return 'it handed back its answer';
   return null;
+}
+
+/**
+ * The job of main's that a member's ended turn worked on, or null when it handed that job back
+ * (uye-yanlis-acik, 2026-11-26). A turn whose origin names a request (`main:<id>`: the request
+ * itself, or a child's event of that work) is about THAT request, never about an older one still
+ * open: closed, it is no stop, whatever the turn's last line says (a quote, a caveat, a "did not
+ * do X"). An origin that names none (`main:restart` after a restart): a request closed within the
+ * last turn's reach means it handed back; else the newest open request it accepted.
+ */
+export function jobOfTurn(s: Pick<SuperState, 'queue'>, origin: SuperWorkOrigin, now = Date.now()): SuperQueueItem | null {
+  const id = isMainWork(origin) ? origin.slice('main:'.length) : '';
+  const named = s.queue.find((q) => q.kind === 'request' && q.id === id);
+  if (named) return named.state !== 'done' && named.acceptedAt !== undefined ? named : null;
+  if (s.queue.some((q) => q.kind === 'request' && q.state === 'done' && q.doneAt !== undefined && now - q.doneAt < MAIN_CLOSED_GRACE_MS)) return null;
+  const open = s.queue.filter((q) => q.kind === 'request' && q.state !== 'done' && q.acceptedAt !== undefined);
+  return open.reduce<SuperQueueItem | null>((a, q) => (!a || (q.acceptedAt as number) > (a.acceptedAt as number) ? q : a), null);
 }
 
 /** A child that still RUNS for the K6 gate (super-sessiz-kalmaz D4): not ended, and its row
@@ -3782,7 +3801,8 @@ async function checkStalled(key: string, sid: string): Promise<void> {
   if (s.session !== sid) return;
   const e = getChat(sid);
   if (notStalledReason(s, e)) return;
-  const req = acceptedRequest(s) as SuperQueueItem;
+  // The job THIS turn worked on (never the oldest open one): its nudge, its stall.
+  const req = jobOfTurn(s, memberTurnOrigin(sid)) as SuperQueueItem;
   const nudged = s.queue.find((q) => q.kind === 'nudge' && q.workOrigin === `main:${req.id}`);
   if (!nudged) { await writeNudge(key, req.id); return; }
   // Its nudge still waits for delivery: its own clock decides.
@@ -3841,7 +3861,7 @@ async function raiseStalled(key: string, requestId: string, last: string): Promi
     if (!req || req.state === 'done') return;
     const before = s.queue.find((q) => q.kind === 'owner' && q.wait?.kind === 'stalled' && q.wait.id === w.id);
     if (before && (before.state !== 'done' || before.ownerText === w.line)) return;
-    s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'owner', own: true, state: 'escalated', createdAt: Date.now(), wait: { kind: 'stalled', id: w.id }, ownerText: w.line });
+    s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'owner', own: true, state: 'escalated', createdAt: Date.now(), wait: { kind: 'stalled', id: w.id }, ofTurn: true, ownerText: w.line });
   });
 }
 
@@ -4435,6 +4455,7 @@ export function closeMemberRequestDraft(s: SuperState, id: string, result: strin
   const q = s.queue.find((x) => x.id === id && x.kind === 'request');
   if (!q || q.state === 'done') return false;
   q.state = 'done';
+  q.doneAt = Date.now();
   q.result = result.slice(0, MAX_REQUEST_RESULT);
   for (const a of s.queue) if (a.kind === 'ask' && a.state !== 'done' && a.workOrigin === `main:${id}`) a.state = 'done';
   return true;

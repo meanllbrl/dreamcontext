@@ -1139,6 +1139,11 @@ export interface SuperQueueItem {
   result?: string;
   /** When the turn that carried a `request` ended (epoch ms): it is the member's work from then. */
   acceptedAt?: number;
+  /** When a `request` closed (`team done` or `team cancel`, epoch ms): the member handed it back. */
+  doneAt?: number;
+  /** A `stalled` owner item raised for the job its turn worked on (`jobOfTurn`): never settled by
+   *  the read-time rule that closes items the older oldest-open-request check raised. */
+  ofTurn?: true;
   /** A `reply`: the member's `ask` item it answers. */
   answers?: string;
   /** A `reply` that tells the member the Super Agent cancelled its request (`super team cancel`):

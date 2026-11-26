@@ -47,12 +47,13 @@ describe('wiring (source pins)', () => {
   });
 });
 
-describe('Whiteboards list is boards only (owner 2026-11-24)', () => {
+describe('Whiteboards and Knowledge lists carry no project marks (owner 2026-11-24; Knowledge 2026-11-26)', () => {
   const drawer = src('components/layout/newshell/ChatDrawer.tsx');
-  it('boards mode draws no project mark, no asking tint and no Hidden-group mark', () => {
-    expect(drawer).toContain("<ProjectRowShell row={row} quiet={mode === 'boards'}");
-    expect(drawer).toContain("<ProjectMark row={row} quiet={mode === 'boards'} />");
-    expect(drawer).toContain("quiet={mode === 'boards'} />\n            {hiddenOpen");
+  it('boards and knowledge modes draw no project mark, no asking tint and no Hidden-group mark', () => {
+    expect(drawer).toContain("const quietMarks = mode === 'boards' || mode === 'knowledge';");
+    expect(drawer).toContain("<ProjectRowShell row={row} quiet={quietMarks}");
+    expect(drawer).toContain("<ProjectMark row={row} quiet={quietMarks} />");
+    expect(drawer).toContain("quiet={quietMarks} />\n            {hiddenOpen");
   });
   it('the quiet flag silences the mark at its source, so Chat keeps its own', () => {
     expect(drawer).toContain('if (quiet || row.expanded) return');

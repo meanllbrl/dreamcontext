@@ -380,6 +380,9 @@ export function ChatDrawer(p: ChatDrawerProps) {
   /** Whiteboards on the desktop sidebar: one project open (wb-sol-panel; Chat keeps its own, owner 2026-11-24). A folded
    *  header enters its project; the open project's header only folds and unfolds. */
   const accordion = !!sb && !p.device && !!p.onEnterProject && mode === 'boards';
+  // The content lists (Whiteboards, Knowledge) carry no project marks: a red count there has no
+  // answer on that page (the banner and the Chat list still show it), uye-yanlis-acik 2026-11-26.
+  const quietMarks = mode === 'boards' || mode === 'knowledge';
   /** A header press under the accordion: the project on screen folds or unfolds, any other is entered. */
   const headerPress = (row: DrawerProjectRow, el: Element) => {
     if (row.active) {
@@ -531,7 +534,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         data-dragging={drag?.name === row.name ? 'true' : undefined}>
         {/* A drag-reorder started on a project row is a move too (`data-move`): it never cancels a
             prepare. A right-click (menu) is input and does. */}
-        <ProjectRowShell row={row} quiet={mode === 'boards'} className={`ns-dr-row ns-dr-proj${row.active || busy ? ' is-cur' : ''}`}
+        <ProjectRowShell row={row} quiet={quietMarks} className={`ns-dr-row ns-dr-proj${row.active || busy ? ' is-cur' : ''}`}
           data-row-key={projectRowKey(row.name)} data-move="true" aria-busy={busy ? true : undefined}
           onPointerDown={(e) => { if (!searching && !inGroup) startDrag(e, row.name); }}
           onClick={(e) => {
@@ -563,7 +566,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
               {count !== null && <span className="ns-sb-count" data-testid="sidebar-board-count">{count}</span>}
               {row.otherWindow && <span className="ns-dr-note">{t('shell.drawer.otherWindow')}</span>}
               {row.asleep && <span className="ns-dr-note">{t('shell.drawer.asleep')}</span>}
-              <ProjectMark row={row} quiet={mode === 'boards'} />
+              <ProjectMark row={row} quiet={quietMarks} />
             </button>
             <span className="ns-dr-acts">
               <button type="button" className="ns-dr-act ns-dr-more" aria-label={`${t('shell.drawer.projectMore')}: ${row.name}`} title={t('shell.drawer.projectMore')}
@@ -805,7 +808,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         {drag && drag.over >= shownRows.length && <div className="ns-dr-drop-end" aria-hidden="true" />}
         {hiddenRows.length > 0 && (
           <div className="ns-dr-hidden" data-open={hiddenOpen ? 'true' : undefined} data-testid="drawer-hidden-group">
-            <HiddenGroupRow rows={hiddenRows} open={hiddenOpen} label={t('shell.drawer.hiddenGroup')} onToggle={() => setHiddenOpen((o) => !o)} quiet={mode === 'boards'} />
+            <HiddenGroupRow rows={hiddenRows} open={hiddenOpen} label={t('shell.drawer.hiddenGroup')} onToggle={() => setHiddenOpen((o) => !o)} quiet={quietMarks} />
             {hiddenOpen && hiddenRows.map((row, i) => (navMode ? navRow(row, i, true) : projectRow(row, i, true)))}
           </div>
         )}
@@ -954,7 +957,7 @@ function windowIds(row: DrawerProjectRow): string[] {
 }
 
 /** A folded project's mark: what its rows would say, plus its Super Agent's unread replies.
- *  `quiet` (the Whiteboards list: boards only) says nothing at all. */
+ *  `quiet` (the Whiteboards and Knowledge lists: content only) says nothing at all. */
 function useProjectMark(row: DrawerProjectRow, quiet = false): MarkState {
   const superUnread = useSuperUnreadCount(row.name);
   if (quiet || row.expanded) return { asking: 0, working: false, unread: 0 };
