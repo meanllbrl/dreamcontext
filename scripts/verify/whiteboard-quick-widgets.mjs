@@ -9,6 +9,7 @@
  * Light theme, 1440 px. For each request: drag an empty area, type it, wait for the edit, read the
  * board file and screenshot. Collect, don't fail fast: every check prints ✓/✗, exit 0 iff all pass
  * and the page logged no console error.
+ * Intent changed (task tahtada-ajanla-calisma): selectors moved to board-composer and the card; result-line checks moved into wb-board-chat.mjs
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -59,9 +60,20 @@ const until = async (fn, ms = 10_000, step = 60) => {
   while (Date.now() < end) { try { if (await fn()) return true; } catch { /* not yet */ } await new Promise((r) => setTimeout(r, step)); }
   return false;
 };
-const field = (page) => page.locator('[data-testid="board-super-field"]');
-const lineText = (page) => field(page).locator('.bsf-line').innerText().catch(() => '');
-const running = async (page) => (await field(page).locator('[data-testid="board-quick-running"]').count()) > 0;
+const field = (page) => page.locator('[data-testid="board-composer"]');
+/** The open chat card (one per board: the newest request's), where a result now shows. */
+const card = (page) => page.locator('[data-testid="board-chat-card"]').first();
+const lineText = (page) => card(page).locator('.wbc-reply').last().innerText().catch(() => '');
+const running = async (page) => (await page.locator('[data-testid="board-chat-card"][data-state="running"], [data-testid="board-chat-pill"][data-state="running"], [data-testid="board-queue"]').count()) > 0;
+/** Close every settled card (its tick), so no card covers the next empty area. */
+const closeCards = async (page) => {
+  for (let i = 0; i < 20; i++) {
+    const tick = page.locator('[data-testid="board-chat-tick"], [data-testid="board-chat-pill-tick"]').first();
+    if (!(await tick.count())) return;
+    await tick.click().catch(() => {});
+    await page.waitForTimeout(150);
+  }
+};
 const screenOf = (s, x, y) => ({ x: s.left + (x + s.scrollX) * s.zoom, y: s.top + (y + s.scrollY) * s.zoom });
 
 /** An empty screen rect clear of every element, of the field and of the page's own controls. */
@@ -111,15 +123,15 @@ async function giveFiles(page, how, files) {
     const dt = new DataTransfer();
     for (const f of files) dt.items.add(new File([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], f.name, { type: f.type }));
     if (how === 'drop') {
-      const el = document.querySelector('[data-testid="board-super-field"]');
+      const el = document.querySelector('[data-testid="board-composer"]');
       el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
       el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
     } else {
-      document.querySelector('[data-testid="board-super-field"] .bsf-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      document.querySelector('[data-testid="board-composer"] textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     }
   }, { how, files });
   return until(async () => {
-    const states = await field(page).locator('[data-testid="board-field-attachment"]').evaluateAll((els) => els.map((e) => e.dataset.state));
+    const states = await field(page).locator('[data-testid="chat-cmp-hl-img"]').evaluateAll((els) => els.map((e) => e.dataset.state));
     return states.length >= files.length && states.every((s) => s === 'ready');
   }, 15_000);
 }
@@ -133,6 +145,7 @@ const shot = async (page, name) => {
 
 /** One request in a fresh empty area: answers the elements it added (read from the board file). */
 async function request(page, name, words, { files, how = 'drop', area = [320, 240], expectAdd = true } = {}) {
+  await closeCards(page);
   await page.keyboard.press('Escape');
   const before = new Set(onDisk().map((e) => e.id));
   let spot = await emptySpot(page, area[0], area[1]);
@@ -140,10 +153,10 @@ async function request(page, name, words, { files, how = 'drop', area = [320, 24
   for (let i = 0; !spot && i < 4; i++) { await panDown(page); spot = await emptySpot(page, area[0], area[1]); }
   if (!spot) { ok(`${name}: an empty area`, false); return []; }
   await drag(page, spot);
-  await until(async () => (await field(page).locator('[data-testid="board-quick-region-chip"]').count()) === 1, 3000);
+  await until(async () => (await page.locator('[data-testid="board-region"]').count()) === 1, 3000);
   if (files) ok(`${name}: the ${how === 'drop' ? 'dropped' : 'pasted'} file shows as a chip in the field`, await giveFiles(page, how, files));
   if (files) await shot(page, `${name}-staged`);
-  const input = field(page).locator('.bsf-input');
+  const input = field(page).locator('textarea').first();
   await input.click();
   await input.fill(words);
   const t0 = Date.now();
@@ -166,7 +179,7 @@ await app.look(`/?vault=proj#wb=${SLUG}`, async (page, w) => {
   if (w.name !== 'desktop') return;
   try {
     for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(120); }
-    await page.getByTestId('ns-rail-whiteboards').first().click();
+    await page.locator('[data-testid="ns-tab-whiteboards"], [data-testid="ns-rail-whiteboards"]').first().click();
     await page.waitForTimeout(600);
     if (!(await until(async () => ((await sceneOf(page))?.elements.length ?? 0) >= 2, 4000))) {
       const toggle = page.locator('.wbp-explorer-toggle').first();
@@ -174,7 +187,7 @@ await app.look(`/?vault=proj#wb=${SLUG}`, async (page, w) => {
       await page.locator('.wbx .wbx-row-open', { hasText: 'Kontrol paneli' }).first().click();
       await until(async () => ((await sceneOf(page))?.elements.length ?? 0) >= 2, 15_000);
     }
-    ok('the field opens in quick edit', (await field(page).locator('[data-testid="board-mode-quick"][aria-pressed="true"]').count()) === 1);
+    ok('the box opens in quick edit', await until(async () => (await field(page).getAttribute('data-mode')) === 'quick', 10_000));
 
     const ins = await request(page, 'insight', "MRR insight'ını buraya ekle");
     ok('insight: an insight widget naming mrr', ins.some((e) => e.customData?.dc?.kind === 'insight' && e.customData.dc.ref === 'mrr'), kinds(ins).join(','));
@@ -207,10 +220,10 @@ await app.look(`/?vault=proj#wb=${SLUG}`, async (page, w) => {
     ok('text file: its words reach the board', /3,2|40 sn/.test(JSON.stringify(fromFile)), kinds(fromFile).join(',') || fromFile.map((e) => e.type).join(','));
 
     // Undo takes the last edit's additions off again.
-    const undo = field(page).locator('[data-testid="board-quick-undo"]');
+    const undo = card(page).locator('[data-testid="board-quick-undo"]');
     if (await undo.count()) {
       await undo.click();
-      await until(async () => (await field(page).locator('[data-testid="board-quick-undone"]').count()) === 1, 8000);
+      await until(async () => (await card(page).locator('[data-note="undone"]').count()) === 1, 8000);
       await page.waitForTimeout(1200);
       const left = new Set(onDisk().map((e) => e.id));
       ok('undo removes what the last edit added', fromFile.every((e) => !left.has(e.id)));
