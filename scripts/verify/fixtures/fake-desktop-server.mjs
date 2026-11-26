@@ -13,6 +13,8 @@
  *   gateway POST /__dc/runner/snapshot/:id Bearer runnerToken, PNG or {error}
  *
  * Test controls (dashboard port, no auth, loopback only — a FIXTURE, never shipped):
+ *   POST /__fake/live?on=1|0   heartbeat `live` (the title bar's Paylaş reads "Canlı link açık")
+ *   gateway POST /__dc/runner/share  Bearer runnerToken → {link} (counted in /__fake/log `shares`)
  *   POST /__fake/rev            bump rev (the runner reloads a visible window)
  *   POST /__fake/theme?t=dark   change theme
  *   POST /__fake/state?s=stopped|running
@@ -40,6 +42,8 @@ const HOME = opt('home', process.env.HOME);
 const STATE_FILE = join(HOME, '.dreamcontext', 'desktop-server.json');
 const SHOTS = opt('shots', join(HOME, 'shots'));
 const APP_BUNDLE_ID = opt('app-bundle-id', 'com.dreamcontext.fakeshell');
+const shareVault = opt('share-vault', 'demo');
+const shareSlug = opt('share-slug', 'fixture-app');
 const LAUNCH_DELAY = Number(opt('launch-delay-ms', '0'));
 const launchToken = randomBytes(32).toString('base64url');
 const log = [];
@@ -61,6 +65,8 @@ const state = {
   stops: 0,
   starts: 0,
   pages: 0,
+  live: false, // this app's live link is open (heartbeat `live`)
+  shares: 0,
   action: null, // one page action for the page to pick up: download | copy | confirm
 };
 
@@ -136,12 +142,17 @@ const gw = http.createServer(async (req, res) => {
     if (p === '/__dc/runner/heartbeat') {
       state.beats++;
       state.lastBeat.set(tok, Date.now());
-      const out = { rev: state.rev, lastError: null, theme: state.theme, state: state.state };
+      const out = { rev: state.rev, lastError: null, theme: state.theme, state: state.state, live: state.live };
       if (state.pendingSnapshot && !state.pendingSnapshot.sent) {
         state.pendingSnapshot.sent = true;
         out.command = { id: state.pendingSnapshot.id, type: 'snapshot' };
       }
       return json(res, 200, out);
+    }
+    if (p === '/__dc/runner/share') {
+      state.shares++;
+      note('share');
+      return json(res, 200, { link: `dreamcontext://project/${shareVault}/app/${shareSlug}?n=${randomBytes(32).toString('base64url')}` });
     }
     if (p === '/__dc/runner/stop') { state.stops++; state.lastBeat.delete(tok); note('stop'); return json(res, 200, { ok: true }); }
     if (p === '/__dc/runner/start') { state.starts++; state.state = 'running'; note('start'); return json(res, 200, { ok: true }); }
@@ -210,6 +221,7 @@ const dash = http.createServer(async (req, res) => {
     const count = [...state.lastBeat.values()].filter((t) => now - t < 6000).length;
     return json(res, 200, { count });
   }
+  if (p === '/__fake/live') { state.live = url.searchParams.get('on') === '1'; note('live', { live: state.live }); return json(res, 200, { live: state.live }); }
   if (p === '/__fake/rev') { state.rev++; note('rev', { rev: state.rev }); return json(res, 200, { rev: state.rev }); }
   if (p === '/__fake/theme') { state.theme = url.searchParams.get('t') || 'system'; note('theme', { theme: state.theme }); return json(res, 200, { theme: state.theme }); }
   if (p === '/__fake/state') { state.state = url.searchParams.get('s') || 'running'; note('state', { state: state.state }); return json(res, 200, { state: state.state }); }
@@ -223,7 +235,7 @@ const dash = http.createServer(async (req, res) => {
     return json(res, 200, result);
   }
   if (p === '/__fake/action') { state.action = url.searchParams.get('a'); note('action', { a: state.action }); return json(res, 200, { action: state.action }); }
-  if (p === '/__fake/log') return json(res, 200, { beats: state.beats, stops: state.stops, starts: state.starts, pages: state.pages, rev: state.rev, theme: state.theme, state: state.state, log });
+  if (p === '/__fake/log') return json(res, 200, { shares: state.shares, live: state.live, beats: state.beats, stops: state.stops, starts: state.starts, pages: state.pages, rev: state.rev, theme: state.theme, state: state.state, log });
   if (p === '/__fake/exit') {
     json(res, 200, { ok: true });
     setTimeout(() => shutdown(), 50);
