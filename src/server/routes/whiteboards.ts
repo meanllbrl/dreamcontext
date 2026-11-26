@@ -19,6 +19,7 @@ import {
   trashWhiteboard,
   whiteboardSlugs,
   whiteboardRev,
+  GUEST_SHARE_ID_RE,
 } from '../../lib/whiteboards/store.js';
 import { mergeElements } from '../../lib/whiteboards/merge.js';
 import {
@@ -37,6 +38,8 @@ import type { PageKind } from '../../lib/whiteboards/widgets.js';
 import { parseGroupInput, readGroup } from '../../lib/whiteboards/validate.js';
 import { editEmptyFolders, readGroupsFile, writeGroupOrder } from '../../lib/whiteboards/group-order.js';
 import { closeBoardShares } from '../shares/board-kind.js';
+import { getShare } from '../shares/registry.js';
+import { elementLabel, GUEST_RECORD_KEEP_MS, listGuestRecords, undoGuestRound, writeGuestRecord, type GuestRecord } from '../../lib/whiteboards/guest-journal.js';
 import { addComment, commentsRev, deleteComment, listComments, openCommentCount, replyToComment, setCommentResolved } from '../../lib/whiteboards/comments.js';
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { userInfo } from 'node:os';
@@ -813,6 +816,86 @@ export async function handleQuickEditUndo(
     const ids = new Set((done?.written ?? []).map((e) => e.id));
     const fresh = readWhiteboard(contextRoot, params.slug).board.elements.filter((e) => ids.has(e.id));
     sendJson(res, 200, { elements: fresh, skipped: done?.skipped ?? [] });
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+// ─── guest changes (wb-paylasim-yetki D5, G8) ─────────────────────────────
+
+/**
+ * `GET /api/whiteboards/:slug/guest-changes`: the board's guest rounds younger than 30 days (share
+ * id, round, guest names, how many elements, when, undone, whether its link is open). Never a
+ * guest's address or session.
+ */
+export async function handleWhiteboardGuestChanges(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    readWhiteboard(contextRoot, params.slug);
+    const now = Date.now();
+    const rounds = listGuestRecords(contextRoot, params.slug)
+      .filter((r) => now - Date.parse(r.at) <= GUEST_RECORD_KEEP_MS && r.added.length + r.changed.length > 0)
+      .map((r) => {
+        const live = getShare(r.share);
+        return {
+          share: r.share, round: r.round, names: r.names, count: r.added.length + r.changed.length,
+          at: r.at, undone: r.undoneAt !== null, open: !!live && (live.state === 'open' || live.state === 'starting'),
+        };
+      });
+    sendJson(res, 200, { rounds });
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/**
+ * `POST /api/whiteboards/:slug/guest-undo {share, round}`: "Undo all" of one guest round, under the
+ * board lock like every guest write; the round is marked undone in the same locked step. Elements
+ * someone changed since are left and named in `skipped`. Never touches `guest-text` (G10).
+ */
+export async function handleWhiteboardGuestUndo(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const body = await parseJsonBody(req);
+  const share = body?.share;
+  const round = body?.round;
+  if (typeof share !== 'string' || !GUEST_SHARE_ID_RE.test(share) || typeof round !== 'number' || !Number.isInteger(round) || round < 1 || round > 1_000_000) {
+    sendError(res, 400, 'bad_round', 'share (a live link id) and round (a positive integer) are required.');
+    return;
+  }
+  const now = Date.now();
+  let refusal: { status: number; error: string; message: string } | null = null;
+  let rec: GuestRecord | null = null;
+  let undo: { written: WhiteboardElement[]; skipped: string[] } | null = null;
+  let labels: string[] = [];
+  const markUndone = (): void => {
+    if (refusal || !rec) return;
+    writeGuestRecord(contextRoot, params.slug, { ...rec, undoneAt: new Date(now).toISOString() }, now);
+  };
+  try {
+    const result = await mutateWhiteboard(contextRoot, params.slug, (board) => {
+      rec = listGuestRecords(contextRoot, params.slug).find((r) => r.share === share && r.round === round) ?? null;
+      if (!rec) { refusal = { status: 404, error: 'not_found', message: 'No such guest round on this board.' }; return; }
+      if (rec.undoneAt !== null) { refusal = { status: 409, error: 'already_undone', message: 'These guest changes were already undone.' }; return; }
+      const byId = new Map(board.elements.map((e) => [e.id, e]));
+      undo = undoGuestRound(board, rec, now);
+      labels = undo.skipped.map((id) => elementLabel(byId.get(id), id));
+    }, {
+      selfOrigin: requestSelfOrigin(req),
+      // Marked once the board is written (or nothing changed): a failed rename leaves the round
+      // offered, and undoing it again only skips what is already back.
+      onCommitted: markUndone,
+    });
+    if (refusal) { const r = refusal as { status: number; error: string; message: string }; sendError(res, r.status, r.error, r.message); return; }
+    const done = undo as { written: WhiteboardElement[]; skipped: string[] } | null;
+    sendJson(res, 200, { rev: result.rev, undone: done?.written.length ?? 0, skipped: done?.skipped ?? [], skippedLabels: labels });
   } catch (err) {
     sendWhiteboardError(res, err);
   }

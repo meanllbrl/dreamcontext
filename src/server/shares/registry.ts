@@ -30,6 +30,25 @@ export type ShareKind = 'app' | 'board';
 export type ShareState = 'starting' | 'open' | 'closing' | 'broken';
 export type ShareStage = 'download' | 'tunnel' | 'probe';
 export type CloseReason = 'owner' | 'cli' | 'removed' | 'board_gone' | 'broken' | 'shutdown';
+/** What a board link's guests may do (wb-paylasim-yetki D1); an app link is always `view`. */
+export type ShareAccess = 'view' | 'comment' | 'edit';
+export const SHARE_ACCESS: readonly ShareAccess[] = ['view', 'comment', 'edit'];
+const ACCESS_RANK: Record<ShareAccess, number> = { view: 0, comment: 1, edit: 2 };
+/** True when a link at `access` lets a guest do `need` (Edit includes Comment, A2). */
+export function accessAllows(access: ShareAccess, need: 'comment' | 'edit'): boolean {
+  return ACCESS_RANK[access] >= ACCESS_RANK[need];
+}
+export function isShareAccess(v: unknown): v is ShareAccess {
+  return v === 'view' || v === 'comment' || v === 'edit';
+}
+
+/** One guest session (server-side only; the cookie holds the key alone). */
+export interface GuestSession {
+  /** Last request (ms). */
+  seen: number;
+  /** The name the guest gave at their first write (D2), null until then. */
+  name: string | null;
+}
 
 /** The probe answers this header with the share's per-start nonce (public: proves routing only). */
 export const SHARE_PROBE_HEADER = 'X-Dreamcontext-Share-Probe';
@@ -89,8 +108,10 @@ export interface Share {
   readonly nonce: string;
   /** Prefix of the cookies an app backend sets for this share's guests (C6). */
   readonly cookiePrefix: string;
-  /** Guest sessions: value → last request (ms). LRU order (oldest first). */
-  readonly sessions: Map<string, number>;
+  /** Guest sessions: value → its record. LRU order (oldest first). */
+  readonly sessions: Map<string, GuestSession>;
+  /** The guests' level (G1): written only by the owner page's routes, read per request. */
+  access: ShareAccess;
   /** Password door tickets: value → expiry (ms). */
   readonly tickets: Map<string, number>;
   /** Every socket the share's listener accepted. */
@@ -123,6 +144,9 @@ export interface PublicShare {
   stage: ShareStage | null;
   error?: string;
   people: number;
+  /** The connected guests' names (plain text; shown with the guest label). */
+  guests: string[];
+  access: ShareAccess;
   password: boolean;
   ai: boolean;
   openedAt: string;
@@ -208,6 +232,7 @@ export interface OpenInput {
   password?: string | null;
   ai?: boolean;
   ownerName?: string | null;
+  access?: unknown;
 }
 
 const digest = (s: string): Buffer => createHash('sha256').update(s, 'utf8').digest();
@@ -231,6 +256,9 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
   if (password !== null && (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX)) {
     throw new ShareError(400, 'weak_password', `The password needs at least ${PASSWORD_MIN} characters.`);
   }
+  const access = input.access === undefined || input.access === null ? 'view' : input.access;
+  if (!isShareAccess(access)) throw new ShareError(400, 'bad_access', 'access must be view, comment or edit.');
+  if (input.kind === 'app' && access !== 'view') throw new ShareError(400, 'bad_access', 'An app live link is view only.');
   const target = handler.resolve({ vault: input.vault, slug: input.slug });
   const live = liveFor(target.key);
   if (live) return { share: live, existing: true };
@@ -246,6 +274,7 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
     host: null, origin: null,
     nonce: randomBytes(16).toString('hex'),
     cookiePrefix: `dcs${randomBytes(6).toString('hex')}.`,
+    access,
     sessions: new Map(), tickets: new Map(), sockets: new Set(), upstream: new Set(), data: {},
     listener: null, port: 0, releasePort: null, child: null, watchdog: null,
     abort: new AbortController(), graceTimer: null, releaseHold: null, awake: false,
@@ -464,15 +493,37 @@ export function liveShare(key: string): Share | null {
 
 export function peopleOf(share: Share, now: number = deps.now()): number {
   let n = 0;
-  for (const last of share.sessions.values()) if (now - last < PEOPLE_WINDOW_MS) n++;
+  for (const s of share.sessions.values()) if (now - s.seen < PEOPLE_WINDOW_MS) n++;
   return n;
+}
+
+/** The names of the guests connected now (named sessions only), each once, in order. */
+export function guestNamesOf(share: Share, now: number = deps.now()): string[] {
+  const out: string[] = [];
+  for (const s of share.sessions.values()) {
+    if (now - s.seen < PEOPLE_WINDOW_MS && s.name && !out.includes(s.name)) out.push(s.name);
+  }
+  return out;
+}
+
+/**
+ * Change a board link's level (G7): synchronous, so the next guest gate and every write already
+ * waiting for the board lock (G2's recheck) see it. Never the token, password or sessions (A1).
+ */
+export function setShareAccess(id: string, access: unknown): Share {
+  const share = shares.get(id);
+  if (!share || (share.state !== 'open' && share.state !== 'starting')) throw new ShareError(404, 'not_open', 'This live link is not open.');
+  if (!isShareAccess(access)) throw new ShareError(400, 'bad_access', 'access must be view, comment or edit.');
+  if (share.kind === 'app' && access !== 'view') throw new ShareError(400, 'bad_access', 'An app live link is view only.');
+  share.access = access;
+  return share;
 }
 
 export function publicShare(share: Share): PublicShare {
   return {
     id: share.id, kind: share.kind, vault: share.vault, slug: share.slug, name: share.name,
     state: share.state, stage: share.stage, ...(share.error ? { error: share.error } : {}),
-    people: peopleOf(share), password: share.passwordDigest !== null, ai: share.ai, openedAt: share.openedAt,
+    people: peopleOf(share), guests: guestNamesOf(share), access: share.access, password: share.passwordDigest !== null, ai: share.ai, openedAt: share.openedAt,
   };
 }
 

@@ -20,7 +20,7 @@ import {
   isDarkDiagramSibling,
 } from './excalidraw-text.js';
 import { parseWhiteboard } from './whiteboards/format.js';
-import { whiteboardRecallText } from './whiteboards/recall-text.js';
+import { GUEST_TEXT_KEY, readGuestMarks, whiteboardRecallText } from './whiteboards/recall-text.js';
 import { resolveWhiteboardPath, whiteboardsDir } from './whiteboards/store.js';
 
 // 'skill' docs are produced ONLY by loadSkillDocs (called directly by the hook);
@@ -1018,10 +1018,17 @@ function loadWhiteboardDocs(contextRoot: string): CorpusDoc[] {
       const { data, content } = readFrontmatter(file);
       let body: string;
       let refs: string[] = [];
+      // Text a live-link guest wrote is left out (wb-paylasim-yetki G10): its mark travels in the
+      // board file itself, so every copy of the brain leaves it out too.
+      const guestMarks = readGuestMarks(data[GUEST_TEXT_KEY]);
       try {
-        ({ body, refs } = whiteboardRecallText(parseWhiteboard(raw).elements));
+        ({ body, refs } = whiteboardRecallText(parseWhiteboard(raw).elements, guestMarks));
       } catch {
-        body = extractExcalidrawText(content);
+        // A board that does not parse cannot tell guest text from the owner's: no body then.
+        const marked = data[GUEST_TEXT_KEY];
+        body = guestMarks.size > 0 || (marked !== undefined && marked !== null && !(Array.isArray(marked) && marked.length === 0))
+          ? ''
+          : extractExcalidrawText(content);
       }
       const title = String(data.name ?? slug);
       const description = String(data.description ?? '');

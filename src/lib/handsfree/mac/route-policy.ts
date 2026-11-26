@@ -103,6 +103,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/shares': deny(LIVE_LINK),
   'POST /api/shares': deny(LIVE_LINK),
   'POST /api/shares/:id/reveal': deny(SECRET),
+  'POST /api/shares/:id/access': deny(LIVE_LINK),
   'POST /api/shares/:id/close': deny(LIVE_LINK),
 
   // Tasks
@@ -667,6 +668,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/whiteboards/:slug/quick-edit/:job': allow(READ),
   'POST /api/whiteboards/:slug/quick-edit/:job/stop': allow(QUICK_EDIT),
   'POST /api/whiteboards/:slug/quick-edit/:edit/undo': allow(QUICK_EDIT),
+  'GET /api/whiteboards/:slug/guest-changes': allow(READ),
+  'POST /api/whiteboards/:slug/guest-undo': allow(PROJECT_WRITE),
   'POST /api/whiteboards/:slug/files/:id': allow(PROJECT_WRITE),
   'GET /api/whiteboards/:slug/files/:id': allow('read: a board file, always sent with the sandbox CSP; side-effect free', 'sandboxed'),
   'GET /api/whiteboards/:slug': allow(READ),

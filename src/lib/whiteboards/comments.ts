@@ -25,8 +25,8 @@ const ID_RE = /^c[0-9a-z]{6,24}$/;
 const ELEMENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const COORD_MAX = 1e7;
 
-/** Who wrote it: the owner from the app, an agent from the CLI. */
-export type CommentBy = 'owner' | 'agent';
+/** Who wrote it: the owner from the app, an agent from the CLI, a live-link guest (wb-paylasim-yetki G9). */
+export type CommentBy = 'owner' | 'agent' | 'guest';
 
 export interface CommentReply {
   id: string;
@@ -77,7 +77,7 @@ function cleanAuthor(raw: unknown): string {
 }
 
 function readBy(raw: unknown): CommentBy {
-  return raw === 'agent' ? 'agent' : 'owner';
+  return raw === 'agent' || raw === 'guest' ? raw : 'owner';
 }
 
 function readReply(raw: unknown): CommentReply | null {
@@ -197,14 +197,26 @@ export function newCommentId(): string {
   return `c${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
 }
 
-async function withComments<T>(root: string, slug: string, fn: (list: BoardComment[]) => { list: BoardComment[] | null; out: T }): Promise<T> {
+/**
+ * The one locked write of a board's comments (W3 R-b): `fn` gets the list read under the board's
+ * lock and returns the list to write (null: nothing) and its answer. The dashboard routes, the CLI
+ * and the live-link guest routes all write through here. `maxBytes` lowers the file's cap for one
+ * caller (a guest stops short of it, so the owner always has room).
+ */
+export async function mutateComments<T>(
+  root: string,
+  slug: string,
+  fn: (list: BoardComment[]) => { list: BoardComment[] | null; out: T },
+  opts: { maxBytes?: number } = {},
+): Promise<T> {
   commentsPath(root, slug);
+  const max = Math.min(opts.maxBytes ?? COMMENTS_FILE_MAX_BYTES, COMMENTS_FILE_MAX_BYTES);
   return withBoardLock(root, slug, () => {
     const file = commentsPath(root, slug);
     const { list, out } = fn(readFileOf(file));
     if (list === null) return out;
     const text = serializeComments(list);
-    if (Buffer.byteLength(text, 'utf-8') > COMMENTS_FILE_MAX_BYTES) {
+    if (Buffer.byteLength(text, 'utf-8') > max) {
       throw new WhiteboardTooLargeError('this board\'s comments file is full (2 MB); delete resolved comments to make room');
     }
     const tmp = join(file, '..', `.${slug}${COMMENTS_SUFFIX}.${process.pid}.${Date.now()}.tmp`);
@@ -277,12 +289,12 @@ export async function addComment(root: string, slug: string, input: AddCommentIn
     text,
     replies: [],
   };
-  return withComments(root, slug, (list) => ({ list: [...list, comment], out: comment }));
+  return mutateComments(root, slug, (list) => ({ list: [...list, comment], out: comment }));
 }
 
 export async function replyToComment(root: string, slug: string, id: unknown, input: { text: unknown; author: string; by: CommentBy }): Promise<BoardComment> {
   const text = needText(input.text);
-  return withComments(root, slug, (list) => {
+  return mutateComments(root, slug, (list) => {
     const c = find(list, id);
     c.replies = [...c.replies, { id: newCommentId(), author: cleanAuthor(input.author), by: input.by, at: new Date().toISOString(), text }];
     return { list, out: c };
@@ -291,7 +303,7 @@ export async function replyToComment(root: string, slug: string, id: unknown, in
 
 /** Resolve (true) or reopen (false). Already in that state: nothing written. */
 export async function setCommentResolved(root: string, slug: string, id: unknown, resolved: boolean): Promise<BoardComment> {
-  return withComments(root, slug, (list) => {
+  return mutateComments(root, slug, (list) => {
     const c = find(list, id);
     if (Boolean(c.resolvedAt) === resolved) return { list: null, out: c };
     if (resolved) c.resolvedAt = new Date().toISOString();
@@ -302,7 +314,7 @@ export async function setCommentResolved(root: string, slug: string, id: unknown
 
 /** Delete a whole thread. */
 export async function deleteComment(root: string, slug: string, id: unknown): Promise<void> {
-  await withComments(root, slug, (list) => {
+  await mutateComments(root, slug, (list) => {
     const c = find(list, id);
     return { list: list.filter((x) => x !== c), out: undefined };
   });

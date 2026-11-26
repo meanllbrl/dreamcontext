@@ -236,6 +236,8 @@ import {
   handleWhiteboardCommentsList,
   handleWhiteboardCommentAdd,
   handleWhiteboardCommentAction,
+  handleWhiteboardGuestChanges,
+  handleWhiteboardGuestUndo,
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
 import {
@@ -1221,6 +1223,8 @@ export function buildRouter(): Router {
   router.get('/api/whiteboards/:slug/quick-edit/:job', handleQuickEditJob);
   router.post('/api/whiteboards/:slug/quick-edit/:job/stop', handleQuickEditStop);
   router.post('/api/whiteboards/:slug/quick-edit/:edit/undo', handleQuickEditUndo);
+  router.get('/api/whiteboards/:slug/guest-changes', handleWhiteboardGuestChanges);
+  router.post('/api/whiteboards/:slug/guest-undo', handleWhiteboardGuestUndo);
   router.post('/api/whiteboards/:slug/files/:id', handleWhiteboardFilePost);
   router.get('/api/whiteboards/:slug/files/:id', handleWhiteboardFileGet);
   router.get('/api/whiteboards/:slug', handleWhiteboardGet);

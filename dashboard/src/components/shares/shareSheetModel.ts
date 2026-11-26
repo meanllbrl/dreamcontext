@@ -2,7 +2,7 @@
  * The live-link sheet and pill as pure functions (tunel-paylasim, approved drawing rapor.html
  * sections 2 and 4). No React: the root vitest runs it as it is.
  */
-import type { LiveShare, ShareKind, ShareStage } from '../../lib/sharesApi';
+import type { GuestRound, LiveShare, ShareAccess, ShareKind, ShareStage } from '../../lib/sharesApi';
 
 /** Which of the sheet's four faces shows (drawing section 2: a, b, c, d). */
 export type SheetPhase = 'form' | 'starting' | 'open' | 'broken';
@@ -72,4 +72,53 @@ export function pillState(rows: readonly LiveShare[] | undefined): { count: numb
   const live = (rows ?? []).filter((s) => s.state !== 'closing');
   if (!live.length) return null;
   return { count: live.length, bad: live.some((s) => s.state === 'broken') };
+}
+
+// ─── Board link levels (wb-paylasim-yetki, frames s1, s2, o-menu) ───────────
+
+/** The levels the board sheet offers, in order (frames s1, s2): View, Comment (W2), Edit. */
+export function shownLevels(): ShareAccess[] {
+  return ['view', 'comment', 'edit'];
+}
+
+/** A share's level as the sheet reads it (an older server's row has none: view). */
+export function levelOf(share: { access?: ShareAccess } | null | undefined): ShareAccess {
+  const a = share?.access;
+  return a === 'comment' || a === 'edit' ? a : 'view';
+}
+
+/** Connected guests as plain text, each with the guest label; unnamed sessions as "+N". */
+export function connectedNames(share: Pick<LiveShare, 'people' | 'guests'>, label: (name: string) => string): string {
+  const names = (share.guests ?? []).filter((n) => typeof n === 'string' && n.trim() !== '');
+  const extra = Math.max(0, share.people - names.length);
+  return [...names.map(label), ...(extra > 0 ? [`+${extra}`] : [])].join(', ');
+}
+
+/** The open link's round still to undo (the newest not undone, with changes), or null. */
+export function openRound(rounds: readonly GuestRound[] | undefined, shareId: string): GuestRound | null {
+  const mine = (rounds ?? []).filter((r) => r.share === shareId && !r.undone && r.count > 0);
+  return mine.reduce<GuestRound | null>((best, r) => (!best || r.round > best.round ? r : best), null);
+}
+
+/** The board's top row: rounds of links already closed that are not undone, newest first. */
+export function closedRounds(rounds: readonly GuestRound[] | undefined): GuestRound[] {
+  return (rounds ?? []).filter((r) => !r.open && !r.undone && r.count > 0).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** "HH:MM" of an ISO time in local time ("" when unreadable). */
+export function clock(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Which day an ISO time fell on, from `now` (local days). */
+export function dayOf(iso: string, now: number): 'today' | 'yesterday' | 'earlier' {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'earlier';
+  const start = new Date(now); start.setHours(0, 0, 0, 0);
+  const t = d.getTime();
+  if (t >= start.getTime()) return 'today';
+  if (t >= start.getTime() - 86_400_000) return 'yesterday';
+  return 'earlier';
 }

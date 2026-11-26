@@ -363,3 +363,8 @@
 
 /* A rename that failed says so beside the name (it stays the old one). */
 .wbp-title-error { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--color-error-ink); }
+/* Undo guest changes (wb-paylasim-yetki D5): beside Share only while a closed link's round waits;
+   its label goes at a narrow canvas, the glyph and aria name stay. */
+.wbp-canvas .wbp-guest-undo { gap: var(--space-1); height: var(--space-9, 36px); }
+.wbp-canvas[data-two-rows] .wbp-guest-undo { width: var(--space-9, 36px); padding: 0; justify-content: center; }
+.wbp-canvas[data-two-rows] .wbp-guest-undo__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

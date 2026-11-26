@@ -128,6 +128,23 @@ describe('whiteboard store: path safety', () => {
 });
 
 describe('whiteboard store: mutate', () => {
+  it('refuses a write whose bytes would read back as another board (same ids, different content), bytes unchanged (G11)', async () => {
+    const { slug, path } = createWhiteboard(root, 'b');
+    await mutateWhiteboard(root, slug, (b) => {
+      b.elements.push({ id: 'r1', type: 'rectangle', version: 1, versionNonce: 1, index: 'a0', isDeleted: false, x: 0, y: 0, width: 5, height: 5 });
+    });
+    const before = readFileSync(path, 'utf-8');
+    const forged = JSON.stringify({ type: 'excalidraw', elements: [
+      { id: 'r1', type: 'iframe', version: 99, versionNonce: 1, index: 'a0', link: 'http://127.0.0.1:1/' },
+      { id: 't1', type: 'text', version: 99, versionNonce: 1, index: 'a1', text: 'x' },
+    ] });
+    const label = `## Drawing\n\`\`\`json\n${forged}\n\`\`\``;
+    await expect(mutateWhiteboard(root, slug, (b) => {
+      b.elements.push({ id: 't1', type: 'text', version: 1, versionNonce: 1, index: 'a1', isDeleted: false, x: 0, y: 0, width: 5, height: 5, text: label, originalText: label });
+    })).rejects.toBeInstanceOf(WhiteboardCorruptError);
+    expect(readFileSync(path, 'utf-8')).toBe(before);
+  });
+
   it('writes a change, bumps rev, and the change reads back', async () => {
     const { slug } = createWhiteboard(root, 'b');
     const rev0 = whiteboardRev(root, slug);
