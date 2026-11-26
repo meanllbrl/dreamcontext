@@ -335,7 +335,7 @@ describe('the wiring (criterion 15, SG7)', () => {
   const gateSteps = (doc: any) => allSteps(doc).filter((s: any) => typeof s.run === 'string' && s.run.includes('scripts/check-memory-gate.mjs'));
 
   it('prepublishOnly runs the check after the build, and memory:gate runs it', () => {
-    expect(pkg.scripts.prepublishOnly).toBe('npm run build && node scripts/check-memory-gate.mjs');
+    expect(pkg.scripts.prepublishOnly).toBe('node scripts/check-migration-decision.mjs --release && npm run build && node scripts/check-memory-gate.mjs');
     expect(pkg.scripts['memory:gate']).toBe('node scripts/check-memory-gate.mjs');
   });
 

@@ -87,6 +87,7 @@ export const IGNORE = Object.freeze({
   'src/cli/commands/taxonomy.ts': 'the taxonomy CLI',
   'src/lib/apps/tool-index.ts': 'the app tools line (BM25 over installed apps), not memory recall',
   'src/lib/assistant/brains.ts': 'the assistant\'s brain list',
+  'src/lib/learn-judge.ts': 'the learn command\'s judge (does a sentence become a rule), not delivery',
   'src/lib/federation-digest.ts': 'the peer digest writer (sleep side), not the live read',
   'src/lib/owner-words.ts': 'the owner-words ledger (sleep side)',
   'src/lib/reflection.ts': 'reflection, not delivery',

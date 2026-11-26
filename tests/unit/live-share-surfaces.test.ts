@@ -129,20 +129,21 @@ describe('a board link\'s level, its guests and their changes on the owner\'s sc
   const board = (over: Record<string, unknown> = {}) => row({ id: 'b1', kind: 'board', slug: 'launch', name: 'Launch plan', password: false, ai: false, ...over });
   const radios = (html: string) => [...html.matchAll(/<input[^>]*type="radio"[^>]*>/g)].map((m) => m[0]);
 
-  it('K1: the board form shows Guests can with View selected and no Comment yet; Edit adds its note', () => {
+  it('K1: the board form shows Guests can with View selected, then Comment, then Edit; Edit adds its note', () => {
     rows.data = [];
     const html = withQuery(createElement(ShareSheet, { kind: 'board', vault: 'acme', slug: 'launch', name: 'Launch plan', onClose: () => {} }));
     expect(html).toContain('liveShare.guestsCan');
     const r = radios(html);
-    expect(r.map((x) => /value="(\w+)"/.exec(x)?.[1])).toEqual(['view', 'edit']);
+    expect(r.map((x) => /value="(\w+)"/.exec(x)?.[1])).toEqual(['view', 'comment', 'edit']);
     expect(/checked/.test(r[0])).toBe(true);
     expect(/checked/.test(r[1])).toBe(false);
+    expect(/checked/.test(r[2])).toBe(false);
     expect(html).toContain('liveShare.level.hint.view');
     expect(html).not.toContain('liveShare.level.editNote');
     expect(html).toContain('liveShare.awake');
     // A link opened again keeps its level.
     const again = withQuery(createElement(ShareSheet, { kind: 'board', vault: 'acme', slug: 'launch', name: 'Launch plan', onClose: () => {}, prior: { ai: false, password: false, access: 'edit' } }));
-    expect(/checked/.test(radios(again)[1])).toBe(true);
+    expect(/checked/.test(radios(again)[2])).toBe(true);
     expect(again).toContain('liveShare.level.hint.edit');
     expect(again).toContain('liveShare.level.editNote');
   });
@@ -162,7 +163,7 @@ describe('a board link\'s level, its guests and their changes on the owner\'s sc
         { share: 'b1', round: 2, names: ['Ayşe', 'Can'], count: 14, at: '2026-11-25T11:20:00.000Z', undone: false, open: true },
       ]);
     });
-    expect(/checked/.test(radios(html)[1])).toBe(true);
+    expect(/checked/.test(radios(html)[2])).toBe(true);
     expect(html).toContain('liveShare.level.live');
     expect(html).toContain('data-testid="live-share-changes"');
     expect(html).toContain('liveShare.changes.title.other');

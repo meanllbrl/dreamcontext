@@ -184,11 +184,10 @@ describe('handleKnowledgeGet — path-traversal guard', () => {
     expect((body() as { error: string }).error).toBe('invalid_path');
   });
 
-  it('returns 404 (not 500) for slug="." — resolves to nonexistent ..md dotfile', async () => {
-    const { res, status, body } = makeRes();
+  it('returns 400 (not 500) for slug="." — a dot is no page name (knowledge-jakob: the page resolver refuses it)', async () => {
+    const { res, status } = makeRes();
     await handleKnowledgeGet(makeGetReq(), res, { slug: '.' }, contextRoot);
-    expect(status()).toBe(404);
-    expect((body() as { error: string }).error).toBe('not_found');
+    expect(status()).toBe(400);
   });
 
   it('returns 404 for a legitimate-but-absent slug', async () => {

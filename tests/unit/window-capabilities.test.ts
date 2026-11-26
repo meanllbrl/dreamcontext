@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { INBOX_WINDOW_LABEL, vaultWindowLabel, viewerWindowLabel } from '../../dashboard/src/lib/desktop.js';
+import { INBOX_WINDOW_LABEL, presentWindowLabel, vaultWindowLabel, viewerWindowLabel } from '../../dashboard/src/lib/desktop.js';
 import { checklistWindowLabel } from '../../dashboard/src/lib/checklistStore.js';
 
 /**
@@ -36,6 +36,8 @@ const LABELS: Record<string, string> = {
   checklist: checklistWindowLabel('acme-storefront', 'asc-key'),
   // A document opened from a clicked banner (narrow `viewer.json` capability).
   viewer: viewerWindowLabel('Öğrenim', '_dream_context/automations/output/brief/r.md'),
+  // A presentation tab taken to its own window: under the narrow `viewer-*` capability.
+  present: presentWindowLabel('acme-storefront', 'pq1'),
   // The Notifications window a banner with no in-app place opens.
   inbox: INBOX_WINDOW_LABEL,
   // NOTE: `sleepy` and `sleepy-perch` were removed in 0.27.0 along with the Lab notch
@@ -111,7 +113,7 @@ describe('tauri window capabilities', () => {
       created,
       'desktop.ts creates a different number of window kinds than this test knows about — ' +
         'add the new label to LABELS above and give it a capability in desktop/src-tauri/capabilities/',
-    ).toBe(5); // vault, viewer, inbox, checklist, main(re-open)
+    ).toBe(6); // vault, viewer, present, inbox, checklist, main(re-open)
   });
 
   /**

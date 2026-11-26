@@ -159,7 +159,7 @@
   height: 52px;
   border: 0;
   border-radius: 50%;
-  background: var(--color-accent);
+  background: var(--color-accent-strong);
   color: var(--color-accent-text);
   box-shadow: var(--shadow-lg);
   cursor: pointer;

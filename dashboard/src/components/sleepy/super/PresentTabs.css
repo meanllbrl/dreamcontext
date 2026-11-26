@@ -77,7 +77,7 @@
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); border: 0; background: transparent;
   font: inherit; font-size: var(--font-size-sm); color: var(--color-text); padding: 8px 12px; border-radius: var(--radius-md); cursor: pointer; text-align: left;
 }
-.present-tab-menu button:is(:hover, :focus-visible):not([disabled]) { background: var(--color-accent); color: var(--color-accent-text, #fff); outline: none; }
+.present-tab-menu button:is(:hover, :focus-visible):not([disabled]) { background: var(--color-accent-strong); color: var(--color-accent-text, #fff); outline: none; }
 .present-tab-menu button[disabled] { color: var(--color-text-tertiary); cursor: default; }
 .present-tab-menu kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: var(--radius-sm); border: 1px solid currentColor; opacity: 0.7; }
 .present-tab-menu-sep { height: 1px; margin: var(--space-1) var(--space-2); background: var(--color-border); }

@@ -501,11 +501,11 @@ describe('a mirror\'s lifetime (review r1)', () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../../src/server/routes/agent-chat.ts', import.meta.url), 'utf-8');
     // The mark rides on the frame (it survives the switch gate and a successor's replay) and
-    // `detached` is read when the gate reaches the frame. The owner-frame hold is gone (plan r4
+    // `detached` is read when the gate reaches the frame (a pane no window holds that the server moves to another account by itself is held, limit-mesaji-b). The owner-frame hold is gone (plan r4
     // D4) and must not come back to carry it.
     expect(src).toMatch(/const frame = Buffer\.from\(JSON\.stringify\(json\), 'utf-8'\);\s*mirrorFrames\.add\(frame\);/);
     expect(src).toMatch(/onWsMessage\(serverBuiltFrame\(json, 'phone-mirror'\)\);/);
-    expect(src).toMatch(/switchGate = switchGate\.then\(\(\) => \(o\.fromMirror && detached \? Promise\.resolve\(false\)/);;
+    expect(src).toMatch(/switchGate = switchGate\.then\(\(\) => \(o\.fromMirror && detached && !serverMovesSoon\(\) \? Promise\.resolve\(false\)/);
     expect(src).not.toMatch(/mirrorFrameUnheld/);
     expect(src).not.toMatch(/heldOwnerFrames|releaseOneHeldOwnerFrame|stashHeldOwnerTexts|takeHeldOwnerTexts/);
   });

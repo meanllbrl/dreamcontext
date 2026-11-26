@@ -287,6 +287,8 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '- Effort: plan `high`; `xhigh` only for a critical plan whose risk is edge cases (contract, money,',
       '  data migration, security design), never develop. Develop `medium`; `high` for security, money',
       '  or data migration. Merge, build, install, brain chores: `--model sonnet` `medium`; support,',
+      // 2026-11-26 (uyku-cocugu-izni): the Sleep child line now follows it on the same line.
+      expect.stringContaining('  analysis, content `medium`.'),
       // 2026-11-12 (super-push-red): the push line now says a push his own message named is the child's (`--outward`).
       '  `git push` and never merge into the default branch yourself (the owner does).',
       expect.stringContaining('Never AskUserQuestion: it locks your turn. Say'),
@@ -442,6 +444,8 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       "- Effort: plan `high`; `xhigh` only for a critical plan whose risk is edge cases (`--risk contract|money|migration|security`),",
       "  never develop. Develop `medium`; security, money or data migration develop `--effort high --risk <kind>`",
       "  (else `effort_refused`; no `--model` is `model_required`). Merge, build, install, brain chores: `--model sonnet` `medium`; support,",
+      // 2026-11-26 (uyku-cocugu-izni): the Sleep child line now follows it on the same line.
+      expect.stringContaining('  analysis, content `medium`.'),
       // rev 42 (2026-11-12, super-push-red): a push, PR or deploy his own message named is the child's (`--outward`); a long brief is a file.
       "  `git push` and never merge into the default branch yourself. A push, PR or deploy HIS own message",
       "  named is the child's: `delegate --outward \"<that step>\"` (outside his turn `--origin <ref>`); never a",

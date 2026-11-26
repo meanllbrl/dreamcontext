@@ -636,7 +636,8 @@ export function ownerQueueStep(
 export function passOwnerShown(s: Pick<SuperState, 'view' | 'presentQueue'>): boolean {
   const q = s.presentQueue;
   const v = s.view;
-  const shown = v.mode === 'present' && v.by === 'owner' ? v.cards ?? [] : [];
+  // The owner's raw view can be malformed (null, a string): the store floats it afterwards.
+  const shown = v && typeof v === 'object' && v.mode === 'present' && v.by === 'owner' ? v.cards ?? [] : [];
   if (!q || !shown.length) return false;
   const onScreen = headShowing(s) ? q.items[0] : undefined;
   const gone = q.items.filter((x) => x !== onScreen && sameCardSet(x.cards, shown));
