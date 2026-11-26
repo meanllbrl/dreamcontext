@@ -211,6 +211,8 @@ class PipeCdp {
     const id = this.id++;
     return new Promise((resolve) => {
       const t = setTimeout(() => { this.pending.delete(id); resolve(null); }, timeoutMs);
+      // An unanswered call (Browser.close: Chrome exits instead) never holds the command open.
+      t.unref();
       this.pending.set(id, (r) => { clearTimeout(t); resolve(r); });
       try { (this.child.stdio[3] as NodeJS.WritableStream).write(`${JSON.stringify({ id, method, params })}\0`); } catch { clearTimeout(t); this.pending.delete(id); resolve(null); }
     });
@@ -291,7 +293,9 @@ export async function runLogin(who: string | undefined, url: string | undefined,
     void cdp.send('Browser.close');
     break;
   }
-  const code = await Promise.race([exited, sleep(8000).then(() => 'timeout' as const)]);
+  const grace = { timer: undefined as NodeJS.Timeout | undefined };
+  const code = await Promise.race([exited, new Promise<'timeout'>((r) => { grace.timer = setTimeout(() => r('timeout'), 8000); })]);
+  clearTimeout(grace.timer);
   if (code === 'timeout') { try { child.kill('SIGKILL'); } catch { /* gone */ } await exited; }
   deps.print(`Done: ${whoArg(id)}'s logins are kept in its own browser.`);
   return 0;

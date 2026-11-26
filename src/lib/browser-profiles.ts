@@ -36,9 +36,14 @@ export const ON_MARKER = '.dreamcontext-browser-on';
 /** Inside a project folder: the project root it stands for, for `browser list`. */
 const PROJECT_ROOT_FILE = 'root';
 
-/** Chrome's preferences that keep a login window from taking the owner's credentials (D5). */
+/**
+ * Chrome's preferences that keep a login window from taking the owner's credentials (D5).
+ * `signin.allowed_on_next_startup` rides with `signin.allowed`: Chrome copies it over `allowed` at
+ * every start, so without it sign-in is back on after the first restart (measured 2026-11-26).
+ */
 export const PROFILE_PREFS: ReadonlyArray<readonly [string[], boolean]> = [
   [['signin', 'allowed'], false],
+  [['signin', 'allowed_on_next_startup'], false],
   [['credentials_enable_service'], false],
   [['profile', 'password_manager_enabled'], false],
   [['autofill', 'profile_enabled'], false],
