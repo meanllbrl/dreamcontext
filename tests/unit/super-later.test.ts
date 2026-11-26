@@ -84,8 +84,15 @@ describe('sanitize (C2)', () => {
       { key: 'q:z', until: now - 25 * HOUR, at: now - 26 * HOUR },
       { key: 'q:w', until: 'soon', at: now },
     ], now);
-    expect(out.map((e) => e.key)).toEqual(['q:abc', 'n:n12', 'agent:rota', 'inb_0123456789ab']);
+    // Approval and inbox keys are not record rows (end review r1): never kept.
+    expect(out.map((e) => e.key)).toEqual(['q:abc', 'n:n12']);
     expect(out[0].until).toBe(now + 2 * HOUR);
+  });
+
+  it('an entry lives only while its row is open (end review r1)', () => {
+    const raw = [{ key: 'q:open', until: now + HOUR, at: now }, { key: 'q:shut', until: now + HOUR, at: now }, { key: 'n:n3', until: now + HOUR, at: now }];
+    const openKeys = new Set(['q:open']);
+    expect(sanitizeLater(raw, now, (k) => openKeys.has(k)).map((e) => e.key)).toEqual(['q:open']);
   });
 
   it(`at most ${LATER_MAX_ENTRIES}: the earliest until goes first`, () => {

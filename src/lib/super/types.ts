@@ -1846,8 +1846,10 @@ export interface TeamTodayRow {
 
 /** One row the owner put in "Later" (later.ts): its row key and when it comes back (ms). */
 export interface SuperLaterEntry {
-  /** The row's key: `q:<item id>`, a pad row `n:n<id>`, an owner-wait `o:<id>`, an approval
-   *  `agent:<slug>` / `routine:<slug>`, an inbox row `inb_<hex>`. */
+  /** The row's key: `q:<item id>`, a pad row `n:n<id>`, an owner-wait `o:<id>`: only rows this
+   *  record holds, so an entry lives exactly as long as its row is open (store.ts sanitizeLater;
+   *  end review r1: an approval's `agent:<slug>` key is reused by the member's next request, and an
+   *  inbox row closes outside the record). */
   key: string;
   /** When it comes back (ms). */
   until: number;
@@ -1855,8 +1857,8 @@ export interface SuperLaterEntry {
   at: number;
 }
 
-/** The keys a Later entry may hold (the Mac rows' own keys). */
-export const LATER_KEY_RE = /^(n:n[1-9][0-9]{0,5}|q:[A-Za-z0-9_-]{1,64}|o:[A-Za-z0-9_-]{1,64}|(agent|routine):[a-z0-9][a-z0-9-]{0,127}|inb_[a-f0-9]{12})$/;
+/** The keys a Later entry may hold (the Mac rows' own keys, record rows only). */
+export const LATER_KEY_RE = /^(n:n[1-9][0-9]{0,5}|q:[A-Za-z0-9_-]{1,64}|o:[A-Za-z0-9_-]{1,64})$/;
 /** The longest a row may be put off: 8 days (Next week Mon 09:00 from a Sunday evening fits). */
 export const LATER_MAX_MS = 8 * 24 * 60 * 60 * 1000;
 /** Storage guard on the list (never a cap on what he may put off in practice). */

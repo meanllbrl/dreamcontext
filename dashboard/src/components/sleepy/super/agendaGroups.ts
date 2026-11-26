@@ -46,7 +46,7 @@ export interface AgendaEntry {
 }
 
 /** The keys the server accepts in Later (MIRRORS `LATER_KEY_RE` in src/lib/super/types.ts). */
-export const LATER_KEY_RE = /^(n:n[1-9][0-9]{0,5}|q:[A-Za-z0-9_-]{1,64}|o:[A-Za-z0-9_-]{1,64}|(agent|routine):[a-z0-9][a-z0-9-]{0,127}|inb_[a-f0-9]{12})$/;
+export const LATER_KEY_RE = /^(n:n[1-9][0-9]{0,5}|q:[A-Za-z0-9_-]{1,64}|o:[A-Za-z0-9_-]{1,64})$/;
 
 /** An AI Team member's own question (main's `member` mirror): never in Later (D3, owner's Daralt). */
 export const isMemberQuestion = (e: Pick<AgendaEntry, 'kind' | 'row'>): boolean => e.kind === 'question' && !!e.row?.member && !e.row.routine;

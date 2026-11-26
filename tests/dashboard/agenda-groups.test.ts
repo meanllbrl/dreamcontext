@@ -458,11 +458,10 @@ describe('Later and the order of Waiting on you (bekleyen-sonra C6, D1, D3, D4, 
 
   it('C6: a row with laterUntil, or a key in the pushed map, sits in Later, soonest back first', () => {
     const g = base({
-      notepad: pad0([q('q:a', { laterUntil: at(21) }), q('q:b')]),
-      approvals: [{ key: 'agent:turing', kind: 'agent', slug: 'turing', title: 'Turing', changed: false }],
-      later: new Map([['agent:turing', at(18)]]),
+      notepad: pad0([q('q:a', { laterUntil: at(21) }), q('q:b'), q('n:n7', { note: 'x' })]),
+      later: new Map([['n:n7', at(18)]]),
     });
-    expect(keys(g.later)).toEqual(['agent:turing', 'q:a']);
+    expect(keys(g.later)).toEqual(['n:n7', 'q:a']);
     expect(g.later.every((e) => e.group === 'later')).toBe(true);
     expect(keys(g.waiting)).toEqual(['q:b']);
     // Later rows never count toward the day's total.
@@ -474,6 +473,14 @@ describe('Later and the order of Waiting on you (bekleyen-sonra C6, D1, D3, D4, 
     expect(g.later).toEqual([]);
     expect(keys(g.waiting)).toEqual(['q:m']);
     expect(G.rowActions(g.waiting[0], { later: true }).hover).not.toContain('later');
+  });
+
+  it('an approval or a system row offers no Later: its key is not a record row (end review r1)', () => {
+    const g = base({
+      approvals: [{ key: 'agent:turing', kind: 'agent', slug: 'turing', title: 'Turing', changed: false }],
+      taskRows: [{ id: 'inb_0123456789ab', kind: 'task-review', ref: 'a', agent: null, title: 'Review', actions: [], createdAt: new Date(at(7)).toISOString() }],
+    });
+    for (const e of g.waiting) expect(G.rowActions(e, { later: true }).hover).not.toContain('later');
   });
 
   it('rowActions: Later only on main\'s own Today; Bring back now on a Later row', () => {

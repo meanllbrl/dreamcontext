@@ -18,7 +18,10 @@ const CASES: Array<[string | undefined | null, string]> = [
   ['Which colour? (options: Green / Pink)\nIts card says: pick one', 'Which colour?\nIts card says: pick one'],
   ['Keep (the old one) as is?', 'Keep (the old one) as is?'],
   ['A (options: x) then more words', 'A (options: x) then more words'],
-  ['First line\nsecond (options: a / b)', 'First line\nsecond (options: a / b)'],
+  // A card asking several questions joins them with a newline; the options follow the last (review r1).
+  ['First?\nSecond? (options: a | b)', 'First?\nSecond?'],
+  ['First?\nSecond? (options: a | b)\nIts card says: pick', 'First?\nSecond?\nIts card says: pick'],
+  ['Line (options: a)\nmore words', 'Line (options: a)\nmore words'],
   ['Ödeme ekranı mı? (options: Evet / Hayır)', 'Ödeme ekranı mı?'],
 ];
 
