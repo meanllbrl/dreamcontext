@@ -29,6 +29,8 @@ export const ROOM_LINES = {
   approved: (owner: string) => `${owner} onayladı, iş başladı.`,
   /** The owner's own message in the group reached his Super: nothing is asked of him. */
   started: 'Tamam, bakıyorum.',
+  /** Said once per group, with his first own message there: his answers here are public to it. */
+  ownVisible: 'Not: bu grupta bana yazdıklarına verdiğim cevapları gruptaki herkes görür. Gizli bir şey için bana özelden yaz.',
   refused: (owner: string) => `${owner} onaylamadı.`,
   notDelivered: 'Şu an iletemedim, tekrar soracağım.',
   ownerOnly: (owner: string) => `Bu komutu yalnız ${owner} kullanabilir.`,

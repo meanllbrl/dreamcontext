@@ -740,6 +740,20 @@ describe('the owner in his own group (owner 2026-11-19: "ben oyum ya zaten niye 
     expect(calls).toEqual([]);
   });
 
+  it('the group hears ONCE that his answers there are public to it; his tools stay open (inceleme kalibrasyonu 2026-11-25)', async () => {
+    const sent = superListens();
+    const notice = (t: string) => t.includes('gruptaki herkes görür');
+    tg.push(TOKEN, groupMsg(OWNER, 'funnel verisini at', { at: true }));
+    await vi.waitFor(() => expect(groupTexts().some(notice)).toBe(true), { timeout: 5000 });
+    expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).ownNoticed).toBe(true);
+    expect(parseTelegramPrefix(sent[0]).body).toContain("Araçların ve MCP'lerin özel sohbetteki gibi açık");
+    tg.push(TOKEN, groupMsg(OWNER, 'bir de dünkü rapor', { at: true }));
+    await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 5000 });
+    await vi.waitFor(() => expect(groupTexts().filter((t) => t === 'Tamam, bakıyorum.')).toHaveLength(2), { timeout: 5000 });
+    expect(groupTexts().filter(notice)).toHaveLength(1);
+    expect(calls).toEqual([]);
+  });
+
   it('his question in the group is a turn of the SAME Super session as his private chat (same tools and MCP servers), even a plain question', async () => {
     const sent = superListens();
     tg.push(TOKEN, groupMsg(OWNER, 'dünkü funnel verisi ne durumda?', { at: true }));
