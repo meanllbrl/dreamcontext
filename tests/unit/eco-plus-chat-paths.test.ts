@@ -28,6 +28,7 @@ const SPAWN_PATHS: Record<string, { kind: Kind; why: string }> = {
   'session|superModel': { kind: 'saved', why: 'main Super: the server forces saved' },
   'childId|d.model': { kind: 'pick', why: 'a delegation\'s explicit --model (escalation to opus)' },
   'child|r.model': { kind: 'pick', why: 'a delegation resume\'s explicit --model' },
+  "child|c.model ?? ''": { kind: 'saved', why: 'adopting a child the server started headless: its recorded model, only used if the live process cannot be adopted' },
 };
 
 /** The top-level comma-separated arguments of every `spawn(` call. */

@@ -202,7 +202,7 @@ import {
   SUPER_CHILD_VERBS, windowTabsFor, type HandoverTab, type SuperCaller, type SuperSendTarget,
   linkOpensSuperStage, superStageOfLink, presenceChatId, leanMcpFor, agendaAboutBlock, agendaRefName, type AgendaRow,
   freshPending, superDockLift, superDockOn, superDockPill, superSlotFor,
-  cardSelectionBlock, selectionQuote, plainJobName,
+  cardSelectionBlock, selectionQuote, plainJobName, unopenedChildren,
 } from './super/superHandover';
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
@@ -4618,6 +4618,53 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       closeSessionById(m.id);
     }
   }, [allSupersView, sessionList, closeSessionById, focusedSessionId]);
+
+  // ── A child the server started with no window here is adopted (field 2026-11-26) ─────
+  // headless-child.ts starts main's child itself when no window answers; its process runs on a
+  // socket nobody holds, so no window had a tab for it: its card drew the read-only transcript,
+  // its permission row showed no Allow / Deny ("A permission is waiting in that chat") and the
+  // request waited for ever. The Mac window that shows main's record adopts every such child that
+  // really runs on the server (`live-chats`), passively: the server binds its live process and
+  // replays the requests it waits on, so the card and the row answer it. Opened like a
+  // delegate's tab. Only main's: a member's child connects with a crew ticket only its own
+  // delegate mints. A child nothing runs (ended, exited) is never started again from here.
+  // Keyed on each unopened child's row too: a child that was not running at the last check and is
+  // started later (its row moves) is checked again, never left a ghost until a reload.
+  const mainChildrenKey = mainSuperState?.enabled
+    ? unopenedChildren(mainSuperState.children, new Set(sessionList.map((m) => m.claudeId).filter((c): c is string => !!c)), mainSuperState.session)
+      .map((sid) => `${sid}:${mainSuperState.children[sid]?.row ?? ''}:${mainSuperState.children[sid]?.rowAt ?? ''}`).join(',')
+    : '';
+  useEffect(() => {
+    // Only once the roster is restored: a relaunch reopens its own child tabs (passively) from it,
+    // and an empty roster read before that would adopt them a second time.
+    if (!mainChildrenKey || !rosterKnown || isMacPhoneSurface() || !canSpawn || !vault) return undefined;
+    let gone = false;
+    const ask = () => scopedApi.get<LiveChatsWire>('/agent/live-chats');
+    void ask().catch(() => ask()).then((wire) => {
+      if (gone || !hydratedRef.current) return;
+      const live = new Set((wire?.chats ?? []).map((c) => c.conversationId));
+      const st = vaultSupersRef.current.find((r) => r.superId === MAIN_SUPER)?.record;
+      if (!st?.enabled) return;
+      const open = new Set(sessionListRef.current.map((m) => m.claudeId).filter((c): c is string => !!c));
+      for (const child of unopenedChildren(st.children, open, st.session)) {
+        if (!live.has(child)) continue;
+        if (!admitTab()) return;
+        const c = st.children[child];
+        const s = spawn(false, child, true, 'chat', '', c.model ?? '', true, '', false, c.effort ?? '', false, (c.mode as ChatMode | undefined) ?? DEFAULT_CHAT_MODE, '', '', 'passive') as ChatSession;
+        s.setSuperChild(true);
+        sessionListRef.current = [...sessionListRef.current, { id: s.id, title: c.brief || titleFor(s), kind: 'chat', bypass: s.bypass, claudeId: s.claudeId }];
+        setSessionList((prev) => [...prev, {
+          id: s.id, title: c.brief || titleFor(s), kind: 'chat', bypass: s.bypass, claudeId: s.claudeId,
+          ...(c.mode && c.mode !== DEFAULT_CHAT_MODE ? { mode: c.mode as ChatMode } : {}),
+        }]);
+        setPanes((prev) => placeDelegatedChild(prev, activePaneIdRef.current, s.id, nextPaneId).panes);
+      }
+    }).catch((err: unknown) => {
+      // Said, never silent: the next record change checks again.
+      console.warn('[super] could not read the running chats to adopt a child the server started:', err);
+    });
+    return () => { gone = true; };
+  }, [mainChildrenKey, rosterKnown, canSpawn, vault, scopedApi, spawn, admitTab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── The owner-activity lease: one POST per 5 s at most, and only while typing ─────────
   useEffect(() => {
