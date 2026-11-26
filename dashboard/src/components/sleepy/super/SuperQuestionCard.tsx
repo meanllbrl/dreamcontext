@@ -16,7 +16,7 @@ import { CardHeader } from '../chat/molecules';
 import { GrantDecision } from '../chat/RefusalCard';
 import '../chat/AgentThreadCard.css';
 import {
-  MAIN_RECORD, allowAnswer, allowedWaiting, callOf, declineAnswer, grantChoices, rewriteAnswer, ownerRowKind, useOwnerAnswer, visibleText,
+  MAIN_RECORD, allowAnswer, allowedLineKey, allowedWaiting, callOf, declineAnswer, grantChoices, rewriteAnswer, ownerRowKind, useOwnerAnswer, visibleText,
 } from './ownerAnswer';
 import {
   askPendingOf, askQuestionsOf, cardState, childQuestionOf, memberItemText, parseSuperAnswer, sendToSuper, superAnswerText, superUnclearText, superAlreadyText,
@@ -294,7 +294,7 @@ function MemberWaitBody({ item, name, slug, hasPhoto }: { item: SuperQueueItem; 
   const choices = grantChoices(item, call, MAIN_RECORD);
   const open = () => requestOpenAgents({ slug });
   const live = !answer.fallback;
-  // Already allowed, waiting for its chat to open: the line and Open, never a second Allow.
+  // Already allowed (running next, or waiting for its chat): the line and Open, never a second Allow.
   const allowed = allowedWaiting(item) && (row === 'permission' || row === 'refusal');
   const grant = live && !allowed && (row === 'permission' || row === 'refusal') && !!call;
   // A member's question to him is the chat's own AskUserQuestion card (owner 2026-11-18: the
@@ -312,7 +312,7 @@ function MemberWaitBody({ item, name, slug, hasPhoto }: { item: SuperQueueItem; 
       {allowed ? (
         <>
           {call && <pre className="chat-agentthread-note" data-testid="super-member-command">{visibleText(call.input, true)}</pre>}
-          <p className="chat-agentthread-note" data-testid="super-member-allowed">{t('owner.answer.allowedWaiting')}</p>
+          <p className="chat-agentthread-note" data-testid="super-member-allowed">{t(allowedLineKey(item))}</p>
         </>
       ) : grant && call ? (
         <GrantDecision
