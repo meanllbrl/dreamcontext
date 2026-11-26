@@ -23,7 +23,7 @@ import { readSuperState, resetSuperIndex, sanitizeLater, sanitizeSuperState, SUP
 import { _resetSuperInbox, ownerHead, ownerQuestionOpen, superPushMark, superQueueHead, superView, writeSuper } from '../../src/lib/super/inbox.js';
 import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
 import { LATER_MAX_ENTRIES, LATER_MAX_MS, SUPER_STATE_VERSION, emptySuperState, type SuperQueueItem, type SuperState } from '../../src/lib/super/types.js';
-import { armLaterTick, laterKeys, onLaterReturned, resetLaterTick, runLaterTick, setLater } from '../../src/lib/super/later.js';
+import { armLaterTick, laterEntries, laterKeys, onLaterReturned, resetLaterTick, runLaterTick, setLater } from '../../src/lib/super/later.js';
 import { needsOwnerItem } from '../../src/lib/super/owner-needs.js';
 import { superDigest } from '../../src/lib/super/phone-mirror.js';
 import { SUPER_OWNER_HANDLERS } from '../../src/server/routes/super.js';
@@ -115,6 +115,18 @@ describe('sanitize (C2)', () => {
 });
 
 describe('setLater and the tick (C3, D6)', () => {
+  it('a Waiting line moved to Now, done or removed loses its entry in the same write; every count reads the one list', async () => {
+    const now = Date.now();
+    seed({ pad: [{ id: 'n1', section: 'waiting', text: 'a', at: now }, { id: 'n2', section: 'waiting', text: 'b', at: now }, { id: 'n3', section: 'waiting', text: 'c', at: now }], padSeq: 3 });
+    await setLater(root, 'n:n1', now + HOUR, now);
+    await setLater(root, 'n:n2', now + HOUR, now);
+    await setLater(root, 'n:n3', now + HOUR, now);
+    await writeSuper(root, (s) => { s.pad![0].section = 'now'; s.pad![1].section = 'done'; s.pad = s.pad!.filter((p) => p.id !== 'n3'); });
+    const back = await readSuperState(root);
+    expect(back.later).toBeUndefined();
+    expect(laterEntries(back, now).length).toBe(0);
+  });
+
   it('sets with ONE write on main, survives other writes and a re-read, and clears', async () => {
     seed({ queue: [ask('qa')] });
     const now = Date.now();
