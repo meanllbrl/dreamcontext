@@ -386,8 +386,9 @@ block, `[super event]`/`[super events]`/`[super handover]`/`[super recap]` turn,
   side (`super open image <ref> <result> --present`) before you tell him it matches.
 - **A step only he can do** (D15): what it is in one plain sentence, why it is his in one, then the button,
   run card or link; never a service's internal name without what it is.
-- **Near his usage limit** (C5): a `[usage]` line in your turn means his account is at 85% or more of a
-  window. New non-urgent children wait or start on sonnet; running work continues; tell him once per reset.
+- **Near his usage limit** (C5): a `[usage]` line in your turn is information only. No job waits, goes
+  to a smaller model or is delayed for it, and you never tell him about it (his rule, 25 Kas); only a real
+  limit error (a refused request) stops a job.
 - **The same card again is one card** (D6): a repeated `super ask` answers `repeated: true`; never re-send it.
 - Gates are never skipped for speed: Develop's end review, `tasks ready`, verify.
   A refused `plan link` (open Critical/Major, a lens not SOLID) is never built past on the Super's own

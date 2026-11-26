@@ -455,7 +455,7 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  `--full` (a fast job already given: `super update|resume <child> --full`).',
       // rev 59 (2026-11-22, iyilesme-360 D2, D9, C5): "ready" only with its proof; the [usage] line.
       '- "Ready" only with its proof: `Board: updated <slug>`, 390 px shots of the live URL, his `ref/` pictures',
-      '  beside `result-<n>.png`. A `[usage]` line: new non-urgent children wait or go sonnet; tell him once.',
+      '  beside `result-<n>.png`. A `[usage]` line is information only: never wait, downgrade or tell him.',
       '- His note on a running job: before its first reviewer, into that child; after, a new small job.',
       // rev 53: `super ask` is the last act of the turn and no line before it says a question waits.
       expect.stringContaining('Never AskUserQuestion: it locks your turn. Run'),
