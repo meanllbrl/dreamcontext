@@ -233,6 +233,25 @@ export function bindJobs(groups: Record<AgendaGroup, AgendaEntry[]>, jobs: reado
   return { agents, bound };
 }
 
+/**
+ * ONE row per job in Today's Waiting section (field 2026-11-26: a job whose command the safety
+ * check stopped sat there twice, its question row and its line reading "Waiting on your answer",
+ * and neither answered it). For each job that waits on the owner (`asking`, read from the same
+ * owner items the question rows are made of), the question row it answers through: the first of
+ * its rows in Waiting, in their drawn order. The job's own row stands for it, so that question
+ * row is not drawn again, and a press on the job's row does what a press on it would. Pure.
+ */
+export function jobAskRows(waiting: readonly AgendaEntry[], jobs: readonly WorkJob[]): Map<string, AgendaEntry> {
+  const out = new Map<string, AgendaEntry>();
+  const asking = new Set(jobs.filter((j) => j.asking).map((j) => j.sid));
+  for (const e of waiting) {
+    const sid = e.kind === 'question' ? e.row?.sid : undefined;
+    // A `queued` row is a question still with the Super, never his to answer.
+    if (sid && e.row?.item && e.row.chip !== 'queued' && asking.has(sid) && !out.has(sid)) out.set(sid, e);
+  }
+  return out;
+}
+
 /** Medium's three counts are filters (local UI state): waiting, on it (every open line), done. */
 export type AgendaFilter = 'waiting' | 'onit' | 'done';
 export function filterEntries(groups: Record<AgendaGroup, AgendaEntry[]>, f: AgendaFilter): AgendaEntry[] {

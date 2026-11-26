@@ -1114,6 +1114,10 @@
   pointer-events: none;
 }
 .super-queue-strip[data-empty='true'] { display: none; }
+/* With no rect (the page's centre): as wide as the centre, never wider. Left to shrink to its
+   content, a long command made the row wider than the chat and pushed its answer off screen
+   (field 2026-11-26: "tıklama yapamıyorum"); bounded, the command is cut and the buttons stay. */
+.super-surface[data-page] .super-queue-strip[data-flow='row'] { left: 0; right: 0; }
 /* In the Super dock (no rect): a row in normal flow, full width, between its head and the chat. */
 .super-dock .super-queue-strip { position: static; pointer-events: auto; padding: 0 var(--space-3) var(--space-2); }
 .super-dock .super-queue-head { width: 100%; }

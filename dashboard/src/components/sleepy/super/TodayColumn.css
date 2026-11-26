@@ -156,6 +156,10 @@
 
 /* The question the Waiting row jumped to: a short pink band (Slack's jump highlight). */
 [data-flash='true'].super-question-card, .super-chat [data-flash='true'] { animation: today-flash 1.6s ease-out; }
+/* The band item a Today row brought up: a ring, never an animation (the band's own entry
+   animation would replay when the mark goes, and a background flash would hide its surface). */
+.super-queue-head { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 600ms ease-out; }
+.super-queue-head[data-flash='true'] { outline-color: var(--mood-waiting); transition: none; }
 @keyframes today-flash { 0%, 40% { background: color-mix(in srgb, var(--mood-waiting, #ff5fc4) 10%, transparent); } to { background: transparent; } }
 
 @media (prefers-reduced-motion: reduce) {
