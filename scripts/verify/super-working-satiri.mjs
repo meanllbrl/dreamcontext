@@ -180,7 +180,7 @@ async function main() {
     finally { srv?.kill(); rmSync(SCRATCH, { recursive: true, force: true }); }
   }
   console.log(`\nscreenshots: ${OUT}`);
-  process.exit(summary() ? 0 : 1);
+  process.exit(/ 0 failed/.test(summary()) ? 0 : 1);
 }
 
 main();

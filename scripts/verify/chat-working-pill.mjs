@@ -266,7 +266,9 @@ async function shotPill(chromium, base, report, { theme, width, height, notch = 
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e).slice(0, 160)));
     page.on('console', (m) => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 160)); });
-    page.on('response', (r) => { if (r.status() >= 400) errors.push(`${r.status()} ${r.request().method()} ${r.url().replace(base, '')}`); });
+    // /api/super/first-read is owner-key only (routes/super.ts requireFirstReadOwner): a plain
+    // browser has no key, so the Super stage's offer probe answers 403. Not the orb's.
+    page.on('response', (r) => { if (r.status() >= 400 && !(r.status() === 403 && r.url().endsWith('/api/super/first-read'))) errors.push(`${r.status()} ${r.request().method()} ${r.url().replace(base, '')}`); });
     const vis = (sel) => page.locator(`${sel}:visible`);
     const until = async (fn, ms = 20000) => {
       const end = Date.now() + ms;

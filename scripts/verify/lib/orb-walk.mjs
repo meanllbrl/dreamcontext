@@ -26,23 +26,33 @@ function sampleInPage([ms]) {
     const stepMs = dur / n;
     const frames = [];
     const t0 = performance.now();
+    // A remount (the Super's live line becoming its steps line) makes a NEW walk: it runs from
+    // its animationstart until the clock holds it (lib/motionClock.ts hold/rehold, ~50 ms + a
+    // frame). Each sample notes how long its instance has been seen.
+    let cur = null;
+    let since = 0;
+    let remounts = 0;
     const tick = () => {
       // the same animation (re-found: an unmount would make a new one)
       const a = document.querySelector('.dc-orb-strip')?.getAnimations().find((x) => String(x.animationName || '').startsWith('dc-orb-walk'));
-      if (a && a.currentTime != null) frames.push({ t: performance.now() - t0, f: Math.floor(Number(a.currentTime) / stepMs) % n, play: a.playState });
+      if (a && a !== cur) { if (cur) remounts += 1; cur = a; since = performance.now(); }
+      if (a && a.currentTime != null) frames.push({ t: performance.now() - t0, f: Math.floor(Number(a.currentTime) / stepMs) % n, play: a.playState, age: performance.now() - since });
       if (performance.now() - t0 < ms) requestAnimationFrame(tick);
-      else resolve({ n, stepMs, easing, name: anim.animationName, frames, held: window.__dcMotionClock?.heldAnimationCount?.() ?? null });
+      else resolve({ n, stepMs, easing, name: anim.animationName, frames, remounts, held: window.__dcMotionClock?.heldAnimationCount?.() ?? null });
     };
     requestAnimationFrame(tick);
   });
 }
 
+/** How long a new walk may run before the clock has it (rehold 50 ms + a rendering update). */
+const HOLD_MS = 250;
+
 export async function checkOrbWalk(page, ok, label, { ms = 10_000 } = {}) {
   const r = await page.evaluate(sampleInPage, [ms]);
   if (r.error) { ok(`${label} orb walk found`, false, r.error); return; }
   ok(`${label} orb walk is held by the motion clock and paused for the display link`,
-    (r.held ?? 0) > 0 && r.frames.length > 0 && r.frames.every((s) => s.play === 'paused'),
-    `held ${r.held}, playStates ${[...new Set(r.frames.map((s) => s.play))].join(',')}`);
+    (r.held ?? 0) > 0 && r.frames.length > 0 && r.frames.every((s) => s.play === 'paused' || s.age < HOLD_MS),
+    `held ${r.held}, remounts ${r.remounts}, playStates ${[...new Set(r.frames.map((s) => s.play))].join(',')}, running past ${HOLD_MS} ms of its instance: ${r.frames.filter((s) => s.play !== 'paused' && s.age >= HOLD_MS).length}`);
   const changes = [];
   for (let i = 1; i < r.frames.length; i++) {
     const d = (r.frames[i].f - r.frames[i - 1].f + r.n) % r.n;

@@ -186,7 +186,7 @@ async function main() {
   } catch (e) { ok('ran to the end', false, e?.stack ?? e); }
   finally { srv?.kill(); }
   console.log(`\nscreenshots: ${OUT}`);
-  process.exit(summary() ? 0 : 1);
+  process.exit(/ 0 failed/.test(summary()) ? 0 : 1);
 }
 
 main();
