@@ -65,11 +65,11 @@ export function railPageOf(page: Page): Page {
 export type TabEntry = 'chat' | Page | 'more';
 
 /** The tabs in the bar, in order, before More. */
-export const TAB_PAGES: readonly ('chat' | Page)[] = ['chat', 'tasks', 'lab', 'whiteboards', 'apps'];
+export const TAB_PAGES: readonly ('chat' | Page)[] = ['chat', 'tasks', 'lab', 'whiteboards', 'apps', 'knowledge'];
 
-/** More's rows: Roadmap, Hypotheses, Knowledge and Map first (D8c), then the rail's own More. Settings
+/** More's rows: Roadmap, Hypotheses and Map first (D8c; Knowledge became a tab, knowledge-jakob), then the rail's own More. Settings
  *  is the sidebar's foot, so it is in neither list. */
-export const TAB_MORE: readonly Page[] = ['roadmap', 'hypotheses', 'knowledge', 'brain', ...MORE_PAGES];
+export const TAB_MORE: readonly Page[] = ['roadmap', 'hypotheses', 'brain', ...MORE_PAGES];
 
 /** The tabs that move into More at a narrow window (≤900, a fixed breakpoint). */
 export const TAB_NARROW_TO_MORE: readonly Page[] = ['lab', 'apps'];

@@ -15,6 +15,7 @@ import { anchorScroll, filterProjectRows, hiddenGroupMark, nearestRow, ownMember
 import { BrandMark } from '../../brand/BrandMark';
 import type { BoardsEntry } from './boardsFanout';
 import { SidebarBoards } from './SidebarBoards';
+import { KNOWLEDGE_SEARCH_KEY_EVENT, type KnowledgeSearchKey } from '../../../pages/knowledge/knowledgeModel';
 import './ChatDrawer.css';
 import { HiddenGroupToggle } from './HiddenGroupToggle';
 
@@ -573,6 +574,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
             </span>
           </>)}
         </ProjectRowShell>
+        {mode === 'knowledge' && row.active && <div className="ns-sb-explorer" ref={sb.setBoardsSlot} data-testid="sidebar-explorer" />}
         {boardsOpen && (row.active
           ? <div className="ns-sb-explorer" ref={sb.setBoardsSlot} data-testid="sidebar-explorer" />
           : <SidebarBoards vault={row.name} entry={entry} query={sb.boardQuery}
@@ -734,6 +736,22 @@ export function ChatDrawer(p: ChatDrawerProps) {
             onKeyDown={(e) => { if (e.key === 'Escape' && sb.boardQuery) { e.preventDefault(); e.stopPropagation(); sb.onBoardQuery(''); } }} />
         </label>
       )}
+      {sb && mode === 'knowledge' && (
+        <label className="ns-sb-search">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2" /><path d="M10.2 10.2l3.3 3.3" /></svg>
+          <input type="search" value={sb.boardQuery} placeholder={t('knowledge.searchPages')} aria-label={t('knowledge.searchPages')}
+            data-testid="sidebar-knowledge-search" onChange={(e) => sb.onBoardQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && sb.boardQuery) { e.preventDefault(); e.stopPropagation(); sb.onBoardQuery(''); return; }
+              // The hit list lives in the page's explorer: ↑ ↓ Enter travel there.
+              if (sb.boardQuery && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter')) {
+                e.preventDefault();
+                window.dispatchEvent(new CustomEvent<KnowledgeSearchKey>(KNOWLEDGE_SEARCH_KEY_EVENT, { detail: { key: e.key, shift: e.shiftKey } }));
+              }
+            }} />
+          {!sb.boardQuery && <kbd className="ns-sb-kbd" aria-hidden="true">⌘K</kbd>}
+        </label>
+      )}
       <div className="ns-dr-scroll" ref={scrollRef} data-scroll-frame="true" data-accordion={accordion ? 'true' : undefined}>
         <div className="ns-sb-spacer" ref={spacerTopRef} aria-hidden="true" />
         {!navMode && (<>
@@ -796,7 +814,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
       {p.foot && <div className="ns-dr-foot" data-testid="drawer-foot">{p.foot}</div>}
       {sb && (
         <div className="ns-sb-foot">
-          {mode === 'boards' && <div className="ns-sb-boards-foot" ref={sb.setBoardsFootSlot} />}
+          {(mode === 'boards' || mode === 'knowledge') && <div className="ns-sb-boards-foot" ref={sb.setBoardsFootSlot} />}
           <button type="button" className="ns-dr-row ns-dr-entry" data-testid="sidebar-settings" onClick={() => { sb.onSettings(); if (p.floating) p.onClose(); }}>
             <svg className="ns-dr-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h7M12.5 4.5h1M2.5 11.5h1M6.5 11.5h7" /><circle cx="11" cy="4.5" r="1.5" /><circle cx="5" cy="11.5" r="1.5" /></svg>
             <span className="ns-dr-t">{t('nav.settings')}</span>

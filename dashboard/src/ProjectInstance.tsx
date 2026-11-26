@@ -516,7 +516,7 @@ const PageRouter = memo(function PageRouter({
     case 'core':
       return <CorePage focus={focus} />;
     case 'knowledge':
-      return <KnowledgePage focus={focus} />;
+      return <KnowledgePage focus={focus} onNavigate={(page, id) => nav.navigate(page, id ?? null)} />;
     case 'council':
       return <CouncilPage />;
     case 'settings':

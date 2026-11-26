@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { readSleepState, writeSleepState } from '../../cli/commands/sleep.js';
+import { withSleepStateLock } from '../../lib/sleep-state-lock.js';
 import type { CorpusDoc } from '../../lib/recall.js';
 import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
 import {
@@ -116,9 +117,11 @@ const defaultDeps = (): RecallCloudRouteDeps => ({
   loadCorpus: (root) => buildCorpusCached(root),
   build: buildCloudIndex,
   setHybrid: (root) => {
-    const state = readSleepState(root);
-    state.recall_mode = 'hybrid';
-    writeSleepState(root, state);
+    withSleepStateLock(root, () => {
+      const state = readSleepState(root);
+      state.recall_mode = 'hybrid';
+      writeSleepState(root, state);
+    });
   },
 });
 

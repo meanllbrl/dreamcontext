@@ -5,6 +5,7 @@ import { MarkdownPreview } from '../core/MarkdownPreview';
 import { SqlPreview } from '../core/SqlPreview';
 import { ExcalidrawPreview } from '../core/ExcalidrawPreview';
 import { isExcalidrawSlug } from '../../lib/excalidraw';
+import { slugPath } from '../../lib/knowledgeUrl';
 import type { RecallHit } from '../../hooks/useRecall';
 
 /**
@@ -36,7 +37,7 @@ function detailPlan(hit: RecallHit): DetailPlan | null {
     case 'feature':
       // Feature PRDs are typed knowledge (knowledge/features/<slug>.md) — same
       // detail route, path-derived slug.
-      return { url: `/knowledge/${knowledgeSlug(hit.path)}`, pick: (d) => pick(d, ['entry', 'content']) };
+      return { url: `/knowledge/${slugPath(knowledgeSlug(hit.path))}`, pick: (d) => pick(d, ['entry', 'content']) };
     case 'task':
       return { url: `/tasks/${hit.slug}`, pick: (d) => pick(d, ['task', 'body']) };
     default:

@@ -1,262 +1,321 @@
-.knowledge-page {
+/*
+ * Knowledge as a notebook (knowledge-jakob S1, S8). The explorer's rows are BoardExplorer.css +
+ * knowledge/KnowledgeExplorer.css; this file is the page: its frame, the title, the summary, the
+ * property rows, the body and Linked here. Tokens only, both themes.
+ */
+.kn {
+  position: relative;
   height: 100%;
+  min-height: 0;
+  display: flex;
+  background: var(--color-bg);
+}
+.kn .kx[hidden] { display: none; }
+
+.kn-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  padding: var(--space-4);
+}
+.kn[data-phone] .kn-main { padding: 0; }
+/* In the new shell the window already draws the card around the page: no second frame. */
+.kn[data-sidebar] .kn-main { padding: 0; }
+
+.kn-page {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg);
 }
+.kn[data-phone] .kn-page,
+.kn[data-sidebar] .kn-page { border: none; border-radius: 0; }
 
-/* ── Folder tree (browse surface) ────────────────────────────────────── */
-.knowledge-folder {
+.kn-top {
+  flex: none;
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 48px;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);
 }
+.kn[data-phone] .kn-top { padding-left: var(--space-2); border-bottom: 1px solid var(--color-border); }
 
-.knowledge-folder-header {
+.kn-crumb {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-tertiary);
-  cursor: pointer;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
-}
-
-.knowledge-folder-header:hover {
-  border-color: var(--color-border-hover);
-  background: var(--color-bg-secondary);
-}
-
-.knowledge-folder-chevron {
-  width: 12px;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-.knowledge-folder-name {
-  flex: 1;
-  text-align: left;
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text);
-}
-
-.knowledge-folder-count {
-  font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.kn-crumb-part { overflow: hidden; text-overflow: ellipsis; }
+.kn-crumb-part + .kn-crumb-part::before { content: '/'; margin-right: var(--space-2); color: var(--color-text-tertiary); }
+.kn-crumb-part[aria-current='page'] { color: var(--color-text); font-weight: 500; }
+
+.kn-back {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
   padding: 0 var(--space-2);
-  min-width: 22px;
-  text-align: center;
+  border: 0;
+  background: transparent;
+  color: var(--color-accent-ink);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
 }
 
-.knowledge-folder-items {
+.kn-actions { flex: none; display: flex; align-items: center; gap: var(--space-1); }
+.kn-status { margin-right: var(--space-2); font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+.kn-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.kn-icon-btn:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.kn-icon-btn[data-active] { color: var(--color-accent-ink); }
+.kn-icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--color-accent); }
+.kn[data-phone] .kn-icon-btn { width: 44px; height: 44px; }
+
+.kn-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.kn-col {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-6) var(--space-10);
+}
+.kn[data-phone] .kn-col { padding: var(--space-4) var(--space-4) var(--space-10); }
+
+.kn-title {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-3xl);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.kn-title::placeholder { color: var(--color-text-tertiary); }
+/* A notebook title and summary are text fields: the caret is the focus cue, not the global ring. */
+.kn .kn-title:focus-visible,
+.kn .kn-summary:focus-visible { outline: none; }
+.kn-summary {
+  display: block;
+  width: 100%;
+  margin: var(--space-2) 0 var(--space-4);
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+}
+.kn-summary::placeholder { color: var(--color-text-tertiary); }
+.kn-title--static { margin-bottom: var(--space-4); }
+
+.kn-hint { margin: var(--space-6) 0 0; color: var(--color-text-tertiary); }
+.kn-hint--note { margin: 0 0 var(--space-4); font-size: var(--font-size-sm); }
+
+.kn-body { padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
+/* The body reads as the page itself, not a box inside it. */
+.kn-body .md-preview { border: none; border-radius: 0; padding: 0; background: none; overflow: visible; }
+/* A page reads like a document (approved frames S1, S7): 16 px body on a 1.7 line, headings a
+   step up; the same sizes read or edited. */
+.kn-body .md-preview .markdown-body,
+.kn-body .kne-host .cm-editor { font-size: calc(16px * var(--zoom)); line-height: 1.7; }
+.kn-body .md-preview .markdown-body h1,
+.kn-body .kne-host .cm-kh1 { font-size: calc(28px * var(--zoom)); }
+.kn-body .md-preview .markdown-body h2,
+.kn-body .kne-host .cm-kh2 { font-size: var(--font-size-xl); }
+.kn-body .md-preview .markdown-body h3,
+.kn-body .kne-host .cm-kh3 { font-size: var(--font-size-lg); }
+
+.kn-empty {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: var(--space-2);
-  margin-left: var(--space-2);
-  padding-left: var(--space-3);
-  border-left: 1px solid var(--color-border);
+  color: var(--color-text-tertiary);
 }
+.kn-empty svg { width: 28px; height: 28px; }
 
-/* ── Knowledge card ──────────────────────────────────────────────────── */
-.knowledge-card {
-  padding: var(--space-3);
+/* Properties (PageProps): label column, value column. */
+.kp-props { display: flex; flex-direction: column; gap: var(--space-1); margin: 0 0 var(--space-4); }
+.kp-prop { display: grid; grid-template-columns: 96px 1fr; align-items: center; min-height: 28px; }
+.kp-prop dt { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); color: var(--color-text-tertiary); }
+.kp-prop dd { margin: 0; font-size: var(--font-size-sm); color: var(--color-text); }
+.kp-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.kp-tag { display: inline-flex; align-items: center; gap: 2px; }
+.kp-tag-x {
+  border: 0;
+  padding: 0 2px;
+  background: transparent;
+  color: inherit;
+  opacity: 0;
+  cursor: pointer;
+}
+.kp-tag:hover .kp-tag-x, .kp-tag-x:focus-visible { opacity: 0.7; }
+.kp-add-wrap { position: relative; }
+.kp-add {
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+.kp-add:hover { color: var(--color-text); border-color: var(--color-border-hover); }
+.kp-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  width: 260px;
+  padding: var(--space-2);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  text-align: left;
-  background: var(--color-bg-secondary);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  box-shadow: var(--shadow-lg);
 }
-
-.knowledge-card:hover {
-  border-color: var(--color-border-hover);
-  box-shadow: var(--shadow-md);
-  transform: translateX(2px);
+.kp-pop-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  outline: none;
 }
-
-.knowledge-card--active {
-  border-color: var(--color-accent);
-  box-shadow: inset 3px 0 0 0 var(--color-accent), var(--shadow-md);
-  background: var(--color-accent-soft);
-}
-
-.knowledge-card-header {
+.kp-pop-input:focus { border-color: var(--color-border-focus); }
+.kp-pop-label { margin: var(--space-2) var(--space-1) var(--space-1); font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+.kp-pop-list { display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; }
+.kp-pop-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: var(--space-1);
+  gap: var(--space-2);
+  min-height: 30px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
 }
+.kp-pop-row:hover, .kp-pop-row:focus-visible { background: var(--color-bg-tertiary); outline: none; }
+.kp-pop-count { font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+.kp-edited { display: flex; align-items: center; gap: var(--space-1); }
+.kp-who { font-size: 10px; color: var(--color-accent-ink); }
+.kp-who[data-by='claude'] { color: var(--color-text-secondary); }
+.kp-when { color: var(--color-text-tertiary); }
 
-.knowledge-card-title {
+/* Linked here (C10). */
+.kn-linked { margin-top: var(--space-8); padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
+.kn-linked-head {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+.kn-linked-list { margin: 0; padding: 0; list-style: none; }
+.kn-linked-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 0;
-}
-
-/* Sketch/diagram marker on Excalidraw cards so a board reads as "clickable
-   sketch" at a glance, distinct from text knowledge files. */
-.knowledge-card-icon {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  color: var(--color-accent);
-}
-
-.knowledge-card-name {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pin-btn {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-tertiary);
-  padding: 2px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 var(--space-1);
+  border: 0;
   border-radius: var(--radius-sm);
-  transition: color var(--transition-fast);
-}
-
-.pin-btn:hover {
-  color: var(--color-accent);
-}
-
-.pin-btn--active {
-  color: var(--color-accent);
-}
-
-.knowledge-card-desc {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-  line-height: var(--line-height-normal);
-  margin-bottom: var(--space-2);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
-  overflow: hidden;
-}
-
-.knowledge-card-tags {
-  display: flex;
-  gap: var(--space-1);
-  flex-wrap: wrap;
-}
-
-/* ── Detail pane ─────────────────────────────────────────────────────── */
-/* Inline preview pane: let an Excalidraw board fill the detail area (the
-   `.core-viewer` is already a full-height flex column) instead of collapsing to
-   its 420px min-height. The detail now lives inside the BrainSearch widget's
-   right column (`.bsearch-detail`). */
-.bsearch-detail .core-viewer > .excalidraw-preview {
-  flex: 1;
-  min-height: 0;
-}
-
-.knowledge-detail-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  height: 100%;
-  min-height: 320px;
-  text-align: center;
-  color: var(--color-text-tertiary);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-secondary);
-}
-
-.knowledge-detail-empty-icon { color: var(--color-border-hover); }
-.knowledge-detail-empty p {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  max-width: 280px;
-  margin: 0;
-}
-
-/* Expand-to-fullscreen toggle next to the File/Preview tabs. */
-.core-expand-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-  transition: all var(--transition-fast);
-}
-
-.core-expand-btn:hover {
-  background: var(--color-bg-tertiary);
+  background: transparent;
   color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
 }
+.kn-linked-row:hover { background: var(--color-bg-tertiary); }
+.kn-linked-row:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--color-accent); }
+.kn-linked-ico { flex: none; color: var(--color-text-tertiary); }
+.kn-linked-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kn-linked-kind { flex: none; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
 
-/* ── Feature PRD status badge (knowledge/features/**, type: feature) ─────── */
-/* Ported from the retired FeaturesPage: PRDs now list as typed knowledge. */
-.knowledge-card-status {
-  font-size: 10px;
-  padding: 1px 7px;
-  border-radius: var(--radius-full);
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  border: 1px solid transparent;
-  white-space: nowrap;
-  flex-shrink: 0;
+/* S7 conflict and the kept-draft offer: one warm line above the title (the approved frame). */
+.kn-banner-slot:empty { display: none; }
+.kn-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-subtle);
+  color: var(--color-warning-ink);
+  font-size: var(--font-size-sm);
 }
-
-.knowledge-card-status--active,
-.knowledge-card-status--planning {
-  background: #dcfce7;
-  color: #15803d;
-  border-color: #bbf7d0;
+.kn-banner-ico { flex: none; }
+.kn-banner-main { flex: 1 1 auto; min-width: 0; }
+.kn-banner-line { flex: 1 1 auto; min-width: 0; margin: 0; }
+.kn-banner-note { margin: var(--space-4) 0 0; font-size: var(--font-size-sm); color: var(--color-text-tertiary); }
+.kn-banner-acts { flex: none; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.kn-banner--draft { align-items: flex-start; }
+.kn-banner--draft .kn-banner-acts { margin-top: 0; }
+.kn[data-phone] .kn-banner { flex-wrap: wrap; }
+.kn-clash-text { margin: var(--space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-text); }
+.kn-clash-text--mine { color: var(--color-text-secondary); }
+.kn-btn {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
 }
-
-.knowledge-card-status--in_review {
-  background: #dbeafe;
-  color: #1d4ed8;
-  border-color: #bfdbfe;
-}
-
-.knowledge-card-status--in_progress {
-  background: #ffedd5;
-  color: #c2410c;
-  border-color: #fed7aa;
-}
-
-.knowledge-card-status--shipped,
-.knowledge-card-status--paused,
-.knowledge-card-status--archived {
-  background: var(--color-bg-tertiary);
-  color: var(--color-text-tertiary);
-  border-color: var(--color-border);
-}
-
-[data-theme='dark'] .knowledge-card-status--active,
-[data-theme='dark'] .knowledge-card-status--planning {
-  background: rgba(74, 222, 128, 0.14);
-  color: #86efac;
-  border-color: rgba(74, 222, 128, 0.28);
-}
-
-[data-theme='dark'] .knowledge-card-status--in_review {
-  background: rgba(96, 165, 250, 0.16);
-  color: #93c5fd;
-  border-color: rgba(96, 165, 250, 0.28);
-}
-
-[data-theme='dark'] .knowledge-card-status--in_progress {
-  background: rgba(251, 146, 60, 0.16);
-  color: #fdba74;
-  border-color: rgba(251, 146, 60, 0.28);
-}
+.kn-btn--primary { border-color: transparent; background: var(--color-accent); color: var(--color-text-on-brand); }
+.kn-body--draft { border-top: none; padding-top: var(--space-2); }

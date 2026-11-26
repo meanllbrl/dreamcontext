@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, linkSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { join, basename, resolve, sep } from 'node:path';
 import fg from './glob.js';
-import { rewriteWikilinks, WikilinkRemap } from './wikilink-rewrite.js';
+import { rewriteWikilinks, WikilinkRemap, type WikilinkFileWriter } from './wikilink-rewrite.js';
+import { KnowledgePathError, resolveExistingPage } from './knowledge-paths.js';
 import { EXCALIDRAW_SUFFIX } from './excalidraw-text.js';
 
 export type KnowledgeMoveFailure =
@@ -129,6 +130,7 @@ export function moveKnowledgeFile(
   contextRoot: string,
   rawSlug: string,
   rawFolder: string,
+  opts: { writer?: WikilinkFileWriter } = {},
 ): KnowledgeMoveResult {
   const knowledgeDir = join(contextRoot, 'knowledge');
   const knowledgeDirResolved = resolve(knowledgeDir);
@@ -145,8 +147,8 @@ export function moveKnowledgeFile(
     };
   }
 
-  // --- validate folder ---
-  if (!folder || hasUnsafeSegment(folder)) {
+  // --- validate folder ('' = the knowledge/ root) ---
+  if (folder && hasUnsafeSegment(folder)) {
     return {
       ok: false,
       code: 'unsafe-folder',
@@ -155,14 +157,14 @@ export function moveKnowledgeFile(
   }
 
   const base = basename(slug);
-  const newSlug = `${folder}/${base}`;
+  const newSlug = folder ? `${folder}/${base}` : base;
 
   // No-op guard: already in the target folder.
   if (newSlug === slug) {
     return {
       ok: false,
       code: 'already-there',
-      message: `"${slug}" is already in "${folder}/".`,
+      message: `"${slug}" is already in "${folder || 'knowledge'}/".`,
     };
   }
 
@@ -170,12 +172,15 @@ export function moveKnowledgeFile(
   const destDir = join(knowledgeDir, folder);
   const destPath = join(destDir, `${base}.md`);
 
-  // --- source must exist ---
-  if (!existsSync(srcPath)) {
+  // --- source must exist, through the C1 existing-shape rule (no symlink on any hop) ---
+  try {
+    resolveExistingPage(contextRoot, slug);
+  } catch (e) {
+    const code = e instanceof KnowledgePathError && e.code === 'not_found' ? 'not-found' : 'unsafe-slug';
     return {
       ok: false,
-      code: 'not-found',
-      message: `Knowledge file not found: ${slug}.md`,
+      code,
+      message: code === 'not-found' ? `Knowledge file not found: ${slug}.md` : `Invalid knowledge slug: "${rawSlug}"`,
     };
   }
 
@@ -183,8 +188,8 @@ export function moveKnowledgeFile(
   const destDirResolved = resolve(destDir);
   const destPathResolved = resolve(destPath);
   if (
-    destDirResolved !== join(knowledgeDirResolved, folder) ||
-    !destDirResolved.startsWith(knowledgeDirResolved + sep) ||
+    destDirResolved !== (folder ? join(knowledgeDirResolved, folder) : knowledgeDirResolved) ||
+    (folder !== '' && !destDirResolved.startsWith(knowledgeDirResolved + sep)) ||
     !destPathResolved.startsWith(knowledgeDirResolved + sep)
   ) {
     return {
@@ -205,12 +210,15 @@ export function moveKnowledgeFile(
 
   // Rewrite inbound [[wikilinks]] BEFORE moving (crash-safe — see doc comment).
   const remaps: WikilinkRemap[] = [{ from: slug, to: newSlug }];
-  const wikilinksRewritten = rewriteWikilinks(contextRoot, remaps);
+  const wikilinksRewritten = rewriteWikilinks(contextRoot, remaps, opts.writer);
 
   try {
     mkdirSync(destDir, { recursive: true });
-    renameSync(srcPath, destPath);
+    moveFileNoClobber(srcPath, destPath);
   } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') {
+      return { ok: false, code: 'dest-exists', message: `Destination already exists: ${newSlug}.md` };
+    }
     return {
       ok: false,
       code: 'move-failed',
@@ -226,6 +234,20 @@ export function moveKnowledgeFile(
     newPath: `knowledge/${newSlug}.md`,
     wikilinksRewritten,
   };
+}
+
+/**
+ * Move a file without ever overwriting the destination: a hard link fails with EEXIST when the
+ * name is taken (no exists-then-rename window), then the source is unlinked.
+ */
+function moveFileNoClobber(from: string, to: string): void {
+  try {
+    linkSync(from, to);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw e;
+    copyFileSync(from, to, constants.COPYFILE_EXCL);
+  }
+  unlinkSync(from);
 }
 
 // ─── Board / context directory move ─────────────────────────────────────────
