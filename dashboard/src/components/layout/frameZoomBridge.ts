@@ -7,15 +7,46 @@
  * A ctrl+wheel the page already took (the kit's dc-graph zooms itself) is not posted: the card
  * and the drawing would zoom together.
  * A double click is posted as well: a card zoomed in place (the Super stage's ZoomPane) fits on it.
+ * So are cmd/ctrl + `+`, `-` and `0` pressed inside the page (focus sits in it after a click):
+ * the host zooms, zooms out and fits, as a browser's own keys do, and the page does not see them.
+ *
+ * One message goes the other way (owner 2026-11-26, "zoomed in, it no longer scrolls"): a card
+ * zoomed in place takes the wheel itself to pan, and the pan its edges refuse comes in as a scroll
+ * (`SCROLL_MESSAGE_KEY`, in the page's px, at a point in it). The page scrolls the innermost box
+ * under that point that can still move that way, else the document. Only the parent window is
+ * heard, and the numbers are clamped; all it can do is scroll the page.
  *
  * The page's own scripts can read this script and post the same messages, so the parent trusts
  * none of it beyond "a zoom or a scroll was asked": it accepts only messages from that frame's
  * own window (`event.source`), of the shapes below, with finite numbers it clamps itself.
  */
 export const ZOOM_MESSAGE_KEY = '__dreamFrameZoom';
+/** The host's scroll into the page: `{ [SCROLL_MESSAGE_KEY]: { dx, dy, x, y } }`. */
+export const SCROLL_MESSAGE_KEY = '__dreamFrameScroll';
+/** The most one scroll message moves the page, per axis (a wheel event is far below it). */
+export const MAX_SCROLL_STEP = 4000;
 
 export const ZOOM_BRIDGE = `(function () {
   function post(m) { parent.postMessage({ ${ZOOM_MESSAGE_KEY}: m }, '*'); }
+  function fin(v, lim) { return typeof v === 'number' && isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0; }
+  function room(el, dx, dy) {
+    var s = getComputedStyle(el);
+    var y = dy && /(auto|scroll|overlay)/.test(s.overflowY) && (dy > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0);
+    var x = dx && /(auto|scroll|overlay)/.test(s.overflowX) && (dx > 0 ? el.scrollLeft + el.clientWidth < el.scrollWidth - 1 : el.scrollLeft > 0);
+    return !!(x || y);
+  }
+  window.addEventListener('message', function (e) {
+    if (e.source !== parent || !e.data || typeof e.data !== 'object') return;
+    var d = e.data.${SCROLL_MESSAGE_KEY};
+    if (!d || typeof d !== 'object') return;
+    var dx = fin(d.dx, ${MAX_SCROLL_STEP}), dy = fin(d.dy, ${MAX_SCROLL_STEP});
+    if (!dx && !dy) return;
+    var el = document.elementFromPoint(fin(d.x, 100000), fin(d.y, 100000));
+    for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      if (room(el, dx, dy)) { el.scrollBy(dx, dy); return; }
+    }
+    window.scrollBy(dx, dy);
+  });
   window.addEventListener('wheel', function (e) {
     if ((e.ctrlKey || e.metaKey) && e.defaultPrevented) return;
     if (e.ctrlKey || e.metaKey) e.preventDefault();
@@ -23,6 +54,10 @@ export const ZOOM_BRIDGE = `(function () {
   }, { passive: false });
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') post({ kind: 'escape' });
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.defaultPrevented) {
+      var k = e.key === '=' || e.key === '+' ? 'in' : e.key === '-' || e.key === '_' ? 'out' : e.key === '0' ? 'fit' : null;
+      if (k) { e.preventDefault(); post({ kind: 'key', key: k }); }
+    }
   });
   window.addEventListener('dblclick', function (e) {
     post({ kind: 'dblclick', x: e.clientX, y: e.clientY });
@@ -37,6 +72,7 @@ export const ZOOM_BRIDGE = `(function () {
 
 export type ZoomMessage =
   | { kind: 'escape' }
+  | { kind: 'key'; key: 'in' | 'out' | 'fit' }
   | { kind: 'dblclick'; x: number; y: number }
   | { kind: 'wheel'; dx: number; dy: number; ctrl: boolean; x: number; y: number }
   | { kind: 'gesture'; phase: 'start' | 'change' | 'end'; scale: number; x: number; y: number };
@@ -52,6 +88,7 @@ export function readZoomMessage(data: unknown): ZoomMessage | null {
   if (!m || typeof m !== 'object') return null;
   const r = m as Record<string, unknown>;
   if (r.kind === 'escape') return { kind: 'escape' };
+  if (r.kind === 'key') return r.key === 'in' || r.key === 'out' || r.key === 'fit' ? { kind: 'key', key: r.key } : null;
   const x = num(r.x, -BIG, BIG);
   const y = num(r.y, -BIG, BIG);
   if (x === null || y === null) return null;
@@ -69,4 +106,9 @@ export function readZoomMessage(data: unknown): ZoomMessage | null {
     return { kind: 'gesture', phase: r.phase, scale, x, y };
   }
   return null;
+}
+
+/** The host's scroll into a bridged page: page px to scroll by, at a point in the page. */
+export function scrollMessage(dx: number, dy: number, x: number, y: number): Record<string, { dx: number; dy: number; x: number; y: number }> {
+  return { [SCROLL_MESSAGE_KEY]: { dx, dy, x, y } };
 }

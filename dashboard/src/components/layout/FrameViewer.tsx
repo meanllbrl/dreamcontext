@@ -165,6 +165,12 @@ function FrameViewerLive({ subject, deviceKey, onClose }: { subject: FrameSubjec
       if (!m) return;
       if (m.kind === 'escape') { if (!frameEscSpent()) onClose(); return; }
       if (m.kind === 'dblclick') return;
+      // cmd/ctrl + `+` `-` `0` pressed inside the page: the same as the window's keys.
+      if (m.kind === 'key') {
+        if (m.key === 'fit') fit();
+        else zoomAround((s) => (m.key === 'in' ? s * STEP : s / STEP));
+        return;
+      }
       // The frame's coordinates, on the screen: its box is already transformed.
       const r = frameRef.current!.getBoundingClientRect();
       const s = viewRef.current.scale;
@@ -179,7 +185,7 @@ function FrameViewerLive({ subject, deviceKey, onClose }: { subject: FrameSubjec
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [applyWheel, onClose, zoomAround]);
+  }, [applyWheel, fit, onClose, zoomAround]);
 
   const percent = Math.round(view.scale * 100);
   const wrapStyle = content ? {
