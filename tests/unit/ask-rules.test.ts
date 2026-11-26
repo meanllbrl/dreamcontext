@@ -172,7 +172,7 @@ describe('the lines that pushed towards asking are gone', () => {
     expect(INBOX_SRC).toContain('and the decision is still his by kind: answer this message first, in plain words, then ask ONE reworded');
   });
 
-  it('a plan card holds only his decision (owner 2026-11-24, a Tilki card asking four, one his)', () => {
+  it('a plan card holds only his decision (owner 2026-11-24, a card asking four, one his)', () => {
     // The child: a call it can recommend is decided in the plan; a brief does not make a call his;
     // a screen rides on the card as a preview, never a path.
     const plan = modeBriefing('plan', { worktreeAllowed: false });

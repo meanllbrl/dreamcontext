@@ -17,7 +17,7 @@
  * the card itself carrying the thing (an example marker, a preview, a picture, content right
  * after a "below").
  *
- * 2026-11-24 (owner, a Tilki plan card: "bu tip sorular sorarak darlıyor hala beni"): a card
+ * 2026-11-24 (owner, a plan card: "bu tip sorular sorarak darlıyor hala beni"): a card
  * that names a picture or a page by its PATH ("Ekran maketleri: `tmp/super/plan.html`") points
  * off itself too: a path opens nothing on his card, his bar or his phone, so the mockup he had to
  * judge never reached him. Measured on 448 field cards: 12 named such a path with no preview, and

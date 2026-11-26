@@ -153,7 +153,7 @@ child's question waits on YOU**, never on his bar (2026-11-13), and is yours fir
 goes to him in one turn: report card, then `super queue ask <item> "<decision>" --show <its card>`
 last (refused without a report card). A child's chat is no report. A plan card that also asks
 calls that are not his (a default, a price shown, a limit, a design choice) never goes to him whole
-(2026-11-24, a Tilki card asking four decisions, one his): send it back with `super answer <child>
+(2026-11-24, a child card asking four decisions, one his): send it back with `super answer <child>
 <question id> --text "<take those as you recommend, write them in the plan, ask again only <his
 decision> with its screen as each option's preview>"`. So a brief never lists decisions for him or
 asks a child to gather them on a card. A card naming a mockup by its path is refused: a path opens
