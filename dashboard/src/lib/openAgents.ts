@@ -45,11 +45,21 @@ export interface ManageMembersDetail {
   create?: boolean;
   whiteboard?: string;
   global?: boolean;
+  /** Which part of the Team window to land on: an editing section (`instructions`, `routines`,
+   *  `model`) starts that edit; `work` (All work) and `global` (the Global team page) are views. */
+  section?: ManageSection;
+  /** With `section: 'routines'`: that routine's row opened in place. */
+  routine?: string;
+  /** With `section: 'routines'`: an empty routine preset to the member. */
+  newRoutine?: true;
 }
+
+export type ManageSection = 'instructions' | 'routines' | 'model' | 'work' | 'global';
+export const MANAGE_SECTIONS: readonly ManageSection[] = ['instructions', 'routines', 'model', 'work', 'global'];
 
 /** The agent slug shape the server accepts (`isSafeAutomationSlug`): lowercase words joined
  *  by single dashes. Anything else is dropped rather than handed to the page. */
-const AGENT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const AGENT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** The board slug shape the server accepts (`isValidWhiteboardSlug` in `src/lib/whiteboards/validate.ts`). */
 const BOARD_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -81,7 +91,17 @@ export function readOpenAgentsDetail(detail: unknown): OpenAgentsDetail {
 /** The same rules for "Üyeleri yönet" (no task: the modal has no strip). */
 export function readManageMembersDetail(detail: unknown): ManageMembersDetail {
   const { task: _task, ...rest } = readOpenAgentsDetail(detail);
-  return rest;
+  const out: ManageMembersDetail = rest;
+  if (!detail || typeof detail !== 'object') return out;
+  const { section, routine, newRoutine } = detail as { section?: unknown; routine?: unknown; newRoutine?: unknown };
+  if (typeof section === 'string' && (MANAGE_SECTIONS as readonly string[]).includes(section)) {
+    out.section = section as ManageSection;
+    if (section === 'routines') {
+      if (typeof routine === 'string' && routine.length <= 100 && AGENT_SLUG_RE.test(routine)) out.routine = routine;
+      else if (newRoutine === true) out.newRoutine = true;
+    }
+  }
+  return out;
 }
 
 /**
@@ -110,8 +130,9 @@ export function requestOpenAgents(focus: Omit<AgentsFocus, 'nonce'>): void {
   window.dispatchEvent(new CustomEvent<OpenAgentsDetail>(OPEN_AGENTS_EVENT, { detail }));
 }
 
-/** Open "Üyeleri yönet" in the active project, on that member's profile when `slug` is given. */
-export function requestManageMembers(detail?: { slug?: string; create?: boolean; whiteboard?: string; global?: boolean }): void {
+/** Open the Team window in the active project: on that member when `slug` is given, on a
+ *  section or view with `section` (C1 of plan ai-team-alt-ekranlar). */
+export function requestManageMembers(detail?: ManageMembersDetail): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent<ManageMembersDetail>(MANAGE_MEMBERS_EVENT, { detail: readManageMembersDetail(detail ?? {}) }));
 }

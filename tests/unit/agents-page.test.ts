@@ -35,6 +35,8 @@ const CARD = 'dashboard/src/components/agents/AgentRosterCard.tsx';
 const PANEL = 'dashboard/src/components/agents/AgentProfilePanel.tsx';
 const PANEL_CSS = 'dashboard/src/components/agents/AgentProfilePanel.css';
 const DIALOG = 'dashboard/src/components/agents/AgentIdentityDialog.tsx';
+/** The dialog's fields and form rules moved here (plan ai-team-alt-ekranlar C6); its scans read both. */
+const FIELDS = 'dashboard/src/components/agents/identityFields.tsx';
 const DIALOG_CSS = 'dashboard/src/components/agents/AgentIdentityDialog.css';
 const TSX = [PAGE, CARD, PANEL, DIALOG];
 const CSS = [PAGE_CSS, PANEL_CSS, DIALOG_CSS];
@@ -188,7 +190,7 @@ describe('the profile: call settings are read from the review, read-only', () =>
     const src = code(read(PANEL));
     expect(src).toMatch(/agent\.hasCallSettings && \(/);
     expect(src).toMatch(/callSettingRows\(detail\.data\.review\)/);
-    const dialog = code(read(DIALOG));
+    const dialog = code(read(DIALOG) + '\n' + read(FIELDS));
     for (const field of ['timeoutMinutes', 'outputDir', 'outputInstructions', 'flow']) {
       expect(dialog).not.toMatch(new RegExp(`\\b${field}\\b`));
     }
@@ -238,7 +240,7 @@ describe('the identity dialog: the soul (T8)', () => {
     expect(EMPTY_IDENTITY_FORM.soul).toBe('');
     const form = formFromAgent(agent('scout', { soulExcerpt: 'Short…' }), 'You scout.', true, 'The whole soul.\n- line two');
     expect(form.soul).toBe('The whole soul.\n- line two');
-    const src = code(read(DIALOG));
+    const src = code(read(DIALOG) + '\n' + read(FIELDS));
     expect(src).toMatch(/formFromAgent\(detail\.data\.agent, detail\.data\.prompt, detail\.data\.learning, detail\.data\.soul \?\? ''\)/);
     expect(src).not.toMatch(/soulExcerpt/);
   });
@@ -271,11 +273,11 @@ describe('the identity dialog: the soul (T8)', () => {
     expect(identityFormError({ ...ok, soul: 'Be brief.\n### Tone\nDry.' })).toBeNull();
     expect(identityFormError({ ...ok, soul: 'x'.repeat(2001) })).toBe('agents.identity.soulTooLong');
     expect(identityFormError({ ...ok, soul: 'x'.repeat(2000) })).toBeNull();
-    expect(code(read(DIALOG))).toMatch(/import \{[^}]*\bsoulProblem\b[^}]*\} from '\.\.\/\.\.\/generated\/soul-templates'/);
+    expect(code(read(DIALOG) + '\n' + read(FIELDS))).toMatch(/import \{[^}]*\bsoulProblem\b[^}]*\} from '\.\.\/\.\.\/generated\/soul-templates'/);
   });
 
   it('the template row: one neutral chip per template, Undo inline, nothing about the pick sent', () => {
-    const src = code(read(DIALOG));
+    const src = code(read(DIALOG) + '\n' + read(FIELDS));
     expect(src).toMatch(/SOUL_TEMPLATES\.map\(\(tpl\) =>/);
     expect(src).toMatch(/data-soul-template=\{tpl\.id\}/);
     expect(src).toMatch(/tx\(t, `agents\.soul\.template\.\$\{tpl\.id\}`, tpl\.label\)/);
@@ -292,7 +294,7 @@ describe('the identity dialog: the soul (T8)', () => {
   });
 
   it('field order: name, job, soul, then model, effort, board', () => {
-    const src = code(read(DIALOG));
+    const src = code(read(DIALOG) + '\n' + read(FIELDS));
     const idx = ["t('agents.identity.name')", "t('agents.identity.prompt')", "t('agents.identity.soul')", "t('agents.identity.model')"].map((k) => src.indexOf(k));
     expect(idx.every((i) => i >= 0)).toBe(true);
     expect([...idx].sort((a, b) => a - b)).toEqual(idx);

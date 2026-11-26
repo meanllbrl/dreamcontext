@@ -987,3 +987,8 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
 }
+
+/* The side menu's Global team row (plan ai-team-alt-ekranlar, Decision 6a). */
+.ns-dr-ico--team { display: inline-flex; align-items: center; justify-content: center; }
+.ns-dr-ico--team svg { width: 16px; height: 16px; }
+.ns-dr-count { margin-left: auto; color: var(--color-text-tertiary); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }

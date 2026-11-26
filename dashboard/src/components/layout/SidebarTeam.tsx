@@ -6,7 +6,7 @@ import { useAgents } from '../../hooks/useAgents';
 import { identitiesOf, membersOf } from '../../hooks/useDrawerProjects';
 import { onWindowActivity, pollMs } from '../../lib/windowActivity';
 import { startPulsedPoll, type PulsedPoll } from '../../lib/pulsedPoll';
-import { requestManageMembers, requestOpenAgents } from '../../lib/openAgents';
+import { requestManageMembers } from '../../lib/openAgents';
 import { buildEkip, ekipPulseKey, memberWaitCounts, projectEkip, type EkipSummary } from '../aiteam/teamModel';
 import { useVaultSuperRecords } from '../sleepy/super/superRecordStore';
 import { fetchSuperState } from '../sleepy/super/superApi';
@@ -16,9 +16,8 @@ import { TeamSection } from './newshell/TeamSection';
 /**
  * The classic rail's Ekip row (under Chat): the same row and list as the new shell's drawer
  * (plan-r10 1d), for the ONE project this rail belongs to: its own members, then the members of
- * all projects (owner 2026-11-17: no separate Global row). Members come from `GET /agent/sessions?summary=1` `members`; the row opens in
- * place (plan r4 D5, `TeamSection`); a member click opens its stage (`requestOpenAgents({ slug })`,
- * the active instance routes it), "Üyeleri yönet" opens the modal. The switch is on the stage.
+ * all projects. Members come from `GET /agent/sessions?summary=1` `members`; the row opens the
+ * Team window (plan ai-team-alt-ekranlar, Decision 1: one rule for both shells).
  */
 export function SidebarTeam() {
   // Outside a query client (a bare render of the rail) there is nothing to read: no row, and the
@@ -74,7 +73,7 @@ function SidebarTeamRows() {
   return (
     <li className="sidebar-team">
       <TeamSection members={members} vault={vaultId} label={t('drawer.team.row')} className="sidebar-item" testid="drawer-team-row"
-        onOpen={(m) => requestOpenAgents({ slug: m.slug })} onManage={() => requestManageMembers()} onNewMember={() => requestManageMembers({ create: true })} />
+        onOpenTeam={() => requestManageMembers()} />
     </li>
   );
 }

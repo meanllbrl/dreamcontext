@@ -576,7 +576,7 @@ export interface ProjectInstanceProps {
   onDrawerIntentConsumed?: (vault: string, nonce: number) => void;
   /** New shell: "Üyeleri yönet" was asked for this project from the drawer while it was not on
    *  screen (a nonce); the modal opens once this instance is active. */
-  pendingManage?: { nonce: number; create?: boolean; global?: boolean } | null;
+  pendingManage?: (ManageMembersDetail & { nonce: number }) | null;
   onManageConsumed?: (vault: string, nonce: number) => void;
   /** Tek-kenar C2: prepared out of sight for a move to this target (laid out at full size under
    *  the project on screen, `inert`, not `hidden`); null otherwise. Never `isActive`. */
@@ -637,7 +637,8 @@ export function ProjectInstance({
   useEffect(() => {
     if (pendingManage === null || !isActive) return;
     onManageConsumed?.(vault, pendingManage.nonce);
-    openManage(pendingManage.create ? { create: true, ...(pendingManage.global ? { global: true } : {}) } : {});
+    const { nonce: _nonce, ...detail } = pendingManage;
+    openManage(detail);
   }, [pendingManage, isActive, vault, onManageConsumed, openManage]);
   const consumeLink = useCallback((nonce: number) => onLinkConsumed?.(vault, nonce), [onLinkConsumed, vault]);
   const consumeStart = useCallback((nonce: number) => onStartConsumed?.(vault, nonce), [onStartConsumed, vault]);

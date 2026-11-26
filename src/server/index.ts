@@ -104,7 +104,7 @@ import {
   handleLauncherUiGet,
   handleLauncherUiSet,
 } from './routes/launcher.js';
-import { handleBrainSettingsGet, handleBrainSettingsPut, handleRoadmapPrefsGet, handleRoadmapPrefsPut, handleLabPrefsGet, handleLabPrefsPut, handleWhiteboardPrefsGet, handleWhiteboardPrefsPut } from './routes/ui-settings.js';
+import { handleBrainSettingsGet, handleBrainSettingsPut, handleRoadmapPrefsGet, handleRoadmapPrefsPut, handleLabPrefsGet, handleLabPrefsPut, handleWhiteboardPrefsGet, handleWhiteboardPrefsPut, handleTeamDraftGet, handleTeamDraftPut } from './routes/ui-settings.js';
 import {
   handleObjectivesList,
   handleObjectivesCreate,
@@ -1010,6 +1010,8 @@ export function buildRouter(): Router {
   // per-machine, persisted for the same reason.
   router.get('/api/whiteboard-prefs', handleWhiteboardPrefsGet);
   router.put('/api/whiteboard-prefs', handleWhiteboardPrefsPut);
+  router.get('/api/team-draft', handleTeamDraftGet);
+  router.put('/api/team-draft', handleTeamDraftPut);
 
   // Roadmap computed model (progress, forecast, member tasks, warnings).
   router.get('/api/roadmap', handleRoadmapModel);

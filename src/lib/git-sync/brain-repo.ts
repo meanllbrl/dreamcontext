@@ -171,6 +171,7 @@ export const BRAIN_LOCAL_GITIGNORE_ENTRIES: readonly string[] = [
     'state/.sleepy-chat.json',
     'state/.lab-prefs.json',
     'state/.whiteboard-prefs.json',
+    'state/.team-draft.json',
     // The Super Agent's hand-over state: this machine's live sessions, layout and queue.
     'state/.super-agent.json',
     // Its atomic-write temp files (a crash leaves one behind with the whole record in it) and a
@@ -276,6 +277,7 @@ export const FULL_REPO_LOCAL_GITIGNORE_ENTRIES = [
   '_dream_context/state/.sleepy-chat.json',
   '_dream_context/state/.lab-prefs.json',
   '_dream_context/state/.whiteboard-prefs.json',
+  '_dream_context/state/.team-draft.json',
   '_dream_context/state/.super-agent.json',
   '_dream_context/state/.super-agent.json.*',
   // Covers the member Super records too (`state/.super/members/`, plan-r10 1).

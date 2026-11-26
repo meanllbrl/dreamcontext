@@ -171,3 +171,10 @@ export const handleLabPrefsPut = labPrefsHandlers.put;
 const whiteboardPrefsHandlers = makeSettingsHandlers('state/.whiteboard-prefs.json', 'whiteboard-prefs');
 export const handleWhiteboardPrefsGet = whiteboardPrefsHandlers.get;
 export const handleWhiteboardPrefsPut = whiteboardPrefsHandlers.put;
+
+// ─── Team window draft (per-machine) ─────────────────────────────────────────
+// The one unsaved edit of the Team window (teamDrafts.ts): kept on this Mac so a
+// relaunch on a new loopback port (empty localStorage) still brings it back.
+const teamDraftHandlers = makeSettingsHandlers('state/.team-draft.json', 'team-draft');
+export const handleTeamDraftGet = teamDraftHandlers.get;
+export const handleTeamDraftPut = teamDraftHandlers.put;

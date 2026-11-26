@@ -76,6 +76,7 @@ describe('the wave 4 fallback strings now have keys', () => {
   it('the English is the text the call site already falls back to', () => {
     const sites = [
       'dashboard/src/components/agents/AgentIdentityDialog.tsx',
+      'dashboard/src/components/agents/identityFields.tsx',
       'dashboard/src/components/agents/AgentProfilePanel.tsx',
       'dashboard/src/components/agents/AutomationDialog.tsx',
       'dashboard/src/pages/AiTeamPage.tsx',
@@ -102,6 +103,7 @@ describe('the wave 4 fallback strings now have keys', () => {
   it('no agent, automation or task call site still reads a key the strings file lacks', () => {
     const files = [
       'dashboard/src/components/agents/AgentIdentityDialog.tsx',
+      'dashboard/src/components/agents/identityFields.tsx',
       'dashboard/src/components/agents/AgentProfilePanel.tsx',
       'dashboard/src/components/agents/AutomationDialog.tsx',
       'dashboard/src/components/tasks/AssignToAgentComposer.tsx',
