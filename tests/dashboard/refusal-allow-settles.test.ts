@@ -11,6 +11,7 @@
  * Fictional commands (synthetic-fixtures pattern).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createElement } from '../../dashboard/node_modules/react/index.js';
 import { renderToStaticMarkup } from '../../dashboard/node_modules/react-dom/server.node.js';
 
@@ -21,7 +22,7 @@ vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
 vi.mock('../../dashboard/src/context/VaultContext.js', () => ({ useApi: () => ({}), useVaultId: () => ({ vault: 'acme' }) }));
 
 const { SessionRefusalCards } = await import('../../dashboard/src/components/sleepy/chat/RefusalCard.js');
-const { _resetOwnerItems, allowedLineKey, answerStateAfter, publishSessionGrantItems } = await import('../../dashboard/src/components/sleepy/super/ownerAnswer.js');
+const { ALLOWED_WAITING_MARK, _resetOwnerItems, allowedLineKey, answerStateAfter, publishSessionGrantItems } = await import('../../dashboard/src/components/sleepy/super/ownerAnswer.js');
 type SuperQueueItem = import('../../dashboard/src/lib/superTypes.js').SuperQueueItem;
 
 const SCRIPT = 'bash /tmp/acme/_dream_context/tmp/super/staging_env.sh';
@@ -65,6 +66,11 @@ describe("Allow on a job's refusal card never freezes it", () => {
     expect(answerStateAfter({ ok: true, outcome: 'allowed' })).toEqual({ busy: false, fallback: false, note: 'owner.answer.allowedRunning' });
     expect(answerStateAfter({ ok: true, outcome: 'allowed_waiting' }).note).toBe('owner.answer.allowedWaiting');
     expect(answerStateAfter({ ok: false, error: 'failed', message: '', openInstead: false }).note).toBe('owner.answer.failed');
+  });
+
+  it("the card's waiting mark is the server's own words (inbox.ts ALLOWED_WAITING_TEXT)", () => {
+    const inbox = readFileSync(new URL('../../src/lib/super/inbox.ts', import.meta.url), 'utf-8');
+    expect(inbox).toContain(`export const ALLOWED_WAITING_TEXT = '${ALLOWED_WAITING_MARK}';`);
   });
 
   it('a closed item leaves the chat', () => {

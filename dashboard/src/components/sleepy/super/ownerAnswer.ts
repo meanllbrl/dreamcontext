@@ -80,7 +80,7 @@ export function allowedWaiting(item: Pick<SuperQueueItem, 'allowed' | 'state'>):
 
 /** The server's mark on an allowed call kept for a chat that is not running (inbox.ts
  *  `ALLOWED_WAITING_TEXT`, the start of the item's line). */
-const ALLOWED_WAITING_MARK = 'Allowed, runs when its chat is open';
+export const ALLOWED_WAITING_MARK = 'Allowed, runs when its chat is open';
 
 /** The line an allowed item shows: waiting for its chat, or running now (its chat had the turn). */
 export function allowedLineKey(item: Pick<SuperQueueItem, 'ownerText'>): string {
