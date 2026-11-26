@@ -705,7 +705,7 @@ export function childFacts(root: string, worktree: string | undefined, lane: 'fa
     boardLine = boardFactLine(card);
   } catch { block = null; }
   const laneLine = lane === 'fast'
-    ? 'Lane: fast (a look or copy change; `dreamcontext builder lane` confirms it from the diff, money never takes it).'
+    ? 'Lane: fast (a look or copy change; `dreamcontext builder lane` confirms it from the diff, money never takes it). If it refuses a browser or verify step, ask your Super for the full lane (it runs `super update <you> --full`); never send the owner a run card for it.'
     : lane === 'full' ? 'Lane: full (the owner asked for full verification).' : null;
   const parts = [block, boardLine, laneLine].filter((x): x is string => !!x);
   return parts.length ? `${parts.join('\n\n')}\n\n` : '';

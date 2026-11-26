@@ -58,6 +58,13 @@ export function promptHash(prompt: string): string {
 
 /** The job in `b`, or why it is refused. The task FILE is checked by the route (it needs the
  *  vault); here only its slug. */
+/**
+ * A brief that asks for what the fast lane refuses: before/after shots, a /verify run, a scripted
+ * browser, a recording. The fast lane takes ONE screenshot; a child told to do more would be
+ * refused and, out of options, hand the owner a run card. So such a job starts in the full lane.
+ */
+export const FAST_BROWSER_ASK = /before\s*(?:\/|and|&|-|vs\.?)\s*after|önce\s*(?:\/|ve|-)?\s*sonra|\/verify\b|\bplaywright\b|\bpuppeteer\b|scripts\/verify|\bscreen\s*recording\b|\bvideo\b|ekran\s*kaydı|\bshots?\s+(?:walk|compare)\b/i;
+
 export function parseJob(b: Record<string, unknown>): { job: Job } | { error: string } {
   const prompt = typeof b.prompt === 'string' ? b.prompt : '';
   if (!prompt.trim()) return { error: '--prompt is required' };
@@ -83,6 +90,8 @@ export function parseJob(b: Record<string, unknown>): { job: Job } | { error: st
   const laneIntent = str(b.laneIntent);
   if (laneIntent && laneIntent !== 'fast' && laneIntent !== 'full') return { error: 'laneIntent must be fast or full' };
   if (laneIntent && !worktree) return { error: '--fast and --full need --worktree: the lane lives in the worktree' };
+  const upgraded = laneIntent === 'fast' && FAST_BROWSER_ASK.test(prompt);
+  const lane = upgraded ? 'full' : laneIntent;
   const brief = oneLine(str(b.brief) ?? '').slice(0, MAX_BRIEF);
   const title = (brief || firstLine(prompt, 60)).slice(0, MAX_TITLE);
   return {
@@ -93,7 +102,7 @@ export function parseJob(b: Record<string, unknown>): { job: Job } | { error: st
       ...(task ? { task } : {}),
       ...(mcp.names.length ? { mcp: mcp.names } : {}),
       ...(tool === 'codex' || tool === 'antigravity' ? { tool } : {}),
-      ...(laneIntent === 'fast' || laneIntent === 'full' ? { laneIntent } : {}),
+      ...(lane === 'fast' || lane === 'full' ? { laneIntent: lane } : {}),
     },
   };
 }
