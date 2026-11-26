@@ -391,16 +391,13 @@ video.chat-msg-user-media-el { cursor: default; }
   position: relative;
 }
 .chat-msg-assistant-body {
-  /* Hugs its content and grows to the transcript's measure — a one-line answer (or an
-     interrupted half-sentence) reads as a note, not as an empty full-width slab. */
-  align-self: flex-start;
-  width: fit-content;
+  /* Plain text on the chat floor, no box (owner 2026-11-26, the Claude / ChatGPT / Claude Code
+     convention: only the user's message sits in a bubble). Flows in the reading column; the
+     vertical padding is what keeps two consecutive answers apart now the box no longer does. */
+  align-self: stretch;
+  width: 100%;
   max-width: 100%;
-  padding: var(--space-5) var(--space-6);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-border);
-  box-shadow: var(--shadow-sm);
+  padding: var(--space-3) 0;
   color: var(--color-text);
 }
 /* ── The sentence the Assistant is SAYING ────────────────────────────────────────────────
@@ -438,9 +435,16 @@ video.chat-msg-user-media-el { cursor: default; }
   overflow: visible;
 }
 .chat-msg-assistant-body .md-preview .markdown-body {
-  font-size: var(--chat-text, var(--font-size-base));
-  line-height: var(--chat-line-height, 1.75);
+  /* Reading measure of Claude.ai / Claude Code on a boxless answer (owner 2026-11-26, "daha
+     okunabilir"): 16px body, 1.65 leading, a clear paragraph gap, full-contrast text. */
+  font-size: var(--answer-text, var(--chat-text, var(--font-size-base)));
+  line-height: var(--answer-lh, var(--chat-line-height, 1.5));
+  color: var(--color-text);
 }
+.chat-msg-assistant-body .md-preview .markdown-body :is(strong, b) { font-weight: var(--font-weight-semibold, 600); }
+.chat-msg-assistant-body .md-preview .markdown-body :is(ul, ol) { padding-left: var(--answer-list-indent, 1.4em); }
+.chat-msg-assistant-body .md-preview .markdown-body :is(h1, h2, h3, h4) { line-height: 1.3; margin: var(--space-5) 0 var(--space-2); }
+.chat-msg-assistant-body .md-preview .markdown-body > :first-child { margin-top: 0; }
 /* Blocks stand apart at the transcript's own block gap — see --chat-block-gap. (MarkdownPreview's
    own rules are `.md-preview .markdown-body p`, i.e. exactly as specific as a two-class chat
    selector, so every override here carries `.md-preview` too and wins on specificity instead of
@@ -448,7 +452,7 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-msg-assistant-body .md-preview .markdown-body p,
 .chat-msg-assistant-body .md-preview .markdown-body ul,
 .chat-msg-assistant-body .md-preview .markdown-body ol {
-  margin-bottom: var(--chat-block-gap, var(--space-4));
+  margin-bottom: var(--answer-gap, var(--chat-block-gap, var(--space-3)));
 }
 /* ...but the LAST block ends at the card's padding. The rule above out-specifies
    MarkdownPreview's own `> :last-child { margin-bottom: 0 }` (0,3,1 over 0,3,0), so every answer
@@ -471,6 +475,7 @@ video.chat-msg-user-media-el { cursor: default; }
   line-height: var(--chat-line-height, 1.75);
   margin-bottom: var(--space-2);
 }
+.chat-msg-assistant-body .md-preview .markdown-body li { line-height: var(--answer-lh, var(--chat-line-height, 1.5)); }
 /* A fenced block inside a chat answer is a self-contained card (language bar + Copy),
    so it gets a real surface instead of MarkdownPreview's inline-doc treatment. */
 .chat-msg-assistant-body .md-preview .markdown-body pre {
@@ -2486,3 +2491,12 @@ video.chat-msg-user-media-el { cursor: default; }
    and nothing to press. */
 .chat-cmp-hl-img.is-sent[data-state='gone'] { cursor: default; opacity: 0.62; }
 .chat-cmp-hl-img.is-sent[data-state='gone']:hover { background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+
+/* The boxless 16px reading measure belongs to the chat transcript only (reviewer 2026-11-26):
+   AI Team reports and other surfaces that reuse the answer body keep their own compact size. */
+.chat-scroll {
+  --answer-text: calc(16px * var(--zoom, 1));
+  --answer-lh: 1.65;
+  --answer-gap: var(--space-4);
+  --answer-list-indent: 1.6em;
+}

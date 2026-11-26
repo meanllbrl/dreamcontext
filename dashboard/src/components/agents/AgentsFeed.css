@@ -1265,7 +1265,7 @@ div.agent-msg-file--board:hover { border-color: var(--color-border); background:
 .agent-thread-answer .chat-msg-assistant-body {
   width: 100%;
   margin-top: var(--space-2);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3) 0;
 }
 
 .agent-thread-answer-file {
