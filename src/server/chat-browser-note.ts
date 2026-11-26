@@ -6,15 +6,16 @@
  * A resumed session keeps the system prompt of its first spawn and ignores a new append file
  * (chat-mode-drift.ts has the measurement; pattern `surface-briefing-pattern`). So which browser
  * a session has rides the next owner message as a server-written block, exactly like the Super's
- * tools block: `<dc-browser variant=has|off>`. The server reads which variant the transcript last
+ * tools block: `<dc-browser variant=has|temp|off>`. The server reads which variant the transcript last
  * held (only from a block it wrote itself, at the start of a text block of a `user` message,
  * never from conversation text and never from a compaction summary) and owes the note whenever
  * the variant this spawn CARRIES differs: a first spawn, a respawn after the switch, a conversation
- * reopened after `on` or `off`, a compaction that dropped it.
+ * reopened after `on` or `off`, a compaction or a `/clear` that dropped it.
  *
  * ── The variant is what the spawn carries, never the switch alone (D9) ───────────────────
- *  - `has`: the spawn carries a `playwright` server on its identity's profile (the project's own
- *    server, ON or OFF, or the built-in with the switch ON).
+ *  - `has`: the spawn carries a `playwright` server on its identity's profile (the switch ON:
+ *    the project's own server, or the built-in where it has none).
+ *  - `temp`: the project's own server, the switch OFF: today's per-folder browser, logins not kept.
  *  - `off`: an identity, no Playwright server in the project, the switch OFF.
  *  - `none`: no identity, or a browser the owner set up himself (attached, or a name he took):
  *    no note at all.
@@ -23,16 +24,22 @@
  * Called before an owner frame reaches an idle process and at an idle turn end, the only two
  * moments a frame enters a process. `respawn` is owed only when the `playwright` server this
  * process carries no longer matches what D4 would give it now: a change in the resolution, or,
- * under `none`, in the switch. A switch flipped under `found` changes nothing the process carries.
+ * under `none` or `found`, in the switch (it decides the profile, or whether there is a browser).
+ *
+ * ── The commands it names ──────────────────────────────────────────────────────────────
+ * The model runs `dreamcontext browser login|on …` itself: from a chat it opens nothing and
+ * prints the `run` card to send, built by `browserVerbCommand` (every word quoted, the project
+ * named by its root, so a card pressed in a child's worktree reaches this browser). The note
+ * names the project root the same way, so even a hand-written card does.
  */
-import type { BrowserIdentity } from '../lib/browser-profiles.js';
+import { browserVerbCommand, type BrowserIdentity } from '../lib/browser-profiles.js';
 import type { BrowserVariant, ResolvedPlaywright } from '../lib/browser-override.js';
 
 /** The variant a note carries. `none` is never written. */
 export type NotedVariant = Exclude<BrowserVariant, 'none'>;
 
 const BLOCK_HEAD = '<dc-browser variant=';
-const BLOCK_RE = /^<dc-browser variant=(has|off)>/;
+const BLOCK_RE = /^<dc-browser variant=(has|temp|off)>/;
 
 /** A spawn's or the present moment's browser state, as `browserPlan` returns it. */
 export interface BrowserState {
@@ -69,24 +76,39 @@ function names(identity: BrowserIdentity): { whose: string; arg: string } {
     : { whose: "this project's own", arg: '--project' };
 }
 
-/** The note for a variant. `none` has none. */
-export function browserNote(variant: BrowserVariant, identity: BrowserIdentity | null): string | null {
+/** How the model gets the card: it runs the command, which prints the card to send as is. */
+const CARD_HOW = 'Run it yourself with the address in single quotes: from a chat it opens nothing and prints the `run` card to send; send that card exactly as printed.';
+
+/** The note for a variant. `none` has none. `projectRoot` is the project the chat runs in. */
+export function browserNote(variant: BrowserVariant, identity: BrowserIdentity | null, projectRoot: string): string | null {
   if (variant === 'none' || !identity) return null;
-  const { whose, arg } = names(identity);
+  const { whose } = names(identity);
+  const login = `\`${browserVerbCommand('login', identity, projectRoot, { placeholder: "'<url>'" })}\``;
+  const loginLine = `- A site asks you to log in: never type or ask for the owner's password. Close your browser first (\`browser_close\`), then ${login}. ${CARD_HOW} He logs in in a Chrome window and closes it; the card's report is your signal to go on, logged in.`;
   if (variant === 'has') {
     return [
       `${BLOCK_HEAD}has>`,
       `Browser (this replaces any earlier browser note): your \`playwright\` tools drive ${whose} browser.`,
       'It runs hidden on this Mac, the owner watches it live in the chat, and its logins are kept between sessions.',
-      `- A site asks you to log in: never type or ask for the owner's password. Close your browser first (\`browser_close\`), then send a \`run\` card with \`dreamcontext browser login ${arg} <url>\`; he logs in in a Chrome window and closes it, and the card's report is your signal to go on, logged in.`,
-      '- "Browser is already in use": another session of this same browser has it open. Wait a minute and try again.',
+      loginLine,
+      '- It is one browser for every session of yours: close it (`browser_close`) as soon as a step no longer needs it.',
+      '- "Browser is already in use": another session of yours has it open. It is free once that session closes it, or 10 minutes after its last use; do other work meanwhile and try again, never a second browser.',
       '</dc-browser>',
     ].join('\n');
   }
+  if (variant === 'temp') {
+    return [
+      `${BLOCK_HEAD}temp>`,
+      "Browser (this replaces any earlier browser note): your `playwright` tools drive this project's Playwright browser. It runs hidden on this Mac and the owner watches it live in the chat, but its logins are not kept for you.",
+      loginLine.replace('logged in.', `logged in, in ${whose} browser, which keeps the login.`),
+      '</dc-browser>',
+    ].join('\n');
+  }
+  const on = `\`${browserVerbCommand('on', identity, projectRoot)}\``;
   return [
     `${BLOCK_HEAD}off>`,
     'Browser (this replaces any earlier browser note): you have no browser here.',
-    `When the work needs one, ask the owner with a \`run\` card: \`dreamcontext browser login ${arg} <url>\` (turns your browser on and opens <url> for him to log in), or \`dreamcontext browser on ${arg}\` for sites that need no login. When the card's report arrives this chat has the browser.`,
+    `When the work needs one, ask the owner for one: ${login} (turns your browser on and opens the address for him to log in), or ${on} for sites that need no login. ${CARD_HOW} When the card's report arrives this chat has the browser.`,
     "Never ask to use the owner's own browser or its debugging port.",
     '</dc-browser>',
   ].join('\n');
@@ -98,6 +120,7 @@ export function browserNote(variant: BrowserVariant, identity: BrowserIdentity |
  */
 export function reconcileBrowser(o: {
   identity: BrowserIdentity | null;
+  projectRoot: string;
   spawned: BrowserState;
   now: BrowserState | null;
   variant: BrowserVariant;
@@ -105,9 +128,12 @@ export function reconcileBrowser(o: {
 }): { respawn: boolean; note: string | null } {
   if (!o.identity) return { respawn: false, note: null };
   const now = o.now;
-  const respawn = !!now && (now.resolution !== o.spawned.resolution || (now.resolution === 'none' && now.on !== o.spawned.on));
+  // The switch decides the browser under `none` (whether there is one) and under `found` (whose
+  // profile), unless the owner's own definition chose the profile (`variant` none): then nothing.
+  const switchMatters = !!now && (now.resolution === 'none' || (now.resolution === 'found' && o.variant !== 'none'));
+  const respawn = !!now && (now.resolution !== o.spawned.resolution || (switchMatters && now.on !== o.spawned.on));
   // A process about to be replaced owes no note: its successor tells what it carries.
   if (respawn) return { respawn, note: null };
-  const note = o.variant !== 'none' && o.held !== o.variant ? browserNote(o.variant, o.identity) : null;
+  const note = o.variant !== 'none' && o.held !== o.variant ? browserNote(o.variant, o.identity, o.projectRoot) : null;
   return { respawn, note };
 }

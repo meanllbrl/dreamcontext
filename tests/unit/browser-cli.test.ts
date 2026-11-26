@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChildProcess } from 'node:child_process';
+import { spawnSync, type ChildProcess } from 'node:child_process';
 import {
   LOGIN_FLAGS, isHeadlessChromeOf, loginArgv, parseLoginUrl, runCardFor, runList, runLogin, runOff, runOn, systemChrome,
   type BrowserCliDeps,
@@ -109,7 +109,7 @@ describe('the login window (AC4, G5)', () => {
       const code = await runLogin('ayse', 'https://example.com', opts(), deps({ env: { ...env, DREAMCONTEXT_CHROMIUM: process.execPath } }));
       expect(code).toBe(1);
       const card = JSON.parse(out.join('\n').split('\n')[1]);
-      expect(card).toMatchObject({ type: 'run', command: 'dreamcontext browser login ayse https://example.com/' });
+      expect(card).toMatchObject({ type: 'run', command: `dreamcontext browser login ayse --project-root ${project} https://example.com/` });
     }
     expect(launched).toEqual([]);
     expect(existsSync(profileDir(AYSE, project, home))).toBe(false);
@@ -219,9 +219,34 @@ describe('on, off and list (AC5, G2)', () => {
     expect(out.find((l) => l.startsWith('(project)'))).toMatch(/\(project\)\s+on\s/);
   });
 
-  it('runCardFor builds a one-line run card', () => {
-    expect(JSON.parse(runCardFor('on', '--project').split('\n')[1])).toMatchObject({ type: 'run', id: 'browser-on-project', command: 'dreamcontext browser on --project' });
+  it('runCardFor builds a one-line run card that names the project by its root', () => {
+    expect(JSON.parse(runCardFor('on', { kind: 'project' }, project).split('\n')[1]))
+      .toMatchObject({ type: 'run', id: 'browser-on-project', command: `dreamcontext browser on --project --project-root ${project}` });
+    expect(JSON.parse(runCardFor('off', AYSE, project).split('\n')[1])).toMatchObject({ id: 'browser-off-ayse' });
   });
+
+  it('a relative --project-root is resolved against the folder the verb runs in', () => {
+    const agent = deps({ env: { CLAUDE_CODE_SESSION_ID: 'x' }, cwd: () => join(project, '_dream_context') });
+    expect(runOn('ayse', { projectRoot: '..' }, agent)).toBe(1);
+    const card = JSON.parse(out.join('\n').split('\n')[1]);
+    expect(card.command).toBe(`dreamcontext browser on ayse --project-root ${project}`);
+  });
+
+  // The card runs through a shell: a login address with `?`, `&`, `;`, `$(…)`, quotes or spaces
+  // must reach the CLI as ONE word, run nothing, and glob nothing (zsh errors on an unmatched `?`).
+  for (const shell of ['/bin/zsh', '/bin/bash']) {
+    it(`${shell}: every word of the login card reaches the CLI as itself`, () => {
+      if (!existsSync(shell)) return;
+      const href = "https://example.com/a?b=1&c=$(touch pwned);d='x' y`id`#z";
+      const root = join(project, "it's a dir");
+      mkdirSync(root);
+      const card = JSON.parse(runCardFor('login', AYSE, root, href).split('\n')[1]);
+      const r = spawnSync(shell, ['-c', card.command.replace(/^dreamcontext /, "printf '%s\\n' ")], { cwd: project, encoding: 'utf8' });
+      expect(r.status).toBe(0);
+      expect(r.stdout.split('\n').slice(0, -1)).toEqual(['browser', 'login', 'ayse', '--project-root', root, href]);
+      expect(existsSync(join(project, 'pwned'))).toBe(false);
+    });
+  }
 });
 
 describe("a run card's shell (AC4)", () => {

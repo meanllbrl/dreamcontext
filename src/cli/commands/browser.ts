@@ -1,12 +1,12 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Command } from 'commander';
 import { resolveContextRoot } from '../../lib/context-path.js';
 import { browserPlan } from '../../lib/browser-override.js';
 import {
-  ensureProfile, existingProfile, heldBy, identityOfMember, listProfiles, removeProfile, setOn, whoArg,
+  browserVerbCommand, ensureProfile, existingProfile, heldBy, identityOfMember, listProfiles, removeProfile, setOn, whoArg,
   type BrowserIdentity,
 } from '../../lib/browser-profiles.js';
 import { globalAgentExists, hasProjectMember } from '../../lib/agents/scope.js';
@@ -93,13 +93,16 @@ export function systemChrome(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, 
   return candidates.find((p) => exists(p)) ?? null;
 }
 
-/** The `run` card an agent sends instead of running an owner verb itself. */
-export function runCardFor(verb: 'on' | 'off' | 'login', who: string, url?: string): string {
-  const command = ['dreamcontext', 'browser', verb, who, ...(verb === 'login' && url ? [url] : [])].join(' ');
+/**
+ * The `run` card an agent sends instead of running an owner verb itself. Its command is
+ * `browserVerbCommand`'s: every word shell-quoted, the project named by its root.
+ */
+export function runCardFor(verb: 'on' | 'off' | 'login', identity: BrowserIdentity, projectRoot: string, url?: string): string {
+  const command = browserVerbCommand(verb, identity, projectRoot, url ? { href: url } : undefined);
   const why = verb === 'login' ? 'it opens a Chrome window on this browser for you to log in; close the window when you are done'
     : verb === 'on' ? 'it gives this browser to the chat (and to its approved routines)'
       : 'it deletes this browser and every login in it';
-  const id = `browser-${verb}-${who.replace(/[^a-z0-9-]/g, '').replace(/^-+/, '') || 'project'}`;
+  const id = `browser-${verb}-${identity.kind === 'member' ? identity.slug : 'project'}`;
   return ['```dream-view', JSON.stringify({ type: 'run', id, command, why }), '```'].join('\n');
 }
 
@@ -107,7 +110,7 @@ interface WhoOpts { project?: boolean; projectRoot?: string }
 
 /** The project root the verb works on: `--project-root`, else the brain above the current folder. */
 function projectRootOf(opts: WhoOpts, deps: BrowserCliDeps): string | null {
-  if (opts.projectRoot) return opts.projectRoot;
+  if (opts.projectRoot) return resolve(deps.cwd(), opts.projectRoot);
   const ctx = resolveContextRoot(deps.cwd());
   return ctx ? dirname(ctx) : null;
 }
@@ -131,10 +134,10 @@ function identityOf(who: string | undefined, opts: WhoOpts, projectRoot: string,
   return `no member "${who}" in this project`;
 }
 
-function refuseInAgent(verb: 'on' | 'off' | 'login', who: string, url: string | undefined, deps: BrowserCliDeps): boolean {
+function refuseInAgent(verb: 'on' | 'off' | 'login', identity: BrowserIdentity, projectRoot: string, url: string | undefined, deps: BrowserCliDeps): boolean {
   if (!inAgentSession(deps.env)) return false;
-  deps.printErr(`browser ${verb} is the owner's: it is not run from an agent session. Send him this card instead:`);
-  deps.print(runCardFor(verb, who, url));
+  deps.printErr(`browser ${verb} is the owner's: it is not run from an agent session. Send him this card, exactly as printed:`);
+  deps.print(runCardFor(verb, identity, projectRoot, url));
   return true;
 }
 
@@ -167,10 +170,10 @@ export function runOn(who: string | undefined, opts: WhoOpts, deps: BrowserCliDe
   if (!root) { deps.printErr('No dreamcontext project here (use --project-root).'); return BROWSER_USAGE_EXIT; }
   const id = identityOf(who, opts, root, deps);
   if (typeof id === 'string') { deps.printErr(id); return BROWSER_USAGE_EXIT; }
-  if (refuseInAgent('on', whoArg(id), undefined, deps)) return 1;
+  if (refuseInAgent('on', id, root, undefined, deps)) return 1;
   if (!setOn(id, root, true, deps.home)) { deps.printErr('The browser folder could not be made (it must be a plain folder under ~/.dreamcontext/browsers).'); return 1; }
   const plan = browserPlan(id, root, deps.home);
-  deps.print(`${whoArg(id)}: browser on.${plan.resolution === 'none' ? '' : ' (This project already has its own Playwright server; the switch changes nothing there.)'}`);
+  deps.print(`${whoArg(id)}: browser on.${plan.resolution === 'found' ? ' This project has its own Playwright server: its chats now keep their logins in this browser.' : ''}`);
   return 0;
 }
 
@@ -179,7 +182,7 @@ export function runOff(who: string | undefined, opts: WhoOpts, deps: BrowserCliD
   if (!root) { deps.printErr('No dreamcontext project here (use --project-root).'); return BROWSER_USAGE_EXIT; }
   const id = identityOf(who, opts, root, deps, true);
   if (typeof id === 'string') { deps.printErr(id); return BROWSER_USAGE_EXIT; }
-  if (refuseInAgent('off', whoArg(id), undefined, deps)) return 1;
+  if (refuseInAgent('off', id, root, undefined, deps)) return 1;
   const r = removeProfile(id, root, deps.home);
   if (!r.ok) { deps.printErr(`Not removed: ${r.reason}. Close it and try again.`); return 1; }
   deps.print(r.existed ? `${whoArg(id)}: browser removed, with its logins.` : `${whoArg(id)}: had no browser.`);
@@ -239,7 +242,7 @@ export async function runLogin(who: string | undefined, url: string | undefined,
   if (typeof id === 'string') { deps.printErr(id); return BROWSER_USAGE_EXIT; }
   const parsed = url === undefined ? null : parseLoginUrl(url);
   if (url !== undefined && !parsed) { deps.printErr('Only an http or https address can be opened.'); return BROWSER_USAGE_EXIT; }
-  if (refuseInAgent('login', whoArg(id), parsed?.href, deps)) return 1;
+  if (refuseInAgent('login', id, root, parsed?.href, deps)) return 1;
 
   // A Playwright server the owner set up himself (his own browser or profile) is not this browser.
   // `browserPlan` reads his definition AND his own config file, as the spawn does.

@@ -66,6 +66,8 @@ export interface CdpSocket {
 /** Chrome is launched by the first browser call; give it this long to answer. */
 const ATTACH_WINDOW_MS = 30_000;
 const POLL_MS = 400;
+/** How long the marker check waits for `SystemInfo.getInfo` before it leaves the browser dark (G3 d). */
+const INFO_TIMEOUT_MS = 5000;
 /** At most this often to the pane (~6 fps). Frames in between are replaced, never queued. */
 const MIN_FRAME_GAP_MS = 160;
 /** How often the shown page's title and address are asked for while it paints. */
@@ -357,7 +359,13 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       sock.on('close', () => { if (socket === sock) reset(true); });
       sock.on('error', () => { if (socket === sock) { sock.close(); reset(true); } });
       // Is this OUR browser? Asked before anything is watched, on every attach (G3 d).
-      const info = await call('SystemInfo.getInfo');
+      // A Chrome that never answers stays dark and frees the attach, so the next call retries.
+      let infoTimeout: ReturnType<typeof setTimeout> | undefined;
+      const info = await Promise.race([
+        call('SystemInfo.getInfo'),
+        new Promise<null>((r) => { infoTimeout = setTimeout(() => r(null), INFO_TIMEOUT_MS); infoTimeout.unref?.(); }),
+      ]);
+      clearTimeout(infoTimeout);
       if (socket !== sock) return;
       if (!carriesMarker(info?.commandLine, opts.marker)) {
         // Dark, silently: never a frame, never a "closed" (nothing was shown).

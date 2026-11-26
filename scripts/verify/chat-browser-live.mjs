@@ -328,6 +328,13 @@ async function main() {
     ok('a second message to the same process', await until(async () => (await paneText()).includes('ANSWER:HELLO3')));
     ok('…carries no note again', msgOf('HELLO3').length === 1 && msgOf('HELLO3')[0].pid === s2?.pid && noteOf(msgOf('HELLO3')[0]) === null,
       JSON.stringify(msgOf('HELLO3')));
+    // A `/clear` empties the conversation the note lived in: the next message owes it again.
+    await send('/clear');
+    ok('the owner clears the conversation', await until(async () => msgOf('/clear').length === 1), JSON.stringify(messages().map((m) => m.texts[0])));
+    await send('HELLO4');
+    ok('…and the next message is answered', await until(async () => (await paneText()).includes('ANSWER:HELLO4')));
+    ok('…carrying the has note again', msgOf('HELLO4').length === 1 && msgOf('HELLO4')[0].pid === s2?.pid && noteOf(msgOf('HELLO4')[0]) === 'has',
+      JSON.stringify(msgOf('HELLO4')));
 
     console.log('── the spawn');
     // The project now declares its own (headed) Playwright: the next frame goes to a successor

@@ -40,10 +40,14 @@ import { readScope } from './mcp-store.js';
  * alone: the owner chose a visible browser on purpose.
  *
  * ── Whose browser (plan uye-kendi-tarayicisi) ─────────────────────────────────────────────
- * A spawn with an identity (a member, or the project) runs on that identity's own profile
- * (`browser-profiles.ts`), named in the config as `browser.userDataDir`, and closes its browser
- * after ten idle minutes. Where the project has no Playwright server at all, an identity whose
- * switch is ON gets the canonical one, named `playwright`. Every override with a port carries a
+ * A spawn with an identity (a member, or the project) whose switch is ON runs on that identity's
+ * own profile (`browser-profiles.ts`), named in the config as `browser.userDataDir`, and closes
+ * its browser after ten idle minutes. Where the project has no Playwright server at all, such an
+ * identity gets the canonical one, named `playwright`. An identity that is OFF in a project with
+ * its own server keeps exactly today's browser (Playwright's own per-folder profile): one Chrome
+ * profile admits one process, so a profile every session of the project shared would make two
+ * parallel children fight over it. Only a browser the owner logged into (`login` turns it ON) is
+ * worth that, and it is said to the model (the `has` note) with how to share it. Every override with a port carries a
  * per-spawn `--dc-spawn=<id>` switch, which the mirror reads back before it shows anything.
  */
 
@@ -99,8 +103,12 @@ export const BROWSER_IDLE_MS = 10 * 60 * 1000;
 /** Flags by which the owner chose a browser or a profile himself: kept, and never given ours. */
 const OWNER_PROFILE_FLAGS = ['--user-data-dir', '--isolated', '--storage-state', '--browser', '--executable-path'];
 
-/** What a session is told about its browser (D9): `has` / `off` / `none` (no note). */
-export type BrowserVariant = 'has' | 'off' | 'none';
+/**
+ * What a session is told about its browser (D9): `has` (its own, logins kept), `temp` (the
+ * project's Playwright on today's per-folder profile: a browser, logins not kept), `off` (no
+ * browser), `none` (no note).
+ */
+export type BrowserVariant = 'has' | 'temp' | 'off' | 'none';
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -206,7 +214,7 @@ export function browserPlan(identity: BrowserIdentity | null, projectRoot: strin
   const r = resolvePlaywright(projectRoot, home);
   const on = identity ? isOn(identity, projectRoot, home) : false;
   if (!identity) return { resolution: r.kind, on, variant: 'none' };
-  if (r.kind === 'found') return { resolution: r.kind, on, variant: ownerChoseProfile(r.server, ownConfigOf(r.server)) ? 'none' : 'has' };
+  if (r.kind === 'found') return { resolution: r.kind, on, variant: ownerChoseProfile(r.server, ownConfigOf(r.server)) ? 'none' : on ? 'has' : 'temp' };
   if (r.kind === 'none') return { resolution: r.kind, on, variant: on ? 'has' : 'off' };
   return { resolution: r.kind, on, variant: 'none' };
 }
@@ -328,10 +336,12 @@ export function prepareBrowserOverride(
 ): BrowserOverride | null {
   const identity = opts.identity ?? null;
   const resolved = resolvePlaywright(projectRoot, home);
+  // Only a switched-ON identity has a profile of its own; OFF keeps today's browser (header).
+  const on = !!identity && isOn(identity, projectRoot, home);
   let found: PlaywrightServer;
   if (resolved.kind === 'found') found = resolved.server;
   // The built-in only on `none`, only for an identity whose switch is ON (D4).
-  else if (resolved.kind === 'none' && identity && isOn(identity, projectRoot, home)) found = builtinServer();
+  else if (resolved.kind === 'none' && on) found = builtinServer();
   else return null;
 
   const wantsPort = opts.port !== false;
@@ -342,7 +352,7 @@ export function prepareBrowserOverride(
   const base = ownConfigOf(found);
   // The identity's own profile, unless the owner's definition already chose one (AC6). A G1
   // refusal leaves the session on what it had before: never a fallback path.
-  const profile = identity && !ownerChoseProfile(found, base) ? ensureProfile(identity, projectRoot, home) : null;
+  const profile = identity && on && !ownerChoseProfile(found, base) ? ensureProfile(identity, projectRoot, home) : null;
   // The built-in with no profile of its own would put the identity on Playwright's shared folder.
   if (!profile && resolved.kind === 'none') return null;
 

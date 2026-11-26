@@ -2655,11 +2655,20 @@ export function startChatSession(
   let browserSpawned: ReturnType<typeof browserPlan> | null = null;
   if (browserIdentity) { try { browserSpawned = browserPlan(browserIdentity, projectRoot); } catch { browserSpawned = null; } }
   const browserOverride = scopedCard || app?.own || opts.firstRead ? null : prepareBrowserOverride(projectRoot, undefined, undefined, { identity: browserIdentity });
-  /** The variant this spawn really carries: a G1 refusal or the owner's own profile is no `has`. */
+  /**
+   * The variant this spawn really carries: no override written is no browser of ours (only `off`
+   * says so), and a G1 refusal or the owner's own profile is no `has` (the project's server on
+   * today's folder profile is `temp`).
+   */
   const browserVariant: BrowserVariant = !browserSpawned ? 'none'
-    : browserSpawned.variant === 'has' && browserOverride?.mode !== 'profile' ? 'none' : browserSpawned.variant;
+    : browserSpawned.variant === 'off' ? 'off'
+      : !browserOverride ? 'none'
+        : browserSpawned.variant === 'has' && browserOverride.mode !== 'profile' ? (browserSpawned.resolution === 'found' ? 'temp' : 'none')
+          : browserSpawned.variant;
   /** The browser note the conversation last held (its transcript, then what this process wrote). */
   let browserHeld: NotedVariant | null = null;
+  /** A written `/clear` (the owner's, or a hand-off rotation's) empties the context: the note is owed again. */
+  const browserNoteCleared = (text: string, wrote: boolean): void => { if (wrote && text.trim() === '/clear') browserHeld = null; };
   // The MCP stores every account shares (task mcp-management), by env reference.
   const storeMcp = chatStoreMcp({ scopedCard: scopedCard || !!app?.own, lean: !!narrowMcp, projectRoot });
   // A set-up server this chat was started without, asked for on its own `mcp` card, joins it on
@@ -4439,7 +4448,7 @@ export function startChatSession(
     if (modelsTurn.block) content.push({ type: 'text', text: modelsTurn.block });
     // Which browser this session has (D9), when the conversation holds another note or none: once.
     const browserTurn = browserIdentity && !text.startsWith('/')
-      ? reconcileBrowser({ identity: browserIdentity, spawned: browserSpawned ?? { resolution: 'none', on: false }, now: null, variant: browserVariant, held: browserHeld }).note
+      ? reconcileBrowser({ identity: browserIdentity, projectRoot, spawned: browserSpawned ?? { resolution: 'none', on: false }, now: null, variant: browserVariant, held: browserHeld }).note
       : null;
     if (browserTurn) content.push({ type: 'text', text: browserTurn });
     // A spoken message to the Super Agent (K1): its answer is read aloud. The window reads
@@ -4504,6 +4513,7 @@ export function startChatSession(
     if (toolsTurn && wrote) superTools.delivered = toolsTurn.delivered;
     if (ownerTurn && wrote) ownerHold.held = ownerTurn.held;
     if (ownerRef && wrote && text.trim() === '/clear') ownerHold.inPrompt = ownerHold.held = spawnOwnerFp;
+    browserNoteCleared(text, wrote);
     if (wrote) modelsTurn.commit();
     if (browserTurn && wrote && browserVariant !== 'none') browserHeld = browserVariant;
     // Fresh for the next message: `codex --version` and Claude's model list, off this turn's path.
@@ -5225,6 +5235,7 @@ export function startChatSession(
               // spawn's team block, whatever an earlier message delivered.
               if (isSuper && text === '/clear' && wroteTurn) superTeamCleared();
               if (ownerRef && text === '/clear' && wroteTurn) ownerHold.inPrompt = ownerHold.held = spawnOwnerFp;
+              browserNoteCleared(text, wroteTurn);
             },
             // Its own frame, not the branch notice's one-liner: the chat draws the run as it
             // happens (handoff-progress.ts), so "it is happening" is on screen from now on.
@@ -6341,9 +6352,11 @@ export function startChatSession(
     // phone's or Telegram's words, a server-run Super) is never held or drained for it; its next
     // open spawns with the browser anyway.
     if (detached || ws.readyState !== ws.OPEN) return false;
+    // Never under a hand-off rotation or a sign-in running through this process (as `followMcpDrift`).
+    if (mcpConnecting || isRotating(chatRegistryId) || hasFreshLatch(chatRegistryId)) return false;
     let now: ReturnType<typeof browserPlan>;
     try { now = browserPlan(browserIdentity, projectRoot); } catch { return false; }
-    if (!reconcileBrowser({ identity: browserIdentity, spawned: browserSpawned, now, variant: browserVariant, held: browserHeld }).respawn) return false;
+    if (!reconcileBrowser({ identity: browserIdentity, projectRoot, spawned: browserSpawned, now, variant: browserVariant, held: browserHeld }).respawn) return false;
     console.info(`[chat] ${chatRegistryId.slice(0, 8)}: restarting in place, its browser changed (${browserSpawned.resolution}/${browserSpawned.on ? 'on' : 'off'} -> ${now.resolution}/${now.on ? 'on' : 'off'})`);
     mcpGrantPending = true;
     armMcpGrant();

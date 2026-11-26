@@ -87,6 +87,29 @@ export function whoArg(identity: BrowserIdentity): string {
   return identity.kind === 'member' ? identity.slug : '--project';
 }
 
+/** One shell word, inert in any POSIX shell (zsh's `?` glob, `&`, `;`, `$(…)`, quotes). */
+function shellWord(s: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * THE owner command an agent hands him for a browser verb, as a `run` card runs it: through a
+ * shell, from whatever folder the card opens in (a child's worktree, a linked code checkout).
+ * So every word is quoted (a login address carries `?`, `&`, and whatever a page put in it) and
+ * the project is named outright, never found again from the card's folder. `url` is written as
+ * given; pass `'<url>'`-style placeholder text only through `placeholder`.
+ */
+export function browserVerbCommand(
+  verb: 'on' | 'off' | 'login',
+  identity: BrowserIdentity,
+  projectRoot: string,
+  url?: { href: string } | { placeholder: string },
+): string {
+  const words = ['dreamcontext', 'browser', verb, whoArg(identity), '--project-root', shellWord(projectRoot)];
+  if (verb === 'login' && url) words.push('href' in url ? shellWord(url.href) : url.placeholder);
+  return words.join(' ');
+}
+
 /** A directory that is really one: not a link, not a file. */
 function isRealDir(p: string): boolean {
   try { const st = lstatSync(p); return st.isDirectory() && !st.isSymbolicLink(); } catch { return false; }
@@ -170,7 +193,7 @@ export function mergedPrefs(existing: string | null): Record<string, unknown> {
   return out;
 }
 
-/** True when the five D5 keys read false in this preferences body. */
+/** True when every D5 key (`PROFILE_PREFS`) reads false in this preferences body. */
 export function prefsLocked(body: Record<string, unknown> | null): boolean {
   if (!body) return false;
   return PROFILE_PREFS.every(([path, value]) => {

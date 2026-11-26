@@ -7,14 +7,14 @@
  * with that: which definition it finds, and what it emits in its place.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, symlinkSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   BROWSER_IDLE_MS, BUILTIN_SERVER_NAME, browserPlan, findPlaywrightServer, isPlaywrightServer, mergedConfig, overrideDefinition,
   prepareBrowserOverride, resolvePlaywright,
 } from '../../src/lib/browser-override.js';
-import { profileDir, setOn, type BrowserIdentity } from '../../src/lib/browser-profiles.js';
+import { isOn, profileDir, setOn, type BrowserIdentity } from '../../src/lib/browser-profiles.js';
 import { ownedLoopbackPorts, resetOwnedPortsForTests } from '../../src/server/owned-ports.js';
 
 let home: string;
@@ -182,15 +182,25 @@ describe('prepareBrowserOverride with an identity (AC3)', () => {
     o.dispose();
   });
 
-  it('found runs on the identity profile whether the switch is ON or OFF', () => {
+  it("found + ON runs on the identity profile; found + OFF keeps today's per-folder browser (parallel sessions never share one)", () => {
     mcpJson({ playwright: PW });
-    for (const on of [false, true]) {
-      setOn(PROJECT, project, on, home);
-      const o = prepareBrowserOverride(project, home, () => 45702, { identity: PROJECT })!;
-      expect(o.mode).toBe('profile');
-      expect(configOf(o).cfg.browser.userDataDir).toBe(profileDir(PROJECT, project, home));
-      o.dispose();
+    setOn(PROJECT, project, true, home);
+    const on = prepareBrowserOverride(project, home, () => 45702, { identity: PROJECT })!;
+    expect(on.mode).toBe('profile');
+    expect(configOf(on).cfg.browser.userDataDir).toBe(profileDir(PROJECT, project, home));
+    expect(configOf(on).cfg.timeouts.idle).toBe(BROWSER_IDLE_MS);
+    on.dispose();
+    setOn(PROJECT, project, false, home);
+    for (const identity of [PROJECT, MEMBER]) {
+      const off = prepareBrowserOverride(project, home, () => 45702, { identity })!;
+      expect(off.mode).toBe('shared');
+      const { cfg } = configOf(off);
+      expect(cfg.browser.userDataDir).toBeUndefined();
+      expect(cfg.timeouts).toBeUndefined();
+      off.dispose();
     }
+    // OFF never makes a profile folder either.
+    expect(existsSync(profileDir(MEMBER, project, home))).toBe(false);
   });
 
   it('owner-attached or name-taken with the switch ON emits nothing', () => {
@@ -207,7 +217,9 @@ describe('prepareBrowserOverride with an identity (AC3)', () => {
     setOn(MEMBER, project, true, home);
     expect(browserPlan(MEMBER, project, home)).toMatchObject({ resolution: 'none', on: true, variant: 'has' });
     mcpJson({ playwright: PW });
-    expect(browserPlan(MEMBER, project, home)).toMatchObject({ resolution: 'found', variant: 'has' });
+    expect(browserPlan(MEMBER, project, home)).toMatchObject({ resolution: 'found', on: true, variant: 'has' });
+    setOn(MEMBER, project, false, home);
+    expect(browserPlan(MEMBER, project, home)).toMatchObject({ resolution: 'found', on: false, variant: 'temp' });
     mcpJson({ playwright: { command: 'node', args: ['mine.js'] } });
     expect(browserPlan(MEMBER, project, home).variant).toBe('none');
   });
@@ -283,7 +295,12 @@ describe('the side door (AC9, G3)', () => {
     mcpJson({ playwright: PW });
     mkdirSync(join(home, '.dreamcontext'), { recursive: true });
     const elsewhere = mkdtempSync(join(tmpdir(), 'bo-elsewhere-'));
+    // Switched ON, then the browsers folder replaced by a link to a copy: the marker is not followed.
+    setOn(PROJECT, project, true, home);
+    cpSync(join(home, '.dreamcontext', 'browsers'), elsewhere, { recursive: true });
+    rmSync(join(home, '.dreamcontext', 'browsers'), { recursive: true, force: true });
     symlinkSync(elsewhere, join(home, '.dreamcontext', 'browsers'));
+    expect(isOn(PROJECT, project, home)).toBe(false);
     const o = prepareBrowserOverride(project, home, () => 45730, { identity: PROJECT })!;
     expect(o.mode).toBe('shared');
     expect(configOf(o).cfg.browser.userDataDir).toBeUndefined();
