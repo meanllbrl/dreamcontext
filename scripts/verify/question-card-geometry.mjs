@@ -273,6 +273,28 @@ try {
     await ctx.close();
   }
 
+  // ── The key hint never draws over the buttons: a sweep of the widths between the phone and
+  // the pane, with the card FOCUSED (the hint visible), on a one-page and a paged card.
+  for (const host of ['super', 'chat']) for (const width of [560, 600, 640, 680, 720, 760, 820]) {
+    const id = `hint-${host}-${width}`;
+    const { ctx, page, errors } = await open({ host, theme: 'dark', width });
+    for (const cid of ['pr', 'pages3', 'long4']) {
+      await card(page, cid).locator('.chat-surveycard-page:not([inert]) .chat-surveycard-title').click();
+      await sleep(80);
+      const m = await card(page, cid).evaluate((el) => {
+        const hint = el.querySelector('.chat-surveycard-hint');
+        const shown = !!hint && getComputedStyle(hint).display !== 'none' && getComputedStyle(hint).visibility === 'visible';
+        const acts = el.querySelector('.chat-surveycard-actions')?.getBoundingClientRect();
+        const h = hint?.getBoundingClientRect();
+        const lead = el.querySelector('.chat-surveycard-footlead')?.getBoundingClientRect();
+        return { shown, hintRight: h?.right ?? 0, leadRight: lead?.right ?? 0, actsLeft: acts?.left ?? 0, foot: el.querySelector('.chat-surveycard-foot').getBoundingClientRect().height, cardW: el.clientWidth };
+      });
+      ok(`${id} ${cid}: the hint stays left of the buttons, the footer one row`, (!m.shown || (m.hintRight <= m.leadRight + 0.5 && m.hintRight <= m.actsLeft)) && m.foot <= 40, JSON.stringify(m));
+    }
+    flush(id, errors);
+    await ctx.close();
+  }
+
   // ── The description reads as light markdown and a long one folds (owner 2026-11-26).
   for (const width of WIDTHS) for (const theme of ['dark', 'light']) {
     const id = `desc-${width}-${theme}`;
