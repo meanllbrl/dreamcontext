@@ -30,6 +30,8 @@ export interface StoredMessage { messageId: number; html: string; question?: str
 export interface StoredCopy {
   key: string; botId: number; chatId: number;
   kind?: string; sessionId?: string; requestId?: string; turn?: true; again?: true; sentAt: number;
+  /** Its question message, pinned while it waits (asks.ts `pinCopy`): unpinned when it closes. */
+  pinned?: number;
   rich?: StoredRich;
   messages: StoredMessage[];
 }
@@ -73,6 +75,7 @@ function copyOf(v: unknown): StoredCopy | null {
     key: v.key, botId: v.botId, chatId: v.chatId, sentAt: typeof v.sentAt === 'number' ? v.sentAt : 0,
     ...(isStr(v.kind) ? { kind: v.kind } : {}), ...(isStr(v.sessionId) ? { sessionId: v.sessionId } : {}), ...(isStr(v.requestId) ? { requestId: v.requestId } : {}),
     ...(v.turn === true ? { turn: true as const } : {}), ...(v.again === true ? { again: true as const } : {}), ...(rich ? { rich } : {}),
+    ...(isId(v.pinned) ? { pinned: v.pinned } : {}),
     messages: messages as StoredMessage[],
   };
 }

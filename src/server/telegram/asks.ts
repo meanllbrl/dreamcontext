@@ -13,6 +13,12 @@
  *    description, its option notes; an option's drawing as a picture (rich-asks.ts).
  *  - Answered anywhere else (the Mac card, the Super's `answer`, another device), its Telegram
  *    copy is edited to "✓ Cevaplandı: <seçim>" and its buttons go.
+ *  - A question is ONE message that never moves (owner 2026-11-25, "sabit çubuk"): its drawings
+ *    as one album right above it, the Super's finding inside it, and the message pinned while it
+ *    waits, so the bar above the chat takes him to it in one tap. Answered, it is edited in place
+ *    and unpinned. Nothing sends it again below later messages.
+ *  - Its messages are a unit of the bot's phone ledger (phone-ledger.ts): a reply to it after a
+ *    restart still finds the question.
  *  - A child's PERMISSION (never offered by the sink): when a child of a bound Super starts
  *    asking one and its queue item is open, "İzin ver (bir kez)" / "Reddet".
  *
@@ -50,7 +56,7 @@ import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes, type As
 import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import { cardAbout, closedCardHtml } from '../../lib/telegram/system-lines.js';
 import { agendaItemBlock } from '../../lib/telegram/headers.js';
-import { LINES, NOT_SHOWN_WHOLE_LINE, editFailureOf, shownWhole, visibleCommand, type ActiveBinding, type EditFailure, type SuperTurnSpan, type TelegramHub } from './hub.js';
+import { LINES, NOT_SHOWN_WHOLE_LINE, editFailureOf, shownWhole, visibleCommand, type ActiveBinding, type EditFailure, type TelegramHub } from './hub.js';
 import { richQuestionsOf, type RichAsks, type RichQuestion, type RichTarget } from './rich-asks.js';
 import { wireTelegramAppRequests } from './app-requests.js';
 import { appendAskLog } from './ask-log.js';
@@ -66,10 +72,10 @@ type Obj = Record<string, unknown>;
 /** Items taken for Telegram (per process): one send at a time per item; a failed one is let go. */
 const sentItems = new Set<string>();
 
-/** What an item's Telegram copy is: its messages, so an answer elsewhere can close them. */
-/** `again`: this copy is a card sent again below a turn that buried it (resurfaceBuried): its
- *  question and buttons only, the full card and its drawings sit above it, once. */
-interface Copy { ab: ActiveBinding; sessionId?: string; requestId?: string; askId?: string; kind?: SuperQueueItem['kind']; messages: CopyMessage[]; turn?: true; sentAt?: number; again?: true; rich?: StoredRich }
+/** What an item's Telegram copy is: its messages, so an answer elsewhere can close them.
+ *  `pinned`: its question message, pinned while it waits (`pinCopy`). `again` is only read from
+ *  copies written before 2026-11-25 (a card sent again below; nothing sends one now). */
+interface Copy { ab: ActiveBinding; sessionId?: string; requestId?: string; askId?: string; kind?: SuperQueueItem['kind']; messages: CopyMessage[]; turn?: true; sentAt?: number; again?: true; rich?: StoredRich; pinned?: number }
 /** One message of a copy; `buttons` binds its buttons again after a restart (copies-store.ts). */
 interface CopyMessage { messageId: number; html: string; question?: string; buttons?: StoredButtons }
 
@@ -93,14 +99,24 @@ const kindOf = new Map<string, SuperQueueItem['kind']>();
  * item=<id> section=waiting]`) is what closes it, exactly like the Mac's "write about this" on
  * its row (owner 2026-11-11: only a tap or an answer written about the card closes it).
  */
-export function cardReplyItem(ab: Pick<ActiveBinding, 'key'>, replyToMessageId: number): string | null {
+export function cardReplyItem(ab: Pick<ActiveBinding, 'key'> & Partial<Pick<ActiveBinding, 'transport' | 'binding'>>, replyToMessageId: number): string | null {
   if (!Number.isSafeInteger(replyToMessageId) || replyToMessageId <= 0) return null;
   for (const [id, c] of copies) {
     if (c.ab.key !== ab.key || (c.kind !== 'ask' && c.kind !== 'question')) continue;
     if (c.messages.some((m) => m.messageId === replyToMessageId)) return id;
   }
-  return null;
+  // Not held in memory (a restart, before its item was offered again): the phone ledger knows
+  // which question that message belongs to; only a question still open is kept there.
+  const unit = ab.transport?.ledger && ab.binding ? ab.transport.ledger.unitOfMessage(ab.binding.chatId, replyToMessageId, 'question') : null;
+  return unit?.startsWith('item:') ? unit.slice(5) : null;
 }
+
+/** The phone ledger's unit of an item's question copy. */
+const unitOf = (itemId: string): string => `item:${itemId}`;
+const isQuestionKind = (k: SuperQueueItem['kind'] | undefined): boolean => k === 'ask' || k === 'question';
+
+/** The Super's finding taken into a card that did not land yet: it goes with the card's next try. */
+const findings = new Map<string, string>();
 
 type SendOutcome = { ok: true } | { ok: false; why: string; retryAfterS?: number } | { skipped: true };
 
@@ -143,15 +159,25 @@ function offerItem(hub: TelegramHub, ab: ActiveBinding, sessionId: string, item:
   // Marked before it is queued: the turn's texts queued after it know a card came first.
   const own = item.kind === 'ask' ? hub.ownAskOffered(sessionId, item.createdAt) : null;
   hub.queueSend(sessionId, async () => {
-    // The running turn's own card: a short line it held just before (hub.ts `tails`) goes first.
-    if (own?.inTurn) await hub.flushTail(sessionId);
+    // The running turn's own card: a short line it held just before (hub.ts `tails`) is its
+    // finding, carried INSIDE the card's message (owner 2026-11-25); one the gate holds goes first.
+    if (own?.inTurn) { const f = await hub.takeTail(sessionId); if (f) findings.set(item.id, f); }
     let outcome: SendOutcome;
-    try { outcome = (await adoptCopy(hub, ab, item)) ?? await sendItem(hub, ab, sessionId, item); } catch (err) {
+    let fresh = false;
+    try {
+      const adopted = await adoptCopy(hub, ab, item);
+      fresh = !adopted;
+      outcome = adopted ?? await sendItem(hub, ab, sessionId, item, findings.get(item.id));
+    } catch (err) {
       const retry = (err as { retryAfter?: unknown })?.retryAfter;
       outcome = { ok: false, why: failure(err), ...(typeof retry === 'number' && retry > 0 ? { retryAfterS: retry } : {}) };
     }
     // Not sent (refused, or closed before it went): let go, so a later offer is a real send.
     if ('skipped' in outcome || !outcome.ok) sentItems.delete(item.id);
+    // The finding went with it (or its card closed): never kept past that.
+    if ('skipped' in outcome || outcome.ok) findings.delete(item.id);
+    // A question that just went is pinned while it waits (the bar above the chat, one tap to it).
+    if (fresh && 'ok' in outcome && outcome.ok) await pinCopy(hub, item.id);
     logSend(hub, item, outcome);
     noteTelegramSend(item.id, outcome);
     // Answered while it was going: close it at once.
@@ -182,8 +208,29 @@ function remember(itemId: string, copy: Copy, item?: SuperQueueItem): void {
   copy.kind ??= kindOf.get(itemId);
   copy.sentAt ??= Date.now();
   copies.set(itemId, item && oneAtATime(item) ? { ...copy, turn: true } : copy);
-  while (copies.size > COPIES_CAP) copies.delete(copies.keys().next().value as string);
+  while (copies.size > COPIES_CAP) {
+    const old = copies.keys().next().value as string;
+    const gone = copies.get(old);
+    copies.delete(old);
+    if (gone?.pinned) void gone.ab.transport.call('unpinChatMessage', { chat_id: gone.ab.binding.chatId, message_id: gone.pinned }).catch(() => undefined);
+  }
   save(copy.ab.contextRoot);
+  // A question's messages are its unit in the phone ledger: a reply to one finds it after a restart.
+  if (isQuestionKind(copy.kind)) copy.ab.transport.ledger?.noteUnit(copy.ab.binding.chatId, unitOf(itemId), 'question', copy.messages.map((m) => m.messageId));
+}
+
+/** The question message of a copy that just went, pinned (owner 2026-11-25, "sabit çubuk"): the
+ *  last message that carries a question (its buttons). Kept on the copy, so its close unpins it. */
+async function pinCopy(hub: TelegramHub, itemId: string): Promise<void> {
+  const c = copies.get(itemId);
+  if (!c || c.pinned) return;
+  const asks = c.kind === 'ask' || c.kind === 'question' || (c.kind === 'member' && c.messages.some((m) => m.question));
+  const target = asks ? [...c.messages].reverse().find((m) => m.messageId > 0 && (m.question || m.buttons)) : undefined;
+  if (!target || !(await hub.pinQuestion(c.ab, target.messageId))) return;
+  // Answered while it was being pinned: unpinned at once.
+  if (copies.get(itemId) !== c) { await hub.unpinQuestion(c.ab, target.messageId); return; }
+  c.pinned = target.messageId;
+  save(c.ab.contextRoot);
 }
 
 // ─── Copies kept across a restart (copies-store.ts) ───────────────────────────────────────────
@@ -208,6 +255,7 @@ function stored(c: Copy): StoredCopy {
     key: c.ab.key, botId: c.ab.binding.botId, chatId: c.ab.binding.chatId, sentAt: c.sentAt ?? Date.now(),
     ...(c.kind ? { kind: c.kind } : {}), ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.requestId ? { requestId: c.requestId } : {}),
     ...(c.turn ? { turn: true as const } : {}), ...(c.again ? { again: true as const } : {}), ...(c.rich ? { rich: c.rich } : {}),
+    ...(c.pinned ? { pinned: c.pinned } : {}),
     messages: c.messages.filter((m) => m.messageId > 0).map((m) => ({ messageId: m.messageId, html: m.html, ...(m.question ? { question: m.question } : {}), ...(m.buttons ? { buttons: m.buttons } : {}) })),
   };
 }
@@ -300,7 +348,7 @@ async function adoptCopy(hub: TelegramHub, ab: ActiveBinding, item: SuperQueueIt
   remember(item.id, {
     ab, messages: s.messages, sentAt: s.sentAt, ...(askId ? { askId } : {}), ...(s.rich ? { rich: s.rich } : {}),
     ...(s.sessionId ? { sessionId: s.sessionId } : {}), ...(s.requestId ? { requestId: s.requestId } : {}),
-    ...(s.again ? { again: true as const } : {}), ...(s.turn ? { turn: true as const } : {}),
+    ...(s.again ? { again: true as const } : {}), ...(s.turn ? { turn: true as const } : {}), ...(s.pinned ? { pinned: s.pinned } : {}),
   });
   appendAskLog(hub.home, `${item.id} ${item.kind} kept after a restart (its copy taken back, not sent again)`);
   return { ok: true };
@@ -321,6 +369,8 @@ async function closeKeptClosed(hub: TelegramHub, ab: ActiveBinding): Promise<voi
     const item = st.queue.find((q) => q.id === id);
     if (item && (await copyOpen(ab, item))) continue;
     if (await closeKept(hub, ab, s, keptClosedLine)) continue;
+    if (s.pinned) await hub.unpinQuestion(ab, s.pinned);
+    ab.transport.ledger?.dropUnit(ab.binding.chatId, unitOf(id));
     if (k.get(id) === s) k.delete(id);
   }
   save(root);
@@ -343,6 +393,9 @@ async function closeCopy(hub: TelegramHub, itemId: string, answers: Record<strin
   copies.delete(itemId);
   save(c.ab.contextRoot);
   if (c.askId) rich?.close(c.askId);
+  // Answered: it leaves the bar, and a reply to it no longer answers it.
+  if (c.pinned) await hub.unpinQuestion(c.ab, c.pinned);
+  c.ab.transport.ledger?.dropUnit(c.ab.binding.chatId, unitOf(itemId));
   const all = answers ? Object.values(answers).filter(Boolean).join(' · ') : '';
   for (const m of c.messages) {
     if (!m.messageId) continue;
@@ -356,70 +409,6 @@ async function closeCopy(hub: TelegramHub, itemId: string, answers: Record<strin
 
 /** What an old copy of a card becomes when Telegram will not delete it (older than 48 h). */
 export const MOVED_COPY_LINE = '<i>↓ Aşağıda yeniden soruldu.</i>';
-
-/**
- * A question card buried under later messages comes back to the bottom (owner 2026-11-16: "bana
- * sorduğun soru kartı benim ekranıma gelmiyor"; the card landed at 23:33, the Super's next turn
- * put its texts and a voice under it at 23:42 and said "a card is open" while none was in view).
- * At the end of a Super turn OTHER than the one that sent it, an open question card (the Super's
- * own ask, a child's question) with anything this bot posted below it is sent again; only once
- * the new one landed does the old copy lose its buttons and say where it went. Its own turn's
- * line after it ("a question waits") does not count: that turn speaks about the card in view.
- */
-async function resurfaceBuried(hub: TelegramHub, ab: ActiveBinding, superSession: string, turn: SuperTurnSpan): Promise<void> {
-  if (turn.before < 0 || !hub.ownerAway()) return;
-  // Only what THIS turn posted buries a card: never another card's resend, never a turn that
-  // wrote nothing (review r1: two open cards took turns being resent on every quiet turn).
-  const last = ab.transport.lastSentMessageId(ab.binding.chatId);
-  if (last <= turn.before) return;
-  for (const [id, c] of [...copies]) {
-    if (c.ab.key !== ab.key || (c.kind !== 'ask' && c.kind !== 'question')) continue;
-    if ((c.sentAt ?? Infinity) >= turn.startedAt) continue;
-    const top = Math.max(0, ...c.messages.map((m) => m.messageId));
-    if (!top || top >= last) continue;
-    const s = ab.contextRoot ? await readSuperState(ab.contextRoot).catch(() => null) : null;
-    const item = s?.queue.find((q) => q.id === id);
-    if (!item) continue;
-    // Which of its messages carry buttons now: one tapped while it goes again keeps his answer.
-    const live = new Set(c.messages.filter((m) => m.messageId && hub.buttonsLive(c.ab, m.messageId)).map((m) => m.messageId));
-    let outcome: SendOutcome;
-    try { outcome = await sendItem(hub, ab, superSession, item, true); } catch (err) { outcome = { ok: false, why: failure(err) }; }
-    // Not sent again (refused, or closed meanwhile): the old copy stays as it is.
-    if (!('ok' in outcome) || !outcome.ok) {
-      if ('ok' in outcome) appendAskLog(hub.home, `${id} ${item.kind} resend below FAILED ${outcome.why}`);
-      continue;
-    }
-    // Answered while it went again (a tap on the old card, the Mac): the new copy closes, if it
-    // is still the one kept, and the old one keeps what the answer wrote on it.
-    if (!(await stillOpen(ab, item))) {
-      if (copies.get(id) !== c) await closeCopy(hub, id, null);
-      appendAskLog(hub.home, `${id} ${item.kind} answered while it was resent below`);
-      continue;
-    }
-    const now = copies.get(id);
-    if (now && now !== c) { now.again = true; save(now.ab.contextRoot); }
-    if (c.askId) rich?.close(c.askId);
-    // One live copy at any time, and what it showed goes once (owner 2026-11-22: the same two
-    // drawings and the stage PDF came again with every later turn). The resend below carries only
-    // the question and its buttons. The FIRST copy keeps its body and its drawings above it, loses
-    // its buttons and points down, unless the resend says all it said (a bare card): then it is
-    // deleted (telegram-sade, Doc C3). An earlier resend says nothing the first does not: it
-    // leaves the chat. Only a message Telegram will not delete becomes the one line.
-    const whole = !c.again && !(now && now !== c && sameText(c, now));
-    for (const m of c.messages) {
-      if (!m.messageId || (live.has(m.messageId) && !hub.buttonsLive(c.ab, m.messageId))) continue;
-      if (whole) { await hub.closeAnswered(c.ab, m.messageId, `${m.html}\n\n${MOVED_COPY_LINE}`).catch(() => false); continue; }
-      if (await hub.deleteMessage(c.ab, m.messageId)) continue;
-      await hub.closeAnswered(c.ab, m.messageId, MOVED_COPY_LINE).catch(() => false);
-    }
-    appendAskLog(hub.home, `${id} ${item.kind} resent below (later messages buried it)`);
-  }
-}
-
-/** Does the copy sent again below say every word the old one said (no body, note or drawing lost)? */
-function sameText(old: Copy, again: Copy): boolean {
-  return old.messages.length === again.messages.length && old.messages.every((m, i) => m.html === again.messages[i].html);
-}
 
 /**
  * A member's item from the owner's OWN conversation with that member (`ownerTalk` on its mirror,
@@ -482,8 +471,6 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
     }
   };
   hub.awayFlushers.add(flush);
-  const resurface = (ab: ActiveBinding, sessionId: string, turn: SuperTurnSpan): Promise<void> => resurfaceBuried(hub, ab, sessionId, turn);
-  hub.turnEnders.add(resurface);
   const prev = hub.extraButton;
   hub.extraButton = async (ab, rec, idx) => rec.kind === 'owner-card'
     ? onOwnerCardButton(ab, rec, idx)
@@ -504,7 +491,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
   // "Mac'e dönünce hatırlat" (K7): his next words on the Mac name every marked card, once.
   const offRemind = onOwnerAtMac(() => { void remindMarkedCards(hub).catch(() => {}); });
   return () => {
-    offRemind(); offApps(); off(); offAnswered(); hub.awayFlushers.delete(flush); hub.turnEnders.delete(resurface);
+    offRemind(); offApps(); off(); offAnswered(); hub.awayFlushers.delete(flush);
     setOwnerQuestionSinks({ telegram: () => false, telegramClosed: () => {} });
     hub.extraButton = prev;
     hub.turnPrefix = prevPrefix;
@@ -526,32 +513,20 @@ async function plain(hub: TelegramHub, ab: ActiveBinding, htmls: string[]): Prom
   return out;
 }
 
-/** A card sent again below carries what answers it and nothing else: each question, its header
- *  and its option labels. The description, the option notes and the drawings went with its first
- *  copy (owner 2026-11-19: the same card came back five times, each time with its two pictures
- *  and its whole body). */
-export function againQuestions<Q extends { question: string; header?: string; multiSelect?: boolean; options?: readonly { label: string }[] }>(qs: readonly Q[]): Q[] {
-  return qs.map((q) => ({
-    question: q.question, ...(q.header ? { header: q.header } : {}), ...(q.multiSelect ? { multiSelect: true } : {}),
-    ...(q.options ? { options: q.options.map((o) => ({ label: o.label })) } : {}),
-  }) as unknown as Q);
-}
-
 /**
  * Sends one queue item, if it is still open. Throws (or answers `ok: false`) when Telegram did
  * not take it; `skipped` when it closed before it went (owner 2026-11-09: a card arrived a minute
  * after the Super had answered it).
  */
-async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: string, item: SuperQueueItem, again = false): Promise<SendOutcome> {
+async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: string, item: SuperQueueItem, finding?: string): Promise<SendOutcome> {
   if (!(await stillOpen(ab, item))) return { skipped: true };
   kindOf.set(item.id, item.kind);
   if (kindOf.size > COPIES_CAP) kindOf.delete(kindOf.keys().next().value as string);
   if (item.kind === 'ask') {
-    const asked = item.ask ?? askSpecFromLegacy(item.ownerText ?? '', item.options ?? []);
-    const spec = again ? { ...asked, questions: againQuestions(asked.questions) } : asked;
+    const spec = item.ask ?? askSpecFromLegacy(item.ownerText ?? '', item.options ?? []);
     const card = simpleCard(spec);
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: spec.title, project: ab.projectName }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: spec.title, project: ab.projectName, finding }), card.labels,
         { kind: 'question', requestId: item.id, sessionId: superSession, singleUse: true },
         { queue: true, item: item.id, itemKind: 'ask', session: superSession, question: card.question, labels: card.labels, questions: spec.questions });
       remember(item.id, { ab, messages: [{ ...m, question: card.question }] });
@@ -559,21 +534,20 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     }
     const target: RichTarget = { kind: 'super-ask', item };
     const rqs = richQuestionsOf(spec.questions);
-    const r = rich ? await rich.send(ab, target, rqs, { title: spec.title, sessionId: superSession, itemId: item.id, again }) : false;
+    const r = rich ? await rich.send(ab, target, rqs, { title: spec.title, sessionId: superSession, itemId: item.id, finding }) : false;
     if (r) {
       remember(item.id, { ab, askId: r.askId, rich: richOf(target, rqs), messages: r.messages.map((m, i) => ({ ...m, question: spec.questions[i]?.question })) });
       return { ok: true };
     }
     const htmls = spec.questions.length
-      ? formatAskCardMessages(macDrawn(hub, item.id, spec.questions), { title: spec.title, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) })
+      ? formatAskCardMessages(macDrawn(hub, item.id, spec.questions), { title: spec.title, project: ab.projectName, finding, footer: escapeHtml(LINES.waitingOnMac) })
       : [escapeHtml(`❓ ${redactSecrets(item.ownerText ?? 'Bir sorum var')}\n${LINES.waitingOnMac}`)];
     remember(item.id, { ab, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: spec.questions[i]?.question })) });
     return { ok: true };
   }
   if (item.kind === 'question') {
     const pq = pendingRequest(getChat(item.sessionId), item.requestId);
-    const asked = pq && !pq.isPermission ? pq.questions ?? [] : [];
-    const qs = again ? againQuestions(asked) : asked;
+    const qs = pq && !pq.isPermission ? pq.questions ?? [] : [];
     if (!qs.length || !item.requestId) return { skipped: true };
     // Who asks: the job's name, once (never `ownerText`, which already joins every question).
     const s = ab.contextRoot ? await readSuperState(ab.contextRoot).catch(() => null) : null;
@@ -590,7 +564,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     }
     const target: RichTarget = { kind: 'child-question', item: item.id, requestId: item.requestId };
     const rqs = richQuestionsOf(qs);
-    const r = rich ? await rich.send(ab, target, rqs, { title: pq?.title, lead, sessionId: superSession, itemId: item.id, again }) : false;
+    const r = rich ? await rich.send(ab, target, rqs, { title: pq?.title, lead, sessionId: superSession, itemId: item.id }) : false;
     if (r) {
       remember(item.id, { ...base, askId: r.askId, rich: richOf(target, rqs), messages: r.messages.map((m, i) => ({ ...m, question: qs[i]?.question })) });
       return { ok: true };

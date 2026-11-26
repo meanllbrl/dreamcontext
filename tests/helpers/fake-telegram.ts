@@ -2,6 +2,8 @@
  * A fake Telegram Bot API for hub tests: a FetchLike that serves the methods the hub calls and
  * records every outbound request. Updates are queued per token and served from `offset`.
  */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { FetchLike } from '../../src/lib/telegram/transport.js';
 
 export interface SentCall { token: string; method: string; params: Record<string, unknown>; result?: { message_id: number } }
@@ -50,6 +52,14 @@ export class FakeTelegram {
   }
 
   sent(method = 'sendMessage'): SentCall[] { return this.calls.filter((c) => c.method === method); }
+  /** With `TG_FRAMES_DIR` set, the chat's calls of a scenario as JSON, to draw it as a phone frame
+   *  (the before/after frames of a Telegram change). A no-op otherwise. */
+  dump(name: string): void {
+    const dir = process.env.TG_FRAMES_DIR;
+    if (!dir) return;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${name}.json`), JSON.stringify(this.calls.map((c) => ({ method: c.method, params: c.params, result: c.result })), null, 1));
+  }
   texts(): string[] { return this.sent().map((c) => String(c.params.text)); }
 
   fetch: FetchLike = async (url, init) => {
@@ -99,6 +109,17 @@ export class FakeTelegram {
         call.result = result;
         this.delivered.push(text);
         return ok(result);
+      }
+      // A file lands as a message, as on Telegram (the phone ledger keeps its id); an album is one per item.
+      case 'sendPhoto': case 'sendDocument': case 'sendVideo': {
+        const call = this.calls[this.calls.length - 1];
+        const result = { message_id: this.nextMessage++, chat: { id: params.chat_id } };
+        call.result = result;
+        return ok(result);
+      }
+      case 'sendMediaGroup': {
+        const media = Array.isArray(params.media) ? params.media : typeof params.media === 'string' ? JSON.parse(params.media) as unknown[] : [];
+        return ok(media.map(() => ({ message_id: this.nextMessage++, chat: { id: params.chat_id } })));
       }
       case 'getFile': return ok({ file_id: params.file_id, file_size: this.files.get(String(params.file_id))?.length ?? 1, file_path: String(params.file_id) });
       case 'getManagedBotToken': case 'replaceManagedBotToken': return ok({ token: `${params.user_id ?? params.bot_user_id}:NEWTOKENNEWTOKENNEWTOKENNEWTOKEN12` });

@@ -24,11 +24,10 @@ import { parseSuperId, readSuperState } from '../../lib/super/store.js';
 import type { SuperContainer, SuperState } from '../../lib/super/types.js';
 import { escapeHtml, splitReplySections } from '../../lib/telegram/format.js';
 import { NOT_SENT, cardOut, notSentLine, type CardContext, type CardOut } from './cards.js';
-import { caption, sendMedia, sendPictures, type MediaItem, type Snapshotter } from './pictures.js';
+import { caption, justSent, sendMedia, sendPictures, type MediaItem, type Snapshotter } from './pictures.js';
 import { noticeHtml } from '../../lib/telegram/system-lines.js';
 import { LINES, type ActiveBinding, type TelegramHub } from './hub.js';
 import { superMediaRoots } from './media-roots.js';
-import { freshCardOuts, release, turnOf } from './sent-once.js';
 
 export const PRESENT_SETTLE_MS = 1_000;
 export const MAX_PRESENTED = 10;
@@ -50,7 +49,7 @@ export interface PresenterDeps {
   isGitIgnored?: CardContext['isGitIgnored'];
 }
 
-interface Pending { key: string; verbs: StageVerbEvent[]; telegram: boolean; turn?: number }
+interface Pending { key: string; verbs: StageVerbEvent[]; telegram: boolean }
 
 export type PhoneLink = { origin: string } | { why: 'telegram-only' | 'other' | 'starting' } | 'off';
 export const PHONE_LINES = {
@@ -151,6 +150,17 @@ export async function sendPresentation(hub: TelegramHub, ab: ActiveBinding, outs
   return { photos: pics.length, album, texts: lines.length };
 }
 
+/** A presentation's outputs without the files that just reached the chat. */
+export function freshOuts(ab: ActiveBinding, outs: readonly CardOut[]): CardOut[] {
+  const out: CardOut[] = [];
+  for (const o of outs) {
+    if (o.kind !== 'media') { out.push(o); continue; }
+    const items = o.items.filter((m) => !justSent(ab, m));
+    if (items.length) out.push({ ...o, items });
+  }
+  return out;
+}
+
 export function wirePresenter(hub: TelegramHub, deps: PresenterDeps): () => void {
   const pending = new Map<string, Pending>();
   const offVerb = onStageVerb((e) => {
@@ -181,8 +191,6 @@ export function wirePresenter(hub: TelegramHub, deps: PresenterDeps): () => void
     if (!p) return;
     pending.delete(entry.sessionId);
     if (!p.telegram) return;
-    // The turn it belongs to, read now: a new turn may begin during the settle.
-    p.turn = turnOf(entry.sessionId);
     const t = setTimeout(() => { void present(entry.sessionId, p).catch(() => {}); }, deps.settleMs ?? PRESENT_SETTLE_MS);
     t.unref?.();
   });
@@ -202,17 +210,12 @@ export function wirePresenter(hub: TelegramHub, deps: PresenterDeps): () => void
     };
     const list: { card: SuperContainer; out: CardOut }[] = [];
     for (const c of shown) list.push({ card: c, out: await cardOut(ctx, c) });
-    // A file this turn already sent (an ask's --show card) does not go again (sent-once.ts).
-    const { outs, claimed, keyOf } = freshCardOuts(ab.key, sessionId, list, p.turn);
+    // A file that just reached the chat (an ask's --show card of this turn) is left out, a media
+    // card whose every file did is left out whole (phone ledger; the transport would not upload
+    // it again either).
+    const outs = freshOuts(ab, list.map((x) => x.out));
     if (!outs.length) return;
-    let went: MediaItem[] = [];
-    try {
-      await sendPresentation(hub, ab, outs, picked.layout, picked.cards.length - shown.length, sessionId, deps, (items) => { went = items; });
-    } finally {
-      // What did not reach the chat may still go by another door this turn.
-      const ok = new Set(went);
-      release(ab.key, sessionId, claimed.filter((m) => !ok.has(m)), keyOf, p.turn);
-    }
+    await sendPresentation(hub, ab, outs, picked.layout, picked.cards.length - shown.length, sessionId, deps);
   }
 
   const prevButton = hub.extraButton;
