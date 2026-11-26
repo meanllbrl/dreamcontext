@@ -80,6 +80,8 @@ Decide exactly one:
       products share an account) is at most a knowledge note, never a rule. A short filter on which items of
       the data or list in front of him count, with no "always", "never", "from now on" or "every" ("X's
       products should not come in either", "don't touch the client tasks, not our concern"), is job, sure: true.
+      That holds only for which items count, never for when or how the agent acts (send, wait, ask): such a
+      word that reads two ways is sure: false.
   same <id>: a stored rule already says this. His words remind the agent of it, scold it for breaking it, or
       say it again in other words, EVEN WHEN they mention today's job ("these pages", "this funnel"). A stored
       rule applied to one person, one message or one moment ("don't write to Selin tonight", "state the VAT

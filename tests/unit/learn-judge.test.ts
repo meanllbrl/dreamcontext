@@ -148,6 +148,8 @@ describe('the judge refuses a job instruction, a narrowing --replaces, and a sil
     expect(p).toMatch(/A pointing word\s+alone \("this", "these", "at this hour"\) never makes a correction job\./);
     expect(p).toMatch(/A lasting fact about the data \(which\s+products share an account\) is at most a knowledge note, never a rule\./);
     expect(p).toMatch(/A short filter on which items of\s+the data or list in front of him count, with no "always", "never", "from now on" or "every" [\s\S]*?, is job, sure: true\./);
+    // ... only for which items count: a word on when or how the agent acts ("Bu saatte mesaj gönderilmez") stays gray at most.
+    expect(p).toMatch(/That holds only for which items count, never for when or how the agent acts \(send, wait, ask\): such a\s+word that reads two ways is sure: false\./);
     // A correction of how the agent works stays a rule, even when it points at "these" (no regression, zdhxtb2heo).
     expect(p).toMatch(/is a standing rule \(he corrects a habit so it never repeats\), never job, even when it\s+points at "this" or "these", unless it only tells the agent to follow what is written for this one work:\s+then it is job\./);
   });
