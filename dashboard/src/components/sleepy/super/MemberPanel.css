@@ -13,7 +13,7 @@
 .member-head-switch { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; }
 .member-head-why { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); }
 .member-head-rating { display: inline-flex; align-items: baseline; gap: 4px; font-size: var(--font-size-sm); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.member-head-star { color: var(--color-warning, #f5b400); }
+.member-head-star { color: var(--color-warning-ink, var(--color-warning)); }
 .member-head-avg { font-weight: var(--font-weight-semibold); color: var(--color-text); font-variant-numeric: tabular-nums; }
 .member-head-trend { overflow: hidden; text-overflow: ellipsis; }
 .member-head-trend.is-up { color: var(--color-success); }
@@ -53,7 +53,7 @@
 /* Scorecard: Rate a job, the picker, a rated job held with its outcome, Learned, the goal. */
 .member-rate-btn { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin: 2px var(--space-2) 4px; padding: 4px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: transparent; font: inherit; font-size: var(--font-size-sm); color: var(--color-text-secondary); cursor: pointer; }
 .member-rate-btn:hover { color: var(--color-text); background: var(--color-bg-tertiary); }
-.member-rate-glyph { color: var(--color-warning, #f5b400); }
+.member-rate-glyph { color: var(--color-warning-ink, var(--color-warning)); }
 .member-pick { display: flex; flex-direction: column; margin: 0 0 var(--space-2); padding: 4px 0; border-radius: var(--radius-md); background: var(--color-bg-secondary); }
 .member-pick-head { display: flex; align-items: center; justify-content: space-between; padding: 2px var(--space-2) 4px; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
 .member-rate-row { flex-wrap: wrap; }

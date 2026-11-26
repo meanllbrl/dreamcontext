@@ -214,6 +214,12 @@ describe('the member page wiring', () => {
   const chat = src('dashboard/src/components/sleepy/AgentSurface.tsx');
   const tabs = src(`${SUPER}usePageTabs.ts`);
   const panel = src(`${SUPER}MemberPanel.tsx`);
+  it('the head switch turning an off member on opens its chat, once per flip (W2 finding)', () => {
+    const eff = chat.slice(chat.indexOf('const stageMemberOnRef'), chat.indexOf('}, [stageMember, stageMemberOn, memberRefusal]);'));
+    expect(eff).toContain("if (!stageMember || was.slug !== stageMember || was.on || !stageMemberOn) return;");
+    expect(eff).toContain("memberRefusal.refusal === 'off'");
+    expect(eff).toContain('openMemberStageRef.current(stageMember');
+  });
   it('a member opens as a page like main (no dotted stage); main\'s page unchanged', () => {
     expect(chat).toContain('page={!remoteDesktop}');
     expect(chat).not.toContain('page={!stageMember && !remoteDesktop}');

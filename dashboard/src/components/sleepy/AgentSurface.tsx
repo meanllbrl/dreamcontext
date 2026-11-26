@@ -7424,6 +7424,18 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   };
   // ── The member stage's props (plan-r10 1, 1c, 1e, 1f) ──
   const stageMember = memberOf(activeSuperId);
+  // The panel head's switch turning an off member on opens its chat in place: once per off -> on
+  // flip of the member on screen (a server that still says off leaves the line, never a loop).
+  const stageMemberOn = stageMember ? findAgent(memberRoster.data, stageMember)?.enabled === true : false;
+  const stageMemberOnRef = useRef<{ slug: string | null; on: boolean }>({ slug: null, on: false });
+  useEffect(() => {
+    const was = stageMemberOnRef.current;
+    stageMemberOnRef.current = { slug: stageMember, on: stageMemberOn };
+    if (!stageMember || was.slug !== stageMember || was.on || !stageMemberOn) return;
+    if (memberRefusal?.slug === stageMember && memberRefusal.refusal === 'off') {
+      void openMemberStageRef.current(stageMember, memberTaskRef.current ?? undefined);
+    }
+  }, [stageMember, stageMemberOn, memberRefusal]);
   /** The phone (one chat, no stage) shows the member's own view over its chats while it is up. */
   /** The phone's tab on screen, when it is a member's mirror: that member (its head, its placeholder). */
   const mobileMemberSlug = (() => {
