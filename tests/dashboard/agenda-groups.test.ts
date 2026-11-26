@@ -28,7 +28,7 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 }));
 
 const G = await import('../../dashboard/src/components/sleepy/super/agendaGroups.js');
-const { superNotepad, superUnanswered, padStatusOf } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
+const { superNotepad, superUnanswered, padStatusOf, agendaWaitingCount } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
 const { SuperAgenda } = await import('../../dashboard/src/components/sleepy/super/SuperAgenda.js');
 
 const NOW = new Date(2026, 10, 14, 15, 0).getTime();
@@ -92,6 +92,17 @@ describe('groups by who acts next (criterion 3)', () => {
     expect(keys(g.earlier)).toContain('n:n1');
     expect(g.earlier.find((e) => e.key === 'n:n1')?.fromDay).toBe('2026-11-13');
     expect(G.agendaProgress(g).waiting).toBe(0);
+  });
+
+  it('a line the Super kept today (`note keep`: at today, bornAt earlier) is back in Waiting on you, where every count reads it', () => {
+    const keptPad: SuperPadItem[] = [{ id: 'n1', section: 'waiting', text: 'Pick the paywall', at: at(9), bornAt: at(11, 0, 13) }];
+    const state = { queue: [], pad: keptPad, owed: [] } as never;
+    const notepad = superNotepad(state, look, NOW);
+    const g = G.todayGroups({ notepad, unanswered: [], pad: keptPad, now: NOW });
+    expect(keys(g.waiting)).toEqual(['n:n1']);
+    expect(g.waiting[0].fromDay).toBe('2026-11-13');
+    expect(keys(g.earlier)).toEqual([]);
+    expect(G.agendaProgress(g).waiting).toBe(agendaWaitingCount(state, look, NOW));
   });
 
   it('a status change (stage only included) moves a line up', () => {

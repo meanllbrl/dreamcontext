@@ -172,7 +172,7 @@ export function wireCommands(hub: TelegramHub, deps: CommandsDeps = {}): () => v
   function agendaView(s: SuperState, justDone?: string): { html: string; labels: string[][]; lines: AgendaLine[] } {
     const pad = (s.pad ?? []).filter((p) => p.text.trim());
     // An earlier day's Waiting line the Super has not confirmed today waits on nobody (pad.ts).
-    const waiting = pad.filter((p) => padAwaitsOwner(p, Date.now()));
+    const waiting = pad.filter((p) => padAwaitsOwner(p, now()));
     const shown = waiting.slice(0, AGENDA_MAX);
     const running = pad.filter((p) => p.section === 'now').length;
     const quiet = running ? CMD_LINES.running(running) : '';

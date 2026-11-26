@@ -137,8 +137,11 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
   for (const r of [...input.notepad.waiting, ...input.notepad.now]) {
     if (!r.note) { out.waiting.push({ key: r.key, kind: 'question', group: 'waiting', at: Number.isFinite(r.at) ? r.at : null, row: r, live: false }); continue; }
     const born = localDay(r.bornAt ?? r.at);
-    const group: AgendaGroup = born < today ? 'earlier' : r.author === 'owner' ? 'mine' : r.section === 'waiting' ? 'waiting' : 'super';
-    out[group].push({ key: r.key, kind: 'line', group, at: time(r), row: r, live: true, ...(group === 'earlier' ? { fromDay: born } : {}) });
+    // A Super Waiting line here is confirmed today (superNotepad keeps the unconfirmed apart), so
+    // it waits on him in Waiting on you whatever day it was born, like every count reads it.
+    const confirmedWait = r.section === 'waiting' && r.author !== 'owner';
+    const group: AgendaGroup = confirmedWait ? 'waiting' : born < today ? 'earlier' : r.author === 'owner' ? 'mine' : 'super';
+    out[group].push({ key: r.key, kind: 'line', group, at: time(r), row: r, live: true, ...(born < today ? { fromDay: born } : {}) });
   }
   // The Super's Waiting lines from an earlier day not confirmed today wait on nobody (owner 26
   // Nov: "neden waiting on you 13 tane şey var"): listed under earlier days, never in Waiting on you.
