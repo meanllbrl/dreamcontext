@@ -190,11 +190,12 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
         <LevelPicker kind={kind} value={level} onChange={(l) => { setLevel(l); setErr(null); }} />
         <p className="live-share__hint live-share__hint--level" data-testid="live-share-level-hint">{t(levelKey(kind, level, 'hint'))}</p>
         {isBoard && level === 'edit' && <p className="live-share__note" role="note">{t('liveShare.level.editNote')}</p>}
-        {kind === 'app' && settingsLine && (
+        {kind === 'app' && (settingsLine || level === 'edit') && (
           <>
             <div className="live-share__lbl">{t('liveShare.can')}</div>
             <ul className="live-share__list live-share__list--yes">
-              <li>{t('liveShare.can.keys', { what: settingsLine })}</li>
+              {settingsLine && <li>{t('liveShare.can.keys', { what: settingsLine })}</li>}
+              {level === 'edit' && <li>{t('liveShare.can.tasks')}</li>}
             </ul>
           </>
         )}
@@ -202,7 +203,8 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
           <>
             <div className="live-share__lbl">{t('liveShare.never')}</div>
             <ul className="live-share__list live-share__list--no">
-              <li>{t('liveShare.never.brain')}</li>
+              {/* At Kullanabilir the app's own tools add and change tasks, so tasks are not "never". With AI on the app reaches the brain wider, and the warning below says so. */}
+              {!(level === 'edit' && ai) && <li>{t(level === 'edit' ? 'liveShare.never.brain.edit' : 'liveShare.never.brain')}</li>}
               <li>{t('liveShare.never.files')}</li>
             </ul>
           </>

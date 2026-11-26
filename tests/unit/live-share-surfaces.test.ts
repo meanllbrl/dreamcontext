@@ -126,13 +126,20 @@ describe('a share form opened again keeps the owner\'s choices', () => {
     expect(form).toContain('liveShare.app.level.view');
     expect(form).toContain('liveShare.app.level.edit');
     expect(hint(form)).toBe('liveShare.app.level.hint.edit');
-    // No keys line, no "can" list left with nothing in it.
-    expect(form).not.toContain('liveShare.can<');
+    // Kullanabilir: tasks are what the app's own tools may write, so the "never" line stops naming them.
+    expect(form).toContain('liveShare.can.tasks');
+    expect(form).toContain('liveShare.never.brain.edit');
+    expect(form).not.toMatch(/liveShare\.never\.brain</);
+    expect(form).not.toContain('liveShare.can.keys');
 
     // Opened again from the pill at Yalnız görüntüleme: that level comes back, and AI on reads the view warning.
     const again = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: 'atlas', settingsLine: null, stopped: false, prior: { ai: true, password: false, access: 'view' } }));
     expect(radios(again).map((x) => /checked/.test(x)).slice(0, 2)).toEqual([false, true]);
     expect(hint(again)).toBe('liveShare.app.level.hint.view');
+    // Yalnız görüntüleme keeps today's line and has nothing to write.
+    expect(again).toMatch(/liveShare\.never\.brain</);
+    expect(again).not.toContain('liveShare.never.brain.edit');
+    expect(again).not.toContain('liveShare.can.tasks');
     expect(again).toContain('liveShare.ai.warnView');
     const againEdit = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: 'atlas', settingsLine: null, stopped: false, prior: { ai: true, password: false, access: 'edit' } }));
     expect(againEdit).toContain('liveShare.ai.warn');
