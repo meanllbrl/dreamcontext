@@ -251,7 +251,7 @@ async function relaunch(browser, base) {
   ok('(7) New member page', await until(page, async () => (await win(page).getByTestId('tw-new-page').count()) === 1, 6000));
   await shots(page, '09-new-member', [1440]);
   await pick(page, 'quill');
-  ok('(7) Quill: the approval card on his page', await until(page, async () => (await win(page).locator('[data-section="approval"], [data-testid="member-approval-band"], [data-testid^="team-approval"]').count()) >= 1, 8000), (await win(page).innerText()).slice(0, 300));
+  ok('(7) Quill: the approval card on his page', await until(page, async () => (await win(page).locator('[data-team-approval], .tw-sect--approval').count()) >= 1, 8000), (await win(page).innerText()).slice(0, 300));
   await shots(page, '10-approval', [1440]);
   await pick(page, 'pera');
   await win(page).getByTestId('tw-member-more').click();
@@ -270,7 +270,7 @@ async function relaunch(browser, base) {
     await win(page).getByTestId('tw-work-back').click();
   } else ok('(7) All work › on the Learned section', false, (await win(page).innerText()).slice(0, 400));
   await win(page).getByTestId('manage-members-org').click();
-  ok('(7) org chart', await until(page, async () => (await win(page).locator('.org-chart, [data-testid^="org-"]').count()) >= 1, 8000));
+  ok('(7) org chart', await until(page, async () => (await win(page).locator('.aiteam-org').count()) >= 1, 8000));
   await shots(page, '13-org-chart', [1440]);
 
   // (9) 900 px: one column.
