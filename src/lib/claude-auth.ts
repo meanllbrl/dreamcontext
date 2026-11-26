@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
-import { claudeAwarePath, findClaudeBin } from './claude-path.js';
+import { claudeAwarePath } from './claude-path.js';
+import { claudeCommand } from './claude-launch.js';
 import { accountEnvFor, assertConfinedConfigDir, isRealHomeConfigDir, listClaudeAccounts, resolveConfigDir, sandboxDirFor } from './claude-accounts.js';
 
 /**
@@ -285,8 +286,6 @@ function runProbe(dir: string, timeoutMs?: number): Promise<ClaudeAuthStatus> {
     // interactive login shell every other spawn site uses so a `claude` that only
     // the user's rc knows about is still reachable. Either way PATH is
     // claude-aware, so `~/.local/bin` installs resolve without an rc edit.
-    const bin = findClaudeBin();
-    const shell = process.env.SHELL || '/bin/zsh';
     // `accountEnvFor` sets `CLAUDE_CONFIG_DIR` for a sandbox and REMOVES it for the real HOME.
     // The three states are not interchangeable: `CLAUDE_CONFIG_DIR=$HOME` would move the CLI's
     // projects directory to `~/projects`, and leaving an INHERITED value in place would ask
@@ -296,9 +295,9 @@ function runProbe(dir: string, timeoutMs?: number): Promise<ClaudeAuthStatus> {
       // Inside the try: preparing a sandbox can refuse, and that is an answer, not a crash.
       const env = { ...process.env, PATH: claudeAwarePath(), ...accountEnvFor(dir) } as NodeJS.ProcessEnv;
       // A cwd outside every project (never the server's own cwd).
-      child = bin
-        ? spawn(bin, ['auth', 'status', '--json'], { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'pipe'], env })
-        : spawn(shell, ['-ilc', 'claude auth status --json'], { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'pipe'], env });
+      // The launcher names the binary (plan D12: kind none, no model turn).
+      const cmd = claudeCommand('none', ['auth', 'status', '--json']);
+      child = spawn(cmd.file, cmd.args, { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'pipe'], env });
     } catch (err) {
       resolve(failed((err as Error)?.message ?? String(err)));
       return;

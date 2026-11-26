@@ -23,7 +23,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import matter from 'gray-matter';
 import { findPackageDir } from './catalog.js';
-import { claudeAwarePath, claudeDirectCommand } from './claude-path.js';
+import { claudeAwarePath } from './claude-path.js';
+import { claudeCommand } from './claude-launch.js';
 import { SPAWNED_ENV } from './session-origin.js';
 import { sessionTool } from './session-id.js';
 import { codexModelOf, codexRunArgs, envelopeRefusal, type HeadlessTool } from './t3-bridge/headless-envelope.js';
@@ -109,7 +110,8 @@ export function askCommand(i: AskInput, prompt: string, o: { node?: string | nul
     const args = ['-p', prompt, '--output-format', 'json', '--strict-mcp-config',
       ...(i.write ? ['--permission-mode', 'acceptEdits', '--tools', 'Read,Grep,Glob,Edit,MultiEdit,Write'] : ['--permission-mode', 'dontAsk', '--tools', 'Read,Grep,Glob']),
       ...(i.model ? ['--model', i.model] : [])];
-    const direct = claudeDirectCommand(args);
+    // Kind flag (plan D12): the launcher adds `--settings` with the share-edge deny entries.
+    const direct = claudeCommand('flag', args, { bin: 'direct' });
     return { file: direct.file, args: direct.args };
   }
   const node = o.node === undefined ? bridgeNode() : o.node;

@@ -16,7 +16,8 @@ import { executeClaudeDetached, type ClaudeExecution } from '../automations/runn
 import { accountEnvFor, listClaudeAccounts, resolveConfigDir } from '../claude-accounts.js';
 import { ensureSandbox } from '../claude-account-sandbox.js';
 import { chatSpawnAccount, signedOutAccounts } from '../automations/account.js';
-import { claudeAwarePath, findClaudeBin } from '../claude-path.js';
+import { claudeAwarePath } from '../claude-path.js';
+import { claudeInstalled } from '../claude-launch.js';
 import { QUICK_RECALL_SCOPE, QUICK_RECALL_SCOPE_ENV, quickBrainRoot, quickCliShimDir, quickRecallBlock, quickRunDir } from './quick-memory.js';
 import { cliAwarePath } from '../automations/cli-path.js';
 import { killPortable } from '../proc.js';
@@ -172,7 +173,7 @@ export function quickEditStatus(home?: string): QuickStatus {
   if (deps.status) return deps.status();
   const no = (): QuickStatus => ({ ok: false, reason: 'no_claude', text: 'Hızlı düzenle Claude ister: bu Mac\'te oturum açılmış bir Claude hesabı yok.' });
   try {
-    if (!findClaudeBin()) return no();
+    if (!claudeInstalled()) return no();
     const accounts = listClaudeAccounts(home);
     if (accounts.length > 0) {
       const out = signedOutAccounts(accounts, home ?? process.env.HOME ?? '', Date.now());
@@ -370,6 +371,8 @@ async function run(job: Job): Promise<void> {
       timeoutMs: onClaude ? QUICK_TIMEOUT_MS : QUICK_TOOL_TIMEOUT_MS,
       env,
       ...(command ? { command } : {}),
+      // D12: the brainless edit runs with `--tools ''`; the edit with memory allows Bash (flag).
+      guard: command ? 'not-claude' : brain ? 'flag' : 'scoped',
       ...(stdin !== undefined ? { stdin } : {}),
       onSpawned: (child) => {
         job.child = child;

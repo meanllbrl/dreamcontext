@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { claudeAwarePath, findClaudeBin } from './claude-path.js';
+import { claudeAwarePath } from './claude-path.js';
+import { claudeCommand } from './claude-launch.js';
 import { defHash, mcpFilesHome, readScope, type McpDefinition } from './mcp-store.js';
 import { maskTarget } from './mcp-project.js';
 import { recordConnectorUrls } from './mcp-connectors.js';
@@ -375,13 +376,12 @@ export interface LiveChild {
 
 export function startLiveChild(o: LiveChildOptions): LiveChild | null {
   const spawnFn = o.spawnImpl ?? (nodeSpawn as unknown as SpawnFn);
-  const bin = findClaudeBin();
   const args = liveChildArgs(o.files);
   let child: ChildProcess;
   try {
-    child = bin
-      ? spawnFn(bin, args, { cwd: o.cwd, env: { ...process.env, PATH: claudeAwarePath(), ...o.env, DREAMCONTEXT_MCP_PROBE: '1' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true })
-      : spawnFn(process.env.SHELL || '/bin/zsh', ['-ilc', 'exec claude "$@"', 'claude', ...args], { cwd: o.cwd, env: { ...process.env, PATH: claudeAwarePath(), ...o.env, DREAMCONTEXT_MCP_PROBE: '1' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
+    // Kind flag (plan D12): `--settings` lands at the front, `--mcp-config` stays last.
+    const cmd = claudeCommand('flag', args);
+    child = spawnFn(cmd.file, cmd.args, { cwd: o.cwd, env: { ...process.env, PATH: claudeAwarePath(), ...o.env, DREAMCONTEXT_MCP_PROBE: '1' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
   } catch { return null; }
   child.on('error', () => { /* reported through `exited` */ });
   if (child.pid == null || !child.stdin || !child.stdout) return null;

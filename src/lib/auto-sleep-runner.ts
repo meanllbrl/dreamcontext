@@ -170,6 +170,7 @@ export async function runAutoSleep(
         ],
       {
         ...(codexNode ? { command: { file: codexNode, prefix: [codexCli] } } : {}),
+        guard: codexNode ? 'not-claude' : 'flag',
         cwd: projectRoot,
         timeoutMs: AUTO_SLEEP_TIMEOUT_MS,
         // DREAMCONTEXT_AUTO_SLEEP is the guard that stops this session's own

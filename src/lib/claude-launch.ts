@@ -379,6 +379,25 @@ export function claudeCommand(guard: SpawnGuard, argv: readonly string[], opts: 
   };
 }
 
+/** POSIX single-quote a word unless it is plainly safe. */
+export function shellWord(s: string): string {
+  return /^[A-Za-z0-9_/.,:=@%+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * A POSIX shell line that runs Claude through the launcher: `claude <guarded argv>`, each word
+ * quoted. The binary is the bare word `claude` (the shell's PATH resolves it) unless `bin` says
+ * otherwise. Same guard and settings rules as {@link claudeCommand}.
+ */
+export function claudeShellLine(guard: Exclude<SpawnGuard, 'not-claude'>, argv: readonly string[], opts: ClaudeCommandOptions = {}): { line: string; settingsPath: string | null } {
+  const cmd = claudeCommand(guard, argv, { ...opts, bin: opts.bin ?? 'word' });
+  if (cmd.file !== 'claude' && !cmd.resolved && opts.bin !== 'local-bin') {
+    // A login-shell fallback is itself a shell; a line never nests one.
+    return { line: ['claude', ...cmd.argv].map(shellWord).join(' '), settingsPath: cmd.settingsPath };
+  }
+  return { line: [cmd.file, ...cmd.args].map(shellWord).join(' '), settingsPath: cmd.settingsPath };
+}
+
 /** Tests only: the resolvers, which no `src/` file outside this one may import (sweep rule 1). */
 export const launchInternals = { findClaudeBin, resolveWin32ClaudeBin, win32ClaudeFallback, localBinClaude };
 

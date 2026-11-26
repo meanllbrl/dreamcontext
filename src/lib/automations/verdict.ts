@@ -1005,6 +1005,7 @@ function spawnSessionResume(
       account: toolRunAccountArg(tool, pick.account), resume: sessionId, extraRoots: linkedWritableRoots(dirname(contextRoot)),
     }), {
       command: { file: node, prefix: [cli] },
+      guard: 'not-claude',
       cwd: dirname(contextRoot),
       env: hints,
       timeoutMs,
@@ -1022,6 +1023,7 @@ function spawnSessionResume(
     return executeClaudeDetached(buildResumeArgs(m, sessionId, sanitizeAutomationPrompt(said), scopeArgs, opts.override), {
       cwd: dirname(contextRoot),
       timeoutMs,
+      guard: 'flag',
       // `accountEnvFor` FIRST, so a resume runs on the account picked above.
       // This path previously passed no env at all and silently inherited the server's —
       // meaning a resume could be billed to, and read the usage of, whichever account the

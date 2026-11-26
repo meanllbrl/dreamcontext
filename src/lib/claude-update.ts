@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { claudeAwarePath } from './claude-path.js';
+import { claudeShellLine } from './claude-launch.js';
 import { compareVersions } from './version-check.js';
 
 /**
@@ -74,7 +75,9 @@ export interface ClaudeUpdateCheckResult {
   record: ClaudeUpdateRecord | null;
 }
 
-export const CLAUDE_UPDATE_COMMAND = 'claude update';
+/** The login-shell line that updates Claude, built by the launcher (plan D12: kind none). Also the
+ *  command shown to the owner. */
+export const CLAUDE_UPDATE_COMMAND = claudeShellLine('none', ['update']).line;
 export const CLAUDE_UPDATE_INTERVAL_MS = 6 * 60 * 60_000;
 export const CLAUDE_UPDATE_TIMEOUT_MS = 5 * 60_000;
 const VERSION_TIMEOUT_MS = 15_000;
@@ -147,7 +150,7 @@ export function readUpdateOptOut(home: string = homedir(), env: NodeJS.ProcessEn
  * `export DISABLE_AUTOUPDATER=1` in ~/.zshrc (where users usually put it) is invisible to
  * process.env; the shell we already spawn for `claude --version` reads it for free.
  */
-export const CLAUDE_VERSION_SCRIPT = `printf 'DA=%s DU=%s\\n' "$DISABLE_AUTOUPDATER" "$DISABLE_UPDATES"; claude --version`;
+export const CLAUDE_VERSION_SCRIPT = `printf 'DA=%s DU=%s\\n' "$DISABLE_AUTOUPDATER" "$DISABLE_UPDATES"; ${claudeShellLine('none', ['--version']).line}`;
 
 /** The opt-out the probe's shell reported (the DA=/DU= line of CLAUDE_VERSION_SCRIPT), or null. */
 export function parseShellOptOut(output: string): string | null {

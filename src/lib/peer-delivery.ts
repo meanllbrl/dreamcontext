@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
-import { claudeAwarePath, claudeDirectCommand } from './claude-path.js';
+import { claudeAwarePath } from './claude-path.js';
+import { claudeCommand, shellWord } from './claude-launch.js';
 import { treeKillRealChild } from './proc.js';
 import { SPAWNED_ENV } from './session-origin.js';
 import { codexModelOf, codexRunArgs, envelopeMode, envelopeRefusal, type HeadlessTool } from './t3-bridge/headless-envelope.js';
@@ -254,7 +255,10 @@ export function runPeerHeadless(
     ...(opts.model ? ['--model', opts.model] : []),
     ...(opts.effort ? ['--effort', opts.effort] : []),
   ];
-  const script = `exec claude ${argv.join(' ')}`;
+  // Kind flag (plan D12). The POSIX line is built from the launcher's argv; the prompt rides as
+  // `$0`, never inside the line.
+  const posix = onTool || process.platform === 'win32' ? null : claudeCommand('flag', argv, { bin: 'word' });
+  const script = posix ? `exec ${[posix.file, ...posix.argv].map((w) => (w === '"$0"' ? w : shellWord(w))).join(' ')}` : '';
   const shell = process.env.SHELL || '/bin/zsh';
 
   return new Promise<LiveRunResult>((resolve) => {
@@ -262,7 +266,7 @@ export function runPeerHeadless(
     const direct = onTool && node
       ? { file: node, args: [cli, ...codexRunArgs({ surface: 'peer', prompt, ...(onTool === 'antigravity' ? { tool: 'antigravity' as const } : {}), model: codexModelOf(opts.model), effort: opts.effort ?? null })] }
       : process.platform === 'win32'
-        ? claudeDirectCommand(['-p', prompt, ...argv.slice(2)])
+        ? claudeCommand('flag', ['-p', prompt, ...argv.slice(2)], { bin: 'direct' })
         : null;
     const child = spawn(direct ? direct.file : shell, direct ? direct.args : ['-ilc', script, prompt], {
       cwd: peer.projectRoot,

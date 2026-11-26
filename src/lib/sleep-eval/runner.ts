@@ -432,7 +432,7 @@ export async function runRound(contextRoot: string, runId: string, round: Fixtur
       const env = scratchEnv(vault);
       exec = opts.exec
         ? await opts.exec(args, vault.proj, env)
-        : await executeClaudeDetached(args, { cwd: vault.proj, env, timeoutMs: opts.roundTimeoutMs ?? ROUND_TIMEOUT_MS, log });
+        : await executeClaudeDetached(args, { cwd: vault.proj, env, timeoutMs: opts.roundTimeoutMs ?? ROUND_TIMEOUT_MS, log, guard: 'flag' });
       writeFileSync(join(runDir, `${agent}.stdout.json`), exec.stdout || exec.stderrTail || '');
       if (!exec.spawned || exec.timedOut || exec.exitCode !== 0) break;
     }

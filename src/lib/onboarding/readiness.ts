@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { claudeAuthStatus } from '../claude-auth.js';
 import { resolveConfigDir } from '../claude-accounts.js';
-import { findClaudeBin } from '../claude-path.js';
+import { claudeBinForDisplay } from '../claude-launch.js';
 import {
   readGlobalGitHubLogin, readGlobalGitHubNeedsReconnect, readGlobalGitHubToken,
 } from '../git-sync/auth-store.js';
@@ -31,7 +31,8 @@ export interface ReadinessDeps {
   /** Claude's sign-in for a config folder (`resolveConfigDir(null)`: the account new sessions use). */
   claudeAuth(configDir: string): Promise<{ loggedIn: boolean | null; email?: string }>;
   preferredConfigDir(): string;
-  findClaudeBin(): string | null;
+  /** The installed `claude` shown on the facts line (starts nothing). */
+  claudeBinForDisplay(): string | null;
   github(home: string): ExtraFacts['github'];
   exists(path: string): boolean;
   linuxPm(): ReturnType<typeof detectLinuxPackageManager>;
@@ -46,7 +47,7 @@ export const defaultReadinessDeps: ReadinessDeps = {
     return { loggedIn: s.loggedIn, ...(s.email ? { email: s.email } : {}) };
   },
   preferredConfigDir: () => resolveConfigDir(null),
-  findClaudeBin,
+  claudeBinForDisplay: () => claudeBinForDisplay(),
   github: (home) => ({
     connected: readGlobalGitHubToken(home) !== null,
     needsReconnect: readGlobalGitHubNeedsReconnect(home),
@@ -100,7 +101,7 @@ export async function probeReadiness(
     ctx.runner.fetchOk(ctx.probeUrl, NETWORK_TIMEOUT_MS),
   ]);
   const facts = parseShellFacts(shellOut.stdout, shell);
-  const claudeBin = deps.findClaudeBin();
+  const claudeBin = deps.claudeBinForDisplay();
 
   const [claudeAuth, ghAuthed, codex] = await Promise.all([
     facts.claude || claudeBin ? deps.claudeAuth(deps.preferredConfigDir()).catch(() => null) : Promise.resolve(null),

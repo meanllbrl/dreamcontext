@@ -16,6 +16,7 @@ import { lstatSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeAwarePath } from './claude-path.js';
+import { claudeCommand } from './claude-launch.js';
 
 /** The judge's model (owner, 2026-11-13: "Haiku ile git, ucuz"). */
 export const JUDGE_MODEL = 'claude-haiku-5-5';
@@ -336,7 +337,9 @@ export function runJudge(prompt: string, deadlineAt: number, o: RunJudgeOpts = {
     };
     let cmd: { file: string; args: string[]; stdin: string };
     try {
-      cmd = o.commandFor?.(prompt) ?? { file: process.env.DREAMCONTEXT_RECALL_JUDGE_BIN || 'claude', args: claudeArgv(o.model), stdin: prompt };
+      // Kind scoped (plan D12): `--tools ''`. The launcher names the binary (a bench may point it elsewhere).
+      const launch = o.commandFor ? null : claudeCommand('scoped', claudeArgv(o.model), { bin: 'word' });
+      cmd = o.commandFor?.(prompt) ?? { file: process.env.DREAMCONTEXT_RECALL_JUDGE_BIN || launch!.file, args: launch!.args, stdin: prompt };
       child = spawn(cmd.file, cmd.args, { cwd: o.cwd ?? callDir(), env: o.env ?? claudeEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     } catch (e) {
       resolveP({ outcome: 'failed', text: '', usd: 0, ms: now() - t0, cause: causeOf((e as Error).message, '', '', true, null) });

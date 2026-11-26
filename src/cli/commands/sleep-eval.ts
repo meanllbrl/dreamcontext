@@ -47,7 +47,7 @@ function candidateRunner(contextRoot: string) {
   return async (prompt: string): Promise<string> => {
     const exec = await executeClaudeDetached(
       ['-p', prompt, '--model', CANDIDATE_MODEL, '--output-format', 'json', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--tools', ''],
-      { cwd, timeoutMs: CANDIDATE_TIMEOUT_MS },
+      { cwd, timeoutMs: CANDIDATE_TIMEOUT_MS, guard: 'scoped' },
     );
     const result = exec.result as { result?: unknown } | null;
     if (!exec.spawned || exec.exitCode !== 0 || typeof result?.result !== 'string') {

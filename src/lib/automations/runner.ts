@@ -18,7 +18,8 @@ import { recordNotification } from '../notification-log.js';
 import { appLinkForContextRoot, brainRelativePath } from '../app-link.js';
 import { ensureGitignoreEntries, removeGitignoreEntries } from '../gitignore.js';
 import { acquireFileLock, releaseFileLock } from '../file-lock.js';
-import { claudeAwarePath, findClaudeBin, win32ClaudeFallback } from '../claude-path.js';
+import { claudeAwarePath } from '../claude-path.js';
+import { claudeCommand, SpawnGuardError, type SpawnGuard } from '../claude-launch.js';
 import { killPortable, recordedChildIsOurs } from '../proc.js';
 import { readEnvelopeLimitSignal, type LimitSignal } from '../claude-limit-signal.js';
 import { accountEnvFor } from '../claude-accounts.js';
@@ -1781,6 +1782,11 @@ export interface ClaudeExecOptions {
   /** Run this instead of `claude`, under the same spawn, kill and parse matrix: a headless Codex
    *  run (`node <cli> t3-run …`, which prints `claude -p`'s JSON). Absent = Claude, unchanged. */
   command?: { file: string; prefix: readonly string[] };
+  /** Required (plan tahta-uyku-kopya D12): the start's kind, checked at run time against argv.
+   *  `not-claude` exactly when `command` is set. */
+  guard: SpawnGuard;
+  /** HOME of the launcher's settings folder. Tests only. */
+  launchHome?: string;
 }
 
 export interface ClaudeExecution {
@@ -1834,16 +1840,16 @@ export async function executeClaudeDetached(args: string[], opts: ClaudeExecOpti
   // Positional argv (no shell re-parse), so the paths ride as themselves.
   const mcpFiles = opts.sharedMcpHome ? mcpStoreFiles({ home: opts.sharedMcpHome, projectRoot: opts.cwd }).files : [];
   const argv = mcpFiles.length ? [...args, '--mcp-config', ...mcpFiles] : args;
-  const claudeBin = opts.command ? null : findClaudeBin();
-  // Windows has no login shell to fall back to: with no resolved binary the bare name is tried and
-  // its ENOENT is reported below, instead of a /bin/zsh that does not exist.
-  const child: ChildProcess = opts.command
-    ? spawnFn(opts.command.file, [...opts.command.prefix, ...args], spawnOptions)
-    : claudeBin
-    ? spawnFn(claudeBin, argv, spawnOptions)
-    : process.platform === 'win32'
-      ? spawnFn(win32ClaudeFallback(), argv, spawnOptions)
-      : spawnFn(process.env.SHELL || '/bin/zsh', ['-ilc', 'exec claude "$@"', 'claude', ...argv], spawnOptions);
+  // The guard (plan tahta-uyku-kopya D12) is checked BEFORE anything starts: a kind that does not
+  // hold throws SpawnGuardError here. `claudeCommand` names the binary: an absolute one when found,
+  // else win32's installer path (its ENOENT is reported below) or the POSIX login shell.
+  if (opts.command && opts.guard !== 'not-claude') throw new SpawnGuardError(opts.guard, 'a run with its own command must be not-claude');
+  if (!opts.command && opts.guard === 'not-claude') throw new SpawnGuardError(opts.guard, 'a not-claude run needs its own command');
+  const cmd = opts.command
+    ? claudeCommand('not-claude', [...opts.command.prefix, ...args], { file: opts.command.file })
+    : claudeCommand(opts.guard, argv, { home: opts.launchHome });
+  const claudeBin = opts.command ? null : (cmd.resolved ? cmd.file : null);
+  const child: ChildProcess = spawnFn(cmd.file, cmd.args, spawnOptions);
   // Async 'error' events (agent-terminal.ts:803) must always have a listener
   // even though spawn-failure detection below is synchronous — an unhandled
   // 'error' event crashes the whole Node process.
@@ -2884,6 +2890,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
           // Same account as the job itself — this child is part of the same automation.
           env: accountEnvFor(account.configDir, accountsHome),
           ...(toolQuestion && qNode ? { command: { file: qNode, prefix: [qCli] } } : {}),
+          guard: toolQuestion && qNode ? 'not-claude' : 'flag',
           timeoutMs: APPROVAL_QUESTION_TIMEOUT_MS,
           spawnImpl: spawnFn,
           killImpl: killFn,
@@ -3144,6 +3151,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       // A light job's envelope names its MCP tools, on a home board too.
       sharedMcpHome: onCodex || (scopeArgs && !opts.override?.light) ? undefined : accountsHome,
       ...(onCodex && codexNode ? { command: { file: codexNode, prefix: [codexCli] } } : {}),
+      guard: onCodex && codexNode ? 'not-claude' : 'flag',
       spawnImpl: spawnFn,
       killImpl: killFn,
       log: logFn,

@@ -45,7 +45,7 @@ import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
 import { embeddingCacheUsable } from '../../lib/embeddings/store.js';
 import { recallCloudStatus } from '../../lib/recall-cloud-config.js';
 import { spawnCloudIndexRefresh } from '../../lib/recall-cloud-index-spawn.js';
-import { findClaudeBin } from '../../lib/claude-path.js';
+import { claudeInstalled } from '../../lib/claude-launch.js';
 import { envTextTool } from '../../lib/tool-text.js';
 import { agentSessionOf } from '../../lib/agent-filing-guard.js';
 import { registerRecallCloudCommands } from './recall-cloud.js';
@@ -1626,7 +1626,7 @@ export function registerSleepCommand(program: Command): void {
         const mode = resolveRecallMode(root);
         const judged = (mode === 'haiku' || mode === 'hybrid') && process.env.DREAMCONTEXT_RECALL_JUDGE !== 'off'
           && envTextTool() === null && agentSessionOf(process.env) !== 'codex' && agentSessionOf(process.env) !== 'brain-mcp'
-          && findClaudeBin() !== null;
+          && claudeInstalled();
         if (judged) {
           const { writeWhenLines } = await import('../../lib/when-lines.js');
           const w = await writeWhenLines(root);
