@@ -5,8 +5,9 @@
  *   GET  /                      the viewer page (the dashboard build's `share.html`), its own CSP
  *   GET  /assets/*              only files the build manifest lists for the `share.html` entry
  *   GET  /excalidraw-assets/*   Excalidraw's self-hosted fonts (the build copies them there)
- *   GET  /__share/board         {name, rev, access, elements, me: {name}, owner}: elements from
- *                               guestScene (guest-view.ts), the one projection
+ *   GET  /__share/board         {name, rev, access, elements, me: {name}, owner, fallback}: elements
+ *                               from guestScene (guest-view.ts), the one projection; `fallback` is
+ *                               the copy's fixed link while one stands (tahta-uyku-kopya C1-WIRE)
  *   GET  /__share/rev           {rev, access, comments?} only, never the owner route's board list;
  *                               `comments` (the comments file's rev) at Comment and Edit only
  *   GET  /__share/comments      {comments, rev} at Comment and Edit (guest-comments.ts's
@@ -36,7 +37,7 @@ import { guestCommentView, guestViewContext } from '../../lib/whiteboards/guest-
 import { handleGuestBoardPut, handleGuestCommentAction, handleGuestCommentAdd, handleGuestName } from './guest-writes.js';
 import { sessionOf } from './door.js';
 import { VIEWER_CSP } from '../../lib/shares/edge/contract.js';
-import { accessAllows, closeShare, closeSharesFor, registerShareKind, shareDeps, ShareError, type Share } from './registry.js';
+import { accessAllows, closeShare, closeSharesFor, copyFallbackLink, registerShareKind, shareDeps, ShareError, type Share } from './registry.js';
 
 export { VIEWER_CSP };
 /** Two 404 reads this far apart end the share (a single 404 may be a save in flight). */
@@ -238,6 +239,7 @@ export async function serveBoardGuest(share: Share, req: IncomingMessage, res: S
         sendJson(res, 200, {
           name: boardName(board, share.slug), rev, access: share.access,
           elements: guestScene(board.elements, share.access), me: { name: me }, owner: share.ownerName,
+          fallback: copyFallbackLink(share),
         }, head);
         return;
       }
@@ -286,7 +288,7 @@ registerShareKind('board', {
       if (e instanceof WhiteboardNotFoundError) throw new ShareError(404, 'board_not_found', `No board "${slug}" in this project.`);
       throw new ShareError(400, 'bad_board', 'This board cannot be shared (it does not open).');
     }
-    return { name, key: boardShareKey(realPath(root), slug) };
+    return { name, key: boardShareKey(realPath(root), slug), copy: { root, slug } };
   },
   serve: serveBoardGuest,
 });

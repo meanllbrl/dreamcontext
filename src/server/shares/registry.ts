@@ -25,10 +25,12 @@ import {
   startQuickTunnel, startWatchdog, type QuickTunnelOptions, type RunningTunnel,
 } from '../../lib/handsfree/mac/tunnel.js';
 import { AwakeHold } from './awake.js';
+import { edgeCopies, type CopyOpenInput, type CopyOpenResult, type CopySource } from '../../lib/shares/edge/publish.js';
+import type { CopyState, PublicShareCopy } from '../../lib/shares/edge/contract.js';
 
 export type ShareKind = 'app' | 'board';
 export type ShareState = 'starting' | 'open' | 'closing' | 'broken';
-export type ShareStage = 'download' | 'tunnel' | 'probe';
+export type ShareStage = 'download' | 'tunnel' | 'probe' | 'copy';
 export type CloseReason = 'owner' | 'cli' | 'removed' | 'board_gone' | 'broken' | 'shutdown';
 /** What a board link's guests may do (wb-paylasim-yetki D1); an app link is always `view`. */
 export type ShareAccess = 'view' | 'comment' | 'edit';
@@ -60,6 +62,10 @@ export const DOWNLOAD_DEADLINE_MS = 120_000;
 export const URL_DEADLINE_MS = 30_000;
 /** The closed-page grace after an owner close of an open share (D13). */
 export const CLOSE_GRACE_MS = 60_000;
+/** D20: a copy-backed share's tunnel is restarted at most this often in {@link RESTART_WINDOW_MS}. */
+export const RESTART_LIMIT = 5;
+export const RESTART_WINDOW_MS = 10 * 60_000;
+export const RESTART_RETRY_MS = 5_000;
 /** A guest counts as "connected" while its session made a request within this. */
 export const PEOPLE_WINDOW_MS = 60_000;
 
@@ -75,6 +81,8 @@ export interface KindTarget {
   key: string;
   /** Held from start to step 2 of the close (C9: an app's runtime lease). Returns its release. */
   hold?: () => () => void;
+  /** A board's file, for the copy (plan tahta-uyku-kopya D6). */
+  copy?: CopySource;
 }
 
 export interface ShareKindHandler {
@@ -105,7 +113,8 @@ export interface Share {
   readonly openedAt: string;
   host: string | null;
   origin: string | null;
-  readonly nonce: string;
+  /** Mutable only inside a D20 tunnel restart; the probe and the listener read the current value. */
+  nonce: string;
   /** Prefix of the cookies an app backend sets for this share's guests (C6). */
   readonly cookiePrefix: string;
   /** Guest sessions: value → its record. LRU order (oldest first). */
@@ -131,6 +140,30 @@ export interface Share {
   awake: boolean;
   readonly dir: string;
   teardown: Promise<void> | null;
+  /** The owner asked for the copy and the Mac is connected (D13); fixed at open. */
+  readonly copyWanted: boolean;
+  readonly copySource: CopySource | null;
+  /** D7, D23: the first copy failed; the share runs as today with this reason. */
+  copyFallback: EdgeErrorCode | null;
+  /** The cloudflared binary (a D20 restart starts it again). */
+  bin: string | null;
+  /** D20: when each tunnel restart started (ms). */
+  restarts: number[];
+}
+
+type EdgeErrorCode = NonNullable<PublicShareCopy['error']>;
+
+/** What the registry needs from the copy keeper (src/lib/shares/edge/publish.ts). */
+export interface ShareEdge {
+  connected(): boolean;
+  exhausted(): boolean;
+  open(input: CopyOpenInput): Promise<CopyOpenResult>;
+  revoke(shareId: string): Promise<void>;
+  setOrigin(shareId: string, origin: string, nonce: string): Promise<void>;
+  status(shareId: string): PublicShareCopy | null;
+  serving(shareId: string): boolean;
+  fixedLink(token: string): string | null;
+  shutdown(): Promise<void>;
 }
 
 /** What `GET /api/shares` and `dreamcontext shares list` show: never the link, token or password. */
@@ -150,6 +183,8 @@ export interface PublicShare {
   password: boolean;
   ai: boolean;
   openedAt: string;
+  /** The copy (C1-WIRE): `{on: false, state: 'off'}` for every share without one. */
+  copy: PublicShareCopy;
 }
 
 // ─── Dependencies (real by default; the tests swap them) ────────────────────
@@ -170,6 +205,8 @@ export interface ShareDeps {
   killAfterMs: number;
   now: () => number;
   log: (line: string) => void;
+  /** The copy keeper; null where there is none (the tests' default). */
+  edge: ShareEdge | null;
 }
 
 function realDeps(): ShareDeps {
@@ -186,6 +223,7 @@ function realDeps(): ShareDeps {
     killAfterMs: 3000,
     now: () => Date.now(),
     log: (l) => console.warn(l),
+    edge: edgeCopies,
   };
 }
 
@@ -212,7 +250,8 @@ export function shareKind(kind: ShareKind): ShareKindHandler | null {
 /** Tests only: swap dependencies (and forget every share without tearing it down). */
 export function configureSharesForTests(patch: Partial<ShareDeps> | null): void {
   if (patch === null) { deps = realDeps(); deps.startListener = realListenerStart; shares.clear(); return; }
-  deps = { ...deps, ...patch };
+  // A test never reaches the owner's real Cloudflare account: no copy keeper unless it passes one.
+  deps = { ...deps, ...(deps.edge === edgeCopies && !('edge' in patch) ? { edge: null } : {}), ...patch };
 }
 
 export function shareDeps(): Readonly<ShareDeps> {
@@ -233,6 +272,8 @@ export interface OpenInput {
   ai?: boolean;
   ownerName?: string | null;
   access?: unknown;
+  /** D13: the board's copy while the Mac sleeps; on by default once connected. */
+  copy?: boolean;
 }
 
 const digest = (s: string): Buffer => createHash('sha256').update(s, 'utf8').digest();
@@ -263,6 +304,7 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
   const live = liveFor(target.key);
   if (live) return { share: live, existing: true };
   const id = randomBytes(9).toString('base64url').replace(/[^A-Za-z0-9]/g, 'x');
+  const copyWanted = input.kind === 'board' && input.copy !== false && !!target.copy && !!deps.edge?.connected();
   const share: Share = {
     id, kind: input.kind, vault: input.vault, slug: input.slug, name: target.name, key: target.key,
     ownerName: input.ownerName ?? null,
@@ -279,10 +321,32 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
     listener: null, port: 0, releasePort: null, child: null, watchdog: null,
     abort: new AbortController(), graceTimer: null, releaseHold: null, awake: false,
     dir: join(sharesRoot(), id), teardown: null,
+    copyWanted, copySource: copyWanted ? target.copy ?? null : null, copyFallback: null, bin: null, restarts: [],
   };
   shares.set(id, share);
   void startShare(share, target).catch((e) => deps.log(`[shares] ${id}: ${(e as Error).message}`));
   return { share, existing: false };
+}
+
+/** The tunnel child's pid file, watchdog and exit hook (the first start and every D20 restart). */
+function wireChild(share: Share, child: ChildProcess, bin: string): void {
+  share.child = child;
+  if (child.pid) {
+    try { writeFileSync(join(share.dir, 'pid'), String(child.pid), { mode: 0o600 }); } catch { /* the sweep then skips it */ }
+    share.watchdog = deps.watchdog(deps.serverPid, child.pid, bin);
+  }
+  child.once('exit', () => onChildExit(share, child));
+}
+
+/** D7, D23: the copy did not come up; the share runs as today (quick link, caffeinate). */
+function fallBack(share: Share, error: EdgeErrorCode): void {
+  share.copyFallback = error;
+  deps.log(`[shares] ${share.id}: copy unavailable (${error}), quick link`);
+}
+
+/** True when the share's guests may be sent to the copy: a record stands behind the fixed link. */
+function copyServing(share: Share): boolean {
+  return share.copyWanted && share.copyFallback === null && !!deps.edge?.serving(share.id);
 }
 
 async function startShare(share: Share, target: KindTarget): Promise<void> {
@@ -303,19 +367,13 @@ async function startShare(share: Share, target: KindTarget): Promise<void> {
     try { bin = await deps.ensureBinary({ signal, deadlineMs: DOWNLOAD_DEADLINE_MS }); }
     catch (e) { throw Object.assign(new Error((e as Error).message), { code: 'download_failed' }); }
     if (!alive()) return;
+    share.bin = bin;
     share.stage = 'tunnel';
     let run: RunningTunnel;
     try {
       run = await deps.startTunnel({
         bin, dir: share.dir, port: share.port, signal, timeoutMs: URL_DEADLINE_MS,
-        onSpawn: (child) => {
-          share.child = child;
-          if (child.pid) {
-            try { writeFileSync(join(share.dir, 'pid'), String(child.pid), { mode: 0o600 }); } catch { /* the sweep then skips it */ }
-            share.watchdog = deps.watchdog(deps.serverPid, child.pid, bin);
-          }
-          child.once('exit', () => onChildExit(share, child));
-        },
+        onSpawn: (child) => wireChild(share, child, bin),
       });
     } catch (e) { throw Object.assign(new Error((e as Error).message), { code: 'tunnel_failed' }); }
     if (!alive()) return;
@@ -328,10 +386,28 @@ async function startShare(share: Share, target: KindTarget): Promise<void> {
     });
     if (!alive()) return;
     if (!ok) throw Object.assign(new Error('the link did not answer in time'), { code: 'probe_failed' });
+    // D7: the first copy before the link; a failure falls back to today's link.
+    const edge = deps.edge;
+    if (share.copyWanted && share.copySource && edge) {
+      share.stage = 'copy';
+      if (edge.exhausted()) fallBack(share, 'edge_exhausted');
+      else {
+        const id = share.id;
+        const r = await edge.open({
+          shareId: id, name: share.name, token: share.token, password: share.password, origin: share.origin as string,
+          nonce: share.nonce, source: share.copySource, onGone: () => { void closeShare(id, 'board_gone'); },
+        });
+        if (!alive()) { void edge.revoke(id); return; }
+        if (!r.ok) fallBack(share, r.error);
+      }
+    }
     share.state = 'open';
     share.stage = null;
-    deps.awake.acquire(share.id);
-    share.awake = true;
+    // D14: a copy-backed board needs no caffeinate: its link keeps working while the Mac sleeps.
+    if (!copyServing(share)) {
+      deps.awake.acquire(share.id);
+      share.awake = true;
+    }
   } catch (e) {
     if (share.state !== 'starting') return;
     share.error = String((e as { code?: unknown }).code ?? 'start_failed');
@@ -342,6 +418,12 @@ async function startShare(share: Share, target: KindTarget): Promise<void> {
 
 function onChildExit(share: Share, child: ChildProcess): void {
   if (share.child !== child) return;
+  if (share.state === 'open' && copyServing(share)) {
+    // D20: the fixed link outlives any cloudflared exit; the tunnel comes back on a new origin.
+    share.child = null;
+    void restartTunnel(share);
+    return;
+  }
   if (share.state === 'starting' || share.state === 'open') {
     if (!share.error) share.error = 'tunnel_exited';
     void closeShare(share.id, 'broken');
@@ -350,6 +432,46 @@ function onChildExit(share: Share, child: ChildProcess): void {
     clearTimeout(share.graceTimer);
     share.graceTimer = null;
     void beginTeardown(share);
+  }
+}
+
+/**
+ * D20: a copy-backed share's quick tunnel exited. It starts again (a new pid file, a new
+ * watchdog), and the new origin and a new probe nonce go into the record. Past
+ * {@link RESTART_LIMIT} restarts in {@link RESTART_WINDOW_MS} the share closes as `broken`, as
+ * today, and its copy is revoked (step 1 of the close).
+ */
+async function restartTunnel(share: Share): Promise<void> {
+  const now = deps.now();
+  share.restarts = share.restarts.filter((t) => now - t < RESTART_WINDOW_MS);
+  if (share.restarts.length >= RESTART_LIMIT || !share.bin) {
+    share.error = 'tunnel_exited';
+    void closeShare(share.id, 'broken');
+    return;
+  }
+  share.restarts.push(now);
+  step(share, 'watchdog', () => { share.watchdog?.kill('SIGTERM'); share.watchdog = null; });
+  const bin = share.bin;
+  const signal = share.abort.signal;
+  try {
+    const run = await deps.startTunnel({ bin, dir: share.dir, port: share.port, signal, timeoutMs: URL_DEADLINE_MS, onSpawn: (child) => wireChild(share, child, bin) });
+    if (share.state !== 'open' || signal.aborted) return;
+    const u = new URL(run.url);
+    share.nonce = randomBytes(16).toString('hex');
+    share.host = u.host;
+    share.origin = u.origin;
+    await deps.probe(run.url, share.nonce, {
+      header: SHARE_PROBE_HEADER, path: SHARE_PROBE_PATH, signal, firstAskAfterMs: QUICK_DNS_GRACE_MS, budgetMs: QUICK_PROBE_BUDGET_MS,
+    });
+    if (share.state !== 'open' || signal.aborted) return;
+    // The record names the new origin even when the probe was slow: the Worker probes per request.
+    await deps.edge?.setOrigin(share.id, u.origin, share.nonce);
+  } catch (e) {
+    if (share.state !== 'open' || signal.aborted) return;
+    deps.log(`[shares] ${share.id} tunnel restart: ${(e as Error).message}`);
+    if (share.child && share.child.exitCode === null && share.child.signalCode === null) return;
+    const t = setTimeout(() => { if (share.state === 'open' && !share.child) void restartTunnel(share); }, RESTART_RETRY_MS);
+    t.unref?.();
   }
 }
 
@@ -378,9 +500,11 @@ export function closeShare(id: string, reason: CloseReason): Promise<void> {
     return Promise.resolve();
   }
   const graceful = (reason === 'owner' || reason === 'cli') && share.state === 'open';
-  // (1) Every gate refuses this share from here.
+  // (1) Every gate refuses this share from here, and its copy's record delete goes out now,
+  // before the grace (D15): from then every copy request 401s.
   share.state = reason === 'broken' ? 'broken' : 'closing';
   share.stage = null;
+  step(share, 'copy', () => { if (share.copyWanted && deps.edge) void deps.edge.revoke(share.id).catch(() => undefined); });
   // (2) Sessions and door tickets; the app lease (only the closed page is served from now).
   step(share, 'sessions', () => { share.sessions.clear(); share.tickets.clear(); });
   step(share, 'hold', () => { const r = share.releaseHold; share.releaseHold = null; r?.(); });
@@ -459,6 +583,9 @@ export function closeSharesFor(key: string, reason: CloseReason): Promise<void> 
 
 /** Close every share and wait for every teardown (server shutdown: bounded by the 3 s SIGKILL). */
 export async function closeAllShares(reason: CloseReason): Promise<void> {
+  // D15: at shutdown ONE bulk delete of this process's records goes first, before any child is
+  // killed, waited for at most 1 s (the desktop shell SIGKILLs the server 1.5 s after quit).
+  if (reason === 'shutdown' && deps.edge) await deps.edge.shutdown().catch(() => undefined);
   const all = [...shares.values()];
   for (const s of all) void closeShare(s.id, reason);
   // An owner's "Close all" leaves open shares in their grace (no teardown yet); every other
@@ -519,11 +646,31 @@ export function setShareAccess(id: string, access: unknown): Share {
   return share;
 }
 
+/** C1-WIRE `PublicShare.copy`. */
+export function copyOf(share: Share): PublicShareCopy {
+  if (!share.copyWanted) return { on: false, state: 'off' };
+  if (share.copyFallback !== null) return { on: true, state: 'fallback', error: share.copyFallback };
+  return deps.edge?.status(share.id) ?? { on: true, state: share.state === 'starting' ? 'starting' : 'off' };
+}
+
+const SERVING_STATES: readonly CopyState[] = ['ok', 'pushing', 'budget', 'error'];
+
+/**
+ * C1-WIRE: the fixed `https://<worker host>/k/<token>` of a copy-backed share whose copy stands
+ * (`ok`, `pushing`, `budget`, `error`), else null. The live viewer moves there when the Mac goes.
+ */
+export function copyFallbackLink(share: Share): string | null {
+  if (share.state !== 'open' || !copyServing(share)) return null;
+  if (!SERVING_STATES.includes(copyOf(share).state)) return null;
+  return deps.edge?.fixedLink(share.token) ?? null;
+}
+
 export function publicShare(share: Share): PublicShare {
   return {
     id: share.id, kind: share.kind, vault: share.vault, slug: share.slug, name: share.name,
     state: share.state, stage: share.stage, ...(share.error ? { error: share.error } : {}),
     people: peopleOf(share), guests: guestNamesOf(share), access: share.access, password: share.passwordDigest !== null, ai: share.ai, openedAt: share.openedAt,
+    copy: copyOf(share),
   };
 }
 
@@ -535,7 +682,9 @@ export function listShares(): PublicShare[] {
 export function revealShare(id: string): { link: string; password?: string } | null {
   const s = shares.get(id);
   if (!s || s.state !== 'open' || !s.origin) return null;
-  return { link: `${s.origin}/k/${s.token}`, ...(s.password !== null ? { password: s.password } : {}) };
+  // A copy-backed share hands out the fixed link, never one without a record behind it (D7).
+  const fixed = copyServing(s) ? deps.edge?.fixedLink(s.token) ?? null : null;
+  return { link: fixed ?? `${s.origin}/k/${s.token}`, ...(s.password !== null ? { password: s.password } : {}) };
 }
 
 // ─── Boot sweep ─────────────────────────────────────────────────────────────
