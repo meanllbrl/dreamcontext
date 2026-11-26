@@ -83,9 +83,12 @@ export interface FixOptions {
   deviceOnly?: boolean;
 }
 
+/** Claude's sign-in through the launcher (kind none: no model turn), as the PATH word `claude`. */
+const CLAUDE_SIGNIN = claudeCommand('none', ['auth', 'login'], { bin: 'word' });
+
 /** The argv a TTY runs with inherited stdio for a sign-in (the CLI surface). */
 export const CLI_INTERACTIVE: Partial<Record<FixId, string[]>> = {
-  'claude-signin': ['claude', 'auth', 'login'],
+  'claude-signin': [CLAUDE_SIGNIN.file, ...CLAUDE_SIGNIN.args],
   'codex-signin': ['codex', 'login'],
   'github-signin': ['gh', 'auth', 'login', '--web', '--git-protocol', 'https'],
   'gh-signin': ['gh', 'auth', 'login', '--web', '--git-protocol', 'https'],

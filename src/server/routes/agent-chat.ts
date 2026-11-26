@@ -77,7 +77,7 @@ import { clearSessionEdits, recordSessionEdit } from '../../lib/session-edits.js
 import { forgetSessionFacts, readSessionFactsAsync } from '../../lib/session-facts.js';
 import { tabSessionEnv } from '../../lib/session-origin.js';
 import { claudeAwarePath } from '../../lib/claude-path.js';
-import { claudeCommand } from '../../lib/claude-launch.js';
+import { claudeCommand, settingsByEnvRef } from '../../lib/claude-launch.js';
 import { killPortable } from '../../lib/proc.js';
 import { claudeAuthWatcher } from '../../lib/claude-auth-watch.js';
 import { claudeAuthStatus } from '../../lib/claude-auth.js';
@@ -3158,7 +3158,10 @@ export function startChatSession(
       return;
     }
   }
-  const script = bridgeScript ?? `exec ${['claude', ...claudeCmd!.argv].map((a) => `"${a}"`).join(' ')}`;
+  // POSIX: the launcher's `word` file (`claude`, resolved by the login shell's PATH) and its argv,
+  // the settings path by env reference like the stores (HOME's text never enters the script).
+  const launchRef = claudeCmd ? settingsByEnvRef(claudeCmd) : { argv: [], env: {} };
+  const script = bridgeScript ?? `exec ${[claudeCmd!.file, ...launchRef.argv].map((a) => `"${a}"`).join(' ')}`;
   // Does this process run Bypass? Read from what it is actually launched with (the bridge's
   // mode, whose `bypassPermissions` is Codex/Antigravity full access, or Claude's own
   // `--permission-mode` value), never from the pane's flag: an app, an agent level or an
@@ -3253,7 +3256,7 @@ export function startChatSession(
   const ordinaryWork = superCrewEnv === '1' && !bridgeCommand && !app && !scopedCard && !card && !isAssistant
     && spawnModeAt >= 0 && ordinaryWorkMode(argv[spawnModeAt + 1]);
   const ordinaryRoots = ordinaryWork ? linkedWritableRoots(projectRoot) : [];
-  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && bridgeTool !== 'claude' ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
+  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && bridgeTool !== 'claude' ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
   // An app chat's hook and listed verbs call `dreamcontext` with no login-shell PATH behind them.
   if (app) childEnv.PATH = cliAwarePath(childEnv.PATH ?? '');
   // On the app's own Node the CLI lives only in its launcher folder: every chat's hooks need it.

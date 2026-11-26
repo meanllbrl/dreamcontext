@@ -38,7 +38,7 @@ import { handleMacCardUpgrade } from './run-terminal.js';
 import { registerParkable, parkFocusGraceMs, PARK_ANSWER_MS, type ParkOutcome } from '../chat-park.js';
 import { resolveAgentSession } from '../../lib/agent-session-map.js';
 import { claudeAwarePath, whichOnPathWin32 } from '../../lib/claude-path.js';
-import { claudeBinForDisplay, claudeCommand, claudeInstalled, claudeShellLine, shellWord } from '../../lib/claude-launch.js';
+import { claudeBinForDisplay, claudeCommand, claudeInstalled, claudeShellLine, LAUNCH_SETTINGS_ENV, settingsByEnvRef, shellWord } from '../../lib/claude-launch.js';
 import type { FixOutcome } from '../../lib/onboarding/fixes.js';
 import { detectLinuxPackageManager, manualCommand } from '../../lib/onboarding/platform.js';
 import type { FixId } from '../../lib/onboarding/types.js';
@@ -1228,12 +1228,21 @@ const liveSpawnModels = new Map<string, string>();
  * space or `$(` never reaches the shell as text.
  */
 export function agentExecLine(flags: string, promptArg: string, mcpRefs: readonly string[], home?: string): string {
+  return agentExecCommand(flags, promptArg, mcpRefs, home).line;
+}
+
+/**
+ * {@link agentExecLine} and the env its line needs. Kind flag (plan D12): the launcher's
+ * `--settings` goes first, before the flags, the prompt reference and the variadic
+ * `--mcp-config`, and it rides by env reference (`"$DREAMCONTEXT_LAUNCH_SETTINGS"`) like the
+ * stores, so HOME's text never enters the `-c` string. The flags are sanitized tokens.
+ */
+export function agentExecCommand(flags: string, promptArg: string, mcpRefs: readonly string[], home?: string): { line: string; env: Record<string, string> } {
   const mcp = mcpRefs.length ? ` --mcp-config ${mcpRefs.map((r) => `"${r}"`).join(' ')}` : '';
-  // Kind flag (plan D12): the launcher's `--settings <path>` goes first, before the flags, the
-  // prompt reference and the variadic `--mcp-config`. The flags are sanitized tokens.
   const cmd = claudeCommand('flag', flags.trim().split(/\s+/).filter(Boolean), { bin: 'word', home });
-  const settings = cmd.settingsPath ? ` --settings ${shellWord(cmd.settingsPath)}` : '';
-  return `exec ${cmd.file}${settings}${flags}${promptArg}${mcp}`;
+  const byRef = settingsByEnvRef(cmd);
+  const settings = cmd.settingsPath ? ` --settings "$${LAUNCH_SETTINGS_ENV}"` : '';
+  return { line: `exec ${cmd.file}${settings}${flags}${promptArg}${mcp}`, env: byRef.env };
 }
 
 /**
@@ -1432,13 +1441,20 @@ export function startPtySession(
   const codexResume = opts.codex
     ? bridgeResumeTarget({ tool: 'codex', mapped: mappedId, resumeId, projectRoot, held: new Set() })
     : '';
+  // The launcher's settings path rides in this env (agentExecCommand), set when the args are built.
+  let launchEnv: Record<string, string> = {};
+  const agentLine = (): string => {
+    const c = agentExecCommand(`${idArg}${modelFlag}${effortFlag}${flag}`, promptArg, storeMcp.refs);
+    launchEnv = c.env;
+    return c.line;
+  };
   const buildShellArgs = (): string[] => kind === 'shell'
     ? ['-il']
     : kind === 'exec'
       ? execShellArgs(shell, execCommand)
       : opts.codex
         ? ['-ilc', codexExecLine({ model, effort, resume: codexResume, signedInFile: !!codexEnv?.pre.length, promptArg, bin: codexCommand() }), ...(promptArg ? [submitPrompt] : [])]
-        : ['-ilc', agentExecLine(`${idArg}${modelFlag}${effortFlag}${flag}`, promptArg, storeMcp.refs), ...(promptArg ? [submitPrompt] : [])];
+        : ['-ilc', agentLine(), ...(promptArg ? [submitPrompt] : [])];
   // An agent PTY exports its tab's STABLE roster id so the SessionStart hook (which
   // inherits this env through `claude`) can record roster id → live conversation id
   // on every rotation — the other half of the resume-staleness fix above. ONLY when
@@ -1464,7 +1480,7 @@ export function startPtySession(
       // `export PATH` echo never reached the user's rc. Appended, never prepended —
       // a `claude` the rc already resolves keeps winning.
       // On the app's own Node the launcher folder rides too (hooks, and `dreamcontext` typed here).
-      env: { ...process.env, PATH: appRuntimePath(opts.codex ? codexAwarePath(claudeAwarePath()) : claudeAwarePath()), TERM: 'xterm-256color', COLORFGBG: colorfgbg, ...tabEnv, ...deferredEnv, ...statusEnv, ...storeMcp.env, ...(codexEnv?.env ?? {}) } as Record<string, string>,
+      env: { ...process.env, PATH: appRuntimePath(opts.codex ? codexAwarePath(claudeAwarePath()) : claudeAwarePath()), TERM: 'xterm-256color', COLORFGBG: colorfgbg, ...tabEnv, ...deferredEnv, ...statusEnv, ...storeMcp.env, ...launchEnv, ...(codexEnv?.env ?? {}) } as Record<string, string>,
     }) as unknown as PtyLike;
   } catch (err) {
     // pty.spawn can throw synchronously (documented posix_spawnp failure when the

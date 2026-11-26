@@ -62,6 +62,7 @@ import { isInstanceTool, type InstanceTool } from '../instance-accounts.js';
 import { ToWire, type WireFrame } from './to-wire.js';
 import { wordsWithContext } from './context.js';
 import type { AcpMcpServer } from './launch.js';
+import { claudeCommand, SpawnGuardError } from '../claude-launch.js';
 import type { ClaudeKit } from './claude-kit.js';
 import type { ClaudeAgentSdkQueryRunner } from '@t3tools/server/orchestration-v2/Adapters/ClaudeAdapterV2';
 
@@ -187,6 +188,19 @@ export function unattendedRefusalFrame(tool: string, input: unknown, message: st
     type: 'system', subtype: 'permission_denied', decision_reason_type: 'bridge',
     tool_name: tool, ...(toolUseId ? { tool_use_id: toolUseId } : {}), tool_input: input, message,
   };
+}
+
+/**
+ * The launch arguments of a Claude engine pane: the caller's own, plus the launcher's `flag`
+ * settings file (`--settings <path>`, plan D12). Refuses when the caller already passes
+ * `--settings`, so the session has exactly one settings value. The path is shell-safe by
+ * construction (the launcher checks it), so plain concatenation tokenizes back to one word.
+ */
+export function claudeBridgeLaunchArgs(existing?: string, home?: string): string {
+  if (existing && /(^|\s)--settings(\s|=|$)/.test(existing)) throw new SpawnGuardError('flag', 'a Claude pane already carries --settings');
+  const cmd = claudeCommand('flag', [], { bin: 'word', ...(home ? { home } : {}) });
+  const settings = `--settings ${cmd.settingsPath}`;
+  return existing && existing.trim() ? `${existing.trim()} ${settings}` : settings;
 }
 
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
@@ -472,10 +486,14 @@ export class BridgeSession {
     this.runtime = ManagedRuntime.make(bridgeLayer(opts.clientFactory, opts.claudeKit, instanceKit ? { kit: instanceKit, config: serverConfig } : undefined, opts.tool === 'codex' ? opts.skillRoots : [])) as unknown as Runtime;
     const scope = await this.runtime.runPromise(Scope.make());
     this.scope = scope;
+    // A Claude engine pane reaches Claude through the vendored SDK adapter, which reads a
+    // `--settings <file>` launch argument as its SDK settings (ClaudeAdapterV2 readLaunchArgSettings).
+    // The launcher's `flag` file goes there, so this session carries the share-edge deny (plan D12).
+    const launchArgs = opts.tool === 'claude' ? claudeBridgeLaunchArgs(opts.launchArgs) : opts.launchArgs;
     const settingsInput = {
       enabled: true,
       ...(opts.binaryPath ? { binaryPath: opts.binaryPath } : {}),
-      ...(opts.launchArgs ? { launchArgs: opts.launchArgs } : {}),
+      ...(launchArgs ? { launchArgs } : {}),
       ...(opts.codexHome && opts.tool === 'codex' ? { homePath: opts.codexHome.homePath, shadowHomePath: opts.codexHome.shadowHomePath } : {}),
     };
     const onUsageLimits = opts.onUsageLimits;

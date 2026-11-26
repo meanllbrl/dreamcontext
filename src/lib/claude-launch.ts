@@ -107,10 +107,21 @@ export function withShareEdgeDeny(settings: Record<string, unknown> | undefined)
   return out;
 }
 
-/** Characters a settings path may hold where it enters a shell line (POSIX) or Git Bash (win32). */
+/**
+ * A settings path the launcher can hand on. POSIX: anything but NUL and line breaks, since a
+ * shell line never carries the path's text unquoted: our own spawns pass it by env reference
+ * ({@link LAUNCH_SETTINGS_ENV}) and Terminal.app's line single-quotes it ({@link shellWord}), so a
+ * HOME with a space or `$(` works. win32 (Git Bash, cmd): no quote, `$`, backtick, `%` or `!`.
+ */
 function shellSafePath(p: string): boolean {
-  return process.platform === 'win32' ? /^[A-Za-z]:[\\/][^"$`%!\r\n\0]*$/u.test(p) : /^[A-Za-z0-9/._-]+$/.test(p);
+  return process.platform === 'win32' ? /^[A-Za-z]:[\\/][^"$`%!\r\n\0]*$/u.test(p) : /^\/[^\r\n\0]*$/.test(p);
 }
+
+/**
+ * The env variable a login-shell line names instead of the settings path's text, the same way
+ * the MCP stores ride (`$DREAMCONTEXT_MCP_CFG_n`): HOME's text never enters a `-c` string.
+ */
+export const LAUNCH_SETTINGS_ENV = 'DREAMCONTEXT_LAUNCH_SETTINGS';
 
 function ownedRegular0600(path: string): boolean {
   const st = lstatSync(path);
@@ -396,6 +407,20 @@ export function claudeShellLine(guard: Exclude<SpawnGuard, 'not-claude'>, argv: 
     return { line: ['claude', ...cmd.argv].map(shellWord).join(' '), settingsPath: cmd.settingsPath };
   }
   return { line: [cmd.file, ...cmd.args].map(shellWord).join(' '), settingsPath: cmd.settingsPath };
+}
+
+/**
+ * For a login-shell line our own spawn runs: the guarded argv with the settings path replaced by
+ * `$DREAMCONTEXT_LAUNCH_SETTINGS`, plus the env that holds it. The caller quotes each word the way
+ * its line already does (double quotes keep the reference expanding); nothing else changes.
+ */
+export function settingsByEnvRef(cmd: Pick<ClaudeCommand, 'argv' | 'settingsPath'>): { argv: string[]; env: Record<string, string> } {
+  if (!cmd.settingsPath) return { argv: [...cmd.argv], env: {} };
+  const at = cmd.argv.indexOf(cmd.settingsPath);
+  if (at < 1 || cmd.argv[at - 1] !== '--settings') throw new SpawnGuardError('flag', 'the settings path is not where the launcher put it');
+  const argv = [...cmd.argv];
+  argv[at] = `$${LAUNCH_SETTINGS_ENV}`;
+  return { argv, env: { [LAUNCH_SETTINGS_ENV]: cmd.settingsPath } };
 }
 
 /** Tests only: the resolvers, which no `src/` file outside this one may import (sweep rule 1). */
