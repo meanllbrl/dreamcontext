@@ -271,6 +271,8 @@ try {
         field: pages.map((p) => p.querySelector('.chat-surveycard-fieldinput')?.value ?? ''),
         waiting: el.querySelector('.chat-surveycard-waiting')?.textContent ?? null,
         height: Math.round(el.getBoundingClientRect().height),
+        parts: [...el.children].map((c) => `${(c.className || c.tagName).toString().split(" ")[0]}:${Math.round(c.getBoundingClientRect().height)}`).join(" "),
+        vpInline: el.querySelector(".chat-surveycard-viewport")?.style.height ?? null,
       };
     });
     const pageSel = '.chat-surveycard:not([data-state="submitted"]) .chat-surveycard-page:not([inert])';
@@ -426,7 +428,7 @@ try {
     report.check(`${W}: ≥ 4 attempts failed while held`, await until(() => attempts.length - holdStart >= 4, 30000, 50), String(attempts.length - holdStart));
     report.check(`${W}: the waiting line shows in the footer`, await until(async () => !!(await card())?.waiting, 3000), JSON.stringify(await card()));
     const down = await card();
-    report.check(`${W}: the card's height did not change (${before.height} → ${down.height})`, Math.abs(down.height - before.height) <= 1);
+    report.check(`${W}: the card's height did not change (${before.height} → ${down.height})`, Math.abs(down.height - before.height) <= 1, JSON.stringify({ before: [before.parts, before.vpInline], down: [down.parts, down.vpInline] }));
     await snap('offline-waiting');
     const tapAt = Date.now();
     const n0 = attempts.length;

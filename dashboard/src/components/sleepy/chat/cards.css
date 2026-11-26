@@ -935,6 +935,15 @@ video.chat-msg-user-media-el { cursor: default; }
 @media (hover: hover) and (pointer: fine) {
   .chat-surveycard:focus-within .chat-surveycard-hint { visibility: visible; }
 }
+/* A hidden hint still takes layout: on a card too narrow for it beside the dots and the buttons
+   it wrapped into hidden lines and made the footer three rows tall (and the card 65px taller
+   than the same card offline, where the hint is not drawn). The footer is ONE row at every
+   width: below the width where the hint fits, it is not drawn at all. */
+.chat-surveycard { container-type: inline-size; }
+@container (max-width: 560px) {
+  .chat-surveycard-hint { display: none; }
+}
+.chat-surveycard-hint { white-space: nowrap; }
 /* "Waiting for connection" is drawn over the pager's box (or, with no pager, in the space left
    of the buttons), out of the flow and on ONE line: nothing reflows, the card never grows. */
 .chat-surveycard-pager { position: relative; }

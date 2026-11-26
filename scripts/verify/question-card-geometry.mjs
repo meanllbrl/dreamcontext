@@ -103,6 +103,9 @@ const clipping = (page) => page.evaluate(() => {
     if (vp.scrollHeight > vp.clientHeight + 1) out.push(`${id}: viewport scrolls ${vp.scrollHeight} > ${vp.clientHeight}`);
     if (p.bottom > v.bottom + 1) out.push(`${id}: page bottom ${p.bottom.toFixed(1)} > viewport ${v.bottom.toFixed(1)}`);
     if (l.bottom > f.top) out.push(`${id}: last (${last.className.split(' ')[0]}) bottom ${l.bottom.toFixed(1)} > foot ${f.top.toFixed(1)}`);
+    // The footer is ONE row (its 32px buttons) at every width, hint drawn or not: a hidden hint
+    // that wraps still takes layout and made the 390 footer 100px.
+    if (f.height > 40) out.push(`${id}: footer ${f.height.toFixed(0)}px tall (more than one row)`);
     // No WORDS cut off either: no box narrower than its text (an ellipsis, a clipped line) in the
     // head line, the active page or the footer, and no field shorter than what it shows (its
     // text, or while empty its placeholder).
