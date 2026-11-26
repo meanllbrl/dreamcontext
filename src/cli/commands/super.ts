@@ -414,7 +414,7 @@ export function registerSuperCommand(program: Command): void {
     .option('--risk <kind>', RISK_HELP)
     .option('--origin <ref>', ORIGIN_HELP)
     .option('--force', 'ONLY when the owner asked: change his own (adopted) chat')
-    .option('--full', 'The owner said "tam doğrula" on a running fast job: its worktree\'s lane becomes full (never back) and it is told to take the same diff through the whole chain. On its own')
+    .option('--full', 'The owner said "tam doğrula" on a running fast job, or the fast child asked you after the fast lane refused a browser step (answer it yourself): its worktree\'s lane becomes full (never back) and it is told to take the same diff through the whole chain. On its own')
     .action((child: string, o: { mode?: string; model?: string; effort?: string; risk?: string; origin?: string; force?: boolean; full?: boolean }) => {
       if (o.full) return (o.mode || o.model || o.effort) ? usage('run --full on its own, then --mode, --model or --effort in a second call') : run('update', { child, full: true, force: o.force === true });
       if (!o.mode && !o.model && !o.effort) return usage('name what changes: --mode, --model, --effort or --full');

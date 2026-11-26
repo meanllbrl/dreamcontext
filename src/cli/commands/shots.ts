@@ -10,7 +10,7 @@ import { resolveContextRoot } from '../../lib/context-path.js';
 import { laneHere, opsRootFromIntent } from '../../lib/lane-intent.js';
 import { credentialOriginOk, readOpsCard, safeUrl, type OpsCard } from '../../lib/ops-card.js';
 import {
-  FAST_BROWSER_TARGET, HEAVY_OVER_BUDGET_EXIT, becauseSpent, budgetPath, currentScope, fastBrowserScope, intentScope, readBudget,
+  FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, becauseSpent, budgetPath, currentScope, fastBrowserScope, intentScope, readBudget,
   recordRed, recordStart, refusal, validReason, type BudgetScope,
 } from '../../lib/run-budget.js';
 
@@ -169,7 +169,7 @@ export async function runShots(deps: ShotsDeps, rawUrl: string, opts: ShotsOptio
     return HEAVY_OVER_BUDGET_EXIT;
   }
   if (over && scope && becauseSpent(readBudget(budget), scope, target)) {
-    deps.printErr(`shots: REFUSED, ${over}, and this run already spent its one --because. NOTHING ran: use the screenshots you have, or put it to the owner.`);
+    deps.printErr(`shots: REFUSED, ${over}, and this run already spent its one --because. NOTHING ran: use the screenshots you have, ${pick.lane === 'fast' ? FAST_REFUSED_NEXT : 'or put it to the owner.'}`);
     return HEAVY_OVER_BUDGET_EXIT;
   }
 

@@ -668,7 +668,7 @@ function childTestMinutes(now: number): (worktree: string, branch?: string) => T
 }
 
 /** What a child hears when the owner asks for full verification of a fast job. */
-export const FULL_VERIFY_MESSAGE = 'The owner asked for full verification (tam doğrula). Your worktree\'s lane is full now: take the same diff through the whole chain (dreamcontext builder lane, then the review it names and the project\'s own QA), fix what it finds, and report.';
+export const FULL_VERIFY_MESSAGE = 'Your worktree\'s lane was raised to full (the owner asked for full verification, tam doğrula, or you asked your Super after the fast lane refused a step). Your worktree\'s lane is full now: take the same diff through the whole chain (dreamcontext builder lane, then the review it names and the project\'s own QA), fix what it finds, and report.';
 
 /**
  * Make a child's worktree lane full (`update --full`, `resume --full`, plan sirket-yavaslik D4b):
