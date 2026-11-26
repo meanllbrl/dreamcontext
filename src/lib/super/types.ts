@@ -1840,6 +1840,8 @@ export interface TeamTodayRow {
   startedAt: number;
   /** When it ended (ms): set on a `done`/`failed` row. */
   endedAt?: number;
+  /** The member's one stage card (`memberTeamCardId`): pressing the row opens its conversation. */
+  card: string;
 }
 
 /** One row the owner put in "Later" (later.ts): its row key and when it comes back (ms). */

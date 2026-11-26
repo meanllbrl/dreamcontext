@@ -34,6 +34,8 @@ describe('teamTodayRows (C8)', () => {
     expect(rows[0]).toMatchObject({ id: 'team-a', member: 'rota', brief: 'Acme brief team-a' });
     expect(['running', 'queued', 'asking']).toContain(rows[0].status);
     expect(rows[0].endedAt).toBeUndefined();
+    // Pressing the row opens the member's one stage card.
+    expect(rows[0].card).toMatch(/^team-[0-9a-f]{12}$/);
   });
 
   it('a run job that ended today (toldEndAt, no endedAt, open deleted) is Done today', () => {

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { shownQuestion } from '../../../lib/questionText';
 import type { SuperAskSpec, SuperQueueItem } from '../../../lib/superTypes';
 import type { QuestionSpec } from '../../../lib/chatProtocol';
 import type { ChatItem, ChatSession, ChatToolItem, PendingQuestion } from '../chatSession';
@@ -172,7 +173,7 @@ export function openMemberMirrors(queue: readonly SuperQueueItem[]): SuperQueueI
 
 /** What a member's mirrored item says on one line: its own words, or what kind of wait it is. */
 export function memberItemText(item: Pick<SuperQueueItem, 'of' | 'ownerText'>, t: (key: string) => string): string {
-  if (item.ownerText) return item.ownerText;
+  if (item.ownerText) return shownQuestion(item.ownerText);
   return item.of === 'permission' ? t('super.queue.memberPermission') : t('super.queue.memberWaiting');
 }
 

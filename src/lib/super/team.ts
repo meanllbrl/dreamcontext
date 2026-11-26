@@ -310,7 +310,7 @@ export function teamTodayRows(contextRoot: string, s: Pick<SuperState, 'team'>, 
       try { read = teamJobStatus(contextRoot, j, liveSource ? liveSource(contextRoot, j) : null); } catch { continue; }
       if ((read.status === 'done' || read.status === 'failed') && !teamJobOwed(j) && (j.jobKind === 'run' || j.outcome)) finishedToday.set(keyOf(j.id), read);
     }
-    const base = { id: j.id, member: j.member, brief: j.brief, startedAt: j.startedAt, lastLine: read.lastLine };
+    const base = { id: j.id, member: j.member, brief: j.brief, startedAt: j.startedAt, lastLine: read.lastLine, card: memberTeamCardId(j.member) };
     if (read.status === 'done' || read.status === 'failed') {
       if (ended === undefined || ended < today || ended > now + 60_000) continue;
       out.push({ ...base, status: read.status, endedAt: ended });

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { shownQuestion } from '../../../lib/questionText';
 import { revealHiddenCard } from './superThreadFilter';
 import { useI18n } from '../../../context/I18nContext';
 import { useAgent } from '../../../hooks/useAgents';
@@ -207,7 +208,7 @@ export function JobBar({ state, head, waiting, rect, look, superSession, session
               : head.kind === 'owner' && ownerWaitOf(head) === 'stalled'
                 ? <StalledHead item={head} record={record} onOpen={() => onShowChild(head.sessionId)} />
               : head.kind === 'owner'
-                ? <OwnerHead text={head.ownerText ?? ''} onOpen={() => onShowChild(head.sessionId)} />
+                ? <OwnerHead text={shownQuestion(head.ownerText)} onOpen={() => onShowChild(head.sessionId)} />
               // A question is asked in the chat as its card, never here (owner 2026-11-13): the
               // band's head (bandHead) never holds one.
               : null}
@@ -672,7 +673,7 @@ function AllowedHead({ item, onOpen }: { item: SuperQueueItem; onOpen: () => voi
 function StalledHead({ item, record, onOpen }: { item: SuperQueueItem; record: string; onOpen: () => void }) {
   const { t } = useI18n();
   const answer = useOwnerAnswer(record, item, 'bar');
-  const text = t('owner.answer.stalled').replace('{text}', visibleText(item.ownerText ?? ''));
+  const text = t('owner.answer.stalled').replace('{text}', visibleText(shownQuestion(item.ownerText)));
   return (
     <>
       <span className="super-queue-needs" data-testid="super-queue-stopped">{t('owner.answer.stopped')}</span>
@@ -704,7 +705,7 @@ function RoutineHead({ item, record }: { item: SuperQueueItem; record: string })
   const memberName = useAgent(member || null).data?.agent.title || member;
   const routineTitle = (useAutomation(slug || null).data?.automation as { title?: string } | undefined)?.title || slug;
   const title = [memberName, routineTitle].filter(Boolean).join(' · ');
-  const text = visibleText(item.ownerText ?? '');
+  const text = visibleText(shownQuestion(item.ownerText));
   return (
     <>
       <span className="super-queue-who" data-testid="super-queue-routine">{title}</span>

@@ -3,6 +3,8 @@ import { useI18n } from '../../../context/I18nContext';
 import type { ChatSession } from '../chatSession';
 import { jobProgress, type JobProgress } from './jobSteps';
 import { pollMs } from '../../../lib/windowActivity';
+import type { AgentFace } from '../../../../../src/lib/agents/figure.js';
+import { AgentAvatar } from '../../agents/AgentAvatar';
 import type { TerminalRowItem } from './TerminalsRow';
 
 /**
@@ -26,6 +28,51 @@ export interface TodayJob {
   asking?: boolean;
   /** The task it works on: agents on one task are one piece of work. */
   task?: string;
+  /** An AI Team member's job (C9, frame c1): its photo is the mark and its name leads the line. */
+  member?: TodayMember;
+  /** A member job's latest line (it has no chat in this window). */
+  lastLine?: string;
+  /** A member job asking the Super (not him): the line says so, in gray. */
+  asksSuper?: boolean;
+}
+
+/** Who an AI Team row belongs to, as the roster draws them. */
+export interface TodayMember { slug: string; name: string; hasPhoto: boolean; face?: AgentFace | null }
+
+/** A member's photo with its state dot: green ring running, pink dot asking him, gray dot finished. */
+export function MemberMark({ member, state }: { member: TodayMember; state: 'running' | 'asking' | 'done' }) {
+  return (
+    <span className="today-member-mark" data-state={state} data-testid="today-member-mark">
+      <AgentAvatar of="agent" slug={member.slug} title={member.name} hasPhoto={member.hasPhoto} face={member.face} size={20} />
+      {state !== 'running' && <span className="today-member-dot" aria-hidden />}
+    </span>
+  );
+}
+
+/** "Step 3 of 5" and a thin green bar: shown when the job keeps a to-do list. */
+function StepBar({ step, progress }: { step: { n: number; of: number }; progress: number | null }) {
+  const { t } = useI18n();
+  return (
+    <span className="today-stepbar" data-testid="today-stepbar">
+      <span className="today-stepbar-track" aria-hidden><span className="today-stepbar-fill" style={{ width: `${Math.round((progress ?? 0) * 100)}%` }} /></span>
+      <span className="today-stepbar-n">{t('super.today.stepOf').replace('{n}', String(step.n)).replace('{m}', String(step.of))}</span>
+    </span>
+  );
+}
+
+/** A member's job that ended today (Done today): its photo with a gray dot, its brief, "<name> · finished". */
+export function MemberDoneRow({ member, brief, failed, onOpen }: { member: TodayMember; brief: string; failed?: boolean; onOpen?: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="today-job" data-testid="today-member-done" data-member={member.slug}>
+      <button type="button" className="today-job-btn" onClick={onOpen} disabled={!onOpen}>
+        <span className="today-mark"><MemberMark member={member} state="done" /></span>
+        <span className="today-name">{brief}</span>
+        <span className="today-time" />
+        <span className="today-line">{member.name} · {t(failed ? 'super.today.failed' : 'super.today.finished')}</span>
+      </button>
+    </div>
+  );
 }
 
 /** Born this recently, a row wears its trace. */
@@ -64,20 +111,25 @@ function JobRow({ job, title, now, open, onToggle, onOpen, canOpen }: {
 }) {
   const { t } = useI18n();
   const prog = useSessionModel(job.session);
-  const born = now - job.startedAt < BORN_MS && !prog?.now;
-  const line = job.asking ? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.brief || t('super.steps.working');
+  const born = now - job.startedAt < BORN_MS && !prog?.now && !job.member;
+  const said = job.asking ? t('super.today.asking') : job.asksSuper ? t('super.today.asksSuper') : born ? t('super.today.starting') : prog?.now || job.lastLine || job.brief || t('super.steps.working');
+  const line = job.member ? `${job.member.name} · ${said}` : said;
   const steps = prog?.steps ?? [];
   const name = title ?? job.title;
+  const mark = job.member
+    ? <MemberMark member={job.member} state={job.asking ? 'asking' : 'running'} />
+    : job.asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={prog?.progress ?? null} born={born} />;
   // A press opens the agent's live chat in the panel (owner 25 Nov); with no chat in this window
   // it opens the steps instead. The steps have their own small toggle.
   const press = canOpen && onOpen ? onOpen : steps.length ? onToggle : undefined;
   return (
-    <div className="today-job" data-testid="today-job" data-sid={job.sid} data-open={open ? 'true' : undefined} data-born={born ? 'true' : undefined} data-asking={job.asking ? 'true' : undefined}>
+    <div className="today-job" data-testid="today-job" data-sid={job.sid} data-member={job.member?.slug} data-open={open ? 'true' : undefined} data-born={born ? 'true' : undefined} data-asking={job.asking ? 'true' : undefined}>
       <button type="button" className="today-job-btn" onClick={press}>
-        <span className="today-mark">{job.asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={prog?.progress ?? null} born={born} />}</span>
-        <span className="today-name" title={name}>{name}</span>
+        <span className="today-mark">{mark}</span>
+        <span className="today-name">{name}</span>
         <span className="today-time">{born ? t('super.today.now') : elapsed(now - job.startedAt, t)}</span>
-        <span className="today-line" data-live={job.asking ? undefined : 'true'}>{line}</span>
+        <span className="today-line" data-live={job.asking || job.asksSuper ? undefined : 'true'} data-quiet={job.asksSuper ? 'true' : undefined}>{line}</span>
+        {prog?.step && !job.asking && <StepBar step={prog.step} progress={prog.progress} />}
       </button>
       {steps.length > 0 && (
         <button type="button" className="today-open" data-testid="today-job-steps-toggle" aria-expanded={open} title={t('super.today.stepsTitle')} onClick={onToggle}>
@@ -103,7 +155,7 @@ function AgentSubRow({ job, now, onOpen, canOpen }: { job: TodayJob; now: number
   const { t } = useI18n();
   const prog = useSessionModel(job.session);
   const born = now - job.startedAt < BORN_MS && !prog?.now;
-  const line = job.asking ? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.brief || t('super.steps.working');
+  const line = job.asking ? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.lastLine || job.brief || t('super.steps.working');
   return (
     <button type="button" className="today-agent" data-testid="today-agent" data-sid={job.sid} data-asking={job.asking ? 'true' : undefined} onClick={canOpen ? onOpen : undefined}>
       <span className="today-mark">{job.asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={prog?.progress ?? null} born={born} />}</span>

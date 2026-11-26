@@ -43,7 +43,7 @@ import { AppRequestPopup } from './AppRequestPopup';
 import { emitInstance, useVault, useVaultId } from '../../../context/VaultContext';
 import type { CardFullscreen } from './SuperContainer';
 import type { WebPick } from '../../../lib/webPick';
-import { bandCount, bandHead, freshPending, hasOwnKey, needsOwner, shownChild, toneOfStatus, type AgendaRow, type JobLook } from './superHandover';
+import { bandCount, bandHead, freshPending, hasOwnKey, needsOwner, shownChild, toneOfStatus, waitingNow, type AgendaRow, type JobLook } from './superHandover';
 import { SuperHeadMenu } from './SuperHeadMenu';
 import { SuperAddMenu } from './SuperAddMenu';
 import { MENU_WIDTH } from './superAddMenuModel';
@@ -56,7 +56,7 @@ import { pageFitKey, pageFitOf, pageFitsVersion, subscribePageFits } from '../..
 import { MemberAgendaTasks, MemberApprovalBand, MemberRefusalLine, MemberStageHead, type MemberStageInfo } from './MemberStage';
 import { TaskStrip } from './TaskStrip';
 import { PAGE, planPage, type PagePanel } from './superPage';
-import { JobRing, TodayTerminals, terminalAsks, type TodayJob } from './TodayJobs';
+import { JobRing, TodayTerminals, terminalAsks, type TodayJob, type TodayMember } from './TodayJobs';
 import { usePageTabs, type PageTabs } from './usePageTabs';
 import { presentName, slideLabel, stepIndex, type PageTab } from './presentTabs';
 import { CloseGlyph, DetachGlyph, DetachedLine, PresentBar, PresentThumbs, StackGlyph, TabMenu, type Slide, type TabMenuItem } from './PresentTabParts';
@@ -135,6 +135,8 @@ export interface SuperSurfaceProps {
   onPadAdd?: (text: string) => Promise<void>;
   /** His own open line taken off (`POST /api/super/pad/remove`). */
   onPadRemove?: (id: string) => Promise<void>;
+  /** Later on a Waiting row (`POST /api/super/later`): main's own page only. Absent: no Later. */
+  onLater?: (key: string, until: number | null) => Promise<void>;
   /** One day of the agenda (`GET /api/super/agenda-day`). Absent: no day browsing. */
   loadAgendaDay?: (date: string) => Promise<AgendaDay | null>;
   /** The days that have a file (the agenda search). Absent: it reads what is loaded. */
@@ -1100,7 +1102,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
   }, [superId, batchKey, titleKey, state.ownerBatches, state.mainBatches, requestTexts, motion]);
   // The agenda and the question band read the same record and the children's live sessions (0 requests).
   // A member waiting on him (a `member` mirror) is named by its title, read from the roster.
-  const agendaRoster = useAgents({ enabled: !member && state.queue.some((q) => q.kind === 'member' && q.state !== 'done') }).data;
+  const agendaRoster = useAgents({ enabled: !member && (state.queue.some((q) => q.kind === 'member' && q.state !== 'done') || (state.teamToday?.length ?? 0) > 0) }).data;
+  // An AI Team member as Today draws them: the roster's photo and name (its slug until it loads).
+  const teamMember = (slug: string): TodayMember => {
+    const a = findAgent(agendaRoster, slug);
+    return { slug, name: a?.title || slug, hasPhoto: !!a?.hasPhoto, face: a?.face ?? null };
+  };
   // A routine waiting on him is named by its own title (K7): routine items live only in main's
   // record, so a member's stage never reads the list. Same query key as the approvals read below,
   // so it costs no second request.
@@ -1286,6 +1293,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
       loadDay={props.loadAgendaDay}
       loadDays={props.loadAgendaDays}
       onDropOwed={props.onDropOwed}
+      onLater={member ? undefined : props.onLater}
+      teamMember={teamMember}
+      onOpenTeam={props.page ? openTeam : undefined}
       extra={member && size !== 'small' && size !== 'medium' ? <MemberAgendaTasks slug={member.slug} selected={member.task} onPick={(task) => member.onTask(task)} /> : undefined}
     />
   );
@@ -1316,6 +1326,18 @@ export function SuperSurface(props: SuperSurfaceProps) {
       task: ch.task,
       asking: !!asking.get(ch.sessionId) || state.queue.some((q) => q.sessionId === ch.sessionId && q.state !== 'done' && (q.kind === 'permission' || q.kind === 'question' || q.kind === 'owner')),
     })) : [];
+  // AI Team jobs the Super gave (C8, frame c1): a running one is a Working row with the member's
+  // photo; one asking the Super says so in gray (his own questions are Waiting rows already).
+  const teamCards = new Map<string, string>();
+  if (props.page && !member) {
+    for (const r of state.teamToday ?? []) {
+      if (r.status !== 'running' && r.status !== 'queued' && r.status !== 'asking') continue;
+      const sid = `team:${r.id}`;
+      teamCards.set(sid, r.card);
+      todayJobs.push({ sid, title: r.brief, startedAt: r.startedAt, brief: r.brief, lastLine: r.lastLine, member: teamMember(r.member), ...(r.status === 'asking' ? { asksSuper: true } : {}) });
+    }
+  }
+  const hasCard = (id: string) => state.containers.some((k) => k.id === id);
   const chatOf = (sid: string) => state.containers.find((k) => k.kind === 'chat' && k.ref === sid);
   // "Aç" on a job row: its live chat opens as a tab of its own; the presentation keeps its tab
   // (before, the job replaced the view and the presentation was gone).
@@ -1323,6 +1345,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
     const c = chatOf(sid);
     if (!c) return;
     ptabs.openJob(c.id);
+    setPageSide('panel');
+  };
+  // A member row (D12): the member's one stage card, its conversation, as a tab at the right.
+  const openTeam = (card: string) => {
+    if (!hasCard(card)) return;
+    ptabs.openJob(card);
     setPageSide('panel');
   };
   // The active presentation's pictures, as the bar, the strip and the tab read them.
@@ -1462,7 +1490,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const pageTerms = remote ? [] : props.terminals;
   const termsAsking = pageTerms.filter(terminalAsks);
   const termsWorking = pageTerms.filter((term) => !terminalAsks(term));
-  const todayWaiting = state.queue.filter((q) => q.state !== 'done' && needsOwner(q)).length + termsAsking.length;
+  const todayWaiting = state.queue.filter((q) => q.state !== 'done').filter(waitingNow(state)).length + termsAsking.length;
   const toggleOthers = () => setOpenGroup((o) => (o === 'others' ? null : 'others'));
   // The live jobs with no room on the stage: beside a page or a presentation, or beside Others.
   const moreItems: OthersItem[] = (plan.more?.ids ?? []).filter((id) => byId.has(id)).map(pillItem);
@@ -1788,7 +1816,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
         detached={Object.entries(detached).map(([key, d]) => ({ key, name: d.name }))} onBringBack={bringBack}
         side={pageSide} onSide={setPageSide}
         today={renderAgenda('column', {
-          jobs: todayJobs, canOpen: (sid) => !!chatOf(sid), onOpen: openJob,
+          jobs: todayJobs,
+          canOpen: (sid) => (teamCards.has(sid) ? hasCard(teamCards.get(sid)!) : !!chatOf(sid)),
+          onOpen: (sid) => { const card = teamCards.get(sid); if (card) openTeam(card); else openJob(sid); },
           terms: {
             working: <TodayTerminals terminals={termsWorking} onOpen={props.onTerminal} />, nWorking: termsWorking.length,
             waiting: <TodayTerminals terminals={termsAsking} onOpen={props.onTerminal} />, nWaiting: termsAsking.length,

@@ -100,8 +100,9 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
   /** The circle's right click, or a long press on a touch screen (the Today column: a click ticks
    *  it Done, the five statuses stay here). */
   onMarkMenu?: (anchor: HTMLElement) => void;
-  /** One hover action; absent handler = that action is not drawn. */
-  onHover: Partial<Record<HoverAction, () => void>>;
+  /** One hover action; absent handler = that action is not drawn. It gets its own button (Later's
+   *  menu opens under it). */
+  onHover: Partial<Record<HoverAction, (anchor: HTMLElement) => void>>;
   testId?: string;
 }) {
   const { t } = useI18n();
@@ -126,8 +127,9 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
     </>
   );
   const verb = askVerb(entry);
-  const word = (a: HoverAction) => (a === 'ask' ? t(`super.agenda.${verb}`) : t('super.agenda.owed.drop'));
-  const title = (a: HoverAction) => (a === 'ask' ? t(`super.agenda.${verb}Title`) : t('super.agenda.owed.dropTitle'));
+  const word = (a: HoverAction) => (a === 'ask' ? t(`super.agenda.${verb}`) : a === 'later' ? t('super.today.later') : a === 'bringBack' ? t('super.today.bringBack') : t('super.agenda.owed.drop'));
+  const title = (a: HoverAction) => (a === 'ask' ? t(`super.agenda.${verb}Title`) : a === 'later' ? t('super.today.laterTitle') : a === 'bringBack' ? t('super.today.bringBack') : t('super.agenda.owed.dropTitle'));
+  const testIdOf = (a: HoverAction) => (a === 'ask' ? 'super-agenda-about' : a === 'later' ? 'today-later' : a === 'bringBack' ? 'today-bring-back' : 'super-agenda-owed-drop');
   return (
     <div
       className="super-agenda-row"
@@ -191,13 +193,14 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
               type="button"
               className="agenda-hover-btn"
               data-action={a}
-              data-testid={a === 'ask' ? 'super-agenda-about' : 'super-agenda-owed-drop'}
+              data-testid={testIdOf(a)}
               title={title(a)}
               aria-label={title(a)}
-              onClick={onHover[a]}
+              aria-haspopup={a === 'later' ? 'menu' : undefined}
+              onClick={(ev) => onHover[a]?.(ev.currentTarget)}
             >
               {a === 'ask' && <AskIcon />}
-              {(!compact || a === 'notNeeded') && <span>{word(a)}</span>}
+              {(!compact || a !== 'ask') && <span>{word(a)}</span>}
             </button>
           ))}
         </span>

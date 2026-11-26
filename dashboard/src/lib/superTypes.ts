@@ -873,7 +873,7 @@ export interface SuperState {
 export interface SuperLaterEntry { key: string; until: number; at: number }
 
 /** One AI Team job on Today. MIRRORS `TeamTodayRow` in src/lib/super/types.ts. */
-export interface TeamTodayRow { id: string; status: TeamJobStatus; lastLine: string; member: string; brief: string; startedAt: number; endedAt?: number }
+export interface TeamTodayRow { id: string; status: TeamJobStatus; lastLine: string; member: string; brief: string; startedAt: number; endedAt?: number; card: string }
 
 /** One presentation on the stage's queue. MIRRORS `PresentItem` in src/lib/super/types.ts. */
 export interface PresentItem { id: string; cards: string[]; layout?: PresentLayout; layoutBy?: 'owner'; ask?: string; at: number }
@@ -1435,8 +1435,8 @@ export function readLater(raw: unknown): SuperLaterEntry[] {
 export function readTeamToday(raw: unknown): TeamTodayRow[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((r): r is TeamTodayRow => isRecord(r) && typeof r.id === 'string' && oneOf(TEAM_JOB_STATUSES, r.status)
-    && typeof r.lastLine === 'string' && typeof r.member === 'string' && typeof r.brief === 'string' && typeof r.startedAt === 'number')
-    .slice(0, 60).map((r) => ({ id: r.id, status: r.status, lastLine: r.lastLine, member: r.member, brief: r.brief, startedAt: r.startedAt, ...(typeof r.endedAt === 'number' ? { endedAt: r.endedAt } : {}) }));
+    && typeof r.lastLine === 'string' && typeof r.member === 'string' && typeof r.brief === 'string' && typeof r.startedAt === 'number' && typeof r.card === 'string')
+    .slice(0, 60).map((r) => ({ id: r.id, status: r.status, lastLine: r.lastLine, member: r.member, brief: r.brief, startedAt: r.startedAt, card: r.card, ...(typeof r.endedAt === 'number' ? { endedAt: r.endedAt } : {}) }));
 }
 
 // ─── The phone's agenda digest (src/lib/super/phone-mirror.ts `superDigest`) ───────────
