@@ -351,13 +351,12 @@ nothing more when he skips it; `run=` alone is not asked about.
   the child does the nearest plain thing (a `reviewer`, a Plan child) and you say once that
   `dreamcontext update` brings it.
 
-**MCP map.** A child starts WITHOUT the owner's MCP servers; open the ones a job needs with
-`--mcp <a,b>` on `delegate` or `pool add` (at most 6; `super state` lists the names it can grant):
-sending a WhatsApp message → `whatsapp`; email → `apple-mail`; a meeting's notes or transcript →
-`fathom`; product analytics → `posthog`; the browser is always there; anything else → name it from `super state`.
-claude.ai connectors (`mcpConnectors`): Notion → `notion`, Gmail → `gmail`, Slack → `slack`, Calendar →
-`google-calendar`; Claude children only.
-A missed name: the child's briefing lists every set-up server it lacks, and its own `mcp` card gets one at turn end (Codex and Antigravity children too, local servers only); naming it here saves that restart.
+**MCP map.** A child starts WITH the MCP servers set up for this project, exactly as the owner's own chat
+does (owner, 2026-11-26): every user and project server, the claude.ai connectors for a Claude child, the browser.
+Never open one by hand; `--mcp <a,b>` only names the ones a job depends on (`super state` lists them), so a
+server waiting on the owner's sign-in is said at `delegate` (below); it never narrows the child.
+A send, a publish or any other outward step through a server still waits on the owner, as before.
+A child's `mcp` card is only for a server it really cannot reach (set up after it started): it joins at turn end.
 A name in `super state` `mcpSignIn` (or a delegate reply's) needs the OWNER's sign-in, which no child can
 do: tell him once (Settings → MCP → Connect) and hold that job until he has; never delegate it again
 hoping the server appears.
@@ -453,7 +452,7 @@ Ayla on WhatsApp 'standup moved to 10'."
 | U5 status rename | 6 | `basic`, brain only | sonnet / medium | 1 |
 | U6 PR review | 7 | `basic` running `/multi-review` | opus / high | 1 |
 | U7 weekly summary | 8 | `basic`, no worktree | haiku / low | 1 |
-| U8 message to Ayla | 10 | `basic`, `--mcp whatsapp` | sonnet / medium | 1 (the owner named text and recipient) |
+| U8 message to Ayla | 10 | `basic` (WhatsApp is set up: the child has it) | sonnet / medium | 1 (the owner named text and recipient) |
 | (ask) release 1.4 | 9 | not started | | `super ask`: the npm publish is outward |
 
 U1 and U3 both edit `orbit-app` but not the same file; each has its own worktree and the topic branch

@@ -7,9 +7,11 @@
  *
  * Contract C6: only THIS Super's own job (the caller passed the cap and every check `delegate` or
  * `resume` makes), with the same fields the window's delegate frame carries (mode, model, effort,
- * the lean MCP list, a member's crew tie decided here directly, no ticket minted), under the vault's
+ * its `--mcp` names, a member's crew tie decided here directly, no ticket minted), under the vault's
  * permission switch read the way the window reads it (`rosterPermissionMode`: auto is never
- * bypass). A permission the child asks for goes to the Super's queue like any detached child's:
+ * bypass). The project's first read stays what the window makes it (`firstReadUpgrade`): never
+ * bypass and no user MCP server, whether it starts here or is resumed here (end review r1, owner
+ * 2026-11-26: every other child gets the project's whole MCP set). A permission the child asks for goes to the Super's queue like any detached child's:
  * nothing answers it here. A job this path cannot run (another tool than Claude) is refused, so
  * the caller keeps today's `no_window`; never a wider child.
  *
@@ -22,6 +24,7 @@ import { appendOpenLog } from '../lib/window-open-log.js';
 import { HEADLESS_START_MS, HeadlessSocket } from './headless-super.js';
 import { findLiveChat } from './routes/agent-chat-live.js';
 import { rosterPermissionMode } from './routes/agent-sessions.js';
+import { isFirstReadChild } from '../lib/super/store.js';
 
 export interface HeadlessChildOpts {
   contextRoot: string;
@@ -33,8 +36,10 @@ export interface HeadlessChildOpts {
   mode: string;
   model?: string;
   effort?: string;
-  /** The lean MCP list the job named ([] = none). */
+  /** The MCP names the job depends on (`--mcp`); they never narrow it (lean-mcp.ts `childMcpNarrowed`). */
   mcp: string[];
+  /** The project's first read (`delegateJob`'s `extra.firstRead`). A resumed one is known from its record. */
+  firstRead?: boolean;
   tool?: string;
   /** The member whose Super's child this is (tied exactly); null = main's. */
   member: string | null;
@@ -73,15 +78,18 @@ export async function startChildHeadless(o: HeadlessChildOpts): Promise<Headless
   const sock = new HeadlessSocket();
   const short = sessionId.slice(0, 8);
   const asked = Date.now();
-  appendOpenLog('child_headless_start', { session: short, member: o.member ?? 'main', resumed: !!o.resumeId }, o.home);
+  // A first read, new or resumed: auto and no user MCP, as the window's upgrade decides it.
+  const firstRead = o.firstRead === true || (!!o.resumeId && isFirstReadChild(o.resumeId));
+  appendOpenLog('child_headless_start', { session: short, member: o.member ?? 'main', resumed: !!o.resumeId, ...(firstRead ? { firstRead: true } : {}) }, o.home);
   try {
     (startOverride ?? startChatSession)(sock as unknown as import('ws').WebSocket, projectRoot, {
       // The vault's switch as the window reads it: only `bypass` is bypass, auto never is.
-      bypass: rosterPermissionMode(contextRoot) === 'bypass', serverStarted: true,
+      bypass: !firstRead && rosterPermissionMode(contextRoot) === 'bypass', serverStarted: true,
       sessionId: o.resumeId ? '' : sessionId, resumeId: o.resumeId ?? '',
       model: o.model ?? '', effort: o.effort ?? '', mode: o.mode as 'basic',
       account: '', initialPrompt: o.prompt ?? '', deferPrompt: false, vault: o.vault || basename(projectRoot),
-      leanMcp: o.mcp,
+      leanMcp: firstRead ? [] : o.mcp,
+      ...(firstRead ? { firstRead: true } : {}),
       ...(o.member ? { memberCrew: o.member, memberCrewCap: [o.member] } : {}),
     });
   } catch (err) {

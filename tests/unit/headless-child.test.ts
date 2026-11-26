@@ -80,6 +80,28 @@ describe('startChildHeadless', () => {
     expect(started.map((o) => o.bypass)).toEqual([false, true]);
   });
 
+  // End review r1 (owner 2026-11-26: every other child gets the project's whole MCP set): the
+  // project's first read stays auto with no user MCP server on the paths no window decides.
+  it('a first read, new or resumed from its record, starts never bypass and narrowed; another child keeps its names and the switch', async () => {
+    _setHeadlessChildStartForTests(startsUp as never);
+    writeFileSync(join(brain, 'state', '.agent-sessions.json'), JSON.stringify({ sessions: [], chatPermissionMode: 'bypass' }));
+    const { noteSuperState, resetSuperIndex } = await import('../../src/lib/super/store.js');
+    const { emptySuperState } = await import('../../src/lib/super/types.js');
+    resetSuperIndex();
+    noteSuperState(brain, { ...emptySuperState(), session: 'sup', enabled: true, children: {
+      reader: { sessionId: 'reader', brief: '', adopted: false, startedAt: 1, firstRead: true },
+    } } as never);
+    try {
+      await startChildHeadless({ ...base, contextRoot: brain, home, mcp: ['posthog'], firstRead: true });
+      await startChildHeadless({ ...base, contextRoot: brain, home, prompt: undefined, resumeId: 'reader', mcp: ['posthog'] });
+      await startChildHeadless({ ...base, contextRoot: brain, home, mcp: ['posthog'] });
+      expect(started[0]).toMatchObject({ firstRead: true, bypass: false, leanMcp: [] });
+      expect(started[1]).toMatchObject({ firstRead: true, bypass: false, leanMcp: [], resumeId: 'reader' });
+      expect(started[2]).toMatchObject({ bypass: true, leanMcp: ['posthog'] });
+      expect(started[2].firstRead).toBeUndefined();
+    } finally { resetSuperIndex(); }
+  });
+
   it('a member\'s child is tied to that member exactly', async () => {
     _setHeadlessChildStartForTests(startsUp as never);
     await startChildHeadless({ ...base, contextRoot: brain, home, member: 'doc' });

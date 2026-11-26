@@ -882,8 +882,8 @@ export interface SuperChild {
   /** Eco Plus lowered its model at spawn (plan eco-plus K3, Measurement): the quality study
    *  splits children on this, not on the setting. */
   lowered?: boolean;
-  /** The MCP servers it was started with (`delegate --mcp`, plan r5 D14): a delegated child
-   *  runs lean, with only these; Resume keeps the same set. */
+  /** The MCP servers its job named (`delegate --mcp`) plus what its card was granted. Since owner
+   *  2026-11-26 they never narrow it: a delegated child starts with the project's whole set. */
   mcp?: string[];
   /** The child runs on this tool (Track T W4). Absent = Claude. */
   tool?: SuperChildTool;

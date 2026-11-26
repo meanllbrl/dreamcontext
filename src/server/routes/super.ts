@@ -835,7 +835,7 @@ function mcpRows(root: string): { mcpServers: string[]; mcpConnectors?: Array<{ 
     mcpServers: names,
     ...(rows.length ? {
       mcpConnectors: rows,
-      mcpConnectorsDo: 'claude.ai connectors of the owner\'s Claude account: give one by its short name (`--mcp notion`); Claude children only (a Codex or Antigravity child cannot have them), and only on an account that has it (`accounts`, when not every account does)',
+      mcpConnectorsDo: 'claude.ai connectors of the owner\'s Claude account: a Claude child has them already; name one a job depends on by its short name (`--mcp notion`); Claude children only (a Codex or Antigravity child cannot have them), and only on an account that has it (`accounts`, when not every account does)',
     } : {}),
     ...(signIn.length ? { mcpSignIn: signIn, mcpSignInDo: 'only the owner can sign these in: tell him once (Settings → MCP → Connect, or claude.ai for a connector), and hold the job until he has' } : {}),
   };
@@ -1456,7 +1456,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // child keeps the work until a window is there.
     // Only a window that is really gone: one reconnecting opens the tab itself (AC14).
     if (!r.ok && r.error === 'no_window' && r.sent === false && !succeeds && windowGone(c.token)) {
-      const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+      const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), ...(extra.firstRead ? { firstRead: true } : {}) });
       appendOpenLog('delegate_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
       if (h.ok && SESSION_ID_RE.test(h.sessionId)) { const rec = await recordStart(h.sessionId); ok(res, { ...rec, ...(rec.started === false ? {} : { started: true }), headless: true }); return; }
     }

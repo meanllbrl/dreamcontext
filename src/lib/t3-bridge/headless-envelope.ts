@@ -45,7 +45,7 @@ export const HEADLESS_ENVELOPES: Readonly<Record<HeadlessSurface, HeadlessEnvelo
   light: { claude: 'read-only tools', codex: 'default', antigravity: 'read', brain: false, strict: true },
   verdict: { claude: 'bypassPermissions, resumed', codex: 'auto', antigravity: 'write', brain: true },
   sleep: { claude: 'bypassPermissions without WebFetch, WebSearch, MCP', codex: 'auto', antigravity: 'write', brain: true, strict: true },
-  'super-child': { claude: 'lean MCP, the chat mode', codex: 'auto', antigravity: 'write', brain: true, strict: true },
+  'super-child': { claude: 'the project\'s MCP set, the chat mode', codex: 'auto', antigravity: 'write', brain: true },
   'board-agent': { claude: 'read denies on credential folders', codex: null, antigravity: null, brain: false, why: 'Codex proved no read-denies (S3).', antigravityWhy: 'Not built yet: the agent reads files without asking the bridge, so the read denies would have to live in its gate hook, which only guards writes today.' },
   'task-step': { claude: 'its level, a pinned session id', codex: null, antigravity: null, brain: false, why: 'A task step pins a Claude session id before its first turn.', antigravityWhy: 'A task step pins a Claude session id before its first turn.' },
   'approval-question': { claude: 'plan mode, no orchestration tools', codex: 'default', antigravity: 'read', brain: false, strict: true },
