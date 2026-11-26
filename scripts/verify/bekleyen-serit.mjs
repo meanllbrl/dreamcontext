@@ -79,11 +79,12 @@ async function run(base) {
         const card = root.querySelector('.chat-cmp-card');
         const q = root.querySelector('.chat-queue');
         const rc = card?.getBoundingClientRect(); const rq = q?.getBoundingClientRect();
-        return rc && rq ? { cl: Math.round(rc.left), cr: Math.round(rc.right), ql: Math.round(rq.left), qr: Math.round(rq.right), gap: Math.round(rc.top - rq.bottom) } : null;
+        return rc && rq ? { cl: Math.round(rc.left), cr: Math.round(rc.right), ql: Math.round(rq.left), qr: Math.round(rq.right), gap: Math.round(rc.top - rq.bottom), corner: getComputedStyle(card).borderTopLeftRadius, rule: getComputedStyle(card.closest('.chat-cmp')).borderTopColor } : null;
       });
       console.log(`   ${theme} ${w}`, JSON.stringify(m));
       ok(`${theme} ${w}: strip edges equal the composer card's`, !!m && Math.abs(m.cl - m.ql) <= 1 && Math.abs(m.cr - m.qr) <= 1);
       ok(`${theme} ${w}: strip touches the card (no gap)`, !!m && m.gap <= 1 && m.gap >= -1);
+      ok(`${theme} ${w}: card top corners square, composer top rule hidden (one seam)`, !!m && m.corner === '0px' && /rgba\(0, 0, 0, 0\)|transparent/.test(m.rule), JSON.stringify(m));
       const card = s.locator('.chat-cmp-card').last();
       const box = await card.boundingBox();
       if (box) await page.screenshot({ path: join(OUT, `${TAG}-${theme}-${w}.png`), clip: { x: 0, y: Math.max(0, box.y - 190), width: w, height: Math.min(h, box.height + 200) } });
