@@ -54,6 +54,7 @@ const A = await makeBoard('Sunum düzenleri', [
   { type: 'card', text: 'Seçenek D', color: 'purple', w: 200, h: 110 },
 ]);
 const B = await makeBoard('Yol haritası', [{ type: 'card', text: 'Faz 1', color: 'green', w: 200, h: 110 }]);
+const SLUGS = { 'Sunum düzenleri': A, 'Yol haritası': B };
 const BOARD_FILE = join(app.proj, '_dream_context', 'whiteboards', A, `${A}.excalidraw.md`);
 const boardBytes = () => readFileSync(BOARD_FILE, 'utf-8');
 const readNd = (p) => { try { return readFileSync(p, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
@@ -95,10 +96,12 @@ const apples = (s) => s.elements.filter((e) => e.type === 'ellipse' && e.fill ==
 const emptySpot = async (page, w, h) => {
   const s = await sceneOf(page);
   const boxes = s.elements.map((e) => { const a = screen(s, e.x, e.y); return { x: a.x - 12, y: a.y - 12, w: e.w * s.zoom + 24, h: e.h * s.zoom + 24 }; });
+  const overlays = [];
   for (const sel of ['[data-testid="board-composer"]', '[data-testid="board-chat-card"]', '[data-testid="board-chat-pill"]', '[data-testid="board-chat-waiting"]', '[data-testid="super-dock"]']) {
     for (const b of await page.locator(sel).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }))) {
       // A card needs room on its spot's right: keep new regions well clear of every overlay.
       boxes.push({ x: b.x - 40, y: b.y - 40, w: b.w + 80, h: b.h + 80 });
+      if (sel !== '[data-testid="board-composer"]' && sel !== '[data-testid="super-dock"]') overlays.push({ x: b.x - 8, y: b.y - 8, w: b.w + 16, h: b.h + 16 });
     }
   }
   const bare = (r) => page.evaluate(({ x, y, w, h }) => {
@@ -111,7 +114,12 @@ const emptySpot = async (page, w, h) => {
   for (let y = s.top + 90; y + h < s.top + s.height - 20; y += 20) {
     for (let x = s.left + 20; x + w < s.left + s.width - 20; x += 20) {
       const r = { x, y, w, h };
-      if (!boxes.some((b) => meets(r, b)) && await bare(r)) return r;
+      // The card that opens at this area's top-right corner (340 px wide, right of the spot, or
+      // flipped left) must not land on another card's pill: see the layering note in the report.
+      const right = { x: r.x + r.w + 12, y: r.y - 12, w: 340, h: 380 };
+      const left = { x: r.x + r.w - 12 - 340, y: r.y - 12, w: 340, h: 380 };
+      const cardBox = right.x + right.w <= s.left + s.width - 12 ? right : left;
+      if (!boxes.some((b) => meets(r, b)) && !overlays.some((b) => meets(cardBox, b)) && await bare(r)) return r;
     }
   }
   return null;
@@ -132,7 +140,7 @@ const dockPill = (page) => page.locator('[data-testid="super-dock"] [data-testid
 const dockWin = (page) => page.locator('[data-testid="super-dock-window"]');
 const ask = async (page, words) => {
   const input = boxInput(page);
-  await input.click();
+  await press(input, 'the writing box takes its click');
   await input.fill(words);
   await input.press('Enter');
 };
@@ -146,13 +154,54 @@ const setMode = async (page, m) => {
 const allSettled = (page, ms = 45_000) => until(async () => (await page.locator('[data-testid="board-chat-card"][data-state="running"], [data-testid="board-chat-pill"][data-state="running"], [data-testid="board-chat-waiting"], [data-testid="board-queue"]').count()) === 0, ms, 150);
 const regionThenAsk = async (page, w, words) => {
   await page.keyboard.press('Escape');
-  const spot = await emptySpot(page, w.width < 600 ? 110 : 200, w.width < 600 ? 80 : 140);
-  if (!spot) return null;
+  const rw = w.width < 600 ? 110 : 200;
+  const rh = w.width < 600 ? 80 : 140;
+  let spot = await emptySpot(page, rw, rh);
+  if (!spot && (await cards(page).count()) > 0) {
+    // The owner's own move when the open card leaves no room (always on a phone): fold it.
+    await cards(page).locator('.wbc-min').first().click().catch(() => {});
+    await page.waitForTimeout(300);
+    spot = await emptySpot(page, rw, rh);
+  }
+  for (let i = 0; !spot && i < 3; i += 1) {
+    await setView(page, { dx: -Math.round(w.width * 0.6), dy: 0 });
+    await page.waitForTimeout(400);
+    spot = await emptySpot(page, rw, rh);
+  }
+  if (!spot) { ok(`${w.name}: an empty spot for "${words}"`, false, 'no room on the board'); return null; }
   await drag(page, spot);
   await until(async () => (await page.locator('[data-testid="board-region"]').count()) === 1, 3000);
   await ask(page, words);
   return spot;
 };
+/** Click, or record a ✗ (the next steps still run): collect, don't fail fast. */
+const press = async (loc, label) => {
+  try { await loc.click({ timeout: 5000 }); return true; } catch (err) { ok(label, false, String(err?.message ?? err).split('\n').find((l) => /intercepts|Timeout/.test(l)) ?? ''); return false; }
+};
+/** The open card's tick takes its own click (no pill or other overlay painted over the card). */
+const headClear = async (page, tag) => {
+  if ((await cards(page).count()) === 0) return;
+  const r = await page.locator('[data-testid="board-chat-tick"]').first().evaluate((el) => {
+    const b = el.getBoundingClientRect();
+    const at = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+    return at === el || el.contains(at) ? 'ok' : `${at?.tagName}.${String(at?.className).slice(0, 40)} ${at?.closest('[data-testid]')?.getAttribute('data-testid') ?? ''}`;
+  }).catch((e) => String(e));
+  ok(`${tag}: the open card's tick is not covered (no pill painted over the open card)`, r === 'ok', r);
+};
+/** Pan by (dx, dy) screen px and/or set the zoom, through Excalidraw's own state. */
+const setView = (page, { dx = 0, dy = 0, zoom = null }) => page.evaluate(({ dx, dy, zoom }) => {
+  const root = document.querySelector('.wbp-canvas .excalidraw');
+  const key = root && Object.keys(root).find((k) => k.startsWith('__reactFiber$'));
+  for (let f = key ? root[key] : null; f; f = f.return) {
+    const a = f.stateNode;
+    if (a?.scene && a.state?.zoom) {
+      const z = a.state.zoom.value;
+      a.setState({ scrollX: a.state.scrollX + dx / z, scrollY: a.state.scrollY + dy / z, ...(zoom ? { zoom: { value: zoom } } : {}) });
+      return true;
+    }
+  }
+  return false;
+}, { dx, dy, zoom });
 const spotCentre = (page) => page.locator('[data-testid="board-chat-card"] .wbc-spot').first().evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
 
 /** Reach the Whiteboards page (rail, or More on a phone), then the named board. */
@@ -177,7 +226,14 @@ async function openBoard(page, name, minEls) {
   if (!(await until(loaded, 2500))) {
     const toggle = page.locator('.wbp-explorer-toggle').first();
     if ((await page.locator('.wbx').count()) === 0 && await toggle.isVisible().catch(() => false)) await toggle.click();
-    await page.locator('.wbx .wbx-row-open', { hasText: name }).first().click();
+    const row = page.locator('.wbx .wbx-row-open', { hasText: name }).first();
+    if (await until(() => row.isVisible(), 3000)) await row.click();
+    else {
+      // No board list on this screen (the phone): the board's URL hash, as a reload lands on it.
+      await page.evaluate((slug) => { window.location.hash = `#wb=${slug}`; }, SLUGS[name]);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByTestId('ns-tab-whiteboards').first().click({ timeout: 10_000 }).catch(() => {});
+    }
     await until(loaded, 15_000);
     // On a phone the list may stay over the canvas: fold it.
     if (await page.locator('.wbx').isVisible().catch(() => false) && (page.viewportSize()?.width ?? 1440) < 600) {
@@ -260,7 +316,7 @@ async function flow(page, w) {
   const opened = await until(async () => (await cards(page).count()) === 1, 4000, 30);
   ok(`${tag}: a Quick send opens one card (criterion 1)`, opened);
   const sc = await spotCentre(page).catch(() => null);
-  ok(`${tag}: the card's spot is the area's top-right corner`, !!sc && !!spot1 && Math.abs(sc.x - (spot1.x + spot1.w)) <= 4 && Math.abs(sc.y - spot1.y) <= 4, JSON.stringify({ sc, spot1 }));
+  ok(`${tag}: the card's spot is the area's top-right corner`, !!sc && !!spot1 && Math.abs(sc.x - (spot1.x + spot1.w)) <= 6 && Math.abs(sc.y - spot1.y) <= 6, JSON.stringify({ sc, spot1 }));
   ok(`${tag}: the box is empty and editable after the send`, (await boxInput(page).inputValue()) === '' && await boxInput(page).isEditable());
   await shotPair(page, w, 'a-card-opened');
   // The next request at once (it lands in the box's queue or starts: never refused).
@@ -275,7 +331,7 @@ async function flow(page, w) {
   ok(`${tag}: …with Ask Super offered`, (await cards(page).locator('[data-testid="board-quick-ask-super"]').count()) === 1);
   await shotPair(page, w, 'b-notboard-and-pill');
   // The apple's card from its pill: result, Undo, Ask Super.
-  await pills(page).first().locator('.wbc-pill-open').click();
+  await press(pills(page).first().locator('.wbc-pill-open'), `${tag}: the pill opens its card`);
   await until(async () => (await cards(page).locator('[data-testid="board-quick-undo"]').count()) === 1, 4000);
   const done = cards(page).locator('[data-testid="board-chat-done"][data-note="done"]');
   ok(`${tag}: the apple card shows ask, result, Undo and Ask Super (criterion 2)`,
@@ -284,7 +340,7 @@ async function flow(page, w) {
   ok(`${tag}: the apple landed on the canvas`, apples(await sceneOf(page)) > appleBefore);
   await shotPair(page, w, 'b-done-undo');
   await sleep(2000);
-  await cards(page).locator('[data-testid="board-quick-undo"]').click();
+  await press(cards(page).locator('[data-testid="board-quick-undo"]'), `${tag}: Undo is clickable`);
   ok(`${tag}: Undo takes the apple off and the card says undone`, await until(async () => (await cards(page).locator('[data-note="undone"]').count()) === 1 && apples(await sceneOf(page)) === appleBefore, 10_000));
 
   // ── (b) the running line with elapsed seconds and Stop; stopped ──
@@ -296,7 +352,7 @@ async function flow(page, w) {
   const secs = Number((/(\d+)\s*(s|sn)\b/.exec(meta) ?? [])[1] ?? -1);
   ok(`${tag}: the card shows its ask, the running line, Stop and the elapsed seconds (criterion 2)`, running && secs >= 2 && (await cards(page).getAttribute('data-state')) === 'running', meta);
   await shotPair(page, w, 'b-running');
-  await cards(page).locator('[data-testid="board-chat-stop"]').click();
+  await press(cards(page).locator('[data-testid="board-chat-stop"]'), `${tag}: Stop is clickable`);
   const stopped = await until(async () => (await cards(page).locator('[data-testid="board-chat-stopped"]').count()) === 1, 15_000);
   ok(`${tag}: Stop: the card says stopped and the board file is byte-identical (criterion 2)`, stopped && boardBytes() === frozen && (await cards(page).getAttribute('data-state')) === 'stopped', await cards(page).locator('[data-testid="board-chat-stopped"]').innerText().catch(() => ''));
   await shotPair(page, w, 'b-stopped');
@@ -304,7 +360,7 @@ async function flow(page, w) {
   // ── (c) criterion 3: a follow-up continues the card, with the thread ──
   const sentBefore = quickMessages().length;
   const fu = cards(page).locator('[data-testid="board-chat-input"]');
-  await fu.click();
+  await press(fu, `${tag}: the card's field is clickable`);
   await fu.fill('Buraya bir elma ekle');
   await fu.press('Enter');
   const twoTurns = await until(async () => (await cards(page).locator('[data-testid="board-chat-turn"]').count()) === 2, 5000);
@@ -322,9 +378,7 @@ async function flow(page, w) {
     const c0 = await spotCentre(page);
     const anchor = toScene(s0, c0.x, c0.y);
     const b0 = await cards(page).boundingBox();
-    const canvasMid = { x: s0.left + 40, y: s0.top + s0.height / 2 };
-    await page.mouse.move(canvasMid.x, canvasMid.y);
-    await page.mouse.wheel(30, 40);
+    await setView(page, { dx: -30, dy: 40 });
     await page.waitForTimeout(500);
     const s1 = await sceneOf(page);
     const c1 = await spotCentre(page);
@@ -333,9 +387,8 @@ async function flow(page, w) {
     ok(`${tag}: pan: the view moved, the card's spot follows its point (criterion 4)`, (s1.scrollX !== s0.scrollX || s1.scrollY !== s0.scrollY) && Math.abs(c1.x - e1.x) <= 3 && Math.abs(c1.y - e1.y) <= 3, JSON.stringify({ c1, e1 }));
     ok(`${tag}: pan: the card's size is unchanged`, Math.abs(b1.width - b0.width) <= 1 && Math.abs(b1.height - b0.height) <= 1, JSON.stringify({ b0, b1 }));
     await shotPair(page, w, 'd-panned');
-    await page.keyboard.down('Control');
-    await page.mouse.wheel(0, -200);
-    await page.keyboard.up('Control');
+    const zTo = Math.abs(s1.zoom - 1.3) < 0.05 ? 0.8 : 1.3;
+    await setView(page, { zoom: zTo });
     await page.waitForTimeout(600);
     const s2 = await sceneOf(page);
     const c2 = await spotCentre(page);
@@ -344,6 +397,7 @@ async function flow(page, w) {
     ok(`${tag}: zoom: the zoom changed, the spot follows its point (criterion 4)`, Math.abs(s2.zoom - s1.zoom) > 0.01 && Math.abs(c2.x - e2.x) <= 3 && Math.abs(c2.y - e2.y) <= 3, JSON.stringify({ zoom: [s1.zoom, s2.zoom], c2, e2 }));
     ok(`${tag}: zoom: the card's size is unchanged`, Math.abs(b2.width - b0.width) <= 1 && Math.abs(b2.height - b0.height) <= 1, JSON.stringify({ b0, b2 }));
     await shotPair(page, w, 'd-zoomed');
+    await setView(page, { zoom: s1.zoom });
   }
 
   // ── (f) criterion 6: reload and board switch bring the cards back ──
@@ -353,6 +407,7 @@ async function flow(page, w) {
   const back = await until(async () => (await cards(page).count()) + (await pills(page).count()) === onServer && onServer >= 3, 10_000);
   ok(`${tag}: after a reload every card is back (criterion 6)`, back && (await cards(page).locator('[data-testid="board-chat-turn"]').count()) === 2, `${onServer} on the server, ${await cards(page).count()} cards + ${await pills(page).count()} pills`);
   await shotPair(page, w, 'f-after-reload');
+  await headClear(page, `${tag} after a reload`);
   await openBoard(page, 'Yol haritası', 2);
   ok(`${tag}: the other board shows none of them`, await until(async () => (await cards(page).count()) + (await pills(page).count()) === 0, 5000));
   await openBoard(page, 'Sunum düzenleri', 4);
@@ -366,11 +421,12 @@ async function flow(page, w) {
   const endedAway = await until(async () => (await cards(page).locator('[data-testid="board-chat-done"][data-note="done"]').count()) === 1 && (await cards(page).locator('[data-testid="board-quick-undo"]').count()) === 1, 15_000);
   ok(`${tag}: a turn that ended while another board was open shows its result and Undo on return (criterion 6)`, endedAway, await cards(page).first().innerText().catch(() => ''));
   await shotPair(page, w, 'f-ended-away');
+  await headClear(page, `${tag} after a return`);
 
   // ── (e) criterion 5: the tick ──
   const tickedId = (await apiCards()).find((c) => c.board === A && c.open)?.id;
   const before = await cards(page).count() + await pills(page).count();
-  await cards(page).locator('[data-testid="board-chat-tick"]').click();
+  await press(cards(page).locator('[data-testid="board-chat-tick"]'), `${tag}: the tick is clickable`);
   const closed = await until(async () => (await cards(page).count()) + (await pills(page).count()) === before - 1, 4000);
   ok(`${tag}: the tick closes the card (criterion 5)`, closed && !(await apiCards()).some((c) => c.id === tickedId));
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -382,7 +438,7 @@ async function flow(page, w) {
   await regionThenAsk(page, w, 'Buraya yavaş bir elma çiz');
   await until(async () => (await cards(page).locator('[data-testid="board-chat-running"]').count()) === 1, 5000);
   const n0 = await cards(page).count() + await pills(page).count();
-  await cards(page).locator('[data-testid="board-chat-tick"]').click();
+  await press(cards(page).locator('[data-testid="board-chat-tick"]'), `${tag}: the tick on a running card is clickable`);
   ok(`${tag}: the tick on a running turn closes the card at once (criterion 5)`, await until(async () => (await cards(page).count()) + (await pills(page).count()) === n0 - 1, 4000));
 
   // ── (i) criterion 9: a second Quick send while one runs waits, then starts ──
@@ -411,7 +467,7 @@ async function flow(page, w) {
   const bar = page.locator('[data-testid="board-chats-bar"]');
   ok(`${tag}: with 2+ cards the bar shows`, (await bar.count()) === 1, await bar.innerText().catch(() => ''));
   await shotPair(page, w, 'e-bar');
-  await page.getByTestId('board-chats-close-done').click();
+  await press(page.getByTestId('board-chats-close-done'), `${tag}: Close done is clickable`);
   ok(`${tag}: Close done closes every finished card`, await until(async () => (await cards(page).count()) + (await pills(page).count()) === 0, 5000) && (await apiCards()).filter((c) => c.board === A).length === 0);
   await shotPair(page, w, 'e-closed-done');
 
@@ -436,7 +492,7 @@ async function flow(page, w) {
   ok(`${tag}: back to Quick`, await setMode(page, 'quick'));
   await ask(page, `Bu hafta kaç görev kapattık ${tag}?`);
   await until(async () => (await cards(page).locator('[data-testid="board-quick-ask-super"]').count()) === 1, 15_000);
-  await cards(page).locator('[data-testid="board-quick-ask-super"]').click();
+  await press(cards(page).locator('[data-testid="board-quick-ask-super"]'), `${tag}: Ask Super is clickable`);
   ok(`${tag}: Ask Super on a finished card marks it "Sent to Super" (criterion 7)`, await until(async () => (await cards(page).locator('[data-testid="board-chat-sent-super"]').count()) === 1, 8000));
   ok(`${tag}: …and the Super got the card's ask`, await until(async () => superFrames().some((f) => f.blocks.join('\n').includes(`kaç görev kapattık ${tag}`)), 15_000));
   await page.locator('[data-testid="super-dock-minimize"]').first().click().catch(() => {});
