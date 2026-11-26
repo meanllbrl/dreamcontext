@@ -609,8 +609,10 @@ export interface ChatSession {
   dismissHandoff: () => void;
   /** The conversations this one took over by handoffs, back to the one holding `since` (epoch
    *  ms), as chat items, oldest first; never this one's own. An agenda line's filter reads them
-   *  when its messages predate this conversation (ajanda-baglar). Empty when there are none. */
-  loadEarlier?: (since: number) => Promise<ChatItem[]>;
+   *  when its messages predate this conversation (ajanda-baglar). With `before` (the oldest time
+   *  the pane holds), this conversation's own words said before it come first. Words only; empty
+   *  when there are none, null when the read failed (so it is asked again). */
+  loadEarlier?: (since: number, before?: number) => Promise<ChatItem[] | null>;
   /** Take down the account-switch notice. Dismissable for the same reason the branch notice
    *  is: it reports a one-time event, and once read it is history. */
   dismissAccountSwitch: () => void;
@@ -3468,12 +3470,14 @@ export function createChatSession(
     } catch { return []; }
   }
 
-  async function loadEarlier(since: number): Promise<ChatItem[]> {
+  async function loadEarlier(since: number, before?: number): Promise<ChatItem[] | null> {
     if (!Number.isFinite(since) || since <= 0) return [];
+    const upTo = before !== undefined && Number.isFinite(before) && before > 0 ? `&before=${Math.floor(before)}` : '';
     try {
-      const r = await api.get<{ items: HistoryEntry[] }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}&earlier=${Math.floor(since)}`);
-      return (Array.isArray(r?.items) ? r.items : []).map(toChatItem).filter((x): x is ChatItem => !!x);
-    } catch { return []; }
+      const r = await api.get<{ items: HistoryEntry[] }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}&earlier=${Math.floor(since)}${upTo}`);
+      if (!Array.isArray(r?.items)) return null;
+      return r.items.map(toChatItem).filter((x): x is ChatItem => !!x);
+    } catch { return null; }
   }
 
   function toChatItem(h: HistoryEntry): ChatItem | null {

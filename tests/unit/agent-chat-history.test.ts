@@ -360,4 +360,29 @@ describe('earlier=<ms>: the conversations a handoff chain took over (ajanda-bagl
     // A malformed time reads nothing.
     expect((await get(`claudeId=${C}&earlier=abc`)).items).toEqual([]);
   });
+
+  it('every word of a long conversation, past the 500-row cap, and its own words before `before`', async () => {
+    const proj = join(home, '.claude', 'projects', '-x');
+    const t0 = Date.parse('2026-11-26T08:00:00.000Z');
+    const rows: unknown[] = [line('b0', 'the very first ask', new Date(t0).toISOString())];
+    // 700 tool rows after it: the plain history keeps only the newest 500 rows.
+    for (let i = 0; i < 700; i++) {
+      rows.push({ type: 'assistant', timestamp: new Date(t0 + 1000 + i).toISOString(), message: { role: 'assistant', content: [{ type: 'tool_use', id: `tu${i}`, name: 'Bash', input: {} }] } });
+    }
+    writeFileSync(join(proj, `${B}.jsonl`), jsonl(rows));
+    writeFileSync(join(proj, `${C}.jsonl`), jsonl(rows.map((r) => ({ ...(r as object) }))));
+    expect((await get(`claudeId=${B}`)).items.some((i) => i.text === 'the very first ask')).toBe(false);
+    // From the conversation after it, asked for a time before both: its own first ask and its
+    // predecessor's (past that one's cap), back to the conversation that holds the time.
+    const fromC = await get(`claudeId=${C}&earlier=${t0 - 1}&before=${t0 + 900}`);
+    expect(fromC.items.map((i) => i.text)).toEqual(['first conversation', 'the very first ask', 'the very first ask']);
+    // A time its own words already reach: no walk.
+    expect((await get(`claudeId=${C}&earlier=${t0}&before=${t0 + 900}`)).items.map((i) => i.text)).toEqual(['the very first ask']);
+    expect(fromC.items.every((i) => (i as { kind?: string }).kind === 'user' || (i as { kind?: string }).kind === 'text')).toBe(true);
+    // Its own words before `before` only.
+    const own = await get(`claudeId=${B}&earlier=${t0}&before=${t0 + 900}`);
+    expect(own.items.map((i) => i.text)).toEqual(['the very first ask']);
+    // Nothing it holds is before `before`, and it began at the time asked: nothing to add.
+    expect((await get(`claudeId=${B}&earlier=${t0}&before=${t0}`)).items).toEqual([]);
+  });
 });

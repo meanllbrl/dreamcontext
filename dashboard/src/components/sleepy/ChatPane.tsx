@@ -1290,8 +1290,15 @@ export function ChatPane({
     if (!threadSid || earlierSince === null || !session.loadEarlier) return undefined;
     if (earlier && earlier.sid === threadSid && earlier.since <= earlierSince) return undefined;
     let live = true;
-    void session.loadEarlier(earlierSince).then((items) => { if (live) setEarlier({ sid: threadSid, since: earlierSince, items }); });
+    // The pane holds the newest rows only: the words said before its oldest row come too.
+    const held = questEntries.reduce((m, e) => { const t = (e as { ts?: number }).ts; return typeof t === "number" && t > 0 && t < m ? t : m; }, Infinity);
+    void session.loadEarlier(earlierSince, Number.isFinite(held) ? held : undefined).then((items) => {
+      // A failed read is never kept as "nothing there": the next press asks again.
+      if (live && items) setEarlier({ sid: threadSid, since: earlierSince, items });
+    });
     return () => { live = false; };
+    // questEntries is read for the held edge only; a new row does not ask again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadSid, earlierSince, session, earlier]);
   const earlierItems = useMemo(() => (threadFilter && earlier && earlier.sid === threadSid && earlier.items.length ? earlier.items : null), [threadFilter, earlier, threadSid]);
   const threadEntries = useMemo(() => (earlierItems ? [...earlierItems, ...questEntries] : questEntries), [earlierItems, questEntries]);
