@@ -718,3 +718,19 @@ describe('the owner\'s layout POST', () => {
     expect((await readSuperState(root)).view).toEqual({ mode: 'float' });
   });
 });
+
+// ─── Later (task bekleyen-sonra C12) ───────────────────────────────────────────
+
+describe('settleAskShows: a question put in Later', () => {
+  it('leaves the stage, keeps its entry unpresented, and presents again once it is the head after its time', () => {
+    const s = stage({ containers: [img('image-a'), img('image-b')], queue: [ask('q1')], askShows: [entry('q1', ['image-a', 'image-b'])] });
+    settle(s);
+    expect(s.view).toMatchObject({ mode: 'present', ask: 'q1' });
+    settleAskShows(s, null, Date.now(), new Set(['q:q1']));
+    expect(s.view.mode).not.toBe('present');
+    expect(s.askShows?.[0].item).toBe('q1');
+    expect(s.askShows?.[0].presented).toBeUndefined();
+    settle(s);
+    expect(s.view).toMatchObject({ mode: 'present', cards: ['image-a', 'image-b'], ask: 'q1' });
+  });
+});
