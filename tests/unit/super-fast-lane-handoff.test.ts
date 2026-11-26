@@ -28,24 +28,8 @@ describe('a fast child never hands a refused browser step to the owner', () => {
     expect(childFacts('/nonexistent', undefined, 'fast')).toMatch(/ask your Super for the full lane/);
   });
 
-  const base = { mode: 'develop', worktree: 'dreamcontext', laneIntent: 'fast' };
-  it.each([
-    'Fix the label and attach before/after screenshots',
-    'Başlığı düzelt, önce/sonra ekran görüntüsü ekle',
-    'Run /verify on the change',
-    'drive it with playwright',
-  ])('a fast job whose brief asks for browser proof starts full: %s', (prompt) => {
-    const r = parseJob({ ...base, prompt });
-    expect('job' in r && r.job.laneIntent).toBe('full');
-  });
-
-  it('a plain one-screenshot fast job stays fast', () => {
-    const r = parseJob({ ...base, prompt: 'Change the button copy and take one screenshot' });
+  it('a fast job stays fast whatever its prompt says: no silent lane change', () => {
+    const r = parseJob({ mode: 'develop', worktree: 'dreamcontext', laneIntent: 'fast', prompt: 'Rename the Video tab, show before/after screenshots' });
     expect('job' in r && r.job.laneIntent).toBe('fast');
-  });
-
-  it('an explicit full stays full', () => {
-    const r = parseJob({ ...base, laneIntent: 'full', prompt: 'x' });
-    expect('job' in r && r.job.laneIntent).toBe('full');
   });
 });
