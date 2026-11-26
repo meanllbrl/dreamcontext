@@ -18,7 +18,7 @@
  * PASS: the pill is drawn on every sampled frame from the first step to the answer, and the
  * content height never shrinks while the turn runs (it may only grow).
  *
- * THE ORB (task: yükleniyor animasyonu orb): on the dark turn, the pill's orb walk is held by the
+ * THE ORB (task: yükleniyor animasyonu orb): on a dark turn of its own, the pill's orb walk is held by the
  * motion clock, one frame a tick, still when hidden, frame 0 under reduced motion (AC2,
  * lib/orb-walk.mjs); then one pass per theme at 1440 and 390, plus the expanded notch, screenshots
  * the pill (VERIFY_SHOTS) and checks it grew at most 4 px and wears the right ink (AC1).
@@ -191,6 +191,8 @@ async function run(chromium, base, report, { theme = 'dark', orb = false } = {})
     await checkOrbWalk(page, ok, 'pill');
     await checkOrbHidden(page, ok, 'pill');
     await checkOrbReduced(page, ok, 'pill');
+    await browser.close();
+    return;
   }
 
   const shot = process.env.VERIFY_SHOTS;
@@ -263,7 +265,8 @@ async function shotPill(chromium, base, report, { theme, width, height, notch = 
     const page = await browser.newPage({ viewport: notch ? { width: 580, height: 560 } : { width: 1200, height: 640 }, colorScheme: theme });
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e).slice(0, 160)));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 160)); });
+    page.on('console', (m) => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 160)); });
+    page.on('response', (r) => { if (r.status() >= 400) errors.push(`${r.status()} ${r.request().method()} ${r.url().replace(base, '')}`); });
     const vis = (sel) => page.locator(`${sel}:visible`);
     const until = async (fn, ms = 20000) => {
       const end = Date.now() + ms;
@@ -340,10 +343,11 @@ async function pass(fn) {
 }
 const ONLY = process.env.VERIFY_ONLY; // `pill` = the original turn checks only, `orb` = the orb passes only
 if (ONLY !== 'orb') {
-  // The pill keeps its slot for the whole turn, in both themes; the orb walk checks ride the dark turn.
-  await pass((base) => run(chromium, base, report, { theme: 'dark', orb: true }));
+  // The pill keeps its slot for the whole turn, in both themes; the orb walk checks get a turn of their own.
+  await pass((base) => run(chromium, base, report, { theme: 'dark' }));
   await pass((base) => run(chromium, base, report, { theme: 'light' }));
 }
+if (ONLY !== 'pill') await pass((base) => run(chromium, base, report, { theme: 'dark', orb: true }));
 if (ONLY !== 'pill') {
   for (const theme of ['light', 'dark']) {
     for (const [width, height] of [[1440, 900], [390, 844]]) await pass((base) => shotPill(chromium, base, report, { theme, width, height }));

@@ -8,7 +8,7 @@
  *   3 between steps it reads "Thinking", during a step the step in hand;
  *   4 the line's top edge never moves while steps come and go (no layout jump);
  *   5 once the answer lands the line goes away, as before.
- *   6 the live line breathes with the orb (core/Orb.tsx), light and dark; on the dark 1440 pass the
+ *   6 the live line breathes with the orb (core/Orb.tsx), light and dark; on its own dark 1440 turn the
  *     orb walk is held by the motion clock, one frame a tick, still when hidden, frame 0 under
  *     reduced motion (scripts/verify/lib/orb-walk.mjs, task: yükleniyor animasyonu orb, AC2).
  *
@@ -78,10 +78,20 @@ async function oneTurn(page, width, message, { theme = 'dark', orb = false } = {
   const tag = `${width}-${theme}`;
   const s = stage(page, 'main');
   await sayOnStage(page, 'main', message);
+  if (orb) {
+    // AC2 (task: yükleniyor animasyonu orb): a turn of its own for the live line's orb under the
+    // motion clock, so the sampled turns keep their timing and their screenshots.
+    ok(`${tag} the live line shows the breathing orb`, await until(page, async () => (await s.locator('.dc-orb-strip--breathing').count()) > 0, 20000));
+    await page.waitForTimeout(400); // the clock's rehold (50 ms + a frame)
+    await checkOrbWalk(page, ok, `${tag} live line`);
+    await checkOrbHidden(page, ok, `${tag} live line`);
+    await checkOrbReduced(page, ok, `${tag} live line`);
+    ok(`${tag} the orb turn answers`, await until(page, async () => (await s.locator('.chat-msg-assistant-row').filter({ hasText: 'Banner onaylı' }).count()) > 0, 30000));
+    return;
+  }
   const samples = [];
   let shotThinking = false;
   let shotStep = false;
-  let orbChecked = false;
   const t0 = Date.now();
   // Sample every 250 ms until the answer lands.
   while (Date.now() - t0 < 30000) {
@@ -98,14 +108,6 @@ async function oneTurn(page, width, message, { theme = 'dark', orb = false } = {
     });
     samples.push(snap);
     if (snap.answer) break;
-    if (orb && !orbChecked && snap.orb) {
-      // AC2 (task: yükleniyor animasyonu orb): the live line's orb under the motion clock.
-      orbChecked = true;
-      await page.waitForTimeout(400); // the clock's rehold (50 ms + a frame)
-      await checkOrbWalk(page, ok, `${tag} live line`);
-      await checkOrbHidden(page, ok, `${tag} live line`);
-      await checkOrbReduced(page, ok, `${tag} live line`);
-    }
     const elapsed = Date.now() - t0;
     // A thinking gap: after the first step landed (≈ 5.5-8 s into the turn).
     if (!shotThinking && elapsed > 6200) { await page.screenshot({ path: join(OUT, `${PREFIX}-thinking-${tag}.png`) }); shotThinking = true; }
@@ -140,8 +142,8 @@ async function oneTurn(page, width, message, { theme = 'dark', orb = false } = {
   await page.screenshot({ path: join(OUT, `${PREFIX}-landed-${tag}.png`) });
 }
 
-async function run(base, width, height, theme) {
-  const tag = `${width}-${theme}`;
+async function run(base, width, height, theme, orb = false) {
+  const tag = `${width}-${theme}${orb ? '-orb' : ''}`;
   const pw = await import('playwright');
   const browser = await pw.chromium.launch();
   {
@@ -156,7 +158,7 @@ async function run(base, width, height, theme) {
     for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(100); }
     ok(`${tag} main Super stage opens`, await toMainStage(page));
     if (width !== 1440) { await page.setViewportSize({ width, height }); await page.waitForTimeout(800); }
-    await oneTurn(page, width, `Banner metnini onayladım (${width})`, { theme, orb: width === 1440 && theme === 'dark' });
+    await oneTurn(page, width, `Banner metnini onayladım (${width})`, { theme, orb });
     ok(`${tag} no console errors`, watch.errors.length === 0, watch.errors.slice(0, 6).join('\n'));
     ok(`${tag} no failed requests`, watch.failed.length === 0, watch.failed.slice(0, 8).join('\n'));
     await context.close();
@@ -167,13 +169,13 @@ async function run(base, width, height, theme) {
 async function main() {
   // A fresh scratch and server per width: a second page on one server re-attaches the same turn.
   // Both themes (AC1 of the orb task: the breathing orb in light and dark ink).
-  for (const [width, height, theme] of [[1440, 900, 'dark'], [390, 844, 'dark'], [1440, 900, 'light'], [390, 844, 'light']]) {
+  for (const [width, height, theme, orb = false] of [[1440, 900, 'dark'], [390, 844, 'dark'], [1440, 900, 'light'], [390, 844, 'light'], [1440, 900, 'dark', true]]) {
     let srv = null;
     try {
       setup();
       const port = await freePort();
       srv = await startServer({ cli: CLI, cwd: PROJ, home: HOME, port, logFile: join(SCRATCH, 'server.log') });
-      await run(`http://127.0.0.1:${port}`, width, height, theme);
+      await run(`http://127.0.0.1:${port}`, width, height, theme, orb);
     } catch (e) { ok(`${width}-${theme} ran to the end`, false, e?.stack ?? e); }
     finally { srv?.kill(); rmSync(SCRATCH, { recursive: true, force: true }); }
   }

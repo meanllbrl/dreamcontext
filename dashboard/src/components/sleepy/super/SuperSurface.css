@@ -2240,7 +2240,6 @@
 .super-steps-rows .chat-toolcard + .chat-toolcard { margin-top: 0; }
 .super-steps-rows .chat-toolcard:hover { background: var(--color-bg-tertiary); }
 .super-steps-rows .chat-toolcard[data-status='error'] { background: var(--color-error-subtle, transparent); }
-@media (prefers-reduced-motion: reduce) { .super-steps-ring { animation: none; } }
 /* The cards a Super turn put on the stage, under its answer (TurnCardTiles, owner 2026-11-08):
    the composer's own picture chip (its accent tint and ring, cards.css `.is-sent`), set as a LOW
    row item: a 32px thumbnail or kind icon, the name on one line, wrapping under the answer. */
