@@ -404,7 +404,7 @@ export function renderNudge(
     return [
       `[context handoff — HAND OFF NOW] This session is carrying ~${k(contextTokens)} context tokens: past ${k(cfg.hardAt)}, the last band of the window. Every turn re-reads all of it, so you are paying roughly 2–3× for work a fresh session would do at full speed.`,
       '',
-      `End this turn now with your whole state in your reply, its first line \`${TASKLESS_HANDOFF_MARK}\`: what is done with its evidence, the exact next step, the decisions made, the files in flight, and the path of the brief file you were given. The Super continues the job in a fresh session from that reply.`,
+      `End this turn now with your whole state in your reply, its first line \`${TASKLESS_HANDOFF_MARK}\`: what is done with its evidence, the exact next step, the decisions made, the files in flight, and the path of the brief file you were given. A fresh session of you opens in this same pane after this turn, as the same child, with that reply as its state.`,
       childLine,
     ].filter((l) => l !== '').join('\n');
   }
@@ -909,8 +909,11 @@ export interface HandoffRecord {
   fromSession: string;
   tab: string | null;
   /** `super`: the Super Agent's handoff, written to its FILE (super/handoff-file.ts), not a task.
-   *  Absent = a task handoff. `task` then holds the file's path stem (`.super/handoff`). */
-  kind?: 'super';
+   *  Absent = a task handoff. `task` then holds the file's path stem (`.super/handoff`).
+   *  `job`: a Super child handed its job back in a reply opening `HANDOFF:` (no `tasks handoff`
+   *  ran); the server wrote this record, and the continue prompt carries that reply. `task` is
+   *  the child's task when its job names one, else {@link JOB_HANDOFF_TASK}. */
+  kind?: 'super' | 'job';
   actedAt?: string;
   consumedAt?: string;
   /** The fresh session that took the handoff, stamped with `consumedAt`. Stats reads its context
@@ -967,7 +970,7 @@ export function readHandoffRecord(contextRoot: string, key: string): HandoffReco
     contextTokens: typeof parsed.contextTokens === 'number' ? parsed.contextTokens : null,
     fromSession: typeof parsed.fromSession === 'string' ? parsed.fromSession : '',
     tab: typeof parsed.tab === 'string' && parsed.tab ? parsed.tab : null,
-    ...(parsed.kind === 'super' ? { kind: 'super' as const } : {}),
+    ...(parsed.kind === 'super' || parsed.kind === 'job' ? { kind: parsed.kind } : {}),
     ...(typeof parsed.actedAt === 'string' ? { actedAt: parsed.actedAt } : {}),
     ...(typeof parsed.consumedAt === 'string' ? { consumedAt: parsed.consumedAt } : {}),
     ...(typeof parsed.toSession === 'string' ? { toSession: parsed.toSession } : {}),
@@ -1025,18 +1028,58 @@ export function shouldRotateForHandoff(record: HandoffRecord | null | undefined)
  *    the server writes the record itself, then the same rotation runs);
  *  - otherwise `none` (an errored fresh turn with no record does not rotate).
  */
-export type RotationDecision = 'record' | 'fallback' | 'none';
+export type RotationDecision = 'record' | 'fallback' | 'handback' | 'none';
 export function rotationDecision(input: {
   record: HandoffRecord | null | undefined;
   latch: boolean;
   isError: boolean;
   isLimit: boolean;
+  /** A Super child's clean turn ended in a reply opening `HANDOFF:` (see {@link isHandBackReply}). */
+  handBack?: boolean;
 }): RotationDecision {
   if (input.isLimit) return 'none';
   if (shouldRotateForHandoff(input.record)) return 'record';
+  // 26 Nov (e347aa90 at 281k, b6bccfd4 at 305k): a task-less child told to hand off wrote its
+  // `HANDOFF:` reply and stopped; nothing wrote a record, so no fresh session opened and the Super
+  // had to start a successor by hand. The reply itself is now the record's trigger.
+  if (input.handBack && !input.isError) return 'handback';
   if (input.latch && !input.isError) return 'fallback';
   return 'none';
 }
+
+/** The `task` of a {@link HandoffRecord} of kind `job` whose job names no task. */
+export const JOB_HANDOFF_TASK = '.super/job';
+
+/** Does a reply open with the hand-back mark ({@link TASKLESS_HANDOFF_MARK})? Its first non-empty
+ *  line, past markdown wrapping (`**HANDOFF:**`, `` `HANDOFF:` ``, `# HANDOFF:`). */
+export function isHandBackReply(text: unknown): boolean {
+  if (typeof text !== 'string') return false;
+  const first = text.split('\n').find((l) => l.trim() !== '');
+  return !!first && /^[\s*_`#>]*HANDOFF:/.test(first);
+}
+
+/** The record the server writes for a hand-back reply: the same pane, the same child, its place. */
+export function jobHandoffRecord(
+  pane: string,
+  fromSession: string,
+  contextTokens: number | null,
+  child: SuperChildContext,
+  now: Date = new Date(),
+): HandoffRecord {
+  return {
+    task: child.task ?? JOB_HANDOFF_TASK,
+    title: 'Super child job',
+    at: now.toISOString(),
+    contextTokens,
+    fromSession,
+    tab: pane,
+    kind: 'job',
+    ...childPlaceOf(child.worktree, child.branch),
+  };
+}
+
+/** How much of a hand-back reply rides in the continue prompt (a reply is a state dump, not a log). */
+export const HAND_BACK_REPLY_MAX = 24_000;
 
 /** The fallback record the server writes when the super's fresh turn ended without a handoff. */
 export function superFallbackRecord(pane: string, fromSession: string, contextTokens: number | null, now: Date = new Date()): HandoffRecord {
@@ -1061,6 +1104,15 @@ export function handoffContinuePrompt(record: Pick<HandoffRecord, 'task' | 'titl
       + `Read ${superFileOf(record)} first (its top entry is the handoff`
       + (opts.fallback ? '; the previous session wrote none this time, so it may be older than the latest work — rebuild from `super state` where it is' : '')
       + '), run `dreamcontext super state`, then tell the owner in one short sentence that you are back and what runs.';
+  }
+  if (record.kind === 'job') {
+    const task = record.task !== JOB_HANDOFF_TASK ? ` Your job's task is ${record.task} (_dream_context/state/${record.task}.md).` : '';
+    return `Handoff: you are this Super child's fresh session: the same job, in the same pane, for the same Super. `
+      + 'The previous session handed the job back in the reply quoted below (its state: what is done, the exact next step, the decisions, the files in flight and your brief file). '
+      + 'Read that brief file, then carry on from the exact next step; do not redo what it says is done.'
+      + task
+      + placeSentence(record)
+      + (record.worktree ? ' Uncommitted changes there are the previous session\'s work: keep them and build on them, never reset them.' : '');
   }
   return `Handoff: continue task ${record.title} (${record.task}). `
     + `Read _dream_context/state/${record.task}.md first, then carry on from its latest changelog entry.`
@@ -1140,6 +1192,12 @@ export function renderHandoffBanner(record: HandoffRecord): string {
     return [
       `>> HANDOFF: you are the Super Agent's fresh session, continuing from a session${size}.`,
       `Read ${superFileOf(record)} — its top entry is the handoff — then run \`dreamcontext super state\`, before anything else.`,
+    ].join('\n');
+  }
+  if (record.kind === 'job') {
+    return [
+      `>> HANDOFF: you are this Super child's fresh session, continuing its job from a session${size}.`,
+      `The next message quotes the previous session's hand-back reply: read it and the brief file it names before anything else.${placeSentence(record)}`,
     ].join('\n');
   }
   return [

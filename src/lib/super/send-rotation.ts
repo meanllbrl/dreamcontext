@@ -63,7 +63,7 @@ export function newWorkLead(input: NewWorkLeadInput): string | null {
     const cmd = `dreamcontext tasks handoff ${task} ${HANDOFF_FIELDS.map((f) => `${f.flag} "<${f.hint}>"`).join(' ')}`;
     return `${head} run \`${cmd}\` with the message below copied whole into --next, then end your turn. A short answer: just answer.`;
   }
-  return `${head} end this turn with your whole state in your reply, its first line \`${TASKLESS_MARK}\`, and the message below copied whole into it; the Super continues the job in a fresh session. A short answer: just answer.`;
+  return `${head} end this turn with your whole state in your reply, its first line \`${TASKLESS_MARK}\`, and the message below copied whole into it; a fresh session of you opens in this pane after the turn and does it. A short answer: just answer.`;
 }
 
 /** A block of the child's own that is no one's words: a `<command-name>` echo, a task

@@ -1,9 +1,11 @@
 import {
-  handoffContinuePrompt, readHandoffRecord, rotationDecision, stampHandoffRecord, superFallbackRecord, writeHandoffRecord,
+  HAND_BACK_REPLY_MAX, handoffContinuePrompt, isHandBackReply, jobHandoffRecord, readHandoffRecord, rotationDecision,
+  stampHandoffRecord, superFallbackRecord, writeHandoffRecord,
   type HandoffRecord, type RotationDecision,
 } from '../../lib/context-watch.js';
+import { superChildContext, type SuperChildContext } from '../../lib/super/handoff-task.js';
 import { startHandoffRun, type HandoffRun, type HandoffStage } from '../../lib/handoff-progress.js';
-import { startRotating, takeFreshDelivered } from '../../lib/super/fresh-session.js';
+import { ROTATE_HOLD_MAX_MS, startRotating, takeFreshDelivered } from '../../lib/super/fresh-session.js';
 import { superHandoffTask } from '../../lib/super/handoff-file.js';
 import { withResumeDigest } from '../../lib/super/resume-digest.js';
 import { superOfSession } from '../../lib/super/store.js';
@@ -43,6 +45,13 @@ export interface RotationInput {
   turnStartedAt?: number;
   /** The old conversation's transcript, for that carry; absent = found by its id. Tests inject it. */
   transcriptPath?: string | null;
+  /** The pane's Super child job; absent = looked up in the super records. Tests inject it. */
+  childOf?: SuperChildContext | null;
+}
+
+/** A carried text without the `[dreamcontext]` hand-off-first lead the send route put ahead of it. */
+function dropLead(text: string): string {
+  return text.replace(/^\[dreamcontext\] This session is at [^\n]*\n*/, '').trim();
 }
 
 export function handleRotationAtResult(input: RotationInput): RotationDecision {
@@ -51,8 +60,24 @@ export function handleRotationAtResult(input: RotationInput): RotationDecision {
   // Taken (and so cleared) on every main result: a latch never outlives the turn it was set in.
   const latch = input.isSuper ? takeFreshDelivered(pane) : null;
   let record: HandoffRecord | null = readHandoffRecord(contextRoot, pane);
-  const decision = rotationDecision({ record, latch: !!latch, isError: input.frame.is_error === true, isLimit: input.isLimit });
+  // A Super child's reply opening `HANDOFF:` (the send lead's and the hard-band nudge's ask) is its
+  // handoff: no `tasks handoff` ran, so the server writes the record. Only a live child of a super
+  // of this vault, looked up only when the reply carries the mark.
+  const reply = typeof input.frame.result === 'string' ? input.frame.result : '';
+  let child: SuperChildContext | null = null;
+  // Never while this pane's last rotation is still opening (acted, its fresh session not started
+  // yet, within the hold): the `/clear` and continue turns' own results must not rotate again.
+  const actedMs = record?.actedAt && !record.consumedAt ? Date.parse(record.actedAt) : NaN;
+  const rotating = Number.isFinite(actedMs) && (input.now ?? new Date()).getTime() - actedMs < ROTATE_HOLD_MAX_MS;
+  if (!input.isSuper && !rotating && isHandBackReply(reply)) {
+    child = input.childOf !== undefined ? input.childOf : superChildContext(contextRoot, [pane, input.observedConversation]);
+  }
+  const decision = rotationDecision({ record, latch: !!latch, isError: input.frame.is_error === true, isLimit: input.isLimit, handBack: !!child });
   if (decision === 'none') return decision;
+  if (decision === 'handback') {
+    record = jobHandoffRecord(pane, input.observedConversation, input.lastMainContext > 0 ? input.lastMainContext : null, child as SuperChildContext, input.now);
+    if (!writeHandoffRecord(contextRoot, pane, record)) throw new Error('could not write the hand-back handoff record');
+  }
   if (decision === 'fallback') {
     record = superFallbackRecord(pane, input.observedConversation, input.lastMainContext > 0 ? input.lastMainContext : null, input.now);
     // A member's Super pane rotates onto ITS own handoff file (plan-r10 1), never main's.
@@ -78,6 +103,18 @@ export function handleRotationAtResult(input: RotationInput): RotationDecision {
         const path = input.transcriptPath !== undefined ? input.transcriptPath : liveTranscriptPath(null, input.observedConversation);
         prompt = withCarriedTexts(prompt, userTextsSinceSync(path, at));
       } catch { /* an unreadable transcript rotates as today */ }
+    }
+  }
+  // A hand-back: the reply IS the state, and the message that asked for it (the Super's send, which
+  // opened this turn, and anything folded in after) rides along whole, whatever the reply kept.
+  if (decision === 'handback') {
+    const kept = reply.length > HAND_BACK_REPLY_MAX ? `${reply.slice(0, HAND_BACK_REPLY_MAX)}\n[…cut]` : reply;
+    prompt = `${prompt}\n\nThe previous session's hand-back reply:\n---\n${kept.trim()}\n---`;
+    if (input.turnStartedAt) {
+      try {
+        const path = input.transcriptPath !== undefined ? input.transcriptPath : liveTranscriptPath(null, input.observedConversation);
+        prompt = withCarriedTexts(prompt, userTextsSinceSync(path, input.turnStartedAt).map(dropLead).filter(Boolean));
+      } catch { /* the reply alone carries the state */ }
     }
   }
   input.writeUserTurn(input.isSuper ? withOwnerLanguage(prompt, superKnownLanguage(pane)) : prompt);
