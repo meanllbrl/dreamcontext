@@ -4,7 +4,7 @@
  * wider tab panel. A running job's ring and grey line come from its own to-do list.
  */
 import { describe, expect, it } from 'vitest';
-import { PAGE, openCard, panelWidth, planPage } from '../../dashboard/src/components/sleepy/super/superPage.js';
+import { PAGE, openCard, panelBounds, panelWidth, planPage } from '../../dashboard/src/components/sleepy/super/superPage.js';
 import { jobProgress, todosOf } from '../../dashboard/src/components/sleepy/super/jobSteps.js';
 import type { StageItem } from '../../dashboard/src/components/sleepy/super/superLayout.js';
 import type { ChatItem } from '../../dashboard/src/components/sleepy/chatSession.js';
@@ -19,7 +19,8 @@ describe('planPage', () => {
     expect(p.centre).toEqual({ x: 0, y: 0, width: S.width - PAGE.TODAY, height: S.height });
     expect(p.others).toEqual(['a', 'b']);
     expect(p.page.open).toBeNull();
-    expect(p.page.tabs).toBeUndefined();
+    // The tab row carries Today's actions (D2): it is there with only Today open.
+    expect(p.page.tabs).toEqual({ x: S.width - PAGE.TODAY, y: 0, width: PAGE.TODAY, height: PAGE.TABS });
     expect(p.othersInHead).toBe(true);
   });
 
@@ -63,6 +64,65 @@ describe('planPage', () => {
     expect(chat.centre.y).toBe(PAGE.SWITCH);
     expect(chat.centre.height).toBe(800 - PAGE.SWITCH);
     expect(panel.cards.a.rect.y).toBe(PAGE.SWITCH + PAGE.TABS);
+  });
+
+  it('the tab row is in every page form; only the phone\'s full page goes without (D2)', () => {
+    const small = { width: 390, height: 800 };
+    // One column, only Today: the switch, then the tab row, then the agenda.
+    const today = planPage([], { mode: 'float' }, small, { side: 'panel' });
+    expect(today.page.tabs).toEqual({ x: 0, y: PAGE.SWITCH, width: 390, height: PAGE.TABS });
+    const chat = planPage([], { mode: 'float' }, small, { side: 'chat' });
+    expect(chat.page.tabs).toBeDefined();
+    const wide = planPage([card('a')], { mode: 'float' }, { width: 1000, height: 800 });
+    expect(wide.page.tabs?.width).toBe(PAGE.TODAY_TIGHT);
+    const full = planPage([card('a'), card('b')], { mode: 'present', cards: ['a', 'b'] }, small, { side: 'panel', tabs: { cards: ['a', 'b'], show: ['a'], present: { count: 2 } } });
+    expect(full.page.full).toBe(true);
+    expect(full.page.tabs).toBeUndefined();
+  });
+
+  it('a card in the panel is hosted bare: chrome panel on the shown card only (C13)', () => {
+    const p = planPage([card('a'), card('b'), card('c')], { mode: 'present', cards: ['b', 'c'] }, S, { tabs: { cards: ['b', 'c'], show: ['b'] } });
+    expect(p.cards.b.chrome).toBe('panel');
+    expect(p.cards.c.chrome).toBeUndefined();
+    expect(p.cards.a.chrome).toBeUndefined();
+  });
+
+  it('a presentation\'s bar only with 2+ pictures or on the phone\'s full page (D15)', () => {
+    const one = planPage([card('a')], { mode: 'present', cards: ['a'] }, S, { tabs: { cards: ['a'], show: ['a'], present: { count: 1 } } });
+    expect(one.page.bar).toBeUndefined();
+    expect(one.cards.a.rect.y).toBe(PAGE.TABS + PAGE.PAD);
+    const two = planPage([card('a'), card('b')], { mode: 'present', cards: ['a', 'b'] }, S, { tabs: { cards: ['a', 'b'], show: ['a'], present: { count: 2 } } });
+    expect(two.page.bar?.y).toBe(PAGE.TABS);
+    const phone = planPage([card('a')], { mode: 'present', cards: ['a'] }, { width: 390, height: 800 }, { side: 'panel', tabs: { cards: ['a'], show: ['a'], present: { count: 1 } } });
+    expect(phone.page.full).toBe(true);
+    expect(phone.page.bar?.y).toBe(0);
+  });
+
+  it('a card body at 390 sits under the switch AND the tab row (bodyY +48 on purpose)', () => {
+    const p = planPage([card('job')], { mode: 'half', card: 'job' }, { width: 390, height: 800 }, { side: 'panel', tabs: { cards: ['job'], show: ['job'] } });
+    expect(p.cards.job.rect.y).toBe(PAGE.SWITCH + PAGE.TABS);
+  });
+
+  it('panelWidth with a dragged width: clamped to the chat\'s 440 and the panel\'s 300 (C15)', () => {
+    expect(panelWidth(1440, false, 500)).toBe(500);
+    expect(panelWidth(1440, false, 100)).toBe(300);
+    expect(panelWidth(1440, true, 5000)).toBe(1440 - PAGE.CHAT_MIN);
+    // 720-740: the chat's bound wins over the panel's floor.
+    expect(panelWidth(730, false, 500)).toBe(730 - PAGE.CHAT_MIN);
+    expect(panelWidth(730, false, 100)).toBe(730 - PAGE.CHAT_MIN);
+    expect(panelBounds(730)).toEqual({ min: 290, max: 290 });
+    // An invalid width is ignored: the default stands.
+    expect(panelWidth(1440, false, Number.NaN)).toBe(PAGE.TODAY);
+    expect(panelWidth(1440, false, -20)).toBe(PAGE.TODAY);
+    expect(panelWidth(1440, true, 0)).toBe(panelWidth(1440, true));
+    // The plan reads the slot of what it shows.
+    const today = planPage([card('a')], { mode: 'float' }, { width: 1440, height: 800 }, { panelWant: { today: 420, card: 900 } });
+    expect(today.page.rect.width).toBe(420);
+    const shown = planPage([card('a')], { mode: 'half', card: 'a' }, { width: 1440, height: 800 }, { panelWant: { today: 420, card: 900 } });
+    expect(shown.page.rect.width).toBe(900);
+    // A window shrink re-clamps the stored width.
+    const narrow = planPage([card('a')], { mode: 'half', card: 'a' }, { width: 1000, height: 800 }, { panelWant: { card: 900 } });
+    expect(narrow.page.rect.width).toBe(1000 - PAGE.CHAT_MIN);
   });
 
   it('a tight window keeps the chat its minimum beside a card', () => {

@@ -147,11 +147,13 @@ export function BoardFullscreen({ path, onClose }: { path: string; onClose: () =
 
 /** The board as a transcript card: named, drawn, with a way to open it bigger. */
 export function BoardEmbed({
-  path, onOpenBoard,
+  path, onOpenBoard, bare = false,
 }: {
   path: string;
   /** Open this board fullscreen — the "bigger" affordance. */
   onOpenBoard: (path: string) => void;
+  /** Hosted where a tab already names it (the Super panel, C13): no head row of its own. */
+  bare?: boolean;
 }) {
   const { content, assets, assetsLoading, failed, failure, whiteboard } = useBoardScene(path);
 
@@ -168,8 +170,8 @@ export function BoardEmbed({
   }
 
   return (
-    <div className="chat-board">
-      <div className="chat-board-head">
+    <div className={bare ? 'chat-board chat-board--bare' : 'chat-board'}>
+      {!bare && <div className="chat-board-head">
         <span className="chat-board-name"><span aria-hidden>▦</span> {boardName(path)}</span>
         <button
           type="button"
@@ -179,7 +181,7 @@ export function BoardEmbed({
         >
           Full screen <span aria-hidden>⛶</span>
         </button>
-      </div>
+      </div>}
       <div className="chat-board-canvas">
         {content === null
           ? <div className="chat-board-loading">Loading board…</div>

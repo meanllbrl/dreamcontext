@@ -244,3 +244,29 @@
 .today-acts-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 .today-acts-clear { flex: none; width: 16px; height: 16px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-full); background: color-mix(in srgb, var(--color-text) 28%, transparent); color: var(--color-bg-elevated); cursor: pointer; }
 .today-acts-clear:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+
+/* The tab row is the panel's one header (task super-sag-panel, C13): the actions at its right
+   never shrink, tab names truncate instead (D2). */
+.super-page-tabs-end { flex: none; }
+.super-panel-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.super-panel-acts .super-page-tabs-btn:focus-visible, .super-page-tabs-end > .super-page-tabs-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.super-page-tabwrap { min-width: 0; flex: 0 1 auto; }
+.super-page-tabwrap > .super-page-tab { min-width: 0; }
+.super-page-tab-note { flex: none; font-size: 11px; font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); padding: 1px 6px; border-radius: var(--radius-full); background: var(--color-bg-tertiary); }
+.super-page-note { position: absolute; left: var(--space-4); right: var(--space-4); bottom: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-sm); z-index: 3; }
+
+/* The line between the chat and the panel (C15, D17): a 9 px hit area over the panel's left
+   border, lit with the focus colour on hover, while dragging and when focused. */
+.super-panel-divider { position: absolute; width: 9px; z-index: 4; cursor: col-resize; touch-action: none; outline: none; }
+.super-panel-divider::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 1px; background: transparent; transition: background-color 120ms ease-out; }
+.super-panel-divider:is(:hover, :focus-visible, [data-dragging='true'])::after { background: var(--color-border-focus); }
+.super-panel-divider-label { position: absolute; top: 12px; left: 12px; padding: 2px 8px; border-radius: var(--radius-full); background: var(--color-bg-elevated); border: 1px solid var(--color-border); font-size: 11px; font-variant-numeric: tabular-nums; color: var(--color-text-secondary); white-space: nowrap; pointer-events: none; }
+/* While dragging, frames (a page, a board) never take the pointer and nothing gets selected. */
+.super-panel-shield { position: fixed; inset: 0; z-index: 3; cursor: col-resize; user-select: none; }
+
+/* A card hosted in the panel draws no frame of its own: no border, radius or shadow (D15). */
+.super-card-frame[data-chrome='panel'] { border-radius: 0; }
+.super-card-frame[data-chrome='panel'] > .super-card-clip { border: 0; border-radius: 0; box-shadow: none; background: var(--color-bg); }
+.super-card-frame[data-chrome='panel'] .super-web-one-line > .wb-widget.wb-widget--web > .wb-widget-head { display: none; }
+.super-card-view--editor { position: relative; display: flex; flex-direction: column; min-height: 0; }
+.super-card-view--editor > .wbp-editor { flex: 1 1 auto; min-height: 0; }

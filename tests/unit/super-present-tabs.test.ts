@@ -202,6 +202,12 @@ describe('planPage with the tab model', () => {
     expect(p.page.rect.width).toBe(PAGE.TODAY);
     expect(p.page.tabs).toBeDefined();
   });
+  it('one picture: no bar on the desktop, the picture under the tab row with its padding (D15)', () => {
+    const p = planPage(items, { mode: 'present', cards: ['a'] }, S, { tabs: { cards: ['a'], show: ['a'], present: { count: 1 } } });
+    expect(p.page.bar).toBeUndefined();
+    expect(p.page.thumbs).toBeUndefined();
+    expect(p.cards.a.rect.y).toBe(PAGE.TABS + PAGE.PAD);
+  });
   it('the phone: a presentation is a full page with no switch and no tab row', () => {
     const p = planPage(items, { mode: 'present', cards: ['a', 'b'] }, { width: 390, height: 800 }, { side: 'panel', tabs: { cards: ['a', 'b'], show: ['a'], present: { count: 2 } } });
     expect(p.page.full).toBe(true);

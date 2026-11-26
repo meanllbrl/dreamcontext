@@ -25,6 +25,17 @@ export interface TodayCtl {
   onAdding: (open: boolean) => void;
 }
 
+/** A day as the agenda names it ("Wed, Nov 25"), the same format SuperAgenda's own uses. */
+export function agendaDayName(locale: string, day: string): string {
+  const [y, m, dd] = day.split('-').map(Number);
+  return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(y, m - 1, dd, 12));
+}
+
+/** The Today tab's label (D1): "Today", or the day shown while he looks at another one. */
+export function todayTabLabel(todayWord: string, picked: string | null, today: string, name: (day: string) => string): string {
+  return picked && picked !== today ? name(picked) : todayWord;
+}
+
 /** How many days the day menu lists (Today and Yesterday included). */
 export const DAY_MENU_MAX = 14;
 
