@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { scheduleVerb } from '../super-schedule.js';
 import { appendOpenLog } from '../../lib/window-open-log.js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
@@ -50,6 +50,7 @@ import { laneIntentAt, raiseLaneIntentToFull, writeLaneIntent } from '../../lib/
 import { boardFactLine, opsBlock, readOpsCard } from '../../lib/ops-card.js';
 import { cardKey, REPEATED_NOTE, shellAteField, shellAteMessage } from '../../lib/super/ask-card.js';
 import { startChildHeadless } from '../headless-child.js';
+import { HEADLESS_START_MS } from '../headless-super.js';
 import {
   agendaMissing, backgroundBusy, containerIdFor, ensureAgendaCard, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
   superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
@@ -173,18 +174,44 @@ let delegateAnswerMs = 30_000;
  * How long past that the window may still open the child, and the server still records it when
  * it does (field 2026-11-15: a hidden window on a loaded Mac in Low Power Mode answered too late
  * three times in a row; each start was thrown away and its worktree removed, so the Super
- * delegated the same job again and again). The window refuses the frame after this.
+ * delegated the same job again and again). The window refuses the frame after this. When it
+ * ends with no child, the server starts the child itself, without a window (field 2026-11-25:
+ * load 71 on 8 cores, swap full, seven starts waited five minutes each and fell to the pool);
+ * so it is two minutes, not five: past it the window is too busy to be worth waiting for.
  */
-let delegateLateMs = 5 * 60_000;
+const DELEGATE_LATE_MS = 2 * 60_000;
+let delegateLateMs = DELEGATE_LATE_MS;
 /** `super open <kind> <ref…>` takes at most this many refs at once. */
 const MAX_OPEN_REFS = 12;
 /** How long past the frame's `deadline` the server still waits for the window's answer. */
 let delegateGraceMs = 5_000;
+/**
+ * How long past the end of the late wait's deadline the server still looks for the child before
+ * it starts one itself. The window may accept the frame in its last second and spawn the child a
+ * while later on a loaded Mac (end review r1): that child must be seen first, never twinned.
+ */
+const DELEGATE_LOOKUP_MARGIN_MS = 20_000;
+let delegateMarginMs = DELEGATE_LOOKUP_MARGIN_MS;
+/**
+ * How long a window's answer naming its child waits for that child to be really running (it
+ * registered with the live-chat registry) before `delegate` says `started: true` (field
+ * 2026-11-25: the Super told the owner "started" for seven starts that never opened). Past it
+ * the answer says `started: 'unverified'`, never "started". 0 = no check (the test suite's
+ * default, `DREAMCONTEXT_DELEGATE_LIVE_MS=0`, since its fake windows spawn nothing).
+ */
+let delegateLiveOverride: number | null = null;
+function delegateLiveMs(): number {
+  if (delegateLiveOverride !== null) return delegateLiveOverride;
+  const v = Number(process.env.DREAMCONTEXT_DELEGATE_LIVE_MS);
+  return Number.isInteger(v) && v >= 0 ? v : 8_000;
+}
 /** Test seam: the delegate waits (null = the shipped values). */
-export function _setDelegateWaitsForTests(w: { answerMs: number; graceMs: number; lateMs: number } | null): void {
+export function _setDelegateWaitsForTests(w: { answerMs: number; graceMs: number; lateMs: number; liveMs?: number; marginMs?: number } | null): void {
   delegateAnswerMs = w?.answerMs ?? 30_000;
   delegateGraceMs = w?.graceMs ?? 5_000;
-  delegateLateMs = w?.lateMs ?? 5 * 60_000;
+  delegateLateMs = w?.lateMs ?? DELEGATE_LATE_MS;
+  delegateLiveOverride = w?.liveMs ?? null;
+  delegateMarginMs = w ? w.marginMs ?? 0 : DELEGATE_LOOKUP_MARGIN_MS;
 }
 
 /** A start the window has not answered yet but may still open (`delegate_pending`). */
@@ -1332,6 +1359,9 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
   if (toolWhy) { refuse(res, 409, 'tool_too_wide', toolWhy); return; }
   /** The delegate's own job reference (its crew ticket names it). */
   const sid0 = newQueueId();
+  /** The child's conversation id, named by the server: the window opens the child under it, so a
+   *  child whose answer was lost is found exactly (`landLate`), never by its prompt. */
+  const childId = randomUUID();
   noteDelegating(dKey, 1);
   // Started in the owner's own turn (not an event turn), or named his message (`--origin`): he
   // waits on its result (`awaited`).
@@ -1372,7 +1402,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     firstPrompt = `${wt ? `${worktreePreamble(wt, outward)}\n\n` : ''}${outward ? `${outwardLine(outward)}\n\n` : ruleGone ? `${RULE_GONE_LINE}\n\n` : ''}${refs ? referenceLines(refs) : ''}${DEV_SERVER_LINE}\n\n${childFacts(root, wt?.path, job.laneIntent)}${job.prompt}`;
     const r = await sendSuperCommand(c.token, 'delegate', {
       prompt: firstPrompt,
-      mode: job.mode, model: job.model ?? '', effort: job.effort ?? '', brief: job.brief, title: job.title, deadline,
+      mode: job.mode, model: job.model ?? '', effort: job.effort ?? '', brief: job.brief, title: job.title, deadline, childId,
       // The child runs LEAN (D14): only these of the user's MCP servers ([] = none).
       mcp: job.mcp ?? [],
       ...(job.tool ? { tool: job.tool } : {}),
@@ -1383,14 +1413,16 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       // The first read (C15a): its one-time ticket in the same field; the window binds it to the
       // child, whose spawn the server then decides (auto, no MCP). `firstRead` only labels it.
       ...(extra.firstRead && c.superId === 'main' ? { crewTicket: mintFirstReadTicket(root, Date.now(), deadline - Date.now() + delegateGraceMs), firstRead: true } : {}),
-    }, { timeoutMs: delegateAnswerMs + delegateGraceMs, ...(lateMs > 0 ? { late: { lateMs: lateMs + delegateGraceMs, onLate: (lr) => { void landLate(lr); } } } : {}) });
+    }, { timeoutMs: delegateAnswerMs + delegateGraceMs, ...(lateMs > 0 ? { late: { lateMs: lateMs + delegateGraceMs + delegateMarginMs, onLate: (lr) => { void landLate(lr); } } } : {}) });
     const sid = sessionIdOf(r);
     appendOpenLog('delegate_answer', { superId: c.superId, ms: Date.now() - sentAt, ok: r.ok, ...(r.ok ? { child: sid ?? null, ...windowTiming(r.result) } : { error: r.error, sent: r.sent }) });
     if (!r.ok && r.error === 'no_window' && r.sent === true && lateMs > 0) {
       // Written and not answered in time: the window is slow, not gone. The start is kept (its
       // worktree too) and recorded by itself when the window opens it (`landLate`); the agent is
       // told so in plain words, never asked to delegate it again.
-      pending = { prompt: job.prompt, ...(fromRow ? { fromRow: fromRow.id } : {}), since: sentAt, until: deadline + delegateGraceMs, ...(job.migration?.length ? { migration: job.migration } : {}) };
+      // Until the late wait ends (deadline + 2 graces + the margin): no gap in which the same job
+      // could be delegated again while this one may still open.
+      pending = { prompt: job.prompt, ...(fromRow ? { fromRow: fromRow.id } : {}), since: sentAt, until: deadline + 2 * delegateGraceMs + delegateMarginMs, ...(job.migration?.length ? { migration: job.migration } : {}) };
       if (job.migration?.length) noteMigrationStarting(root, pending.until);
       startingJobs.set(dKey, [...(startingJobs.get(dKey) ?? []), pending]);
       // From here the start counts against the cap as a pending start (startingCount), and no
@@ -1407,9 +1439,15 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       }
       // What happens if it never opens, said truly: only a job the pool can keep waits there.
       const poolable = !!fromRow || Buffer.byteLength(job.prompt, 'utf-8') <= MAX_POOL_PROMPT;
+      // Field 2026-11-25: "the start is NOT lost" read as "started", and the Super told the owner
+      // so for seven starts that never opened. The answer now says first that it did NOT start.
+      const headlessable = !job.tool && !extra.firstRead;
+      const fallback = headlessable
+        ? `If the window has not opened it by ${clock(pending.until)}, the server starts it itself without a window (its card appears when the window shows) and \`super state\` lists it; only if that start fails too ${poolable ? 'it waits in the pool with the reason (a full pool keeps nothing: then delegate it again)' : 'delegate it again (a prompt over 16 KB is not kept in the pool)'}.`
+        : poolable ? `If it has not opened by ${clock(pending.until)}, it waits in the pool with the reason (a full pool keeps nothing: then delegate it again).` : `If it has not opened by ${clock(pending.until)}, delegate it again (a prompt over 16 KB is not kept in the pool).`;
       ok(res, {
-        pending: true, until: pending.until, ...(wt ? { worktree: wt.path, branch: wt.branch } : {}), ...(fromRow ? { from: fromRow.id } : {}),
-        do: `The Mac is slow to open the chat (the window did not answer in ${Math.round((delegateAnswerMs + delegateGraceMs) / 1000)} s). The start is NOT lost: when the window opens it, by ${clock(pending.until)}, it is recorded by itself and shows in \`dreamcontext super state\`. Do not delegate this job again before then. ${poolable ? 'If it has not opened by then, it waits in the pool with the reason (a full pool keeps nothing: then delegate it again).' : 'If it has not opened by then, delegate it again (a prompt over 16 KB is not kept in the pool).'}`,
+        started: false, pending: true, until: pending.until, ...(wt ? { worktree: wt.path, branch: wt.branch } : {}), ...(fromRow ? { from: fromRow.id } : {}),
+        do: `NOT STARTED YET: the Mac is slow to open the chat (the window did not answer in ${Math.round((delegateAnswerMs + delegateGraceMs) / 1000)} s). Never tell the owner it started: say it is waiting to open. When the window opens it, it is recorded by itself and shows in \`dreamcontext super state\`. Do not delegate this job again before ${clock(pending.until)}. ${fallback}`,
       });
       return;
     }
@@ -1420,7 +1458,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     if (!r.ok && r.error === 'no_window' && r.sent === false && !succeeds && windowGone(c.token)) {
       const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
       appendOpenLog('delegate_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
-      if (h.ok && SESSION_ID_RE.test(h.sessionId)) { ok(res, { ...(await recordStart(h.sessionId)), headless: true }); return; }
+      if (h.ok && SESSION_ID_RE.test(h.sessionId)) { const rec = await recordStart(h.sessionId); ok(res, { ...rec, ...(rec.started === false ? {} : { started: true }), headless: true }); return; }
     }
     if (!r.ok || typeof sid !== 'string' || !SESSION_ID_RE.test(sid)) {
       // Unconfirmed: the window timed out (it may still have opened the child) or answered
@@ -1458,7 +1496,9 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         : 'the window could not open the child chat');
       return;
     }
-    ok(res, await recordStart(sid));
+    // The window named its child: "started" only once that child is really running.
+    const recorded = await recordStart(sid);
+    ok(res, recorded.started === false ? recorded : { ...recorded, ...(await liveCheck(sid)) });
   } catch (err) {
     // A throw before any child was told about the worktree (the send, a store write) leaves it
     // no owner: a fresh one goes back with its branch, like a refusal.
@@ -1574,12 +1614,35 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       const lsid = sessionIdOf(lr);
       appendOpenLog('delegate_late', { superId: c.superId, ms: Date.now() - (p?.since ?? Date.now()), ok: lr.ok, ...(lr.ok ? { child: lsid ?? null, ...windowTiming(lr.result) } : { error: lr.error }) });
       if (lr.ok && lsid && SESSION_ID_RE.test(lsid)) { await recordStart(lsid); return; }
+      // The window was too slow (no answer by the end of the late wait, or it got the frame past
+      // its deadline and refused it): the server starts the child itself, without a window, and
+      // the window adopts its card when it opens (field 2026-11-25). A child the window DID open
+      // whose answer was lost runs under the id the server named (`childId`): recorded, never a twin.
+      let triedHeadless = false;
+      if (!lr.ok && (lr.error === 'late_timeout' || lr.error === 'expired')) {
+        if (findLiveChat(childId)) {
+          appendOpenLog('delegate_late_found', { superId: c.superId, child: childId, error: lr.error });
+          await recordStart(childId);
+          return;
+        }
+        // Not the first read: its ticket (auto, never bypass) rides only on the window's spawn.
+        if (!job.tool && !extra.firstRead) {
+          // Still "starting" while it comes up: it counts against the cap, and the same job
+          // delegated meanwhile is refused `starting`, never started twice.
+          if (p) p.until = Date.now() + HEADLESS_START_MS + delegateGraceMs;
+          if (p && job.migration?.length) noteMigrationStarting(root, p.until);
+          triedHeadless = true;
+          const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+          appendOpenLog('delegate_late_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
+          if (h.ok && SESSION_ID_RE.test(h.sessionId)) { await recordStart(h.sessionId); return; }
+        }
+      }
       // The window said no (its own error): no child exists. No answer at all, or one without a
       // session id: one may, so a worktree something wrote in is kept and the row stays marked.
       const sure = !lr.ok && lr.error !== 'late_timeout';
       const discarded = wt ? await discardFreshWorktree(wt).then(() => !existsSync(wt!.path)).catch(() => false) : false;
       const keptWt = wt && !discarded ? wt : null;
-      const why = lateWhy(lr);
+      const why = lateWhy(lr, triedHeadless);
       if (extra.noPool) {
         extra.onLateEmpty?.();
       } else if (fromRow) {
@@ -1637,13 +1700,33 @@ async function delegateMigration(c: SuperCaller, b: Record<string, unknown>, res
   const origin = jobOrigin(c, b);
   if (origin.error) { refuse(res, 400, 'invalid_args', origin.error); return; }
   // Marked starting with no await since the busy check: a second call refuses `migration_busy`.
-  noteMigrationStarting(root, Date.now() + delegateAnswerMs + delegateLateMs + 2 * delegateGraceMs);
+  noteMigrationStarting(root, Date.now() + delegateAnswerMs + delegateLateMs + 2 * delegateGraceMs + delegateMarginMs);
   try {
     await delegateJob(c, res, root, job, undefined, undefined, note, origin.ref, undefined, undefined);
   } finally {
     // Still pending in the window (landLate clears it), else the record or the pool covers it now.
     if (!(startingJobs.get(superKey(root, c.superId)) ?? []).some((j) => j.migration?.length && j.until > Date.now())) clearMigrationStarting(root);
   }
+}
+
+/**
+ * Is the child the window named really running? Waits up to {@link delegateLiveMs} for it to
+ * register with the live-chat registry. `started: true` only then; else `started: 'unverified'`
+ * with what to tell the owner (never "started"). No check configured: nothing is added.
+ */
+async function liveCheck(sid: string): Promise<Record<string, unknown>> {
+  const ms = delegateLiveMs();
+  if (ms <= 0) return {};
+  const end = Date.now() + ms;
+  while (!findLiveChat(sid) && Date.now() < end) {
+    await new Promise((r) => { const t = setTimeout(r, 200); t.unref?.(); });
+  }
+  if (findLiveChat(sid)) return { started: true };
+  appendOpenLog('delegate_not_live', { child: sid, ms });
+  return {
+    started: 'unverified',
+    do: `The window opened the tab but the chat was not running after ${Math.round(ms / 1000)} s. Do not tell the owner it started: say it is opening. Check \`dreamcontext super state\` before saying more; never delegate it again.`,
+  };
 }
 
 /** The session id a window's `delegate` answer names, if any. */
@@ -1662,9 +1745,9 @@ function windowTiming(result: unknown): Record<string, unknown> {
 }
 
 /** The pool note of a start that never opened, in plain words. */
-function lateWhy(lr: WindowResult): string {
+function lateWhy(lr: WindowResult, triedHeadless = false): string {
   if (lr.ok) return 'The window answered without naming the chat it opened; check `super state` before starting it again.';
-  if (lr.error === 'late_timeout') return 'The Mac never opened this chat (no answer from the window in over 5 minutes, likely too busy). It may still have opened late: check `super state`, then start it again with --from <id> --force.';
+  if (lr.error === 'late_timeout') return `The Mac never opened this chat (no answer from the window in time, likely too busy)${triedHeadless ? ', and the start without a window did not come up either' : ''}. It may still have opened late: check \`super state\`, then start it again with --from <id> --force.`;
   if (lr.error === 'expired') return 'The window got the start too late and did not open it; start it again with --from.';
   if (lr.error === 'tabs_full') return 'The window has no room for another tab; close one, then start it again with --from.';
   return `The window could not open the chat (${String(lr.error).slice(0, 60)}); start it again with --from.`;

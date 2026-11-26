@@ -396,6 +396,14 @@ describe('`super answer` re-checked in the window (D7)', () => {
 });
 
 describe('`super delegate` arguments', () => {
+  it('takes the child id the server named only when it is a UUID', () => {
+    const id = '0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b';
+    expect(delegateArgs({ prompt: 'go', childId: id })).toMatchObject({ ok: true, childId: id });
+    expect(delegateArgs({ prompt: 'go', childId: '../etc' })).not.toHaveProperty('childId');
+    expect(delegateArgs({ prompt: 'go', childId: id.toUpperCase() })).not.toHaveProperty('childId');
+    expect(delegateArgs({ prompt: 'go' })).not.toHaveProperty('childId');
+  });
+
   it('needs a prompt; an agent may only start basic, plan or develop; titles are one clean line', () => {
     expect(delegateArgs({})).toEqual({ ok: false, error: 'no_prompt' });
     expect(delegateArgs({ prompt: 'go', mode: 'super' })).toMatchObject({ ok: true, mode: 'basic' });

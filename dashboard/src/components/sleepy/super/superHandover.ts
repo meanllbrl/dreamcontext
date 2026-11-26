@@ -1340,18 +1340,23 @@ export function delegateExpired(args: Record<string, unknown>, now: number = Dat
   return typeof args.deadline === 'number' && now > args.deadline;
 }
 
+/** A conversation id the server may name for the child: a lowercase UUID, nothing else. */
+const CHILD_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** The `delegate` command's arguments, validated: the mode is one an agent may spawn, the
- *  prompt is present. */
+ *  prompt is present. `childId`: the id the server named for the child (it finds the child by it
+ *  when this window's answer is lost); absent from an older server, then the window picks one. */
 export function delegateArgs(args: Record<string, unknown>): {
-  ok: true; prompt: string; mode: AgentSpawnMode; model: string; effort: string; title: string; mcp: string[]; tool?: 'codex' | 'antigravity';
+  ok: true; prompt: string; mode: AgentSpawnMode; model: string; effort: string; title: string; mcp: string[]; tool?: 'codex' | 'antigravity'; childId?: string;
 } | { ok: false; error: string } {
+  const childId = typeof args.childId === 'string' && CHILD_ID_RE.test(args.childId) ? args.childId : undefined;
   const prompt = typeof args.prompt === 'string' ? args.prompt : '';
   if (!prompt.trim()) return { ok: false, error: 'no_prompt' };
   const mode = (AGENT_SPAWN_MODES as readonly string[]).includes(args.mode as string) ? args.mode as AgentSpawnMode : 'basic';
   // eslint-disable-next-line no-control-regex
   const str = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n) : '');
   const title = str(args.title, MAX_TITLE) || str(args.brief, MAX_TITLE);
-  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(args.tool === 'antigravity' ? { tool: 'antigravity' as const } : args.tool === 'codex' ? { tool: 'codex' as const } : {}) };
+  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(args.tool === 'antigravity' ? { tool: 'antigravity' as const } : args.tool === 'codex' ? { tool: 'codex' as const } : {}), ...(childId ? { childId } : {}) };
 }
 
 // ─── Lean children (orchestration plan r5 D14) ──────────────────────────────────
