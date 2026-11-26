@@ -35,7 +35,11 @@
 .member-row-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; gap: 1px; }
 .member-row-btn { border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; padding: 2px 4px; margin: -2px -4px; border-radius: var(--radius-sm); }
 .member-row-name { font-size: var(--font-size-sm); line-height: 18px; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.member-row-sub { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 0; flex-wrap: nowrap; }
+/* A flex line never ellipsizes, so a nowrap + hidden sub-line clipped mid-word (a task's date chip,
+   a held lesson's reason). It wraps instead: each part (status, role, chip) moves whole to the next
+   line, plain text wraps at a word. */
+.member-row-sub { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); white-space: normal; overflow-wrap: anywhere; display: flex; align-items: center; column-gap: 0; row-gap: 2px; flex-wrap: wrap; min-width: 0; }
+.member-row-sub > * { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .member-row-chev { flex: none; color: var(--color-text-tertiary); }
 .member-row--line { cursor: pointer; }
 

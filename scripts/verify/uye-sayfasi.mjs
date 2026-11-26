@@ -285,6 +285,24 @@ async function desk(browser, base) {
   await page.keyboard.press('Meta+w'); await page.waitForTimeout(800);
   ok('(8) ⌘W returns to the panel', await until(page, async () => (await full.count()) === 0 && (await head.isVisible().catch(() => false)), 6000));
 
+
+  // Owner 26 Nov: no sub-line on the panel is cut (a date chip at the right edge, a reason mid-word).
+  // Measured at 1280 and 1440: every row sub-line part shows whole (it wraps instead).
+  const clipped = async () => {
+    const out = [];
+    for (const w of [1280, 1440]) {
+      await page.setViewportSize({ width: w, height: 900 }); await page.waitForTimeout(300);
+      out.push(...await panel.locator('.member-row-sub').evaluateAll((els, w) => els.flatMap((el) => {
+        const box = el.getBoundingClientRect();
+        const parts = [el, ...el.children];
+        return parts.filter((p) => p.scrollWidth > p.clientWidth + 1 || p.getBoundingClientRect().right > box.right + 1)
+          .map((p) => `${w}: ${(p.textContent || '').trim().slice(0, 60)}`);
+      }), w));
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    return out;
+  };
+
   // (3) The Tasks tab: his two, in their groups, never Gantt's.
   ok('(3) the Tasks tab opens', await onTab('tasks'));
   const taskRows = panel.locator('[data-testid="member-agenda-task"]');
@@ -293,6 +311,7 @@ async function desk(browser, base) {
   ok('(3) his two tasks are listed', TASKS.filter((t) => t[2] === SLUG).every((t) => taskIds.includes(t[0])), JSON.stringify(taskIds));
   ok('(3) Gantt\'s task is not on his page', !taskIds.includes('write-onboarding-mail'), JSON.stringify(taskIds));
   ok('(3) the tasks sit in their status groups', (await panel.locator('[data-testid^="member-section-tasks-"]').count()) >= 1);
+  { const c = await clipped(); ok('(15) Tasks tab: no row sub-line is cut (1280, 1440)', c.length === 0, c.slice(0, 4).join(' | ')); }
   ok('(3) the Tasks tab draws no Waiting on you / Working lists', (await panel.locator('[data-section="waiting"], [data-section="working"]').count()) === 0);
   await calm(page); await shot(page, '02a-tasks-tab-1440-dark');
 
@@ -320,6 +339,7 @@ async function desk(browser, base) {
   await follows.getByTestId('sc-follows-all').click();
   ok('(8) All N › opens the Instructions tab', await until(page, async () => (await tab('instructions').getAttribute('aria-selected')) === 'true', 5000));
   const notes = panel.locator('[data-testid="member-section-notes"]');
+  { const c = await clipped(); ok('(15) Instructions tab: no row sub-line is cut (1280, 1440)', c.length === 0, c.slice(0, 4).join(' | ')); }
   ok('(8) …its list has the lesson with Undo or Use it', await until(page, async () => (await notes.locator('[data-testid="sc-follow-row"][data-kind="lesson"]').count()) === 1 && (await notes.locator('[data-testid="sc-lesson-undo"], [data-testid="sc-lesson-use"]').count()) >= 1, 8000), (await notes.innerText().catch(() => '')).slice(0, 300));
 
   // (14) The note box: saved as his line, listed with Undo, Undo removes it.

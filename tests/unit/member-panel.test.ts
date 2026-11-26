@@ -415,3 +415,14 @@ describe('a failed read says so with a retry, never an empty or missing section 
     expect(src(`${SUPER}ScorecardCard.tsx`)).toContain('<ReadFailedLine text={t(\'scorecard.readFailed\')} testId="sc-section-error"');
   });
 });
+
+describe('member panel sub-lines', () => {
+  it('a row sub-line wraps whole parts instead of clipping mid-word (owner 26 Nov)', () => {
+    const css = readFileSync(new URL('../../dashboard/src/components/sleepy/super/MemberPanel.css', import.meta.url), 'utf-8');
+    const rule = css.match(/\.member-row-sub \{[^}]*\}/)?.[0] ?? '';
+    expect(rule).toContain('flex-wrap: wrap');
+    expect(rule).toContain('white-space: normal');
+    expect(rule).not.toContain('overflow: hidden');
+    expect(css).toMatch(/\.member-row-sub > \* \{ white-space: nowrap;/);
+  });
+});
