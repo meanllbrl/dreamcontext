@@ -35,6 +35,7 @@
  */
 
 import { sentOutwards } from '../super/owed.js';
+import { isCliOwnLine, readLimitSignal } from '../claude-limit-signal.js';
 import { closeCardsById, noteAssistantCards } from '../cards/records.js';
 import { answeredBy, isOwnerCardKind, MAX_OWNER_WAITS, ownerCardsIn, refusalsOfCommand, refusalsSettledByRun, refusalWait, refusalWaitId, runReceiptCommand, supersedesCard, takeSuperSend, type OwnerCardKind, type OwnerWait, type OwnerWaitKind } from '../super/owner-wait.js';
 import { imagesInPreviews, NO_VERDICT_RE, SAFETY_CHECK_RE, stripReplyMark, type PreviewImage, type RefusalFact } from '../super/types.js';
@@ -1019,7 +1020,8 @@ export function registerChat(init: {
             setOwnerWaits(e, [...keep, ...cards], reposted);
           }
           // The whole text, marks included, to whoever routes answers (the Telegram hub, W2).
-          emitAssistantText(e.sessionId, text);
+          const refusal = readLimitSignal(frame);
+          emitAssistantText(e.sessionId, text, { cliOwn: isCliOwnLine(frame), limit: refusal !== null, limitResetsAtMs: refusal?.resetsAtMs ?? null });
           // The Super's reply mark (`<!-- re:<ref> -->`) is for the window, never a last line.
           e.lastAssistantText.push(cap(stripReplyMark(text)));
           if (e.lastAssistantText.length > TEXT_RING) e.lastAssistantText.splice(0, e.lastAssistantText.length - TEXT_RING);
@@ -1240,17 +1242,22 @@ export function _resetChatRegistry(): void {
 
 // ─── Assistant text, for whoever routes answers (W2) ────────────────────────
 
-const assistantListeners = new Set<(sessionId: string, text: string) => void>();
+/** What the frame itself says about a text, beside its words. `cliOwn`: the CLI wrote it in the
+ *  model's place (`<synthetic>`: a refusal, an API error), never the agent's words; `limit`: it
+ *  is the API's usage-limit refusal (claude-limit-signal.ts), whatever its wording. */
+export interface AssistantTextFacts { cliOwn: boolean; limit: boolean; limitResetsAtMs?: number | null }
+
+const assistantListeners = new Set<(sessionId: string, text: string, facts: AssistantTextFacts) => void>();
 
 /** Be told every top-level assistant text of every chat, whole (reply marks included). */
-export function onChatAssistantText(fn: (sessionId: string, text: string) => void): () => void {
+export function onChatAssistantText(fn: (sessionId: string, text: string, facts: AssistantTextFacts) => void): () => void {
   assistantListeners.add(fn);
   return () => { assistantListeners.delete(fn); };
 }
 
-function emitAssistantText(sessionId: string, text: string): void {
+function emitAssistantText(sessionId: string, text: string, facts: AssistantTextFacts): void {
   for (const fn of [...assistantListeners]) {
-    try { fn(sessionId, text); } catch { /* a listener's failure is its own */ }
+    try { fn(sessionId, text, facts); } catch { /* a listener's failure is its own */ }
   }
 }
 

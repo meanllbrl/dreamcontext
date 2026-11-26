@@ -18,6 +18,7 @@ import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { parseTelegramPrefix } from '../../src/lib/telegram/contract.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 import { API_DOWN_LINE, dayOf } from '../../src/server/telegram/sade.js';
+import { registerLiveChat, unregisterLiveChat, type LiveChatEntry } from '../../src/server/routes/agent-chat-live.js';
 
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const OWNER = 777;
@@ -306,6 +307,67 @@ describe('the usage-limit text reaches him in his words (D12, iyilesme-360)', ()
     result(h);
     await vi.waitFor(() => expect(answers(n).some((t) => t.includes('sürdüreceğim'))).toBe(true), { timeout: 5000 });
     expect(tg.texts().slice(n).some((t) => t.includes('Kullanım sınırına geldik'))).toBe(false);
+  });
+});
+
+// Owner 2026-11-25 ("bizim kullanım sınırımız yok"): a weekly limit on one account reached his
+// phone as the raw CLI line about ten times, his "Hey" answered by it, while the second account
+// sat idle. The refusal frame is the CLI's, never the Super's words; a pane that moves to another
+// account says nothing of it at all.
+describe('a limit refusal is never a Super answer on his phone (limit-mesaji)', () => {
+  const RAW = "You've hit your weekly limit · resets 4am (Europe/Istanbul)";
+  const refusal = (h: reg.ChatHandle, text = RAW) => h.observe({
+    type: 'assistant', parent_tool_use_id: null, error: 'rate_limit', isApiErrorMessage: true, apiErrorStatus: 429,
+    message: { model: '<synthetic>', content: [{ type: 'text', text }] },
+    quotaLimits: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600, rateLimitType: 'seven_day' },
+  });
+  const liveWith = (limitMoving: () => Promise<boolean>): LiveChatEntry => ({
+    conversationId: SID, projectRoot: project, busy: false, turnStartedAt: null, lastTurnEndedAt: null,
+    adopt: () => false, holder: () => null, supersede: () => () => {}, cut: () => {}, limitMoving,
+  } as unknown as LiveChatEntry);
+  let entry: LiveChatEntry | null = null;
+  afterEach(() => { if (entry) unregisterLiveChat(entry); entry = null; });
+
+  it('a refused turn the pane moves to another account: nothing reaches him, no "ended silent" either', async () => {
+    await start();
+    entry = liveWith(async () => true);
+    registerLiveChat(entry);
+    const { h } = await hisMessage('Hey');
+    const n = tg.texts().length;
+    refusal(h);
+    result(h);
+    await quiet();
+    await quiet();
+    expect(tg.texts().slice(n)).toEqual([]);
+  });
+
+  it('a refusal with nowhere to move: one Turkish line, never the raw text', async () => {
+    await start();
+    entry = liveWith(async () => false);
+    registerLiveChat(entry);
+    const { h } = await hisMessage('Hey');
+    const n = tg.texts().length;
+    refusal(h);
+    await vi.waitFor(() => expect(tg.texts().slice(n).some((t) => t.includes('Kullanım sınırına geldik'))).toBe(true), { timeout: 5000 });
+    expect(tg.texts().slice(n).some((t) => t.includes("You've hit"))).toBe(false);
+  });
+
+  it('the refusal frame in a wording the text reader does not know is still the limit line, not his answer', async () => {
+    await start();
+    const { h } = await hisMessage('Hey');
+    const n = tg.texts().length;
+    refusal(h, 'Weekly usage cap reached for this organization. Try again later.');
+    await vi.waitFor(() => expect(tg.texts().slice(n).some((t) => t.includes('Kullanım sınırına geldik'))).toBe(true), { timeout: 5000 });
+    expect(tg.texts().slice(n).some((t) => t.includes('usage cap'))).toBe(false);
+  });
+
+  it("any other line the CLI writes in the model's place never goes as words", async () => {
+    await start();
+    const { h } = await hisMessage('Hey');
+    const n = tg.texts().length;
+    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } });
+    await quiet();
+    expect(tg.texts().slice(n).some((t) => t.includes('No response requested'))).toBe(false);
   });
 });
 
