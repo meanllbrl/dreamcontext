@@ -43,7 +43,7 @@ import { updateApp } from '../../lib/apps/registry.js';
 import { writeShot, SHOT_MAX_BYTES } from '../../lib/apps/shots.js';
 import { realPath } from '../../lib/real-path.js';
 import { guestRoute } from './guest-routes.js';
-import { appShareKey, closeSharesFor, liveShare, type Share } from '../shares/registry.js';
+import { aiLifted, appShareKey, closeSharesFor, liveShare, type Share } from '../shares/registry.js';
 import { issueShareNonce } from './link-nonces.js';
 import { buildAppLink } from '../../lib/app-link.js';
 
@@ -529,11 +529,13 @@ export class AppGateway {
         let m: { method: string; path: string } | null;
         try { m = env.router.match(method, apiPath); } catch { req.resume(); send(res, 400, { error: 'bad_path' }); return; }
         // C10: while this app has a live link (and its AI switch is off), the backend's dashboard
-        // writes narrow to the closed allow-list, matched BEFORE the body is read.
+        // writes narrow to the closed allow-list, matched BEFORE the body is read. At Yalnız
+        // görüntüleme the AI switch never counts and the list is empty: the backend may write
+        // nothing (a guest's GET can reach a backend handler that writes) (app-link-metin).
         const live = write ? liveShare(appShareKey(this.runtime.hash)) : null;
-        if (live && !live.ai) {
+        if (live && !aiLifted(live)) {
           const key = m ? `${m.method} ${m.path}` : null;
-          if (!key || !SHARED_BACKEND_WRITES.has(key)) { req.resume(); send(res, 409, SHARED_LIVE); return; }
+          if (live.access !== 'edit' || !key || !SHARED_BACKEND_WRITES.has(key)) { req.resume(); send(res, 409, SHARED_LIVE); return; }
           const raw = await readBody(req, MAX_BODY);
           if (!raw) { send(res, 413, { error: 'too_large' }); return; }
           const nb = narrowPageBody(key, raw.toString('utf-8'));

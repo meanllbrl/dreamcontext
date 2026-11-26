@@ -61,8 +61,8 @@ function makeApp(slug: string): AppRecord {
   return registerApp(home, { projectRoot: project, vault: 'acme', slug, name: `App ${slug}`, root });
 }
 
-async function openApp(slug: string, opts: { ai?: boolean } = {}): Promise<Share> {
-  return openAndWait(() => openShare({ kind: 'app', vault: 'acme', slug, ai: opts.ai }).share);
+async function openApp(slug: string, opts: { ai?: boolean; access?: 'view' | 'edit' } = {}): Promise<Share> {
+  return openAndWait(() => openShare({ kind: 'app', vault: 'acme', slug, ai: opts.ai, access: opts.access }).share);
 }
 
 async function guestSession(share: Share): Promise<string> {
@@ -326,6 +326,23 @@ describe('backend narrowing while shared (C10)', () => {
       expect(r.json?.error, p).toBe('shared_live');
     }
     await closeShare(withAi.id, 'removed');
+  }, 60_000);
+
+  it('at Yalnız görüntüleme the backend writes nothing, AI switch on or off (app-link-metin)', async () => {
+    for (const ai of [false, true]) {
+      const share = await openApp('echo', { ai, access: 'view' });
+      for (const r of await walk()) {
+        expect(r.status, `${r.key} ai=${ai}`).toBe(409);
+        expect(r.error, `${r.key} ai=${ai}`).toBe('shared_live');
+        expect(r.reached, `${r.key} ai=${ai}`).toBe(false);
+      }
+      // The agent doors stay shut too, even with the AI switch on.
+      for (const p of ['/__dc/ask', '/__dc/team/say', '/__dc/automations', '/__dc/learn']) {
+        const r = await gwReq(gw, { method: 'POST', path: p, headers: backend(), body: '{"text":"hi","member":"ua"}' });
+        expect(r.json?.error, `${p} ai=${ai}`).toBe('shared_live');
+      }
+      await closeShare(share.id, 'owner');
+    }
   }, 60_000);
 });
 

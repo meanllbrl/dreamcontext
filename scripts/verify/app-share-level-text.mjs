@@ -90,7 +90,10 @@ try {
   const view = await lines();
   console.log('Yalnız görüntüleme', JSON.stringify(view));
   await page.screenshot({ path: join(OUT, 'result-2.png') });
-  check(view.lists.flat().some((x) => /^Your brain, tasks/.test(x)), "Yalnız görüntüleme: today's never line stays");
+  check(view.lists.flat().some((x) => /^Other apps and other projects/.test(x)), 'Yalnız görüntüleme: never line is other apps and projects');
+  check(view.lists.flat().some((x) => /brain notes and files/.test(x)), 'Yalnız görüntüleme: says brain notes the app shows are visible');
+  check(!view.lists.flat().some((x) => /brain's notes and files|Your brain, tasks/.test(x)), 'Yalnız görüntüleme: the old brain-never claim is gone');
+  check(!/AI features on too/.test(await page.evaluate(() => document.body.innerText)), 'Yalnız görüntüleme: no AI switch');
   check(!view.lists.flat().some((x) => /Add and change tasks/.test(x)), 'Yalnız görüntüleme: no task-writing line');
   check(errors.length === 0, `no page errors ${errors.join('|').slice(0, 200)}`);
 } finally {
