@@ -555,7 +555,7 @@ function tunnelSettings(raw: AgentSettings): AgentSettings {
 /** What owns Esc over a filtered Super chat: a menu, a picker, a viewer, a drag on the stage. */
 const ESC_OWNERS = [
   '.agent-new-menu', '.agent-tab-menu', '.image-viewer', '.pdf-viewer', '.fullscreen-overlay', '.quest-receipt-scrim',
-  '.chat-cmp-ref-pop', '.chat-find', '.mm-scrim', '.ns-team-list', '.aid-scrim', '.app-popup-scrim',
+  '.chat-cmp-ref-pop', '.chat-find', '.tw-window', '.ns-team-list', '.aid-scrim', '.app-popup-scrim',
   '.super-group-panel', '.super-size-menu', '.super-add-menu', '.super-surface[data-presenting]',
   '.super-surface[data-dragging]', '[data-resizing]', '.phone-agenda-layer', '.ns-menu',
   '.super-zoom[data-inspect]', '[data-testid="super-zoom-clear-ask"]', '.cmd-modal', '.agenda-menu', '.agenda-detail--float', '.agenda-pop',
@@ -5956,7 +5956,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       // <body> and close themselves on it; the member's stage under them stays (end review M6).
       // So does an agent's Edit dialog (the autonomy label's, a member card's): Esc closes it alone,
       // and a waiting app card's pop-up (AppRequestPopup): Esc closes it and decides nothing.
-      if (document.querySelector('.mm-scrim, .ns-team-list, .aid-scrim, .app-popup-scrim')) return;
+      if (document.querySelector('.tw-window, .ns-team-list, .aid-scrim, .app-popup-scrim')) return;
       // An open group (or Others) on the Super Agent's stage owns Esc: it closes the panel and
       // gives focus back to its tile (GroupPanel). Same presence test, same registration order.
       if (document.querySelector('.super-group-panel')) return;

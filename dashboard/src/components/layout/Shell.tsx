@@ -123,9 +123,12 @@ interface ShellProps {
    *  landing runs as an active one's would; it reports to the window's gate, never the recorder. */
   preparing?: PrepareTarget | null;
   onPrepared?: (report: PrepareReport) => void;
+  /** The place this project shows (page, chat open, item), in BOTH shells: the Team window's
+   *  navigation closer (plan ai-team-alt-ekranlar, Decision 2a) reads it. */
+  onPlace?: (place: { page: string; chatOpen: boolean; item: string | null }) => void;
 }
 
-export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing = null, onPrepared }: ShellProps) {
+export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing = null, onPrepared, onPlace }: ShellProps) {
   const { vault, instanceId, isActive, bus } = useVault();
   const newShell = useIsNewShell();
   const [initial] = useState(() => initialPage(vault, instanceId, newShell));
@@ -370,6 +373,13 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
     raf = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(raf);
   }, [preparingKey]); // eslint-disable-line react-hooks/exhaustive-deps -- by value
+  const onPlaceRef = useRef(onPlace);
+  onPlaceRef.current = onPlace;
+  // Its own effect: the `reportShown` one below returns early in the classic shell.
+  useEffect(() => {
+    if (!isActive) return;
+    onPlaceRef.current?.({ page: activePage, chatOpen, item: itemOnPage?.id ?? null });
+  }, [isActive, activePage, chatOpen, itemOnPage?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- the item by value
   const reportedRef = useRef(false);
   const reportShown = chrome.reportShown;
   useEffect(() => {

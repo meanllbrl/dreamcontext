@@ -31,6 +31,7 @@ import {
   type AgentsFocus, type ManageMembersDetail, type OpenAgentsDetail,
 } from './lib/openAgents';
 import { ManageMembersModal } from './components/aiteam/ManageMembersModal';
+import { intentCloses, placeKey, type ShownPlace } from './components/aiteam/teamWindowModel';
 import { useAgents } from './hooks/useAgents';
 import { isMacPhoneSurface } from './lib/phoneSurface';
 import { TALK_TO_AGENT_REQUEST_EVENT, forwardTalkToAgent } from './lib/talkToAgent';
@@ -633,6 +634,25 @@ export function ProjectInstance({
     setManage({ ...detail, nonce: focusSeq.current });
   }, []);
   const closeManage = useCallback(() => setManage(null), []);
+  // The Team window's navigation closer (plan ai-team-alt-ekranlar, C10, input 1): a change of
+  // the place Shell shows closes it, against the place it was opened on. An open that itself
+  // navigates (a deep link) moves the baseline once, to where it lands.
+  const placeRef = useRef<string | null>(null);
+  const baselineRef = useRef<{ key: string | null; nonce: number; moved: boolean; at: number } | null>(null);
+  const manageNonce = manage?.nonce ?? null;
+  useEffect(() => {
+    baselineRef.current = manageNonce === null ? null : { key: placeRef.current, nonce: manageNonce, moved: false, at: Date.now() };
+  }, [manageNonce]);
+  const onPlace = useCallback((place: ShownPlace) => {
+    const key = placeKey(place);
+    placeRef.current = key;
+    const base = baselineRef.current;
+    if (!base || base.key === key) return;
+    if (!base.moved && Date.now() - base.at < OPEN_NAVIGATES_MS) { baselineRef.current = { ...base, key, moved: true }; return; }
+    setManage(null);
+  }, []);
+  // Input 3: the project going inactive by any path closes it (the draft store keeps the text).
+  useEffect(() => { if (!isActive) setManage(null); }, [isActive]);
   // The window's queued "Üyeleri yönet" for this project: taken once, when this project is on screen.
   useEffect(() => {
     if (pendingManage === null || !isActive) return;
@@ -678,7 +698,7 @@ export function ProjectInstance({
           <ProjectProvider>
             <I18nProvider>
               <Shell sidebarCollapsed={sidebarCollapsed} onToggleSidebar={onToggleSidebar}
-                preparing={isActive ? null : preparing} onPrepared={handlePrepared}>
+                preparing={isActive ? null : preparing} onPrepared={handlePrepared} onPlace={onPlace}>
                 {(nav) => (
                   <>
                     {/* Under the window's first Chat the page is not built until it can be seen
@@ -739,10 +759,28 @@ export function ProjectInstance({
               {/* AFTER the surface: an intent rung before it subscribed would be lost. */}
               {newShell && <DrawerIntentBridge pending={pendingDrawerIntent} onConsumed={onDrawerIntentConsumed} />}
               {manage && isActive && <ManageMembersModal focus={manage} onClose={closeManage} />}
+              {manage && isActive && <ManageCloser onClose={closeManage} />}
             </I18nProvider>
           </ProjectProvider>
         </VaultProvider>
       </QueryClientProvider>
     </div>
   );
+}
+
+/** An open request that navigates lands within this long of the open: its first place change
+ *  moves the baseline instead of closing the window it just opened. */
+const OPEN_NAVIGATES_MS = 600;
+
+/**
+ * The Team window's navigation closer, input 2 (C10): on this instance's bus, a landing drawer
+ * intent (DrawerIntentBridge and OpenAgentsBridge's direct emit), any page intent and any History
+ * pick close the window, even onto what is already under it. Rendered inside `VaultProvider`,
+ * where the bus is; only while the window is open.
+ */
+function ManageCloser({ onClose }: { onClose: () => void }) {
+  useInstanceEvent<DrawerIntent>(DRAWER_INTENT_EVENT, (intent) => { if (intentCloses(intent)) onClose(); });
+  useInstanceEvent(DRAWER_PAGE_EVENT, () => onClose());
+  useInstanceEvent(OPEN_SESSION_EVENT, () => onClose());
+  return null;
 }
