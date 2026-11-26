@@ -12,6 +12,7 @@ import {
 } from './types.js';
 import { planImageGroup, picturesToPull, type ImageChain } from './image-group.js';
 import { makeRoom, roomPossible } from './room.js';
+import { foldLiveForRoom, liveFoldRoom } from './live.js';
 import { containerIdFor } from './inbox.js';
 
 /** An image card's ref: project-relative, no `..` or empty steps, a picture's extension
@@ -101,7 +102,8 @@ export function openImageCards(
   const all = refs.slice(0, MAX_ASK_PICTURES);
   const idsOf = (k: number) => all.slice(0, k).map((r) => containerIdFor('image', r.ref));
   const pull = (d: SuperState, ids: readonly string[]) => { const out = picturesToPull(d, ids, forChild); if (out.length) leaveGroups(d, out); return d; };
-  const fits = (k: number): boolean => {
+  /** How many floating items k pictures need freed (-1: they do not fit at all). */
+  const over = (k: number): number => {
     const ids = idsOf(k);
     const d = pull(structuredClone(s), ids);
     const fresh = ids.filter((id) => !d.containers.some((c) => c.id === id)).length;
@@ -115,15 +117,20 @@ export function openImageCards(
       const target = 'join' in a ? d.groups.find((g) => g.id === a.join) : undefined;
       addFloat = ('join' in a && target?.place === 'float' ? 0 : 1) - loose;
     }
-    return roomPossible(d, fresh, ids) && (addFloat <= 0 || floatCount(s) + addFloat <= MAX_FLOAT);
+    if (!roomPossible(d, fresh, ids)) return -1;
+    const need = addFloat <= 0 ? 0 : floatCount(s) + addFloat - MAX_FLOAT;
+    // Over the cap: live jobs' chats fold into the Running group (live.ts) before a picture is cut.
+    return need <= 0 ? 0 : liveFoldRoom(s, ids) >= need ? need : -1;
   };
   let k = all.length;
-  while (k > 0 && !fits(k)) k -= 1;
+  while (k > 0 && over(k) < 0) k -= 1;
   const ids = idsOf(k);
   if (!k) return { ids: [], made: [], cut: all.length, groupId: null, chain: null };
+  const fold = over(k);
   pull(s, ids);
   const fresh = ids.filter((id) => !s.containers.some((c) => c.id === id)).length;
   makeRoom(s, fresh, ids);
+  if (fold > 0) foldLiveForRoom(s, fold, ids);
   const plan = planImageGroup(s, ids, all.slice(0, k).map((r) => r.ref), opts.chain, opts.now, forChild);
   const made: string[] = [];
   all.slice(0, k).forEach((r, i) => {
