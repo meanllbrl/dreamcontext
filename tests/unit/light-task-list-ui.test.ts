@@ -34,7 +34,8 @@ describe('the light task list', () => {
   it('asks the summary view, under the tasks key so every task write refreshes it', () => {
     const hook = read('hooks/useTasks.ts');
     const body = hook.slice(hook.indexOf('export function useTaskList'), hook.indexOf('export function useTask('));
-    expect(body).toContain("'/tasks?view=summary'");
+    expect(body).toContain('queryFn: taskListFn(api)');
+    expect(hook).toMatch(/const taskListFn = [^\n]*'\/tasks\?view=summary'\)/);
     expect(body).toContain('queryKey: TASK_LIST_KEY');
     expect(hook).toMatch(/TASK_LIST_KEY = \['tasks', \{ view: 'summary' \}\]/);
     // Nothing in the app asks the full list on open any more.

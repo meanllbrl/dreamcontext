@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { CaptureUpdateAction } from '@excalidraw/excalidraw';
 import type { BinaryFileData, DataURL, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import type { FileId } from '@excalidraw/excalidraw/element/types';
-import { dataUrlBytes, isPictureOf, type BoardPictures, type BoardPoint, type PictureFile } from './boardPictures';
-import { adoptImages, catchImages, decodeBitmap, makePreview, Sharpener, type Bitmap } from './pictureLod';
+import { dataUrlBytes, isPictureOf, putOriginal, type BoardPictures, type BoardPoint, type PictureFile } from './boardPictures';
+import { adoptImages, adoptSmallImages, catchImages, decodeBitmap, makePreview, Sharpener, type Bitmap } from './pictureLod';
 
 /** Previews decoded at once: each is a whole picture, and a board opens with all of them. */
 const PREVIEW_LANES = 2;
@@ -38,7 +38,19 @@ export function useBoardPictureLoader(
   }, [apiRef]);
 
   const [sharpener] = useState(() => new Sharpener({
-    decodeFull: async (image) => {
+    decodeFull: async (image, entry) => {
+      // A small copy on the canvas: the original comes down first, into the canvas's files, so
+      // an export or a copy of the picture after this carries it too.
+      if (entry.remote) {
+        const api = apiRef.current;
+        if (!api) throw new Error('no canvas');
+        await picturesRef.current?.ensureFull([entry.fileId], (f) => putOriginal(api.getFiles() as Record<string, unknown>, f));
+        const held = api.getFiles()[entry.fileId] as { dataURL?: string } | undefined;
+        if (!held?.dataURL || picturesRef.current?.isSmall(entry.fileId)) throw new Error('the original did not come');
+        const bytes = dataUrlBytes(held.dataURL);
+        if (!bytes) throw new Error('not a data URL');
+        return decodeBitmap(new Blob([bytes as BlobPart]));
+      }
       const bytes = dataUrlBytes((image as HTMLImageElement).src);
       if (!bytes) throw new Error('not a data URL');
       return decodeBitmap(new Blob([bytes as BlobPart]));
@@ -47,7 +59,7 @@ export function useBoardPictureLoader(
   }));
   sharpenerRef.current = sharpener;
 
-  const pending = useRef<{ data: BinaryFileData; preview: Bitmap | null }[]>([]);
+  const pending = useRef<{ data: BinaryFileData; preview: Bitmap | null; original?: { width: number; height: number } }[]>([]);
   const flush = useRef<number | null>(null);
   const queue = useRef<PictureFile[]>([]);
   const lanes = useRef(0);
@@ -63,8 +75,13 @@ export function useBoardPictureLoader(
     try {
       const images = catchImages(() => api.addFiles(batch.map((f) => f.data)));
       const previews = new Map<string, { fileId: string; preview: Bitmap }>();
-      for (const f of batch) if (f.preview) previews.set(f.data.dataURL, { fileId: f.data.id, preview: f.preview });
+      const smalls = new Map<string, { fileId: string; original: { width: number; height: number } }>();
+      for (const f of batch) {
+        if (f.original) smalls.set(f.data.dataURL, { fileId: f.data.id, original: f.original });
+        else if (f.preview) previews.set(f.data.dataURL, { fileId: f.data.id, preview: f.preview });
+      }
       adoptImages(images, previews, sharpener);
+      adoptSmallImages(images, smalls, sharpener);
     } finally {
       for (const f of batch) landing.current.delete(f.data.id);
     }
@@ -75,8 +92,10 @@ export function useBoardPictureLoader(
     lanes.current += 1;
     try {
       for (let file = queue.current.shift(); file; file = queue.current.shift()) {
-        const preview = file.blob ? await makePreview(file.blob) : null;
+        // A small copy is its own preview: nothing to decode.
+        const preview = file.blob && !file.original ? await makePreview(file.blob) : null;
         pending.current.push({
+          original: file.original,
           data: {
             id: file.id as FileId,
             mimeType: file.mimeType as BinaryFileData['mimeType'],

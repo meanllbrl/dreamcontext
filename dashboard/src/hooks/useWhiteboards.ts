@@ -4,7 +4,7 @@ import { useApi, useVault } from '../context/VaultContext';
 import { RequestError } from '../api/client';
 import { deliverDownload, deliveredNote, type ExportNote } from '../lib/exportDownload';
 import type { WhiteboardCanvasApi, WhiteboardScene } from '../components/whiteboard/LazyWhiteboardCanvas';
-import { BoardPictures, isPictureOf, liveFileIds, type PictureFile } from '../components/whiteboard/boardPictures';
+import { BoardPictures, isPictureOf, liveFileIds, putOriginal, type PictureFile } from '../components/whiteboard/boardPictures';
 import { readViewport, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
 import { adoptBoardCards } from '../components/whiteboard/boardAgentScratch';
 import { agentCardsOf } from '../components/whiteboard/agentCards';
@@ -75,17 +75,21 @@ export function boardPictures(slug: string, vault: string | null): BoardPictures
       });
       if (!res.ok) throw await pictureError(res);
     },
-    download: async (id): Promise<PictureFile> => {
-      const res = await fetch(pictureUrl(slug, id), { headers: headers() });
+    download: async (id, size): Promise<PictureFile> => {
+      const res = await fetch(size === 'small' ? `${pictureUrl(slug, id)}?size=small` : pictureUrl(slug, id), { headers: headers() });
       if (!res.ok) throw await pictureError(res);
       const blob = await res.blob();
+      // The server's small copy names the original's size; anything else is the original.
+      const w = Number(res.headers.get('X-Picture-Width'));
+      const h = Number(res.headers.get('X-Picture-Height'));
+      const original = res.headers.get('X-Picture-Copy') === 'small' && w > 0 && h > 0 ? { width: w, height: h } : undefined;
       const dataURL = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
         reader.onerror = () => reject(reader.error);
         reader.readAsDataURL(blob);
       });
-      return { id, mimeType: blob.type, dataURL, blob };
+      return { id, mimeType: blob.type, dataURL, blob, ...(original ? { original } : {}) };
     },
   });
 }
@@ -582,9 +586,14 @@ export function useWhiteboardEditor(slug: string) {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const elements = canvas.getElements().filter((el) => !(el as { isDeleted?: boolean }).isDeleted);
-    // The pictures go along, as Excalidraw writes them, so the file opens whole anywhere.
+    // The pictures go along, as Excalidraw writes them, so the file opens whole anywhere: each
+    // one held as its small copy comes down whole first (boardPictures.ts).
+    const ids = liveFileIds(elements);
+    await pictures.ensureFull(ids, (f) => putOriginal(canvas.excalidraw.getFiles() as Record<string, unknown>, f));
+    // A picture still held small would leave the board as its small copy: say so, never export it.
+    if (pictures.anySmall(ids)) return { text: 'Some pictures could not be loaded in full. Try again.' };
     const held = canvas.excalidraw.getFiles();
-    const files = Object.fromEntries(liveFileIds(elements).flatMap((id) => (held[id] ? [[id, held[id]]] : [])));
+    const files = Object.fromEntries(ids.flatMap((id) => (held[id] ? [[id, held[id]]] : [])));
     const file = {
       type: 'excalidraw',
       version: 2,
@@ -599,7 +608,7 @@ export function useWhiteboardEditor(slug: string) {
     } catch (err) {
       return { text: reasonOf(err) };
     }
-  }, [slug]);
+  }, [slug, pictures]);
 
   /** `gone`: the board is gone and closing it loses nothing (whiteboardListSync.ts): the page
    *  closes its tab and moves on. */

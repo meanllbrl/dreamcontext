@@ -60,7 +60,8 @@ describe('page headers', () => {
     const set = /const TITLE_BAR_PAGES[^=]*= new Set<Page>\(\[([^\]]*)\]\)/.exec(src)?.[1] ?? '';
     expect(set.split(',').map((s) => s.trim().replace(/'/g, ''))).toEqual(TITLE_ONLY);
     expect(src).toMatch(/\{TITLE_BAR_PAGES\.has\(nav\.page\) && <PageBar flush title=\{t\(PAGE_LABEL_KEY\[nav\.page\]\)\} \/>\}/);
-    expect(src).toMatch(/\{newShell \? \(\s*<NewShellPage nav=\{nav\}>/);
+    // Under the first Chat the held page is not built (useCoveredPageHold.ts).
+    expect(src).toMatch(/\{nav\.pageHeld \? null : newShell \? \(\s*<NewShellPage nav=\{nav\}>/);
   });
 
   it('a full-bleed page draws no title row at all', () => {

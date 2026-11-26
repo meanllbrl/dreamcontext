@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  MAX_FULL, PREVIEW_EDGE, Sharpener, adoptImages, catchImages, chooseCopy, deviceSize, entryOf,
+  MAX_FULL, PREVIEW_EDGE, REMOTE_RETRY_MS, Sharpener, adoptImages, adoptSmallImages, catchImages, chooseCopy, deviceSize, entryOf,
   installPictureLod, makePreview, pngSize, previewSize, type Bitmap, type PictureEntry,
 } from '../../dashboard/src/components/whiteboard/pictureLod';
 
@@ -160,6 +160,57 @@ describe('drawing', () => {
   });
 });
 
+describe('a small copy from the server', () => {
+  const setup = (scale: number) => {
+    const t = timers();
+    const refresh = vi.fn();
+    const decodeFull = vi.fn(async (_image: object, _entry: PictureEntry) => bitmap(2880, 1800));
+    const sharpener = new Sharpener({ decodeFull, refresh, ...t });
+    // The canvas's own Image of the 800x500 copy: its real pixels are its width/height.
+    const image = { src: 'data:s', width: 800, height: 500, naturalWidth: 800, naturalHeight: 500 };
+    adoptSmallImages([image], new Map([['data:s', { fileId: 's', original: { width: 2880, height: 1800 } }]]), sharpener);
+    return { ...standIn(scale), image, entry: entryOf(image) as PictureEntry, t, refresh, decodeFull };
+  };
+
+  it('the canvas sees the original size, so its crops and boxes are the same as with the original', () => {
+    const { image } = setup(1);
+    expect(image.naturalWidth).toBe(2880);
+    expect(image.naturalHeight).toBe(1800);
+  });
+
+  it('a far draw uses the copy itself, the source rectangle mapped onto its real pixels', () => {
+    const { ctx, calls, image } = setup(2);
+    ctx.drawImage(image as never, 288, 180, 1440, 900, 1, 2, 380, 240);
+    const [src, sx, sy, sw, sh] = calls[0]!;
+    expect(src).toBe(image);
+    expect([sx, sy, sw, sh].map((n) => Math.round(n as number))).toEqual([80, 50, 400, 250]);
+  });
+
+  it('a near draw fetches the original (the entry says remote) and then draws it', async () => {
+    const { ctx, calls, image, entry, t, refresh, decodeFull } = setup(4);
+    expect(entry.remote).toBe(true);
+    ctx.drawImage(image as never, 0, 0, 2880, 1800, 0, 0, 380, 240);
+    expect(calls[0]![0]).toBe(image);
+    t.fire();
+    await flush();
+    expect(decodeFull).toHaveBeenCalledWith(image, entry);
+    expect(refresh).toHaveBeenCalledWith(['s']);
+    ctx.drawImage(image as never, 0, 0, 2880, 1800, 0, 0, 380, 240);
+    expect(calls[1]![0]).toBe(entry.full);
+    expect(calls[1]!.slice(1, 5)).toEqual([0, 0, 2880, 1800]);
+  });
+
+  it('an Image of another source is left alone', () => {
+    const { calls, ctx } = setup(2);
+    const other = { src: 'data:o', width: 800, height: 500, naturalWidth: 800, naturalHeight: 500 };
+    adoptSmallImages([other], new Map(), new Sharpener({ decodeFull: async () => bitmap(1), refresh: () => {} }));
+    expect(other.naturalWidth).toBe(800);
+    expect(entryOf(other)).toBeUndefined();
+    ctx.drawImage(other as never, 0, 0, 800, 500, 0, 0, 80, 50);
+    expect(calls[0]![0]).toBe(other);
+  });
+});
+
 describe('the sharpener', () => {
   const entryFor = (sharpener: Sharpener, fileId: string): PictureEntry => ({ fileId, preview: bitmap(800), full: null, failed: false, sharpener });
 
@@ -206,6 +257,36 @@ describe('the sharpener', () => {
     expect(decodeFull).toHaveBeenCalledTimes(1);
     expect(refresh).not.toHaveBeenCalled();
     expect(e.full).toBeNull();
+  });
+
+  it('a remote original that failed to come is asked again after REMOTE_RETRY_MS, not on every draw', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const t = timers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let fail = true;
+      const decodeFull = vi.fn(async () => { if (fail) throw new Error('offline'); return bitmap(2880); });
+      const sharpener = new Sharpener({ decodeFull, refresh: () => {}, ...t });
+      const e: PictureEntry = { ...entryFor(sharpener, 'r'), remote: true };
+      sharpener.want(e, {});
+      t.fire();
+      await flush();
+      expect(e.failed).toBe(false);
+      sharpener.want(e, {});
+      t.fire();
+      await flush();
+      expect(decodeFull).toHaveBeenCalledTimes(1);
+      fail = false;
+      vi.setSystemTime(Date.now() + REMOTE_RETRY_MS + 1);
+      sharpener.want(e, {});
+      t.fire();
+      await flush();
+      warn.mockRestore();
+      expect(decodeFull).toHaveBeenCalledTimes(2);
+      expect(e.full).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('dispose lets go of what it holds and refreshes nothing afterwards', async () => {

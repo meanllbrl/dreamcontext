@@ -169,8 +169,6 @@ export function sessionGrantViews(
 /** Open items each member has in main's record (its mirrors and its routines), for the side
  *  menu's count. Rides the drawer's surface event beside the documented fields. */
 export type DrawerSurfaceWithWaits = DrawerSurfaceState & { memberWaits?: Record<string, number> };
-/** The new shell opens its first project on Chat once per window (6b), not on every switch. */
-let openedOnRestoreThisWindow = false;
 /** The window was opened to land a link (`&open=`, `openVaultWindow`): its page wins over Chat.
  *  Read from `lib/windowLaunch`, because `App.tsx` takes `&open=` off the URL at load. */
 const openedForLink = wasOpenedForLink;
@@ -182,6 +180,7 @@ function holdSidebarCollapsed(instanceId: string, on: boolean): void {
 }
 import type { PendingQuestion } from './chatSession';
 import { superAllow } from './super/superAllow';
+import { chatRestoreDone, markChatRestoreDone } from '../../lib/chatRestoreOpen';
 import { HandoverButton } from './super/HandoverButton';
 import { SuperCentreHead, SuperSurface, jobLookOf, prefersReducedMotion, runFlights, type FlightRun, type StageShowChild } from './super/SuperSurface';
 import { SuperDock } from './super/SuperDock';
@@ -1458,6 +1457,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // Gated on `settingsReady` so the restore-past-tabs preference is the real server value:
   // if the user turned "Reopen past tabs" OFF, we mark hydrated and skip the restore
   // entirely (a clean start), while still enabling the persist effect below.
+  // A machine where Chat cannot restore at all (no claude CLI, Terminal chosen without node-pty):
+  // the restore below never runs, so the page held under the window's first Chat
+  // (useCoveredPageHold.ts) is told at once that no Chat comes.
+  useEffect(() => {
+    if (!isActive) return;
+    if (capsError) { markChatRestoreDone(false); return; }
+    if (caps === null || !settingsReady) return;
+    if (!(caps.embeddedTerminal || (caps.claudeCli && agentSettings.chatView))) markChatRestoreDone(false);
+  }, [isActive, caps, capsError, settingsReady, agentSettings.chatView]);
+
   useEffect(() => {
     // Chat needs only the claude CLI, not node-pty (agent-terminal.ts's `embeddedTerminal`
     // gate) — a saved chat tab must still restore on a node-pty-broken machine, so this gate
@@ -6492,12 +6501,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // its last-focused tab, once its tabs are restored. Once per window, never on a later switch.
   const openOnRestoreRef = useRef<() => void>(() => {});
   openOnRestoreRef.current = () => {
-    if (openedOnRestoreThisWindow || readShellModeFrozen() !== 'new') return;
+    // Once per window (lib/chatRestoreOpen.ts), not on every switch.
+    if (chatRestoreDone() || readShellModeFrozen() !== 'new') return;
     // A page the owner (or a link this window was opened for) already went to wins: the chat
     // must not cover it once the restore lands.
-    if (navigatedRef.current || openedForLink()) { openedOnRestoreThisWindow = true; return; }
-    if (!isActive || isMobile || !caps?.desktop || !agentSettings.enabled) return;
-    openedOnRestoreThisWindow = true;
+    if (navigatedRef.current || openedForLink()) { markChatRestoreDone(false); return; }
+    if (!isActive) return;
+    // This runs once, after the restore: a Chat that cannot open now never opens, so the page
+    // held under it (Shell, useCoveredPageHold.ts) is let go at once rather than after its cap.
+    if (isMobile || !caps?.desktop || !agentSettings.enabled) { markChatRestoreDone(false); return; }
+    markChatRestoreDone(true);
     setExpanded(true);
   };
 

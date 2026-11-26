@@ -42,7 +42,15 @@ export interface PictureEntry {
   /** Could not be decoded: stays on its preview rather than asking on every draw. */
   failed: boolean;
   sharpener: Sharpener;
+  /** The canvas holds the server's SMALL copy (it is its own preview): the full picture is
+   *  fetched, not decoded from what the canvas holds. */
+  remote?: boolean;
+  /** A remote original that did not come (offline, server busy): not asked again before this. */
+  retryAt?: number;
 }
+
+/** How long a remote original that failed to come waits before it is asked again. */
+export const REMOTE_RETRY_MS = 10_000;
 
 interface LodImage {
   naturalWidth: number;
@@ -193,9 +201,33 @@ export function adoptImages(
   }
 }
 
+/**
+ * Give the canvas's own `Image`s of SMALL copies (the server's, see `boardPictures.ts`) what the
+ * canvas must believe: the ORIGINAL's size. Excalidraw measures, draws and crops a picture by its
+ * `naturalWidth`/`naturalHeight`, so with the original's size there everything it computes and
+ * saves is exactly what it was with the original; `drawImage` (below) maps each draw onto the
+ * copy's real pixels, and onto the full picture once the view needs it.
+ */
+export function adoptSmallImages(
+  images: readonly object[],
+  smalls: ReadonlyMap<string, { fileId: string; original: { width: number; height: number } }>,
+  sharpener: Sharpener,
+): void {
+  for (const image of images) {
+    const src = (image as { src?: string }).src;
+    const hit = src ? smalls.get(src) : undefined;
+    if (!hit) continue;
+    Object.defineProperty(image, 'naturalWidth', { configurable: true, get: () => hit.original.width });
+    Object.defineProperty(image, 'naturalHeight', { configurable: true, get: () => hit.original.height });
+    // Its own preview: an `Image` out of the page reports its REAL pixels as `width`/`height`,
+    // which are left alone.
+    entries.set(image, { fileId: hit.fileId, preview: image as Bitmap, full: null, failed: false, sharpener, remote: true });
+  }
+}
+
 export interface SharpenerDeps {
-  /** Decode the full picture away from the main thread. */
-  decodeFull: (image: object) => Promise<Bitmap>;
+  /** Decode the full picture away from the main thread (`entry.remote`: fetch it first). */
+  decodeFull: (image: object, entry: PictureEntry) => Promise<Bitmap>;
   /** Rebuild these pictures' element bitmaps. */
   refresh: (fileIds: readonly string[]) => void;
   setTimer?: (run: () => void, ms: number) => unknown;
@@ -223,7 +255,7 @@ export class Sharpener {
   }
 
   want(entry: PictureEntry, image: object): void {
-    if (this.disposed || entry.failed) return;
+    if (this.disposed || entry.failed || (entry.retryAt !== undefined && Date.now() < entry.retryAt)) return;
     this.wanted.set(entry, image);
     if (this.timer !== null) return;
     const set = this.deps.setTimer ?? ((run, ms) => setTimeout(run, ms));
@@ -252,14 +284,16 @@ export class Sharpener {
           if (this.disposed) break;
           if (entry.full) { done.push(entry.fileId); continue; }
           try {
-            const full = await this.deps.decodeFull(image);
+            const full = await this.deps.decodeFull(image, entry);
             if (this.disposed) { full.close?.(); break; }
             entry.full = full;
             this.held.push(entry);
             done.push(entry.fileId);
             while (this.held.length > MAX_FULL) this.release(this.held[0]!);
           } catch (err) {
-            entry.failed = true;
+            // A fetch can pass next time; a decode of the same bytes cannot.
+            if (entry.remote) entry.retryAt = Date.now() + REMOTE_RETRY_MS;
+            else entry.failed = true;
             console.warn('whiteboard: a picture stays on its preview', err);
           }
         }

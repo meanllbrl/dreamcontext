@@ -3,7 +3,10 @@ import { Header } from './Header';
 import { fadeIn } from '../../lib/softMotion';
 import { Sidebar, type Page } from './Sidebar';
 import { CommandPalette } from '../search/CommandPalette';
-import { useVault, emitInstance, useInstanceEvent } from '../../context/VaultContext';
+import { useVault, useApi, emitInstance, useInstanceEvent } from '../../context/VaultContext';
+import { useQueryClient } from '@tanstack/react-query';
+import { prefetchTaskBoard } from '../../hooks/useTasks';
+import { LANDING_CAP_MS, startsUnderFirstChat, useCoveredPageHold } from './useCoveredPageHold';
 import { readScopedRaw, writeScopedRaw } from '../../lib/scopedStorage';
 import { useRailGlide } from './useRailGlide';
 import { publishPage } from '../../lib/pageContext';
@@ -26,8 +29,6 @@ const VALID_PAGES: readonly Page[] = ['tasks', 'roadmap', 'hypotheses', 'lab', '
 /** Pages only the new shell offers: classic never lands on one, even from a stored value. */
 /** How many times the background render of a picked page may be restarted before it is forced. */
 const LANDING_ATTEMPTS = 3;
-/** The longest a picked page waits behind what is on screen, however the render is going. */
-const LANDING_CAP_MS = 1200;
 const NEW_SHELL_ONLY_PAGES: readonly Page[] = ['relations'];
 
 /** A page name this shell knows (a window landing's page is checked against it). */
@@ -103,6 +104,9 @@ export interface ShellNavigation {
   origin: NavOrigin;
   navigate: (page: Page, focusId: string | null, origin?: NavOrigin) => void;
   clearFocus: () => void;
+  /** The page is under the window's first Chat and not built yet (useCoveredPageHold.ts): the
+   *  router draws nothing for it. Absent once it may be built. */
+  pageHeld?: boolean;
 }
 
 interface ShellProps {
@@ -428,6 +432,15 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
   const shownNav = !deferring || forcedNonce === nonce ? nav
     : deferredNav.nonce < landedNavRef.current.nonce ? landedNavRef.current : deferredNav;
   const navPending = shownNav.nonce !== nonce;
+  // The page under the window's first Chat is not built while that Chat covers it; its data
+  // loads once the Chat is up and the page is idle. Let go by a navigation, only the page asked
+  // for is ever built, in the background landing above (useCoveredPageHold.ts).
+  const queryClient = useQueryClient();
+  const api = useApi();
+  const [startsCovered] = useState(() => startsUnderFirstChat(newShell, isActive, preparing !== null));
+  const pageHeld = useCoveredPageHold({ startsCovered, chatOpen, nonce, shownNonce: shownNav.nonce },
+    () => { if (activePageRef.current === 'tasks') prefetchTaskBoard(queryClient, api); });
+  const drawnNav = useMemo(() => (pageHeld ? { ...shownNav, pageHeld: true } : shownNav), [pageHeld, shownNav]);
   const landedNonceRef = useRef(shownNav.nonce);
   // Counted in render on purpose: a render React throws away runs no effect, and those thrown
   // away are exactly what is being counted. Only a ref is written, and only to be compared.
@@ -480,7 +493,7 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
         />
         <div className="shell-body">
           <main className="shell-main" data-region="page" ref={mainRef}>
-            {children(shownNav)}
+            {children(drawnNav)}
           </main>
         </div>
         <CommandPalette
@@ -507,7 +520,7 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
         <Sidebar activePage={activePage} onNavigate={handleSidebarNavigate} collapsed={sidebarCollapsed} />
         <div className="sidebar-glide" ref={glideRef} aria-hidden="true"><div className="sidebar-glide-slab" /></div>
         <main className="shell-main" ref={mainRef}>
-          {children(shownNav)}
+          {children(drawnNav)}
         </main>
       </div>
       <CommandPalette
