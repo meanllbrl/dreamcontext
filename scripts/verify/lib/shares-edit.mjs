@@ -330,6 +330,7 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
       await g.page.screenshot({ path: join(shots, 'guest-lowered-comment-1440-light.png') });
 
       const c = await guestPage(1440);
+      let guestCommentId = null;
       const box = await c.page.locator('.sv-canvas').boundingBox();
       try {
         check(await c.page.getByText('Yorum yapabilirsin').count() > 0, 'K12: the Comment page shows no "Yorum yapabilirsin" chip');
@@ -345,6 +346,7 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
         const landed = await waitFor(async () => (await ownerComments()).some((x) => x.author === 'Deniz' && x.by === 'guest'), 8_000);
         check(landed !== null, 'K12: the guest\'s comment never reached the owner\'s comments');
         const mine = (await ownerComments()).find((x) => x.author === 'Deniz' && x.by === 'guest');
+        guestCommentId = mine?.id ?? null;
         await c.page.screenshot({ path: join(shots, 'guest-comment-posted-1440-light.png') });
         if (mine) {
           // The thread: open it from its pin, reply, then resolve it.
@@ -368,23 +370,35 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
         check(drawing.status === 403, `K12: a drawing write at Comment answered ${drawing.status} ${drawing.body}`);
         const deleted = await c.page.evaluate(async (id) => (await fetch(`/__share/comments/${id}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'delete' }) })).status, mine?.id ?? 'cnothere1');
         check(deleted === 400 || deleted === 404, `K12: a guest delete answered ${deleted}`);
+        // That refusal is this script's own probe: the browser logs its 400/404 once; it is not a page error.
+        await sleep(200);
+        const probe = c.errs.findIndex((e) => new RegExp(`status of ${deleted} `).test(e));
+        if (probe >= 0) c.errs.splice(probe, 1);
         check((await ownerComments()).some((x) => x.id === mine?.id), 'K12: the guest\'s comment is gone after its delete was refused');
         await c.page.screenshot({ path: join(shots, 'guest-comment-1440-light.png') });
       } catch (e) { check(false, `K12 guest comment flow: ${e.message}`); await c.page.screenshot({ path: join(shots, 'guest-comment-failed-1440-light.png') }).catch(() => {}); }
       for (const e of c.errs) findings.push(`guest console @comment-${c.where}: ${e}`);
       await c.ctx.close();
 
-      for (const [w, th] of [[390, 'light'], [390, 'dark'], [1440, 'dark']]) {
+      // The other widths and themes read an open thread, as the approved frames do: the owner reopens
+      // the guest's comment and answers it (the owner's reply is named as the share names the owner).
+      if (guestCommentId) {
+        const id = encodeURIComponent(guestCommentId);
+        const ro = await fetch(`${commentsUrl}/${id}`, { method: 'POST', headers: owner, body: JSON.stringify({ action: 'reopen' }) });
+        const rr = await fetch(`${commentsUrl}/${id}`, { method: 'POST', headers: owner, body: JSON.stringify({ action: 'reply', text: 'Ekleyelim, Çarşamba bakarım.' }) });
+        check(ro.ok && rr.ok, `K12: the owner's reopen/reply answered ${ro.status}/${rr.status}`);
+      }
+      for (const [w, th] of [[390, 'light'], [390, 'dark'], [1440, 'light'], [1440, 'dark']]) {
         const p = await guestPage(w, th);
         if (w < 600) {
-          await p.page.screenshot({ path: join(shots, `guest-comment-${p.where}.png`) });
+          await p.page.screenshot({ path: join(shots, `guest-comment-open-${p.where}.png`) });
           await p.page.locator('[data-testid="sv-comments"]').click().catch(() => {});
           await p.page.locator('[data-testid="wb-comments-panel"]').waitFor({ timeout: 5_000 }).catch(() => {});
           await sleep(300);
-          await p.page.screenshot({ path: join(shots, `guest-comment-list-${p.where}.png`) });
+          await p.page.screenshot({ path: join(shots, `guest-comment-open-list-${p.where}.png`) });
         } else {
           await p.page.locator('[data-testid="wb-comments-panel"]').waitFor({ timeout: 5_000 }).catch(() => {});
-          await p.page.screenshot({ path: join(shots, `guest-comment-${p.where}.png`) });
+          await p.page.screenshot({ path: join(shots, `guest-comment-open-${p.where}.png`) });
         }
         for (const e of p.errs) findings.push(`guest console @comment-${p.where}: ${e}`);
         await p.ctx.close();
@@ -396,7 +410,6 @@ export async function verifyBoardEdit({ browser, local, ownerBase = local, owner
       await foldChat(o1.page);
       const opener = o1.page.locator('[data-testid="wb-comment-badge"], [data-testid="wb-comment-tool"]').first();
       if (await opener.count()) await opener.click().catch(() => {});
-      await o1.page.locator('[data-testid="wb-comments-tab-resolved"]').click({ timeout: 5_000 }).catch(() => {});
       const label = await o1.page.locator('[data-testid="wb-comment-guest"]').first().waitFor({ timeout: 8_000 }).then(() => true, () => false);
       check(label, 'K12: the owner\'s Comments panel shows no guest label');
       await o1.page.screenshot({ path: join(shots, 'owner-comments-guest-1440-light.png') });
