@@ -278,6 +278,23 @@ button.chat-msg-about--reply:focus-visible { outline: 2px solid var(--color-acce
   border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
 }
+/* Owner 2026-11-26: the full-height bar looked heavy. Three looks to pick from, switched by
+   `html[data-reply-look]` (a/b/c); none set keeps the bar above until he picks one.
+   a: no bar, the "To your message" heads and the dashed rule already say which answer this is.
+   b: a hairline that fades out within the first lines, only marking where the answer starts.
+   c: a soft tinted block behind the whole answer, like a Slack thread card.
+   Delete the two looks he does not pick, and this block with them. */
+html[data-reply-look='a'] .chat-reply-lines { display: none; }
+html[data-reply-look='b'] .chat-reply-line {
+  width: 1px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--color-accent) 40%, var(--color-border)) 0, transparent 96px);
+}
+html[data-reply-look='c'] .chat-reply-line {
+  left: calc(-1 * var(--space-3));
+  width: calc(100% + 2 * var(--space-3));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-accent) 5%, transparent);
+}
 /* The message a strip just scrolled to. */
 /* ── Reference chips (owner 2026-10-24: several references in one message) ───────────
    One chip per part, in the bubble, the queue row and the Super's section heads: the glyph says
