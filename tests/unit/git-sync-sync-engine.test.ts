@@ -566,7 +566,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
   it('amendment 4: pull-only refuses the auto-commit on a WARN-only hit (effective --strict)', async () => {
     const state = makeState({ aheadCount: 1, dirty: ['knowledge/y.md'] });
     const deps = baseDeps(state);
-    deps.scrubStagedFiles = () => [{ file: 'knowledge/y.md', line: 1, rule: 'home-path', severity: 'warn', excerpt: 'r' }];
+    deps.scrubStagedFiles = () => [{ file: 'knowledge/y.md', line: 1, rule: 'generic-secret-assignment', severity: 'warn', excerpt: 'r' }];
     const result = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' }, deps);
     expect(result.action).toBe('blocked-scrub');
     expect(result.note).toMatch(/looks sensitive/i);
@@ -744,7 +744,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
 
   // ── --strict: WARN escalation (github-cloud-collaboration-brain-repo-sync review) ──
   it('--strict blocks auto sync on a WARN-only scrub hit, but the same hit is non-blocking without --strict', async () => {
-    const warnHit = [{ file: 'knowledge/y.md', line: 1, rule: 'home-path' as const, severity: 'warn' as const, excerpt: 'r' }];
+    const warnHit = [{ file: 'knowledge/y.md', line: 1, rule: 'generic-secret-assignment' as const, severity: 'warn' as const, excerpt: 'r' }];
 
     const nonStrictState = makeState({ dirty: ['knowledge/y.md'] });
     const nonStrictDeps = baseDeps(nonStrictState);
@@ -765,7 +765,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
   it('--strict blocks push-only on a WARN-only scrub hit', async () => {
     const state = makeState();
     const deps = baseDeps(state);
-    deps.scrubStagedFiles = () => [{ file: 'x.md', line: 1, rule: 'home-path', severity: 'warn', excerpt: 'r' }];
+    deps.scrubStagedFiles = () => [{ file: 'x.md', line: 1, rule: 'generic-secret-assignment', severity: 'warn', excerpt: 'r' }];
     const result = await runBrainSync({ cwd: contextRoot, mode: 'push-only', strict: true }, deps);
     expect(result.action).toBe('blocked-scrub');
     expect(state.commitCalls).toHaveLength(0);
@@ -775,7 +775,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
   it('--strict blocks the --continue re-scrub on a WARN-only hit', async () => {
     const state = makeState({ hasMergeHead: true });
     const deps = baseDeps(state);
-    deps.scrubStagedFiles = () => [{ file: 'x.md', line: 1, rule: 'home-path', severity: 'warn', excerpt: 'r' }];
+    deps.scrubStagedFiles = () => [{ file: 'x.md', line: 1, rule: 'generic-secret-assignment', severity: 'warn', excerpt: 'r' }];
     const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', continue: true, strict: true }, deps);
     expect(result.action).toBe('blocked-scrub');
     expect(state.commitCalls).toHaveLength(0);
@@ -785,7 +785,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     writeBrainLocal(projectRoot, { pendingAgentMerge: true });
     const state = makeState({ hasMergeHead: false, dirty: ['knowledge/y.md'] });
     const deps = baseDeps(state);
-    deps.scrubStagedFiles = () => [{ file: 'knowledge/y.md', line: 1, rule: 'home-path', severity: 'warn', excerpt: 'r' }];
+    deps.scrubStagedFiles = () => [{ file: 'knowledge/y.md', line: 1, rule: 'generic-secret-assignment', severity: 'warn', excerpt: 'r' }];
     const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', resume: true, strict: true }, deps);
     expect(result.action).toBe('blocked-scrub');
     expect(state.commitCalls).toHaveLength(0);
@@ -795,7 +795,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     updateSetupConfig(projectRoot, { brainRepo: { mode: 'in-tree', enabled: true, autoSync: false } });
     const state = makeState();
     const deps = baseDeps(state);
-    deps.scrubStagedFiles = () => [{ file: '_dream_context/x.md', line: 1, rule: 'home-path', severity: 'warn', excerpt: 'r' }];
+    deps.scrubStagedFiles = () => [{ file: '_dream_context/x.md', line: 1, rule: 'generic-secret-assignment', severity: 'warn', excerpt: 'r' }];
     const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', strict: true }, deps);
     expect(result.action).toBe('blocked-scrub');
     expect(state.commitCalls).toHaveLength(0);
@@ -820,7 +820,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
   it('pull-only: a clean (no-conflict) auto-merge whose content contains a WARN-only hit is blocked (effective --strict) and the merge is aborted back to a clean tree', async () => {
     const state = makeState({ aheadCount: 1, mergeConflicts: null }); // clean merge — no textual conflict
     const deps = baseDeps(state);
-    deps.scrubStagedFiles = () => [{ file: 'knowledge/z.md', line: 1, rule: 'home-path', severity: 'warn', excerpt: 'r' }];
+    deps.scrubStagedFiles = () => [{ file: 'knowledge/z.md', line: 1, rule: 'generic-secret-assignment', severity: 'warn', excerpt: 'r' }];
     const result = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' }, deps);
     expect(result.action).toBe('blocked-scrub');
     expect(result.scrub.warns).toHaveLength(1);
@@ -911,7 +911,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     fullRepo();
     const state = makeState({ aheadCount: 1, dirty: ['src/app.ts'], branch: 'main' });
     const deps = baseDeps(state);
-    deps.scrubStagedFiles = () => [{ file: 'src/app.ts', line: 1, rule: 'home-path', severity: 'warn', excerpt: 'r' }];
+    deps.scrubStagedFiles = () => [{ file: 'src/app.ts', line: 1, rule: 'generic-secret-assignment', severity: 'warn', excerpt: 'r' }];
     const result = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' /* foreground unset */ }, deps);
     expect(result.action).toBe('blocked-scrub');
     expect(state.commitCalls).toHaveLength(0);
@@ -925,6 +925,45 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     const result = await runBrainSync({ cwd: contextRoot, mode: 'pull-only', foreground: true }, deps);
     expect(result.action).toBe('blocked-scrub');
     expect(state.commitCalls).toHaveLength(0);
+  });
+
+  // ── a home-folder path is never a stop (2026-11-25: the daily `--strict --headless` sync stopped
+  //    two projects for weeks on `/Users/...` in notes) ──
+  const homeHits = [
+    { file: 'knowledge/y.md', line: 3, rule: 'home-path' as const, severity: 'warn' as const, excerpt: 'r' },
+    { file: 'src/a.ts', line: 1, rule: 'windows-home-path' as const, severity: 'warn' as const, excerpt: 'r' },
+  ];
+
+  it('the daily background sync (--strict --headless) commits and pushes past home-path hits, still reporting them', async () => {
+    fullRepo();
+    const state = makeState({ dirty: ['knowledge/y.md', 'src/a.ts'], branch: 'main' });
+    const deps = baseDeps(state);
+    deps.scrubStagedFiles = () => homeHits;
+    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', strict: true, headless: true }, deps);
+    expect(result.action).not.toBe('blocked-scrub');
+    expect(state.commitCalls).toHaveLength(1);
+    expect(result.scrub.warns.map((w) => w.rule).sort()).toEqual(['home-path', 'windows-home-path']);
+  });
+
+  it('headless pull-only (effective strict) does not stop on a home-path hit either', async () => {
+    fullRepo();
+    const state = makeState({ aheadCount: 1, dirty: ['src/a.ts'], branch: 'main' });
+    const deps = baseDeps(state);
+    deps.scrubStagedFiles = () => homeHits;
+    const result = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' }, deps);
+    expect(result.action).not.toBe('blocked-scrub');
+    expect(state.commitCalls.length).toBeGreaterThan(0);
+  });
+
+  it('--strict still stops on a real secret next to a home path (the secret gate is unchanged)', async () => {
+    fullRepo();
+    const state = makeState({ dirty: ['knowledge/y.md'], branch: 'main' });
+    const deps = baseDeps(state);
+    deps.scrubStagedFiles = () => [...homeHits, { file: 'knowledge/y.md', line: 9, rule: 'github-pat', severity: 'block', excerpt: 'r' }];
+    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', strict: true, headless: true }, deps);
+    expect(result.action).toBe('blocked-scrub');
+    expect(state.commitCalls).toHaveLength(0);
+    expect(state.pushCalls).toBe(0);
   });
 
   // ── item 2: detached HEAD in full-repo ──

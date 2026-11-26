@@ -173,4 +173,11 @@ describe('the notch reads task rows', () => {
     expect(inbox.tasks.map((r) => r.key)).toEqual(['acme::r1']);
     expect(inbox.tasks[0]).toMatchObject({ agent: 'scout', kind: 'task-review', title: 'Scout did it' });
   });
+
+  it('keeps a stuck brain sync row with no task, and never carries a task it was sent', () => {
+    const inbox = readInbox({
+      tasks: [{ key: 'acme::s1', vault: 'acme', task: '../etc', kind: 'brain-sync-paused', title: 'Brain sync has stopped', detail: '', at: '2026-11-25T09:00:00Z' }],
+    });
+    expect(inbox.tasks).toEqual([expect.objectContaining({ key: 'acme::s1', task: '', kind: 'brain-sync-paused' })]);
+  });
 });

@@ -251,3 +251,14 @@ describe('a member waiting on the owner reaches the phone (end review r2)', () =
     expect(html).toContain('otobot');
   });
 });
+
+describe('a stuck brain sync line (2026-11-25)', () => {
+  it('reads the days and the place from the row; a first stop is not stuck', async () => {
+    const { syncStuck } = await import('../../dashboard/src/components/sleepy/super/SuperAgenda.js');
+    const now = Date.parse('2026-11-25T12:00:00Z');
+    expect(syncStuck({ detail: JSON.stringify({ reason: 'scrub', note: null }) }, now)).toBeNull();
+    expect(syncStuck({ detail: 'not json' }, now)).toBeNull();
+    expect(syncStuck({ detail: JSON.stringify({ reason: 'scrub', stuck: true, since: '2026-11-22T11:00:00Z', note: 'Stopped at a.js:3 (jwt).' }) }, now))
+      .toEqual({ days: 4, place: 'Stopped at a.js:3 (jwt).' });
+  });
+});

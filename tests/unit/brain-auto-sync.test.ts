@@ -134,12 +134,22 @@ describe('runBrainAutoSync: a stop only the owner settles', () => {
     }
     expect(runSync).toHaveBeenCalledTimes(1);
 
-    // A day on, one more try: the same stop is not told again.
+    // A day on, one more try stops at the same place: it is stuck, told once more as ONE line.
     clock = T0 + 24 * H + 60_000;
     outcome = { action: 'already-awaiting-agent', note: null };
     await runBrainAutoSync(deps());
     expect(runSync).toHaveBeenCalledTimes(2);
-    expect(rows().map((x) => x.id)).toEqual([id]);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].id).not.toBe(id);
+    expect(rows()[0].title).toMatch(/same place every day since 2026-11-13\..*\/dream-sync/);
+    expect(JSON.parse(rows()[0].detail ?? '{}')).toMatchObject({ reason: 'conflict', stuck: true });
+    const stuckId = rows()[0].id;
+
+    // The third day at the same place: never told again.
+    clock = T0 + 48 * H + 2 * 60_000;
+    await runBrainAutoSync(deps());
+    expect(runSync).toHaveBeenCalledTimes(3);
+    expect(rows().map((x) => x.id)).toEqual([stuckId]);
 
     // His /dream-sync lands (any sync stamps the record): the row closes on the next check.
     clock += H;
@@ -157,6 +167,30 @@ describe('runBrainAutoSync: a stop only the owner settles', () => {
     // The row is not a one-day info row: it is still there two days on.
     clock += 47 * H;
     expect(rows()).toHaveLength(1);
+  });
+
+  it('a stop that moves to another place is not stuck: the day count starts again', async () => {
+    writeBrainLocal(root, { lastFullSyncAt: T0 - 25 * H });
+    outcome = { action: 'blocked-scrub', note: 'Stopped at knowledge/a.md:3 (generic-secret-assignment).' };
+    await runBrainAutoSync(deps());
+    clock = T0 + 24 * H + 60_000;
+    outcome = { action: 'blocked-scrub', note: 'Stopped at knowledge/b.md:9 (generic-secret-assignment).' };
+    await runBrainAutoSync(deps());
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].title).toContain('key or password');
+    expect(JSON.parse(rows()[0].detail ?? '{}').stuck).toBeUndefined();
+    // The next day at that same new place: stuck, and the line names the place.
+    clock = T0 + 48 * H + 2 * 60_000;
+    await runBrainAutoSync(deps());
+    expect(rows()[0].title).toBe('Brain sync has stopped at the same place every day since 2026-11-14. Stopped at knowledge/b.md:9 (generic-secret-assignment). Open the project and run brain sync to see it.');
+    const stuckId = rows()[0].id;
+    // It moves again after being stuck: the stuck row named the old place, so it is replaced.
+    clock = T0 + 72 * H + 3 * 60_000;
+    outcome = { action: 'blocked-scrub', note: 'Stopped at knowledge/c.md:1 (generic-secret-assignment).' };
+    await runBrainAutoSync(deps());
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].id).not.toBe(stuckId);
+    expect(rows()[0].title).toContain('key or password');
   });
 
   it('a failure waits an hour, not a day; a later success closes its row', async () => {
@@ -245,5 +279,15 @@ describe('the job gate', () => {
 
   it('a gated-off server starts nothing', () => {
     expect(startBrainAutoSyncJob({ env: { VITEST: 'true' } })).toBeUndefined();
+  });
+});
+
+describe('where a scrub stop sits (the note the job keeps)', () => {
+  it('names the first stopping hit by file, line and rule, never a home path or the text', async () => {
+    const { scrubStopPlace } = await import('../../src/cli/commands/brain.js');
+    const warn = (file: string, rule: string) => ({ file, line: 4, rule, severity: 'warn' as const, excerpt: `${rule}: [REDACTED]` });
+    expect(scrubStopPlace({ blocks: [], warns: [warn('knowledge/a.md', 'home-path')] })).toBeNull();
+    expect(scrubStopPlace({ blocks: [], warns: [warn('knowledge/a.md', 'home-path'), warn('core/b.md', 'generic-secret-assignment')] })).toBe('core/b.md:4 (generic-secret-assignment)');
+    expect(scrubStopPlace({ blocks: [{ file: '.env', line: 1, rule: 'github-pat', severity: 'block', excerpt: 'x' }], warns: [] })).toBe('.env:1 (github-pat)');
   });
 });

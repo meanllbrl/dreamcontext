@@ -6,7 +6,7 @@ import { readSetupConfig, updateSetupConfig } from '../setup-config.js';
 import { localDir, readLocalJson, updateLocalJson } from '../local-store.js';
 import { readMachineIdentity } from '../machine-id.js';
 import * as git from '../git-sync/git.js';
-import { scrubContent, type ScrubHit } from '../git-sync/scrub.js';
+import { escalatesUnderStrict, scrubContent, type ScrubHit } from '../git-sync/scrub.js';
 import { listPeople } from '../people-store.js';
 import { closeInboxRows, listInboxRows, raiseInboxRow } from '../owner-inbox.js';
 import { currentLogin, machineOwner, MACHINE_OWNER_PREFIX, ownedBy, parseOwner, UNOWNED } from './owner.js';
@@ -479,10 +479,11 @@ export function heldSecretPaths(contextRoot: string, home?: string): Set<string>
   return out;
 }
 
-/** WARN hits under agents/ and automations/ are reported but never count toward strict: an
- *  incoming agent output with a home path must not abort a teammate's headless pull. */
+/** The WARN hits that `--strict` (and every headless effective-strict gate) counts as a stop. Never
+ *  one under agents/ and automations/ (an incoming agent output must not abort a teammate's
+ *  headless pull), and never a home-directory path anywhere (a folder name, not a secret). */
 export function strictWarns(warns: readonly ScrubHit[]): ScrubHit[] {
-  return warns.filter((w) => !isAgentPath(w.file));
+  return warns.filter((w) => !isAgentPath(w.file) && escalatesUnderStrict(w));
 }
 
 // ─── The pull-collision guard and the pending restores ───────────────────────────────────────

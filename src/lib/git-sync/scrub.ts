@@ -16,6 +16,11 @@ import { getStagedFiles } from '../marketing/git-guard.js';
  *    Non-blocking in every FOREGROUND mode (a human is present to judge);
  *    headless pull-only applies effective-`--strict` (amendment 4) where the
  *    caller treats warns as blocking too.
+ *
+ * A home-directory path is never a secret (2026-11-25: the daily background
+ * sync ran `--strict` and stopped every day on `/Users/...` in notes, so two
+ * projects went unsynced for weeks). Its rules stay WARN and are reported, but
+ * `--strict` never escalates them: see `escalatesUnderStrict`.
  */
 
 export interface ScrubHit {
@@ -53,6 +58,14 @@ const PATTERNS: ScrubPattern[] = [
     re: /(?:password|secret|token|api[_-]?key)\s*[:=]\s*['"][^'"]{12,}['"]/i,
   },
 ];
+
+/** WARN rules that stay a warning under `--strict` too: a path names a folder, never a credential. */
+const NEVER_STRICT_RULES: ReadonlySet<string> = new Set(['home-path', 'windows-home-path']);
+
+/** Does `--strict` (or a headless effective-strict gate) turn this WARN hit into a stop? */
+export function escalatesUnderStrict(hit: Pick<ScrubHit, 'rule' | 'severity'>): boolean {
+  return hit.severity === 'warn' && !NEVER_STRICT_RULES.has(hit.rule);
+}
 
 function redactLine(line: string, match: string, rule: string): string {
   const redacted = line.split(match).join('[REDACTED]');
