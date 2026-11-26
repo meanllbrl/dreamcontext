@@ -143,8 +143,8 @@ export function useCreateKnowledge() {
   const queryClient = useQueryClient();
   const api = useApi();
   return useMutation({
-    mutationFn: (req: { folder: string; name: string; body?: string }) =>
-      api.post<KnowledgeResponse>('/knowledge', { folder: req.folder, name: req.name, body: req.body ?? '' }),
+    mutationFn: (req: { folder: string; name: string; body?: string; id?: string }) =>
+      api.post<KnowledgeResponse>('/knowledge', { folder: req.folder, name: req.name, body: req.body ?? '', ...(req.id ? { id: req.id } : {}) }),
     onSuccess: (res) => {
       queryClient.setQueryData(['knowledge', res.entry.slug], res);
       queryClient.invalidateQueries({ queryKey: ['knowledge'], exact: true });

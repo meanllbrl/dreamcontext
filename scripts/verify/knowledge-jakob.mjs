@@ -136,6 +136,25 @@ try {
     check('every body-first word is in it', untitled.length === 1 && readFileSync(join(K, untitled[0]), 'utf-8').includes('Body first words typed quickly here.'));
     check('no draft banner offers my own words back', (await page.locator('[data-testid="knowledge-draft"]').count()) === 0);
 
+    // A new page while the server is unreachable (end review, class B): the words are kept on this
+    // Mac, the top says Not saved yet, and the page is made by itself once the server answers.
+    const blockCreate = (route) => (route.request().method() === 'POST' ? route.abort() : route.continue());
+    await page.route('**/api/knowledge', blockCreate);
+    await page.locator('[data-testid="knowledge-new-page"]').click();
+    await page.locator('[data-testid="knowledge-draft-row"]').waitFor();
+    await page.locator('[data-testid="knowledge-editor"] .cm-content').click();
+    await page.keyboard.type('Offline new page words.', { delay: 10 });
+    const newStatus = page.locator('[data-testid="knowledge-save-status"]');
+    const newOffline = await newStatus.filter({ hasText: /Not saved yet|Henüz kaydedilmedi/ }).waitFor({ timeout: 5000 }).then(() => true).catch(() => false);
+    check('new page offline: Not saved yet', newOffline, await newStatus.innerText().catch(() => ''));
+    const keptCopy = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('dc.knowledge.newpage.')).map((k) => localStorage.getItem(k)).join('|'));
+    check('new page offline: the words are kept on this Mac', keptCopy.includes('Offline new page words.'), keptCopy.slice(0, 160));
+    await shot(page, 'new-offline-1440');
+    await page.unroute('**/api/knowledge', blockCreate);
+    const madeOffline = () => readdirSync(K).filter((n) => /^untitled-.*\.md$/.test(n) && readFileSync(join(K, n), 'utf-8').includes('Offline new page words.'));
+    for (let i = 0; i < 40 && madeOffline().length === 0; i += 1) await sleep(500);
+    check('back online: the new page is made with every word', madeOffline().length === 1, madeOffline().join(','));
+
     // A diagram page opens read-only and goes full screen; Esc brings it back.
     await page.locator('[data-testid="sidebar-knowledge-search"]').fill('Receipts table');
     await sleep(300);
@@ -212,7 +231,14 @@ try {
     const sawConflict = await conflict.waitFor({ timeout: 6000 }).then(() => true).catch(() => false);
     check('a same-paragraph clash shows the banner', sawConflict);
     if (sawConflict) {
-      check('the banner names only paragraph 2', (await conflict.locator('.kn-clash').count()) === 1 && (await conflict.innerText()).includes('Para two. Claude.'));
+      // The approved frame: the banner above the title, the clash drawn in the body (his word struck, Claude's marked).
+      const bannerBox = await conflict.boundingBox();
+      const titleBox = await page.locator('[data-testid="knowledge-title"]').boundingBox();
+      check('the banner sits above the title', !!bannerBox && !!titleBox && bannerBox.y + bannerBox.height <= titleBox.y + 1);
+      const dels = await page.locator('.cm-kclash-del').allInnerTexts();
+      const adds = await page.locator('.cm-kclash-add').allInnerTexts();
+      check('only paragraph 2 is drawn as a clash: His. struck, Claude. marked', dels.join('|') === 'His.' && adds.join('|') === 'Claude.', JSON.stringify({ dels, adds }));
+      check('the note says the other paragraphs were merged', (await page.locator('[data-testid="knowledge-conflict-note"]').count()) === 1);
       await shot(page, 'editor-conflict-1440');
       await page.locator('[data-testid="knowledge-keep-mine"]').click();
       await sleep(1500);

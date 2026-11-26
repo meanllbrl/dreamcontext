@@ -200,3 +200,7 @@
   font-size: var(--font-size-sm);
 }
 .kne-kbd .kne-kbd-done { margin-left: auto; color: var(--color-accent-ink); font-weight: 500; }
+
+/* S7: a clash drawn in the page (the approved frame): the owner's words struck, Claude's marked. */
+.kne .cm-kclash-del { margin-right: 0.3em; padding: 0 2px; border-radius: 3px; background: var(--color-error-subtle); color: var(--color-error-ink); text-decoration: line-through; }
+.kne .cm-kclash-add { padding: 0 2px; border-radius: 3px; background: var(--color-success-subtle); color: var(--color-text); }

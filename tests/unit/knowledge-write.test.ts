@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -179,6 +179,29 @@ describe('C5 create', () => {
     const keys = s.head.split('\n').filter((l) => /^[a-z]+:/.test(l)).map((l) => l.split(':')[0]);
     expect(keys.sort()).toEqual(['date', 'description', 'id', 'name', 'pinned', 'tags']);
     expect(s.body).toBe('body word thermal');
+  });
+
+  it('a create sent again with the same page id answers that page, never a second one (end review r2)', () => {
+    const first = createKnowledgePage(root, '', '', 'One word', 'know_retry1234ab');
+    expect(first.existed).toBeUndefined();
+    const again = createKnowledgePage(root, '', '', 'One word and more', 'know_retry1234ab');
+    expect(again.existed).toBe(true);
+    expect(again.slug).toBe(first.slug);
+    expect(readPageState(root, first.slug).body).toBe('One word');
+    const today = new Date().toISOString().slice(0, 10);
+    expect(existsSync(join(root, 'knowledge', `untitled-${today}-2.md`))).toBe(false);
+    // Another id is another page; a malformed id is refused, not trusted into a regex.
+    expect(createKnowledgePage(root, '', '', 'x', 'know_other12345').slug).toBe(`untitled-${today}-2`);
+    expect(() => createKnowledgePage(root, '', '', 'x', 'know_.*')).toThrow();
+    expect(() => createKnowledgePage(root, '', '', 'x', 'bad')).toThrow();
+  });
+
+  it('a symlink carrying the id is never answered', () => {
+    write('real/elsewhere.md', '---\nid: know_symlink1234\nname: e\n---\ne\n');
+    symlinkSync(join(root, 'knowledge/real/elsewhere.md'), join(root, 'knowledge/link.md'));
+    const r = createKnowledgePage(root, '', 'Fresh', 'b', 'know_symlink1234');
+    expect(r.existed).toBeUndefined();
+    expect(r.slug).toBe('fresh');
   });
 });
 

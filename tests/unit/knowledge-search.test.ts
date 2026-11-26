@@ -81,3 +81,32 @@ describe('knowledgeModel', () => {
     expect(editedBy('r2', null)).toBe('claude');
   });
 });
+
+describe('search cost on a big brain (end review: per-keystroke fold)', () => {
+  // ~6.4 MB like the owner's brain: 320 pages of ~20 KB, varied words, some Turkish.
+  const vocab = ['recall', 'budget', 'sleep', 'snapshot', 'pricing', 'çalışma', 'görev', 'İstanbul', 'merge', 'paragraph', 'whiteboard', 'agent', 'telegram', 'şablon', 'review', 'criteria'];
+  const pages = Array.from({ length: 320 }, (_, i) => {
+    let content = '';
+    let n = i * 7919;
+    while (content.length < 20_000) { n = (n * 1103515245 + 12345) % 2147483648; content += `${vocab[n % vocab.length]}${n % 97} `; if (n % 13 === 0) content += '\n'; }
+    return { slug: `p${i}`, name: `Page ${i}`, tags: ['t'], content, description: '' };
+  });
+  pages.push({ slug: 'pricing', name: 'Pricing', tags: ['money'], content: 'Free and Pro.', description: '' });
+  pages.push({ slug: 'diagrams/x.excalidraw', name: 'Board', tags: [], content: '{"elements":[{"text":"zebrastripe"}]}', description: '' });
+
+  it('each keystroke after the first search stays well under the 1 s the review measured', () => {
+    searchKnowledge(pages, 'warm');
+    const times: number[] = [];
+    for (const q of ['p', 'pr', 'pri', 'pric', 'pricn', 'pricng', 'recall budget', 'çalış']) {
+      const t0 = performance.now();
+      const hits = searchKnowledge(pages, q);
+      times.push(performance.now() - t0);
+      if (q === 'pricng') expect(hits[0].page.slug).toBe('pricing');
+    }
+    expect(Math.max(...times)).toBeLessThan(250);
+  });
+
+  it('a board page is not searched through its scene JSON', () => {
+    expect(searchKnowledge(pages, 'zebrastripe')).toEqual([]);
+  });
+});

@@ -11,7 +11,7 @@ import {
 
 const randomId = () => Math.random().toString(36).slice(2, 10);
 /** This window's id, kept across its reloads (sessionStorage), so a reload's draft is offered. */
-const windowId = (() => {
+export const windowId = (() => {
   try {
     const k = 'dc.knowledge.win';
     const old = sessionStorage.getItem(k);

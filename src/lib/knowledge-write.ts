@@ -13,7 +13,7 @@
  * commands) keep a sub-millisecond window between the last rev check and the rename.
  */
 import {
-  closeSync, constants, linkSync, lstatSync, openSync, readFileSync, readdirSync, renameSync,
+  closeSync, constants, linkSync, lstatSync, openSync, readFileSync, readSync, readdirSync, renameSync,
   unlinkSync, writeSync, copyFileSync, realpathSync, statSync,
 } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -353,16 +353,61 @@ function createExclusive(abs: string, text: string): boolean {
   return true;
 }
 
+/** A page id the app generates itself (see {@link createKnowledgePage}). */
+export const CLIENT_PAGE_ID_RE = /^know_[A-Za-z0-9_-]{8,32}$/;
+
+/** The first bytes of a file: enough for any frontmatter head the app writes (O_NOFOLLOW). */
+function readHeadBytes(abs: string, max = 8192): string {
+  const fd = openSync(abs, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const buf = Buffer.alloc(max);
+    const n = readSync(fd, buf, 0, max, 0);
+    return buf.subarray(0, n).toString('utf-8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The page in `dir` (that folder only, regular files only) whose frontmatter `id` is `id`. */
+function pageWithId(dir: string, id: string): string | null {
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return null; }
+  // The head is matched as text: another file's frontmatter is never evaluated.
+  const line = new RegExp(`^id:[ \\t]*["']?${id}["']?[ \\t]*$`, 'm');
+  for (const n of names) {
+    if (!n.endsWith('.md') || n.startsWith('.')) continue;
+    const abs = join(dir, n);
+    try {
+      if (!lstatSync(abs).isFile()) continue;
+      if (line.test(splitPage(readHeadBytes(abs)).head)) return n.slice(0, -3);
+    } catch { /* gone meanwhile */ }
+  }
+  return null;
+}
+
+/**
+ * C5: a new page. `id` (optional) is the page id the app generated for this draft: a create
+ * whose answer was lost is sent again with the same id, and the page that id already names is
+ * answered (`existed`), never a second page.
+ */
 export function createKnowledgePage(
-  root: string, folder: string, name: string, body: string,
-): { slug: string; state: PageState } {
+  root: string, folder: string, name: string, body: string, id?: string,
+): { slug: string; state: PageState; existed?: boolean } {
   if (typeof name !== 'string' || name.length > 200) throw new KnowledgeWriteError('invalid_body', 'name must be 0-200 characters.');
   if (typeof body !== 'string') throw new KnowledgeWriteError('invalid_body', 'body must be a string.');
+  if (id !== undefined && (typeof id !== 'string' || !CLIENT_PAGE_ID_RE.test(id))) throw new KnowledgeWriteError('invalid_body', 'id must look like know_xxxxxxxx.');
   const dir = resolveFolder(root, folder);
+  if (id) {
+    const found = pageWithId(dir, id);
+    if (found) {
+      const slug = folder ? `${folder}/${found}` : found;
+      return { slug, state: readPageState(root, slug), existed: true };
+    }
+  }
   const cleanName = name.replace(/[\r\n]+/g, ' ').trim();
   const base = generatedBaseName(cleanName, today());
   const data = {
-    id: generateId('know'),
+    id: id || generateId('know'),
     name: cleanName || 'Untitled',
     description: '',
     tags: [] as string[],

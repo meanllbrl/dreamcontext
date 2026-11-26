@@ -402,7 +402,7 @@ export async function handleKnowledgeBodyPut(
   }
 }
 
-/** POST /api/knowledge - `{ folder, name, body }` (C5): a new page, slug from the name. */
+/** POST /api/knowledge - `{ folder, name, body, id? }` (C5): a new page, slug from the name; the same `id` again answers that page (200), never a second one. */
 export async function handleKnowledgeCreate(
   req: IncomingMessage,
   res: ServerResponse,
@@ -414,8 +414,9 @@ export async function handleKnowledgeCreate(
   const folder = body.folder ?? '';
   const name = body.name ?? '';
   const text = body.body ?? '';
-  if (typeof folder !== 'string' || typeof name !== 'string' || typeof text !== 'string') {
-    sendError(res, 400, 'invalid_body', '`folder`, `name` and `body` must be strings.');
+  const id = body.id ?? undefined;
+  if (typeof folder !== 'string' || typeof name !== 'string' || typeof text !== 'string' || (id !== undefined && typeof id !== 'string')) {
+    sendError(res, 400, 'invalid_body', '`folder`, `name`, `body` and `id` must be strings.');
     return;
   }
   if (Buffer.byteLength(text, 'utf-8') > MAX_PAGE_BODY_BYTES) {
@@ -423,12 +424,14 @@ export async function handleKnowledgeCreate(
     return;
   }
   try {
-    const { slug } = createKnowledgePage(contextRoot, folder, name, text);
-    recordDashboardChange(contextRoot, {
-      entity: 'knowledge', action: 'create', target: `knowledge/${slug}.md`, summary: `knowledge '${slug}': created`,
-    });
+    const { slug, existed } = createKnowledgePage(contextRoot, folder, name, text, id as string | undefined);
+    if (!existed) {
+      recordDashboardChange(contextRoot, {
+        entity: 'knowledge', action: 'create', target: `knowledge/${slug}.md`, summary: `knowledge '${slug}': created`,
+      });
+    }
     const state = readPageState(contextRoot, slug);
-    sendJson(res, 201, { entry: entryOf(slug, state) });
+    sendJson(res, existed ? 200 : 201, { entry: entryOf(slug, state) });
   } catch (e) {
     sendKnowledgeError(res, e);
   }

@@ -165,3 +165,58 @@ export function pickLinks(targets: readonly LinkTarget[], query: string): LinkTa
 export function linkInsert(slug: string): string {
   return `[[${slug}]]`;
 }
+
+/**
+ * One clash of S7 drawn inside the page (the approved frame): the page shows Claude's text, the
+ * words only Claude has are marked (`marks`, offsets in `theirs`), the words only the owner had
+ * are shown struck through where they stood (`strikes`, each before offset `at` in `theirs`).
+ */
+export interface ClashSpans { marks: Block[]; strikes: Array<{ at: number; text: string }> }
+
+/** Past this many word pairs the diff is not worth its cost: the whole of each side is shown. */
+export const CLASH_MAX_PAIRS = 250_000;
+
+/** A word-level diff of the owner's and Claude's versions of one clashing block (LCS over words and spaces). */
+export function clashSpans(mine: string, theirs: string): ClashSpans {
+  const a = mine.match(/\s+|\S+/g) ?? [];
+  const b = theirs.match(/\s+|\S+/g) ?? [];
+  if (a.length * b.length > CLASH_MAX_PAIRS) {
+    return {
+      marks: theirs ? [{ from: 0, to: theirs.length }] : [],
+      strikes: mine ? [{ at: 0, text: mine }] : [],
+    };
+  }
+  // lcs[i][j] = common length of a[i..] and b[j..]
+  const w = b.length + 1;
+  const lcs = new Uint32Array((a.length + 1) * w);
+  for (let i = a.length - 1; i >= 0; i -= 1) {
+    for (let j = b.length - 1; j >= 0; j -= 1) {
+      lcs[i * w + j] = a[i] === b[j] ? lcs[(i + 1) * w + j + 1] + 1 : Math.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1]);
+    }
+  }
+  const marks: Block[] = [];
+  const strikes: Array<{ at: number; text: string }> = [];
+  let i = 0; let j = 0; let pos = 0;
+  const mark = (from: number, to: number) => {
+    const last = marks[marks.length - 1];
+    if (last && last.to === from) last.to = to; else marks.push({ from, to });
+  };
+  const strike = (at: number, text: string) => {
+    const last = strikes[strikes.length - 1];
+    if (last && last.at === at) last.text += text; else strikes.push({ at, text });
+  };
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { pos += b[j].length; i += 1; j += 1; continue; }
+    // On a tie the owner's word goes first: struck through, then Claude's (as the frame draws "30 45").
+    if (i < a.length && (j >= b.length || lcs[(i + 1) * w + j] >= lcs[i * w + j + 1])) {
+      strike(pos, a[i]); i += 1;
+    } else {
+      mark(pos, pos + b[j].length); pos += b[j].length; j += 1;
+    }
+  }
+  // A space alone is not a change worth drawing.
+  return {
+    marks: marks.filter((m) => theirs.slice(m.from, m.to).trim() !== ''),
+    strikes: strikes.filter((s) => s.text.trim() !== '').map((s) => ({ at: s.at, text: s.text.trim() })),
+  };
+}

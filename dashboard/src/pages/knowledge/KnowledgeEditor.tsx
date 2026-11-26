@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Annotation, Compartment, EditorState, Facet, Prec, StateEffect, StateField,
+  Compartment, EditorState, Facet, Prec, StateEffect, StateField,
   type Extension, type Range, type Transaction,
 } from '@codemirror/state';
 import {
@@ -13,12 +13,13 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import type { SyntaxNode } from '@lezer/common';
 import { useI18n } from '../../context/I18nContext';
+import { remoteReplace, remoteText } from './remoteText';
 import { renderSafeMarkdown, isOpenableHref } from '../../lib/markdownSanitize';
 import { decorateMarkdownTables } from '../../lib/markdownTables';
 import { initMermaid, renderMermaidIn } from '../../lib/mermaidRender';
 import { parseWikilink } from '../../lib/wikilinks';
 import {
-  blockAt, blocksOf, filterSlash, linkInsert, linkQuery, moveBlock, pickLinks, slashQuery,
+  blockAt, blocksOf, clashSpans, filterSlash, linkInsert, linkQuery, moveBlock, pickLinks, slashQuery,
   type LinkTarget, type SlashItem,
 } from './editorLogic';
 import '../../components/core/MarkdownPreview.css';
@@ -36,8 +37,6 @@ type HandlersRef = { current: Handlers };
 const handlersFacet = Facet.define<HandlersRef, HandlersRef | null>({ combine: (v) => v[0] ?? null });
 const themeFacet = Facet.define<'light' | 'dark', 'light' | 'dark'>({ combine: (v) => v[0] ?? 'light' });
 
-/** A text the app put in (a merge, the file changed): not the owner's typing. */
-const remoteText = Annotation.define<boolean>();
 
 /** Focus as state, so the block widgets (a state field) can show raw text only while editing. */
 const setFocus = StateEffect.define<boolean>();
@@ -335,6 +334,45 @@ function blockDecorations(state: EditorState): DecorationSet {
   return Decoration.set(out, true);
 }
 
+/* ───────────────────────── S7: a clash drawn inside the page ───────────────────────── */
+
+/** The owner's words Claude's version replaced, shown struck through where they stood. Text only (C8). */
+class StrikeWidget extends WidgetType {
+  constructor(readonly text: string) { super(); }
+  eq(o: StrikeWidget) { return o.text === this.text; }
+  toDOM() {
+    const el = document.createElement('del');
+    el.className = 'cm-kclash-del';
+    el.textContent = this.text;
+    return el;
+  }
+}
+
+/** One clash of a 409 `conflict`: `[start, end)` of the shown text holds Claude's block. */
+export interface ClashRange { start: number; end: number; mine: string; theirs: string }
+
+function clashDecorations(ranges: readonly ClashRange[], docLength: number): DecorationSet {
+  const out: Range<Decoration>[] = [];
+  for (const r of ranges) {
+    if (r.start < 0 || r.end > docLength || r.start > r.end) continue;
+    const spans = clashSpans(r.mine, r.theirs);
+    for (const st of spans.strikes) out.push(Decoration.widget({ widget: new StrikeWidget(st.text), side: -1 }).range(r.start + st.at));
+    for (const m of spans.marks) out.push(Decoration.mark({ class: 'cm-kclash-add' }).range(r.start + m.from, r.start + m.to));
+  }
+  return Decoration.set(out, true);
+}
+
+const setClash = StateEffect.define<DecorationSet>();
+const clashField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    let next = deco.map(tr.changes);
+    for (const e of tr.effects) if (e.is(setClash)) next = e.value;
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 const renderedBlocks = StateField.define<DecorationSet>({
   create: (state) => blockDecorations(state),
   update(deco, tr: Transaction) {
@@ -474,6 +512,8 @@ interface Props {
   /** The text the editor opens with; later changes come through `setText`. */
   initial: string;
   readOnly?: boolean;
+  /** S7: show `merged` with each clash drawn in place (Claude's words marked, the owner's struck). */
+  clash?: { merged: string; conflicts: readonly ClashRange[] } | null;
   phone?: boolean;
   theme: 'light' | 'dark';
   placeholder?: string;
@@ -548,6 +588,7 @@ export const KnowledgeEditor = forwardRef<KnowledgeEditorHandle, Props>(function
         cmPlaceholder(props.placeholder ?? ''),
         livePreview,
         renderedBlocks,
+        clashField,
         props.phone ? [] : blockHandle(labels),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(remoteText))) onChangeRef.current(u.state.doc.toString());
@@ -569,6 +610,20 @@ export const KnowledgeEditor = forwardRef<KnowledgeEditorHandle, Props>(function
   useEffect(() => {
     viewRef.current?.dispatch({ effects: themeC.current.reconfigure(themeFacet.of(props.theme)) });
   }, [props.theme]);
+  // S7: the page shows the merged text with the clash drawn in it; the owner's own text comes back
+  // with his choice (setText). The app's text, never an undo step (remoteText.ts).
+  const clash = props.clash ?? null;
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (!clash) { view.dispatch({ effects: setClash.of(Decoration.none) }); return; }
+    const at = Math.min(clash.conflicts[0]?.start ?? 0, clash.merged.length);
+    const spec = remoteReplace(view.state, clash.merged, at);
+    view.dispatch({
+      ...(spec ?? { annotations: [remoteText.of(true)], selection: { anchor: at } }),
+      effects: [setClash.of(clashDecorations(clash.conflicts, clash.merged.length)), EditorView.scrollIntoView(at, { y: 'center' })],
+    });
+  }, [clash]);
 
   /** Open, move or close the `/` menu and the `[[` picker from the text before the caret. */
   function updateMenu(view: EditorView) {
@@ -604,7 +659,9 @@ export const KnowledgeEditor = forwardRef<KnowledgeEditorHandle, Props>(function
       const nb = blocksOf(text);
       let anchor = Math.min(head, text.length);
       if (idx >= 0 && nb[idx]) anchor = Math.min(nb[idx].from + (head - ob[idx].from), nb[idx].to);
-      view.dispatch({ changes: { from: 0, to: old.length, insert: text }, selection: { anchor }, annotations: [remoteText.of(true)] });
+      // Only the differing span, outside the undo history (remoteText.ts): ⌘Z never removes it.
+      const spec = remoteReplace(view.state, text, anchor);
+      if (spec) view.dispatch(spec);
     },
     focus() { viewRef.current?.focus(); },
   }), []);

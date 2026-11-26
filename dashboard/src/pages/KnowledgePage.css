@@ -272,24 +272,30 @@
 .kn-linked-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kn-linked-kind { flex: none; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
 
-/* S7 conflict and the kept-draft offer: above the body, in the page's own column. */
+/* S7 conflict and the kept-draft offer: one warm line above the title (the approved frame). */
+.kn-banner-slot:empty { display: none; }
 .kn-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-left: 3px solid var(--color-warning);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
   border-radius: var(--radius-md);
-  background: var(--color-bg-secondary);
+  background: var(--color-warning-subtle);
+  color: var(--color-warning-ink);
   font-size: var(--font-size-sm);
 }
-.kn-banner-title { margin: 0 0 var(--space-2); font-weight: 500; color: var(--color-text); }
-.kn-banner-note { margin: var(--space-2) 0 0; color: var(--color-text-secondary); }
-.kn-banner-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
-.kn-clash { padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
-.kn-clash-label { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
-.kn-clash-text { margin: var(--space-1) 0 var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-text); }
+.kn-banner-ico { flex: none; }
+.kn-banner-main { flex: 1 1 auto; min-width: 0; }
+.kn-banner-line { flex: 1 1 auto; min-width: 0; margin: 0; }
+.kn-banner-note { margin: var(--space-4) 0 0; font-size: var(--font-size-sm); color: var(--color-text-tertiary); }
+.kn-banner-acts { flex: none; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.kn-banner--draft { align-items: flex-start; }
+.kn-banner--draft .kn-banner-acts { margin-top: 0; }
+.kn[data-phone] .kn-banner { flex-wrap: wrap; }
+.kn-clash-text { margin: var(--space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-text); }
 .kn-clash-text--mine { color: var(--color-text-secondary); }
-.kn-clash-text mark { background: var(--color-highlight); color: inherit; border-radius: 2px; }
 .kn-btn {
   min-height: 32px;
   padding: 0 var(--space-3);

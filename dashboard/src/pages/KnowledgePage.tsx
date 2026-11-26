@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readDeviceShell, useIsNewShell } from '../lib/uxMode';
 import {
@@ -8,7 +9,7 @@ import type { Page } from '../components/layout/Sidebar';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
 import { usePublishOpenItem } from '../lib/openItem';
 import { useI18n } from '../context/I18nContext';
-import { useVault } from '../context/VaultContext';
+import { useApi, useVault } from '../context/VaultContext';
 import { useChromeSlots } from '../components/layout/chromeSlots';
 import { useChrome } from '../components/layout/WindowChrome';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -26,7 +27,10 @@ import { useWhiteboardList } from '../hooks/useWhiteboards';
 import { openExternalUrl } from '../lib/desktop';
 import { isOpenableHref } from '../lib/markdownSanitize';
 import { PageBody } from './knowledge/PageBody';
-import type { SaveStatus } from './knowledge/autosaveLogic';
+import { noteSent, leftBehind, newPageKeyPrefix, parseNewPageCopy, settleNewPage, type NewPageCopy, type SaveStatus } from './knowledge/autosaveLogic';
+import { windowId } from './knowledge/useAutosave';
+import { useRetryingWrites } from './knowledge/useRetryingWrites';
+import { slugPath } from '../lib/knowledgeUrl';
 import type { LinkTarget } from './knowledge/editorLogic';
 import { KnowledgeExplorer, PageGlyph } from './knowledge/KnowledgeExplorer';
 import { PageProps } from './knowledge/PageProps';
@@ -51,6 +55,14 @@ function extractSchemaSql(slug: string, content: string): string | null {
 
 const readLocal = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
 const writeLocal = (key: string, value: string): void => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
+/** The page id a draft page is made under (C5): sent again on a retry, it answers the same page. */
+const newPageId = (): string => {
+  const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const r = new Uint8Array(12);
+  crypto.getRandomValues(r);
+  return `know_${Array.from(r, (n) => abc[n % abc.length]).join('')}`;
+};
+const dropLocal = (key: string): void => { try { localStorage.removeItem(key); } catch { /* private mode */ } };
 
 interface KnowledgePageProps {
   focus?: FocusTarget;
@@ -74,6 +86,8 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
   const { data: entries, isLoading, isError, error } = useKnowledgeList();
   const patch = usePatchKnowledge();
   const create = useCreateKnowledge();
+  const queryClient = useQueryClient();
+  const api = useApi();
 
   // The last page read in this project opens with the tab (criterion 1); a focus target wins.
   const [selected, setSelected] = useState<string | null>(() => (focus?.id ? null : vault ? readLocal(lastPageKey(vault)) : null));
@@ -86,7 +100,13 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
   /** The body editor's mount: one per page, kept when a new page gets its file (caret and typing stay). */
   const [bodySession, setBodySession] = useState<{ key: string; slug: string | null }>({ key: 'none', slug: null });
   const [bodyStatus, setBodyStatus] = useState<SaveStatus>('idle');
-  const creatingFromBody = useRef(false);
+  /** The open draft page: its text, and whether its file is being made or exists (see ensurePage). */
+  const draftRef = useRef<{ folder: string; session: string; id: string; title: string; body: string; creating: boolean; slug: string | null; sent: { bodies: string[]; names: string[] } } | null>(null);
+  useEffect(() => { if (!draft) draftRef.current = null; }, [draft]);
+  const writes = useRetryingWrites();
+  const [notice, setNotice] = useState<string | null>(null);
+  /** Above the title: where the page body puts its S7 and kept-draft banners (the approved frame). */
+  const [bannerSlot, setBannerSlot] = useState<HTMLDivElement | null>(null);
   const { data: tasks } = useTaskList();
   const { data: boards } = useWhiteboardList();
 
@@ -117,58 +137,198 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
 
   const open = useCallback((slug: string) => { setDraft(null); setSelected(slug); }, []);
   const startNew = useCallback((folder: string) => {
+    const session = `draft:${Date.now()}`;
+    draftRef.current = { folder, session, id: newPageId(), title: '', body: '', creating: false, slug: null, sent: { bodies: [], names: [] } };
     setSelected(null); setDraft({ folder }); setTitleFocus((n) => n + 1);
-    setBodySession({ key: `draft:${Date.now()}`, slug: null });
-    creatingFromBody.current = false;
+    setBodySession({ key: session, slug: null });
   }, []);
   const rename = useCallback((slug: string) => { setDraft(null); setSelected(slug); setTitleFocus((n) => n + 1); }, []);
   const gone = useCallback((slug: string, movedTo?: string) => {
     setSelected((cur) => (cur === slug ? movedTo ?? null : cur));
   }, []);
 
-  /** A frontmatter change; the rev it leaves is this device's own (Edited · You, C11). */
+  /**
+   * POST a new page. Its folder gone (moved or deleted meanwhile: 404) makes it at the root
+   * instead, under the same id: the words are never refused for where they were going.
+   */
+  const createPage = useCallback(async (req: { folder: string; name: string; body: string; id?: string }) => {
+    try {
+      return { res: await create.mutateAsync(req), folder: req.folder };
+    } catch (e) {
+      const st = (e as { status?: unknown }).status;
+      if (req.folder === '' || st !== 404) throw e;
+      return { res: await create.mutateAsync({ ...req, folder: '' }), folder: '' };
+    }
+  }, [create]);
+
+  /** A frontmatter change; the rev it leaves is this device's own (Edited · You, C11). Retried, never silent. */
   const save = useCallback((slug: string, change: KnowledgePatch) => {
-    patch.mutate({ slug, patch: change }, {
-      onSuccess: (res) => { if (vault && res.entry.rev) writeLocal(savedRevKey(vault, slug), res.entry.rev); },
+    void writes.run(`patch:${slug}:${Object.keys(change).sort().join(',')}`, async () => {
+      const res = await patch.mutateAsync({ slug, patch: change });
+      if (vault && res.entry.rev) writeLocal(savedRevKey(vault, slug), res.entry.rev);
+      return res;
     });
-  }, [patch, vault]);
+  }, [patch, vault, writes]);
+
+  /**
+   * Every create answer (made now, or an earlier try's page whose answer was lost) goes through
+   * here: the page is compared with what this Mac holds (settleNewPage) and brought to it, a body
+   * save as a merge on the server, then the name. True only once the page holds every word and
+   * the title: the copy on this Mac is dropped then, never before.
+   */
+  const settleCreated = useCallback(async (
+    slug: string, entry: KnowledgeEntry, held: { title: string; body: string }, sent: { bodies: string[]; names: string[] },
+  ): Promise<boolean> => {
+    if (vault && entry.rev) writeLocal(savedRevKey(vault, slug), entry.rev);
+    const owed = settleNewPage(entry, held, sent);
+    if (owed.body) {
+      const req = owed.body;
+      const ok = await writes.run(`body:${slug}`, async () => {
+        const r = await api.send<{ rev?: string; error?: string }>('PUT', `/knowledge/${slugPath(slug)}/body`, req);
+        if (r.status !== 200) throw Object.assign(new Error('save'), { status: r.status, code: r.data?.error ?? '' });
+        if (vault && r.data?.rev) writeLocal(savedRevKey(vault, slug), r.data.rev);
+        return r;
+      });
+      if (!ok) return false;
+      void queryClient.invalidateQueries({ queryKey: ['knowledge', slug] });
+    }
+    if (owed.name) {
+      const name = owed.name;
+      const ok = await writes.run(`patch:${slug}:name`, async () => {
+        const res = await patch.mutateAsync({ slug, patch: { name } });
+        if (vault && res.entry.rev) writeLocal(savedRevKey(vault, slug), res.entry.rev);
+        return res;
+      });
+      if (!ok) return false;
+    }
+    return true;
+  }, [vault, writes, api, patch, queryClient]);
+
+  /** The local copy of the open draft page (C9 for new pages): written at every change and every try. */
+  const keepNewCopy = useCallback(() => {
+    const d = draftRef.current;
+    if (!vault || !d) return;
+    const { title, body } = d;
+    if (!title.trim() && !body.trim()) { dropLocal(newPageKeyPrefix(vault) + d.session); return; }
+    const copy: NewPageCopy = {
+      folder: d.folder, title, body, at: Date.now(), win: windowId, mount: d.session, id: d.id,
+      sentBodies: d.sent.bodies, sentNames: d.sent.names,
+    };
+    writeLocal(newPageKeyPrefix(vault) + d.session, JSON.stringify(copy));
+  }, [vault]);
+
+  /**
+   * The one way a draft page gets its file: its title committed, or its body typed under an empty
+   * title (decision 6, `untitled-<date>`). Each try sends the latest title and body under the
+   * draft's own page id, so a create whose answer was lost answers the same page when sent again
+   * (never a second page); offline or a server error retries by itself while the copy on this Mac
+   * holds every word.
+   */
+  const ensurePage = useCallback(() => {
+    const d = draftRef.current;
+    if (!d || d.creating || d.slug) return;
+    if (!d.title.trim() && !d.body.trim()) return;
+    d.creating = true;
+    void writes.run(`create:${d.session}`, async () => {
+      const name = d.title.trim();
+      const body = d.body;
+      noteSent(d.sent, body, name);
+      keepNewCopy();
+      const res = await createPage({ folder: d.folder, name, body, id: d.id });
+      d.folder = res.folder;
+      return res.res;
+    }).then(async (res) => {
+      d.creating = false;
+      if (!res) return;
+      const slug = res.entry.slug;
+      d.slug = slug;
+      const key = vault ? newPageKeyPrefix(vault) + d.session : null;
+      if (draftRef.current === d && res.entry.body !== undefined && d.sent.bodies.includes(res.entry.body)) {
+        // Still on it, and the page holds a body this Mac sent (nobody else wrote it): the page
+        // opens in the same editor mount, whose autosave saves every word the page does not hold
+        // yet; only the name is settled here.
+        if (key) dropLocal(key);
+        setBodySession((b) => ({ key: b.key, slug }));
+        setDraft(null);
+        setSelected(slug);
+        void settleCreated(slug, res.entry, { title: d.title, body: res.entry.body }, d.sent);
+        return;
+      }
+      // He left before the answer, or the page changed on disk since a try: the page's text is
+      // kept and what this Mac holds is added to it (settleNewPage); the copy goes only once the
+      // page holds it, and never while words typed meanwhile are not in it.
+      const held = { title: d.title, body: d.body };
+      const ok = await settleCreated(slug, res.entry, held, d.sent);
+      if (ok && key && d.body === held.body && d.title === held.title) dropLocal(key);
+      if (draftRef.current === d) {
+        // The editor reopens on the page as it is on disk now.
+        setBodySession({ key: 'none', slug: null });
+        setDraft(null);
+        setSelected(slug);
+      }
+    });
+  }, [vault, writes, keepNewCopy, createPage, settleCreated]);
 
   const commitDraftTitle = useCallback((name: string) => {
-    if (!draft || !name.trim() || create.isPending || creatingFromBody.current) return;
-    create.mutate({ folder: draft.folder, name: name.trim() }, {
-      onSuccess: (res) => {
-        if (vault && res.entry.rev) writeLocal(savedRevKey(vault, res.entry.slug), res.entry.rev);
-        setBodySession((b) => ({ key: b.key, slug: res.entry.slug }));
-        setDraft(null);
-        setSelected(res.entry.slug);
-      },
-    });
-  }, [draft, create, vault]);
+    const d = draftRef.current;
+    if (!d) return;
+    d.title = name;
+    keepNewCopy();
+    ensurePage();
+  }, [keepNewCopy, ensurePage]);
 
-  /** Body typed under an empty title (decision 6): the page is made then, as `untitled-<date>`. */
-  const createFromBody = useCallback((body: string) => {
-    // A titled create already out makes the file; the typed body is its first save, not a 2nd page.
-    if (!draft || create.isPending || creatingFromBody.current) return;
-    creatingFromBody.current = true;
-    create.mutate({ folder: draft.folder, name: '', body }, {
-      onSuccess: (res) => {
-        if (vault && res.entry.rev) writeLocal(savedRevKey(vault, res.entry.slug), res.entry.rev);
-        setBodySession((b) => ({ key: b.key, slug: res.entry.slug }));
-        setDraft(null);
-        setSelected(res.entry.slug);
-      },
-      onError: () => { creatingFromBody.current = false; },
-    });
-  }, [draft, create, vault]);
+  /** Every body change while the draft has no file: kept on this Mac, and it makes the page. */
+  const onNewText = useCallback((body: string) => {
+    const d = draftRef.current;
+    if (!d) return;
+    d.body = body;
+    keepNewCopy();
+    if (body.trim()) ensurePage();
+  }, [keepNewCopy, ensurePage]);
 
-  /** The `[[` picker's "New page": made at the root, its slug linked. */
+  // Copies LEFT on this Mac by a draft page whose create never landed (a reload, a crash, the app
+  // closed while offline): the page is made now, with every word kept.
+  useEffect(() => {
+    if (!vault) return;
+    const prefix = newPageKeyPrefix(vault);
+    let keys: string[] = [];
+    try { keys = Object.keys(localStorage).filter((k) => k.startsWith(prefix)); } catch { return; }
+    for (const k of keys) {
+      const copy = parseNewPageCopy(readLocal(k));
+      if (!copy || (!copy.title.trim() && !copy.body.trim())) { dropLocal(k); continue; }
+      if (!leftBehind(copy, { win: windowId, mount: draftRef.current?.session ?? '' })) continue;
+      void writes.run(`restore:${k}`, async () => {
+        const sent = { bodies: copy.sentBodies ?? [], names: copy.sentNames ?? [] };
+        noteSent(sent, copy.body, copy.title.trim());
+        copy.sentBodies = sent.bodies; copy.sentNames = sent.names;
+        writeLocal(k, JSON.stringify({ ...copy, at: Date.now(), win: windowId }));
+        const r = await createPage({ folder: copy.folder, name: copy.title.trim(), body: copy.body, id: copy.id });
+        copy.folder = r.folder;
+        return r.res;
+      }).then(async (res) => {
+        if (res && await settleCreated(res.entry.slug, res.entry, copy, { bodies: copy.sentBodies ?? [], names: copy.sentNames ?? [] })) dropLocal(k);
+      });
+    }
+    // Once per project open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault]);
+
+  /** The `[[` picker's "New page": made at the root, its slug linked; a failure says so. */
   const createLinked = useCallback(async (name: string): Promise<string | null> => {
     try {
       const res = await create.mutateAsync({ folder: '', name });
       if (vault && res.entry.rev) writeLocal(savedRevKey(vault, res.entry.slug), res.entry.rev);
       return res.entry.slug;
-    } catch { return null; }
-  }, [create, vault]);
+    } catch {
+      setNotice(t('knowledge.linkPageFailed'));
+      return null;
+    }
+  }, [create, vault, t]);
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(id);
+  }, [notice]);
 
   /** Everything `[[` can link (S5): pages and features, tasks, boards. */
   const linkTargets = useMemo<LinkTarget[]>(() => [
@@ -226,7 +386,7 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
   if (isError) return <div className="error-state">{t('knowledge.loadFailed')} {error?.message}</div>;
 
   const list = entries ?? [];
-  const query = inSidebar ? chrome.sidebarQuery : ownQuery;
+  const query = inSidebar ? (isActive ? chrome.sidebarQuery : '') : ownQuery;
   const pageOpen = !!(selected || draft);
   const explorer = (
     <KnowledgeExplorer
@@ -256,13 +416,15 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
   };
 
   const editorKey = draft ? bodySession.key : selected && bodySession.slug === selected ? bodySession.key : selected ?? 'none';
-  const statusText = patch.isPending || bodyStatus === 'saving' ? t('knowledge.saving')
-    : bodyStatus === 'offline' ? t('knowledge.notSaved')
+  const statusText = notice ? notice
+    : writes.failing || bodyStatus === 'offline' ? t('knowledge.notSaved')
+    : writes.failed ? t('knowledge.saveFailed')
+    : patch.isPending || create.isPending || bodyStatus === 'saving' ? t('knowledge.saving')
     : bodyStatus === 'too_large' ? t('knowledge.tooLarge')
     : bodyStatus === 'saved' ? t('knowledge.saved') : null;
-  const status = statusText ? <span className="kn-status" role="status" data-testid="knowledge-save-status" data-state={bodyStatus}>{statusText}</span> : null;
+  const status = statusText ? <span className="kn-status" role="status" data-testid="knowledge-save-status" data-state={writes.failing ? 'offline' : bodyStatus}>{statusText}</span> : null;
   const bodyProps = {
-    vault, phone, linkTargets, placeholder: t('knowledge.newHint'), onStatus: setBodyStatus,
+    vault, phone, linkTargets, placeholder: t('knowledge.newHint'), onStatus: setBodyStatus, bannerSlot,
     onWikilink: followWikilink, onOpenLink: openLink, onCreatePage: createLinked,
   };
 
@@ -272,10 +434,11 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
       <PageFrame
         crumb={[draft.folder ? prettyFolder(draft.folder.split('/').pop()!) : t('knowledge.pages'), t('knowledge.untitled')]}
         phone={phone} onBack={() => setDraft(null)} actions={status}>
+        <div ref={setBannerSlot} className="kn-banner-slot" />
         <TitleField key={`draft:${draft.folder}`} value="" placeholder={t('knowledge.untitled')} focusKey={titleFocus}
           onCommit={commitDraftTitle} onCancel={() => setDraft(null)} />
         <div key="body" className="kn-body kn-body--draft">
-          <PageBody key={editorKey} {...bodyProps} slug={null} file={null} onFirstText={createFromBody} />
+          <PageBody key={editorKey} {...bodyProps} slug={null} file={null} onNewText={onNewText} />
         </div>
       </PageFrame>
     );
@@ -314,6 +477,7 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
             <MoreIcon />
           </button>
         </>}>
+        <div ref={setBannerSlot} className="kn-banner-slot" />
         {diagram ? (
           <h1 className="kn-title kn-title--static">{detail.name}</h1>
         ) : (

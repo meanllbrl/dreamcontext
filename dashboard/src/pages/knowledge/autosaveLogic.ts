@@ -106,9 +106,100 @@ export function shouldOfferDraft(
   draft: Draft | null, fileBody: string, me: { win: string; mount: string }, now = Date.now(),
 ): boolean {
   if (!draft || !draftDiffers(draft, fileBody)) return false;
-  if (draft.mount === me.mount) return false;
-  if (draft.win && draft.win !== me.win && now - draft.at < DRAFT_LIVE_MS) return false;
+  return leftBehind(draft, me, now);
+}
+
+/**
+ * A copy kept on this Mac was LEFT behind (nobody is still saving it): not this editor session's
+ * own, and not one another window rewrote less than {@link DRAFT_LIVE_MS} ago.
+ */
+export function leftBehind(
+  copy: { at: number; win?: string; mount?: string }, me: { win: string; mount: string }, now = Date.now(),
+): boolean {
+  if (copy.mount === me.mount) return false;
+  if (copy.win && copy.win !== me.win && now - copy.at < DRAFT_LIVE_MS) return false;
   return true;
+}
+
+/**
+ * A write worth trying again by itself: no answer (offline), a server error, a busy file, a
+ * timeout or a rate limit. Anything else (a refusal, a bad name) will answer the same again.
+ */
+export function isRetryableWrite(err: unknown): boolean {
+  const e = err as { status?: unknown; code?: unknown } | null;
+  if (!e || typeof e.status !== 'number') return true; // fetch threw: no answer at all
+  const s = e.status;
+  return s === 0 || s >= 500 || s === 408 || s === 429 || (s === 409 && e.code === 'busy');
+}
+
+/**
+ * A new page's words while it has no file (C9 for new pages): kept on this Mac at every change
+ * and every create attempt, dropped once the file exists. `mount` is the draft session.
+ */
+export interface NewPageCopy {
+  folder: string; title: string; body: string; at: number; win?: string; mount?: string; id?: string;
+  /** Every body and name a create try sent (settleNewPage). */
+  sentBodies?: string[]; sentNames?: string[];
+}
+
+/**
+ * A create answered (made now, or `existed` from an earlier try whose answer was lost): what is
+ * still owed so the page holds what this Mac holds. The copy on this Mac never writes over the
+ * page on disk (owner, end review r4): `sent` lists every body and name a try sent.
+ * - body: the page's body is one a try sent (nothing else wrote it) → this Mac's body is saved over
+ *   it; the page changed since (someone else wrote) → the page's text is kept byte for byte and the
+ *   held blocks it lacks are appended below it. No word is ever removed.
+ * - name: a title is held, the page still carries a name a try gave it, and the two differ → a
+ *   rename. A name given since (by someone else) is kept.
+ */
+export function settleNewPage(
+  page: { rev?: string; body?: string; name: string },
+  held: { title: string; body: string },
+  sent: { bodies: readonly string[]; names: readonly string[] },
+): { body: { rev: string; baseBody: string; body: string } | null; name: string | null } {
+  let body: { rev: string; baseBody: string; body: string } | null = null;
+  if (page.rev !== undefined && page.body !== undefined && held.body !== page.body) {
+    const next = sent.bodies.includes(page.body) ? held.body : appendMissing(page.body, held.body);
+    if (next !== page.body) body = { rev: page.rev, baseBody: page.body, body: next };
+  }
+  const title = held.title.trim();
+  const ours = sent.names.some((n) => (n.trim() || 'Untitled') === page.name);
+  return { body, name: title && ours && title !== page.name ? title : null };
+}
+
+/** `base` kept as it is; each blank-line block of `extra` it does not hold is added below it. */
+export function appendMissing(base: string, extra: string): string {
+  const have = new Set(base.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean));
+  const add = extra.split(/\n\s*\n/).map((b) => b.trim()).filter((b) => b && !have.has(b));
+  if (!add.length) return base;
+  const head = base.replace(/\s+$/, '');
+  return (head ? head + '\n\n' : '') + add.join('\n\n') + '\n';
+}
+
+/** Adds a body or name a try is about to send (each once). */
+export function noteSent(sent: { bodies: string[]; names: string[] }, body: string, name: string): void {
+  if (!sent.bodies.includes(body)) sent.bodies.push(body);
+  if (!sent.names.includes(name)) sent.names.push(name);
+}
+
+export const newPageKeyPrefix = (vault: string) => `dc.knowledge.newpage.${vault}.`;
+
+export function parseNewPageCopy(raw: string | null): NewPageCopy | null {
+  if (!raw) return null;
+  try {
+    const d = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof d.folder !== 'string' || typeof d.title !== 'string' || typeof d.body !== 'string') return null;
+    const out: NewPageCopy = { folder: d.folder, title: d.title, body: d.body, at: typeof d.at === 'number' ? d.at : 0 };
+    if (typeof d.win === 'string') out.win = d.win;
+    if (typeof d.mount === 'string') out.mount = d.mount;
+    if (typeof d.id === 'string' && /^know_[A-Za-z0-9_-]{8,32}$/.test(d.id)) out.id = d.id;
+    const list = (v: unknown) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? v as string[] : undefined);
+    const sb = list(d.sentBodies); if (sb) out.sentBodies = sb;
+    const sn = list(d.sentNames); if (sn) out.sentNames = sn;
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 /** What the editor tracks about the file it edits. */
