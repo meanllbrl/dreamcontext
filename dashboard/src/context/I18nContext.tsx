@@ -2495,7 +2495,7 @@ const translations: Record<string, Record<string, string>> = {
     'voice.overlay.pressAgain': 'Press again to send',
     'voice.overlay.gotIt': 'Got it',
     'notch.peek.seen': 'Seen',
-    'notch.band.permission': '{name} needs permission',
+    'notch.band.permission': '{name} wants to run',
     'notch.band.question': '{name} has a question',
     'notch.band.finished': '{name} finished',
     'notch.band.closed': '{name} closed',

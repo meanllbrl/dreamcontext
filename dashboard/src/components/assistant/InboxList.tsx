@@ -47,8 +47,9 @@ export const markPostSeen = (p: Pick<AutomationPost, 'vault' | 'slug' | 'newestI
   post('/api/assistant/inbox/seen', { vault: p.vault, slug: p.slug, upToId: p.newestId });
 /**
  * Run a stopped automation again (the notch band's Retry): the same "run now" the automation's
- * page starts, in that automation's own project. True once a job started or was adopted; the
- * route re-checks approval and the sleep lock itself, so a refusal is a plain false.
+ * page starts, in that automation's own project. True once the route queued (or adopted) a job:
+ * that is not proof it ran, the runner still checks approval and the sleep lock, so the caller
+ * never treats true as done. False only when the route itself refused (gone, not the owner's).
  */
 export async function retryAutomation(p: Pick<AutomationPost, 'vault' | 'slug'>): Promise<boolean> {
   try {

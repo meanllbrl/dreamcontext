@@ -289,10 +289,15 @@ function peekShapeOf(el: HTMLElement): PeekShape {
   return el.classList.contains('dc-band') ? 'band' : 'list';
 }
 
-/** The notch window's size for the peek on screen (laid-out box: offset*, no transform skews it). */
+/**
+ * The notch window's size for the peek on screen. The fractional box, rounded UP by
+ * `peekFrameSize`: `offsetWidth` rounds 449.25 down to 449 and the band's last quarter pixel
+ * fell outside the window. The peek's entrance moves it by translateY only, never its size.
+ */
 function peekSize(el: HTMLElement, geo: Geometry | null): { width: number; height: number } {
   const pill = notchFrame(false, geo);
-  return peekFrameSize(peekShapeOf(el), { width: el.offsetWidth, height: el.offsetHeight }, pill);
+  const r = el.getBoundingClientRect();
+  return peekFrameSize(peekShapeOf(el), { width: r.width, height: r.height }, pill);
 }
 
 /**

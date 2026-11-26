@@ -939,13 +939,13 @@ html:has(.dc-notch) #root {
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
 }
-.dc-band__wing--left { grid-column: 1; padding: 0 12px 0 14px; justify-content: flex-start; }
-.dc-band__wing--right { grid-column: 3; padding: 0 9px 0 12px; justify-content: flex-end; gap: 6px; }
+.dc-band__wing--left { grid-column: 1; padding: 0 10px 0 14px; justify-content: flex-start; }
+.dc-band__wing--right { grid-column: 3; padding: 0 9px 0 10px; justify-content: flex-end; }
 .dc-band__title {
   min-width: 0;
   overflow: hidden;

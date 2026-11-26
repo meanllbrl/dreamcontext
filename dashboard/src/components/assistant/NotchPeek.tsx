@@ -153,7 +153,7 @@ const NotchBand = forwardRef<HTMLDivElement, {
   const [busy, setBusy] = useState(false);
   const title = item.kind === 'notice' && item.notice.kind === 'account'
     ? accountLine(item.notice)
-    : band.text ?? t(band.titleKey).replace('{name}', band.name);
+    : band.text ?? t(band.titleKey).replace('{name}', () => band.name);
 
   const open = () => {
     switch (item.kind) {
@@ -175,10 +175,11 @@ const NotchBand = forwardRef<HTMLDivElement, {
     setBusy(true);
     const started = await retryAutomation(item.post);
     setBusy(false);
-    // Started: the new run shows in its thread, this stopped one is read. Refused (not approved,
-    // the sleep lock, gone): its page says why, so the band takes him there instead.
-    if (started) void markPostSeen(item.post);
-    else openAutomation(item.post.vault, item.post.slug);
+    // A 200 only means the job was queued: the runner may still stop it (not approved, the sleep
+    // lock). So the stopped post is NOT marked read here; it stays in the inbox until a new run
+    // of that automation actually posts. A refusal of the route itself (gone, not the owner's)
+    // takes him to the automation's page, which says why.
+    if (!started) openAutomation(item.post.vault, item.post.slug);
     onDone();
   };
   const answer = async (choice: 'allow' | 'deny') => {
