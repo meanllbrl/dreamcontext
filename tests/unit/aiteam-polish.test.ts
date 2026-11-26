@@ -152,8 +152,9 @@ describe('the surfaces wire it (source scan; the behaviour is proven in the brow
   });
   it('the ONE card is the stage\'s strip, never a duplicate in the conversation, and Approve waits for a fresh read', () => {
     // The card lives in "Üyeleri yönet" (and on the member stage's band, lane B), plan-r10 1e.
-    const modal = readFileSync('dashboard/src/components/aiteam/ManageMembersModal.tsx', 'utf8');
-    expect(modal).toMatch(/<TeamApproval agentTitle=\{agent\.title\} pending=\{pending\}/);
+    // The Team window draws it at the top of the member page (plan ai-team-alt-ekranlar, Decision 7).
+    const modal = readFileSync('dashboard/src/components/aiteam/member/MemberPage.tsx', 'utf8');
+    expect(modal).toMatch(/<TeamApproval agentTitle=\{name\} pending=\{pending\}/);
     expect(convo).not.toMatch(/<TeamApproval\b/);
     expect(convo).toMatch(/const blocked = talkBlocked\(pending\)/);
     // The card names the fields a synced or waiting change moved.

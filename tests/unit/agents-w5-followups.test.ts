@@ -177,10 +177,16 @@ describe('New agent on a board presets that board as home', () => {
     // The alias page hands the board on with the create flow only; the modal presets it.
     const page = code(read('dashboard/src/pages/AiTeamPage.tsx'));
     expect(page).toMatch(/agentsFocus\.create && agentsFocus\.whiteboard \? \{ whiteboard: agentsFocus\.whiteboard \} : \{\}/);
+    // The Team window (plan ai-team-alt-ekranlar, Decision 13): the create request's board rides
+    // into the new-member draft and on to create.
     const modal = code(read('dashboard/src/components/aiteam/ManageMembersModal.tsx'));
-    expect(modal).toMatch(/\(\{ start: 'blank' as TeamStarter, \.\.\.\(f\.whiteboard \? \{ whiteboard: f\.whiteboard \} : \{\}\)/);
-    expect(modal).toMatch(/focus\.create \? createOf\(focus\) : null/);
-    expect(modal).toMatch(/whiteboard=\{creating\.whiteboard\}/);
+    expect(modal).toMatch(/newSeed\(focus\.global === true, focus\.whiteboard\)/);
+    expect(modal).toMatch(/whiteboard=\{view\.whiteboard \?\? focus\.whiteboard\}/);
+    const model = code(read('dashboard/src/components/aiteam/teamWindowModel.ts'));
+    expect(model).toMatch(/\.\.\.\(detail\.whiteboard \? \{ whiteboard: detail\.whiteboard \} : \{\}\)/);
+    const newPage = code(read('dashboard/src/components/aiteam/NewMemberPage.tsx'));
+    expect(newPage).toMatch(/whiteboard: whiteboard \?\? ''/);
+    expect(newPage).toMatch(/create\.mutateAsync\(\{ \.\.\.draft, whiteboard: wb \|\| null \}\)/);
   });
 
   it('the dialog starts a new agent on that board, and a plain create stays blank', async () => {
