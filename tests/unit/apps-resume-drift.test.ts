@@ -15,8 +15,9 @@ const GUARDED: Record<string, RegExp> = {
   'src/lib/automations/runner.ts': /assertNotAppChat/,
   'src/server/telegram/room-agent.ts': /appChatRefusal/,
 };
-/** Their ids are tool threads, or the flag is another program's. */
+/** Their ids are tool threads, the flag is another program's, or (claude-launch) the file only names it to refuse it. */
 const NOT_A_CLAUDE_RESUME = new Set([
+  'src/lib/claude-launch.ts',
   'src/server/orphan-chats.ts', 'src/cli/commands/tasks.ts', 'src/cli/commands/brain.ts', 'src/cli/commands/t3-chat.ts', 'src/lib/task-objection.ts',
   'src/lib/t3-bridge/spawn.ts', 'src/lib/t3-bridge/headless-envelope.ts',
 ]);

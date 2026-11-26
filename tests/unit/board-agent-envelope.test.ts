@@ -51,10 +51,10 @@ import type { AutomationManifest } from '../../src/lib/automations/types.js';
 
 // The spawn takes the direct path when a `claude` is installed; a CI runner has none, and the
 // `$SHELL -ilc` fallback would put its own words at the head of the argv these tests read.
-vi.mock('../../src/lib/claude-path.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/lib/claude-path.js')>()),
-  findClaudeBin: () => '/fake/bin/claude',
-}));
+import { claudeArgs } from '../helpers/launch-argv.js';
+
+vi.mock('../../src/lib/claude-launch.js', async (importOriginal) =>
+  (await import('../helpers/launch-argv.js')).pinClaudeBin(await importOriginal(), '/fake/bin/claude'));
 
 
 let projectRoot: string;
@@ -98,8 +98,9 @@ function promptOf(call: { args: string[] }): string {
 }
 
 /** The argv with the prompt blanked, for exact comparisons. */
-function shape(args: readonly string[]): string[] {
-  const out = [...args];
+/** A spawn's argv without the launcher's --settings pair (a pure builder's: `launched` false), its prompt masked. */
+function shape(args: readonly string[], launched = true): string[] {
+  const out = launched ? claudeArgs(args) : [...args];
   const i = out.indexOf('-p');
   if (i >= 0) out[i + 1] = '<prompt>';
   return out;
@@ -291,7 +292,7 @@ describe('boardScopeArgs: the pinned scoped envelope', () => {
     const scope = ['--permission-mode', 'dontAsk', '--setting-sources', 'project'];
     expect(buildClaudeArgs(m, 'P', scope)).toEqual(['-p', 'P', ...scope, '--output-format', 'json']);
     expect(buildContinueArgs(m, 'S', scope).slice(0, 2)).toEqual(['--resume', 'S']);
-    expect(shape(buildContinueArgs(m, 'S', scope))).toEqual(['--resume', 'S', '-p', '<prompt>', ...scope, '--output-format', 'json']);
+    expect(shape(buildContinueArgs(m, 'S', scope), false)).toEqual(['--resume', 'S', '-p', '<prompt>', ...scope, '--output-format', 'json']);
     expect(buildResumeArgs(m, 'S', 'P', scope)).toEqual(['--resume', 'S', '-p', 'P', ...scope, '--output-format', 'json']);
     // Unscoped: exactly what it always was.
     expect(buildClaudeArgs(m, 'P')).toEqual(['-p', 'P', '--permission-mode', 'bypassPermissions', '--output-format', 'json']);

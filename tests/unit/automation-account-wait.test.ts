@@ -26,10 +26,8 @@ import { FakeTelegram } from '../helpers/fake-telegram.js';
 import { buildRoutineForward, waitWhen, type ForwardInput } from '../../src/lib/telegram/member-forward.js';
 import { scopeOfContextRoot, writeBinding } from '../../src/lib/telegram/config.js';
 
-vi.mock('../../src/lib/claude-path.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/lib/claude-path.js')>()),
-  findClaudeBin: () => '/fake/bin/claude',
-}));
+vi.mock('../../src/lib/claude-launch.js', async (importOriginal) =>
+  (await import('../helpers/launch-argv.js')).pinClaudeBin(await importOriginal(), '/fake/bin/claude'));
 
 const NOW = new Date('2026-11-15T16:34:00.000Z');
 const T = NOW.getTime();

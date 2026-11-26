@@ -5,7 +5,7 @@ import {
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, win32 } from 'node:path';
 import { claudeBinDirs, ensureClaudeOnShellPath, claudePathExportLine } from './claude-path.js';
-import { SHARE_EDGE_DENY } from './claude-settings.js';
+import { FLAG_EXTRA_DENY, SHARE_EDGE_DENY } from './claude-settings.js';
 import { win32AbsolutePathDirs } from './proc.js';
 import { findTool } from './tool-finder.js';
 
@@ -95,13 +95,13 @@ export function launchSettingsDir(home: string = homedir()): string {
   return join(home, '.dreamcontext', 'claude-launch');
 }
 
-/** The deny entries merged beside the caller's own (order kept, dedup). Never replaces. */
+/** The deny entries (SHARE_EDGE_DENY + FLAG_EXTRA_DENY) merged beside the caller's own (order kept, dedup). Never replaces. */
 export function withShareEdgeDeny(settings: Record<string, unknown> | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = { ...(settings ?? {}) };
   const perms = out.permissions && typeof out.permissions === 'object' && !Array.isArray(out.permissions)
     ? { ...(out.permissions as Record<string, unknown>) } : {};
   const deny = Array.isArray(perms.deny) ? (perms.deny as unknown[]).filter((d): d is string => typeof d === 'string') : [];
-  for (const d of SHARE_EDGE_DENY) if (!deny.includes(d)) deny.push(d);
+  for (const d of [...SHARE_EDGE_DENY, ...FLAG_EXTRA_DENY]) if (!deny.includes(d)) deny.push(d);
   perms.deny = deny;
   out.permissions = perms;
   return out;

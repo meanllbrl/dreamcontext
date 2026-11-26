@@ -77,7 +77,7 @@ import { clearSessionEdits, recordSessionEdit } from '../../lib/session-edits.js
 import { forgetSessionFacts, readSessionFactsAsync } from '../../lib/session-facts.js';
 import { tabSessionEnv } from '../../lib/session-origin.js';
 import { claudeAwarePath } from '../../lib/claude-path.js';
-import { claudeCommand, settingsByEnvRef } from '../../lib/claude-launch.js';
+import { claudeCommand, settingsByEnvRef, shellWord } from '../../lib/claude-launch.js';
 import { killPortable } from '../../lib/proc.js';
 import { claudeAuthWatcher } from '../../lib/claude-auth-watch.js';
 import { claudeAuthStatus } from '../../lib/claude-auth.js';
@@ -3161,7 +3161,7 @@ export function startChatSession(
   // POSIX: the launcher's `word` file (`claude`, resolved by the login shell's PATH) and its argv,
   // the settings path by env reference like the stores (HOME's text never enters the script).
   const launchRef = claudeCmd ? settingsByEnvRef(claudeCmd) : { argv: [], env: {} };
-  const script = bridgeScript ?? `exec ${[claudeCmd!.file, ...launchRef.argv].map((a) => `"${a}"`).join(' ')}`;
+  const script = bridgeScript ?? `exec ${shellWord(claudeCmd!.file)} ${launchRef.argv.map((a) => `"${a}"`).join(' ')}`;
   // Does this process run Bypass? Read from what it is actually launched with (the bridge's
   // mode, whose `bypassPermissions` is Codex/Antigravity full access, or Claude's own
   // `--permission-mode` value), never from the pane's flag: an app, an agent level or an

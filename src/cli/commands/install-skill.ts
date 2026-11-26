@@ -34,7 +34,7 @@ import {
 } from '../../lib/manifest.js';
 import { readSetupConfig } from '../../lib/setup-config.js';
 import { migrateThenStampSetupVersion } from '../../lib/migrate-and-stamp.js';
-import { applyClaudeAutoMemory } from '../../lib/claude-settings.js';
+import { applyClaudeAutoMemory, holdsShareEdgeDeny, mergeShareEdgeDeny, mergeShareEdgeDenyFile, userClaudeSettingsPath } from '../../lib/claude-settings.js';
 import { syncPeerAgents } from '../../lib/peer-agent-gen.js';
 import { syncPatternShims } from '../../lib/patterns.js';
 
@@ -285,9 +285,9 @@ function writeCodexHooks(file: string, specs: readonly { event: string; name: st
   return { file, changed: true };
 }
 
-export function ensureClaudeHooks(projectRoot: string): { added: string[]; updated: string[]; migrated: boolean } {
+export function ensureClaudeHooks(projectRoot: string): { added: string[]; updated: string[]; migrated: boolean; denyAdded: boolean } {
   const settingsPath = join(projectRoot, '.claude', 'settings.json');
-  const result = { added: [] as string[], updated: [] as string[], migrated: false };
+  const result = { added: [] as string[], updated: [] as string[], migrated: false, denyAdded: false };
 
   let settings: SettingsJson = {};
   if (existsSync(settingsPath)) {
@@ -401,6 +401,14 @@ export function ensureClaudeHooks(projectRoot: string): { added: string[]; updat
   // loaded into a session. Claude Code reads `claudeMdExcludes` (picomatch on absolute paths).
   const excludes = Array.isArray(settings.claudeMdExcludes) ? (settings.claudeMdExcludes as unknown[]).filter((e): e is string => typeof e === 'string') : [];
   if (!excludes.includes(APP_DATA_CLAUDE_MD_EXCLUDE)) settings.claudeMdExcludes = [...excludes, APP_DATA_CLAUDE_MD_EXCLUDE];
+
+  // Plan tahta-uyku-kopya D12: the owner's own sessions in this vault cannot reach the share-edge
+  // key (Cloudflare) or edit the launcher's settings files. Added beside his own entries, never
+  // replacing them.
+  if (!holdsShareEdgeDeny(settings)) {
+    settings = mergeShareEdgeDeny(settings as Record<string, unknown>) as SettingsJson;
+    result.denyAdded = true;
+  }
 
   mkdirSync(join(projectRoot, '.claude'), { recursive: true });
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf-8');
@@ -876,6 +884,12 @@ export async function installCoreForPlatform(
     }
     if (hookResult.added.length === 0 && hookResult.updated.length === 0 && !hookResult.migrated) {
       notes.push(platformPrefixed(platform, chalk.dim('Hooks already present — skipped')));
+    }
+    // The user settings cover his own sessions in any folder (plan tahta-uyku-kopya D12). A file
+    // that does not parse is left as it is and named; connecting a share copy then refuses.
+    const userDeny = mergeShareEdgeDenyFile(userClaudeSettingsPath());
+    if (userDeny === 'unparseable' || userDeny === 'unwritable') {
+      notes.push(platformPrefixed(platform, `${chalk.yellow('!')} ${chalk.dim(`${userClaudeSettingsPath()} could not be ${userDeny === 'unparseable' ? 'read' : 'written'}: the share-copy deny rules are not in it`)}`));
     }
 
     // dreamcontext owns project memory: disable Claude's native auto-memory unless

@@ -1,6 +1,9 @@
 // Windows claude resolution — pure: path.win32 + injected exists/listDir, so it runs on any host.
 import { describe, it, expect } from 'vitest';
-import { resolveWin32ClaudeBin, whichOnPathWin32, win32ClaudeFallback } from '../../src/lib/claude-path.js';
+import { whichOnPathWin32 } from '../../src/lib/claude-path.js';
+import { launchInternals } from '../../src/lib/claude-launch.js';
+
+const { resolveWin32ClaudeBin, win32ClaudeFallback } = launchInternals;
 
 const HOME = 'C:\\Users\\me';
 const ENV = { LOCALAPPDATA: `${HOME}\\AppData\\Local`, APPDATA: `${HOME}\\AppData\\Roaming` };

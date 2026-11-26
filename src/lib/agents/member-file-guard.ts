@@ -337,13 +337,17 @@ function realish(p: string): string {
   return slashes(resolve(p));
 }
 
-/** Is `abs` inside the grant store, or the approval registry itself? Both spellings count: the
- *  path as written and its real path. */
+/** The owner's folders no agent writes: the grant store, the Cloudflare key of shared board copies
+ *  (`share-edge`) and the launcher's settings files (`claude-launch`), plan tahta-uyku-kopya D12. */
+const OWNER_STORE_DIRS = ['grants', 'share-edge', 'claude-launch'];
+
+/** Is `abs` inside one of the owner's store folders, or the approval registry itself? Both
+ *  spellings count: the path as written and its real path. */
 export function isOwnerStorePath(abs: string, home: string = homedir()): boolean {
   const base = (h: string) => `${slashes(h).replace(/\/+$/, '')}/.dreamcontext`;
   const hit = (p: string, h: string): boolean => {
     const b = base(h);
-    return p === `${b}/grants` || p.startsWith(`${b}/grants/`) || p === `${b}/automations.json`;
+    return OWNER_STORE_DIRS.some((d) => p === `${b}/${d}` || p.startsWith(`${b}/${d}/`)) || p === `${b}/automations.json`;
   };
   const written = slashes(resolve(abs));
   if (hit(written, home)) return true;
@@ -373,6 +377,10 @@ export function ownerStoreWriteTarget(
 
 /** The refusal the hook gives for a write to the owner's stores: why, and what to do instead. */
 export function ownerStoreRefusal(file: string): string {
+  if (/\/\.dreamcontext\/share-edge(\/|$)/.test(slashes(file))) return shareEdgeRefusal();
+  if (/\/\.dreamcontext\/claude-launch(\/|$)/.test(slashes(file))) {
+    return `Blocked: ${file} is one of the settings files dreamcontext starts Claude with (they hold the deny rules that keep the owner's keys closed). Agents never edit them.`;
+  }
   return [
     `Blocked: ${file} is the owner's permission store on this Mac (what may run without asking, and which AI Team member is approved).`,
     'Agents never write it: a session that could would allow itself.',
@@ -387,5 +395,34 @@ export function memberFileRefusal(file: string): string {
     'Super Agent: `dreamcontext super team amend <member> --why "<the mistake>" --prompt-file <file>` (also --soul-file, --routine <slug> --job-file): the member stays approved and the owner can undo it.',
     'Any other session: tell the Super Agent what is wrong, or ask the owner to edit it on the AI Team page.',
     'Name, team and place in the tree stay free: `dreamcontext agents edit <slug> --title|--team|--reports-to|--photo <image file>`. On/off: `dreamcontext automations enable|disable <slug>`.',
+  ].join(' ');
+}
+
+/**
+ * Plan tahta-uyku-kopya D12: a call that names the share-edge store, read or write. A shell
+ * command naming `share-edge` anywhere is refused (the same reach as the `Bash(*share-edge*)` deny
+ * rule, so a hookless session and a hooked one refuse the same commands); a file tool's path is
+ * refused when it lies under `.dreamcontext/share-edge`. Returns what was named, or null.
+ */
+export function shareEdgeTarget(toolName: string, toolInput: Record<string, unknown>): string | null {
+  if (toolName === 'Bash') {
+    const command = typeof toolInput.command === 'string' ? toolInput.command : '';
+    return /share-edge/i.test(command) ? command.slice(0, 200) : null;
+  }
+  for (const key of ['file_path', 'notebook_path', 'path', 'pattern', 'glob']) {
+    const v = toolInput[key];
+    if (typeof v === 'string' && SHARE_EDGE_PATH.test(slashes(v))) return v;
+  }
+  return null;
+}
+
+const SHARE_EDGE_PATH = /(?:\.dreamcontext|dreamc~\d)\/+share-edge(?:\/|$|\*)/i;
+
+/** The refusal for {@link shareEdgeTarget}: why, and what to do instead. */
+export function shareEdgeRefusal(): string {
+  return [
+    "Blocked: ~/.dreamcontext/share-edge/ holds the owner's Cloudflare key for shared board copies.",
+    'No agent reads or writes it, and no shell command may name it (a search included).',
+    'To search the code for this feature, look for SHARE_EDGE or edge-copy; for the copy state, run `dreamcontext shares edge status`.',
   ].join(' ');
 }

@@ -101,7 +101,7 @@ describe('a Codex chat pane', () => {
     expect(codex).not.toContain('--permission-prompt-tool');
     expect(codex).not.toMatch(/exec claude/);
     const claude = scriptOf(open().s);
-    expect(claude.startsWith('exec claude "-p"')).toBe(true);
+    expect(claude.startsWith('exec claude "--settings" "$DREAMCONTEXT_LAUNCH_SETTINGS" "-p"'), claude.slice(0, 80)).toBe(true);
   });
 
   it('gets its Eco seed (tab-<pane>.json) and its tab env, like a pinned Claude pane', () => {

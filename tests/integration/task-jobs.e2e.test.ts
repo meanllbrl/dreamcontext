@@ -38,6 +38,7 @@ import { setGlobalGitHubLogin } from '../../src/lib/git-sync/auth-store.js';
 import { updateSetupConfig } from '../../src/lib/setup-config.js';
 import { setLinkedRepoPath } from '../../src/lib/linked-repos.js';
 import { parseStatusHistory } from '../../src/lib/task-history.js';
+import { claudeArgs } from '../helpers/launch-argv.js';
 
 const CLI = join(__dirname, '..', '..', 'dist', 'index.js');
 const ORIGINAL_HOME = process.env.HOME;
@@ -375,7 +376,7 @@ describe('AC-C1-5 + AC-C1-12: a code task in its worktree, a question, the answe
     await until('delivered', () => task('ask').status === 'in_review', 40_000);
     const [first, second] = calls(m1).filter((c) => c.taskId === 'task_ask');
     const sid = first.argv[first.argv.indexOf('--session-id') + 1];
-    expect(second.argv.slice(0, 2)).toEqual(['--resume', sid]);
+    expect(claudeArgs(second.argv).slice(0, 2)).toEqual(['--resume', sid]);
     expect(second.cwd).toBe(first.cwd);
     expect(second.argv[second.argv.indexOf('--permission-mode') + 1]).toBe('auto');
     expect(second.argv[second.argv.indexOf('-p') + 1]).toContain('The SSO one.');

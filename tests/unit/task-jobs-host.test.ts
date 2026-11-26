@@ -28,6 +28,7 @@ import { removeAgent } from '../../src/lib/agents/store.js';
 import { revokeApproval } from '../../src/lib/automations/registry.js';
 import { getRunTarget } from '../../src/lib/automations/store.js';
 import { sandboxDirFor, setSwitchPolicy, upsertClaudeAccount } from '../../src/lib/claude-accounts.js';
+import { claudeArgs } from '../helpers/launch-argv.js';
 
 let f: Fixture;
 const T0 = new Date('2026-10-25T09:00:00.000Z');
@@ -183,7 +184,7 @@ describe('the reviewer loop (C1-12, AC-C1-2, AC-C1-8)', () => {
     startDueTaskJobs(f.contextRoot, h.deps);
     await h.runHosts([delivers(), reviews('fail', ['AC 1: the login still 500s']), delivers('Fixed the 500.'), reviews('pass')]);
     const doerSession = argAfter(h.calls[0].args, '--session-id');
-    expect(h.calls[2].args.slice(0, 2)).toEqual(['--resume', doerSession]);
+    expect(claudeArgs(h.calls[2].args).slice(0, 2)).toEqual(['--resume', doerSession]);
     expect(argAfter(h.calls[2].args, '-p')).toContain('AC 1: the login still 500s');
     const hist = parseStatusHistory(taskText(f, 'fix'));
     // The pass leaves its own line by the reviewer, on the status the task already has (Wave 1 lane G).
@@ -291,7 +292,7 @@ describe('outcome → state (C1-5, AC-C1-4)', () => {
     expect(listInboxRows(f.projectRoot, f.home).filter((r) => r.kind === 'task-stalled')).toHaveLength(1);
     expect(continueTaskAction(f.contextRoot, 'fix', h.deps)).toEqual({ ok: true });
     await h.runHosts([delivers()]);
-    expect(h.calls[1].args.slice(0, 2)).toEqual(['--resume', argAfter(h.calls[0].args, '--session-id')]);
+    expect(claudeArgs(h.calls[1].args).slice(0, 2)).toEqual(['--resume', argAfter(h.calls[0].args, '--session-id')]);
     expect(taskData(f, 'fix').agent_state).toBe('delivered');
   });
 });
@@ -349,7 +350,7 @@ describe('the level envelopes (M4, AC-C1-6)', () => {
     startDueTaskJobs(f.contextRoot, h.deps);
     await h.runHosts([{ result: "You've hit your session limit · resets 2pm (Europe/Istanbul)", num_turns: 1 }, delivers()]);
     expect(h.calls).toHaveLength(2);
-    expect(h.calls[1].args[0]).toBe('--resume');
+    expect(claudeArgs(h.calls[1].args)[0]).toBe('--resume');
     expect(argAfter(h.calls[1].args, '--permission-mode')).toBe('bypassPermissions');
     expect(h.calls[1].cwd).toBe(h.calls[0].cwd);
   });
@@ -482,7 +483,7 @@ describe('the session gate (C1-14, AC-C1-12)', () => {
     expect(spawn.calls).toHaveLength(0);
     startDueTaskJobs(f.contextRoot, h.deps);
     await h.runHosts([delivers()]);
-    expect(h.calls[1].args.slice(0, 2)).toEqual(['--resume', sid]);
+    expect(claudeArgs(h.calls[1].args).slice(0, 2)).toEqual(['--resume', sid]);
     expect(argAfter(h.calls[1].args, '-p')).toContain('The SSO one.');
     expect(taskData(f, 'fix').status).toBe('in_review');
   });
@@ -785,7 +786,7 @@ describe('end review r2 fixes (C1)', () => {
     await h.runHosts([delivers('Fixed the 500.')]);
     // The run after Continue is the doer's resumed session, carrying the findings (then the round-2 review runs).
     const rework = h.calls[2];
-    expect(rework.args.slice(0, 2)).toEqual(['--resume', argAfter(h.calls[0].args, '--session-id')]);
+    expect(claudeArgs(rework.args).slice(0, 2)).toEqual(['--resume', argAfter(h.calls[0].args, '--session-id')]);
     expect(argAfter(rework.args, '-p')).toContain('AC 1: the 500 is still there');
   });
 

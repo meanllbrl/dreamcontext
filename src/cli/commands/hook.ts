@@ -68,7 +68,7 @@ import { briefingFormForAgent, generateSnapshot, generateSubagentBriefing } from
 import { listStaleRecs } from '../../lib/marketing/snapshot.js';
 import { isMarketingEnvPath } from '../../lib/marketing/path-guards.js';
 import { codexProjectOptedIn } from '../../lib/t3-bridge/codex-user-gate.js';
-import { memberFileRefusal, memberFileWriteTarget, ownerStoreRefusal, ownerStoreWriteTarget, shellWriteTarget } from '../../lib/agents/member-file-guard.js';
+import { memberFileRefusal, memberFileWriteTarget, ownerStoreRefusal, ownerStoreWriteTarget, shareEdgeRefusal, shareEdgeTarget, shellWriteTarget } from '../../lib/agents/member-file-guard.js';
 import { shellWipeRefusal } from '../../lib/shell-wipe-guard.js';
 import { cwdInRoots, realProcSys, whoAmI, type ProcSys } from '../../lib/grants/binding.js';
 import { match } from '../../lib/grants/match.js';
@@ -3469,7 +3469,8 @@ export function registerHookCommand(program: Command): void {
       if (hookTool() === 'codex') {
         const calls = codexToolCallsAsClaude(toolName, toolInput);
         const at = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
-        const pick = calls.find((c) => isMarketingEnvPath(typeof c.toolInput.file_path === 'string' ? c.toolInput.file_path : ''))
+        const pick = calls.find((c) => shareEdgeTarget(c.toolName, c.toolInput))
+          ?? calls.find((c) => isMarketingEnvPath(typeof c.toolInput.file_path === 'string' ? c.toolInput.file_path : ''))
           ?? calls.find((c) => memberFileWriteTarget(c.toolName, c.toolInput, at))
           ?? calls.find((c) => ownerStoreWriteTarget(c.toolName, c.toolInput, at))
           ?? calls[0]!;
@@ -3573,6 +3574,14 @@ export function registerHookCommand(program: Command): void {
         console.log(JSON.stringify({
           hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: memberFileRefusal(memberFile) },
         }));
+        return;
+      }
+
+      // Gate 1s (plan tahta-uyku-kopya D12): the Cloudflare key of shared board copies. Read or
+      // write, any format, before the grant gate: no grant opens it, and the owner never needs an
+      // agent to touch it (the CLI and the app read it themselves).
+      if (shareEdgeTarget(toolName, toolInput)) {
+        deny(shareEdgeRefusal());
         return;
       }
 

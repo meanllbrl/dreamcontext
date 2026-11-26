@@ -106,7 +106,7 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
   },
   {
     file: 'src/lib/automations/verdict.ts', within: 'spawnCodexResume', kinds: ['not-claude'],
-    builder: 'src/lib/automations/verdict.ts#codexRunArgs',
+    builder: 'src/lib/t3-bridge/headless-envelope.ts#codexRunArgs',
     observation: { noScreen: 'Codex or Antigravity, never Claude' },
     base: ['src/lib/automations/verdict.ts#spawnCodexResume'],
   },

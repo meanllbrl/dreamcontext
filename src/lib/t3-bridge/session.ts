@@ -62,7 +62,7 @@ import { isInstanceTool, type InstanceTool } from '../instance-accounts.js';
 import { ToWire, type WireFrame } from './to-wire.js';
 import { wordsWithContext } from './context.js';
 import type { AcpMcpServer } from './launch.js';
-import { claudeCommand, SpawnGuardError } from '../claude-launch.js';
+import { claudeCommand, shellWord, SpawnGuardError } from '../claude-launch.js';
 import type { ClaudeKit } from './claude-kit.js';
 import type { ClaudeAgentSdkQueryRunner } from '@t3tools/server/orchestration-v2/Adapters/ClaudeAdapterV2';
 
@@ -193,13 +193,13 @@ export function unattendedRefusalFrame(tool: string, input: unknown, message: st
 /**
  * The launch arguments of a Claude engine pane: the caller's own, plus the launcher's `flag`
  * settings file (`--settings <path>`, plan D12). Refuses when the caller already passes
- * `--settings`, so the session has exactly one settings value. The path is shell-safe by
- * construction (the launcher checks it), so plain concatenation tokenizes back to one word.
+ * `--settings`, so the session has exactly one settings value. The path is single-quoted
+ * ({@link shellWord}): T3's `parseCliArgs` reads it back as one word even under a HOME with a space.
  */
 export function claudeBridgeLaunchArgs(existing?: string, home?: string): string {
   if (existing && /(^|\s)--settings(\s|=|$)/.test(existing)) throw new SpawnGuardError('flag', 'a Claude pane already carries --settings');
   const cmd = claudeCommand('flag', [], { bin: 'word', ...(home ? { home } : {}) });
-  const settings = `--settings ${cmd.settingsPath}`;
+  const settings = `--settings ${shellWord(cmd.settingsPath!)}`;
   return existing && existing.trim() ? `${existing.trim()} ${settings}` : settings;
 }
 
