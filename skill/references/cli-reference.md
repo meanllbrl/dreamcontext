@@ -292,6 +292,17 @@ Who does the work: `_dream_context/agents/<slug>.md` (title, prompt, model, effo
 
 `doctor` adds an **Agents split** check: automation files still in the old format (they work as before; `update` splits them), a conflicting `agents/<slug>.md`, unreadable files, a stray `## Prompt`/`## Pattern` in a split automation (ignored), and skipped symlinks. All advisory. The split itself is migration `0.31.0`, step `split-automation-agents`.
 
+### Browsers — each member's and the project's own (see [integrations.md](integrations.md))
+
+`<who>` is a member slug or `--project`; `--project-root <path>` defaults to the current project. Profiles live under `~/.dreamcontext/browsers` on this Mac only.
+
+| Command | Description |
+|---|---|
+| `browser list` | Every browser profile on this Mac: whose, its project, on or off, its size and the Chrome pid holding it. Free inside an agent session. |
+| `browser on <who>` | Give a member (or the project) the built-in headless browser where the project has no Playwright server of its own. Refused inside an agent session: it prints the `run` card to send instead. |
+| `browser off <who>` | Remove the profile with every login in it, and its switch. Refused inside an agent session and while a live Chrome holds the profile (named). |
+| `browser login <who> <url>` | Open a real Chrome window on that profile at an `http(s)` URL for the owner to log in; closes a headless Chrome of the same profile first, turns the browser on, and returns when the last page closes. Refused inside an agent session (send its `run` card). |
+
 ---
 
 ## Apps (dreamcontext Apps — the `/apps` skill)
