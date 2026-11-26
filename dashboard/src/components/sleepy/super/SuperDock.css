@@ -20,6 +20,10 @@
    Team's composer); scripts/verify/super-dock.mjs measures both boxes, so a page that grows its
    control fails there, not silently. */
 .super-dock[data-lift='team'] { --super-dock-lift: calc(var(--space-28) + var(--space-4)); }
+/* A ready whiteboard: the pill rises clear of the board's writing field by the field's measured
+   box (AgentSurface sets --super-dock-board-lift from superPageBridge's field box); the window is
+   fixed on its own and keeps --super-dock-lift 0. */
+.super-dock[data-lift='board'] { bottom: calc(var(--space-5) + var(--dc-bottom-strip, 0px) + var(--super-dock-board-lift, 0px)); }
 
 /* The pill: the stage's Others pill at its own size, the dreamcontext logo where Others has its sheets
    (the same mark and name as the Super header, owner 2026-10-25). */

@@ -5,42 +5,41 @@
  * overridden in two places: its leading trigger picks Quick or Super, and in Quick its model
  * trigger is the quick edit's own model pick. Every element selected on the canvas drops a chip
  * into the words (an About ref, coloured by its order); the canvas frames and numbers it in the
- * same colour. Progress shows on the board (the dashed outline), never as a line in the box.
+ * same colour.
  *
- * Two deliveries (task tahta-hizli-duzenle): Quick sends the message to the board's quick edit,
- * a server job that draws in a few seconds with one click back; Super hands it to this project's
- * Super chat. A message written while one runs waits in the box's own queue (the Chat's rows).
+ * Two deliveries (task tahtada-ajanla-calisma): Quick opens a small chat card at the spot it was
+ * sent (BoardChats.tsx), pinned there until its tick; Super hands the message to this project's
+ * Super chat and opens the Super's own window. The box is never busy: the board's runner
+ * (useBoardChatRunner.ts) holds the one-message slot, and a message written while one runs waits
+ * in the box's own queue row.
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { msgRef } from '../../lib/superTypes';
-import {
-  openSuperFromPage, publishFieldMounted, sendFromPage, startTrack, useSuperPresence, workGoing,
-  type SuperPageRefusal, type WorkTrack,
-} from '../../lib/superPageBridge';
+import { publishFieldBox, useSuperPresence } from '../../lib/superPageBridge';
 import type { SelectionRef } from './agentDrop';
-import { composeFieldMessage, fieldLayout, selectionSendable, settleSave, type CanvasBox, type SaveKind } from './superFieldLogic';
+import { composeFieldMessage, fieldLayout, selectionSendable, type CanvasBox } from './superFieldLogic';
 import {
-  QUICK_SCOPE_MAX, addedIds, areaOf, effectiveMode, lineOfJob, quickReady, readFieldMode, readQuickModel, startRefusalKey, undoRefusalKey, writeFieldMode,
-  writeQuickModel, type FieldMode, type QuickJobView, type QuickLine, type QuickModel, type QuickScope, type QuickTool, type Region,
+  effectiveMode, quickReady, readFieldMode, readQuickModel, writeFieldMode,
+  writeQuickModel, type FieldMode, type QuickModel, type QuickTool, type Region,
 } from './quickEditLogic';
 import { ModelChip } from '../settings/window/ModelChip';
 import { useAgentTools } from '../../hooks/useAgentCapabilities';
-import { useQuickEdit } from '../../hooks/useQuickEdit';
 import type { WhiteboardCanvasApi, ChipMark } from './WhiteboardCanvas';
-import { insertRef, nextAttachmentId, readScratch, subscribeScratch, type Attachment } from '../sleepy/chat/composerScratch';
+import { insertRef, nextAttachmentId, readScratch, subscribeScratch } from '../sleepy/chat/composerScratch';
 import type { ComposerHost, ComposerHostModel } from '../sleepy/chat/composerHost';
 import { Composer } from '../sleepy/chat/Composer';
 import { QueuedRow } from '../sleepy/chat/QueuedMessages';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
-import { boardAttachConv, fieldAttachments, quickAttachmentPaths } from './boardAttachments';
+import { boardAttachConv, fieldAttachments } from './boardAttachments';
 import { chipFor, chipOrder, chippedIds, elementRefText, newlySelected, slotOf, type ChipElement } from './boardComposerLogic';
+import { itemBlocked } from './boardChatsLogic';
+import type { BoardChatRunner } from './useBoardChatRunner';
 import '../sleepy/chat/composer.css';
 import '../sleepy/chat/cards.css';
 import './BoardSuperField.css';
 
-/** The marks hold this long after the work last read as going (a turn ending, a child starting). */
-const WORK_HYSTERESIS_MS = 3000;
+export type { FieldWork } from './useBoardChatRunner';
+
 /** The gap kept between the field's top and Excalidraw's "Scroll back to content" button. */
 const SCROLL_BACK_GAP_PX = 8;
 /** After a send, the chips the composer takes off are not the owner unselecting their elements. */
@@ -49,59 +48,32 @@ const SENT_QUIET_MS = 600;
 /** The empty board's start buttons: words and a mode put in the box (`n` changes per press). */
 export interface FieldSeed { n: number; mode: FieldMode; text: string }
 
-export interface FieldWork {
-  box: [number, number, number, number];
-}
-
-/** What a quick edit asked, kept so "Ask Super" can send the same words and area. */
-interface LastAsk { message: string; area: Region | null; sel: SelectionRef | null }
-
-/** One message held while a run works: everything it needs is read when it was written (the
- *  selection in every mode: a quick edit's "Ask Super" sends the same selection tail). */
-interface Held { id: number; text: string; mode: FieldMode; area: Region | null; sel: SelectionRef | null; scope: QuickScope | null; atts: Attachment[]; box: Region | null }
-
 const storage = (): Storage | null => { try { return window.localStorage; } catch { return null; } };
 
 /** Shown in a queued row: each element block as its label, the words as written. */
 const heldDisplay = (text: string): string => text.replace(/\[Board element [^\]]*?: [^"\]]*"([^"]*)"\]\s*/g, '[$1] ').trim();
 
-export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork, canvas, region, onClearRegion, canvasApi, onQuickBox, onChipMarks, seed }: {
+export function BoardSuperField({ bus, board, selection, canvas, region, canvasApi, onChipMarks, seed, runner }: {
   bus: EventTarget;
   /** The canvas's measured box (the page measures it once for its controls and this field). */
   canvas: CanvasBox | null;
   board: string;
   /** The canvas's live selection (null: nothing selected). */
   selection: SelectionRef | null;
-  saveKind: SaveKind;
-  flush: () => void;
-  /** The area to outline while this field's message is being worked on (null: none). */
-  onWork: (work: FieldWork | null) => void;
   /** The empty region the owner dragged out (null: none). */
   region: Region | null;
-  onClearRegion: () => void;
   /** The canvas's handle: the quick edit's scope, applying its result, selecting what it added. */
   canvasApi: () => WhiteboardCanvasApi | null;
-  /** The box a quick edit is drawing in (it glows), or null. */
-  onQuickBox: (box: Region | null) => void;
   /** The element chips in the box, for the canvas to frame and number in their colours. */
   onChipMarks: (marks: ChipMark[]) => void;
   /** Words and a mode the page puts in the box (the empty board's "Draw a flow", "Ask Super"). */
   seed?: FieldSeed | null;
+  /** The board's runner: its slot, queue, Super track and cards (C7). */
+  runner: BoardChatRunner;
 }) {
   const { t } = useI18n();
   const presence = useSuperPresence(bus);
-  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
-  /** `flight`: this track holds one in-flight count, released once when it ends. */
-  const [track, setTrack] = useState<(WorkTrack & { box: FieldWork['box'] | null; flight: boolean }) | null>(null);
-  const [working, setWorking] = useState(false);
-  const saveRef = useRef(saveKind);
-  saveRef.current = saveKind;
-  const presenceRef = useRef(presence);
-  presenceRef.current = presence;
-  const onWorkRef = useRef(onWork);
-  onWorkRef.current = onWork;
-  const onQuickBoxRef = useRef(onQuickBox);
-  onQuickBoxRef.current = onQuickBox;
+  const note = runner.note;
   const onChipMarksRef = useRef(onChipMarks);
   onChipMarksRef.current = onChipMarks;
   const conv = boardAttachConv(board);
@@ -113,7 +85,6 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
   const focusRef = useRef<HTMLElement | null>(null);
   const deliverRef = useRef<(message: string) => boolean>(() => false);
   const giveBackRef = useRef<(text: string) => void>(() => undefined);
-  const stopRef = useRef<() => void>(() => undefined);
   /** The chips' order follows the draft: re-read whenever the composer hands its text back. */
   const reorderRef = useRef<() => void>(() => undefined);
   /** Replace the draft wholesale: the composer adopts it (and reads its chips back). */
@@ -132,13 +103,13 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
     steer: () => false,
     // The box's own queue: a refusal gives the words back (the composer has already let go).
     enqueue: (text) => { if (!deliverRef.current(text)) giveBackRef.current(text); },
-    interrupt: () => stopRef.current(),
+    interrupt: () => undefined,
   }), [conv]);
   // A new board starts an empty box (its chips are under its own conversation id).
   useEffect(() => { draftRef.current = ''; epochRef.current += 1; rerender(); }, [conv]);
 
   // ── the mode and the quick edit ──
-  const quick = useQuickEdit(board);
+  const quick = runner.quick;
   const superOn = !!presence?.on;
   // The model the quick edit runs on: one pick for this Mac, every board (Sonnet until changed).
   const [qModel, setQModel] = useState<QuickModel>(() => readQuickModel(storage()));
@@ -156,39 +127,6 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
     setDraftExternal(seed.text);
     requestAnimationFrame(() => focusRef.current?.focus());
   }, [seed?.n]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** Jobs this field started that have not ended (one runs, one may wait on the server). */
-  const [runs, setRuns] = useState<{ job: string; startedAt: number }[]>([]);
-  const runsRef = useRef(runs);
-  runsRef.current = runs;
-  const [line, setLine] = useState<QuickLine | null>(null);
-  const [lastAsk, setLastAsk] = useState<LastAsk | null>(null);
-  const [held, setHeld] = useState<Held[]>([]);
-  const heldSeq = useRef(0);
-  /** Messages between `run` and their end (a quick edit's job landing, the Super's work track
-   *  ending), counted synchronously: the drain and a second Enter read it in the same commit,
-   *  before any state flips, so held messages go strictly one at a time. */
-  const inFlightRef = useRef(0);
-  const [freed, setFreed] = useState(0);
-  const release = () => { inFlightRef.current = Math.max(0, inFlightRef.current - 1); setFreed((n) => n + 1); };
-  /** Between Enter and the work starting (the save, the server taking it): shown as busy. */
-  const [starting, setStarting] = useState(0);
-  const followers = useRef<{ stopped: boolean }[]>([]);
-  useEffect(() => () => { followers.current.forEach((f) => { f.stopped = true; }); onQuickBoxRef.current(null); onChipMarksRef.current([]); }, []);
-  // The running box goes when the last run ends (not at mount: nothing ran yet).
-  const hadRuns = useRef(false);
-  useEffect(() => {
-    if (runs.length > 0) { hadRuns.current = true; return; }
-    if (hadRuns.current) { hadRuns.current = false; onQuickBoxRef.current(null); }
-  }, [runs.length]);
-  // "Undo" survives a reload: the board's latest edit not yet undone.
-  useEffect(() => {
-    let live = true;
-    void quick.last().then((edit) => {
-      if (live && edit) setLine((cur) => cur ?? { kind: 'done', reply: edit.reply, editId: edit.id, skipped: 0, dropped: 0 });
-    });
-    return () => { live = false; };
-  }, [board]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // Where the box sits: one rule for every canvas width, with the dock window open or not.
   const layout = fieldLayout(canvas, !!presence?.dockOpen);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -209,32 +147,23 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
     return () => { ro?.disconnect(); hostEl.style.removeProperty('--bsf-clear'); };
   }, [layout.covered, layout.bottom, layout.width]);
 
-  // The corner pill steps aside while the box is on screen.
+  // The corner pill keeps clear of the box: its painted box, published on every move (C2/C3).
   useEffect(() => {
-    publishFieldMounted(bus, true);
-    return () => publishFieldMounted(bus, false);
-  }, [bus]);
-
-  // "Working": re-read every second, held a moment past the last going read (plan Decision 8).
-  useEffect(() => {
-    if (!track) { setWorking(false); onWorkRef.current(null); return undefined; }
-    let lastGoing = Date.now();
-    let reported: boolean | null = null;
-    const tick = () => {
-      const now = Date.now();
-      if (workGoing(track, presenceRef.current, now)) lastGoing = now;
-      const shown = now - lastGoing < WORK_HYSTERESIS_MS;
-      setWorking(shown);
-      if (reported !== shown) { reported = shown; onWorkRef.current(shown ? { box: track.box ?? [0, 0, 0, 0] } : null); }
-      if (!shown) { setTrack(null); if (track.flight) { track.flight = false; release(); } }
+    const wrap = wrapRef.current;
+    if (!wrap) return undefined;
+    const read = () => {
+      const r = wrap.getBoundingClientRect();
+      publishFieldBox(bus, { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top) });
     };
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
-  }, [track]);
-  useEffect(() => () => onWorkRef.current(null), []);
+    read();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
+    ro?.observe(wrap);
+    window.addEventListener('resize', read);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', read); };
+  }, [bus, layout.left, layout.bottom, layout.width, layout.covered]);
+  useEffect(() => () => publishFieldBox(bus, null), [bus]);
+  useEffect(() => () => onChipMarksRef.current([]), []);
 
-  const refusal = (reason: SuperPageRefusal) => t(`whiteboard.field.${reason}`);
   /** A send refused after the box let go: the words come back, never lost. Deferred, so the
    *  composer's own clear after a send lands first; words the owner typed meanwhile stay, the
    *  returned ones after them. */
@@ -289,91 +218,12 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
     onChipMarksRef.current(chipIds.map((id, k) => ({ id, slot: slotOf(k), n: k + 1 })));
   }, [chipIds]);
 
-  // ── the two deliveries ──
-  /** The Super: the board reaches the disk first (the Super edits the file), then one send. */
-  const startSuper = async (h: Held): Promise<boolean> => {
-    const saved = await settleSave(() => saveRef.current, flush);
-    if (saved === 'deleted') { setNote({ text: t('whiteboard.field.deleted'), bad: true }); restore(h.text); return false; }
-    // The selection read at Enter rides as its structured tail (every id and its box).
-    const text = composeFieldMessage(h.text, board, h.sel, h.area);
-    if (!text) return false;
-    const res = sendFromPage(bus, text);
-    if (!res.accepted) { setNote({ text: refusal(res.reason), bad: true }); restore(h.text); return false; }
-    if (saved === 'unsaved') setNote({ text: t('whiteboard.field.unsaved'), bad: false });
-    const next = { ...startTrack(msgRef(text), presenceRef.current, Date.now()), box: h.box, flight: true };
-    // A "Send now" over a live track replaces it: the old track's flight ends here, once.
-    setTrack((cur) => { if (cur?.flight) { cur.flight = false; release(); } return next; });
-    return true;
-  };
-
-  /** The quick edit: save first (the identities it sends must be on disk), start, follow, apply. */
-  const startQuick = async (h: Held, onStarted: () => void) => {
-    const saved = await settleSave(() => saveRef.current, flush);
-    if (saved === 'deleted') { setNote({ text: t('whiteboard.field.deleted'), bad: true }); restore(h.text); return; }
-    if (h.scope && h.scope.ids.length > QUICK_SCOPE_MAX) { setNote({ text: t('whiteboard.quick.tooBig'), bad: true }); restore(h.text); return; }
-    const r = await quick.start({ text: h.text, scope: h.scope, area: areaOf(h.area), attachments: quickAttachmentPaths(h.atts), tool: qModel.tool, model: qModel.model });
-    if (!r.ok) {
-      // Refused in band: nothing started, the words come back to the box.
-      setNote({ text: t(startRefusalKey(r.status, r.code)), bad: true });
-      if (r.code === 'no_claude') void quick.refreshStatus();
-      restore(h.text);
-      return;
-    }
-    const job = r.job;
-    setLastAsk({ message: h.text, area: h.area, sel: h.sel });
-    setLine(null);
-    setRuns((cur) => [...cur, { job, startedAt: Date.now() }]);
-    onStarted();
-    onQuickBoxRef.current(h.box);
-    const before = canvasApi()?.sceneIds() ?? new Set<string>();
-    const signal = { stopped: false };
-    followers.current.push(signal);
-    const view = await quick.follow(job, () => {}, signal);
-    followers.current = followers.current.filter((f) => f !== signal);
-    if (signal.stopped) return;
-    setRuns((cur) => cur.filter((x) => x.job !== job));
-    if (!view) { setLine({ kind: 'failed', text: t('whiteboard.quick.failed') }); return; }
-    landJob(view, before);
-  };
-
-  /** A finished job lands at once: its elements into the scene, what it added selected, the
-   *  region cleared when the edit wrote something. */
-  const landJob = (view: QuickJobView, before: Set<string>) => {
-    const api = canvasApi();
-    const written = view.elements ?? [];
-    if (view.state === 'done' && written.length > 0 && api) {
-      api.applyRemoteElements(written);
-      const added = addedIds(written, before);
-      if (added.length) api.selectIds(added);
-      onClearRegion();
-    }
-    setLine(lineOfJob(view, t));
-  };
-
-  /** Start one message. A quick edit's flight ends when its job lands (or is refused); the
-   *  Super's when its work track ends (or the send is refused). */
-  const run = (h: Held) => {
-    setNote(null);
-    inFlightRef.current += 1;
-    setStarting((n) => n + 1);
-    if (h.mode === 'super') {
-      void startSuper(h)
-        .then((sent) => { if (!sent) release(); }, () => release())
-        .finally(() => setStarting((n) => n - 1));
-      return;
-    }
-    let started = false;
-    void startQuick(h, () => { if (!started) { started = true; setStarting((n) => n - 1); } })
-      .finally(() => { if (!started) setStarting((n) => n - 1); release(); });
-  };
-
-  const busy = runs.length > 0 || working || starting > 0;
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
+    // ── the deliveries: the board's runner (useBoardChatRunner) holds the slot, the queue, the
+  //    Super's track and the cards' turns; this box builds the message and hands it over ──
   // What the box sends: read now (the selection, the area, the files), run now or held.
   deliverRef.current = (message: string): boolean => {
     const usable = mode === 'quick' ? quickOk : superOn;
-    if (!usable) { setNote({ text: t(mode === 'quick' ? 'whiteboard.quick.noClaude' : 'whiteboard.quick.superOff'), bad: true }); return false; }
+    if (!usable) { runner.setNote({ text: t(mode === 'quick' ? 'whiteboard.quick.noClaude' : 'whiteboard.quick.superOff'), bad: true }); return false; }
     // What the send is about: every chipped element (a chip outlives the selection) and the full
     // live selection, built in one place by the canvas (`sendTargets`).
     const staged = readScratch(conv).attachments;
@@ -381,46 +231,19 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
     const sel = targets ? targets.sel : selection;
     const area = region;
     const box: Region | null = area ?? (sel && (mode === 'quick' || selectionSendable(sel)) ? sel.box : null);
-    const h: Held = {
-      id: ++heldSeq.current, text: message, mode, area, box, sel,
+    quietUntil.current = Date.now() + SENT_QUIET_MS;
+    if (mode === 'super' && !composeFieldMessage(message, board, sel, area)) return false;
+    return runner.submit({
+      text: message, mode, area, box, sel,
       scope: mode === 'quick' ? targets?.scope ?? null : null,
       atts: fieldAttachments(staged),
-    };
-    quietUntil.current = Date.now() + SENT_QUIET_MS;
-    if (mode === 'super' && !composeFieldMessage(message, board, h.sel, area)) return false;
-    if (busyRef.current || inFlightRef.current > 0) { setHeld((cur) => [...cur, h]); return true; }
-    run(h);
-    return true;
+      model: qModel,
+    });
   };
-  // Held messages go one at a time, each when nothing is in flight (read synchronously: the
-  // effect can fire again in the same commit, before `busy` flips).
-  useEffect(() => {
-    if (busy || inFlightRef.current > 0 || held.length === 0) return;
-    const [next, ...rest] = held;
-    setHeld(rest);
-    run(next);
-  }, [busy, held, freed]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A refusal after the box let go gives the words back here.
+  useEffect(() => { runner.registerGiveBack(restore); }); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const stopAll = useCallback(() => {
-    for (const r of runsRef.current) void quick.stop(r.job);
-  }, [quick]);
-  // Stop: the quick edit's runs stop here; the Super's work is stopped in its own chat.
-  stopRef.current = () => { if (runsRef.current.length) stopAll(); else openSuperFromPage(bus); };
-
-  const undo = useCallback(async (editId: string) => {
-    const r = await quick.undo(editId);
-    if (!r.ok) { setNote({ text: t(undoRefusalKey(r.code)), bad: true }); return; }
-    if (r.elements.length) canvasApi()?.applyRemoteElements(r.elements);
-    setLine({ kind: 'undone', skipped: r.skipped.length });
-  }, [quick, canvasApi, t]);
-
-  const askSuper = (ask: LastAsk) => {
-    setLine(null);
-    const h: Held = { id: ++heldSeq.current, text: ask.message, mode: 'super', area: ask.area, sel: ask.sel, scope: null, atts: [], box: ask.area ?? (ask.sel && selectionSendable(ask.sel) ? ask.sel.box : null) };
-    if (inFlightRef.current > 0) setHeld((cur) => [...cur, h]);
-    else run(h);
-  };
-
+  const held = runner.held;
   const offReason = !quickOk && !superOn ? t('whiteboard.quick.noClaude') : null;
 
   const lead = <ModePick mode={mode} quickOk={quickOk} superOn={superOn} onPick={pick} t={t} />;
@@ -462,42 +285,33 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
               {held.length === 1 ? t('whiteboard.queue.heldOne') : t('whiteboard.queue.held').replace('{n}', String(held.length))}
               <span className="chat-queue-when"> · {t('whiteboard.queue.when')}</span>
             </span>
-            <button type="button" className="chat-queue-btn" onClick={() => setHeld([])}>{t('whiteboard.queue.clear')}</button>
+            <button type="button" className="chat-queue-btn" onClick={runner.clearHeld}>{t('whiteboard.queue.clear')}</button>
           </div>
           <ul className="chat-queue-rows">
-            {held.map((h, i) => (
-              <QueuedRow
-                key={h.id}
-                index={i}
-                text={h.text}
-                display={heldDisplay(h.text)}
-                superSid={null}
-                sendNowTitle={null}
-                onSendNow={() => { setHeld((cur) => cur.filter((x) => x.id !== h.id)); run(h); }}
-                onSave={(next) => setHeld((cur) => (next.trim() ? cur.map((x) => (x.id === h.id ? { ...x, text: next } : x)) : cur.filter((x) => x.id !== h.id)))}
-                onRemove={() => setHeld((cur) => cur.filter((x) => x.id !== h.id))}
-              />
-            ))}
+            {held.map((h, i) => {
+              const blocked = itemBlocked(h, runner.cards) === 'running';
+              return (
+                <QueuedRow
+                  key={h.id}
+                  index={i}
+                  text={h.text}
+                  display={heldDisplay(h.text)}
+                  superSid={null}
+                  sendNowTitle={blocked ? t('whiteboard.chat.stillRunning') : null}
+                  onSendNow={() => runner.sendNow(h.id)}
+                  onSave={(next) => runner.editHeld(h.id, next)}
+                  onRemove={() => runner.removeHeld(h.id)}
+                />
+              );
+            })}
           </ul>
         </div>
       )}
-      {!busy && (line || note || offReason) && (
+      {(note || offReason) && (
         <div className="bsf-strip" data-testid="board-composer-strip">
-          {line && (
-            <QuickLineView
-              line={line}
-              t={t}
-              superOn={superOn}
-              onUndo={(id) => void undo(id)}
-              onAskSuper={lastAsk ? () => askSuper(lastAsk) : null}
-            />
-          )}
           {offReason && <p className="bsf-note bsf-note--bad" role="status" data-testid="board-quick-off">{offReason}</p>}
           {note && <p className={note.bad ? 'bsf-note bsf-note--bad' : 'bsf-note'} role={note.bad ? 'alert' : 'status'}>{note.text}</p>}
         </div>
-      )}
-      {busy && note && (
-        <div className="bsf-strip"><p className={note.bad ? 'bsf-note bsf-note--bad' : 'bsf-note'} role={note.bad ? 'alert' : 'status'}>{note.text}</p></div>
       )}
       <div className="bsf-box">
         <Composer
@@ -508,7 +322,7 @@ export function BoardSuperField({ bus, board, selection, saveKind, flush, onWork
           onModelChange={() => {}}
           onEffortChange={() => {}}
           showModel={false}
-          busy={busy}
+          busy={false}
           connected
           leadSlot={lead}
           quietRefs
@@ -576,74 +390,6 @@ function ModePick({ mode, quickOk, superOn, onPick, t }: {
       )}
     </span>
   );
-}
-
-/** The quick edit's last line: what it did and Geri al, or why it wrote nothing and Super'e sor. */
-function QuickLineView({ line, t, superOn, onUndo, onAskSuper }: {
-  line: QuickLine;
-  t: (key: string) => string;
-  superOn: boolean;
-  onUndo: (editId: string) => void;
-  onAskSuper: (() => void) | null;
-}) {
-  const skippedText = (n: number) => (n === 1 ? t('whiteboard.quick.skippedOne') : t('whiteboard.quick.skipped').replace('{n}', String(n)));
-  const ask = onAskSuper && (
-    <button
-      type="button"
-      className="bsf-btn bsf-btn--accent"
-      disabled={!superOn}
-      title={superOn ? undefined : t('whiteboard.quick.superOff')}
-      onClick={onAskSuper}
-      data-testid="board-quick-ask-super"
-    >
-      {t('whiteboard.quick.askSuper')}
-    </button>
-  );
-  if (line.kind === 'done') {
-    return (
-      <div className="bsf-line" role="status" data-testid="board-quick-done">
-        <span className="bsf-line-ok" aria-hidden>✓</span>
-        <span className="bsf-line-text">
-          {line.reply}
-          {line.skipped > 0 && <>{' '}{skippedText(line.skipped)}</>}
-          {line.dropped > 0 && <>{' '}{t('whiteboard.quick.dropped').replace('{n}', String(line.dropped))}</>}
-        </span>
-        {line.editId && <button type="button" className="bsf-btn" onClick={() => onUndo(line.editId as string)} data-testid="board-quick-undo">{t('whiteboard.quick.undo')}</button>}
-      </div>
-    );
-  }
-  if (line.kind === 'notBoard' || line.kind === 'outOfScope' || line.kind === 'nothing') {
-    const id = line.kind === 'notBoard' ? 'board-quick-notboard' : line.kind === 'outOfScope' ? 'board-quick-outofscope' : 'board-quick-nothing';
-    return (
-      <div className="bsf-line" role="status" data-testid={id}>
-        <span className="bsf-line-text">{line.reply}</span>
-        {ask}
-      </div>
-    );
-  }
-  if (line.kind === 'undone') {
-    return (
-      <div className="bsf-line" role="status" data-testid="board-quick-undone">
-        <span className="bsf-line-ok" aria-hidden>✓</span>
-        <span className="bsf-line-text">
-          {t('whiteboard.quick.undone')}
-          {line.skipped > 0 && <>{' '}{skippedText(line.skipped)}</>}
-        </span>
-      </div>
-    );
-  }
-  if (line.kind === 'stopped') {
-    return <div className="bsf-line" role="status" data-testid="board-quick-stopped"><span className="bsf-line-text">{t('whiteboard.quick.stopped')}</span></div>;
-  }
-  if (line.kind === 'failed') {
-    return (
-      <div className="bsf-line bsf-line--bad" role="alert" data-testid="board-quick-failed">
-        <span className="bsf-line-text">{line.text}</span>
-        {ask}
-      </div>
-    );
-  }
-  return null;
 }
 
 function BoltGlyph() {

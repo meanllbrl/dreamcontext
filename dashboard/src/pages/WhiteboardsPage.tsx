@@ -27,6 +27,10 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { clearBoardHash, forgetLoadBoardHash, formatBoardHash, loadBoardHash } from './whiteboards/boardHash';
 import { publishPageDetail } from '../lib/pageContext';
 import { BoardSuperField, type FieldSeed, type FieldWork } from '../components/whiteboard/BoardSuperField';
+import { useBoardChatRunner } from '../components/whiteboard/useBoardChatRunner';
+import { BoardChatsLayer } from '../components/whiteboard/BoardChats';
+import { hydrateBoardChats, isBoardChatsRead, setBoardChatWords } from '../components/whiteboard/boardChatsStore';
+import { useSuperPresence } from '../lib/superPageBridge';
 import type { ChipMark } from '../components/whiteboard/WhiteboardCanvas';
 import type { Region } from '../components/whiteboard/quickEditLogic';
 import { useCanvasBox } from './whiteboards/useCanvasBox';
@@ -59,15 +63,21 @@ export function WhiteboardsPage({ focus }: WhiteboardsPageProps = {}) {
   // The page's memory (explorer, last board, viewports, panel) is read back from the server
   // before anything reads it synchronously: after a desktop relaunch localStorage is empty.
   const prefsKey = vault ?? '';
-  const [readFor, setReadFor] = useState<string | null>(() => (isWhiteboardPrefsHydrated(prefsKey) ? prefsKey : null));
+  const [readFor, setReadFor] = useState<string | null>(() => (isWhiteboardPrefsHydrated(prefsKey) && isBoardChatsRead(prefsKey) ? prefsKey : null));
   const prefsReady = readFor === prefsKey;
+  setBoardChatWords(prefsKey, t);
   useEffect(() => {
     if (prefsReady) return;
     let live = true;
-    void hydrateWhiteboardPrefs(prefsKey, {
-      load: () => api.get<{ settings: unknown }>('/whiteboard-prefs').then((r) => r.settings),
-      save: (values) => api.put('/whiteboard-prefs', { settings: values }),
-    }).then(() => { if (live) setReadFor(prefsKey); });
+    // The board chats (task tahtada-ajanla-calisma, C5) are read in the same gate: one GET; a
+    // failed read resolves too, and the page says "Chats could not be read".
+    void Promise.all([
+      hydrateWhiteboardPrefs(prefsKey, {
+        load: () => api.get<{ settings: unknown }>('/whiteboard-prefs').then((r) => r.settings),
+        save: (values) => api.put('/whiteboard-prefs', { settings: values }),
+      }),
+      hydrateBoardChats(prefsKey, api),
+    ]).then(() => { if (live) setReadFor(prefsKey); });
     return () => { live = false; };
   }, [api, prefsKey, prefsReady]);
   if (!prefsReady) return <div className="wbp-editor"><LoadingSkeleton shape="canvas" label={t('common.loading')} /></div>;
@@ -289,12 +299,17 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
   const [toggleEl, setToggleEl] = useState<HTMLElement | null>(null);
   const controlsAside = useTopRowFit(toggleEl, canvasBox, locale);
   const canvasRef = useRef<WhiteboardCanvasApi | null>(null);
+  const clearRegion = useCallback(() => setRegion(null), []);
+  // The board's one-message slot, queue and chat cards (C7): lives as long as this editor.
+  const runner = useBoardChatRunner(slug, { vault: vault ?? '', bus, flush, saveKind: saveState.kind, clearRegion, setQuickBox, setWork, t });
+  const attachRunner = runner.attach;
   const onCanvasApi = useCallback((api: WhiteboardCanvasApi | null) => {
     canvasRef.current = api;
     onApi(api);
-  }, [onApi]);
+    attachRunner(api);
+  }, [onApi, attachRunner]);
   const getCanvasApi = useCallback(() => canvasRef.current, []);
-  const clearRegion = useCallback(() => setRegion(null), []);
+  const presence = useSuperPresence(bus);
   const [exportNote, setExportNote] = useState<ExportNote | null>(null);
   const boards = useWhiteboardList();
   useBoardHash(slug);
@@ -388,7 +403,10 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
         <PagePopupProvider>
           <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} chipMarks={chipMarks} onEmpty={setEmpty} onOpenBoard={onOpen} />
+              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} chipMarks={chipMarks} onEmpty={setEmpty} onOpenBoard={onOpen}
+                trackView={runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
+                overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} view={view} size={size} t={t} superOn={!!presence?.on} />}
+              />
             </Suspense>
             {controlsAside && <div className="wbp-float-right" data-testid="wbp-controls-aside">{controls}</div>}
             <div className="wbp-float-left">
@@ -413,16 +431,12 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
                 bus={bus}
                 board={slug}
                 selection={selection}
-                saveKind={saveState.kind}
-                flush={flush}
-                onWork={setWork}
                 canvas={canvasBox}
                 region={region}
-                onClearRegion={clearRegion}
                 canvasApi={getCanvasApi}
-                onQuickBox={setQuickBox}
                 onChipMarks={setChipMarks}
                 seed={seed}
+                runner={runner}
               />
             )}
           </div>

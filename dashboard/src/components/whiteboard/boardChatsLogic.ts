@@ -1,0 +1,429 @@
+/**
+ * The board chats' decisions (task tahtada-ajanla-calisma, contracts C4, C6, C7), pure so root
+ * vitest pins them. A Quick request opens a small chat card at the spot it was sent; it stays
+ * there until the owner's tick. `boardChatsStore.ts` owns the cards and their jobs,
+ * `useBoardChatRunner.ts` the board's one-message slot and queue, `BoardChats.tsx` draws them.
+ */
+import type { SelectionRef } from './agentDrop';
+import type { Attachment } from '../sleepy/chat/composerScratch';
+import { QUICK_SCOPE_MAX, type FieldMode, type QuickModel, type QuickScope, type Region } from './quickEditLogic';
+
+/** One card's stored form, serialised (the server's bound, C5). */
+export const BOARD_CHAT_MAX_BYTES = 64 * 1024;
+/** A follow-up's thread (C1): characters of every ask + reply, and entries. */
+export const QUICK_THREAD_CHARS = 6000;
+export const QUICK_THREAD_MAX = 40;
+const TITLE_MAX = 60;
+
+export type TurnState = 'starting' | 'running' | 'done' | 'failed' | 'stopped' | 'unknown';
+/** What a finished turn's line says (the result's kind; `undone` after its Undo). */
+export type TurnNote = 'done' | 'nothing' | 'notBoard' | 'outOfScope' | 'undone';
+
+export interface Turn {
+  id: string;
+  ask: string;
+  state: TurnState;
+  job?: string;
+  reply?: string;
+  note?: TurnNote;
+  editId?: string;
+  /** What this turn added or changed (its follow-up's scope). */
+  ids: string[];
+  sel: SelectionRef | null;
+  area: Region | null;
+  scope: QuickScope | null;
+  atts: Attachment[];
+  superAsked?: boolean;
+  /** ✓ pressed while it starts or runs: the card closes once the stop answers. */
+  closing?: boolean;
+  startedAt: number;
+  endedAt?: number;
+}
+
+export interface BoardChat {
+  id: string;
+  board: string;
+  /** Scene point the card grows out of. */
+  anchor: { x: number; y: number } | null;
+  area: Region | null;
+  title: string;
+  /** Expanded (true) or a pill on its spot (false). Closed cards are gone, never `open: false`. */
+  open: boolean;
+  model: QuickModel;
+  turns: Turn[];
+  /** The last write of this card was refused (shown "Not saved"); never stored. */
+  saved: 'ok' | 'failed';
+}
+
+const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
+/** An id the server's ELEMENT_ID_RE takes. */
+export function chatId(prefix: 'c' | 't', rand: () => number = Math.random): string {
+  let s = `${prefix}_`;
+  for (let i = 0; i < 16; i += 1) s += ID_CHARS[Math.floor(rand() * ID_CHARS.length)];
+  return s;
+}
+
+export const isLive = (s: TurnState): boolean => s === 'starting' || s === 'running';
+export const liveTurn = (c: BoardChat): Turn | null => c.turns.find((t) => isLive(t.state)) ?? null;
+export const newestTurn = (c: BoardChat): Turn => c.turns[c.turns.length - 1];
+
+/** The model a card's turns run on, as its meta line names it ("Sonnet", "Codex"). */
+export function modelLabel(m: QuickModel): string {
+  const name = m.model || m.tool;
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : '';
+}
+
+/** A card's title: its first ask's first line, shortened. */
+export function cardTitle(ask: string): string {
+  const line = ask.replace(/\[Board element [^\]]*\]\s*/g, '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+  return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1).trimEnd()}…` : line;
+}
+
+// ── the cards (C4) ───────────────────────────────────────────────────────────────────────────
+
+/** A new card with its first turn, the only open card of its board (the rest become pills). */
+export function openCard(cards: readonly BoardChat[], card: Omit<BoardChat, 'open' | 'saved'>): BoardChat[] {
+  const next = cards.map((c) => (c.board === card.board && c.open ? { ...c, open: false } : c));
+  return [...next, { ...card, open: true, saved: 'ok' }];
+}
+
+export function addTurn(cards: readonly BoardChat[], cardId: string, turn: Turn): BoardChat[] {
+  const card = cards.find((c) => c.id === cardId);
+  if (!card) return [...cards];
+  return focusCard(cards, cardId).map((c) => (c.id === cardId ? { ...c, turns: [...c.turns, turn] } : c));
+}
+
+/** A start refused before any job existed: the turn goes, and a card left with none. */
+export function removeTurn(cards: readonly BoardChat[], turnId: string): BoardChat[] {
+  return cards
+    .map((c) => (c.turns.some((t) => t.id === turnId) ? { ...c, turns: c.turns.filter((t) => t.id !== turnId) } : c))
+    .filter((c) => c.turns.length > 0);
+}
+
+export function findTurn(cards: readonly BoardChat[], turnId: string): { card: BoardChat; turn: Turn } | null {
+  for (const card of cards) {
+    const turn = card.turns.find((t) => t.id === turnId);
+    if (turn) return { card, turn };
+  }
+  return null;
+}
+
+/** Patch one turn. A no-op for a turn whose card is closed (gone), so a late read never
+ *  reopens it. */
+export function settleTurn(cards: readonly BoardChat[], turnId: string, patch: Partial<Turn>): BoardChat[] {
+  if (!findTurn(cards, turnId)) return [...cards];
+  return cards.map((c) => (c.turns.some((t) => t.id === turnId)
+    ? { ...c, turns: c.turns.map((t) => (t.id === turnId ? { ...t, ...patch } : t)) }
+    : c));
+}
+
+/** The Super took this turn's Ask Super: only on acceptance. */
+export function markSuperAsked(cards: readonly BoardChat[], turnId: string): BoardChat[] {
+  return settleTurn(cards, turnId, { superAsked: true });
+}
+
+export function closeCard(cards: readonly BoardChat[], cardId: string): BoardChat[] {
+  return cards.filter((c) => c.id !== cardId);
+}
+
+/** "Close done": the finished cards of this board with no queued item. */
+export function closeDone(cards: readonly BoardChat[], board: string, held: readonly HeldLink[]): string[] {
+  return cards
+    .filter((c) => c.board === board && !liveTurn(c) && !held.some((h) => itemCard(h, cards) === c.id))
+    .map((c) => c.id);
+}
+
+/** One card open at a time per board: this one opens (or folds back to its pill). */
+export function focusCard(cards: readonly BoardChat[], cardId: string, open = true): BoardChat[] {
+  const card = cards.find((c) => c.id === cardId);
+  if (!card) return [...cards];
+  return cards.map((c) => {
+    if (c.id === cardId) return c.open === open ? c : { ...c, open };
+    if (open && c.board === card.board && c.open) return { ...c, open: false };
+    return c;
+  });
+}
+
+/** A follow-up's thread (C1 shape): the card's finished turns, oldest first, the newest kept
+ *  within {@link QUICK_THREAD_CHARS} characters and {@link QUICK_THREAD_MAX} entries. */
+export function cardThread(card: BoardChat): Array<{ ask: string; reply: string }> {
+  const out: Array<{ ask: string; reply: string }> = [];
+  let chars = 0;
+  for (let i = card.turns.length - 1; i >= 0 && out.length < QUICK_THREAD_MAX; i -= 1) {
+    const t = card.turns[i];
+    if (isLive(t.state)) continue;
+    const entry = { ask: t.ask, reply: t.reply ?? '' };
+    const n = entry.ask.length + entry.reply.length;
+    if (chars + n > QUICK_THREAD_CHARS) break;
+    chars += n;
+    out.unshift(entry);
+  }
+  return out;
+}
+
+/** A follow-up's scope ids: what the card's turns added or changed and still exists, newest
+ *  turn's first, within {@link QUICK_SCOPE_MAX} (the oldest dropped first). */
+export function cardScope(card: BoardChat, exists: (id: string) => boolean): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let i = card.turns.length - 1; i >= 0; i -= 1) {
+    for (const id of card.turns[i].ids) {
+      if (out.length >= QUICK_SCOPE_MAX) return out;
+      if (!seen.has(id) && exists(id)) { seen.add(id); out.push(id); }
+    }
+  }
+  return out;
+}
+
+/** Where a card grows out of: the area's top-right corner, else the selection's, else what the
+ *  edit added, else the view's centre. */
+export function spotOf(area: Region | null, selBox: Region | null, added: Region | null, centre: { x: number; y: number }): { x: number; y: number } {
+  const box = area ?? selBox ?? added;
+  return box ? { x: box[0] + box[2], y: box[1] } : centre;
+}
+
+export interface View { scrollX: number; scrollY: number; zoom: number }
+export const toScreen = (p: { x: number; y: number }, v: View) => ({ x: (p.x + v.scrollX) * v.zoom, y: (p.y + v.scrollY) * v.zoom });
+
+/** Gap between the spot and the card. */
+export const CARD_GAP_PX = 12;
+
+/** The open card's painted box: right of its spot, flipped left when it would leave the canvas,
+ *  held inside it. Its size never changes with zoom (C4 criterion 4). */
+export function placeCard(spot: { x: number; y: number }, size: { width: number; height: number }, canvas: { width: number; height: number }, inset = 12): { left: number; top: number } {
+  let left = spot.x + CARD_GAP_PX;
+  if (left + size.width > canvas.width - inset) left = spot.x - CARD_GAP_PX - size.width;
+  left = Math.max(inset, Math.min(left, canvas.width - inset - size.width));
+  const top = Math.max(inset, Math.min(spot.y - CARD_GAP_PX, canvas.height - inset - size.height));
+  return { left: Math.round(left), top: Math.round(top) };
+}
+
+/** Pills on nearby spots step down so none covers another (each `h` tall). */
+export function nudgePills(pills: ReadonlyArray<{ id: string; left: number; top: number; width: number }>, h: number, gap = 6): Map<string, number> {
+  const placed: Array<{ left: number; top: number; width: number }> = [];
+  const out = new Map<string, number>();
+  for (const p of [...pills].sort((a, b) => a.top - b.top || a.left - b.left)) {
+    let top = p.top;
+    for (;;) {
+      const hit = placed.find((q) => p.left < q.left + q.width && q.left < p.left + p.width && top < q.top + h + gap && q.top < top + h + gap);
+      if (!hit) break;
+      top = hit.top + h + gap;
+    }
+    placed.push({ left: p.left, top, width: p.width });
+    out.set(p.id, top);
+  }
+  return out;
+}
+
+/** A stored `starting` turn (the page closed mid-start) shows as unknown: display only. */
+export function reviveOnLoad(card: BoardChat): BoardChat {
+  if (!card.turns.some((t) => t.state === 'starting')) return card;
+  return { ...card, turns: card.turns.map((t) => (t.state === 'starting' ? { ...t, state: 'unknown' as const } : t)) };
+}
+
+// ── stored form (C4/C5) ──────────────────────────────────────────────────────────────────────
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const STATES: readonly TurnState[] = ['starting', 'running', 'done', 'failed', 'stopped', 'unknown'];
+const NOTES: readonly TurnNote[] = ['done', 'nothing', 'notBoard', 'outOfScope', 'undone'];
+const region = (v: unknown): Region | null => (Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === 'number' && Number.isFinite(n)) ? [v[0], v[1], v[2], v[3]] : null);
+
+function readTurn(v: unknown): Turn | null {
+  if (!isObj(v) || typeof v.id !== 'string' || typeof v.ask !== 'string' || !STATES.includes(v.state as TurnState) || typeof v.startedAt !== 'number') return null;
+  if (!Array.isArray(v.ids) || !v.ids.every((x) => typeof x === 'string')) return null;
+  const t: Turn = { id: v.id, ask: v.ask, state: v.state as TurnState, ids: v.ids as string[], sel: null, area: region(v.area), scope: null, atts: [], startedAt: v.startedAt };
+  if (typeof v.job === 'string') t.job = v.job;
+  if (typeof v.reply === 'string') t.reply = v.reply;
+  if (NOTES.includes(v.note as TurnNote)) t.note = v.note as TurnNote;
+  if (typeof v.editId === 'string') t.editId = v.editId;
+  if (isObj(v.sel) && Array.isArray(v.sel.ids) && region(v.sel.box)) t.sel = v.sel as unknown as SelectionRef;
+  if (isObj(v.scope) && Array.isArray(v.scope.ids) && isObj(v.scope.identities)) t.scope = v.scope as unknown as QuickScope;
+  if (Array.isArray(v.atts)) t.atts = v.atts.filter(isObj) as unknown as Attachment[];
+  if (v.superAsked === true) t.superAsked = true;
+  if (v.closing === true) t.closing = true;
+  if (typeof v.endedAt === 'number') t.endedAt = v.endedAt;
+  return t;
+}
+
+/** The server's cards: a malformed entry is dropped, never a throw. */
+export function readCards(raw: unknown): BoardChat[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BoardChat[] = [];
+  for (const v of raw) {
+    try {
+      if (!isObj(v) || typeof v.id !== 'string' || typeof v.board !== 'string' || typeof v.title !== 'string' || !Array.isArray(v.turns)) continue;
+      const turns = v.turns.map(readTurn);
+      if (turns.length === 0 || turns.some((t) => !t)) continue;
+      const m = isObj(v.model) ? v.model : {};
+      const anchor = isObj(v.anchor) && typeof v.anchor.x === 'number' && typeof v.anchor.y === 'number' ? { x: v.anchor.x, y: v.anchor.y } : null;
+      out.push(reviveOnLoad({
+        id: v.id, board: v.board, anchor, area: region(v.area), title: v.title, open: v.open === true,
+        model: { tool: (m.tool === 'codex' || m.tool === 'antigravity' ? m.tool : 'claude'), model: typeof m.model === 'string' ? m.model : '' },
+        turns: turns as Turn[], saved: 'ok',
+      }));
+    } catch { /* dropped */ }
+  }
+  return out;
+}
+
+/** An attachment as stored: its pointer, never its preview bytes. */
+const storedAtt = (a: Attachment) => ({ id: a.id, kind: a.kind, name: a.name, ...(a.path ? { path: a.path } : {}) });
+
+/**
+ * The only stored form of a card. `sel`, `scope` and `atts` stay on the running turn and the
+ * newest turn (Undo and Ask Super read them); older finished turns keep `{ask, reply, ids, state,
+ * superAsked}`. The oldest finished turns go until the card is within {@link BOARD_CHAT_MAX_BYTES}.
+ * With at most one live turn per card, the output is always within the bound.
+ */
+export function storedCard(card: BoardChat): Record<string, unknown> {
+  const last = card.turns.length - 1;
+  const turnOut = (t: Turn, i: number): Record<string, unknown> => {
+    const full = i === last || isLive(t.state);
+    const o: Record<string, unknown> = { id: t.id, ask: t.ask, state: t.state, ids: t.ids.slice(0, 1200), startedAt: t.startedAt };
+    if (t.reply !== undefined) o.reply = t.reply;
+    if (t.superAsked) o.superAsked = true;
+    if (full) {
+      if (t.job) o.job = t.job;
+      if (t.note) o.note = t.note;
+      if (t.editId) o.editId = t.editId;
+      if (t.sel) o.sel = { n: t.sel.n, ids: t.sel.ids, box: t.sel.box, one: t.sel.one };
+      if (t.area) o.area = t.area;
+      if (t.scope) o.scope = t.scope;
+      if (t.atts.length) o.atts = t.atts.map(storedAtt);
+      if (t.closing) o.closing = true;
+    } else if (t.note) o.note = t.note;
+    if (t.endedAt !== undefined) o.endedAt = t.endedAt;
+    return o;
+  };
+  const head = { id: card.id, board: card.board, anchor: card.anchor, area: card.area, title: card.title, open: card.open, model: { tool: card.model.tool, model: card.model.model } };
+  let turns = card.turns.map(turnOut);
+  const size = (ts: unknown[]) => new TextEncoder().encode(JSON.stringify({ ...head, turns: ts })).length;
+  while (turns.length > 1 && size(turns) > BOARD_CHAT_MAX_BYTES) {
+    const k = turns.findIndex((t) => !isLive(t.state as TurnState));
+    if (k < 0 || k === turns.length - 1) break;
+    turns = [...turns.slice(0, k), ...turns.slice(k + 1)];
+  }
+  // A single turn over the bound (very long ids): its ids are what goes.
+  if (size(turns) > BOARD_CHAT_MAX_BYTES) turns = turns.map((t) => ({ ...t, ids: [], sel: undefined, scope: undefined }));
+  return { ...head, turns };
+}
+
+// ── the turn lifecycle (C6) ──────────────────────────────────────────────────────────────────
+
+export type TurnEvent =
+  | { kind: 'tick' }
+  | { kind: 'stop' }
+  /** The start's POST answered with a job. */
+  | { kind: 'accepted'; job: string }
+  /** The start was refused before any job existed (a deleted save, a too-big scope, a refused
+   *  POST, a thrown error). */
+  | { kind: 'refused' }
+  /** The job's real end. */
+  | { kind: 'ended'; outcome: 'done' | 'failed' | 'stopped' }
+  /** A stop answered `done` while applying: follow on to the real done. */
+  | { kind: 'applying' }
+  /** The job is gone (404). */
+  | { kind: 'gone' }
+  /** The stop request failed (network, 5xx). */
+  | { kind: 'stopFailed' }
+  | { kind: 'editorGone' }
+  | { kind: 'attach' }
+  | { kind: 'writeRefused' };
+
+export type Says = 'stopping' | 'couldNotStop' | 'notSaved' | null;
+
+export interface TurnStep {
+  /** `removed`: the turn goes (a refused start). */
+  state: TurnState | 'removed';
+  closing: boolean;
+  /** True on exactly one event per turn: the first that takes it out of starting/running. */
+  release: boolean;
+  /** Stop the job now. */
+  stop: boolean;
+  /** Close the card now. */
+  close: boolean;
+  says: Says;
+}
+
+/** The C6 table: the store, the runner and the card act only on its answer. */
+export function nextTurn(turn: Pick<Turn, 'state' | 'closing'>, ev: TurnEvent): TurnStep {
+  const closing = !!turn.closing;
+  const same: TurnStep = { state: turn.state, closing, release: false, stop: false, close: false, says: null };
+  if (ev.kind === 'writeRefused') return { ...same, says: 'notSaved' };
+  if (ev.kind === 'editorGone' || ev.kind === 'attach') return same;
+  if (turn.state === 'starting') {
+    if (ev.kind === 'tick') return { ...same, closing: true, says: 'stopping' };
+    if (ev.kind === 'refused') return { ...same, state: 'removed', release: true, close: closing };
+    if (ev.kind === 'accepted') return closing ? { ...same, state: 'running', stop: true, says: 'stopping' } : { ...same, state: 'running' };
+    return same;
+  }
+  if (turn.state === 'running') {
+    switch (ev.kind) {
+      case 'tick': return { ...same, closing: true, stop: true, says: 'stopping' };
+      case 'stop': return { ...same, stop: true, says: 'stopping' };
+      // An edit already landing keeps the card open with its Undo.
+      case 'applying': return { ...same, closing: false };
+      case 'ended': return { state: ev.outcome, closing: false, release: true, stop: false, close: closing && ev.outcome !== 'done', says: null };
+      case 'gone': return { state: 'unknown', closing: false, release: true, stop: false, close: closing, says: null };
+      case 'stopFailed': return { ...same, closing: false, says: 'couldNotStop' };
+      default: return same;
+    }
+  }
+  // Finished: nothing counts again; the tick closes.
+  if (ev.kind === 'tick') return { ...same, close: true };
+  return same;
+}
+
+// ── the slot and the queue (C7) ──────────────────────────────────────────────────────────────
+
+/** A queued message's link to a card: a follow-up (`cardId`) or an Ask Super (`turnOf`). */
+export interface HeldLink { cardId?: string; turnOf?: string }
+
+export interface HeldItem extends HeldLink {
+  id: number;
+  text: string;
+  mode: FieldMode;
+  area: Region | null;
+  sel: SelectionRef | null;
+  scope: QuickScope | null;
+  atts: Attachment[];
+  box: Region | null;
+}
+
+/** The card an item belongs to (an Ask Super's by its turn). */
+export function itemCard(h: HeldLink, cards: readonly BoardChat[]): string | null {
+  if (h.cardId) return h.cardId;
+  if (h.turnOf) return findTurn(cards, h.turnOf)?.card.id ?? null;
+  return null;
+}
+
+/** Was the item's card closed (it named one that no longer exists)? */
+const cardClosed = (h: HeldLink, cards: readonly BoardChat[]): boolean =>
+  (!!h.cardId && !cards.some((c) => c.id === h.cardId)) || (!!h.turnOf && !findTurn(cards, h.turnOf));
+
+/** May this item start now (Send now's rule, without the counter): its card still open and,
+ *  for a follow-up, not running. */
+export function itemBlocked(h: HeldLink, cards: readonly BoardChat[]): 'closed' | 'running' | null {
+  if (cardClosed(h, cards)) return 'closed';
+  if (h.cardId) {
+    const card = cards.find((c) => c.id === h.cardId);
+    if (card && liveTurn(card)) return 'running';
+  }
+  return null;
+}
+
+/**
+ * The drain: with nothing in flight and nothing starting, the oldest item that may start, and
+ * every item whose card was closed (dropped, never started). `next` null: nothing starts.
+ */
+export function drainNext<T extends HeldLink>(held: readonly T[], counter: number, starting: number, cards: readonly BoardChat[]): { next: T | null; drop: T[] } {
+  const drop = held.filter((h) => cardClosed(h, cards));
+  if (counter > 0 || starting > 0) return { next: null, drop };
+  const next = held.find((h) => !itemBlocked(h, cards)) ?? null;
+  return { next, drop };
+}
+
+/** Closing a card removes every queued item that names it (C6). */
+export function dropCardItems<T extends HeldLink>(held: readonly T[], cardId: string, cards: readonly BoardChat[]): T[] {
+  return held.filter((h) => itemCard(h, cards) !== cardId);
+}

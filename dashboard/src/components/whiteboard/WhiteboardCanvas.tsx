@@ -127,6 +127,11 @@ export interface WhiteboardCanvasProps {
   onEmpty?: (empty: boolean) => void;
   /** A board link card was opened: show that board (the page's own board switch). */
   onOpenBoard?: (slug: string) => void;
+  /** The board chats' layer (task tahtada-ajanla-calisma): drawn over the canvas with the live
+   *  viewport, so a card stays pinned to its spot through pan and zoom. */
+  overlay?: (view: { scrollX: number; scrollY: number; zoom: number }, size: { width: number; height: number }) => ReactNode;
+  /** Keep the viewport live for `overlay` (the board has cards or waiting pills). */
+  trackView?: boolean;
 }
 
 /** One element chip's mark on the canvas: its frame and number in the chip's colour. */
@@ -174,7 +179,7 @@ const UI_OPTIONS = {
  * Lazy-loaded through `LazyWhiteboardCanvas`, which points Excalidraw at the self-hosted fonts
  * before this module (and the Excalidraw bundle) is imported.
  */
-export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, region, onRegion, quickBox, chipMarks, onEmpty, onOpenBoard }: WhiteboardCanvasProps) {
+export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, region, onRegion, quickBox, chipMarks, onEmpty, onOpenBoard, overlay, trackView }: WhiteboardCanvasProps) {
   const tx = useWbText();
   const theme = useDataTheme();
   const phone = useIsMobile();
@@ -201,7 +206,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   onEmptyRef.current = onEmpty;
   const emptyRef = useRef<boolean | null>(null);
   const marks = chipMarks ?? [];
-  const outlined = !!(workBox || region || quickBox || marks.length);
+  const outlined = !!(workBox || region || quickBox || marks.length || trackView);
   const marksRef = useRef(marks);
   marksRef.current = marks;
   const [markBoxes, setMarkBoxes] = useState<MarkBox[]>([]);
@@ -222,7 +227,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     if (!outlined) { setView(null); return; }
     const s = apiRef.current?.getAppState();
     if (s) setView({ scrollX: s.scrollX, scrollY: s.scrollY, zoom: s.zoom.value });
-  }, [outlined, workBox, region, quickBox, marksKey]);
+  }, [outlined, workBox, region, quickBox, marksKey, trackView]);
   const [readyApi, setReadyApi] = useState<ExcalidrawImperativeAPI | null>(null);
   useRegionCapture(apiRef, readyApi, onRegion, !!region);
   const onInternalLinkRef = useRef(onInternalLink);
@@ -725,7 +730,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           renderTopRightUI={renderTopRightUI}
           UIOptions={UI_OPTIONS}
         />
-        {workBox && view && <WorkOutline box={workBox} view={view} label={tx('whiteboard.field.outline', 'Super is working on this…')} />}
+        {workBox && view && <WorkOutline box={workBox} view={view} label={tx('whiteboard.chat.superDot', 'Super is working here')} />}
         {toolbarSlot && createPortal(
           <button type="button" className="wb-add-btn" data-testid="wb-add" onClick={openPaletteFromButton}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden><path d="M8 3v10M3 8h10" /></svg>
@@ -744,6 +749,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
             label={quickBox ? tx('whiteboard.quick.drawingTag', 'Drawing') : tx('whiteboard.quick.regionTag', 'Your area')}
           />
         )}
+        {overlay && view && overlay(view, { width: wrapRef.current?.clientWidth ?? 0, height: wrapRef.current?.clientHeight ?? 0 })}
         {sizePicker && (
           <WidgetSizePicker
             key={sizePicker.id}
@@ -810,7 +816,8 @@ function ChipFrame({ mark, view }: { mark: MarkBox; view: { scrollX: number; scr
   );
 }
 
-/** The outlined area: scene coordinates mapped through the live viewport, padded a little. */
+/** The Super's work on the board: its area outlined (no label) and a purple dot on its spot
+ *  (the area's top-right corner) until the Super's work ends (task tahtada-ajanla-calisma). */
 function WorkOutline({ box, view, label }: { box: [number, number, number, number]; view: { scrollX: number; scrollY: number; zoom: number }; label: string }) {
   const pad = 8;
   const [x, y, w, h] = box;
@@ -820,10 +827,19 @@ function WorkOutline({ box, view, label }: { box: [number, number, number, numbe
     width: w * view.zoom + 2 * pad,
     height: h * view.zoom + 2 * pad,
   };
+  const hasBox = w > 0 || h > 0;
   return (
-    <div className="wb-work-outline" style={style} data-testid="board-work-outline" aria-hidden>
-      <span className="wb-work-tag">{label}</span>
-    </div>
+    <>
+      {hasBox && <div className="wb-work-outline" style={style} data-testid="board-work-outline" aria-hidden />}
+      <span
+        className="wbc-super-dot"
+        data-testid="board-super-dot"
+        role="img"
+        aria-label={label}
+        title={label}
+        style={{ left: (x + w + view.scrollX) * view.zoom, top: (y + view.scrollY) * view.zoom }}
+      />
+    </>
   );
 }
 

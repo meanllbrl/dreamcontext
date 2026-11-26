@@ -1542,12 +1542,36 @@ export interface SuperDockPill {
   news: boolean;
 }
 
-/** How far the corner lifts on this page (D4): AI Team (its composer); any other page none. The
- *  whiteboard page no longer lifts it: its help button is gone and its own field carries the pill
- *  (2026-11-11). */
-export function superDockLift(ctx: { page: string; board?: string } | null | undefined): 'team' | null {
+/** How far the corner lifts on this page (D4): AI Team (its composer) a fixed step; a ready
+ *  whiteboard (`board` set) by its writing field's measured box ({@link boardPillLift}, task
+ *  tahtada-ajanla-calisma C3); any other page none. */
+export function superDockLift(ctx: { page: string; board?: string } | null | undefined): 'team' | 'board' | null {
   if (!ctx) return null;
+  if (ctx.page === 'whiteboards' && typeof ctx.board === 'string' && ctx.board) return 'board';
   return ctx.page === 'automations' || ctx.page === 'agents' ? 'team' : null;
+}
+
+/** The gap kept between the corner pill and the board's writing field. */
+export const BOARD_PILL_GAP_PX = 12;
+
+/**
+ * The board pill's lift in px above its resting place (bottom `inset` from the window's bottom,
+ * right `inset` from its right): 0 when the pill's column is clear of the field, else enough to
+ * put the pill's bottom `gap` above the field's top. The pill's painted box never intersects the
+ * field's (C3), at every width.
+ */
+export function boardPillLift(
+  field: { left: number; right: number; top: number } | null,
+  viewport: { width: number; height: number },
+  pillWidth: number,
+  inset: number,
+  gap = BOARD_PILL_GAP_PX,
+): number {
+  if (!field) return 0;
+  const pillLeft = viewport.width - inset - pillWidth;
+  const pillRight = viewport.width - inset;
+  if (field.right + gap <= pillLeft || field.left - gap >= pillRight) return 0;
+  return Math.max(0, Math.ceil(viewport.height - inset - field.top + gap));
 }
 
 /** The pill's model; null = draw nothing (Super off, or the record not read yet). */

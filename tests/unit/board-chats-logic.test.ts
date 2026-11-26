@@ -1,0 +1,267 @@
+/**
+ * The board chats' pure rules (task tahtada-ajanla-calisma, C4, C6, C7): the turn lifecycle
+ * table, the cards, the thread and scope of a follow-up, where a card is painted, the stored form,
+ * and the drain of the board's one-message queue. Fictional names throughout.
+ */
+import { describe, it, expect } from 'vitest';
+import {
+  BOARD_CHAT_MAX_BYTES, QUICK_THREAD_CHARS, addTurn, cardScope, cardThread, cardTitle, chatId, closeCard, closeDone, drainNext, dropCardItems,
+  focusCard, itemBlocked, itemCard, markSuperAsked, nextTurn, openCard, placeCard, readCards, removeTurn, reviveOnLoad, settleTurn, spotOf,
+  storedCard, toScreen, type BoardChat, type HeldLink, type Turn, type TurnEvent, type TurnState,
+} from '../../dashboard/src/components/whiteboard/boardChatsLogic.js';
+
+const turn = (id: string, state: TurnState, extra: Partial<Turn> = {}): Turn => ({
+  id, ask: `ask ${id}`, state, ids: [], sel: null, area: null, scope: null, atts: [], startedAt: 1, ...extra,
+});
+const card = (id: string, turns: Turn[], extra: Partial<BoardChat> = {}): BoardChat => ({
+  id, board: 'launch-plan', anchor: { x: 10, y: 20 }, area: null, title: 'Draw a funnel', open: true,
+  model: { tool: 'claude', model: 'sonnet' }, turns, saved: 'ok', ...extra,
+});
+
+describe('the turn lifecycle (C6)', () => {
+  const ev = (kind: TurnEvent['kind'], more: Record<string, unknown> = {}) => ({ kind, ...more }) as TurnEvent;
+
+  it('starting: the tick marks it closing; a refusal removes it and frees once; acceptance runs it (and stops it at once when closing)', () => {
+    expect(nextTurn({ state: 'starting' }, ev('tick'))).toEqual({ state: 'starting', closing: true, release: false, stop: false, close: false, says: 'stopping' });
+    expect(nextTurn({ state: 'starting' }, ev('refused'))).toMatchObject({ state: 'removed', release: true, close: false });
+    expect(nextTurn({ state: 'starting', closing: true }, ev('refused'))).toMatchObject({ state: 'removed', release: true, close: true });
+    expect(nextTurn({ state: 'starting' }, ev('accepted', { job: 'j1' }))).toMatchObject({ state: 'running', release: false, stop: false });
+    expect(nextTurn({ state: 'starting', closing: true }, ev('accepted', { job: 'j1' }))).toMatchObject({ state: 'running', closing: true, release: false, stop: true, says: 'stopping' });
+    for (const k of ['stop', 'ended', 'applying', 'gone', 'stopFailed'] as const) {
+      expect(nextTurn({ state: 'starting' }, ev(k, { outcome: 'done' })).release, k).toBe(false);
+    }
+  });
+
+  it('running: tick and Stop stop it; its end frees once; a tick-closed card closes unless an edit landed', () => {
+    expect(nextTurn({ state: 'running' }, ev('tick'))).toMatchObject({ closing: true, stop: true, release: false, says: 'stopping' });
+    expect(nextTurn({ state: 'running' }, ev('stop'))).toMatchObject({ closing: false, stop: true, release: false, says: 'stopping' });
+    for (const outcome of ['done', 'failed', 'stopped'] as const) {
+      expect(nextTurn({ state: 'running' }, ev('ended', { outcome }))).toEqual({ state: outcome, closing: false, release: true, stop: false, close: false, says: null });
+    }
+    expect(nextTurn({ state: 'running', closing: true }, ev('ended', { outcome: 'stopped' }))).toMatchObject({ release: true, close: true });
+    expect(nextTurn({ state: 'running', closing: true }, ev('ended', { outcome: 'failed' }))).toMatchObject({ release: true, close: true });
+    // An edit already landing keeps the card open with its Undo.
+    expect(nextTurn({ state: 'running', closing: true }, ev('applying'))).toMatchObject({ state: 'running', closing: false, release: false, close: false });
+    expect(nextTurn({ state: 'running', closing: true }, ev('ended', { outcome: 'done' }))).toMatchObject({ release: true, close: false });
+    // A 404: Result unknown, never silent; a stop that fails frees nothing and says so.
+    expect(nextTurn({ state: 'running' }, ev('gone'))).toMatchObject({ state: 'unknown', release: true, close: false });
+    expect(nextTurn({ state: 'running', closing: true }, ev('gone'))).toMatchObject({ state: 'unknown', release: true, close: true });
+    expect(nextTurn({ state: 'running', closing: true }, ev('stopFailed'))).toMatchObject({ state: 'running', closing: false, release: false, says: 'couldNotStop' });
+  });
+
+  it('a later event on a finished turn answers release: false; its tick closes the card', () => {
+    for (const state of ['done', 'failed', 'stopped', 'unknown'] as const) {
+      for (const k of ['stop', 'ended', 'applying', 'gone', 'stopFailed', 'refused', 'accepted', 'attach', 'editorGone'] as const) {
+        const step = nextTurn({ state }, ev(k, { outcome: 'done', job: 'j' }));
+        expect(step.release, `${state}/${k}`).toBe(false);
+        expect(step.state).toBe(state);
+        expect(step.close).toBe(false);
+      }
+      expect(nextTurn({ state }, ev('tick'))).toMatchObject({ close: true, release: false });
+    }
+  });
+
+  it('the editor going and an attach change nothing; a refused write says Not saved', () => {
+    for (const state of ['starting', 'running', 'done'] as const) {
+      expect(nextTurn({ state }, ev('editorGone'))).toEqual({ state, closing: false, release: false, stop: false, close: false, says: null });
+      expect(nextTurn({ state }, ev('attach')).release).toBe(false);
+      expect(nextTurn({ state }, ev('writeRefused'))).toMatchObject({ state, release: false, says: 'notSaved' });
+    }
+  });
+
+  it('every path out of starting/running releases exactly once', () => {
+    const paths: TurnEvent['kind'][][] = [
+      ['refused'], ['accepted', 'ended'], ['accepted', 'gone'], ['accepted', 'stop', 'ended'], ['accepted', 'tick', 'ended'],
+      ['tick', 'accepted', 'ended'], ['tick', 'refused'], ['accepted', 'stop', 'stopFailed', 'gone'], ['accepted', 'tick', 'applying', 'ended'],
+    ];
+    for (const path of paths) {
+      let t: { state: TurnState; closing?: boolean } = { state: 'starting' };
+      let releases = 0;
+      for (const k of [...path, 'ended', 'gone', 'tick'] as TurnEvent['kind'][]) {
+        const step = nextTurn(t, ev(k, { outcome: 'stopped', job: 'j' }));
+        if (step.release) releases += 1;
+        if (step.state === 'removed') break;
+        t = { state: step.state, closing: step.closing };
+      }
+      expect(releases, path.join(' → ')).toBe(1);
+    }
+  });
+});
+
+describe('the cards (C4)', () => {
+  it('one card open per board: a new card folds the open one into its pill; other boards untouched', () => {
+    const other = card('c_other', [turn('t0', 'done')], { board: 'roadmap' });
+    const a = card('c_a', [turn('t1', 'done')]);
+    const { open: _o, saved: _s, ...b } = card('c_b', [turn('t2', 'starting')]);
+    const next = openCard([other, a], b);
+    expect(next.find((c) => c.id === 'c_a')?.open).toBe(false);
+    expect(next.find((c) => c.id === 'c_b')).toMatchObject({ open: true, saved: 'ok' });
+    expect(next.find((c) => c.id === 'c_other')?.open).toBe(true);
+    // Focus opens one and folds the rest of its board; a follow-up focuses its card.
+    const focused = focusCard(next, 'c_a');
+    expect(focused.find((c) => c.id === 'c_a')?.open).toBe(true);
+    expect(focused.find((c) => c.id === 'c_b')?.open).toBe(false);
+    const added = addTurn(next, 'c_a', turn('t3', 'starting'));
+    expect(added.find((c) => c.id === 'c_a')).toMatchObject({ open: true });
+    expect(added.find((c) => c.id === 'c_a')?.turns.map((x) => x.id)).toEqual(['t1', 't3']);
+    expect(addTurn(next, 'c_gone', turn('t4', 'starting'))).toEqual(next);
+  });
+
+  it('a refused first turn takes its card with it; a closed card never comes back from a late settle', () => {
+    const cs = [card('c_a', [turn('t1', 'starting')]), card('c_b', [turn('t2', 'done'), turn('t3', 'starting')])];
+    expect(removeTurn(cs, 't1').map((c) => c.id)).toEqual(['c_b']);
+    expect(removeTurn(cs, 't3').find((c) => c.id === 'c_b')?.turns.map((t) => t.id)).toEqual(['t2']);
+    const closed = closeCard(cs, 'c_a');
+    expect(settleTurn(closed, 't1', { state: 'done' })).toEqual(closed);
+    expect(markSuperAsked(cs, 't2').find((c) => c.id === 'c_b')?.turns[0].superAsked).toBe(true);
+  });
+
+  it('Close done closes every finished card of this board with no queued item', () => {
+    const cs = [
+      card('c_done', [turn('t1', 'done')]),
+      card('c_run', [turn('t2', 'running')]),
+      card('c_queued', [turn('t3', 'failed')]),
+      card('c_asked', [turn('t4', 'done')]),
+      card('c_else', [turn('t5', 'done')], { board: 'roadmap' }),
+    ];
+    const held: HeldLink[] = [{ cardId: 'c_queued' }, { turnOf: 't4' }];
+    expect(closeDone(cs, 'launch-plan', held)).toEqual(['c_done']);
+  });
+
+  it('a title is the first line of the ask, without element refs, shortened', () => {
+    expect(cardTitle('[Board element a1 "Step"] \n  Draw a three step funnel\nmore')).toBe('Draw a three step funnel');
+    const long = cardTitle('x'.repeat(200));
+    expect(long.length).toBe(60);
+    expect(long.endsWith('…')).toBe(true);
+  });
+
+  it('ids the server takes', () => {
+    expect(chatId('c')).toMatch(/^c_[a-z0-9]{16}$/);
+    expect(chatId('t', () => 0)).toBe('t_aaaaaaaaaaaaaaaa');
+  });
+});
+
+describe('a follow-up (C1, C4)', () => {
+  it('its thread: finished turns oldest first, the newest kept within the character bound', () => {
+    const c = card('c_a', [
+      turn('t1', 'done', { ask: 'a'.repeat(3000), reply: 'r'.repeat(1000) }),
+      turn('t2', 'failed', { ask: 'second', reply: 'it failed' }),
+      turn('t3', 'done', { ask: 'b'.repeat(2000), reply: 'ok' }),
+      turn('t4', 'running', { ask: 'live' }),
+    ]);
+    const thread = cardThread(c);
+    expect(thread.map((x) => x.ask)).toEqual(['second', 'b'.repeat(2000)]);
+    const chars = thread.reduce((n, x) => n + x.ask.length + x.reply.length, 0);
+    expect(chars).toBeLessThanOrEqual(QUICK_THREAD_CHARS);
+    expect(cardThread(card('c_b', [turn('t1', 'stopped')]))).toEqual([{ ask: 'ask t1', reply: '' }]);
+  });
+
+  it('its scope: what the card made that still exists, newest turn first, never twice', () => {
+    const c = card('c_a', [turn('t1', 'done', { ids: ['a', 'b', 'gone'] }), turn('t2', 'done', { ids: ['c', 'a'] })]);
+    expect(cardScope(c, (id) => id !== 'gone')).toEqual(['c', 'a', 'b']);
+  });
+});
+
+describe('where a card is painted (C4, criterion 4)', () => {
+  it('grows out of the area corner, else the selection, else what was added, else the view centre', () => {
+    const centre = { x: 5, y: 6 };
+    expect(spotOf([10, 20, 100, 50], [0, 0, 1, 1], null, centre)).toEqual({ x: 110, y: 20 });
+    expect(spotOf(null, [0, 0, 30, 40], null, centre)).toEqual({ x: 30, y: 0 });
+    expect(spotOf(null, null, [1, 2, 3, 4], centre)).toEqual({ x: 4, y: 2 });
+    expect(spotOf(null, null, null, centre)).toEqual(centre);
+  });
+
+  it('pinned to its spot through pan and zoom; its size never changes with zoom; held inside the canvas', () => {
+    const spot = { x: 100, y: 100 };
+    const size = { width: 360, height: 240 };
+    const canvas = { width: 1200, height: 800 };
+    for (const zoom of [0.5, 1, 2]) {
+      const p = toScreen(spot, { scrollX: 50, scrollY: -20, zoom });
+      expect(p).toEqual({ x: (100 + 50) * zoom, y: (100 - 20) * zoom });
+      const box = placeCard(p, size, canvas);
+      expect(box.left).toBeGreaterThanOrEqual(12);
+      expect(box.left + size.width).toBeLessThanOrEqual(canvas.width - 12);
+      expect(box.top + size.height).toBeLessThanOrEqual(canvas.height - 12);
+    }
+    // Right of its spot; flipped left at the right edge.
+    expect(placeCard({ x: 200, y: 300 }, size, canvas).left).toBe(212);
+    expect(placeCard({ x: 1000, y: 300 }, size, canvas).left).toBe(1000 - 12 - 360);
+  });
+});
+
+describe('the stored form (C5)', () => {
+  it('reads back what it wrote; a malformed entry is dropped, never a throw', () => {
+    const c = card('c_a', [turn('t1', 'done', { reply: 'Drawn', note: 'done', editId: 'e1', ids: ['a'], area: [1, 2, 3, 4] })]);
+    const back = readCards([storedCard(c), { id: 'bad' }, null, 'x', { ...storedCard(c), id: 'c_b', turns: [{ id: 1 }] }]);
+    expect(back).toHaveLength(1);
+    expect(back[0]).toMatchObject({ id: 'c_a', saved: 'ok', turns: [{ id: 't1', state: 'done', reply: 'Drawn', note: 'done', editId: 'e1', ids: ['a'], area: [1, 2, 3, 4] }] });
+    expect(readCards('nope')).toEqual([]);
+  });
+
+  it('a turn stored mid-start shows as Result unknown on load', () => {
+    const c = card('c_a', [turn('t1', 'starting')]);
+    expect(reviveOnLoad(c).turns[0].state).toBe('unknown');
+    expect(readCards([storedCard(c)])[0].turns[0].state).toBe('unknown');
+    const running = card('c_b', [turn('t2', 'running', { job: 'j1' })]);
+    expect(readCards([storedCard(running)])[0].turns[0]).toMatchObject({ state: 'running', job: 'j1' });
+  });
+
+  it('a long card stays within the bound, its oldest finished turns going first, the newest whole', () => {
+    const turns = Array.from({ length: 40 }, (_, i) => turn(`t${i}`, 'done', { ask: 'q'.repeat(2500), reply: 'r'.repeat(1000) }));
+    turns.push(turn('t_live', 'running', { job: 'j9', ask: 'now' }));
+    const out = storedCard(card('c_a', turns)) as { turns: Array<{ id: string; job?: string }> };
+    expect(new TextEncoder().encode(JSON.stringify(out)).length).toBeLessThanOrEqual(BOARD_CHAT_MAX_BYTES);
+    expect(out.turns[out.turns.length - 1]).toMatchObject({ id: 't_live', job: 'j9' });
+    expect(out.turns[0].id).not.toBe('t0');
+    // A 12-turn card is kept whole.
+    const twelve = Array.from({ length: 12 }, (_, i) => turn(`t${i}`, 'done', { reply: 'ok' }));
+    expect((storedCard(card('c_b', twelve)) as { turns: unknown[] }).turns).toHaveLength(12);
+  });
+
+  it('never stores an attachment preview, only its pointer', () => {
+    const t = turn('t1', 'done', { atts: [{ id: 'a1', kind: 'image', name: 'shot.png', path: '/tmp/shot.png', preview: 'data:image/png;base64,AAAA' } as never] });
+    const out = storedCard(card('c_a', [t])) as { turns: Array<{ atts: unknown[] }> };
+    expect(out.turns[0].atts).toEqual([{ id: 'a1', kind: 'image', name: 'shot.png', path: '/tmp/shot.png' }]);
+  });
+});
+
+describe('the board queue (C7)', () => {
+  const cs = [
+    card('c_run', [turn('t1', 'done'), turn('t2', 'running')]),
+    card('c_idle', [turn('t3', 'done')]),
+  ];
+
+  it('nothing starts while one is in flight or starting; then the oldest that may start', () => {
+    const held = [{ id: 1, cardId: 'c_run' }, { id: 2 }, { id: 3, cardId: 'c_idle' }];
+    expect(drainNext(held, 1, 0, cs).next).toBeNull();
+    expect(drainNext(held, 0, 1, cs).next).toBeNull();
+    // A follow-up never starts while its card has a running turn: the older Super message goes.
+    expect(drainNext(held, 0, 0, cs).next?.id).toBe(2);
+  });
+
+  it('a waiting follow-up and a waiting Super message: the older starts, exactly one', () => {
+    const held = [{ id: 1, cardId: 'c_idle' }, { id: 2 }];
+    const { next } = drainNext(held, 0, 0, cs);
+    expect(next?.id).toBe(1);
+  });
+
+  it('a closed card\'s items are dropped and never start', () => {
+    const held = [{ id: 1, cardId: 'c_closed' }, { id: 2, turnOf: 't_closed' }, { id: 3 }];
+    const { next, drop } = drainNext(held, 0, 0, cs);
+    expect(drop.map((h) => h.id)).toEqual([1, 2]);
+    expect(next?.id).toBe(3);
+    // Even with the slot taken, the drop is known (the queue row loses them at once).
+    expect(drainNext(held, 1, 0, cs).drop.map((h) => h.id)).toEqual([1, 2]);
+  });
+
+  it('closing a card removes its follow-ups and its Ask Super; Send now\'s rule', () => {
+    const held = [{ id: 1, cardId: 'c_idle' }, { id: 2, turnOf: 't3' }, { id: 3 }, { id: 4, cardId: 'c_run' }];
+    expect(dropCardItems(held, 'c_idle', cs).map((h) => h.id)).toEqual([3, 4]);
+    expect(itemCard({ turnOf: 't2' }, cs)).toBe('c_run');
+    expect(itemCard({}, cs)).toBeNull();
+    expect(itemBlocked({ cardId: 'c_run' }, cs)).toBe('running');
+    expect(itemBlocked({ cardId: 'c_idle' }, cs)).toBeNull();
+    expect(itemBlocked({ cardId: 'c_closed' }, cs)).toBe('closed');
+    expect(itemBlocked({}, cs)).toBeNull();
+  });
+});
