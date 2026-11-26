@@ -5,10 +5,12 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  callsServerTool, createBrowserMirror, devtoolsUrlFrom, type BrowserMetaFrame, type CdpSocket,
+  callsServerTool, carriesMarker, createBrowserMirror, devtoolsUrlFrom, type BrowserMetaFrame, type CdpSocket,
 } from '../../src/server/browser-mirror.js';
 
 const PORT = 45001;
+const MARKER = 'abc123def456abc123def456abc12345';
+const OUR_LINE = `/Applications/Google Chrome --headless --enable-automation --remote-debugging-port=${PORT} --dc-spawn=${MARKER} about:blank`;
 const WS = `ws://127.0.0.1:${PORT}/devtools/browser/abc-123`;
 
 const browserCall = { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'mcp__playwright__browser_navigate', input: {} }] } };
@@ -17,7 +19,7 @@ const browserCall = { type: 'assistant', message: { content: [{ type: 'tool_use'
 function fakeSocket() {
   const handlers: Record<string, Array<(d?: unknown) => void>> = {};
   const infoFor: Record<string, { url: string; title: string }> = {};
-  const control = { infoDelayMs: 0 };
+  const control = { infoDelayMs: 0, commandLine: OUR_LINE as string | undefined };
   const sent: Array<{ id: number; method: string; params: Record<string, unknown>; sessionId?: string }> = [];
   const sock: CdpSocket = {
     send: (data) => {
@@ -25,7 +27,8 @@ function fakeSocket() {
       sent.push(msg);
       const isInfo = msg.method === 'Target.getTargetInfo';
       // An info answer describes the page AT THE MOMENT IT WAS ASKED, and may take a while.
-      const result = msg.method === 'Target.attachToTarget' ? { sessionId: `s-${msg.params.targetId}` }
+      const result = msg.method === 'SystemInfo.getInfo' ? (control.commandLine === undefined ? {} : { commandLine: control.commandLine })
+        : msg.method === 'Target.attachToTarget' ? { sessionId: `s-${msg.params.targetId}` }
         : isInfo && infoFor[msg.params.targetId] ? { targetInfo: { ...infoFor[msg.params.targetId] } }
         : {};
       const answer = () => emit('message', JSON.stringify({ id: msg.id, result }));
@@ -68,7 +71,7 @@ describe('createBrowserMirror', () => {
     const frames: BrowserMetaFrame[] = [];
     const fetchJson = vi.fn(async () => ({ webSocketDebuggerUrl: WS }));
     const mirror = createBrowserMirror({
-      port: PORT, server: 'playwright', send: (f) => frames.push(f), fetchJson,
+      port: PORT, server: 'playwright', marker: MARKER, send: (f) => frames.push(f), fetchJson,
       connect: () => { queueMicrotask(() => fake.emit('open')); return fake.sock; },
     });
     mirror.observe(browserCall);
@@ -78,7 +81,7 @@ describe('createBrowserMirror', () => {
 
   it('does nothing until the agent calls a browser tool', async () => {
     const fetchJson = vi.fn(async () => null);
-    const mirror = createBrowserMirror({ port: PORT, server: 'playwright', send: () => {}, fetchJson });
+    const mirror = createBrowserMirror({ port: PORT, server: 'playwright', marker: MARKER, send: () => {}, fetchJson });
     mirror.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: {} }] } });
     await flush();
     expect(fetchJson).not.toHaveBeenCalled();
@@ -183,11 +186,87 @@ describe('createBrowserMirror', () => {
     vi.useFakeTimers();
     const connect = vi.fn();
     const mirror = createBrowserMirror({
-      port: PORT, server: 'playwright', send: () => {}, fetchJson: async () => ({ hello: 'not chrome' }), connect,
+      port: PORT, server: 'playwright', marker: MARKER, send: () => {}, fetchJson: async () => ({ hello: 'not chrome' }), connect,
     });
     mirror.observe(browserCall);
     await vi.advanceTimersByTimeAsync(31_000);
     expect(connect).not.toHaveBeenCalled();
+    mirror.dispose();
+  });
+});
+
+describe('the spawn marker (plan uye-kendi-tarayicisi G3 d)', () => {
+  /** A mirror whose every connect answers with a fresh socket whose command line the test picks. */
+  function mirrorWith(lines: Array<string | undefined>) {
+    const fakes: Array<ReturnType<typeof fakeSocket>> = [];
+    const frames: BrowserMetaFrame[] = [];
+    const mirror = createBrowserMirror({
+      port: PORT, server: 'playwright', marker: MARKER, send: (f) => frames.push(f),
+      // A real Chrome DevTools answer every time: only the marker can tell the browsers apart.
+      fetchJson: async () => ({ webSocketDebuggerUrl: WS }),
+      connect: () => {
+        const fake = fakeSocket();
+        fake.control.commandLine = lines[fakes.length];
+        fakes.push(fake);
+        queueMicrotask(() => fake.emit('open'));
+        return fake.sock;
+      },
+    });
+    return { mirror, fakes, frames };
+  }
+  const settle = async () => { for (let i = 0; i < 4; i += 1) await flush(); };
+
+  it('carriesMarker reads the exact switch only', () => {
+    expect(carriesMarker(OUR_LINE, MARKER)).toBe(true);
+    expect(carriesMarker(`chrome --dc-spawn=${MARKER}x`, MARKER)).toBe(false);
+    expect(carriesMarker(`chrome --dc-spawn=other --user-data-dir=/x/--dc-spawn=${MARKER}`, MARKER)).toBe(false);
+    expect(carriesMarker(undefined, MARKER)).toBe(false);
+    expect(carriesMarker(OUR_LINE, '')).toBe(false);
+  });
+
+  it('a Chrome on the port without this spawn\'s marker is never watched, even though its /json/version is genuine', async () => {
+    const { mirror, fakes, frames } = mirrorWith(['/Applications/Google Chrome --headless --remote-debugging-port=45001 --user-data-dir=/other/profile']);
+    mirror.observe(browserCall);
+    await settle();
+    expect(fakes).toHaveLength(1);
+    const methods = fakes[0].sent.map((m) => m.method);
+    expect(methods).toContain('SystemInfo.getInfo');
+    expect(methods).not.toContain('Target.setDiscoverTargets');
+    fakes[0].event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://mail.test/inbox', title: 'Inbox' } });
+    fakes[0].event('Page.screencastFrame', { data: 'SECRET', sessionId: 1, metadata: {} }, 's-P1');
+    await settle();
+    expect(frames).toEqual([]);
+    mirror.dispose();
+  });
+
+  it('a command line it cannot read stays dark too', async () => {
+    const { mirror, fakes, frames } = mirrorWith([undefined]);
+    mirror.observe(browserCall);
+    await settle();
+    expect(fakes[0].sent.map((m) => m.method)).not.toContain('Target.setDiscoverTargets');
+    expect(frames).toEqual([]);
+    mirror.dispose();
+  });
+
+  it('asks again on every attach: after its own browser closed, another one answering on the port is refused', async () => {
+    const { mirror, fakes, frames } = mirrorWith([OUR_LINE, '/Applications/Google Chrome --headless --remote-debugging-port=45001 --dc-spawn=someoneelse0000']);
+    mirror.observe(browserCall);
+    await settle();
+    expect(fakes[0].sent.map((m) => m.method)).toContain('Target.setDiscoverTargets');
+    fakes[0].event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'a', title: '' } });
+    await settle();
+    fakes[0].event('Page.screencastFrame', { data: 'OURS', sessionId: 1, metadata: {} }, 's-P1');
+    await settle();
+    // Idle close: the browser goes; the next browser call attaches again.
+    fakes[0].emit('close');
+    mirror.observe(browserCall);
+    await settle();
+    expect(fakes).toHaveLength(2);
+    expect(fakes[1].sent.map((m) => m.method)).not.toContain('Target.setDiscoverTargets');
+    fakes[1].event('Target.targetCreated', { targetInfo: { targetId: 'P9', type: 'page', url: 'b', title: '' } });
+    fakes[1].event('Page.screencastFrame', { data: 'THEIRS', sessionId: 1, metadata: {} }, 's-P9');
+    await settle();
+    expect(frames.filter((f) => f.subtype === 'browser_frame').map((f) => (f as { data: string }).data)).toEqual(['OURS']);
     mirror.dispose();
   });
 });

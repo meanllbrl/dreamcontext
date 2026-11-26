@@ -77,6 +77,7 @@ const LOADERS = new Map<string, Loader>([
   ['ci', async () => (await import('./commands/ci.js')).registerCiCommand],
   ['ops', async () => (await import('./commands/ops.js')).registerOpsCommand],
   ['shots', async () => (await import('./commands/shots.js')).registerShotsCommand],
+  ['browser', async () => (await import('./commands/browser.js')).registerBrowserCommand],
   ['reflect', async () => (await import('./commands/reflect.js')).registerReflectCommand],
   ['council', async () => (await import('./commands/council.js')).registerCouncilCommand],
   ['marketing', marketing],

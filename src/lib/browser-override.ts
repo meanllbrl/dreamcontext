@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claimOwnedPort } from '../server/owned-ports.js';
+import { claimOwnedPort, ownedLoopbackPorts } from '../server/owned-ports.js';
+import { ensureProfile, isOn, type BrowserIdentity } from './browser-profiles.js';
 import { readScope } from './mcp-store.js';
 
 /**
@@ -37,6 +38,13 @@ import { readScope } from './mcp-store.js';
  *
  * A server that attaches to an EXISTING browser (`--cdp-endpoint`, `--extension`) is left
  * alone: the owner chose a visible browser on purpose.
+ *
+ * ── Whose browser (plan uye-kendi-tarayicisi) ─────────────────────────────────────────────
+ * A spawn with an identity (a member, or the project) runs on that identity's own profile
+ * (`browser-profiles.ts`), named in the config as `browser.userDataDir`, and closes its browser
+ * after ten idle minutes. Where the project has no Playwright server at all, an identity whose
+ * switch is ON gets the canonical one, named `playwright`. Every override with a port carries a
+ * per-spawn `--dc-spawn=<id>` switch, which the mirror reads back before it shows anything.
  */
 
 /** The official package, as a substring of a command line. Any version tag matches. */
@@ -57,11 +65,42 @@ export interface PlaywrightServer {
 /** What a spawn carries: the `--mcp-config` file, the CDP port it opens, the server name. */
 export interface BrowserOverride {
   configPath: string;
-  port: number;
+  /** The CDP side door, or null for a spawn that opens none (a routine run, `port: false`). */
+  port: number | null;
   server: string;
+  /** The per-spawn switch on Chrome's command line (G3 d), null without a port. */
+  marker: string | null;
+  /** `profile`: the identity's own profile (D3). `shared`: what the server chose before this
+   *  feature (Playwright's per-folder profile, or the owner's own profile flags). */
+  mode: 'profile' | 'shared';
   /** Removes the per-spawn files. Safe to call more than once. */
   dispose: () => void;
 }
+
+/**
+ * The project's Playwright server as the session would resolve it (D4):
+ *  - `found`: a Playwright server wins its name; it is re-declared headless.
+ *  - `none`: no Playwright server and no `playwright` name taken: the built-in may be added.
+ *  - `owner-attached`: the winning Playwright definition drives a browser the owner launched.
+ *  - `name-taken`: something that is not Playwright holds the name `playwright`.
+ */
+export type ResolvedPlaywright =
+  | { kind: 'found'; server: PlaywrightServer }
+  | { kind: 'none' }
+  | { kind: 'owner-attached' }
+  | { kind: 'name-taken' };
+
+/** The canonical server, as the built-in and as every project definition is emitted (G4). */
+export const BUILTIN_SERVER_NAME = 'playwright';
+
+/** A browser closes after this long without a tool call and relaunches with its logins (D7). */
+export const BROWSER_IDLE_MS = 10 * 60 * 1000;
+
+/** Flags by which the owner chose a browser or a profile himself: kept, and never given ours. */
+const OWNER_PROFILE_FLAGS = ['--user-data-dir', '--isolated', '--storage-state', '--browser', '--executable-path'];
+
+/** What a session is told about its browser (D9): `has` / `off` / `none` (no note). */
+export type BrowserVariant = 'has' | 'off' | 'none';
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -102,6 +141,12 @@ function readJson(path: string): Record<string, unknown> | null {
  * attaches to an existing browser.
  */
 export function findPlaywrightServer(projectRoot: string, home: string = homedir()): PlaywrightServer | null {
+  const r = resolvePlaywright(projectRoot, home);
+  return r.kind === 'found' ? r.server : null;
+}
+
+/** The four answers of D4, in Claude Code's own precedence (see {@link findPlaywrightServer}). */
+export function resolvePlaywright(projectRoot: string, home: string = homedir()): ResolvedPlaywright {
   const claudeJson = readJson(join(home, '.claude.json'));
   const local = serversIn(asRecord(asRecord(asRecord(claudeJson?.projects)?.[projectRoot])?.mcpServers));
   const project = serversIn(asRecord(readJson(join(projectRoot, '.mcp.json'))?.mcpServers));
@@ -119,11 +164,51 @@ export function findPlaywrightServer(projectRoot: string, home: string = homedir
       if (seen.has(name)) continue;
       seen.add(name);
       if (!isPlaywrightServer(raw)) continue;
-      if (attachesToExistingBrowser(raw)) return null;
-      return { name, scope, raw };
+      if (attachesToExistingBrowser(raw)) return { kind: 'owner-attached' };
+      return { kind: 'found', server: { name, scope, raw } };
     }
   }
-  return null;
+  return seen.has(BUILTIN_SERVER_NAME) ? { kind: 'name-taken' } : { kind: 'none' };
+}
+
+/** The built-in server (D4), shaped as a project definition so it is emitted canonically (G4). */
+export function builtinServer(): PlaywrightServer {
+  return { name: BUILTIN_SERVER_NAME, scope: 'project', raw: { type: 'stdio', command: 'npx', args: ['-y', `${OFFICIAL}@latest`] } };
+}
+
+/** True when the owner's own definition, or its own config file, already chose a profile or a browser. */
+export function ownerChoseProfile(found: PlaywrightServer, base: Record<string, unknown> | null): boolean {
+  if (found.scope !== 'project' && stringArgs(found.raw).some((a) => OWNER_PROFILE_FLAGS.some((f) => a === f || a.startsWith(`${f}=`)))) return true;
+  const browser = asRecord(base?.browser);
+  if (!browser) return false;
+  if (typeof browser.userDataDir === 'string' || browser.isolated === true) return true;
+  if (typeof browser.browserName === 'string' && browser.browserName !== 'chromium') return true;
+  const launch = asRecord(browser.launchOptions);
+  if (typeof launch?.executablePath === 'string') return true;
+  return !!asRecord(browser.contextOptions)?.storageState;
+}
+
+/** The owner's own config body, when his (non-project) definition names one. */
+function ownConfigOf(found: PlaywrightServer): Record<string, unknown> | null {
+  const own = ownConfigPath(found);
+  return own && existsSync(own) ? readJson(own) : null;
+}
+
+/**
+ * What a session of `identity` carries right now (D4) and what it is told (D9). Read at spawn and
+ * again by the reconcile step; the spawn and the check use this one function.
+ */
+export function browserPlan(identity: BrowserIdentity | null, projectRoot: string, home: string = homedir()): {
+  resolution: ResolvedPlaywright['kind'];
+  on: boolean;
+  variant: BrowserVariant;
+} {
+  const r = resolvePlaywright(projectRoot, home);
+  const on = identity ? isOn(identity, projectRoot, home) : false;
+  if (!identity) return { resolution: r.kind, on, variant: 'none' };
+  if (r.kind === 'found') return { resolution: r.kind, on, variant: ownerChoseProfile(r.server, ownConfigOf(r.server)) ? 'none' : 'has' };
+  if (r.kind === 'none') return { resolution: r.kind, on, variant: on ? 'has' : 'off' };
+  return { resolution: r.kind, on, variant: 'none' };
 }
 
 /**
@@ -160,19 +245,33 @@ function ownConfigPath(found: PlaywrightServer): string | null {
   return null;
 }
 
+/** Launch flags of the owner's that would widen the side door; always dropped (G3 c). */
+const DOOR_FLAGS = ['--remote-debugging-port', '--remote-debugging-address', '--remote-allow-origins', '--remote-debugging-pipe', '--dc-spawn'];
+
 /**
- * The MCP config file body: the owner's own config (if any) with one launch argument added.
- * Any remote-debugging flag of theirs is replaced, never doubled: Chrome honours one port.
+ * The MCP config file body: the owner's own config (if any) with our launch arguments added.
+ * Any remote-debugging flag of theirs is dropped, never doubled: Chrome honours one port, and the
+ * door stays loopback and same-origin whatever their config says (G3 c). `port: null` opens no
+ * door at all (a routine run). The profile and the idle time ride as config keys, never as CLI
+ * flags, so a pinned older package does not die on an unknown flag (C2).
  */
-export function mergedConfig(base: Record<string, unknown> | null, port: number): Record<string, unknown> {
+export function mergedConfig(
+  base: Record<string, unknown> | null,
+  port: number | null,
+  extra: { marker?: string | null; userDataDir?: string | null; idleMs?: number | null } = {},
+): Record<string, unknown> {
   const root = { ...(base ?? {}) };
   const browser = { ...(asRecord(root.browser) ?? {}) };
   const launch = { ...(asRecord(browser.launchOptions) ?? {}) };
   const args = Array.isArray(launch.args) ? launch.args.filter((a): a is string => typeof a === 'string') : [];
-  launch.args = [...args.filter((a) => !a.startsWith('--remote-debugging-port')), `--remote-debugging-port=${port}`];
+  const kept = args.filter((a) => !DOOR_FLAGS.some((f) => a === f || a.startsWith(`${f}=`)));
+  const ours = port ? [`--remote-debugging-port=${port}`, ...(extra.marker ? [`--dc-spawn=${extra.marker}`] : [])] : [];
+  launch.args = [...kept, ...ours];
   launch.headless = true;
   browser.launchOptions = launch;
+  if (extra.userDataDir) browser.userDataDir = extra.userDataDir;
   root.browser = browser;
+  if (extra.idleMs) root.timeouts = { ...(asRecord(root.timeouts) ?? {}), idle: extra.idleMs };
   return root;
 }
 
@@ -181,7 +280,7 @@ export function mergedConfig(base: Record<string, unknown> | null, port: number)
  * in a child (~50 ms, only for a project that has a Playwright server). The port is free at
  * the moment of asking; if something else binds it before Chrome does, Chrome logs and goes
  * on without the side door, and the mirror refuses whatever answers there instead
- * (`browser-mirror.ts` checks the shape of `/json/version`).
+ * (`browser-mirror.ts` shows a browser only when its command line carries this spawn's marker).
  */
 export function freeLoopbackPort(): number | null {
   const probe = spawnSync(process.execPath, ['-e',
@@ -201,24 +300,59 @@ function overrideDir(): string {
  * project has no Playwright server to override (or the files cannot be written, in which
  * case the session runs exactly as it did before this feature).
  */
+/**
+ * A port for this spawn's side door that no live spawn of this server still claims (G3 b): an
+ * idle-closed browser's port is never handed to another identity while its spawn lives.
+ */
+function pickUnclaimedPort(pickPort: () => number | null): number | null {
+  for (let i = 0; i < 5; i += 1) {
+    const p = pickPort();
+    if (!p) return null;
+    if (!ownedLoopbackPorts().has(p)) return p;
+  }
+  return null;
+}
+
+export interface BrowserOverrideOptions {
+  /** Whose browser (D2). Absent or null: today's result plus the marker, nothing else. */
+  identity?: BrowserIdentity | null;
+  /** false: no `--remote-debugging-port`, no marker, no claim (a routine run, D8). Default true. */
+  port?: boolean;
+}
+
 export function prepareBrowserOverride(
   projectRoot: string,
   home: string = homedir(),
   pickPort: () => number | null = freeLoopbackPort,
+  opts: BrowserOverrideOptions = {},
 ): BrowserOverride | null {
-  const found = findPlaywrightServer(projectRoot, home);
-  if (!found) return null;
-  const port = pickPort();
-  if (!port) return null;
+  const identity = opts.identity ?? null;
+  const resolved = resolvePlaywright(projectRoot, home);
+  let found: PlaywrightServer;
+  if (resolved.kind === 'found') found = resolved.server;
+  // The built-in only on `none`, only for an identity whose switch is ON (D4).
+  else if (resolved.kind === 'none' && identity && isOn(identity, projectRoot, home)) found = builtinServer();
+  else return null;
+
+  const wantsPort = opts.port !== false;
+  const port = wantsPort ? pickUnclaimedPort(pickPort) : null;
+  if (wantsPort && !port) return null;
+  const marker = port ? randomUUID().replace(/-/g, '') : null;
+
+  const base = ownConfigOf(found);
+  // The identity's own profile, unless the owner's definition already chose one (AC6). A G1
+  // refusal leaves the session on what it had before: never a fallback path.
+  const profile = identity && !ownerChoseProfile(found, base) ? ensureProfile(identity, projectRoot, home) : null;
+  // The built-in with no profile of its own would put the identity on Playwright's shared folder.
+  if (!profile && resolved.kind === 'none') return null;
 
   const dir = join(overrideDir(), randomUUID());
   const playwrightConfig = join(dir, 'playwright.json');
   const mcpConfig = join(dir, 'mcp.json');
-  const own = ownConfigPath(found);
-  const base = own && existsSync(own) ? readJson(own) : null;
+  const body = mergedConfig(base, port, { marker, userDataDir: profile, idleMs: profile ? BROWSER_IDLE_MS : null });
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(playwrightConfig, `${JSON.stringify(mergedConfig(base, port), null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(playwrightConfig, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
     writeFileSync(mcpConfig, `${JSON.stringify({ mcpServers: { [found.name]: overrideDefinition(found, playwrightConfig) } }, null, 2)}\n`, { mode: 0o600 });
   } catch {
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* nothing written */ }
@@ -226,11 +360,13 @@ export function prepareBrowserOverride(
   }
   let disposed = false;
   // Chrome's CDP side door is ours while this spawn lives: no web card may load it.
-  const release = claimOwnedPort(port);
+  const release = port ? claimOwnedPort(port) : () => { /* no door */ };
   return {
     configPath: mcpConfig,
     port,
     server: found.name,
+    marker,
+    mode: profile ? 'profile' : 'shared',
     dispose: () => {
       if (disposed) return;
       disposed = true;

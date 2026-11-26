@@ -29,6 +29,7 @@ import { registerBuilderCommand } from './commands/builder.js';
 import { registerCiCommand } from './commands/ci.js';
 import { registerOpsCommand } from './commands/ops.js';
 import { registerShotsCommand } from './commands/shots.js';
+import { registerBrowserCommand } from './commands/browser.js';
 import { registerReflectCommand } from './commands/reflect.js';
 import { registerCouncilCommand } from './commands/council.js';
 import { registerMarketingCommand } from './commands/marketing.js';
@@ -122,6 +123,7 @@ export function createProgram(): Command {
   registerCiCommand(program);
   registerOpsCommand(program);
   registerShotsCommand(program);
+  registerBrowserCommand(program);
   registerReflectCommand(program);
   registerCouncilCommand(program);
   registerMarketingCommand(program);

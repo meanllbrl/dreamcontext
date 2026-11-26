@@ -304,8 +304,15 @@ describe('CHAT_SURFACE_BRIEFING — prose first, HTML only where it beats prose'
   });
 
   it('names the live browser view only as what it is: headless, shown inside its step (chat/browserHost.tsx)', () => {
-    expect(CHAT_SURFACE_BRIEFING).toMatch(/Playwright MCP runs headless/);
+    expect(CHAT_SURFACE_BRIEFING).toMatch(/Playwright browser runs headless/);
     expect(CHAT_SURFACE_BRIEFING).toMatch(/watches it live inside its step/);
+  });
+
+  it('the static browser line is true for every session: it never promises a browser, it points at the per-session note (plan uye-kendi-tarayicisi D9)', () => {
+    const line = CHAT_SURFACE_BRIEFING.split('\n').find((l) => l.includes('**Browser**')) ?? '';
+    expect(line).toMatch(/Whether this chat has one/);
+    expect(line).toContain('<dc-browser>');
+    expect(line).not.toMatch(/you have a browser|always has/i);
   });
 
   it('tells the author never to position nodes — the kit lays out and re-lays', () => {
