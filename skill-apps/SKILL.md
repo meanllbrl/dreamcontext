@@ -287,6 +287,11 @@ It MUST:
   owner can fill it in the app's Settings, or ask with a secret card:
   `{"type":"secret","id":"…","title":"…","app":"<slug>","fields":[{"key":"META_TOKEN"}]}`).
 - serve `public/` for the page. Escape everything it puts into HTML (`esc()` in the template).
+- change nothing on a GET. A live link (the owner's Canlı link) is VIEW ONLY: the gateway refuses
+  a guest's POST, PUT, PATCH and DELETE and drops what a guest sends over a WebSocket, so a save
+  button does nothing for a guest. A GET that writes, or calls `dc.data.write`, an MCP tool or a
+  task write, would let a guest change things anyway. A request carrying `x-dc-guest: 1` comes
+  from a guest (only the gateway sets it): show, never write.
 
 The dreamcontext SDK is `lib/dc.mjs` in the backend and `/__dc/sdk.js` in the page:
 see references/sdk.md. Asking the assistant (`dc.ask`), asking an agent, MCP calls, automations and

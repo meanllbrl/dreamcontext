@@ -18,6 +18,8 @@ export interface ShareRow {
 }
 
 const ACCESS: Record<string, string> = { view: 'view only', comment: 'comment', edit: 'edit' };
+/** An app link's two levels (app-link-salt-okur). */
+const APP_ACCESS: Record<string, string> = { view: 'view only', edit: 'can use' };
 /** A guest name as plain, labelled text (a guest typing the owner's name cannot pass as the owner). */
 const guestLabel = (n: string): string => `${[...n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')].slice(0, 40).join('')} (misafir / guest)`;
 
@@ -58,7 +60,7 @@ export function formatShareRow(s: ShareRow): string {
   const what = `${s.kind === 'app' ? 'app' : 'board'} ${s.name} (${s.vault}/${s.slug})`;
   const state = s.state === 'starting' && s.stage ? `starting: ${s.stage}` : (STATE[s.state] ?? s.state);
   const extra = [
-    s.kind === 'board' && s.access ? ACCESS[s.access] ?? s.access : null,
+    s.access ? (s.kind === 'app' ? APP_ACCESS[s.access] : ACCESS[s.access]) ?? s.access : null,
     s.state === 'open' ? `${s.people} connected` : null,
     s.state === 'open' && s.guests?.length ? s.guests.map(guestLabel).join(', ') : null,
     s.password ? 'password' : 'no password',

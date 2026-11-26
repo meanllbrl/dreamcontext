@@ -115,6 +115,20 @@ describe('a share form opened again keeps the owner\'s choices', () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>liveShare\.open<\/button>/);
   });
 
+  it('an app form says plainly the link is view only, before and while it is open (app-link-salt-okur)', () => {
+    rows.data = [];
+    const form = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: null, settingsLine: null, stopped: false }));
+    expect(form).toContain('data-testid="live-share-view-only"');
+    expect(form).toContain('liveShare.app.view');
+    expect(form).not.toContain('liveShare.can.use');
+    expect(form).not.toContain('liveShare.can.data');
+    // No keys line, no "can" list left with nothing in it.
+    expect(form).not.toContain('liveShare.can<');
+    rows.data = [row({ state: 'open' })];
+    const open = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: null, settingsLine: null, stopped: false }));
+    expect(open).toContain('data-testid="live-share-view-only"');
+  });
+
   it('the app page passing its facts reads nothing more and opens at once', () => {
     rows.data = [];
     const html = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: null, settingsLine: null, stopped: false }));

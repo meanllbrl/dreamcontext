@@ -178,16 +178,18 @@ describe('app guest end to end (C6)', () => {
     }
     const write = await viaTunnel(share, 'POST', '/__dc/data/write', { cookie, origin: share.origin!, authorization: `Bearer ${rt.dcToken}`, 'content-type': 'application/json' }, '{"path":"a.json","content":"{}"}');
     expect(write.status).toBe(403);
-    expect(JSON.parse(write.body).error).toBe('backend_only');
+    expect(JSON.parse(write.body).error).toBe('view_only');
     expect((await viaTunnel(share, 'GET', '/__dc/sdk.js', { cookie })).status).toBe(200);
     expect(JSON.parse((await viaTunnel(share, 'GET', '/__dc/theme', { cookie })).body)).toEqual({ theme: 'dark' });
     expect((await viaTunnel(share, 'GET', '/__dc/config', { cookie })).status).toBe(200);
     expect((await viaTunnel(share, 'GET', '/__dc/data/status', { cookie })).status).toBe(200);
 
-    // A write needs the share's own Origin.
-    expect((await viaTunnel(share, 'POST', '/echo', { cookie }, '{}')).status).toBe(403);
-    expect((await viaTunnel(share, 'POST', '/echo', { cookie, origin: 'https://evil.example' }, '{}')).status).toBe(403);
-    expect((await viaTunnel(share, 'POST', '/echo', { cookie, origin: share.origin! }, '{}')).status).toBe(200);
+    // An app link is view only (app-link-salt-okur): no write reaches the app, whatever its Origin.
+    for (const origin of [undefined, 'https://evil.example', share.origin!]) {
+      const r = await viaTunnel(share, 'POST', '/echo', { cookie, origin }, '{}');
+      expect(r.status, String(origin)).toBe(403);
+      expect(JSON.parse(r.body).error, String(origin)).toBe('view_only');
+    }
     await closeShare(share.id, 'removed');
   }, 30_000);
 

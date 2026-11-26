@@ -76,9 +76,18 @@ export function pillState(rows: readonly LiveShare[] | undefined): { count: numb
 
 // ─── Board link levels (wb-paylasim-yetki, frames s1, s2, o-menu) ───────────
 
-/** The levels the board sheet offers, in order (frames s1, s2): View, Comment (W2), Edit. */
-export function shownLevels(): ShareAccess[] {
-  return ['view', 'comment', 'edit'];
+/**
+ * The levels the sheet offers, in order. A board (frames s1, s2): View, Comment (W2), Edit. An app
+ * (app-link-salt-okur): Yalnız görüntüleme (`view`), Kullanabilir (`edit`).
+ */
+export function shownLevels(kind: ShareKind = 'board'): ShareAccess[] {
+  return kind === 'app' ? ['view', 'edit'] : ['view', 'comment', 'edit'];
+}
+
+/** The i18n key of a level's name and its one line: the app's own words for its two levels. */
+export function levelKey(kind: ShareKind, l: ShareAccess, what: 'name' | 'hint'): string {
+  const base = kind === 'app' ? 'liveShare.app.level' : 'liveShare.level';
+  return what === 'name' ? `${base}.${l}` : `${base}.hint.${l}`;
 }
 
 /** A share's level as the sheet reads it (an older server's row has none: view). */

@@ -30,9 +30,15 @@ export type ShareKind = 'app' | 'board';
 export type ShareState = 'starting' | 'open' | 'closing' | 'broken';
 export type ShareStage = 'download' | 'tunnel' | 'probe';
 export type CloseReason = 'owner' | 'cli' | 'removed' | 'board_gone' | 'broken' | 'shutdown';
-/** What a board link's guests may do (wb-paylasim-yetki D1); an app link is always `view`. */
+/**
+ * What a link's guests may do. A board (wb-paylasim-yetki D1): view, comment, edit. An app
+ * (app-link-salt-okur): `view` = "Yalnız görüntüleme" (the gateway refuses a guest's every write
+ * and filters its WebSocket), `edit` = "Kullanabilir" (the guest uses the app's page and backend,
+ * saves included, tunnel plan D4); a new app link starts at `view`; `comment` is not an app level.
+ */
 export type ShareAccess = 'view' | 'comment' | 'edit';
 export const SHARE_ACCESS: readonly ShareAccess[] = ['view', 'comment', 'edit'];
+const APP_ACCESS_MESSAGE = 'An app live link is view (view only) or edit (guests can use the app).';
 const ACCESS_RANK: Record<ShareAccess, number> = { view: 0, comment: 1, edit: 2 };
 /** True when a link at `access` lets a guest do `need` (Edit includes Comment, A2). */
 export function accessAllows(access: ShareAccess, need: 'comment' | 'edit'): boolean {
@@ -258,7 +264,7 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
   }
   const access = input.access === undefined || input.access === null ? 'view' : input.access;
   if (!isShareAccess(access)) throw new ShareError(400, 'bad_access', 'access must be view, comment or edit.');
-  if (input.kind === 'app' && access !== 'view') throw new ShareError(400, 'bad_access', 'An app live link is view only.');
+  if (input.kind === 'app' && access === 'comment') throw new ShareError(400, 'bad_access', APP_ACCESS_MESSAGE);
   const target = handler.resolve({ vault: input.vault, slug: input.slug });
   const live = liveFor(target.key);
   if (live) return { share: live, existing: true };
@@ -507,15 +513,22 @@ export function guestNamesOf(share: Share, now: number = deps.now()): string[] {
 }
 
 /**
- * Change a board link's level (G7): synchronous, so the next guest gate and every write already
+ * Change a link's level (G7; an app link's too, app-link-salt-okur): synchronous, so the next guest gate and every write already
  * waiting for the board lock (G2's recheck) see it. Never the token, password or sessions (A1).
  */
 export function setShareAccess(id: string, access: unknown): Share {
   const share = shares.get(id);
   if (!share || (share.state !== 'open' && share.state !== 'starting')) throw new ShareError(404, 'not_open', 'This live link is not open.');
   if (!isShareAccess(access)) throw new ShareError(400, 'bad_access', 'access must be view, comment or edit.');
-  if (share.kind === 'app' && access !== 'view') throw new ShareError(400, 'bad_access', 'An app live link is view only.');
+  if (share.kind === 'app' && access === 'comment') throw new ShareError(400, 'bad_access', APP_ACCESS_MESSAGE);
+  const lowered = share.kind === 'app' && share.access !== 'view' && access === 'view';
   share.access = access;
+  // An app link lowered to view: every pipe opened while guests could use the app (a WebSocket
+  // that carries their writes, a request on its way) is cut now; their pages reconnect as viewers.
+  if (lowered) {
+    for (const s of share.upstream) { try { s.destroy(); } catch { /* gone */ } }
+    share.upstream.clear();
+  }
   return share;
 }
 

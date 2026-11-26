@@ -6,8 +6,9 @@
  *    `{id, state}`; the start runs in the background (D9 reserves synchronously).
  *  - `GET /api/shares`: this Mac's desktop app; never the link, token or password, for anyone.
  *  - `POST /api/shares/:id/reveal`: the owner's own page only: `{link, password?}` of an open share.
- *  - `POST /api/shares/:id/access` `{access}`: the owner's own page only: a board link's level
- *    (view | comment | edit, wb-paylasim-yetki D1, G1); raising it widens an outward surface.
+ *  - `POST /api/shares/:id/access` `{access}`: the owner's own page only: a link's level: a board
+ *    (view | comment | edit, wb-paylasim-yetki D1, G1), an app (view | edit, app-link-salt-okur);
+ *    raising it widens an outward surface.
  *  - `POST /api/shares/:id/close`: this Mac (an agent's or the CLI's call too): closing only
  *    narrows exposure.
  *
