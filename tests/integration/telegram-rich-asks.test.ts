@@ -26,6 +26,8 @@ const SID = '11111111-2222-4333-8444-555555555555';
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(80, 7)]);
 let vault: string; let home: string; let project: string; let root: string; let tg: FakeTelegram; let hub: TelegramHub; let unwire: Array<() => void>;
 let frames: Record<string, unknown>[];
+/** How the window answers a hub command (the Gönder-is-slow tests make it slow or failing). */
+let windowDelayMs = 0; let windowAnswer: Record<string, unknown> = { ok: true };
 const drained = () => new Promise((r) => setTimeout(r, 40));
 
 async function writeState(extra: Record<string, unknown>): Promise<void> {
@@ -58,7 +60,7 @@ beforeEach(async () => {
   mkdirSync(join(home, '.dreamcontext'), { recursive: true });
   writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: vault, path: project }] }));
   reg._resetChatRegistry(); resetWindowControl(); _resetTelegramAsks(); _resetOwnerQuestions();
-  frames = [];
+  frames = []; windowDelayMs = 0; windowAnswer = { ok: true };
   tg = new FakeTelegram(); tg.addBot(TOKEN, 'acme_super_bot');
   // Away (a hands-free run on): Super questions go out only then (owner 2026-11-09).
   hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0, home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: vault, contextRoot: root }], injectorWaitMs: 300, handsfree: { streamsTo: () => false, isOn: () => true } });
@@ -71,7 +73,7 @@ beforeEach(async () => {
   await hub.confirmPairing(start.pairingId, { botId: 123456, userId: OWNER });
   await drained();
   const { token } = mintWindowToken({
-    send: (f) => { frames.push(f); setImmediate(() => deliverHubResult(token, f.id, (f.verb === 'html_snapshot' ? { ok: true, pngs: [PNG.toString('base64')] } : { ok: true }) as never)); return true; },
+    send: (f) => { frames.push(f); const r = (f.verb === 'html_snapshot' ? { ok: true, pngs: [PNG.toString('base64')] } : windowAnswer) as never; if (windowDelayMs) setTimeout(() => deliverHubResult(token, f.id, r), windowDelayMs); else setImmediate(() => deliverHubResult(token, f.id, r)); return true; },
     sessionId: SID, mode: 'super', vault, contextRoot: root,
   });
 });
@@ -98,7 +100,7 @@ describe('the Super\'s own rich ask', () => {
     ],
   };
 
-  it('two questions, a multiSelect with toggles, a note, Gönder → one [super answer] owner turn; a second Gönder is stale', async () => {
+  it('two questions, a multiSelect with toggles, a note, Gönder → one [super answer] owner turn; a second Gönder says it already went and sends nothing', async () => {
     const { sent } = await superChat();
     const item = { id: 'ask-1', kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 1, ownerText: 'Paywall', ask };
     await writeState({ queue: [item] });
@@ -129,7 +131,7 @@ describe('the Super\'s own rich ask', () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(parseTelegramPrefix(sent[0]).body).toBe('[super answer] item=ask-1\nUser has answered your questions: "Hangi ülkeler?"="TR, US", "Ne zaman?"="Yarın" notes: "öğleden sonra". You can now continue with the user\'s answers in mind.');
     tap(q2.result!.message_id, plain(q2), 'Gönder');
-    await vi.waitFor(() => expect(tg.sent('answerCallbackQuery').at(-1)?.params.text).toBe('Bu soru artık geçerli değil.'));
+    await vi.waitFor(() => expect(tg.sent('answerCallbackQuery').at(-1)?.params.text).toBe('✓ Zaten gönderildi'));
     expect(sent).toHaveLength(1);
   });
 
@@ -360,5 +362,92 @@ describe('the Super chat\'s own AskUserQuestion (P3 through the window)', () => 
     const log = readFileSync(join(home, '.dreamcontext', 'logs', 'telegram-asks.log'), 'utf8');
     expect(log).toMatch(/req-d pictures 1\/1(?! NOT)/);
     expect(log).toMatch(/req-d question sent as text: the picture card did not go whole/);
+  });
+});
+
+describe('Gönder answers at once (owner 2026-11-26: "çok yavaş bazen timeout alıyor, 2/3 kere tıkladıktan sonra kabul ediyor")', () => {
+  /** A Super chat asking one multiSelect question as a rich card, its EN option picked. */
+  async function askedAndPicked(requestId: string) {
+    const { h, sent } = await superChat();
+    tg.push(TOKEN, textUpdate(OWNER, 'başla'));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    h.observe({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Hangi diller?', multiSelect: true, options: [{ label: 'TR' }, { label: 'EN' }] }] } } });
+    await vi.waitFor(() => expect(lastWith('Gönder')).toBeTruthy());
+    const q = lastWith('Gönder');
+    tap(q.result!.message_id, plain(q), 'EN');
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'editMessageReplyMarkup')).toBe(true));
+    return { h, sent, q };
+  }
+  const toasts = () => tg.sent('answerCallbackQuery').map((c) => c.params.text);
+  /** ms from a Gönder tap to Telegram's answer for it, with the window taking `windowMs`. */
+  async function measure(ackMs: number, windowMs: number, requestId: string): Promise<{ ackAfter: number; q: ReturnType<typeof lastWith> }> {
+    const { q } = await askedAndPicked(requestId);
+    (hub.deps as { tapAckMs?: number }).tapAckMs = ackMs;
+    windowDelayMs = windowMs;
+    const before = tg.sent('answerCallbackQuery').length;
+    const t0 = Date.now();
+    tap(q.result!.message_id, plain(q), 'Gönder');
+    await vi.waitFor(() => expect(tg.sent('answerCallbackQuery').length).toBeGreaterThan(before), { timeout: windowMs + 3000, interval: 10 });
+    return { ackAfter: Date.now() - t0, q };
+  }
+
+  it('before/after: with the window taking 2.5 s, the old order (answer after the work) answers in ≈2.5 s; now Telegram hears back in ≈TAP_ACK_MS', async () => {
+    // "Before" = the old order: Telegram answered only when the work was done (an ack wait longer than any work).
+    const old = await measure(60_000, 2500, 'req-old');
+    expect(old.ackAfter).toBeGreaterThanOrEqual(2400);
+    expect(toasts().at(-1)).toBe('✓ Gönderildi');
+    console.log(`[tap timing] before: Gönder answered to Telegram after ${old.ackAfter} ms (window 2500 ms)`);
+  }, 15_000);
+
+  it('the first tap is answered within TAP_ACK_MS, a second tap while it goes says so and sends nothing, a third after it went says it already went', async () => {
+    const now = await measure(1500, 2500, 'req-now');
+    console.log(`[tap timing] after: Gönder answered to Telegram after ${now.ackAfter} ms (window 2500 ms, TAP_ACK_MS 1500)`);
+    expect(now.ackAfter).toBeLessThan(2400);
+    expect(toasts().at(-1)).toBe('⏳ İşleniyor…');
+    // The poll loop is free while the work runs: the second tap is answered before the window is.
+    tap(now.q.result!.message_id, plain(now.q), 'Gönder');
+    await vi.waitFor(() => expect(toasts().at(-1)).toBe('⏳ Gönderiliyor, bekle.'), { timeout: 1500, interval: 10 });
+    await vi.waitFor(() => expect(readFileSync(join(home, '.dreamcontext', 'logs', 'telegram-asks.log'), 'utf8')).toMatch(/tap confirm answered at once; its work took \d+ ms/), { timeout: 4000 });
+    expect(frames.filter((f) => f.verb === 'answer_pending')).toHaveLength(1);
+    tap(now.q.result!.message_id, plain(now.q), 'Gönder');
+    await vi.waitFor(() => expect(toasts().at(-1)).toBe('✓ Zaten gönderildi'));
+    expect(frames.filter((f) => f.verb === 'answer_pending')).toHaveLength(1);
+    // A delivery after the "working" toast adds no chat line (the card closes as it always does).
+    expect(tg.texts().some((t) => t.includes('Gönderildi'))).toBe(false);
+  }, 15_000);
+
+  it('a slow send that did not go: the owner reads why as a line, and Gönder works again', async () => {
+    windowAnswer = { ok: false, error: 'no_window' };
+    const { q } = await measure(300, 800, 'req-fail');
+    expect(toasts().at(-1)).toBe('⏳ İşleniyor…');
+    await vi.waitFor(() => expect(tg.texts().some((t) => t.includes("Mac'te seni bekliyor."))).toBe(true), { timeout: 3000 });
+    windowDelayMs = 0; windowAnswer = { ok: true };
+    tap(q.result!.message_id, plain(q), 'Gönder');
+    await vi.waitFor(() => expect(toasts().at(-1)).toBe('✓ Gönderildi'));
+    expect(frames.filter((f) => f.verb === 'answer_pending')).toHaveLength(2);
+  }, 15_000);
+
+  it('an answer to an ask that closed before it came is handed to the Super, never lost, and he reads that plainly', async () => {
+    const { sent } = await superChat();
+    const ask = { questions: [{ question: 'Hangisi?', options: [{ label: 'A' }, { label: 'B' }] }, { question: 'Ne zaman?', options: [{ label: 'Bugün' }] }] };
+    const item = { id: 'ask-late', kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 1, ask };
+    await writeState({ queue: [item] });
+    announceOwnerHead(() => vault, await readSuperState(root), item as never);
+    await vi.waitFor(() => expect(lastWith('Belirsiz, tekrar sor')).toBeTruthy());
+    const q = lastWith('Gönder');
+    tap(q.result!.message_id, plain(q), '1· B');
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'editMessageReplyMarkup')).toBe(true));
+    // The Super moved on before he pressed Gönder.
+    await writeState({ queue: [{ ...item, state: 'done' }] });
+    tap(q.result!.message_id, plain(q), 'Gönder');
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(parseTelegramPrefix(sent[0]).body).toMatch(/^\[super answer\] item=ask-late late\nThe owner answered a question that was no longer open[\s\S]*"Hangisi\?"="B", "Ne zaman\?"="\(no answer\)"/);
+    await vi.waitFor(() => expect(toasts().at(-1)).toBe("Bu soru sen cevaplayınca kapanmıştı; cevabın kaybolmadı, Super'e iletildi."));
+    // Another tap (the card may already be closed by then) never hands it over twice.
+    const n = toasts().length;
+    tap(q.result!.message_id, plain(q), 'Gönder');
+    await vi.waitFor(() => expect(toasts().length).toBe(n + 1));
+    expect(sent).toHaveLength(1);
+    expect(readFileSync(join(home, '.dreamcontext', 'logs', 'telegram-asks.log'), 'utf8')).toMatch(/ask-late answer came after the question closed: handed to the Super/);
   });
 });

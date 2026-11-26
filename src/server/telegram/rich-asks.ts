@@ -21,7 +21,7 @@
 import { noteUndelivered } from '../../lib/super/undelivered.js';
 import { randomBytes } from 'node:crypto';
 import { getChat } from '../../lib/assistant/chat-registry.js';
-import { answerChildQuestion, superAnswerText, superUnclearText, superAlreadyText, unclearMessage, ALREADY_ANSWERED_MESSAGE } from '../../lib/super/answer.js';
+import { answerChildQuestion, superAnswerText, superLateAnswerText, superUnclearText, superAlreadyText, unclearMessage, ALREADY_ANSWERED_MESSAGE } from '../../lib/super/answer.js';
 import { readSuperState } from '../../lib/super/store.js';
 import type { SuperQueueItem } from '../../lib/super/types.js';
 import { buildQuestionPicks, type AnswerPending } from '../../lib/telegram/contract.js';
@@ -66,7 +66,18 @@ interface RichAsk {
   /** The ask's one message: its id and HTML text. */
   messages: { messageId: number; html: string }[];
   done: boolean;
+  /** Gönder (or Belirsiz / Zaten cevapladım) is on its way: a tap now never sends again. */
+  sending?: boolean;
 }
+
+/** What a tap says while the ask's answer is still on its way (never a second send). */
+export const SENDING_LINE = '⏳ Gönderiliyor, bekle.';
+/** A tap on an ask whose answer already went. */
+export const ALREADY_SENT_LINE = '✓ Zaten gönderildi';
+/** The question had closed when his answer came: the answer went to the Super instead. */
+export const LATE_FORWARDED_LINE = "Bu soru sen cevaplayınca kapanmıştı; cevabın kaybolmadı, Super'e iletildi.";
+/** The question had closed and the Super could not be reached either. */
+export const LATE_LOST_LINE = "Bu soru sen cevaplayınca kapanmıştı ve cevabın Super'e iletilemedi; Super'e yazarak söyle.";
 
 export const MAX_QUESTIONS = 4;
 /** A "Not ekle" capture lives this long. */
@@ -102,6 +113,8 @@ export { withDrawingNotes };
 
 export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
   const asks = new Map<string, RichAsk>();
+  /** Asks whose answer went (or was handed to the Super): a later tap says so, never "stale". */
+  const sentAsks = new Map<string, string>();
 
   /** What each button of the ask's one keyboard does, in the order Telegram numbers them. */
   type Act = { kind: 'option'; qi: number; oi: number } | { kind: 'note'; qi: number } | { kind: 'answer' | 'unclear' | 'already' };
@@ -341,6 +354,19 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     if (!unclear && !Object.keys(picked).length) return 'Önce bir seçenek seç.';
     const typed = a.notes.filter(Boolean);
     const t = a.target;
+    /** The question closed before his answer came: the answer goes to the Super, never lost
+     *  (only a real answer; Belirsiz / Zaten cevapladım on a closed question has nothing to keep). */
+    const late = async (item: Pick<SuperQueueItem, 'id' | 'kind'> | null, session?: string): Promise<string> => {
+      if (unclear) return LINES.stale;
+      let to = session;
+      if (!to && ab.contextRoot) {
+        const s = await readSuperState(ab.contextRoot).catch(() => null);
+        if (s?.enabled && s.session) to = s.session;
+      }
+      const ok = to ? await hub.injectText(ab, hub.syntheticUpdateId(), superLateAnswerText(item, a.questions, picked, notes), to).catch(() => false) : false;
+      appendAskLog(hub.home, `${item?.id ?? (t.kind === 'pending' ? t.requestId : '?')} answer came after the question closed: ${ok ? 'handed to the Super' : 'NOT handed to the Super'}`);
+      return ok ? LATE_FORWARDED_LINE : LATE_LOST_LINE;
+    };
     if (t.kind === 'member') {
       return answerMemberPick(hub, ab, t.mirror, unclear
         ? { kind: 'question', questions: a.questions, picked: {}, unclear: typed.join(' / '), ...(already ? { already: true as const } : {}) }
@@ -350,7 +376,8 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       if (!ab.contextRoot) return LINES.stale;
       const s = await readSuperState(ab.contextRoot);
       const item = s.queue.find((q) => q.id === t.item.id && q.state !== 'done');
-      if (!item || !s.enabled || !s.session) return LINES.stale;
+      if (!s.enabled || !s.session) return LINES.stale;
+      if (!item) return late(t.item, s.session);
       const text = already ? superAlreadyText(item) : unclear ? superUnclearText(item, unclearMessage(typed)) : superAnswerText(item, a.questions, picked, notes);
       const ok = await hub.injectText(ab, hub.syntheticUpdateId(), text, s.session);
       return ok ? (already ? '↺ Zaten cevaplandı' : unclear ? '↺ Tekrar sorulacak' : '✓ Gönderildi') : null;
@@ -360,7 +387,10 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       const r = await answerChildQuestion(ab.contextRoot, 'main', unclear
         ? { item: t.item, requestId: t.requestId, unclear: already ? ALREADY_ANSWERED_MESSAGE : typed.join(' / ') }
         : { item: t.item, requestId: t.requestId, picked, notes });
-      if (!r.ok) return r.error === 'no_window' ? LINES.waitingOnMac : LINES.stale;
+      if (!r.ok) {
+        if (r.error === 'no_window') return r.sent ? LINES.unconfirmed : LINES.waitingOnMac;
+        return r.error === 'stale_request' ? late({ id: t.item, kind: 'question' }) : LINES.stale;
+      }
       return already ? '↺ Zaten cevaplandı' : unclear ? '↺ Tekrar sorulacak' : '✓ Gönderildi';
     }
     const token = superTokenOfSession(t.sessionId) ?? tokenOfSession(t.sessionId);
@@ -369,14 +399,21 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       ? { kind: 'unclear', requestId: t.requestId, unclear: typed.join(' / '), ...(already ? { already: true as const } : {}) }
       : { kind: 'question', requestId: t.requestId, picked, ...(Object.keys(notes).length ? { notes } : {}) };
     const r = await sendHubCommand(token, 'answer_pending', args as unknown as Obj);
-    if (!r.ok) return r.error === 'no_window' ? LINES.waitingOnMac : LINES.stale;
+    if (!r.ok) {
+      if (r.error === 'no_window') return r.sent === true ? LINES.unconfirmed : LINES.waitingOnMac;
+      // The Super chat no longer asks it: the answer goes to that same chat as a late answer.
+      return pendingStillOpen(t.sessionId, t.requestId) ? LINES.stale : late(null, t.sessionId);
+    }
     return already ? '↺ Zaten cevaplandı' : unclear ? '↺ Tekrar sorulacak' : '✓ Gönderildi';
   }
 
   /** A tap on a rich ask's message. */
   async function onButton(ab: ActiveBinding, data: Obj, idx: number, messageId: number): Promise<string | null> {
     const a = asks.get(String(data.rich));
-    if (!a || a.done || a.key !== ab.key) return LINES.stale;
+    if (!a) return sentAsks.has(String(data.rich)) ? ALREADY_SENT_LINE : LINES.stale;
+    if (a.key !== ab.key) return LINES.stale;
+    if (a.sending) return SENDING_LINE;
+    if (a.done) return LINES.stale;
     const act = Number.isInteger(idx) ? layout(a).acts[idx] : undefined;
     if (!act) return LINES.stale;
     if (act.kind === 'option') {
@@ -395,11 +432,24 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       return 'Not ekle';
     }
     a.done = true;
-    const out = (await submit(ab, a, act.kind).catch(() => null)) ?? 'Gönderilemedi, tekrar dene.';
-    // Only a delivered answer (or an ask that no longer exists) ends it: a failed send can be
+    a.sending = true;
+    let out: string;
+    try {
+      out = (await submit(ab, a, act.kind).catch(() => null)) ?? 'Gönderilemedi, tekrar dene.';
+    } finally {
+      a.sending = false;
+    }
+    // Only a delivered answer (an unconfirmed one included: the window may have acted on it), one
+    // handed to the Super, or an ask that no longer exists ends it: a send that never left can be
     // tapped again with the same picks.
-    if (out === LINES.stale || (typeof out === 'string' && out.startsWith('✓')) || (typeof out === 'string' && out.startsWith('↺'))) asks.delete(a.id);
-    else a.done = false;
+    const delivered = /^[✓↺]/.test(out) || out === LATE_FORWARDED_LINE;
+    if (delivered || out === LINES.stale || out === LATE_LOST_LINE) {
+      asks.delete(a.id);
+      if (delivered) {
+        sentAsks.set(a.id, out);
+        if (sentAsks.size > 200) sentAsks.delete(sentAsks.keys().next().value as string);
+      }
+    } else a.done = false;
     return out;
   }
 

@@ -127,6 +127,11 @@ export const INJECTOR_WAIT_MS = 45_000;
 /** An owner message that cannot reach a closed Super waits this long for it, never dropped at the
  *  first failed open (owner 2026-11-15: four "açılamadı" lines while the Mac's window was hidden). */
 export const INJECTOR_HOLD_MS = 2 * 60 * 60 * 1000;
+/** A button tap is answered to Telegram within this, whatever its work costs: Telegram shows the
+ *  spinner until then and gives up at about 15 s, and the owner taps again (owner 2026-11-26,
+ *  "2/3 kere tıkladıktan sonra kabul ediyor": a window command took 7-35 s under load). Work that
+ *  runs longer goes on after the answer, off the poll loop. */
+export const TAP_ACK_MS = 1_500;
 /** A message kept in the journal is delivered at the next start only this soon after it came. */
 export const JOURNAL_REPLAY_MAX_MS = 24 * 60 * 60 * 1000;
 /** While a message waits, the Super's link is opened again this often. */
@@ -158,6 +163,9 @@ export const LINES = {
   notWritten: "Mesajın Mac'e yazılamadı; tekrar gönder.",
   writtenNotDone: "Mesajın Mac'e yazıldı ama iş bitmedi; tekrar göndermeden önce Mac'e bak.",
   stale: 'Bu soru artık geçerli değil.',
+  working: '⏳ İşleniyor…',
+  /** The window took an answer and did not confirm in time: it may have acted, so it is never sent twice. */
+  unconfirmed: '✓ Gönderildi (Mac henüz onaylamadı)',
   waitingOnMac: "Mac'te seni bekliyor.",
   unknownCommand: 'Bu komut yok. Komutlar: /durum /gundem /dur /handsfree',
   bound: (who: string) => `Bağlandı: ${who}. Buradan yazabilirsin.`,
@@ -215,6 +223,8 @@ export interface HubDeps {
    *  inject). Absent = only the window can start one (the old path). */
   wakeHeadless?: (o: { contextRoot: string; vault?: string; sessionId: string; member: string | null; home?: string }) => Promise<'live' | 'started' | 'refused'>;
   injectorWaitMs?: number;
+  /** How long a tap's work may run before Telegram hears "working on it" (default `TAP_ACK_MS`). */
+  tapAckMs?: number;
   /** How long an owner message waits for a closed Super (default `INJECTOR_HOLD_MS`). */
   injectorHoldMs?: number;
   /** How often a waiting message opens the Super's link again (default `INJECTOR_RETRY_MS`). */
@@ -2448,18 +2458,37 @@ export class TelegramHub implements TelegramHubApi {
       && sha256(typeof message?.text === 'string' ? message.text : '') === rec.textHash && idx >= 0 && idx < rec.options;
     if (!ok) { await ab.transport.answerCallbackQuery(id, LINES.stale).catch(() => {}); return; }
     if (rec!.singleUse) this.buttons.delete(rec!.id);
-    let answer: string | null = null;
-    try {
-      answer = await this.handleButton(ab, rec!, idx);
-    } catch {
-      answer = LINES.stale;
-    }
-    await ab.transport.answerCallbackQuery(id, answer ?? undefined).catch(() => {});
-    if (answer && rec!.singleUse) {
-      // The card becomes ONE line: what he picked, and what it was about (telegram-sade, Doc C3).
-      await ab.transport.editMessageText(ab.binding.chatId, rec!.messageId, closedCardHtml(answer, cardAbout(String(message?.text ?? '')))).catch(() => {});
-    }
+    const started = this.now();
+    const work = this.handleButton(ab, rec!, idx).catch(() => LINES.stale as string | null);
+    const finish = async (answer: string | null, late: boolean): Promise<void> => {
+      if (!late) await ab.transport.answerCallbackQuery(id, answer ?? undefined).catch(() => {});
+      if (answer && rec!.singleUse) {
+        // The card becomes ONE line: what he picked, and what it was about (telegram-sade, Doc C3).
+        await ab.transport.editMessageText(ab.binding.chatId, rec!.messageId, closedCardHtml(answer, cardAbout(String(message?.text ?? '')))).catch(() => {});
+      } else if (late && answer && !/^[✓↺]/.test(answer)) {
+        // His toast said "working on it": an outcome that is not a delivery reaches him as a line.
+        await this.reply(ab, answer).catch(() => {});
+      }
+    };
+    // Telegram hears back within TAP_ACK_MS whatever the work costs; slower work goes on after it.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const quick = await Promise.race([
+      work.then((answer) => ({ answer })),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), this.deps.tapAckMs ?? TAP_ACK_MS); }),
+    ]);
+    clearTimeout(timer);
+    if (quick) { await finish(quick.answer, false); return; }
+    await ab.transport.answerCallbackQuery(id, LINES.working).catch(() => {});
+    const kind = rec!.kind;
+    const tail = work.then(async (answer) => {
+      appendAskLog(this.home, `tap ${kind} answered at once; its work took ${this.now() - started} ms`);
+      await finish(answer, true);
+    }).catch(() => {});
+    this.lateTaps.add(tail);
+    void tail.finally(() => this.lateTaps.delete(tail));
   }
+  /** Taps whose work outlived their answer to Telegram (TAP_ACK_MS), still running. */
+  readonly lateTaps = new Set<Promise<void>>();
 
   private async handleButton(ab: ActiveBinding, rec: ButtonRecord & { data?: Obj }, idx: number): Promise<string | null> {
     if (rec.kind === 'handsfree') return this.deps.handsfree?.onCallback?.(this, ab.key, rec, idx) ?? LINES.stale;
@@ -2479,7 +2508,7 @@ export class TelegramHub implements TelegramHubApi {
         ? { kind: 'permission', requestId: rec.requestId, choice: allow ? 'allow_once' : 'deny' }
         : { kind: 'question', requestId: rec.requestId, picked: { [String(rec.data?.question ?? '')]: String((rec.data?.labels as string[] | undefined)?.[idx] ?? '') } };
       const r = await sendHubCommand(token, 'answer_pending', args);
-      if (!r.ok) return r.error === 'no_window' ? LINES.waitingOnMac : LINES.stale;
+      if (!r.ok) return r.error === 'no_window' ? (r.sent === true ? LINES.unconfirmed : LINES.waitingOnMac) : LINES.stale;
       return rec.kind === 'permission' ? (allow ? '✓ İzin verildi (bir kez)' : '✗ Reddedildi') : `✓ ${String((rec.data?.labels as string[] | undefined)?.[idx] ?? '')}`;
     }
     return this.extraButton ? this.extraButton(ab, rec, idx) : LINES.stale;
