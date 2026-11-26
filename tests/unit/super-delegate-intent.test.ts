@@ -23,3 +23,12 @@ describe('parseJob: the lane a job asks for', () => {
     expect(parseJob({ prompt: 'p', worktree: 'dreamcontext', laneIntent: 'light' })).toEqual({ error: 'laneIntent must be fast or full' });
   });
 });
+
+describe('parseJob: --job sleep marks the brain-sleep child', () => {
+  it('sleep rides the job; no job kind means none; any other kind is refused', () => {
+    expect(parseJob({ prompt: 'p', job: 'sleep' })).toMatchObject({ job: { sleep: true } });
+    const r = parseJob({ prompt: 'p' });
+    expect('job' in r && r.job.sleep).toBeFalsy();
+    expect(parseJob({ prompt: 'p', job: 'deploy' })).toEqual({ error: 'job must be sleep' });
+  });
+});

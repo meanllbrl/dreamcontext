@@ -251,16 +251,17 @@ export function registerSuperCommand(program: Command): void {
     .option('--task <slug>', 'Link its row to this task (state/<slug>.md)')
     .option('--mcp <names>', 'The MCP servers it starts with, comma-separated (`super state` lists them); its briefing names the others, which it asks for on its own mcp card')
     .option('--tool <tool>', 'The tool the child runs on: claude (default), codex or antigravity')
+    .option('--job <kind>', 'sleep: the brain-sleep child; the only delegated child that may run `sleep start`')
     .option('--fast', 'With --worktree: a one-screen look or copy job with nothing on the never-list (price, shown amount, payment, paywall, trial, A/B, redirect, analytics, auth, data, endpoint, store): one short read and one screenshot. The diff still decides; money never takes it')
     .option('--full', 'With --worktree: the owner asked for full verification (tam doğrula); the whole chain whatever the diff');
-  type JobOpts = { prompt?: string; brief?: string; mode: string; model?: string; effort?: string; risk?: string; ownerWords?: string; worktree?: string; slug?: string; base?: string; task?: string; mcp?: string; tool?: string; fast?: boolean; full?: boolean };
+  type JobOpts = { prompt?: string; brief?: string; mode: string; model?: string; effort?: string; risk?: string; ownerWords?: string; worktree?: string; slug?: string; base?: string; task?: string; mcp?: string; tool?: string; job?: string; fast?: boolean; full?: boolean };
   /** The lane flags, checked here: both together, or either without a worktree, is a usage error. */
   const laneOf = (o: JobOpts): { laneIntent?: 'fast' | 'full' } | { error: string } => {
     if (o.fast && o.full) return { error: '--fast and --full together: pick one' };
     if ((o.fast || o.full) && !o.worktree) return { error: '--fast and --full need --worktree: the lane lives in the worktree' };
     return o.fast ? { laneIntent: 'fast' } : o.full ? { laneIntent: 'full' } : {};
   };
-  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool, ...('laneIntent' in lane ? lane : {}) }; };
+  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool, ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
 
   job(s.command('delegate')
     .description(`Start a child chat in THIS project and open its card; returns its session id. At the cap (${MAX_LIVE_CHILDREN} live children, the only limit), the job is kept in the pool (\`held\`). With --worktree/--slug, refused (\`worktree_busy\`, naming the child) while a live child already works in that worktree`)
