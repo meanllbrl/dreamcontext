@@ -128,7 +128,7 @@ describe('the tabs row is gone; what it did has a home (2026-11-11)', () => {
   });
 
   it('the page runs that move itself, never off the default board, and says so on the board it lands on', () => {
-    const page = readFileSync(join(ROOT, 'dashboard/src/pages/WhiteboardsPage.tsx'), 'utf-8');
+    const page = readFileSync(join(ROOT, 'dashboard/src/components/whiteboard/WhiteboardEditor.tsx'), 'utf-8');
     expect(page).toMatch(/if \(!gone \|\| slug === DEFAULT_BOARD_SLUG\) return;/);
     expect(page).toMatch(/goneBoardTarget\(slug, cur\.recent, existing\)/);
     expect(page).toContain("t('whiteboard.page.goneNote')");

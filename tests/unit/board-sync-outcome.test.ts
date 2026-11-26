@@ -11,7 +11,7 @@ import type { BrainSyncResult } from '../../dashboard/src/hooks/useBrainStatus.j
 
 const ROOT = join(__dirname, '..', '..');
 const I18N = readFileSync(join(ROOT, 'dashboard/src/context/I18nContext.tsx'), 'utf8');
-const PAGE = readFileSync(join(ROOT, 'dashboard/src/pages/WhiteboardsPage.tsx'), 'utf8');
+const PAGE = readFileSync(join(ROOT, 'dashboard/src/pages/WhiteboardsPage.tsx'), 'utf8') + readFileSync(join(ROOT, 'dashboard/src/components/whiteboard/WhiteboardEditor.tsx'), 'utf8');
 const BUTTON = readFileSync(join(ROOT, 'dashboard/src/pages/whiteboards/BoardSyncButton.tsx'), 'utf8');
 
 const base = (over: Partial<BrainSyncResult>): BrainSyncResult => ({ action: 'noop', pulledUpdates: 0, scrub: { blocks: [], warns: [] }, ...over });

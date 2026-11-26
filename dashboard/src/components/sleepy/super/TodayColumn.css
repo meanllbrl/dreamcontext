@@ -14,12 +14,14 @@
   height: 100%;
   background: var(--color-bg);
 }
-.today-head { height: 48px; flex: 0 0 48px; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-4) 0 var(--space-5); }
-.today-title { margin: 0; flex: 1 1 auto; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.today-head[data-find='open'] .today-title { display: none; }
+/* No head row (owner 27 Nov): the agenda starts right under the panel's tab row, whose right side
+   carries search, the day and "+" (TodayTabActions). "+" opens this line at the top of the list. */
+.today-addline { flex: none; padding: var(--space-3) var(--space-4) 0; }
+.today-addline .agenda-fab-form { width: 100%; }
+.today-addline-hint { margin: var(--space-1) 0 0 var(--space-7); font-size: var(--font-size-2xs); color: var(--color-text-tertiary); }
 
 /* All · Waiting on you · Working: a segmented control (Things / iOS). */
-.today-seg { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; margin: 0 var(--space-4) var(--space-3) var(--space-4); background: var(--color-bg-tertiary); border-radius: var(--radius-md); }
+.today-seg { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; margin: var(--space-3) var(--space-4) var(--space-3) var(--space-4); background: var(--color-bg-tertiary); border-radius: var(--radius-md); }
 .today-seg-btn { border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); padding: 4px 10px; border-radius: var(--radius-sm); white-space: nowrap; cursor: pointer; }
 .today-seg-btn[data-on='true'] { background: var(--color-bg); color: var(--color-text); font-weight: var(--font-weight-semibold); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
 .today-seg-btn em { font-style: normal; margin-left: 4px; color: var(--color-text-tertiary); font-weight: var(--font-weight-medium); }
@@ -229,3 +231,16 @@
 .agenda-later-item { justify-content: space-between; gap: var(--space-4); }
 .agenda-later-at { color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
 .today-undo[data-kind='later'] span { color: var(--color-text-secondary); }
+
+/* The Today tab's actions in the panel's tab row (C12): search, the day menu, "+". The search field
+   takes the icons' place in the same row; Esc or emptying it closes it. */
+.today-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.today-acts .super-page-tabs-btn[data-on='true'] { background: var(--color-bg-tertiary); color: var(--color-text); }
+.today-acts .super-page-tabs-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.today-acts--find { flex: 0 1 240px; min-width: 140px; }
+.today-acts-field { flex: 1 1 auto; min-width: 0; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; border-radius: var(--radius-full); background: var(--color-bg-secondary); color: var(--color-text-tertiary); box-shadow: 0 0 0 1px var(--color-border-focus); }
+.today-acts-input, .today-acts-input:focus, .today-acts-input:focus-visible { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; box-shadow: none; background: none; font: inherit; font-size: var(--font-size-sm); color: var(--color-text); -webkit-appearance: none; appearance: none; }
+.today-acts-input::placeholder { color: var(--color-text-tertiary); }
+.today-acts-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.today-acts-clear { flex: none; width: 16px; height: 16px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-full); background: color-mix(in srgb, var(--color-text) 28%, transparent); color: var(--color-bg-elevated); cursor: pointer; }
+.today-acts-clear:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
