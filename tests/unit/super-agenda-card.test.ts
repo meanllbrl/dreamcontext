@@ -300,7 +300,8 @@ describe('the agenda row\'s Write about this icon', () => {
     const src = readFileSync(new URL('dashboard/src/components/sleepy/super/SuperAgenda.tsx', ROOT_URL), 'utf-8');
     // A question row with a thread key filters the Super chat first (ajanda-filtre D1, D3).
     expect(src).toMatch(/onPress=\{a\.press === 'thread' && onThread \? \(\) => pressThread\(e, r, r\.item\) : questionClickable\(r\) \? \(\) => pressQuestion\(r\) : undefined\}/);
-    expect(src).toMatch(/onHover=\{\{ ask: onWriteAbout \? \(\) => onWriteAbout\(r\) : undefined \}\}/);
+    // Later (bekleyen-sonra): the question row's hover also carries Later / Bring back now.
+    expect(src).toMatch(/onHover=\{\{ \.\.\.lh, ask: onWriteAbout \? \(\) => onWriteAbout\(r\) : undefined \}\}/);
     const css = readFileSync(new URL('dashboard/src/components/sleepy/super/SuperAgenda.css', ROOT_URL), 'utf-8');
     // Keyboard focus shows it; a mouse press leaves none over the row it selected (owner 2026-11-17).
     expect(css).toMatch(/\.super-agenda-row:hover \.agenda-hover, \.super-agenda-row:has\(:focus-visible\) \.agenda-hover \{ display: inline-flex; \}/);

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useI18n } from '../../../context/I18nContext';
 import { KIND_GLYPH } from '../../../lib/cardMention';
 import { useAgendaCardActions } from './agendaCardActions';
-import { nextOwedReveal, type PadStatus, type SuperChild, type SuperState } from '../../../lib/superTypes';
+import { nextOwedReveal, type PadStatus, type SuperChild, type SuperState, type TeamTodayRow } from '../../../lib/superTypes';
 import type { OwnerInboxRow } from '../../../hooks/useAgents';
 import { tr } from '../../../lib/assignToAgent';
 import { superNotepad, superUnanswered, type AgendaRow, type JobLook, type ThreadKey } from './superHandover';
@@ -107,7 +107,7 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  */
 export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam }: {
   /** The record (the stage), or the phone's digest of it (PhoneAgenda): only these read. */
-  state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later' | 'teamToday'>> & { children?: Readonly<Record<string, SuperChild>> };
+  state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later'>> & { teamToday?: readonly TeamTodayRow[]; children?: Readonly<Record<string, SuperChild>> };
   /** Later (task bekleyen-sonra): put a Waiting row off until `until`, or bring it back (`null`).
    *  Main's own page only: absent = no Later button anywhere (the phone, a member's page). */
   onLater?: (key: string, until: number | null) => Promise<void>;
