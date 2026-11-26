@@ -238,6 +238,29 @@ export async function embeddingsAvailable(): Promise<boolean> {
   return (await getExtractor()) !== null;
 }
 
+/** The model reads at most this many tokens of a text; the rest is truncated away. */
+const MODEL_MAX_TOKENS = 512;
+/** Words kept for the model: every word is at least one token, so this many always fill its window. */
+export const MODEL_HEAD_WORDS = 600;
+if (MODEL_HEAD_WORDS <= MODEL_MAX_TOKENS) throw new Error('MODEL_HEAD_WORDS must exceed the model window');
+
+/**
+ * The part of a text the model can see. The tokenizer works on the WHOLE text before the model keeps
+ * its first 512 tokens, and its cost grows faster than the length: an oversized chunk (one long
+ * paragraph, a task changelog) of 40 KB took 44 s to embed and its first 600 words 1.1 s, with a
+ * bit-identical vector (22 Nov, six chunks of 27-40 KB, max |diff| 0). Cut at the end of a word, so
+ * the words before the cut tokenize exactly as they do inside the full text.
+ */
+export function modelHead(text: string): string {
+  const re = /\S+/g;
+  let n = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (++n === MODEL_HEAD_WORDS) return text.slice(0, m.index + m[0].length);
+  }
+  return text;
+}
+
 /**
  * Embed document passages (batched, `passage: ` prefix). Returns one
  * L2-normalized 384-dim vector per input, or null when the model is
@@ -254,7 +277,7 @@ export async function embedPassages(
   if (extractor === null) return null;
   const out: Float32Array[] = [];
   for (let i = 0; i < texts.length; i += BATCH_SIZE) {
-    const batch = texts.slice(i, i + BATCH_SIZE).map((t) => `passage: ${t}`);
+    const batch = texts.slice(i, i + BATCH_SIZE).map((t) => `passage: ${modelHead(t)}`);
     const res = await extractor(batch, { pooling: 'mean', normalize: true });
     const dims = res.dims[res.dims.length - 1];
     for (let j = 0; j < batch.length; j++) {
@@ -269,6 +292,6 @@ export async function embedPassages(
 export async function embedQuery(text: string): Promise<Float32Array | null> {
   const extractor = await getExtractor();
   if (extractor === null) return null;
-  const res = await extractor(`query: ${text}`, { pooling: 'mean', normalize: true });
+  const res = await extractor(`query: ${modelHead(text)}`, { pooling: 'mean', normalize: true });
   return res.data.slice(0, res.dims[res.dims.length - 1]);
 }

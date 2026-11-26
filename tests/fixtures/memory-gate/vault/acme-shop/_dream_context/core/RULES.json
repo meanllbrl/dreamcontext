@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "acmerulesa",
+      "scope": "project",
+      "created": { "at": "2026-01-05T09:00:00.000Z", "by": "owner", "person": "kerem-cinar" },
+      "events": [
+        {
+          "eid": "acmeevent01",
+          "at": "2026-01-05T09:00:00.000Z",
+          "op": "create",
+          "by": "owner",
+          "conversation": "",
+          "status": "active",
+          "headline": "Sign every customer email as Acme Shop",
+          "text": "Every customer email ends with the Acme Shop signature.",
+          "at_tag": "always",
+          "quotes": []
+        }
+      ]
+    }
+  ]
+}

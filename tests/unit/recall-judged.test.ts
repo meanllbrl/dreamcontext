@@ -8,7 +8,7 @@ import {
   type JudgeCall, type JudgeCandidate,
 } from '../../src/lib/recall-judge.js';
 import { judgedRecall, nothingNew } from '../../src/lib/recall-judged.js';
-import { markSessionRecall, readPrevOwnerTurn, resetSessionOnce, sessionRecall, writePrevOwnerTurn } from '../../src/lib/hook-delivery.js';
+import { markSessionRecall, markSessionUnjudged, readPrevOwnerTurn, resetSessionOnce, sessionRecall, writePrevOwnerTurn } from '../../src/lib/hook-delivery.js';
 import {
   curatedDocs, pendingDocs, parseWhenAnswer, readWhenLines, runWhenLinesWriter, vaultIdOf, whenLinesLookup,
 } from '../../src/lib/when-lines.js';
@@ -151,14 +151,32 @@ describe('judged recall', () => {
 describe('the session context set', () => {
   it('remembers delivered and passed-over files until SessionStart resets them; the previous turn survives', () => {
     markSessionRecall('s-1', ['knowledge/a'], ['knowledge/a', 'knowledge/b'], home);
-    expect(sessionRecall('s-1', home)).toEqual({ inContext: new Set(['knowledge/a']), passedOver: new Set(['knowledge/b']) });
+    expect(sessionRecall('s-1', home)).toEqual({ inContext: new Set(['knowledge/a']), passedOver: new Set(['knowledge/b']), unjudged: new Set() });
     markSessionRecall('s-1', ['knowledge/b'], [], home);
-    expect(sessionRecall('s-1', home)).toEqual({ inContext: new Set(['knowledge/a', 'knowledge/b']), passedOver: new Set() });
+    expect(sessionRecall('s-1', home)).toEqual({ inContext: new Set(['knowledge/a', 'knowledge/b']), passedOver: new Set(), unjudged: new Set() });
     writePrevOwnerTurn('s-1', 'the last thing he said', home);
     resetSessionOnce('s-1', home);
-    expect(sessionRecall('s-1', home)).toEqual({ inContext: new Set(), passedOver: new Set() });
+    expect(sessionRecall('s-1', home)).toEqual({ inContext: new Set(), passedOver: new Set(), unjudged: new Set() });
     expect(readPrevOwnerTurn('s-1', home)).toBe('the last thing he said');
     expect(sessionRecall('', home).inContext.size).toBe(0);
+  });
+
+  it('a file printed while no judge decided stays a candidate for the next judge (never marked delivered)', async () => {
+    // Turn 1: the judge was late, refused or failed; the strong match printed unjudged.
+    markSessionUnjudged('s-2', ['knowledge/checkout-flow'], home);
+    const seen = sessionRecall('s-2', home);
+    expect(seen.unjudged).toEqual(new Set(['knowledge/checkout-flow']));
+    expect(seen.inContext.has('knowledge/checkout-flow')).toBe(false);
+    expect(seen.passedOver.has('knowledge/checkout-flow')).toBe(false);
+    // Turn 2: the judge runs and still sees it.
+    const prompts: string[] = [];
+    const r = await judgedRecall('checkout flow payment', null, buildCorpus(root), root, { home, inContext: seen.inContext, passedOver: seen.passedOver, judge: { run: stub('{}', prompts) } });
+    expect(r.outcome).not.toBe('nothing_new');
+    expect(r.shown).toContain('knowledge/checkout-flow');
+    expect(prompts[0]).toContain('checkout-flow.md');
+    // A judge that then delivers it moves it to the context set.
+    markSessionRecall('s-2', ['knowledge/checkout-flow'], [], home);
+    expect(sessionRecall('s-2', home)).toEqual({ inContext: new Set(['knowledge/checkout-flow']), passedOver: new Set(), unjudged: new Set() });
   });
 });
 

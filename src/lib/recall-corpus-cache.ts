@@ -8,6 +8,9 @@ import {
   buildCorpus,
   buildCorpusWith,
   corpusBuildFingerprint,
+  loadSkillDoc,
+  loadSkillDocs,
+  skillFiles,
   type BuildCorpusOptions,
   type CorpusDoc,
   type CorpusSourceEntry,
@@ -58,7 +61,7 @@ import { keyPath } from './real-path.js';
  * on any cache failure the plain `buildCorpus` result is returned.
  */
 
-const FORMAT_VERSION = 5;
+const FORMAT_VERSION = 7; // 7: step I3 taken out (tokens as in 5); a 6 cache holds folded tokens
 const CACHE_DIR = '.recall-cache';
 const CACHE_FILE = 'corpus.json';
 
@@ -472,5 +475,106 @@ export function buildCorpusCached(contextRoot: string, opts: CachedCorpusOptions
     // A cache that cannot be revived would fail on every prompt: drop it so the next build heals it.
     try { unlinkSync(cachePath(cacheDir)); } catch { /* already gone */ }
     return buildCorpus(contextRoot, corpusOpts);
+  }
+}
+
+// ─── The project's skill list (the prompt hook's skills check) ─────────────────────────────────
+
+const SKILLS_FORMAT = 1;
+
+/** One SKILL.md as stored: its stat, and its doc (null: a file {@link loadSkillDoc} leaves out). */
+interface StoredSkill {
+  f: string;
+  m: number;
+  s: number;
+  d: null | {
+    slug: string; title: string; description: string; tags: string[]; body: string; relPath: string;
+    tokens: string; tf: Array<[string, number]>; ff: Array<[string, number]>; fl: number; links: string[]; id: string[];
+  };
+}
+interface SkillsCacheFile { v: number; fp: string; root: string; dm: number; skills: StoredSkill[] }
+
+function skillsCachePath(cacheDir: string, skillsRoot: string): string {
+  return join(cacheDir, `skills-${createHash('sha256').update(resolve(skillsRoot)).digest('hex').slice(0, 12)}.json`);
+}
+
+function storeSkill(file: string, m: number, s: number, doc: CorpusDoc | null): StoredSkill {
+  if (!doc) return { f: file, m, s, d: null };
+  return {
+    f: file, m, s,
+    d: {
+      slug: doc.slug, title: doc.title, description: doc.description, tags: doc.tags, body: doc.body, relPath: doc.relPath,
+      tokens: doc.tokens.join(' '), tf: [...doc.termFreq], ff: [...(doc.fieldFreq ?? new Map())], fl: doc.fieldLen ?? doc.tokens.length,
+      links: doc.links ?? [], id: doc.identityTokens ?? [],
+    },
+  };
+}
+
+function reviveSkill(e: StoredSkill): CorpusDoc | null {
+  const d = e.d;
+  if (!d) return null;
+  const tokens = d.tokens ? d.tokens.split(' ') : [];
+  return {
+    type: 'skill', path: e.f, relPath: d.relPath, slug: d.slug, title: d.title, description: d.description, tags: d.tags, body: d.body,
+    tokens, tokenSet: new Set(tokens), termFreq: new Map(d.tf), fieldFreq: new Map(d.ff), fieldLen: d.fl, links: d.links, identityTokens: d.id,
+  };
+}
+
+/**
+ * `loadSkillDocs` with each unchanged SKILL.md served from a disk cache (measured on a 774-turn replay
+ * 2026-11-20: the skills check re-read and re-tokenized every SKILL.md, ~0.75 s a turn). The folder's
+ * mtime tells an added or removed skill; each file's mtime and size tell an edit inside a skill folder,
+ * which the folder's mtime does not see. Written only when something changed, into the vault's own
+ * self-ignoring `.recall-cache/`. Any cache failure falls back to the plain read.
+ */
+export function loadSkillDocsCached(skillsRoot: string, cacheDir: string): CorpusDoc[] {
+  let dm: number;
+  try { dm = statSync(skillsRoot).mtimeMs; } catch { return []; }
+  try {
+    const fp = `${corpusBuildFingerprint()}:${createHash('sha256').update(String(loadSkillDoc)).digest('hex').slice(0, 12)}`;
+    const path = skillsCachePath(cacheDir, skillsRoot);
+    const root = resolve(skillsRoot);
+    let prev: SkillsCacheFile | null = null;
+    try {
+      const raw = JSON.parse(readFileSync(path, 'utf-8')) as SkillsCacheFile;
+      if (raw && raw.v === SKILLS_FORMAT && raw.fp === fp && raw.root === root && Array.isArray(raw.skills)) prev = raw;
+    } catch { /* absent or unreadable: built fresh */ }
+    const byFile = new Map((prev?.skills ?? []).map((e) => [e.f, e]));
+    let changed = prev === null || prev.dm !== dm;
+    const stored: StoredSkill[] = [];
+    const out: CorpusDoc[] = [];
+    const files = skillFiles(skillsRoot);
+    if (prev && files.length !== prev.skills.length) changed = true;
+    for (const file of files) {
+      const st = statSync(file);
+      const old = byFile.get(file);
+      if (old && old.m === st.mtimeMs && old.s === st.size) {
+        stored.push(old);
+        const doc = reviveSkill(old);
+        if (doc) out.push(doc);
+        continue;
+      }
+      changed = true;
+      const doc = loadSkillDoc(skillsRoot, file);
+      stored.push(storeSkill(file, st.mtimeMs, st.size, doc));
+      if (doc) out.push(doc);
+    }
+    if (changed) {
+      try {
+        mkdirSync(cacheDir, { recursive: true });
+        const ignorePath = join(cacheDir, '.gitignore');
+        if (!existsSync(ignorePath)) writeFileSync(ignorePath, '*\n');
+        const tmp = `${path}.${process.pid}.tmp`;
+        const file: SkillsCacheFile = { v: SKILLS_FORMAT, fp, root, dm, skills: stored };
+        writeFileSync(tmp, JSON.stringify(file), { mode: 0o600 });
+        renameSync(tmp, path);
+      } catch (err) {
+        debug('could not write the skills cache', err); // read-only vault, full disk: the list is still right
+      }
+    }
+    return out;
+  } catch (err) {
+    debug('skills cache failed, reading without it', err);
+    return loadSkillDocs(skillsRoot);
   }
 }

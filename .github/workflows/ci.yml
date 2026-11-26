@@ -16,6 +16,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The memory gate's release check (plan hafiza-en-iyi C8): a pull request into main or beta must
+  # carry eval/memory-gate/RECEIPT.json for exactly the memory code it holds. Plain node over the
+  # repo: no install, no secret, no input. In CI the public receipt is the only proof (it can be
+  # written by hand); the private receipt checked by prepublishOnly on the owner's Mac is the real
+  # gate (eval/memory-gate/README.md).
+  memory-gate:
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'beta')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16'
+
+      - name: Memory gate (receipt matches this tree's memory code)
+        run: node scripts/check-memory-gate.mjs
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15

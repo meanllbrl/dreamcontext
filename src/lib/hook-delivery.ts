@@ -430,10 +430,13 @@ function markOnce(file: string, key: string, home: string, dir: string): 'marked
 // The same marker file as firstInSession, so the same reset forgets them: SessionStart fires on
 // startup, resume, clear and compact (Claude Code's `source`), and after a compaction the earlier
 // turns, and the files delivered in them, are no longer in context. `recall:in:<key>` = delivered,
-// `recall:seen:<key>` = shown to the judge and not picked.
+// `recall:seen:<key>` = shown to the judge and not picked, `recall:unjudged:<key>` = printed while
+// no judge decided (late, failed, refused, no model): it is not printed unjudged again, but it stays
+// a candidate for every later judge, which never saw it.
 
 const RECALL_IN = 'recall:in:';
 const RECALL_SEEN = 'recall:seen:';
+const RECALL_UNJUDGED = 'recall:unjudged:';
 /** A runaway session never grows the marker file past this many recall keys (the oldest go). */
 export const SESSION_RECALL_MAX_KEYS = 2000;
 
@@ -444,27 +447,43 @@ function readSeen(file: string): string[] {
   } catch { return []; }
 }
 
-export interface SessionRecall { inContext: Set<string>; passedOver: Set<string> }
+/**
+ * `inContext`: delivered by a judge (never a judge candidate again); `passedOver`: shown to a judge and
+ * not picked; `unjudged`: printed while no judge decided, kept out of the unjudged lines only.
+ */
+export interface SessionRecall { inContext: Set<string>; passedOver: Set<string>; unjudged: Set<string> }
 
-/** The recall files this session's context holds, and those the judge passed over. Empty with no session id. */
+/** The recall files this session's context holds, those the judge passed over, and those printed unjudged. Empty with no session id. */
 export function sessionRecall(sessionId: string, home: string = homedir()): SessionRecall {
-  const out: SessionRecall = { inContext: new Set(), passedOver: new Set() };
+  const out: SessionRecall = { inContext: new Set(), passedOver: new Set(), unjudged: new Set() };
   if (!sessionId.replace(/[^\w-]/g, '')) return out;
   for (const k of readSeen(seenFile(sessionId, home))) {
     if (k.startsWith(RECALL_IN)) out.inContext.add(k.slice(RECALL_IN.length));
     else if (k.startsWith(RECALL_SEEN)) out.passedOver.add(k.slice(RECALL_SEEN.length));
+    else if (k.startsWith(RECALL_UNJUDGED)) out.unjudged.add(k.slice(RECALL_UNJUDGED.length));
   }
-  for (const k of out.inContext) out.passedOver.delete(k);
+  for (const k of out.inContext) { out.passedOver.delete(k); out.unjudged.delete(k); }
   return out;
 }
 
 /** Record a turn's delivery: `delivered` are now in context, `shown` minus them were passed over. Best effort. */
 export function markSessionRecall(sessionId: string, delivered: readonly string[], shown: readonly string[], home: string = homedir()): void {
-  if (!sessionId.replace(/[^\w-]/g, '') || (delivered.length === 0 && shown.length === 0)) return;
+  addRecallMarkers(sessionId, [...delivered.map((k) => RECALL_IN + k), ...shown.filter((k) => !delivered.includes(k)).map((k) => RECALL_SEEN + k)], home);
+}
+
+/**
+ * Record the files a turn printed while no judge decided (late, failed, refused, or no model at all).
+ * They are never marked delivered: a later judge still sees them as candidates. Best effort.
+ */
+export function markSessionUnjudged(sessionId: string, keys: readonly string[], home: string = homedir()): void {
+  addRecallMarkers(sessionId, keys.map((k) => RECALL_UNJUDGED + k), home);
+}
+
+function addRecallMarkers(sessionId: string, add: readonly string[], home: string): void {
+  if (!sessionId.replace(/[^\w-]/g, '') || add.length === 0) return;
   const file = seenFile(sessionId, home);
   const seen = readSeen(file);
   const have = new Set(seen);
-  const add = [...delivered.map((k) => RECALL_IN + k), ...shown.filter((k) => !delivered.includes(k)).map((k) => RECALL_SEEN + k)];
   const next = [...seen, ...add.filter((k) => !have.has(k))];
   // Keep the non-recall markers; cap the recall ones, oldest first out.
   const recallKeys = next.filter((k) => k.startsWith('recall:'));

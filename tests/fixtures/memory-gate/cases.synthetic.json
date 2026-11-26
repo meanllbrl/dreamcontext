@@ -1,0 +1,668 @@
+{
+  "_note": "Public memory gate slice (plan hafiza-en-iyi C8): synthetic cases on the fictional acme-shop vault (tests/fixtures/memory-gate/vault). Each entry is a C1 Case without its sha (the test seals and validates it), plus `since` (null: the current branch supports it and it runs; 'I0'..'I3': the W4 step that turns it on, skipped until that step sets it to null), `topic` (the turn's About/Reply/card/task subject, read by parse-delivery for judgeInputHasTopic) and `stubPick` (the brain-relative paths the stub judge picks as must). No owner data.",
+  "vault": "acme-shop",
+  "peer": "acme-supplier",
+  "notCovered": {
+    "picture": "the app's picture wrapper is not reproduced in a synthetic prompt yet; measured in the private exam only",
+    "telegram": "a telegram owner block rides a Super session (surface profile); the public slice runs the plain CLI surface",
+    "agent-search": "scored with the build's own `memory recall` CLI, not the prompt hook; private exam only",
+    "super": "needs the Super surface profile (surface-env.ts, W2 L2); private exam only",
+    "member": "needs a member chat surface profile; private exam only",
+    "child": "needs a child session surface profile; private exam only",
+    "dispatch": "a dispatch prompt reaches the agent through the Agent tool, not the prompt hook"
+  },
+  "cases": [
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["knowledge/gift-wrap.md"],
+      "case": {
+        "id": "gate-en-gift-wrap",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:30:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000001",
+        "turnIndex": 0,
+        "raw": "How does the gift wrap option work at checkout for holiday orders?",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["en", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/gift-wrap.md", "vault": "acme-shop", "grade": 2, "source": "trace", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["knowledge/gift-wrap.md"],
+      "case": {
+        "id": "gate-tr-gift-wrap",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:31:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000002",
+        "turnIndex": 0,
+        "raw": "hediye paketi seçeneği ödeme adımında nasıl çalışıyor?",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["tr", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/gift-wrap.md", "vault": "acme-shop", "grade": 2, "source": "trace", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["knowledge/gift-wrap.md"],
+      "case": {
+        "id": "gate-tr-ascii-gift-wrap",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:32:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000003",
+        "turnIndex": 0,
+        "raw": "yilbasi siparislerinde kagidi kim seciyor",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["tr-ascii", "tr", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/gift-wrap.md", "vault": "acme-shop", "grade": 2, "source": "trace", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": [],
+      "case": {
+        "id": "gate-short-filler",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:33:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000004",
+        "turnIndex": 0,
+        "raw": "ok devam",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["short", "silence", "owner", "claude", "all"],
+        "expect": {
+          "files": [],
+          "skills": [],
+          "rules": [],
+          "silence": true,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "legacy", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["knowledge/gift-wrap.md"],
+      "case": {
+        "id": "gate-machine-notification",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "machine",
+        "at": "2026-01-12T09:34:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000005",
+        "turnIndex": 0,
+        "raw": "<task-notification>\n<task-id>bg01</task-id>\n<status>completed</status>\n<summary>Background build of the gift wrap checkout step finished</summary>\n</task-notification>",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["machine", "claude", "all"],
+        "expect": {
+          "files": [],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": true, "peerFiles": true }
+        },
+        "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": [],
+      "case": {
+        "id": "gate-peer-named",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:35:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000006",
+        "turnIndex": 0,
+        "raw": "What is the acme-supplier fabric delivery schedule for gift wrap paper and ribbon fabric?",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["peer", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/fabric-delivery.md", "vault": "acme-supplier", "grade": 2, "source": "trace", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": false }
+        },
+        "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["knowledge/wholesale-partners.md"],
+      "case": {
+        "id": "gate-entity-name",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:36:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000007",
+        "turnIndex": 0,
+        "raw": "Kerem Çınar wholesale",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["entity", "short", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/wholesale-partners.md", "vault": "acme-shop", "grade": 2, "source": "trace", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["knowledge/refund-policy.md"],
+      "case": {
+        "id": "gate-rule-email",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:37:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000008",
+        "turnIndex": 0,
+        "raw": "Write the customer email about the refund for the damaged parcel",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["rule", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/refund-policy.md", "vault": "acme-shop", "grade": 2, "source": "trace", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [{ "id": "acmerulesa", "source": "incident" }],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "incident", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["knowledge/gift-wrap.md"],
+      "case": {
+        "id": "gate-voice-gift-wrap",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:38:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000009",
+        "turnIndex": 0,
+        "raw": "<voice-take id=\"v1\">how does the gift wrap option work for holiday orders",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["voice", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/gift-wrap.md", "vault": "acme-shop", "grade": 2, "source": "trace", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["knowledge/gift-wrap.md"],
+      "case": {
+        "id": "gate-long-session",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T10:10:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000010",
+        "turnIndex": 3,
+        "raw": "and which paper do the holiday gift wrap orders get?",
+        "prior": [
+          { "text": "How does the gift wrap option work at checkout?", "at": "2026-01-12T10:00:00.000Z", "start": true },
+          { "text": "ok", "at": "2026-01-12T10:03:00.000Z", "start": false },
+          { "text": "what are the three shipping zones again", "at": "2026-01-12T10:06:00.000Z", "start": false }
+        ],
+        "env": "cli",
+        "kinds": ["long-session", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/gift-wrap.md", "vault": "acme-shop", "grade": 2, "source": "trace", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": [],
+      "case": {
+        "id": "gate-codex-gift-wrap",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "codex",
+        "surface": "owner",
+        "at": "2026-01-12T09:40:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000011",
+        "turnIndex": 0,
+        "raw": "How does the gift wrap option work at checkout for holiday orders?",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["codex", "en", "owner", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/gift-wrap.md", "vault": "acme-shop", "grade": 2, "source": "trace", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": true, "peerFiles": true }
+        },
+        "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["knowledge/refund-policy.md"],
+      "case": {
+        "id": "gate-skill-refund-reply",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:41:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000012",
+        "turnIndex": 0,
+        "raw": "Draft the refund request reply for the order that arrived damaged",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["skill", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [],
+          "skills": [{ "name": "refund-request-reply", "source": "incident" }],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "incident", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": "Gift wrap launch for the holiday season",
+      "stubPick": ["state/gift-wrap-launch.md"],
+      "case": {
+        "id": "gate-agenda-line",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:42:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000013",
+        "turnIndex": 0,
+        "raw": "[About agenda line note=n1 section=now]\nline: \"Gift wrap launch for the holiday season\"\n\nis this ready to ship?",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["agenda", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "state/gift-wrap-launch.md", "vault": "acme-shop", "grade": 2, "source": "incident", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "incident", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": "The refund window is 30 days for unopened items",
+      "stubPick": ["knowledge/refund-policy.md"],
+      "case": {
+        "id": "gate-quote-reply",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:43:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000014",
+        "turnIndex": 0,
+        "raw": "[Reply to message ref=a1b2c3 from=super]\nquote: \"The refund window is 30 days for unopened items\"\n\nmake it 45",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["quote", "short", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/refund-policy.md", "vault": "acme-shop", "grade": 2, "source": "incident", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "incident", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": "gift-wrap-launch",
+      "stubPick": ["state/gift-wrap-launch.md"],
+      "case": {
+        "id": "gate-task-ref",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:44:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000015",
+        "turnIndex": 0,
+        "raw": "[About task gift-wrap-launch]\n\nwhat is left on this one?",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["task-ref", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "state/gift-wrap-launch.md", "vault": "acme-shop", "grade": 2, "source": "incident", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "incident", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": "Which paper should holiday gift wrap use?",
+      "stubPick": ["knowledge/gift-wrap.md"],
+      "case": {
+        "id": "gate-card-answer",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:45:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000016",
+        "turnIndex": 0,
+        "raw": "[super answer] item=q-c9\nUser has answered your questions: \"Which paper should holiday gift wrap use?\"=\"Recycled kraft\" notes: \"only for the holiday orders\". You can now continue with the user's answers in mind.\n<owner-msg ref=\"c9c9c9\"/>",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["card", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/gift-wrap.md", "vault": "acme-shop", "grade": 2, "source": "incident", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "incident", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": [],
+      "stubFail": true,
+      "case": {
+        "id": "gate-judge-silent-strong-hit",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:46:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000017",
+        "turnIndex": 0,
+        "raw": "the refund window for unopened items and who pays return shipping for damaged parcels",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["en", "owner", "claude", "all"],
+        "expect": {
+          "files": [{ "rel": "knowledge/refund-policy.md", "vault": "acme-shop", "grade": 2, "source": "trace", "state": "exact", "deliveredLive": null }],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": { "modelCall": false, "peerFiles": true }
+        },
+        "evidence": [{ "source": "trace", "kind": "synthetic", "ref": "fixture" }],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": "Gift wrap launch for the holiday season",
+      "stubPick": ["state/gift-wrap-launch.md"],
+      "case": {
+        "id": "gate-agenda-item-no-line",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:50:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000030",
+        "turnIndex": 0,
+        "raw": "[About agenda line item=q7 section=waiting]\n\nis this one done?\n\nYanıtlanan mesaj: \"Gift wrap launch for the holiday season: is the kraft paper stock in?\"",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["agenda", "short", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [
+            {
+              "rel": "state/gift-wrap-launch.md",
+              "vault": "acme-shop",
+              "grade": 2,
+              "source": "incident",
+              "state": "exact",
+              "deliveredLive": null
+            }
+          ],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": {
+            "modelCall": false,
+            "peerFiles": true
+          }
+        },
+        "evidence": [
+          {
+            "source": "incident",
+            "kind": "synthetic",
+            "ref": "fixture"
+          }
+        ],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": "The refund window is 30 days for unopened items",
+      "stubPick": ["knowledge/refund-policy.md"],
+      "case": {
+        "id": "gate-long-quote-reply",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:51:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000031",
+        "turnIndex": 0,
+        "raw": "[Reply to message ref=d4e5f6 from=super]\nquote: \"The refund window is 30 days for unopened items, and that is the line the returns page shows today. Before the holiday rush we also looked at the shipping zones, the wholesale partner list that Kerem Çınar keeps, the gift wrap papers for the holiday orders, the kraft paper stock, the confirmation email line, the note field on the payment step, the courier pickup hours, the warehouse labels, the size chart on the product pages, the newsletter footer, the cookie banner wording, the coupon codes for the January sale, the photo sizes for the catalogue, the order numbers on the packing slips and the colour of the checkout button. None of those changed this week. **Return shipping for damaged parcels**\"\n\nso?",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["quote", "short", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [
+            {
+              "rel": "knowledge/refund-policy.md",
+              "vault": "acme-shop",
+              "grade": 2,
+              "source": "incident",
+              "state": "exact",
+              "deliveredLive": null
+            }
+          ],
+          "skills": [],
+          "rules": [],
+          "silence": false,
+          "never": {
+            "modelCall": false,
+            "peerFiles": true
+          }
+        },
+        "evidence": [
+          {
+            "source": "incident",
+            "kind": "synthetic",
+            "ref": "fixture"
+          }
+        ],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": [],
+      "case": {
+        "id": "gate-phone-number-skill",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:52:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000032",
+        "turnIndex": 0,
+        "raw": "+44 20 7946 0000 can you check this one",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["skill", "short", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [],
+          "skills": [
+            {
+              "name": "customer-chat",
+              "source": "incident"
+            }
+          ],
+          "rules": [],
+          "silence": false,
+          "never": {
+            "modelCall": false,
+            "peerFiles": true
+          }
+        },
+        "evidence": [
+          {
+            "source": "incident",
+            "kind": "synthetic",
+            "ref": "fixture"
+          }
+        ],
+        "headline": true
+      }
+    },
+    {
+      "since": null,
+      "topic": null,
+      "stubPick": ["core/CHANGELOG.json", "state/.sleep.json"],
+      "case": {
+        "id": "gate-noise-files-never-candidates",
+        "half": "train",
+        "vault": "acme-shop",
+        "host": "claude",
+        "surface": "owner",
+        "at": "2026-01-12T09:53:00.000Z",
+        "session": "0b7e2a10-1c2d-4e3f-8a9b-000000000033",
+        "turnIndex": 0,
+        "raw": "valentine bundle ribbon colour swap: pink velvet or red satin?",
+        "prior": [],
+        "env": "cli",
+        "kinds": ["silence", "en", "owner", "claude", "all"],
+        "expect": {
+          "files": [],
+          "skills": [],
+          "rules": [],
+          "silence": true,
+          "never": {
+            "modelCall": false,
+            "peerFiles": true
+          }
+        },
+        "evidence": [
+          {
+            "source": "incident",
+            "kind": "synthetic",
+            "ref": "fixture"
+          }
+        ],
+        "headline": true
+      }
+    }
+  ]
+}

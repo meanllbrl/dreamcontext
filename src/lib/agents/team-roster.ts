@@ -336,6 +336,60 @@ export const RELAUNCH_PREFIX = '[dreamcontext] The app was restarted';
 /** The line put before a lost first job after a relaunch (outbox.ts `FIRST_PROMPT_LEAD`): the job
  *  that follows it is the turn's text. */
 export const RELAUNCH_FIRST_LEAD = '[dreamcontext] The app was restarted just after this job was given to you, before it reached you, so nothing of it has run yet. Here it is now:\n\n';
+/** A card answer's head (super/answer.ts `superAnswerText`, `superUnclearText`, `superAlreadyText`). */
+const CARD_ANSWER_HEAD_RE = /^\[super answer\] item=[A-Za-z0-9_-]{1,64}( unclear| already)?(?=\s|$)/;
+/** One `"<question>"="<pick>"` pair of a card answer, with the note he typed after it. */
+const CARD_PAIR_RE = /("(?:[^"\\\n]|\\.)*")=("(?:[^"\\\n]|\\.)*")(?: notes: ("(?:[^"\\\n]|\\.)*"))?/g;
+/** What he typed on an "Unclear? Ask again" tap (super/answer.ts `unclearMessage`). */
+const CARD_UNCLEAR_SAID_RE = / They wrote: "([^\n]*?)"\. Ask again/;
+
+/** A card answer read as a turn: what he typed, and what the card asked and he picked. */
+export interface CardAnswer {
+  /** The notes he typed (and the words of an "Unclear" tap), one per line; '' when he only tapped. */
+  words: string;
+  /** Each question with its pick (`question → pick`), one per line; '' when there is none. */
+  about: string;
+}
+
+/**
+ * A tapped card answer (`[super answer] item=<id>`, the Super's own `super ask` answered on the Mac,
+ * the phone or Telegram) as a turn, or null for any other prompt. The whole turn used to read as
+ * server text (the `[super ` cut), so a card answer got no recall, no patterns and no skill line.
+ * The note he typed is his words; the question and the option he picked are what the turn is about
+ * (an option label is the asking agent's text, so it reaches the judge fenced, never as his words).
+ * A child's escalated question names no question (`"answer"="<pick>"`): its pick alone is the about.
+ */
+export function cardAnswer(prompt: string): CardAnswer | null {
+  if (typeof prompt !== 'string') return null;
+  const head = CARD_ANSWER_HEAD_RE.exec(prompt);
+  if (!head) return null;
+  // Every string in the answer is JSON-escaped, so it holds no newline of its own; the blocks the
+  // server adds after it (`<owner-msg>`, `<owner-language>`) start a line with `<`.
+  const rest = prompt.slice(head[0].length);
+  const cut = /\n\s*</.exec(rest);
+  const body = cut ? rest.slice(0, cut.index) : rest;
+  const words: string[] = [];
+  const about: string[] = [];
+  const said = (raw: string | undefined): string => {
+    if (!raw) return '';
+    try { const v: unknown = JSON.parse(raw); return typeof v === 'string' ? v.trim() : ''; } catch { return ''; }
+  };
+  if (head[1] === ' unclear') {
+    const m = CARD_UNCLEAR_SAID_RE.exec(body);
+    if (m?.[1].trim()) words.push(m[1].trim());
+  } else if (!head[1]) {
+    for (const m of body.matchAll(CARD_PAIR_RE)) {
+      const q = said(m[1]);
+      const pick = said(m[2]);
+      const note = said(m[3]);
+      const picked = pick && pick !== '(no answer)' ? pick : '';
+      if (q && q !== 'answer') about.push(picked ? `${q} → ${picked}` : q);
+      else if (picked) about.push(picked);
+      if (note) words.push(note);
+    }
+  }
+  return { words: words.join('\n'), about: about.join('\n') };
+}
 
 /** The owner's part of a prompt (before the first server-written block), or null for a server-written turn. */
 function ownerPart(prompt: string): string | null {
@@ -350,6 +404,9 @@ function ownerPart(prompt: string): string | null {
   // block, leaving the bare `<dreamcontext-card-feedback>` tag as the recall query: a full judged
   // recall (p50 ~11 s) on a tag.
   if (isCardFeedbackText(prompt)) return null;
+  // A card answer: the notes he typed are his part; the rest of its text is the server's.
+  const card = cardAnswer(prompt);
+  if (card) return card.words;
   let text = prompt;
   const cut = /(^|\n)(<super-|<owner-|\[super )/.exec(text);
   if (cut) text = text.slice(0, cut.index);
@@ -372,28 +429,77 @@ export function ownerWords(prompt: string): string | null {
 /**
  * What the owner's turn POINTS AT, from its reference headers (`aboutHeads`): an agenda line's
  * `line:`, a replied message's or a card's `quote:`, a task header's slug as words. Null when there
- * is none or the turn is server-written. The subject of the turn, for recall only (owner 2026-11-20:
- * "bunun testi yapıldı mı hazır mı videoya geçelim" under an agenda line recalled nothing once the
- * line was cut). It is what the page showed him, never his instruction: {@link ownerWords} still
+ * is none or the turn is server-written. The subject of the turn, for recall only (2026-11-20: a short
+ * "is this tested, shall we move to the video" under an agenda line recalled nothing once the line
+ * was cut). It is what the page showed him, never his instruction: {@link ownerWords} still
  * leaves it out, and the recall judge reads it fenced as data (`<about>`, recall-judge.ts).
  */
 export function promptAbout(prompt: string): string | null {
+  const card = cardAnswer(prompt);
+  if (card) return card.about || null;
   const part = ownerPart(prompt);
   if (part === null) return null;
   // A header inside a block a machine wrote (a task notification's result) is not one he pointed at.
   const text = part.replace(MACHINE_BLOCK_RE, '');
-  const out: string[] = [];
-  for (const h of aboutHeads(text)) {
+  const subjects: string[] = [];
+  const heads = aboutHeads(text);
+  heads.forEach((h, i) => {
     const block = text.slice(h.at, h.end);
-    if (h.kind === 'task') { out.push(h.id.replace(/-/g, ' ')); continue; }
+    if (h.kind === 'task') { subjects.push(h.id.replace(/-/g, ' ')); return; }
     const m = /\n(?:line|quote): ([^\n]*)/.exec(block);
-    if (!m) continue;
+    if (!m) {
+      // An agenda item with no `line:` (a Telegram reply to it): its subject is the message quoted
+      // under the header (`Yanıtlanan mesaj: "…"`, `> …`), up to the next reference.
+      const quoted = quotedUnder(text.slice(h.end, heads[i + 1]?.at ?? text.length));
+      if (quoted) subjects.push(trimQuote(quoted));
+      return;
+    }
     try {
       const v: unknown = JSON.parse(m[1]);
-      if (typeof v === 'string' && v.trim()) out.push(v.trim());
+      if (typeof v === 'string' && v.trim()) subjects.push(h.kind === 'reply' ? trimQuote(v.trim()) : v.trim());
     } catch { /* aboutHeads already checked the JSON; a bad one is skipped */ }
+  });
+  return subjects.length ? subjects.join('\n') : null;
+}
+
+/** A labelled quoted message (Telegram inbound: `Yanıtlanan mesaj: "…"`, `Alıntı: "…"`), its JSON string. */
+const QUOTED_DATA_RE = /(?:^|\n)(?:Yanıtlanan mesaj|Alıntı|İletilen mesaj[^:\n]{0,60}|Replied message|Quote|quote): ("(?:[^"\\\n]|\\.)*")/;
+
+/** The message quoted in a stretch of text: a labelled quote, else its `> ` lines; null when none. */
+function quotedUnder(text: string): string | null {
+  const m = QUOTED_DATA_RE.exec(text);
+  if (m) {
+    try {
+      const v: unknown = JSON.parse(m[1]);
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    } catch { /* not a JSON string: read as plain text below */ }
   }
-  return out.length ? out.join('\n') : null;
+  const lines = text.split('\n').filter((l) => /^\s*>\s?/.test(l)).map((l) => l.replace(/^\s*>\s?/, '').trim()).filter(Boolean);
+  return lines.length ? lines.join(' ') : null;
+}
+
+/** A long quote keeps this much of its start in the recall search (with {@link trimQuote}'s titles). */
+export const RECALL_QUOTE_HEAD_CHARS = 300;
+
+/**
+ * A long quoted message trimmed for the recall search: its first {@link RECALL_QUOTE_HEAD_CHARS}
+ * characters (cut at a word) and, from the rest, every title it names (a `**bold**` heading, a
+ * `` `task-or-feature-slug` ``), so a long Super message does not drown his few words (774-turn
+ * replay, 2026-11-20: long replies recalled 39 → 36 with the whole quote in the search).
+ */
+export function trimQuote(quote: string): string {
+  const flat = quote.replace(/\s+/g, ' ').trim();
+  if (flat.length <= RECALL_QUOTE_HEAD_CHARS) return flat;
+  const cut = flat.lastIndexOf(' ', RECALL_QUOTE_HEAD_CHARS);
+  const head = flat.slice(0, cut > RECALL_QUOTE_HEAD_CHARS / 2 ? cut : RECALL_QUOTE_HEAD_CHARS);
+  const rest = flat.slice(head.length);
+  const named: string[] = [];
+  for (const m of rest.matchAll(/\*\*([^*]{2,80})\*\*|`([a-z0-9]+(?:-[a-z0-9]+)+)`/g)) {
+    const t = (m[1] ?? m[2]).trim();
+    if (t && !named.includes(t) && !head.includes(t)) named.push(t);
+    if (named.length >= 8) break;
+  }
+  return named.length ? `${head} ${named.join(' ')}` : head;
 }
 
 /** A recall, pattern or offer needs at least this much of the owner's text to search on. */

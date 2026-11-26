@@ -91,6 +91,11 @@ on:
         description: 'Also build and publish the Windows installer. Off: an Apple Silicon Mac release only (owner, 15 Nov: the npm-free app ships for Apple Silicon first; Windows keeps its last installer and npm)'
         type: boolean
         default: false
+      memory_gate_waiver:
+        description: "Memory gate waiver: the owner's own words, only when he waived the memory gate for this release. Empty: the receipt must pass."
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read # only `publish` gets a write token
@@ -104,9 +109,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The memory gate's release check (plan hafiza-en-iyi C8), on every run: the app bundles the CLI,
+  # so a release whose memory code has no passing receipt for exactly that code builds nothing.
+  # Plain node over the checkout: no install, no environment, no secret. The waiver is a dispatch
+  # input and reaches the check through env only, never pasted into the script.
+  memory-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.16'
+
+      - name: Memory gate (receipt matches this tree's memory code)
+        env:
+          DREAMCONTEXT_MEMORY_GATE_WAIVER: ${{ inputs.memory_gate_waiver }}
+        run: node scripts/check-memory-gate.mjs
+
   build-macos:
     # macos-15 is Apple Silicon → produces an aarch64 .app. Add an x86_64 matrix
     # leg later for Intel; the client picks the arch-matching asset by name.
+    needs: [memory-gate]
     if: ${{ !inputs.promote }}
     runs-on: macos-15
     permissions:
@@ -434,6 +463,7 @@ jobs:
     # secret. It reads no Apple secret, has no write token, and hands the installer to
     # `assemble` as an artifact. Builds in parallel with build-macos. Runs only when the dispatch
     # asks for it (`windows`): the npm-free release is Apple Silicon only for now.
+    needs: [memory-gate]
     if: ${{ !inputs.promote && inputs.windows }}
     runs-on: windows-latest
     environment: ${{ !inputs.dry_run && 'release' || '' }}
@@ -759,6 +789,7 @@ jobs:
     # latest.json names the tag, every platform asset is there and its signature verifies against
     # the pubkey installed apps trust), then flips the prerelease flag and marks it latest. Run
     # from the tag ref: the `release` environment admits tags only.
+    needs: [memory-gate]
     if: ${{ inputs.promote && !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: release
