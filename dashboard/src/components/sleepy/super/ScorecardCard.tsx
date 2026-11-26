@@ -8,7 +8,7 @@ import {
   type ScoreRating, type ScoreRun, type ScorecardData,
 } from '../../../lib/scorecardModel';
 import { memberDrafts, useMemberDrafts, type HeldRun } from './memberDrafts';
-import { TodaySection } from './TodaySection';
+import { ReadFailedLine, TodaySection } from './TodaySection';
 import './ScorecardCard.css';
 
 /**
@@ -117,10 +117,7 @@ export function ScorecardCard({ slug, variant, phone, member, onOpen }: Scorecar
     if (!data && q.isError) {
       return (
         <TodaySection id="scorecard" label={t('superStage.member.cards.scorecard')}>
-          <p className="member-sec-state" role="status" data-testid="sc-section-error">
-            <span className="mcb-muted">{t('scorecard.readFailed')}</span>{' '}
-            <button type="button" className="mcb-link" onClick={() => void q.refetch()}>{t('scorecard.tryAgain')}</button>
-          </p>
+          <ReadFailedLine text={t('scorecard.readFailed')} testId="sc-section-error" onRetry={() => void q.refetch()} />
         </TodaySection>
       );
     }

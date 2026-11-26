@@ -14,7 +14,7 @@ import { AgentIdentityDialog } from '../../agents/AgentIdentityDialog';
 import type { MemberCardRef } from '../../../lib/superTypes';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { ScorecardCard } from './ScorecardCard';
-import { TodaySection } from './TodaySection';
+import { ReadFailedLine, TodaySection } from './TodaySection';
 import { memberKey } from './memberDrafts';
 import './MemberCardBody.css';
 
@@ -140,6 +140,14 @@ function RoutinesCard(p: CardProps) {
     );
   }
   if (p.variant === 'section' || p.variant === 'headline') {
+    if (!autos.data) {
+      // Never "No routines yet." for a list that was not read: a failed read says so with a retry.
+      return autos.isError ? (
+        <TodaySection id="routines" label={t('superStage.member.cards.routines')}>
+          <ReadFailedLine text={t('superStage.member.panel.routinesFailed')} testId="member-routines-error" onRetry={() => void autos.refetch()} />
+        </TodaySection>
+      ) : null;
+    }
     const n = routines.length + (own ? 1 : 0);
     if (n === 0 && readOnly) return null;
     return (

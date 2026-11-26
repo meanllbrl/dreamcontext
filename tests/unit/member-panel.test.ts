@@ -301,3 +301,27 @@ describe('the member page wiring', () => {
     expect(chat).toContain('if (prev && prev !== leftMemberRef.current) memberDrafts.leave(prev);');
   });
 });
+
+describe('a failed read says so with a retry, never an empty or missing section (review r1: failed-read-drawn-as-empty)', () => {
+  it('the shared line: the words, a status role and a Try again button', async () => {
+    const { ReadFailedLine } = await import('../../dashboard/src/components/sleepy/super/TodaySection.js');
+    const html = renderToStaticMarkup(createElement(I18nProvider, null,
+      createElement(ReadFailedLine, { text: 'Its routines could not be read.', testId: 'member-routines-error', onRetry: () => {} })));
+    expect(html).toContain('role="status"');
+    expect(html).toContain('data-testid="member-routines-error"');
+    expect(html).toContain('Its routines could not be read.');
+    expect(html).toMatch(/<button[^>]*data-testid="member-routines-error-retry"[^>]*>Try again<\/button>/);
+  });
+  it('Routines: an unread list is never "No routines yet."; Tasks: a failed read keeps its section; Scorecard shares the line', () => {
+    const body = src(`${SUPER}MemberCardBody.tsx`);
+    const routines = body.slice(body.indexOf("if (p.variant === 'section' || p.variant === 'headline') {"));
+    expect(routines.indexOf('if (!autos.data) {')).toBeGreaterThan(-1);
+    expect(routines.indexOf('if (!autos.data) {')).toBeLessThan(routines.indexOf("t('superStage.member.cards.routinesEmpty')"));
+    expect(routines).toContain('testId="member-routines-error" onRetry={() => void autos.refetch()}');
+    const panel = src(`${SUPER}MemberPanel.tsx`);
+    expect(panel.indexOf('if (!tasks && list.isError) {')).toBeGreaterThan(-1);
+    expect(panel.indexOf('if (!tasks && list.isError) {')).toBeLessThan(panel.indexOf('if (rows.length === 0) return null;'));
+    expect(panel).toContain('testId="member-tasks-error" onRetry={() => void list.refetch()}');
+    expect(src(`${SUPER}ScorecardCard.tsx`)).toContain('<ReadFailedLine text={t(\'scorecard.readFailed\')} testId="sc-section-error"');
+  });
+});

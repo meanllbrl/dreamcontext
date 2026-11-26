@@ -9,7 +9,7 @@ import { TeamIcon } from '../../aiteam/TeamIcons';
 import { JobChipView } from '../../tasks/JobChipView';
 import { memberModelLabel, type MemberStageInfo } from './MemberStage';
 import { memberTasks, stripRound } from './memberStageModel';
-import { TodaySection } from './TodaySection';
+import { ReadFailedLine, TodaySection } from './TodaySection';
 import './MemberPanel.css';
 
 /**
@@ -63,9 +63,18 @@ export function MemberPanelHead({ info, spawn }: { info: MemberStageInfo; spawn:
  */
 export function MemberPanelTasks({ slug, selected, onPick }: { slug: string; selected: string | null; onPick: (task: string) => void }) {
   const { t } = useI18n();
-  const { data: tasks } = useTaskList();
+  const list = useTaskList();
+  const tasks = list.data;
   const statusModel = useStatusModel();
   const rows = useMemo(() => memberTasks(tasks ?? [], slug, (s) => statusModel.isTerminal(s)).filter((r) => r.open), [tasks, slug, statusModel]);
+  // A failed read says so with a retry (never a missing section); a pending one draws nothing.
+  if (!tasks && list.isError) {
+    return (
+      <TodaySection id="tasks" label={t('superStage.member.tasks')}>
+        <ReadFailedLine text={t('superStage.member.panel.tasksFailed')} testId="member-tasks-error" onRetry={() => void list.refetch()} />
+      </TodaySection>
+    );
+  }
   if (rows.length === 0) return null;
   return (
     <TodaySection id="tasks" label={t('superStage.member.tasks')} count={rows.length}>
