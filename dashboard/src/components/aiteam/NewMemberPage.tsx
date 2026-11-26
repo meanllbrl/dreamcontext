@@ -12,6 +12,12 @@ import { useDraftFailed, useEdit, useSectionForm } from './member/windowEdit';
 export const NEW_TARGET: DraftTarget = { slug: 'new', section: 'new' };
 
 /** The new-member draft's first copy (Decision 13): blank, its Works in and board preset. */
+/** The one gate for making a global member: the new shell's Works-in choice and the route allowed. */
+export function useCanMakeGlobal(): boolean {
+  const newShell = useIsNewShell();
+  return newShell && phoneAllows('POST', '/api/launcher/global-agents');
+}
+
 export function newSeed(global: boolean, whiteboard?: string): DraftFields {
   return { title: '', role: '', prompt: '', scope: global ? 'global' : 'project', start: 'blank', whiteboard: whiteboard ?? '' };
 }
@@ -37,7 +43,7 @@ export function NewMemberPage({ global, whiteboard, onCancel, onCreated, onClose
 }) {
   const { t } = useI18n();
   const edit = useEdit();
-  const canChoose = useIsNewShell() && phoneAllows('POST', '/api/launcher/global-agents');
+  const canChoose = useCanMakeGlobal();
   const seed = useMemo(() => newSeed(global && canChoose, whiteboard), [global, canChoose, whiteboard]);
   const { open, values, kept } = useSectionForm(NEW_TARGET, seed);
   const failed = useDraftFailed(edit.vault);

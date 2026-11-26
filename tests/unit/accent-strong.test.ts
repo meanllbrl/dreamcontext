@@ -44,6 +44,8 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/roadmap/Priority.css::.pc-dot': 'dot',
   'components/layout/newshell/NewShell.css::.ns-tab-dot': 'dot',
   'components/sleepy/super/ScorecardCard.css::.sc-bar': 'bar',
+  'components/aiteam/ManageMembersModal.css::.is-on .tw-radio::after': 'a chosen radio dot',
+  "components/sleepy/super/MemberPanel.css::.member-tab[aria-selected='true']::after": 'the selected tab underline',
   'components/sleepy/super/ScorecardCard.css::.sc-bar.is-high': 'bar',
   'components/sleepy/super/SuperSurface.css::.super-present-tab-dot': 'shown presentation tab dot',
   'components/sleepy/super/SuperSurface.css::.super-sheet-tab-dot': 'a narrow stage tab dot',

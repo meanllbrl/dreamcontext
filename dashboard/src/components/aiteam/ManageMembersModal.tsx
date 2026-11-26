@@ -14,10 +14,11 @@ import {
   type DraftFields, type DraftTarget,
 } from './teamDrafts';
 import {
-  escBelongsToLayer, filterGroups, leaveAsks, nextAfterDelete, planRequest, sectionWord, startStep, unsavedSlug, windowGroups,
+  escBelongsToLayer, filterGroups, keptUnwritable, leaveAsks, nextAfterDelete, planRequest, sectionWord, startStep, unsavedSlug, windowGroups,
   type WindowView,
 } from './teamWindowModel';
 import { useProjectEkip } from './useProjectEkip';
+import { memberRoutines, ownAutomation } from '../sleepy/super/MemberCardBody';
 import { BrainFileViewer } from '../agents/BrainFileViewer';
 import { useApi, useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
@@ -187,13 +188,23 @@ export function ManageMembersModal({ focus, onClose }: {
     else void leave(plan.view, land);
   }, [hydrated, focus, members]); // eslint-disable-line react-hooks/exhaustive-deps -- by nonce
 
+  // The member on screen as the kept-draft rule reads it (null = removed, once the list has loaded).
+  const viewSlug = view?.kind === 'member' ? view.slug : null;
+  const keptBlock = useMemo(() => {
+    if (!viewSlug || !agentsQ.data) return null;
+    const a = agentsQ.data.find((x) => x.slug === viewSlug) ?? null;
+    const own = a ? ownAutomation(automations, a.slug, a.implicit) : null;
+    const routines = a ? [...memberRoutines(automations, a.slug, a.implicit).map((r) => r.slug), ...(own ? [own.slug] : [])] : [];
+    return keptUnwritable(kept, viewSlug, a ? { readOnly: a.readOnly === true, routines } : null);
+  }, [viewSlug, agentsQ.data, automations, kept]);
+
   // Landing on the member that holds the kept draft brings its form back with the kept line.
   useEffect(() => {
-    if (!view || editing || !kept) return;
+    if (!view || editing || !kept || keptBlock) return;
     if ((view.kind === 'member' && kept.target.slug === view.slug) || (view.kind === 'new' && kept.target.slug === 'new')) {
       setEditing({ target: kept.target, original: kept.original });
     }
-  }, [view, editing, kept]);
+  }, [view, editing, kept, keptBlock]);
 
   // Focus moves into the window when it opens; Tab leaves it as on any page (no trap).
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -242,6 +253,18 @@ export function ManageMembersModal({ focus, onClose }: {
   let page: ReactNode = null;
   if (!view || !hydrated) {
     page = <p className="tw-note tw-pad">{agentsQ.error ? t('agents.page.loadFailed') : t('agents.page.loading')}</p>;
+  } else if (view.kind === 'member' && kept && keptBlock) {
+    // The kept draft's target can no longer be written: the text stays readable, Save is gone.
+    const line = keptBlock === 'removed' ? 'aiteam.window.removed' : keptBlock === 'readOnly' ? 'aiteam.window.keptReadOnly' : 'aiteam.window.keptRoutineGone';
+    page = (
+      <div className="tw-tr" data-testid="tw-removed" data-block={keptBlock}>
+        <div className="tw-tbody"><div className="tw-col">
+          <p className="tw-error" role="alert">{t(line).replace('{name}', current?.title ?? view.slug)}</p>
+          <textarea className="tw-inp tw-inp--area" readOnly rows={12} value={Object.values(kept.draft).filter((v) => typeof v === 'string').join('\n\n')} />
+          <div className="tw-btns"><span className="tw-sp" /><button type="button" className="tw-btn" onClick={() => { clearDraft(vault); setEditing(null); if (keptBlock === 'removed') setView({ kind: 'empty' }); }}>{t('aiteam.window.discard')}</button></div>
+        </div></div>
+      </div>
+    );
   } else if (view.kind === 'member' && current && agent) {
     page = (
       <MemberPage key={agent.slug} agent={agent} automations={automations} pending={pending} messages={messages}
@@ -254,16 +277,7 @@ export function ManageMembersModal({ focus, onClose }: {
         onToast={setToast} />
     );
   } else if (view.kind === 'member' && agentsQ.data) {
-    // The member went while a draft of it was kept: the text stays readable, Save is gone.
-    page = kept && kept.target.slug === view.slug ? (
-      <div className="tw-tr" data-testid="tw-removed">
-        <div className="tw-tbody"><div className="tw-col">
-          <p className="tw-error" role="alert">{t('aiteam.window.removed').replace('{name}', view.slug)}</p>
-          <textarea className="tw-inp tw-inp--area" readOnly rows={12} value={Object.values(kept.draft).filter((v) => typeof v === 'string').join('\n\n')} />
-          <div className="tw-btns"><span className="tw-sp" /><button type="button" className="tw-btn" onClick={() => { clearDraft(vault); setEditing(null); setView({ kind: 'empty' }); }}>{t('aiteam.window.discard')}</button></div>
-        </div></div>
-      </div>
-    ) : <p className="tw-note tw-pad" data-testid="tw-unknown">{t('aiteam.window.unknown')}</p>;
+    page = <p className="tw-note tw-pad" data-testid="tw-unknown">{t('aiteam.window.unknown')}</p>;
   } else if (view.kind === 'work') {
     const who = rows.find((r) => r.slug === view.slug);
     page = who ? (

@@ -12,11 +12,17 @@ import type { ManageMembersDetail } from '../../lib/openAgents';
 import type { BeginAnswer, DraftEntry, DraftFields, DraftSection, DraftTarget } from './teamDrafts';
 import type { EkipMember, TeamRow } from './teamModel';
 
-/** A name filter in the language's own case rules (Turkish İ/ı included). */
-export function filterMembers<T extends { title: string; slug: string }>(members: readonly T[], query: string, locale = 'tr'): T[] {
-  const q = query.trim().toLocaleLowerCase(locale);
+/** Search folding: Turkish İ, I and ı all read as i, whatever language the app is in (an English
+ *  lower-casing turns İ into i plus a combining dot, a Turkish one turns I into ı). */
+export function foldName(s: string): string {
+  return s.replace(/[İIı]/g, 'i').toLowerCase();
+}
+
+/** A name filter that keeps Turkish names findable in every UI language. `locale` is kept for callers. */
+export function filterMembers<T extends { title: string; slug: string }>(members: readonly T[], query: string, _locale = 'tr'): T[] {
+  const q = foldName(query.trim());
   if (!q) return [...members];
-  return members.filter((m) => m.title.toLocaleLowerCase(locale).includes(q) || m.slug.toLowerCase().includes(q));
+  return members.filter((m) => foldName(m.title).includes(q) || foldName(m.slug).includes(q));
 }
 
 /** One row of the window's left column. `ekip` is the drawer's own data (the row's mark). */
@@ -325,4 +331,21 @@ export function sectionWord(target: DraftTarget, t: (k: string) => string): stri
  *  that layer's, never the window's (Decision 5a). Pure over the target's facts. */
 export function escBelongsToLayer(facts: { inPopover: boolean; expandedTrigger: boolean; ownEscField: boolean; defaultPrevented: boolean }): boolean {
   return facts.defaultPrevented || facts.inPopover || facts.expandedTrigger || facts.ownEscField;
+}
+
+/** Why the kept draft's target can no longer be written (Decision 5, review r1): the member went,
+ *  became read-only, or the routine it edits went. Each gets the same treatment: the text stays
+ *  readable and copyable, Discard stays, Save is gone. Null = writable (or not this member's draft). */
+export type KeptBlock = 'removed' | 'readOnly' | 'routineGone';
+export function keptUnwritable(
+  kept: Pick<DraftEntry, 'target'> | null,
+  slug: string,
+  member: { readOnly: boolean; routines: readonly string[] } | null,
+): KeptBlock | null {
+  if (!kept || kept.target.slug !== slug || slug === 'new') return null;
+  if (!member) return 'removed';
+  if (member.readOnly) return 'readOnly';
+  const r = kept.target.routine;
+  if (kept.target.section === 'routines' && r && r !== 'new' && !member.routines.includes(r)) return 'routineGone';
+  return null;
 }

@@ -1,5 +1,5 @@
 import { useI18n } from '../../context/I18nContext';
-import { phoneAllows } from '../../lib/phoneSurface';
+import { useCanMakeGlobal } from './NewMemberPage';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import type { WindowMember } from './teamWindowModel';
 
@@ -14,7 +14,7 @@ export function GlobalTeamPage({ members, onSelect, onNew, onClose }: {
   onClose(): void;
 }) {
   const { t } = useI18n();
-  const canMake = phoneAllows('POST', '/api/launcher/global-agents');
+  const canMake = useCanMakeGlobal();
   return (
     <div className="tw-tr" data-testid="tw-global-page">
       <header className="tw-thead">

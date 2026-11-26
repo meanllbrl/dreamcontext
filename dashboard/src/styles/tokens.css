@@ -202,6 +202,9 @@
      the accent, because ink sits on the dark canvas). Non-text fills (dots, bars, tracks) keep
      `--color-accent`; tests/unit/accent-strong.test.ts holds the line. */
   --color-accent-strong: #6647f0;
+  /* The error as a FILL that carries text (a Delete button): white on #c62828 is 5.6:1. Like
+     --color-accent-strong it is not overridden in dark: #ff5a5f under white is 3.05:1. */
+  --color-error-strong: #c62828;
   --gradient-brand-strong: linear-gradient(135deg, #5535e0, var(--color-accent-strong));
 
   /* ─── Categorical chart scale (lab charts read these directly from SVG) ───

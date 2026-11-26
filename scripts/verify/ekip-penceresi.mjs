@@ -109,7 +109,7 @@ const lowContrast = (page, sel, pick) => page.evaluate(([s, p]) => {
   const bad = [];
   let seen = 0;
   for (const el of root.querySelectorAll(p)) {
-    if (!el.getClientRects().length || !el.textContent.trim()) continue;
+    if (!el.getClientRects().length || !el.textContent.trim() || Number(getComputedStyle(el).opacity) < 0.5) continue;
     seen++;
     const cs = getComputedStyle(el);
     const fg = lum(cs.color); if (!fg) continue;
@@ -162,8 +162,9 @@ async function desk(browser, base) {
   const groups = await win(page).evaluate((el) => {
     const list = [...el.querySelectorAll('[data-testid="manage-members-member"]')].map((b) => b.getAttribute('data-slug'));
     const g = el.querySelector('[data-testid="tw-global-group"]');
-    const inGlobal = g ? [...g.querySelectorAll('[data-testid="manage-members-member"]')].map((b) => b.getAttribute('data-slug')) : [];
-    return { list, inGlobal, caption: g?.textContent?.trim().slice(0, 120) ?? null };
+    // The Global team header and its caption come before its members in document order.
+    const inGlobal = g ? [...el.querySelectorAll('[data-testid="manage-members-member"]')].filter((b) => g.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).map((b) => b.getAttribute('data-slug')) : [];
+    return { list, inGlobal, caption: g?.parentElement?.nextElementSibling?.textContent?.trim().slice(0, 120) ?? null };
   });
   ok('(3) the project group, then Global team with Ada', groups.inGlobal.join() === 'ada' && groups.list.indexOf('ada') === groups.list.length - 1 && ['philip', 'pera', 'quill'].every((s) => groups.list.includes(s)), JSON.stringify(groups));
   const find = win(page).getByTestId('tw-find');
@@ -189,8 +190,8 @@ async function desk(browser, base) {
   // (10) Contrast on the list's role line and the section captions.
   for (const theme of ['dark', 'light']) {
     await applyTheme(page, theme); await calm(page, 500);
-    const bad = await lowContrast(page, '[data-testid="manage-members-modal"]', '.tw-who-r, .tw-h, .tw-lede');
-    ok(`(10) AA contrast: list role line and section captions (${theme})`, bad.length === 0, bad.slice(0, 8).join(' | '));
+    const bad = await lowContrast(page, '[data-testid="manage-members-modal"]', '.tw-who-n, .tw-who-r, .tw-h, .tw-lede, .tw-a, .tw-textbtn, .tw-btn:not(:disabled), .tw-gcap, .tw-note, .tw-grp-t, .tw-n, .tw-rt-t, .tw-rt-s');
+    ok(`(10) AA contrast: every label, link, button and caption of the window (${theme})`, bad.length === 0, bad.slice(0, 8).join(' | '));
   }
   await applyTheme(page, 'dark');
 
@@ -203,7 +204,7 @@ async function desk(browser, base) {
   await box.fill(DRAFT);
   await page.waitForTimeout(900);
   await shots(page, '04-instructions-edit');
-  const chatRow = page.locator('[data-testid="drawer-chat-row"]:visible').first();
+  const chatRow = page.locator('[data-testid="drawer-chat-row"]:visible, [data-testid="drawer-window-row"]:visible').first();
   ok('(5) a chat row is in the side menu', (await chatRow.count()) === 1);
   await chatRow.click();
   ok('(5) a chat-row press closes the window', await until(page, async () => (await win(page).count()) === 0, 6000));

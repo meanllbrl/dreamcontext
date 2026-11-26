@@ -7,12 +7,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   windowGroups, filterGroups, pageSections, planRequest, landingView, startStep, leaveAsks, unsavedSlug, draftDirty,
-  sectionFields, changedSince, deleteLines, nextAfterDelete, intentCloses, placeKey, escBelongsToLayer, agoWords,
+  sectionFields, changedSince, keptUnwritable, deleteLines, nextAfterDelete, intentCloses, placeKey, escBelongsToLayer, agoWords,
   type WindowMember, type DeletePlan,
 } from '../../dashboard/src/components/aiteam/teamWindowModel.js';
 import { readManageMembersDetail } from '../../dashboard/src/lib/openAgents.js';
 import { newSeed, newPrompt } from '../../dashboard/src/components/aiteam/NewMemberPage.js';
 import type { DraftEntry } from '../../dashboard/src/components/aiteam/teamDrafts.js';
+import { routineFields, routineChanged } from '../../dashboard/src/components/aiteam/member/RoutinesSection.js';
 import type { EkipMember, TeamRow } from '../../dashboard/src/components/aiteam/teamModel.js';
 import type { DrawerIntent } from '../../dashboard/src/lib/drawerIntents.js';
 
@@ -44,6 +45,11 @@ describe('the list: two groups in the drawer\'s order, searched in Turkish case'
     expect(f.global).toEqual([]);
     expect(filterGroups(g, 'ışık').global.map((m) => m.slug)).toEqual(['isik']);
     expect(filterGroups(g, ' ').project).toHaveLength(2);
+    // The English UI too: a Turkish capital İ typed into the search still finds the name.
+    const en = windowGroups(null, [row('philip', { title: 'Philip Ads' }), row('icerik', { title: 'İçerik Yazarı' })]);
+    expect(filterGroups(en, 'PHİL', 'en').project.map((m) => m.slug)).toEqual(['philip']);
+    expect(filterGroups(en, 'PHIL', 'tr').project.map((m) => m.slug)).toEqual(['philip']);
+    expect(filterGroups(en, 'içerik', 'en').project.map((m) => m.slug)).toEqual(['icerik']);
   });
 });
 
@@ -206,5 +212,37 @@ describe('the new-member draft (Decision 13)', () => {
     expect(newPrompt(' Writer ', ' Write ads. ')).toBe('Writer\n\nWrite ads.');
     expect(newPrompt('Writer', '')).toBe('Writer');
     expect(newPrompt('', 'Only this')).toBe('Only this');
+  });
+});
+
+describe('review r1: a routine Save compares the saved schedule, not the editor rows', () => {
+  const weekly = { title: 'Ad budget check', job: 'Check budgets.', schedule: { slots: [{ kind: 'weekly', days: ['mon', 'wed'], at: '09:00' }] }, review: 'on' };
+  const biweekly = { ...weekly, schedule: { slots: [{ kind: 'weekly', days: ['fri'], at: '10:00', everyWeeks: 2, anchor: '2026-11-06' }] } };
+  it('the same manifest read twice is unchanged (fresh row ids, every cadence)', () => {
+    for (const m of [weekly, biweekly]) expect(routineChanged(routineFields(m as never, true), routineFields(m as never, true))).toBe(false);
+  });
+  it('a real change elsewhere still counts: the time, the job, Ask me first', () => {
+    const o = routineFields(weekly as never, true);
+    expect(routineChanged(o, routineFields({ ...weekly, schedule: { slots: [{ kind: 'weekly', days: ['mon', 'wed'], at: '10:00' }] } } as never, true))).toBe(true);
+    expect(routineChanged(o, routineFields({ ...weekly, job: 'Other.' } as never, true))).toBe(true);
+    expect(routineChanged(o, routineFields({ ...weekly, review: 'off' } as never, true))).toBe(true);
+  });
+});
+
+describe('review r1: one rule for a kept draft whose target can no longer be written', () => {
+  const k = (slug: string, section: string, routine?: string) => ({ target: { slug, section, ...(routine ? { routine } : {}) } }) as never;
+  const live = { readOnly: false, routines: ['ad-budget-check'] };
+  it('removed member, read-only member and removed routine are blocked; a live target is not', () => {
+    expect(keptUnwritable(k('philip', 'instructions'), 'philip', null)).toBe('removed');
+    expect(keptUnwritable(k('philip', 'instructions'), 'philip', { ...live, readOnly: true })).toBe('readOnly');
+    expect(keptUnwritable(k('philip', 'routines', 'gone-routine'), 'philip', live)).toBe('routineGone');
+    expect(keptUnwritable(k('philip', 'routines', 'ad-budget-check'), 'philip', live)).toBeNull();
+    expect(keptUnwritable(k('philip', 'routines', 'new'), 'philip', live)).toBeNull();
+    expect(keptUnwritable(k('philip', 'instructions'), 'philip', live)).toBeNull();
+  });
+  it('another member\'s draft, a new-member draft or no draft never blocks this page', () => {
+    expect(keptUnwritable(k('ada', 'instructions'), 'philip', null)).toBeNull();
+    expect(keptUnwritable(k('new', 'identity'), 'new', null)).toBeNull();
+    expect(keptUnwritable(null, 'philip', null)).toBeNull();
   });
 });

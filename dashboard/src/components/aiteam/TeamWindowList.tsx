@@ -2,6 +2,7 @@ import { useI18n } from '../../context/I18nContext';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { MemberMark } from '../layout/newshell/TeamSection';
 import { TeamSyncStrip } from './TeamSyncStrip';
+import { useCanMakeGlobal } from './NewMemberPage';
 import type { WindowGroups, WindowMember, WindowView } from './teamWindowModel';
 
 /**
@@ -26,6 +27,7 @@ export function TeamWindowList({ project, groups, query, onQuery, view, unsaved,
   onToast(msg: string): void;
 }) {
   const { t } = useI18n();
+  const canMakeGlobal = useCanMakeGlobal();
   const selected = view.kind === 'member' || view.kind === 'work' ? view.slug : null;
   const newOn = view.kind === 'new';
   const row = (m: WindowMember) => (
@@ -70,7 +72,7 @@ export function TeamWindowList({ project, groups, query, onQuery, view, unsaved,
             <span className="tw-glob tw-glob--sm" aria-hidden="true" />{t('aiteam.window.globalTitle')}
           </button>
           <span className="tw-grp-n">{groups.global.length}</span>
-          <button type="button" className="tw-plus" aria-label={t('aiteam.window.newIn').replace('{group}', t('aiteam.window.globalTitle'))} onClick={() => onNew(true)}>+</button>
+          {canMakeGlobal && <button type="button" className="tw-plus" aria-label={t('aiteam.window.newIn').replace('{group}', t('aiteam.window.globalTitle'))} onClick={() => onNew(true)} data-testid="tw-global-plus">+</button>}
         </div>
         <div className="tw-gcap">{t('aiteam.window.globalCaption')}</div>
         <ul className="tw-members">

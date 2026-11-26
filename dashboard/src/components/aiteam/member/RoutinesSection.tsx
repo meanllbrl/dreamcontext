@@ -27,6 +27,18 @@ export function routineFields(manifest: { title: string; job?: string | null; pr
   };
 }
 
+/** The schedule a form's rows mean, as saved (no row ids, no date-dependent editor defaults). */
+function scheduleKey(values: DraftFields): string {
+  const rows = rowsOf(values);
+  const r = slotsFromRows(rows);
+  return 'error' in r ? JSON.stringify(rows.map(({ id: _id, ...rest }) => rest)) : JSON.stringify(r.slots);
+}
+
+/** Changed since he opened it: the routine's words and its saved schedule, never the editor's rows. */
+export function routineChanged(original: DraftFields, fresh: DraftFields): boolean {
+  return changedSince({ ...original, rows: scheduleKey(original) }, { ...fresh, rows: scheduleKey(fresh) });
+}
+
 function rowsOf(values: DraftFields): SlotRow[] {
   try {
     const v = JSON.parse(String(values.rows ?? '[]'));
@@ -155,7 +167,7 @@ function RoutineInline({ slug, name, routine, own, readOnly, onToast }: {
       const read = await fresh.refetch();
       const m = (read.data as AutomationDetail | undefined)?.automation;
       if (!m) { setError(t('agents.page.loadFailed')); return; }
-      if (changedSince(original, routineFields(m, bound))) { setConflict(true); return; }
+      if (routineChanged(original, routineFields(m, bound))) { setConflict(true); return; }
     }
     await write();
   };

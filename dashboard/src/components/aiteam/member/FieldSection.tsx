@@ -131,7 +131,7 @@ export function FieldSection({
             <span className="tw-sp" />
             <button type="button" className="tw-btn" onClick={() => edit.finish()} disabled={saving}>{t('agents.identity.cancel')}</button>
             <button type="button" className="tw-btn tw-btn--primary" onClick={() => { void save(); }}
-              disabled={saving || update.isPending || !!blocked || !!problem || locked || !original} data-save={section}>
+              disabled={saving || update.isPending || readOnly || !!blocked || !!problem || locked || !original} data-save={section}>
               {saving ? t('agents.identity.saving') : t('agents.identity.save')}
             </button>
           </div>
