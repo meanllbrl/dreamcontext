@@ -336,9 +336,14 @@ export function escBelongsToLayer(facts: { inPopover: boolean; expandedTrigger: 
   return facts.defaultPrevented || facts.inPopover || facts.expandedTrigger || facts.ownEscField || facts.modalAbove === true;
 }
 
-/** Is a modal dialog (aria-modal) open anywhere in the document? */
-export function hasModalOpen(doc: { querySelectorAll(sel: string): ArrayLike<Element> }): boolean {
-  return Array.from(doc.querySelectorAll('[aria-modal="true"]')).length > 0;
+/** Is a modal dialog (aria-modal) standing over `root`? One in a hidden or inert project, or one
+ *  the window itself sits inside (opened from a sheet), is not over it. */
+export function hasModalOpen(
+  doc: { querySelectorAll(sel: string): ArrayLike<Pick<Element, 'closest' | 'contains'>> },
+  root: Node | null = null,
+): boolean {
+  return Array.from(doc.querySelectorAll('[aria-modal="true"]'))
+    .some((m) => !m.closest('[hidden], [inert]') && !(root && m.contains(root)));
 }
 
 /** Where a new member goes: a kept "Every project" draft opened where that choice is not offered

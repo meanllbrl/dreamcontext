@@ -11,14 +11,16 @@ export function focusablesIn(root: { querySelectorAll(sel: string): ArrayLike<HT
 }
 
 /** Tab past the last control goes to the first, Shift+Tab before the first to the last, and a
- *  focus that left the modal is brought back: the page under it is not reachable. */
+ *  focus that left the modal is brought back: the page under it is not reachable. With no control
+ *  to reach (every button disabled while it works), Tab stays on the modal itself. */
 export function trapTab(
   e: Pick<KeyboardEvent, 'shiftKey' | 'preventDefault'>,
-  root: ({ querySelectorAll(sel: string): ArrayLike<HTMLElement>; contains(n: Node | null): boolean }) | null,
+  root: ({ querySelectorAll(sel: string): ArrayLike<HTMLElement>; contains(n: Node | null): boolean; focus?(): void }) | null,
   active: Element | null = typeof document === 'undefined' ? null : document.activeElement,
 ): void {
+  if (!root) return;
   const items = focusablesIn(root);
-  if (!root || !items.length) return;
+  if (!items.length) { e.preventDefault(); root.focus?.(); return; }
   const first = items[0];
   const last = items[items.length - 1];
   const inside = !!active && root.contains(active);

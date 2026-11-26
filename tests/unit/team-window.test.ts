@@ -255,8 +255,15 @@ describe('the remaining gaps: each state says what it is', () => {
   afterEach(() => { vi.useRealTimers(); });
 
   it('a modal over the window owns Esc: any aria-modal dialog in the document', () => {
-    expect(hasModalOpen({ querySelectorAll: () => [] })).toBe(false);
-    expect(hasModalOpen({ querySelectorAll: (sel: string) => (sel === '[aria-modal="true"]' ? [{}] as never : []) })).toBe(true);
+    const m = (o: { hidden?: boolean; holds?: unknown } = {}) => ({ closest: () => (o.hidden ? {} : null), contains: (n: unknown) => n === o.holds });
+    const doc = (...ms: unknown[]) => ({ querySelectorAll: (sel: string) => (sel === '[aria-modal="true"]' ? ms : []) }) as never;
+    const root = {} as Node;
+    expect(hasModalOpen(doc(), root)).toBe(false);
+    expect(hasModalOpen(doc(m()), root)).toBe(true);
+    // One in a hidden or inert project, or the sheet the window was opened from, is not over it.
+    expect(hasModalOpen(doc(m({ hidden: true })), root)).toBe(false);
+    expect(hasModalOpen(doc(m({ holds: root })), root)).toBe(false);
+    expect(hasModalOpen(doc(m({ holds: root }), m()), root)).toBe(true);
     expect(escBelongsToLayer({ inPopover: false, expandedTrigger: false, ownEscField: false, defaultPrevented: false, modalAbove: true })).toBe(true);
   });
 

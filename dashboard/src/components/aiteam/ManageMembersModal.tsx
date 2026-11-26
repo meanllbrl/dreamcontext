@@ -229,7 +229,7 @@ export function ManageMembersModal({ focus, onClose }: {
         inPopover: !!target?.closest('[role="menu"], [role="listbox"], [data-popover]'),
         expandedTrigger: !!root?.querySelector('[aria-expanded="true"][aria-haspopup]'),
         ownEscField: !!target?.closest('[data-own-esc]'),
-        modalAbove: hasModalOpen(document),
+        modalAbove: hasModalOpen(document, root),
       })) return;
       e.preventDefault();
       e.stopImmediatePropagation();

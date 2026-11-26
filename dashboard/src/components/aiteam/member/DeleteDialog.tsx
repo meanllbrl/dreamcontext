@@ -81,7 +81,7 @@ export function DeleteDialog({ slug, floating, onClose, onDeleted, onToast }: {
 
   return (
     <div className={`tw-scrim2${floating ? ' tw-scrim2--float' : ''}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={boxRef} className="tw-dlg" role="alertdialog" aria-modal="true" aria-label={lines?.title ?? t('aiteam.window.delete.button')} data-testid="tw-delete-dialog">
+      <div ref={boxRef} tabIndex={-1} className="tw-dlg" role="alertdialog" aria-modal="true" aria-label={lines?.title ?? t('aiteam.window.delete.button')} data-testid="tw-delete-dialog">
         <h2 className="tw-dlg-ti">{lines?.title ?? t('agents.page.loading')}</h2>
         {lines?.blocker && <p className="tw-dlg-line" data-delete-blocker>{lines.blocker}</p>}
         {lines && !lines.blocker && (

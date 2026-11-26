@@ -102,6 +102,7 @@ export function showWebviewConfirm(opts: WebviewConfirmOptions): Promise<boolean
 
     const card = document.createElement('div');
     card.setAttribute('role', 'alertdialog');
+    card.tabIndex = -1;
     card.setAttribute('aria-modal', 'true');
     Object.assign(card.style, {
       width: 'min(420px, 100%)',
