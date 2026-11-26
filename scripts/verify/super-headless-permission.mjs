@@ -241,6 +241,8 @@ async function main() {
     const errors = [];
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     page.on('pageerror', (e) => errors.push(String(e)));
+    const bad = [];
+    page.on('response', (r) => { if (r.status() >= 400) bad.push(`${r.status()} ${r.request().method()} ${r.url()}`); });
     await openChat(page, base);
     await waitFor(async () => (await page.locator('[data-testid="super-surface"]:visible').count()) > 0, 30000);
     const allow = page.locator('[data-testid="super-queue-head"] [data-testid="super-queue-allow"]');
@@ -254,22 +256,44 @@ async function main() {
     await page.screenshot({ path: join(OUT, 'result-1.png') });
 
     console.log('── H3 the child\'s card shows the prompt live');
-    const link = page.locator('[data-testid="super-queue-head"] button, [data-testid="super-queue-head"] a').filter({ hasText: /Sabit/ }).first();
-    if (await link.count()) await link.click().catch(() => {});
-    await page.waitForTimeout(2500);
+    // On the stage the band's name is plain text (the dock makes it a button); the child opens from
+    // its tile, the way an owner opens it. The dock's name button is tried first.
+    const dockName = page.locator('[data-testid="super-queue-open-child"]').first();
+    const tile = page.locator('.super-tile[data-tile="chat"]').filter({ hasText: /Sabit/ }).first();
+    if (await dockName.count()) await dockName.click().catch(() => {});
+    else {
+      // The agenda's "Waiting on you" row opens the child; the tile's double-click is the fallback.
+      const row = page.locator('[data-super-slot], .super-agenda, [data-testid*="agenda"]').getByText(/Sabit/).first();
+      if (await row.count()) await row.click().catch(() => {});
+      if (!(await waitFor(async () => (await page.locator('[data-testid="super-shown"]').count()) > 0, 4000)) && await tile.count()) await tile.dblclick().catch(() => {});
+    }
+    ok('H3 the child\'s name/tile opened its card', await waitFor(async () => (await page.locator('[data-testid="super-shown"]').count()) > 0, 10000),
+      await page.locator('.super-tile').allInnerTexts().then((x) => x.join(' | ')).catch(() => 'no tiles'));
+    await page.waitForTimeout(1500);
     const s = await shown(page);
-    ok('H3 the shown card is the child, live (a composer, not the read-only line)', !!s && s.readOnly === 0 && s.composer > 0, JSON.stringify(s));
-    ok('H3 …and it draws the permission prompt', !!s && /git diff/.test(s.text), JSON.stringify(s));
+    // A shown card is a read-only transcript by design; what must be live is the permission inside it.
+    ok('H3 the shown card is the child (its own title, not the Super)', !!s && /Sabit aylik hatirlatma/.test(s.text), JSON.stringify(s).slice(0, 200));
+    ok('H3 …and it draws the permission prompt', !!s && /Permission needed/.test(s.text) && /Claude wants to run Bash/.test(s.text), JSON.stringify(s).slice(0, 200));
+    const inCard = await page.locator('[data-testid="super-shown"]').first().evaluate((el) => ({
+      allow: [...el.querySelectorAll('button')].filter((b) => /^allow/i.test(b.innerText.trim())).length,
+      deny: [...el.querySelectorAll('button')].filter((b) => /^(deny|decline)/i.test(b.innerText.trim())).length,
+    })).catch(() => ({ allow: 0, deny: 0 }));
+    ok('H3 the permission is drawn inside the card with Allow and Deny', inCard.allow > 0 && inCard.deny > 0, JSON.stringify(inCard));
     await page.setViewportSize({ width: 1616, height: 639 });
     await page.waitForTimeout(1200);
     await page.screenshot({ path: join(OUT, 'result-2.png') });
+    await page.locator('[data-testid="super-shown"]').first().screenshot({ path: join(OUT, 'result-3.png') }).catch(() => {});
     await page.setViewportSize({ width: 1800, height: 1169 });
 
     console.log('── H4 Allow on the band reaches the child');
     await allow.first().click();
     ok('H4 the child got the answer and ran its tool', await waitFor(() => reports().some((r) => r.kind === 'answered' && r.allow && r.convo === child), 20000));
     ok('H4 the request left the queue', await waitFor(() => !permItem(child), 20000), JSON.stringify(permItem(child)));
-    ok('no console errors', errors.length === 0, errors.slice(0, 5).join('\n'));
+    console.log('HTTP >=400:', JSON.stringify(bad));
+    // /api/super/first-read is the owner-key route (scopedApi.ownerGet, AgentSurface's first-read
+    // offer, older than this job): a scratch server holds no owner key, so its 403 is expected.
+    const other = errors.filter((e) => !/403|Failed to load resource/.test(e));
+    ok('no console errors (the owner-key first-read 403 aside)', other.length === 0 && bad.every((b) => /\/api\/super\/first-read/.test(b)), other.slice(0, 5).join('\n') + '\n' + bad.join('\n'));
   } catch (e) {
     ok('ran to the end', false, e?.stack ?? e);
   } finally {
