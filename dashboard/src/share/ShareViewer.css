@@ -97,6 +97,26 @@ body {
   display: flex; align-items: center; gap: 4px; padding: 4px;
   background: var(--sv-bg); border: 1px solid var(--sv-border); border-radius: 10px; box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
 }
+/* Desktop: the comments column right of the board (frame g-comment 1440); the board gives it room. */
+.sv-dock {
+  display: none; position: absolute; top: 56px; right: 0; bottom: 0; width: 360px; z-index: 6; box-sizing: border-box;
+  background: var(--sv-bg); border-left: 1px solid var(--sv-border);
+}
+.sv-dock--on { display: block; }
+.sv-docked .sv-canvas { right: 360px; }
+.sv-docked .sv-brand { right: 376px; }
+.sv-docked .sv-toast { left: calc((100% - 360px) / 2); }
+/* The frames draw every avatar round. */
+html .wbc-avatar { border-radius: 50%; }
+/* The dashboard's global border-box reset is not loaded here: a comment box stays inside its card. */
+html .wbc-input { box-sizing: border-box; }
+/* View and Comment on a phone: Excalidraw's bottom strip holds nothing a guest can use (its menu is
+   hidden), so it neither shows nor covers a pin; only its "back to the drawing" button stays. */
+.sv-root:not(.sv-edit) .excalidraw .App-bottom-bar { pointer-events: none; }
+.sv-root:not(.sv-edit) .excalidraw .App-bottom-bar .Island { background: transparent !important; box-shadow: none !important; border: 0 !important; }
+.sv-root:not(.sv-edit) .excalidraw .App-bottom-bar .App-toolbar-content { display: none !important; }
+.sv-root:not(.sv-edit) .excalidraw .App-bottom-bar .App-toolbar { border: 0 !important; background: transparent !important; }
+.sv-root:not(.sv-edit) .excalidraw .App-bottom-bar .scroll-back-to-content { pointer-events: auto; }
 .sv-tool-slot { display: inline-flex; align-items: center; margin-left: 4px; padding-left: 4px; border-left: 1px solid var(--sv-border); }
 
 .sv-canvas { position: absolute; left: 0; right: 0; top: 56px; bottom: 0; }
@@ -165,6 +185,8 @@ body {
   .sv-canvas { top: 52px; }
   .sv-saved, .sv-me-name, .sv-brand { display: none; }
   .sv-toast { left: 12px; right: 12px; transform: none; top: 64px; max-width: none; }
+  /* Comment on a phone: the one tool sits at the right under the bar (frame g-comment 390). */
+  .sv-tools { left: auto; right: 12px; top: 8px; transform: none; }
 }
 
 .sv-closed {

@@ -54,6 +54,18 @@ export interface CommentsLayerProps {
   locale: string;
   toast: (message: string) => void;
   wheelBoard?: (wheel: { dx: number; dy: number; pinch: boolean; shift: boolean }, anchor: { clientX: number; clientY: number }) => void;
+  /** A Hand tool before the Comment tool (a page with no drawing tools: the guest's Comment level, frame g-comment). */
+  handTool?: boolean;
+  /** Desktop: the panel is a fixed column portalled here (null: not mounted yet), every thread shown open (the guest page, frame g-comment). */
+  dock?: HTMLElement | null;
+  /** Told when the panel opens or closes (the page makes room for a docked column). */
+  onPanel?: (open: boolean) => void;
+  /** Close the panel from outside: each new number is one ask. */
+  panelCloseAsk?: number;
+  /** A phone's thread sheet dims the board behind it (off: the board stays in view, frame g-comment 390). */
+  threadScrim?: boolean;
+  /** A phone opens the first open thread in its sheet once the comments arrive (frame g-comment 390). */
+  startThread?: boolean;
 }
 
 const SHOWN_KEY = 'dc-wb-comments-shown';
@@ -65,6 +77,7 @@ type Draft = CommentPlace & { text: string };
 
 export function CommentsLayer({
   slug, comments, add, act, api, wrapRef, toolSlot, phone, ask, panelAsk = 0, badge = true, canDelete = true, maxText = 4000, tx, locale, toast, wheelBoard,
+  handTool = false, dock, onPanel, panelCloseAsk = 0, threadScrim = true, startThread = false,
 }: CommentsLayerProps) {
   const host = { toast, wheelBoard };
   const [mode, setMode] = useState(false);
@@ -138,7 +151,23 @@ export function CommentsLayer({
     const place = ask.elementId && api ? placeOnElement(api.getSceneElements() as unknown as readonly PlaceElement[], ask.elementId) : null;
     setDraft(place ? { ...place, text: '' } : null);
   }, [askN]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (panelAsk) setPanel(true); }, [panelAsk]);
+  // On a phone the list sheet takes the place of an open thread's sheet.
+  useEffect(() => { if (panelAsk) { setPanel(true); if (phone) setOpenId(null); } }, [panelAsk]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (panelCloseAsk) setPanel(false); }, [panelCloseAsk]);
+  const docked = dock !== undefined && !phone;
+  const panelShown = panel && (!docked || !!dock);
+  const onPanelRef = useRef(onPanel);
+  onPanelRef.current = onPanel;
+  useEffect(() => { onPanelRef.current?.(panel && docked); }, [panel, docked]);
+  // A phone opens the first open thread once per board, as soon as there is one.
+  const started = useRef('');
+  useEffect(() => {
+    if (!startThread || !phone || started.current === slug) return;
+    const first = comments.find((c) => !c.resolvedAt);
+    if (!first) return;
+    started.current = slug;
+    setOpenId(first.id);
+  }, [startThread, phone, slug, comments]);
   const toggleMode = useCallback(() => {
     setMode((m) => {
       if (m) { setDraft(null); return false; }
@@ -214,7 +243,7 @@ export function CommentsLayer({
     const w = wrapRef.current?.clientWidth ?? 0;
     const h = wrapRef.current?.clientHeight ?? 0;
     // Centred in the board left of the panel.
-    api.updateScene({ appState: centreOn(p, Math.max(200, w - (panel && !phone ? PANEL_W : 0)), h, s.zoom.value) });
+    api.updateScene({ appState: centreOn(p, Math.max(200, w - (panel && !phone && !docked ? PANEL_W : 0)), h, s.zoom.value) });
     setOpenId(c.id);
     if (phone) setPanel(false);
   };
@@ -227,8 +256,26 @@ export function CommentsLayer({
   const words = { now: tx('whiteboard.comments.now', 'now'), yesterday: tx('whiteboard.comments.yesterday', 'Yesterday') };
   const when = (at: string) => commentTime(at, new Date(), locale, words);
 
-  // ── the toolbar's Comment tool ──
+  // ── the toolbar's Comment tool (after a Hand tool where the page has no drawing tools) ──
   const tool = toolSlot && createPortal(
+    <>
+    {handTool && (
+      <>
+        <button
+          type="button"
+          className="wbc-tool"
+          data-testid="wb-hand-tool"
+          data-active={!mode ? '' : undefined}
+          aria-pressed={!mode}
+          title={tx('whiteboard.comments.hand', 'Move the board')}
+          aria-label={tx('whiteboard.comments.hand', 'Move the board')}
+          onClick={stop}
+        >
+          <HandIcon />
+        </button>
+        <span className="wbc-tool-sep" aria-hidden />
+      </>
+    )}
     <button
       type="button"
       className="wbc-tool"
@@ -240,12 +287,14 @@ export function CommentsLayer({
       onClick={toggleMode}
     >
       <BubbleIcon />
-      {open.length > 0 && <span className="wbc-tool-count" data-testid="wb-comment-count">{open.length}</span>}
-    </button>,
+      {badge && open.length > 0 && <span className="wbc-tool-count" data-testid="wb-comment-count">{open.length}</span>}
+    </button>
+    </>,
     toolSlot,
   );
 
-  const pins = shown && view && comments.map((c) => {
+  // The docked column has no "Show comments on the board" switch: its pins always show.
+  const pins = (shown || docked) && view && comments.map((c) => {
     const at = screenOf(c);
     if (!at || at.left < -40 || at.top < -40 || at.left > size.w + 40 || at.top > size.h + 40) return null;
     const n = numbers.get(c.id) ?? 0;
@@ -288,7 +337,7 @@ export function CommentsLayer({
       {draft && draftAt && (
         <>
           <span className="wbc-pin wbc-pin--draft" style={{ left: draftAt.left, top: draftAt.top }} aria-hidden><Avatar name={tx('whiteboard.comments.you', 'You')} /></span>
-          <Floating at={draftAt} size={size} width={340} phone={phone} reserve={panel ? PANEL_W : 0} onClose={() => setDraft(null)}>
+          <Floating at={draftAt} size={size} width={340} phone={phone} reserve={panel && !docked ? PANEL_W : 0} onClose={() => setDraft(null)}>
             <div className="wbc-draft" data-testid="wb-comment-draft">
               <textarea
                 className="wbc-input"
@@ -311,7 +360,7 @@ export function CommentsLayer({
         </>
       )}
       {current && threadAt && (
-        <Floating at={threadAt} size={size} width={340} phone={phone} reserve={panel ? PANEL_W : 0} onClose={() => setOpenId(null)}>
+        <Floating at={threadAt} size={size} width={340} phone={phone} scrim={threadScrim} reserve={panel && !docked ? PANEL_W : 0} closeLabel={tx('whiteboard.comments.close', 'Close')} onClose={() => setOpenId(null)}>
           <Thread
             c={current}
             label={elementLabel(elements, current.elementId) ?? tx('whiteboard.comments.title', 'Comment')}
@@ -331,7 +380,31 @@ export function CommentsLayer({
           {open.length > 0 && <span>{open.length}</span>}
         </button>
       )}
-      {panel && (
+      {panelShown && docked && dock && createPortal(
+        <aside className="wbc-dock" data-testid="wb-comments-panel" onPointerDown={(e) => e.stopPropagation()}>
+          <div className="wbc-dock-head">
+            <h2 className="wbc-panel-title">{tx('whiteboard.comments.panel', 'Comments')}</h2>
+            <div className="wbc-dock-tabs" role="tablist">
+              <button type="button" role="tab" aria-selected={tab === 'open'} data-testid="wb-comments-tab-open" onClick={() => setTab('open')}>{tx('whiteboard.comments.open', 'Open')}</button>
+              <button type="button" role="tab" aria-selected={tab === 'resolved'} data-testid="wb-comments-tab-resolved" onClick={() => setTab('resolved')}>{tx('whiteboard.comments.resolved', 'Resolved')}</button>
+            </div>
+          </div>
+          <div className="wbc-dock-list">
+            {(tab === 'open' ? open : resolved).map((c) => (
+              <div key={c.id} className="wbc-dock-thread" data-testid="wb-comment-row" data-active={openId === c.id ? '' : undefined}>
+                <button type="button" className="wbc-dock-label" onClick={() => flyTo(c)}>
+                  {numbers.get(c.id)} · {elementLabel(elements, c.elementId) ?? tx('whiteboard.comments.title', 'Comment')}
+                </button>
+                <Messages c={c} when={when} tx={tx} />
+              </div>
+            ))}
+            {tab === 'open' && open.length === 0 && <p className="wbc-empty">{tx('whiteboard.comments.noneOpen', 'No open comments. Press C and click the board to leave one.')}</p>}
+            <p className="wbc-dock-note">{tab === 'open' ? tx('whiteboard.comments.dockNote', 'You can resolve or answer comments. The drawing does not change.') : tx('whiteboard.comments.resolvedNote', 'Resolved comments stay here. Reopen brings the pin back.')}</p>
+          </div>
+        </aside>,
+        dock,
+      )}
+      {panelShown && !docked && (
         <Panel phone={phone} onClose={() => setPanel(false)}>
           <div className="wbc-panel-head">
             <h2 className="wbc-panel-title">{tx('whiteboard.comments.panel', 'Comments')}</h2>
@@ -395,7 +468,16 @@ function enterPosts(e: ReactKeyboardEvent<HTMLTextAreaElement>, post: () => void
 }
 
 /** A box by a pin on the desktop (right of it, kept inside the canvas), a bottom sheet on a phone. */
-function Floating({ at, size, width, phone, reserve = 0, onClose, children }: { at: { left: number; top: number }; size: { w: number; h: number }; width: number; phone: boolean; /** Width taken on the right (the open panel): the box stays clear of it. */ reserve?: number; onClose: () => void; children: React.ReactNode }) {
+function Floating({ at, size, width, phone, reserve = 0, scrim = true, closeLabel = 'Close', onClose, children }: { at: { left: number; top: number }; size: { w: number; h: number }; width: number; phone: boolean; /** Width taken on the right (the open panel): the box stays clear of it. */ reserve?: number; /** A phone's sheet dims the board (off: the board stays in view and the grip closes the sheet). */ scrim?: boolean; closeLabel?: string; onClose: () => void; children: React.ReactNode }) {
+  if (phone && !scrim) {
+    return createPortal(
+      <div className="wbc-sheet wbc-sheet--open" role="dialog" data-testid="wb-comment-sheet">
+        <button type="button" className="wbc-grip" aria-label={closeLabel} onClick={onClose}><span /></button>
+        {children}
+      </div>,
+      document.body,
+    );
+  }
   if (phone) {
     return createPortal(
       <>
@@ -466,17 +548,7 @@ function Thread({ c, label, when, tx, phone, canDelete, maxText, onAction, onClo
         </span>}
         {!phone && <button type="button" className="wbc-icon-btn" aria-label={tx('whiteboard.comments.close', 'Close')} onClick={onClose}><CloseIcon /></button>}
       </div>
-      <div className="wbc-msgs">
-        {[{ id: c.id, author: c.author, by: c.by, at: c.at, text: c.text }, ...c.replies].map((m) => (
-          <div key={m.id} className="wbc-msg">
-            <Avatar name={m.author} />
-            <div>
-              <div className="wbc-who"><Who m={m} tx={tx} /> <span className="wbc-muted">{when(m.at)}</span></div>
-              <div className="wbc-text">{m.text}</div>
-            </div>
-          </div>
-        ))}
-      </div>
+      <Messages c={c} when={when} tx={tx} />
       <div className="wbc-reply">
         <textarea
           className="wbc-input"
@@ -490,6 +562,23 @@ function Thread({ c, label, when, tx, phone, canDelete, maxText, onAction, onClo
         />
         <button type="button" className="wbc-send" aria-label={tx('whiteboard.comments.send', 'Send')} disabled={!reply.trim() || sending} onClick={() => void send()}><ArrowUpIcon /></button>
       </div>
+    </div>
+  );
+}
+
+/** A thread's comment and every reply under it, open. */
+function Messages({ c, when, tx }: { c: BoardComment; when: (at: string) => string; tx: (k: string, f: string) => string }) {
+  return (
+    <div className="wbc-msgs">
+      {[{ id: c.id, author: c.author, by: c.by, at: c.at, text: c.text }, ...c.replies].map((m) => (
+        <div key={m.id} className="wbc-msg">
+          <Avatar name={m.author} />
+          <div>
+            <div className="wbc-who"><Who m={m} tx={tx} /> <span className="wbc-muted">{when(m.at)}</span></div>
+            <div className="wbc-text">{m.text}</div>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -514,4 +603,5 @@ function BubbleIcon() { return <svg {...svg}><path d="M3 3.5h10a1 1 0 0 1 1 1v6a
 function CheckIcon() { return <svg {...svg} width={14} height={14}><path d="m3.5 8.5 3 3 6-7" /></svg>; }
 function CloseIcon() { return <svg {...svg} width={14} height={14}><path d="m4 4 8 8M12 4l-8 8" /></svg>; }
 function MoreIcon() { return <svg {...svg} width={14} height={14}><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth={2.4} /></svg>; }
+function HandIcon() { return <svg {...svg}><path d="M5.5 8.5V4.25a1 1 0 0 1 2 0V8M7.5 7.5V3a1 1 0 0 1 2 0v4.5M9.5 7.5V3.75a1 1 0 0 1 2 0V8.5M11.5 8V6a1 1 0 0 1 2 0v3.5A4.5 4.5 0 0 1 9 14H8a4.2 4.2 0 0 1-3.2-1.5L2.6 9.8a1 1 0 0 1 1.5-1.3l1.4 1.5" /></svg>; }
 function ArrowUpIcon() { return <svg {...svg} width={14} height={14}><path d="M8 13V3M4 7l4-4 4 4" /></svg>; }

@@ -382,3 +382,54 @@
 .wbc-sheet .wbc-msgs { max-height: none; flex: 1; }
 .wbc-sheet .wbc-thread { display: flex; flex-direction: column; min-height: 0; }
 .wbc-sheet .wbc-input { font-size: 16px; }
+
+/* ── a page with no drawing tools: Hand | Comment (the guest's Comment level, frame g-comment) ── */
+.wbc-tool-sep { width: 1px; height: 20px; margin: 0 var(--space-1); background: var(--color-border); }
+
+/* ── the docked column: every thread open, oldest first (the guest page, frame g-comment 1440) ── */
+.wbc-dock { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--color-text-primary); font-size: var(--font-size-sm); }
+.wbc-dock-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-4); border-bottom: 1px solid var(--color-border); }
+.wbc-dock-tabs { display: flex; gap: 4px; padding: 3px; border-radius: var(--radius-md); background: var(--color-bg-tertiary); }
+.wbc-dock-tabs button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.wbc-dock-tabs button[aria-selected='true'] { background: var(--color-bg-elevated); color: var(--color-text-primary); font-weight: var(--font-weight-semibold); box-shadow: var(--shadow-md); }
+.wbc-dock-tabs button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+.wbc-dock-list { flex: 1; min-height: 0; overflow-y: auto; }
+.wbc-dock-thread { border-bottom: 1px solid var(--color-border); }
+.wbc-dock-thread[data-active] { background: color-mix(in srgb, var(--color-accent) 7%, transparent); }
+.wbc-dock-label {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-4) 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.wbc-dock-label:hover { color: var(--color-text-primary); }
+.wbc-dock-label:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.wbc-dock .wbc-msgs { max-height: none; padding: var(--space-3) var(--space-4); }
+.wbc-dock-note { margin: 0; padding: var(--space-3) var(--space-4); color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+
+/* ── a phone's thread sheet that keeps the board in view; its grip closes it (frame g-comment 390) ── */
+.wbc-sheet--open { padding: 0 var(--space-4) var(--space-4); border-top: 1px solid var(--color-border); }
+.wbc-grip { display: grid; place-items: center; width: 100%; height: 24px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.wbc-grip span { width: 36px; height: 4px; border-radius: 2px; background: var(--color-border); }
+.wbc-grip:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.wbc-sheet--open .wbc-thread-head { padding: var(--space-2) 0; border-bottom: 0; }
+.wbc-sheet--open .wbc-thread-title { color: var(--color-text-primary); font-size: var(--font-size-md, 15px); font-weight: var(--font-weight-semibold); }
+.wbc-sheet--open .wbc-msgs { padding: var(--space-2) 0; max-height: 40dvh; flex: none; }
+.wbc-sheet--open .wbc-reply { padding: var(--space-2) 0 0; }
+.wbc-sheet--open .wbc-send { right: 5px; bottom: 5px; }
