@@ -125,6 +125,33 @@ describe('the judge refuses a job instruction, a narrowing --replaces, and a sil
     expect(p).toMatch(/A lasting truth about how the product must behave [\s\S]* is a standing rule too;\nonly a design note about the look of one part being built is job\./);
   });
 
+  // Owner 2026-11-26 ("bunlar öğrenim mi sence"): three words bound to the job at hand were proposed as rules.
+  const JOB_WORDS: { words: string; text: string }[] = [
+    { words: 'growthers ürünleri geçmesin de', text: "Ortak Stripe'ta yalnız kitUP ürünleri; Growthers geçmez" },
+    { words: 'client görevlerine dokunma bizi ilgilendirmiyor.', text: 'Client görevlerine dokunulmaz' },
+    { words: 'Önerin çok önemli değil burada. Orada yazanı uygulayacağız. ... Ne isteniyorsa onu yapacağız anladın mı?', text: 'Tasarımda/specte ne yazıyorsa o uygulanır; alternatif önerme' },
+  ];
+  for (const c of JOB_WORDS) {
+    it(`a word bound to the job at hand is refused, no card: "${c.words.slice(0, 30)}"`, async () => {
+      const t1 = turn(c.words);
+      const r = await learnJudged(c.text, { scope: 'project', quote: [c.words] }, ctx([t1]), judging({ kind: 'job', id: '', sure: true, why: 'tied to this work' }));
+      expect(r.code).toBe(1);
+      expect(r.lines[0]).toMatch(/A filter on one report or list is that work's too; a lasting fact about the data goes to knowledge, never into the rules\./);
+      expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(0);
+    });
+  }
+
+  it('the judge reads a filter, a fence or a word tied to this work as job, and a fact about the data as knowledge', () => {
+    const p = learnJudgePrompt({ words: ['w'], text: 'R', scope: 'project', rules: [] });
+    expect(p).toMatch(/A word bound to the work at hand is job too: a filter or a boundary on the report, list or data in front\s+of him/);
+    expect(p).toMatch(/an order to follow what is\s+written for this work \("your suggestion doesn't matter here, we apply what is written there"\)/);
+    expect(p).toMatch(/A pointing word\s+alone \("this", "these", "at this hour"\) never makes a correction job\./);
+    expect(p).toMatch(/A lasting fact about the data \(which\s+products share an account\) is at most a knowledge note, never a rule\./);
+    expect(p).toMatch(/A short filter on which items of\s+the data or list in front of him count, with no "always", "never", "from now on" or "every" [\s\S]*?, is job, sure: true\./);
+    // A correction of how the agent works stays a rule, even when it points at "these" (no regression, zdhxtb2heo).
+    expect(p).toMatch(/is a standing rule \(he corrects a habit so it never repeats\), never job, even when it\s+points at "this" or "these", unless it only tells the agent to follow what is written for this one work:\s+then it is job\./);
+  });
+
   it('every agent surface sends a design note to its task, never into the rules', () => {
     expect(LEARN_CORE).toContain('(this page, PR) or a design note (colour, layout) is the job\'s: do it, never record it.');
     expect(LEARN_CORE_SHORT).toContain('this job\'s things or a design note is the job\'s');
