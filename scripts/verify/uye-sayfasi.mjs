@@ -160,8 +160,8 @@ async function shots(page, name, widths = [1280, 1440]) {
 
 /** WCAG contrast of every text node's colour on its nearest opaque background, inside `sel`. */
 const lowContrast = (page, sel) => page.evaluate((s) => {
-  const lum = (c) => { const m = c.match(/[\d.]+/g); if (!m) return null; const [r, g, b] = m.slice(0, 3).map((v) => { const x = Number(v) / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return { l: 0.2126 * r + 0.7152 * g + 0.0722 * b, a: m[3] === undefined ? 1 : Number(m[3]) }; };
-  const bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; const v = lum(c); if (v && v.a > 0.9) return v.l; } return 1; };
+  const lum = (c) => { const m = c.match(/[\d.]+/g); if (!m) return null; const unit = /^color\(srgb/.test(c) ? 1 : 255; const [r, g, b] = m.slice(0, 3).map((v) => { const x = Number(v) / unit; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return { l: 0.2126 * r + 0.7152 * g + 0.0722 * b, a: m[3] === undefined ? 1 : Number(m[3]) }; };
+  const bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; const v = lum(c); if (v && v.a > 0.9) { bgOf.c = c; return v.l; } } bgOf.c = 'none'; return 1; };
   const root = document.querySelector(s); if (!root) return ['(no panel)'];
   const bad = [];
   for (const el of root.querySelectorAll('*')) {
@@ -171,7 +171,9 @@ const lowContrast = (page, sel) => page.evaluate((s) => {
     const fg = lum(cs.color); if (!fg) continue;
     const bg = bgOf(el); const ratio = (Math.max(fg.l, bg) + 0.05) / (Math.min(fg.l, bg) + 0.05);
     const big = parseFloat(cs.fontSize) >= 18.66 || (parseFloat(cs.fontSize) >= 14 && Number(cs.fontWeight) >= 700);
-    if (ratio < (big ? 3 : 4.5) && !el.closest('button:disabled')) bad.push(`${el.textContent.trim().slice(0, 30)} ${ratio.toFixed(2)}`);
+    // A star glyph is an icon, not text: WCAG 1.4.11 (non-text) asks 3:1 of it.
+    const icon = el.classList.contains('sc-glyph');
+    if (ratio < (big || icon ? 3 : 4.5) && !el.closest('button:disabled')) bad.push(`${el.textContent.trim().slice(0, 30)} ${ratio.toFixed(2)} (${cs.color} on ${bgOf.c}${el.closest('button') ? ', button' : ''})`);
   }
   return bad;
 }, sel);
