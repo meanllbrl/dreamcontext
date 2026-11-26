@@ -81,7 +81,7 @@ import { sayFromApp } from './automations.js';
 import { inspectDispatcher } from '../../lib/automations/launchd.js';
 import { inspectNotifier } from '../../lib/automations/notifier.js';
 import { readScheduleState, scheduleViews, setScheduleEnabled } from '../../lib/apps/schedule.js';
-import { closeMcpClients, resolveMcpDefinition, readPins, writePin, removePins } from '../../lib/apps/mcp-bridge.js';
+import { closeMcpClients, mcpNeedsPin, pinState, resolveMcpDefinition, readPins, writePin, removePins } from '../../lib/apps/mcp-bridge.js';
 import { reviewMcpDefinition, describeChange, mcpHash } from '../../lib/apps/mcp-review.js';
 import { createProposal } from '../../lib/assistant/proposals.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
@@ -1388,13 +1388,13 @@ function mcpStates(rec: AppRecord, names: readonly string[]): McpState[] {
   return names.map((name) => {
     const hit = resolveMcpDefinition(rec.projectRoot, name, home);
     if (!hit) return { name, state: 'missing', source: null };
-    if (hit.source !== 'project') return { name, state: 'ok', source: hit.source };
+    const source = hit.source;
+    if (!mcpNeedsPin(source, rec.origin === 'installed')) return { name, state: 'ok', source };
     const r = reviewMcpDefinition(hit.raw);
-    if (!r.ok) return { name, state: 'unreadable', source: 'project', message: r.message };
-    if (mcpPending.has(`${rec.hash}:${name}`)) return { name, state: 'pending', source: 'project' };
-    const pin = readPins(home, rec.hash).servers[name];
-    if (!pin) return { name, state: 'needs_owner_ok', source: 'project' };
-    return { name, state: pin.hash === mcpHash(r.def) ? 'ok' : 'changed', source: 'project' };
+    if (!r.ok) return { name, state: 'unreadable', source, message: r.message };
+    if (mcpPending.has(`${rec.hash}:${name}`)) return { name, state: 'pending', source };
+    const st = pinState(home, rec.hash, name, r.def);
+    return { name, state: st === 'missing' ? 'needs_owner_ok' : st, source };
   });
 }
 
@@ -1412,7 +1412,9 @@ export async function handleAppMcpRequest(req: IncomingMessage, res: ServerRespo
   const m = readManifest(rec.root);
   if (!m.ok || !m.manifest.mcp.includes(name)) { sendError(res, 400, 'mcp_not_in_manifest', 'Name a server from the app manifest\'s mcp list.'); return; }
   const hit = resolveMcpDefinition(rec.projectRoot, name, home);
-  if (!hit || hit.source !== 'project') { sendError(res, 409, 'no_approval_needed', 'Only a project .mcp.json definition needs the owner\'s approval.'); return; }
+  const installed = rec.origin === 'installed';
+  if (!hit || !mcpNeedsPin(hit.source, installed)) { sendError(res, 409, 'no_approval_needed', 'Only a project .mcp.json definition, or any server of an app installed from someone else, needs the owner\'s approval.'); return; }
+  const source = hit.source;
   const review = reviewMcpDefinition(hit.raw);
   if (!review.ok) { sendError(res, 409, review.code, review.message); return; }
   const key = `${rec.hash}:${name}`;
@@ -1426,7 +1428,7 @@ export async function handleAppMcpRequest(req: IncomingMessage, res: ServerRespo
     verb: 'app-mcp-accept',
     target: `${rec.vault} · ${rec.slug} · ${rec.name} · ${name}`,
     text: describeChange(prev, captured, review.ignored),
-    provenance: 'an app asks to use a server from the project .mcp.json with its own keys',
+    provenance: source === 'project' ? 'an app asks to use a server from the project .mcp.json with its own keys' : 'an app installed from someone else asks to use one of your MCP servers',
   });
   mcpPending.set(key, true);
   void decision.then((d) => {
@@ -1434,7 +1436,7 @@ export async function handleAppMcpRequest(req: IncomingMessage, res: ServerRespo
     if (d.outcome === 'approved') {
       // Pin exactly what was shown, unless the file changed in between.
       const now = resolveMcpDefinition(rec.projectRoot, name, home);
-      const again = now && now.source === 'project' ? reviewMcpDefinition(now.raw) : null;
+      const again = now && now.source === source ? reviewMcpDefinition(now.raw) : null;
       if (again && again.ok && mcpHash(again.def) === capturedHash) writePin(home, rec.hash, name, captured);
     } else if (d.reason === 'rejected') {
       mcpCooldown.set(key, Date.now() + MCP_COOLDOWN_MS);

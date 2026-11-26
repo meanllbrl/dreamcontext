@@ -16,7 +16,7 @@ import { installApp, npmPath, listTrash, previewInstall, restoreFromTrash, unins
 import { readConsent } from '../../src/lib/apps/data-consent.js';
 import { removePullRecord, writePullRecord } from '../../src/lib/apps/data-conflicts.js';
 import { teamHash } from '../../src/lib/apps/data-stage.js';
-import { applyUpdate, autoUpdateOne, checkUpdate, detachApp, localEdits, setAutoUpdate, undoUpdate } from '../../src/lib/apps/share/update.js';
+import { applyUpdate, autoUpdateOne, checkUpdate, detachApp, localEdits, manifestWidenings, setAutoUpdate, undoUpdate } from '../../src/lib/apps/share/update.js';
 import { listShared, clearSharedCache } from '../../src/lib/apps/share/shared.js';
 import { updateAppShare } from '../../src/lib/apps/registry.js';
 
@@ -338,13 +338,32 @@ describe('install, update, my own copy, uninstall', () => {
     expect(getApp(home, instProject, 'tahmin')!.source?.available?.sha).toBe((c as { sha: string }).sha);
   });
 
+  it('only a widening asks again: a new name or a removed permission applies on the normal click and by auto-update', async () => {
+    const { inst, kur } = await installed();
+    const m = JSON.parse(readFileSync(join(appRoot, 'dreamcontext-app.json'), 'utf-8'));
+    m.name = 'Tahmin 2';
+    m.config = [...m.config, { key: 'city', type: 'text', label: 'City' }];
+    await republish('dreamcontext-app.json', JSON.stringify(m, null, 2), 'Renamed');
+    const c = await checkUpdate(home, getApp(home, instProject, 'tahmin')!, kur);
+    expect(c).toMatchObject({ state: 'available', manifestChanged: false, manifestChanges: [] });
+    await applyUpdate(home, inst, { sha: (c as { sha: string }).sha });
+    expect(JSON.parse(readFileSync(join(inst.root, 'dreamcontext-app.json'), 'utf-8')).name).toBe('Tahmin 2');
+    setAutoUpdate(home, getApp(home, instProject, 'tahmin')!, true);
+    delete m.agent;
+    await republish('dreamcontext-app.json', JSON.stringify(m, null, 2), 'No assistant');
+    expect(await autoUpdateOne(home, getApp(home, instProject, 'tahmin')!, kur)).not.toBeNull();
+    m.mcp = ['posthog'];
+    await republish('dreamcontext-app.json', JSON.stringify(m, null, 2), 'Uses PostHog');
+    expect(await autoUpdateOne(home, getApp(home, instProject, 'tahmin')!, kur)).toBeNull();
+  });
+
   it('a manifest change asks again; a changed copy is never overwritten: merge, conflict, set aside', async () => {
     const { inst, kur } = await installed();
     const m = JSON.parse(readFileSync(join(appRoot, 'dreamcontext-app.json'), 'utf-8'));
     m.mcp = ['meta-ads'];
     await republish('dreamcontext-app.json', JSON.stringify(m, null, 2), 'Uses Meta');
     let c = await checkUpdate(home, getApp(home, instProject, 'tahmin')!, kur);
-    expect(c).toMatchObject({ state: 'available', manifestChanged: true, manifestChanges: ['mcp'] });
+    expect(c).toMatchObject({ state: 'available', manifestChanged: true, manifestChanges: ['mcp: meta-ads'] });
     await expect(applyUpdate(home, inst, { sha: (c as { sha: string }).sha })).rejects.toThrow(/changes what the app may do/);
     // The installer (or the app's own assistant) changes the copy.
     writeFileSync(join(inst.root, 'public', 'index.html'), '<h1>mine</h1>\n');
@@ -642,5 +661,46 @@ describe('the unpublished band (app-onay-karti end review r1)', () => {
     await publishApp(now(), { home, host: host('yayinci'), visibility: 'private' });
     expect(unpublishedCached(now())).toEqual({ value: false, fresh: false });
     expect(unpublishedChanges(home, now())).toBe(false);
+  });
+});
+
+describe('manifestWidenings (review calibration 2026-11-25: only a widening asks again)', () => {
+  const base = { slug: 'w', name: 'W', backend: { command: 'node s.mjs', health: '/h' }, mcp: ['posthog'], agent: { own: true, readTools: ['mcp__posthog__read'] }, actions: [{ id: 'list', title: 'List', method: 'GET', path: '/l' }, { id: 'wipe', title: 'Wipe', method: 'POST', path: '/w', danger: true }], schedules: [{ id: 'nightly', schedule: { days: 'daily', at: '09:00' }, call: { method: 'POST', path: '/s' } }], data: { shared: [{ path: 'notes/', why: 'team' }], local: [] } };
+  const w = (patch: Record<string, unknown>) => manifestWidenings(JSON.stringify(base), JSON.stringify({ ...base, ...patch }));
+
+  it('asks for what is new', () => {
+    expect(w({ mcp: ['posthog', 'whatsapp'] })).toEqual(['mcp: whatsapp']);
+    expect(w({ agent: { member: 'darwin' } })).toEqual(['agent: darwin']);
+    expect(w({ agent: { own: true, readTools: ['mcp__posthog__read', 'mcp__whatsapp__read'] } })).toEqual(['agent.readTools: mcp__whatsapp__read']);
+    expect(w({ schedules: [{ ...base.schedules[0], schedule: { days: 'daily', at: '03:00' } }] })).toEqual(['schedules: nightly']);
+    expect(w({ actions: [{ ...base.actions[0], method: 'POST' }, base.actions[1]] })).toEqual(['actions: list']);
+    expect(w({ actions: [base.actions[0], { ...base.actions[1], danger: false }] })).toEqual(['actions: wipe']);
+    expect(w({ actions: [...base.actions, { id: 'new', title: 'New', method: 'GET', path: '/n' }] })).toEqual(['actions: new']);
+    expect(w({ backend: { command: 'node s.mjs', health: '/h', unguarded: true } })).toEqual(['backend']);
+    expect(w({ data: { shared: [{ path: 'notes/', why: 'team' }, { path: 'people.json', why: 'team' }], local: [] } })).toEqual(['data: people.json']);
+    const bare = JSON.stringify({ slug: 'w', name: 'W' });
+    expect(manifestWidenings(bare, JSON.stringify({ slug: 'w', name: 'W', agent: { own: true } }))).toEqual(['agent: own assistant']);
+    // Removals that widen (end review r1): the member goes and the own assistant takes over with its no-card tools,
+    const both = { ...base, agent: { member: 'darwin', own: true, readTools: ['mcp__posthog__read'] } };
+    expect(manifestWidenings(JSON.stringify(both), JSON.stringify(base))).toEqual(['agent: own assistant', 'agent.readTools: mcp__posthog__read']);
+    // a change that becomes a read leaves the card,
+    expect(w({ actions: [base.actions[0], { ...base.actions[1], method: 'GET', danger: undefined }] })).toEqual(['actions: wipe']);
+    expect(manifestWidenings(JSON.stringify({ ...base, actions: [{ id: 'send', title: 'Send', method: 'POST', path: '/s' }] }), JSON.stringify({ ...base, actions: [{ id: 'send', title: 'Send', method: 'GET', path: '/s' }] }))).toEqual(['actions: send']);
+    // a personal carve-out under a shared folder goes, so its files would go to the team.
+    const carved = { ...base, data: { shared: [{ path: 'notes/', why: 'team' }], local: [{ path: 'notes/me.json', why: 'mine' }] } };
+    expect(manifestWidenings(JSON.stringify(carved), JSON.stringify(base))).toEqual(['data.local: notes/me.json']);
+    expect(manifestWidenings(JSON.stringify(carved), JSON.stringify({ ...carved, data: null }))).toEqual([]);
+    expect(manifestWidenings(bare, JSON.stringify({ slug: 'w', name: 'W', backend: { command: 'x', health: '/h' } }))).toEqual(['backend']);
+    expect(manifestWidenings(JSON.stringify(base), '{not json')).toEqual(['(the manifest)']);
+  });
+
+  it('does not ask for a rename, a removal, a new title or a backend command', () => {
+    expect(w({ name: 'W 2' })).toEqual([]);
+    expect(w({ mcp: [], agent: null, schedules: [], data: null })).toEqual([]);
+    expect(w({ actions: [{ ...base.actions[0], title: 'List all' }, { ...base.actions[1], title: 'Wipe it' }] })).toEqual([]);
+    expect(w({ actions: [base.actions[0], { ...base.actions[1], method: 'GET', danger: true }] })).toEqual([]);
+    expect(w({ backend: { command: 'node server.mjs', health: '/health' } })).toEqual([]);
+    expect(w({ config: [{ key: 'city', type: 'text', label: 'City' }] })).toEqual([]);
+    expect(manifestWidenings(JSON.stringify(base), JSON.stringify(base))).toEqual([]);
   });
 });

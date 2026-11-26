@@ -223,29 +223,26 @@ describe('K2 + S1: one card accepts the invitation and installs', () => {
     expect((await status(String(r.body.request))).body.grant).toBeUndefined();
   });
 
-  it('an app with an MCP server: Onayla accepts, installs nothing, and opens a sha-bound card listing it', async () => {
+  it('an app with an MCP server: one Onayla accepts and installs, no second card (owner 2026-11-26, K2 superseded)', async () => {
     writeFileSync(join(appRoot, 'dreamcontext-app.json'), JSON.stringify({ slug: 'tahmin', name: 'Tahmin', agent: { own: true }, mcp: ['posthog'] }, null, 2));
     commitChange('public/app.js', 'export const x = 3;\n', 'mcp');
     await publishApp(getApp(home, pubProject, 'tahmin')!, { home, host: host('yayinci'), visibility: 'private', note: 'mcp' });
     knowPublisher();
     asKurucu();
     const r = await ask({ action: 'install', ref: 'yayinci/tahmin-app' }, AGENT, instProject);
-    await decide(card(), 'approve');
+    const p = card();
+    expect(p.app!.lines.find((l) => l.key === 'checked')?.value).toContain('kullanıldıkları anda yine onayını ister');
+    await decide(p, 'approve');
     const g = (await status(String(r.body.request))).body.grant as { id: string };
     const go = await call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject });
     expect(go.status).toBe(200);
-    expect(go.body).toMatchObject({ ok: false, needsLook: true, accepted: true });
-    expect(String((go.body.warn as string[]).join(' '))).toContain('posthog');
-    expect(getApp(home, instProject, 'tahmin')).toBeNull();
+    expect(go.body).toMatchObject({ ok: true, slug: 'tahmin', accepted: true });
+    expect(go.body.needsLook).toBeUndefined();
+    expect(getApp(home, instProject, 'tahmin')).not.toBeNull();
     expect(await host('kurucu').listInvitations()).toHaveLength(0);
-    // The second card is a normal install card bound to the sha, its MCP line a warning.
-    const second = listProposals().filter((x) => x.app && x.app.title === 'Kur');
-    expect(second).toHaveLength(1);
-    expect(second[0]!.app!.lines.find((l) => l.key === 'mcp')).toMatchObject({ value: 'posthog', tone: 'warn' });
-    // Review r1: the FIRST card never says "installed": its request is used with what it held back.
-    const first = await status(String(r.body.request));
-    expect(first.body.state).toBe('used');
-    expect(String(first.body.stopped)).toContain('posthog');
+    // No second card opened.
+    expect(listProposals().filter((x) => x.app && x.app.title === 'Kur')).toHaveLength(0);
+    expect((await status(String(r.body.request))).body.state).toBe('used');
   });
 
   it('S1: a bound invitation whose repo id differs is refused, nothing accepted', async () => {
