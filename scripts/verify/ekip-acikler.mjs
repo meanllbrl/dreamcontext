@@ -19,7 +19,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,15 +66,26 @@ function setup() {
   for (const [what, r] of steps) if (r.status !== 0) throw new Error(`${what} failed: ${r.stderr || r.stdout}`);
 }
 
+function findFile(dir, name) {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isFile() && e.name === name) return p;
+    if (e.isDirectory() && !e.isSymbolicLink()) { const hit = findFile(p, name); if (hit) return hit; }
+  }
+  return null;
+}
+
 const win = (page) => page.locator('[data-testid="manage-members-modal"]:visible');
 const openTeam = async (page) => {
   await page.locator('[data-testid="drawer-team-row"]:visible').first().click();
   return until(page, async () => (await win(page).count()) === 1, 8000);
 };
-const pick = async (page, slug) => {
-  await win(page).locator(`[data-testid="manage-members-member"][data-slug="${slug}"]`).click();
-  return until(page, async () => (await win(page).locator(`[data-testid="tw-member-page"][data-slug="${slug}"], [data-testid="tw-removed"]`).count()) > 0, 8000);
-};
+// The window's own landing (once drafts and the roster are in) can replace an early press: press again until it holds.
+const pick = (page, slug) => until(page, async () => {
+  await win(page).locator(`[data-testid="manage-members-member"][data-slug="${slug}"]`).click().catch(() => {});
+  await page.waitForTimeout(700);
+  return (await win(page).locator(`[data-testid="tw-member-page"][data-slug="${slug}"], [data-testid="tw-removed"]`).count()) > 0;
+}, 15000);
 const calm = async (page, ms = 800) => { await page.mouse.move(5, 5); await page.waitForTimeout(ms); };
 async function shot(page, n, { light = true, keepMouse = false } = {}) {
   if (!keepMouse) await calm(page, 600); else await page.waitForTimeout(600);
@@ -158,8 +169,9 @@ async function desk(browser, base) {
   await shot(page, 2);
   await open.locator('[data-save="routine"]').click();
   ok('(2) an unchanged Save closes with no "changed since" warning', await until(page, async () => (await open.count()) === 0, 8000) && (await win(page).locator('[data-conflict]').count()) === 0);
-  const after = dc('automations', 'show', BIWEEKLY);
-  ok('(2) the saved date is still the first week', after.stdout.includes(ANCHOR), after.stdout.slice(0, 400));
+  const manifest = findFile(join(PROJ, '_dream_context'), `${BIWEEKLY}.md`);
+  const saved = manifest ? readFileSync(manifest, 'utf-8') : '';
+  ok('(2) the saved date is still the first week', saved.includes(ANCHOR), manifest ?? '(manifest not found)');
 
   // (6) Esc while the in-app confirm is open: the confirm closes, the window stays.
   await row.locator('.tw-rt-id').click();
