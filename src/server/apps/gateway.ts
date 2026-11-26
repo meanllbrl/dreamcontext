@@ -31,8 +31,9 @@ import { connect, type Socket } from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, lstatSync, statSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
-import type { Duplex } from 'node:stream';
+import type { Duplex, Transform } from 'node:stream';
 import { carriesCloudflareHeaders } from '../phone-origin.js';
+import { guestFrameFilter } from './guest-ws-filter.js';
 import { claimOwnedPort } from '../owned-ports.js';
 import { HOP, ownCookies, rewriteLocation, rewriteSetCookie, upstreamHeaders } from '../proxy-shared.js';
 import { safeChildPath } from '../safe-path.js';
@@ -78,6 +79,28 @@ export type Identity =
   | { kind: 'none' };
 
 const SHARED_LIVE = { error: 'shared_live', message: 'This app is shared over a live link right now: its AI features and brain writes are off until the link is closed.' };
+
+/**
+ * An app live link at `view` ("Yalnız görüntüleme", app-link-salt-okur): a guest's request is GET
+ * or HEAD, or it is refused here, before any route, so no app path, no gateway path and no backend
+ * sees a guest's write; its WebSocket carries only control frames toward the backend. Read per
+ * request from the share, so the owner's level change applies to the next request. Enforced at the
+ * gateway, so it holds for every app without the app's help; a backend that changes something on a
+ * GET is the one thing left to the app (`x-dc-guest: 1` tells it the caller is a guest). `edit`
+ * ("Kullanabilir") is the tunnel plan's D4: the guest uses the page and backend, saves included.
+ * The owner's own window never passes through here.
+ */
+export const GUEST_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD']);
+const VIEW_ONLY = { error: 'view_only', message: 'This live link is view only: nothing can be changed through it.' };
+
+function viewOnly(req: IncomingMessage, res: ServerResponse): void {
+  req.resume();
+  if (String(req.headers.accept ?? '').includes('text/html')) {
+    errorPage(res, 403, 'Yalnız görüntüleme', 'Bu link yalnız görüntüleme içindir: değişiklik yapılamaz.\nThis link is view only: nothing can be changed.');
+    return;
+  }
+  send(res, 403, VIEW_ONLY);
+}
 
 /** Headers a guest's request must never carry to the backend (tunnel, proxy and identity headers). */
 function guestDropped(name: string): boolean {
@@ -645,7 +668,9 @@ export class AppGateway {
     try { url = new URL(req.url ?? '/', share.origin); } catch { req.resume(); send(res, 400, { error: 'bad_url' }); return; }
     const path = url.pathname;
     const method = (req.method ?? 'GET').toUpperCase();
-    if (!this.originOk(req, ident, method !== 'GET' && method !== 'HEAD')) { req.resume(); send(res, 403, { error: 'bad_origin' }); return; }
+    const write = !GUEST_METHODS.has(method);
+    if (write && share.access === 'view') { viewOnly(req, res); return; }
+    if (!this.originOk(req, ident, write)) { req.resume(); send(res, 403, { error: 'bad_origin' }); return; }
     if (this.runtime.pullHeld()) { req.resume(); pausedForSync(req, res, path); return; }
     delete req.headers[GATEWAY_SECRET_HEADER];
     const d = guestRoute(path);
@@ -682,16 +707,22 @@ export class AppGateway {
     const ident: Identity = { kind: 'guest', shareId: share.id, origin: share.origin };
     if (!this.originOk(req, ident, true)) { deny(403, 'Forbidden'); return; }
     if ((req.url ?? '').startsWith('/__dc')) { deny(404, 'Not Found'); return; }
+    // View only: a WebSocket and nothing else (its guest -> backend frames are filtered below).
+    const viewOnlyLink = share.access === 'view';
+    if (viewOnlyLink && ((req.method ?? 'GET').toUpperCase() !== 'GET' || String(req.headers.upgrade ?? '').toLowerCase() !== 'websocket')) { deny(400, 'Bad Request'); return; }
     if (this.runtime.pullHeld() || this.runtime.rec.stoppedByOwner) { deny(503, 'Service Unavailable'); return; }
     const b = this.runtime.backend;
     if (!b) { deny(503, 'Service Unavailable'); return; }
     delete req.headers[GATEWAY_SECRET_HEADER];
     const headers = guestUpstreamHeaders(req.headers, { origin: share.origin, cookiePrefix: share.cookiePrefix }, b.port, this.runtime.gatewaySecret);
-    this.pipeUpgrade(req, sock, head, b.port, headers, [this.sockets, share.upstream], deny);
+    this.pipeUpgrade(req, sock, head, b.port, headers, [this.sockets, share.upstream], deny, viewOnlyLink ? guestFrameFilter() : null);
   }
 
-  /** Open the upstream socket of an upgrade and pipe both ways; every set in `sets` can cut it. */
-  private pipeUpgrade(req: IncomingMessage, sock: Duplex, head: Buffer, port: number, headers: Record<string, string | string[]>, sets: ReadonlyArray<Set<Socket | Duplex>>, deny: (code: number, text: string) => void): void {
+  /**
+   * Open the upstream socket of an upgrade and pipe both ways; every set in `sets` can cut it.
+   * `inbound` (a guest's) sits between the caller and the backend; it erroring cuts both sides.
+   */
+  private pipeUpgrade(req: IncomingMessage, sock: Duplex, head: Buffer, port: number, headers: Record<string, string | string[]>, sets: ReadonlyArray<Set<Socket | Duplex>>, deny: (code: number, text: string) => void, inbound: Transform | null = null): void {
     headers.connection = 'Upgrade';
     headers.upgrade = String(req.headers.upgrade ?? 'websocket');
     const lines = [`${req.method ?? 'GET'} ${req.url ?? '/'} HTTP/1.1`];
@@ -700,12 +731,18 @@ export class AppGateway {
     sock.once('close', () => this.sockets.delete(sock));
     const u = connect({ host: '127.0.0.1', port });
     track(sets, u);
+    if (inbound) inbound.on('error', () => { sock.destroy(); u.destroy(); });
     u.once('connect', () => {
       u.once('close', () => sock.destroy());
       u.write(`${lines.join('\r\n')}\r\n\r\n`);
-      if (head.length) u.write(head);
       u.pipe(sock);
-      sock.pipe(u);
+      if (inbound) {
+        if (head.length) inbound.write(head);
+        sock.pipe(inbound).pipe(u);
+      } else {
+        if (head.length) u.write(head);
+        sock.pipe(u);
+      }
     });
     u.on('error', () => deny(502, 'Bad Gateway'));
     sock.once('close', () => u.destroy());

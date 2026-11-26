@@ -115,6 +115,37 @@ describe('a share form opened again keeps the owner\'s choices', () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>liveShare\.open<\/button>/);
   });
 
+  it('an app form offers Kullanabilir | Yalnız görüntüleme, a new link at Kullanabilir, and says what each does (app-link-salt-okur)', () => {
+    const radios = (html: string) => [...html.matchAll(/<input[^>]*type="radio"[^>]*>/g)].map((m) => m[0]);
+    const hint = (html: string) => /data-testid="live-share-level-hint"[^>]*>([^<]*)</.exec(html)?.[1] ?? '';
+    rows.data = [];
+    const form = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: 'atlas', settingsLine: null, stopped: false }));
+    const r = radios(form);
+    expect(r.map((x) => /value="(\w+)"/.exec(x)?.[1])).toEqual(['edit', 'view']);
+    expect(r.map((x) => /checked/.test(x))).toEqual([true, false]);
+    expect(form).toContain('liveShare.app.level.view');
+    expect(form).toContain('liveShare.app.level.edit');
+    expect(hint(form)).toBe('liveShare.app.level.hint.edit');
+    // No keys line, no "can" list left with nothing in it.
+    expect(form).not.toContain('liveShare.can<');
+
+    // Opened again from the pill at Yalnız görüntüleme: that level comes back, and AI on reads the view warning.
+    const again = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: 'atlas', settingsLine: null, stopped: false, prior: { ai: true, password: false, access: 'view' } }));
+    expect(radios(again).map((x) => /checked/.test(x)).slice(0, 2)).toEqual([false, true]);
+    expect(hint(again)).toBe('liveShare.app.level.hint.view');
+    expect(again).toContain('liveShare.ai.warnView');
+    const againEdit = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: 'atlas', settingsLine: null, stopped: false, prior: { ai: true, password: false, access: 'edit' } }));
+    expect(againEdit).toContain('liveShare.ai.warn');
+    expect(againEdit).not.toContain('liveShare.ai.warnView');
+
+    // The open link shows its own level, changeable in place.
+    rows.data = [row({ state: 'open', access: 'view' })];
+    const open = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: null, settingsLine: null, stopped: false }));
+    expect(radios(open).map((x) => /checked/.test(x))).toEqual([false, true]);
+    expect(hint(open)).toContain('liveShare.app.level.hint.view');
+    expect(hint(open)).toContain('liveShare.level.live');
+  });
+
   it('the app page passing its facts reads nothing more and opens at once', () => {
     rows.data = [];
     const html = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: null, settingsLine: null, stopped: false }));
@@ -148,11 +179,13 @@ describe('a board link\'s level, its guests and their changes on the owner\'s sc
     expect(again).toContain('liveShare.level.editNote');
   });
 
-  it('K1: an app\'s form has no level picker', () => {
+  it('K1: an app\'s form offers its own two levels, never the board\'s Comment, and no board edit note (app-link-salt-okur)', () => {
     rows.data = [];
     const html = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: null, settingsLine: null, stopped: false }));
-    expect(radios(html)).toHaveLength(0);
-    expect(html).not.toContain('liveShare.guestsCan');
+    expect(radios(html)).toHaveLength(2);
+    expect(html).toContain('liveShare.guestsCan');
+    expect(html).not.toContain('value="comment"');
+    expect(html).not.toContain('liveShare.level.editNote');
   });
 
   it('K7 + K8: the open board link shows its level, the open round with Undo all and the guests by name with the guest label', () => {

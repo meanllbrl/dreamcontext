@@ -10,7 +10,7 @@ import {
   type ShareAccess, type ShareKind,
 } from '../../lib/sharesApi';
 import {
-  clock, connectedNames, errorKey, levelOf, openRound, passwordOk, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
+  clock, connectedNames, errorKey, levelKey, levelOf, newLevel, openRound, passwordOk, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
 } from './shareSheetModel';
 import './ShareSheet.css';
 
@@ -84,10 +84,12 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
   const [aiPick, setAi] = useState<boolean | null>(null);
   const ai = aiPick ?? !!(prior?.ai ?? (share?.state === 'broken' ? share.ai : false));
   const [pwOn, setPwOn] = useState(!!prior?.password);
-  // board: what guests may do. Starts at View (or the link being opened again); the open link's
-  // level is the server's, and a change there applies at once to everyone connected (D6).
+  // What guests may do. A new link starts at newLevel (a board View, an app Kullanabilir), a link
+  // being opened again at its own level; the open link's level is the server's, and a change there
+  // applies at once to everyone connected (D6).
   const [levelPick, setLevel] = useState<ShareAccess | null>(null);
-  const level: ShareAccess = levelPick ?? levelOf(prior ?? (share?.state === 'broken' ? share : null));
+  const again = prior ?? (share?.state === 'broken' ? share : null);
+  const level: ShareAccess = levelPick ?? (again ? levelOf(again) : newLevel(kind));
   const [levelBusy, setLevelBusy] = useState<ShareAccess | null>(null);
   const vapi = useMemo(() => new ApiClient(vault), [vault]);
   const qc = useQueryClient();
@@ -116,7 +118,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     if (pwOn && !passwordOk(pw)) { setErr(t('liveShare.password.short', { n: String(PASSWORD_MIN) })); return; }
     setBusy(true); setErr(null);
     try {
-      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && ai, ...(isBoard ? { access: level } : {}) });
+      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && ai, access: level });
       refresh();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -164,7 +166,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     try {
       await closeLiveShare(api, share.id);
       if (hadPassword && !pwOn) { setPwOn(true); refresh(); return; }
-      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && ai, ...(isBoard ? { access: level } : {}) });
+      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && ai, access: level });
       refresh();
     } catch (e) { setErr((e as Error).message); refresh(); } finally { setBusy(false); }
   };
@@ -185,20 +187,14 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     body = (
       <>
         <p className="live-share__sub">{t(kind === 'app' ? 'liveShare.sub.app' : 'liveShare.sub.board')}</p>
-        {isBoard && (
-          <>
-            <LevelPicker value={level} onChange={(l) => { setLevel(l); setErr(null); }} />
-            <p className="live-share__hint live-share__hint--level">{t(`liveShare.level.hint.${level}`)}</p>
-            {level === 'edit' && <p className="live-share__note" role="note">{t('liveShare.level.editNote')}</p>}
-          </>
-        )}
-        {kind === 'app' && (
+        <LevelPicker kind={kind} value={level} onChange={(l) => { setLevel(l); setErr(null); }} />
+        <p className="live-share__hint live-share__hint--level" data-testid="live-share-level-hint">{t(levelKey(kind, level, 'hint'))}</p>
+        {isBoard && level === 'edit' && <p className="live-share__note" role="note">{t('liveShare.level.editNote')}</p>}
+        {kind === 'app' && settingsLine && (
           <>
             <div className="live-share__lbl">{t('liveShare.can')}</div>
             <ul className="live-share__list live-share__list--yes">
-              <li>{t('liveShare.can.use')}</li>
-              <li>{t('liveShare.can.data')}</li>
-              {settingsLine && <li>{t('liveShare.can.keys', { what: settingsLine })}</li>}
+              <li>{t('liveShare.can.keys', { what: settingsLine })}</li>
             </ul>
           </>
         )}
@@ -216,7 +212,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
             <span>
               {t('liveShare.ai')}
               <span className="live-share__hint">{t('liveShare.ai.hint')}</span>
-              {ai && <span className="live-share__warn" role="note">{t('liveShare.ai.warn', { agent })}</span>}
+              {ai && <span className="live-share__warn" role="note">{t(level === 'view' ? 'liveShare.ai.warnView' : 'liveShare.ai.warn', { agent })}</span>}
             </span>
             <Toggle checked={ai} onChange={setAi} label={t('liveShare.ai')} />
           </div>
@@ -298,7 +294,13 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
             )}
             {undoNote && <p className={undoNote.bad ? 'live-share__err' : 'live-share__hint'} role="status">{undoNote.text}</p>}
           </>
-        ) : <p className="live-share__hint">{t('liveShare.lid')}</p>}
+        ) : (
+          <>
+            <LevelPicker kind="app" value={levelBusy ?? levelOf(share)} onChange={(l) => void changeLevel(l)} busy={levelBusy !== null} />
+            <p className="live-share__hint live-share__hint--level" data-testid="live-share-level-hint">{t(levelKey('app', levelBusy ?? levelOf(share), 'hint'))} {t('liveShare.level.live')}</p>
+            <p className="live-share__hint">{t('liveShare.lid')}</p>
+          </>
+        )}
         {errLine}
       </>
     );
@@ -337,20 +339,25 @@ const LEVEL_ICON: Record<ShareAccess, ReactNode> = {
   comment: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />,
   edit: <><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></>,
 };
+/** An app's "Kullanabilir": a pointer pressing, not the board's pencil. */
+const APP_USE_ICON: ReactNode = <><path d="M9 4v9.5l-2-2a1.6 1.6 0 0 0-2.3 2.3L9.5 19h8l1.5-6.5V10a1.5 1.5 0 0 0-3 0V9a1.5 1.5 0 0 0-3 0V8a1.5 1.5 0 0 0-3 0V4a1.5 1.5 0 0 0-3 0z" /></>;
 
-/** "Guests can: View | Comment | Edit" (frames s1, s2): native radios, so arrows and the screen reader work. */
-function LevelPicker({ value, onChange, busy = false }: { value: ShareAccess; onChange: (l: ShareAccess) => void; busy?: boolean }) {
+/**
+ * "Guests can": a board's View | Comment | Edit (frames s1, s2), an app's Kullanabilir |
+ * Yalnız görüntüleme (app-link-salt-okur). Native radios, so arrows and the screen reader work.
+ */
+function LevelPicker({ kind = 'board', value, onChange, busy = false }: { kind?: ShareKind; value: ShareAccess; onChange: (l: ShareAccess) => void; busy?: boolean }) {
   const t = useShareT();
   const name = useId();
   return (
     <fieldset className="live-seg" aria-busy={busy || undefined} data-testid="live-share-level">
       <legend className="live-share__lbl">{t('liveShare.guestsCan')}</legend>
       <div className="live-seg__row">
-        {shownLevels().map((l) => (
+        {shownLevels(kind).map((l) => (
           <label key={l} className="live-seg__opt" data-on={l === value ? 'true' : undefined}>
             <input type="radio" name={name} value={l} checked={l === value} disabled={busy} onChange={() => onChange(l)} />
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{LEVEL_ICON[l]}</svg>
-            <span>{t(`liveShare.level.${l}`)}</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{kind === 'app' && l === 'edit' ? APP_USE_ICON : LEVEL_ICON[l]}</svg>
+            <span>{t(levelKey(kind, l, 'name'))}</span>
           </label>
         ))}
       </div>

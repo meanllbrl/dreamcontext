@@ -3,7 +3,7 @@
 // line, the password rule and suggestion, the age and the pill.
 import { describe, it, expect } from 'vitest';
 import {
-  clock, closedRounds, connectedNames, dayOf, errorKey, levelOf, minutesOpen, openRound, passwordOk, pillState, sheetPhase, shareFor,
+  clock, closedRounds, connectedNames, dayOf, errorKey, levelKey, levelOf, minutesOpen, newLevel, openRound, passwordOk, pillState, sheetPhase, shareFor,
   shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
 } from '../../dashboard/src/components/shares/shareSheetModel.js';
 import type { GuestRound, LiveShare } from '../../dashboard/src/lib/sharesApi.js';
@@ -83,6 +83,17 @@ describe('board link levels and guest rounds', () => {
 
   it('the sheet offers View, Comment and Edit (W2), View first', () => {
     expect(shownLevels()).toEqual(['view', 'comment', 'edit']);
+    expect(shownLevels('board')).toEqual(['view', 'comment', 'edit']);
+  });
+
+  it('an app sheet offers Kullanabilir (a new link\'s level) then Yalnız görüntüleme, in the app\'s own words (app-link-salt-okur)', () => {
+    expect(shownLevels('app')).toEqual(['edit', 'view']);
+    expect(newLevel('app')).toBe('edit');
+    expect(newLevel('board')).toBe('view');
+    expect(levelKey('app', 'view', 'name')).toBe('liveShare.app.level.view');
+    expect(levelKey('app', 'edit', 'hint')).toBe('liveShare.app.level.hint.edit');
+    expect(levelKey('board', 'comment', 'name')).toBe('liveShare.level.comment');
+    expect(levelKey('board', 'edit', 'hint')).toBe('liveShare.level.hint.edit');
   });
 
   it('the level reads the row; none or unknown is View (an older server, a broken row)', () => {

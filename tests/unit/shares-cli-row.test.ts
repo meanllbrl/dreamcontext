@@ -28,10 +28,11 @@ describe('shares list row', () => {
     expect(out).not.toContain('😀'.repeat(41));
   });
 
-  it('names only while open; an app row has no level; never a link or token', () => {
+  it('names only while open; an app row names its own level (app-link-salt-okur); never a link or token', () => {
     expect(plain(formatShareRow(row({ state: 'starting', stage: 'tunnel' })))).not.toContain('Ayşe');
     const app = plain(formatShareRow(row({ kind: 'app', access: 'view', guests: [] })));
-    expect(app).not.toContain('view only');
+    expect(app).toContain('view only');
+    expect(plain(formatShareRow(row({ kind: 'app', access: 'edit', guests: [] })))).toContain('can use');
     expect(app).not.toMatch(/https?:|trycloudflare|\/k\//);
   });
 });

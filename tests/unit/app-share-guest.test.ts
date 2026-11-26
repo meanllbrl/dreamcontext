@@ -184,11 +184,23 @@ describe('app guest end to end (C6)', () => {
     expect((await viaTunnel(share, 'GET', '/__dc/config', { cookie })).status).toBe(200);
     expect((await viaTunnel(share, 'GET', '/__dc/data/status', { cookie })).status).toBe(200);
 
-    // A write needs the share's own Origin.
+    // A new app link is Kullanabilir (owner, 2026-11-26): a write needs the share's own Origin.
+    expect(share.access).toBe('edit');
     expect((await viaTunnel(share, 'POST', '/echo', { cookie }, '{}')).status).toBe(403);
     expect((await viaTunnel(share, 'POST', '/echo', { cookie, origin: 'https://evil.example' }, '{}')).status).toBe(403);
     expect((await viaTunnel(share, 'POST', '/echo', { cookie, origin: share.origin! }, '{}')).status).toBe(200);
     await closeShare(share.id, 'removed');
+
+    // Yalnız görüntüleme, when the owner picks it: no write reaches the app, whatever its Origin.
+    const view = await openAndWait(() => openShare({ kind: 'app', vault: 'acme', slug: 'echo', access: 'view' }).share);
+    const vc = await guestSession(view);
+    for (const origin of [undefined, 'https://evil.example', view.origin!]) {
+      const r = await viaTunnel(view, 'POST', '/echo', { cookie: vc, origin }, '{}');
+      expect(r.status, String(origin)).toBe(403);
+      expect(JSON.parse(r.body).error, String(origin)).toBe('view_only');
+    }
+    expect((await viaTunnel(view, 'GET', '/echo', { cookie: vc })).status).toBe(200);
+    await closeShare(view.id, 'removed');
   }, 30_000);
 
   it('pipes a guest WebSocket with the secret, and the close cuts it within 1 s', async () => {
