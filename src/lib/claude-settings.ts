@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 
 /**
  * Toggle Claude Code's native auto-memory in `<projectRoot>/.claude/settings.json`.
@@ -118,4 +119,134 @@ function scriptBasename(command: string): string | null {
   if (!scriptArg) return null;
   const segs = scriptArg.split('/');
   return segs[segs.length - 1] || null;
+}
+
+// ─── The share-edge deny entries (plan tahta-uyku-kopya D12) ─────────────────
+
+/**
+ * Closes the owner's Cloudflare store (`~/.dreamcontext/share-edge/`) to Claude Code's own file
+ * and shell tools, and the launcher's settings files (`~/.dreamcontext/claude-launch/`) to agent
+ * edits. Claude Code applies Read rules to Grep and Glob. Merged beside existing entries, never
+ * replacing them, into the user settings, every registered vault's settings and every `flag`
+ * start's own `--settings` file (`claude-launch.ts`).
+ */
+export const SHARE_EDGE_DENY: readonly string[] = [
+  'Read(~/.dreamcontext/share-edge/**)',
+  'Edit(~/.dreamcontext/share-edge/**)',
+  'Write(~/.dreamcontext/share-edge/**)',
+  'Bash(*share-edge*)',
+  'Edit(~/.dreamcontext/claude-launch/**)',
+  'Write(~/.dreamcontext/claude-launch/**)',
+];
+
+/** Only on a `flag` start's own file: a hookless session's shell cannot name the launcher folder. */
+export const FLAG_EXTRA_DENY: readonly string[] = ['Bash(*.dreamcontext/claude-launch*)'];
+
+export type DenyMergeResult = 'merged' | 'unchanged' | 'unparseable' | 'unwritable';
+
+/** True when `doc.permissions.deny` holds every SHARE_EDGE_DENY entry. */
+export function holdsShareEdgeDeny(doc: unknown): boolean {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+  const perms = (doc as Record<string, unknown>).permissions;
+  if (!perms || typeof perms !== 'object' || Array.isArray(perms)) return false;
+  const deny = (perms as Record<string, unknown>).deny;
+  return Array.isArray(deny) && SHARE_EDGE_DENY.every((d) => deny.includes(d));
+}
+
+/** `doc` with the deny entries appended (order kept, dedup); the input is not mutated. */
+export function mergeShareEdgeDeny(doc: Record<string, unknown>, extra: readonly string[] = []): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...doc };
+  const perms = out.permissions && typeof out.permissions === 'object' && !Array.isArray(out.permissions)
+    ? { ...(out.permissions as Record<string, unknown>) } : {};
+  const deny = Array.isArray(perms.deny) ? [...(perms.deny as unknown[])] : [];
+  for (const d of [...SHARE_EDGE_DENY, ...extra]) if (!deny.includes(d)) deny.push(d);
+  perms.deny = deny;
+  out.permissions = perms;
+  return out;
+}
+
+/**
+ * Merge the deny entries into one settings file. A missing file is created; a file that does not
+ * parse (or is not an object) is LEFT UNTOUCHED and reported as `unparseable`. A symlinked file is
+ * resolved through realpath and its target written in place (never renamed over the link); the
+ * file is re-read right before the write so a concurrent edit is not lost.
+ */
+export function mergeShareEdgeDenyFile(settingsPath: string): DenyMergeResult {
+  let target = settingsPath;
+  let linked = false;
+  try { if (lstatSync(settingsPath).isSymbolicLink()) { target = realpathSync(settingsPath); linked = true; } } catch { /* missing: created below */ }
+  const read = (): Record<string, unknown> | null | 'bad' => {
+    if (!existsSync(target)) return null;
+    try {
+      const v = JSON.parse(readFileSync(target, 'utf-8')) as unknown;
+      return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : 'bad';
+    } catch { return 'bad'; }
+  };
+  const first = read();
+  if (first === 'bad') return 'unparseable';
+  if (first && holdsShareEdgeDeny(first)) return 'unchanged';
+  const now = read();
+  if (now === 'bad') return 'unparseable';
+  const text = JSON.stringify(mergeShareEdgeDeny(now ?? {}), null, 2) + '\n';
+  try {
+    mkdirSync(dirname(target), { recursive: true });
+    if (linked || !existsSync(target)) {
+      writeFileSync(target, text, 'utf-8');
+    } else {
+      const tmp = `${target}.${process.pid}.${Date.now().toString(36)}.tmp`;
+      writeFileSync(tmp, text, 'utf-8');
+      renameSync(tmp, target);
+    }
+  } catch { return 'unwritable'; }
+  return 'merged';
+}
+
+/** The Claude Code user settings file (`$CLAUDE_CONFIG_DIR/settings.json` when set). */
+export function userClaudeSettingsPath(home: string = homedir(), env: NodeJS.ProcessEnv = process.env): string {
+  const dir = env.CLAUDE_CONFIG_DIR && env.CLAUDE_CONFIG_DIR.trim() ? env.CLAUDE_CONFIG_DIR : join(home, '.claude');
+  return join(dir, 'settings.json');
+}
+
+/** A vault's project root (`<root>/.claude/settings.json` is its settings). */
+export function vaultProjectRoot(vaultPath: string): string {
+  return basename(vaultPath) === '_dream_context' ? dirname(vaultPath) : vaultPath;
+}
+
+export interface ShareEdgeProtection {
+  /** True when the user settings and every registered vault's settings hold the six entries. */
+  protected: boolean;
+  /** Registered vaults whose settings do not parse (named to the owner; nothing is written). */
+  unprotected: string[];
+}
+
+/** Read-only: does every settings source hold the deny entries? A vault whose folder is gone is skipped. */
+export function shareEdgeProtection(vaults: ReadonlyArray<{ name: string; path: string }>, home: string = homedir(), env: NodeJS.ProcessEnv = process.env): ShareEdgeProtection {
+  const holds = (p: string): boolean | 'bad' => {
+    if (!existsSync(p)) return false;
+    try { return holdsShareEdgeDeny(JSON.parse(readFileSync(p, 'utf-8'))); } catch { return 'bad'; }
+  };
+  const unprotected: string[] = [];
+  let all = holds(userClaudeSettingsPath(home, env)) === true;
+  for (const v of vaults) {
+    const root = vaultProjectRoot(v.path);
+    if (!existsSync(root)) continue;
+    const h = holds(join(root, '.claude', 'settings.json'));
+    if (h === 'bad') unprotected.push(v.name);
+    if (h !== true) all = false;
+  }
+  return { protected: all && unprotected.length === 0, unprotected };
+}
+
+/**
+ * Write the deny entries into the user settings and every registered vault (setup, update and
+ * connect), then report the protection state.
+ */
+export function ensureShareEdgeDeny(vaults: ReadonlyArray<{ name: string; path: string }>, home: string = homedir(), env: NodeJS.ProcessEnv = process.env): ShareEdgeProtection {
+  mergeShareEdgeDenyFile(userClaudeSettingsPath(home, env));
+  for (const v of vaults) {
+    const root = vaultProjectRoot(v.path);
+    if (!existsSync(root)) continue;
+    mergeShareEdgeDenyFile(join(root, '.claude', 'settings.json'));
+  }
+  return shareEdgeProtection(vaults, home, env);
 }
