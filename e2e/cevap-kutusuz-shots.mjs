@@ -123,6 +123,30 @@ try {
         await page.screenshot({ path: join(OUT, `${kind}-chat-${tag}.png`) });
         await page.evaluate(() => document.getElementById('sg-before')?.remove());
       }
+      // Scene 2 (reviewer follow-up): the real answer row cloned into the recap card shell and
+      // the AI Team thread-answer shell, so the real built CSS cascade decides how they look.
+      await page.evaluate(() => {
+        const inner = document.querySelector('.chat-scroll-inner');
+        const ans = [...document.querySelectorAll('.chat-msg-assistant-row')].find((r) => r.querySelector('li'));
+        const usr = document.querySelector('.chat-msg-user-row');
+        const short = () => { const c = ans.cloneNode(true); c.querySelectorAll('table, pre, .chat-codeblock').forEach((x) => x.remove()); c.querySelectorAll('.chat-m-hoverbar').forEach((x) => x.remove()); return c; };
+        const recap = document.createElement('div');
+        recap.className = 'super-recap-card'; recap.dataset.open = 'true';
+        recap.innerHTML = '<div class="super-recap-card-head"><span class="super-recap-card-mark">◆</span><span class="super-recap-card-title">While you were away</span></div><div class="super-recap-card-body"></div>';
+        recap.querySelector('.super-recap-card-body').appendChild(short());
+        const team = document.createElement('div');
+        team.style.cssText = 'width:100%;max-width:var(--chat-line-width);margin-top:24px';
+        team.innerHTML = '<div class="agent-thread-post agent-thread-post--agent agent-thread-answer"><div class="agent-thread-post-main"><div class="agent-thread-post-head"><span class="agent-thread-post-who">Herodot</span></div></div></div>';
+        team.querySelector('.agent-thread-post-main').appendChild(short());
+        inner.replaceChildren(short(), recap, usr.cloneNode(true), team);
+      });
+      await sleep(600);
+      await page.screenshot({ path: join(OUT, `scene2-${tag}.png`) });
+      await page.evaluate(() => { const e = document.querySelector('.chat-scroll'); e.scrollTop = e.scrollHeight; });
+      await sleep(500);
+      await page.screenshot({ path: join(OUT, `scene3-${tag}.png`) });
+      const m2 = await page.evaluate(() => { const c = document.querySelector('.super-recap-card-body .markdown-body'); const t = document.querySelector('.agent-thread-answer .chat-msg-assistant-body'); const cs = getComputedStyle; return { recapFont: cs(c).fontSize, recapLine: cs(c).lineHeight, recapPGap: cs(c.querySelector('p')).marginBottom, teamPad: cs(t).padding, teamBox: cs(t).borderTopWidth }; });
+      measures.push({ tag, kind: 'scene2', ...m2 });
       const m = await page.evaluate(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.width)]; }; return { inner: r('.chat-scroll-inner'), composer: r('.chat-cmp-card'), scrollW: document.querySelector('.chat-scroll')?.scrollWidth, scrollC: document.querySelector('.chat-scroll')?.clientWidth }; });
       results.push({ tag, ...m, consoleErrors: logs.slice(0, 5) });
       await ctx.close();
