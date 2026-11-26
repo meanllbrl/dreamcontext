@@ -80,7 +80,7 @@ function turn(text) {
       report({ kind: 'handover' });
       // The window is closed meanwhile: past the window-gone bar the delegate finds no window.
       setTimeout(() => {
-        const step = cli('super', 'delegate', '--prompt', 'Open the end review', '--brief', 'Sabit aylik hatirlatma', '--mode', 'develop');
+        const step = cli('super', 'delegate', '--prompt', 'Open the end review', '--brief', 'Sabit aylik hatirlatma', '--mode', 'develop', '--model', 'opus', '--effort', 'medium');
         report({ kind: 'delegated', step });
       }, ${DELEGATE_AFTER_MS});
     }
