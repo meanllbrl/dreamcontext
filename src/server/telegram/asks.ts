@@ -37,6 +37,7 @@
  */
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { buildAppLink } from '../../lib/app-link.js';
+import { laterKeyOf, laterKeys, onLaterReturned } from '../../lib/super/later.js';
 import type { CardSpec } from '../../lib/cards/public.js';
 import { onOwnerAtMac, postOwnerCardRemind } from '../../lib/telegram/back-at-mac.js';
 import { closeOwnerItemForCard, dropOwnerReceipts, ownerCardLookup } from '../owner-receipts.js';
@@ -471,6 +472,12 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
     }
   };
   hub.awayFlushers.add(flush);
+  // A row he put in Later came back while he is away (bekleyen-sonra C11): the same flush, so an
+  // item that never reached Telegram goes now as its first message, once.
+  const offReturned = onLaterReturned((root) => {
+    if (!hub.ownerAway()) return;
+    for (const ab of hub.active.values()) if (ab.target === 'super' && !ab.disabled && ab.contextRoot === root) void flush(ab).catch(() => {});
+  });
   const prev = hub.extraButton;
   hub.extraButton = async (ab, rec, idx) => rec.kind === 'owner-card'
     ? onOwnerCardButton(ab, rec, idx)
@@ -491,7 +498,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
   // "Mac'e dönünce hatırlat" (K7): his next words on the Mac name every marked card, once.
   const offRemind = onOwnerAtMac(() => { void remindMarkedCards(hub).catch(() => {}); });
   return () => {
-    offRemind(); offApps(); off(); offAnswered(); hub.awayFlushers.delete(flush);
+    offRemind(); offApps(); off(); offAnswered(); offReturned(); hub.awayFlushers.delete(flush);
     setOwnerQuestionSinks({ telegram: () => false, telegramClosed: () => {} });
     hub.extraButton = prev;
     hub.turnPrefix = prevPrefix;
@@ -738,6 +745,8 @@ async function onChildAsking(hub: TelegramHub, entry: ChatEntry): Promise<void> 
     if (!s.enabled || !s.session || !Object.prototype.hasOwnProperty.call(s.children, entry.sessionId)) continue;
     const item = s.queue.find((q) => q.kind === 'permission' && q.state !== 'done' && q.sessionId === entry.sessionId && q.requestId === pq.requestId);
     if (!item) { sentItems.delete(claim); return; }
+    // In Later (C11): nothing is claimed, so it goes when it returns (the flush, or a later change).
+    if (laterKeys(s).has(laterKeyOf(item))) { sentItems.delete(claim); return; }
     if (sentItems.has(item.id)) return;
     sentItems.add(item.id);
     // Its copy from before a restart: taken back, never sent a second time. Not taken back YET
