@@ -21,6 +21,9 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
+  /* Chat reading column: the one centred measure the transcript, its cards and the composer share
+     (Claude Code's is ~800px; owner 2026-11-26: the full-width lines were tiring to read). */
+  --chat-column: 800px;
   --space-7: 28px;
   --space-8: 32px;
   --space-10: 40px;

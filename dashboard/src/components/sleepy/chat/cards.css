@@ -2101,7 +2101,7 @@ video.chat-msg-user-media-el { cursor: default; }
   min-width: 0;
   /* Matches `.pin-shelf` and `.chat-cmp`'s own horizontal padding, so all three objects in
      this column share one pair of vertical edges. */
-  padding: 6px 12px;
+  padding: 6px max(12px, calc((100% - var(--chat-column)) / 2));
   background: var(--color-bg);
   /* Its OWN size container, for the same reason the shelf has one: this sits beside a
      composer that is portaled into a detached per-session container, so a query resolved

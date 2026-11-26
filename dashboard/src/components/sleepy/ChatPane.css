@@ -21,10 +21,10 @@
   font-family: var(--font-family-text);
   /* Read by chat/cards.css's survey/permission/sub-agent cards (rule 7 — one consistent
      generous width for every interactive card). */
-  --chat-card-width: min(680px, 100%);
+  --chat-card-width: min(var(--chat-column), 100%);
   /* The transcript's measure: full-width organisms (tool cards, assistant answers)
      stretch to it so long lines stay readable on a wide pane. */
-  --chat-line-width: min(960px, 100%);
+  --chat-line-width: min(var(--chat-column), 100%);
   /* The tallest a clip may play inline (cards.css `.chat-md-video`). A token so a surface that
      sizes a clip from its aspect (the agents channel) caps it at the same height. */
   --chat-media-max-h: 460px;
@@ -140,6 +140,11 @@
    makes it fill a short transcript so the empty state's `margin: auto` still centres. */
 .chat-scroll-inner {
   flex: 1 0 auto;
+  /* The reading column: centred, capped; narrows with the pane. Wide content scrolls inside it. */
+  width: 100%;
+  max-width: var(--chat-column);
+  margin-inline: auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
