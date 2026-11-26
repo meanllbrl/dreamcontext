@@ -746,7 +746,7 @@ export function judgeStoreViews(ctx: LearnContext, scope: RuleScope, member?: { 
 /** What the judge's verdict does to the agent's call: new flags, or a refusal; plus the lines it adds. */
 export type VerdictStep = { flags: LearnFlags; lines: string[] } | { refuse: LearnOutcome };
 
-const JOB_REFUSAL = 'his words are an instruction for the job at hand, not a standing rule: do it, record nothing (no rule, no card). A rule is what he says to hold beyond this job (always, never, from now on).';
+const JOB_REFUSAL = 'his words are an instruction for the job at hand, not a standing rule: do it, record nothing (no rule, no card). A design note (a colour, a button, a layout of what is being built) is that work\'s note: pass it to that work (its task: `dreamcontext tasks log <slug> "..."`). A rule is what he says to hold beyond this job (always, never, from now on).';
 
 /**
  * The one place a verdict meets the agent's flags. `same` (sure) turns the call into `--same <id>`

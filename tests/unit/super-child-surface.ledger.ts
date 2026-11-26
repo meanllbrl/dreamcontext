@@ -75,7 +75,7 @@ export const REWORDED: ReadonlyArray<readonly [string, string]> = [
   ["he states a rule that outlives this job", "he states a rule that outlives this job (always, never, from now on, or a correction of a habit you repeat that no rule covers yet)"],
   ["when it refuses a near-twin, answer by i", "a reminder or scolding about a rule you have is `--same <id>`"],
   ["a reminder or a scolding about a rule yo", "a reminder or scolding about a rule you have is `--same <id>`, never a new rule or `--replaces <id>`"],
-  ["a word naming this job's things (these p", "a word naming this job's things is the job's: do it, never record it"],
+  ["a word naming this job's things (this pa", "a word naming this job's things or a design note is the job's: do it, never record it"],
   ["pass his words whole; learn trims.", "pass his words whole"],
   ["never stricter than his words.", "never stricter than his words"],
   ["then paste its receipt card, the id from", "then paste its `{\"type\":\"learned\",\"id\":\"k7m2q6xw4b\"}` receipt"],
