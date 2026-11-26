@@ -10,13 +10,16 @@
  * two rated runs), Gantt (a task of his own), Pera (off), Quill (hand-edited: waits for approval).
  * Asserts, by criterion:
  *   (1)  Philip opens as the chat full page with his panel at the right; no floating member card;
- *   (2)  the panel's sections top to bottom; no day nav, filter, Done today, Others for his cards;
- *   (3)  Gantt's task is not in Philip's panel;
+ *   (2)  the head, the profile's tabs (Overview, Tasks, Routines, Instructions; counts), Overview's
+ *        sections top to bottom; no day nav, filter, Done today, Others for his cards;
+ *   (3)  the Tasks tab: his tasks in their groups, never Gantt's;
  *   (5)  a task row opens the TaskStrip above the chat;
- *   (6)  a routine's switch turns it off and on through the route;
- *   (7)  Instructions' Edit opens its dialog;
- *   (8)  no unrated count; Rate a job -> pick -> 2 stars stored, the note field, Save -> lesson, Learned;
+ *   (6)  the Routines tab: a routine's switch turns it off and on through the route;
+ *   (7)  the Instructions tab: Edit opens its dialog;
+ *   (8)  no unrated count; Recent jobs: Rate -> 2 stars stored, the note field, Save -> lesson,
+ *        What Philip follows shows it, All N › opens Instructions; no row named after the member;
  *        All work › opens the full Scorecard tab; ⌘W back to the panel;
+ *   (14) the note box: a note saved is stored as his line, listed with Undo; Undo removes it;
  *   (10) Pera (off): no composer, head + Instructions only; Quill: the approval band;
  *   (12) < 720 px: the "Chat · Philip" switch; 1280 and 1440, dark and light;
  *   (13) ⋯ -> Profile opens Üyeleri yönet with Philip selected.
@@ -214,11 +217,17 @@ async function desk(browser, base) {
   await until(page, async () => (await head.locator('[data-testid="sc-headline"]').count()) === 1, 10000);
   await shots(page, '01-philip-page');
 
-  // (2) The panel's sections and what it does not draw.
-  const order = await panel.evaluate((el) => [...el.querySelectorAll('[data-testid="member-panel-head"], [data-testid^="member-section-"], [data-section]')].map((n) => n.getAttribute('data-testid') === 'member-panel-head' ? 'head' : (n.getAttribute('data-section') || n.getAttribute('data-testid'))).filter((v, i, a) => a.indexOf(v) === i));
-  const want = ['head', 'scorecard', 'tasks', 'routines', 'instructions'];
+  // (2) The head, the tabs, Overview's sections and what it does not draw.
+  const tabBar = panel.getByTestId('member-tabs');
+  const tab = (k) => panel.getByTestId(`member-tab-${k}`);
+  const onTab = async (k) => { await tab(k).click(); return until(page, async () => (await tab(k).getAttribute('aria-selected')) === 'true', 5000); };
+  ok('(2) the profile\'s four tabs, Overview open', (await tabBar.count()) === 1 && (await tabBar.locator('[role="tab"]').count()) === 4 && (await tab('overview').getAttribute('aria-selected')) === 'true', await tabBar.innerText().catch(() => '(none)'));
+  ok('(2) Tasks and Routines tabs show their counts', await until(page, async () => /Tasks\s*2/.test(await tab('tasks').innerText()) && /Routines\s*1/.test(await tab('routines').innerText()), 8000), (await tabBar.innerText()).replace(/\s+/g, ' '));
+  const order = await panel.evaluate((el) => [...el.querySelectorAll('[data-testid="member-panel-head"], [data-testid="member-tabs"], [data-testid^="member-section-"]')].map((n) => n.getAttribute('data-testid') === 'member-panel-head' ? 'head' : n.getAttribute('data-testid') === 'member-tabs' ? 'tabs' : n.getAttribute('data-section')).filter((v, i, a) => a.indexOf(v) === i));
+  const want = ['head', 'tabs', 'scorecard', 'follows'];
   const pos = want.map((w) => order.indexOf(w));
-  ok('(2) head, Scorecard, Tasks, Routines, Instructions in that order', pos.every((p) => p >= 0) && pos.every((p, i) => !i || p > pos[i - 1]), JSON.stringify(order));
+  ok('(2) Overview: head, tabs, Recent jobs, What Philip follows, in that order', pos.every((p) => p >= 0) && pos.every((p, i) => !i || p > pos[i - 1]), JSON.stringify(order));
+  ok('(2) Overview has no Tasks, Routines or Instructions section (they are tabs)', !order.includes('routines') && !order.includes('instructions') && !order.includes('tasks'), JSON.stringify(order));
   const headText = (await head.innerText()).replace(/\s+/g, ' ');
   ok('(2) head: name, role sentence, rating, model', /Philip Ads/.test(headText) && /Runs the paid ads/.test(headText) && /4\.5/.test(headText) && (await head.getByTestId('member-panel-model').count()) === 1, headText);
   ok('(2) head: the trend line is drawn (so its contrast is measured below)', (await head.getByTestId('sc-headline-trend').count()) === 1, headText);
@@ -229,6 +238,9 @@ async function desk(browser, base) {
   ok('(2) no Others button for his own cards', others === 0, `others ${others}`);
   const panelText = await panel.innerText();
   ok('(8) no unrated count, no "to rate" anywhere on the panel', !/to rate|unrated|Rate its work/i.test(panelText), panelText.slice(0, 600));
+  const sec = panel.locator('[data-testid="member-section-scorecard"]');
+  const recentTitles = await sec.locator('[data-testid="sc-recent-row"] .member-row-name').allInnerTexts();
+  ok('(8) Recent jobs: at most three, none named after the member', recentTitles.length >= 1 && recentTitles.length <= 3 && !recentTitles.some((x) => /^Philip Ads$/.test(x.trim())), JSON.stringify(recentTitles));
   const contrast = await lowContrast(page, '[data-testid="super-page-panel"]');
   ok('(12) panel text AA contrast (dark)', contrast.length === 0, contrast.slice(0, 8).join(' | '));
   await applyTheme(page, 'light'); await calm(page, 600);
@@ -236,37 +248,13 @@ async function desk(browser, base) {
   ok('(12) panel text AA contrast (light)', contrastL.length === 0, contrastL.slice(0, 8).join(' | '));
   await applyTheme(page, 'dark');
 
-  // (3) Tasks: his two, never Gantt's.
-  const taskRows = panel.locator('[data-testid="member-agenda-task"]');
-  const taskIds = await taskRows.evaluateAll((els) => els.map((e) => e.getAttribute('data-task')));
-  ok('(3) his two tasks are listed', TASKS.filter((t) => t[2] === SLUG).every((t) => taskIds.includes(t[0])), JSON.stringify(taskIds));
-  ok('(3) Gantt\'s task is not on his page', !taskIds.includes('write-onboarding-mail'), JSON.stringify(taskIds));
-
-  // (5) A task row opens the TaskStrip above the chat.
-  await taskRows.first().click();
-  const strip = st.locator('[data-testid="super-task-strip"]:visible');
-  ok('(5) a task row opens the TaskStrip', await until(page, async () => (await strip.count()) >= 1, 8000));
-  await calm(page); await shot(page, '02-task-strip-1440-dark');
-  await strip.first().locator('button[aria-label], .super-task-strip-close').last().click().catch(() => {});
-
-  // (6) A routine's switch through the route.
-  const routineSwitch = panel.locator('[data-testid="member-routine-switch"]').first();
-  const autoOn = async () => { const r = dc('automations', 'list', '--json'); try { const j = JSON.parse(r.stdout); return (Array.isArray(j) ? j : j.automations ?? []).find((a) => a.slug === RUN || a.id === RUN)?.enabled; } catch { return undefined; } };
-  ok('(6) the routine row has a switch', (await routineSwitch.count()) === 1);
-  const before = await autoOn();
-  await routineSwitch.click();
-  ok('(6) the switch turns the routine off', await until(page, async () => (await autoOn()) === !before, 8000), `before ${before} now ${await autoOn()}`);
-  await routineSwitch.click();
-  ok('(6) …and on again', await until(page, async () => (await autoOn()) === before, 8000));
-
-  // (8) Rate a job from the Scorecard section.
-  const sec = panel.locator('[data-testid="member-section-scorecard"]');
-  await sec.getByTestId('sc-rate-job').click();
-  const pick = sec.locator('[data-testid="sc-pick-row"][data-rated="false"]').first();
-  ok('(8) "Rate a job" lists recent finished jobs', await until(page, async () => (await pick.count()) >= 1, 8000), (await sec.innerText()).slice(0, 400));
-  await calm(page); await sec.screenshot({ path: join(OUT, '03-rate-a-job-picker.png') }).catch(() => {});
-  const runKey = await pick.getAttribute('data-run');
-  await pick.getByTestId('sc-star-2').click();
+  // (8) Rate a recent job from Overview.
+  const unrated = sec.locator('[data-testid="sc-recent-row"][data-rated="false"]').first();
+  ok('(8) Recent jobs has a job to rate', await until(page, async () => (await unrated.count()) >= 1, 8000), (await sec.innerText()).slice(0, 400));
+  const runKey = await unrated.getAttribute('data-run');
+  await unrated.getByTestId('sc-rate').click();
+  await calm(page, 300); await sec.screenshot({ path: join(OUT, '03-rate-a-recent-job.png') }).catch(() => {});
+  await sec.locator(`[data-testid="sc-recent-row"][data-run="${runKey}"]`).getByTestId('sc-star-2').click();
   ok('(8) two stars stored', await until(page, async () => Object.values((await scorecard(page))?.card?.ratings ?? {}).filter((r) => r.stars === 2).length === 1, 8000));
   const held = sec.locator(`[data-testid="sc-held-row"][data-run="${runKey}"]`);
   const noteIn = held.getByTestId('sc-held-note-input');
@@ -278,23 +266,16 @@ async function desk(browser, base) {
   ok('(8) the note is stored, byte for byte', await until(page, async () => Object.values((await scorecard(page))?.card?.ratings ?? {}).some((r) => r.note === NOTE), 8000));
   const lessonShown = await until(page, async () => (await held.locator('[data-testid="sc-run-lesson"], [data-testid="sc-lesson-undo"], [data-testid="sc-lesson-use"]').count()) >= 1, 45000);
   ok('(8) after Save the held row shows the lesson with Undo or Use it', lessonShown, (await held.innerText().catch(() => '')).slice(0, 300));
-  ok('(8) the lesson counts under Learned', await until(page, async () => (await sec.getByTestId('sc-learned-line').count()) === 1 && /1/.test(await sec.getByTestId('sc-learned-line').innerText()), 8000), (await sec.innerText()).slice(0, 400));
-  await calm(page); await sec.screenshot({ path: join(OUT, '05-lesson-learned.png') }).catch(() => {});
+  const follows = panel.locator('[data-testid="member-section-follows"]');
+  ok('(8) What Philip follows shows the lesson and All 1', await until(page, async () => (await follows.getByTestId('sc-learned-line').count()) === 1 && /1/.test(await follows.getByTestId('sc-follows-all').innerText().catch(() => '')), 8000), (await follows.innerText().catch(() => '')).slice(0, 400));
+  await calm(page); await panel.screenshot({ path: join(OUT, '05-lesson-learned.png') }).catch(() => {});
   await shot(page, '05b-after-rating-1440-dark');
   const downDark = await lowContrast(page, '[data-testid="super-page-panel"]');
   await applyTheme(page, 'light'); await calm(page, 600);
   const downLight = await lowContrast(page, '[data-testid="super-page-panel"]');
   await shot(page, '05c-after-rating-1440-light');
   await applyTheme(page, 'dark');
-  ok('(12) after rating: the falling trend, the held row and Learned keep AA contrast (both themes)', (await head.locator('[data-testid="sc-headline-trend"].is-down').count()) === 1 && !downDark.length && !downLight.length, [...downDark, ...downLight].slice(0, 8).join(' | '));
-
-  // (7) Instructions' Edit opens its dialog.
-  await panel.getByTestId('member-instructions-edit').click();
-  const dlg = page.locator('[role="dialog"]:visible').filter({ hasText: /Instructions|Talimat|Philip/ });
-  ok('(7) Edit opens the Instructions dialog', await until(page, async () => (await dlg.count()) >= 1, 8000));
-  await calm(page); await shot(page, '06-instructions-dialog-1440-dark');
-  await page.keyboard.press('Escape'); await page.waitForTimeout(400);
-  if (await dlg.count()) await dlg.first().getByRole('button', { name: /Cancel|Vazgeç|Close|Kapat/ }).first().click().catch(() => {});
+  ok('(12) after rating: the falling trend, the held row and What follows keep AA contrast (both themes)', (await head.locator('[data-testid="sc-headline-trend"].is-down').count()) === 1 && !downDark.length && !downLight.length, [...downDark, ...downLight].slice(0, 8).join(' | '));
 
   // (8) All work › opens the full Scorecard tab; ⌘W back to the panel.
   await sec.getByTestId('sc-all-work').click();
@@ -303,6 +284,71 @@ async function desk(browser, base) {
   await calm(page); await shot(page, '07-scorecard-tab-1440-dark');
   await page.keyboard.press('Meta+w'); await page.waitForTimeout(800);
   ok('(8) ⌘W returns to the panel', await until(page, async () => (await full.count()) === 0 && (await head.isVisible().catch(() => false)), 6000));
+
+  // (3) The Tasks tab: his two, in their groups, never Gantt's.
+  ok('(3) the Tasks tab opens', await onTab('tasks'));
+  const taskRows = panel.locator('[data-testid="member-agenda-task"]');
+  await until(page, async () => (await taskRows.count()) >= 2, 8000);
+  const taskIds = await taskRows.evaluateAll((els) => els.map((e) => e.getAttribute('data-task')));
+  ok('(3) his two tasks are listed', TASKS.filter((t) => t[2] === SLUG).every((t) => taskIds.includes(t[0])), JSON.stringify(taskIds));
+  ok('(3) Gantt\'s task is not on his page', !taskIds.includes('write-onboarding-mail'), JSON.stringify(taskIds));
+  ok('(3) the tasks sit in their status groups', (await panel.locator('[data-testid^="member-section-tasks-"]').count()) >= 1);
+  ok('(3) the Tasks tab draws no Waiting on you / Working lists', (await panel.locator('[data-section="waiting"], [data-section="working"]').count()) === 0);
+  await calm(page); await shot(page, '02a-tasks-tab-1440-dark');
+
+  // (5) A task row opens the TaskStrip above the chat.
+  await taskRows.first().click();
+  const strip = st.locator('[data-testid="super-task-strip"]:visible');
+  ok('(5) a task row opens the TaskStrip', await until(page, async () => (await strip.count()) >= 1, 8000));
+  await calm(page); await shot(page, '02-task-strip-1440-dark');
+  await strip.first().locator('button[aria-label], .super-task-strip-close').last().click().catch(() => {});
+
+  // (6) The Routines tab: a routine's switch through the route.
+  ok('(6) the Routines tab opens', await onTab('routines'));
+  const routineSwitch = panel.locator('[data-testid="member-routine-switch"]').first();
+  const autoOn = async () => { const r = dc('automations', 'list', '--json'); try { const j = JSON.parse(r.stdout); return (Array.isArray(j) ? j : j.automations ?? []).find((a) => a.slug === RUN || a.id === RUN)?.enabled; } catch { return undefined; } };
+  ok('(6) the routine row has a switch', await until(page, async () => (await routineSwitch.count()) === 1, 5000));
+  await calm(page); await shot(page, '02b-routines-tab-1440-dark');
+  const before = await autoOn();
+  await routineSwitch.click();
+  ok('(6) the switch turns the routine off', await until(page, async () => (await autoOn()) === !before, 8000), `before ${before} now ${await autoOn()}`);
+  await routineSwitch.click();
+  ok('(6) …and on again', await until(page, async () => (await autoOn()) === before, 8000));
+
+  // (8) Overview's All N › opens the Instructions tab with the list.
+  await onTab('overview');
+  await follows.getByTestId('sc-follows-all').click();
+  ok('(8) All N › opens the Instructions tab', await until(page, async () => (await tab('instructions').getAttribute('aria-selected')) === 'true', 5000));
+  const notes = panel.locator('[data-testid="member-section-notes"]');
+  ok('(8) …its list has the lesson with Undo or Use it', await until(page, async () => (await notes.locator('[data-testid="sc-follow-row"][data-kind="lesson"]').count()) === 1 && (await notes.locator('[data-testid="sc-lesson-undo"], [data-testid="sc-lesson-use"]').count()) >= 1, 8000), (await notes.innerText().catch(() => '')).slice(0, 300));
+
+  // (14) The note box: saved as his line, listed with Undo, Undo removes it.
+  const box = notes.getByTestId('sc-note-box-input');
+  const LINE = 'TEST_ ile başlayan kampanyalara dokunma';
+  await box.fill(LINE);
+  await calm(page, 300); await shot(page, '06a-instructions-tab-note-1440-dark');
+  await notes.getByTestId('sc-note-box-save').click();
+  const lines = async () => ((await scorecard(page))?.card?.criteria ?? []).filter((c) => !c.removedAt).map((c) => c.text);
+  ok('(14) the note is stored as his line, byte for byte', await until(page, async () => (await lines()).includes(LINE), 8000), JSON.stringify(await lines()));
+  const noteRow = notes.locator('[data-testid="sc-follow-row"][data-kind="note"]').filter({ hasText: LINE });
+  ok('(14) the box empties and the note is listed first with Undo', await until(page, async () => (await box.inputValue()) === '' && (await noteRow.count()) === 1 && (await notes.locator('[data-testid="sc-follow-row"]').first().getAttribute('data-kind')) === 'note', 8000));
+  await calm(page); await shot(page, '06b-instructions-tab-1440-dark');
+  await applyTheme(page, 'light'); await calm(page, 600);
+  const insLight = await lowContrast(page, '[data-testid="super-page-panel"]');
+  await shot(page, '06c-instructions-tab-1280-light');
+  await applyTheme(page, 'dark');
+  ok('(12) the Instructions tab keeps AA contrast (light)', insLight.length === 0, insLight.slice(0, 8).join(' | '));
+  await noteRow.getByTestId('sc-note-undo').click();
+  ok('(14) Undo removes the line', await until(page, async () => !(await lines()).includes(LINE) && (await noteRow.count()) === 0, 8000));
+
+  // (7) Instructions' Edit opens its dialog.
+  await panel.getByTestId('member-instructions-edit').click();
+  const dlg = page.locator('[role="dialog"]:visible').filter({ hasText: /Instructions|Talimat|Philip/ });
+  ok('(7) Edit opens the Instructions dialog', await until(page, async () => (await dlg.count()) >= 1, 8000));
+  await calm(page); await shot(page, '06-instructions-dialog-1440-dark');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  if (await dlg.count()) await dlg.first().getByRole('button', { name: /Cancel|Vazgeç|Close|Kapat/ }).first().click().catch(() => {});
+  await onTab('overview');
 
   // (13) ⋯ -> Profile -> Üyeleri yönet with Philip selected.
   await st.locator('[data-testid="super-head-more"]:visible').first().click();
