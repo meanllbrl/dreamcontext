@@ -456,6 +456,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   const rowOf = (e: AgendaEntry) => {
     const a = actionsOf(e);
     const lh = laterHover(e);
+    const backLine = e.group === 'later' ? laterLine(e) : undefined;
+    const rowTime = (ms: number | null) => (e.group === 'later' || ms === null ? '' : fmtTime(ms));
     if (e.kind === 'team' && e.team) {
       const j = e.team;
       const m = teamMember?.(j.member) ?? { slug: j.member, name: j.member, hasPhoto: false };
@@ -466,7 +468,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       return (
         <AgendaRowView
           key={e.key} mark={markQ} entry={e} actions={a} size={size} label={ap.title}
-          line={superApprovalSentence(ap, t)}
+          line={backLine ?? superApprovalSentence(ap, t)}
           chips={<span className="super-agenda-chip" data-kind="approval">{t('super.jobs.chip.approval')}</span>}
           time="" onPress={onShowApproval ? () => onShowApproval(ap.key) : undefined} onHover={lh}
         />
@@ -477,9 +479,9 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       const line = indexStopLine(parseStopDetail(r.detail), t);
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line}
+          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine}
           chips={<span className="super-agenda-chip" data-kind="recall" data-state={indexUpdate}>{t(indexUpdate === 'running' ? 'super.agenda.index.running' : indexUpdate === 'failed' ? 'super.agenda.index.failed' : 'aiteam.inbox.update-index')}</span>}
-          time={e.at !== null ? fmtTime(e.at) : ''}
+          time={rowTime(e.at)}
           onPress={onUpdateIndex && indexUpdate !== 'running' ? () => onUpdateIndex(r) : undefined} onHover={lh}
         />
       );
@@ -491,9 +493,9 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         : tr(t, `super.agenda.sync.${syncReason(e.inbox)}`, e.inbox.title);
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={stuck?.place || undefined}
+          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine ?? (stuck?.place || undefined)}
           chips={<span className="super-agenda-chip" data-kind="sync">{tr(t, 'super.agenda.chip.sync', 'Brain sync')}</span>}
-          time={e.at !== null ? fmtTime(e.at) : ''} onHover={lh}
+          time={rowTime(e.at)} onHover={lh}
         />
       );
     }
@@ -501,9 +503,9 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       const r = e.inbox;
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={r.title} line={r.detail}
+          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={r.title} line={backLine ?? r.detail}
           chips={<span className="super-agenda-chip" data-kind="task">{tr(t, 'super.agenda.chip.task', 'Task')}</span>}
-          time={e.at !== null ? fmtTime(e.at) : ''}
+          time={rowTime(e.at)}
           onPress={onOpenTask ? () => onOpenTask(r.ref) : undefined} onHover={lh}
         />
       );
@@ -685,11 +687,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         </div>
       );
     }
-    const empty = TODAY_GROUPS.every((g) => groups[g].length === 0);
+    // The phone leaves Later out (criterion 2): its rows are put off on the Mac only.
+    const listed = readOnly ? TODAY_GROUPS.filter((g) => g !== 'later') : TODAY_GROUPS;
+    const empty = listed.every((g) => groups[g].length === 0);
     return (
       <div className="agenda-groups" {...listHandlers}>
         {empty && <div className="super-agenda-empty">{t('super.agenda.emptyHint')}</div>}
-        {TODAY_GROUPS.map((g) => {
+        {listed.map((g) => {
           const rows = order(groups[g]);
           if (!rows.length) return null;
           const capped = cap && g === 'done' && !doneOpen && rows.length > 5;
@@ -701,9 +705,9 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
               {staleNote(g, rows)}
             </h3>
           );
-          if (g === 'earlier') {
+          if (g === 'earlier' || g === 'later') {
             return (
-              <details key={g} className="super-agenda-sec agenda-earlier" data-section={g} data-testid="super-agenda-section-earlier">
+              <details key={g} className={`super-agenda-sec agenda-${g}`} data-section={g} data-testid={`super-agenda-section-${g}`}>
                 <summary>{head}</summary>
                 {shown.map(rowOf)}
               </details>
