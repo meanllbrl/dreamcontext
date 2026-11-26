@@ -594,7 +594,7 @@ export const scopeKey = (s: BudgetScope, target: string): string => `${s.branch}
  * with nothing visible changed, and running a verify script the change wrote for itself.
  */
 /** Said after every fast-lane browser refusal: the way out is the Super's `--full`, never a card to the owner. */
-export const FAST_REFUSED_NEXT = 'This is the fast lane\'s limit, not the owner\'s to fix: do NOT send him a run card or any question for it. Ask your Super (a question to the Super, one line: "fast lane refused <the step>; please run `super update <you> --full`"); it switches this job to the full lane, and then the step runs.';
+export const FAST_REFUSED_NEXT = 'This is the fast lane\'s limit, not the owner\'s to fix: do NOT send him a run card or a question card for it. Stop and end your turn with one line (your last reply reaches your Super): "fast lane refused <the step>; please run `super update <you> --full`". The Super switches this job to the full lane, and then the step runs.';
 
 export function refusal(file: BudgetFile, scope: BudgetScope, kind: BudgetKind, target: string, nowMs: number, lane?: LanePick): string | null {
   const fast = kind === 'browser' && lane?.lane === 'fast';
