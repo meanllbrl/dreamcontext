@@ -13,7 +13,7 @@ import {
   OWNER_DELIVERY_STATES, cleanOwnerCardHandle, cleanOwnerResultFact,
   ASK_SHOW_VIAS, ASPECT_MAX, ASPECT_MIN, MAX_ASK_PICTURES, MAX_FORMER_CHILDREN, MAX_ASK_READS, SESSION_ID_RE, SUPER_BRANCH_RE, SUPER_SLUG_RE, SUPER_NOTES, validBase, SUPER_STATE_VERSION, emptySuperState, normalizeGroups, resolvePresent, settlePresentQueue, trimTeamJobs, viewWithout,
   type AskShow, type ReturnsAsked, type SuperId, type SuperChild, type SuperContainer, type SuperPadItem, type SuperDismissed, type SuperNote, type SuperPoolItem, type SuperQueueItem, type SuperState, type SuperTeamJob, type SuperView, type SuperHeldEvent,
-  JOB_RISKS, type JobContext, type JobRisk,
+  JOB_RISKS, type JobContext, type JobRisk, LATER_KEY_RE, LATER_MAX_MS, LATER_MAX_ENTRIES, type SuperLaterEntry,
 } from './types.js';
 import { JOB_EFFORTS, parseJob, promptHash } from './jobs.js';
 import { cleanMigrationIds } from './migration-ids.js';
@@ -1135,6 +1135,8 @@ export function sanitizeSuperState(input: unknown, opts: SanitizeOpts = {}): Sup
   const returnsAsked = sanitizeReturnsAsked(raw.returnsAsked);
   const rawMarkSeq = finite(raw.ownerMarkSeq);
   const ownerMarkSeq = Math.max(rawMarkSeq !== undefined && rawMarkSeq > 0 && rawMarkSeq < 1e9 ? Math.floor(rawMarkSeq) : 0, ...ownerMarks.map((m) => m.seq ?? 0));
+  // Later lives only in the main record (task bekleyen-sonra D8): a member record's is dropped.
+  const later = member ? [] : sanitizeLater(raw.later, opts.now ?? Date.now());
   return {
     v: SUPER_STATE_VERSION,
     session,
@@ -1168,7 +1170,35 @@ export function sanitizeSuperState(input: unknown, opts: SanitizeOpts = {}): Sup
     ...(raw.movedPastDone === true ? { movedPastDone: true as const } : {}),
     ...(ownerMarks.length ? { ownerMarks } : {}),
     ...(ownerMarkSeq ? { ownerMarkSeq } : {}),
+    ...(later.length ? { later } : {}),
   };
+}
+
+/**
+ * The record's Later list (task bekleyen-sonra C2): a key the Mac rows use, `at < until <= at +
+ * LATER_MAX_MS`, the last write per key wins, at most LATER_MAX_ENTRIES (the earliest `until`
+ * dropped first), and nothing more than a day past its `until`.
+ */
+export function sanitizeLater(raw: unknown, now: number): SuperLaterEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const byKey = new Map<string, SuperLaterEntry>();
+  for (const e of raw) {
+    if (!isRecord(e)) continue;
+    const key = typeof e.key === 'string' && LATER_KEY_RE.test(e.key) ? e.key : null;
+    const until = finite(e.until);
+    const at = finite(e.at);
+    if (!key || until === undefined || at === undefined) continue;
+    if (!(at < until && until <= at + LATER_MAX_MS)) continue;
+    if (until < now - 24 * 60 * 60 * 1000) continue;
+    byKey.delete(key);
+    byKey.set(key, { key, until, at });
+  }
+  let out = [...byKey.values()];
+  if (out.length > LATER_MAX_ENTRIES) {
+    const drop = new Set([...out].sort((a, b) => a.until - b.until).slice(0, out.length - LATER_MAX_ENTRIES));
+    out = out.filter((e) => !drop.has(e));
+  }
+  return out;
 }
 
 // ─── Containment ────────────────────────────────────────────────────────────────

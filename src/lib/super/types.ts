@@ -1824,7 +1824,41 @@ export interface SuperState {
   ownerMarks?: OwnerMark[];
   /** The last owner mark number handed out. */
   ownerMarkSeq?: number;
+  /** Rows the owner put off until a time (later.ts, task bekleyen-sonra): one entry per row key.
+   *  Only the main record keeps any (sanitize drops a member record's). Absent = none. */
+  later?: SuperLaterEntry[];
 }
+
+/** One AI Team job on the owner's Today (team.ts `teamTodayRows`): live, or ended today. */
+export interface TeamTodayRow {
+  /** The job id (the chain's newest open job when one continues it). */
+  id: string;
+  status: TeamJobStatus;
+  lastLine: string;
+  member: string;
+  brief: string;
+  startedAt: number;
+  /** When it ended (ms): set on a `done`/`failed` row. */
+  endedAt?: number;
+}
+
+/** One row the owner put in "Later" (later.ts): its row key and when it comes back (ms). */
+export interface SuperLaterEntry {
+  /** The row's key: `q:<item id>`, a pad row `n:n<id>`, an owner-wait `o:<id>`, an approval
+   *  `agent:<slug>` / `routine:<slug>`, an inbox row `inb_<hex>`. */
+  key: string;
+  /** When it comes back (ms). */
+  until: number;
+  /** When he put it off (ms). */
+  at: number;
+}
+
+/** The keys a Later entry may hold (the Mac rows' own keys). */
+export const LATER_KEY_RE = /^(n:n[1-9][0-9]{0,5}|q:[A-Za-z0-9_-]{1,64}|o:[A-Za-z0-9_-]{1,64}|(agent|routine):[a-z0-9][a-z0-9-]{0,127}|inb_[a-f0-9]{12})$/;
+/** The longest a row may be put off: 8 days (Next week Mon 09:00 from a Sunday evening fits). */
+export const LATER_MAX_MS = 8 * 24 * 60 * 60 * 1000;
+/** Storage guard on the list (never a cap on what he may put off in practice). */
+export const LATER_MAX_ENTRIES = 200;
 
 /**
  * One thing the Super owes the owner (task super-hicbir-konuyu-kacirmaz): his message (`msg`), or
@@ -2742,6 +2776,9 @@ export interface SuperStateView extends SuperState {
   /** Each AI Team job on the stage (a `team` card): its status and last line, read now from the
    *  member's thread. Absent when no team card is open. */
   teamLive?: Record<string, { status: TeamJobStatus; lastLine: string }>;
+  /** The owner window's Today rows for AI Team jobs (team.ts `teamTodayRows`): live ones and the
+   *  ones that ended today. Never in the Super's own `super state`. Absent: none. */
+  teamToday?: TeamTodayRow[];
   /** Queue items whose banner the server posted (lib/super/owner-question.ts): the job bar posts
    *  no second one. Absent: none. */
   bannered?: string[];

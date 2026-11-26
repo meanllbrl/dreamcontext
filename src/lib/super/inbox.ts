@@ -25,7 +25,7 @@ import { SCHEDULE_LINE, fireClock, quotedJob, scheduleDataLines, scheduleJob } f
 import { wrapUntrusted } from '../assistant/autonomy.js';
 import { GONE_DEBOUNCE_MS } from '../assistant/delegations.js';
 import { BROWSER_IDLE_MS, settleChild as settleCards } from './proactive.js';
-import { armTeamJobWatches, awaitedTeamItem, setMemberWaitSource, setRequestSource, staleTeamItem, teamItemLines, teamJobProgress, teamJobStatusNow, teamLiveRows, type TeamRenderPass } from './team.js';
+import { armTeamJobWatches, awaitedTeamItem, setMemberWaitSource, setRequestSource, staleTeamItem, teamItemLines, teamJobProgress, teamJobStatusNow, teamLiveRows, teamTodayRows, type TeamRenderPass } from './team.js';
 import { closeAnswered, markPadTold, padNotice, settlePad } from './pad.js';
 import { MAX_OWNER_MARKS_BLOCK, OWNER_MARKS_RULE, dropCarriedMarks, markHead } from './owner-marks.js';
 import { superRestoreHold } from './restore.js';
@@ -35,6 +35,7 @@ import { bringLiveCard, floatLiveChildren } from './live.js';
 import { BACKGROUND_CUT_TEXT, REASK_TEXT, addToOutbox, firstPromptsLost, keepQuestionsAcrossRelaunch, keepWorkAcrossRelaunch } from './outbox.js';
 import { liveTranscriptPath } from '../transcript-locate.js';
 import { settleAskShows } from './ask-show.js';
+import { laterKeyOf, laterKeys, seedLaterTick } from './later.js';
 import {
   STARTING_GRACE_MS, activityOf, adoptOwnerWaits, allowedPassedBy, chatTopic, clearOwnerAllowed, crewHandle, dropOwnerWait, getChat, onChatChange, ownerActedOnCard, onChatUserSent, onOwnerWaitChange, ownerWaitAnswered, ownerWaitOrigin, pendingRequest, pendingRequestIds, setOutwardSink, startAllowTurn, superDecidesPermission,
   type ChatActivity, type ChatChange, type ChatEntry, type PendingQuestion,
@@ -157,8 +158,15 @@ export function superView(contextRoot: string, state: SuperState): SuperStateVie
   const bannered = serverBannered(state.queue);
   const rotating = isRotating(state.session);
   const blocked = blockedView(contextRoot);
+  const now = Date.now();
+  // Later by the server clock (D6): the window gets only entries still in Later, never raw ones.
+  const later = state.later?.filter((e) => e.until > now);
+  const { later: _raw, ...rest } = state;
+  const teamToday = state.member ? [] : teamTodayRows(rootOf(contextRoot), state, now);
   return {
-    ...state, vault: superVaultName(contextRoot), ...(teamLive ? { teamLive } : {}), ...(bannered.length ? { bannered } : {}),
+    ...rest, vault: superVaultName(contextRoot), ...(teamLive ? { teamLive } : {}), ...(bannered.length ? { bannered } : {}),
+    ...(later?.length ? { later } : {}),
+    ...(teamToday.length ? { teamToday } : {}),
     ...(rotating ? { rotating: true } : {}),
     ...(blocked ? { blocked } : {}),
   };
@@ -387,6 +395,20 @@ export function noteMainBatch(s: SuperState, batch: string | undefined): void {
  */
 export function superQueueHead(state: Pick<SuperState, 'queue'> & { children?: SuperState['children'] }): SuperQueueItem | null {
   const own = ownerItems(state);
+  return own.find((q) => q.kind === 'permission') ?? own[0] ?? null;
+}
+
+/** A record as the Later gate reads it: its queue, children, Later list and member mark. */
+type GateState = Pick<SuperState, 'queue'> & { children?: SuperState['children']; later?: SuperState['later']; member?: string };
+
+/**
+ * The head of what waits on him NOW (task bekleyen-sonra D9): `superQueueHead`'s rule (permission
+ * first, then oldest) over owner items not in Later. What rings, announces, presents and tells an
+ * agent it is not waiting reads this; where an answer GOES still reads the raw `superQueueHead`.
+ * On a member record `later` is empty, so it equals today's head.
+ */
+export function ownerHead(state: GateState, now = Date.now(), later: ReadonlySet<string> = laterKeys(state, now)): SuperQueueItem | null {
+  const own = later.size ? ownerItems(state).filter((q) => !later.has(laterKeyOf(q))) : ownerItems(state);
   return own.find((q) => q.kind === 'permission') ?? own[0] ?? null;
 }
 
@@ -627,11 +649,13 @@ function stillAsking(item: SuperQueueItem): boolean {
  *  agent's own `ask`, or an escalated child question the child is STILL asking. A `direct` child
  *  question holds nothing: it reached him on its own, and holding every other event behind it
  *  made a finished job wait minutes for an answer to someone else's question (owner 2026-10-27). */
-export function ownerQuestionOpen(state: Pick<SuperState, 'queue'> & { children?: SuperState['children'] }): boolean {
+export function ownerQuestionOpen(state: GateState & Pick<SuperState, 'later'>, now = Date.now()): boolean {
   // Main Super's work in a member's Super (`main:*`, by the item's OWN origin or its child's) holds
   // nothing: it is never the owner's question, and main's reply must still go in.
   const children = state.children ?? {};
-  return state.queue.some((q) => q.state === 'escalated' && !isMainWork(itemOrigin({ children }, q))
+  // A question he put in Later holds nothing (C13): what waited behind it goes in.
+  const later = laterKeys(state, now);
+  return state.queue.some((q) => q.state === 'escalated' && !isMainWork(itemOrigin({ children }, q)) && !later.has(laterKeyOf(q))
     && (q.kind === 'ask' || (q.kind === 'question' && q.direct !== true && stillAsking(q))));
 }
 
@@ -649,7 +673,7 @@ function noteHead(root: string, state: SuperState): void {
     root: keyOf(root),
     vault: superVaultName(root),
     enabled: state.enabled,
-    head: superQueueHead(state),
+    head: ownerHead(state),
     children: new Set(Object.keys(state.children)),
   });
 }
@@ -753,7 +777,7 @@ export function afterSuperWrite(contextRoot: string, state: SuperState): void {
   if (idOf(contextRoot) !== 'main' && state.member) holdMemberAsks(contextRoot, state);
   // A question that reached the head is announced to the owner, once (owner-question.ts): a
   // member's with its own name ("<Title> · <project>"), never main Super's work.
-  announceOwnerHead(() => superVaultName(contextRoot), state, superQueueHead(state), state.member ? memberTitle(rootOf(contextRoot), state.member) : undefined);
+  announceOwnerHead(() => superVaultName(contextRoot), state, ownerHead(state), state.member ? memberTitle(rootOf(contextRoot), state.member) : undefined);
   pushSuperState(contextRoot, state);
   syncSweep(keyOf(contextRoot), state);
   // The grants this record's items carried die with them (K3): a one-shot with its item, a member
@@ -877,7 +901,7 @@ function announceAgain(key: string): void {
   const s = lastStates.get(keyOf(key));
   if (!s) return;
   try {
-    announceOwnerHead(() => superVaultName(key), s, superQueueHead(s), s.member ? memberTitle(rootOf(key), s.member) : undefined);
+    announceOwnerHead(() => superVaultName(key), s, ownerHead(s), s.member ? memberTitle(rootOf(key), s.member) : undefined);
   } catch { /* the next write announces it */ }
 }
 
@@ -972,7 +996,8 @@ export async function writeSuper(
     // carries none, whoever closed it.
     for (const q of out.queue) if (q.state === 'done' && q.allowed !== undefined) delete q.allowed;
     // A picture question's cards: presented at the head, put back once it closes (ask-show.ts).
-    settleAskShows(out, superQueueHead(out));
+    const nowW = Date.now();
+    settleAskShows(out, ownerHead(out, nowW), nowW, laterKeys(out, nowW));
     // A Now line about a job follows that job (pad.ts): every write sees the rows it moved.
     settlePad(out);
     return out;
@@ -1727,7 +1752,7 @@ export const HELD_CLOSE = '</super-while-you-asked>';
 
 /** What the super agent does with the held events (one at a time, nothing silent). A function:
  *  OWNER_VOICE is declared further down. */
-export const heldLastLine = (): string => `These came in while the owner had a question open; they arrive ONLY here, never again as an event turn, so nothing of them reaches him unless you say it. First answer what he just wrote, in its own section under its mark. Then take them ONE AT A TIME, never as one list, each in its own section: every awaited=owner result (tell him, under its line's ref=); each question (it is yours first: answer it with \`dreamcontext super answer\` from the brief and the project, else with your own call when it stays on his machine and can be undone; only what is his by kind goes to him with \`dreamcontext super queue ask\`, one open at a time, the next after he answers); then anything else he must know or decide. A finished job that needs nothing from him: set its row with \`dreamcontext super brief\`, no text. A moved-on line is history: tell him only when it changes what he expects. (${OWNER_VOICE})`;
+export const heldLastLine = (putOff?: number): string => `${putOff ? `The owner put his question off until ${new Date(putOff).toTimeString().slice(0, 5)}: it is still open, it comes back to him then; do not ask it again, in other words either. ` : ''}These came in while the owner had a question open; they arrive ONLY here, never again as an event turn, so nothing of them reaches him unless you say it. First answer what he just wrote, in its own section under its mark. Then take them ONE AT A TIME, never as one list, each in its own section: every awaited=owner result (tell him, under its line's ref=); each question (it is yours first: answer it with \`dreamcontext super answer\` from the brief and the project, else with your own call when it stays on his machine and can be undone; only what is his by kind goes to him with \`dreamcontext super queue ask\`, one open at a time, the next after he answers); then anything else he must know or decide. A finished job that needs nothing from him: set its row with \`dreamcontext super brief\`, no text. A moved-on line is history: tell him only when it changes what he expects. (${OWNER_VOICE})`;
 
 /** One held event as the super agent reads it: the event's own lines while it still stands, or
  *  a moved-on line (the child went on, the question was answered elsewhere, the item closed). */
@@ -1745,13 +1770,20 @@ function heldLines(root: string, vault: string, s: SuperState, now: number): str
   return out;
 }
 
+/** When his own open question comes back from Later (the soonest), or undefined when none is put off. */
+function putOffUntil(s: SuperState, now: number): number | undefined {
+  const later = new Map((s.later ?? []).filter((e) => e.until > now).map((e) => [e.key, e.until]));
+  const ups = s.queue.filter((q) => q.kind === 'ask' && q.state === 'escalated').map((q) => later.get(laterKeyOf(q))).filter((x): x is number => x !== undefined);
+  return ups.length ? Math.min(...ups) : undefined;
+}
+
 /** The held block, or null when nothing is held. Exported for tests. */
 export function heldBlock(contextRoot: string, s: SuperState, now = Date.now()): { text: string; items: string[] } | null {
   const held = s.held ?? [];
   if (!held.length) return null;
   const vault = superVaultName(contextRoot);
   return {
-    text: [`${HELD_OPEN} items=${held.length}>`, ...heldLines(contextRoot, vault, s, now), heldLastLine(), HELD_CLOSE].join('\n'),
+    text: [`${HELD_OPEN} items=${held.length}>`, ...heldLines(contextRoot, vault, s, now), heldLastLine(putOffUntil(s, now)), HELD_CLOSE].join('\n'),
     items: held.map((h) => h.item),
   };
 }
@@ -1812,7 +1844,9 @@ export function superAskStillOpen(sessionId: string, abouts: readonly AgendaAbou
     return `${ASK_CLOSED} items=${closing.map((q) => q.id).join(',')}>This message closed your open question card to him: in your own chat his next words are its answer, as in any chat. If they answer it, go on. If they are about something else, or say he did not understand it, and the decision is still his by kind: answer this message first, in plain words, then ask ONE reworded \`dreamcontext super ask\` card, never the same one.</super-ask-closed>`;
   }
   const answered = asksAnswered(s, abouts);
-  const open = s.queue.filter((q) => q.kind === 'ask' && q.state === 'escalated' && !isMainWork(q.workOrigin) && !answered.includes(q.id));
+  // An ask he put in Later is not "still open" in his face (C13): nothing waits behind it.
+  const later = laterKeys(s);
+  const open = s.queue.filter((q) => q.kind === 'ask' && q.state === 'escalated' && !isMainWork(q.workOrigin) && !answered.includes(q.id) && !later.has(laterKeyOf(q)));
   if (!open.length) return null;
   const waiting = (s.held ?? []).length;
   return `${ASK_STILL_OPEN} items=${open.map((q) => q.id).join(',')} held=${waiting}>This message did not answer your open question card (only a tap or a message written about the card does). Answer this message. If his words answer the card anyway, or he says to drop it, close it with \`dreamcontext super queue done <id>\`${waiting ? ` (${waiting} child question${waiting === 1 ? '' : 's'} wait behind it)` : ''}; otherwise leave it open.</super-ask-still-open>`;
@@ -3934,7 +3968,7 @@ export function nextBatch(state: SuperState, root?: string, now = Date.now()): {
   if (solo.length) return { items: [solo[0]], drop };
   const items: SuperQueueItem[] = [];
   // His own question is open (D1): a child's question waits behind it; every other event goes.
-  const questionOpen = ownerQuestionOpen(state);
+  const questionOpen = ownerQuestionOpen(state, now);
   // One origin per event turn (plan-r10 1): the oldest item's; the others wait for the next turn.
   let origin: SuperWorkOrigin | null = null;
   for (const q of pending) {
@@ -3952,7 +3986,7 @@ export function nextBatch(state: SuperState, root?: string, now = Date.now()): {
 
 /** Why nothing can be delivered right now, or null when something can. `state` (when the caller
  *  has a fresh record) adds the single-question rule. Exported for tests. */
-export function deliveryBlocker(contextRoot: string, now = Date.now(), state?: Pick<SuperState, 'queue'>): string | null {
+export function deliveryBlocker(contextRoot: string, now = Date.now(), state?: Pick<SuperState, 'queue' | 'later' | 'member'>): string | null {
   const key = keyOf(contextRoot);
   const idx = superEntry(key);
   if (!idx.enabled || !idx.session) return 'off';
@@ -3969,7 +4003,7 @@ export function deliveryBlocker(contextRoot: string, now = Date.now(), state?: P
   if (act === 'starting') return 'starting';
   if (act !== 'idle' || !inbox.idle()) return 'busy';
   if (leaseActive(key, now)) return 'owner_typing';
-  if (state && ownerQuestionOpen(state)) return 'owner_question';
+  if (state && ownerQuestionOpen(state, now)) return 'owner_question';
   return null;
 }
 
@@ -5861,7 +5895,8 @@ export async function startSuperInbox(contextRoots: readonly string[], opts: { p
     let s: SuperState;
     try { s = await readSuperState(root, superSanitizeOpts()); } catch { return; }
     noteHead(root, s);
-    seedOwnerHead(s.enabled ? superQueueHead(s) : null);
+    seedOwnerHead(s.enabled ? ownerHead(s) : null);
+    seedLaterTick(root, s);
     if (!s.enabled) return;
     // The app's start shows the agenda (owner 2026-10-22 23:44): back from its pill or Others.
     try { await writeSuper(root, (x) => { if (x.enabled) showAgendaCard(x); }); } catch (err) {

@@ -815,7 +815,7 @@ plain, high-level lines in his words. Keep it true as you work:
   \`super note done <id>\` when it finished or he gave it, \`drop <id>\` when it no longer holds.
   His open questions show there by themselves.
 - Five statuses: \`super note status <id> not-started|in-progress|almost-done|waiting|done\`.
-  The card shows each line's day by itself: never write a date or "today" into a line.
+  Plain, what he gets: no date, "today", file, port, id, tool. A row put off (\`later\`) returns by itself: never re-ask it.
 - His own lines (\`author: owner\`) are his: nothing moves, folds or clears them by itself.
   Change one's status only when it helps him; never drop one. A line he set by hand
   (\`by: owner\`, Almost done included) no longer follows its job.
@@ -831,7 +831,7 @@ plain, high-level lines in his words. Keep it true as you work:
   never do it for him. About another line, your open question stays open; if his words answer
   it anyway, \`dreamcontext super queue done <ask id>\`. Several lines in one message: keep the
   pad right for each (\`note done|drop|add\` per line).
-- Answering a message of his that belongs to a line no flag tied it to (a follow-up, a second
+- His message about a line no flag tied it to (a follow-up, a second
   example, a correction): \`super note link <id> <ref>…\` in that turn, so pressing the line shows it.
 
 ## Arrange the screen yourself

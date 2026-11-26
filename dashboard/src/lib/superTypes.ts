@@ -865,7 +865,15 @@ export interface SuperState {
   owed?: SuperOwed[];
   /** The stage's presentation queue (server types.ts `PresentQueue`). Absent = none. */
   presentQueue?: PresentQueue;
+  /** Rows he put in Later, still in Later by the server clock (server later.ts). Absent = none. */
+  later?: SuperLaterEntry[];
 }
+
+/** One row in Later. MIRRORS `SuperLaterEntry` in src/lib/super/types.ts. */
+export interface SuperLaterEntry { key: string; until: number; at: number }
+
+/** One AI Team job on Today. MIRRORS `TeamTodayRow` in src/lib/super/types.ts. */
+export interface TeamTodayRow { id: string; status: TeamJobStatus; lastLine: string; member: string; brief: string; startedAt: number; endedAt?: number }
 
 /** One presentation on the stage's queue. MIRRORS `PresentItem` in src/lib/super/types.ts. */
 export interface PresentItem { id: string; cards: string[]; layout?: PresentLayout; layoutBy?: 'owner'; ask?: string; at: number }
@@ -1163,6 +1171,8 @@ export interface SuperStateView extends SuperState {
   /** Each AI Team job on the stage (a `team` card): its status and last line, read now from the
    *  member's thread. Absent when no team card is open. */
   teamLive?: Record<string, { status: TeamJobStatus; lastLine: string; sessionId?: string; resumable?: boolean; prevSessionId?: string }>;
+  /** AI Team jobs on the owner's Today (server team.ts `teamTodayRows`). Absent: none. */
+  teamToday?: TeamTodayRow[];
   /** Queue items whose banner the server posted (lib/super/owner-question.ts): the job bar posts
    *  no second one. Absent: none. */
   bannered?: string[];
@@ -1402,6 +1412,8 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     ...(readPresentQueue(v.presentQueue) ? { presentQueue: readPresentQueue(v.presentQueue) } : {}),
     team,
     ...(teamLive ? { teamLive } : {}),
+    ...(readTeamToday(v.teamToday).length ? { teamToday: readTeamToday(v.teamToday) } : {}),
+    ...(readLater(v.later).length ? { later: readLater(v.later) } : {}),
     ...(Array.isArray(v.bannered) ? { bannered: v.bannered.filter((b): b is string => typeof b === 'string') } : {}),
     // The pane is rotating into a fresh session ("New session"): absent or not `true` = false.
     ...(v.rotating === true ? { rotating: true } : {}),
@@ -1411,10 +1423,26 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
   };
 }
 
+/** The pushed Later list: well-formed entries only. */
+export function readLater(raw: unknown): SuperLaterEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((e): e is SuperLaterEntry => isRecord(e) && typeof e.key === 'string' && e.key.length <= 160
+    && typeof e.until === 'number' && Number.isFinite(e.until) && typeof e.at === 'number' && Number.isFinite(e.at))
+    .slice(0, 200).map((e) => ({ key: e.key, until: e.until, at: e.at }));
+}
+
+/** The pushed Today rows of AI Team jobs: well-formed rows only. */
+export function readTeamToday(raw: unknown): TeamTodayRow[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((r): r is TeamTodayRow => isRecord(r) && typeof r.id === 'string' && oneOf(TEAM_JOB_STATUSES, r.status)
+    && typeof r.lastLine === 'string' && typeof r.member === 'string' && typeof r.brief === 'string' && typeof r.startedAt === 'number')
+    .slice(0, 60).map((r) => ({ id: r.id, status: r.status, lastLine: r.lastLine, member: r.member, brief: r.brief, startedAt: r.startedAt, ...(typeof r.endedAt === 'number' ? { endedAt: r.endedAt } : {}) }));
+}
+
 // ─── The phone's agenda digest (src/lib/super/phone-mirror.ts `superDigest`) ───────────
 
 /** Mirrors `SUPER_DIGEST_FIELDS` in src/lib/super/phone-mirror.ts (super-types-mirror test). */
-export const SUPER_DIGEST_FIELDS = ['pad', 'waiting', 'ownerBatches', 'mainBatches', 'names', 'owed', 'key'] as const;
+export const SUPER_DIGEST_FIELDS = ['pad', 'waiting', 'ownerBatches', 'mainBatches', 'names', 'owed', 'later', 'key'] as const;
 
 /** What a phone mirror is told of the Super Agent's agenda (a `super_digest` frame): enough to
  *  draw the desktop's `SuperAgenda` and fold the event turns, never the record. */
@@ -1443,6 +1471,9 @@ export interface SuperDigestWire {
   names: Record<string, string>;
   /** The open debts (server owed.ts), read only. Absent in a digest from an older server. */
   owed?: SuperOwed[];
+  /** Rows in Later now (keys and when they return): the phone leaves those pad lines out of
+   *  Waiting. Absent in a digest from an older server. */
+  later?: Array<{ key: string; until: number }>;
   key: string;
 }
 
@@ -1497,6 +1528,7 @@ export function readSuperDigest(v: unknown): SuperDigestWire | null {
     ownerBatches, mainBatches, names,
     // Checked and capped; only open ones travel (the phone draws and never drops them).
     ...(Array.isArray(v.owed) ? { owed: readOwed(v.owed, 40).filter((d) => d.closed === undefined) } : {}),
+    ...(Array.isArray(v.later) ? { later: v.later.filter((e): e is { key: string; until: number } => isRecord(e) && typeof e.key === 'string' && e.key.length <= 160 && typeof e.until === 'number').slice(0, 200).map((e) => ({ key: e.key, until: e.until })) } : {}),
     key: v.key,
   };
 }

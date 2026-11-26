@@ -5,7 +5,7 @@ import { readAutomationCache } from '../automations/store.js';
 import { plainPostText, readThread } from '../automations/threads.js';
 import type { AutomationQuestion, ThreadEntry } from '../automations/types.js';
 import { wrapUntrusted } from '../assistant/autonomy.js';
-import { MAX_CONTAINERS, MAX_FLOAT, MAX_READ_BYTES, MAX_TEAM_JOBS, floatCount, trimTeamJobs, type SuperQueueItem, type SuperState, type SuperTeamJob, type TeamJobConclusion, type TeamJobEvent, type TeamJobStatus } from './types.js';
+import { MAX_CONTAINERS, MAX_FLOAT, MAX_READ_BYTES, MAX_TEAM_JOBS, floatCount, trimTeamJobs, type SuperQueueItem, type SuperState, type SuperTeamJob, type TeamJobConclusion, type TeamJobEvent, type TeamJobStatus, type TeamTodayRow } from './types.js';
 import { runChatSession } from '../automations/run-chat.js';
 import { superJobReader, type SuperJobReader } from '../automations/super-quiet.js';
 import { ratingExists } from '../agents/scorecard.js';
@@ -265,6 +265,58 @@ export function teamLiveRows(contextRoot: string, s: Pick<SuperState, 'team' | '
       // nor one the owner can still continue.
       if ((status === 'done' || status === 'failed') && !next && !teamJobOwed(j) && !teamJobTrailing(j) && (j.jobKind === 'run' || j.outcome)) finished.set(keyOf(j.id), row);
     } catch { /* a card with no status reads as its job only */ }
+  }
+  return out;
+}
+
+/** A finished job's Today row never changes: its own cache (never `finished`, which drops jobs
+ *  with no stage card). Keyed by vault and job; pruned to the jobs read on each call. */
+const finishedToday = new Map<string, { status: TeamJobStatus; lastLine: string }>();
+
+/** The local day's start (ms) of `now`. */
+function dayStart(now: number): number {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/**
+ * The owner window's Today rows for AI Team jobs (task bekleyen-sonra C8): the newest job of each
+ * conversation (a chain's follow-up stands for its root). `running`, `queued` or `asking` with the
+ * job still open is a Working row; `done` or `failed` is a Done today row only when it ended
+ * today (`endedAt ?? toldEndAt`), else not drawn, so a job whose `open` stayed set after its end
+ * was noted while the Super was off never sits in Working.
+ */
+export function teamTodayRows(contextRoot: string, s: Pick<SuperState, 'team'>, now = Date.now()): TeamTodayRow[] {
+  const keyOf = (id: string) => `${contextRoot}\u0000${id}`;
+  const seenChain = new Set<string>();
+  const picked: SuperTeamJob[] = [];
+  for (const j of s.team) {
+    const chain = j.followUpOf ?? j.id;
+    if (seenChain.has(chain)) continue;
+    seenChain.add(chain);
+    picked.push(j);
+  }
+  const keep = new Set(picked.map((j) => keyOf(j.id)));
+  for (const k of finishedToday.keys()) if (k.startsWith(`${contextRoot}\u0000`) && !keep.has(k)) finishedToday.delete(k);
+  const today = dayStart(now);
+  const out: TeamTodayRow[] = [];
+  for (const j of picked) {
+    const ended = j.endedAt ?? j.toldEndAt;
+    // An ending before today is never drawn: skip the read entirely.
+    if (ended !== undefined && ended < today && !j.open) continue;
+    let read = finishedToday.get(keyOf(j.id));
+    if (!read) {
+      try { read = teamJobStatus(contextRoot, j, liveSource ? liveSource(contextRoot, j) : null); } catch { continue; }
+      if ((read.status === 'done' || read.status === 'failed') && !teamJobOwed(j) && (j.jobKind === 'run' || j.outcome)) finishedToday.set(keyOf(j.id), read);
+    }
+    const base = { id: j.id, member: j.member, brief: j.brief, startedAt: j.startedAt, lastLine: read.lastLine };
+    if (read.status === 'done' || read.status === 'failed') {
+      if (ended === undefined || ended < today || ended > now + 60_000) continue;
+      out.push({ ...base, status: read.status, endedAt: ended });
+    } else if (j.open === true) {
+      out.push({ ...base, status: read.status });
+    }
   }
   return out;
 }
