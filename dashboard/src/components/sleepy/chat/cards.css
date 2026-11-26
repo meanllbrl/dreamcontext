@@ -807,6 +807,9 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-surveycard-desc > * { margin: 0; }
 .chat-surveycard-desc > * + * { margin-top: 8px; }
 .chat-surveycard-desc ul, .chat-surveycard-desc ol { padding-left: 20px; }
+.chat-surveycard-desc ul { list-style: disc outside; }
+.chat-surveycard-desc ol { list-style: decimal outside; }
+.chat-surveycard-desc li::marker { color: var(--color-text-tertiary); }
 .chat-surveycard-desc li { margin: 2px 0; }
 .chat-surveycard-desc li > p { margin: 0; }
 .chat-surveycard-desc strong, .chat-surveycard-desc b { color: var(--color-text); font-weight: 600; }

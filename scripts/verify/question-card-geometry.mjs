@@ -279,6 +279,7 @@ try {
       first: el.firstElementChild?.tagName ?? '',
       firstText: el.firstElementChild?.textContent ?? '',
       lis: el.querySelectorAll(':scope > ul > li').length,
+      marker: getComputedStyle(el.querySelector('li') ?? el).listStyleType,
       last: el.lastElementChild?.tagName ?? '',
       folded: el.hasAttribute('data-folded'),
       h: el.getBoundingClientRect().height,
@@ -287,7 +288,7 @@ try {
       code: !!el.querySelector('code'),
       strong: !!el.querySelector('strong'),
     }));
-    ok(`${id}: a sentence, then a real 6-item list, then a closing paragraph`, d.first === 'P' && d.firstText.startsWith('Sorun:') && d.lis === 6 && d.last === 'P' && d.code && d.strong, JSON.stringify(d));
+    ok(`${id}: a sentence, then a real 6-item list, then a closing paragraph`, d.first === 'P' && d.firstText.startsWith('Sorun:') && d.lis === 6 && d.marker === "disc" && d.last === "P" && d.code && d.strong, JSON.stringify(d));
     ok(`${id}: folded to three lines`, d.folded && d.h <= d.line * 3 + 1 && d.full > d.h, JSON.stringify(d));
     const more = w.locator('.chat-surveycard-descmore');
     ok(`${id}: a Show more button`, (await more.count()) === 1 && (await more.innerText()).trim().length > 0);
