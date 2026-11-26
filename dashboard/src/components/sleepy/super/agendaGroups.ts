@@ -104,7 +104,7 @@ export function holdOrder(entries: readonly AgendaEntry[], held: readonly string
 
 export interface TodayInput {
   /** The notepad's rows (superNotepad): questions and today's live lines. */
-  notepad: { waiting: AgendaRow[]; now: AgendaRow[]; done: AgendaRow[] };
+  notepad: { waiting: AgendaRow[]; now: AgendaRow[]; done: AgendaRow[]; unconfirmed?: AgendaRow[] };
   unanswered: AgendaRow[];
   pad: readonly SuperPadItem[];
   /** The route's Done lines for today (agenda-day), once fetched. */
@@ -139,6 +139,11 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
     const born = localDay(r.bornAt ?? r.at);
     const group: AgendaGroup = born < today ? 'earlier' : r.author === 'owner' ? 'mine' : r.section === 'waiting' ? 'waiting' : 'super';
     out[group].push({ key: r.key, kind: 'line', group, at: time(r), row: r, live: true, ...(group === 'earlier' ? { fromDay: born } : {}) });
+  }
+  // The Super's Waiting lines from an earlier day not confirmed today wait on nobody (owner 26
+  // Nov: "neden waiting on you 13 tane şey var"): listed under earlier days, never in Waiting on you.
+  for (const r of input.notepad.unconfirmed ?? []) {
+    out.earlier.push({ key: r.key, kind: 'line', group: 'earlier', at: time(r), row: r, live: true, fromDay: localDay(r.bornAt ?? r.at) });
   }
   for (const a of input.approvals ?? []) out.waiting.push({ key: a.key, kind: 'approval', group: 'waiting', at: null, approval: a, live: false });
   for (const r of input.recallRows ?? []) out.waiting.push({ key: r.id, kind: 'recall', group: 'waiting', at: inboxAt(r), inbox: r, live: false });

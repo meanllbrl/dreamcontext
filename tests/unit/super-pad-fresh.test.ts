@@ -18,10 +18,11 @@ import { readSuperState, resetSuperIndex, SUPER_STATE_REL } from '../../src/lib/
 import { _resetSuperInbox, superBatchText, superEventText, writeSuper } from '../../src/lib/super/inbox.js';
 import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
-import { markPadTold, padDayStart, padNotice, padRolledOff, padStale, settlePad } from '../../src/lib/super/pad.js';
+import { markPadTold, padAwaitsOwner, padDayStart, padNotice, padRolledOff, padStale, padUnconfirmed, settlePad } from '../../src/lib/super/pad.js';
+import { agendaPinHtml } from '../../src/server/telegram/sade.js';
 import { PAD_STALE_MS, emptySuperState, type SuperChild, type SuperPadItem, type SuperState } from '../../src/lib/super/types.js';
 import { SUPER_OWNER_HANDLERS, SUPER_VERB_HANDLERS, type SuperCaller } from '../../src/server/routes/super.js';
-import { superNotepad } from '../../dashboard/src/components/sleepy/super/superHandover.js';
+import { agendaWaitingCount, superNotepad } from '../../dashboard/src/components/sleepy/super/superHandover.js';
 
 const SESSION = 'sess-pad';
 const KID = 'kid-1';
@@ -181,26 +182,61 @@ describe('a new day keeps the agenda current', () => {
     expect(settlePad(s, TODAY)).toBe(false);
   });
 
-  it('a Waiting line with no job left from an earlier day is stale; today\'s and a linked one are not', () => {
-    expect(padStale(line({ section: 'waiting', at: YESTERDAY }), TODAY)).toBe(true);
-    expect(padStale(line({ section: 'waiting', at: TODAY - PAD_STALE_MS - 1 }), TODAY)).toBe(false);
-    expect(padStale(line({ section: 'waiting', at: YESTERDAY, for: KID }), TODAY)).toBe(false);
-    // Just before midnight is not a day old: it still needs PAD_STALE_MS.
-    expect(padStale(line({ section: 'waiting', at: padDayStart(TODAY) - 1000 }), padDayStart(TODAY) + 1000)).toBe(false);
-    const told = padNotice(state({ pad: [line({ id: 'n7', section: 'waiting', at: YESTERDAY, text: 'Restart the app' })] }), TODAY);
-    expect(told.ids).toEqual(['n7']);
-    expect(told.lines.join('\n')).toContain('note=n7 has stood in Waiting unchanged');
+  it('a Super Waiting line from an earlier day is unconfirmed from the day\'s start, a linked one too; today\'s and his own are not', () => {
+    expect(padUnconfirmed(line({ section: 'waiting', at: YESTERDAY }), TODAY)).toBe(true);
+    expect(padUnconfirmed(line({ section: 'waiting', at: YESTERDAY, for: KID }), TODAY)).toBe(true);
+    // Just before midnight is already an earlier day: no PAD_STALE_MS wait for a Waiting line.
+    expect(padUnconfirmed(line({ section: 'waiting', at: padDayStart(TODAY) - 1000 }), padDayStart(TODAY) + 1000)).toBe(true);
+    expect(padUnconfirmed(line({ section: 'waiting', at: TODAY - PAD_STALE_MS - 1 }), TODAY)).toBe(false);
+    expect(padUnconfirmed(line({ section: 'waiting', at: YESTERDAY, author: 'owner' }), TODAY)).toBe(false);
+    expect(padUnconfirmed(line({ section: 'now', at: YESTERDAY }), TODAY)).toBe(false);
+    expect(padStale(line({ section: 'waiting', at: YESTERDAY, for: KID }), TODAY)).toBe(true);
+    expect(padStale(line({ section: 'waiting', at: YESTERDAY, author: 'owner' }), TODAY)).toBe(false);
   });
 
-  it('the card hides an earlier day\'s Done line and flags a day-old Waiting line, like the server', () => {
+  it('padAwaitsOwner: only his own Waiting lines and the Super\'s of today wait on him', () => {
+    expect(padAwaitsOwner(line({ section: 'waiting', at: TODAY - 1000 }), TODAY)).toBe(true);
+    expect(padAwaitsOwner(line({ section: 'waiting', at: YESTERDAY, author: 'owner' }), TODAY)).toBe(true);
+    expect(padAwaitsOwner(line({ section: 'waiting', at: YESTERDAY }), TODAY)).toBe(false);
+    expect(padAwaitsOwner(line({ section: 'now', at: TODAY - 1000 }), TODAY)).toBe(false);
+  });
+
+  it('an unconfirmed Waiting line is asked about once a DAY: told today stays quiet, told yesterday is asked again', () => {
+    const ask = (toldAt?: number) => padNotice(state({ pad: [line({ id: 'n7', section: 'waiting', at: YESTERDAY - 60_000, text: 'Restart the app', ...(toldAt ? { toldAt } : {}) })] }), TODAY);
+    const first = ask();
+    expect(first.ids).toEqual(['n7']);
+    expect(first.lines.join('\n')).toContain('note=n7 has stood in Waiting since an earlier day');
+    expect(first.lines.join('\n')).toContain('try it later / once installed');
+    expect(ask(padDayStart(TODAY) + 1000).ids).toEqual([]);
+    expect(ask(YESTERDAY).ids).toEqual(['n7']);
+    // markPadTold stamps it today: the same day's next batch is quiet.
+    const s = state({ pad: [line({ id: 'n7', section: 'waiting', at: YESTERDAY })] });
+    markPadTold(s, ['n7'], TODAY);
+    expect(padNotice(s, TODAY + 60_000).ids).toEqual([]);
+    expect(padNotice(s, TODAY + 24 * 3600_000).ids).toEqual(['n7']);
+    // His own line is never asked about.
+    expect(padNotice(state({ pad: [line({ id: 'n8', section: 'waiting', at: YESTERDAY, author: 'owner' })] }), TODAY).ids).toEqual([]);
+  });
+
+  it('the card hides an earlier day\'s Done line and moves an unconfirmed Waiting line out of Waiting on you, like the server', () => {
     const rows = superNotepad({ queue: [], pad: [
       line({ id: 'n1', section: 'done', at: YESTERDAY }),
       line({ id: 'n2', section: 'done', at: TODAY - 1000 }),
       line({ id: 'n3', section: 'done', by: 'owner', at: YESTERDAY }),
       line({ id: 'n4', section: 'waiting', at: YESTERDAY }),
+      line({ id: 'n5', section: 'waiting', at: TODAY - 1000 }),
+      line({ id: 'n6', section: 'waiting', at: YESTERDAY, author: 'owner' }),
     ] }, look, TODAY);
     expect(rows.done.map((r) => r.note)).toEqual(['n2']);
-    expect(rows.waiting.map((r) => [r.note, !!r.stale])).toEqual([['n4', true]]);
+    expect(rows.waiting.map((r) => [r.note, !!r.stale])).toEqual([['n5', false], ['n6', false]]);
+    expect(rows.unconfirmed.map((r) => [r.note, r.section, !!r.stale])).toEqual([['n4', 'waiting', true]]);
+    expect(agendaWaitingCount({ queue: [], pad: [line({ id: 'n4', section: 'waiting', at: YESTERDAY }), line({ id: 'n5', section: 'waiting', at: TODAY - 1000 })] }, look, TODAY)).toBe(1);
+  });
+
+  it('Telegram counts by the same rule: the pin and the agenda drop an unconfirmed Waiting line', () => {
+    const pin = agendaPinHtml([line({ id: 'n4', section: 'waiting', at: YESTERDAY, text: 'Try the old DMG' }), line({ id: 'n5', section: 'waiting', at: TODAY - 1000, text: 'Pick a paywall' })], TODAY)!;
+    expect(pin).toContain('Pick a paywall');
+    expect(pin).not.toContain('Try the old DMG');
   });
 
   it('a recap and a handover turn carry the agenda check; a fresh turn does not', () => {

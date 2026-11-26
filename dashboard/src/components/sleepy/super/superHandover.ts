@@ -829,10 +829,13 @@ function isQuestionOpen(state: Pick<SuperState, 'queue'>): boolean {
  * (`state.pad`, written with `super note`), never a mirror of its children: Now and Done are only
  * its own lines. Waiting on you adds, before its own lines, every question that is open with the
  * owner right now (`needsOwner`, head first; the questions held behind an open one, "queued"),
- * so nothing he must answer is missing from it. Done: newest first.
+ * so nothing he must answer is missing from it. Done: newest first. `unconfirmed`: the Super's
+ * Waiting lines from an earlier day it has not kept again today (pad.ts `padUnconfirmed`): they
+ * wait on nobody, so no count reads them; the view lists them folded, under earlier days.
  */
-export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperState['pad'] }, look: JobLook, now = Date.now()): Record<AgendaSection, AgendaRow[]> {
-  const out: Record<AgendaSection, AgendaRow[]> = { waiting: [], now: [], done: [] };
+export type SuperNotepad = Record<AgendaSection, AgendaRow[]> & { unconfirmed: AgendaRow[] };
+export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperState['pad'] }, look: JobLook, now = Date.now()): SuperNotepad {
+  const out: SuperNotepad = { waiting: [], now: [], done: [], unconfirmed: [] };
   const head = queueHead(state);
   const owner = state.queue.filter(needsOwner).sort((a, b) => (a.id === head?.id ? -1 : b.id === head?.id ? 1 : a.createdAt - b.createdAt));
   const chipOf = (k: QueueKind): AgendaChip => (k === 'permission' ? 'permission' : k === 'ask' ? 'ask' : k === 'owner' ? 'needsYou' : 'question');
@@ -884,9 +887,10 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
   const dayStart = day.getTime();
   for (const p of state.pad ?? []) {
     if (p.section === 'done' && p.at < dayStart) continue;
-    const stale = p.author !== 'owner' && (!p.for || p.by === 'owner') && now - p.at >= PAD_STALE_MS
-      && (p.section === 'now' || (p.section === 'waiting' && p.at < dayStart));
-    out[p.section].push({
+    // Mirrors padUnconfirmed: the Super's Waiting line from an earlier day, not kept again today.
+    const unconfirmed = p.author !== 'owner' && p.section === 'waiting' && p.at < dayStart;
+    const stale = unconfirmed || (p.author !== 'owner' && (!p.for || p.by === 'owner') && now - p.at >= PAD_STALE_MS && p.section === 'now');
+    (unconfirmed ? out.unconfirmed : out[p.section]).push({
       key: `n:${p.id}`, section: p.section, text: p.text, note: p.id, at: p.at, status: padStatusOf(p),
       ...(p.author === 'owner' ? { author: 'owner' as const } : {}),
       ...(typeof p.bornAt === 'number' ? { bornAt: p.bornAt } : {}),

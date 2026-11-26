@@ -17,6 +17,7 @@
  *    "yazıyla" ends it (`asksForText`).
  */
 import type { SuperPadItem } from '../../lib/super/types.js';
+import { padAwaitsOwner } from '../../lib/super/pad.js';
 import { escapeHtml, markdownFileLinks, markdownImages, redactSecrets, splitReplySections, telegramHtmlToPlain, markdownToTelegramHtml } from '../../lib/telegram/format.js';
 import { voiceAnswer, type VoiceBlock } from '../../lib/telegram/voice-block.js';
 
@@ -196,7 +197,7 @@ function clipLine(text: string, max: number): string {
 export function agendaPinHtml(pad: readonly SuperPadItem[] | undefined, nowMs: number): string | null {
   const items = (pad ?? []).filter((p) => p.text.trim());
   const now = items.filter((p) => p.section === 'now');
-  const waiting = items.filter((p) => p.section === 'waiting');
+  const waiting = items.filter((p) => padAwaitsOwner(p, nowMs));
   const done = items.filter((p) => p.section === 'done' && nowMs - (p.at ?? 0) <= PIN_DONE_MS).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   if (!now.length && !waiting.length && !done.length) return null;
   const head = '📌 <b>Gündem</b>';

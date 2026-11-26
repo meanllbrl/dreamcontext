@@ -794,6 +794,8 @@ plain, high-level lines in his words. Keep it true as you work:
   itself when that job ends), \`add waiting "<what you need from him>"\`;
   \`super note done <id>\` when it finished or he gave it, \`drop <id>\` when it no longer holds.
   His open questions show there by themselves.
+- Waiting is only what blocks a job until he acts; a "try it once installed" note goes in the
+  build's hand-off, never the pad. Yours stop counting at midnight until \`note keep <id>\`.
 - Five statuses: \`super note status <id> not-started|in-progress|almost-done|waiting|done\`.
   The card shows each line's day by itself: never write a date or "today" into a line.
 - His own lines (\`author: owner\`) are his: nothing moves, folds or clears them by itself.

@@ -7,9 +7,13 @@
  *   server's to move: Done once the job is done, ended or gone (`by: 'auto'`, `why`), back to
  *   Now when the job works again. A line the owner moved by hand (`by: 'owner'`) is never moved
  *   by the server again; a line the super moved itself (`note done`) is its own.
- * - A Now line with NO job behind it that has not changed for PAD_STALE_MS is stale, and so is
- *   such a Waiting line left from an earlier day: the card folds it (nothing is deleted, the owner
- *   closes it there), `super state` flags it and the super is told ONCE to keep or close it.
+ * - A Now line with NO job behind it that has not changed for PAD_STALE_MS is stale: the card
+ *   folds it (nothing is deleted, the owner closes it there), `super state` flags it and the super
+ *   is told ONCE to keep or close it.
+ * - A Waiting line of the Super's from an earlier day is UNCONFIRMED (owner 2026-11-26: "madem
+ *   benden beklenen bir şey yok neden waiting on you 13 tane şey var"): it is not counted as
+ *   waiting on him anywhere (`padAwaitsOwner`) until the Super confirms it today (`note keep`),
+ *   and the super is asked about it once every new day, never once for good.
  * - A line about a job replaces its unlinked twin; an answered question closes the Waiting line
  *   about it (`padAbout`).
  * - A new day: a Done line from before today drops off by itself (owner 2026-10-28: yesterday's
@@ -97,14 +101,29 @@ export function padDayStart(now: number): number {
   return d.getTime();
 }
 
+/** A Waiting line of the Super's not confirmed today: written, moved or kept (`note keep`) on an
+ *  earlier day. What he was to do yesterday has often been done or replaced, so it waits on him
+ *  only once the Super keeps it again today. His own lines are never this. */
+export function padUnconfirmed(p: Pick<SuperPadItem, 'section' | 'at' | 'author'>, now: number): boolean {
+  return !ownerLine(p) && p.section === 'waiting' && p.at < padDayStart(now);
+}
+
+/** Does this line wait on the owner right now? A Waiting line, his own or one the Super wrote or
+ *  confirmed today. The ONE rule every count of "waiting on you" reads (the card, the phone,
+ *  Telegram); mirrored in dashboard superHandover.ts `superNotepad`. */
+export function padAwaitsOwner(p: Pick<SuperPadItem, 'section' | 'at' | 'author'>, now: number): boolean {
+  return p.section === 'waiting' && !padUnconfirmed(p, now);
+}
+
 /** A line nobody has touched for PAD_STALE_MS and no job keeps true (one with no job, or one the
- *  owner put back by hand: the server no longer moves it, so only this flag can): a Now line, or
- *  a Waiting line left from an earlier day (what he was to do yesterday has often been done). */
+ *  owner put back by hand: the server no longer moves it, so only this flag can): a Now line. An
+ *  unconfirmed Waiting line (`padUnconfirmed`) is stale from the day's start, job or not. */
 export function padStale(p: SuperPadItem, now: number): boolean {
+  if (padUnconfirmed(p, now)) return true;
   if (ownerLine(p)) return false;
   if (p.for && p.by !== 'owner') return false;
   if (now - p.at < PAD_STALE_MS) return false;
-  return p.section === 'now' || (p.section === 'waiting' && p.at < padDayStart(now));
+  return p.section === 'now';
 }
 
 /** A Done line from an earlier day that the server drops: its day is over. His own lines and his
@@ -147,17 +166,22 @@ export function settlePad(s: SuperState, now = Date.now()): boolean {
 }
 
 /** What the super must hear about its pad in the next event batch: each auto move and each stale
- *  line not yet told. Once: a stale line it left alone rests folded on the card. Empty = nothing. */
+ *  line not yet told. Once: a stale line it left alone rests folded on the card. An unconfirmed
+ *  Waiting line is asked about once per DAY: each new day it must be confirmed again to count.
+ *  Empty = nothing. */
 export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now()): { lines: string[]; ids: string[] } {
   const lines: string[] = [];
   const ids: string[] = [];
   for (const p of s.pad ?? []) {
     if (ownerLine(p)) continue;
-    const told = p.toldAt !== undefined && p.toldAt >= p.at;
+    const told = p.toldAt !== undefined && p.toldAt >= p.at && (!padUnconfirmed(p, now) || p.toldAt >= padDayStart(now));
     if (p.by === 'auto' && p.section === 'done' && !told) {
       lines.push(p.why === 'answered'
         ? `- note=${p.id} moved Waiting -> Done by itself: he answered the question it is about. Line: "${p.text}"`
         : `- note=${p.id} moved Now -> Done by itself: its job (child=${p.for}) is ${p.why}. Line: "${p.text}"`);
+      ids.push(p.id);
+    } else if (padUnconfirmed(p, now) && !told) {
+      lines.push(`- note=${p.id} has stood in Waiting since an earlier day and no longer counts as waiting on him until you confirm it today. Line: "${p.text}"`);
       ids.push(p.id);
     } else if (padStale(p, now) && !told) {
       lines.push(`- note=${p.id} has stood in ${p.section === 'now' ? 'Now' : 'Waiting'} unchanged for ${Math.floor((now - p.at) / 60_000)} min and nothing moves it by itself. Line: "${p.text}"`);
@@ -169,7 +193,7 @@ export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now()): { lines
     lines: [
       '[agenda] The owner reads these lines on his agenda card:',
       ...lines,
-      'For each: a line moved to Done whose work really goes on → `dreamcontext super note drop <id>`, then write it again without a job, `super note add now "<line>"`; a stale line that still holds → `dreamcontext super note keep <id>` (a line that says "today" or "tomorrow" from an earlier day: drop it and write it again with the day or date); one that is over or that he did → `super note done <id>` (or `drop <id>`). No text to the owner for this.',
+      'For each: a line moved to Done whose work really goes on → `dreamcontext super note drop <id>`, then write it again without a job, `super note add now "<line>"`; a stale line that still holds → `dreamcontext super note keep <id>` (a line that says "today" or "tomorrow" from an earlier day: drop it and write it again with the day or date); a Waiting line: keep it only if he must do it NOW and work stops until he does; a "try it later / once installed" note is no Waiting line (`drop <id>`, it goes into the message that hands him that build); one that is over or that he did → `super note done <id>` (or `drop <id>`). No text to the owner for this.',
     ],
     ids,
   };

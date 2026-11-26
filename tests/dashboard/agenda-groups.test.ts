@@ -79,6 +79,21 @@ describe('groups by who acts next (criterion 3)', () => {
     expect(g.waiting.map((e) => e.kind)).toEqual(['question', 'line', 'owed', 'task', 'recall', 'approval', 'sync']);
   });
 
+  it('an earlier day\'s Super Waiting line not confirmed today is never in Waiting on you nor its count (owner 26 Nov)', () => {
+    const stalePad: SuperPadItem[] = [
+      { id: 'n1', section: 'waiting', text: 'Try the 0.41.24 DMG', at: at(11, 0, 13), bornAt: at(11, 0, 13) },
+      { id: 'n2', section: 'waiting', text: 'His own reminder', at: at(11, 0, 13), bornAt: at(11, 0, 13), author: 'owner' },
+    ];
+    const state = { queue: [], pad: stalePad, owed: [] } as never;
+    const notepad = superNotepad(state, look, NOW);
+    expect(notepad.unconfirmed.map((r) => r.note)).toEqual(['n1']);
+    const g = G.todayGroups({ notepad, unanswered: [], pad: stalePad, now: NOW });
+    expect(keys(g.waiting)).toEqual([]);
+    expect(keys(g.earlier)).toContain('n:n1');
+    expect(g.earlier.find((e) => e.key === 'n:n1')?.fromDay).toBe('2026-11-13');
+    expect(G.agendaProgress(g).waiting).toBe(0);
+  });
+
   it('a status change (stage only included) moves a line up', () => {
     const moved = pad.map((p) => (p.id === 'n2' ? { ...p, stage: undefined, at: at(14, 50) } : p));
     const state = { queue, pad: moved, owed } as never;
