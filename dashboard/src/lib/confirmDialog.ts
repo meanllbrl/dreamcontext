@@ -29,6 +29,8 @@
  * sixteen call sites change.
  */
 
+import { trapTab } from '../components/aiteam/focusTrap';
+
 export interface WebviewConfirmOptions {
   title: string;
   body?: string;
@@ -74,8 +76,7 @@ function styleButton(btn: HTMLButtonElement, kind: 'confirm' | 'cancel', destruc
  * Fails CLOSED like the native sheet it stands in for: Escape, the Cancel
  * button and a click on the backdrop all resolve `false`, so a dismissal is
  * never mistaken for consent. The confirm button holds focus, which makes
- * Enter confirm and Tab cycle between the two buttons without any focus-trap
- * machinery.
+ * Enter confirm; Tab cycles between the two buttons and never leaves the card.
  */
 export function showWebviewConfirm(opts: WebviewConfirmOptions): Promise<boolean> {
   const { title, body, confirmLabel = 'OK', cancelLabel = 'Cancel', destructive = false } = opts;
@@ -182,6 +183,8 @@ export function showWebviewConfirm(opts: WebviewConfirmOptions): Promise<boolean
     overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(false); });
     overlay.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.stopPropagation(); close(false); }
+      // A modal owns the keyboard: Tab cycles its two buttons, never the page under it.
+      else if (e.key === 'Tab') trapTab(e, card);
     });
 
     document.body.appendChild(overlay);

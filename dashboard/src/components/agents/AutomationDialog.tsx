@@ -25,6 +25,7 @@ import {
   slotFromRow,
   slotsFromRows,
   timeFromDescription,
+  withCadence,
   type SlotCadence,
   type SlotRow,
 } from '../../lib/agentDraft';
@@ -93,7 +94,7 @@ export function SlotRowEditor({
         <select
           className="agent-select agent-cadence"
           value={row.cadence}
-          onChange={(e) => set({ cadence: e.target.value as SlotCadence })}
+          onChange={(e) => onChange(withCadence(row, e.target.value as SlotCadence, new Date()))}
           aria-label={`How time ${n} repeats`}
         >
           {CADENCES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}

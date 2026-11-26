@@ -5,7 +5,7 @@ import { useCanMakeGlobal } from './canMakeGlobal';
 import { identityErrorKey } from '../agents/identityFields';
 import { TEAM_STARTERS, type TeamStarter } from './NewTeammate';
 import type { DraftFields, DraftTarget } from './teamDrafts';
-import { agoWords } from './teamWindowModel';
+import { agoWords, newMemberScope } from './teamWindowModel';
 import { useDraftFailed, useEdit, useSectionForm } from './member/windowEdit';
 
 export const NEW_TARGET: DraftTarget = { slug: 'new', section: 'new' };
@@ -51,7 +51,7 @@ export function NewMemberPage({ global, whiteboard, onCancel, onCreated, onClose
 
   if (!open || !values) return <div className="tw-tr"><p className="tw-note tw-pad">{t('agents.page.loading')}</p></div>;
   const set = (patch: DraftFields) => { if (!edit.type(NEW_TARGET, { ...values, ...patch })) setLocked(true); };
-  const scope = canChoose && values.scope === 'global' ? 'global' : 'project';
+  const { scope, narrowed } = newMemberScope(values.scope, canChoose);
   const start = String(values.start ?? 'blank') as TeamStarter;
   const title = String(values.title ?? '');
   const instructions = String(values.prompt ?? '');
@@ -97,6 +97,7 @@ export function NewMemberPage({ global, whiteboard, onCancel, onCreated, onClose
               {t('aiteam.window.keptLine').replace('{section}', t('aiteam.window.sectionName.new')).replace('{ago}', agoWords(kept.at, Date.now(), t))}
             </p>
           )}
+          {narrowed && <p className="tw-banner" role="status" data-scope-narrowed>{t('aiteam.window.newNarrowed')}</p>}
           <section className="tw-sect">
             <div className="tw-sh"><h3 className="tw-h">{t('aiteam.new.startFrom')}</h3></div>
             <div className="tw-tpl" role="group" aria-label={t('aiteam.new.startFrom')}>

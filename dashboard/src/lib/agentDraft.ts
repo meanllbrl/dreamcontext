@@ -11,7 +11,7 @@
 
 import type { Weekday } from '../hooks/useAutomations';
 import type { ScheduleSlot } from '../../../src/lib/automations/types.js';
-import { parseSlot } from '../../../src/lib/automations/schedule.js';
+import { formatSlot, parseSlot } from '../../../src/lib/automations/schedule.js';
 
 /** How long a primed Delete stays primed, in ms. The
  *  `inline-two-click-confirm` pattern's own figure — long enough to be a
@@ -129,13 +129,25 @@ export function newSlotRow(today: Date, over: Partial<SlotRow> = {}): SlotRow {
 
 const ALL_DAYS: Weekday[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
-/** A saved slot → an editable row. */
+/** A saved slot → an editable row. A read never invents a date: the first-week date is the
+ *  saved one (empty when none was saved), so the same routine reads the same rows on any day.
+ *  `today` only seeds the editor's other defaults. */
 export function slotRowFromSlot(slot: ScheduleSlot, today: Date): SlotRow {
+  return { ...slotRowFromSlotRaw(slot, today), anchor: slot.kind === 'weekly' ? slot.anchor ?? '' : '' };
+}
+
+/** A row switched to another cadence: one switched to "every N weeks" with no date yet starts
+ *  from the day he switched it (never the day the page was read). */
+export function withCadence(row: SlotRow, cadence: SlotCadence, today: Date): SlotRow {
+  return { ...row, cadence, ...(cadence === 'weeks' && !row.anchor ? { anchor: todayString(today) } : {}) };
+}
+
+function slotRowFromSlotRaw(slot: ScheduleSlot, today: Date): SlotRow {
   switch (slot.kind) {
     case 'weekly': {
       const days = slot.days === 'daily' ? [...ALL_DAYS] : [...slot.days];
       return slot.everyWeeks && slot.everyWeeks > 1
-        ? newSlotRow(today, { cadence: 'weeks', days, at: slot.at, everyWeeks: slot.everyWeeks, anchor: slot.anchor ?? todayString(today) })
+        ? newSlotRow(today, { cadence: 'weeks', days, at: slot.at, everyWeeks: slot.everyWeeks, anchor: slot.anchor ?? '' })
         : newSlotRow(today, { cadence: 'weekly', days, at: slot.at });
     }
     case 'monthdays':
@@ -181,6 +193,7 @@ export function slotFromRow(row: SlotRow): { slot: ScheduleSlot } | { error: str
       return parseSlot({ days: packDays(row.days), at: row.at });
     case 'weeks':
       if (row.days.length === 0) return { error: 'Pick at least one day.' };
+      if (!row.anchor) return { error: 'Pick the date of the first week it fires.' };
       return parseSlot({ days: packDays(row.days), at: row.at, every_weeks: row.everyWeeks, anchor: row.anchor });
     case 'monthdays':
       return parseSlot({ monthdays: split(row.monthText), at: row.at });
@@ -189,6 +202,17 @@ export function slotFromRow(row: SlotRow): { slot: ScheduleSlot } | { error: str
     case 'cron':
       return parseSlot({ cron: row.cron });
   }
+}
+
+/** The rows as a person reads them ("mon–fri 09:00 · every 2 weeks fri 10:00 from 2026-11-06"),
+ *  never as the editor's data: a row that means no slot yet reads as what it lacks. */
+export function rowsWords(rows: SlotRow[]): string {
+  return rows.map((row) => {
+    const r = slotFromRow(row);
+    if ('error' in r) return r.error;
+    const s = r.slot;
+    return s.kind === 'weekly' && s.everyWeeks && s.everyWeeks > 1 && s.anchor ? `${formatSlot(s)} from ${s.anchor}` : formatSlot(s);
+  }).join(' · ');
 }
 
 /** Every row as a slot, or the first row's problem ("Time 2: …"). */
