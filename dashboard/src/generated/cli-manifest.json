@@ -3643,7 +3643,7 @@
     },
     {
       "path": "plan decide",
-      "desc": "Record the owner's decision: continue | narrow | accept | add | abandon | split",
+      "desc": "Record the owner's decision: continue | narrow | accept | add | abandon | split | close (he ended the review loop)",
       "args": [
         "<plan>",
         "<decision>"

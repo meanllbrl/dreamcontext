@@ -305,6 +305,7 @@ describe('fix by class, re-review from the CLI', () => {
   it('an owner addition is the plan\'s, not a code review\'s', async () => {
     await open();
     await expect(reviewDecide(deps, T, 'end', 'add', { note: 'more' })).rejects.toThrow(/belongs to the plan/);
+    await expect(reviewDecide(deps, T, 'end', 'close', { note: 'stop reviewing' })).rejects.toThrow(/never by closing it/);
   });
 });
 

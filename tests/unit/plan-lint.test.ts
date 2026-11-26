@@ -40,6 +40,39 @@ describe('lintWaveMap', () => {
     expect(lintWaveMap(plan('EXECUTION: lead\n- W1 `src/lib/a.ts`\n- W2 `src/lib/a.ts`'))).toEqual([]);
   });
 
+  it('reads the Files lines under a wave label, not only the label line (no false "no lane owns")', () => {
+    const map = [
+      'EXECUTION: lead.',
+      '',
+      '**W1 (REVIEWED; contracts C1-C3)**: the window and its list.',
+      '- Files:',
+      '  - `dashboard/src/lib/openAgents.ts`, `src/server/routes/ui-settings.ts` (one line)',
+      '- Tests in lane:',
+      '  - `tests/unit/team-window.test.ts` (new)',
+      '',
+      '**W2 (after W1)**: docs.',
+      '- Files: `README.md`',
+    ].join('\n');
+    const contracts = '- C1 lives in `dashboard/src/lib/openAgents.ts`; C9 in `src/server/routes/ui-settings.ts`; `src/lib/orphan.ts` too';
+    expect(lintWaveMap(plan(map, contracts))).toEqual(['`src/lib/orphan.ts` is named in Contracts or criteria but no lane of the wave map owns it.']);
+  });
+
+  it('lanes marked on the lines under a wave label still clash within the wave, never across the next wave', () => {
+    const map = [
+      '**W1**',
+      '- **L1 lib:** `src/lib/a.ts`',
+      '- **L2 cli:** `src/cli/c.ts`, `src/lib/a.ts`',
+      '**W2**',
+      '- **L1 docs:** `src/cli/c.ts`',
+    ].join('\n');
+    expect(lintWaveMap(plan(map))).toEqual(['W1: `src/lib/a.ts` is in lane L1 and lane L2: one lane per file (merge the lanes or move the file).']);
+  });
+
+  it('reads a map titled `## Waves`', () => {
+    const text = ['# P', '', '## Contracts', '- `src/lib/orphan.ts`', '', '## Waves', '- W1 `src/lib/a.ts`'].join('\n');
+    expect(lintWaveMap(text)).toEqual(['`src/lib/orphan.ts` is named in Contracts or criteria but no lane of the wave map owns it.']);
+  });
+
   it('caps the output', () => {
     const files = Array.from({ length: 12 }, (_, i) => `\`src/f${i}.ts\``);
     const map = `| **W1** | none | **L1 a:** ${files.join(' ')} **L2 b:** ${files.join(' ')} |`;
