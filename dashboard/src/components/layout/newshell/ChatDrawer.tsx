@@ -531,7 +531,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         data-dragging={drag?.name === row.name ? 'true' : undefined}>
         {/* A drag-reorder started on a project row is a move too (`data-move`): it never cancels a
             prepare. A right-click (menu) is input and does. */}
-        <ProjectRowShell row={row} quiet={mode === 'boards'} className={`ns-dr-row ns-dr-proj${row.active || busy ? ' is-cur' : ''}`}
+        <ProjectRowShell row={row} quiet={mode === 'boards' || mode === 'knowledge'} className={`ns-dr-row ns-dr-proj${row.active || busy ? ' is-cur' : ''}`}
           data-row-key={projectRowKey(row.name)} data-move="true" aria-busy={busy ? true : undefined}
           onPointerDown={(e) => { if (!searching && !inGroup) startDrag(e, row.name); }}
           onClick={(e) => {
@@ -563,7 +563,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
               {count !== null && <span className="ns-sb-count" data-testid="sidebar-board-count">{count}</span>}
               {row.otherWindow && <span className="ns-dr-note">{t('shell.drawer.otherWindow')}</span>}
               {row.asleep && <span className="ns-dr-note">{t('shell.drawer.asleep')}</span>}
-              <ProjectMark row={row} quiet={mode === 'boards'} />
+              <ProjectMark row={row} quiet={mode === 'boards' || mode === 'knowledge'} />
             </button>
             <span className="ns-dr-acts">
               <button type="button" className="ns-dr-act ns-dr-more" aria-label={`${t('shell.drawer.projectMore')}: ${row.name}`} title={t('shell.drawer.projectMore')}
@@ -805,7 +805,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         {drag && drag.over >= shownRows.length && <div className="ns-dr-drop-end" aria-hidden="true" />}
         {hiddenRows.length > 0 && (
           <div className="ns-dr-hidden" data-open={hiddenOpen ? 'true' : undefined} data-testid="drawer-hidden-group">
-            <HiddenGroupRow rows={hiddenRows} open={hiddenOpen} label={t('shell.drawer.hiddenGroup')} onToggle={() => setHiddenOpen((o) => !o)} quiet={mode === 'boards'} />
+            <HiddenGroupRow rows={hiddenRows} open={hiddenOpen} label={t('shell.drawer.hiddenGroup')} onToggle={() => setHiddenOpen((o) => !o)} quiet={mode === 'boards' || mode === 'knowledge'} />
             {hiddenOpen && hiddenRows.map((row, i) => (navMode ? navRow(row, i, true) : projectRow(row, i, true)))}
           </div>
         )}
@@ -954,7 +954,7 @@ function windowIds(row: DrawerProjectRow): string[] {
 }
 
 /** A folded project's mark: what its rows would say, plus its Super Agent's unread replies.
- *  `quiet` (the Whiteboards list: boards only) says nothing at all. */
+ *  `quiet` (the Whiteboards and Knowledge lists: no chat state) says nothing at all. */
 function useProjectMark(row: DrawerProjectRow, quiet = false): MarkState {
   const superUnread = useSuperUnreadCount(row.name);
   if (quiet || row.expanded) return { asking: 0, working: false, unread: 0 };
