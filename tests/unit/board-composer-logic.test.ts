@@ -1,13 +1,13 @@
 /**
  * The board's composer (whiteboard Tur 3): every element selected on the canvas drops a chip into
  * the Chat composer's words. The pure half: what a chip reads and carries, its order and colour
- * slot, and how a selection change maps to chips added and taken off.
+ * slot, and which selection changes add a chip (none takes one off).
  */
 import { describe, it, expect } from 'vitest';
 import {
-  chipFor, chipOrder, elementIdOf, elementRefText, selectionDiff, slotOf, withoutToken, type ChipElement,
+  chipFor, chipOrder, chippedIds, elementIdOf, elementRefText, newlySelected, sendIds, slotOf, type ChipElement,
 } from '../../dashboard/src/components/whiteboard/boardComposerLogic.js';
-import { refKey, refToken, refTokenId } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
+import { refKey, refToken } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
 import type { Attachment } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 
 const box = (id: string, type: string, x: number, y: number, w: number, h: number, extra: Partial<ChipElement> = {}): ChipElement =>
@@ -74,14 +74,26 @@ describe('order and colour', () => {
 });
 
 describe('selection changes', () => {
-  it('added in the new order, removed from the old', () => {
-    expect(selectionDiff(['a', 'b'], ['b', 'c', 'd'])).toEqual({ added: ['c', 'd'], removed: ['a'] });
-    expect(selectionDiff([], [])).toEqual({ added: [], removed: [] });
+  it('the newly selected, in the new order', () => {
+    expect(newlySelected(['a', 'b'], ['b', 'c', 'd'])).toEqual(['c', 'd']);
+    expect(newlySelected([], [])).toEqual([]);
   });
-  it('taking a chip off the words removes its token and the one space after it', () => {
-    const a: Attachment = { id: 'att-7', kind: 'about', name: 'x', text: '[Board element x on b: Rectangle "x"]' };
-    const draft = `${refToken(a)} make it orange`;
-    expect(withoutToken(draft, refTokenId(a))).toBe('make it orange');
-    expect(withoutToken('plain', refTokenId(a))).toBe('plain');
+  it('a send is about every chipped element plus the live selection (review r1)', () => {
+    const chip = (id: string, board = 'b'): Pick<Attachment, 'kind' | 'text'> => ({ kind: 'about', text: `[Board element ${id} on ${board}: Image "Image"]` });
+    // The video: picture 1 chipped, then a click on picture 2 (selection [p2], two chips).
+    expect(sendIds(chippedIds([chip('p1'), chip('p2')], 'b'), ['p2'])).toEqual(['p1', 'p2']);
+    // Selected but not chipped yet still counts; another board's chip and a non-element ref do not.
+    expect(sendIds(chippedIds([chip('p1'), chip('x', 'other'), { kind: 'about', text: 'a reply' }], 'b'), ['p3'])).toEqual(['p1', 'p3']);
+    expect(sendIds([], [])).toEqual([]);
+  });
+  it('a large live selection reaches the send whole, never capped (review r2)', () => {
+    const many = Array.from({ length: 40 }, (_, i) => `e${i}`);
+    expect(sendIds(['p1'], many)).toEqual(['p1', ...many]);
+  });
+  it('a second picture clicked adds its chip and takes none off (owner video 26 Nov)', () => {
+    // Click picture 1, then picture 2: Excalidraw's selection goes [p1] -> [p2].
+    expect(newlySelected(['p1'], ['p2'])).toEqual(['p2']);
+    // A click on empty canvas adds nothing (and removes nothing: there is no removal to return).
+    expect(newlySelected(['p2'], [])).toEqual([]);
   });
 });

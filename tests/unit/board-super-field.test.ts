@@ -192,6 +192,7 @@ describe('where the field sits (review r1/r2: one rule decides the painted box)'
   const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), 'utf-8');
   const src = read('dashboard/src/components/whiteboard/BoardSuperField.tsx');
   const css = read('dashboard/src/components/whiteboard/BoardSuperField.css');
+  const canvasSrc = read('dashboard/src/components/whiteboard/WhiteboardCanvas.tsx');
   // Excalidraw's zoom + undo group: bottom-left, 36 px tall at the 20 px inset, ≈ 252 px wide.
   const zoom = { left: 0, right: FIELD_LEFT_RESERVE_PX - 20, top: FIELD_INSET_PX + 36 };
 
@@ -286,8 +287,13 @@ describe('where the field sits (review r1/r2: one rule decides the painted box)'
   });
 
   it('what goes is read at send time (selection, area, files); the track knows a steered turn', () => {
-    expect(src).toMatch(/atts: fieldAttachments\(readScratch\(conv\)\.attachments\),/);
-    expect(src).toMatch(/scope: mode === 'quick' \? canvasApi\(\)\?\.quickScope\(\) \?\? null : null,/);
+    expect(src).toMatch(/const staged = readScratch\(conv\)\.attachments;[\s\S]*atts: fieldAttachments\(staged\),/);
+    // The scope and the Super's selection are every chipped element plus the FULL live selection,
+    // built by the canvas in one place (never the field's 12-id SelectionRef.ids).
+    expect(src).toMatch(/const targets = canvasApi\(\)\?\.sendTargets\(chippedIds\(staged, board\)\) \?\? null;/);
+    expect(src).toMatch(/scope: mode === 'quick' \? targets\?\.scope \?\? null : null,/);
+    expect(src).not.toMatch(/sendIds\(/);
+    expect(canvasSrc).toMatch(/const ids = sendIds\(chipped, Object\.keys\(live\)\.filter\(\(id\) => live\[id\]\)\);/);
     expect(src).toMatch(/startTrack\(msgRef\(text\), presenceRef\.current/);
   });
 });
@@ -555,7 +561,7 @@ describe('the quick edit\'s lines (criteria 5, 6, 10, 11)', () => {
     const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardSuperField.tsx', import.meta.url)), 'utf-8');
     expect(src).toMatch(/api\.applyRemoteElements\(written\);\s*const added = addedIds\(written, before\);\s*if \(added\.length\) api\.selectIds\(added\);/);
     // The save settles before the scope's identities are read.
-    expect(src.indexOf('await settleSave(() => saveRef.current, flush);', src.indexOf('const sendQuick'))).toBeLessThan(src.indexOf('canvasApi()?.quickScope()'));
+    expect(src.indexOf('await settleSave(() => saveRef.current, flush);', src.indexOf('const sendQuick'))).toBeLessThan(src.indexOf('canvasApi()?.sendTargets('));
   });
 
   it('every string the field shows exists in both languages', () => {

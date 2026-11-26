@@ -7,7 +7,8 @@
  *   L   layout at 1440 / 1180 / 820 / 390, light + dark: one top strip (name left, Sync + Share
  *       right), nothing overlapping, the composer on the canvas, the console clean.
  *   C   composer: selecting elements drops one chip each, coloured by order, the canvas frame and
- *       number badge wear the same colour, deselecting removes the chip, its ✕ deselects.
+ *       number badge wear the same colour; a second element clicked keeps the first chip (owner
+ *       video 26 Nov), only the owner's own delete in the words takes a chip off.
  *   E   explorer: right-click menus (board, folder, empty area), Move to, deep folders, drag.
  *   M   comments: the comment tool, a pin, the thread, resolve, the panel.
  *   W   components: the Add palette (grid + search), the board link card.
@@ -174,28 +175,39 @@ try {
         frames: [...document.querySelectorAll('[data-testid="board-chip-frame"]')].map((f) => Number(f.getAttribute('data-slot'))),
         focus: document.activeElement?.tagName ?? '',
       }));
+      const draft = () => page.locator('[data-testid="board-composer"] textarea').first().inputValue();
       await select([ids[0]]); await page.waitForTimeout(600);
       let r = await read();
       check(`C ${theme}: one selection drops one chip`, r.chips.length === 1 && /Paid\splan/.test(r.chips[0] ?? ''), JSON.stringify(r));
       check(`C ${theme}: one frame in slot 1`, r.frames.join() === '1', JSON.stringify(r));
       await shot(page, `result-C-1-${t}.png`);
-      await select([ids[0], ids[1]]); await page.waitForTimeout(300);
-      await select([ids[0], ids[1], ids[2]]); await page.waitForTimeout(600);
-      r = await read();
-      check(`C ${theme}: three selections, three chips`, r.chips.length === 3, JSON.stringify(r));
-      check(`C ${theme}: frames in slots 1 2 3`, r.frames.slice().sort().join() === '1,2,3', JSON.stringify(r));
-      await shot(page, `result-C-3-${t}.png`);
+      // The owner's video (26 Nov): a chip, words about it, then a click on a SECOND element
+      // (the canvas selection is replaced, not extended). The first chip and its words stay.
       await page.locator('[data-testid="board-composer"] textarea').first().click();
       await page.keyboard.press('End');
-      await page.keyboard.type('make these orange');
+      await page.keyboard.type('my note on the first one');
       await page.waitForTimeout(300);
-      await shot(page, `result-C-text-${t}.png`);
-      await select([ids[0]]); await page.waitForTimeout(600);
+      await select([ids[1]]); await page.waitForTimeout(600);
       r = await read();
-      check(`C ${theme}: unselecting takes the chips off`, r.chips.length === 1, JSON.stringify(r));
+      check(`C ${theme}: a second element clicked keeps the first chip (two chips)`, r.chips.length === 2 && /Paid\splan/.test(r.chips[0] ?? '') && /First\sreceipt/.test(r.chips[1] ?? ''), JSON.stringify(r));
+      check(`C ${theme}: both elements keep their frame, slots 1 2`, r.frames.slice().sort().join() === '1,2', JSON.stringify(r));
+      check(`C ${theme}: the words about the first stay`, /my note on the first one/.test(await draft()), await draft());
+      await shot(page, `result-C-2-${t}.png`);
+      await select([ids[1], ids[2]]); await page.waitForTimeout(600);
+      r = await read();
+      check(`C ${theme}: a third element added, three chips`, r.chips.length === 3, JSON.stringify(r));
+      check(`C ${theme}: frames in slots 1 2 3`, r.frames.slice().sort().join() === '1,2,3', JSON.stringify(r));
+      await shot(page, `result-C-3-${t}.png`);
       await select([]); await page.waitForTimeout(600);
       r = await read();
-      check(`C ${theme}: nothing selected, no chip, no frame`, r.chips.length === 0 && r.frames.length === 0, JSON.stringify(r));
+      check(`C ${theme}: a click on empty canvas takes no chip off`, r.chips.length === 3 && r.frames.length === 3, JSON.stringify(r));
+      // Taking the chips off is the owner's: the words cleared, no chip, no frame.
+      await page.locator('[data-testid="board-composer"] textarea').first().click();
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('Backspace');
+      await page.waitForTimeout(600);
+      r = await read();
+      check(`C ${theme}: the words cleared, no chip, no frame`, r.chips.length === 0 && r.frames.length === 0, JSON.stringify(r));
       await context.close();
     }
   }

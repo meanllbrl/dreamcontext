@@ -1,8 +1,8 @@
 /**
  * The board's composer (whiteboard Tur 3, owner 2026-11-24): the Chat composer itself, and every
  * element the owner selects on the canvas drops a chip into its text ("her element seçtiğimde o
- * chip düşmeli"). The pure half: what a chip carries, which chip is which element, and how the
- * canvas selection and the chips stay one list.
+ * chip düşmeli"). The pure half: what a chip carries, which chip is which element, and which
+ * selection changes add a chip (a chip stays until the owner takes it off).
  *
  * A chip is an About ref (composerScratch): it wears the Chat's slot colour by its order, the same
  * target twice flashes the chip already there (`insertRef`), and the message carries its block
@@ -110,17 +110,31 @@ export function slotOf(k: number): number {
   return (k % REF_SLOTS) + 1;
 }
 
-/** What changed between two selections, in the new selection's order. */
-export function selectionDiff(prev: readonly string[], next: readonly string[]): { added: string[]; removed: string[] } {
-  const p = new Set(prev);
-  const n = new Set(next);
-  return { added: next.filter((id) => !p.has(id)), removed: prev.filter((id) => !n.has(id)) };
+/** The elements chipped in the box for this board, in staged order, once each. */
+export function chippedIds(staged: readonly Pick<Attachment, 'kind' | 'text'>[], board: string): string[] {
+  const out: string[] = [];
+  for (const att of staged) {
+    const id = elementIdOf(att, board);
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
-/** The draft without one chip's token (and the one space the composer put after it). */
-export function withoutToken(draft: string, attId: string): string {
-  const span = parseRefTokens(draft).find((t) => t.id === attId);
-  if (!span) return draft;
-  const after = draft.slice(span.end);
-  return draft.slice(0, span.start) + (after.startsWith(' ') ? after.slice(1) : after);
+/** What a send is about: the chipped elements, then every id of the canvas's FULL live selection
+ *  (never a capped list). A chip outlives the selection, so the selection alone would leave a
+ *  chipped element out of the quick edit's scope and the Super's selection tail. The canvas
+ *  applies this (`sendTargets`), the one place both are built. */
+export function sendIds(chipped: readonly string[], selected: readonly string[]): string[] {
+  const out = [...new Set(chipped)];
+  for (const id of selected) if (!out.includes(id)) out.push(id);
+  return out;
+}
+
+/** The elements a selection change drops a chip for: the newly selected ones, in the new
+ *  selection's order. Nothing here takes a chip off (owner 26 Nov video, "ikinci görseli seçtim
+ *  birinci gitti"): clicking a second element replaces the canvas selection, yet the first chip is
+ *  part of what he wrote; only its ✕ or Backspace in the words removes it. */
+export function newlySelected(prev: readonly string[], next: readonly string[]): string[] {
+  const p = new Set(prev);
+  return next.filter((id) => !p.has(id));
 }
