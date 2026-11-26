@@ -347,7 +347,9 @@ describe('the member page wiring', () => {
     const slots = panel.slice(panel.indexOf('export function memberPanelSlots'));
     // Overview: what needs him (review tasks), then the scorecard's parts, after Up next.
     expect(slots).toContain("afterWork: <>{tasks('overview')}{info.card?.('scorecard', 'section')}</>");
-    expect(slots).toContain("<MemberTabBar slug={info.slug} member={member} tab={tab} />");
+    expect(slots).toContain("<MemberTabBar slug={info.slug} member={member} tab={tab} waiting={waiting} />");
+    // From another tab, a dot on Overview says Waiting on you has something (review r7).
+    expect(panel).toContain("k === 'overview' && tab !== 'overview' && waiting > 0 &&");
     expect(slots).toContain("{tasks('all')}");
     expect(slots).toContain("{info.card?.('routines', 'section')}");
     expect(slots).toContain("{info.card?.('instructions', 'section')}{info.card?.('scorecard', 'notes')}");
@@ -355,7 +357,8 @@ describe('the member page wiring', () => {
     expect(slots).toContain("if (!live) return { head, afterWork: null, extra: info.card?.('instructions', 'section') ?? null };");
     expect(surface).toContain('const memberTabNow = useMemberTab(memberDraftKey);');
     // Off, unapproved, opening or unreachable: head + Instructions only.
-    expect(surface).toContain('!!superSession && !member.refusal, memberTabNow)');
+    expect(surface).toContain('!!superSession && !member.refusal, memberTabNow, memberWaiting)');
+    expect(surface).toContain("state.queue.filter((q) => q.state !== 'done' && needsOwner(q)).length + taskRows.length");
   });
   it('Waiting on you shows this member\'s task waits only; its own cards are never under Others', () => {
     expect(surface).toContain("r.kind.startsWith('task-') && (!member || r.agent === member.slug)");

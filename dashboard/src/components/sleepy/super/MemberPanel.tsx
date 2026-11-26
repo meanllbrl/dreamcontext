@@ -155,7 +155,7 @@ export function MemberPanelTasks({ slug, member, selected, onPick, mode }: { slu
  * The profile's tabs under the head, each with what it holds when that is a count (Tasks: its open
  * tasks, Routines: its routines). Arrow keys move between them (the WAI tabs pattern).
  */
-export function MemberTabBar({ slug, member, tab }: { slug: string; member: string; tab: MemberTab }) {
+export function MemberTabBar({ slug, member, tab, waiting = 0 }: { slug: string; member: string; tab: MemberTab; waiting?: number }) {
   const { t } = useI18n();
   const list = useTaskList();
   const statusModel = useStatusModel();
@@ -174,10 +174,14 @@ export function MemberTabBar({ slug, member, tab }: { slug: string; member: stri
       {MEMBER_TABS.map((k) => {
         const n = counts[k];
         return (
-          <button key={k} type="button" role="tab" className="member-tab" data-testid={`member-tab-${k}`} aria-selected={tab === k} tabIndex={tab === k ? 0 : -1}
-            onClick={() => setMemberTab(member, k)}>
+          <button key={k} type="button" role="tab" className="member-tab" data-testid={`member-tab-${k}`} id={`member-tab-${k}`} aria-controls="member-tabpanel"
+            aria-selected={tab === k} tabIndex={tab === k ? 0 : -1} onClick={() => setMemberTab(member, k)}>
             {t(`superStage.member.panel.tab.${k}`)}
             {typeof n === 'number' && n > 0 && <span className="member-tab-n">{n}</span>}
+            {/* Waiting on you lives on Overview: from another tab a dot says a question waits there. */}
+            {k === 'overview' && tab !== 'overview' && waiting > 0 && (
+              <span className="member-tab-dot" data-testid="member-tab-waiting" role="img" aria-label={t('superStage.member.panel.waitingHere')} />
+            )}
           </button>
         );
       })}
@@ -191,22 +195,22 @@ export function MemberTabBar({ slug, member, tab }: { slug: string; member: stri
  * Overview the agenda draws its own Waiting on you / Working / Up next with `afterWork` after
  * them; any other tab replaces the agenda's lists with `only`.
  */
-export function memberPanelSlots(info: MemberStageInfo & { spawn: { model: string; effort: string } }, live: boolean, tab: MemberTab): {
+export function memberPanelSlots(info: MemberStageInfo & { spawn: { model: string; effort: string } }, live: boolean, tab: MemberTab, waiting = 0): {
   head: ReactNode; afterWork: ReactNode; extra: ReactNode; only?: ReactNode;
 } {
   const member = memberKey(info.vault, info.slug);
   const head = <MemberPanelHead info={info} spawn={info.spawn} />;
   if (!live) return { head, afterWork: null, extra: info.card?.('instructions', 'section') ?? null };
-  const withTabs = <>{head}<MemberTabBar slug={info.slug} member={member} tab={tab} /></>;
+  const withTabs = <>{head}<MemberTabBar slug={info.slug} member={member} tab={tab} waiting={waiting} /></>;
   const tasks = (mode: 'overview' | 'all') => (
     <MemberPanelTasks slug={info.slug} member={member} selected={info.task} onPick={(task) => info.onTask(task)} mode={mode} />
   );
-  if (tab === 'tasks') return { head: withTabs, afterWork: null, extra: null, only: <div role="tabpanel" className="member-tabpanel" data-tab="tasks">{tasks('all')}</div> };
-  if (tab === 'routines') return { head: withTabs, afterWork: null, extra: null, only: <div role="tabpanel" className="member-tabpanel" data-tab="routines">{info.card?.('routines', 'section')}</div> };
+  if (tab === 'tasks') return { head: withTabs, afterWork: null, extra: null, only: <div role="tabpanel" id="member-tabpanel" aria-labelledby={`member-tab-${tab}`} className="member-tabpanel" data-tab="tasks">{tasks('all')}</div> };
+  if (tab === 'routines') return { head: withTabs, afterWork: null, extra: null, only: <div role="tabpanel" id="member-tabpanel" aria-labelledby={`member-tab-${tab}`} className="member-tabpanel" data-tab="routines">{info.card?.('routines', 'section')}</div> };
   if (tab === 'instructions') {
     return {
       head: withTabs, afterWork: null, extra: null,
-      only: <div role="tabpanel" className="member-tabpanel" data-tab="instructions">{info.card?.('instructions', 'section')}{info.card?.('scorecard', 'notes')}</div>,
+      only: <div role="tabpanel" id="member-tabpanel" aria-labelledby={`member-tab-${tab}`} className="member-tabpanel" data-tab="instructions">{info.card?.('instructions', 'section')}{info.card?.('scorecard', 'notes')}</div>,
     };
   }
   return {
