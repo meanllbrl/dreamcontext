@@ -284,7 +284,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     return () => projectBus.removeEventListener(OPEN_ROW_DETAIL, on);
   }, [readOnly, projectBus]);
   const [menu, setMenu] = useState<{ key: string; anchor: HTMLElement } | null>(null);
-  // The Today column ticks a line Done with one click and offers Undo in place (Reminders, Gmail).
+  // Picking Done in the Today column offers Undo in place (Reminders, Gmail).
   const [colFilter, setColFilter] = useState<'all' | 'waiting' | 'working'>('all');
   const [colClosed, setColClosed] = useState<Record<string, boolean>>({});
   const [undo, setUndo] = useState<{ id: string; prev: PadStatus; text: string } | null>(null);
@@ -506,13 +506,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
             if (inlineDetail && a.detail !== 'none') { setMenu(null); setSelected(on ? e.key : null); }
           }
           : a.press === 'detail' || a.press === 'thread' ? toggleDetail : undefined}
-        onMenu={a.menu && onPadStatus ? (anchor) => {
-          const id = r.note as string | undefined;
-          if (size !== 'column' || !id || !r.status || r.status === 'done') { setMenu({ key: e.key, anchor }); return; }
-          const prev = r.status;
-          void setStatus(id, 'done').then((ok) => { if (ok) setUndo({ id, prev, text: r.text }); });
-        } : undefined}
-        onMarkMenu={size === 'column' && a.menu && onPadStatus ? (anchor) => setMenu({ key: e.key, anchor }) : undefined}
+        // The status icon always opens the five statuses (owner 26 Nov); it never closes a line itself.
+        onMenu={a.menu && onPadStatus ? (anchor) => setMenu({ key: e.key, anchor }) : undefined}
         onHover={{ ask }}
       />
     );
@@ -524,7 +519,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       anchor={menu.anchor}
       current={menuEntry.row.status}
       onClose={() => setMenu(null)}
-      onPick={(s) => { void setStatus(menuEntry.row!.note as string, s); }}
+      onPick={(s) => {
+        const id = menuEntry.row!.note as string;
+        const prev = menuEntry.row!.status as PadStatus;
+        const text = menuEntry.row!.text;
+        // Done from the Today column keeps its Undo row.
+        void setStatus(id, s).then((ok) => { if (ok && s === 'done' && size === 'column') setUndo({ id, prev, text }); });
+      }}
     />
   );
 

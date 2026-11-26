@@ -1,9 +1,9 @@
 /* The Super page's Today column (Yön 2, round 4 frames yon2-*.png): one hairline at its left,
    flat rows (Apple Reminders / Slack sidebar), no card anywhere. Pink means it waits on the
-   owner, blue means a job is working; nothing else is coloured. */
+   owner, green means a job is working; nothing else is coloured. */
 /* The two colours live on the whole surface: the tab row and the phone switch draw a ring too. */
 .super-surface, .today-col {
-  --today-blue: var(--color-electric-blue, #0091ff);
+  --today-run: var(--color-success); /* working = green (owner 26 Nov), as the agenda in-progress */
   --today-pink: var(--mood-waiting, #ff5fc4);
 }
 .today-col {
@@ -85,22 +85,22 @@
 .today-job:is(:hover, :focus-within) .today-time { visibility: hidden; }
 .today-open:hover { color: var(--color-text); }
 
-/* The ring: blue fill by the job's to-do list, a breathing dot in it; spins when unknown. */
+/* The ring: green fill by the job's to-do list, a breathing dot in it; spins when unknown. */
 .today-ring { display: block; overflow: visible; }
-.today-ring-track { stroke: color-mix(in srgb, var(--today-blue) 24%, transparent); }
-.today-ring-fill { stroke: var(--today-blue); transition: stroke-dasharray 400ms ease; }
-.today-ring-dot { fill: var(--today-blue); animation: var(--dc-motion-status-name, today-breathe) 1.6s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
+.today-ring-track { stroke: color-mix(in srgb, var(--today-run) 24%, transparent); }
+.today-ring-fill { stroke: var(--today-run); transition: stroke-dasharray 400ms ease; }
+.today-ring-dot { fill: var(--today-run); animation: var(--dc-motion-status-name, today-breathe) 1.6s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
 .today-ring[data-spin='true'] { animation: var(--dc-motion-status-name, today-spin) 1.1s linear infinite; animation-play-state: var(--dc-motion-play, running); }
-.today-ring[data-spin='true'] .today-ring-track { stroke: var(--today-blue); stroke-dasharray: 10 30; }
-.today-ring[data-born='true'] .today-ring-track { stroke: var(--today-blue); stroke-dasharray: 2.5 2.5; }
+.today-ring[data-spin='true'] .today-ring-track { stroke: var(--today-run); stroke-dasharray: 10 30; }
+.today-ring[data-born='true'] .today-ring-track { stroke: var(--today-run); stroke-dasharray: 2.5 2.5; }
 .today-ring[data-born='true'] { animation: none; }
 @keyframes today-breathe { 50% { opacity: 0.45; } }
 @keyframes today-spin { to { transform: rotate(360deg); } }
 
-/* Born: a fading blue trace with an edge bar (yon2-dogus-1..3). */
-.today-job[data-born='true'] { background: color-mix(in srgb, var(--today-blue) 11%, transparent); animation: today-born 6s ease-out forwards; }
-.today-job[data-born='true']::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--today-blue); animation: today-born-bar 6s ease-out forwards; }
-@keyframes today-born { from { background: color-mix(in srgb, var(--today-blue) 11%, transparent); } to { background: transparent; } }
+/* Born: a fading green trace with an edge bar (yon2-dogus-1..3). */
+.today-job[data-born='true'] { background: color-mix(in srgb, var(--today-run) 11%, transparent); animation: today-born 6s ease-out forwards; }
+.today-job[data-born='true']::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--today-run); animation: today-born-bar 6s ease-out forwards; }
+@keyframes today-born { from { background: color-mix(in srgb, var(--today-run) 11%, transparent); } to { background: transparent; } }
 @keyframes today-born-bar { 70% { opacity: 1; } to { opacity: 0; } }
 
 /* Its steps, under the row (Claude Code's to-do list). */
@@ -109,7 +109,7 @@
 .today-step-mark { width: 12px; height: 12px; flex: 0 0 12px; border-radius: 3px; border: 1.25px solid var(--color-text-tertiary); box-sizing: border-box; }
 .today-step[data-state='done'] { color: var(--color-text-tertiary); text-decoration: line-through; }
 .today-step[data-state='done'] .today-step-mark { border-color: transparent; background: var(--color-text-tertiary); }
-.today-step[data-state='now'] .today-step-mark { border-radius: 50%; border-color: var(--today-blue); border-right-color: transparent; animation: var(--dc-motion-status-name, today-spin) 0.9s linear infinite; animation-play-state: var(--dc-motion-play, running); }
+.today-step[data-state='now'] .today-step-mark { border-radius: 50%; border-color: var(--today-run); border-right-color: transparent; animation: var(--dc-motion-status-name, today-spin) 0.9s linear infinite; animation-play-state: var(--dc-motion-play, running); }
 .today-step[data-state='now'] { color: var(--color-text); }
 
 /* Done + Undo (Reminders): one quiet line where the row was. */
