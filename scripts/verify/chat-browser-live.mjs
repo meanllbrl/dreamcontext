@@ -273,8 +273,10 @@ async function main() {
   const srv = await startServer(port);
   const { chromium } = await import(join(REPO, 'node_modules', 'playwright', 'index.mjs'));
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+  const page = await browser.newPage({ viewport: { width: Number(process.env.VERIFY_WIDTH) || 1400, height: Number(process.env.VERIFY_WIDTH) < 600 ? 844 : 1000 } });
   page.on('pageerror', (e) => console.log(`  [page error] ${String(e).slice(0, 160)}`));
+  page.on('console', (m) => { if (m.type() === 'error') console.log(`  [console error] ${m.text().slice(0, 160)}`); });
+  page.on('response', (r) => { if (r.status() >= 400) console.log(`  [failed request] ${r.status()} ${r.url().slice(0, 160)}`); });
   const shots = process.env.VERIFY_SHOTS;
 
   const vis = (sel) => page.locator(`${sel}:visible`);
@@ -401,6 +403,7 @@ async function main() {
     ok('the picture fills its box, no empty bands beside it',
       Math.abs(fill.drawn[0] - fill.box[0]) <= 2 && Math.abs(fill.drawn[1] - fill.box[1]) <= 2, JSON.stringify(fill));
     if (shots) await vis('.chat-pane').first().screenshot({ path: `${shots}/browser-live-one.png` });
+    if (shots) await page.screenshot({ path: `${shots}/page-live-${process.env.VERIFY_WIDTH || 1400}.png` });
     const h1 = await vis('.chat-browser').first().evaluate((e) => e.getBoundingClientRect().height);
 
     await until(async () => (await paneText()).includes('ON-PAGE-ONE'));
