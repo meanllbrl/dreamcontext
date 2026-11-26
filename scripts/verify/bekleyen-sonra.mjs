@@ -13,13 +13,13 @@
  * Real dashboard server from dist (scratch HOME), stand-in `claude` as the Super and its children.
  * Screenshots 1440 dark+light, 390 dark+light: result-<n>.png.
  */
-import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, createWriteStream, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { markAnnouncementsSeen } from './lib/measure.mjs';
-import { applyTheme, cleanEnv, freePort, reporter, startServer, superStandin, toMainStage, until, watchPage, readNd } from './lib/super-scratch.mjs';
+import { applyTheme, cleanEnv, freePort, reporter, superStandin, toMainStage, until, watchPage, readNd } from './lib/super-scratch.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(tmpdir(), `dreamcontext-verify-bekleyen-sonra-${process.pid}`);
@@ -31,6 +31,23 @@ const OUT = resolve(process.argv[2] || join(REPO, 'tmp', 'super-prompts', 'bekle
 const REPORTS = join(SCRATCH, 'reports.ndjson');
 const env = () => cleanEnv(HOME);
 const { ok, summary } = reporter();
+// The page plays the Mac app's shell (its owner key): Later, like adding a line, is the shell's
+// alone (a browser dashboard holds no owner key), as in super-agenda-gunluk.mjs.
+const KEY = 'verifyOwnerKey_0123456789abcdefghijklmnopqrstuv';
+const SHELL = `window.__TAURI_INTERNALS__ = { invoke: async (cmd) => (cmd === 'owner_key' ? ${JSON.stringify(KEY)} : cmd === 'confirm_dialog' ? true : null), transformCallback: () => 0, metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } }; window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };`;
+async function startServer(port) {
+  const PATH = [join(HOME, '.local', 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath)].join(':');
+  const srv = spawn(process.execPath, [CLI, 'dashboard', '--no-open', '-p', String(port)], { cwd: PROJ, env: { ...env(), PATH, DREAMCONTEXT_OWNER_KEY_STDIN: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  srv.stdin.write(`${KEY}\n`);
+  const log = createWriteStream(join(SCRATCH, 'server.log'));
+  srv.stdout.pipe(log); srv.stderr.pipe(log);
+  for (const end = Date.now() + 30_000; Date.now() < end;) {
+    try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) return srv; } catch { /* not up */ }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  srv.kill();
+  throw new Error('dashboard server did not come up');
+}
 
 const LONG = 'Ödeme ekranında kupon alanı, kupon doğrulama ve indirimli toplamın fişte doğru gösterilmesi';
 const MAIN = `
@@ -90,12 +107,13 @@ async function main() {
   try {
     setup();
     const port = await freePort();
-    srv = await startServer({ cli: CLI, cwd: PROJ, home: HOME, port, logFile: join(SCRATCH, 'server.log') });
+    srv = await startServer(port);
     const base = `http://127.0.0.1:${port}`;
     const pw = await import('playwright');
     const browser = await pw.chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await markAnnouncementsSeen(context, base);
+    await context.addInitScript(SHELL);
     const page = await context.newPage();
     const watch = watchPage(page, 'later');
     await page.goto(`${base}/?vault=${VAULT}`, { waitUntil: 'domcontentloaded' });
@@ -136,7 +154,7 @@ async function main() {
     const laterSec = col.locator('[data-section="later"]');
     ok('the row leaves Waiting on you', await until(page, async () => (await wait.locator('[data-row]').filter({ hasText: 'Bülten' }).count()) === 0, 8000));
     ok('a Later section appears, closed', await until(page, async () => (await laterSec.count()) === 1, 8000) && (await laterSec.getAttribute('data-closed')) === 'true');
-    ok('"Moved to Later · Undo" shows', /Moved to Later|Sonraya alındı/.test(await col.innerText()));
+    ok('"Moved to Later · Undo" shows once the server answered', await until(page, async () => (await col.locator('[data-testid="today-undo"][data-kind="later"]').count()) === 1, 8000));
     ok('the Later head says when the next comes back', (await col.locator('[data-testid="today-later-next"]').count()) === 1);
     const order = await sectionOrder(col);
     console.log('  sections:', JSON.stringify(order));
@@ -176,7 +194,7 @@ async function main() {
     ok('no console errors', watch.errors.filter((m) => !noise(m)).length === 0 && watch.failed.filter((m) => !noise(m)).length === 0, [...watch.errors, ...watch.failed].join('\n'));
     await browser.close();
   } catch (e) { ok('ran to the end', false, e?.stack ?? e); }
-  finally { srv?.kill(); rmSync(SCRATCH, { recursive: true, force: true }); }
+  finally { srv?.kill(); try { rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* the server may still be writing */ } }
   console.log(`\nscreenshots: ${OUT}`);
   process.exit(summary() ? 0 : 1);
 }
