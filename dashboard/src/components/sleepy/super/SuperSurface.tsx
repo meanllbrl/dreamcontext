@@ -56,6 +56,7 @@ import { pageFitKey, pageFitOf, pageFitsVersion, subscribePageFits } from '../..
 import { MemberAgendaTasks, MemberApprovalBand, MemberRefusalLine, MemberStageHead, type MemberStageInfo } from './MemberStage';
 import { memberPanelSlots } from './MemberPanel';
 import { memberKey, useHoldsPanel } from './memberDrafts';
+import { useMemberTab } from './memberTabs';
 import { requestManageMembers } from '../../../lib/openAgents';
 import type { MemberCardRef } from '../../../lib/superTypes';
 import { TaskStrip } from './TaskStrip';
@@ -1304,8 +1305,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
     setPageSide('panel');
   };
   const memberPage = !!props.page && !!member;
+  const memberTabNow = useMemberTab(memberDraftKey);
   const memberSlots = memberPage && member
-    ? memberPanelSlots({ ...member, card: (ref, v) => member.card?.(ref, v, { onOpen: openMemberCard }) }, !!superSession && !member.refusal)
+    ? memberPanelSlots({ ...member, card: (ref, v) => member.card?.(ref, v, { onOpen: openMemberCard }) }, !!superSession && !member.refusal, memberTabNow)
     : null;
   const memberName = member ? (memberAgent?.title || member.slug) : '';
   const renderAgenda = (size: AgendaSize, working?: ComponentProps<typeof SuperAgenda>['working']) => (
@@ -1338,7 +1340,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
         : member && size !== 'small' && size !== 'medium' ? <MemberAgendaTasks slug={member.slug} selected={member.task} onPick={(task) => member.onTask(task)} /> : undefined}
       {...(memberSlots && size === 'column' ? {
         head: memberSlots.head, filter: false, done: false, afterWork: memberSlots.afterWork,
-        emptyHint: null,
+        emptyHint: null, only: memberSlots.only,
       } : {})}
     />
   );

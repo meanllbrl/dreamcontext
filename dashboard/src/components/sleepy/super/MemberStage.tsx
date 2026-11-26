@@ -20,7 +20,7 @@ import './TaskStrip.css';
 
 /** How a member card draws (plan uye-ekrani-jakob C1): a stage tile, the whole card (a tab), a
  *  panel section, or a head line (Scorecard's average, Settings' switch). */
-export type MemberCardVariant = 'tile' | 'full' | 'section' | 'headline';
+export type MemberCardVariant = 'tile' | 'full' | 'section' | 'headline' | 'notes';
 
 /** Everything the stage shows of the member whose Super it is (plan-r10 1, mockup r8-08). */
 export interface MemberStageInfo {

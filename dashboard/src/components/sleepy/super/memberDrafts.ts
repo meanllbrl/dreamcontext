@@ -17,6 +17,8 @@ interface Note { text: string; focused: boolean }
 const held = new Map<string, HeldRun[]>();
 const notes = new Map<string, Note>();
 const picking = new Set<string>();
+/** Members whose "Leave <name> a note" box is on screen. */
+const boxes = new Set<string>();
 const subs = new Set<() => void>();
 let version = 0;
 
@@ -24,6 +26,8 @@ const emit = () => { version++; for (const s of subs) s(); };
 
 export const memberKey = (vault: string, slug: string) => `${vault}:${slug}`;
 const noteKey = (member: string, run: string) => `${member}:${run}`;
+/** The note box's draft key: never a run key (a run key always holds `::`). */
+export const FREE_NOTE = '~note';
 
 export const memberDrafts = {
   subscribe(fn: () => void) { subs.add(fn); return () => { subs.delete(fn); }; },
@@ -65,12 +69,19 @@ export const memberDrafts = {
     if (on) picking.add(member); else picking.delete(member);
     emit();
   },
+  /** The note box is on screen (mount) or gone (unmount: its focus goes, its text stays). */
+  boxDrawn(member: string, on: boolean) {
+    if (on === boxes.has(member)) return;
+    if (on) boxes.add(member); else { boxes.delete(member); memberDrafts.fieldGone(member, FREE_NOTE, false); }
+    emit();
+  },
   /**
    * The panel stays on the member's tab while a note of THIS member has text or focus and its row
-   * is drawn (a held run): a presentation arriving meanwhile waits with its dot.
+   * is drawn (a held run, or the note box): a presentation arriving meanwhile waits with its dot.
    */
   holdsPanel(member: string): boolean {
     const rows = new Set((held.get(member) ?? []).map((r) => r.key));
+    if (boxes.has(member)) rows.add(FREE_NOTE);
     for (const [k, n] of notes) {
       if (!k.startsWith(`${member}:`)) continue;
       if ((n.text.trim() || n.focused) && rows.has(k.slice(member.length + 1))) return true;
@@ -89,7 +100,7 @@ export const memberDrafts = {
     emit();
   },
   /** Tests only. */
-  reset() { held.clear(); notes.clear(); picking.clear(); emit(); },
+  reset() { held.clear(); notes.clear(); picking.clear(); boxes.clear(); emit(); },
 };
 
 /** Re-render only when this member's panel hold flips (not on every keystroke of a note). */

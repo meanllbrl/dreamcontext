@@ -34,8 +34,9 @@ export type MemberEdit = { slug: string; kind: 'instructions' } | { slug: string
 export interface MemberCardBodyProps {
   slug: string;
   cardRef: MemberCardRef;
-  /** `section`: the member page's panel section; `headline`: Scorecard's head line, Settings' switch. */
-  variant: 'tile' | 'full' | 'section' | 'headline';
+  /** `section`: the member page's panel section; `headline`: Scorecard's head line, Settings' switch;
+   *  `notes`: Scorecard's list of his notes and lessons (the Instructions tab). */
+  variant: 'tile' | 'full' | 'section' | 'headline' | 'notes';
   /** The vault the page is in (memberDrafts' key). */
   vault?: string;
   /** Opens this card's full body as a panel tab (a section's title, "All work ›"). */
@@ -70,10 +71,11 @@ export function MemberCardBody(props: MemberCardBodyProps) {
     return () => window.clearTimeout(t);
   }, [note]);
   const p: CardProps = { ...props, onToast: setNote };
+  const memberName = findAgent(useAgents().data, props.slug)?.title || props.slug;
   // Each ref its own branch: an unknown one never falls through to Settings.
   const body = p.cardRef === 'routines' ? <RoutinesCard {...p} />
     : p.cardRef === 'instructions' ? <InstructionsCard {...p} />
-      : p.cardRef === 'scorecard' ? <ScorecardCard slug={p.slug} variant={p.variant} phone={p.phone}
+      : p.cardRef === 'scorecard' ? <ScorecardCard slug={p.slug} variant={p.variant} phone={p.phone} name={memberName}
         member={memberKey(p.vault ?? '', p.slug)} onOpen={p.onOpen ? () => p.onOpen?.('scorecard') : undefined} />
         : p.cardRef === 'settings' ? <SettingsCard {...p} /> : null;
   return (
@@ -116,6 +118,17 @@ function useMemberRoutines(slug: string): TeamAutomation[] {
   // The member's own unsplit scheduled manifest IS the member (the server's rule): never a row
   // here, so a routine's Sil can never delete the member itself, and the count is the dialog's.
   return useMemo(() => memberRoutines((autos.data ?? []) as TeamAutomation[], slug, implicit), [autos.data, slug, implicit]);
+}
+
+/** How many routines the member's Routines tab lists (its own scheduled job included), or null
+ *  before the list is read: the panel's tab bar shows it. */
+export function useMemberRoutineCount(slug: string): number | null {
+  const autos = useAutomations();
+  const routines = useMemberRoutines(slug);
+  const agent = findAgent(useAgents().data, slug);
+  if (!autos.data) return null;
+  const own = ownAutomation(autos.data as AutomationSummary[], slug, !!agent?.implicit);
+  return routines.length + (own ? 1 : 0);
 }
 
 function RoutinesCard(p: CardProps) {

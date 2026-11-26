@@ -104,7 +104,7 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  * Nothing polls: the record is pushed; a day's archived Done lines come from `loadDay` (today's
  * merge on open, on a day change and after a pad change).
  */
-export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, head, filter: filterOn = true, done: doneOn = true, afterWork, emptyHint }: {
+export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, head, filter: filterOn = true, done: doneOn = true, afterWork, emptyHint, only }: {
   /** The record (the stage), or the phone's digest of it (PhoneAgenda): only these read. */
   state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & { children?: Readonly<Record<string, SuperChild>> };
   /** The drawn size (small, medium, large, wide) or the full / side-by-side view. */
@@ -166,6 +166,9 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   afterWork?: ReactNode;
   /** Today column: the empty line's words; null draws none. Absent = the Super's hint. */
   emptyHint?: string | null;
+  /** Today column, a member's page on a tab other than Overview: drawn INSTEAD of the lists (the
+   *  agenda's head stays). Absent = the lists, unchanged. */
+  only?: ReactNode;
 }) {
   const { t, locale } = useI18n();
   const size: AgendaSize = sizeProp ?? (variant === 'tile' ? (wide ? 'medium' : 'small') : 'full');
@@ -859,7 +862,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         )}
         <div className="today-scroll agenda-scroll" {...listHandlers}>
           {errorLine}
-          {browsing ? lines(true) : (
+          {only !== undefined ? only : browsing ? lines(true) : (
             <>
               {empty && emptyHint !== null && <div className="super-agenda-empty">{emptyHint ?? t('super.agenda.emptyHint')}</div>}
               {shows('waiting') && counts.waiting > 0 && section('waiting', groupName('waiting'), counts.waiting, <>{withDetail(waitingRows)}{workRows(boundAsking)}{terms?.nWaiting ? terms.waiting : null}</>)}

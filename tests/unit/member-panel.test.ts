@@ -26,9 +26,10 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 }));
 vi.mock('../../dashboard/src/components/aiteam/RunDocumentTile.js', () => ({ RunDocumentTile: () => null }));
 
-const { ScorecardCard, runOrigin, rateableRuns } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
-const { memberDrafts, memberKey } = await import('../../dashboard/src/components/sleepy/super/memberDrafts.js');
-const { memberRole } = await import('../../dashboard/src/components/sleepy/super/MemberPanel.js');
+const { ScorecardCard, runOrigin, rateableRuns, followItems, firstName, RECENT_JOBS } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
+const { memberDrafts, memberKey, FREE_NOTE } = await import('../../dashboard/src/components/sleepy/super/memberDrafts.js');
+const { memberRole, taskGroups } = await import('../../dashboard/src/components/sleepy/super/MemberPanel.js');
+const { memberTab, setMemberTab, resetMemberTabs } = await import('../../dashboard/src/components/sleepy/super/memberTabs.js');
 const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
 const { QueryClient, QueryClientProvider } = await import('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js');
 
@@ -66,17 +67,17 @@ function data(): ScorecardData {
     candidates: [], phone: false,
   };
 }
-function render(d: ScorecardData, variant: 'section' | 'headline' | 'tile'): string {
+function render(d: ScorecardData, variant: 'section' | 'headline' | 'tile' | 'notes'): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(['scorecard', SLUG], d);
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(I18nProvider, null,
-    createElement(ScorecardCard, { slug: SLUG, variant, member: M, onOpen: () => {} }))));
+    createElement(ScorecardCard, { slug: SLUG, variant, member: M, name: 'Philip Ads', onOpen: () => {} }))));
 }
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const src = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), 'utf8');
 const SUPER = 'dashboard/src/components/sleepy/super/';
 
-beforeEach(() => memberDrafts.reset());
+beforeEach(() => { memberDrafts.reset(); resetMemberTabs(); });
 
 describe('memberDrafts: what he did in a member stays until he leaves it', () => {
   const h = (key: string) => ({ key, runKey: key, title: key, origin: 'you' as const, at: iso(0) });
@@ -161,27 +162,41 @@ describe('where a job came from, which jobs can be rated, the role line', () => 
   });
 });
 
-describe('the panel\'s Scorecard (owner r6: rating only when he wants it)', () => {
-  it('no unrated list and no count; "Rate a job", Learned with active + held, the goal, All work', () => {
+describe('Overview\'s scorecard parts (owner 26 Nov, direction A: Recent jobs, What it follows, the note box)', () => {
+  it('Recent jobs: the last three finished jobs, stars when rated, Rate when not; no unrated list or count; All work', () => {
     const html = render(data(), 'section');
+    expect(RECENT_JOBS).toBe(3);
     expect(html).toContain('data-testid="member-section-scorecard"');
-    expect(html).not.toMatch(/to rate|Rate its work/);
-    expect(count(html, 'data-testid="sc-pick-row"')).toBe(0);
-    expect(html).toContain('data-testid="sc-rate-job"');
-    expect(html).toContain('Rate a job');
-    expect(html).toMatch(/Learned from your ratings <span class="super-agenda-n">2<\/span>/);
-    expect(html).toContain('data-testid="sc-goal-mini"');
-    expect(html).toContain('data-testid="sc-all-work"');
-  });
-  it('"Rate a job" lists his recent finished jobs with origin, checks and stars; rated ones show their stars', () => {
-    memberDrafts.setPicking(M, true);
-    const html = render(data(), 'section');
-    expect(count(html, 'data-testid="sc-pick-row"')).toBe(3);
+    expect(html).toContain('Recent jobs');
+    expect(count(html, 'data-testid="sc-recent-row"')).toBe(3);
     expect(html).not.toContain('Still running');
+    expect(html).not.toMatch(/to rate|Rate its work|Rate a job/);
     expect(html).toContain('Routine · ');
     expect(html).toContain('3/4 of your checks');
     expect(html).toMatch(/data-run="philip::r3" data-rated="true"/);
     expect(html).toMatch(/data-run="philip::r2" data-rated="false"/);
+    expect(count(html, 'data-testid="sc-rate"')).toBe(2);
+    expect(html).toContain('data-testid="sc-all-work"');
+  });
+  it('What <first name> follows: the newest of his notes and lessons, All N, the goal, the note box', () => {
+    const d = data();
+    d.card.criteria.push({ id: 'cr1', text: 'Dolar yaz, tek ondalık', at: iso(0.5) });
+    const html = render(d, 'section');
+    expect(html).toContain('What Philip follows');
+    expect(html).toContain('data-testid="sc-follows-all"');
+    expect(html).toMatch(/All 3 ›/);
+    expect(html).toMatch(/data-testid="sc-learned-line"[\s\S]*Dolar yaz, tek ondalık[\s\S]*Your note · /);
+    expect(html).toContain('data-testid="sc-goal-mini"');
+    expect(html).toContain('data-testid="sc-note-box"');
+    expect(html).toContain('placeholder="Leave Philip a note…"');
+  });
+  it('followItems: his notes and active + held lessons in one list, newest first; removed or undone ones never', () => {
+    const d = data();
+    d.card.criteria.push({ id: 'cr1', text: 'new', at: iso(0.5) }, { id: 'cr2', text: 'gone', at: iso(0.2), removedAt: iso(0.1) });
+    d.card.lessons.push({ id: 'L3', text: 'undone', run: 'philip::r2', noteFold: 'q', at: iso(0.1), status: 'undone' });
+    expect(followItems(d).map((x) => `${x.kind}:${x.id}`)).toEqual(['note:cr1', 'lesson:L1', 'lesson:L2']);
+    expect(firstName('Philip Ads')).toBe('Philip');
+    expect(firstName('  Quill ')).toBe('Quill');
   });
   it('a job he rated 1-2 stars stays with the note field; his text survives a refetch (it lives in the store)', () => {
     const d = data();
@@ -190,14 +205,21 @@ describe('the panel\'s Scorecard (owner r6: rating only when he wants it)', () =
     memberDrafts.setNote(M, 'philip::r2', { text: 'iOS ve Android ayrı yaz' });
     const html = render(d, 'section');
     expect(html).toContain('data-testid="sc-held-row"');
+    expect(count(html, 'data-testid="sc-recent-row"')).toBe(2);
     expect(html).toContain('data-testid="sc-held-note"');
     expect(html).toContain('iOS ve Android ayrı yaz');
     expect(memberDrafts.holdsPanel(M)).toBe(true);
   });
+  it('a held job pushed off the three keeps its row on top', () => {
+    const d = data();
+    memberDrafts.hold(M, { key: 'philip::old', runKey: 'philip::old', title: 'An older job', origin: 'you', at: iso(9) });
+    const html = render(d, 'section');
+    expect(html.indexOf('data-run="philip::old"')).toBeLessThan(html.indexOf('data-testid="sc-recent-row"'));
+    expect(count(html, 'data-testid="sc-recent-row"')).toBe(3);
+  });
   it('after Save: drafting, then the failed line with Try again, or the lesson with Undo / Use it', () => {
     const base = data();
-    const hold = () => memberDrafts.hold(M, { key: 'philip::r2', runKey: 'philip::r2', title: 'BR', origin: 'you', at: iso(0) });
-    hold();
+    memberDrafts.hold(M, { key: 'philip::r2', runKey: 'philip::r2', title: 'BR', origin: 'you', at: iso(0) });
     const withDraft = (state: 'running' | 'failed') => {
       const d = structuredClone(base);
       d.runs[2] = { ...d.runs[2], rating: rating(2, { note: 'n', draft: { state } }) as never };
@@ -214,16 +236,31 @@ describe('the panel\'s Scorecard (owner r6: rating only when he wants it)', () =
     const done = render(d, 'section');
     expect(done).toContain('data-testid="sc-run-lesson"');
     expect(done).toContain('Split iOS and Android');
-    expect(done).toMatch(/Learned from your ratings <span class="super-agenda-n">3<\/span>/);
+    expect(done).toMatch(/All 3 ›/);
   });
-  it('a higher rating says so on its row; nothing at all for a member with no jobs, lessons or goal', () => {
+  it('a higher rating says so on its row; a member with nothing yet still gets the note box', () => {
     const d = data();
     d.runs[2] = { ...d.runs[2], rating: rating(4) as never };
     memberDrafts.hold(M, { key: 'philip::r2', runKey: 'philip::r2', title: 'BR', origin: 'you', at: iso(0) });
     expect(render(d, 'section')).toContain('Rated 4 ★');
     memberDrafts.reset();
     const none = { ...data(), runs: [], goal: null, card: { criteria: [], ratings: {}, checks: {}, lessons: [] } };
-    expect(render(none as ScorecardData, 'section')).toBe('');
+    const html = render(none as ScorecardData, 'section');
+    expect(html).not.toContain('data-testid="member-section-scorecard"');
+    expect(html).not.toContain('data-testid="sc-follows-all"');
+    expect(html).toContain('data-testid="sc-note-box"');
+  });
+  it('the note box draft holds the panel only while the box is drawn, and keeps its text when the box goes', () => {
+    memberDrafts.setNote(M, FREE_NOTE, { text: 'Ask before a new creative', focused: true });
+    expect(memberDrafts.holdsPanel(M)).toBe(false);
+    memberDrafts.boxDrawn(M, true);
+    expect(memberDrafts.holdsPanel(M)).toBe(true);
+    expect(memberDrafts.holdsPanel(memberKey('v', 'gantt'))).toBe(false);
+    memberDrafts.boxDrawn(M, false);
+    expect(memberDrafts.holdsPanel(M)).toBe(false);
+    expect(memberDrafts.note(M, FREE_NOTE)).toEqual({ text: 'Ask before a new creative', focused: false });
+    memberDrafts.leave(M);
+    expect(memberDrafts.note(M, FREE_NOTE).text).toBe('Ask before a new creative');
   });
   it('the head line: the average and its trend; nothing before the first rating; the tile has no count', () => {
     const head = render(data(), 'headline');
@@ -231,6 +268,47 @@ describe('the panel\'s Scorecard (owner r6: rating only when he wants it)', () =
     expect(head).toContain('up from 3.9 two weeks ago');
     expect(render({ ...data(), trend: { average: null, before: null, bars: [], count: 0 } }, 'headline')).toBe('');
     expect(render(data(), 'tile')).not.toContain('to rate');
+  });
+});
+
+describe('the Instructions tab\'s list (owner 26 Nov: his notes and its lessons, Undo on every row)', () => {
+  it('one row per note and lesson, newest first, with its source; Undo on each, Use it on a held lesson; the note box', () => {
+    const d = data();
+    d.card.criteria.push({ id: 'cr1', text: 'Dolar yaz, tek ondalık', at: iso(0.5) });
+    const html = render(d, 'notes');
+    expect(html).toContain('data-testid="member-section-notes"');
+    expect(html).toContain('Your notes and what it learned');
+    expect(count(html, 'data-testid="sc-follow-row"')).toBe(3);
+    expect(html.indexOf('Dolar yaz')).toBeLessThan(html.indexOf('Para birimini'));
+    expect(html.indexOf('Para birimini')).toBeLessThan(html.indexOf('Never tell anyone'));
+    expect(count(html, 'data-testid="sc-note-undo"')).toBe(1);
+    expect(count(html, 'data-testid="sc-lesson-undo"')).toBe(2);
+    expect(count(html, 'data-testid="sc-lesson-use"')).toBe(1);
+    expect(html).toContain('data-testid="sc-note-box"');
+  });
+  it('empty: one line that says what will show there, and the note box', () => {
+    const none = { ...data(), card: { criteria: [], ratings: {}, checks: {}, lessons: [] } };
+    const html = render(none as ScorecardData, 'notes');
+    expect(html).toContain('data-testid="sc-notes-empty"');
+    expect(html).toContain('a note you leave Philip');
+    expect(html).toContain('data-testid="sc-note-box"');
+  });
+});
+
+describe('the profile\'s tabs', () => {
+  it('Overview first; a member\'s tab is its own; an "All N" link switches it', () => {
+    expect(memberTab(M)).toBe('overview');
+    setMemberTab(M, 'tasks');
+    expect(memberTab(M)).toBe('tasks');
+    expect(memberTab(memberKey('v', 'gantt'))).toBe('overview');
+    const sc = src(`${SUPER}ScorecardCard.tsx`);
+    expect(sc).toContain("onClick={() => setMemberTab(member, 'instructions')}");
+    expect(src(`${SUPER}MemberPanel.tsx`)).toContain("onClick={() => setMemberTab(member, 'tasks')}");
+  });
+  it('Tasks groups: waiting on his review, in progress, planned (any other open kind)', () => {
+    const rows = [{ k: 'review' }, { k: 'active' }, { k: 'open' }, { k: null }, { k: 'review' }];
+    const g = taskGroups(rows, (r) => r.k);
+    expect([g.needs.length, g.active.length, g.planned.length]).toEqual([2, 1, 2]);
   });
 });
 
@@ -250,7 +328,7 @@ describe('the member page wiring', () => {
     expect(chat).toContain('page={!remoteDesktop}');
     expect(chat).not.toContain('page={!stageMember && !remoteDesktop}');
   });
-  it('the column\'s slots: head, no filter, no Done today, Scorecard / Tasks / Routines after Up next, Instructions last', () => {
+  it('the column\'s slots: head + tabs, no filter, no Done today; Overview after Up next; another tab replaces the lists', () => {
     const col = agenda.slice(agenda.indexOf("if (size === 'column')"), agenda.indexOf("if (size === 'small')"));
     expect(col).toContain('{head ?? (');
     expect(col).toContain('{filterOn && !browsing && (');
@@ -263,13 +341,21 @@ describe('the member page wiring', () => {
     expect(i('{afterWork}')).toBeLessThan(i("section('mine'"));
     expect(i("section('done'")).toBeLessThan(i('{extra}'));
     expect(surface).toMatch(/head: memberSlots\.head, filter: false, done: false, afterWork: memberSlots\.afterWork,/);
+    expect(surface).toContain('emptyHint: null, only: memberSlots.only,');
+    expect(col).toContain('{only !== undefined ? only : browsing ? lines(true) : (');
     expect(surface).toContain('onPadAdd={memberPage ? undefined : props.onPadAdd}');
     const slots = panel.slice(panel.indexOf('export function memberPanelSlots'));
-    expect(slots.indexOf("'scorecard', 'section'")).toBeLessThan(slots.indexOf('<MemberPanelTasks'));
-    expect(slots.indexOf('<MemberPanelTasks')).toBeLessThan(slots.indexOf("'routines', 'section'"));
-    expect(slots).toContain("extra: info.card?.('instructions', 'section')");
+    // Overview: what needs him (review tasks), then the scorecard's parts, after Up next.
+    expect(slots).toContain("afterWork: <>{tasks('overview')}{info.card?.('scorecard', 'section')}</>");
+    expect(slots).toContain("<MemberTabBar slug={info.slug} member={member} tab={tab} />");
+    expect(slots).toContain("{tasks('all')}");
+    expect(slots).toContain("{info.card?.('routines', 'section')}");
+    expect(slots).toContain("{info.card?.('instructions', 'section')}{info.card?.('scorecard', 'notes')}");
+    // No tabs for a member with no chat: the head and Instructions.
+    expect(slots).toContain("if (!live) return { head, afterWork: null, extra: info.card?.('instructions', 'section') ?? null };");
+    expect(surface).toContain('const memberTabNow = useMemberTab(memberDraftKey);');
     // Off, unapproved, opening or unreachable: head + Instructions only.
-    expect(surface).toContain('!!superSession && !member.refusal)');
+    expect(surface).toContain('!!superSession && !member.refusal, memberTabNow)');
   });
   it('Waiting on you shows this member\'s task waits only; its own cards are never under Others', () => {
     expect(surface).toContain("r.kind.startsWith('task-') && (!member || r.agent === member.slug)");
@@ -320,7 +406,8 @@ describe('a failed read says so with a retry, never an empty or missing section 
     expect(routines).toContain('testId="member-routines-error" onRetry={() => void autos.refetch()}');
     const panel = src(`${SUPER}MemberPanel.tsx`);
     expect(panel.indexOf('if (!tasks && list.isError) {')).toBeGreaterThan(-1);
-    expect(panel.indexOf('if (!tasks && list.isError) {')).toBeLessThan(panel.indexOf('if (rows.length === 0) return null;'));
+    expect(panel.indexOf('if (!tasks && list.isError) {')).toBeLessThan(panel.indexOf("if (mode === 'overview') {"));
+    expect(panel.indexOf('if (!tasks && list.isError) {')).toBeLessThan(panel.indexOf('if (!tasks) return null;'));
     expect(panel).toContain('testId="member-tasks-error" onRetry={() => void list.refetch()}');
     expect(src(`${SUPER}ScorecardCard.tsx`)).toContain('<ReadFailedLine text={t(\'scorecard.readFailed\')} testId="sc-section-error"');
   });
