@@ -844,6 +844,55 @@ export async function openViewerWindow(vault: string, projectPath: string): Prom
   window.open(query, '_blank');
 }
 
+/** One picture of a presentation in its own window: a project file is drawn, a web page only named. */
+export interface PresentWindowSlide { id: string; title: string; label: string; path?: string; href?: string }
+export interface PresentWindowPayload { name: string; slides: PresentWindowSlide[]; pair: boolean; at: number }
+
+/** A presentation's own window label: under the narrow `viewer-*` capability (drag, close, focus). */
+export function presentWindowLabel(vault: string, key: string): string {
+  return viewerWindowLabel(vault, `present\n${key}`).replace(/^viewer-/, 'viewer-present-');
+}
+
+/**
+ * A presentation tab taken to its own window (owner 25 Nov: "O tablar window halinde de
+ * olabilmeli"). Read only, like the document viewer: its pictures, ← →, Tek / Yan yana. Returns
+ * how to close it from the main window and calls `onClosed` once when it goes away by itself.
+ */
+export async function openPresentWindow(vault: string, key: string, payload: PresentWindowPayload, onClosed: () => void): Promise<{ close: () => void }> {
+  const query = `/?present=${encodeURIComponent(JSON.stringify(payload))}&vault=${encodeURIComponent(vault)}`;
+  if (isDesktop()) {
+    const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+    const label = presentWindowLabel(vault, key);
+    const existing = await WebviewWindow.getByLabel(label);
+    if (existing) await existing.destroy().catch(() => undefined);
+    const win = new WebviewWindow(label, {
+      url: `${window.location.origin}${query}`,
+      title: payload.name,
+      width: 1100,
+      height: 780,
+      minWidth: 420,
+      minHeight: 320,
+      resizable: true,
+      titleBarStyle: 'overlay',
+      hiddenTitle: true,
+      dragDropEnabled: false,
+    });
+    let done = false;
+    let closing = false;
+    void win.once('tauri://destroyed', () => { if (!done) { done = true; if (!closing) onClosed(); } });
+    await awaitWindowCreated(win, `presentation "${payload.name}"`);
+    return { close: () => { closing = true; void win.destroy().catch(() => undefined); } };
+  }
+  const w = window.open(query, '_blank');
+  // A blocked popup is no window: the tab stays where it is (never closed for him).
+  if (!w) throw new Error('the presentation window was blocked');
+  let closing = false;
+  const timer = window.setInterval(() => {
+    if (!w || w.closed) { window.clearInterval(timer); if (!closing) onClosed(); }
+  }, 1000);
+  return { close: () => { closing = true; window.clearInterval(timer); w?.close(); } };
+}
+
 /** The Notifications window's one label: there is only ever one inbox. */
 export const INBOX_WINDOW_LABEL = 'inbox';
 

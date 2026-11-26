@@ -4263,7 +4263,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
         : { group: { id: `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, cards: ids }, view: { mode: 'present', cards: shown } });
       return true;
     };
-    publishSuperStage(superQuestionSid, { now, bring, reopen }, superStageKey);
+    const present = (ids: readonly string[]) => {
+      const shown = ids.filter((id) => containers.some((k) => k.id === id)).slice(0, MAX_FILMSTRIP);
+      if (!shown.length) return;
+      const float = shown.filter((id) => containers.find((k) => k.id === id)?.place === 'others').map((id) => ({ id, place: 'float' as const }));
+      editLayoutRef.current({ ...(float.length ? { cards: float } : {}), view: { mode: 'present', cards: shown } });
+    };
+    publishSuperStage(superQuestionSid, { now, bring, reopen, present }, superStageKey);
   }, [superQuestionSid, superStageKey, superContainers, superGroups]);
   useEffect(() => () => {
     if (publishedStageSid.current) publishSuperStage(publishedStageSid.current, null);

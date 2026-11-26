@@ -32,6 +32,14 @@ export const PAGE = {
   /** The panel's share of the page while it shows a card (r4 frame: 640 of 1208). */
   PANEL_SHARE: 0.53,
   PANEL_MIN: 420,
+  /** A presentation tab's bar: its counter, ← →, Tek / Yan yana (the phone's adds ✕ and the name). */
+  BAR: 52,
+  /** A presentation tab's strip of small pictures, under the picture (2+ pictures). */
+  THUMBS: 116,
+  /** The phone's strip also carries the position dots. */
+  THUMBS_PHONE: 132,
+  /** The space around the picture inside the tab, and between two side by side. */
+  PAD: 16,
 } as const;
 
 /** What the right side shows: Today's list, or one card (presented, side by side, or a job). */
@@ -46,6 +54,11 @@ export interface PagePanel {
   open: string | null;
   /** The page is one column (the phone's form): the chat and the panel take turns. */
   switch: boolean;
+  /** A presentation tab is shown: its bar (counter, ← →, Tek / Yan yana) and its strip. */
+  bar?: Rect;
+  thumbs?: Rect;
+  /** The presentation fills the one-column page (the phone's full page, one ✕, no tab row). */
+  full?: boolean;
 }
 
 export interface PageOptions {
@@ -55,6 +68,17 @@ export interface PageOptions {
   side?: 'chat' | 'panel';
   /** The card picked in a presentation (the stage's `selected`). */
   selected?: string | null;
+  /**
+   * The tab model (presentTabs.ts, owner 25 Nov): every card that has a tab, and the tab shown.
+   * Given, it replaces the view-derived `tab`/`selected` path: `show` is what the body draws (one
+   * picture, two side by side, a job's chat) and empty means Today.
+   */
+  tabs?: {
+    cards: readonly string[];
+    show: readonly string[];
+    /** The shown tab is a presentation: its bar above, and with 2+ pictures its strip below. */
+    present?: { count: number };
+  };
 }
 
 /** The cards the view puts in the panel, in its order (only cards still on the record). */
@@ -90,8 +114,10 @@ const zero = (x = 0, y = 0): Rect => ({ x, y, width: 0, height: 0 });
 export function planPage(items: readonly StageItem[], view: SuperView, stage: { width: number; height: number }, opts: PageOptions = {}): StagePlan & { page: PagePanel } {
   const W = Math.max(0, Math.round(stage.width));
   const H = Math.max(0, Math.round(stage.height));
-  const ids = panelCards(items, view);
-  const open = openCard(ids, opts);
+  const model = opts.tabs;
+  const ids = model ? [...model.cards] : panelCards(items, view);
+  const shows = model ? model.show.filter((id) => items.some((i) => i.id === id)) : [];
+  const open = model ? (shows[0] ?? null) : openCard(ids, opts);
   const oneColumn = W < PAGE.SWITCH_PX;
   const side = opts.side ?? 'chat';
   let chatW: number;
@@ -106,19 +132,42 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
     chatW = W - panelW;
     panelX = chatW;
   }
-  const tabsOn = ids.length > 0;
-  const top = oneColumn ? PAGE.SWITCH : 0;
+  const present = model?.present && open !== null ? model.present : undefined;
+  // The phone's presentation is a full page: no switch and no tab row over it, one ✕ in its bar.
+  const full = oneColumn && side === 'panel' && !!present;
+  const tabsOn = ids.length > 0 && !full;
+  const top = oneColumn && !full ? PAGE.SWITCH : 0;
   const bodyY = top + (tabsOn ? PAGE.TABS : 0);
-  const body: Rect = { x: panelX, y: bodyY, width: panelW, height: Math.max(0, H - bodyY) };
+  let body: Rect = { x: panelX, y: bodyY, width: panelW, height: Math.max(0, H - bodyY) };
+  let bar: Rect | undefined;
+  let thumbs: Rect | undefined;
+  const shown: Rect[] = [];
+  if (present && panelW > 0) {
+    bar = { x: panelX, y: bodyY, width: panelW, height: PAGE.BAR };
+    const stripH = present.count >= 2 ? (oneColumn ? PAGE.THUMBS_PHONE : PAGE.THUMBS) : 0;
+    if (stripH) thumbs = { x: panelX, y: H - stripH, width: panelW, height: stripH };
+    const y = bodyY + PAGE.BAR;
+    body = { x: panelX + PAGE.PAD, y, width: Math.max(0, panelW - 2 * PAGE.PAD), height: Math.max(0, H - stripH - y - PAGE.PAD) };
+    if (shows.length >= 2) {
+      const w = Math.max(0, Math.floor((body.width - PAGE.PAD) / 2));
+      shown.push({ ...body, width: w }, { ...body, x: body.x + w + PAGE.PAD, width: w });
+    } else shown.push(body);
+  } else shown.push(body);
+  const rectOf = (id: string): Rect | null => {
+    if (!model) return id === open ? body : null;
+    const i = shows.indexOf(id);
+    return i >= 0 && shown[i] ? shown[i] : null;
+  };
   const cards: Record<string, CardPlan> = {};
   const others: string[] = [];
   items.forEach((it, i) => {
     const inPanel = ids.includes(it.id);
-    const where = it.id === open && panelW > 0 ? 'present' : inPanel ? 'tab' : 'others';
+    const at = panelW > 0 ? rectOf(it.id) : null;
+    const where = at ? 'present' : inPanel ? 'tab' : 'others';
     if (where === 'others') others.push(it.id);
     cards[it.id] = {
       id: it.id,
-      rect: where === 'present' ? body : zero(panelX, bodyY),
+      rect: at ?? zero(panelX, bodyY),
       where,
       shape: it.shape,
       owner: false,
@@ -131,7 +180,10 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
     ...(tabsOn ? { tabs: { x: panelX, y: top, width: panelW, height: PAGE.TABS } } : {}),
     ids,
     open,
-    switch: oneColumn,
+    switch: oneColumn && !full,
+    ...(bar ? { bar } : {}),
+    ...(thumbs ? { thumbs } : {}),
+    ...(full ? { full: true } : {}),
   };
   return {
     width: W,

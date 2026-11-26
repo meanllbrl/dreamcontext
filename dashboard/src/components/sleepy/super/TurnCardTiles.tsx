@@ -3,7 +3,7 @@ import { useI18n } from '../../../context/I18nContext';
 import { useVaultId } from '../../../context/VaultContext';
 import { agentFileUrl } from '../../../api/client';
 import { cardGlyph } from '../../../lib/cardMention';
-import { cardName, isProjectFileCard, turnTiles, type KnownCard, type TurnCards, type TurnTile } from '../../../lib/turnCards';
+import { cardName, isPresentationTile, isProjectFileCard, presentRowCards, turnTiles, type KnownCard, type TurnCards, type TurnTile } from '../../../lib/turnCards';
 import type { SuperContainer as Container } from '../../../lib/superTypes';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { PictureChip } from '../chat/ComposerRefLayer';
@@ -11,6 +11,7 @@ import { GLYPH_IMAGE } from '../chat/composerRefs';
 import { useSuperStage } from './superJobsStore';
 import { CardFullscreenView } from './CardFullscreenView';
 import { fullscreenOf, type CardFullscreen } from './SuperContainer';
+import { presentName } from './presentTabs';
 
 /**
  * The cards a Super turn put on the stage, under its answer (owner 2026-11-08: "the presentation
@@ -38,6 +39,32 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
   const gone = useGoneFiles(tiles, vault);
   if (!tiles.length) return null;
   const onStage = !!stage && !isPhone;
+  // A turn that presented two or more cards on their own (no group) is ONE presentation, one row
+  // (owner 25 Nov, "bir sunum bir sekme"): its name, how many pictures, Aç. The click presents
+  // them again where a stage is up, the phone's Super page too (its full-page tab).
+  const row = stage ? presentRowCards(tiles) : null;
+  if (stage && row) {
+    const cards = row;
+    const name = presentName(cards.map(cardName));
+    const img = thumbOfCards(cards, vault);
+    return (
+      <div className="super-turn-cards" role="group" aria-label={t('super.turnCards.label')} data-testid="super-turn-cards">
+        <span className="super-turn-chip" data-testid="super-turn-present" data-cards={cards.length}>
+          <PictureChip
+            sent
+            img={img}
+            icon={img ? undefined : cardGlyph('group')}
+            lead={GLYPH_IMAGE}
+            rest={` ${name} · ${t('super.present.pictures').replace('{n}', String(cards.length))} · ${t('super.present.open')}`}
+            state="ready"
+            title={`${name}. ${t('super.turnCards.present')}`}
+            onOpen={() => stage.present(cards.map((c) => c.id))}
+            testId="super-turn-chip"
+          />
+        </span>
+      </div>
+    );
+  }
 
   /** The full-screen subject of a card on a surface with no stage (a web page off this machine only). */
   const fullOf = (card: KnownCard): CardFullscreen | null => {
@@ -58,16 +85,14 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
     tile.kind === 'card' ? [tile.card] : tile.cards;
   const clickOf = (tile: TurnTile): (() => void) | null => {
     const first = cardsOf(tile)[0];
-    if (onStage) {
+    // A presentation of pictures opens as one wherever a stage is up (the phone's Super page too).
+    if (onStage || (stage && isPresentationTile(tile))) {
       if (tile.kind === 'reopen') return () => { void stage!.reopen(tile.cards); };
       return () => stage!.bring(tile.kind === 'group' ? { group: tile.group.id } : { card: tile.card.id });
     }
     return fullOf(first) ? () => openFull(first) : null;
   };
-  const thumbOf = (cards: readonly KnownCard[]): string | undefined => {
-    const pic = cards.find((c) => c.kind === 'image' && isProjectFileCard(c));
-    return pic ? agentFileUrl(vault, pic.ref, { raw: true }) : undefined;
-  };
+  const thumbOf = (cards: readonly KnownCard[]) => thumbOfCards(cards, vault);
 
   return (
     <div className="super-turn-cards" role="group" aria-label={t('super.turnCards.label')} data-testid="super-turn-cards">
@@ -85,7 +110,9 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
           );
         }
         const click = clickOf(tile);
+        const asPresentation = !!stage && isPresentationTile(tile);
         const hint = !click ? name
+          : asPresentation ? t('super.turnCards.present')
           : !onStage ? t('super.turnCards.full')
           : tile.kind === 'reopen' ? t('super.turnCards.reopen')
           : t(tile.kind === 'group' ? 'super.turnCards.present' : 'super.turnCards.bring');
@@ -100,7 +127,9 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
               img={img}
               icon={img ? undefined : cardGlyph(kind)}
               lead={GLYPH_IMAGE}
-              rest={` ${name}${count > 1 ? ` · ${count}` : ''}`}
+              rest={asPresentation
+                ? ` ${name} · ${t('super.present.pictures').replace('{n}', String(count))} · ${t('super.present.open')}`
+                : ` ${name}${count > 1 ? ` · ${count}` : ''}`}
               state={click ? 'ready' : 'gone'}
               title={`${name}. ${hint}`}
               onOpen={click ?? undefined}
@@ -141,6 +170,12 @@ function useGoneFiles(tiles: readonly TurnTile[], vault: string | null): Readonl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, vault]);
   return gone;
+}
+
+/** The first project picture of these cards, as a small chip picture. */
+function thumbOfCards(cards: readonly KnownCard[], vault: string | null): string | undefined {
+  const pic = cards.find((c) => c.kind === 'image' && isProjectFileCard(c));
+  return pic ? agentFileUrl(vault, pic.ref, { raw: true }) : undefined;
 }
 
 /** A card the turn knows, in the shape the stage's full-screen view reads (kind, ref, title). */

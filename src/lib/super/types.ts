@@ -568,9 +568,11 @@ export function presentCards(
   return counter(item, true);
 }
 
-/** The owner's queue gestures: `next`, `leave`, `resume`, and `drop` (the waiting strip's ✕). */
-export type QueueStepOp = 'next' | 'leave' | 'resume' | 'drop';
-export const QUEUE_STEP_OPS: readonly QueueStepOp[] = ['next', 'leave', 'resume', 'drop'];
+/** The owner's queue gestures: `next`, `leave`, `resume`, `drop` (a waiting tab's ✕), `show` (a
+ *  waiting presentation's tab clicked: it opens now, ahead of the others) and `clear` (Close all,
+ *  Close others: every item not on screen leaves). */
+export type QueueStepOp = 'next' | 'leave' | 'resume' | 'drop' | 'show' | 'clear';
+export const QUEUE_STEP_OPS: readonly QueueStepOp[] = ['next', 'leave', 'resume', 'drop', 'show', 'clear'];
 
 /**
  * An item waiting this long, never seen, is stale (owner 2026-11-18, "şu takılı kalıyor": a picture
@@ -592,8 +594,26 @@ export function ownerQueueStep(
 ): boolean {
   const q = s.presentQueue;
   const head = q?.items[0];
+  // A presentation tab (owner 25 Nov, "bir sunum bir sekme"): any waiting item opens on its tab's
+  // click, and its ✕ drops it without showing it. The one on screen before it is passed (it keeps
+  // its tab in the window), never back in the queue as unseen.
+  const any = q?.items.find((x) => x.id === item);
+  if (q && any && op === 'clear') {
+    const keep = headShowing(s) ? q.items[0] : undefined;
+    if (!keep) delete q.showing;
+    q.items = keep ? [keep] : [];
+    if (!q.items.length) q.seen = 0;
+    return true;
+  }
+  if (q && any && any !== head && (op === 'show' || op === 'drop')) {
+    if (op === 'drop') { q.items = q.items.filter((x) => x !== any); return true; }
+    if (q.showing && head?.id === q.showing) { q.items.shift(); q.seen += 1; delete q.showing; }
+    q.items = [any, ...q.items.filter((x) => x !== any)];
+    showHead(s);
+    return true;
+  }
   if (!q || !head || head.id !== item) return false;
-  if (op === 'resume') { showHead(s); return true; }
+  if (op === 'resume' || op === 'show') { showHead(s); return true; }
   const onScreen = headShowing(s);
   if (op !== 'drop' && !onScreen) return false;
   q.items.shift();
@@ -604,6 +624,26 @@ export function ownerQueueStep(
   if (op === 'drop' && !onScreen) return true;
   if (op === 'next' && q.items.length) showHead(s);
   else s.view = { mode: 'float' };
+  return true;
+}
+
+/**
+ * The owner presents a set himself (a kept tab's Close others, Reopen closed tab, a chat row's
+ * Aç): a waiting item holding that same set is seen, so it leaves the queue (owner 25 Nov, "5
+ * kere çarpıya basacak": left there, closing his presentation brought its tab back with a dot).
+ * The item on screen is never touched here. Returns whether anything changed. Mutates `s`.
+ */
+export function passOwnerShown(s: Pick<SuperState, 'view' | 'presentQueue'>): boolean {
+  const q = s.presentQueue;
+  const v = s.view;
+  const shown = v.mode === 'present' && v.by === 'owner' ? v.cards ?? [] : [];
+  if (!q || !shown.length) return false;
+  const onScreen = headShowing(s) ? q.items[0] : undefined;
+  const gone = q.items.filter((x) => x !== onScreen && sameCardSet(x.cards, shown));
+  if (!gone.length) return false;
+  q.items = q.items.filter((x) => !gone.includes(x));
+  if (gone.some((x) => x.id === q.showing)) delete q.showing;
+  q.seen = q.items.length ? q.seen + gone.length : 0;
   return true;
 }
 

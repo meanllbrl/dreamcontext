@@ -94,6 +94,9 @@ const checklistId = params.get('checklist');
 const assistantMode = params.get('assistant') === '1';
 /** `?viewer=<project-relative path>&vault=<v>`: the small document window (`openViewerWindow`). */
 const viewerPath = params.get('viewer');
+/** `?present=<json>&vault=<v>`: a presentation tab in its own window (`openPresentWindow`). */
+const presentPayload = params.get('present');
+const PresentWindow = lazy(() => import('./components/appLink/PresentWindow'));
 /** `?boardprint=<slug>`: a whiteboard drawn for `dreamcontext whiteboard export` (headless). */
 const boardPrintSlug = params.get('boardprint');
 const BoardPrint = lazy(() => import('./components/whiteboard/BoardPrint'));
@@ -187,6 +190,23 @@ export function App() {
    * `VaultProvider` for its vault because the file routes it reads are vault-scoped. Runs under
    * the narrow `viewer-*` capability, so nothing in it may emit events or build windows.
    */
+  // A presentation tab in its own window: the viewer's narrow capability, its own bus.
+  if (presentPayload !== null) {
+    return (
+      <ErrorBoundary>
+        <ThemeProvider>
+          <QueryClientProvider client={windowQueryClient}>
+            <I18nProvider>
+              <VaultProvider vault={params.get('vault') ?? ''} instanceId="viewer" isActive bus={viewerBus}>
+                <Suspense fallback={null}><PresentWindow payload={presentPayload} /></Suspense>
+              </VaultProvider>
+            </I18nProvider>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </ErrorBoundary>
+    );
+  }
+
   if (viewerPath !== null) {
     const vault = params.get('vault') ?? '';
     return (
