@@ -375,6 +375,21 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
     expect(moved).toMatchObject({ section: 'waiting', by: 'auto', why: 'done', then: 'waiting', for: KID });
     expect(padAwaitsOwner(moved, Date.now())).toBe(true);
     expect(padNotice(st).lines.join('\n')).toContain('note=n1 moved Now -> Waiting by itself');
+    // Kept by the Super as the notice asks: its own line now, never told "moved by itself" again.
+    const kept = result(await verb('note-keep', { id: 'n1' })).note as SuperPadItem;
+    expect(kept).toMatchObject({ section: 'waiting', then: 'waiting' });
+    expect(kept.by).toBeUndefined();
+    st = await readSuperState(root);
+    expect(padNotice(st).ids).not.toContain('n1');
+    expect(padAwaitsOwner(st.pad!.find((p) => p.id === 'n1')!, Date.now())).toBe(true);
+  });
+
+  it('`note add waiting --for` never takes over his own Waiting line of the same words', async () => {
+    await writeSuper(root, (x) => { x.pad = [{ id: 'n1', section: 'waiting', text: 'Sign the contract', at: Date.now(), author: 'owner', by: 'owner' }]; x.padSeq = 1; });
+    const a = result(await verb('note-add', { section: 'waiting', text: 'Sign the contract', for: KID })).note as SuperPadItem;
+    expect(a.id).not.toBe('n1');
+    const st = await readSuperState(root);
+    expect(st.pad!.find((p) => p.id === 'n1')).toMatchObject({ section: 'waiting', author: 'owner' });
   });
 
   it('the linked line closes itself when the child finishes, and the owner can put it back for good', async () => {

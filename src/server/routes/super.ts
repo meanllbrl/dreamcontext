@@ -1798,7 +1798,8 @@ function putPadNote(s: SuperState, asked: PadSection, text: string, forChild?: s
   // stored as a Now line about it that turns into Waiting when the job ends (pad.ts settlePad).
   const later = asked === 'waiting' && !!forChild;
   const section: PadSection = later ? 'now' : asked;
-  const same = pad.find((p) => p.text === text && (p.section === section || (later && p.section === 'waiting')));
+  // His own Waiting line is never taken over: it stays his.
+  const same = pad.find((p) => p.text === text && (p.section === section || (later && p.section === 'waiting' && !ownerLine(p))));
   if (same) {
     if (!forChild || (same.for === forChild && (!later || same.then === 'waiting'))) return same;
     // The same Waiting line given its job now: it sits with that job again until it ends.
@@ -1815,7 +1816,8 @@ function putPadNote(s: SuperState, asked: PadSection, text: string, forChild?: s
   const next = nextPadId(pad, s.padSeq);
   const now = Date.now();
   const note: SuperPadItem = { id: next.id, section, text, at: now, bornAt: now, ...(forChild ? { for: forChild } : {}), ...(later ? { then: 'waiting' as const } : {}) };
-  s.pad = [...(forChild ? withoutTwins(pad, text) : pad), note];
+  // A line for after the job says what comes next, not the work going on: it replaces no twin.
+  s.pad = [...(forChild && !later ? withoutTwins(pad, text) : pad), note];
   s.padSeq = next.seq;
   return note;
 }
@@ -3302,8 +3304,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
       s.pad = (s.pad ?? []).map((p) => {
         if (p.id !== id) return p;
-        const { toldAt: _t, ...rest } = p;
-        note = { ...rest, at: Date.now() };
+        // Kept by the Super: a line the server moved is its own now (like `note done`), so the
+        // "moved by itself" notice is never told again; the owner's hand mark stays.
+        const { toldAt: _t, by, why: _w, ...rest } = p;
+        note = { ...rest, ...(by === 'owner' ? { by } : {}), at: Date.now() };
         return note;
       });
     });
