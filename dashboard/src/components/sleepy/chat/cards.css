@@ -849,6 +849,8 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-surveycard-field:focus-within { border-color: var(--color-accent); }
 .chat-surveycard-own { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 12px; cursor: text; }
 .chat-surveycard-key.own { color: var(--color-text-tertiary); }
+/* No key for the own row (lettered options, past 9): keep its column, draw no empty box. */
+.chat-surveycard-key.own:empty { border-color: transparent; }
 .chat-surveycard-fieldinput {
   flex: 1 1 auto;
   min-width: 0;
