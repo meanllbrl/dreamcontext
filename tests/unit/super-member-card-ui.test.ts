@@ -109,7 +109,8 @@ describe('member cards in the window', () => {
     const body = read('MemberCardBody.tsx');
     expect(body).not.toMatch(/window\.confirm\(|[^.\w]confirm\(/);
     expect(body).toContain('confirmAction(');
-    expect(body).toContain("initial={{ title: '', description: '', mode: 'sched', agent: p.slug }}");
+    // The new-routine form is MemberEditHost's (mounted by the Chat surface for the page's life).
+    expect(body).toContain("initial={{ title: '', description: '', mode: 'sched', agent: edit.slug }}");
     expect(body).toMatch(/data-testid="member-delete" disabled=\{busy \|\| p\.working\}/);
     expect(body).toContain("{ withRoutines: true, dryRun: true }");
     // The member's own unsplit manifest is the member: never a routine row with a Sil.
@@ -122,7 +123,8 @@ describe('member cards in the window', () => {
 
   it('"+ New routine" tries the Super chip first and opens the form only when it is refused', () => {
     const body = read('MemberCardBody.tsx');
-    expect(body).toContain("onClick={() => { if (!p.onNewRoutine?.(t('superStage.member.cards.routineNewChip'))) setCreating(true); }}");
+    expect(body).toContain("const pressNew = () => { if (!p.onNewRoutine?.(t('superStage.member.cards.routineNewChip'))) p.onEdit({ slug: p.slug, kind: 'routine' }); };");
+    expect(body.match(/onClick=\{pressNew\}/g)?.length).toBe(2);
     const surface = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/AgentSurface.tsx', import.meta.url)), 'utf8');
     expect(surface).toContain('onNewRoutine={(title: string) => newRoutineChip(stageMember, title)}');
     // The chip is the drop's own: the same attachment `askAboutCard` adds, never a new message shape.
@@ -153,12 +155,14 @@ describe('member cards in the window', () => {
     // A retry restarts the slow-read clock (the query stays pending across a refetch). The hang
     // itself is measured in a real browser by scripts/verify/member-instructions-card.mjs.
     expect(card).toMatch(/\}, \[pending, attempt\]\);/);
-    expect(card).toMatch(/const retry = \(\) => \{ setSlow\(false\); setAttempt\(\(n\) => n \+ 1\); void detail\.refetch\(\); \};/);
+    expect(card).toMatch(/const retryRead = \(\) => \{ setSlow\(false\); setAttempt\(\(n\) => n \+ 1\); void detail\.refetch\(\); \};/);
     // The full card reads the job only from the full record (the roster's description is cut at 600).
     expect(card).toMatch(/const job = detail\.data\?\.prompt\?\.trim\(\) \?\? '';/);
     // Edit is the pencil in the card's top row, the identity dialog as before.
     expect(card).toMatch(/className="mcb-ins-top"[\s\S]*data-testid="member-instructions-edit"[\s\S]*mcb-ins-scroll/);
-    expect(card).toContain('<AgentIdentityDialog slug={p.slug}');
+    // Edit asks the Chat surface, which hosts the identity dialog for the page's life (D8).
+    expect(card).toContain("const edit = () => p.onEdit({ slug: p.slug, kind: 'instructions' });");
+    expect(src).toContain('<AgentIdentityDialog slug={edit.slug}');
   });
 });
 

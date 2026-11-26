@@ -28,6 +28,12 @@ export interface PageTabsInput {
   exitPatch: () => LayoutPatch;
   /** Tabs in their own window: off the row, never the active one. */
   hidden?: ReadonlySet<string>;
+  /** A member's page (plan uye-ekrani-jakob 6d): he is typing in its panel (a rating note), so a
+   *  presentation arriving meanwhile waits with its dot instead of taking the panel. */
+  holdToday?: boolean;
+  /** A presentation that may join the kept tabs (absent: every one). A member page never keeps a
+   *  set of its own cards (an old stage view of them, floated once). */
+  keepable?: (cards: readonly string[]) => boolean;
 }
 
 export interface PageTabs {
@@ -99,7 +105,8 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
   // Every presentation he sees joins the kept tabs.
   useEffect(() => {
     if (!on) return;
-    const next = keptAfter(mem.kept, effView, known);
+    const keep = input.keepable;
+    const next = keptAfter(mem.kept, effView, known).filter((k) => !keep || keep(k));
     const same = next.length === mem.kept.length && next.every((k, i) => sameSet(k, mem.kept[i]));
     if (!same) setMem({ ...mem, kept: next });
   }, [on, shownKey, knownKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -114,7 +121,12 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     return unseen.size ? row.map((t) => (unseen.has(t.key) ? { ...t, unseen: true } : t)) : row;
   }, [allTabs, hidden, unseen]);
   const prevTabs = useRef<PageTab[]>(tabs);
-  const active = activeTab(tabs, pickKey, prevTabs.current);
+  // The tab he was on at the last commit (null = Today).
+  const wasActive = useRef<string | null>(null);
+  // Held on Today (a note being typed): the Super's new view never takes the panel, not even for
+  // the one render before the view effect below pins it (the field would lose its focus).
+  const held = !!input.holdToday && pickKey === null && wasActive.current === null && view.by !== 'owner';
+  const active = activeTab(tabs, held ? 'today' : pickKey, prevTabs.current);
   useEffect(() => { prevTabs.current = tabs; }, [tabs]);
 
   // A new view: his own press follows it; the Super's new presentation opens unless he is on a tab
@@ -127,6 +139,11 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     // he is on (the neighbour the close picked).
     if (view.by === 'owner' && view.mode !== 'float') { setPickKey(null); return; }
     if (view.by === 'owner') return;
+    if (input.holdToday && wasActive.current === null) {
+      setPickKey('today');
+      if (shownKey) setUnseen((u) => (u.has(shownKey) ? u : new Set([...u, shownKey])));
+      return;
+    }
     const kept = pickKey && pickKey !== 'today' && tabs.some((t) => t.key === pickKey) ? pickKey : null;
     setPickKey(kept);
     // He stays on his tab: the Super's new presentation waits there, marked.
@@ -134,6 +151,7 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
   }, [viewKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Opened is seen.
   const activeKey = active?.key ?? null;
+  useEffect(() => { wasActive.current = activeKey; }, [activeKey]);
   useEffect(() => {
     if (activeKey && unseen.has(activeKey)) setUnseen((u) => new Set([...u].filter((k) => k !== activeKey)));
   }, [activeKey, unseen]);

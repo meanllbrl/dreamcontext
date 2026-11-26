@@ -169,11 +169,11 @@ describe('the scorecard tile', () => {
     expect(html).not.toContain('sc-star');
   });
 
-  it('rated: the average, ten bar slots, N to rate', () => {
+  it('rated: the average, ten bar slots, and no unrated count (owner r6: ratings never pile up)', () => {
     const html = card(rated(), 'tile');
     expect(html).toContain('4.3 ★');
     expect(count(html, 'class="sc-bar ')).toBe(10);
-    expect(html).toContain('2 to rate');
+    expect(html).not.toContain('to rate');
   });
 });
 
@@ -212,7 +212,7 @@ describe('the full scorecard', () => {
   });
 
 
-  it('empty: goal line, criteria add + example, empty lessons line, ten 4px baselines, one lead row', () => {
+  it('empty: goal line, criteria add + example, empty lessons line, ten 4px baselines, no lead row (r6)', () => {
     const html = card(empty(), 'full');
     expect(html).toContain('data-testid="sc-goal-add"');
     expect(html).toContain('Add what good looks like');
@@ -222,9 +222,9 @@ describe('the full scorecard', () => {
     expect(html).toContain('Your first rating starts the bars.');
     expect(count(html, 'sc-bar is-empty')).toBe(10);
     expect(html).not.toContain('0.0');
-    expect(count(html, 'sc-run is-lead')).toBe(1);
-    expect(html).toContain('Rate this run · add a note');
-    expect(count(html, 'sc-stars sc-stars--big')).toBe(1);
+    expect(count(html, 'sc-run is-lead')).toBe(0);
+    expect(html).not.toContain('Rate this run · add a note');
+    expect(count(html, 'sc-stars sc-stars--big')).toBe(0);
   });
 
   it('empty with no runs says so', () => {
@@ -243,8 +243,9 @@ describe('the full scorecard', () => {
     expect(html).toContain('1 of 1 checks met');
     expect(html).toContain('data-testid="sc-check-failed"');
     expect(html).toContain('Try again');
-    // The first unrated run is the one emphasis; the low-rated one is tinted.
-    expect(html).toMatch(/sc-run is-lead" data-testid="sc-run" data-run="conor::r2"/);
+    // No unrated run is pushed at him (r6); the low-rated one is tinted.
+    expect(html).not.toContain('is-lead');
+    expect(html).toMatch(/data-testid="sc-run" data-run="conor::r2"/);
     expect(html).toMatch(/sc-run is-low" data-testid="sc-run" data-run="conor::r3"/);
   });
 
@@ -328,12 +329,14 @@ describe('stars under a run in the member\'s chat', () => {
     expect(render(d, createElement(RunFoot, { meta: { ...meta('talk::x'), sessionKind: 'talk' } as never, member: SLUG }))).toBe('');
     expect(render(d, createElement(RunStars, { member: SLUG, sessionKey: 'conor::nope' }))).toBe('');
   });
-  it('W3: no row past the window, for a run that asks nothing or with no request facts; a rating stays at any age, "from Telegram" when it came from there', () => {
+  it('r6: quiet stars past the old window (no words, no 72h); none for a run that asks nothing or with no request facts; a rating stays at any age, "from Telegram" when it came from there', () => {
     const d = rated();
     const past = { eligible: true, endedAt: iso(3.1) };
+    const quiet = render(d, createElement(RunFoot, { meta: { ...meta('conor::r2'), request: past } as never, member: SLUG }));
+    expect(quiet).toContain('sc-runstars--quiet');
+    expect(quiet).not.toContain('>Rate this run<');
     // Nothing drawn (the empty foot is hidden by `.run-foot:empty`).
     const none = (m: object) => expect(render(d, createElement(RunFoot, { meta: m as never, member: SLUG }))).not.toContain('run-stars');
-    none({ ...meta('conor::r2'), request: past });
     none({ ...meta('conor::r2'), request: { eligible: false, endedAt: iso(0) } });
     none(meta('conor::r2'));
     // A run older than the card's run list still draws its rating (read by key from the card).
@@ -374,10 +377,10 @@ describe('W3 on the card: Not rated, Super\'s job, the Super\'s judged rating, c
     expect(html).toContain('Not rated');
     expect(count(html, 'data-testid="sc-star-1"')).toBe(2);
   });
-  it('the tile counts what the server says asks now', () => {
+  it('the tile never counts unrated runs, whatever the server says asks now (r6)', () => {
     const d = rated();
     d.toRate = 30;
-    expect(card(d, 'tile')).toContain('30 to rate');
+    expect(card(d, 'tile')).not.toContain('to rate');
   });
   it('a Super\'s job rated from his words; a judged rating in violet with Change; a correction under his own note', () => {
     const d = empty([

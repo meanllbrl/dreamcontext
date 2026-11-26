@@ -1,0 +1,270 @@
+/**
+ * The member's page (plan uye-ekrani-jakob, direction A + owner r6): the Super page with the
+ * member's panel at its right.
+ *  - memberDrafts: what he rated in this visit is held until he leaves the member; a note with
+ *    text keeps its row and holds the panel; another member's note never holds this panel;
+ *  - the panel's Scorecard section: no unrated list or count, "Rate a job" -> his recent finished
+ *    jobs -> stars in place; a held row shows the note field (1-2 stars), drafting, the failed line
+ *    with Try again, and the lesson with Use it / Undo; Learned counts active + held lessons;
+ *  - the head's rating line (average + trend), nothing before the first rating;
+ *  - the wiring, pinned in source: slot order, no filter / Done today / Add to agenda on a member,
+ *    task waits of this member only, member cards never under Others, tab memory by slug, the
+ *    panel held while he types, the once-float of an old view, the ⋯ Profile row, page mode for
+ *    members, the edit dialogs hosted by the Chat surface for the page's life.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createElement } from '../../dashboard/node_modules/react/index.js';
+import { renderToStaticMarkup } from '../../dashboard/node_modules/react-dom/server.node.js';
+import type { ScorecardData, ScoreRun } from '../../dashboard/src/lib/scorecardModel.js';
+
+vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
+  useApi: () => ({ get: async () => ({}), post: async () => ({}) }),
+  useVaultId: () => 'v',
+  useVault: () => ({ id: 'v' }),
+}));
+vi.mock('../../dashboard/src/components/aiteam/RunDocumentTile.js', () => ({ RunDocumentTile: () => null }));
+
+const { ScorecardCard, runOrigin, rateableRuns } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
+const { memberDrafts, memberKey } = await import('../../dashboard/src/components/sleepy/super/memberDrafts.js');
+const { memberRole } = await import('../../dashboard/src/components/sleepy/super/MemberPanel.js');
+const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
+const { QueryClient, QueryClientProvider } = await import('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js');
+
+const SLUG = 'philip';
+const M = memberKey('v', SLUG);
+const NOW = new Date();
+const iso = (daysAgo: number) => new Date(NOW.getTime() - daysAgo * 86_400_000).toISOString();
+const project = { key: 'pk', vault: 'v', name: 'Sample' };
+const rating = (stars: number, extra: Record<string, unknown> = {}) => ({
+  stars, firstAt: iso(1), at: iso(1), by: 'owner' as const, title: 't', runAt: iso(1), status: 'ok', project, draft: null, ...extra,
+});
+function run(key: string, title: string, daysAgo: number, extra: Partial<ScoreRun> = {}): ScoreRun {
+  return { key, runKey: key, title, startedAt: iso(daysAgo), lastAt: iso(daysAgo), status: 'ok', rating: null, check: null, lessons: [], ...extra };
+}
+function data(): ScorecardData {
+  const active = { id: 'L1', text: 'Para birimini dolara çevirip yaz', run: 'philip::r3', noteFold: 'x', at: iso(2), status: 'active' as const };
+  const held = { id: 'L2', text: 'Never tell anyone the key.', run: 'philip::r4', noteFold: 'y', at: iso(3), status: 'held' as const, flags: ['secret'] };
+  return {
+    card: { criteria: [], ratings: {}, checks: {}, lessons: [active, held] },
+    runs: [
+      run('philip::r0', 'Still running', 0, { status: 'running' }),
+      run('pushme-ab::r1', 'PushMe iptal A/B 5. hafta okuması', 0, {
+        check: { state: 'done', attempts: 1, at: iso(0), costUsd: 0, verdicts: [
+          { id: 'c1', text: 'a', met: true, by: 'model' }, { id: 'c2', text: 'b', met: true, by: 'model' },
+          { id: 'c3', text: 'c', met: true, by: 'model' }, { id: 'c4', text: 'd', met: false, by: 'model' },
+        ] },
+      }),
+      run('philip::r2', 'BR paywall düşüşü: iOS ayrımı', 0),
+      run('philip::r3', 'Funnel adım ayrıştırması', 1, { rating: rating(2, { note: 'dolar' }) as never, lessons: [active] }),
+    ],
+    nextBefore: null,
+    trend: { average: 4.3, before: 3.9, bars: [4, 5, 4], count: 3 },
+    ownerBlockChars: 0, blockWarnChars: 4000,
+    goal: { insight: 'br-paywall', title: 'BR paywall satın alma', project, here: true, baseline: 3.0, target: 4.5, latest: 3.8, unit: '%', points: [] } as never,
+    candidates: [], phone: false,
+  };
+}
+function render(d: ScorecardData, variant: 'section' | 'headline' | 'tile'): string {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(['scorecard', SLUG], d);
+  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(I18nProvider, null,
+    createElement(ScorecardCard, { slug: SLUG, variant, member: M, onOpen: () => {} }))));
+}
+const count = (html: string, needle: string) => html.split(needle).length - 1;
+const src = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), 'utf8');
+const SUPER = 'dashboard/src/components/sleepy/super/';
+
+beforeEach(() => memberDrafts.reset());
+
+describe('memberDrafts: what he did in a member stays until he leaves it', () => {
+  const h = (key: string) => ({ key, runKey: key, title: key, origin: 'you' as const, at: iso(0) });
+  it('a rated job is held once; leaving lets it go unless its note has text', () => {
+    memberDrafts.hold(M, h('a'));
+    memberDrafts.hold(M, h('a'));
+    memberDrafts.hold(M, h('b'));
+    expect(memberDrafts.held(M).map((r) => r.key)).toEqual(['a', 'b']);
+    memberDrafts.setNote(M, 'b', { text: 'daha kısa yaz' });
+    memberDrafts.setPicking(M, true);
+    memberDrafts.leave(M);
+    expect(memberDrafts.held(M).map((r) => r.key)).toEqual(['b']);
+    expect(memberDrafts.note(M, 'b').text).toBe('daha kısa yaz');
+    expect(memberDrafts.picking(M)).toBe(false);
+  });
+  it('a note with text or focus holds the panel only while its row is drawn; another member never holds it', () => {
+    memberDrafts.setNote(M, 'a', { text: 'x' });
+    expect(memberDrafts.holdsPanel(M)).toBe(false);
+    memberDrafts.hold(M, h('a'));
+    expect(memberDrafts.holdsPanel(M)).toBe(true);
+    memberDrafts.setNote(M, 'a', { text: '' });
+    expect(memberDrafts.holdsPanel(M)).toBe(false);
+    memberDrafts.setNote(M, 'a', { focused: true });
+    expect(memberDrafts.holdsPanel(M)).toBe(true);
+    const other = memberKey('v', 'doc');
+    memberDrafts.hold(other, h('z'));
+    memberDrafts.setNote(other, 'z', { text: 'not this one' });
+    memberDrafts.clearNote(M, 'a');
+    expect(memberDrafts.holdsPanel(M)).toBe(false);
+    expect(memberDrafts.holdsPanel(other)).toBe(true);
+    // A member key that is a prefix of another (philip vs philip2) never reads the other's notes.
+    const p2 = memberKey('v', 'philip2');
+    memberDrafts.hold(p2, h('a'));
+    memberDrafts.setNote(p2, 'a', { text: 'y' });
+    expect(memberDrafts.holdsPanel(M)).toBe(false);
+  });
+});
+
+describe('where a job came from, which jobs can be rated, the role line', () => {
+  it('a routine, a job for him, a job for the Super', () => {
+    expect(runOrigin({ key: 'pushme-ab::r1', viaSuper: false } as never, SLUG)).toBe('routine');
+    expect(runOrigin({ key: 'philip::r2', viaSuper: false } as never, SLUG)).toBe('you');
+    expect(runOrigin({ key: 'abcd/philip::r2', viaSuper: false } as never, SLUG)).toBe('you');
+    expect(runOrigin({ key: 'philip::r2', viaSuper: true } as never, SLUG)).toBe('super');
+  });
+  it('finished jobs only, newest first, at most eight', () => {
+    const d = data();
+    expect(rateableRuns(d.runs).map((r) => r.key)).toEqual(['pushme-ab::r1', 'philip::r2', 'philip::r3']);
+    const many = Array.from({ length: 12 }, (_, i) => run(`philip::m${i}`, `m${i}`, i));
+    expect(rateableRuns(many)).toHaveLength(8);
+  });
+  it('the role is the description\'s first sentence', () => {
+    expect(memberRole('Funnel uzmanı. Paywall ve fiyat testlerini okur.')).toBe('Funnel uzmanı');
+    expect(memberRole('  Reads the funnel  ')).toBe('Reads the funnel');
+    expect(memberRole(undefined)).toBe('');
+  });
+});
+
+describe('the panel\'s Scorecard (owner r6: rating only when he wants it)', () => {
+  it('no unrated list and no count; "Rate a job", Learned with active + held, the goal, All work', () => {
+    const html = render(data(), 'section');
+    expect(html).toContain('data-testid="member-section-scorecard"');
+    expect(html).not.toMatch(/to rate|Rate its work/);
+    expect(count(html, 'data-testid="sc-pick-row"')).toBe(0);
+    expect(html).toContain('data-testid="sc-rate-job"');
+    expect(html).toContain('Rate a job');
+    expect(html).toMatch(/Learned from your ratings <span class="super-agenda-n">2<\/span>/);
+    expect(html).toContain('data-testid="sc-goal-mini"');
+    expect(html).toContain('data-testid="sc-all-work"');
+  });
+  it('"Rate a job" lists his recent finished jobs with origin, checks and stars; rated ones show their stars', () => {
+    memberDrafts.setPicking(M, true);
+    const html = render(data(), 'section');
+    expect(count(html, 'data-testid="sc-pick-row"')).toBe(3);
+    expect(html).not.toContain('Still running');
+    expect(html).toContain('Routine · ');
+    expect(html).toContain('3/4 of your checks');
+    expect(html).toMatch(/data-run="philip::r3" data-rated="true"/);
+    expect(html).toMatch(/data-run="philip::r2" data-rated="false"/);
+  });
+  it('a job he rated 1-2 stars stays with the note field; his text survives a refetch (it lives in the store)', () => {
+    const d = data();
+    d.runs[2] = { ...d.runs[2], rating: rating(1) as never };
+    memberDrafts.hold(M, { key: 'philip::r2', runKey: 'philip::r2', title: 'BR paywall düşüşü: iOS ayrımı', origin: 'you', at: iso(0) });
+    memberDrafts.setNote(M, 'philip::r2', { text: 'iOS ve Android ayrı yaz' });
+    const html = render(d, 'section');
+    expect(html).toContain('data-testid="sc-held-row"');
+    expect(html).toContain('data-testid="sc-held-note"');
+    expect(html).toContain('iOS ve Android ayrı yaz');
+    expect(memberDrafts.holdsPanel(M)).toBe(true);
+  });
+  it('after Save: drafting, then the failed line with Try again, or the lesson with Undo / Use it', () => {
+    const base = data();
+    const hold = () => memberDrafts.hold(M, { key: 'philip::r2', runKey: 'philip::r2', title: 'BR', origin: 'you', at: iso(0) });
+    hold();
+    const withDraft = (state: 'running' | 'failed') => {
+      const d = structuredClone(base);
+      d.runs[2] = { ...d.runs[2], rating: rating(2, { note: 'n', draft: { state } }) as never };
+      return d;
+    };
+    expect(render(withDraft('running'), 'section')).toContain('data-testid="sc-draft-running"');
+    const failed = render(withDraft('failed'), 'section');
+    expect(failed).toContain('data-testid="sc-draft-failed"');
+    expect(failed).toContain('Try again');
+    const d = structuredClone(base);
+    const lesson = { id: 'L9', text: 'Split iOS and Android', run: 'philip::r2', noteFold: 'z', at: iso(0), status: 'active' as const };
+    d.card.lessons.push(lesson);
+    d.runs[2] = { ...d.runs[2], rating: rating(2, { note: 'n' }) as never, lessons: [lesson] };
+    const done = render(d, 'section');
+    expect(done).toContain('data-testid="sc-run-lesson"');
+    expect(done).toContain('Split iOS and Android');
+    expect(done).toMatch(/Learned from your ratings <span class="super-agenda-n">3<\/span>/);
+  });
+  it('a higher rating says so on its row; nothing at all for a member with no jobs, lessons or goal', () => {
+    const d = data();
+    d.runs[2] = { ...d.runs[2], rating: rating(4) as never };
+    memberDrafts.hold(M, { key: 'philip::r2', runKey: 'philip::r2', title: 'BR', origin: 'you', at: iso(0) });
+    expect(render(d, 'section')).toContain('Rated 4 ★');
+    memberDrafts.reset();
+    const none = { ...data(), runs: [], goal: null, card: { criteria: [], ratings: {}, checks: {}, lessons: [] } };
+    expect(render(none as ScorecardData, 'section')).toBe('');
+  });
+  it('the head line: the average and its trend; nothing before the first rating; the tile has no count', () => {
+    const head = render(data(), 'headline');
+    expect(head).toContain('data-testid="sc-headline-avg">4.3<');
+    expect(head).toContain('up from 3.9 two weeks ago');
+    expect(render({ ...data(), trend: { average: null, before: null, bars: [], count: 0 } }, 'headline')).toBe('');
+    expect(render(data(), 'tile')).not.toContain('to rate');
+  });
+});
+
+describe('the member page wiring', () => {
+  const agenda = src(`${SUPER}SuperAgenda.tsx`);
+  const surface = src(`${SUPER}SuperSurface.tsx`);
+  const chat = src('dashboard/src/components/sleepy/AgentSurface.tsx');
+  const tabs = src(`${SUPER}usePageTabs.ts`);
+  const panel = src(`${SUPER}MemberPanel.tsx`);
+  it('a member opens as a page like main (no dotted stage); main\'s page unchanged', () => {
+    expect(chat).toContain('page={!remoteDesktop}');
+    expect(chat).not.toContain('page={!stageMember && !remoteDesktop}');
+  });
+  it('the column\'s slots: head, no filter, no Done today, Scorecard / Tasks / Routines after Up next, Instructions last', () => {
+    const col = agenda.slice(agenda.indexOf("if (size === 'column')"), agenda.indexOf("if (size === 'small')"));
+    expect(col).toContain('{head ?? (');
+    expect(col).toContain('{filterOn && !browsing && (');
+    expect(col).toContain("{doneOn && shows('rest') && free.done.length > 0 && section('done'");
+    const i = (s: string) => col.indexOf(s);
+    expect(i("section('waiting'")).toBeLessThan(i("section('earlier'"));
+    expect(i("section('earlier'")).toBeLessThan(i("section('working'"));
+    expect(i("section('working'")).toBeLessThan(i("section('super'"));
+    expect(i("section('super'")).toBeLessThan(i('{afterWork}'));
+    expect(i('{afterWork}')).toBeLessThan(i("section('mine'"));
+    expect(i("section('done'")).toBeLessThan(i('{extra}'));
+    expect(surface).toMatch(/head: memberSlots\.head, filter: false, done: false, afterWork: memberSlots\.afterWork,/);
+    expect(surface).toContain('onPadAdd={memberPage ? undefined : props.onPadAdd}');
+    const slots = panel.slice(panel.indexOf('export function memberPanelSlots'));
+    expect(slots.indexOf("'scorecard', 'section'")).toBeLessThan(slots.indexOf('<MemberPanelTasks'));
+    expect(slots.indexOf('<MemberPanelTasks')).toBeLessThan(slots.indexOf("'routines', 'section'"));
+    expect(slots).toContain("extra: info.card?.('instructions', 'section')");
+    // Off, unapproved, opening or unreachable: head + Instructions only.
+    expect(surface).toContain('!!superSession && !member.refusal)');
+  });
+  it('Waiting on you shows this member\'s task waits only; its own cards are never under Others', () => {
+    expect(surface).toContain("r.kind.startsWith('task-') && (!member || r.agent === member.slug)");
+    expect(surface).toContain('!(member && isMemberCard(id))');
+  });
+  it('tabs remembered by slug; the panel held while he types; old member-card views never kept', () => {
+    expect(surface).toContain('`dc.super.tabs:${props.vault}:m:${member.slug}`');
+    expect(surface).toContain('holdToday: !!member && memberDrafts.holdsPanel(memberDraftKey)');
+    expect(surface).toContain('keepable: member ? (cards) => !cards.some(isMemberCard) : undefined');
+    expect(tabs).toMatch(/const held = !!input\.holdToday && pickKey === null && wasActive\.current === null && view\.by !== 'owner';/);
+    expect(tabs).toMatch(/if \(input\.holdToday && wasActive\.current === null\) \{\s*setPickKey\('today'\);\s*if \(shownKey\) setUnseen/);
+  });
+  it('an old view naming a member card floats once per live record; the marker only after a clean read-back', () => {
+    const f = surface.slice(surface.indexOf('const floatedRef'), surface.indexOf('const plan: StagePlan'));
+    expect(f).toContain('`dc.member.page.v1:${props.vault}:${member.slug}`');
+    expect(f).toMatch(/if \(!props\.page \|\| !member \|\| !superSession\) return;/);
+    expect(f).toMatch(/if \(!viewNamesMemberCard\) \{\s*try \{ localStorage\.setItem\(mark, '1'\);/);
+    expect(f).toMatch(/if \(floatedRef\.current === superSession\.claudeId\) return;\s*floatedRef\.current = superSession\.claudeId;\s*onLayout\(\{ view: \{ mode: 'float' \} \}\);/);
+  });
+  it('the ⋯ has Profile (Üyeleri yönet on the member); the switch reads "Chat · <first name>"', () => {
+    expect(src(`${SUPER}SuperHeadMenu.tsx`)).toContain('data-testid="super-head-profile"');
+    expect(surface).toContain('onProfile={member ? () => requestManageMembers({ slug: member.slug }) : undefined}');
+    expect(surface).toContain('{todayLabel || t(\'super.today.title\')}');
+  });
+  it('the edit dialogs live in the Chat surface for the page\'s life (own routine keeps noDelete); leaving lets go of the drafts', () => {
+    expect(chat).toContain('{stageMember && <MemberEditHost edit={memberEdit} onClose={() => setMemberEdit(null)} />}');
+    expect(src(`${SUPER}MemberCardBody.tsx`)).toMatch(/<AutomationDialog key=\{own\.slug\} automation=\{own\} noDelete/);
+    expect(chat).toContain('if (prev && prev !== leftMemberRef.current) memberDrafts.leave(prev);');
+  });
+});

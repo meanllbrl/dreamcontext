@@ -3,7 +3,6 @@ import { useI18n } from '../../../context/I18nContext';
 import { findAgent, useAgents, type AgentSummary } from '../../../hooks/useAgents';
 import { useStatusModel, useTaskList, type AgentJobDelivery } from '../../../hooks/useTasks';
 import { jobChip, reviewRounds } from '../../../lib/taskAgentJob';
-import { requestManageMembers } from '../../../lib/openAgents';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { AgentAvatar } from '../../agents/AgentAvatar';
 import { TeamApproval } from '../../aiteam/TeamApproval';
@@ -18,6 +17,10 @@ import type { SuperRequestTurn } from './superHandover';
 // TeamApproval's own styles (the AI Team page's sheet, as "Üyeleri yönet" loads it), then the band's.
 import '../../../pages/AiTeamPage.css';
 import './TaskStrip.css';
+
+/** How a member card draws (plan uye-ekrani-jakob C1): a stage tile, the whole card (a tab), a
+ *  panel section, or a head line (Scorecard's average, Settings' switch). */
+export type MemberCardVariant = 'tile' | 'full' | 'section' | 'headline';
 
 /** Everything the stage shows of the member whose Super it is (plan-r10 1, mockup r8-08). */
 export interface MemberStageInfo {
@@ -38,7 +41,7 @@ export interface MemberStageInfo {
   /** The strip itself, drawn by the stage (TaskStrip). */
   strip?: ReactNode;
   /** Its own cards' bodies (plan r4 K2), handed in by the Chat surface like the routine questions. */
-  card?: (ref: MemberCardRef, variant: 'tile' | 'full') => ReactNode;
+  card?: (ref: MemberCardRef, variant: MemberCardVariant, opts?: { onOpen?: (ref: MemberCardRef) => void }) => ReactNode;
   /** Its routines' open questions (MemberRoutineQuestions), handed in by the Chat surface: the
    *  answer card is chat UI, which this pure stage module must not import (super-size.test.ts). */
   routineQuestions?: ReactNode;
@@ -55,24 +58,23 @@ export function memberModelLabel(agent: Pick<AgentSummary, 'model' | 'effort'> |
 /**
  * The centre's head on a member's stage, one row (owner 2026-11-17, option A): a GLOBAL member's
  * reads "<project logo> <project> › <face> <name> (Global)", so which project it works in is the
- * first thing read; a project member's is just its face and name. Then the model chip, a
- * non-Claude member's note and "Profil" (Üyeleri yönet on its profile). No project switch here
+ * first thing read; a project member's is just its face and name. Its model, a non-Claude
+ * member's note and its switch live in the panel's head (plan uye-ekrani-jakob D11); "Profile" is
+ * a row of the ⋯ (Üyeleri yönet on its profile). No project switch here
  * (the member opens in another project from that project's Ekip list), no job line (it is on
  * the profile) and no autonomy label (it is in the composer). Main's head is `SuperCentreHead`.
  */
-export function MemberStageHead({ info, spawn }: { info: MemberStageInfo; spawn: { model: string; effort: string } }) {
+export function MemberStageHead({ info }: { info: MemberStageInfo }) {
   const { t } = useI18n();
   const { data: agents } = useAgents();
   const agent = findAgent(agents, info.slug);
   const name = agent?.title || info.slug;
-  const tool = agent?.tool && agent.tool !== 'claude' ? agent.tool : null;
   // The manifest's scope, or the summary's word (a refused member's stage draws before its agent loads).
   const global = agent?.scope === 'global' || info.global === true;
   // The project's logo as the side menu draws it (the launcher read; the tunnel refuses that
   // route, so a phone draws the name alone).
   const { data: launcher } = useLauncherStatus(global && !isMacPhoneSurface());
   const project = global ? launcher?.vaults.find((v) => v.name === info.vault) : undefined;
-  const toolName = tool === 'codex' ? 'Codex' : tool === 'antigravity' ? 'Antigravity' : '';
   return (
     <div className="super-member-head" data-testid="super-member-head" data-slug={info.slug} data-global={global ? 'true' : undefined}>
       {global && info.vault && (
@@ -92,11 +94,6 @@ export function MemberStageHead({ info, spawn }: { info: MemberStageInfo; spawn:
         </span>
       )}
       <span className="super-member-gap" aria-hidden="true" />
-      <span className="super-member-model" data-testid="super-member-model">{memberModelLabel(tool ? null : agent, spawn)}</span>
-      {tool && <span className="super-member-note" data-testid="super-member-claude-only">{t('superStage.member.claudeOnly').replace('{tool}', toolName)}</span>}
-      <button type="button" className="super-member-btn" data-testid="super-member-profile" onClick={() => requestManageMembers({ slug: info.slug })}>
-        {t('superStage.member.profile')}
-      </button>
     </div>
   );
 }

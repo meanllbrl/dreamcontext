@@ -54,6 +54,10 @@ import { useStageCues, withGhosts } from './useStageCues';
 import { deviceAspect, isWebDevice, useWebDevices } from '../../../lib/webDevice';
 import { pageFitKey, pageFitOf, pageFitsVersion, subscribePageFits } from '../../../lib/pageFit';
 import { MemberAgendaTasks, MemberApprovalBand, MemberRefusalLine, MemberStageHead, type MemberStageInfo } from './MemberStage';
+import { memberPanelSlots } from './MemberPanel';
+import { memberDrafts, memberKey, useMemberDrafts } from './memberDrafts';
+import { requestManageMembers } from '../../../lib/openAgents';
+import type { MemberCardRef } from '../../../lib/superTypes';
 import { TaskStrip } from './TaskStrip';
 import { PAGE, planPage, type PagePanel } from './superPage';
 import { JobRing, TodayTerminals, terminalAsks, type TodayJob } from './TodayJobs';
@@ -205,7 +209,7 @@ export function routineTitleIn(automations: ReadonlyArray<{ slug: string; title?
  * Super dock both draw it; the dock passes no agenda (the agenda is a stage card), no Turn off and
  * no Add. A mini chat (a presentation's) keeps only Add in its ⋯.
  */
-export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSession, onTurnOff, onAdd, actions, who, telegramMember }: {
+export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSession, onTurnOff, onAdd, actions, who, telegramMember, onProfile }: {
   chat: string;
   /** A member's stage: its own head (face, name, model) instead of the Super Agent's mark and name. */
   who?: ReactNode;
@@ -221,6 +225,8 @@ export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSess
   actions?: ReactNode;
   /** A member's stage: the ⋯ offers its own Telegram bind (absent for a read-only teammate's member). */
   telegramMember?: { slug: string; name: string };
+  /** A member's page: the ⋯'s "Profile" row (Üyeleri yönet on it). */
+  onProfile?: () => void;
 }) {
   const { t } = useI18n();
   const column = chat === 'column';
@@ -235,12 +241,13 @@ export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSess
       {column && agenda}
       {/* A chat folded to the bar hides its head: the ⋯ unmounts with it, so no menu stays open
           (and keeps the arrow keys) out of sight. */}
-      {chat !== 'bar' && (column || onAdd || telegramMember) && (
+      {chat !== 'bar' && (column || onAdd || telegramMember || onProfile) && (
         <SuperHeadMenu
           fresh={!column || noNewSession ? undefined : { pending, onPress: onNewSession }}
           onTurnOff={column ? onTurnOff : undefined}
           onAdd={onAdd}
           member={telegramMember}
+          onProfile={onProfile}
         />
       )}
       {actions}
@@ -480,9 +487,16 @@ export function SuperSurface(props: SuperSurfaceProps) {
     const c = state.containers.find((k) => k.id === id);
     return c ? cardTitle(c, { chat: props.titleFor, team: () => undefined, task: () => undefined }) : id;
   };
+  // A member's page (plan uye-ekrani-jakob): its tabs remembered by its slug (an off member has no
+  // session), the panel held while he types a rating note, its own cards never a kept presentation.
+  useMemberDrafts();
+  const memberDraftKey = member ? memberKey(props.vault, member.slug) : '';
+  const isMemberCard = (id: string) => state.containers.find((k) => k.id === id)?.kind === 'member';
   const ptabs = usePageTabs({
     on: !!props.page,
-    storeKey: `dc.super.tabs:${props.vault}:${superSession?.claudeId ?? 'main'}`,
+    storeKey: member ? `dc.super.tabs:${props.vault}:m:${member.slug}` : `dc.super.tabs:${props.vault}:${superSession?.claudeId ?? 'main'}`,
+    holdToday: !!member && memberDrafts.holdsPanel(memberDraftKey),
+    keepable: member ? (cards) => !cards.some(isMemberCard) : undefined,
     view,
     queue: state.presentQueue,
     known: knownCards,
@@ -492,6 +506,27 @@ export function SuperSurface(props: SuperSurfaceProps) {
     exitPatch,
     hidden: detachedKeys,
   });
+  // A member opened before its page existed may have a record view naming one of its own cards (a
+  // half view, a presentation of them): floated ONCE when a live record arrives, so it opens on its
+  // panel (plan uye-ekrani-jakob D9). The marker is written only once a live record reads back with
+  // no member card in its view; a refused float is never retried in a loop (once per record).
+  const floatedRef = useRef<string | null>(null);
+  const viewNamesMemberCard = view.mode === 'half' ? !!view.card && isMemberCard(view.card)
+    : view.mode === 'present' ? (view.cards ?? []).some(isMemberCard) : false;
+  useEffect(() => {
+    if (!props.page || !member || !superSession) return;
+    const mark = `dc.member.page.v1:${props.vault}:${member.slug}`;
+    let done = false;
+    try { done = localStorage.getItem(mark) === '1'; } catch { /* private mode */ }
+    if (done) return;
+    if (!viewNamesMemberCard) {
+      try { localStorage.setItem(mark, '1'); } catch { /* private mode */ }
+      return;
+    }
+    if (floatedRef.current === superSession.claudeId) return;
+    floatedRef.current = superSession.claudeId;
+    onLayout({ view: { mode: 'float' } });
+  }, [props.page, member?.slug, superSession?.claudeId, viewNamesMemberCard, props.vault]); // eslint-disable-line react-hooks/exhaustive-deps
   const plan: StagePlan & { page?: PagePanel } = useMemo(
     () => props.page ? planPage(items, view, size, { side: pageSide, tabs: ptabs.plan }) : planStage(items, view, size, { dragging: pinned, terminals: props.terminals.length, agendaPill, selected, stripStart, railStart, asking: ownerAsk, layoutChoices: layoutChoices.length, groupExit: !!shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, recent: topped, leanRight: props.leanRight, miniRail: props.miniRail, folded: !sheetOpen }),
     [props.page, ptabs.plan, pageSide, items, view, size, pinned, props.terminals.length, agendaPill, selected, stripStart, railStart, ownerAsk, layoutChoices.length, shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, topped, props.leanRight, props.miniRail, sheetOpen],
@@ -1199,7 +1234,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
     : undefined;
   // Task jobs waiting on the owner (M1, AI Team v2 C2): listed in Waiting on you, no session needed.
   const inboxRows = useOwnerInbox().data ?? [];
-  const taskRows = inboxRows.filter((r) => r.kind.startsWith('task-'));
+  // A member's page lists only its own task waits (another member's never shows here).
+  const taskRows = inboxRows.filter((r) => r.kind.startsWith('task-') && (!member || r.agent === member.slug));
   // The cloud recall index stopped updating (owner 2026-11-12): never silent, his Update runs it.
   const recallRows = member ? [] : inboxRows.filter((r) => r.kind === 'recall-index-stopped');
   // The 24-hour brain sync stopped on him (a conflict, a scrub block): told here, it closes itself.
@@ -1260,6 +1296,18 @@ export function SuperSurface(props: SuperSurfaceProps) {
     return () => ro.disconnect();
   }, [approvalsTop]);
   const { bus } = useVaultId();
+  // A member card's section title or "All work ›" opens that card as a panel tab (⌘W returns).
+  const openMemberCard = (ref: MemberCardRef) => {
+    const c = state.containers.find((k) => k.kind === 'member' && k.ref === ref);
+    if (!c) return;
+    actions.onSideBySide(c.id);
+    setPageSide('panel');
+  };
+  const memberPage = !!props.page && !!member;
+  const memberSlots = memberPage && member
+    ? memberPanelSlots({ ...member, card: (ref, v) => member.card?.(ref, v, { onOpen: openMemberCard }) }, !!superSession && !member.refusal)
+    : null;
+  const memberName = member ? (memberAgent?.title || member.slug) : '';
   const renderAgenda = (size: AgendaSize, working?: ComponentProps<typeof SuperAgenda>['working']) => (
     <SuperAgenda
       state={state}
@@ -1281,12 +1329,17 @@ export function SuperSurface(props: SuperSurfaceProps) {
       onShowApproval={showApproval}
       onOpenTask={(slug) => emitInstance(bus, 'dreamcontext-agent-open-page', { page: 'tasks', id: slug })}
       onPadStatus={props.onPadStatus}
-      onPadAdd={props.onPadAdd}
+      onPadAdd={memberPage ? undefined : props.onPadAdd}
       onPadRemove={props.onPadRemove}
       loadDay={props.loadAgendaDay}
       loadDays={props.loadAgendaDays}
       onDropOwed={props.onDropOwed}
-      extra={member && size !== 'small' && size !== 'medium' ? <MemberAgendaTasks slug={member.slug} selected={member.task} onPick={(task) => member.onTask(task)} /> : undefined}
+      extra={memberSlots && size === 'column' ? memberSlots.extra
+        : member && size !== 'small' && size !== 'medium' ? <MemberAgendaTasks slug={member.slug} selected={member.task} onPick={(task) => member.onTask(task)} /> : undefined}
+      {...(memberSlots && size === 'column' ? {
+        head: memberSlots.head, filter: false, done: false, afterWork: memberSlots.afterWork,
+        emptyHint: null,
+      } : {})}
     />
   );
   const pillItem = (id: string): OthersItem => {
@@ -1301,7 +1354,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
     return { id, title: titleOf(c), kind: c.kind, status: tone === null ? undefined : tone === 'starting' ? 'idle' : tone };
   };
   // On the page the agenda is the Today column: its card is never one of the Others.
-  const othersIds = props.page && agendaCard ? plan.others.filter((id) => id !== agendaCard.id) : plan.others;
+  // A member's own cards are its panel's sections: never one of the Others either.
+  const othersIds = props.page ? plan.others.filter((id) => id !== agendaCard?.id && !(member && isMemberCard(id))) : plan.others;
   const othersItems: OthersItem[] = othersIds.map(pillItem);
   // The page's Today column: the running jobs (newest first), each with its live chat when the
   // window has it; a job waiting on the owner says so instead of a step.
@@ -1525,7 +1579,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
             <SuperCentreHead
               chat={plan.chat}
               telegramMember={memberTelegram}
-              who={member ? <MemberStageHead info={member} spawn={member.spawn} /> : undefined}
+              who={member ? <MemberStageHead info={member} /> : undefined}
+              onProfile={member ? () => requestManageMembers({ slug: member.slug }) : undefined}
               agenda={(
                 <>
                   {!agendaOnStage && !props.page && <AgendaButton state={state} look={jobLook} onOpen={openAgenda} />}
@@ -1566,7 +1621,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               />
             )}
             {member && (
-              <div className="super-member-top" ref={memberTopRef} data-testid="super-member-top">
+              <div className="super-member-top" ref={memberTopRef} data-testid="super-member-top" data-alone={props.page && !superSession ? 'true' : undefined}>
                 {member.task && (
                   <TaskStrip key={member.task} task={member.task} member={member.slug} onOpenTask={member.onOpenTask} onClose={() => member.onTask(null)} />
                 )}
@@ -1783,6 +1838,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
         );
       })()}
       {plan.page && <PagePanelView panel={plan.page} jobs={todayJobs} waiting={todayWaiting}
+        todayLabel={member ? memberName.split(/\s+/)[0] : undefined}
         tabs={ptabs} nameOf={tabName}
         onDetach={plan.page.switch ? undefined : detachTab}
         detached={Object.entries(detached).map(([key, d]) => ({ key, name: d.name }))} onBringBack={bringBack}
@@ -1822,7 +1878,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
  * The card itself is drawn by the stage loop at the panel's body rect; this draws the tab row and
  * Today. In the one-column form (the phone) a "Chat · Today" switch picks the side.
  */
-function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today, onDetach, detached, onBringBack }: {
+function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today, onDetach, detached, onBringBack, todayLabel }: {
+  /** A member's page: its first name instead of "Today" (the switch reads "Chat · Philip"). */
+  todayLabel?: string;
   onDetach?: (tab: PageTab) => void;
   detached: readonly { key: string; name: string }[];
   onBringBack: (key: string) => void;
@@ -1860,7 +1918,7 @@ function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today
           <button type="button" aria-pressed={side === 'chat'} onClick={() => onSide('chat')}>{t('super.today.chat')}</button>
           <button type="button" aria-pressed={side === 'panel'} data-testid="super-page-switch-today" onClick={() => onSide('panel')}>
             {live && <JobRing progress={null} />}
-            {t('super.today.title')}
+            {todayLabel || t('super.today.title')}
             {(waiting > 0 || tabs.tabs.some((x) => x.queued || x.unseen)) && <span className="super-page-tab-dot" aria-hidden />}
           </button>
         </div>
@@ -1872,7 +1930,7 @@ function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today
             <div className="super-page-tabs" role="tablist" data-testid="super-page-tabs">
               <button type="button" role="tab" className="super-page-tab" aria-selected={activeKey === null} data-testid="super-page-tab-today" onClick={() => tabs.pick('today')}>
                 {live && <JobRing progress={null} />}
-                <span className="super-page-tab-name">{t('super.today.title')}</span>
+                <span className="super-page-tab-name">{todayLabel || t('super.today.title')}</span>
                 {waiting > 0 && <span className="super-page-tab-dot" aria-hidden />}
               </button>
               {tabs.tabs.map((tab) => {

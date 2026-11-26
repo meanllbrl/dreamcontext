@@ -1,0 +1,76 @@
+/* A member's page panel (plan uye-ekrani-jakob, frames yon-a2): the Today column's own look
+   (TodayColumn.css), a head on top and the member's sections drawn like Waiting on you. Flat rows,
+   no card anywhere; colour only for action (the switch, the stars) and the trend's direction. */
+
+.member-panel-head { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-4) var(--space-4) var(--space-3) var(--space-5); border-bottom: 1px solid var(--color-border); margin-bottom: var(--space-3); flex: none; }
+.member-panel-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.member-panel-top { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.member-panel-name { flex: 1 1 auto; min-width: 0; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member-panel-role { font-size: var(--font-size-sm); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member-panel-model { display: inline-flex; align-items: center; gap: 4px; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+.member-panel-note { font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+
+.member-head-switch { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; }
+.member-head-why { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); }
+.member-head-rating { display: inline-flex; align-items: baseline; gap: 4px; font-size: var(--font-size-sm); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member-head-star { color: var(--color-warning, #f5b400); }
+.member-head-avg { font-weight: var(--font-weight-semibold); color: var(--color-text); font-variant-numeric: tabular-nums; }
+.member-head-trend { overflow: hidden; text-overflow: ellipsis; }
+.member-head-trend.is-up { color: var(--color-success); }
+.member-head-trend.is-down { color: var(--color-danger); }
+
+/* A section of the member: Today's disclosure head, a quiet action at its right. */
+.member-sec-h { display: flex; align-items: center; gap: var(--space-2); }
+.member-sec-h .today-sec-h { flex: 1 1 auto; min-width: 0; }
+.member-sec-aside { flex: none; display: inline-flex; align-items: center; }
+.member-sec-link { border: 0; background: transparent; font: inherit; font-size: var(--font-size-xs); color: var(--color-text-tertiary); cursor: pointer; padding: 2px var(--space-2); border-radius: var(--radius-sm); }
+.member-sec-link:hover:not(:disabled) { color: var(--color-text); background: var(--color-bg-tertiary); }
+.member-sec-link:disabled { opacity: 0.5; cursor: default; }
+.member-sec-state { margin: 0; padding: 4px var(--space-2) 6px; font-size: var(--font-size-xs); }
+
+/* Rows: a name 14 and a grey second line, as the agenda's. */
+.member-row, .member-routine, .member-task, .member-rate-row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 40px; padding: 6px var(--space-2); border: 0; border-radius: var(--radius-md); background: transparent; font: inherit; color: inherit; text-align: left; }
+.member-row:is(button):hover:not(:disabled), .member-task:hover, .member-row-btn:hover { background: var(--color-bg-tertiary); }
+.member-row:disabled { cursor: default; }
+.member-row-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; gap: 1px; }
+.member-row-btn { border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; padding: 2px 4px; margin: -2px -4px; border-radius: var(--radius-sm); }
+.member-row-name { font-size: var(--font-size-sm); line-height: 18px; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member-row-sub { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 0; flex-wrap: nowrap; }
+.member-row-chev { flex: none; color: var(--color-text-tertiary); }
+.member-row--line { cursor: pointer; }
+
+/* Tasks: a ring, the name, the status chip. */
+.member-tasks { display: flex; flex-direction: column; }
+.member-task { cursor: pointer; align-items: flex-start; }
+.member-task[aria-pressed='true'] { background: var(--color-bg-tertiary); }
+.member-task-ring { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--color-text-tertiary); }
+.member-task-status { padding: 0 6px; border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); }
+
+/* Instructions: its opening words, three lines, the title opens the card. */
+.member-ins { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; width: 100%; border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); line-height: 20px; color: var(--color-text-secondary); text-align: left; padding: 4px var(--space-2); border-radius: var(--radius-md); cursor: pointer; }
+.member-ins:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+
+/* Scorecard: Rate a job, the picker, a rated job held with its outcome, Learned, the goal. */
+.member-rate-btn { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin: 2px var(--space-2) 4px; padding: 4px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: transparent; font: inherit; font-size: var(--font-size-sm); color: var(--color-text-secondary); cursor: pointer; }
+.member-rate-btn:hover { color: var(--color-text); background: var(--color-bg-tertiary); }
+.member-rate-glyph { color: var(--color-warning, #f5b400); }
+.member-pick { display: flex; flex-direction: column; margin: 0 0 var(--space-2); padding: 4px 0; border-radius: var(--radius-md); background: var(--color-bg-secondary); }
+.member-pick-head { display: flex; align-items: center; justify-content: space-between; padding: 2px var(--space-2) 4px; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+.member-rate-row { flex-wrap: wrap; }
+.member-rate-row > .member-row-main { flex: 1 1 120px; }
+.member-rate-row--held { background: var(--color-bg-secondary); margin-bottom: 4px; }
+.member-rate-row > :is(form, p, .sc-lesson, .member-rate-note, [role='alert']) { flex: 1 0 100%; margin: 0; }
+.member-rate-done { flex: 1 0 100%; font-size: var(--font-size-xs); }
+.member-rate-note { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.member-note textarea { width: 100%; box-sizing: border-box; }
+.member-learned { cursor: pointer; align-items: flex-start; }
+.member-learned-mark { flex: none; color: var(--color-warning, #f5b400); line-height: 18px; }
+.member-goal { display: flex; flex-direction: column; gap: 6px; padding: 6px var(--space-2) 8px; }
+.member-goal-row { display: flex; justify-content: space-between; gap: var(--space-2); font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.member-goal-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member-goal-num { flex: none; font-variant-numeric: tabular-nums; }
+.member-goal-bar { display: block; height: 4px; border-radius: 2px; background: var(--color-bg-tertiary); overflow: hidden; }
+.member-goal-bar > span { display: block; height: 100%; background: var(--color-success); border-radius: 2px; }
+
+/* An off, unapproved, opening or unreachable member on its page: no chat, its line in the middle. */
+.super-member-top[data-alone='true'] { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: var(--space-6); }

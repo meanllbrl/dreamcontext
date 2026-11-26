@@ -24,7 +24,7 @@ import { TelegramBindSheet } from '../../telegram/TelegramBindSheet';
  * the connected view. On the desktop stage's own head (Turn off) and on a member's stage (owner
  * 2026-11-09: it could not be found anywhere but the Profile), bound to that member.
  */
-export function SuperHeadMenu({ fresh, onTurnOff, onAdd, member }: {
+export function SuperHeadMenu({ fresh, onTurnOff, onAdd, member, onProfile }: {
   /** Absent: this head starts no session (a remote screen). */
   fresh?: { pending: boolean; onPress: () => Promise<boolean> };
   /** Absent: this head cannot turn the Super Agent off (a remote screen, the dock, a member). */
@@ -34,6 +34,9 @@ export function SuperHeadMenu({ fresh, onTurnOff, onAdd, member }: {
   /** A member's own stage: its ⋯ gets the same Telegram row, bound to this member (absent: a
    *  teammate's read-only member, which has no bind here, as in its Profile). */
   member?: { slug: string; name: string };
+  /** A member's page (plan uye-ekrani-jakob D11): "Profile" opens Üyeleri yönet on it (its model,
+   *  account and Delete), for every member, a teammate's read-only one too. */
+  onProfile?: () => void;
 }) {
   const { t } = useI18n();
   const tgTarget = member ? member.slug : onTurnOff ? 'super' : null;
@@ -50,7 +53,7 @@ export function SuperHeadMenu({ fresh, onTurnOff, onAdd, member }: {
     const timer = setTimeout(() => setError(null), 6_000);
     return () => clearTimeout(timer);
   }, [error]);
-  if (!fresh && !onTurnOff && !onAdd && !tgTarget) return null;
+  if (!fresh && !onTurnOff && !onAdd && !tgTarget && !onProfile) return null;
 
   const busy = !!fresh && (fresh.pending || posting);
   const toggleEl = () => wrapRef.current?.querySelector<HTMLButtonElement>('[data-testid="super-head-more"]') ?? null;
@@ -77,6 +80,10 @@ export function SuperHeadMenu({ fresh, onTurnOff, onAdd, member }: {
     close(false);
     onTurnOff?.();
   };
+  const pressProfile = () => {
+    close(false);
+    onProfile?.();
+  };
   const pressTelegram = () => {
     close(false);
     setTelegram(true);
@@ -94,6 +101,7 @@ export function SuperHeadMenu({ fresh, onTurnOff, onAdd, member }: {
           onTurnOff={onTurnOff ? pressOff : undefined}
           onAdd={onAdd ? pressAdd : undefined}
           telegram={tgTarget ? { bound: tgBound, onPress: pressTelegram } : undefined}
+          onProfile={onProfile ? pressProfile : undefined}
         />
       )}
       {telegram && tgTarget && <TelegramBindSheet target={tgTarget ?? 'super'} name={member ? member.name : null} onClose={() => setTelegram(false)} />}
@@ -101,7 +109,7 @@ export function SuperHeadMenu({ fresh, onTurnOff, onAdd, member }: {
   );
 }
 
-function HeadMenu({ toggle, onClose, fresh, onTurnOff, onAdd, telegram }: {
+function HeadMenu({ toggle, onClose, fresh, onTurnOff, onAdd, telegram, onProfile }: {
   toggle: () => Element | null;
   onClose: (why: 'escape' | 'outside') => void;
   fresh?: { busy: boolean; onPress: () => void };
@@ -109,6 +117,7 @@ function HeadMenu({ toggle, onClose, fresh, onTurnOff, onAdd, telegram }: {
   onAdd?: () => void;
   /** `bound`: the bot's username when a binding is live, else null. */
   telegram?: { bound: string | null; onPress: () => void };
+  onProfile?: () => void;
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
@@ -151,6 +160,15 @@ function HeadMenu({ toggle, onClose, fresh, onTurnOff, onAdd, telegram }: {
           ) : (
             <span>{t('telegram.menu.bind')}</span>
           )}
+        </button>
+      )}
+      {onProfile && (
+        <button type="button" role="menuitem" className="super-head-menu-item" data-testid="super-head-profile" onClick={onProfile}>
+          <svg className="super-head-menu-glyph" width={16} height={16} viewBox="0 0 16 16" fill="none" aria-hidden>
+            <circle cx="8" cy="5.5" r="2.5" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M3 13.5c.6-2.4 2.6-3.8 5-3.8s4.4 1.4 5 3.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+          <span>{t('superStage.member.profile')}</span>
         </button>
       )}
       {(fresh || telegram) && onTurnOff && <div className="super-head-menu-rule" role="separator" />}
