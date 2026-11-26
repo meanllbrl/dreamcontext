@@ -1,0 +1,56 @@
+/* The orb (Orb.tsx): a 20 px window onto a strip of pre-drawn frames, walked by transform.
+   Frame counts and durations are the generated ones (orbStrips.gen.ts; tests/unit/orb-strip.test.ts
+   keeps them equal): N frames, N/15 s, steps(N), so lib/motionClock.ts moves one frame a tick.
+   STATUS motion (it says work is happening): Light mode keeps it, a hidden window pauses it,
+   reduced motion runs it once to its base style, translateX(0): frame 0, a whole orb. */
+
+.dc-orb {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+/* Light ink (--color-accent-ink) by default; the dark ink (--color-accent) under exactly the
+   scopes where tokens.css switches to its dark palette. No light scope resets the palette inside
+   a dark one today; one that does needs its own rule here. */
+.dc-orb-strip {
+  display: block;
+  height: 20px;
+  background: var(--dc-orb-light) 0 0 / 100% 100% no-repeat;
+  transform: translateX(0);
+}
+
+[data-theme='dark'] .dc-orb-strip,
+.surface-night .dc-orb-strip {
+  background-image: var(--dc-orb-dark);
+}
+
+.dc-orb-strip--searching {
+  --dc-orb-light: url('./orb-searching-light.png');
+  --dc-orb-dark: url('./orb-searching-dark.png');
+  width: 1420px; /* 71 frames x 20 px */
+  animation: var(--dc-motion-status-name, dc-orb-walk-searching) 4.733333s steps(71) infinite;
+  animation-play-state: var(--dc-motion-play, running);
+}
+
+.dc-orb-strip--breathing {
+  --dc-orb-light: url('./orb-breathing-light.png');
+  --dc-orb-dark: url('./orb-breathing-dark.png');
+  width: 4980px; /* 249 frames x 20 px */
+  animation: var(--dc-motion-status-name, dc-orb-walk-breathing) 16.6s steps(249) infinite;
+  animation-play-state: var(--dc-motion-play, running);
+}
+
+@keyframes dc-orb-walk-searching {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
+
+@keyframes dc-orb-walk-breathing {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
