@@ -145,6 +145,13 @@
 .tw-tag { padding: 0 7px; border: 1px solid var(--color-border); border-radius: var(--radius-full); color: var(--color-text-secondary); font-size: var(--font-size-2xs); font-weight: var(--font-weight-normal); white-space: nowrap; }
 .tw-tbody { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-1) var(--space-8) var(--space-6); }
 .tw-col { max-width: 640px; }
+.tw-col--wide { max-width: 960px; }
+.tw-crumb { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; font-size: var(--font-size-md, 15px); }
+.tw-crumb-back { padding: 0; border: 0; background: none; color: var(--color-text-secondary); font: inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tw-crumb-back:hover { color: var(--color-text); }
+.tw-crumb-back:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.tw-crumb-sep { color: var(--color-text-tertiary); }
+.tw-crumb-here { color: var(--color-text); font-weight: var(--font-weight-semibold); white-space: nowrap; }
 .tw-pad { padding: var(--space-6) var(--space-8); }
 .tw-banner { margin: var(--space-4) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-xs); }
 
@@ -279,6 +286,7 @@
 
 /* the delete dialog, over the window only */
 .tw-scrim2 { position: absolute; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(0, 0, 0, 0.32); }
+.tw-scrim2--float { position: fixed; z-index: 1000; color: var(--color-text); font-family: var(--font-sans, inherit); }
 .tw-dlg { display: flex; flex-direction: column; gap: var(--space-3); width: min(440px, calc(100% - 32px)); padding: var(--space-5); border: 1px solid var(--color-border); border-radius: var(--radius-xl); background: var(--color-bg-elevated); box-shadow: var(--shadow-xl); }
 .tw-dlg-ti { margin: 0; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); }
 .tw-dlg-line { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); }

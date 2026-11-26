@@ -224,49 +224,6 @@ function useWidth(): [RefObject<HTMLDivElement | null>, number | null] {
   return [ref, width];
 }
 
-function ScoreFull({ slug, data, phone }: { slug: string; data: ScorecardData; phone: boolean }) {
-  const { t } = useI18n();
-  const fresh = useSend(slug);
-  const [ref, width] = useWidth();
-  const base = `/api/agents/${encodeURIComponent(slug)}/scorecard`;
-  const ctx: Ctx = { slug, data, phone, can: (what) => !phone && phoneAllows('POST', `${base}/${what}`) };
-  // One column on the phone and on a card narrower than two columns need (unknown width: two, as
-  // drawn; the first measure settles it before a paint the eye can catch).
-  const oneColumn = phone || (width !== null && width < TWO_COLUMN_MIN_PX);
-  return (
-    <div ref={ref} className={`mcb-body sc-full${oneColumn ? ' sc-full--one' : ''}${phone ? ' sc-full--phone' : ''}`}
-      data-testid="sc-full" data-phone={phone ? 'true' : 'false'} data-columns={oneColumn ? '1' : '2'}>
-      {data.damaged && (
-        <div className="sc-damaged" role="alert" data-testid="sc-damaged">
-          <span>{t('scorecard.damaged')}</span>
-          {ctx.can('fresh') && <button type="button" className="mcb-link" disabled={fresh.busy} onClick={() => fresh.send({ kind: 'fresh' })}>{t('scorecard.startFresh')}</button>}
-          <WriteError error={fresh.error} />
-        </div>
-      )}
-      {!phone && <GoalBand ctx={ctx} />}
-      {oneColumn ? (
-        <>
-          <Trend ctx={ctx} />
-          <Runs ctx={ctx} />
-          <Criteria ctx={ctx} />
-          <Learned ctx={ctx} />
-        </>
-      ) : (
-        <div className="sc-cols">
-          <div className="sc-col sc-col--left">
-            <Criteria ctx={ctx} />
-            <Learned ctx={ctx} />
-          </div>
-          <div className="sc-col sc-col--right">
-            <Trend ctx={ctx} />
-            <Runs ctx={ctx} />
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // Goal band (D18) ───────────────────────────────────────────────────────────────
 
 function GoalBand({ ctx }: { ctx: Ctx }) {
@@ -490,14 +447,15 @@ function LessonActions({ ctx, l }: { ctx: Ctx; l: ScoreLesson }) {
   );
 }
 
-function Learned({ ctx }: { ctx: Ctx }) {
+function Learned({ ctx, only }: { ctx: Ctx; only?: readonly ScoreLesson[] }) {
   const { t, locale } = useI18n();
-  const lessons = ctx.data.card.lessons.filter((l) => l.status === 'active' || l.status === 'held').slice().sort((a, b) => (a.at < b.at ? 1 : -1));
+  const lessons = (only ?? ctx.data.card.lessons).filter((l) => l.status === 'active' || l.status === 'held').slice().sort((a, b) => (a.at < b.at ? 1 : -1));
+  const none = !ctx.data.card.lessons.some((l) => l.status === 'active' || l.status === 'held');
   const chars = ctx.data.ownerBlockChars;
   return (
     <section className="sc-section" data-testid="sc-learned">
       <h4 className="sc-label">{t('scorecard.learned')}</h4>
-      {lessons.length === 0 && <p className="mcb-muted sc-empty-line">{t('scorecard.learnedEmpty')}</p>}
+      {none && <p className="mcb-muted sc-empty-line">{t('scorecard.learnedEmpty')}</p>}
       {lessons.map((l) => (
         <div key={l.id} className={`sc-lesson${l.status === 'held' ? ' is-held' : ''}`} data-testid="sc-lesson" data-status={l.status}
           title={l.status === 'held' && l.flags?.length ? l.flags.join(', ') : undefined}>
@@ -518,103 +476,206 @@ function Learned({ ctx }: { ctx: Ctx }) {
   );
 }
 
-// Trend ─────────────────────────────────────────────────────────────────────────
+// All work ──────────────────────────────────────────────────────────────────
 
-function Trend({ ctx }: { ctx: Ctx }) {
+/** The All-work list's filter chips (plan ai-team-alt-ekranlar, Decision 10). */
+export type WorkFilter = 'all' | 'rate' | 'routine' | 'you';
+export const WORK_FILTERS: readonly WorkFilter[] = ['all', 'rate', 'routine', 'you'];
+
+/** A run "to rate": unrated while its rating request is still open. */
+export function toRate(run: Pick<ScoreRun, 'rating' | 'ask'>): boolean {
+  return !run.rating && run.ask === 'open';
+}
+
+/** The finished runs a chip shows, newest first as the server sends them. */
+export function workRuns(runs: readonly ScoreRun[], slug: string, filter: WorkFilter): ScoreRun[] {
+  const done = runs.filter((r) => r.status !== 'running' && r.status !== 'waiting');
+  if (filter === 'rate') return done.filter(toRate);
+  if (filter === 'routine') return done.filter((r) => runOrigin(r, slug) === 'routine');
+  if (filter === 'you') return done.filter((r) => runOrigin(r, slug) === 'you');
+  return done;
+}
+
+const live = (l: ScoreLesson) => l.status === 'active' || l.status === 'held';
+
+/** A run's lessons: its own and the card's tied to its key (a global member's key has the
+ *  project prefix), once each, so a lesson always sits under the row it came from. */
+export function rowLessons(run: ScoreRun, data: Pick<ScorecardData, 'card' | 'prefix'>): ScoreLesson[] {
+  const keys = new Set([run.key, ratingKeyOf(run.key, data.prefix)]);
+  const seen = new Set<string>();
+  const out: ScoreLesson[] = [];
+  for (const l of [...run.lessons, ...data.card.lessons.filter((x) => keys.has(x.run))]) {
+    if (!live(l) || seen.has(l.id)) continue;
+    seen.add(l.id);
+    out.push(l);
+  }
+  return out;
+}
+
+/**
+ * All work (Decision 10, approved drawing kareler/isler.png): the rating, its bars and what good
+ * looks like on one line, filter chips, then one row per run (work, checks, when, your rating)
+ * with its note and lesson under it. The window's All-work page and A's panel tab both draw this.
+ * Every writer of the old full card stays: criteria (Edit), goal, rating, note, clear, checks,
+ * lesson Use it / Undo, Start fresh.
+ */
+function ScoreFull({ slug, data, phone }: { slug: string; data: ScorecardData; phone: boolean }) {
   const { t } = useI18n();
-  const { average, before, bars } = ctx.data.trend;
-  const word = trendWord(average, before);
+  const fresh = useSend(slug);
+  const [ref, width] = useWidth();
+  const [filter, setFilter] = useState<WorkFilter>('all');
+  const [critOpen, setCritOpen] = useState(false);
+  const [goalEdit, setGoalEdit] = useState(false);
+  const base = `/api/agents/${encodeURIComponent(slug)}/scorecard`;
+  const ctx: Ctx = { slug, data, phone, can: (what) => !phone && phoneAllows('POST', `${base}/${what}`) };
+  // One column on the phone and on a card narrower than two columns need (unknown width: two, as
+  // drawn; the first measure settles it before a paint the eye can catch).
+  const oneColumn = phone || (width !== null && width < TWO_COLUMN_MIN_PX);
+  const done = workRuns(data.runs, slug, 'all');
+  const shown = workRuns(data.runs, slug, filter);
+  const counts = { all: done.length, rate: done.filter(toRate).length };
+  const hasCriteria = data.card.criteria.some((c) => !c.removedAt);
+  // Lessons whose run is not in the list (older than the page) keep a home under it.
+  const inList = new Set(done.flatMap((r) => [r.key, ratingKeyOf(r.key, data.prefix)]));
+  const orphans = data.card.lessons.filter((l) => live(l) && !inList.has(l.run));
+  const noLessons = !data.card.lessons.some(live);
   return (
-    <section className="sc-section sc-trend" data-testid="sc-trend">
-      <h4 className="sc-label">{t('scorecard.yourRating')}</h4>
-      <div className="sc-trend-row">
-        <div className="sc-trend-num">
-          {average === null ? (
-            <>
-              <span className="sc-strong sc-trend-empty">{t('scorecard.noRatings')}</span>
-              <span className="mcb-muted">{t('scorecard.firstRating')}</span>
-            </>
-          ) : (
-            <>
-              <span className="sc-avg" data-testid="sc-avg">{average.toFixed(1)} ★</span>
-              {word && before !== null && (
-                <span className={`sc-trend-word is-${word}`} data-testid="sc-trend-word">
-                  {t(`scorecard.trend.${word}`).replace('{x}', before.toFixed(1))}
-                </span>
-              )}
-            </>
-          )}
+    <div ref={ref} className={`mcb-body sc-full sc-work${oneColumn ? ' sc-full--one' : ''}${phone ? ' sc-full--phone' : ''}`}
+      data-testid="sc-full" data-phone={phone ? 'true' : 'false'} data-columns={oneColumn ? '1' : '2'}>
+      {data.damaged && (
+        <div className="sc-damaged" role="alert" data-testid="sc-damaged">
+          <span>{t('scorecard.damaged')}</span>
+          {ctx.can('fresh') && <button type="button" className="mcb-link" disabled={fresh.busy} onClick={() => fresh.send({ kind: 'fresh' })}>{t('scorecard.startFresh')}</button>}
+          <WriteError error={fresh.error} />
         </div>
-        <Bars bars={bars} />
-      </div>
-    </section>
+      )}
+      <WorkHead ctx={ctx} critOpen={critOpen} onCrit={() => setCritOpen((v) => !v)} goalEditing={goalEdit} onAddGoal={() => setGoalEdit(true)} />
+      {(critOpen || !hasCriteria) && <Criteria ctx={ctx} />}
+      {!phone && (goalEdit && ctx.can('goal')
+        ? <GoalForm ctx={ctx} current={data.goal} onDone={() => setGoalEdit(false)} />
+        : data.goal ? <GoalBand ctx={ctx} /> : null)}
+      {done.length > 0 && (
+        <div className="sc-filters" role="group" aria-label={t('scorecard.work.filters')} data-testid="sc-filters">
+          {WORK_FILTERS.map((k) => (
+            <button key={k} type="button" className="sc-filter" aria-pressed={filter === k} data-testid={`sc-filter-${k}`} onClick={() => setFilter(k)}>
+              {k === 'all' ? t('scorecard.work.all').replace('{n}', String(counts.all))
+                : k === 'rate' ? t('scorecard.work.toRate').replace('{n}', String(counts.rate))
+                  : t(k === 'routine' ? 'superStage.member.panel.routine' : 'superStage.member.panel.forYou')}
+            </button>
+          ))}
+        </div>
+      )}
+      <section className="sc-section sc-runs" data-testid="sc-runs" aria-label={t('superStage.member.panel.allWork')}>
+        {done.length === 0 && <p className="mcb-muted">{t('scorecard.noRuns')}</p>}
+        {done.length > 0 && !oneColumn && (
+          <div className="sc-wrow sc-wrow--hd" aria-hidden="true">
+            <span>{t('scorecard.work.colWork')}</span><span>{t('scorecard.work.colChecks')}</span>
+            <span className="sc-wrow-when">{t('scorecard.work.colWhen')}</span><span>{t('scorecard.work.colRating')}</span>
+          </div>
+        )}
+        {done.length > 0 && shown.length === 0 && <p className="mcb-muted" data-testid="sc-work-none">{t('scorecard.work.none')}</p>}
+        {shown.map((r) => <WorkRow key={r.key} ctx={ctx} run={r} />)}
+      </section>
+      {(orphans.length > 0 || noLessons || data.ownerBlockChars > data.blockWarnChars) && <Learned ctx={ctx} only={orphans} />}
+    </div>
   );
 }
 
-// Runs ──────────────────────────────────────────────────────────────────────────
-
-function Runs({ ctx }: { ctx: Ctx }) {
+function WorkHead({ ctx, critOpen, onCrit, goalEditing, onAddGoal }: { ctx: Ctx; critOpen: boolean; onCrit: () => void; goalEditing: boolean; onAddGoal: () => void }) {
   const { t } = useI18n();
-  const runs = ctx.data.runs.filter((r) => r.status !== 'running' && r.status !== 'waiting');
-  // No accent "rate this one" row (owner r6, 26 Nov: unrated jobs never pile up as a to-do).
-  const firstUnrated: string | null = null;
+  const { average, before, bars } = ctx.data.trend;
+  const word = trendWord(average, before);
+  const crit = ctx.data.card.criteria.filter((c) => !c.removedAt);
+  const addGoal = !ctx.phone && !ctx.data.goal && !goalEditing && ctx.can('goal');
   return (
-    <section className="sc-section" data-testid="sc-runs">
-      <h4 className="sc-label">{t('scorecard.recentRuns')}</h4>
-      {runs.length === 0 && <p className="mcb-muted">{t('scorecard.noRuns')}</p>}
-      {runs.map((r) => <RunRow key={r.key} ctx={ctx} run={r} lead={r.key === firstUnrated} />)}
+    <section className="sc-section sc-trend sc-whead" data-testid="sc-trend">
+      <div className="sc-trend-num">
+        {average === null ? (
+          <>
+            <span className="sc-strong sc-trend-empty">{t('scorecard.noRatings')}</span>
+            <span className="mcb-muted">{t('scorecard.firstRating')}</span>
+          </>
+        ) : (
+          <>
+            <span className="sc-avg" data-testid="sc-avg">{average.toFixed(1)} ★</span>
+            <span className="mcb-muted sc-whead-sub">
+              {t('scorecard.work.lastRuns').replace('{n}', String(bars.length))}
+              {word && before !== null && (
+                <>
+                  {' · '}
+                  <span className={`sc-trend-word is-${word}`} data-testid="sc-trend-word">{t(`scorecard.trend.${word}`).replace('{x}', before.toFixed(1))}</span>
+                </>
+              )}
+            </span>
+          </>
+        )}
+      </div>
+      <Bars bars={bars} />
+      <span className="sc-whead-sp" />
+      {(crit.length > 0 || addGoal) && (
+        <div className="sc-whead-good">
+          {crit.length > 0 && (
+            <span data-testid="sc-good-line">
+              <span className="mcb-muted">{t('scorecard.work.goodLooks')}</span>{' '}
+              <span className="sc-good-text">{crit.map((c) => c.text).join(' · ')}</span>
+              {ctx.can('criteria') && (
+                <>{' '}<button type="button" className="mcb-link" aria-expanded={critOpen} data-testid="sc-crit-edit" onClick={onCrit}>{t('scorecard.edit')}</button></>
+              )}
+            </span>
+          )}
+          {addGoal && <button type="button" className="mcb-link sc-whead-goal" data-testid="sc-goal-add" onClick={onAddGoal}>+ {t('scorecard.addGoal')}</button>}
+        </div>
+      )}
     </section>
   );
 }
 
 type Send = ReturnType<typeof useSend>;
 
-function RunRow({ ctx, run, lead }: { ctx: Ctx; run: ScoreRun; lead: boolean }) {
+function WorkRow({ ctx, run }: { ctx: Ctx; run: ScoreRun }) {
   const { t, locale } = useI18n();
   const w = useSend(ctx.slug);
   const [open, setOpen] = useState(false);
   const [cleared, setCleared] = useState<{ stars: number; note?: string } | null>(null);
   const r = run.rating;
-  const stars = r?.stars ?? 0;
-  const expanded = lead || open || !!r || !ctx.phone;
   const low = !!r && r.stars <= 2;
   const goal = ctx.data.goal;
   const move = goal?.here && goal.points && typeof goal.baseline === 'number'
     ? goalMoveForRun(goal.points, run.lastAt, lowerIsBetter(goal)) : null;
   const met = checksMet(run.check);
-  const lessons = run.lessons.filter((l) => l.status === 'active' || l.status === 'held');
+  const allMet = !!met && met.total > 0 && met.met === met.total;
+  const lessons = rowLessons(run, ctx.data);
   const viaSuper = !!run.viaSuper || !!r?.viaSuper;
+  const origin = runOrigin(run, ctx.slug);
   const rate = (n: number) => { setCleared(null); w.send({ kind: 'rate', run: run.key, stars: n }); };
   const clear = () => { const was = r ? { stars: r.stars, ...(r.note ? { note: r.note } : {}) } : null; w.send({ kind: 'rate', run: run.key, stars: null }, () => setCleared(was)); };
   const undoClear = () => { if (cleared) w.send({ kind: 'rate', run: run.key, stars: cleared.stars, ...(cleared.note ? { note: cleared.note } : {}) }, () => setCleared(null)); };
   // Past its window an unrated run stops asking but can still be rated here (W3 E2).
   const notRated = !r && !cleared && run.ask !== undefined && run.ask !== 'open';
+  const checkDone = run.check?.state === 'done';
+  const checks = met ? `${met.met}/${met.total}` : run.check?.state === 'running' ? t('scorecard.checking') : t('scorecard.work.notChecked');
   return (
-    <div className={`sc-run${lead ? ' is-lead' : ''}${low ? ' is-low' : ''}`} data-testid="sc-run" data-run={run.key}
+    <div className={`sc-run sc-wrow-item${low ? ' is-low' : ''}`} data-testid="sc-run" data-run={run.key} data-origin={viaSuper ? 'super' : origin}
       data-rated={r ? 'true' : 'false'} data-via-super={viaSuper ? 'true' : undefined} data-judged={r?.judged ? 'true' : undefined}>
-      <div className="sc-run-top">
-        {expanded ? (
-          <span className="sc-run-title">
-            <span className="sc-strong">{run.title}</span>
-            {viaSuper && <span className="sc-run-chip" data-testid="sc-run-super">{t('scorecard.superJob')}</span>}
-            <RunSub met={met} move={move} unit={goal?.unit} via={r?.via} />
+      <div className="sc-wrow">
+        <button type="button" className="sc-wrow-work sc-run-open" aria-expanded={open} data-testid="sc-run-open" onClick={() => setOpen((v) => !v)}>
+          <span className="sc-strong sc-wrow-title">{run.title}</span>
+          <span className="mcb-muted sc-wrow-origin">
+            {viaSuper ? <span className="sc-run-chip" data-testid="sc-run-super">{t('scorecard.superJob')}</span> : originWord(origin, t)}
           </span>
-        ) : (
-          <button type="button" className="sc-run-title sc-run-open" aria-expanded={false} data-testid="sc-run-open" onClick={() => setOpen(true)}>
-            <span className="sc-strong">{run.title}</span>
-            {viaSuper && <span className="sc-run-chip" data-testid="sc-run-super">{t('scorecard.superJob')}</span>}
-            <RunSub met={met} move={move} unit={goal?.unit} />
-          </button>
-        )}
-        {expanded && <Stars value={stars} big={lead && !r} judged={!!r?.judged} label={r?.judged ? t('scorecard.superRating') : t('scorecard.rateRun')} disabled={w.busy} onRate={rate} />}
-        <span className="mcb-muted sc-run-day">{runDay(run.lastAt, locale, t)}</span>
+          <RunSub met={null} move={move} unit={goal?.unit} via={r?.via} />
+        </button>
+        <span className={`sc-wrow-checks${allMet ? ' is-good' : ''}`} data-testid="sc-wrow-checks">{checks}</span>
+        <span className="mcb-muted sc-wrow-when">{runDay(run.lastAt, locale, t)}</span>
+        <Stars value={r?.stars ?? 0} judged={!!r?.judged} label={r?.judged ? t('scorecard.superRating') : t('scorecard.rateRun')} disabled={w.busy} onRate={rate} />
       </div>
-      {lead && !r && !cleared && <span className="sc-accent sc-run-cta">{t('scorecard.rateRun')} · {t('scorecard.addNote')}</span>}
-      {notRated && !lead && <span className="mcb-muted sc-run-notrated" data-testid="sc-not-rated">{t('scorecard.notRated')}</span>}
-      {cleared && !r && <ClearedUndo onUndo={undoClear} busy={w.busy} />}
-      {r && <RatedDetail ctx={ctx} run={run} w={w} onClear={clear} lessons={lessons} />}
-      <CheckLine ctx={ctx} run={run} w={w} />
-      {!r && lessons.map((l) => <RunLesson key={l.id} ctx={ctx} l={l} />)}
+      <div className="sc-wrow-more">
+        {notRated && <span className="mcb-muted sc-run-notrated" data-testid="sc-not-rated">{t('scorecard.notRated')}</span>}
+        {cleared && !r && <ClearedUndo onUndo={undoClear} busy={w.busy} />}
+        {r && <RatedDetail ctx={ctx} run={run} w={w} onClear={clear} lessons={lessons} full={open} />}
+        {(open || !checkDone) && <CheckLine ctx={ctx} run={run} w={w} />}
+        {!r && lessons.map((l) => <RunLesson key={l.id} ctx={ctx} l={l} />)}
+      </div>
       <WriteError error={w.error} />
     </div>
   );
@@ -642,15 +703,15 @@ function RunSub({ met, move, unit, via }: { met: { met: number; total: number } 
 function RunLesson({ ctx, l }: { ctx: Ctx; l: ScoreLesson }) {
   const { t } = useI18n();
   return (
-    <div className="sc-run-lesson" data-testid="sc-run-lesson">
-      <span className="sc-accent sc-strong">{l.status === 'held' ? t('scorecard.held') : t('scorecard.learnedShort')}</span>
+    <div className="sc-run-lesson" data-testid="sc-run-lesson" data-status={l.status} title={l.status === 'held' && l.flags?.length ? l.flags.join(', ') : undefined}>
+      <span className="sc-accent sc-strong">{l.status === 'held' ? `${t('scorecard.held')}${heldWhy(l.flags, t) ? `: ${heldWhy(l.flags, t)}` : ''}` : t('scorecard.learnedShort')}</span>
       <span className="sc-lesson-text">{l.text}</span>
       <span className="sc-run-lesson-act"><LessonActions ctx={ctx} l={l} /></span>
     </div>
   );
 }
 
-function RatedDetail({ ctx, run, w, onClear, lessons }: { ctx: Ctx; run: ScoreRun; w: Send; onClear: () => void; lessons: ScoreLesson[] }) {
+function RatedDetail({ ctx, run, w, onClear, lessons, full = true }: { ctx: Ctx; run: ScoreRun; w: Send; onClear: () => void; lessons: ScoreLesson[]; full?: boolean }) {
   const { t } = useI18n();
   const r = run.rating!;
   // Each lesson sits under the words it came from: his note's (no slot) under his note, a
@@ -684,9 +745,9 @@ function RatedDetail({ ctx, run, w, onClear, lessons }: { ctx: Ctx; run: ScoreRu
           <span><span className="sc-strong">{t('scorecard.yourNote')}</span> “{r.note}”</span>
           <button type="button" className="mcb-link" onClick={edit}>{t('scorecard.edit')}</button>
         </div>
-      ) : (
+      ) : full ? (
         <button type="button" className="mcb-link sc-add-note" data-testid="sc-add-note" onClick={edit}>{t('scorecard.addNote')}</button>
-      )}
+      ) : null}
       {r.quote && r.judged && (
         <p className="sc-judged-row" data-testid="sc-judged">
           <span><span className="sc-strong">{t('scorecard.superRating')}</span> {t('scorecard.fromYourWords')} «{r.quote}»</span>
@@ -713,9 +774,11 @@ function RatedDetail({ ctx, run, w, onClear, lessons }: { ctx: Ctx; run: ScoreRu
           {ctx.can('draft') && <> · <button type="button" className="mcb-link" disabled={w.busy} onClick={() => w.send({ kind: 'draft', run: run.runKey })}>{t('scorecard.tryAgain')}</button></>}
         </p>
       )}
-      <button type="button" className="sc-clear mcb-link" data-testid="sc-clear" disabled={w.busy} onClick={onClear}>
-        {t('scorecard.clear')}
-      </button>
+      {full && (
+        <button type="button" className="sc-clear mcb-link" data-testid="sc-clear" disabled={w.busy} onClick={onClear}>
+          {t('scorecard.clear')}
+        </button>
+      )}
     </div>
   );
 }

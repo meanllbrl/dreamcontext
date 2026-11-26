@@ -4,14 +4,17 @@ import { useI18n } from '../../../context/I18nContext';
 import { useApi } from '../../../context/VaultContext';
 import { setMemberEnabled } from '../teamModel';
 import { deleteLines, type DeletePlan, type DeleteLines } from '../teamWindowModel';
+import '../ManageMembersModal.css';
 
 /**
  * "Delete X?" (Decision 8, GitHub danger zone): Goes / Stays / Instead lines from the server's
  * dry-run plan, "Turn off instead", Cancel and a red Delete. A plan with blockers draws the
  * blocker as its only line, with its way out, and no Delete.
  */
-export function DeleteDialog({ slug, onClose, onDeleted, onToast }: {
+export function DeleteDialog({ slug, floating, onClose, onDeleted, onToast }: {
   slug: string;
+  /** Fixed over the whole app window (the member's stage, inside its WindowLayer portal), not inside the Team window. */
+  floating?: boolean;
   onClose(): void;
   /** The delete landed: the window selects the next member. */
   onDeleted(plan: DeletePlan): void;
@@ -74,7 +77,7 @@ export function DeleteDialog({ slug, onClose, onDeleted, onToast }: {
   };
 
   return (
-    <div className="tw-scrim2" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className={`tw-scrim2${floating ? ' tw-scrim2--float' : ''}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={boxRef} className="tw-dlg" role="alertdialog" aria-modal="true" aria-label={lines?.title ?? t('aiteam.window.delete.button')} data-testid="tw-delete-dialog">
         <h2 className="tw-dlg-ti">{lines?.title ?? t('agents.page.loading')}</h2>
         {lines?.blocker && <p className="tw-dlg-line" data-delete-blocker>{lines.blocker}</p>}

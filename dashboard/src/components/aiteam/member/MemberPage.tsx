@@ -27,7 +27,7 @@ const FILES_SHOWN = 5;
  * then the sections in `SECTION_ORDER`. Edit is offered only once the page's fresh read landed
  * (`useAgent(slug, { fresh: true })`), never from the roster's preview.
  */
-export function MemberPage({ agent, automations, pending, messages, onOpenChat, onDelete, onClose, onSelect, onOpenFile, onToast }: {
+export function MemberPage({ agent, automations, pending, messages, onOpenChat, onDelete, onClose, onSelect, onAllWork, onOpenFile, onToast }: {
   agent: AgentSummary;
   automations: readonly TeamAutomation[];
   pending: PendingApproval[];
@@ -36,6 +36,8 @@ export function MemberPage({ agent, automations, pending, messages, onOpenChat, 
   onDelete(): void;
   onClose(): void;
   onSelect(slug: string): void;
+  /** Opens the member's All work page in the window (Decision 10). */
+  onAllWork(): void;
   onOpenFile(path: string): void;
   onToast(msg: string): void;
 }) {
@@ -107,7 +109,7 @@ export function MemberPage({ agent, automations, pending, messages, onOpenChat, 
                 return (
                   <section key={s} className="tw-sect" data-section="learned" aria-label={t('aiteam.window.sectionName.learned')}>
                     <div className="tw-sh"><h3 className="tw-h">{t('aiteam.window.sectionName.learned')}</h3></div>
-                    <ScorecardCard slug={slug} variant="section" name={name} member={`${edit.vault}:${slug}`} />
+                    <ScorecardCard slug={slug} variant="section" name={name} member={`${edit.vault}:${slug}`} onOpen={onAllWork} />
                   </section>
                 );
               case 'place':

@@ -238,15 +238,15 @@ describe('the full scorecard', () => {
     expect(html).toContain('Never raises a budget without asking');
     expect(html).toContain('Çok fazla bütçe, test edilmemiş kitleye');
     expect(html).toContain('New audiences start small.');
-    expect(html).toContain('From your 2★ on');
+    expect(html).toMatch(/data-run="conor::r3"[^]*?Your note:[^]*?New audiences start small.[^]*?sc-lesson-undo/);
     expect(html).toContain('data-testid="sc-lesson-undo"');
-    expect(html).toContain('1 of 1 checks met');
+    expect(html).toMatch(/sc-wrow-checks is-good" data-testid="sc-wrow-checks">1\/1</);
     expect(html).toContain('data-testid="sc-check-failed"');
     expect(html).toContain('Try again');
     // No unrated run is pushed at him (r6); the low-rated one is tinted.
     expect(html).not.toContain('is-lead');
     expect(html).toMatch(/data-testid="sc-run" data-run="conor::r2"/);
-    expect(html).toMatch(/sc-run is-low" data-testid="sc-run" data-run="conor::r3"/);
+    expect(html).toMatch(/sc-run sc-wrow-item is-low" data-testid="sc-run" data-run="conor::r3"/);
   });
 
   it('a held lesson names its flag and offers Use it', () => {
@@ -295,11 +295,11 @@ describe('the full scorecard', () => {
     expect(html).not.toContain('Try again');
     expect(html).toContain('data-testid="sc-lesson-undo"');
     expect(html).toContain('data-testid="sc-star-1"');
-    // Order: rating, runs, criteria, learned.
+    // Order: the rating head, the filters, the runs (criteria and the goal live in the head).
     const at = (id: string) => html.indexOf(`data-testid="${id}"`);
     expect(at('sc-trend')).toBeLessThan(at('sc-runs'));
-    expect(at('sc-runs')).toBeLessThan(at('sc-criteria'));
-    expect(at('sc-criteria')).toBeLessThan(at('sc-learned'));
+    expect(at('sc-filters')).toBeLessThan(at('sc-runs'));
+    expect(at('sc-trend')).toBeLessThan(at('sc-filters'));
   });
 });
 

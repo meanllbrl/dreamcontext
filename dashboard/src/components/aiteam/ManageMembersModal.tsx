@@ -5,6 +5,7 @@ import { EditContext, useKeptDraft, type EditApi, type WindowEditing } from './m
 import { TeamWindowList } from './TeamWindowList';
 import { NewMemberPage, NEW_TARGET, newSeed } from './NewMemberPage';
 import { GlobalTeamPage } from './GlobalTeamPage';
+import { AllWorkPage } from './AllWorkPage';
 import { OrgView } from './OrgChart';
 import { buildRoster, messagesOf, pendingApprovals, type TeamAgent } from './teamModel';
 import { teamTreeOf } from './teamTree';
@@ -248,6 +249,7 @@ export function ManageMembersModal({ focus, onClose }: {
         onDelete={() => { void leave({ kind: 'empty' }, () => setDeleteFor(agent.slug)); }}
         onClose={onClose}
         onSelect={(slug) => go({ kind: 'member', slug })}
+        onAllWork={() => go({ kind: 'work', slug: agent.slug })}
         onOpenFile={setOpenFile}
         onToast={setToast} />
     );
@@ -262,6 +264,11 @@ export function ManageMembersModal({ focus, onClose }: {
         </div></div>
       </div>
     ) : <p className="tw-note tw-pad" data-testid="tw-unknown">{t('aiteam.window.unknown')}</p>;
+  } else if (view.kind === 'work') {
+    const who = rows.find((r) => r.slug === view.slug);
+    page = who ? (
+      <AllWorkPage slug={who.slug} name={who.title} vault={vault} onBack={() => go({ kind: 'member', slug: who.slug })} onClose={onClose} />
+    ) : agentsQ.data ? <p className="tw-note tw-pad" data-testid="tw-unknown">{t('aiteam.window.unknown')}</p> : null;
   } else if (view.kind === 'unknown') {
     page = <p className="tw-note tw-pad" data-testid="tw-unknown">{t('aiteam.window.unknown')}</p>;
   } else if (view.kind === 'new') {

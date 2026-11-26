@@ -111,7 +111,8 @@ import { useMemberHeldSessions, useMemberSummaries } from './super/useMemberSumm
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
-import { MemberCardBody, MemberEditHost, type MemberEdit } from './super/MemberCardBody';
+import { MemberCardBody, memberEditRequest } from './super/MemberCardBody';
+import { requestManageMembers } from '../../lib/openAgents';
 import { memberDrafts, memberKey } from './super/memberDrafts';
 import type { MemberCardVariant } from './super/MemberStage';
 import { AgentAvatar } from '../agents/AgentAvatar';
@@ -965,9 +966,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const [superPeek, setSuperPeek] = useState<{ kind: 'transcript'; claudeId: string; title: string } | null>(null);
   /** The member stage's task strip (plan-r10 1c): the task a face click or "Görevleri" put on top. */
   const [memberTask, setMemberTask] = useState<string | null>(null);
-  // A member page's edit dialog (plan uye-ekrani-jakob D8): hosted here for the page's whole life,
-  // so a panel tab, a presentation or the narrow switch never unmounts it with his text in it.
-  const [memberEdit, setMemberEdit] = useState<MemberEdit | null>(null);
   const memberTaskRef = useRef(memberTask);
   memberTaskRef.current = memberTask;
   /** The phone's member view (plan-r10 AC9): its Super's session, read from its transcript. */
@@ -7463,7 +7461,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     const prev = leftMemberRef.current;
     leftMemberRef.current = stageMember ? memberKey(vault ?? '', stageMember) : null;
     if (prev && prev !== leftMemberRef.current) memberDrafts.leave(prev);
-    setMemberEdit((e) => (e && e.slug !== stageMember ? null : e));
   }, [stageMember, vault]);
   const stageMemberInfo = stageMember ? {
     slug: stageMember,
@@ -7481,7 +7478,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     // Its own stage cards' bodies (plan r4 K2): chat UI too, so handed in from here.
     card: (ref: MemberCardRef, variant: MemberCardVariant, opts?: { onOpen?: (ref: MemberCardRef) => void }) => (
       <MemberCardBody slug={stageMember} cardRef={ref} variant={variant} vault={vault ?? ''}
-        onOpen={opts?.onOpen} onEdit={setMemberEdit}
+        onOpen={opts?.onOpen} onEdit={(edit) => requestManageMembers(memberEditRequest(edit))}
         unapproved={!!stageSummary?.approval || (memberRefusal?.slug === stageMember && memberRefusal.refusal === 'unapproved')}
         enabled={stageSummary?.enabled !== false}
         working={(stageSummary?.ownerWorking ?? 0) > 0 || !!stageSummary?.superOnly || (stageSummary?.pending ?? 0) > 0}
@@ -7654,7 +7651,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             remote={remoteDesktop ? { touch: remoteTouch } : undefined}
           />
         )}
-        {stageMember && <MemberEditHost edit={memberEdit} onClose={() => setMemberEdit(null)} />}
         {/* A remote screen whose project is handed over while no Mac window runs the Super Agent:
             the stage is drawn from the record, and the chat waits for the window. */}
         {handedOver && remoteDesktop && remoteSuperRow && !remoteSuperRow.live && (
