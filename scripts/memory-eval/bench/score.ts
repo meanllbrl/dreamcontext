@@ -6,7 +6,7 @@
 //   kindsOf(case)              every kind the case carries (its kinds, its surface, its host, and 'all')
 //   gradesOf(cases, pooled?)   (case, vault, rel) -> grade, from each case's expectations then pooled labels
 //   loadPooledGrades(path)     the pooled labels file (JSONL rows { caseId, vault, rel, grade })
-//   arrived(row, file)         a must file reached the turn (or, on a long-session case, an earlier prompt of the run)
+//   arrived(row, file)         a must file reached the turn, or a booked prior put it in the context since the last start
 //   IdentityMismatch           thrown when a row is not of the build being scored
 //
 // Definitions (per build, per kind, per half, per run):
@@ -71,9 +71,15 @@ export const mustFiles = (c: Case): ExpectFile[] => c.expect.files.filter((f) =>
 const has = (d: Delivered, vault: string, rel: string): boolean =>
   d.files.some((f) => f.vault === vault && f.rel === rel) || d.peerFiles.some((f) => f.vault === vault && f.rel === rel);
 
-/** On the turn, or (long-session) on an earlier prompt of the same replayed run. */
+/**
+ * On the turn, or already in the context from an earlier prompt of the same replayed run. Booked
+ * priors record what they delivered since the session's last start (`priorFiles`): a file there is
+ * in the context and is not delivered again (the session marker), so it counts. A row without
+ * `priorFiles` (an older run) falls back to every delivery of its `long-session` priors.
+ */
 export function arrived(row: ReplayRow, f: { vault: string; rel: string }): boolean {
   if (row.delivered && has(row.delivered, f.vault, f.rel)) return true;
+  if (row.priorFiles) return row.priorFiles.includes(`${f.vault}:${f.rel}`);
   return (row.prior ?? []).some((d) => d !== null && has(d, f.vault, f.rel));
 }
 

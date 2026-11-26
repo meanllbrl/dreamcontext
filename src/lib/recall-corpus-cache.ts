@@ -61,7 +61,7 @@ import { keyPath } from './real-path.js';
  * on any cache failure the plain `buildCorpus` result is returned.
  */
 
-const FORMAT_VERSION = 7; // 7: step I3 taken out (tokens as in 5); a 6 cache holds folded tokens
+const FORMAT_VERSION = 8; // 8: step I3 back (tokens folded to ascii, a phone number one token, as in 6); a 7 cache holds unfolded tokens
 const CACHE_DIR = '.recall-cache';
 const CACHE_FILE = 'corpus.json';
 
