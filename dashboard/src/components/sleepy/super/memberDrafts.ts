@@ -1,0 +1,81 @@
+import { useSyncExternalStore } from 'react';
+
+/**
+ * What the owner is doing in a member's panel that a refetch, a presentation, a tab or the narrow
+ * switch must never lose (plan uye-ekrani-jakob 6d, r6): the jobs he rated from "Rate a job" in
+ * this visit (their outcome stays under them: drafting, the lesson, Undo) and the note he is
+ * typing. One store for the app session, keyed `<vault>:<slug>` (`:<run>` for a note), so a
+ * remount (the panel switching tabs, the column re-planned) reads the same thing back.
+ *
+ * Leaving the member clears what he rated there (`leave`); a note's unsaved text stays until he
+ * comes back, and keeps its row held. Pure state + a tiny subscription; no React beyond the hook.
+ */
+
+export interface HeldRun { key: string; runKey: string; title: string; origin: 'routine' | 'you' | 'super'; at: string }
+interface Note { text: string; focused: boolean }
+
+const held = new Map<string, HeldRun[]>();
+const notes = new Map<string, Note>();
+const picking = new Set<string>();
+const subs = new Set<() => void>();
+let version = 0;
+
+const emit = () => { version++; for (const s of subs) s(); };
+
+export const memberKey = (vault: string, slug: string) => `${vault}:${slug}`;
+const noteKey = (member: string, run: string) => `${member}:${run}`;
+
+export const memberDrafts = {
+  subscribe(fn: () => void) { subs.add(fn); return () => { subs.delete(fn); }; },
+  version: () => version,
+  /** The jobs he rated in this visit, oldest first, plus every job whose note still holds text. */
+  held(member: string): HeldRun[] { return held.get(member) ?? []; },
+  hold(member: string, run: HeldRun) {
+    const list = held.get(member) ?? [];
+    if (list.some((r) => r.key === run.key)) return;
+    held.set(member, [...list, run]);
+    emit();
+  },
+  note(member: string, run: string): Note { return notes.get(noteKey(member, run)) ?? { text: '', focused: false }; },
+  setNote(member: string, run: string, patch: Partial<Note>) {
+    const k = noteKey(member, run);
+    const next = { ...(notes.get(k) ?? { text: '', focused: false }), ...patch };
+    if (!next.text && !next.focused) notes.delete(k); else notes.set(k, next);
+    emit();
+  },
+  clearNote(member: string, run: string) { if (notes.delete(noteKey(member, run))) emit(); },
+  /** Is the "Rate a job" list open in this member's panel? */
+  picking(member: string): boolean { return picking.has(member); },
+  setPicking(member: string, on: boolean) {
+    if (on === picking.has(member)) return;
+    if (on) picking.add(member); else picking.delete(member);
+    emit();
+  },
+  /**
+   * The panel stays on the member's tab while a note of THIS member has text or focus and its row
+   * is drawn (a held run): a presentation arriving meanwhile waits with its dot.
+   */
+  holdsPanel(member: string): boolean {
+    const rows = new Set((held.get(member) ?? []).map((r) => r.key));
+    for (const [k, n] of notes) {
+      if (!k.startsWith(`${member}:`)) continue;
+      if ((n.text.trim() || n.focused) && rows.has(k.slice(member.length + 1))) return true;
+    }
+    return false;
+  },
+  /** He left the member: what he rated there is let go; a note with text keeps its row. */
+  leave(member: string) {
+    const keep = (held.get(member) ?? []).filter((r) => !!notes.get(noteKey(member, r.key))?.text.trim());
+    if (keep.length) held.set(member, keep); else held.delete(member);
+    picking.delete(member);
+    for (const [k, n] of [...notes]) if (k.startsWith(`${member}:`) && !n.text.trim()) notes.delete(k);
+    emit();
+  },
+  /** Tests only. */
+  reset() { held.clear(); notes.clear(); picking.clear(); emit(); },
+};
+
+/** Re-render on any change of the store. */
+export function useMemberDrafts(): number {
+  return useSyncExternalStore(memberDrafts.subscribe, memberDrafts.version, memberDrafts.version);
+}
