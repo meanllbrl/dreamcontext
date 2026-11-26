@@ -1307,7 +1307,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const memberPage = !!props.page && !!member;
   const memberTabNow = useMemberTab(memberDraftKey);
   // What his Waiting on you lists (Overview only): a dot on Overview from any other tab.
-  const memberWaiting = memberPage ? state.queue.filter((q) => q.state !== 'done' && needsOwner(q)).length + taskRows.length : 0;
+  const memberWaiting = memberPage ? state.queue.filter((q) => q.state !== 'done' && needsOwner(q)).length + taskRows.length + agendaApprovals.length : 0;
   const memberSlots = memberPage && member
     ? memberPanelSlots({ ...member, card: (ref, v) => member.card?.(ref, v, { onOpen: openMemberCard }) }, !!superSession && !member.refusal, memberTabNow, memberWaiting)
     : null;

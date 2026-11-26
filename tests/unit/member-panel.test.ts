@@ -358,7 +358,7 @@ describe('the member page wiring', () => {
     expect(surface).toContain('const memberTabNow = useMemberTab(memberDraftKey);');
     // Off, unapproved, opening or unreachable: head + Instructions only.
     expect(surface).toContain('!!superSession && !member.refusal, memberTabNow, memberWaiting)');
-    expect(surface).toContain("state.queue.filter((q) => q.state !== 'done' && needsOwner(q)).length + taskRows.length");
+    expect(surface).toContain("state.queue.filter((q) => q.state !== 'done' && needsOwner(q)).length + taskRows.length + agendaApprovals.length");
   });
   it('Waiting on you shows this member\'s task waits only; its own cards are never under Others', () => {
     expect(surface).toContain("r.kind.startsWith('task-') && (!member || r.agent === member.slug)");
