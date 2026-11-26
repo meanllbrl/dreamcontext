@@ -44,7 +44,7 @@ const project = (name: string, mounted: boolean): DrawerProjectInput => ({ name,
 const projects = [project('Tilki', true), project('dreamcontext', true), project('Second-brain', false), project('kader-mat', false)];
 const tilki: DrawerFacts = {
   superOn: true,
-  superSelected: s === 'selected-asking',
+  superSelected: s === 'selected-asking' || s === 'other-asking',
   chatOpen: true,
   team: [],
   windows: [{ id: 'main', name: 'Chat', tabs: 1, working: s === 'working' ? 1 : 0, asking: s === 'collapsed-asking' ? 1 : 0, flagged: 0, other: s === 'working' || s === 'collapsed-asking' ? 0 : 1 }],
@@ -53,7 +53,7 @@ const tilki: DrawerFacts = {
   members,
   identities,
 };
-const dc: DrawerFacts = { superOn: s !== 'idle', superSelected: false, chatOpen: false, team: [], windows: [], members: [], identities: [] };
+const dc: DrawerFacts = { superOn: s !== 'idle', superSelected: false, chatOpen: false, team: [], windows: [], members: [], identities: [], ...(s === 'other-asking' ? { superMarks: { working: 0, asking: true } } : {}) };
 const expanded = s === 'collapsed-asking' ? ['dreamcontext'] : ['Tilki', 'dreamcontext'];
 const rows = buildDrawerRows({ projects, activeVault: 'Tilki', expanded, facts: { Tilki: tilki, dreamcontext: dc }, fanout: {} });
 

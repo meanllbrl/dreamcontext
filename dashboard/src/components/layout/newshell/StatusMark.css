@@ -45,15 +45,9 @@
   .ns-mark-spin { animation: none; }
 }
 
-/* The asking row (V2): the whole row a soft red wash with a red bar on its left and the name
-   semibold. The doubled attribute outranks a selected or hovered row: a question stays red there. */
-[data-ask-row="true"][data-ask-row="true"] {
-  background: var(--color-error-subtle);
-  box-shadow: inset 3px 0 0 var(--color-error);
-}
-[data-ask-row="true"][data-ask-row="true"]:hover {
-  background: var(--color-error-subtle);
-}
+/* The asking row (V1, owner 2026-11-26): the row background is NEVER painted. A waiting row shows only
+   the red filled count (.ns-mark--ask) and a semibold name, so the one row that looks selected is the
+   violet one. Every drawer row (Super, Team, member, chat) takes this from here. */
 [data-ask-row="true"] :is(.ns-dr-t, .ns-team-label, .ns-team-mname) {
   color: var(--color-text);
   font-weight: var(--font-weight-semibold);
