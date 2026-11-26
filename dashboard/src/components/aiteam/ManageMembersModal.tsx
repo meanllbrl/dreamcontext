@@ -194,9 +194,9 @@ export function ManageMembersModal({ focus, onClose }: {
     if (!viewSlug || !agentsQ.data) return null;
     const a = agentsQ.data.find((x) => x.slug === viewSlug) ?? null;
     const own = a ? ownAutomation(automations, a.slug, a.implicit) : null;
-    const routines = a ? [...memberRoutines(automations, a.slug, a.implicit).map((r) => r.slug), ...(own ? [own.slug] : [])] : [];
+    const routines = !automationsQ.data ? null : a ? [...memberRoutines(automations, a.slug, a.implicit).map((r) => r.slug), ...(own ? [own.slug] : [])] : [];
     return keptUnwritable(kept, viewSlug, a ? { readOnly: a.readOnly === true, routines } : null);
-  }, [viewSlug, agentsQ.data, automations, kept]);
+  }, [viewSlug, agentsQ.data, automationsQ.data, automations, kept]);
 
   // Landing on the member that holds the kept draft brings its form back with the kept line.
   useEffect(() => {

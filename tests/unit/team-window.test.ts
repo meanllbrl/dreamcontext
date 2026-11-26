@@ -239,6 +239,8 @@ describe('review r1: one rule for a kept draft whose target can no longer be wri
     expect(keptUnwritable(k('philip', 'routines', 'ad-budget-check'), 'philip', live)).toBeNull();
     expect(keptUnwritable(k('philip', 'routines', 'new'), 'philip', live)).toBeNull();
     expect(keptUnwritable(k('philip', 'instructions'), 'philip', live)).toBeNull();
+    // An unread routine list never makes a routine "gone" (r2 edge-cases).
+    expect(keptUnwritable(k('philip', 'routines', 'gone-routine'), 'philip', { ...live, routines: null })).toBeNull();
   });
   it('another member\'s draft, a new-member draft or no draft never blocks this page', () => {
     expect(keptUnwritable(k('ada', 'instructions'), 'philip', null)).toBeNull();

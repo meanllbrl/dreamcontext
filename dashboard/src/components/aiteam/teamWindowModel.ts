@@ -335,17 +335,18 @@ export function escBelongsToLayer(facts: { inPopover: boolean; expandedTrigger: 
 
 /** Why the kept draft's target can no longer be written (Decision 5, review r1): the member went,
  *  became read-only, or the routine it edits went. Each gets the same treatment: the text stays
- *  readable and copyable, Discard stays, Save is gone. Null = writable (or not this member's draft). */
+ *  readable and copyable, Discard stays, Save is gone. Null = writable (or not this member's draft).
+ *  `routines: null` = the routine list has not loaded: never call a routine gone on an unread list. */
 export type KeptBlock = 'removed' | 'readOnly' | 'routineGone';
 export function keptUnwritable(
   kept: Pick<DraftEntry, 'target'> | null,
   slug: string,
-  member: { readOnly: boolean; routines: readonly string[] } | null,
+  member: { readOnly: boolean; routines: readonly string[] | null } | null,
 ): KeptBlock | null {
   if (!kept || kept.target.slug !== slug || slug === 'new') return null;
   if (!member) return 'removed';
   if (member.readOnly) return 'readOnly';
   const r = kept.target.routine;
-  if (kept.target.section === 'routines' && r && r !== 'new' && !member.routines.includes(r)) return 'routineGone';
+  if (kept.target.section === 'routines' && r && r !== 'new' && member.routines && !member.routines.includes(r)) return 'routineGone';
   return null;
 }

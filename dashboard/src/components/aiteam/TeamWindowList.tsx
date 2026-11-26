@@ -2,7 +2,7 @@ import { useI18n } from '../../context/I18nContext';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { MemberMark } from '../layout/newshell/TeamSection';
 import { TeamSyncStrip } from './TeamSyncStrip';
-import { useCanMakeGlobal } from './NewMemberPage';
+import { useCanMakeGlobal } from './canMakeGlobal';
 import type { WindowGroups, WindowMember, WindowView } from './teamWindowModel';
 
 /**

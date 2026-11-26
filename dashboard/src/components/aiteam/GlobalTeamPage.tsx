@@ -1,5 +1,5 @@
 import { useI18n } from '../../context/I18nContext';
-import { useCanMakeGlobal } from './NewMemberPage';
+import { useCanMakeGlobal } from './canMakeGlobal';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import type { WindowMember } from './teamWindowModel';
 

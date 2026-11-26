@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useCreateAgentIdentity, useCreateGlobalAgent } from '../../hooks/useAgents';
-import { phoneAllows } from '../../lib/phoneSurface';
-import { useIsNewShell } from '../../lib/uxMode';
+import { useCanMakeGlobal } from './canMakeGlobal';
 import { identityErrorKey } from '../agents/identityFields';
 import { TEAM_STARTERS, type TeamStarter } from './NewTeammate';
 import type { DraftFields, DraftTarget } from './teamDrafts';
@@ -12,12 +11,6 @@ import { useDraftFailed, useEdit, useSectionForm } from './member/windowEdit';
 export const NEW_TARGET: DraftTarget = { slug: 'new', section: 'new' };
 
 /** The new-member draft's first copy (Decision 13): blank, its Works in and board preset. */
-/** The one gate for making a global member: the new shell's Works-in choice and the route allowed. */
-export function useCanMakeGlobal(): boolean {
-  const newShell = useIsNewShell();
-  return newShell && phoneAllows('POST', '/api/launcher/global-agents');
-}
-
 export function newSeed(global: boolean, whiteboard?: string): DraftFields {
   return { title: '', role: '', prompt: '', scope: global ? 'global' : 'project', start: 'blank', whiteboard: whiteboard ?? '' };
 }

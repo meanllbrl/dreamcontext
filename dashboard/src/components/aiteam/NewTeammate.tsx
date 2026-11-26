@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { AgentIdentityDialog } from '../agents/AgentIdentityDialog';
 import { useI18n } from '../../context/I18nContext';
-import { phoneAllows } from '../../lib/phoneSurface';
-import { useIsNewShell } from '../../lib/uxMode';
+import { useCanMakeGlobal } from './canMakeGlobal';
 import { TeamIcon } from './TeamIcons';
 import '../agents/AgentIdentityDialog.css';
 
@@ -37,7 +36,7 @@ export function NewTeammate({
 }) {
   const { t } = useI18n();
   const [starter, setStarter] = useState<TeamStarter>(start);
-  const canChoose = useIsNewShell() && phoneAllows('POST', '/api/launcher/global-agents');
+  const canChoose = useCanMakeGlobal();
   // Global only where the choice is on screen: never a member of all projects the owner did not see picked.
   const [everywhere, setEverywhere] = useState(startEverywhere && canChoose);
   const initial = starter === 'blank'
