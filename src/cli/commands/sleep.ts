@@ -677,7 +677,9 @@ export async function runPostSleepBrainSync(root: string): Promise<void> {
   try {
     const cfg = readSetupConfig(dirname(root));
     if (!cfg?.brainRepo?.autoSync) return;
-    const result = await runBrainSync({ cwd: root, mode: 'auto' });
+    // The background child: nobody is there to run /dream-sync, so a note a teammate also changed
+    // is merged here and one that cannot be is backed out, never left open (owner, 2026-11-25).
+    const result = await runBrainSync({ cwd: root, mode: 'auto', headless: true, autoResolve: true });
     renderBrainSyncResult(result);
     if (result.action === 'awaiting-agent' || result.action === 'already-awaiting-agent') {
       warn('Brain sync paused on a team merge — run /dream-sync to reconcile (it will resume or continue as needed).');

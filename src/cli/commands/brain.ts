@@ -124,7 +124,7 @@ export function registerBrainCommand(program: Command): void {
     .option('--strict', 'Treat WARN-tier scrub hits as blocking too')
     .option('--continue', 'Commit an in-progress agent-resolved merge')
     .option('--resume', 'Attended redo of a pull-only-deferred handoff')
-    .option('--headless', 'Nobody watches: a team merge that needs /dream-sync is backed out to a clean tree and waits for --resume')
+    .option('--headless', 'Nobody watches: a note a teammate also changed is merged here (nothing dropped); one that cannot be is backed out to a clean tree and waits for /dream-sync')
     .option('--json', 'One JSON line instead of text: {"action","note"} (the desktop server\'s background sync reads it)')
     .action(async (opts: { pullOnly?: boolean; pushOnly?: boolean; strict?: boolean; continue?: boolean; resume?: boolean; json?: boolean; headless?: boolean }) => {
       if (opts.continue && opts.resume) {
@@ -149,6 +149,7 @@ export function registerBrainCommand(program: Command): void {
           continue: opts.continue,
           resume: opts.resume,
           headless: opts.headless,
+          autoResolve: opts.headless,
         });
         if (opts.json) console.log(JSON.stringify({ action: result.action, note: result.note ?? null }));
         else renderBrainSyncResult(result);
