@@ -880,7 +880,7 @@ export function sanitizePad(raw: unknown, max: number = MAX_PAD): SuperPadItem[]
       bornAt: born !== undefined && born >= 0 && born <= at ? born : at,
       ...(p.section === 'now' && oneOf(PAD_STAGES, p.stage) ? { stage: p.stage } : {}),
       ...(p.author === 'owner' ? { author: 'owner' as const } : {}),
-      ...(typeof p.for === 'string' && SESSION_ID_RE.test(p.for) ? { for: p.for } : {}),
+      ...(typeof p.for === 'string' && SESSION_ID_RE.test(p.for) ? { for: p.for, ...(p.then === 'waiting' ? { then: 'waiting' as const } : {}) } : {}),
       ...(by ? { by } : {}),
       ...(by === 'auto' && oneOf(PAD_AUTO_WHY, p.why) ? { why: p.why } : {}),
       ...(toldAt !== undefined && toldAt >= 0 ? { toldAt } : {}),

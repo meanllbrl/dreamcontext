@@ -14,6 +14,9 @@
  *   benden beklenen bir şey yok neden waiting on you 13 tane şey var"): it is not counted as
  *   waiting on him anywhere (`padAwaitsOwner`) until the Super confirms it today (`note keep`),
  *   and the super is asked about it once every new day, never once for good.
+ * - A Waiting line about a running job (`then: 'waiting'`, owner 2026-11-27: "henüz bitmeyen iş
+ *   waiting on you'da duruyor") is what he does once that job ends: it is a Now line about the job
+ *   while the job runs (never waiting on him), and moves to Waiting by itself when it ends.
  * - A line about a job replaces its unlinked twin; an answered question closes the Waiting line
  *   about it (`padAbout`).
  * - A new day: a Done line from before today drops off by itself (owner 2026-10-28: yesterday's
@@ -148,7 +151,15 @@ export function settlePad(s: SuperState, now = Date.now()): boolean {
     if (padRolledOff(p, now)) { dropped = true; continue; }
     if (!p.for || p.by === 'owner' || ownerLine(p)) { stay.push(p); continue; }
     const over = padJobOver(s, p.for);
-    if (p.section === 'now' && over) {
+    if (p.section === 'now' && over && p.then === 'waiting') {
+      // What he does once the job ends is his now: Waiting, stamped now (so it counts today).
+      const { toldAt: _t, stage: _s, ...rest } = p;
+      moved.push({ ...rest, section: 'waiting', at: now, by: 'auto', why: over });
+    } else if (p.section === 'waiting' && p.then === 'waiting' && p.by === 'auto' && !over && WORKS.has(s.children[p.for]?.row ?? '')) {
+      // Its job works again: the line waits on the job again, not on him.
+      const { by: _b, why: _w, toldAt: _t, ...rest } = p;
+      moved.push({ ...rest, section: 'now', at: now });
+    } else if (p.section === 'now' && over) {
       // Done goes to the end of the pad (the newest finished line), stamped now, like `note done`.
       const { toldAt: _t, ...rest } = p;
       moved.push({ ...rest, section: 'done', at: now, by: 'auto', why: over });
@@ -175,7 +186,10 @@ export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now()): { lines
   for (const p of s.pad ?? []) {
     if (ownerLine(p)) continue;
     const told = p.toldAt !== undefined && p.toldAt >= p.at && (!padUnconfirmed(p, now) || p.toldAt >= padDayStart(now));
-    if (p.by === 'auto' && p.section === 'done' && !told) {
+    if (p.by === 'auto' && p.section === 'waiting' && p.then === 'waiting' && !padUnconfirmed(p, now) && !told) {
+      lines.push(`- note=${p.id} moved Now -> Waiting by itself: its job (child=${p.for}) is ${p.why}, so it now waits on him. Line: "${p.text}"`);
+      ids.push(p.id);
+    } else if (p.by === 'auto' && p.section === 'done' && !told) {
       lines.push(p.why === 'answered'
         ? `- note=${p.id} moved Waiting -> Done by itself: he answered the question it is about. Line: "${p.text}"`
         : `- note=${p.id} moved Now -> Done by itself: its job (child=${p.for}) is ${p.why}. Line: "${p.text}"`);
@@ -193,7 +207,7 @@ export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now()): { lines
     lines: [
       '[agenda] The owner reads these lines on his agenda card:',
       ...lines,
-      'For each: a line moved to Done whose work really goes on → `dreamcontext super note drop <id>`, then write it again without a job, `super note add now "<line>"`; a stale line that still holds → `dreamcontext super note keep <id>` (a line that says "today" or "tomorrow" from an earlier day: drop it and write it again with the day or date); a Waiting line: keep it only if he must do it NOW and work stops until he does; a "try it later / once installed" note is no Waiting line (`drop <id>`, it goes into the message that hands him that build); one that is over or that he did → `super note done <id>` (or `drop <id>`). No text to the owner for this.',
+      'For each: a line moved to Done whose work really goes on → `dreamcontext super note drop <id>`, then write it again without a job, `super note add now "<line>"`; a stale line that still holds → `dreamcontext super note keep <id>` (a line that says "today" or "tomorrow" from an earlier day: drop it and write it again with the day or date); a line moved to Waiting by itself: keep it only if what its job brought really needs him now, else `super note done <id>`; a Waiting line: keep it only if he must do it NOW and work stops until he does; a "try it later / once installed" note is no Waiting line (`drop <id>`, it goes into the message that hands him that build); one that is over or that he did → `super note done <id>` (or `drop <id>`). No text to the owner for this.',
     ],
     ids,
   };

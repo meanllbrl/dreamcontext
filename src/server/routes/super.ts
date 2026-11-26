@@ -1792,12 +1792,18 @@ registerOwnerCardWaker(wakeChildForOwnerCard);
  * in the same section is the same note (a retried call writes nothing; a link given now is
  * added). A full pad gives up its oldest finished line first; with none, nothing is written.
  */
-function putPadNote(s: SuperState, section: PadSection, text: string, forChild?: string): SuperPadItem | 'full' {
+function putPadNote(s: SuperState, asked: PadSection, text: string, forChild?: string): SuperPadItem | 'full' {
   const pad = [...(s.pad ?? [])];
-  const same = pad.find((p) => p.section === section && p.text === text);
+  // A Waiting line about a running job waits on the job, not on him (owner 2026-11-27): it is
+  // stored as a Now line about it that turns into Waiting when the job ends (pad.ts settlePad).
+  const later = asked === 'waiting' && !!forChild;
+  const section: PadSection = later ? 'now' : asked;
+  const same = pad.find((p) => p.text === text && (p.section === section || (later && p.section === 'waiting')));
   if (same) {
-    if (!forChild || same.for === forChild) return same;
-    const linked: SuperPadItem = { ...same, for: forChild };
+    if (!forChild || (same.for === forChild && (!later || same.then === 'waiting'))) return same;
+    // The same Waiting line given its job now: it sits with that job again until it ends.
+    const { by: _b, why: _w, toldAt: _t, ...rest } = same;
+    const linked: SuperPadItem = later ? { ...rest, section: 'now', for: forChild, then: 'waiting', at: Date.now() } : { ...same, for: forChild };
     s.pad = pad.map((p) => (p.id === same.id ? linked : p));
     return linked;
   }
@@ -1808,7 +1814,7 @@ function putPadNote(s: SuperState, section: PadSection, text: string, forChild?:
   }
   const next = nextPadId(pad, s.padSeq);
   const now = Date.now();
-  const note: SuperPadItem = { id: next.id, section, text, at: now, bornAt: now, ...(forChild ? { for: forChild } : {}) };
+  const note: SuperPadItem = { id: next.id, section, text, at: now, bornAt: now, ...(forChild ? { for: forChild } : {}), ...(later ? { then: 'waiting' as const } : {}) };
   s.pad = [...(forChild ? withoutTwins(pad, text) : pad), note];
   s.padSeq = next.seq;
   return note;
@@ -3246,10 +3252,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!section || !(PAD_SECTIONS as readonly string[]).includes(section)) { refuse(res, 400, 'invalid_args', `section must be one of ${PAD_SECTIONS.join(' | ')}`); return; }
     const text = cleanPadText(b.text);
     if (!text) { refuse(res, 400, 'invalid_args', 'a note is one line of text'); return; }
-    // `--for <child>`: the line is about that job and follows it (pad.ts). Now lines only.
+    // `--for <child>`: the line is about that job and follows it (pad.ts). A Now line, or a
+    // Waiting one: what he does once that job ends (it sits with the job until then).
     const forChild = str(b.for);
     if (forChild !== undefined) {
-      if (section !== 'now') { refuse(res, 400, 'invalid_args', '--for links a Now line to its job; only `note add now` takes it'); return; }
+      if (section !== 'now' && section !== 'waiting') { refuse(res, 400, 'invalid_args', '--for links a Now or Waiting line to its job; `note add done` does not take it'); return; }
       if (!SESSION_ID_RE.test(forChild) || !hasChild(c.state, forChild) || forChild === c.state.session) {
         refuse(res, 404, 'unknown_child', '--for names none of your children (`dreamcontext super state` lists them)');
         return;

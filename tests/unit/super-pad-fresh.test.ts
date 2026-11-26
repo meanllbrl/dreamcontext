@@ -110,6 +110,44 @@ describe('settlePad: a linked Now line follows its job', () => {
   });
 });
 
+describe('settlePad: a Waiting line about a running job (then: waiting)', () => {
+  const later = (extra: Partial<SuperPadItem> = {}) => line({ for: KID, then: 'waiting', ...extra });
+  it('stays a Now line while the job runs, so nothing counts it as waiting on him', () => {
+    for (const row of ['working', 'asking', 'waiting', 'stuck'] as const) {
+      const s = state({ children: { [KID]: child({ row }) }, pad: [later()] });
+      expect(settlePad(s, NOW)).toBe(false);
+      expect(padAwaitsOwner(s.pad![0], NOW)).toBe(false);
+    }
+  });
+  it('moves to Waiting (never Done) when the job is done, ended or gone, stamped now; back with the job', () => {
+    for (const extra of [{ row: 'done' as const }, { endedAt: 5 }, { row: 'gone' as const }]) {
+      const s = state({ children: { [KID]: child(extra) }, pad: [later({ stage: 'almost', toldAt: NOW - 10 })] });
+      expect(settlePad(s, NOW)).toBe(true);
+      expect(s.pad![0]).toMatchObject({ section: 'waiting', at: NOW, by: 'auto', then: 'waiting', for: KID });
+      expect(s.pad![0].stage).toBeUndefined();
+      expect(s.pad![0].toldAt).toBeUndefined();
+      expect(padAwaitsOwner(s.pad![0], NOW)).toBe(true);
+    }
+    const s = state({ pad: [later({ section: 'waiting', by: 'auto', why: 'done' })] });
+    expect(settlePad(s, NOW)).toBe(true);
+    expect(s.pad![0]).toEqual({ id: 'n1', section: 'now', text: 'Task board layout and sprints', at: NOW, for: KID, then: 'waiting' });
+  });
+  it('the owner\'s hand and the Super\'s own Waiting move stand', () => {
+    const owner = state({ children: { [KID]: child({ row: 'done' }) }, pad: [later({ by: 'owner' })] });
+    expect(settlePad(owner, NOW)).toBe(false);
+    const own = state({ pad: [later({ section: 'waiting' })] });
+    expect(settlePad(own, NOW)).toBe(false);
+  });
+  it('the move is told once; on a later day it is asked about as an unconfirmed line, not as a move', () => {
+    const s = state({ pad: [later({ section: 'waiting', by: 'auto', why: 'done', at: NOW })] });
+    expect(padNotice(s, NOW).lines[1]).toContain('moved Now -> Waiting by itself');
+    markPadTold(s, ['n1'], NOW);
+    expect(padNotice(s, NOW).lines).toEqual([]);
+    const tomorrow = padDayStart(NOW) + 36 * 3600_000;
+    expect(padNotice(s, tomorrow).lines[1]).toContain('since an earlier day');
+  });
+});
+
 describe('padNotice: what the next event batch tells the super, once', () => {
   it('tells an auto move once, then not again', () => {
     const s = state({ pad: [line({ section: 'done', for: KID, by: 'auto', why: 'done', at: NOW })] });
@@ -298,7 +336,7 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
     expect(result(a).note).toMatchObject({ id: 'n1', section: 'now', for: KID });
     expect((await verb('note-add', { section: 'now', text: 'x', for: 'nobody' })).json.error).toBe('unknown_child');
     expect((await verb('note-add', { section: 'now', text: 'x', for: SESSION })).json.error).toBe('unknown_child');
-    expect((await verb('note-add', { section: 'waiting', text: 'x', for: KID })).json.error).toBe('invalid_args');
+    expect((await verb('note-add', { section: 'done', text: 'x', for: KID })).json.error).toBe('invalid_args');
     // The owner's own chat and a job already over are refused (the line would come and go).
     await writeSuper(root, (s) => {
       s.children['own-1'] = { ...child({ sessionId: 'own-1' }), adopted: true };
@@ -309,6 +347,34 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
     // The same line again with a link is the same note, now linked.
     await verb('note-add', { section: 'now', text: 'Plain line' });
     expect(result(await verb('note-add', { section: 'now', text: 'Plain line', for: KID })).note).toMatchObject({ id: 'n2', for: KID });
+  });
+
+  it('`note add waiting --for` sits with its running job (no count) and waits on him once the job ends', async () => {
+    // Owner 27 Nov: "henüz bitmeyen iş waiting on you'da duruyor" (a reply he sends once the job ends).
+    const text = 'Reply to MESA once the fix ships (with your yes)';
+    const a = result(await verb('note-add', { section: 'waiting', text, for: KID })).note as SuperPadItem;
+    expect(a).toMatchObject({ id: 'n1', section: 'now', for: KID, then: 'waiting' });
+    let st = await readSuperState(root);
+    expect(st.pad?.[0]).toMatchObject({ section: 'now', then: 'waiting' });
+    expect(padAwaitsOwner(st.pad![0], Date.now())).toBe(false);
+    expect(agendaWaitingCount({ queue: [], pad: st.pad }, { live: () => null, titleFor: (x: string) => x, superTitle: 'Super' }, Date.now())).toBe(0);
+    // The Telegram pin lists it as going on (⏳), never as his (✋).
+    expect(agendaPinHtml(st.pad!, Date.now())).toContain('⏳ Reply to MESA');
+    expect(agendaPinHtml(st.pad!, Date.now())).not.toContain('✋');
+    // The same words again are the same line; a plain twin written earlier gets the link.
+    expect(result(await verb('note-add', { section: 'waiting', text, for: KID })).note).toMatchObject({ id: 'n1' });
+    await verb('note-add', { section: 'waiting', text: 'Old plain wait' });
+    expect(result(await verb('note-add', { section: 'waiting', text: 'Old plain wait', for: KID })).note).toMatchObject({ id: 'n2', section: 'now', then: 'waiting', for: KID });
+    // A job already over is refused, like a Now line.
+    await writeSuper(root, (x) => { x.children['old-1'] = child({ sessionId: 'old-1', row: 'done' }); });
+    expect((await verb('note-add', { section: 'waiting', text: 'y', for: 'old-1' })).json.error).toBe('job_over');
+    // The job ends: the line is his now, counted today, and the Super hears it once.
+    await writeSuper(root, (x) => { x.children[KID].row = 'done'; });
+    st = await readSuperState(root);
+    const moved = st.pad!.find((p) => p.id === 'n1')!;
+    expect(moved).toMatchObject({ section: 'waiting', by: 'auto', why: 'done', then: 'waiting', for: KID });
+    expect(padAwaitsOwner(moved, Date.now())).toBe(true);
+    expect(padNotice(st).lines.join('\n')).toContain('note=n1 moved Now -> Waiting by itself');
   });
 
   it('the linked line closes itself when the child finishes, and the owner can put it back for good', async () => {
