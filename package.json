@@ -35,7 +35,7 @@
   "scripts": {
     "postinstall": "node scripts/postinstall-pty.mjs",
     "build:dashboard": "cd dashboard && npm run build && cd .. && node scripts/sync-dashboard-dist.mjs",
-    "build:cli": "tsup",
+    "build:cli": "tsup && node scripts/build-edge-copy.mjs",
     "build": "npm run build:dashboard && npm run build:cli",
     "dev": "tsup --watch",
     "dev:dashboard": "cd dashboard && npm run dev",

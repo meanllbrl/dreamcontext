@@ -51,8 +51,8 @@ export interface GuestSession {
 }
 
 /** The probe answers this header with the share's per-start nonce (public: proves routing only). */
-export const SHARE_PROBE_HEADER = 'X-Dreamcontext-Share-Probe';
-export const SHARE_PROBE_PATH = '/__share/probe';
+export { SHARE_PROBE_HEADER, SHARE_PROBE_PATH } from '../../lib/shares/edge/contract.js';
+import { SHARE_PROBE_HEADER, SHARE_PROBE_PATH } from '../../lib/shares/edge/contract.js';
 export const PASSWORD_MIN = 10;
 export const PASSWORD_MAX = 200;
 /** Download, URL and probe deadlines (C5). */
