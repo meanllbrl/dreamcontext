@@ -233,10 +233,14 @@ export function sanitizeChatMode(v: string | null, vault?: string | null): ChatM
   return (CHAT_MODES as readonly string[]).includes(v) ? (v as ChatMode) : DEFAULT_CHAT_MODE;
 }
 
-/** Cap on a stored prompt, in CHARACTERS. Applies to the POST body path too: the token
- *  removes the *transport* limit, not the sanity limit. Claude's own readline is the real
- *  consumer and this is already far more than a useful first message. */
-export const MAX_PROMPT_CHARS = 8000;
+/** Ceiling on an opening prompt, in CHARACTERS. It is a REFUSAL line, never a slice: a prompt
+ *  over it is refused out loud at mint (`prompt_too_large`), because a child that silently
+ *  gets the head of its brief is worse than one that does not start. It used to be 8000 and
+ *  sliced, so a long brief or owner message quietly lost its end. Neither transport needs a
+ *  lower one: the Chat path writes the text as one stdin JSON frame (no limit), the terminal
+ *  path passes it as one argv element (macOS ARG_MAX is 1 MB; 100k chars of UTF-8 is at most
+ *  ~300 KB, and the inline URL path stays under its own 6000-byte client cap). */
+export const MAX_PROMPT_CHARS = 100_000;
 
 /**
  * Sanitize an auto-submit initial prompt. It is NEVER interpolated into the shell command
@@ -245,7 +249,9 @@ export const MAX_PROMPT_CHARS = 8000;
  * shell metacharacters can't inject. We only guard against runaway size and strip control
  * chars (a NUL truncates a C arg; a CR/LF passed to Claude's readline as one arg would submit
  * a partial line). Kept as a single logical line: collapse any newlines/tabs to spaces (a bare
- * strip would FUSE the words around a tab), drop other control bytes, cap length.
+ * strip would FUSE the words around a tab), drop other control bytes. It never shortens the
+ * text: the size gate is {@link mintPrompt}'s refusal (the inline `?prompt=` path is already
+ * bounded by the request line, far under {@link MAX_PROMPT_CHARS}).
  */
 export function sanitizePrompt(v: string | null): string {
   if (!v) return '';
@@ -253,7 +259,6 @@ export function sanitizePrompt(v: string | null): string {
     .replace(/[\r\n\t]+/g, ' ')
     // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x1f\x7f]/g, '')
-    .slice(0, MAX_PROMPT_CHARS)
     .trim();
 }
 
@@ -382,7 +387,7 @@ export async function handleAgentPromptToken(
       bytes += (c as Buffer).length;
       // Reject a runaway body up front rather than buffering it — the useful ceiling is
       // MAX_PROMPT_CHARS, and 4 bytes/char covers the worst-case UTF-8 + JSON escaping.
-      if (bytes > MAX_PROMPT_CHARS * 4) { sendError(res, 413, 'prompt_too_large', 'Prompt is too large.'); return; }
+      if (bytes > MAX_PROMPT_CHARS * 4) { sendError(res, 413, 'prompt_too_large', `The opening message is over ${MAX_PROMPT_CHARS} characters. Nothing was sent: shorten it, or put the long part in a file and name its path.`); return; }
       chunks.push(c as Buffer);
     }
     if (chunks.length) body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as typeof body;
@@ -407,16 +412,31 @@ export async function handleAgentPromptToken(
     sendError(res, 400, 'unknown_vault', 'Unknown vault.');
     return;
   }
-  const clean = sanitizePrompt(typeof prompt === 'string' ? prompt : null);
-  if (!clean) {
-    sendError(res, 400, 'empty_prompt', 'Prompt is empty after sanitization.');
+  const minted = mintPrompt(vault, typeof prompt === 'string' ? prompt : null);
+  if ('error' in minted) {
+    if (minted.error === 'prompt_too_large') {
+      sendError(res, 413, 'prompt_too_large', `The opening message is ${minted.chars} characters; at most ${MAX_PROMPT_CHARS} reach a new chat. Nothing was sent: shorten it, or put the long part in a file and name its path.`);
+    } else {
+      sendError(res, 400, 'empty_prompt', 'Prompt is empty after sanitization.');
+    }
     return;
   }
+  sendJson(res, 200, { ok: true, token: minted.token, expiresInMs: PROMPT_TOKEN_TTL_MS });
+}
 
+/**
+ * Store a sanitized opening prompt under a fresh single-use token (the half of
+ * {@link handleAgentPromptToken} past its host and vault gates). The WHOLE text is kept or
+ * nothing is: over {@link MAX_PROMPT_CHARS} is `prompt_too_large`, never a shortened copy.
+ */
+export function mintPrompt(vault: string, raw: string | null): { token: string } | { error: 'empty_prompt' | 'prompt_too_large'; chars: number } {
+  const clean = sanitizePrompt(raw);
+  if (!clean) return { error: 'empty_prompt', chars: 0 };
+  if (clean.length > MAX_PROMPT_CHARS) return { error: 'prompt_too_large', chars: clean.length };
   prunePromptTokens();
   const token = randomUUID();
   promptTokens.set(token, { prompt: clean, vault, expiresAt: Date.now() + PROMPT_TOKEN_TTL_MS });
-  sendJson(res, 200, { ok: true, token, expiresInMs: PROMPT_TOKEN_TTL_MS });
+  return { token };
 }
 
 /**
