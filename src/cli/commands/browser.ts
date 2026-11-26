@@ -99,8 +99,12 @@ export function systemChrome(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, 
  */
 export function runCardFor(verb: 'on' | 'off' | 'login', identity: BrowserIdentity, projectRoot: string, url?: string): string {
   const command = browserVerbCommand(verb, identity, projectRoot, url ? { href: url } : undefined);
-  const why = verb === 'login' ? 'it opens a Chrome window on this browser for you to log in; close the window when you are done'
-    : verb === 'on' ? 'it gives this browser to the chat (and to its approved routines)'
+  // What turning it on costs, said on the card: one browser, shared in turn (one Chrome profile admits one process).
+  const shared = identity.kind === 'member'
+    ? 'every chat and routine of this member then uses this one browser, one at a time'
+    : "every chat and routine of this project (its Super Agent included) then uses this one browser, one at a time";
+  const why = verb === 'login' ? `it opens a Chrome window on this browser for you to log in; close the window when you are done. ${shared}`
+    : verb === 'on' ? `it gives this browser to the chat and its approved routines; ${shared}`
       : 'it deletes this browser and every login in it';
   const id = `browser-${verb}-${identity.kind === 'member' ? identity.slug : 'project'}`;
   return ['```dream-view', JSON.stringify({ type: 'run', id, command, why }), '```'].join('\n');
