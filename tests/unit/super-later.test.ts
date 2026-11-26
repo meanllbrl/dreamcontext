@@ -105,7 +105,8 @@ describe('sanitize (C2)', () => {
 
   it('main keeps later; a member record drops one written by hand', () => {
     const entry = { key: 'q:abc', until: Date.now() + HOUR, at: Date.now() };
-    const main = sanitizeSuperState({ ...emptySuperState(), v: SUPER_STATE_VERSION, later: [entry] });
+    // Its row is open: a Later entry lives only while its row does (end review r1).
+    const main = sanitizeSuperState({ ...emptySuperState(), v: SUPER_STATE_VERSION, session: SUPER, queue: [ask('abc')], later: [entry] });
     expect(main.later).toEqual([entry]);
     const member = sanitizeSuperState({ ...emptySuperState(), v: SUPER_STATE_VERSION, member: 'rota', later: [entry] });
     expect(member.later).toBeUndefined();

@@ -77,8 +77,10 @@ export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full' | 'colum
  * nested buttons. Hover shows Ask over the time (small, medium: a round icon button with a
  * tooltip; large up: labelled); Done and the rest live in the row's detail (owner 2026-11-17).
  */
-export function AgendaRowView({ entry, actions, size, label, mark, line, chips, time, selected, threadOn, onPress, onMenu, onMarkMenu, onHover, testId }: {
+export function AgendaRowView({ entry, actions, size, label, mark, line, chips, time, selected, threadOn, onPress, onMenu, onMarkMenu, onHover, testId, lead }: {
   entry: AgendaEntry;
+  /** Drawn in the mark's place when the row has no status circle (an AI Team member's photo). */
+  lead?: ReactNode;
   actions: RowActions;
   size: AgendaSize;
   /** The row's words. */
@@ -146,6 +148,7 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
       data-selected={selected ? 'true' : undefined}
       data-thread={threadOn ? 'on' : undefined}
       data-hover={hover.length ? hover.join(' ') : undefined}
+      data-member={lead ? entry.row?.member : undefined}
     >
       {actions.mark === 'status' && status && actions.menu && onMenu
         ? (
@@ -179,7 +182,7 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
         )
         : (
           <span className="agenda-mark" data-static="true" title={status && actions.mark === 'status' ? t(`super.agenda.status.${status}`) : undefined}>
-            {actions.mark === 'status' && status ? <StatusGlyph status={status} /> : <KindGlyph entry={entry} />}
+            {actions.mark === 'status' && status ? <StatusGlyph status={status} /> : lead ?? <KindGlyph entry={entry} />}
           </span>
         )}
       {onPress
