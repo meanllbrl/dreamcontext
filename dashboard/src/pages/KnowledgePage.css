@@ -148,6 +148,16 @@
 .kn-body { padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
 /* The body reads as the page itself, not a box inside it. */
 .kn-body .md-preview { border: none; border-radius: 0; padding: 0; background: none; overflow: visible; }
+/* A page reads like a document (approved frames S1, S7): 16 px body on a 1.7 line, headings a
+   step up; the same sizes read or edited. */
+.kn-body .md-preview .markdown-body,
+.kn-body .kne-host .cm-editor { font-size: calc(16px * var(--zoom)); line-height: 1.7; }
+.kn-body .md-preview .markdown-body h1,
+.kn-body .kne-host .cm-kh1 { font-size: calc(28px * var(--zoom)); }
+.kn-body .md-preview .markdown-body h2,
+.kn-body .kne-host .cm-kh2 { font-size: var(--font-size-xl); }
+.kn-body .md-preview .markdown-body h3,
+.kn-body .kne-host .cm-kh3 { font-size: var(--font-size-lg); }
 
 .kn-empty {
   flex: 1 1 auto;
