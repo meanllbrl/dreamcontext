@@ -267,8 +267,8 @@ async function runEngine(engineName) {
     const boardLink = page.locator('.wbx .wbx-row-open', { hasText: /launch.?plan/i }).first();
     if (await boardLink.count()) { await boardLink.click().catch(() => {}); await page.waitForTimeout(1500); }
     ok('a board is open', await until(page, async () => (await page.locator('.excalidraw').count()) > 0, 15000));
-    // A ready board draws the Super's writing field instead of the pill (2026-11-11); its mark opens the window.
-    if (!(await win.count())) await page.locator('[data-testid="board-super-mark"]').click({ timeout: 8000 });
+    // Intent changed (task tahtada-ajanla-calisma): a ready board draws the corner pill again; it opens the window.
+    if (!(await win.count())) await page.locator('[data-testid="super-dock-pill"]').click({ timeout: 8000 });
     ok('the Super window is open over the board', await until(page, async () => (await win.count()) === 1, 8000));
     const r3 = await dropFiles(page, `${DOCK} .chat-cmp-input`, 'board-drop');
     ok('whiteboard: a drop on the docked composer is taken before the board sees it', r3.dropTaken === true && r3.overTaken === true, JSON.stringify(r3));

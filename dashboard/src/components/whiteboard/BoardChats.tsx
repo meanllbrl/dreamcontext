@@ -199,7 +199,7 @@ function TurnView({ turn, newest, card, runner, t, superOn }: {
       )}
       {!live && (
         <>
-          <div className={turn.state === 'failed' ? 'wbc-reply wbc-reply--bad' : 'wbc-reply'} data-testid={`board-chat-${turn.state}`}>
+          <div className={turn.state === 'failed' ? 'wbc-reply wbc-reply--bad' : 'wbc-reply'} data-testid={`board-chat-${turn.state}`} data-note={turn.note}>
             {turn.state === 'unknown' ? t('whiteboard.chat.unknown')
               : turn.note === 'undone' ? t('whiteboard.quick.undone')
                 : turn.reply ?? ''}
