@@ -223,7 +223,7 @@ describe('the copy /c/<cid>/ (G5, D4, D19)', () => {
     liveOrigin('down');
     const r = await get(worker, g, `/k/${g.token}`, { ...page, cookie });
     const both = (r.headers.get('set-cookie') ?? '').split(';')[0];
-    expect(both.split('-')).toHaveLength(2);
+    expect(both.slice(both.indexOf('=') + 1).split('-')).toHaveLength(2);
     expect((await get(worker, f, `/c/${f.cid}/__share/board`, { cookie: both })).status).toBe(200);
     expect((await get(worker, g, `/c/${g.cid}/__share/board`, { cookie: both })).status).toBe(200);
   });

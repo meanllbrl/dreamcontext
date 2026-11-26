@@ -208,7 +208,7 @@ describe('rule 4: planted failures turn it red', () => {
     const spawnImpl = (() => { spawned++; throw new Error('must not spawn'); }) as never;
     try {
       await expect(executeClaudeDetached(['-p', 'x', '--tools', 'Read,Bash'], { guard: 'scoped', cwd: home, timeoutMs: 1000, launchHome: home, spawnImpl })).rejects.toBeInstanceOf(SpawnGuardError);
-      await expect(executeClaudeDetached(['-p', 'x'], { guard: 'not-claude', command: { file: '/usr/local/bin/claude', args: [] }, cwd: home, timeoutMs: 1000, launchHome: home, spawnImpl } as never)).rejects.toBeInstanceOf(SpawnGuardError);
+      await expect(executeClaudeDetached(['-p', 'x'], { guard: 'not-claude', command: { file: '/usr/local/bin/claude', prefix: [] }, cwd: home, timeoutMs: 1000, launchHome: home, spawnImpl } as never)).rejects.toBeInstanceOf(SpawnGuardError);
       await expect(executeClaudeDetached(['-p', 'x'], { guard: 'bogus', cwd: home, timeoutMs: 1000, launchHome: home, spawnImpl } as never)).rejects.toBeInstanceOf(SpawnGuardError);
       expect(spawned).toBe(0);
     } finally {

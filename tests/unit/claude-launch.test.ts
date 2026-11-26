@@ -182,10 +182,14 @@ describe('each kind is checked at run time', () => {
 });
 
 describe('the ESM cycle between claude-path and claude-launch loads in either order', () => {
+  const load: Record<string, () => Promise<Record<string, unknown>>> = {
+    'claude-path': () => import('../../src/lib/claude-path.js'),
+    'claude-launch': () => import('../../src/lib/claude-launch.js'),
+  };
   it.each([['claude-path', 'claude-launch'], ['claude-launch', 'claude-path']])('%s first', async (first, second) => {
     vi.resetModules();
-    const a = await import(`../../src/lib/${first}.js`);
-    const b = await import(`../../src/lib/${second}.js`);
+    const a = await load[first]();
+    const b = await load[second]();
     const path = first === 'claude-path' ? a : b;
     const launch = first === 'claude-path' ? b : a;
     expect(typeof launch.claudeCommand).toBe('function');
