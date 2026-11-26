@@ -366,7 +366,7 @@ async function main() {
     const card = centre.locator('[data-testid="super-question-card"]').filter({ hasText: 'Ship the login fix now?' });
     ok('its card is in the super chat', await until(page, async () => (await card.count()) === 1, 15000));
     const surveyCard = card.locator('.chat-surveycard');
-    ok('…context strip (title), why line (description), option descriptions, the preview board', await until(page, async () => /Login fix · ship or wait/.test(await surveyCard.locator('.chat-surveycard-context').innerText().catch(() => ''))
+    ok('…context strip (title), why line (description), option descriptions, the preview board', await until(page, async () => /Login fix · ship or wait/.test(await surveyCard.locator('.chat-surveycard-about').innerText().catch(() => ''))
       && /release train leaves at five/.test(await surveyCard.innerText())
       && /Goes out with today's train/.test(await surveyCard.innerText())
       && (await surveyCard.locator('iframe').count()) > 0, 15000));

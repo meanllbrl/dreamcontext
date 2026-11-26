@@ -536,7 +536,7 @@ async function main() {
     // Asked the way Chat asks: context strip (the agent), the question, the chat's own
     // always-visible free-text field under the options.
     check('…asked with Chat\'s own question card: context names the agent, one free-text field (was a separate button row)',
-      /Pricing watch/.test(await askerMsg.locator('.chat-surveycard-context').innerText().catch(() => ''))
+      /Pricing watch/.test(await askerMsg.locator('.chat-surveycard-about').innerText().catch(() => ''))
         && await askerMsg.locator('.chat-surveycard-fieldinput').count() === 1);
 
     await choices.first().click();
@@ -1385,7 +1385,7 @@ async function main() {
     check('…each option says what it does',
       (await signQ.locator('.chat-surveycard-opt-desc').count()) === 2);
     check('…asks in one sentence', (await signQ.locator('.chat-surveycard-title').innerText()).trim() === 'Weekly report wrote this report. Publish it?');
-    check('…under a context strip naming the agent', /Weekly report/.test(await signQ.locator('.chat-surveycard-context').innerText()));
+    check('…under a context strip naming the agent', /Weekly report/.test(await signQ.locator('.chat-surveycard-about').innerText()));
     check('…with the report folded above it', await signQ.locator('.agent-report-section').count() === 3);
     check('…and the chat\'s one free-text field', await signQ.locator('.chat-surveycard-fieldinput').count() === 1);
     await page.screenshot({ path: join(SHOTS, '18-signoff-question.png') });

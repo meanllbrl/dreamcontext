@@ -116,6 +116,7 @@ import './chat/overlays.css';
 import type {
   ChatSession, ChatItem, ChatUserItem, ChatTextItem, ChatToolItem, PendingPermission, PendingQuestion, PendingPlan,
 } from './chatSession';
+import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
 
 /**
@@ -1859,33 +1860,14 @@ export function ChatPane({
       if (it.kind === kind && (it.kind === 'user' ? ownerRefOf(it) : msgRef(it.text)) === ref) { jumpToReplyTarget(it.id); return; }
     }
   };
-  /** One line per answer group, from its strip (or first row) to its last row, measured off
-   *  the mounted rows. DOM only: the layer's children are never React's. Re-run after every
+  /** One line per run of an answer group's CONSECUTIVE rows, measured off the mounted rows: a
+   *  card drawn between two of them ends the line above it (replyLines.ts). Re-run after every
    *  commit and on every height change the ResizeObserver sees. */
   const replyLinesRef = useRef<HTMLDivElement | null>(null);
   const drawReplyLines = useCallback(() => {
     const inner = contentRef.current;
     const layer = replyLinesRef.current;
-    if (!inner || !layer) return;
-    const base = inner.getBoundingClientRect().top;
-    const spans = new Map<string, { top: number; bottom: number; n: number }>();
-    for (const el of Array.from(inner.querySelectorAll<HTMLElement>(':scope > [data-reply-strip], :scope > [data-reply-grp]'))) {
-      const id = el.dataset.replyStrip ?? el.dataset.replyGrp ?? '';
-      const r = el.getBoundingClientRect();
-      if (!id || r.height === 0) continue;
-      const span = spans.get(id);
-      spans.set(id, { top: Math.min(span?.top ?? Infinity, r.top - base), bottom: Math.max(span?.bottom ?? -Infinity, r.bottom - base), n: (span?.n ?? 0) + 1 });
-    }
-    // A line joins the pieces of one answer group. A group that is one piece (a lone answer once
-    // its steps were put away, owner 2026-11-06) joins nothing, so it draws no line.
-    const lines = [...spans.values()].filter((l) => l.n > 1);
-    while (layer.childElementCount > lines.length) layer.lastElementChild?.remove();
-    while (layer.childElementCount < lines.length) layer.appendChild(document.createElement('div')).className = 'chat-reply-line';
-    lines.forEach((l, i) => {
-      const el = layer.children[i] as HTMLElement;
-      el.style.top = `${Math.round(l.top)}px`;
-      el.style.height = `${Math.round(l.bottom - l.top)}px`;
-    });
+    if (inner && layer) paintReplyLines(inner, layer);
   }, []);
   const drawReplyLinesRef = useRef(drawReplyLines);
   useLayoutEffect(() => { if (superView) drawReplyLines(); });
@@ -3400,7 +3382,9 @@ export function ChatPane({
             // box instead. Measured, not theorised: `npm run verify:chat-secret-run` typed
             // into a live `read` and watched the text land in the composer.
             if (!window.getSelection()?.isCollapsed) return;
-            if ((e.target as Element).closest('button, select, textarea, input, a, .chat-runterm')) return;
+            // An OPEN QUESTION CARD is exempt too (soru-karti C3): a click on its text focuses the
+            // card so its number keys pick; handing the caret to the composer would type them there.
+            if ((e.target as Element).closest(CLICK_KEEPS_FOCUS)) return;
             session.focus();
           }}
         >

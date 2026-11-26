@@ -308,7 +308,7 @@ async function runTheme(chromium, base, theme, report) {
   const env = existsSync(ENVFILE) ? JSON.parse(readFileSync(ENVFILE, 'utf-8')) : {};
   ok('the spawn set CLAUDE_CODE_QUESTION_EXTENDED=1 itself', env.extended === '1', JSON.stringify(env));
   ok('the spawn set CLAUDE_CODE_QUESTION_PREVIEW_FORMAT=html itself', env.preview === 'html', JSON.stringify(env));
-  const ctx = (await vis('.chat-surveycard-context').first().innerText().catch(() => '')).replace(/\s+/g, ' ');
+  const ctx = (await vis('.chat-surveycard-about').first().innerText().catch(() => '')).replace(/\s+/g, ' ');
   ok('the context strip leads the card with the title', ctx.includes('Invoice export → how dates are written'), ctx);
   ok('the question\'s description is shown under it',
     (await vis('.chat-surveycard-desc').first().innerText().catch(() => '')).includes('wrong format breaks their sort'));
