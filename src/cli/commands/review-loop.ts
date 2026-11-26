@@ -8,6 +8,7 @@ import { repoToplevel } from '../../lib/builder-tools.js';
 import {
   classResolver, computePlanState, CODE_LENSES, loopCommand, nextRoundLenses, nextSeq, normClass, noteLines, ownerOf, renderNextAction, renderStopCard,
   GIT_OBJECT_RE, PLAN_LEDGER_VERSION, type Ledger, type LedgerRound, type PlanState,
+  ownerRisks,
 } from '../../lib/plan-ledger.js';
 import {
   ensureReviewLoopDir, PlanStoreError, readExternalNoLink, readLedgerAt, readSafe, reviewLoopDir, reviewLoopsDir, sha, withLockFile, writeSafe,
@@ -358,13 +359,14 @@ export function reviewStatus(deps: ReviewDeps, task: string, loop: string): { st
     ...(byClass.size > 0 ? [...byClass].map(([c, ids]) => `- ${c} [${st.classCounts[c] ?? 0} counted round${(st.classCounts[c] ?? 0) === 1 ? '' : 's'}]: ${ids.join(', ')}`) : ['- none']),
     ...(st.accepted.length > 0 ? [`Owner-accepted: ${st.accepted.join(', ')}`] : []),
     ...(minors.length > 0 ? [`Recorded as Minor (no concrete harm): ${minors.join(', ')}`] : []),
+    ...ownerRisks(ledger),
     '',
     renderNextAction(ledger, st),
   ].join('\n');
   const json = {
     task, loop, dir: s.dir, lenses: ledger.lenses, start: ledger.start, round: st.round, roundComplete: st.roundComplete,
     verdicts: st.verdicts, open: st.open, accepted: st.accepted, moved: st.moved, classCounts: st.classCounts, stops: st.stops,
-    done: st.done, abandoned: st.abandoned, next: st.next.kind, nextText: renderNextAction(ledger, st), minors,
+    done: st.done, abandoned: st.abandoned, next: st.next.kind, nextText: renderNextAction(ledger, st), minors, risks: ownerRisks(ledger).slice(1),
     ...(st.next.kind === 'stop' ? { card: renderStopCard(ledger, st) } : {}),
   };
   return { state: st, text, json };

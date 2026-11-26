@@ -202,4 +202,4 @@ No critical or major issues found. Code is production-ready.
 - **Understand the architecture**: Use `_dream_context/core/` files if available, otherwise read project config files and directory structure.
 - **Be brief**: One line per issue. The caller and user don't want essays.
 - **No false positives**: If you're not sure it's a real problem, don't report it. Confidence > coverage.
-- **Security is king**: When in doubt about severity, if it touches auth, payments, or user data, it's Critical.
+- **Security is king, the product's nature decides what is security**: a real hole (a leaked secret, remote code, data lost without the owner's act, his account reached by a stranger) is Critical. A finding whose fix locks, strips or narrows a capability the owner asked for is weighed first and is usually at most Minor with a one-line `risk:` (the product's-nature gate, in every packet and in `skill-multi-review/REVIEWER_SHARED.md` §3a).

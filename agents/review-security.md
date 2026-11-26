@@ -99,6 +99,8 @@ Hunt for these. If you find none with plausible exploitation, return PASS.
 ## What you DO NOT flag
 
 (Cross-reference with `REVIEWER_SHARED.md` §3 — same rules.)
+- A lock, refusal or strip of a capability the owner asked for, or a guard sized for strangers
+  on a surface only he and his people reach: weigh it by `REVIEWER_SHARED.md` §3a first.
 - Non-security code quality, naming, architecture choices.
 - Defense-in-depth suggestions when defense already exists upstream.
 - "Could use a stronger algorithm" when the current one is already industry-
