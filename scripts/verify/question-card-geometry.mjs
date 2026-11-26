@@ -103,6 +103,22 @@ const clipping = (page) => page.evaluate(() => {
     if (vp.scrollHeight > vp.clientHeight + 1) out.push(`${id}: viewport scrolls ${vp.scrollHeight} > ${vp.clientHeight}`);
     if (p.bottom > v.bottom + 1) out.push(`${id}: page bottom ${p.bottom.toFixed(1)} > viewport ${v.bottom.toFixed(1)}`);
     if (l.bottom > f.top) out.push(`${id}: last (${last.className.split(' ')[0]}) bottom ${l.bottom.toFixed(1)} > foot ${f.top.toFixed(1)}`);
+    // No WORDS cut off either: no box narrower than its text (an ellipsis, a clipped line) in the
+    // head line, the active page or the footer, and no field shorter than what it shows (its
+    // text, or while empty its placeholder).
+    for (const el of card.querySelectorAll('.chat-surveycard-headline *, .chat-surveycard-page:not([inert]) *, .chat-surveycard-foot *')) {
+      if (el.tagName === 'TEXTAREA' || getComputedStyle(el).display === 'inline' || !el.textContent.trim()) continue;
+      if (el.scrollWidth > el.clientWidth + 1) out.push(`${id}: text cut sideways in .${el.className.split(' ')[0]} (${el.scrollWidth} > ${el.clientWidth})`);
+      if (getComputedStyle(el).overflowY !== 'visible' && el.scrollHeight > el.clientHeight + 1) out.push(`${id}: text cut below in .${el.className.split(' ')[0]}`);
+    }
+    for (const ta of pg.querySelectorAll('textarea')) {
+      const empty = ta.value === '';
+      const h = ta.clientHeight;
+      if (empty) ta.value = ta.placeholder;
+      const need = ta.scrollHeight;
+      if (empty) ta.value = '';
+      if (need > h + 1) out.push(`${id}: field shows ${need}px of ${empty ? 'placeholder' : 'text'} in ${h}px`);
+    }
   }
   return out;
 });
@@ -121,6 +137,13 @@ try {
     ok(`C4 at rest ${id}`, bad.length === 0, bad.join('; '));
     const over = await sideways(page);
     ok(`no sideways overflow ${id}`, over <= 1, `${over}px`);
+    // Pick both long options of the long-text card: the note's placeholder names them and wraps.
+    const lt = card(page, 'longtext');
+    await lt.locator('.chat-surveycard-opt').nth(0).click();
+    await lt.locator('.chat-surveycard-opt').nth(1).click();
+    await sleep(200);
+    const badPick = await clipping(page);
+    ok(`C4 after long picks ${id}`, badPick.length === 0, badPick.join('; '));
     await shot(page, `cards-${id}`);
     flush(id, errors);
     await ctx.close();
@@ -171,9 +194,9 @@ try {
   for (const host of ['super', 'chat']) {
     const { ctx, page, errors } = await open({ host, theme: 'dark', width: 1280, scene: 'keys' });
     await page.getByTestId('composer').focus();
-    const c = card(page, 'lina');
+    const c = card(page, 'pr');
     await c.locator('.chat-surveycard-title').click();
-    const inCard = await page.evaluate(() => !!document.activeElement?.closest('[data-card-id="lina"]'));
+    const inCard = await page.evaluate(() => !!document.activeElement?.closest('[data-card-id="pr"]'));
     ok(`${host}: a click on the question text focuses the card, not the composer`, inCard);
     await page.keyboard.press('1');
     const picked = await c.locator('.chat-surveycard-opt.on').count();
@@ -192,7 +215,7 @@ try {
     });
     await sleep(200);
     const res = await page.evaluate(() => {
-      const item = window.__items.lina;
+      const item = window.__items.pr;
       const s = window.__survey;
       const qs = item.questions;
       const picks = s.togglePick({}, qs[0], qs[0].options[0].label);
@@ -231,7 +254,7 @@ try {
     const m = await page.evaluate(() => {
       const lines = [...document.querySelectorAll('.chat-reply-line')].map((l) => l.getBoundingClientRect());
       const text = document.querySelector('[data-testid="row"] p').getBoundingClientRect();
-      const cardBox = document.querySelector('[data-card-id="lina"]').getBoundingClientRect();
+      const cardBox = document.querySelector('[data-card-id="pr"]').getBoundingClientRect();
       const pane = document.querySelector('.chat-pane').getBoundingClientRect();
       return { lines: lines.map((l) => ({ left: l.left, top: l.top, bottom: l.bottom })), textLeft: text.left, card: { top: cardBox.top, bottom: cardBox.bottom }, paneLeft: pane.left };
     });
@@ -248,7 +271,7 @@ try {
   // ── Contrast AA, both themes, on the card's words.
   for (const theme of ['dark', 'light']) {
     const { ctx, page, errors } = await open({ host: 'super', theme, width: 1280 });
-    await card(page, 'lina').locator('.chat-surveycard-title').click();   // hints show on focus
+    await card(page, 'pr').locator('.chat-surveycard-title').click();   // hints show on focus
     const rows = await page.evaluate(() => {
       const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
       const rgba = (c) => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = '#000'; cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
@@ -263,11 +286,11 @@ try {
       const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
       const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
       const sel = {
-        who: '[data-card-id="lina"] .chat-surveycard-who', about: '[data-card-id="lina"] .chat-surveycard-about',
-        question: '[data-card-id="lina"] .chat-surveycard-title', why: '[data-card-id="lina"] .chat-surveycard-desc',
-        option: '[data-card-id="lina"] .chat-surveycard-opt-title', optionDesc: '[data-card-id="lina"] .chat-surveycard-opt-desc',
-        key: '[data-card-id="lina"] .chat-surveycard-opt .chat-surveycard-key', keyMulti: '[data-card-id="multi"] .chat-surveycard-key.multi',
-        hint: '[data-card-id="lina"] .chat-surveycard-hint', member: '[data-card-id="member"] .chat-surveycard-who',
+        who: '[data-card-id="pr"] .chat-surveycard-who', about: '[data-card-id="pr"] .chat-surveycard-about',
+        question: '[data-card-id="pr"] .chat-surveycard-title', why: '[data-card-id="pr"] .chat-surveycard-desc',
+        option: '[data-card-id="pr"] .chat-surveycard-opt-title', optionDesc: '[data-card-id="pr"] .chat-surveycard-opt-desc',
+        key: '[data-card-id="pr"] .chat-surveycard-opt .chat-surveycard-key', keyMulti: '[data-card-id="multi"] .chat-surveycard-key.multi',
+        hint: '[data-card-id="pr"] .chat-surveycard-hint', member: '[data-card-id="member"] .chat-surveycard-who',
       };
       const out = [];
       for (const [name, s] of Object.entries(sel)) {
@@ -276,7 +299,7 @@ try {
         const bg = bgOf(el);
         out.push({ name, ratio: ratio(over(rgba(getComputedStyle(el).color), bg), bg) });
       }
-      const ta = document.querySelector('[data-card-id="lina"] .chat-surveycard-own .chat-surveycard-fieldinput');
+      const ta = document.querySelector('[data-card-id="pr"] .chat-surveycard-own .chat-surveycard-fieldinput');
       if (!ta) out.push({ name: 'placeholder', missing: true });
       else { const bg = bgOf(ta); out.push({ name: 'placeholder', ratio: ratio(over(rgba(getComputedStyle(ta, '::placeholder').color), bg), bg) }); }
       return out;

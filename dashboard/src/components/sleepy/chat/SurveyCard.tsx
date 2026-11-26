@@ -115,7 +115,7 @@ export interface SurveyAsker { name: string; slug?: string; hasPhoto?: boolean; 
 function HeadLine({ who, asker, about, pill }: { who: string; asker?: SurveyAsker; about: string; pill?: React.ReactNode }) {
   const { t } = useI18n();
   return (
-    <div className="chat-surveycard-headline" title={[who, about].filter(Boolean).join(' · ') || undefined}>
+    <div className="chat-surveycard-headline">
       <span className="chat-surveycard-waitdot" aria-hidden />
       {asker && <AgentAvatar slug={asker.slug ?? ''} title={asker.name} hasPhoto={asker.hasPhoto ?? false} size={18} />}
       {who && <span className="chat-surveycard-who" data-testid="survey-who">{who}</span>}
@@ -797,15 +797,6 @@ function FreeField({ q, value, role, other, pickedLabel, onChange, row = false, 
   cap?: string;
 }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
-  // Auto-grow to the content, from one line. Measured in a layout effect so the new height
-  // lands in the same frame as the keystroke that needed it.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
-
   const { t } = useI18n();
   const placeholder = role === 'note'
     ? t('chat.survey.noteOn').replace('{pick}', pickedLabel)
@@ -814,6 +805,34 @@ function FreeField({ q, value, role, other, pickedLabel, onChange, row = false, 
       : other
         ? (q.multiSelect && pickedLabel ? t('chat.survey.ownNextTo').replace('{pick}', pickedLabel) : t('chat.survey.own'))
         : t('chat.survey.none'));
+
+  // Auto-grow to what it SHOWS, from one line: the text, or while empty the placeholder (a
+  // note's placeholder names the pick and can wrap; owner 2026-11-26, nothing cut off). Measured
+  // in a layout effect so the height lands in the frame that needed it, and again when the
+  // field's width changes (the column reflowing).
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const fit = () => {
+      const empty = el.value === '';
+      if (empty) el.value = el.placeholder;   // measured, then put back in the same frame
+      el.style.height = 'auto';
+      const h = el.scrollHeight;
+      if (empty) el.value = '';
+      el.style.height = `${h}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    let width = el.getBoundingClientRect().width;
+    const ro = new ResizeObserver(() => {
+      const w = el.getBoundingClientRect().width;
+      if (Math.abs(w - width) < 0.5) return;
+      width = w;
+      fit();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [value, placeholder]);
 
   return (
     <div

@@ -37,13 +37,13 @@ const long = 'This option has a longer description that wraps onto a second and 
 const tile = (c: string) => `<div style="padding:16px;background:${c};color:#fff;font:600 14px system-ui;border-radius:8px;height:120px">Preview</div>`;
 
 export const ITEMS: Record<string, PendingQuestion> = {
-  lina: q({
-    requestId: 'req-lina',
-    title: 'Lina PR #8',
+  pr: q({
+    requestId: 'req-pr',
+    title: 'acme-storefront PR #8',
     questions: [{
-      question: 'Lina’s PR #8 has waited 9 days with no review. Close it or merge it?',
+      question: 'Kerem’s PR #8 is ready for review. Close it or merge it?',
       header: 'PR #8',
-      description: 'The branch is 40 commits behind dev; merging needs a rebase first.\nClosing keeps the branch.',
+      description: 'Merging needs a rebase on the main branch first.\nClosing keeps the branch.',
       options: [{ label: 'Close', description: 'The PR closes, the branch stays.' }, { label: 'Merge', description: 'Rebase on dev, then merge.' }],
     }],
   }),
@@ -103,6 +103,21 @@ export const ITEMS: Record<string, PendingQuestion> = {
     title: 'Weekly brief',
     questions: [{ question: 'Send the weekly brief to Slack now or wait for Monday?', options: [{ label: 'Send now' }, { label: 'Monday' }] }],
   }),
+  // The Super's free sentence as the title (no title of its own), and labels long enough that a
+  // note's placeholder naming the pick wraps at 390: nothing may be cut off.
+  longtext: q({
+    requestId: 'req-longtext',
+    title: 'Giriş düzeltmesi acme-storefront için hazır: yayına alma mı, yoksa Kerem dönene kadar bekletme mi, senden bir karar gerekiyor',
+    questions: [{
+      question: 'Ship the sign-in fix today?',
+      multiSelect: true,
+      options: [
+        { label: 'Yayına al ve sabah raporunda haber ver' },
+        { label: 'Kerem dönene kadar beklet, dalı güncel tut' },
+        { label: 'Önce telefonda dene' },
+      ],
+    }],
+  }),
 };
 const DRAFT = (id: string) => `harness\u0000${id}`;
 if (params.get('restore') === '1') writeSurveyDraft(DRAFT('req-pages3'), {}, 1);
@@ -125,7 +140,7 @@ function Card({ id }: { id: string }) {
       session={session as never}
       draftKey={DRAFT(item.requestId)}
       connected
-      {...(id === 'member' ? { asker: { name: 'Doc', slug: 'darwin', hasPhoto: false, onOpen: () => { w.__opened = true; } } } : {})}
+      {...(id === 'member' ? { asker: { name: 'Ada', slug: 'ada', hasPhoto: false, onOpen: () => { w.__opened = true; } } } : {})}
     />
   );
   return (
@@ -180,14 +195,14 @@ const row = (grp: string, text: string, strip = false) => (
 );
 
 function Scene() {
-  if (scene === 'keys') return <Transcript><Card id="lina" /><Card id="text" /></Transcript>;
+  if (scene === 'keys') return <Transcript><Card id="pr" /><Card id="text" /></Transcript>;
   if (scene === 'reply') {
     return (
       <Transcript lines>
         {row('g1', '↩ Your reply: look at the PR', true)}
         {row('g1', 'I read PR #8. It is 40 commits behind dev.')}
         {row('g1', 'Two ways forward; I need your call.')}
-        <Card id="lina" />
+        <Card id="pr" />
         {row('g1', 'Meanwhile I checked the CI logs: green.')}
         {row('g1', 'Waiting on your answer above.')}
       </Transcript>
@@ -202,7 +217,7 @@ createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     <I18nProvider>
       <QueryClientProvider client={qc}>
-        <VaultProvider vault="Lina" instanceId="harness" isActive bus={new EventTarget()}>
+        <VaultProvider vault="acme-storefront" instanceId="harness" isActive bus={new EventTarget()}>
           <div style={{ minHeight: '100vh', background: 'var(--color-bg)', color: 'var(--color-text)' }} data-testid="harness">
             {phone ? <div className="agent-surface" data-mobile="">{body}</div> : body}
           </div>

@@ -673,20 +673,22 @@ video.chat-msg-user-media-el { cursor: default; }
 /* Focusable so a click on its text takes the keys away from the composer (C3); a click is
    not a keyboard focus, so no ring. */
 .chat-surveycard:focus { outline: none; }
-/* The one head line (D3): pink dot · who asks · what about. One line, the rest in its title. */
+/* The one head line (D3): pink dot · who asks · what about. Nothing on an open card is cut
+   off (owner 2026-11-26, "kırpılmış"): a long "what about" wraps under itself, never "…". */
 .chat-surveycard-headline {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
   color: var(--color-text-tertiary);
   font-size: 13px;
   line-height: 20px;
 }
-.chat-surveycard-waitdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--mood-waiting); }
-.chat-surveycard-who { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-weight: 600; }
+.chat-surveycard-waitdot { flex: none; margin-top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--mood-waiting); }
+.chat-surveycard-headline > .agent-av { flex: none; margin-top: 1px; }
+.chat-surveycard-who { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--color-text-secondary); font-weight: 600; }
 .chat-surveycard-sep { flex: none; }
-.chat-surveycard-about { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-surveycard-about { flex: 1 1 0%; min-width: 0; overflow-wrap: anywhere; }
 .chat-surveycard-open {
   flex: none;
   margin-left: auto;
@@ -849,8 +851,8 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-surveycard-field:focus-within { border-color: var(--color-accent); }
 .chat-surveycard-own { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 12px; cursor: text; }
 .chat-surveycard-key.own { color: var(--color-text-tertiary); }
-/* No key for the own row (lettered options, past 9): keep its column, draw no empty box. */
-.chat-surveycard-key.own:empty { border-color: transparent; }
+/* No key (an option past 9, the own row under lettered options): keep its column, draw no empty box. */
+.chat-surveycard-key:empty { border-color: transparent; }
 .chat-surveycard-fieldinput {
   flex: 1 1 auto;
   min-width: 0;
@@ -877,9 +879,6 @@ video.chat-msg-user-media-el { cursor: default; }
    `visibility`, so showing it never moves anything. Body font: the mono stack lacks ↵. */
 .chat-surveycard-hint {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--color-text-tertiary);
   font-size: 12px;
   line-height: 20px;
