@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useApi, useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
@@ -56,7 +56,8 @@ export interface AppRow {
   data?: AppDataView;
 }
 
-export type ShareOpen = 'config' | 'update' | 'detach' | 'uninstall' | null;
+/** `live`: the live-link form (asked for by the app window's own Paylaş button). */
+export type ShareOpen = 'config' | 'update' | 'detach' | 'uninstall' | 'live' | null;
 
 function when(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -154,7 +155,11 @@ export function AppPage({ app, vault, canLaunch, initialSheet = null, onClose, o
   const { bus } = useVault();
   const { t } = useI18n();
   const ts = useShareT();
-  const [sheet, setSheet] = useState<ShareOpen>(initialSheet);
+  // A sheet asked for with the page opens one commit AFTER it: mounted together, the child's
+  // portal lands under the page's and the page takes focus and Esc (React mounts children first).
+  const [sheet, setSheet] = useState<ShareOpen>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (initialSheet) setSheet(initialSheet); }, []);
   const installed = app.origin === 'installed';
   const following = installed && !!app.source;
   const state = stateOf(app);
@@ -257,7 +262,7 @@ export function AppPage({ app, vault, canLaunch, initialSheet = null, onClose, o
             {!following && !app.publish && <button type="button" className="app-card__stop" disabled={handing} onClick={() => void handToClaude('private', false, true)}>{t('share.card.share')}</button>}
             {/* Live link (tunel-paylasim): a temporary door to the app running on this Mac, not a copy. */}
             {!isMacPhoneSurface() && (
-              <LiveShareButton kind="app" vault={vault} slug={app.slug} name={app.name} agent={app.agent ?? null} stopped={!!app.stoppedByOwner}
+              <LiveShareButton kind="app" vault={vault} slug={app.slug} name={app.name} agent={app.agent ?? null} stopped={!!app.stoppedByOwner} initialOpen={sheet === 'live'}
                 settingsLine={s?.can.find((c) => c.kind === 'settings')?.text ?? null} />
             )}
             {s?.category && <span className="app-chip">{s.category}</span>}

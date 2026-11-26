@@ -213,6 +213,8 @@ pub struct Heartbeat {
     pub theme: Theme,
     pub state: String,
     pub snapshot: Option<String>,
+    /// This app's live link is open: the title bar's Paylaş reads "Canlı link açık".
+    pub live: bool,
 }
 
 pub fn parse_heartbeat(raw: &[u8]) -> Option<Heartbeat> {
@@ -229,7 +231,44 @@ pub fn parse_heartbeat(raw: &[u8]) -> Option<Heartbeat> {
         theme: Theme::parse(v.get("theme").and_then(Value::as_str)),
         state: v.get("state").and_then(Value::as_str).unwrap_or("running").to_string(),
         snapshot,
+        live: v.get("live").and_then(Value::as_bool).unwrap_or(false),
     })
+}
+
+/// The title bar's share button (app-icinden-paylas): what it says, off and while the link is open.
+pub fn share_button_title(live: bool) -> &'static str {
+    if live {
+        "Canlı link açık"
+    } else {
+        "Paylaş"
+    }
+}
+
+/// `POST /__dc/runner/share` answer: the one-time link that opens THIS app's live-link form in
+/// the main window. Taken only when it is exactly `dreamcontext://project/<vault>/app/<slug>?n=<nonce>`
+/// for this bundle's vault and slug: the runner hands it to `open`, so nothing else may ride it.
+pub fn parse_share_link(raw: &[u8], vault: &str, slug: &str) -> Option<String> {
+    let v: Value = serde_json::from_slice(raw).ok()?;
+    let link = v.get("link").and_then(Value::as_str)?;
+    let prefix = format!("dreamcontext://project/{}/app/{slug}?n=", percent_encode(vault));
+    let nonce = link.strip_prefix(&prefix)?;
+    if nonce.len() < 32 || nonce.len() > 64 || !is_token(nonce) {
+        return None;
+    }
+    Some(link.to_string())
+}
+
+/// `encodeURIComponent` for a vault name (the link writer's rule, src/lib/app-link.ts).
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// `POST /api/apps/launch-window` answer.
@@ -584,11 +623,36 @@ mod tests {
     #[test]
     fn heartbeat_parse() {
         let h = parse_heartbeat(br#"{"rev":4,"lastError":null,"theme":"dark","state":"running","command":{"id":"abc_1","type":"snapshot"}}"#).unwrap();
-        assert_eq!(h, Heartbeat { rev: 4, theme: Theme::Dark, state: "running".into(), snapshot: Some("abc_1".into()) });
+        assert_eq!(h, Heartbeat { rev: 4, theme: Theme::Dark, state: "running".into(), snapshot: Some("abc_1".into()), live: false });
+        assert!(parse_heartbeat(br#"{"rev":1,"state":"running","live":true}"#).unwrap().live);
+        assert!(!parse_heartbeat(br#"{"rev":1,"state":"running","live":"yes"}"#).unwrap().live);
         let h = parse_heartbeat(br#"{"rev":1,"state":"stopped","command":{"id":"../x","type":"snapshot"}}"#).unwrap();
         assert_eq!(h.snapshot, None, "an id that is not a token is ignored");
         assert_eq!(h.theme, Theme::System);
         assert!(parse_heartbeat(b"<html>").is_none());
+    }
+
+    #[test]
+    fn share_link_is_this_apps_only() {
+        let n = "N".repeat(43);
+        let ok = format!(r#"{{"link":"dreamcontext://project/acme/app/meta-ads?n={n}"}}"#);
+        assert_eq!(parse_share_link(ok.as_bytes(), "acme", "meta-ads").as_deref(), Some(format!("dreamcontext://project/acme/app/meta-ads?n={n}").as_str()));
+        let sp = format!(r#"{{"link":"dreamcontext://project/my%20brain/app/meta-ads?n={n}"}}"#);
+        assert!(parse_share_link(sp.as_bytes(), "my brain", "meta-ads").is_some());
+        assert!(parse_share_link(ok.as_bytes(), "other", "meta-ads").is_none(), "another vault");
+        assert!(parse_share_link(ok.as_bytes(), "acme", "meta").is_none(), "another app");
+        for bad in [
+            format!(r#"{{"link":"dreamcontext://project/acme/app/meta-ads?n=short"}}"#),
+            format!(r#"{{"link":"dreamcontext://project/acme/app/meta-ads?n={n}&x=1"}}"#),
+            format!(r#"{{"link":"https://evil.example/?n={n}"}}"#),
+            format!(r#"{{"link":"dreamcontext://project/acme/app/meta-ads?n={n} --args"}}"#),
+            r#"{"link":42}"#.to_string(),
+            "nope".to_string(),
+        ] {
+            assert!(parse_share_link(bad.as_bytes(), "acme", "meta-ads").is_none(), "{bad}");
+        }
+        assert_eq!(share_button_title(false), "Paylaş");
+        assert_eq!(share_button_title(true), "Canlı link açık");
     }
 
     #[test]

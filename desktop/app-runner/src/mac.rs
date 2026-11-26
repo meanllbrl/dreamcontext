@@ -18,10 +18,12 @@ use objc2::{define_class, msg_send, sel, ClassType, MainThreadOnly};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAppearance, NSAppearanceCustomization,
     NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
-    NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBitmapImageFileType,
-    NSBitmapImageRep, NSImage, NSMenu, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPasteboard,
-    NSPasteboardTypeString, NSRunningApplication, NSTextField, NSWindow, NSWindowDelegate,
-    NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
+    NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBezelStyle,
+    NSBitmapImageFileType, NSBitmapImageRep, NSButton, NSCellImagePosition, NSColor, NSControlSize,
+    NSImage, NSImageSymbolConfiguration, NSImageSymbolScale, NSLayoutAttribute, NSMenu, NSMenuItem, NSModalResponseOK,
+    NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSTextField,
+    NSTitlebarAccessoryViewController, NSView, NSWindow, NSWindowDelegate, NSWindowOcclusionState,
+    NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     MainThreadMarker, NSActivityOptions, NSArray, NSData, NSDictionary, NSError,
@@ -58,6 +60,11 @@ struct Runner {
     webview: Retained<WKWebView>,
     ucc: Retained<WKUserContentController>,
     download_delegate: Retained<DownloadDelegate>,
+    /// The title bar's Paylaş button and the box it sits in (our chrome, never the app's page).
+    share_button: Retained<NSButton>,
+    share_box: Retained<NSView>,
+    /// This app's live link is open (the last heartbeat said so).
+    share_live: bool,
     _keep: Vec<Retained<NSObject>>,
     _activity: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     /// Gateway port + runner token of the current connection.
@@ -112,9 +119,10 @@ pub fn run() {
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     let delegate: Retained<AppDelegate> = unsafe { msg_send![AppDelegate::alloc(mtm), init] };
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-    build_menu(mtm, &app, &info.name);
+    let share: Retained<ShareTarget> = unsafe { msg_send![ShareTarget::alloc(mtm), init] };
+    build_menu(mtm, &app, &info.name, &share);
 
-    let runner = build_window(mtm, info);
+    let runner = build_window(mtm, info, share);
     RUNNER.with(|c| *c.borrow_mut() = Some(runner));
     show_screen(Screen::Connecting, None);
     with(|r| {
@@ -159,7 +167,7 @@ fn new_alert() -> Option<Retained<NSAlert>> {
 
 // ─── Window ──────────────────────────────────────────────────────────────────
 
-fn build_window(mtm: MainThreadMarker, info: BundleInfo) -> Runner {
+fn build_window(mtm: MainThreadMarker, info: BundleInfo, share: Retained<ShareTarget>) -> Runner {
     let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1200.0, 800.0));
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
@@ -203,6 +211,7 @@ fn build_window(mtm: MainThreadMarker, info: BundleInfo) -> Runner {
     }
     window.setDelegate(Some(ProtocolObject::from_ref(&*wd)));
     window.setContentView(Some(&webview));
+    let (share_button, share_box) = build_share_button(mtm, &window, &share);
 
     // App Nap would slow the heartbeat and let the lease lapse under a hidden window.
     let activity = {
@@ -216,6 +225,7 @@ fn build_window(mtm: MainThreadMarker, info: BundleInfo) -> Runner {
         Retained::into_super(ui),
         Retained::into_super(nav),
         Retained::into_super(wd),
+        Retained::into_super(share),
     ];
     Runner {
         info,
@@ -223,6 +233,9 @@ fn build_window(mtm: MainThreadMarker, info: BundleInfo) -> Runner {
         webview,
         ucc,
         download_delegate: dl,
+        share_button,
+        share_box,
+        share_live: false,
         _keep: keep,
         _activity: activity,
         conn: None,
@@ -292,7 +305,121 @@ fn switch_off_engine_features(config: &WKWebViewConfiguration) {
     }
 }
 
-fn build_menu(mtm: MainThreadMarker, app: &NSApplication, name: &str) {
+/// The title bar's height a window with no toolbar has (points): the share box fills it.
+const TITLEBAR_HEIGHT: f64 = 28.0;
+/// Space right of the button, so it does not touch the window's edge.
+const SHARE_RIGHT_PAD: f64 = 8.0;
+
+/// The Paylaş button at the title bar's right end (app-icinden-paylas, the approved drawing): a
+/// native control in our chrome, so the app's page can neither draw over it nor press it. Hidden
+/// until the app's page is up (a runner screen has nothing to share).
+fn build_share_button(mtm: MainThreadMarker, window: &NSWindow, target: &ShareTarget) -> (Retained<NSButton>, Retained<NSView>) {
+    let button = unsafe {
+        NSButton::buttonWithTitle_image_target_action(
+            &NSString::from_str(model::share_button_title(false)),
+            &share_image(false).unwrap_or_else(NSImage::new),
+            Some(target),
+            Some(sel!(share:)),
+            mtm,
+        )
+    };
+    button.setBezelStyle(NSBezelStyle::Push);
+    button.setControlSize(NSControlSize::Small);
+    button.setImagePosition(NSCellImagePosition::ImageLeading);
+    button.setToolTip(Some(&NSString::from_str("Bu app'i canlı linkle paylaş")));
+    let share_box = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(80.0, TITLEBAR_HEIGHT)));
+    share_box.addSubview(&button);
+    let accessory = NSTitlebarAccessoryViewController::new(mtm);
+    accessory.setView(&share_box);
+    accessory.setLayoutAttribute(NSLayoutAttribute::Right);
+    window.addTitlebarAccessoryViewController(&accessory);
+    share_box.setHidden(true);
+    layout_share_button(&button, &share_box);
+    (button, share_box)
+}
+
+/// Fit the box to the button (its title changes), the button centred on the title bar's height.
+fn layout_share_button(button: &NSButton, share_box: &NSView) {
+    button.sizeToFit();
+    let b = button.frame();
+    let w = b.size.width + SHARE_RIGHT_PAD;
+    share_box.setFrameSize(NSSize::new(w, TITLEBAR_HEIGHT));
+    button.setFrameOrigin(NSPoint::new(0.0, ((TITLEBAR_HEIGHT - b.size.height) / 2.0).round()));
+}
+
+/// The button's glyph: the system share symbol, or a small green dot while the link is open.
+fn share_image(live: bool) -> Option<Retained<NSImage>> {
+    let name = if live { "circle.fill" } else { "square.and.arrow.up" };
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?;
+    if !live {
+        return Some(image);
+    }
+    let size = NSImageSymbolConfiguration::configurationWithScale(NSImageSymbolScale::Small);
+    let green = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&NSColor::systemGreenColor());
+    image.imageWithSymbolConfiguration(&size.configurationByApplyingConfiguration(&green))
+}
+
+/// The button follows the window: shown only while the app's page is up on a live connection,
+/// and reading "Canlı link açık" while its link is open.
+fn refresh_share_button() {
+    with(|r| {
+        let show = r.screen.is_none() && r.conn.is_some();
+        r.share_box.setHidden(!show);
+        let title = NSString::from_str(model::share_button_title(r.share_live));
+        if r.share_button.title() != title {
+            r.share_button.setTitle(&title);
+            r.share_button.setImage(share_image(r.share_live).as_deref());
+            layout_share_button(&r.share_button, &r.share_box);
+        }
+    });
+}
+
+/// A click on Paylaş (the button or the menu item): ask the gateway, with the runner's own token,
+/// for the one-time link that opens this app's live-link form, and hand it to the dreamcontext
+/// app this bundle belongs to (`open -b`, never whichever app claims the scheme).
+fn request_share() {
+    let Some((port, token, vault, slug, bundle)) = with(|r| {
+        if r.screen.is_some() {
+            return None;
+        }
+        r.conn.clone().map(|(p, t)| (p, t, r.info.vault.clone(), r.info.slug.clone(), r.info.app_bundle_id.clone()))
+    })
+    .flatten() else {
+        return;
+    };
+    thread::spawn(move || {
+        let answer = http::send(&http::Request {
+            port,
+            method: "POST",
+            path: "/__dc/runner/share",
+            bearer: Some(&token),
+            content_type: Some("application/json"),
+            body: b"{}",
+            timeout: Duration::from_secs(5),
+        });
+        let link = match answer {
+            Ok(r) if r.status == 200 => model::parse_share_link(&r.body, &vault, &slug),
+            Ok(r) => {
+                log(&format!("share: the gateway answered {}", r.status));
+                None
+            }
+            Err(e) => {
+                log(&format!("share: the gateway did not answer: {e}"));
+                None
+            }
+        };
+        match link {
+            Some(link) => match std::process::Command::new("/usr/bin/open").args(["-b", &bundle, &link]).status() {
+                Ok(st) if st.success() => {}
+                Ok(st) => log(&format!("share: open exited {st}")),
+                Err(e) => log(&format!("share: open failed: {e}")),
+            },
+            None => log("share: no share link"),
+        }
+    });
+}
+
+fn build_menu(mtm: MainThreadMarker, app: &NSApplication, name: &str, share: &ShareTarget) {
     let item = |title: &str, action: Option<objc2::runtime::Sel>, key: &str| -> Retained<NSMenuItem> {
         unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -312,10 +439,14 @@ fn build_menu(mtm: MainThreadMarker, app: &NSApplication, name: &str) {
         holder.setSubmenu(Some(&menu));
         holder
     };
+    let share_item = item("Paylaş…", Some(sel!(share:)), "");
+    unsafe { share_item.setTarget(Some(share)) };
     let main = NSMenu::new(mtm);
     main.addItem(&submenu(
         name,
         vec![
+            share_item,
+            NSMenuItem::separatorItem(mtm),
             item(&format!("Hide {name}"), Some(sel!(hide:)), "h"),
             NSMenuItem::separatorItem(mtm),
             item(&format!("Quit {name}"), Some(sel!(terminate:)), "q"),
@@ -371,6 +502,7 @@ fn show_screen(screen: Screen, detail: Option<String>) {
             r.webview.loadHTMLString_baseURL(&NSString::from_str(&html), None);
         }
     });
+    refresh_share_button();
 }
 
 fn load_app(url: &str) {
@@ -386,6 +518,7 @@ fn load_app(url: &str) {
             r.webview.loadRequest(&req);
         }
     });
+    refresh_share_button();
 }
 
 fn apply_theme(theme: Theme) {
@@ -601,6 +734,7 @@ fn finish_connect(outcome: Outcome) {
                 r.dashboard_port = Some(lw.dashboard_port);
                 r.hb_failures = 0;
                 r.rev = None;
+                r.share_live = false;
                 if let Some(t) = &lw.title {
                     r.window.setTitle(&NSString::from_str(t));
                 }
@@ -689,6 +823,7 @@ fn on_heartbeat(generation: u64, beat: Option<model::Heartbeat>) {
             return Next::Nothing;
         };
         r.hb_failures = 0;
+        r.share_live = beat.live;
         if beat.theme != r.theme {
             theme = Some(beat.theme);
         }
@@ -714,6 +849,7 @@ fn on_heartbeat(generation: u64, beat: Option<model::Heartbeat>) {
     if let Some(t) = theme {
         apply_theme(t);
     }
+    refresh_share_button();
     match next {
         Next::Nothing => reload_if_seen(),
         Next::Closed => {
@@ -894,6 +1030,23 @@ define_class!(
         #[unsafe(method(applicationDidUnhide:))]
         fn did_unhide(&self, _n: &NSNotification) {
             reload_if_seen();
+        }
+    }
+);
+
+define_class!(
+    /// The target of the title bar's Paylaş button and the app menu's "Paylaş…" item.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DCAppRunnerShareTarget"]
+    struct ShareTarget;
+
+    unsafe impl NSObjectProtocol for ShareTarget {}
+
+    impl ShareTarget {
+        #[unsafe(method(share:))]
+        fn share(&self, _sender: Option<&NSObject>) {
+            request_share();
         }
     }
 );

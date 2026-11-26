@@ -7,7 +7,7 @@ import { useIsNewShell } from '../lib/uxMode';
 import { PageBar } from '../components/layout/PageBar';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
-import { APP_SLUG_FOCUS_RE, appFocusAction, usePublishOpenItem } from '../lib/openItem';
+import { APP_SHARE_FOCUS_PREFIX, APP_SLUG_FOCUS_RE, appFocusAction, usePublishOpenItem } from '../lib/openItem';
 import { APP_REPO_RE } from '../components/sleepy/chat/chatActions';
 import { AppPage, AppTile, SetupLine, appIconSrc, type AppRow, type ShareOpen } from '../components/apps/AppCard';
 import { InstallSheet, SharedApps, TrashList, type SharedList } from '../components/apps/ShareSheets';
@@ -64,7 +64,10 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
   const [installRef, setInstallRef] = useState<string | null>(null);
   const [pageSlug, setPageSlug] = useState<string | null>(null);
   const [pageSheet, setPageSheet] = useState<ShareOpen>(null);
-  const openPage = (slug: string, sheet: ShareOpen = null) => { setPageSheet(sheet); setPageSlug(slug); };
+  // Bumped on every open, so asking for the same app's page again (a second Paylaş click in its
+  // window) builds it afresh with the sheet asked for.
+  const [pageOpens, setPageOpens] = useState(0);
+  const openPage = (slug: string, sheet: ShareOpen = null) => { setPageSheet(sheet); setPageSlug(slug); setPageOpens((n) => n + 1); };
   const pageApp = pageSlug ? apps.find((a) => a.slug === pageSlug) ?? null : null;
   const refresh = () => void qc.invalidateQueries({ queryKey: key });
   const appsKey = apps.map((a) => `${a.slug}:${a.origin ?? ''}:${a.source ? 'f' : ''}`).join(',');
@@ -77,17 +80,23 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
   const asked = useRef('');
   // A plain app slug (navigation B, C4: the window's places, an app link): that app's page opens
   // once the list has it; a slug the list does not have leaves the list on screen.
-  const [wantSlug, setWantSlug] = useState<string | null>(null);
+  const [wantSlug, setWantSlug] = useState<{ slug: string; sheet: ShareOpen } | null>(null);
   useEffect(() => {
     if (!wantSlug || !data) return;
-    const action = appFocusAction(wantSlug, apps.map((a) => a.slug));
+    const action = appFocusAction(wantSlug.slug, apps.map((a) => a.slug));
     setWantSlug(null);
-    if (action === 'open') openPage(wantSlug);
+    if (action === 'open') openPage(wantSlug.slug, wantSlug.sheet);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantSlug, data]);
   usePublishOpenItem(bus, 'apps', pageApp ? pageApp.slug : null, pageApp?.name ?? null);
   useFocusTarget(focus, (id) => {
-    if (!id.startsWith('install:')) { if (APP_SLUG_FOCUS_RE.test(id)) setWantSlug(id); return; }
+    // `share:<slug>`: the app window's own Paylaş button (app-icinden-paylas), its live-link form open.
+    if (id.startsWith(APP_SHARE_FOCUS_PREFIX)) {
+      const slug = id.slice(APP_SHARE_FOCUS_PREFIX.length);
+      if (APP_SLUG_FOCUS_RE.test(slug) && canLaunch) setWantSlug({ slug, sheet: 'live' });
+      return;
+    }
+    if (!id.startsWith('install:')) { if (APP_SLUG_FOCUS_RE.test(id)) setWantSlug({ slug: id, sheet: null }); return; }
     const repo = id.startsWith('install:') ? id.slice('install:'.length) : '';
     if (!APP_REPO_RE.test(repo)) return;
     asked.current = repo;
@@ -277,7 +286,7 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
       )}
       {/* One loading marker for the page (tek-kenar C1 delta 2): the list, or the shared list on its tab. */}
       {(isLoading || (tab === 'shared' && shared.isLoading)) && <span data-loading="" hidden />}
-      {pageApp && <AppPage key={pageApp.slug} app={pageApp} vault={vault ?? ''} canLaunch={canLaunch} initialSheet={pageSheet} onClose={() => { setPageSlug(null); setPageSheet(null); }} onChanged={refresh} />}
+      {pageApp && <AppPage key={`${pageApp.slug}:${pageOpens}`} app={pageApp} vault={vault ?? ''} canLaunch={canLaunch} initialSheet={pageSheet} onClose={() => { setPageSlug(null); setPageSheet(null); }} onChanged={refresh} />}
       {canLaunch && installRef !== null && (
         <InstallSheet
           key={installRef}

@@ -23,9 +23,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std", "block2", "NSAlert", "NSAppearance", "NSApplication", "NSBitmapImageRep", "NSButton",
-    "NSControl", "NSGraphics", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSOpenPanel",
-    "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSTextField",
-    "NSView", "NSWindow", "NSWorkspace",
+    "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSGraphics", "NSImage", "NSImageRep",
+    "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard",
+    "NSResponder", "NSRunningApplication", "NSSavePanel", "NSTextField",
+    "NSTitlebarAccessoryViewController", "NSView", "NSViewController", "NSWindow", "NSWorkspace",
 ] }
 objc2-web-kit = { version = "0.3", default-features = false, features = [
     "std", "objc2-app-kit", "objc2-core-foundation", "block2", "WKWebView", "WKWebViewConfiguration", "WKDownload",

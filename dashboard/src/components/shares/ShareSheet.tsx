@@ -359,10 +359,12 @@ function LevelPicker({ value, onChange, busy = false }: { value: ShareAccess; on
 }
 
 /** "Canlı link" beside an app's Open/Stop/Share or on a board's top row; "● Canlı link açık" while one is live. */
-export function LiveShareButton(props: Omit<ShareSheetProps, 'onClose'> & { className?: string; label?: string }) {
+export function LiveShareButton({ initialOpen = false, ...props }: Omit<ShareSheetProps, 'onClose'> & { className?: string; label?: string; initialOpen?: boolean }) {
   const t = useShareT();
   const rows = useLiveShares();
   const [open, setOpen] = useState(false);
+  // Opened on request (the app window's Paylaş), always after the page around it is up.
+  useEffect(() => { if (initialOpen) setOpen(true); }, [initialOpen]);
   const share = shareFor(rows.data, props.kind, props.vault, props.slug);
   const live = !!share && share.state === 'open';
   return (

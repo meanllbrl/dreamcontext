@@ -18,7 +18,7 @@ describe('place items: each page publishes what its focus target opens', () => {
     ['pages/WhiteboardsPage.tsx', 'useFocusTarget(focus, setOpenSlug)', "usePublishOpenItem(bus, 'whiteboards', boardSlug,"],
     ['components/tasks/KanbanBoard.tsx', 'useFocusTarget(focus, (slug) => setSelectedSlug(slug))', "usePublishOpenItem(bus, 'tasks', selectedTask ? selectedTask.slug : null,"],
     ['pages/KnowledgePage.tsx', 'setSelected(slug);', "usePublishOpenItem(bus, 'knowledge', selectedEntry ? selectedEntry.slug : null,"],
-    ['pages/AppsPage.tsx', 'if (action === \'open\') openPage(wantSlug);', "usePublishOpenItem(bus, 'apps', pageApp ? pageApp.slug : null,"],
+    ['pages/AppsPage.tsx', 'if (action === \'open\') openPage(wantSlug.slug, wantSlug.sheet);', "usePublishOpenItem(bus, 'apps', pageApp ? pageApp.slug : null,"],
   ])('%s', (file, opens, publishes) => {
     const s = src(file);
     expect(s).toContain(opens);
@@ -39,7 +39,17 @@ describe('place items: Apps plain slug', () => {
   });
 
   it('install: ids keep their own branch', () => {
-    expect(src('pages/AppsPage.tsx')).toContain("if (!id.startsWith('install:')) { if (APP_SLUG_FOCUS_RE.test(id)) setWantSlug(id); return; }");
+    expect(src('pages/AppsPage.tsx')).toContain("if (!id.startsWith('install:')) { if (APP_SLUG_FOCUS_RE.test(id)) setWantSlug({ slug: id, sheet: null }); return; }");
+  });
+
+  it('share:<slug> (the app window\'s own Paylaş) opens that app\'s page with its live-link form', () => {
+    const s = src('pages/AppsPage.tsx');
+    expect(s).toContain("setWantSlug({ slug, sheet: 'live' })");
+    expect(src('components/apps/AppCard.tsx')).toContain("initialOpen={sheet === 'live'}");
+    // The form opens a commit after its page, so it is drawn on top and owns focus and Esc.
+    expect(src('components/apps/AppCard.tsx')).toContain('useEffect(() => { if (initialSheet) setSheet(initialSheet); }, []);');
+    expect(src('components/shares/ShareSheet.tsx')).toContain('useEffect(() => { if (initialOpen) setOpen(true); }, [initialOpen]);');
+    expect(src('ProjectInstance.tsx')).toContain("else if (landed === 'share') nav.navigate('apps', `${APP_SHARE_FOCUS_PREFIX}${parsed.slug}`);");
   });
 });
 
