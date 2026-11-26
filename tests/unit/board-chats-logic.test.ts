@@ -8,7 +8,7 @@ import {
   BOARD_CHAT_MAX_BYTES, QUICK_THREAD_CHARS, addTurn, cardScope, cardThread, cardTitle, chatId, closeCard, closeDone, drainNext, dropCardItems,
   focusCard, itemBlocked, itemCard, markSuperAsked, nextTurn, openCard, placeCard, readCards, removeTurn, reviveOnLoad, settleTurn, spotOf,
   storedCard, toScreen, type BoardChat, type HeldLink, type Turn, type TurnEvent, type TurnState,
-  askLabel,
+  askLabel, bottomStrip, stackPills,
 } from '../../dashboard/src/components/whiteboard/boardChatsLogic.js';
 import { readCard as serverReadCard } from '../../src/lib/whiteboards/board-chats.js';
 
@@ -285,5 +285,36 @@ describe('the board queue (C7)', () => {
     expect(itemBlocked({ cardId: 'c_idle' }, cs)).toBeNull();
     expect(itemBlocked({ cardId: 'c_closed' }, cs)).toBe('closed');
     expect(itemBlocked({}, cs)).toBeNull();
+  });
+});
+
+// Review r2 (redesign): the bottom strip is measured in one place, nothing open crosses it.
+describe('the bottom strip', () => {
+  const layer = { top: 60, height: 784 }; // a 390x844 phone under a 60px header
+  const box = { top: 700 };
+  const pill = { top: 640, bottom: 680, left: 138, right: 370 };
+  const bar = { top: 660, bottom: 696, left: 30, right: 360 };
+  const meets = (a: { top: number; bottom: number; left: number; right: number }, b: typeof a) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  it('the bar rises above the pill, and the floor sits above the bar, the pill and the box', () => {
+    const { floor, barLift } = bottomStrip({ layer, box, pill, bars: [bar], gap: 8, minFloor: 32 });
+    const lifted = { ...bar, top: bar.top - barLift, bottom: bar.bottom - barLift };
+    expect(meets(lifted, pill)).toBe(false);
+    const floorY = layer.top + floor;
+    expect(floorY).toBeLessThanOrEqual(lifted.top);
+    expect(floorY).toBeLessThanOrEqual(pill.top);
+    expect(floorY).toBeLessThanOrEqual(box.top);
+    // A card placed in {width, floor} never reaches the strip.
+    const pos = placeCard({ x: 200, y: 700 }, { width: 340, height: 300 }, { width: 390, height: floor });
+    expect(layer.top + pos.top + 300).toBeLessThanOrEqual(lifted.top);
+  });
+  it('with nothing at the bottom the floor is the canvas', () => {
+    expect(bottomStrip({ layer, box: null, pill: null, bars: [], gap: 8, minFloor: 32 })).toEqual({ floor: 784, barLift: 0 });
+  });
+  it('pills under the floor step up from it, none on another', () => {
+    const tops = stackPills([{ id: 'a', left: 10, top: 760, width: 220 }, { id: 'b', left: 20, top: 770, width: 220 }, { id: 'c', left: 10, top: 100, width: 220 }], 32, 500);
+    expect(tops.get('a')! + 32).toBeLessThanOrEqual(500);
+    expect(tops.get('b')! + 32).toBeLessThanOrEqual(500);
+    expect(Math.abs(tops.get('a')! - tops.get('b')!)).toBeGreaterThanOrEqual(32);
+    expect(tops.get('c')).toBe(100);
   });
 });

@@ -5,9 +5,9 @@
  * others are pills on their own spots. A Quick message waiting for the slot shows a Waiting pill
  * at its spot. With more than one card, a bar says how many and closes the finished ones.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useFieldBox } from '../../lib/superPageBridge';
-import { askLabel, focusCard, isLive, liveTurn, modelLabel, nudgePills, placeCard, toScreen, type BoardChat, type Turn, type View } from './boardChatsLogic';
+import { askLabel, bottomStrip, focusCard, isLive, liveTurn, modelLabel, placeCard, stackPills, toScreen, type BoardChat, type Turn, type View } from './boardChatsLogic';
 import { storeMutate } from './boardChatsStore';
 import type { BoardChatRunner } from './useBoardChatRunner';
 import './BoardChats.css';
@@ -38,11 +38,47 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
     return () => window.clearInterval(id);
   }, [live]);
 
-  // The bottom box paints over the layer (review r1): cards and pills rest above its top.
+  // The bottom strip (review r2, redesign): the box, the board bars and the corner Super pill are
+  // measured together in one place; cards and pills stay above the highest of them, and the bars
+  // rise above the pill when they would meet. Measured after paint, again on resize and once a
+  // second while the board has cards (the pill can appear or move without this layer rendering).
   const layerRef = useRef<HTMLDivElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const badRef = useRef<HTMLDivElement | null>(null);
   const fieldBox = useFieldBox(bus);
-  const layerTop = layerRef.current?.getBoundingClientRect().top ?? 0;
-  const floor = fieldBox ? Math.max(PILL_H, Math.min(size.height, fieldBox.top - layerTop - BOX_GAP)) : size.height;
+  const [strip, setStrip] = useState<{ floor: number; barLift: number }>({ floor: size.height, barLift: 0 });
+  const liftRef = useRef(0);
+  liftRef.current = strip.barLift;
+  const fieldRef = useRef(fieldBox);
+  fieldRef.current = fieldBox;
+  const measure = useCallback(() => {
+    const layer = layerRef.current?.getBoundingClientRect();
+    if (!layer) return;
+    const pillEl = document.querySelector('[data-testid="super-dock-pill"]');
+    const p = pillEl?.getBoundingClientRect() ?? null;
+    const lift = liftRef.current;
+    const bars = [barRef.current, badRef.current].filter((el): el is HTMLDivElement => !!el).map((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top + lift, bottom: r.bottom + lift, left: r.left, right: r.right };
+    });
+    const next = bottomStrip({
+      layer: { top: layer.top, height: layer.height },
+      box: fieldRef.current,
+      pill: p && p.width > 0 ? { top: p.top, bottom: p.bottom, left: p.left, right: p.right } : null,
+      bars,
+      gap: BOX_GAP,
+      minFloor: PILL_H,
+    });
+    setStrip((cur) => (cur.floor === next.floor && cur.barLift === next.barLift ? cur : next));
+  }, []);
+  useLayoutEffect(measure);
+  useEffect(() => {
+    window.addEventListener('resize', measure);
+    const id = cards.length ? window.setInterval(measure, 1000) : null;
+    return () => { window.removeEventListener('resize', measure); if (id !== null) window.clearInterval(id); };
+  }, [measure, cards.length]);
+  const floor = strip.floor;
+  const barLift = strip.barLift;
   const area = { width: size.width, height: floor };
 
   const spotOfCard = (c: BoardChat) => (c.anchor ? toScreen(c.anchor, view) : { x: size.width / 2, y: size.height / 3 });
@@ -51,32 +87,9 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
     const p = h.box ? toScreen({ x: h.box[0] + h.box[2], y: h.box[1] }, view) : { x: size.width / 2, y: size.height / 3 };
     return { id: `w${h.id}`, left: p.x + 8, top: p.y - PILL_H / 2, width: PILL_W, text: h.text, itemId: h.id };
   });
-  const tops = nudgePills([...pills, ...waiting], PILL_H);
-  const pillTop = (id: string, top: number) => Math.min(tops.get(id) ?? top, floor - PILL_H);
+  const tops = stackPills([...pills, ...waiting], PILL_H, floor);
+  const pillTop = (id: string, top: number) => tops.get(id) ?? Math.min(top, floor - PILL_H);
   const done = cards.filter((c) => !liveTurn(c)).length;
-
-  // The Close-done bar and the corner Super pill share the strip above the box at a narrow width
-  // (review r1): when they would meet, the bar rises above the pill.
-  const barRef = useRef<HTMLDivElement | null>(null);
-  const badRef = useRef<HTMLDivElement | null>(null);
-  const [barLift, setBarLift] = useState(0);
-  useLayoutEffect(() => {
-    const measure = () => {
-      const pill = document.querySelector('[data-testid="super-dock-pill"]')?.getBoundingClientRect() ?? null;
-      let lift = 0;
-      for (const el of [barRef.current, badRef.current]) {
-        if (!el || !pill || pill.width === 0) continue;
-        const r = el.getBoundingClientRect();
-        const bottom = r.bottom + barLift;
-        const top = r.top + barLift;
-        if (r.right > pill.left && r.left < pill.right && bottom > pill.top && top < pill.bottom) lift = Math.max(lift, Math.ceil(bottom - pill.top + BOX_GAP));
-      }
-      setBarLift((cur) => (cur === lift ? cur : lift));
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  });
 
   return (
     <div ref={layerRef} className="wbc-layer" data-testid="board-chats" style={barLift ? { ['--wbc-bar-lift' as string]: `${barLift}px` } : undefined}>
@@ -138,9 +151,11 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn }: {
   const live = liveTurn(card);
   const says = runner.says[card.id] ?? null;
   const notSaved = card.saved === 'failed' || says === 'notSaved';
-  // The field's words live in the runner (a fold keeps them; given-back words land there once).
-  const draft = runner.draftOf(card.id);
-  const setDraft = (text: string) => runner.setDraft(card.id, text);
+  // The field's words are kept by the runner (a fold keeps them; given-back words land there once,
+  // bumping draftRev); typing writes through without re-rendering the editor (review r2).
+  const [draft, setLocal] = useState(() => runner.draftOf(card.id));
+  useEffect(() => { setLocal(runner.draftOf(card.id)); }, [runner.draftRev, card.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setDraft = (text: string) => { setLocal(text); runner.setDraft(card.id, text); };
   const queued = runner.held.filter((x) => x.cardId === card.id);
   const newest = card.turns[card.turns.length - 1];
   const send = () => {

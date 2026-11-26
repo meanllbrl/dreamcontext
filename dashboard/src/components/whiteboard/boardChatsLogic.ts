@@ -202,6 +202,47 @@ export function placeCard(spot: { x: number; y: number }, size: { width: number;
   return { left: Math.round(left), top: Math.round(top) };
 }
 
+export interface StripRect { top: number; bottom: number; left: number; right: number }
+
+/**
+ * The board's bottom strip, owned in one place (review r2, redesign): the writing box, the board
+ * bars (Close done, could not be read) and the corner Super pill. Viewport rects in; out: how far
+ * the bars rise to clear the pill, and the layer-relative floor no card or pill crosses, the top
+ * of whichever of the three is highest. `bars` are measured WITHOUT their lift.
+ */
+export function bottomStrip(o: {
+  layer: { top: number; height: number };
+  box: { top: number } | null;
+  pill: StripRect | null;
+  bars: readonly StripRect[];
+  gap: number;
+  minFloor: number;
+}): { floor: number; barLift: number } {
+  const { layer, box, pill, bars, gap } = o;
+  let barLift = 0;
+  if (pill) {
+    for (const b of bars) {
+      if (b.right > pill.left && b.left < pill.right && b.bottom > pill.top && b.top < pill.bottom) barLift = Math.max(barLift, Math.ceil(b.bottom - pill.top + gap));
+    }
+  }
+  const tops = [layer.top + layer.height];
+  if (box) tops.push(box.top - gap);
+  if (pill) tops.push(pill.top - gap);
+  for (const b of bars) tops.push(b.top - barLift - gap);
+  const floor = Math.round(Math.max(o.minFloor, Math.min(layer.height, Math.min(...tops) - layer.top)));
+  return { floor, barLift };
+}
+
+/** Pills kept above the floor: each rests at most at `floor - h`, and pills that would meet step
+ *  UP from the floor (nudged in a mirrored space), so none covers another or crosses the floor. */
+export function stackPills(pills: ReadonlyArray<{ id: string; left: number; top: number; width: number }>, h: number, floor: number, gap = 6): Map<string, number> {
+  const base = floor - h;
+  const mirrored = pills.map((p) => ({ ...p, top: base - Math.min(p.top, base) }));
+  const out = new Map<string, number>();
+  for (const [id, top] of nudgePills(mirrored, h, gap)) out.set(id, base - top);
+  return out;
+}
+
 /** Pills on nearby spots step down so none covers another (each `h` tall). */
 export function nudgePills(pills: ReadonlyArray<{ id: string; left: number; top: number; width: number }>, h: number, gap = 6): Map<string, number> {
   const placed: Array<{ left: number; top: number; width: number }> = [];

@@ -117,18 +117,21 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   /** Each card's unsent words, kept here, not in the card (review r1): a card folds (its "–",
    *  another card opening) without losing them, and given-back words land exactly once. */
   const draftsRef = useRef(new Map<string, string>());
-  const [, setDraftTick] = useState(0);
+  /** Bumped only when words come back into a card (review r2): typing writes through quietly, so a
+   *  key never re-renders the editor. */
+  const [draftRev, setDraftRev] = useState(0);
   const draftOf = (cardId: string): string => draftsRef.current.get(cardId) ?? '';
-  const setDraft = (cardId: string, text: string) => {
+  const writeDraft = (cardId: string, text: string) => {
     if (text) draftsRef.current.set(cardId, text); else draftsRef.current.delete(cardId);
-    setDraftTick((n) => n + 1);
   };
+  const setDraft = (cardId: string, text: string) => writeDraft(cardId, text);
   const restore = (h: Held) => {
     if (h.cardId) {
       // A follow-up's words go back into its card's field; a card closed meanwhile takes them away.
       if (!cardsRef.current.some((c) => c.id === h.cardId)) return;
       const cur = draftOf(h.cardId);
-      setDraft(h.cardId, cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${h.text}` : h.text);
+      writeDraft(h.cardId, cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${h.text}` : h.text);
+      setDraftRev((n) => n + 1);
     } else giveBackRef.current(h.text);
   };
 
@@ -196,6 +199,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     } else {
       storeOpenCard(vault, { id: chatId('c'), board, anchor: spotOf(h.area, h.sel?.box ?? null, null, viewCentre()), area: h.area, title: cardTitle(h.text), model: h.model, turns: [turn] });
     }
+    let begun = false;
     try {
       const saved = await settleSave(() => saveRef.current, h$.current.flush);
       if (saved === 'deleted') { setNote({ text: t('whiteboard.field.deleted'), bad: true }); restore(h); refuseTurn(vault, turnId); return; }
@@ -222,6 +226,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
         restore(h);
         return;
       }
+      begun = true;
       onStarted();
       quickBoxes.current += 1;
       h$.current.setQuickBox(h.box);
@@ -231,7 +236,8 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       land(view, before);
     } catch (err) {
       refuseTurn(vault, turnId);
-      restore(h);
+      // Words come back only when nothing started: after the job took them, a resend would do it twice.
+      if (!begun) restore(h);
       throw err;
     }
   };
@@ -342,6 +348,6 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     board, quick, cards: cards as readonly BoardChat[], says: chats.says, readFailed: chats.readFailed,
     held, note, setNote, busy, working, attached,
     attach, submit, sendNow, editHeld, removeHeld, clearHeld, askSuper, closeCard: closeCardNow, closeDone: closeDoneNow, stop, undo,
-    registerGiveBack, draftOf, setDraft, asking, canvas: () => canvasRef.current,
+    registerGiveBack, draftOf, setDraft, draftRev, asking, canvas: () => canvasRef.current,
   };
 }
