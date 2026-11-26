@@ -284,3 +284,26 @@ describe('the briefing sends every owner question down the non-blocking path', (
     expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe('a refused call\'s banner names the answers its card really offers (field 2026-11-26)', () => {
+  const item = (refusal: Record<string, unknown>, offer: Record<string, unknown>, id: string) => ({
+    id, sessionId: 'c1', kind: 'owner', state: 'escalated', createdAt: 5,
+    wait: { kind: 'refusal', id: `w-${id}`, refusal: { tool: 'Bash', input: 'git fetch | tail', whole: true, ...refusal } }, offer,
+  }) as never;
+  const ring = (q: never) => announceOwnerHead(() => 'acme', { enabled: true, session: SUPER, queue: [q] } as never, q);
+  it('a safety check: rewrite or not needed, never "Allow it once"', () => {
+    ring(item({ source: 'safety' }, { sizes: [], rewrite: true }, 'rs'));
+    expect(banners.at(-1)?.body).toContain('Ask it to rewrite it safely or say it is not needed.');
+    expect(banners.at(-1)?.body).not.toContain('Allow');
+  });
+  it('a classifier refusal an Allow lifts keeps "Allow it once"; a rule or a cut command says Open (end review r1)', () => {
+    ring(item({ source: 'classifier' }, { sizes: ['once'] }, 'rc'));
+    expect(banners.at(-1)?.body).toContain('Allow it once or say it is not needed.');
+    // As the sanitized record carries them: an offer with no size and no rewrite is dropped.
+    const noOffer = (q: never) => { delete (q as { offer?: unknown }).offer; return q; };
+    ring(noOffer(item({ source: 'rule' }, {}, 'rr')));
+    expect(banners.at(-1)?.body).toContain('Open it, or say it is not needed.');
+    ring(noOffer(item({ source: 'classifier', whole: false }, {}, 'rw')));
+    expect(banners.at(-1)?.body).toContain('Open it, or say it is not needed.');
+  });
+});

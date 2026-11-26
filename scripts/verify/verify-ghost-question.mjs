@@ -90,7 +90,7 @@ function setupScratch() {
 async function startServer(port) {
   const PATH = [join(HOME, '.local', 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath)].join(':');
   const srv = spawn(process.execPath, [CLI, 'dashboard', '--no-open', '-p', String(port)], {
-    cwd: PROJ, env: { ...env(), PATH, DREAMCONTEXT_CLI: CLI, DREAMCONTEXT_OWNER_KEY_STDIN: '1' }, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: PROJ, env: { ...env(), PATH, DREAMCONTEXT_CLI: CLI, DREAMCONTEXT_OWNER_KEY_STDIN: '1', DREAMCONTEXT_DESKTOP: '1' }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   srv.stdin.end(`${OWNER_KEY}\n`);
   const log = createWriteStream(join(OUT, 'server.log'));
@@ -122,6 +122,13 @@ async function handOver(page, base) {
   return until(page, async () => reports().some((r) => r.kind === 'handover'), 90000);
 }
 
+/** The notification clock: the server's banner, HELD into the notification log because the
+ *  scratch notch reports itself open (notch-state.json, refreshed below), so nothing is posted to
+ *  this Mac. Every banner the server raises is a line there with its time. */
+const NOTCH_STATE = join(HOME, '.dreamcontext', 'notch-state.json');
+const NOTIF_LOG = join(HOME, '.dreamcontext', 'notifications.jsonl');
+const notchOpen = () => writeFileSync(NOTCH_STATE, JSON.stringify({ visible: true, at: Date.now() }));
+const banners = () => readNd(NOTIF_LOG);
 const openRefusal = (rec) => (rec?.queue ?? []).find((q) => q.state !== 'done' && q.kind === 'owner' && q.wait?.kind === 'refusal');
 /** A working answer to the item on screen: a visible, enabled button that answers it. */
 const ANSWER_SEL = '[data-testid="super-queue-rewrite"], [data-testid="super-queue-decline"], [data-testid="grant-rewrite"], [data-testid="grant-decline"], [data-testid="super-member-rewrite"], [data-testid="super-member-decline"]';
@@ -144,6 +151,8 @@ async function main() {
     if (st.status !== 0) throw new Error('dist/index.js missing: npm run build first');
   }
   setupScratch();
+  notchOpen();
+  const notchTimer = setInterval(notchOpen, 3000);
   const port = await freePort();
   const srv = await startServer(port);
   const base = `http://127.0.0.1:${port}`;
@@ -165,6 +174,21 @@ async function main() {
     step('an owner item (wait refusal) is born for the child', await until(page, async () => !!openRefusal(mainRecord()), 20000), JSON.stringify(mainRecord()?.queue ?? null).slice(0, 900));
     const item = openRefusal(mainRecord());
     const bornAt = item?.createdAt ?? Date.now();
+    // The banner for it (the notification the owner gets), and the moment the answer is on screen.
+    const bannerOk = await until(page, async () => banners().some((b) => /needs you|Permission/i.test(b.title ?? '')), 10000);
+    const banner = banners().find((b) => /needs you|Permission/i.test(b.title ?? ''));
+    const notifiedAt = banner ? Date.parse(banner.at ?? banner.time ?? banner.createdAt ?? '') : NaN;
+    note(`banner: ${JSON.stringify(banner ?? null).slice(0, 300)}`);
+    let cardAt = null;
+    for (const end = Date.now() + 10000; !cardAt && Date.now() < end;) { if (await answerInView(page)) cardAt = Date.now(); else await page.waitForTimeout(100); }
+    step('a notification went out for the item', bannerOk, JSON.stringify(banners()).slice(0, 400));
+    step('its answer is on screen (Rewrite / Not needed in view)', !!cardAt);
+    if (cardAt && Number.isFinite(notifiedAt)) {
+      const gap = (cardAt - notifiedAt) / 1000;
+      note(`born ${new Date(bornAt).toISOString()} · notified ${new Date(notifiedAt).toISOString()} · answer on screen ${new Date(cardAt).toISOString()}`);
+      note(`notification → answerable card: ${gap.toFixed(2)} s (born → notified ${((notifiedAt - bornAt) / 1000).toFixed(2)} s)`);
+      step('the card is answerable within 3 s of the notification (measured gap above)', gap < 3, `${gap.toFixed(2)} s`);
+    }
     note(`item ${item?.id} offer ${JSON.stringify(item?.offer)} line ${JSON.stringify(item?.ownerText)}`);
     // The notification goes out at the item's birth (owner-question.ts announceOwnerHead at the
     // queue head's edge): the clock starts there.
@@ -214,6 +238,7 @@ async function main() {
     step('no page error', errors.length === 0, errors.join('\n'));
   } finally {
     await browser.close().catch(() => {});
+    clearInterval(notchTimer);
     srv.kill();
     rmSync(SCRATCH, { recursive: true, force: true });
   }
