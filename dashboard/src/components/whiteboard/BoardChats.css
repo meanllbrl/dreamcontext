@@ -78,7 +78,7 @@
 .wbc-min:hover { color: var(--wbc-island-text); background: rgba(255, 255, 255, 0.06); }
 .wbc-tick { border-color: color-mix(in srgb, hsl(142 71% 55%) 55%, transparent); color: hsl(142 71% 60%); }
 .wbc-tick:hover { background: color-mix(in srgb, hsl(142 71% 55%) 14%, transparent); }
-.wbc-tick--small { width: 22px; height: 22px; font-size: var(--font-size-xs); border-color: transparent; }
+.wbc-tick--small { width: 24px; height: 24px; font-size: var(--font-size-xs); border-color: transparent; }
 .wbc-min:focus-visible,
 .wbc-tick:focus-visible,
 .wbc-btn:focus-visible,
@@ -111,6 +111,7 @@
 .wbc-line--quiet { color: var(--wbc-island-quiet); }
 .wbc-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .wbc-sent { color: var(--wbc-island-quiet); font-size: var(--font-size-xs); }
+.wbc-sent--quiet { font-style: italic; }
 
 .wbc-btn {
   display: inline-flex;
@@ -229,7 +230,7 @@
 .wbc-done-bar {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--bsf-clear, 140px) + var(--space-2));
+  bottom: calc(var(--bsf-clear, 140px) + var(--space-2) + var(--wbc-bar-lift, 0px));
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
@@ -244,7 +245,7 @@
   box-shadow: var(--shadow-lg);
 }
 .wbc-done-bar .wbc-btn { background: transparent; border-color: var(--color-border); color: var(--color-text); }
-.wbc-done-bar--bad { color: var(--color-error); padding-right: var(--space-4); }
+.wbc-done-bar--bad { color: var(--color-error-ink); padding-right: var(--space-4); }
 
 /* The Super's spot while its work goes on. */
 .wbc-super-dot {

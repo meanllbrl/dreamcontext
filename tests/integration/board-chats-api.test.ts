@@ -4,14 +4,14 @@
  * cards never overwrite each other, a PUT retried after a lost answer is harmless.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { buildRouter } from '../../src/server/index.js';
 import { handleCors, isCrossSiteWrite, sendError } from '../../src/server/middleware.js';
-import { createWhiteboard } from '../../src/lib/whiteboards/store.js';
+import { createWhiteboard, whiteboardsDir } from '../../src/lib/whiteboards/store.js';
 import { ROUTE_POLICY } from '../../src/lib/handsfree/mac/route-policy.js';
 
 let tmp: string;
@@ -118,6 +118,22 @@ describe('board chats routes (C5)', () => {
     await call('PUT', '/api/board-chats/u1', { card: card('u1', 'run', 'running', 'job123') });
     const c = (await call('GET', '/api/board-chats')).body.cards.find((x: { id: string }) => x.id === 'u1');
     expect(c.turns[0].state).toBe('unknown');
+  });
+
+  // Review r1: a listing that comes back empty (a read error answers []) never prunes every card.
+  it('an empty board listing keeps the cards', async () => {
+    await call('PUT', '/api/board-chats/e1', { card: card('e1', 'kept') });
+    const dir = whiteboardsDir(root);
+    renameSync(dir, `${dir}.away`);
+    try {
+      const put = await call('PUT', '/api/board-chats/e2', { card: card('e2', 'second') });
+      expect(put.status).toBe(200);
+      expect(put.body.dropped).toEqual([]);
+      const ids = (await call('GET', '/api/board-chats')).body.cards.map((c: { id: string }) => c.id);
+      expect(ids).toEqual(expect.arrayContaining(['e1', 'e2']));
+    } finally {
+      renameSync(`${dir}.away`, dir);
+    }
   });
 
   it('every board-chats route has a phone row', () => {

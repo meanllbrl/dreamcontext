@@ -8,7 +8,9 @@ import {
   BOARD_CHAT_MAX_BYTES, QUICK_THREAD_CHARS, addTurn, cardScope, cardThread, cardTitle, chatId, closeCard, closeDone, drainNext, dropCardItems,
   focusCard, itemBlocked, itemCard, markSuperAsked, nextTurn, openCard, placeCard, readCards, removeTurn, reviveOnLoad, settleTurn, spotOf,
   storedCard, toScreen, type BoardChat, type HeldLink, type Turn, type TurnEvent, type TurnState,
+  askLabel,
 } from '../../dashboard/src/components/whiteboard/boardChatsLogic.js';
+import { readCard as serverReadCard } from '../../src/lib/whiteboards/board-chats.js';
 
 const turn = (id: string, state: TurnState, extra: Partial<Turn> = {}): Turn => ({
   id, ask: `ask ${id}`, state, ids: [], sel: null, area: null, scope: null, atts: [], startedAt: 1, ...extra,
@@ -222,6 +224,26 @@ describe('the stored form (C5)', () => {
     const t = turn('t1', 'done', { atts: [{ id: 'a1', kind: 'image', name: 'shot.png', path: '/tmp/shot.png', preview: 'data:image/png;base64,AAAA' } as never] });
     const out = storedCard(card('c_a', [t])) as { turns: Array<{ atts: unknown[] }> };
     expect(out.turns[0].atts).toEqual([{ id: 'a1', kind: 'image', name: 'shot.png', path: '/tmp/shot.png' }]);
+  });
+
+  // Review r1: the client's stored form never carries what the server's readCard refuses, so a
+  // card's writes are never refused for good.
+  it('the server takes every stored card: at most 6 sent attachments and 200 turns', () => {
+    const att = (i: number, extra: Record<string, unknown> = {}) => ({ id: `a${i}`, kind: 'image', name: `p${i}.png`, path: `/tmp/p${i}.png`, ...extra }) as never;
+    const atts = [...Array.from({ length: 7 }, (_, i) => att(i)), att(8, { failed: true }), att(9, { uploading: true, path: undefined })];
+    const many = storedCard(card('c_a', [turn('t1', 'done', { atts })])) as { turns: Array<{ atts: Array<{ id: string }> }> };
+    expect(many.turns[0].atts.map((a) => a.id)).toEqual(['a0', 'a1', 'a2', 'a3', 'a4', 'a5']);
+    expect(serverReadCard(many)).not.toBeNull();
+    const long = Array.from({ length: 230 }, (_, i) => turn(`t${i}`, 'done', { reply: 'ok' }));
+    const out = storedCard(card('c_b', long)) as { turns: Array<{ id: string }> };
+    expect(out.turns).toHaveLength(200);
+    expect(out.turns[out.turns.length - 1].id).toBe('t229');
+    expect(serverReadCard(out)).not.toBeNull();
+  });
+
+  it('an ask reads as the owner wrote it: element refs as their labels', () => {
+    expect(askLabel('[Board element r_abc on launch-plan: rectangle "Hero"] make it blue')).toBe('[Hero] make it blue');
+    expect(askLabel('plain words')).toBe('plain words');
   });
 });
 

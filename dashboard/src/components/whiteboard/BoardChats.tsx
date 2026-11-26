@@ -5,8 +5,9 @@
  * others are pills on their own spots. A Quick message waiting for the slot shows a Waiting pill
  * at its spot. With more than one card, a bar says how many and closes the finished ones.
  */
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { focusCard, isLive, liveTurn, modelLabel, nudgePills, placeCard, toScreen, type BoardChat, type Turn, type View } from './boardChatsLogic';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useFieldBox } from '../../lib/superPageBridge';
+import { askLabel, focusCard, isLive, liveTurn, modelLabel, nudgePills, placeCard, toScreen, type BoardChat, type Turn, type View } from './boardChatsLogic';
 import { storeMutate } from './boardChatsStore';
 import type { BoardChatRunner } from './useBoardChatRunner';
 import './BoardChats.css';
@@ -16,9 +17,13 @@ const CARD_H_GUESS = 300;
 const PILL_H = 32;
 const PILL_W = 220;
 
-export function BoardChatsLayer({ runner, vault, view, size, t, superOn }: {
+/** Space kept between the cards or pills and the board's bottom box. */
+const BOX_GAP = 8;
+
+export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: {
   runner: BoardChatRunner;
   vault: string;
+  bus: EventTarget;
   view: View;
   size: { width: number; height: number };
   t: (key: string) => string;
@@ -33,6 +38,13 @@ export function BoardChatsLayer({ runner, vault, view, size, t, superOn }: {
     return () => window.clearInterval(id);
   }, [live]);
 
+  // The bottom box paints over the layer (review r1): cards and pills rest above its top.
+  const layerRef = useRef<HTMLDivElement | null>(null);
+  const fieldBox = useFieldBox(bus);
+  const layerTop = layerRef.current?.getBoundingClientRect().top ?? 0;
+  const floor = fieldBox ? Math.max(PILL_H, Math.min(size.height, fieldBox.top - layerTop - BOX_GAP)) : size.height;
+  const area = { width: size.width, height: floor };
+
   const spotOfCard = (c: BoardChat) => (c.anchor ? toScreen(c.anchor, view) : { x: size.width / 2, y: size.height / 3 });
   const pills = cards.filter((c) => !c.open).map((c) => { const p = spotOfCard(c); return { id: c.id, left: p.x + 8, top: p.y - PILL_H / 2, width: PILL_W }; });
   const waiting = runner.held.filter((h) => h.mode === 'quick' && !h.cardId).map((h) => {
@@ -40,18 +52,42 @@ export function BoardChatsLayer({ runner, vault, view, size, t, superOn }: {
     return { id: `w${h.id}`, left: p.x + 8, top: p.y - PILL_H / 2, width: PILL_W, text: h.text, itemId: h.id };
   });
   const tops = nudgePills([...pills, ...waiting], PILL_H);
+  const pillTop = (id: string, top: number) => Math.min(tops.get(id) ?? top, floor - PILL_H);
   const done = cards.filter((c) => !liveTurn(c)).length;
 
+  // The Close-done bar and the corner Super pill share the strip above the box at a narrow width
+  // (review r1): when they would meet, the bar rises above the pill.
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const badRef = useRef<HTMLDivElement | null>(null);
+  const [barLift, setBarLift] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const pill = document.querySelector('[data-testid="super-dock-pill"]')?.getBoundingClientRect() ?? null;
+      let lift = 0;
+      for (const el of [barRef.current, badRef.current]) {
+        if (!el || !pill || pill.width === 0) continue;
+        const r = el.getBoundingClientRect();
+        const bottom = r.bottom + barLift;
+        const top = r.top + barLift;
+        if (r.right > pill.left && r.left < pill.right && bottom > pill.top && top < pill.bottom) lift = Math.max(lift, Math.ceil(bottom - pill.top + BOX_GAP));
+      }
+      setBarLift((cur) => (cur === lift ? cur : lift));
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  });
+
   return (
-    <div className="wbc-layer" data-testid="board-chats">
+    <div ref={layerRef} className="wbc-layer" data-testid="board-chats" style={barLift ? { ['--wbc-bar-lift' as string]: `${barLift}px` } : undefined}>
       {cards.filter((c) => c.open).map((c) => (
-        <ChatCard key={c.id} card={c} spot={spotOfCard(c)} size={size} now={now} runner={runner} vault={vault} t={t} superOn={superOn} />
+        <ChatCard key={c.id} card={c} spot={spotOfCard(c)} size={area} now={now} runner={runner} vault={vault} t={t} superOn={superOn} />
       ))}
       {pills.map((p) => {
         const c = cards.find((x) => x.id === p.id) as BoardChat;
         const running = !!liveTurn(c);
         return (
-          <div key={p.id} className="wbc-pill" style={{ left: p.left, top: tops.get(p.id) ?? p.top }} data-testid="board-chat-pill" data-state={running ? 'running' : 'done'}>
+          <div key={p.id} className="wbc-pill" style={{ left: p.left, top: pillTop(p.id, p.top) }} data-testid="board-chat-pill" data-state={running ? 'running' : 'done'}>
             <button type="button" className="wbc-pill-open" onClick={() => storeMutate(vault, (cs) => focusCard(cs, c.id))}>
               {running ? <span className="wbc-spin" aria-hidden /> : <span className="wbc-ok" aria-hidden>✓</span>}
               <span className="wbc-pill-title">{c.title || t('whiteboard.chat.untitled')}</span>
@@ -61,19 +97,19 @@ export function BoardChatsLayer({ runner, vault, view, size, t, superOn }: {
         );
       })}
       {waiting.map((w) => (
-        <div key={w.id} className="wbc-pill wbc-pill--waiting" style={{ left: w.left, top: tops.get(w.id) ?? w.top }} data-testid="board-chat-waiting">
+        <div key={w.id} className="wbc-pill wbc-pill--waiting" style={{ left: w.left, top: pillTop(w.id, w.top) }} data-testid="board-chat-waiting">
           <span className="wbc-spin wbc-spin--idle" aria-hidden />
-          <span className="wbc-pill-title">{t('whiteboard.chat.waiting')} · {w.text}</span>
+          <span className="wbc-pill-title">{t('whiteboard.chat.waiting')} · {askLabel(w.text)}</span>
           <button type="button" className="wbc-stop-sq" aria-label={t('whiteboard.chat.removeWaiting')} title={t('whiteboard.chat.removeWaiting')} onClick={() => runner.removeHeld(w.itemId)} />
         </div>
       ))}
       {cards.length > 1 && (
-        <div className="wbc-done-bar" data-testid="board-chats-bar">
+        <div ref={barRef} className="wbc-done-bar" data-testid="board-chats-bar">
           <span>{t('whiteboard.chat.count').replace('{n}', String(cards.length)).replace('{m}', String(done))}</span>
           <button type="button" className="wbc-btn" disabled={done === 0} onClick={runner.closeDone} data-testid="board-chats-close-done">{t('whiteboard.chat.closeDone')}</button>
         </div>
       )}
-      {runner.readFailed && <div className="wbc-done-bar wbc-done-bar--bad" role="alert">{t('whiteboard.chat.readFailed')}</div>}
+      {runner.readFailed && <div ref={badRef} className="wbc-done-bar wbc-done-bar--bad" role="alert">{t('whiteboard.chat.readFailed')}</div>}
     </div>
   );
 }
@@ -102,12 +138,9 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn }: {
   const live = liveTurn(card);
   const says = runner.says[card.id] ?? null;
   const notSaved = card.saved === 'failed' || says === 'notSaved';
-  const [draft, setDraft] = useState('');
-  // Words a refused follow-up gave back come into this card's field.
-  const ret = runner.cardReturn;
-  useEffect(() => {
-    if (ret && ret.cardId === card.id) setDraft((cur) => (cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${ret.text}` : ret.text));
-  }, [ret?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The field's words live in the runner (a fold keeps them; given-back words land there once).
+  const draft = runner.draftOf(card.id);
+  const setDraft = (text: string) => runner.setDraft(card.id, text);
   const queued = runner.held.filter((x) => x.cardId === card.id);
   const newest = card.turns[card.turns.length - 1];
   const send = () => {
@@ -153,7 +186,7 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn }: {
         ))}
         {queued.map((q) => (
           <div key={q.id} className="wbc-turn" data-testid="board-chat-queued">
-            <div className="wbc-ask">{q.text}</div>
+            <div className="wbc-ask">{askLabel(q.text)}</div>
             <div className="wbc-line wbc-line--quiet"><span className="wbc-spin wbc-spin--idle" aria-hidden />{t('whiteboard.chat.waiting')}</div>
           </div>
         ))}
@@ -189,7 +222,7 @@ function TurnView({ turn, newest, card, runner, t, superOn }: {
   const meta = [modelLabel(card.model), turn.ids.length ? t('whiteboard.chat.touched').replace('{n}', String(turn.ids.length)) : ''].filter(Boolean).join(' · ');
   return (
     <div className="wbc-turn" data-testid="board-chat-turn" data-state={turn.state}>
-      <div className="wbc-ask">{turn.ask}</div>
+      <div className="wbc-ask">{askLabel(turn.ask)}</div>
       {live && (
         <div className="wbc-line" data-testid="board-chat-running">
           <span className="wbc-dots" aria-hidden><i /><i /><i /></span>
@@ -199,7 +232,7 @@ function TurnView({ turn, newest, card, runner, t, superOn }: {
       )}
       {!live && (
         <>
-          <div className={turn.state === 'failed' ? 'wbc-reply wbc-reply--bad' : 'wbc-reply'} data-testid={`board-chat-${turn.state}`} data-note={turn.note}>
+          <div className={turn.state === 'failed' ? 'wbc-reply wbc-reply--bad' : 'wbc-reply'} data-testid={`board-chat-${turn.state}`} data-note={turn.note} role="status">
             {turn.state === 'unknown' ? t('whiteboard.chat.unknown')
               : turn.note === 'undone' ? t('whiteboard.quick.undone')
                 : turn.reply ?? ''}
@@ -210,7 +243,9 @@ function TurnView({ turn, newest, card, runner, t, superOn }: {
               {turn.editId && turn.note === 'done' && <button type="button" className="wbc-btn" onClick={() => void runner.undo(turn.id)} data-testid="board-quick-undo">↶ {t('whiteboard.quick.undo')}</button>}
               {turn.superAsked
                 ? <span className="wbc-sent" data-testid="board-chat-sent-super">{t('whiteboard.chat.sentToSuper')}</span>
-                : (
+                : runner.asking(turn.id)
+                  ? <span className="wbc-sent wbc-sent--quiet" data-testid="board-chat-asking-super">{t('whiteboard.chat.askingSuper')}</span>
+                  : (
                   <button type="button" className="wbc-btn" disabled={!superOn} title={superOn ? undefined : t('whiteboard.quick.superOff')} onClick={() => runner.askSuper(turn.id)} data-testid="board-quick-ask-super">
                     <span className="wbc-gem" aria-hidden>◆</span>{t('whiteboard.quick.askSuper')}
                   </button>

@@ -30,7 +30,10 @@ export async function handleBoardChatPut(req: IncomingMessage, res: ServerRespon
   const body = await parseJsonBody(req);
   if (!body) { sendError(res, 400, 'invalid_body', 'Request body must be valid JSON.'); return; }
   let boards: Set<string> | null;
+  // A failed or empty listing never prunes (review r1): `boardFiles` answers [] on a read error,
+  // and an empty set would delete every card of every board.
   try { boards = new Set(whiteboardSlugs(contextRoot)); } catch { boards = null; }
+  if (boards && boards.size === 0) boards = null;
   try {
     const { dropped } = putBoardChat(contextRoot, params.id, body.card, boards);
     sendJson(res, 200, { ok: true, dropped });

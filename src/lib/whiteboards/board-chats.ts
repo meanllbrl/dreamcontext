@@ -215,6 +215,15 @@ function writeFile(contextRoot: string, file: string, data: FileShape): void {
         comment: "dreamcontext: this Mac's board chats (whiteboard quick edit)",
       });
     } catch { /* best-effort: the brain .gitignore carries the lines too */ }
+    // A brain that is its own repo reads its own .gitignore (review r1): the lines go there too,
+    // so a brain sync never pushes this Mac's asks before `dreamcontext update` adds them.
+    try {
+      if (existsSync(join(contextRoot, '.gitignore'))) {
+        ensureGitignoreEntries(contextRoot, ['state/.board-chats.json', 'state/.board-chats.json.*'], {
+          comment: "dreamcontext: this Mac's board chats (whiteboard quick edit)",
+        });
+      }
+    } catch { /* best-effort: migration 0.40.2 adds them on update */ }
   }
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`;

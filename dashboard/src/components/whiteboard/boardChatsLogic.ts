@@ -73,6 +73,10 @@ export function modelLabel(m: QuickModel): string {
   return name ? name.charAt(0).toUpperCase() + name.slice(1) : '';
 }
 
+/** An ask as the owner reads it: each `[Board element … "Label"]` ref shown as `[Label]` (the
+ *  stored ask stays raw, the server needs it). The box's queue row, the card and the pills share it. */
+export const askLabel = (text: string): string => text.replace(/\[Board element [^\]]*?: [^"\]]*"([^"]*)"\]\s*/g, '[$1] ').trim();
+
 /** A card's title: its first ask's first line, shortened. */
 export function cardTitle(ask: string): string {
   const line = ask.replace(/\[Board element [^\]]*\]\s*/g, '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
@@ -268,6 +272,11 @@ export function readCards(raw: unknown): BoardChat[] {
 
 /** An attachment as stored: its pointer, never its preview bytes. */
 const storedAtt = (a: Attachment) => ({ id: a.id, kind: a.kind, name: a.name, ...(a.path ? { path: a.path } : {}) });
+/** The server's bounds a stored card never exceeds (review r1: a refused write is refused for good). */
+export const STORED_ATTS_MAX = 6;
+export const STORED_TURNS_MAX = 200;
+/** What a turn actually sent: uploaded, not refused, at most {@link STORED_ATTS_MAX}. */
+const sentAtts = (atts: readonly Attachment[]) => atts.filter((a) => !a.failed && !a.uploading && !!a.path).slice(0, STORED_ATTS_MAX);
 
 /**
  * The only stored form of a card. `sel`, `scope` and `atts` stay on the running turn and the
@@ -289,7 +298,8 @@ export function storedCard(card: BoardChat): Record<string, unknown> {
       if (t.sel) o.sel = { n: t.sel.n, ids: t.sel.ids, box: t.sel.box, one: t.sel.one };
       if (t.area) o.area = t.area;
       if (t.scope) o.scope = t.scope;
-      if (t.atts.length) o.atts = t.atts.map(storedAtt);
+      const atts = sentAtts(t.atts);
+      if (atts.length) o.atts = atts.map(storedAtt);
       if (t.closing) o.closing = true;
     } else if (t.note) o.note = t.note;
     if (t.endedAt !== undefined) o.endedAt = t.endedAt;
@@ -298,7 +308,7 @@ export function storedCard(card: BoardChat): Record<string, unknown> {
   const head = { id: card.id, board: card.board, anchor: card.anchor, area: card.area, title: card.title, open: card.open, model: { tool: card.model.tool, model: card.model.model } };
   let turns = card.turns.map(turnOut);
   const size = (ts: unknown[]) => new TextEncoder().encode(JSON.stringify({ ...head, turns: ts })).length;
-  while (turns.length > 1 && size(turns) > BOARD_CHAT_MAX_BYTES) {
+  while (turns.length > 1 && (turns.length > STORED_TURNS_MAX || size(turns) > BOARD_CHAT_MAX_BYTES)) {
     const k = turns.findIndex((t) => !isLive(t.state as TurnState));
     if (k < 0 || k === turns.length - 1) break;
     turns = [...turns.slice(0, k), ...turns.slice(k + 1)];

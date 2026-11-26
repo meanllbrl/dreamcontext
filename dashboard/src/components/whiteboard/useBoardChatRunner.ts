@@ -114,11 +114,28 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   // ── (d) give-back: the box registers its own; a card's words go back into its field ──
   const giveBackRef = useRef<(text: string) => void>(() => undefined);
   const registerGiveBack = useCallback((fn: (text: string) => void) => { giveBackRef.current = fn; }, []);
-  const [cardReturn, setCardReturn] = useState<{ cardId: string; text: string; n: number } | null>(null);
-  const restore = (h: Held) => {
-    if (h.cardId && cardsRef.current.some((c) => c.id === h.cardId)) setCardReturn((r) => ({ cardId: h.cardId as string, text: h.text, n: (r?.n ?? 0) + 1 }));
-    else giveBackRef.current(h.text);
+  /** Each card's unsent words, kept here, not in the card (review r1): a card folds (its "–",
+   *  another card opening) without losing them, and given-back words land exactly once. */
+  const draftsRef = useRef(new Map<string, string>());
+  const [, setDraftTick] = useState(0);
+  const draftOf = (cardId: string): string => draftsRef.current.get(cardId) ?? '';
+  const setDraft = (cardId: string, text: string) => {
+    if (text) draftsRef.current.set(cardId, text); else draftsRef.current.delete(cardId);
+    setDraftTick((n) => n + 1);
   };
+  const restore = (h: Held) => {
+    if (h.cardId) {
+      // A follow-up's words go back into its card's field; a card closed meanwhile takes them away.
+      if (!cardsRef.current.some((c) => c.id === h.cardId)) return;
+      const cur = draftOf(h.cardId);
+      setDraft(h.cardId, cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${h.text}` : h.text);
+    } else giveBackRef.current(h.text);
+  };
+
+  /** Turns whose Ask Super is queued or on its way (review r1): a second press sends nothing. */
+  const askingRef = useRef(new Set<string>());
+  const asksRunning = useRef(new Set<string>());
+  const [, setAskTick] = useState(0);
 
   // "Working": re-read every second, held a moment past the last going read (plan Decision 8).
   useEffect(() => {
@@ -214,6 +231,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       land(view, before);
     } catch (err) {
       refuseTurn(vault, turnId);
+      restore(h);
       throw err;
     }
   };
@@ -225,9 +243,14 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     inFlightRef.current += 1;
     setStarting((n) => n + 1);
     if (h.mode === 'super') {
+      const asked = h.turnOf ?? null;
+      if (asked) asksRunning.current.add(asked);
       void startSuper(h)
         .then((sent) => { if (!sent) release(); }, () => release())
-        .finally(() => setStarting((n) => n - 1));
+        .finally(() => {
+          setStarting((n) => n - 1);
+          if (asked) { asksRunning.current.delete(asked); askingRef.current.delete(asked); setAskTick((n) => n + 1); }
+        });
       return;
     }
     let started = false;
@@ -274,6 +297,9 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     const found = findTurn(cardsRef.current, turnId);
     if (!found) return;
     const { turn } = found;
+    if (turn.superAsked || askingRef.current.has(turn.id)) return;
+    askingRef.current.add(turn.id);
+    setAskTick((n) => n + 1);
     const h: Held = {
       id: ++heldSeq.current, text: turn.ask, mode: 'super', area: turn.area, sel: turn.sel, scope: null, atts: [], model: found.card.model,
       box: turn.area ?? (turn.sel && selectionSendable(turn.sel) ? turn.sel.box : null), turnOf: turn.id,
@@ -282,8 +308,20 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     else run(h);
   };
 
+  // A queued Ask Super taken off the queue without running (removed, its card closed) can be
+  // asked again; one on its way clears itself when its send ends.
+  useEffect(() => {
+    let changed = false;
+    for (const id of askingRef.current) {
+      if (!asksRunning.current.has(id) && !held.some((x) => x.turnOf === id)) { askingRef.current.delete(id); changed = true; }
+    }
+    if (changed) setAskTick((n) => n + 1);
+  }, [held]);
+  const asking = (turnId: string): boolean => askingRef.current.has(turnId);
+
   /** The tick: the card's queued items go first, then the C6 tick. */
   const closeCardNow = (cardId: string) => {
+    draftsRef.current.delete(cardId);
     setHeld((cur) => dropCardItems(cur, cardId, cardsRef.current));
     tickCard(vault, cardId);
   };
@@ -304,6 +342,6 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     board, quick, cards: cards as readonly BoardChat[], says: chats.says, readFailed: chats.readFailed,
     held, note, setNote, busy, working, attached,
     attach, submit, sendNow, editHeld, removeHeld, clearHeld, askSuper, closeCard: closeCardNow, closeDone: closeDoneNow, stop, undo,
-    registerGiveBack, cardReturn, canvas: () => canvasRef.current,
+    registerGiveBack, draftOf, setDraft, asking, canvas: () => canvasRef.current,
   };
 }

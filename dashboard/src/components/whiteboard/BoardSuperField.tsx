@@ -32,7 +32,7 @@ import { QueuedRow } from '../sleepy/chat/QueuedMessages';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { boardAttachConv, fieldAttachments } from './boardAttachments';
 import { chipFor, chipOrder, chippedIds, elementRefText, newlySelected, slotOf, type ChipElement } from './boardComposerLogic';
-import { itemBlocked } from './boardChatsLogic';
+import { askLabel, itemBlocked } from './boardChatsLogic';
 import type { BoardChatRunner } from './useBoardChatRunner';
 import '../sleepy/chat/composer.css';
 import '../sleepy/chat/cards.css';
@@ -51,7 +51,7 @@ export interface FieldSeed { n: number; mode: FieldMode; text: string }
 const storage = (): Storage | null => { try { return window.localStorage; } catch { return null; } };
 
 /** Shown in a queued row: each element block as its label, the words as written. */
-const heldDisplay = (text: string): string => text.replace(/\[Board element [^\]]*?: [^"\]]*"([^"]*)"\]\s*/g, '[$1] ').trim();
+const heldDisplay = askLabel;
 
 export function BoardSuperField({ bus, board, selection, canvas, region, canvasApi, onChipMarks, seed, runner }: {
   bus: EventTarget;

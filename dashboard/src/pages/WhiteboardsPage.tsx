@@ -405,7 +405,7 @@ function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerTogg
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
               <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} chipMarks={chipMarks} onEmpty={setEmpty} onOpenBoard={onOpen}
                 trackView={runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
-                overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} view={view} size={size} t={t} superOn={!!presence?.on} />}
+                overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} bus={bus} view={view} size={size} t={t} superOn={!!presence?.on} />}
               />
             </Suspense>
             {controlsAside && <div className="wbp-float-right" data-testid="wbp-controls-aside">{controls}</div>}

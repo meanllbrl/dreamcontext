@@ -187,8 +187,9 @@ describe('the component wiring', () => {
     const taken = runner.indexOf('onStarted();', startQ);
     const block = runner.slice(startQ, taken);
     expect(block.match(/restore\(h\)/g)?.length).toBe(3);
-    // A card's words go back into that card's field, the box's into the box.
-    expect(runner).toMatch(/if \(h\.cardId && cardsRef\.current\.some\(\(c\) => c\.id === h\.cardId\)\) setCardReturn\(/);
+    // A card's words go back into that card's field (its draft, kept in the runner: review r1),
+    // a closed card's are dropped, the box's go into the box.
+    expect(runner).toMatch(/if \(h\.cardId\) \{\s*\/\/[^\n]*\n\s*if \(!cardsRef\.current\.some\(\(c\) => c\.id === h\.cardId\)\) return;[\s\S]{0,200}setDraft\(h\.cardId,/);
     expect(runner).toMatch(/else giveBackRef\.current\(h\.text\);/);
     expect(src).toMatch(/runner\.registerGiveBack\(restore\)/);
     // Deferred past the composer's clear; words typed meanwhile stay, the returned ones after them.
