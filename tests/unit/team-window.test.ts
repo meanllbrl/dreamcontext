@@ -1,0 +1,210 @@
+/**
+ * The Team window's rules (plan ai-team-alt-ekranlar, Decisions 3-13, C4, C10), pure: the list's
+ * groups and Turkish search, the member page's sections, where an open request lands, the edit
+ * gate and the leave guard, the section patch, the delete dialog's lines, the selection after a
+ * delete, the closer, Esc ownership and the new-member draft.
+ */
+import { describe, it, expect } from 'vitest';
+import {
+  windowGroups, filterGroups, pageSections, planRequest, landingView, startStep, leaveAsks, unsavedSlug, draftDirty,
+  sectionFields, changedSince, deleteLines, nextAfterDelete, intentCloses, placeKey, escBelongsToLayer, agoWords,
+  type WindowMember, type DeletePlan,
+} from '../../dashboard/src/components/aiteam/teamWindowModel.js';
+import { readManageMembersDetail } from '../../dashboard/src/lib/openAgents.js';
+import { newSeed, newPrompt } from '../../dashboard/src/components/aiteam/NewMemberPage.js';
+import type { DraftEntry } from '../../dashboard/src/components/aiteam/teamDrafts.js';
+import type { EkipMember, TeamRow } from '../../dashboard/src/components/aiteam/teamModel.js';
+import type { DrawerIntent } from '../../dashboard/src/lib/drawerIntents.js';
+
+const row = (slug: string, o: Partial<TeamRow> = {}): TeamRow => ({ slug, title: slug.toUpperCase(), role: '', hasPhoto: false, global: false, readOnly: false, ...o } as TeamRow);
+const ekip = (slug: string): EkipMember => ({
+  slug, title: slug.toUpperCase(), hasPhoto: false, global: false, enabled: true, ownerWorking: 0, asking: false, approval: false,
+  unread: 0, superOnly: false, lastAt: 0, question: null,
+});
+const wm = (slug: string, o: Partial<WindowMember> = {}): WindowMember => ({ slug, title: slug, role: '', hasPhoto: false, global: false, readOnly: false, ekip: null, ...o });
+const entry = (o: Partial<DraftEntry> = {}): DraftEntry => ({ target: { slug: 'ada', section: 'instructions' }, draft: { prompt: 'new' }, original: { prompt: 'old' }, at: 1, ...o });
+/** Keys come back as the key itself with its fills, so the lines are checked by shape. */
+const t = (k: string) => k;
+
+describe('the list: two groups in the drawer\'s order, searched in Turkish case', () => {
+  it('project members first in buildEkip\'s order, a member the summary lacks follows, globals in their group', () => {
+    const g = windowGroups([ekip('b'), ekip('a')], [row('a'), row('b'), row('fresh'), row('glob', { global: true })]);
+    expect(g.project.map((m) => m.slug)).toEqual(['b', 'a', 'fresh']);
+    expect(g.global.map((m) => m.slug)).toEqual(['glob']);
+    expect(g.project[0].ekip?.slug).toBe('b');
+    expect(g.project[2].ekip).toBeNull();
+    // A summary member with no roster row (deleted meanwhile) is not drawn.
+    expect(windowGroups([ekip('gone')], [row('a')]).project.map((m) => m.slug)).toEqual(['a']);
+    expect(windowGroups(null, []).project).toEqual([]);
+  });
+  it('İ and ı fold in both groups', () => {
+    const g = windowGroups(null, [row('icerik', { title: 'İçerik Yazarı' }), row('isik', { title: 'Işık', global: true }), row('ua', { title: 'UA' })]);
+    const f = filterGroups(g, 'içerik');
+    expect(f.project.map((m) => m.slug)).toEqual(['icerik']);
+    expect(f.global).toEqual([]);
+    expect(filterGroups(g, 'ışık').global.map((m) => m.slug)).toEqual(['isik']);
+    expect(filterGroups(g, ' ').project).toHaveLength(2);
+  });
+});
+
+describe('the member page\'s sections (Decision 4)', () => {
+  it('approval only when something waits; global has no place; read-only has no approval, place, Telegram or delete', () => {
+    expect(pageSections({ pending: 0, global: false, readOnly: false })).toEqual(
+      ['instructions', 'soul', 'model', 'routines', 'learned', 'place', 'telegram', 'permissions', 'learning', 'files', 'delete']);
+    expect(pageSections({ pending: 1, global: false, readOnly: false })[0]).toBe('approval');
+    expect(pageSections({ pending: 0, global: true, readOnly: false })).not.toContain('place');
+    const ro = pageSections({ pending: 2, global: false, readOnly: true });
+    for (const s of ['approval', 'place', 'telegram', 'delete'] as const) expect(ro).not.toContain(s);
+    expect(ro).toContain('instructions');
+  });
+});
+
+describe('where an open request lands (Decisions 5c, 11)', () => {
+  const members = [wm('ada'), wm('ro', { readOnly: true }), wm('glob', { global: true })];
+  it('create starts the new draft, carrying the board and Works in', () => {
+    expect(planRequest({ create: true, whiteboard: 'growth' }, null, null)).toEqual({ view: { kind: 'new', global: false, whiteboard: 'growth' }, edit: { slug: 'new', section: 'new' } });
+    expect(planRequest({ create: true, global: true }, members, null)?.view).toEqual({ kind: 'new', global: true });
+  });
+  it('the Global team page needs no roster; anything else waits for it', () => {
+    expect(planRequest({ section: 'global' }, null, null)).toEqual({ view: { kind: 'global' }, edit: null });
+    expect(planRequest({ slug: 'ada' }, null, null)).toBeNull();
+  });
+  it('an unknown slug shows its own empty state, never another member\'s edit', () => {
+    expect(planRequest({ slug: 'nobody', section: 'instructions' }, members, null)).toEqual({ view: { kind: 'unknown', slug: 'nobody' }, edit: null });
+  });
+  it('an editing section starts that edit; work is a view; read-only never edits', () => {
+    expect(planRequest({ slug: 'ada', section: 'instructions' }, members, null)?.edit).toEqual({ slug: 'ada', section: 'instructions' });
+    expect(planRequest({ slug: 'ada', section: 'model' }, members, null)?.edit).toEqual({ slug: 'ada', section: 'model' });
+    expect(planRequest({ slug: 'ada', section: 'routines', routine: 'daily' }, members, null)?.edit).toEqual({ slug: 'ada', section: 'routines', routine: 'daily' });
+    expect(planRequest({ slug: 'ada', section: 'routines', newRoutine: true }, members, null)?.edit).toEqual({ slug: 'ada', section: 'routines', routine: 'new' });
+    expect(planRequest({ slug: 'ada', section: 'routines' }, members, null)?.edit).toBeNull();
+    expect(planRequest({ slug: 'ada', section: 'work' }, members, null)).toEqual({ view: { kind: 'work', slug: 'ada' }, edit: null });
+    expect(planRequest({ slug: 'ro', section: 'instructions' }, members, null)).toEqual({ view: { kind: 'member', slug: 'ro' }, edit: null });
+    expect(planRequest({ slug: 'ada' }, members, null)).toEqual({ view: { kind: 'member', slug: 'ada' }, edit: null });
+  });
+  it('a bare open lands on the kept draft, else the first project member, else empty', () => {
+    expect(planRequest({}, members, entry({ target: { slug: 'glob', section: 'soul' } }))?.view).toEqual({ kind: 'member', slug: 'glob' });
+    expect(landingView(members, entry({ target: { slug: 'new', section: 'new' }, draft: { scope: 'global' } }))).toEqual({ kind: 'new', global: true });
+    expect(landingView([wm('glob', { global: true }), wm('ada')], null)).toEqual({ kind: 'member', slug: 'ada' });
+    expect(landingView([wm('glob', { global: true })], null)).toEqual({ kind: 'member', slug: 'glob' });
+    expect(landingView([], null)).toEqual({ kind: 'empty' });
+  });
+  it('the request detail keeps section, routine and newRoutine only in their allowed shapes (C1)', () => {
+    expect(readManageMembersDetail({ slug: 'ada', section: 'routines', routine: 'daily-x' })).toEqual({ slug: 'ada', section: 'routines', routine: 'daily-x' });
+    expect(readManageMembersDetail({ slug: 'ada', section: 'routines', routine: '../x', newRoutine: true })).toEqual({ slug: 'ada', section: 'routines', newRoutine: true });
+    expect(readManageMembersDetail({ slug: 'ada', section: 'model', routine: 'daily' })).toEqual({ slug: 'ada', section: 'model' });
+    expect(readManageMembersDetail({ slug: 'ada', section: 'evil' })).toEqual({ slug: 'ada' });
+    expect(readManageMembersDetail({ slug: 'ada', task: 'x' })).toEqual({ slug: 'ada' });
+  });
+});
+
+describe('the edit gate and the leave guard (Decision 5)', () => {
+  it('free starts, same resumes, a kept typed draft asks, an untouched one gives way', () => {
+    expect(startStep('free', null)).toEqual({ do: 'start' });
+    expect(startStep('same', entry())).toEqual({ do: 'resume' });
+    expect(startStep('kept', entry())).toEqual({ do: 'ask', kept: { slug: 'ada', section: 'instructions' } });
+    expect(startStep('kept', entry({ draft: { prompt: 'old ' } }))).toEqual({ do: 'start' });
+  });
+  it('dirty means a trimmed field differs, a new key, or When touched', () => {
+    expect(draftDirty(null)).toBe(false);
+    expect(draftDirty(entry({ draft: { prompt: ' old' } }))).toBe(false);
+    expect(draftDirty(entry({ draft: { prompt: 'old', extra: true } }))).toBe(true);
+    expect(draftDirty(entry({ draft: { prompt: 'old' }, whenTouched: true }))).toBe(true);
+  });
+  it('a move asks only while a typed draft is kept, and never for staying on its own form', () => {
+    const kept = entry();
+    expect(leaveAsks(null, { kind: 'global' }, null)).toBe(false);
+    expect(leaveAsks(kept, { kind: 'member', slug: 'bob' }, null)).toBe(true);
+    expect(leaveAsks(kept, { kind: 'member', slug: 'ada' }, { slug: 'ada', section: 'instructions' })).toBe(false);
+    expect(leaveAsks(kept, { kind: 'member', slug: 'ada' }, { slug: 'ada', section: 'soul' })).toBe(true);
+    expect(leaveAsks(entry({ draft: { prompt: 'old' } }), { kind: 'org' }, null)).toBe(false);
+  });
+  it('the Unsaved mark sits on the kept member, never on the new-member draft', () => {
+    expect(unsavedSlug(entry())).toBe('ada');
+    expect(unsavedSlug(entry({ target: { slug: 'new', section: 'new' } }))).toBeNull();
+    expect(unsavedSlug(entry({ draft: { prompt: 'old' } }))).toBeNull();
+  });
+});
+
+describe('Save patches only its section, and sees a change made meanwhile', () => {
+  it('sectionFields keeps the section\'s string and switch fields only', () => {
+    const form = { title: 'Ada', prompt: 'p', soul: 's', tool: 'claude', model: 'opus', effort: 'high', account: '', autonomy: 'ask', whiteboard: 'b', boardOnly: true, extra: 'x', n: 3 };
+    expect(sectionFields('instructions', form)).toEqual({ prompt: 'p' });
+    expect(sectionFields('model', form)).toEqual({ tool: 'claude', model: 'opus', effort: 'high', account: '', autonomy: 'ask' });
+    expect(sectionFields('permissions', form)).toEqual({ whiteboard: 'b', boardOnly: true });
+    expect(sectionFields('head', { title: 7 })).toEqual({});
+  });
+  it('changedSince compares the kept original with the fresh read, trimmed', () => {
+    expect(changedSince({ prompt: 'a' }, { prompt: ' a ' })).toBe(false);
+    expect(changedSince({ prompt: 'a' }, { prompt: 'b' })).toBe(true);
+    expect(changedSince({ boardOnly: false }, { boardOnly: true })).toBe(true);
+    expect(changedSince({}, { prompt: 'b' })).toBe(false);
+  });
+});
+
+describe('the delete dialog (Decision 8)', () => {
+  const plan = (o: Partial<DeletePlan> = {}): DeletePlan => ({ slug: 'ada', title: 'Ada', global: false, routines: [], blockers: [], ...o });
+  it('a blocker is the only line, with no confirm', () => {
+    const ro = deleteLines(plan({ blockers: ['read_only'] }), t);
+    expect(ro.blocker).toBe('aiteam.window.delete.blockedReadOnly');
+    expect(ro.confirm).toBe('');
+    expect(ro.goes).toEqual([]);
+    expect(deleteLines(plan({ blockers: ['working'] }), t).blocker).toBe('aiteam.window.delete.blockedWorking');
+  });
+  it('names the routines that go; a global member names their projects and every project', () => {
+    const fill = (k: string) => (k === 'aiteam.window.delete.goesRoutines' ? '{n}: {names}' : k === 'aiteam.window.delete.title' ? 'Delete {name}?' : k);
+    const local = deleteLines(plan({ routines: [{ project: 'acme', slug: 'd', title: 'Daily' }] }), fill);
+    expect(local.title).toBe('Delete Ada?');
+    expect(local.goes).toEqual(['aiteam.window.delete.goesSelf', '1: Daily', 'aiteam.window.delete.goesApprovals']);
+    expect(local.blocker).toBeNull();
+    expect(local.stays).toEqual(['aiteam.window.delete.stays']);
+    const glob = deleteLines(plan({ global: true, routines: [{ project: 'acme', slug: 'd', title: 'Daily' }, { project: 'tilki', slug: 'w', title: '$& Weekly' }] }), fill);
+    expect(glob.goes[1]).toBe('2: Daily (acme), $& Weekly (tilki)');
+    expect(glob.goes.at(-1)).toBe('aiteam.window.delete.goesEveryProject');
+  });
+  it('after a delete the next member is selected, else the one before, else none', () => {
+    const g = [{ slug: 'a' }, { slug: 'b' }, { slug: 'c' }];
+    expect(nextAfterDelete(g, 'b')).toBe('c');
+    expect(nextAfterDelete(g, 'c')).toBe('b');
+    expect(nextAfterDelete([{ slug: 'a' }], 'a')).toBeNull();
+    expect(nextAfterDelete(g, 'zz')).toBe('a');
+  });
+});
+
+describe('the closer and Esc (C10, Decision 5a)', () => {
+  it('a landing drawer intent closes the window; a rename, close or move of a chat does not', () => {
+    expect(intentCloses(null)).toBe(false);
+    for (const kind of ['rename-window', 'close-window', 'move-window', 'close-chat']) expect(intentCloses({ kind } as unknown as DrawerIntent)).toBe(false);
+    expect(intentCloses({ kind: 'open-session' } as unknown as DrawerIntent)).toBe(true);
+  });
+  it('placeKey changes with the page, the chat and the item', () => {
+    const a = placeKey({ page: 'tasks', chatOpen: false, item: null });
+    expect(a).toBe('tasks|0|');
+    expect(placeKey({ page: 'tasks', chatOpen: true, item: null })).not.toBe(a);
+    expect(placeKey({ page: 'tasks', chatOpen: false, item: 'x' })).not.toBe(a);
+  });
+  it('Esc inside a picker, a menu, an expanded trigger or an own-Esc field is that layer\'s', () => {
+    const none = { inPopover: false, expandedTrigger: false, ownEscField: false, defaultPrevented: false };
+    expect(escBelongsToLayer(none)).toBe(false);
+    for (const k of Object.keys(none) as (keyof typeof none)[]) expect(escBelongsToLayer({ ...none, [k]: true })).toBe(true);
+  });
+  it('the kept line says how long ago', () => {
+    const w = (k: string) => k;
+    expect(agoWords(0, 30_000, w)).toBe('aiteam.window.ago.now');
+    expect(agoWords(0, 5 * 60_000, (k) => (k.endsWith('min') ? '{n} min' : k))).toBe('5 min');
+    expect(agoWords(0, 3 * 3600_000, (k) => (k.endsWith('hour') ? '{n} h' : k))).toBe('3 h');
+    expect(agoWords(0, 2 * 86400_000, (k) => (k.endsWith('day') ? '{n} d' : k))).toBe('2 d');
+  });
+});
+
+describe('the new-member draft (Decision 13)', () => {
+  it('starts blank with Works in and the board preset', () => {
+    expect(newSeed(false)).toEqual({ title: '', role: '', prompt: '', scope: 'project', start: 'blank', whiteboard: '' });
+    expect(newSeed(true, 'growth')).toMatchObject({ scope: 'global', whiteboard: 'growth' });
+  });
+  it('the role is the first line of the stored description', () => {
+    expect(newPrompt(' Writer ', ' Write ads. ')).toBe('Writer\n\nWrite ads.');
+    expect(newPrompt('Writer', '')).toBe('Writer');
+    expect(newPrompt('', 'Only this')).toBe('Only this');
+  });
+});
