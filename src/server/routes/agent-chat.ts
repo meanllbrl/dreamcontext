@@ -6735,6 +6735,7 @@ export function startChatSession(
 // existing importer — including this file's own handlers and
 // `tests/unit/agent-chat-history.test.ts` — keeps its import path.
 import { parseTranscriptHistory, type ChatHistoryItem } from '../../lib/transcript-history.js';
+import { readHandoffLog } from '../../lib/usage-records.js';
 import { titleFromOwnerMessage } from '../../lib/chat-tab-title-nudge.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
 import { phoneReadsAsRun, phoneRunItems } from '../../lib/automations/run-chat.js';
@@ -6813,6 +6814,15 @@ export async function handleAgentChatHistory(
     sendJson(res, 200, { ...history, items: shown(history.items) });
     return;
   }
+  // `earlier=<ms>` (ajanda-baglar): the conversations this one took over by a handoff, back to the
+  // one that holds that time, oldest first; never this one. An agenda line's messages outlive the
+  // handoff that opened a fresh conversation, so its filter reads them there. A Claude chain only.
+  if (url.searchParams.has('earlier')) {
+    const since = Number(url.searchParams.get('earlier'));
+    if (!contextRoot || tool === 'codex' || bridgeSub || !Number.isFinite(since) || since <= 0) { sendJson(res, 200, { items: [] }); return; }
+    sendJson(res, 200, { items: shown(await earlierHistory(contextRoot, liveId || id, since)) });
+    return;
+  }
   const path = tool === 'codex' ? null : findFirstTranscriptPath([liveId, id]);
   // A bridge sub-agent with no step log yet: nothing to show, never the parent thread's history.
   if (!path && bridgeSub) { sendJson(res, 200, { items: [] }); return; }
@@ -6843,6 +6853,33 @@ export async function handleAgentChatHistory(
   // An app's conversation says so with its history: an image in it must not paint before the
   // socket's `app_chat` arrives, or when no socket ever opens.
   sendJson(res, 200, { items: shown(parseTranscriptHistory(raw)), ...(lookupAppChat(id).kind === 'none' ? {} : { appChat: true }) });
+}
+
+/**
+ * The conversations `tip` took over by handoffs (this vault's handoff log: `toSession` back to
+ * `fromSession`), walked back until one began at or before `since`, their items oldest first.
+ * Each step is a handoff of THIS vault, so only its own conversations are read; a loop in the log
+ * or a transcript that is gone ends the walk (nothing older can be placed).
+ */
+export async function earlierHistory(contextRoot: string, tip: string, since: number): Promise<ChatHistoryItem[]> {
+  const back = new Map<string, string>();
+  for (const h of readHandoffLog(contextRoot)) {
+    if (typeof h.toSession === 'string' && typeof h.fromSession === 'string' && h.toSession !== h.fromSession) back.set(h.toSession, h.fromSession);
+  }
+  const chunks: ChatHistoryItem[][] = [];
+  const seen = new Set<string>([tip]);
+  for (let cur = back.get(tip); cur && !seen.has(cur); cur = back.get(cur)) {
+    seen.add(cur);
+    const id = sanitizeUuid(cur);
+    const p = id ? findFirstTranscriptPath([id]) : null;
+    if (!p) break;
+    let items: ChatHistoryItem[];
+    try { items = parseTranscriptHistory(await readTranscript(p)); } catch { break; }
+    chunks.unshift(items);
+    const first = items.find((i) => typeof i.at === 'number')?.at;
+    if (first !== undefined && first <= since) break;
+  }
+  return chunks.flat();
 }
 
 /** A transcript's text. */

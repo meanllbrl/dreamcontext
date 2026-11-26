@@ -312,3 +312,52 @@ describe('handleAgentChatHistory — subagent param (sidechain transcript)', () 
     expect(body().items).toEqual([{ kind: 'user', text: 'hi' }]);
   });
 });
+
+describe('earlier=<ms>: the conversations a handoff chain took over (ajanda-baglar)', () => {
+  const HOME0 = process.env.HOME;
+  let home = '';
+  let ctx = '';
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+  const C = '33333333-3333-4333-8333-333333333333';
+  const line = (uuid: string, text: string, iso: string) => ({ type: 'user', uuid, timestamp: iso, message: { role: 'user', content: text } });
+  beforeEach(() => {
+    home = join(tmpdir(), `chat-earlier-${process.pid}-${Date.now()}`);
+    const proj = join(home, '.claude', 'projects', '-x');
+    mkdirSync(proj, { recursive: true });
+    writeFileSync(join(proj, `${A}.jsonl`), jsonl([line('a1', 'first conversation', '2026-11-26T01:00:00.000Z')]));
+    writeFileSync(join(proj, `${B}.jsonl`), jsonl([line('b1', 'second conversation', '2026-11-26T08:00:00.000Z')]));
+    writeFileSync(join(proj, `${C}.jsonl`), jsonl([line('c1', 'third conversation', '2026-11-26T15:00:00.000Z')]));
+    ctx = join(home, 'vault', '_dream_context');
+    mkdirSync(join(ctx, 'state'), { recursive: true });
+    writeFileSync(join(ctx, 'state', '.handoff-log.jsonl'), [
+      { fromSession: A, toSession: B, at: 'x', consumedAt: 'x', title: '', contextTokens: null },
+      { fromSession: B, toSession: C, at: 'x', consumedAt: 'x', title: '', contextTokens: null },
+      { fromSession: C, toSession: C, at: 'x', consumedAt: 'x', title: '', contextTokens: null },
+    ].map((l) => JSON.stringify(l)).join('\n') + '\n');
+    process.env.HOME = home;
+    process.env.DREAMCONTEXT_DESKTOP = '1';
+  });
+  afterEach(() => { process.env.HOME = HOME0; delete process.env.DREAMCONTEXT_DESKTOP; rmSync(home, { recursive: true, force: true }); });
+
+  async function get(q: string): Promise<{ items: Array<{ text?: string }> }> {
+    let body = '';
+    const res = { writeHead: () => res, setHeader: () => undefined, end: (b?: string) => { body = b ?? ''; } } as unknown as ServerResponse;
+    const req = { url: `/api/agent/chat-history?${q}`, headers: { host: '127.0.0.1' }, socket: { remoteAddress: '127.0.0.1' } } as unknown as IncomingMessage;
+    await handleAgentChatHistory(req, res, {}, ctx);
+    return JSON.parse(body || '{}');
+  }
+
+  it('walks back only as far as the time asked for, oldest first, never the conversation itself', async () => {
+    const one = await get(`claudeId=${C}&earlier=${Date.parse('2026-11-26T09:00:00.000Z')}`);
+    expect(one.items.map((i) => i.text)).toEqual(['second conversation']);
+    const two = await get(`claudeId=${C}&earlier=${Date.parse('2026-11-26T02:00:00.000Z')}`);
+    expect(two.items.map((i) => i.text)).toEqual(['first conversation', 'second conversation']);
+    // The start of the chain: nothing earlier.
+    expect((await get(`claudeId=${A}&earlier=1`)).items).toEqual([]);
+    // Without earlier=, the conversation itself as before.
+    expect((await get(`claudeId=${C}`)).items.map((i) => i.text)).toEqual(['third conversation']);
+    // A malformed time reads nothing.
+    expect((await get(`claudeId=${C}&earlier=abc`)).items).toEqual([]);
+  });
+});

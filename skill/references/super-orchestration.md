@@ -201,6 +201,9 @@ draws each line's day itself, and every earlier day stays browsable: never write
 "today" into a line. The owner adds his own lines (`author: owner`): no automatic rule moves,
 folds, twin-removes or clears them (`note clear` empties only yours); change one's status only when
 it helps him and never drop one. A line he set by hand (`by: owner`) no longer follows its job.
+A line ties to his messages only by name: `--origin <ref>`, its job (`--for`, or the line
+`delegate` opens by itself for a job of his), `note link`; never the message you happen to be
+answering. A wrong tie comes off with `super note unlink <id> <ref>…`.
 What he does by hand (a status, a Done, a line added or removed, a task made or moved) is never
 sent at once: it rides his next message as one fenced `<super-owner-marks>` block. Those changes
 stand: never redo or undo them; mention one only when it changes what you do.

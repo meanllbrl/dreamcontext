@@ -195,3 +195,22 @@ export function lineThread(
     empty: out.size === 0 && !known.some(card),
   };
 }
+
+/**
+ * ajanda-baglar: the time to read earlier conversations back to, when a pair of `key` names a
+ * message this conversation does not hold (it was said before a handoff opened a fresh one), else
+ * null. The oldest such pair's time, a clock's skew earlier; a pair linked late reads one
+ * conversation back (the walk stops at the first that began before it).
+ */
+export function earlierNeeded(entries: readonly ChatItem[], key: Pick<ThreadKey, 'refs'>): number | null {
+  if (!key.refs.length) return null;
+  const held = new Set<string>();
+  for (const e of entries) {
+    if (!isOwnerMessage(e)) continue;
+    held.add(ownerRefOf(e));
+    for (const r of ownerPartRefsOf(e)) held.add(r);
+  }
+  const missing = key.refs.filter((p) => !held.has(p.ref));
+  if (!missing.length) return null;
+  return Math.max(1, Math.min(...missing.map((p) => p.at)) - CLOCK_SKEW_MS);
+}

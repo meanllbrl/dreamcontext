@@ -607,6 +607,10 @@ export interface ChatSession {
   dismissBranchNotice: () => void;
   /** Take down the handoff card once it has finished. */
   dismissHandoff: () => void;
+  /** The conversations this one took over by handoffs, back to the one holding `since` (epoch
+   *  ms), as chat items, oldest first; never this one's own. An agenda line's filter reads them
+   *  when its messages predate this conversation (ajanda-baglar). Empty when there are none. */
+  loadEarlier?: (since: number) => Promise<ChatItem[]>;
   /** Take down the account-switch notice. Dismissable for the same reason the branch notice
    *  is: it reports a one-time event, and once read it is history. */
   dismissAccountSwitch: () => void;
@@ -1536,6 +1540,7 @@ export function createChatSession(
     rewind,
     retry,
     alwaysAllow,
+    loadEarlier,
     clearAttention,
     setAgentsWorking,
     setFocusTarget: (el) => { focusTarget = el; },
@@ -3460,6 +3465,14 @@ export function createChatSession(
       // Set before the items enter the model: an image must not paint ahead of the socket's word.
       if (r?.appChat) session.appChat = true;
       return Array.isArray(r?.items) ? r.items : [];
+    } catch { return []; }
+  }
+
+  async function loadEarlier(since: number): Promise<ChatItem[]> {
+    if (!Number.isFinite(since) || since <= 0) return [];
+    try {
+      const r = await api.get<{ items: HistoryEntry[] }>(`/agent/chat-history?claudeId=${encodeURIComponent(claudeId)}${chatToolParam(claudeId)}&earlier=${Math.floor(since)}`);
+      return (Array.isArray(r?.items) ? r.items : []).map(toChatItem).filter((x): x is ChatItem => !!x);
     } catch { return []; }
   }
 

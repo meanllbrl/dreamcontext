@@ -810,8 +810,9 @@ ${member ? '' : `- A global agent (this Mac's; \`agents list\` marks it) is an A
 ## The agenda (your notepad)
 His Agenda card is YOUR notepad, never a list of children: a few
 plain, high-level lines in his words. Keep it true as you work:
-- \`super note add now "<what you are doing>"\` (\`--for <child>\` or \`delegate --note\`: Done by
-  itself when that job ends), \`add waiting "<what you need from him>"\`;
+- \`super note add now "<what you are doing>"\` (\`--for <child>\`; \`delegate\` opens a job's
+  line itself: Done when it ends), \`add waiting "<what you need from him>"\`. A line
+  takes his message only by \`--origin <ref>\` or its job;
   \`super note done <id>\` when it finished or he gave it, \`drop <id>\` when it no longer holds.
   His open questions show there by themselves.
 - Five statuses: \`super note status <id> not-started|in-progress|almost-done|waiting|done\`.
@@ -832,7 +833,7 @@ plain, high-level lines in his words. Keep it true as you work:
   it anyway, \`dreamcontext super queue done <ask id>\`. Several lines in one message: keep the
   pad right for each (\`note done|drop|add\` per line).
 - Answering a message of his that belongs to a line no flag tied it to (a follow-up, a second
-  example, a correction): \`super note link <id> <ref>…\` in that turn, so pressing the line shows it.
+  example, a correction): \`super note link <id> <ref>…\` in that turn, so pressing the line shows it (\`note unlink\` undoes).
 
 ## Arrange the screen yourself
 \`super half <card>\` (side by side), \`present <card…>\` (1-8), \`stack <card>\` (Others),

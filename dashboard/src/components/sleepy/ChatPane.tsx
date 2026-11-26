@@ -106,7 +106,7 @@ import { answerRowAfter, followStep, ownAnchorIndex, shouldWrite } from './super
 import { SuperQuestionLine } from './super/SuperQuestionLine';
 import { afterDraw, clearThreadFilter, lastClearOf, setThreadAnchor, setThreadHider, useThreadFilter, type ThreadAnchor } from './super/superThreadFilter';
 import { requestRowDetail } from './super/agendaRowDetail';
-import { lineThread, type ThreadCard } from './super/lineThread';
+import { earlierNeeded, lineThread, type ThreadCard } from './super/lineThread';
 import { SuperThreadChip, SuperThreadEmpty } from './super/SuperThreadChip';
 import { anchorIndex, findAnchorRow, readThreadAnchor } from './super/threadAnchor';
 import { landingFor, SUPER_QUESTION_EVENT, type SuperQuestionDetail, type UnreadUnit } from './super/superUnread';
@@ -1281,17 +1281,32 @@ export function ChatPane({
     for (const q of [...(superQuestionView?.open ?? []), ...(superQuestionView?.cards ?? []), ...(superQuestionView?.members ?? [])]) if (q.sessionId) m.set(q.id, q.sessionId);
     return m;
   }, [superQuestionView]);
+  // ajanda-baglar: a line whose messages were said before a handoff opened this conversation reads
+  // the earlier ones of its chain (`loadEarlier`), only while that filter is on; the full chat
+  // never draws them.
+  const earlierSince = useMemo(() => (threadFilter ? earlierNeeded(questEntries, threadFilter.key) : null), [threadFilter, questEntries]);
+  const [earlier, setEarlier] = useState<{ sid: string; since: number; items: ChatItem[] } | null>(null);
+  useEffect(() => {
+    if (!threadSid || earlierSince === null || !session.loadEarlier) return undefined;
+    if (earlier && earlier.sid === threadSid && earlier.since <= earlierSince) return undefined;
+    let live = true;
+    void session.loadEarlier(earlierSince).then((items) => { if (live) setEarlier({ sid: threadSid, since: earlierSince, items }); });
+    return () => { live = false; };
+  }, [threadSid, earlierSince, session, earlier]);
+  const earlierItems = useMemo(() => (threadFilter && earlier && earlier.sid === threadSid && earlier.items.length ? earlier.items : null), [threadFilter, earlier, threadSid]);
+  const threadEntries = useMemo(() => (earlierItems ? [...earlierItems, ...questEntries] : questEntries), [earlierItems, questEntries]);
+  const threadGroups = useMemo(() => (earlierItems ? replyGroups(threadEntries) : replyMap), [earlierItems, threadEntries, replyMap]);
   const thread = useMemo(() => (threadFilter
-    ? lineThread(questEntries, threadFilter.key, threadAsks, threadSid, {
+    ? lineThread(threadEntries, threadFilter.key, threadAsks, threadSid, {
       cards: [...(superQuestionView?.open ?? []), ...(superQuestionView?.cards ?? [])].map((q) => ({ item: q.id, sessionId: q.sessionId })),
-      ...(replyMap ? { groups: replyMap } : {}),
+      ...(threadGroups ? { groups: threadGroups } : {}),
     })
-    : null), [threadFilter, questEntries, threadAsks, threadSid, superQuestionView, replyMap]);
+    : null), [threadFilter, threadEntries, threadAsks, threadSid, superQuestionView, threadGroups]);
   /** Whether a card is drawn: always, unless a filter is on and the card is not in its thread. */
   const threadShows = useCallback((c: ThreadCard) => !thread || thread.card({ ...c, sessionId: c.sessionId ?? queueSessionOf.get(c.item) }), [thread, queueSessionOf]);
   /** For the question line: an open question whose card the filter hides counts as away. */
   const threadHidesCard = useMemo(() => (thread ? (item: string) => !threadShows({ item }) : null), [thread, threadShows]);
-  const viewHistory = useMemo(() => (thread ? conv.history.filter((it) => thread.entries.has(it.id)) : conv.history), [thread, conv.history]);
+  const viewHistory = useMemo(() => (thread ? [...(earlierItems ?? []), ...conv.history].filter((it) => thread.entries.has(it.id)) : conv.history), [thread, earlierItems, conv.history]);
   const viewItems = useMemo(() => (thread ? conv.items.filter((it) => thread.entries.has(it.id)) : conv.items), [thread, conv.items]);
   // The card doors (showQuestionCard, showOwnerSlot, showMemberCard) ask this before giving up.
   useEffect(() => {
@@ -2997,6 +3012,8 @@ export function ChatPane({
     && !turnHasVisibleProgress(conv.items, conv.pending.length, !superView);
   const isEmpty = !working
     && conv.history.length === 0 && conv.items.length === 0 && conv.pending.length === 0
+    // A line's filter showing what was said before a handoff is not an empty chat (ajanda-baglar).
+    && viewHistory.length === 0
     && (!feed || (feedLen === 0 && inlineFeed.length === 0 && !feed.loading && !feed.failed));
 
   // ── The feed segment: an agent's past sessions above this conversation (chatFeed.ts) ──

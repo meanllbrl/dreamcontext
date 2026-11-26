@@ -1800,6 +1800,23 @@ function jobOrigin(c: SuperCaller, b: Record<string, unknown>): { ref?: string; 
   return ownersTurn(c) && c.state.session ? { ref: superOwnerMsgRef(c.state.session) } : {};
 }
 
+/** The owner message an agenda line (`note add`) is about: `--origin <ref>` when given, else the
+ *  message the line's job (`--for`) answers, else none. Never the turn's message by itself: the
+ *  Super adds lines while answering other things (ajanda-baglar). */
+function noteOrigin(c: SuperCaller, b: Record<string, unknown>, forChild: string | undefined): { pair?: PadRef; error?: string } {
+  if (b.origin !== undefined && b.origin !== null && b.origin !== '') {
+    const o = jobOrigin(c, b);
+    return o.error ? { error: o.error } : { pair: ownerPair(c, o.ref) };
+  }
+  if (forChild === undefined) return {};
+  const ch = c.state.children[forChild];
+  const ref = ch?.origin ?? ch?.context?.origin?.ref;
+  if (!ref || !MSG_REF_RE.test(ref)) return {};
+  // The job's accepted message carries when it arrived (C11): the filter then finds it exactly.
+  const at = ch?.context?.origin?.ref === ref ? ch.context.origin.at : undefined;
+  return { pair: typeof at === 'number' && Number.isFinite(at) ? { ref, at } : ownerPair(c, ref) };
+}
+
 /** ajanda-filtre C1: the owner message `ref` as an agenda line links it: the ref plus when it
  *  ARRIVED. His current turn's message carries its arrival (inbox.ts `superOwnerMsgAt`); a
  *  `--origin` (or `note link`) outside his turn takes the open debt's time for that message,
@@ -2616,10 +2633,15 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       return;
     }
     // `--note "<line>"`: its Now line on the agenda, linked to the child it starts (pad.ts).
-    const note = b.note === undefined ? undefined : cleanPadText(b.note);
+    let note = b.note === undefined ? undefined : cleanPadText(b.note);
     if (note === '') { refuse(res, 400, 'invalid_args', '--note is one line of text'); return; }
     const origin = jobOrigin(c, b);
     if (origin.error) { refuse(res, 400, 'invalid_args', origin.error); return; }
+    // ajanda-baglar: a job that answers his message always gets its agenda line (its title when
+    // no --note), so his later messages about it have a line to tie to; nothing hangs on a flag
+    // the Super must remember (field 2026-11-26: two jobs after a handoff had none). A successor
+    // takes its predecessor's lines; a sleep job is the Super's own.
+    if (note === undefined && origin.ref && succeeds === undefined && !job.sleep) note = cleanPadText(job.title) || undefined;
     // `--outward "<step>"`: the push, PR or deploy HIS message named (owner, 2026-11-12). Checked
     // here; else the grant the job already carries: its pool row's, or the child it succeeds.
     const named = outwardGrant(c, b, origin.ref);
@@ -3393,9 +3415,13 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const over = padJobOver(c.state, forChild);
       if (over) { refuse(res, 409, 'job_over', `that job is ${over}; a line about work that goes on: \`super note add now "<line>"\` without --for`); return; }
     }
-    const origin = jobOrigin(c, b);
+    // ajanda-baglar (owner 2026-11-26, "maddelere tıkladığımda asla düzgün filtre olmuyor"): a line
+    // links ONLY the message it is about, never the turn's message by default. A line added while
+    // answering an unrelated message took that message (yz1zil on n1475/n1476), so pressing it
+    // showed the wrong talk. Named by `--origin`, else the job's own message (`--for`), else none.
+    const origin = noteOrigin(c, b, forChild);
     if (origin.error) { refuse(res, 400, 'invalid_args', origin.error); return; }
-    const added = await addPadNote(c.who.contextRoot, section as PadSection, text, forChild, c.superId, ownerPair(c, origin.ref));
+    const added = await addPadNote(c.who.contextRoot, section as PadSection, text, forChild, c.superId, origin.pair);
     if (added === 'full') { refuse(res, 409, 'pad_full', `the agenda holds ${MAX_PAD} notes: \`super note done|drop <id>\` or \`super note clear\` first`); return; }
     ok(res, { note: added });
   },
@@ -3418,6 +3444,35 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     });
     if (!note) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
     ok(res, { note });
+  },
+
+  'note-unlink': async (c, b, res) => {
+    // ajanda-baglar: a wrong tie (his message on a line it is not about, by a slip or an older
+    // build's turn default) is taken off, so pressing the line no longer shows it. Every pair of
+    // each named ref goes; refs the line does not hold are reported, never an error.
+    const id = str(b.id);
+    const refs = Array.isArray(b.refs) ? b.refs : [];
+    if (!refs.length || !refs.every((r) => typeof r === 'string' && MSG_REF_RE.test(r))) {
+      refuse(res, 400, 'invalid_args', 'name his messages by ref: six characters each, from their <owner-msg ref="…">');
+      return;
+    }
+    if (!id || !(c.state.pad ?? []).some((p) => p.id === id)) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
+    const drop = new Set(refs as string[]);
+    let note: SuperPadItem | null = null;
+    let missing: string[] = [];
+    await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
+      s.pad = (s.pad ?? []).map((p) => {
+        if (p.id !== id) return p;
+        const have = p.refs ?? [];
+        missing = [...drop].filter((r) => !have.some((x) => x.ref === r));
+        const kept = have.filter((x) => !drop.has(x.ref));
+        const { refs: _r, ...rest } = p;
+        note = kept.length ? { ...rest, refs: kept } : rest;
+        return note;
+      });
+    });
+    if (!note) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
+    ok(res, { note, ...(missing.length ? { notLinked: missing } : {}) });
   },
 
   'note-keep': async (c, b, res) => {
