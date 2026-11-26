@@ -195,7 +195,8 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
             <div className="live-share__lbl">{t('liveShare.can')}</div>
             <ul className="live-share__list live-share__list--yes">
               {settingsLine && <li>{t('liveShare.can.keys', { what: settingsLine })}</li>}
-              {level === 'edit' && <li>{t('liveShare.can.tasks')}</li>}
+              {level === 'edit' && !ai && <li>{t('liveShare.can.tasks')}</li>}
+              {level === 'edit' && <li>{t('liveShare.can.reads')}</li>}
             </ul>
           </>
         )}
@@ -203,8 +204,8 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
           <>
             <div className="live-share__lbl">{t('liveShare.never')}</div>
             <ul className="live-share__list live-share__list--no">
-              {/* At Kullanabilir the app's own tools add and change tasks, so tasks are not "never". With AI on the app reaches the brain wider, and the warning below says so. */}
-              {!(level === 'edit' && ai) && <li>{t(level === 'edit' ? 'liveShare.never.brain.edit' : 'liveShare.never.brain')}</li>}
+              {/* At Kullanabilir the app's own tools add and change tasks and the app may show brain data it reads, so the brain is not "never" there. With AI on the app writes wider still, and the warning below says so. */}
+              <li>{t(level === 'edit' ? 'liveShare.never.brain.edit' : 'liveShare.never.brain')}</li>
               <li>{t('liveShare.never.files')}</li>
             </ul>
           </>

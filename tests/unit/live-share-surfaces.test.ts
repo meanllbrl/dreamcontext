@@ -144,6 +144,10 @@ describe('a share form opened again keeps the owner\'s choices', () => {
     const againEdit = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: 'atlas', settingsLine: null, stopped: false, prior: { ai: true, password: false, access: 'edit' } }));
     expect(againEdit).toContain('liveShare.ai.warn');
     expect(againEdit).not.toContain('liveShare.ai.warnView');
+    // With AI on the backend may delete tasks too: no "can add and change tasks (never delete)" line.
+    expect(againEdit).not.toContain('liveShare.can.tasks');
+    expect(againEdit).toContain('liveShare.can.reads');
+    expect(againEdit).toContain('liveShare.never.brain.edit');
 
     // The open link shows its own level, changeable in place.
     rows.data = [row({ state: 'open', access: 'view' })];

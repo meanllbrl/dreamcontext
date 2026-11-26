@@ -84,7 +84,7 @@ try {
   await page.screenshot({ path: join(OUT, 'result-1.png') });
   check(can.lists.flat().some((x) => /Add and change tasks/.test(x)), 'Kullanabilir: the form says tasks can be added and changed');
   check(!can.lists.flat().some((x) => /^Your brain, tasks/.test(x)), 'Kullanabilir: the old never line naming tasks is gone');
-  check(can.lists.flat().some((x) => /other apps/.test(x)), 'Kullanabilir: the never line names other apps');
+  check(can.lists.flat().some((x) => /Other apps/.test(x)), 'Kullanabilir: the never line names other apps');
   await page.getByRole('radio', { name: /View only/ }).check({ force: true });
   await page.waitForTimeout(600);
   const view = await lines();
