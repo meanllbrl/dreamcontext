@@ -321,7 +321,8 @@ describe('sidebar rail — no AI Team row; the Ekip row under Chat (plan-r10 1d)
     const src = read(SIDEBAR_TSX);
     expect(src.match(/<SidebarTeam \/>/g)).toHaveLength(1);
     expect(src).not.toContain('kind="global"');
-    expect(read('dashboard/src/components/layout/SidebarTeam.tsx')).toContain('projectEkip(all, true)');
+    expect(read('dashboard/src/components/layout/SidebarTeam.tsx')).toContain('useProjectEkip()');
+    expect(read('dashboard/src/components/aiteam/useProjectEkip.ts')).toContain('projectEkip(all, true)');
   });
 
   it('shows Insights (page: lab) at beta, like Automations v2 (Insights v2, owner 2026-09-29)', () => {
