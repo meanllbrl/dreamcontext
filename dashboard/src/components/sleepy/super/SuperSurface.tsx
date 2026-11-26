@@ -55,7 +55,7 @@ import { deviceAspect, isWebDevice, useWebDevices } from '../../../lib/webDevice
 import { pageFitKey, pageFitOf, pageFitsVersion, subscribePageFits } from '../../../lib/pageFit';
 import { MemberAgendaTasks, MemberApprovalBand, MemberRefusalLine, MemberStageHead, type MemberStageInfo } from './MemberStage';
 import { memberPanelSlots } from './MemberPanel';
-import { memberDrafts, memberKey, useMemberDrafts } from './memberDrafts';
+import { memberKey, useHoldsPanel } from './memberDrafts';
 import { requestManageMembers } from '../../../lib/openAgents';
 import type { MemberCardRef } from '../../../lib/superTypes';
 import { TaskStrip } from './TaskStrip';
@@ -489,13 +489,13 @@ export function SuperSurface(props: SuperSurfaceProps) {
   };
   // A member's page (plan uye-ekrani-jakob): its tabs remembered by its slug (an off member has no
   // session), the panel held while he types a rating note, its own cards never a kept presentation.
-  useMemberDrafts();
   const memberDraftKey = member ? memberKey(props.vault, member.slug) : '';
+  const panelHeld = useHoldsPanel(member ? memberDraftKey : null);
   const isMemberCard = (id: string) => state.containers.find((k) => k.id === id)?.kind === 'member';
   const ptabs = usePageTabs({
     on: !!props.page,
     storeKey: member ? `dc.super.tabs:${props.vault}:m:${member.slug}` : `dc.super.tabs:${props.vault}:${superSession?.claudeId ?? 'main'}`,
-    holdToday: !!member && memberDrafts.holdsPanel(memberDraftKey),
+    holdToday: panelHeld,
     keepable: member ? (cards) => !cards.some(isMemberCard) : undefined,
     view,
     queue: state.presentQueue,

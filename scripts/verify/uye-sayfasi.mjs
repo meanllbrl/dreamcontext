@@ -24,7 +24,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -123,6 +123,24 @@ async function handOver(page, base) {
   return until(page, async () => (await page.locator('[data-testid="super-surface"]:visible').count()) > 0, 60000);
 }
 
+/** Moves the first-given time of the member's `stars` rating `days` back, on disk (the trend's "before"). */
+function ageRating(stars, days) {
+  const local = join(HOME, '.dreamcontext', 'local');
+  let moved = false;
+  for (const f of readdirSync(local, { recursive: true }).map(String).filter((x) => x.endsWith('agent-scorecards.json'))) {
+    const path = join(local, f);
+    const doc = JSON.parse(readFileSync(path, 'utf-8'));
+    const walk = (o) => {
+      if (!o || typeof o !== 'object') return;
+      if (o.stars === stars && typeof o.firstAt === 'string' && !moved) { o.firstAt = new Date(Date.now() - days * 86_400_000).toISOString(); moved = true; return; }
+      for (const v of Object.values(o)) walk(v);
+    };
+    walk(doc);
+    if (moved) { writeFileSync(path, JSON.stringify(doc, null, 2)); break; }
+  }
+  return moved;
+}
+
 const scorecard = async (page) => (await pageFetch(page, VAULT, 'GET', `/agents/${SLUG}/scorecard`)).json;
 const calm = async (page, ms = 900) => { await page.mouse.move(5, 5); await page.waitForTimeout(ms); };
 
@@ -171,6 +189,9 @@ async function desk(browser, base) {
   const runs0 = (await scorecard(page))?.runs ?? [];
   ok('setup: three finished runs of the routine', runs0.length >= 3, JSON.stringify(runs0).slice(0, 300));
   for (const [i, r] of runs0.slice(1, 3).entries()) await pageFetch(page, VAULT, 'POST', `/agents/${SLUG}/scorecard/rate`, { run: r.key, stars: i ? 5 : 4 });
+  // The 4-star rating first given three weeks ago, so the head draws its trend line ("up from 4.0").
+  ok('setup: one rating aged three weeks (the trend line has a "before")', ageRating(4, 21), 'no 4-star rating on disk');
+  ok('setup: the head\'s trend has a before', (await scorecard(page))?.trend?.before === 4, JSON.stringify((await scorecard(page))?.trend));
   ok('setup: main Super handed over', await handOver(page, base));
   await applyTheme(page, 'dark');
   await calm(page, 1200);
@@ -198,6 +219,7 @@ async function desk(browser, base) {
   ok('(2) head, Scorecard, Tasks, Routines, Instructions in that order', pos.every((p) => p >= 0) && pos.every((p, i) => !i || p > pos[i - 1]), JSON.stringify(order));
   const headText = (await head.innerText()).replace(/\s+/g, ' ');
   ok('(2) head: name, role sentence, rating, model', /Philip Ads/.test(headText) && /Runs the paid ads/.test(headText) && /4\.5/.test(headText) && (await head.getByTestId('member-panel-model').count()) === 1, headText);
+  ok('(2) head: the trend line is drawn (so its contrast is measured below)', (await head.getByTestId('sc-headline-trend').count()) === 1, headText);
   ok('(2) head carries his on/off switch', (await head.getByTestId('member-head-switch').count()) === 1);
   const absent = { day: await panel.getByTestId('super-agenda-day').count(), pastbar: await panel.getByTestId('super-agenda-pastbar').count(), filter: await panel.locator('[data-testid^="super-agenda-filter"]').count(), done: await panel.locator('[data-section="done"]').count(), add: await panel.locator('[data-testid="super-agenda-pad-add"], [data-testid="today-add"]').count() };
   ok('(2) no day nav, filter, Done today, Add to agenda', Object.values(absent).every((n) => n === 0), JSON.stringify(absent));
@@ -257,6 +279,12 @@ async function desk(browser, base) {
   ok('(8) the lesson counts under Learned', await until(page, async () => (await sec.getByTestId('sc-learned-line').count()) === 1 && /1/.test(await sec.getByTestId('sc-learned-line').innerText()), 8000), (await sec.innerText()).slice(0, 400));
   await calm(page); await sec.screenshot({ path: join(OUT, '05-lesson-learned.png') }).catch(() => {});
   await shot(page, '05b-after-rating-1440-dark');
+  const downDark = await lowContrast(page, '[data-testid="super-page-panel"]');
+  await applyTheme(page, 'light'); await calm(page, 600);
+  const downLight = await lowContrast(page, '[data-testid="super-page-panel"]');
+  await shot(page, '05c-after-rating-1440-light');
+  await applyTheme(page, 'dark');
+  ok('(12) after rating: the falling trend, the held row and Learned keep AA contrast (both themes)', (await head.locator('[data-testid="sc-headline-trend"].is-down').count()) === 1 && !downDark.length && !downLight.length, [...downDark, ...downLight].slice(0, 8).join(' | '));
 
   // (7) Instructions' Edit opens its dialog.
   await panel.getByTestId('member-instructions-edit').click();

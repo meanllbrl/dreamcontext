@@ -113,6 +113,32 @@ describe('memberDrafts: what he did in a member stays until he leaves it', () =>
     memberDrafts.setNote(p2, 'a', { text: 'y' });
     expect(memberDrafts.holdsPanel(M)).toBe(false);
   });
+  it('a note with no field on screen never holds the panel (review r1: draft-hold-outlives-its-field)', () => {
+    memberDrafts.hold(M, h('a'));
+    // Typed, then re-rated 3+ stars (or a note saved from Telegram): the field goes, the draft with it.
+    memberDrafts.setNote(M, 'a', { text: 'bütçeyi sormadan artırma', focused: true });
+    expect(memberDrafts.holdsPanel(M)).toBe(true);
+    memberDrafts.fieldGone(M, 'a', true);
+    expect(memberDrafts.holdsPanel(M)).toBe(false);
+    expect(memberDrafts.note(M, 'a').text).toBe('');
+    // Focused with no text, then the field unmounts (no blur fires): focus lets go.
+    memberDrafts.setNote(M, 'a', { focused: true });
+    memberDrafts.fieldGone(M, 'a', false);
+    expect(memberDrafts.holdsPanel(M)).toBe(false);
+    // Text kept on an unsettled unmount (a tab switch): it still holds, and leave() drops its focus only.
+    memberDrafts.setNote(M, 'a', { text: 'kısa yaz', focused: true });
+    memberDrafts.fieldGone(M, 'a', false);
+    expect(memberDrafts.note(M, 'a')).toEqual({ text: 'kısa yaz', focused: false });
+    memberDrafts.setNote(M, 'a', { focused: true });
+    memberDrafts.leave(M);
+    expect(memberDrafts.note(M, 'a')).toEqual({ text: 'kısa yaz', focused: false });
+  });
+  it('HeldRow hands its field\'s end to the store (settled = 3+ stars or a saved note; unmount drops focus)', () => {
+    const card = src('dashboard/src/components/sleepy/super/ScorecardCard.tsx');
+    expect(card).toContain('const settled = !!r && (r.stars > 2 || !!r.note);');
+    expect(card).toContain('useEffect(() => { if (!asking) memberDrafts.fieldGone(member, held.key, settled); }, [asking, settled, member, held.key]);');
+    expect(card).toContain('useEffect(() => () => memberDrafts.fieldGone(member, held.key, false), [member, held.key]);');
+  });
 });
 
 describe('where a job came from, which jobs can be rated, the role line', () => {
@@ -251,7 +277,8 @@ describe('the member page wiring', () => {
   });
   it('tabs remembered by slug; the panel held while he types; old member-card views never kept', () => {
     expect(surface).toContain('`dc.super.tabs:${props.vault}:m:${member.slug}`');
-    expect(surface).toContain('holdToday: !!member && memberDrafts.holdsPanel(memberDraftKey)');
+    expect(surface).toContain('const panelHeld = useHoldsPanel(member ? memberDraftKey : null);');
+    expect(surface).toContain('holdToday: panelHeld,');
     expect(surface).toContain('keepable: member ? (cards) => !cards.some(isMemberCard) : undefined');
     expect(tabs).toMatch(/const held = !!input\.holdToday && pickKey === null && wasActive\.current === null && view\.by !== 'owner';/);
     expect(tabs).toMatch(/if \(input\.holdToday && wasActive\.current === null\) \{\s*setPickKey\('today'\);\s*if \(shownKey\) setUnseen/);

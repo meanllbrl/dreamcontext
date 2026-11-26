@@ -1022,6 +1022,11 @@ function HeldRow({ ctx, member, held }: { ctx: Ctx; member: string; held: HeldRu
   // Lessons by the run (as RunStars): a job past the first page still shows its lesson.
   const lessons = ctx.data.card.lessons.filter((l) => l.run === held.key && (l.status === 'active' || l.status === 'held'));
   const draft = r?.draft;
+  // The note's draft lives only while its field is drawn (it holds the panel): a re-rate to 3+ stars
+  // or a note saved elsewhere drops it; a field that unmounts with focus (no blur fires) lets go of it.
+  const settled = !!r && (r.stars > 2 || !!r.note);
+  useEffect(() => { if (!asking) memberDrafts.fieldGone(member, held.key, settled); }, [asking, settled, member, held.key]);
+  useEffect(() => () => memberDrafts.fieldGone(member, held.key, false), [member, held.key]);
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (!r || !note.text.trim()) return;

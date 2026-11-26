@@ -44,6 +44,20 @@ export const memberDrafts = {
     emit();
   },
   clearNote(member: string, run: string) { if (notes.delete(noteKey(member, run))) emit(); },
+  /**
+   * A run's note field is no longer drawn: its focus goes (no blur fires on an unmount); a SETTLED
+   * run (re-rated 3+ stars, or a note saved from elsewhere) drops its draft too, so a note with no
+   * field on screen never holds the panel.
+   */
+  fieldGone(member: string, run: string, settled: boolean) {
+    const k = noteKey(member, run);
+    const n = notes.get(k);
+    if (!n) return;
+    if (settled) notes.delete(k);
+    else if (n.focused) notes.set(k, { ...n, focused: false });
+    else return;
+    emit();
+  },
   /** Is the "Rate a job" list open in this member's panel? */
   picking(member: string): boolean { return picking.has(member); },
   setPicking(member: string, on: boolean) {
@@ -63,17 +77,26 @@ export const memberDrafts = {
     }
     return false;
   },
-  /** He left the member: what he rated there is let go; a note with text keeps its row. */
+  /** He left the member: what he rated there is let go; a note with text keeps its row (never its focus). */
   leave(member: string) {
     const keep = (held.get(member) ?? []).filter((r) => !!notes.get(noteKey(member, r.key))?.text.trim());
     if (keep.length) held.set(member, keep); else held.delete(member);
     picking.delete(member);
-    for (const [k, n] of [...notes]) if (k.startsWith(`${member}:`) && !n.text.trim()) notes.delete(k);
+    for (const [k, n] of [...notes]) {
+      if (!k.startsWith(`${member}:`)) continue;
+      if (!n.text.trim()) notes.delete(k); else if (n.focused) notes.set(k, { ...n, focused: false });
+    }
     emit();
   },
   /** Tests only. */
   reset() { held.clear(); notes.clear(); picking.clear(); emit(); },
 };
+
+/** Re-render only when this member's panel hold flips (not on every keystroke of a note). */
+export function useHoldsPanel(member: string | null): boolean {
+  const get = () => (member ? memberDrafts.holdsPanel(member) : false);
+  return useSyncExternalStore(memberDrafts.subscribe, get, get);
+}
 
 /** Re-render on any change of the store. */
 export function useMemberDrafts(): number {
