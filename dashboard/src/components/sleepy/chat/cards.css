@@ -794,7 +794,45 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-surveycard-helper { color: var(--color-text-tertiary); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
 .chat-surveycard-title { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; color: var(--color-text); }
 /* A plan summary rides here as lines and "- " bullets (plan-question.ts): its line breaks stay. */
-.chat-surveycard-desc { margin: -4px 0 0; color: var(--color-text-secondary); font-size: 14px; line-height: 22px; white-space: pre-line; }
+/* The "why" as light markdown: paragraphs, real lists, bold, code. A long one folds to three
+   lines (max-height 3 x line-height) with "Show more" under it. */
+.chat-surveycard-descwrap { margin: -4px 0 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.chat-surveycard-desc { color: var(--color-text-secondary); font-size: 14px; line-height: 22px; overflow-wrap: anywhere; align-self: stretch; }
+.chat-surveycard-desc[data-folded] {
+  max-height: 66px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+.chat-surveycard-desc > * { margin: 0; }
+.chat-surveycard-desc > * + * { margin-top: 8px; }
+.chat-surveycard-desc ul, .chat-surveycard-desc ol { padding-left: 20px; }
+.chat-surveycard-desc li { margin: 2px 0; }
+.chat-surveycard-desc li > p { margin: 0; }
+.chat-surveycard-desc strong, .chat-surveycard-desc b { color: var(--color-text); font-weight: 600; }
+.chat-surveycard-desc code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  background: var(--color-bg-tertiary);
+  border-radius: var(--radius-sm);
+  padding: 0 4px;
+}
+.chat-surveycard-desc pre { white-space: pre-wrap; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; }
+.chat-surveycard-desc pre code { background: none; padding: 0; }
+.chat-surveycard-descmore {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-ink, var(--color-accent));
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.chat-surveycard-descmore:hover { text-decoration: underline; }
+.chat-surveycard-descmore:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .chat-surveycard-options { display: flex; flex-direction: column; gap: 8px; }
 /* One option: its key-cap on the left, then its words (D4). */
 .chat-surveycard-opt {

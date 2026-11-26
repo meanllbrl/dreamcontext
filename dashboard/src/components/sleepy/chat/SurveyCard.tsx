@@ -17,6 +17,7 @@ import {
 } from './surveyAnswers';
 import { markSurveyDraftSent, readSurveyDraft, surveyDraftOwner, writeSurveyDraft } from './surveyDrafts';
 import { RECONNECT_CHIP_DELAY_MS } from './reconnectChip';
+import { descriptionHtml } from './surveyDescription';
 import { recordPhoneEvent } from '../../../lib/phoneConnLog';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
 import { useI18n, useOwnerCardT } from '../../../context/I18nContext';
@@ -444,7 +445,7 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker }:
                   e.currentTarget.parentElement?.querySelector<HTMLTextAreaElement>('.chat-surveycard-fieldinput')?.focus({ preventScroll: true });
                 } : undefined}
               >{q.question}</p>
-              {q.description && <p className="chat-surveycard-desc">{q.description}</p>}
+              {q.description && <SurveyDescription text={q.description} />}
               <QuestionBody
                 q={q}
                 picks={picks}
@@ -850,6 +851,68 @@ function FreeField({ q, value, role, other, pickedLabel, onChange, row = false, 
         aria-label={(role === 'note' ? t('chat.survey.noteAria') : t('chat.survey.ownAria')).replace('{q}', q.question)}
         onChange={(e) => onChange(e.target.value)}
       />
+    </div>
+  );
+}
+
+/** A description taller than this many lines folds. */
+const FOLD_OVER_LINES = 4;
+// Folded, it shows three lines (cards.css: max-height 3 x 22px).
+
+/**
+ * The question's "why" as light markdown (paragraphs, real lists, bold, code), folded to three
+ * lines with a "Show more" when it is long (owner 2026-11-26: an unformatted wall under the
+ * question is hard to read). Measured in a layout effect so the fold lands in the frame that
+ * needs it, and again when the card's width changes.
+ */
+function SurveyDescription({ text }: { text: string }) {
+  const { t } = useI18n();
+  const html = useMemo(() => descriptionHtml(text), [text]);
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const line = parseFloat(getComputedStyle(el).lineHeight) || 22;
+      // scrollHeight is the full content height, folded or not.
+      setLong(el.scrollHeight > line * FOLD_OVER_LINES + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    let width = el.getBoundingClientRect().width;
+    const ro = new ResizeObserver(() => {
+      const w = el.getBoundingClientRect().width;
+      if (Math.abs(w - width) < 0.5) return;
+      width = w;
+      measure();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [html]);
+
+  const folded = long && !open;
+  return (
+    <div className="chat-surveycard-descwrap">
+      <div
+        ref={ref}
+        className="chat-surveycard-desc"
+        data-folded={folded ? '' : undefined}
+        // Sanitized by descriptionHtml (light markdown's tags only).
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {long && (
+        <button
+          type="button"
+          className="chat-surveycard-descmore"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? t('chat.survey.showLess') : t('chat.survey.showMore')}
+        </button>
+      )}
     </div>
   );
 }

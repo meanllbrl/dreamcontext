@@ -108,6 +108,8 @@ const clipping = (page) => page.evaluate(() => {
     // text, or while empty its placeholder).
     for (const el of card.querySelectorAll('.chat-surveycard-headline *, .chat-surveycard-page:not([inert]) *, .chat-surveycard-foot *')) {
       if (el.tagName === 'TEXTAREA' || getComputedStyle(el).display === 'inline' || !el.textContent.trim()) continue;
+      // A folded description hides its rest ON PURPOSE, behind its "Show more" (checked below).
+      if (el.closest('.chat-surveycard-desc[data-folded]')) continue;
       if (el.scrollWidth > el.clientWidth + 1) out.push(`${id}: text cut sideways in .${el.className.split(' ')[0]} (${el.scrollWidth} > ${el.clientWidth})`);
       if (getComputedStyle(el).overflowY !== 'visible' && el.scrollHeight > el.clientHeight + 1) out.push(`${id}: text cut below in .${el.className.split(' ')[0]}`);
     }
@@ -268,6 +270,43 @@ try {
     await ctx.close();
   }
 
+  // ── The description reads as light markdown and a long one folds (owner 2026-11-26).
+  for (const width of WIDTHS) for (const theme of ['dark', 'light']) {
+    const id = `desc-${width}-${theme}`;
+    const { ctx, page, errors } = await open({ host: 'super', theme, width });
+    const w = card(page, 'wall');
+    const d = await w.locator('.chat-surveycard-desc').evaluate((el) => ({
+      first: el.firstElementChild?.tagName ?? '',
+      firstText: el.firstElementChild?.textContent ?? '',
+      lis: el.querySelectorAll(':scope > ul > li').length,
+      last: el.lastElementChild?.tagName ?? '',
+      folded: el.hasAttribute('data-folded'),
+      h: el.getBoundingClientRect().height,
+      full: el.scrollHeight,
+      line: parseFloat(getComputedStyle(el).lineHeight),
+      code: !!el.querySelector('code'),
+      strong: !!el.querySelector('strong'),
+    }));
+    ok(`${id}: a sentence, then a real 6-item list, then a closing paragraph`, d.first === 'P' && d.firstText.startsWith('Sorun:') && d.lis === 6 && d.last === 'P' && d.code && d.strong, JSON.stringify(d));
+    ok(`${id}: folded to three lines`, d.folded && d.h <= d.line * 3 + 1 && d.full > d.h, JSON.stringify(d));
+    const more = w.locator('.chat-surveycard-descmore');
+    ok(`${id}: a Show more button`, (await more.count()) === 1 && (await more.innerText()).trim().length > 0);
+    // The short description of the PR card never folds.
+    const prFolded = await card(page, 'pr').locator('.chat-surveycard-desc').evaluate((el) => el.hasAttribute('data-folded'));
+    ok(`${id}: a short description is not folded`, !prFolded && (await card(page, 'pr').locator('.chat-surveycard-descmore').count()) === 0);
+    await w.scrollIntoViewIfNeeded();
+    await shot(page, `${id}-folded`);
+    await more.click();
+    await sleep(200);
+    const open2 = await w.locator('.chat-surveycard-desc').evaluate((el) => ({ folded: el.hasAttribute('data-folded'), h: el.getBoundingClientRect().height, full: el.scrollHeight }));
+    ok(`${id}: Show more opens it whole`, !open2.folded && open2.full <= open2.h + 1, JSON.stringify(open2));
+    const bad = await clipping(page);
+    ok(`C4 with the description open ${id}`, bad.length === 0, bad.join('; '));
+    await shot(page, `${id}-open`);
+    flush(id, errors);
+    await ctx.close();
+  }
+
   // ── Contrast AA, both themes, on the card's words.
   for (const theme of ['dark', 'light']) {
     const { ctx, page, errors } = await open({ host: 'super', theme, width: 1280 });
@@ -291,6 +330,7 @@ try {
         option: '[data-card-id="pr"] .chat-surveycard-opt-title', optionDesc: '[data-card-id="pr"] .chat-surveycard-opt-desc',
         key: '[data-card-id="pr"] .chat-surveycard-opt .chat-surveycard-key', keyMulti: '[data-card-id="multi"] .chat-surveycard-key.multi',
         hint: '[data-card-id="pr"] .chat-surveycard-hint', member: '[data-card-id="member"] .chat-surveycard-who',
+        showMore: '[data-card-id="wall"] .chat-surveycard-descmore', descCode: '[data-card-id="wall"] .chat-surveycard-desc code',
       };
       const out = [];
       for (const [name, s] of Object.entries(sel)) {

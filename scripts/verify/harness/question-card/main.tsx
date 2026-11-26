@@ -103,6 +103,26 @@ export const ITEMS: Record<string, PendingQuestion> = {
     title: 'Weekly brief',
     questions: [{ question: 'Send the weekly brief to Slack now or wait for Monday?', options: [{ label: 'Send now' }, { label: 'Monday' }] }],
   }),
+  // The owner's screenshot case (2026-11-26), fictional words: one "Sorun:" sentence, six "- "
+  // lines and a closing sentence. It must read as a sentence plus a real list, folded.
+  wall: q({
+    requestId: 'req-wall',
+    title: 'acme-storefront ödeme',
+    questions: [{
+      question: 'Fiyat düzeltmesini bugün birleştireyim mi?',
+      description: [
+        'Sorun: acme-storefront ödeme sayfası iki farklı fiyat gösteriyor, Kerem iki kez sordu.',
+        '- Sepet fiyatı KDV dahil',
+        '- Ödeme adımı KDV hariç',
+        '- Kupon iki kez düşülüyor',
+        '- Mobilde toplam satırı yok',
+        '- `price.ts` iki yuvarlama yapıyor',
+        '- Test yalnız TL kuruyor',
+        'Plan: tek fiyat kaynağı, **bugün** birleştirilir.',
+      ].join('\n'),
+      options: [{ label: 'Birleştir' }, { label: 'Bekle' }],
+    }],
+  }),
   // The Super's free sentence as the title (no title of its own), and labels long enough that a
   // note's placeholder naming the pick wraps at 390: nothing may be cut off.
   longtext: q({
