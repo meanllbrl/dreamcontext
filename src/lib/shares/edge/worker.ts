@@ -82,12 +82,12 @@ async function sha256Hex(s: string): Promise<string> {
 }
 
 /** K, or null (fail closed, D19): missing or shorter than 32 bytes. */
-function secretOf(env: EdgeEnv): Uint8Array | null {
+function secretOf(env: EdgeEnv): Uint8Array<ArrayBuffer> | null {
   const k = typeof env.K === 'string' ? fromHex(env.K) : null;
   return k && k.length >= 32 ? k : null;
 }
 
-async function hmacHex(k: Uint8Array, msg: string): Promise<string> {
+async function hmacHex(k: Uint8Array<ArrayBuffer>, msg: string): Promise<string> {
   const key = await crypto.subtle.importKey('raw', k, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return toHex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
 }
@@ -121,7 +121,7 @@ function cookieEntries(req: Request): Entry[] {
   });
 }
 
-async function addEntry(req: Request, k: Uint8Array, cid: string, th: string, nowS: number): Promise<string> {
+async function addEntry(req: Request, k: Uint8Array<ArrayBuffer>, cid: string, th: string, nowS: number): Promise<string> {
   const exp = nowS + COPY_COOKIE_TTL_S;
   const mac = await hmacHex(k, `${cid}|${th}|${exp}`);
   const kept = cookieEntries(req).filter((e) => e.exp > nowS && e.cid !== cid).slice(-(COPY_COOKIE_MAX_ENTRIES - 1));
