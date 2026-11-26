@@ -23,7 +23,7 @@ import { killPortable } from '../proc.js';
 import { identityKey, mutateWhiteboard, readWhiteboard } from './store.js';
 import {
   applyQuickEdit, buildAdds, expandScope, scopeTextLimit, parseQuickEditAnswer, quickEditArgs, quickEditInput, quickEditSystemPrompt,
-  quickEditUserMessage, QuickEditRefusal, readJournal, writeJournal, QUICK_MODEL,
+  quickEditUserMessage, QuickEditRefusal, type QuickThreadTurn, readJournal, writeJournal, QUICK_MODEL,
   type QuickArea, type QuickEditAnswer, type QuickJournalRecord, answerDeclines } from './quick-edit.js';
 import type { WhiteboardElement, WidgetKind } from './widgets.js';
 import { prepareQuickWidgets, QuickWidgetRefusal, type Placeable, type PreparedWidget, type WidgetRefusalWhy } from './quick-widgets.js';
@@ -81,6 +81,8 @@ export interface QuickJobRequest {
   /** Which model answers (quick-edit-tools.ts); absent = Claude Sonnet. */
   pick?: QuickPick;
   selfOrigin?: string;
+  /** A board chat's earlier turns (C1), fenced as data in the user message. */
+  thread?: QuickThreadTurn[] | null;
 }
 
 interface Job {
@@ -322,7 +324,7 @@ async function run(job: Job): Promise<void> {
     const pick: QuickPick = job.req.pick ?? { tool: 'claude', model: QUICK_MODEL };
     const onClaude = pick.tool === 'claude';
     const brain = !onClaude ? null : deps.brain ? deps.brain(job.root) : quickBrainRoot(job.root);
-    const message = quickEditUserMessage(job.req.text, input, undefined, catalog, memory || undefined, brain ?? undefined);
+    const message = quickEditUserMessage(job.req.text, input, undefined, catalog, memory || undefined, brain ?? undefined, job.req.thread ?? null);
     // Every run works in an EMPTY folder, never in the brain: under `dontAsk` the working folder is
     // readable whatever the allow rules say (quick-memory.ts `quickRunDir`).
     const runDir = onClaude ? quickRunDir(cwd) : cwd;
