@@ -1,6 +1,6 @@
 import { useI18n } from '../../../context/I18nContext';
 import { tr } from '../../../lib/assignToAgent';
-import type { AgendaEntry, RowActions } from './agendaGroups';
+import { askVerb, type AgendaEntry, type RowActions } from './agendaGroups';
 import { StatusGlyph } from './AgendaRow';
 
 /** What the detail knows of the job a line follows (plan build notes): its mode, its line, its task. */
@@ -53,7 +53,7 @@ export function AgendaDetail({ entry, actions, group, job, fmtTime, fmtDay, onCl
           <span className="agenda-detail-chip" data-status={r.status}><StatusGlyph status={r.status} />{t(`super.agenda.status.${r.status}`)}</span>
         )}
         {readOnly && <span className="agenda-detail-chip">{fmtDay(localDayOf(r.at))}</span>}
-        {entry.fromDay && <span className="agenda-detail-chip" data-kind="from">{tr(t, 'super.agenda.detail.fromDay', 'from {day}', { day: fmtDay(entry.fromDay) })}</span>}
+        {entry.fromDay && <span className="agenda-detail-chip" data-kind="from">{tr(t, open ? 'super.agenda.since' : 'super.agenda.detail.fromDay', open ? 'since {day}' : 'from {day}', { day: fmtDay(entry.fromDay) })}</span>}
         {!readOnly && job?.mode && <span className="agenda-detail-chip">{tr(t, 'super.agenda.detail.job', 'job · {mode}', { mode: job.mode })}</span>}
         {!readOnly && entry.at !== null && <span className="agenda-detail-chip">{tr(t, 'super.agenda.detail.updated', 'updated {time}', { time: fmtTime(entry.at) })}</span>}
       </div>
@@ -77,7 +77,7 @@ export function AgendaDetail({ entry, actions, group, job, fmtTime, fmtDay, onCl
       <div className="agenda-detail-actions">
         {!readOnly && job?.canOpen && onOpenChat && <button type="button" className="agenda-btn" data-primary="true" data-testid="super-agenda-open-chat" onClick={onOpenChat}>{t('super.agenda.detail.openChat')}</button>}
         {!readOnly && job?.task && onOpenTask && <button type="button" className="agenda-btn" data-testid="super-agenda-open-task" onClick={onOpenTask}>{t('super.agenda.detail.openTask')}</button>}
-        {onAsk && <button type="button" className="agenda-btn" data-testid="super-agenda-detail-ask" title={t('super.agenda.askTitle')} onClick={onAsk}>{t('super.agenda.ask')}</button>}
+        {onAsk && <button type="button" className="agenda-btn" data-testid="super-agenda-detail-ask" title={t(`super.agenda.${askVerb(entry)}Title`)} onClick={onAsk}>{t(`super.agenda.${askVerb(entry)}`)}</button>}
         {!readOnly && open && onDone && <button type="button" className="agenda-btn" data-testid="super-agenda-detail-done" onClick={onDone}>{t('super.agenda.done')}</button>}
         {actions.remove && onRemove && <button type="button" className="agenda-btn" data-tone="quiet" data-testid="super-agenda-remove" onClick={onRemove}>{t('super.agenda.detail.remove')}</button>}
       </div>

@@ -2,7 +2,8 @@
  * The agenda's pure model (task ajanda-gunluk, plan C3, C4, C8) and the render rule that no row
  * draws an action `rowActions` did not return:
  *  - groups by who acts next, every Waiting row kind kept; his open lines in Added by you; lines
- *    opened before today in "From earlier days";
+ *    an open line opened before today stays in its own group with its day (owner 26 Nov); lines
+ *    finished on an earlier day, still on the pad, in "From earlier days", last;
  *  - newest update first in each group (a job's newer state lifts its line), untimed rows below;
  *    the order holds while the pointer is over the list;
  *  - today's Done merge: route only, both, push only, each once, the push winning;
@@ -43,6 +44,8 @@ const pad: SuperPadItem[] = [
   { id: 'n5', section: 'waiting', text: 'Left from Friday', at: at(16, 0, 13), bornAt: at(16, 0, 13) },
   { id: 'n6', section: 'done', text: 'Finished today', at: at(14), bornAt: at(9) },
   { id: 'n7', section: 'done', text: 'Finished today, opened Thursday', at: at(9, 30), bornAt: at(10, 0, 12) },
+  { id: 'n8', section: 'done', text: 'Finished Friday, still on the pad', at: at(18, 0, 13), bornAt: at(9, 0, 13) },
+  { id: 'n9', section: 'now', text: 'Super running since Friday', at: at(17, 0, 13), bornAt: at(17, 0, 13) },
 ];
 const queue = [{ id: 'q1', sessionId: 'S', kind: 'ask', state: 'escalated', ownerText: 'Ship it?', createdAt: at(14, 30) }];
 const owed = [{ id: 'o1', kind: 'msg', ref: 'abc', seq: 1, at: at(8), gist: 'Your message about pricing', nudges: 2 }];
@@ -57,38 +60,57 @@ const input = (extra: Partial<Parameters<typeof G.todayGroups>[0]> = {}) => {
 const keys = (es: { key: string }[]) => es.map((e) => e.key);
 
 describe('groups by who acts next (criterion 3)', () => {
-  it('Waiting on you comes before the lines left from earlier days, then the rest as before (owner 15 Nov)', () => {
-    expect([...G.TODAY_GROUPS]).toEqual(['waiting', 'earlier', 'super', 'mine', 'done']);
+  it('From earlier days comes last, under Done (owner 26 Nov: it sat over the live work)', () => {
+    expect([...G.TODAY_GROUPS]).toEqual(['waiting', 'super', 'mine', 'done', 'earlier']);
   });
 
-  it('every row lands in its group; his open line in Added by you; an earlier day sits under Waiting on you', () => {
+  it('every row lands in its group; an open line from an earlier day keeps its group and its day', () => {
     const g = G.todayGroups(input({
       approvals: [{ key: 'agent:turing', kind: 'agent', slug: 'turing', title: 'Turing', memberTitle: 'Turing', member: 'turing', changed: false }] as never,
       taskRows: [{ id: 't1', kind: 'task-review', ref: 'task-a', agent: null, title: 'Review task a', actions: [], createdAt: new Date(at(7)).toISOString() }] as never,
       recallRows: [{ id: 'r1', kind: 'recall-index-stopped', ref: '', agent: null, title: 'Index', actions: [], createdAt: new Date(at(6)).toISOString() }] as never,
       syncRows: [{ id: 's1', kind: 'brain-sync-paused', ref: '', agent: null, title: 'Sync', actions: [], createdAt: 'not a date' }] as never,
     }));
-    expect(keys(g.earlier)).toEqual(['n:n5']);
+    // Only a line FINISHED on an earlier day is history; open ones stay where they act.
+    expect(keys(g.earlier)).toEqual(['n:n8']);
     expect(g.earlier[0].fromDay).toBe('2026-11-13');
-    expect(keys(g.super)).toEqual(['n:n1', 'n:n2']); // n1's job moved at 14:45: it is the newest
+    expect(keys(g.super)).toEqual(['n:n1', 'n:n2', 'n:n9']); // n1's job moved at 14:45: it is the newest
+    expect(g.super.find((e) => e.key === 'n:n9')?.fromDay).toBe('2026-11-13');
+    expect(g.super.find((e) => e.key === 'n:n1')?.fromDay).toBeUndefined();
+    expect(g.waiting.find((e) => e.key === 'n:n5')?.fromDay).toBe('2026-11-13');
     expect(keys(g.mine)).toEqual(['n:n4']);
     expect(keys(g.done)).toEqual(['n:n6', 'n:n7']);
     expect(g.done[1].fromDay).toBe('2026-11-12');
     // Waiting: question 14:30, Super's waiting line 12:00, owed 08:00, task 07:00, recall 06:00, then the untimed rows.
-    expect(keys(g.waiting)).toEqual(['q:q1', 'n:n3', 'o:o1', 't1', 'r1', 'agent:turing', 's1']);
-    expect(g.waiting.map((e) => e.kind)).toEqual(['question', 'line', 'owed', 'task', 'recall', 'approval', 'sync']);
+    expect(keys(g.waiting)).toEqual(['q:q1', 'n:n3', 'o:o1', 't1', 'r1', 'n:n5', 'agent:turing', 's1']);
+    expect(g.waiting.map((e) => e.kind)).toEqual(['question', 'line', 'owed', 'task', 'recall', 'line', 'approval', 'sync']);
   });
 
   it('a status change (stage only included) moves a line up', () => {
     const moved = pad.map((p) => (p.id === 'n2' ? { ...p, stage: undefined, at: at(14, 50) } : p));
     const state = { queue, pad: moved, owed } as never;
     const g = G.todayGroups({ notepad: superNotepad(state, look, NOW), unanswered: [], pad: moved, children: children as never, now: NOW });
-    expect(keys(g.super)).toEqual(['n:n2', 'n:n1']);
+    expect(keys(g.super)).toEqual(['n:n2', 'n:n1', 'n:n9']);
   });
 
-  it('progress counts the view and the leftovers; questions count in Y', () => {
+  it('progress counts today and the open leftovers, not what an earlier day finished; questions count in Y', () => {
     const p = G.agendaProgress(G.todayGroups(input()));
-    expect(p).toEqual({ done: 2, total: 9, working: 2, waiting: 3 });
+    expect(p).toEqual({ done: 2, total: 10, working: 3, waiting: 4 });
+  });
+
+  it('no filter, column or small list draws an earlier day\'s finished line as work', () => {
+    const g = G.todayGroups(input());
+    for (const f of ['waiting', 'onit', 'done'] as const) expect(keys(G.filterEntries(g, f))).not.toContain('n:n8');
+    expect(keys(G.filterEntries(g, 'onit'))).toContain('n:n9');
+    expect(keys(G.smallEntries(g, 99))).not.toContain('n:n8');
+  });
+
+  it('the hover word: Answer on what waits on him, Write on the rest (owner 26 Nov)', () => {
+    expect(G.askVerb({ kind: 'question' })).toBe('answer');
+    expect(G.askVerb({ kind: 'line', row: { section: 'waiting' } as never })).toBe('answer');
+    expect(G.askVerb({ kind: 'line', row: { section: 'now' } as never })).toBe('write');
+    expect(G.askVerb({ kind: 'line', row: { section: 'done' } as never })).toBe('write');
+    expect(G.askVerb({ kind: 'owed' })).toBe('write');
   });
 });
 
@@ -124,7 +146,7 @@ describe('a past day (C4)', () => {
       { id: 'old', section: 'done', text: 'closed Friday', at: at(10, 0, 13), bornAt: at(10, 0, 11) },
     ]);
     expect(d.dayDone.map((e) => [e.key, e.live, e.fromDay])).toEqual([['n:old', false, '2026-11-11']]);
-    expect(keys(d.dayOpen)).toEqual(['n:n5']);
+    expect(keys(d.dayOpen)).toEqual(['n:n9', 'n:n5']);
   });
 });
 
@@ -199,6 +221,27 @@ describe('no row draws an action rowActions did not return', () => {
       }
     }
     vi.useRealTimers();
+  });
+
+  it('drawn: From earlier days last and folded, an open leftover says since its day, the hover word fits the row (owner 26 Nov)', () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+    const html = renderToStaticMarkup(createElement(SuperAgenda, {
+      state: { queue: queue as never, pad, owed: owed as never, children: children as never }, look, size: 'large',
+      canShowChild: () => true, onShowChild: () => {}, onShowQuestion: () => {}, onWriteAbout: () => {},
+      onPadStatus: async () => {}, onPadAdd: async () => {}, onPadRemove: async () => {}, onDropOwed: () => {},
+    }));
+    vi.useRealTimers();
+    const earlier = /<details[^>]*data-testid="super-agenda-section-earlier"[^>]*>/.exec(html);
+    expect(earlier?.[0]).toBeDefined();
+    expect(earlier![0]).not.toMatch(/\sopen/);
+    expect(html.indexOf('super-agenda-section-earlier')).toBeGreaterThan(html.indexOf('super-agenda-section-done'));
+    expect(html.indexOf('super-agenda-section-super')).toBeLessThan(html.indexOf('super-agenda-section-done'));
+    const rowOf = (key: string) => new RegExp(`data-row="${key}"[\\s\\S]*?(?=<div class="super-agenda-row"|</section>|</details>)`).exec(html)![0];
+    expect(rowOf('n:n9')).toMatch(/data-kind="day">since /);
+    expect(rowOf('n:n9')).not.toContain('class="agenda-time"');
+    expect(rowOf('n:n3')).toContain('super.agenda.answer');
+    expect(rowOf('n:n1')).toContain('super.agenda.write');
+    expect(html).not.toContain('>super.agenda.ask<');
   });
 
   it('read only (the phone): no +, Done, Ask or status menu', () => {

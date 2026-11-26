@@ -96,7 +96,7 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  * tarzında"): a stage widget in four sizes plus the full / side-by-side view, live at every size
  * (learned rule d5xlppqj5a). A `‹ day ›` header browses days (the 7-day strip only in the full
  * view); lines are grouped by who acts next (Waiting on you, Super is on it, Added by you, Done,
- * "From earlier days" above them), newest update on top in each group, the order held while the
+ * "From earlier days" last and folded), newest update on top in each group, the order held while the
  * pointer is over the list. Each line carries one of five statuses; hover shows Done and Ask; his
  * own lines come from the add box. What any row may do is `rowActions` (agendaGroups.ts, C8):
  * this component draws exactly that and decides nothing itself.
@@ -482,7 +482,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     const job = r.for ? state.children?.[r.for] : undefined;
     const chips = (
       <>
-        {e.fromDay && <span className="super-agenda-chip" data-kind="day">{e.group === 'earlier' ? fmtDay(e.fromDay) : tr(t, 'super.agenda.detail.fromDay', 'from {day}', { day: fmtDay(e.fromDay) })}</span>}
+        {e.fromDay && <span className="super-agenda-chip" data-kind="day">{e.group === 'earlier' ? fmtDay(e.fromDay) : r.section === 'done' ? tr(t, 'super.agenda.detail.fromDay', 'from {day}', { day: fmtDay(e.fromDay) }) : tr(t, 'super.agenda.since', 'since {day}', { day: fmtDay(e.fromDay) })}</span>}
         {r.auto && <span className="super-agenda-chip" data-kind="auto" data-testid="super-agenda-auto">{t('super.agenda.auto')}</span>}
         {(size === 'full' || size === 'wide') && job?.mode && e.group !== 'done' && <span className="super-agenda-chip" data-kind="mode">{job.mode}</span>}
         {size === 'full' && r.author === 'owner' && r.status && r.section !== 'done' && <span className="super-agenda-chip" data-kind="status">{t(`super.agenda.status.${r.status}`)}</span>}
@@ -496,7 +496,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     return (
       <AgendaRowView
         key={e.key} mark={markQ} entry={e} actions={a} size={size} label={r.text} chips={chips}
-        time={e.group === 'earlier' ? '' : fmtTime(e.at ?? r.at)}
+        time={e.group === 'earlier' || (e.fromDay && r.section !== 'done') ? '' : fmtTime(e.at ?? r.at)}
         selected={selected === e.key}
         threadOn={threadRowKey === e.key}
         onPress={threaded
@@ -638,7 +638,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           );
           if (g === 'earlier') {
             return (
-              <details key={g} className="super-agenda-sec agenda-earlier" data-section={g} data-testid="super-agenda-section-earlier" open>
+              <details key={g} className="super-agenda-sec agenda-earlier" data-section={g} data-testid="super-agenda-section-earlier">
                 <summary>{head}</summary>
                 {shown.map(rowOf)}
               </details>
@@ -665,7 +665,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   const board = () => {
     const cols: Array<[string, string, AgendaEntry[]]> = [
       ['waiting', groupName('waiting'), groups.waiting],
-      ['onit', t('super.agenda.filter.onit'), [...groups.earlier, ...groups.super, ...groups.mine]],
+      ['onit', t('super.agenda.filter.onit'), [...groups.super, ...groups.mine]],
       ['done', groupName('done'), groups.done],
     ];
     return (
@@ -901,7 +901,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   }
 
   if (size === 'medium') {
-    const counts: Record<AgendaFilter, number> = { waiting: groups.waiting.length, onit: groups.super.length + groups.mine.length + groups.earlier.length, done: groups.done.length };
+    const counts: Record<AgendaFilter, number> = { waiting: groups.waiting.length, onit: groups.super.length + groups.mine.length, done: groups.done.length };
     const rows = past ? [] : filterEntries(groups, filter);
     return (
       <div className="super-agenda" {...common}>

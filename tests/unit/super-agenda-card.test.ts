@@ -278,7 +278,9 @@ describe('the agenda row\'s Write about this icon', () => {
     const icons = html.match(/data-testid="super-agenda-about"/g) ?? [];
     expect(rows).toHaveLength(5);
     expect(icons).toHaveLength(5);
-    expect(html).toContain('aria-label="Ask about this"');
+    // Owner 26 Nov: the word fits the row, Answer on what waits on him, Write on the rest.
+    expect(html).toMatch(/aria-label="(Answer this|Write about this)"/);
+    expect(html).not.toContain('aria-label="Ask about this"');
     // The small card is live too (learned rule d5xlppqj5a): its Ask is a round icon with a tooltip.
     expect(await render('tile', () => {})).toContain('super-agenda-about');
     expect(await render('full')).not.toContain('super-agenda-about');
