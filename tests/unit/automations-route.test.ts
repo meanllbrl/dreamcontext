@@ -984,6 +984,17 @@ describe('GET /api/automations — the pending question', () => {
 // ─── Attention (D7) ────────────────────────────────────────────────────────
 
 describe('GET /api/automations/attention', () => {
+  // The watermark file prunes marks older than its TTL against the wall clock (`ackAttention`
+  // reads Date.now()), so a fixed 2026-08-28 run only stays acked while "now" is near it. Pin the
+  // clock (Date only; timers and I/O stay real) so the test never depends on the calendar.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-08-28T07:00:00.000Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('returns runs needing a human WITHOUT advancing the watermark', async () => {
     makeAutomation('breaks');
     recordRun(contextRoot, 'breaks', {

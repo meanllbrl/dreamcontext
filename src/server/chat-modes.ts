@@ -136,7 +136,7 @@ export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[num
  * keeps his yes for a UX or UI change, and a plan that changes no screen (`UX/UI change: none`)
  * asks for no approval; the gate (`outcomeApprovalGaps`) already read it that way.
  *
- * 2026-11-24 (owner, a Tilki plan child's card: "bu tip sorular sorarak darlıyor hala beni"):
+ * 2026-11-24 (owner, a plan child's card: "bu tip sorular sorarak darlıyor hala beni"):
  * the child asked him four decisions on one card (direction, price shown, trial, small schools)
  * with its mockups as a file path, because its brief said to collect "the founder's decisions"
  * there. Only the direction (undoing his own 8 Kas call) was his. Step 2 now says a call the

@@ -117,7 +117,7 @@ describe('offCardReferences: legitimate cards stay untouched (field shapes)', ()
   });
 });
 
-/** The field card (Tilki, 23 Kas; a fictional school here): the mockups he had to judge were a path. */
+/** The field card (23 Kas, a fictional school here): the mockups he had to judge were a path. */
 const MOCKUP_PATH = {
   title: 'Lale Atölyesi kendi kendine kayıt planı',
   questions: [{

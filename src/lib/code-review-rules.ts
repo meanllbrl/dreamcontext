@@ -20,7 +20,7 @@
 
 /**
  * The product's-nature gate (owner, 2026-11-25, rule 5azoa64hmr): reviews locked capabilities the
- * owner asked for (a Tilki teacher's lesson length frozen for payouts, whiteboard shares with no
+ * owner asked for (a tutor's lesson length frozen for payouts, whiteboard shares with no
  * edit, app sharing behind gates, a Telegram group bot with no tools, Super children with no
  * MCPs). Nothing in the review texts weighed a finding against the owner's ask or against which
  * risks the product owns, and "touches payments or user data = Critical" pushed every lock up.
