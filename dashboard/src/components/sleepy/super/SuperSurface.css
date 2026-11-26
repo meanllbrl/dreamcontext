@@ -2207,21 +2207,18 @@
 }
 .super-steps-line:hover { border-color: var(--color-border-hover); color: var(--color-text-secondary); }
 .super-steps-line:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
-/* Live: no chip, just the ring and the step in hand. */
+/* Live: no chip, just the orb (core/Orb.tsx, breathing) and the step in hand. */
 .super-steps[data-live] .super-steps-line { background: transparent; padding: 0 2px; font-size: var(--font-size-sm); font-weight: 400; }
 .super-steps[data-open]:not([data-live]) .super-steps-line { background: transparent; border-color: var(--color-border); }
+/* Waiting on the owner: a still warning ring in the orb's place, as wide as the 20px orb. */
 .super-steps-ring {
   flex: none;
   width: 12px;
   height: 12px;
+  margin: 0 4px;
   border-radius: 50%;
-  /* A closed ring that breathes (the Super surface's status motion; nothing here rotates).
-     Its base style is the resting look, so a paused or removed animation shows a plain ring. */
-  border: 2px solid var(--color-accent);
-  animation: var(--dc-motion-status-name, super-dot-breathe) 1.4s ease-in-out infinite;
-  animation-play-state: var(--dc-motion-play, running);
+  border: 2px solid var(--color-warning);
 }
-.super-steps[data-waiting] .super-steps-ring { animation: none; border-color: var(--color-warning); }
 .super-steps-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-secondary); }
 .super-steps-count { flex: none; font-family: var(--font-mono); font-size: var(--font-size-xs); }
 /* The turn's clock at the end of the live line (owner 2026-11-07): it replaces the Working pill. */

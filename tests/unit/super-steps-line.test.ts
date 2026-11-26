@@ -76,6 +76,18 @@ describe('the quiet steps line', () => {
     expect(src('dashboard/src/components/sleepy/super/SuperSurface.css')).not.toContain('.super-steps-errors');
   });
 
+  // Owner 2026-11-26 ("Approve: bring the orb"): the live line and the line before any step
+  // breathe with the orb; waiting on the owner keeps the still warning ring.
+  it('breathes with the orb while live, and keeps the still warning ring while it waits on the owner', () => {
+    const line = src('dashboard/src/components/sleepy/super/SuperStepsLine.tsx');
+    expect(line.match(/<Orb state="breathing"/g)).toHaveLength(2);
+    expect(line).toContain('{waiting ? <span className="super-steps-ring" aria-hidden /> : <Orb state="breathing"');
+    const css = src('dashboard/src/components/sleepy/super/SuperSurface.css');
+    const ring = /\.super-steps-ring \{([^}]*)\}/.exec(css)![1];
+    expect(ring).not.toContain('animation');
+    expect(ring).toContain('var(--color-warning)');
+  });
+
   it('names the step in hand in plain words, never the raw command', () => {
     const now = nowStep([bash('a', 'dreamcontext tasks list'), bash('b', 'dreamcontext tasks create "Fix it"', 'running')]);
     expect(now.endsWith('…')).toBe(true);

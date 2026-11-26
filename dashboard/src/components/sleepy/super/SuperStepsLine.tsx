@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 import { summarizeToolRun } from '../chat/chatEntities';
 import { ToolCard } from '../chat/ToolCard';
+import { Orb } from '../../core/Orb';
 import { BrowserSlot } from '../chat/browserHost';
 import { liveLabel, stepFailed, stepPhrase, stepsDuration, turnClock } from './superSteps';
 import { useI18n } from '../../../context/I18nContext';
@@ -12,7 +13,7 @@ import type { ChatToolItem } from '../chatSession';
  *
  * In the Super view a turn's steps are mostly `dreamcontext` calls, and those break the plain
  * Chat's grouping on purpose, so a routine turn stacked seven cards above a two-line answer.
- * Here the whole stretch is one fixed-height line instead: while it runs, a small ring and the
+ * Here the whole stretch is one fixed-height line instead: while it runs, a small breathing orb and the
  * step in hand in plain words; once it lands, a grey chip ("7 steps · 61 s") that opens the
  * same rows the plain Chat draws, and closes them again.
  *
@@ -56,7 +57,7 @@ function SuperLiveLineInner({ label, startedAt }: { label?: string; startedAt?: 
   return (
     <div className="super-steps" data-testid="super-live-line" data-live role="status" aria-live="polite" aria-label={text}>
       <span className="super-steps-line super-steps-line--static">
-        <span className="super-steps-ring" aria-hidden />
+        <Orb state="breathing" className="super-steps-orb" />
         <span className="super-steps-now">{text}</span>
         <span className="super-steps-time" aria-hidden>· {turnClock(elapsed, t)}</span>
       </span>
@@ -119,7 +120,8 @@ function SuperStepsLineInner({
       >
         {live ? (
           <>
-            <span className="super-steps-ring" aria-hidden />
+            {/* Waiting on the owner keeps the still warning ring: the orb says work is moving. */}
+            {waiting ? <span className="super-steps-ring" aria-hidden /> : <Orb state="breathing" className="super-steps-orb" />}
             <span className="super-steps-now">{label}</span>
             <span className="super-steps-count">· {steps.length}</span>
             {stillAccruing && <span className="super-steps-time" aria-hidden>· {turnClock(elapsed, t)}</span>}

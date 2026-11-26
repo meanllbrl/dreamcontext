@@ -17,6 +17,12 @@
  *
  * PASS: the pill is drawn on every sampled frame from the first step to the answer, and the
  * content height never shrinks while the turn runs (it may only grow).
+ *
+ * THE ORB (task: yükleniyor animasyonu orb): on the dark turn, the pill's orb walk is held by the
+ * motion clock, one frame a tick, still when hidden, frame 0 under reduced motion (AC2,
+ * lib/orb-walk.mjs); then one pass per theme at 1440 and 390, plus the expanded notch, screenshots
+ * the pill (VERIFY_SHOTS) and checks it grew at most 4 px and wears the right ink (AC1).
+ * VERIFY_ONLY=pill or orb runs one half.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -25,6 +31,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkOrbHidden, checkOrbReduced, checkOrbWalk } from './lib/orb-walk.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(tmpdir(), 'dreamcontext-verify-chat-working-pill');
@@ -121,8 +128,7 @@ async function startServer(port) {
 
 // ─── the assertions ───────────────────────────────────────────────────────────────────
 
-async function run(chromium, base, report) {
-  const theme = 'dark';
+async function run(chromium, base, report, { theme = 'dark', orb = false } = {}) {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1200, height: 640 }, colorScheme: theme });
   page.on('pageerror', (e) => report.note(`[page error] ${String(e).slice(0, 160)}`));
@@ -177,6 +183,15 @@ async function run(chromium, base, report) {
   await vis('.chat-cmp-input').first().click();
   await vis('.chat-cmp-input').first().fill('GO');
   await page.keyboard.press('Enter');
+
+  if (orb) {
+    // AC2 (task: yükleniyor animasyonu orb): the pill's orb under the motion clock, during the turn.
+    ok('the working pill shows the orb', await until(async () => (await page.locator('.chat-working .dc-orb-strip--searching').count()) > 0, 20000));
+    await page.waitForTimeout(400); // the clock's rehold (50 ms + a frame)
+    await checkOrbWalk(page, ok, 'pill');
+    await checkOrbHidden(page, ok, 'pill');
+    await checkOrbReduced(page, ok, 'pill');
+  }
 
   const shot = process.env.VERIFY_SHOTS;
   // A frame while the slow command runs, and one in the quiet gap before the answer.
@@ -234,18 +249,106 @@ const report = {
   note(msg) { this.notes.push(msg); console.log(`  ${msg}`); },
 };
 
-let server = null;
-try {
-  const { chromium } = await import('@playwright/test');
-  setupScratch();
-  const port = await freePort();
-  server = await startServer(port);
-  await run(chromium, `http://127.0.0.1:${port}`, report);
-} catch (err) {
-  report.fails.push(`harness: ${err instanceof Error ? err.message : String(err)}`);
-  console.error(err);
-} finally {
-  if (server) server.kill();
+/**
+ * AC1 (task: yükleniyor animasyonu orb): the working pill with its orb, at a width and theme, or
+ * in the expanded notch (580x560, `?assistant=1`: the same ChatPane on notch black in BOTH
+ * themes, so the dark ink even with a light app). Screenshot to VERIFY_SHOTS; the pill may grow
+ * by at most 4 px for the orb (measured against the same pill with the orb taken out).
+ */
+async function shotPill(chromium, base, report, { theme, width, height, notch = false }) {
+  const tag = notch ? `notch-${theme}` : `${theme}-${width}`;
+  const ok = (label, cond, detail) => report.check(tag, `${tag}: ${label}`, cond, detail);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: notch ? { width: 580, height: 560 } : { width: 1200, height: 640 }, colorScheme: theme });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e).slice(0, 160)));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 160)); });
+    const vis = (sel) => page.locator(`${sel}:visible`);
+    const until = async (fn, ms = 20000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end) { if (await fn().catch(() => false)) return true; await page.waitForTimeout(100); }
+      return false;
+    };
+    if (notch) {
+      await fetch(`${base}/api/assistant/create`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Nova' }) }).catch(() => {});
+      await page.goto(`${base}/?assistant=1`);
+      await page.waitForSelector('.dc-notch__pill', { timeout: 20_000 });
+      await page.waitForTimeout(800);
+      await page.locator('.dc-notch__pill').click();
+      await page.waitForTimeout(800);
+    } else {
+      await page.goto(`${base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(4000);
+      for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
+      if (!(await page.locator('.agent-surface.expanded').count())) {
+        for (const sel of ['.agent-fab', '.agent-overlay-head', '.agent-surface']) {
+          const el = page.locator(sel).first();
+          if (await el.count()) { await el.click({ force: true }).catch(() => {}); await page.waitForTimeout(1500); }
+          if (await page.locator('.agent-surface.expanded').count()) break;
+        }
+      }
+      if (!(await vis('.chat-cmp-input').count())) await page.getByRole('button', { name: /Start chat/ }).click();
+    }
+    ok('a chat composer is up', await until(async () => (await vis('.chat-cmp-input').count()) > 0));
+    if (!notch) { await page.setViewportSize({ width, height }); await page.waitForTimeout(800); }
+    await vis('.chat-cmp-input').first().click();
+    await vis('.chat-cmp-input').first().fill('GO');
+    await page.keyboard.press('Enter');
+    ok('the working pill shows the searching orb', await until(async () => (await page.locator('.chat-working .dc-orb-strip--searching:visible').count()) > 0, 20000));
+    await page.waitForTimeout(1500);
+    const m = await page.evaluate(() => {
+      const pill = [...document.querySelectorAll('.chat-working')].find((e) => e.getBoundingClientRect().height > 0);
+      const orb = pill?.querySelector('.dc-orb');
+      const strip = pill?.querySelector('.dc-orb-strip');
+      if (!pill || !orb || !strip) return null;
+      const h = pill.getBoundingClientRect().height;
+      orb.style.display = 'none';
+      const bare = pill.getBoundingClientRect().height;
+      orb.style.display = '';
+      const bg = getComputedStyle(strip).backgroundImage;
+      return { h, bare, ink: /-dark[.-]/.test(bg) ? 'dark' : /-light[.-]/.test(bg) ? 'light' : bg, theme: document.documentElement.getAttribute('data-theme'), label: pill.textContent };
+    });
+    ok('the pill grows by at most 4 px for the orb', m && m.h - m.bare <= 4, JSON.stringify(m));
+    ok(`the orb uses the ${notch || theme === 'dark' ? 'dark' : 'light'} ink`, m && m.ink === (notch || theme === 'dark' ? 'dark' : 'light'), JSON.stringify(m));
+    const shot = process.env.VERIFY_SHOTS;
+    if (shot) {
+      await page.screenshot({ path: `${shot}/orb-pill-${tag}.png` });
+      await page.locator('.chat-working:visible').first().screenshot({ path: `${shot}/orb-pill-${tag}-zoom.png` }).catch(() => {});
+    }
+    ok('no console errors', errors.length === 0, errors.slice(0, 5).join('\n'));
+  } finally {
+    await browser.close();
+  }
+}
+
+const { chromium } = await import('@playwright/test');
+/** One fresh scratch HOME and server per pass: the stand-in answers one turn per chat. */
+async function pass(fn) {
+  let server = null;
+  try {
+    setupScratch();
+    const port = await freePort();
+    server = await startServer(port);
+    await fn(`http://127.0.0.1:${port}`);
+  } catch (err) {
+    report.fails.push(`harness: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(err);
+  } finally {
+    if (server) server.kill();
+  }
+}
+const ONLY = process.env.VERIFY_ONLY; // `pill` = the original turn checks only, `orb` = the orb passes only
+if (ONLY !== 'orb') {
+  // The pill keeps its slot for the whole turn, in both themes; the orb walk checks ride the dark turn.
+  await pass((base) => run(chromium, base, report, { theme: 'dark', orb: true }));
+  await pass((base) => run(chromium, base, report, { theme: 'light' }));
+}
+if (ONLY !== 'pill') {
+  for (const theme of ['light', 'dark']) {
+    for (const [width, height] of [[1440, 900], [390, 844]]) await pass((base) => shotPill(chromium, base, report, { theme, width, height }));
+    await pass((base) => shotPill(chromium, base, report, { theme, notch: true }));
+  }
 }
 
 console.log(`\n${report.fails.length === 0 ? '✅' : '❌'} ${report.pass} passed, ${report.fails.length} failed`);
