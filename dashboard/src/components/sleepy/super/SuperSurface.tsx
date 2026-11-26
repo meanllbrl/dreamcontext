@@ -154,6 +154,9 @@ export interface SuperSurfaceProps {
   /** Written on every render: the stage's own "show this child beside the agenda", and whether
    *  the stage can do it now (on screen, measured). The dock's band reaches the stage through it. */
   stageShowChild?: MutableRefObject<StageShowChild | null>;
+  /** The page's shown child (the job its tab shows, null = none), or null when this is not the
+   *  page: AgentSurface homes that child's live chat in the tab's slot. */
+  onPageShown?: (shown: { cid: string | null; write: boolean } | null) => void;
   /** A REMOTE screen on Mac mode's tunnel (hands-free sekmeler W2, D5-D7): it reads and arranges
    *  only. No close (the agenda only folds to its pill), no Others, no group, no end-child, no new
    *  session, no terminals, no Allow/Deny; a card it cannot show draws "on the Mac". `touch`: a
@@ -646,11 +649,27 @@ export function SuperSurface(props: SuperSurfaceProps) {
   useEffect(() => { if (!props.visible) setOpenGroup(null); }, [props.visible]);
 
   // ── The shown slot: the ONE child chat mounted besides the centre (F11, D10) ──
-  const shownRef = shownChild(state);
-  const shownCard = shownRef
-    ? state.containers.find((c) => c.kind === 'chat' && c.ref === shownRef && ['half', 'present', 'sheet'].includes(plan.cards[c.id]?.where ?? ''))
-    : undefined;
+  // On the page the panel's tabs are the window's own (usePageTabs), never the server's view: the
+  // shown child is the first child chat the active tab draws in the panel. Reading the view there
+  // left a job's tab with no live chat, only its summary (owner 26 Nov: "o session açılmalı").
+  const shownCard = props.page
+    ? ptabs.show.map((id) => state.containers.find((c) => c.id === id))
+      .find((c) => c?.kind === 'chat' && hasOwnKey(state.children, c.ref) && plan.cards[c.id]?.where === 'present')
+    : (() => {
+      const shownRef = shownChild(state);
+      return shownRef
+        ? state.containers.find((c) => c.kind === 'chat' && c.ref === shownRef && ['half', 'present', 'sheet'].includes(plan.cards[c.id]?.where ?? ''))
+        : undefined;
+    })();
   const shownKey = shownCard ? `${shownCard.id}:${plan.cards[shownCard.id].where}` : '';
+  const { onPageShown } = props;
+  const pageShownCid = props.page ? shownCard?.ref ?? null : undefined;
+  // A job's own tab is his to write in; a presentation that holds a child's chat stays read only.
+  const jobTab = !!props.page && ptabs.active?.kind === 'job' && !!shownCard && ptabs.active.cards[0] === shownCard.id;
+  useLayoutEffect(() => {
+    onPageShown?.(pageShownCid === undefined ? null : { cid: pageShownCid, write: jobTab });
+  }, [pageShownCid, jobTab, onPageShown]);
+  useEffect(() => () => onPageShown?.(null), [onPageShown]);
   useLayoutEffect(() => { onSlotsChanged(); }, [shownKey, onSlotsChanged]);
 
   // ── The web budget: at most two live frames, most recently loaded first ──
@@ -1624,7 +1643,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               browserLive={liveBrowser.has(c.id)}
               viewReady={viewsReady}
               asksOwner={c.kind === 'chat' ? asking.get(c.ref) ?? false : false}
-              shownSlot={shownCard?.id === c.id}
+              shownSlot={shownCard?.id === c.id ? (jobTab ? 'page' : true) : false}
               childTranscript={c.kind === 'chat' ? props.childTranscript : undefined}
               teamConversation={c.kind === 'team' ? props.teamConversation : undefined}
               onPress={onPressCard}
@@ -1866,7 +1885,7 @@ function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today
         </div>
       )}
       {r.width > 0 && (
-        <aside className="super-page-panel" data-testid="super-page-panel" data-phone={panel.switch ? 'true' : undefined}
+        <aside className="super-page-panel" data-testid="super-page-panel" data-page-side="panel" data-phone={panel.switch ? 'true' : undefined}
           style={{ left: r.x, top: r.y, width: r.width, height: panel.open === null ? r.height : (panel.tabs?.height ?? 0) }}>
           {panel.tabs && (
             <div className="super-page-tabs" role="tablist" data-testid="super-page-tabs">

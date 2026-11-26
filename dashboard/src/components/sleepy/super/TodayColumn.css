@@ -120,6 +120,9 @@
 /* The right panel's tab row (Claude Artifacts): Today first, then what the Super shows. */
 .super-page-panel { position: absolute; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--color-border); background: var(--color-bg); z-index: 2; }
 .super-page-panel[data-phone='true'] { border-left: 0; }
+/* While the panel slides back to Today's narrower column (pageSlide.ts), its background runs on to
+   the page's right edge, so no empty strip opens behind it; the stage clips the rest. */
+.super-page-panel::after { content: ''; position: absolute; top: 0; bottom: 0; left: 100%; width: 100vw; background: inherit; pointer-events: none; }
 .super-page-tabs { height: 48px; flex: 0 0 48px; display: flex; align-items: stretch; gap: var(--space-5); padding: 0 var(--space-4) 0 var(--space-5); border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
 .super-page-tab { position: relative; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); cursor: pointer; white-space: nowrap; max-width: 220px; padding: 0; }
 .super-page-tab > .super-page-tab-name { overflow: hidden; text-overflow: ellipsis; }

@@ -928,6 +928,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const superDockPillRef = useRef<HTMLButtonElement | null>(null);
   // The stage's own "show this child beside the agenda", written by SuperSurface every render.
   const stageShowChild = useRef<StageShowChild | null>(null);
+  // The page (Yön 2) shows a job in its own window-local tab, never through the server's view:
+  // SuperSurface reports the child it shows there (null = none; the whole value null = not the
+  // page), and that child is the one homed in the shown slot; a job tab's (`write`) gets a composer.
+  const [pageShown, setPageShown] = useState<{ cid: string | null; write: boolean } | null>(null);
+  const onPageShown = useCallback((next: { cid: string | null; write: boolean } | null) => {
+    setPageShown((prev) => (prev === null ? next === null : next !== null && prev.cid === next.cid && prev.write === next.write) ? prev : next);
+  }, []);
   // Read by every chat `spawn` creates, so a respawned Super Agent (an account switch, a
   // resume) keeps its wiring: the handlers are refs, rebuilt every render below.
   // `superId`: the super the frame is for (absent = main), on the frame or in its args.
@@ -5679,7 +5686,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // and the shown child (the half card, else the first presented chat: plan-r8 F11) are homed,
   // every other session goes to the garage.
   const superShownSid = (() => {
-    const cid = shownChild(superState);
+    const cid = pageShown ? pageShown.cid : shownChild(superState);
     return cid ? sessionList.find((m) => m.claudeId === cid && !m.dormant)?.id ?? null : null;
   })();
   useLayoutEffect(() => {
@@ -7624,6 +7631,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             endFailed={endFailed}
             queueElsewhere={dockOpen}
             stageShowChild={stageShowChild}
+            onPageShown={onPageShown}
             remote={remoteDesktop ? { touch: remoteTouch } : undefined}
           />
         )}
@@ -8088,7 +8096,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
           signInCommand={signInCommand}
           // A handed-over Super Agent's child: the owner looks, and writes only to the Super
           // Agent (owner decision 3). Back to a normal composer the moment it is taken back.
-          readOnly={marked.has(cs.claudeId)}
+          // The job the page's tab shows is his to write to (owner 26 Nov: "o session açılmalı").
+          readOnly={marked.has(cs.claudeId) && !(pageShown?.write && pageShown.cid === cs.claudeId)}
           // A member's phone mirror (an ordinary chat mode) asks "<name> ne yapsın?" too; main's
           // mirror and every other chat are unchanged.
           idlePlaceholder={cs.mode === 'super' || memberMirrorsRef.current.has(cs.claudeId) ? superPlaceholderFor(cs) : undefined}
