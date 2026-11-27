@@ -8,7 +8,7 @@ import {
   BOARD_CHAT_MAX_BYTES, QUICK_THREAD_CHARS, addTurn, cardScope, cardThread, cardTitle, chatId, closeCard, closeDone, drainNext, dropCardItems,
   focusCard, itemBlocked, itemCard, markSuperAsked, nextTurn, openCard, placeCard, readCards, removeTurn, reviveOnLoad, settleTurn, spotOf,
   storedCard, toScreen, type BoardChat, type HeldLink, type Turn, type TurnEvent, type TurnState,
-  askLabel, bottomStrip, clearOfCard, stackPills, topStrip,
+  askLabel, bottomStrip, clearOfCard, pastWall, stackPills, topStrip,
 } from '../../dashboard/src/components/whiteboard/boardChatsLogic.js';
 import { readCard as serverReadCard } from '../../src/lib/whiteboards/board-chats.js';
 
@@ -368,5 +368,14 @@ describe('pills clear of the open card', () => {
   it('no open card: the tops are unchanged', () => {
     const tops = clearOfCard([pill('a', 30)], new Map([['a', 160]]), null, 32, { floor: 600, ceiling: 100 });
     expect(tops.get('a')).toBe(160);
+  });
+});
+
+describe('the left wall (properties panel)', () => {
+  it('a pill or card left of the wall moves right of it when it fits; a narrow view keeps it', () => {
+    expect(pastWall(100, 220, 240, 1200)).toBe(240);
+    expect(pastWall(300, 220, 240, 1200)).toBe(300);
+    expect(pastWall(100, 220, 240, 390)).toBe(100);
+    expect(pastWall(100, 220, 0, 1200)).toBe(100);
   });
 });

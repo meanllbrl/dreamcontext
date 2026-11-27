@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react';
 import { useFieldBox } from '../../lib/superPageBridge';
-import { askLabel, bottomStrip, clearOfCard, focusCard, isLive, liveTurn, modelLabel, placeCard, stackPills, toScreen, topStrip, type BoardChat, type StripRect, type Turn, type View } from './boardChatsLogic';
+import { askLabel, bottomStrip, clearOfCard, focusCard, pastWall, isLive, liveTurn, modelLabel, placeCard, stackPills, toScreen, topStrip, type BoardChat, type StripRect, type Turn, type View } from './boardChatsLogic';
 import { storeMutate } from './boardChatsStore';
 import type { BoardChatRunner } from './useBoardChatRunner';
 import './BoardChats.css';
@@ -97,10 +97,10 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   const area = { width: size.width, height: floor, top: ceiling, left: strip.wall };
 
   const spotOfCard = (c: BoardChat) => (c.anchor ? toScreen(c.anchor, view) : { x: size.width / 2, y: size.height / 3 });
-  const pills = cards.filter((c) => !c.open).map((c) => { const p = spotOfCard(c); return { id: c.id, left: p.x + 8, top: p.y - PILL_H / 2, width: PILL_W }; });
+  const pills = cards.filter((c) => !c.open).map((c) => { const p = spotOfCard(c); return { id: c.id, left: pastWall(p.x + 8, PILL_W, strip.wall, size.width), top: p.y - PILL_H / 2, width: PILL_W }; });
   const waiting = runner.held.filter((h) => h.mode === 'quick' && !h.cardId).map((h) => {
     const p = h.box ? toScreen({ x: h.box[0] + h.box[2], y: h.box[1] }, view) : { x: size.width / 2, y: size.height / 3 };
-    return { id: `w${h.id}`, left: p.x + 8, top: p.y - PILL_H / 2, width: PILL_W, text: h.text, itemId: h.id };
+    return { id: `w${h.id}`, left: pastWall(p.x + 8, PILL_W, strip.wall, size.width), top: p.y - PILL_H / 2, width: PILL_W, text: h.text, itemId: h.id };
   });
   // The open card's box (layer coordinates), reported by the card after it is placed: pills keep
   // clear of it, so none hides under the card (one owner: clearOfCard).
