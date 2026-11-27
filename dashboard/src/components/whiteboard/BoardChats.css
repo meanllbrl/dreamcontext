@@ -22,8 +22,9 @@
 .wbc-card {
   position: absolute;
   /* The open card paints over the pills (drawn after it): on a phone it covers their spots,
-     and a pill on top hid its title and took the fold button's click. */
-  z-index: 1;
+     and a pill on top hid its title and took the fold button's click. Above the edge pointers too
+     (z-index 2): at 390 a pointer on the edge sat over the open card's text and field. */
+  z-index: 3;
   display: flex;
   flex-direction: column;
   max-height: min(60%, 520px);

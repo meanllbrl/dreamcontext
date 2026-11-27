@@ -30,7 +30,7 @@ import {
   type BoardChat, type HeldItem, type Turn,
 } from './boardChatsLogic';
 import {
-  refuseTurn, settled, startTurn, stopTurn, storeAddTurn, storeClose, storeMutate, storeOpenCard, tickCard, useBoardChats,
+  readBoardChatsSnapshot, refuseTurn, settled, startTurn, stopTurn, storeAddTurn, storeClose, storeMutate, storeOpenCard, tickCard, useBoardChats,
 } from './boardChatsStore';
 
 /** The marks hold this long after the work last read as going (a turn ending, a child starting). */
@@ -153,6 +153,8 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   };
   /** A box request's area, taken off the board at its send, comes back when it drew nothing. */
   const giveArea = (h: Held) => { if (!h.cardId && h.area) h$.current.giveBackRegion(h.area); };
+  /** The turn's card is still on the board (read from the store now, not the last render). */
+  const cardStays = (turnId: string) => !!findTurn(readBoardChatsSnapshot(vault).cards, turnId);
 
   /** Turns whose Ask Super is queued or on its way (review r1): a second press sends nothing. */
   const askingRef = useRef(new Set<string>());
@@ -252,13 +254,14 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       let view: QuickJobView | null;
       try { view = await settled(vault, turnId); } finally { quickBoxes.current.delete(turnId); showQuickBox(); }
       land(view, before, selAtSend);
-      // Nothing drawn (failed, stopped): its area comes back for a retry.
-      if (view?.state !== 'done') giveArea(h);
+      // Nothing drawn (failed, stopped): its area comes back for a retry, unless the card was ticked
+      // meanwhile (a closed card asks for no retry; review r4).
+      if (view?.state !== 'done' && cardStays(turnId)) giveArea(h);
     } catch (err) {
       refuseTurn(vault, turnId);
       // Words come back only when nothing started: after the job took them, a resend would do it twice.
       if (!begun) restore(h);
-      else giveArea(h);
+      else if (cardStays(turnId)) giveArea(h);
       throw err;
     }
   };
