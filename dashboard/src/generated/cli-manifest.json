@@ -3755,6 +3755,26 @@
       ]
     },
     {
+      "path": "present",
+      "desc": "Show files or a web page to the owner on the chat's right panel: several files in one call are ONE tab; an https address or a localhost dev server opens in this chat's Browser tab",
+      "args": [
+        "[refs...]"
+      ],
+      "group": true,
+      "valueFlags": [
+        "--title",
+        "--titles",
+        "--layout"
+      ]
+    },
+    {
+      "path": "present close",
+      "desc": "Take a presentation off the panel: its id (from present), or all (the default)",
+      "args": [
+        "[tab]"
+      ]
+    },
+    {
       "path": "recall",
       "desc": "Control memory recall mode (haiku / raw / hybrid / off)",
       "args": [],

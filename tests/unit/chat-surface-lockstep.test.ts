@@ -303,9 +303,9 @@ describe('CHAT_SURFACE_BRIEFING — prose first, HTML only where it beats prose'
     for (const [, ref] of html.matchAll(/data-(?:from|to)="([a-z]+)"/g)) expect(ids, ref).toContain(ref);
   });
 
-  it('names the live browser view only as what it is: headless, shown inside its step (chat/browserHost.tsx)', () => {
+  it('names the live browser view only as what it is: headless, shown in the chat\'s Browser tab (chat/browserHost.tsx, plan D4)', () => {
     expect(CHAT_SURFACE_BRIEFING).toMatch(/Playwright browser runs headless/);
-    expect(CHAT_SURFACE_BRIEFING).toMatch(/watches it live inside its step/);
+    expect(CHAT_SURFACE_BRIEFING).toMatch(/watches it live in the Browser tab of this chat's right panel/);
   });
 
   it('the static browser line is true for every session: it never promises a browser, it points at the per-session note (plan uye-kendi-tarayicisi D9)', () => {

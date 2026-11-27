@@ -3,8 +3,7 @@ import { basename, join, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { pushFrame, tokensOfSession } from '../lib/window-control.js';
 import { validateSuperWebUrl } from '../lib/super/web-url.js';
-import { IMAGE_EXT_RE, PDF_EXT_RE, VIDEO_EXT_RE } from '../lib/super/owner-file.js';
-import { BOARD_EXT_RE } from '../lib/super/board-ref.js';
+import { isWebRef, panelKindOf, type PanelCardKind } from '../lib/panel-ref.js';
 import { ownedLoopbackPorts } from './owned-ports.js';
 import type { BrowserMirror } from './browser-mirror.js';
 import { cdpOf, checkInput, panelHref } from './panel-browser.js';
@@ -23,9 +22,6 @@ import { cdpOf, checkInput, panelHref } from './panel-browser.js';
  * stage is the list it builds them from, pushed down the chat's own socket on every change
  * (`_meta` `chat_panel`) and read back by `state` after a reconnect.
  */
-
-/** A presentation's card kinds: what the shared reader (DocumentReader) draws. */
-export type PanelCardKind = 'image' | 'pdf' | 'video' | 'html' | 'md' | 'board';
 
 export interface PanelCard {
   /** Project-relative path, checked inside the project. */
@@ -66,21 +62,7 @@ const stages = new Map<string, Entry>();
 
 const oneLine = (s: string): string => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-/** The kind a project file is drawn as, from its name; null = not something the panel draws. */
-export function panelKindOf(path: string): PanelCardKind | null {
-  if (BOARD_EXT_RE.test(path)) return 'board';
-  if (IMAGE_EXT_RE.test(path)) return 'image';
-  if (PDF_EXT_RE.test(path)) return 'pdf';
-  if (VIDEO_EXT_RE.test(path)) return 'video';
-  if (/\.html?$/i.test(path)) return 'html';
-  if (/\.(md|markdown|txt)$/i.test(path)) return 'md';
-  return null;
-}
-
-/** A ref is a web address (it goes to the Browser tab) when it names a scheme. */
-export function isWebRef(ref: string): boolean {
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(ref) || /^localhost(:\d+)?(\/|$)/i.test(ref);
-}
+export { isWebRef, panelKindOf, type PanelCardKind };
 
 export type FileRef = { ok: true; path: string; kind: PanelCardKind } | { ok: false; error: string };
 

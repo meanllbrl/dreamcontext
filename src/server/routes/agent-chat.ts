@@ -177,7 +177,8 @@ import {
   childMcpNarrowed, childMcpNeedingSignIn, childMcpOfferLine, connectorListSettled, connectorOnAccount, connectorListSettleMs, connectorRulesFor, knownChildMcp, knownMcpServers, leanAllowlist, mcpFileNames, mcpCardServers, mcpDrift, mcpGrantFor, parseMcpNames, projectMcpJson, removeLeanMcpConfig, sweepLeanMcpDir, unloadedConnectors, writeLeanMcpConfig,
 } from '../../lib/super/lean-mcp.js';
 import { openRequest } from '../../lib/super/request-answer.js';
-import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowToken, setWindowControlBase } from '../../lib/window-control.js';
+import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowToken, setWindowControlBase, tokensOfSession } from '../../lib/window-control.js';
+import { dropChatStage, noteChatTurnEnd, registerChatBrowser } from '../chat-panel.js';
 import { runningAutomations, unreadAutomationPosts } from '../assistant-inbox.js';
 import {
   CUT_KILL_GRACE_MS, detachBusyCapMs, detachIdleMs, findLiveChat, liveChatsSnapshot, markLiveChatDraining, markTurnEnded, markTurnStarted, registerLiveChat,
@@ -4689,6 +4690,9 @@ export function startChatSession(
   const browserMirror = browserOverride?.port && browserOverride.marker
     ? createBrowserMirror({ port: browserOverride.port, server: browserOverride.server, marker: browserOverride.marker, send: (frame) => sendMeta(frame) })
     : null;
+  // A normal chat's own panel drives this browser too (its Browser tab, plan D4); a Super's
+  // panel has its own Chrome. Unregistered at teardown.
+  const unregisterChatBrowser = browserMirror && !isSuper ? registerChatBrowser(chatRegistryId, browserMirror, () => turnsInFlight > 0) : () => { /* no chat panel browser */ };
   // The panel browser's state and frames reach the main Super's window socket only: never a
   // phone's socket, never the mirrors or Telegram (G7). One subscription for this process's life.
   const unsubscribePanel = mainSuperPanel
@@ -4804,8 +4808,16 @@ export function startChatSession(
     cleanupBriefing();
     cleanupAgents();
     cleanupModeNote();
+    unregisterChatBrowser();
     browserMirror?.dispose();
     unsubscribePanel();
+    // The chat's panel goes with its last process (D7); a respawn in place keeps it (its successor
+    // holds a token for the same pin within the grace).
+    if (!isSuper) {
+      const pin = chatRegistryId;
+      const t = setTimeout(() => { if (!tokensOfSession(pin).length) dropChatStage(pin); }, 5000);
+      t.unref?.();
+    }
     panelDoor?.retire();
     browserOverride?.dispose();
     removeLeanMcpConfig(leanMcpPath);
@@ -5169,6 +5181,7 @@ export function startChatSession(
 
       registry?.observe(obj);
       browserMirror?.observe(obj);
+      if (!isSuper && obj.type === 'result' && !obj.parent_tool_use_id) noteChatTurnEnd(chatRegistryId);
       if (panelAttach) {
         const verb = superBrowserVerb(obj, panelAttach.server);
         if (verb) noteSuperBrowserCall(projectRoot, verb);
