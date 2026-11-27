@@ -194,15 +194,31 @@ export const CARD_GAP_PX = 12;
 
 /** The open card's painted box: right of its spot, flipped left when it would leave the canvas,
  *  held inside it. Its size never changes with zoom (C4 criterion 4). */
-export function placeCard(spot: { x: number; y: number }, size: { width: number; height: number }, canvas: { width: number; height: number }, inset = 12): { left: number; top: number } {
+export function placeCard(spot: { x: number; y: number }, size: { width: number; height: number }, canvas: { width: number; height: number; top?: number }, inset = 12): { left: number; top: number } {
   let left = spot.x + CARD_GAP_PX;
   if (left + size.width > canvas.width - inset) left = spot.x - CARD_GAP_PX - size.width;
   left = Math.max(inset, Math.min(left, canvas.width - inset - size.width));
-  const top = Math.max(inset, Math.min(spot.y - CARD_GAP_PX, canvas.height - inset - size.height));
+  // Too tall for the room: the head (title, fold, tick) wins and stays under the top strip.
+  const ceiling = Math.max(inset, canvas.top ?? 0);
+  const top = Math.max(ceiling, Math.min(spot.y - CARD_GAP_PX, canvas.height - inset - size.height));
   return { left: Math.round(left), top: Math.round(top) };
 }
 
 export interface StripRect { top: number; bottom: number; left: number; right: number }
+
+/**
+ * The board's top strip (the bottom strip's twin): the toolbar and the board's title row, drawn
+ * over the canvas. Out: the layer-relative ceiling no card or pill goes above, the bottom of the
+ * lowest bar that sits in the layer's upper half (a bar lower than that is not a top strip).
+ */
+export function topStrip(o: { layer: { top: number; height: number }; bars: readonly StripRect[]; gap: number }): number {
+  let ceiling = 0;
+  for (const b of o.bars) {
+    const bottom = b.bottom - o.layer.top;
+    if (b.bottom > b.top && bottom > 0 && bottom < o.layer.height / 2) ceiling = Math.max(ceiling, bottom + o.gap);
+  }
+  return Math.round(ceiling);
+}
 
 /**
  * The board's bottom strip, owned in one place (review r2, redesign): the writing box, the board

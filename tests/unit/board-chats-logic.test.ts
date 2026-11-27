@@ -8,7 +8,7 @@ import {
   BOARD_CHAT_MAX_BYTES, QUICK_THREAD_CHARS, addTurn, cardScope, cardThread, cardTitle, chatId, closeCard, closeDone, drainNext, dropCardItems,
   focusCard, itemBlocked, itemCard, markSuperAsked, nextTurn, openCard, placeCard, readCards, removeTurn, reviveOnLoad, settleTurn, spotOf,
   storedCard, toScreen, type BoardChat, type HeldLink, type Turn, type TurnEvent, type TurnState,
-  askLabel, bottomStrip, stackPills,
+  askLabel, bottomStrip, stackPills, topStrip,
 } from '../../dashboard/src/components/whiteboard/boardChatsLogic.js';
 import { readCard as serverReadCard } from '../../src/lib/whiteboards/board-chats.js';
 
@@ -316,5 +316,26 @@ describe('the bottom strip', () => {
     expect(tops.get('b')! + 32).toBeLessThanOrEqual(500);
     expect(Math.abs(tops.get('a')! - tops.get('b')!)).toBeGreaterThanOrEqual(32);
     expect(tops.get('c')).toBe(100);
+  });
+});
+
+describe('the top strip', () => {
+  const layer = { top: 57, height: 787 };
+  it('the ceiling is the lowest top bar plus the gap; a bar in the lower half is not a top strip', () => {
+    const bars = [
+      { top: 65, bottom: 108, left: 10, right: 380 },
+      { top: 115, bottom: 150, left: 20, right: 320 },
+      { top: 600, bottom: 640, left: 0, right: 390 },
+    ];
+    expect(topStrip({ layer, bars, gap: 8 })).toBe(150 - 57 + 8);
+    expect(topStrip({ layer, bars: [], gap: 8 })).toBe(0);
+    expect(topStrip({ layer, bars: [{ top: 0, bottom: 0, left: 0, right: 0 }], gap: 8 })).toBe(0);
+  });
+  it('a card never goes above the ceiling, even when its spot does or it is too tall', () => {
+    const area = { width: 390, height: 560, top: 101 };
+    expect(placeCard({ x: 120, y: 60 }, { width: 340, height: 260 }, area).top).toBe(101);
+    expect(placeCard({ x: 120, y: 60 }, { width: 340, height: 900 }, area).top).toBe(101);
+    expect(placeCard({ x: 120, y: 300 }, { width: 340, height: 200 }, area).top).toBe(288);
+    expect(placeCard({ x: 120, y: 60 }, { width: 340, height: 260 }, { width: 390, height: 560 }).top).toBe(48);
   });
 });

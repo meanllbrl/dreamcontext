@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useFieldBox } from '../../lib/superPageBridge';
-import { askLabel, bottomStrip, focusCard, isLive, liveTurn, modelLabel, placeCard, stackPills, toScreen, type BoardChat, type Turn, type View } from './boardChatsLogic';
+import { askLabel, bottomStrip, focusCard, isLive, liveTurn, modelLabel, placeCard, stackPills, toScreen, topStrip, type BoardChat, type Turn, type View } from './boardChatsLogic';
 import { storeMutate } from './boardChatsStore';
 import type { BoardChatRunner } from './useBoardChatRunner';
 import './BoardChats.css';
@@ -19,6 +19,8 @@ const PILL_W = 220;
 
 /** Space kept between the cards or pills and the board's bottom box. */
 const BOX_GAP = 8;
+/** The bars drawn over the canvas top: Excalidraw's toolbar and the board's title row. */
+const TOP_STRIP = '.wbp-canvas .App-menu_top, .wbp-canvas .App-top-bar, [data-testid="wb-top-name"], [data-testid="wb-top-right"]';
 
 export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: {
   runner: BoardChatRunner;
@@ -46,7 +48,7 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   const barRef = useRef<HTMLDivElement | null>(null);
   const badRef = useRef<HTMLDivElement | null>(null);
   const fieldBox = useFieldBox(bus);
-  const [strip, setStrip] = useState<{ floor: number; barLift: number }>({ floor: size.height, barLift: 0 });
+  const [strip, setStrip] = useState<{ floor: number; barLift: number; ceiling: number }>({ floor: size.height, barLift: 0, ceiling: 0 });
   const liftRef = useRef(0);
   liftRef.current = strip.barLift;
   const fieldRef = useRef(fieldBox);
@@ -69,17 +71,25 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
       gap: BOX_GAP,
       minFloor: PILL_H,
     });
-    setStrip((cur) => (cur.floor === next.floor && cur.barLift === next.barLift ? cur : next));
+    // The top strip, measured in the same pass: the toolbar and the board's title row are drawn
+    // over the canvas, so a card or pill stays below them (at 390 a card's head went under them).
+    const topBars = [...document.querySelectorAll(TOP_STRIP)].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+    });
+    const ceiling = Math.min(topStrip({ layer: { top: layer.top, height: layer.height }, bars: topBars, gap: BOX_GAP }), Math.max(0, next.floor - PILL_H));
+    setStrip((cur) => (cur.floor === next.floor && cur.barLift === next.barLift && cur.ceiling === ceiling ? cur : { ...next, ceiling }));
   }, []);
   useLayoutEffect(measure);
   useEffect(() => {
     window.addEventListener('resize', measure);
-    const id = cards.length ? window.setInterval(measure, 1000) : null;
+    const id = cards.length || runner.held.length ? window.setInterval(measure, 1000) : null;
     return () => { window.removeEventListener('resize', measure); if (id !== null) window.clearInterval(id); };
-  }, [measure, cards.length]);
+  }, [measure, cards.length, runner.held.length]);
   const floor = strip.floor;
   const barLift = strip.barLift;
-  const area = { width: size.width, height: floor };
+  const ceiling = strip.ceiling;
+  const area = { width: size.width, height: floor, top: ceiling };
 
   const spotOfCard = (c: BoardChat) => (c.anchor ? toScreen(c.anchor, view) : { x: size.width / 2, y: size.height / 3 });
   const pills = cards.filter((c) => !c.open).map((c) => { const p = spotOfCard(c); return { id: c.id, left: p.x + 8, top: p.y - PILL_H / 2, width: PILL_W }; });
@@ -88,7 +98,7 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
     return { id: `w${h.id}`, left: p.x + 8, top: p.y - PILL_H / 2, width: PILL_W, text: h.text, itemId: h.id };
   });
   const tops = stackPills([...pills, ...waiting], PILL_H, floor);
-  const pillTop = (id: string, top: number) => tops.get(id) ?? Math.min(top, floor - PILL_H);
+  const pillTop = (id: string, top: number) => Math.max(ceiling, tops.get(id) ?? Math.min(top, floor - PILL_H));
   const done = cards.filter((c) => !liveTurn(c)).length;
 
   return (
@@ -130,7 +140,7 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
 function ChatCard({ card, spot, size, now, runner, vault, t, superOn }: {
   card: BoardChat;
   spot: { x: number; y: number };
-  size: { width: number; height: number };
+  size: { width: number; height: number; top: number };
   now: number;
   runner: BoardChatRunner;
   vault: string;
@@ -174,7 +184,7 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn }: {
     <div
       ref={ref}
       className="wbc-card"
-      style={{ left: pos.left, top: pos.top, width }}
+      style={{ left: pos.left, top: pos.top, width, maxHeight: Math.max(160, Math.min(520, size.height - size.top - 24)) }}
       data-testid="board-chat-card"
       data-state={live ? 'running' : newest.state}
       onKeyDown={(e) => e.stopPropagation()}

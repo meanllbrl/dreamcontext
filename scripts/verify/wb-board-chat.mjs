@@ -450,6 +450,8 @@ async function flow(page, w) {
   await shotPair(page, w, 'i-queued');
   if (phone) {
     // ── (j) criterion 11: a card open, the Super window open and the waiting pill, at 390 ──
+    // Room for the region folded the open card: open the running one back from its pill.
+    if ((await cards(page).count()) === 0) await page.locator('[data-testid="board-chat-pill"][data-state="running"] .wbc-pill-open, [data-testid="board-chat-pill"] .wbc-pill-open').first().click().catch(() => {});
     await dockPill(page).click().catch(() => {});
     const both = await until(async () => (await dockWin(page).count()) === 1, 6000);
     ok(`${tag}: a card, the Super window and the Waiting pill at once (criterion 11)`, both && (await cards(page).count()) === 1 && (await page.locator('[data-testid="board-chat-waiting"]').count()) === 1,
