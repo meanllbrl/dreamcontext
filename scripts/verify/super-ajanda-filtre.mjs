@@ -560,8 +560,9 @@ async function flow(pw, base) {
   ok('the press filters at once', (await chip(page).count()) === 1);
   await chip(page).getByTestId('super-thread-label').hover();
   await chip(page).getByTestId('super-thread-label').click();
-  ok('the strip\'s line name opens the line\'s detail', await until(page, async () => (await page.getByTestId('super-agenda-detail-float').count()) === 1, 3000));
-  const det = page.getByTestId('super-agenda-detail-float');
+  ok('the strip\'s line name opens the line\'s detail', await until(page, async () => (await page.locator('[data-testid="super-agenda-detail-float"], [data-testid="super-agenda-detail"]').count()) >= 1, 3000));
+  // At wide sizes the detail is drawn inline (testid super-agenda-detail), narrower ones float it.
+  const det = page.locator('[data-testid="super-agenda-detail-float"], [data-testid="super-agenda-detail"]').first();
   ok('Done is in the detail', (await det.getByTestId('super-agenda-detail-done').count()) === 1);
   await page.waitForTimeout(500);
   await shot(page, 'final-1-detail.png');

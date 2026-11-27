@@ -29,6 +29,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { handOver, openSuper, superEntryShows } from './lib/shell-nav.mjs';
+import { openSuper as openSuper2, superRows } from './lib/phone-shell.mjs';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -377,11 +378,10 @@ async function flow(pw, base) {
     await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45_000 });
     await until(phone, async () => phone.url().includes(`vault=${VAULT}`), 25000);
     for (let i = 0; i < 3; i++) { const x = phone.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await phone.waitForTimeout(300); }
-    const row = phone.locator('[data-testid="super-row"]:visible');
-    ok('the phone lists the Super Agent', await until(phone, async () => (await row.count()) > 0, 20000));
+    ok('the phone lists the Super Agent', await until(phone, async () => (await superRows(phone, VAULT)) > 0, 20000));
     let opened = false;
     for (let i = 0; i < 3 && !opened; i++) {
-      await row.first().click().catch(() => {});
+      await openSuper2(phone, VAULT).catch(() => {});
       opened = await until(phone, async () => (await phone.locator('.chat-cmp-input:visible').count()) > 0, 8000);
     }
     ok('the phone opens the Super chat', opened);
@@ -394,10 +394,10 @@ async function flow(pw, base) {
   ok('super ask: 200, show presented via preview, 3 cards', v1.status === 0 && v1.json.show?.state === 'presented' && v1.json.show?.via === 'preview' && v1.json.show?.cards?.length === 3, JSON.stringify(v1.json).slice(0, 600));
   const v1Ids = v1.json.show?.cards ?? [];
   const v1Item = v1.json.item;
-  ok('record: view present, view.ask = the item, the 3 cards, a grid', record().view.mode === 'present' && record().view.ask === v1Item && JSON.stringify([...record().view.cards].sort()) === JSON.stringify([...v1Ids].sort()) && record().view.layout === 'grid', JSON.stringify(record().view));
+  ok('record: view present, view.ask = the item, the 3 cards, a filmstrip (default for 3+ pictures)', record().view.mode === 'present' && record().view.ask === v1Item && JSON.stringify([...record().view.cards].sort()) === JSON.stringify([...v1Ids].sort()) && record().view.layout === 'filmstrip', JSON.stringify(record().view));
   ok('record: no `super present` was run', !reports().some((r) => r.kind === 'super' && /^present/.test(r.step?.args?.replace(/^super /, '') ?? '')));
   await settle(page);
-  ok('DOM: presenting, the grid, 3 picture cards drawn present', await until(page, async () => (await presenting(page)) && (await layoutOf(page)) === 'grid'
+  ok('DOM: presenting, the filmstrip, 3 picture cards drawn present', await until(page, async () => (await presenting(page)) && (await layoutOf(page)) === 'filmstrip'
     && (await page.locator('[data-testid="super-container"][data-kind="image"][data-where="present"]').count()) === 3, 15000));
   ok('DOM: the question card is open in the Super chat', await until(page, async () => (await openQuestionCard(page).count()) === 1, 15000));
   const v1m = await measured(page, v1Ids);

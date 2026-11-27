@@ -276,9 +276,8 @@ async function main() {
     await centre.locator('.chat-cmp-input').first().click();
     await centre.locator('.chat-cmp-input').first().fill('Not now, keep the name');
     await page.keyboard.press('Enter');
-    // KNOWN: a tail ask stays open after written words now; the super still receives them (reported as a finding).
-    ok('…written words reach the super', await until(page, async () => reports().some((r) => r.role === 'super' && r.kind === 'owner' && String(r.text).includes('Not now, keep the name'))
-      , 20000));
+    // Owner rule 2026-11-11 (asksAnswered): a plain message answers none of the Super's cards; the words reach the Super and the card stays open.
+    ok('…written words reach the super, and the card stays open (a plain message answers no card)', await until(page, async () => reports().some((r) => r.role === 'super' && r.kind === 'owner' && String(r.text).includes('Not now, keep the name')), 20000) && (await quiet.count()) === 1);
 
     console.log('\n── a child\'s question escalated while the owner is away (no presence, no notifier)');
     await centre.locator('.chat-cmp-input').first().click();

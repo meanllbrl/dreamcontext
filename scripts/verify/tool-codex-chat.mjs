@@ -116,11 +116,11 @@ async function showCodexChat(page) {
     await nav.click({ force: true }).catch(() => {});
   } else {
     // A narrow window: the sidebar is icons only, the restored chats sit in the dock.
-    const dock = page.getByText('Codex verify chat', { exact: true }).last();
+    const dock = page.getByText('Hello codex', { exact: true }).last();
     if (await dock.count()) await dock.click({ force: true }).catch(() => {});
   }
   await page.waitForTimeout(2000);
-  const tab = page.locator('.agent-tab-title:visible', { hasText: 'Codex verify chat' }).first();
+  const tab = page.locator('.agent-tab-title:visible', { hasText: 'Hello codex' }).first();
   if (await tab.count()) await tab.click().catch(() => {});
   await page.waitForTimeout(1500);
 }
@@ -213,7 +213,8 @@ async function main() {
 
     await h.send('hello codex');
     ok('Codex text streams into the chat', await h.waitText('fixture simple ok'));
-    ok('the tab is named by the agent', await h.until(async () => ((await h.vis('.agent-tab-title').allInnerTexts()).join('|')).includes('Codex verify chat'), 15000), (await h.vis('.agent-tab-title').allInnerTexts()).join('|'));
+    // Since 2026-11-12 the chat server names every tab from the owner's first message (no hidden naming turn).
+    ok('the tab is named from the first message', await h.until(async () => ((await h.vis('.agent-tab-title').allInnerTexts()).join('|')).includes('Hello codex'), 15000), (await h.vis('.agent-tab-title').allInnerTexts()).join('|'));
     await h.settled();
     const hiddenText = await h.paneText();
     ok('the hidden naming turn draws nothing', (hiddenText.match(/fixture simple ok/g) ?? []).length === 1 && !hiddenText.includes('dreamcontext_tab_title'), hiddenText.slice(0, 300));
@@ -226,7 +227,7 @@ async function main() {
       const r = await fetch('/api/agent/chat-sessions?limit=20', { headers: { 'X-Dreamcontext-Vault': vault } });
       return (await r.json()).sessions;
     });
-    ok('Past chats lists the Codex thread, as Codex', rows.some((r) => r.tool === 'codex' && r.title === 'Codex verify chat' && r.named), JSON.stringify(rows).slice(0, 300));
+    ok('Past chats lists the Codex thread, as Codex', rows.some((r) => r.tool === 'codex' && r.title === 'Hello codex' && r.named), JSON.stringify(rows).slice(0, 300));
     await page.locator('.chat-cmp-modeltrigger[title^="Model and reasoning effort"]:visible').first().click();
     await page.waitForTimeout(400);
     const saveDefault = h.vis('.chat-cmp-modelmenu').first().getByRole('button', { name: /Set as default/ });

@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { markAnnouncementsSeen } from './lib/measure.mjs';
 import { handOver, openSuper, superEntryShows } from './lib/shell-nav.mjs';
-import { openDrawer } from './lib/phone-shell.mjs';
+import { openDrawer, openSuper as openPhoneSuper } from './lib/phone-shell.mjs';
 
 const REPO = process.env.VERIFY_REPO || join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** `before`: the base build, shots only (its card has none of this change's parts). */
@@ -468,12 +468,9 @@ async function openPhone(browser, pw, base) {
   await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   await until(phone, async () => phone.url().includes(`vault=${VAULT}`), 25000);
   for (let i = 0; i < 3; i++) { const x = phone.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await phone.waitForTimeout(300); }
-  await openDrawer(phone);
-  const row = phone.locator('[data-testid="drawer-super-row"]:visible');
-  await until(phone, async () => (await row.count()) > 0, 20000);
   let opened = false;
   for (let i = 0; i < 3 && !opened; i++) {
-    await row.first().click().catch(() => {});
+    await openPhoneSuper(phone, VAULT).catch(() => {});
     opened = await until(phone, async () => (await phone.locator('.chat-cmp-input:visible').count()) > 0, 8000);
   }
   ok('the phone opens the Super chat', opened);

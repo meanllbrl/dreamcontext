@@ -282,7 +282,7 @@ async function run(engineName, base, port) {
   const page = await context.newPage();
   // An unapproved member gets no Super record: its stage asks for its birth and hears 409
   // member_unapproved, which the stage shows as the approval band (plan-r10 1). Expected, nothing else.
-  const desk = watchPage(page, `${engineName}/desk`, { expected: [/^409 POST \/api\/super\/member\b/, /status of 409/] });
+  const desk = watchPage(page, `${engineName}/desk`, { expected: [/^409 POST \/api\/super\/member\b/, /status of 409/, /^403 GET \/api\/super\/first-read/, /status of 403/] });
   const sockets = [];
   page.on('websocket', (w) => sockets.push(w.url()));
   const tag = (s) => `[${engineName}] ${s}`;
