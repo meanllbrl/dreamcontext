@@ -171,6 +171,11 @@
 
 .chat-browser-stage {
   display: block;
+  /* A button sizes to its content, so the frame's 100% cap had nothing to resolve against and
+     the window cut the overflow (390 px: 580 px page in a 298 px window). Bound it by the window. */
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: var(--color-bg);
