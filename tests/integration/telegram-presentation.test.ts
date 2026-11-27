@@ -577,7 +577,7 @@ describe('commands (M4, N5, N6, P4)', () => {
     expect(e.params.message_id).toBe(m.result!.message_id);
     expect(String(e.params.text)).toContain('<b>Pano Gönder ve al</b>\niki kopyayla dene, sonra sonraki sürüme geç, sonra da ekran görüntülerine bak');
     expect(String(e.params.text)).toContain("Ocak'tan beri seni bekliyor");
-    expect(keyboard(e).map((r) => r.map((b) => b.text))).toEqual([['✓ Bitti', '✎ Yaz'], ['‹ Gündeme dön']]);
+    expect(keyboard(e).map((r) => r.map((b) => b.text))).toEqual([['✓ Bitti', '✎ Yaz'], ['‹ Gündeme dön'], ['💤 Yarın 09:00']]);
     tapEdit(2);
     await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'editMessageText')).toHaveLength(2));
     e = lastEdit();
@@ -606,6 +606,41 @@ describe('commands (M4, N5, N6, P4)', () => {
     e = lastEdit();
     expect(String(e.params.text)).toBe('<b>Seni bekleyen iş yok.</b>\n<i>✓ Pano Gönder ve al: iki kopyayla dene, s… bitti</i>');
     expect(e.params.reply_markup).toBeUndefined();
+  });
+
+  it('💤 Yarın 09:00 (bekleyen-sonra C10): the line goes to Later until tomorrow 09:00, the list drops it and counts it', async () => {
+    chat();
+    await writeState({ pad: agendaPad, padSeq: 4 });
+    tg.push(TOKEN, textUpdate(OWNER, '/gundem'));
+    await vi.waitFor(() => expect(buttonMsg('Raporu yaz')).toBeTruthy());
+    tap(buttonMsg('Raporu yaz'), 1);
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'editMessageText')).toBe(true));
+    tapEdit(3);
+    await vi.waitFor(async () => { resetSuperIndex(); expect((await readSuperState(root)).later?.map((e) => e.key)).toEqual(['n:n3']); });
+    const until = (await readSuperState(root)).later![0].until;
+    const d = new Date(until);
+    expect([d.getHours(), d.getMinutes()]).toEqual([9, 0]);
+    expect(until - Date.now()).toBeGreaterThan(0);
+    expect(until - Date.now()).toBeLessThanOrEqual(33 * 60 * 60 * 1000);
+    await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'editMessageText')).toHaveLength(2));
+    const e = lastEdit();
+    expect(String(e.params.text)).toBe('<b>Seni bekleyen 1 iş</b>\n<i>1 iş sürüyor</i>\n<i>💤 1 iş sonraya bırakıldı</i>');
+    expect(keyboard(e).map((r) => r[0].text)).toEqual(['Pano Gönder ve al: iki kopyayla dene, s…']);
+  });
+
+  it('an old item message whose line left Waiting answers stale on 💤', async () => {
+    chat();
+    await writeState({ pad: agendaPad, padSeq: 4 });
+    tg.push(TOKEN, textUpdate(OWNER, '/gundem'));
+    await vi.waitFor(() => expect(buttonMsg('Raporu yaz')).toBeTruthy());
+    tap(buttonMsg('Raporu yaz'), 1);
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'editMessageText')).toBe(true));
+    await writeState({ pad: agendaPad.map((p) => (p.id === 'n3' ? { ...p, section: 'done' } : p)), padSeq: 4 });
+    resetSuperIndex();
+    tapEdit(3);
+    await new Promise((r) => setTimeout(r, 300));
+    resetSuperIndex();
+    expect((await readSuperState(root)).later).toBeUndefined();
   });
 
   it('Yaz makes the next text carry the agenda block', async () => {

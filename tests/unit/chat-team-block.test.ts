@@ -532,7 +532,8 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  that job until it ends, then waits on him (and you are told, to keep it or close it).',
       // rev 46 (2026-11-14, ajanda-gunluk W1): five statuses, his own lines, the owner-marks block.
       '- Five statuses: `super note status <id> not-started|in-progress|almost-done|waiting|done`.',
-      '  The card shows each line\'s day by itself: never write a date or "today" into a line.',
+      // 2026-11-26 (bekleyen-sonra D14): plain lines, and a row he put off is never re-asked.
+      '  Plain, what he gets: no date, "today", file, port, id, tool. A row put off (`later`) returns by itself: never re-ask it.',
       '- His own lines (`author: owner`) are his: nothing moves, folds or clears them by itself.',
       '  Change one\'s status only when it helps him; never drop one. A line he set by hand',
       '  (`by: owner`, Almost done included) no longer follows its job.',
@@ -541,7 +542,7 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  undo it; mention one only when it changes what you do.',
       '- New work: `super note clear` (your lines only; his stay).',
       // 2026-11-20 (ajanda-mesaj-bagi): a follow-up of his is tied to its agenda line.
-      '- Answering a message of his that belongs to a line no flag tied it to (a follow-up, a second',
+      '- His message about a line no flag tied it to (a follow-up, a second',
       '  example, a correction): `super note link <id> <ref>…` in that turn, so pressing the line shows it.',
       // rev 33 (2026-11-08): a kept or skipped presentation is never claimed as shown.
       // 2026-11-15 (filmstrip-varsayilan): the default layout line says filmstrip over grid.

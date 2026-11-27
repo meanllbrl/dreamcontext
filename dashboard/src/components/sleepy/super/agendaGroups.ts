@@ -4,7 +4,7 @@
  * above all, `rowActions`: the ONE place any view learns what a row may do. React-free and
  * DOM-free, so every rule here is a unit test (agendaGroups.test.ts).
  */
-import type { SuperPadItem } from '../../../lib/superTypes';
+import type { SuperPadItem, TeamTodayRow } from '../../../lib/superTypes';
 import type { OwnerInboxRow } from '../../../hooks/useAgents';
 import type { SuperApproval } from './superApprovals';
 import { agendaUpdatedAt, padStatusOf, threadKeyOf, type AgendaRow } from './superHandover';
@@ -15,12 +15,12 @@ import { agendaUpdatedAt, padStatusOf, threadKeyOf, type AgendaRow } from './sup
  * working'in üstünde"); "From earlier days" holds only lines finished on an earlier day that the
  * live pad still carries, last and folded.
  */
-export type AgendaGroup = 'earlier' | 'waiting' | 'super' | 'mine' | 'done';
-export const TODAY_GROUPS: readonly AgendaGroup[] = ['waiting', 'super', 'mine', 'done', 'earlier'];
+export type AgendaGroup = 'earlier' | 'waiting' | 'super' | 'later' | 'mine' | 'done';
+export const TODAY_GROUPS: readonly AgendaGroup[] = ['waiting', 'super', 'later', 'mine', 'done', 'earlier'];
 /** A past day's two lists (C4). */
 export type DayGroup = 'dayDone' | 'dayOpen';
 
-export type EntryKind = 'line' | 'question' | 'owed' | 'approval' | 'task' | 'recall' | 'sync';
+export type EntryKind = 'line' | 'question' | 'owed' | 'approval' | 'task' | 'recall' | 'sync' | 'team';
 
 /** One row of the agenda, of any kind, with the time it sorts by. */
 export interface AgendaEntry {
@@ -37,6 +37,23 @@ export interface AgendaEntry {
   live: boolean;
   /** The local day the line was opened (`bornAt`), when it differs from the day it is listed under. */
   fromDay?: string;
+  /** In Later until this time (ms), as the server pushed it (bekleyen-sonra C6). */
+  laterUntil?: number;
+  /** Waiting on you's order (D1): 1 = a live job stands still on it, 2 = the rest. */
+  tier?: 1 | 2;
+  /** An AI Team member's job that ended today (C8): its Done today row. */
+  team?: TeamTodayRow;
+}
+
+/** The keys the server accepts in Later (MIRRORS `LATER_KEY_RE` in src/lib/super/types.ts). */
+export const LATER_KEY_RE = /^(n:n[1-9][0-9]{0,5}|q:[A-Za-z0-9_-]{1,64}|o:[A-Za-z0-9_-]{1,64})$/;
+
+/** An AI Team member's own question (main's `member` mirror): never in Later (D3, owner's Daralt). */
+export const isMemberQuestion = (e: Pick<AgendaEntry, 'kind' | 'row'>): boolean => e.kind === 'question' && !!e.row?.member && !e.row.routine;
+
+/** A Waiting on you row he may put off (D3): not a member's question, not a queued one, a key the server takes. */
+export function canLater(e: Pick<AgendaEntry, 'kind' | 'row' | 'group' | 'key'>): boolean {
+  return e.group === 'waiting' && e.kind !== 'owed' && !isMemberQuestion(e) && e.row?.chip !== 'queued' && LATER_KEY_RE.test(e.key);
 }
 
 /** The local day of `ms`, `YYYY-MM-DD`. */
@@ -121,6 +138,12 @@ export interface TodayInput {
   syncRows?: readonly OwnerInboxRow[];
   children?: Parameters<typeof agendaUpdatedAt>[1];
   now: number;
+  /** The pushed Later entries (key -> until): approvals and inbox rows carry no row of their own. */
+  later?: ReadonlyMap<string, number>;
+  /** Jobs that wait on him right now: a waiting line bound to one is tier 1 (D1). */
+  askingSids?: ReadonlySet<string>;
+  /** AI Team jobs on Today (C8): the ones that ended today are Done today rows. */
+  teamToday?: readonly TeamTodayRow[];
 }
 
 const inboxAt = (r: OwnerInboxRow): number | null => {
@@ -138,7 +161,7 @@ const inboxAt = (r: OwnerInboxRow): number | null => {
  */
 export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[]> {
   const today = localDay(input.now);
-  const out: Record<AgendaGroup, AgendaEntry[]> = { earlier: [], waiting: [], super: [], mine: [], done: [] };
+  const out: Record<AgendaGroup, AgendaEntry[]> = { earlier: [], waiting: [], super: [], later: [], mine: [], done: [] };
   const time = (r: AgendaRow) => agendaUpdatedAt(r, input.children);
   for (const r of input.unanswered) out.waiting.push({ key: r.key, kind: 'owed', group: 'waiting', at: Number.isFinite(r.at) ? r.at : null, row: r, live: false });
   for (const r of [...input.notepad.waiting, ...input.notepad.now]) {
@@ -168,8 +191,36 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
     const r = lineRow(p);
     out.earlier.push({ key: r.key, kind: 'line', group: 'earlier', at: p.at, row: r, live: true, fromDay: localDay(p.at) });
   }
+  for (const j of input.teamToday ?? []) {
+    const end = j.endedAt;
+    if ((j.status !== 'done' && j.status !== 'failed') || typeof end !== 'number' || localDay(end) !== today) continue;
+    out.done.push({ key: `team:${j.id}`, kind: 'team', group: 'done', at: end, team: j, live: false });
+  }
+  // Later (C6): a Waiting row he put off leaves Waiting on you for its own closed group. A member's
+  // question never does (D3); the server refuses its key anyway.
+  const kept: AgendaEntry[] = [];
+  for (const e of out.waiting) {
+    const until = e.row?.laterUntil ?? input.later?.get(e.key);
+    if (until !== undefined && !isMemberQuestion(e) && e.kind !== 'owed') out.later.push({ ...e, group: 'later', laterUntil: until });
+    else kept.push({ ...e, tier: tierOf(e, input.askingSids) });
+  }
+  out.waiting = kept;
   for (const g of TODAY_GROUPS) out[g] = sortEntries(out[g]);
+  // D1: what holds a live job first, then the rest, each newest first. Age never demotes a row.
+  out.waiting = [...out.waiting.filter((e) => e.tier === 1), ...out.waiting.filter((e) => e.tier !== 1)];
+  // The soonest back first.
+  out.later = out.later.map((e, i) => ({ e, i })).sort((a, b) => (a.e.laterUntil! - b.e.laterUntil!) || a.i - b.i).map((x) => x.e);
+  // A Super line no job keeps true (stale, 2h+) sinks to the bottom of its section (outside Waiting).
+  out.super = [...out.super.filter((e) => !e.row?.stale), ...out.super.filter((e) => !!e.row?.stale)];
   return out;
+}
+
+/** D1's tier: a question, permission or owner-wait of a job (or the Super's own ask) holds a live
+ *  job; so does a waiting line whose job asks him now. Everything else waits without holding. */
+function tierOf(e: AgendaEntry, asking?: ReadonlySet<string>): 1 | 2 {
+  if (e.kind === 'question') return e.row?.chip === 'queued' ? 2 : 1;
+  if (e.kind === 'line' && e.row?.for && asking?.has(e.row.for)) return 1;
+  return 2;
 }
 
 /**
@@ -203,7 +254,7 @@ export function dayGroups(day: string, pad: readonly SuperPadItem[], routeDone: 
 export function agendaProgress(groups: Record<AgendaGroup, AgendaEntry[]>): { done: number; total: number; working: number; waiting: number } {
   const done = groups.done.length;
   const working = groups.super.filter((e) => e.row?.status === 'in-progress' || e.row?.status === 'almost-done').length;
-  const total = TODAY_GROUPS.reduce((n, g) => n + (g === 'earlier' ? 0 : groups[g].length), 0);
+  const total = TODAY_GROUPS.reduce((n, g) => n + (g === 'earlier' || g === 'later' ? 0 : groups[g].length), 0);
   return { done, total, working, waiting: groups.waiting.length };
 }
 
@@ -227,7 +278,7 @@ export function bindJobs(groups: Record<AgendaGroup, AgendaEntry[]>, jobs: reado
   const agents = new Map<string, string[]>();
   const bound = new Set<string>();
   const bySid = new Map(jobs.map((j) => [j.sid, j]));
-  for (const g of ['waiting', 'earlier', 'super', 'mine', 'done'] as const) {
+  for (const g of ['waiting', 'later', 'earlier', 'super', 'mine', 'done'] as const) {
     for (const e of groups[g]) {
       const f = claimsJob(e) ? e.row?.for : undefined;
       const main = f ? bySid.get(f) : undefined;
@@ -259,6 +310,17 @@ export function jobAskRows(waiting: readonly AgendaEntry[], jobs: readonly WorkJ
   return out;
 }
 
+/**
+ * One row per job (D10): a job asking him whose question has its own row (in Waiting on you, or in
+ * Later) is drawn only as that row, never also as a Working row or under its bound line. Returns
+ * the sids that row already stands for.
+ */
+export function askingCovered(groups: Pick<Record<AgendaGroup, AgendaEntry[]>, 'waiting' | 'later'>, jobs: readonly WorkJob[]): Set<string> {
+  const asked = new Set<string>();
+  for (const e of [...groups.waiting, ...groups.later]) if (e.kind === 'question' && e.row?.sid) asked.add(e.row.sid);
+  return new Set(jobs.filter((j) => j.asking && asked.has(j.sid)).map((j) => j.sid));
+}
+
 /** Medium's three counts are filters (local UI state): waiting, on it (every open line), done. */
 export type AgendaFilter = 'waiting' | 'onit' | 'done';
 export function filterEntries(groups: Record<AgendaGroup, AgendaEntry[]>, f: AgendaFilter): AgendaEntry[] {
@@ -280,7 +342,7 @@ export type RowMark = 'status' | 'check' | 'icon';
 export type RowPress = 'detail' | 'legacy' | 'none' | 'thread';
 /** A row's hover holds Ask alone (owner 2026-11-17: Done lives in the detail, the detail is a
  *  press away); an unanswered debt adds Not needed. */
-export type HoverAction = 'ask' | 'notNeeded';
+export type HoverAction = 'ask' | 'notNeeded' | 'later' | 'bringBack';
 /**
  * The word on the 'ask' action (owner 26 Nov: "her zaman ask demesi, bazen sadece cevap
  * veriyoruz"): Answer on what waits on him (a question, a waiting line), Write on the rest.
@@ -310,12 +372,18 @@ const NONE: RowActions = { mark: 'icon', menu: false, press: 'legacy', hover: []
  * passes `readOnly`: no hover action, no menu, and a line's press does what it did there before
  * (nothing).
  */
-export function rowActions(entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'>, opts: { readOnly?: boolean } = {}): RowActions {
+export function rowActions(entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'> & Partial<Pick<AgendaEntry, 'group' | 'key'>>, opts: { readOnly?: boolean; later?: boolean } = {}): RowActions {
   const base = rowActionsToday(entry, opts);
   // ajanda-filtre D1: a row that carries a thread key filters the Super chat, on both shells;
   // every other row keeps today's press.
   const threaded = !!entry.row?.thread && (entry.kind === 'line' || entry.kind === 'question' || entry.kind === 'owed');
-  return threaded ? { ...base, press: 'thread' } : base;
+  const out = threaded ? { ...base, press: 'thread' as const } : base;
+  // Later (D3, D7): only main's own Today offers it, never the phone or a member's page.
+  if (opts.readOnly || !opts.later || entry.group === undefined || entry.key === undefined) return out;
+  const e = { ...entry, group: entry.group, key: entry.key };
+  if (e.group === 'later') return { ...out, hover: ['bringBack'] };
+  if (canLater(e)) return { ...out, hover: [...out.hover, 'later'] };
+  return out;
 }
 
 function rowActionsToday(entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'>, opts: { readOnly?: boolean }): RowActions {
@@ -367,4 +435,24 @@ export function placeBelow(anchor: Box, w: number, h: number, view: { width: num
   const y = below + h <= view.height - gap ? below : Math.max(gap, anchor.y - gap - h);
   const x = Math.max(gap, Math.min(anchor.x, view.width - w - gap));
   return { x, y };
+}
+
+// ─── Later's times (D4) ─────────────────────────────────────────────
+
+export type LaterChoice = 'hour' | 'evening' | 'morning' | 'week';
+/**
+ * The Later menu's options in local time (D4): in an hour, this evening 21:00, tomorrow 09:00,
+ * next week Monday 09:00. An option at or before now is not offered. Pure.
+ */
+export function laterOptions(now: number): Array<{ id: LaterChoice; until: number }> {
+  const at = (days: number, hour: number) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
+  const dow = new Date(now).getDay();
+  const toMonday = ((8 - dow) % 7) || 7;
+  const all: Array<{ id: LaterChoice; until: number }> = [
+    { id: 'hour', until: now + 3_600_000 },
+    { id: 'evening', until: at(0, 21) },
+    { id: 'morning', until: at(1, 9) },
+    { id: 'week', until: at(toMonday, 9) },
+  ];
+  return all.filter((o) => o.until > now);
 }

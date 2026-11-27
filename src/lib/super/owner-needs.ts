@@ -8,8 +8,11 @@
  */
 import type { SuperQueueItem } from './types.js';
 
-export function needsOwnerItem(item: SuperQueueItem): boolean {
+/** `later`: the record's keys in Later now (later.ts `laterKeys`): a row he put off waits on
+ *  him only when it comes back (task bekleyen-sonra C5). */
+export function needsOwnerItem(item: SuperQueueItem, later?: ReadonlySet<string>): boolean {
   if (item.state === 'done') return false;
+  if (later?.has(`q:${item.id}`)) return false;
   // An owner card he already acted on: its result is on its way, nothing waits on him.
   if (item.card && item.delivery) return false;
   // The server's nudge to a silent member is the member's turn, never his.

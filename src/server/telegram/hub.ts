@@ -2384,7 +2384,7 @@ export class TelegramHub implements TelegramHubApi {
     const s = await readSuperState(ab.contextRoot).catch(() => null);
     if (!s?.enabled || !this.serving(ab)) return;
     file = readSade(dir, this.home);
-    const html = agendaPinHtml(s.pad, this.now()) ?? (file.pin ? '📌 <b>Gündem</b>\n<i>Şu an süren iş yok.</i>' : null);
+    const html = agendaPinHtml(s, this.now()) ?? (file.pin ? '📌 <b>Gündem</b>\n<i>Şu an süren iş yok.</i>' : null);
     if (!html || file.pin?.html === html) return;
     if (file.pin) {
       const edit = await editInPlace(ab, file.pin.messageId, html);

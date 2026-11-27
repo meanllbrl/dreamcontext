@@ -90,8 +90,8 @@
   font-weight: var(--font-weight-bold);
   color: var(--color-text-secondary);
 }
-.agenda-earlier > summary { list-style: none; cursor: pointer; }
-.agenda-earlier > summary::-webkit-details-marker { display: none; }
+.agenda-earlier > summary, .agenda-later > summary { list-style: none; cursor: pointer; }
+.agenda-earlier > summary::-webkit-details-marker, .agenda-later > summary::-webkit-details-marker { display: none; }
 .super-agenda-n { font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
 /* Stale lines, said once on the group's head (never a pill per row): faint, like the count. */
 .super-agenda-stale-n { font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

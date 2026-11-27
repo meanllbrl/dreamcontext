@@ -320,6 +320,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/super/first-read': deny(SUPER),
   'POST /api/super/pad/add': deny(SUPER),
   'POST /api/super/pad/remove': deny(SUPER),
+  // Later (bekleyen-sonra C4): the Mac's own Today only; never the phone list (out of scope).
+  'POST /api/super/later': deny(SUPER),
   // The Super never reads past days through it: it has `super state`.
   'GET /api/super/agenda-day': deny(SUPER),
   'GET /api/super/agenda-days': deny(SUPER),

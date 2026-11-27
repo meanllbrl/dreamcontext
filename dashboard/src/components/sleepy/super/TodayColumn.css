@@ -53,10 +53,11 @@
 .today-job:hover, .today-job[data-open='true'] { background: var(--color-bg-secondary); --today-rowbg: var(--color-bg-secondary); }
 .today-job-btn { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 1px; align-items: center; width: 100%; min-height: 40px; padding: 6px var(--space-2); border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: inherit; }
 .today-job-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-.today-mark { grid-row: 1; display: grid; place-items: center; }
-.today-name { font-size: var(--font-size-sm); line-height: 18px; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.today-mark { grid-row: 1; display: grid; place-items: center; align-self: start; height: 18px; }
+.today-name { font-size: var(--font-size-sm); line-height: 18px; color: var(--color-text); overflow-wrap: anywhere; }
 .today-time { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
-.today-line { grid-column: 2 / 4; font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.today-line { grid-column: 2 / 4; font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.today-line[data-quiet='true'] { color: var(--color-text-tertiary); }
 .today-job[data-asking='true'] .today-line { color: var(--today-pink); }
 /* The step in hand breathes (Claude's thinking line); the endless motion follows the app's motion
    contract (global.css): transform/opacity only, named and paused through its variables. */
@@ -73,8 +74,8 @@
 .today-agent { display: grid; grid-template-columns: 16px fit-content(45%) minmax(0, 1fr) auto; column-gap: 10px; align-items: center; width: 100%; min-height: 32px; padding: 4px var(--space-2) 4px 34px; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-md); }
 .today-agent:hover { background: var(--color-bg-secondary); }
 .today-agent:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-.today-agent-name { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.today-agent-line { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.today-agent-name { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text); overflow-wrap: anywhere; min-width: 0; }
+.today-agent-line { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .today-agent[data-asking='true'] .today-agent-line { color: var(--today-pink); }
 .today-agent .today-ring { transform: scale(0.8); }
 .today-ask-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--today-pink); display: block; }
@@ -209,3 +210,29 @@
 .super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt-mark { display: none; }
 .super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt-title { font-size: var(--font-size-sm); }
 .super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt-desc { font-size: var(--font-size-sm); }
+
+/* Step n of m (frame d1): a thin green bar under the line, only when the job keeps a to-do list. */
+.today-stepbar { grid-column: 2 / 4; display: flex; align-items: center; gap: var(--space-2); margin-top: 4px; }
+.today-stepbar-track { flex: 0 0 64px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--today-run, var(--color-success)) 20%, transparent); overflow: hidden; }
+.today-stepbar-fill { display: block; height: 100%; border-radius: inherit; background: var(--today-run, var(--color-success)); transition: width 400ms ease; }
+.today-stepbar-n { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+
+/* An AI Team member's row (frame c1): its photo is the mark; green ring running, pink dot asking,
+   gray dot finished. */
+.today-member-mark { position: relative; display: block; width: 20px; height: 20px; margin-top: -1px; }
+.today-member-mark .agent-av { display: block; }
+.today-member-mark[data-state='running'] .agent-av { box-shadow: 0 0 0 1.5px var(--today-rowbg), 0 0 0 3px var(--today-run, var(--color-success)); }
+.today-member-dot { position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--today-rowbg); background: var(--color-text-tertiary); }
+.today-member-mark[data-state='asking'] .today-member-dot { background: var(--today-pink); }
+.today-job:has(.today-member-mark) .today-job-btn { grid-template-columns: 20px minmax(0, 1fr) auto; }
+.today-job-btn:disabled { cursor: default; }
+
+/* Later (frames a1-a3): the row says when it comes back; a job waiting on it says so in pink. */
+.today-later-when { color: var(--color-text-tertiary); }
+.today-job-waits { color: var(--today-pink); }
+.today-sec-note { font-size: var(--font-size-2xs); font-weight: var(--font-weight-regular, 400); color: var(--color-text-tertiary); }
+.agenda-later-h { padding: var(--space-1) var(--space-2); font-size: var(--font-size-2xs); color: var(--color-text-tertiary); }
+.agenda-later-list { display: flex; flex-direction: column; }
+.agenda-later-item { justify-content: space-between; gap: var(--space-4); }
+.agenda-later-at { color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+.today-undo[data-kind='later'] span { color: var(--color-text-secondary); }

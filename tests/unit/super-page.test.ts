@@ -111,6 +111,25 @@ describe('jobProgress', () => {
     expect(p.now).not.toBe('');
   });
 
+  it('a generic tool phrase is never the line: the list step in hand wins (D13)', () => {
+    const p = jobProgress([tool('TodoWrite', todos), tool('Bash', { command: 'npx vitest run' }, 'running')]);
+    expect(p.now).toBe('Testler koşuyor');
+    expect(p.now).not.toMatch(/Running a command/);
+    expect(p.step).toEqual({ n: 3, of: 4 });
+  });
+
+  it('a running step that says what it does is the line', () => {
+    const p = jobProgress([tool('TodoWrite', todos), tool('Bash', { command: 'npx vitest run', description: 'Run the coupon tests' }, 'running')]);
+    expect(p.now).not.toBe('Testler koşuyor');
+    expect(p.now).not.toMatch(/Running a command/);
+  });
+
+  it('no list and only generic steps: no line, no step count', () => {
+    const p = jobProgress([tool('Bash', { command: 'ls -la' }, 'running')]);
+    expect(p.now).toBe('');
+    expect(p.step).toBeNull();
+  });
+
   it('a list with nothing readable is no list', () => {
     expect(todosOf({ todos: [{ content: '  ' }] })).toBeNull();
     expect(todosOf(null)).toBeNull();

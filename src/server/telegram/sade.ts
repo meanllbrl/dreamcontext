@@ -16,8 +16,9 @@
  *  - a voice day: once he asked for voice there, every answer that day speaks (`voiceFromText`);
  *    "yazıyla" ends it (`asksForText`).
  */
-import type { SuperPadItem } from '../../lib/super/types.js';
+import type { SuperPadItem, SuperState } from '../../lib/super/types.js';
 import { padAwaitsOwner } from '../../lib/super/pad.js';
+import { laterEntries, laterKeys } from '../../lib/super/later-keys.js';
 import { escapeHtml, markdownFileLinks, markdownImages, redactSecrets, splitReplySections, telegramHtmlToPlain, markdownToTelegramHtml } from '../../lib/telegram/format.js';
 import { voiceAnswer, type VoiceBlock } from '../../lib/telegram/voice-block.js';
 
@@ -194,21 +195,30 @@ function clipLine(text: string, max: number): string {
  * finished in the last 12 hours. Null when the agenda holds nothing at all (no pin is made for an
  * empty one; one already pinned says so instead).
  */
-export function agendaPinHtml(pad: readonly SuperPadItem[] | undefined, nowMs: number): string | null {
-  const items = (pad ?? []).filter((p) => p.text.trim());
+export function agendaPinHtml(s: Pick<SuperState, 'pad' | 'later' | 'member'> | undefined, nowMs: number): string | null {
+  // A line he put in Later is not on the pin; one quiet 💤 line counts what waits for later
+  // (task bekleyen-sonra C10). The server clock decides (`laterKeys`).
+  const later = s ? laterKeys(s, nowMs) : new Set<string>();
+  const off = s ? laterEntries(s, nowMs).length : 0;
+  const items = (s?.pad ?? []).filter((p) => p.text.trim());
   const now = items.filter((p) => p.section === 'now');
-  const waiting = items.filter((p) => padAwaitsOwner(p, nowMs));
+  const waiting = items.filter((p) => padAwaitsOwner(p, nowMs) && !later.has(`n:${p.id}`));
   const done = items.filter((p) => p.section === 'done' && nowMs - (p.at ?? 0) <= PIN_DONE_MS).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-  if (!now.length && !waiting.length && !done.length) return null;
+  if (!now.length && !waiting.length && !done.length && !off) return null;
   const head = '📌 <b>Gündem</b>';
   const rows = (list: readonly SuperPadItem[], glyph: string): string[] => list.map((p) => `${glyph} ${escapeHtml(clipLine(p.text, 80))}`);
-  const body = [...rows(now, '⏳'), ...rows(waiting, '✋')];
+  const body = [...rows(now, '⏳'), ...rows(waiting, '✋'), ...(off ? [`<i>${escapeHtml(laterLine(off))}</i>`] : [])];
   let finished = rows(done, '✓');
   const size = (): number => Array.from(telegramHtmlToPlain([head, ...body, ...finished].join('\n'))).length;
   // The newest finished lines stay when it grows long: the pin is what is going on now.
   while (finished.length && size() > PIN_MAX) finished = finished.slice(0, -1);
   if (!body.length && !finished.length) return `${head}\n<i>Şu an süren iş yok.</i>`;
   return [head, ...(body.length ? body : ['<i>Şu an süren iş yok.</i>']), ...finished].join('\n');
+}
+
+/** The quiet line for what he put off (Telegram's words, Turkish). */
+export function laterLine(n: number): string {
+  return `💤 ${n} iş sonraya bırakıldı`;
 }
 
 // ─── The night ──────────────────────────────────────────────────────────────

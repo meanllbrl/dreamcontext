@@ -820,7 +820,7 @@ plain, high-level lines in his words. Keep it true as you work:
   What he will do once a running job ends is \`add waiting "<line>" --for <child>\`: it sits with
   that job until it ends, then waits on him (and you are told, to keep it or close it).
 - Five statuses: \`super note status <id> not-started|in-progress|almost-done|waiting|done\`.
-  The card shows each line's day by itself: never write a date or "today" into a line.
+  Plain, what he gets: no date, "today", file, port, id, tool. A row put off (\`later\`) returns by itself: never re-ask it.
 - His own lines (\`author: owner\`) are his: nothing moves, folds or clears them by itself.
   Change one's status only when it helps him; never drop one. A line he set by hand
   (\`by: owner\`, Almost done included) no longer follows its job.

@@ -49,11 +49,12 @@ import { checkApproval, registerProject } from '../../lib/automations/registry.j
 import { laneIntentAt, raiseLaneIntentToFull, writeLaneIntent } from '../../lib/lane-intent.js';
 import { boardFactLine, opsBlock, readOpsCard } from '../../lib/ops-card.js';
 import { cardKey, REPEATED_NOTE, shellAteField, shellAteMessage } from '../../lib/super/ask-card.js';
+import { LaterError, laterKeyOf, laterKeys, setLater } from '../../lib/super/later.js';
 import { startChildHeadless } from '../headless-child.js';
 import { HEADLESS_START_MS } from '../headless-super.js';
 import {
   agendaMissing, backgroundBusy, containerIdFor, ensureAgendaCard, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
-  superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
+  ownerHead, superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
 } from '../../lib/super/inbox.js';
 import { ownerQuestionReach, settleOwnerReach } from '../../lib/super/owner-question.js';
 import { memberAskReach, pinnedMemberCard, planQuestion, superAnsweredFirst } from '../../lib/super/inbox.js';
@@ -2589,7 +2590,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // `teamLive` is the owner window's (member text, unfenced): the agent reads each team job's
     // status and last line from `team` below, fenced (D10).
     // His hand marks are heard only in the fenced block on his next message (owner-marks.ts).
-    const { teamLive: _ownerOnly, ownerMarks: _marks, ownerMarkSeq: _markSeq, ...view } = superStateView(root, settled) as ReturnType<typeof superStateView> & Pick<SuperState, 'ownerMarks' | 'ownerMarkSeq'>;
+    // `teamToday` is the owner window's too (member text). `later` stays (filtered by the clock): a
+    // line he put off is not chased.
+    const { teamLive: _ownerOnly, teamToday: _ownerToday, ownerMarks: _marks, ownerMarkSeq: _markSeq, ...view } = superStateView(root, settled) as ReturnType<typeof superStateView> & Pick<SuperState, 'ownerMarks' | 'ownerMarkSeq'>;
     // A line no job keeps true, unchanged for PAD_STALE_MS (pad.ts): keep it or close it. An
     // earlier day's Done line is gone even before the next write drops it.
     const pad = (view.pad ?? []).filter((p) => !padRolledOff(p, now)).map((p) => (padStale(p, now) ? { ...p, stale: true, staleMin: Math.floor((now - p.at) / 60_000) } : p));
@@ -3284,7 +3287,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     await settleOwnerReach(id as string);
     const reach = ownerQuestionReach(state, id as string);
     if (reach.reached) noteSuperEscalation(c.who.sessionId);
-    const head = superQueueHead(state);
+    const head = ownerHead(state);
     ok(res, { item: id, escalated: true, waiting: head?.id !== id, ...reach, show });
   },
 
@@ -4746,7 +4749,11 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   // A member's question asked in HIS own conversation with it (the turn is his message's, not
   // work the Super Agent gave): his alone, never routed through the Super Agent (owner 2026-11-15).
   const ownerTalk = c.superId !== 'main' && !toMain && memberTurnOrigin(session) === 'owner';
-  const openAsk = c.state.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && isMainWork(q.workOrigin) === toMain);
+  // An ask he put in Later holds no new one (C13): two may be open, one of them put off.
+  const laterNow = laterKeys(c.state);
+  const askOpen = (q: SuperState['queue'][number]) => q.kind === 'ask' && q.state !== 'done' && isMainWork(q.workOrigin) === toMain;
+  const openAsk = c.state.queue.find((q) => askOpen(q) && !laterNow.has(laterKeyOf(q)));
+  const putOff = c.state.queue.filter((q) => askOpen(q) && laterNow.has(laterKeyOf(q)));
   // AskUserQuestion's own shape (`super ask --json`, the flags), or the old text + options.
   let spec: SuperAskSpec;
   if (b.ask !== undefined) {
@@ -4770,6 +4777,13 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   // D6 (C4): the same card again is the open card, never a second one, and no second --show prep.
   const key = cardKey(spec);
   const sameOpen = !!openAsk && openAskKey(openAsk) === key;
+  // The same card as one he put off is not a second card: it is that one, put off.
+  const samePutOff = putOff.find((q) => openAskKey(q) === key);
+  if (samePutOff) {
+    const until = c.state.later?.find((e) => e.key === laterKeyOf(samePutOff))?.until ?? Date.now();
+    ok(res, { item: samePutOff.id, id: samePutOff.id, repeated: true, note: `${REPEATED_NOTE} He put this question off until ${new Date(until).toTimeString().slice(0, 5)}: it comes back to him then. Do not ask it again, in other words either.` });
+    return;
+  }
   if (openAsk && (sameOpen && toMain)) { ok(res, { item: openAsk.id, id: openAsk.id, repeated: true, note: REPEATED_NOTE }); return; }
   if (openAsk && !sameOpen) {
     // Owner 2026-11-11: only a tap or a message about the card closes it; name it, and how to
@@ -4801,7 +4815,8 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   const write = () => writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
     // Refused by a question already open: no card is opened, nothing mirrors (D6).
     // One open ask per audience (plan-r10 1): a member's question to main Super never holds his.
-    const open = s.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && !isMainWork(q.workOrigin));
+    const laterW = laterKeys(s);
+    const open = s.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && !isMainWork(q.workOrigin) && !laterW.has(laterKeyOf(q)));
     if (open) { if (openAskKey(open) === key) repeated = open.id; return; }
     if (!prep) { needPrep = true; return; }
     s.queue.push({
@@ -4837,7 +4852,7 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   await settleOwnerReach(id);
   const reach = ownerQuestionReach(state, id);
   if (reach.reached) noteSuperEscalation(session);
-  const head = superQueueHead(state);
+  const head = ownerHead(state);
   // A start/approve question with no report card, or a preview that is a text to read: sent
   // anyway, the Super is told (owner 2026-10-29, 2026-10-30).
   const warning = askWarning(spec, state.queue.find((q) => q.id === id)?.read?.length ?? 0);
@@ -4888,7 +4903,8 @@ async function returnsAsk(c: SuperCaller, b: Record<string, unknown>, res: Serve
   }
   // A question already open with the owner: refused before the page or its card exist (askOwner
   // refuses it too; this keeps a refused ask from leaving a stray report card on the stage).
-  const open = c.state.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && !isMainWork(q.workOrigin));
+  const laterR = laterKeys(c.state);
+  const open = c.state.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && !isMainWork(q.workOrigin) && !laterR.has(laterKeyOf(q)));
   if (open) { refuse(res, 409, 'ask_open', `you already have a question open with the owner (${open.id}): wait for his answer, or close it with \`dreamcontext super queue done ${open.id}\` and ask again`); return; }
   // The report page, then its card: the same open path as `super open web <file>`.
   const rel = `${basename(root)}/tmp/super/returns-${topic}.html`;
@@ -5306,7 +5322,7 @@ export async function handleSuperStateGet(req: IncomingMessage, res: ServerRespo
   } catch (err) { storeRefusal(res, err); }
 }
 
-export type SuperOwnerVerb = 'enable' | 'disable' | 'layout' | 'activity' | 'recap' | 'end' | 'fresh' | 'seen' | 'pad' | 'pad-add' | 'pad-remove' | 'open' | 'member' | 'owed';
+export type SuperOwnerVerb = 'enable' | 'disable' | 'layout' | 'activity' | 'recap' | 'end' | 'fresh' | 'seen' | 'pad' | 'pad-add' | 'pad-remove' | 'open' | 'member' | 'owed' | 'later';
 export type SuperOwnerHandler = (req: IncomingMessage, res: ServerResponse, contextRoot: string, body: Record<string, unknown>, superId: SuperId) => Promise<void>;
 
 /** The kinds the owner names himself; a file comes as `{ path }`, a chat or a job is the agent's. */
@@ -5453,6 +5469,22 @@ export const SUPER_OWNER_HANDLERS: Record<SuperOwnerVerb, SuperOwnerHandler> = {
     const { found, state } = await padMove(contextRoot, id, status, superId, { mark: !!req?.headers && hasOwnerKey(req) });
     if (!found || !state) { sendError(res, 404, 'unknown_note', 'This line is closed and saved in its day.'); return; }
     sendJson(res, 200, { state: superStateView(contextRoot, state) });
+  },
+  // Later (task bekleyen-sonra C4): he puts a Waiting on you row off until a time, or brings it
+  // back. Main's page only, with the shell's key; a member's question never goes (D3/D8).
+  later: async (req, res, contextRoot, body, superId) => {
+    if (!fromOwnerPage(req)) { sendJson(res, 403, { ok: false, error: 'owner_page_only', message: ownerRefusalMessage(req, 'Only the app\'s own window can put a row off.') }); return; }
+    if (superId !== 'main') { sendError(res, 400, 'invalid_args', 'Later lives on the main Super only.'); return; }
+    const key = typeof body.key === 'string' ? body.key : '';
+    const clear = body.clear === true;
+    const until = clear ? null : typeof body.until === 'number' ? body.until : NaN;
+    try {
+      const state = await setLater(contextRoot, key, until);
+      sendJson(res, 200, { ok: true, state: superStateView(contextRoot, state) });
+    } catch (err) {
+      if (err instanceof LaterError) { sendError(res, 400, err.code, err.message); return; }
+      storeRefusal(res, err);
+    }
   },
   'pad-add': async (req, res, contextRoot, body, superId) => {
     // His own line (C6): only from the app's own page with the shell's key.
@@ -5634,6 +5666,7 @@ export const handleSuperFresh = ownerRoute('fresh');
 export const handleSuperSeen = ownerRoute('seen');
 export const handleSuperPad = ownerRoute('pad');
 export const handleSuperPadAdd = ownerRoute('pad-add');
+export const handleSuperLater = ownerRoute('later');
 export const handleSuperPadRemove = ownerRoute('pad-remove');
 
 /**

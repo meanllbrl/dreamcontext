@@ -20,6 +20,7 @@ import {
   ABOUT_AGENDA_RE, ABOUT_CARD_RE, ABOUT_TASK_RE, MAX_ABOUT_LINE, MAX_REPLY_QUOTE, MAX_SELECTION_QUOTE, PAD_STALE_MS, REPLY_TO_RE, SUPER_EVENT_PREFIXES, aboutHeads, isSafetyRefusal, msgRef, owedVisible, type ChildRow, type PadRef, type PadStatus, type QueueKind, type SuperChild, type SuperPadItem, type SuperEventKind, type SuperOwed, type SuperQueueItem, type SuperState,
 } from '../../../lib/superTypes';
 import { cardMentionText } from '../../../lib/cardMention';
+import { shownQuestion } from '../../../lib/questionText';
 import { isOwnerCardItem } from './superJobsStore';
 
 // ─── Who is the Super Agent ────────────────────────────────────────────────────
@@ -265,12 +266,25 @@ export function directChildQuestion(item: SuperQueueItem): boolean {
   return item.kind === 'question' && item.direct === true && !item.team && item.state !== 'done';
 }
 
+/** The keys in Later as the server pushed them (task bekleyen-sonra C5). The server pushes only
+ *  entries still in Later by its own clock, so the window never compares a time itself. */
+export function laterSet(state: Pick<SuperState, 'later'> | null | undefined): Set<string> {
+  return new Set((state?.later ?? []).map((e) => e.key));
+}
+
+/** The ONE client gate: an item waits on him NOW (needsOwner and not in Later). Every counter,
+ *  head and dot reads this; the Later group alone reads the items it leaves out. */
+export function waitingNow(state: Pick<SuperState, 'later'> | null | undefined): (item: SuperQueueItem) => boolean {
+  const later = laterSet(state);
+  return (item) => needsOwner(item) && !later.has(`q:${item.id}`);
+}
+
 /**
  * The strip's head (D7): a permission jumps the line — the oldest pending one first — then the
  * oldest escalated question. Nothing else reaches the owner.
  */
-export function queueHead(state: Pick<SuperState, 'queue'> | null | undefined): SuperQueueItem | null {
-  const items = (state?.queue ?? []).filter(needsOwner);
+export function queueHead(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): SuperQueueItem | null {
+  const items = (state?.queue ?? []).filter(waitingNow(state));
   if (items.length === 0) return null;
   const byAge = (a: SuperQueueItem, b: SuperQueueItem) => a.createdAt - b.createdAt;
   const permissions = items.filter(isPermission).sort(byAge);
@@ -279,8 +293,8 @@ export function queueHead(state: Pick<SuperState, 'queue'> | null | undefined): 
 }
 
 /** How many items wait on the owner (the strip's "n more", the header button's dot). */
-export function ownerQueueCount(state: Pick<SuperState, 'queue'> | null | undefined): number {
-  return (state?.queue ?? []).filter(needsOwner).length;
+export function ownerQueueCount(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): number {
+  return (state?.queue ?? []).filter(waitingNow(state)).length;
 }
 
 /** A question is asked in the chat, as its card, never in the top band (owner 2026-11-13: "şu tip
@@ -290,20 +304,21 @@ export function ownerQueueCount(state: Pick<SuperState, 'queue'> | null | undefi
  *  üstteki kart kalksın"): its card is drawn in the Super chat where it was posted and it is
  *  listed in Waiting on you, so the top row only said it twice. */
 const bandItem = (it: SuperQueueItem) => it.kind !== 'ask' && it.kind !== 'question' && !isOwnerCardItem(it);
-export function bandHead(state: Pick<SuperState, 'queue'> | null | undefined): SuperQueueItem | null {
-  return queueHead(state ? { queue: state.queue.filter(bandItem) } : state);
+export function bandHead(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): SuperQueueItem | null {
+  return queueHead(state ? { queue: state.queue.filter(bandItem), later: state.later } : state);
 }
 /**
  * The band's head with the item he asked for first (a press on its Today row, field 2026-11-26:
  * the band showed only its own head, so a row for any other item had nowhere to be answered),
  * while that item is still a band item waiting on him; else the band's own head.
  */
-export function bandHeadFor(state: Pick<SuperState, 'queue'> | null | undefined, focus: string | null | undefined): SuperQueueItem | null {
+export function bandHeadFor(state: Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>> | null | undefined, focus: string | null | undefined): SuperQueueItem | null {
   const f = focus ? state?.queue.find((q) => q.id === focus) : undefined;
-  return f && needsOwner(f) && bandItem(f) ? f : bandHead(state);
+  return f && waitingNow(state)(f) && bandItem(f) ? f : bandHead(state);
 }
-export function bandCount(state: Pick<SuperState, 'queue'> | null | undefined): number {
-  return (state?.queue ?? []).filter((it) => needsOwner(it) && bandItem(it)).length;
+export function bandCount(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): number {
+  const now = waitingNow(state);
+  return (state?.queue ?? []).filter((it) => now(it) && bandItem(it)).length;
 }
 
 /** Items whose alarm this window already raised, per project: the strip remounts (the stage is
@@ -687,6 +702,9 @@ export interface AgendaRow {
   byOwner?: true;
   /** A closed line read from its day file (C8): its header names its day-file id (ajanda-filtre C3). */
   archived?: true;
+  /** He put this Waiting row in Later until this time (ms): Today draws it in Later, no count
+   *  includes it (task bekleyen-sonra). Absent = it waits on him now. */
+  laterUntil?: number;
   /** The row's thread in the Super chat (ajanda-filtre C5): pressing the row shows only it.
    *  Absent = the row keeps today's press. Decided by `threadKeyOf`, nowhere else. */
   thread?: ThreadKey;
@@ -855,8 +873,10 @@ export function plainJobName(name: string): string {
   return name.replace(/\s+·\s+(basic|plan|develop)\b[^·]*$/i, '').trim() || name;
 }
 
-function isQuestionOpen(state: Pick<SuperState, 'queue'>): boolean {
-  return state.queue.some((q) => (q.kind === 'question' || q.kind === 'ask') && q.state === 'escalated');
+function isQuestionOpen(state: Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>): boolean {
+  // A question he put in Later holds nothing (C13): no `queued` row stands behind it.
+  const later = laterSet(state);
+  return state.queue.some((q) => (q.kind === 'question' || q.kind === 'ask') && q.state === 'escalated' && !later.has(`q:${q.id}`));
 }
 
 /**
@@ -869,9 +889,13 @@ function isQuestionOpen(state: Pick<SuperState, 'queue'>): boolean {
  * wait on nobody, so no count reads them; the view lists them folded, under earlier days.
  */
 export type SuperNotepad = Record<AgendaSection, AgendaRow[]> & { unconfirmed: AgendaRow[] };
-export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperState['pad'] }, look: JobLook, now = Date.now()): SuperNotepad {
+export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperState['pad']; later?: SuperState['later'] }, look: JobLook, now = Date.now()): SuperNotepad {
   const out: SuperNotepad = { waiting: [], now: [], done: [], unconfirmed: [] };
   const head = queueHead(state);
+  // A row he put in Later is still listed, marked with its time: Today draws it in its Later
+  // group, and every count leaves it out (`agendaWaitingCount`).
+  const laterUntil = new Map((state.later ?? []).map((e) => [e.key, e.until]));
+  const lat = (key: string) => { const u = laterUntil.get(key); return u !== undefined ? { laterUntil: u } : {}; };
   const owner = state.queue.filter(needsOwner).sort((a, b) => (a.id === head?.id ? -1 : b.id === head?.id ? 1 : a.createdAt - b.createdAt));
   const chipOf = (k: QueueKind): AgendaChip => (k === 'permission' ? 'permission' : k === 'ask' ? 'ask' : k === 'owner' ? 'needsYou' : 'question');
   // A member's mirror: chipped by what the member's item is. A refused command and a stalled
@@ -884,14 +908,14 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       const slug = q.routine ?? '';
       out.waiting.push({
         key: `q:${q.id}`, section: 'waiting', item: q.id, routine: slug, ...(q.member ? { member: q.member } : {}),
-        text: look.routineTitleFor?.(slug) || slug, line: q.ownerText ?? '', chip: 'routine', at: q.createdAt,
+        text: look.routineTitleFor?.(slug) || slug, line: q.ownerText ?? '', chip: 'routine', at: q.createdAt, ...lat(`q:${q.id}`),
       });
       continue;
     }
     if (q.kind === 'member') {
       out.waiting.push({
         key: `q:${q.id}`, section: 'waiting', item: q.id, member: q.member ?? '', text: look.memberTitleFor?.(q.member ?? '') || (q.member ?? ''),
-        line: q.of === 'permission' ? '' : (q.ownerText ?? ''), chip: memberChip(q), at: q.createdAt, ...(q.allowed ? { allowed: true as const } : {}),
+        line: q.of === 'permission' ? '' : shownQuestion(q.ownerText), chip: memberChip(q), at: q.createdAt, ...(q.allowed ? { allowed: true as const } : {}),
       });
       continue;
     }
@@ -904,9 +928,9 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       key: `q:${q.id}`, section: 'waiting', item: q.id, ...(own ? {} : { sid: q.sessionId }),
       text, ...(thread ? { thread } : {}),
       // A permission row shows only the child's own request (the bar draws it); never the super's words.
-      line: q.kind === 'permission' ? '' : (q.ownerText ?? ''), ...(q.allowed ? { allowed: true as const } : {}),
+      line: q.kind === 'permission' ? '' : shownQuestion(q.ownerText), ...(q.allowed ? { allowed: true as const } : {}),
       ...(isSafetyRefusal(q.wait?.refusal) ? { safety: true as const } : {}),
-      chip: ownerWaitOf(q) ?? chipOf(q.kind), at: q.createdAt, ...(directChildQuestion(q) ? { direct: true } : {}),
+      chip: ownerWaitOf(q) ?? chipOf(q.kind), at: q.createdAt, ...(directChildQuestion(q) ? { direct: true } : {}), ...lat(`q:${q.id}`),
     });
   }
   if (isQuestionOpen(state)) {
@@ -934,6 +958,7 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       ...(p.by === 'owner' ? { byOwner: true as const } : {}),
       ...(p.section === 'done' && p.by === 'auto' ? { auto: true } : {}),
       ...(stale ? { stale: true } : {}),
+      ...(p.section === 'waiting' ? lat(`n:${p.id}`) : {}),
       thread: threadKeyOf({ line: p })!,
     });
   }
@@ -944,8 +969,8 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
 /** What waits on the owner everywhere a count is drawn (the tile, the phone chip, the Agenda
  *  button and pill): Waiting on you plus what the Super left unanswered. One rule, so no surface
  *  reads "nothing" while a line is unanswered. */
-export function agendaWaitingCount(state: Pick<SuperState, 'queue' | 'pad' | 'owed'>, look: JobLook, now = Date.now()): number {
-  return superNotepad(state, look, now).waiting.length + superUnanswered(state, now).length;
+export function agendaWaitingCount(state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later'>>, look: JobLook, now = Date.now()): number {
+  return superNotepad(state, look, now).waiting.filter((r) => r.laterUntil === undefined).length + superUnanswered(state, now).length;
 }
 
 // ─── Writing about one agenda line (owner 2026-10-23) ────────────────────────────

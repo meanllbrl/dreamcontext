@@ -1,4 +1,5 @@
 import { appendActionText } from './chat/appendActionText';
+import { shownQuestion } from '../../lib/questionText';
 import { useEmbed } from '../embed/embedMode';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { GoalLivePanel } from './GoalLivePanel';
@@ -2757,7 +2758,7 @@ export function ChatPane({
         <OwnerCardSlot
           key={`owner-card-${q.id}`}
           item={q}
-          title={superQuestionView?.titleFor?.(q.sessionId) || q.member || q.ownerText || ''}
+          title={superQuestionView?.titleFor?.(q.sessionId) || q.member || shownQuestion(q.ownerText)}
           paused={tailHolds(q) && !!superQuestionView?.pausedFor?.(q.sessionId)}
           place="history"
         />
@@ -2980,7 +2981,7 @@ export function ChatPane({
         <OwnerCardSlot
           key={`owner-card-${q.id}`}
           item={q}
-          title={superQuestionView?.titleFor?.(q.sessionId) || q.member || q.ownerText || ''}
+          title={superQuestionView?.titleFor?.(q.sessionId) || q.member || shownQuestion(q.ownerText)}
           paused={!!superQuestionView?.pausedFor?.(q.sessionId)}
           place="history"
         />

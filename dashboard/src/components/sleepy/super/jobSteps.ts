@@ -6,7 +6,7 @@
  * its line is the step its tools are on. Pure.
  */
 import type { ChatItem, ChatToolItem } from '../chatSession';
-import { nowStep } from './superSteps';
+import { stepPhrase } from './superSteps';
 
 export type JobStepState = 'done' | 'now' | 'next';
 export interface JobStep { text: string; state: JobStepState }
@@ -15,8 +15,10 @@ export interface JobProgress {
   steps: JobStep[];
   /** Done / all of the list, 0..1; null = no list (the ring spins, it does not fill). */
   progress: number | null;
-  /** The step in hand, in its own words ('' = none known). */
+  /** The step in hand, in its own words ('' = none known); never a generic tool phrase. */
   now: string;
+  /** "Step n of m": the step in hand's place in the list (1-based) and the list's length; null = no list. */
+  step: { n: number; of: number } | null;
 }
 
 interface Todo { content?: unknown; activeForm?: unknown; status?: unknown }
@@ -51,12 +53,17 @@ export function jobProgress(items: readonly ChatItem[]): JobProgress {
     tools.push(it);
   }
   const done = steps.filter((s) => s.state === 'done').length;
-  const inHand = steps.find((s) => s.state === 'now')?.text ?? '';
-  const live = tools.length ? nowStep(tools) : '';
+  const inHandAt = steps.findIndex((s) => s.state === 'now');
+  const inHand = inHandAt >= 0 ? steps[inHandAt].text : '';
+  const said = tools.map((t) => ({ t, p: stepPhrase(t) })).filter((x) => !x.p.quiet && !x.p.generic);
+  const running = [...said].reverse().find((x) => x.t.status === 'running');
+  const latest = said[said.length - 1];
   return {
     steps,
     progress: steps.length ? done / steps.length : null,
-    // A running tool says exactly what it does now (a test count); the list's step otherwise.
-    now: tools.some((t) => t.status === 'running') && live ? live : inHand || live,
+    // A running tool that says what it does wins (a test count); then the list's step in hand;
+    // then the latest step that said something. A generic phrase is never the line (D13).
+    now: running?.p.text || inHand || latest?.p.text || '',
+    step: steps.length ? { n: inHandAt >= 0 ? inHandAt + 1 : Math.min(steps.length, done + 1), of: steps.length } : null,
   };
 }

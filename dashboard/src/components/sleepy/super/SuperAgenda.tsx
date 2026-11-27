@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useI18n } from '../../../context/I18nContext';
 import { KIND_GLYPH } from '../../../lib/cardMention';
 import { useAgendaCardActions } from './agendaCardActions';
-import { nextOwedReveal, type PadStatus, type SuperChild, type SuperState } from '../../../lib/superTypes';
+import { nextOwedReveal, type PadStatus, type SuperChild, type SuperState, type TeamTodayRow } from '../../../lib/superTypes';
 import type { OwnerInboxRow } from '../../../hooks/useAgents';
 import { tr } from '../../../lib/assignToAgent';
 import { bandHeadFor, superNotepad, superUnanswered, type AgendaRow, type JobLook, type ThreadKey } from './superHandover';
@@ -13,11 +13,12 @@ import { ownerSlotMounted, showOwnerSlot } from './superJobsStore';
 import { indexStopLine } from '../../../lib/indexStop';
 import type { SuperQueueItem } from '../../../lib/superTypes';
 import {
-  TODAY_GROUPS, agendaProgress, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, jobAskRows, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
+  TODAY_GROUPS, agendaProgress, askingCovered, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, jobAskRows, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
   type AgendaEntry, type AgendaFilter, type AgendaGroup, type DayGroup, type RowActions,
 } from './agendaGroups';
 import { AgendaRowView, type AgendaSize } from './AgendaRow';
 import { AgendaStatusMenu, FloatLayer } from './AgendaStatusMenu';
+import { AgendaLaterMenu } from './AgendaLaterMenu';
 import { AgendaDetail, type DetailJob } from './AgendaDetail';
 import { OPEN_ROW_DETAIL } from './agendaRowDetail';
 import { useVaultId } from '../../../context/VaultContext';
@@ -25,7 +26,7 @@ import { AgendaDayNav, AgendaWeekStrip } from './AgendaDayNav';
 import { searchDays, searchSources } from './agendaSearch';
 import { AgendaFind } from './AgendaFind';
 import type { AgendaDay } from './superApi';
-import { TodayJobs, WorkRow, type TodayJob } from './TodayJobs';
+import { MemberDoneRow, MemberMark, TodayJobs, WorkRow, type TodayJob, type TodayMember } from './TodayJobs';
 import './SuperAgenda.css';
 import './TodayColumn.css';
 
@@ -104,9 +105,16 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  * Nothing polls: the record is pushed; a day's archived Done lines come from `loadDay` (today's
  * merge on open, on a day change and after a pad change).
  */
-export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, head, filter: filterOn = true, done: doneOn = true, afterWork, emptyHint, only }: {
+export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, head, filter: filterOn = true, done: doneOn = true, afterWork, emptyHint, only }: {
   /** The record (the stage), or the phone's digest of it (PhoneAgenda): only these read. */
-  state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & { children?: Readonly<Record<string, SuperChild>> };
+  state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later' | 'containers' | 'team'>> & { teamToday?: readonly TeamTodayRow[]; children?: Readonly<Record<string, SuperChild>> };
+  /** Later (task bekleyen-sonra): put a Waiting row off until `until`, or bring it back (`null`).
+   *  Main's own page only: absent = no Later button anywhere (the phone, a member's page). */
+  onLater?: (key: string, until: number | null) => Promise<void>;
+  /** An AI Team member as the roster draws them (its photo and name). */
+  teamMember?: (slug: string) => TodayMember;
+  /** A member row's press: the member's one stage card (its conversation) at the right. */
+  onOpenTeam?: (card: string) => void;
   /** The drawn size (small, medium, large, wide) or the full / side-by-side view. */
   size?: AgendaSize;
   /** Older callers: `tile` = small (medium when `wide`), `full` = the full view. */
@@ -262,9 +270,26 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
 
   const notepad = superNotepad(state, look, now);
   const unanswered = superUnanswered(state, now);
+  // Rows he is putting off or bringing back right now: drawn where they are going until the
+  // server answers (the push that lands first does not undo it), and put back if it refuses.
+  const [laterPending, setLaterPending] = useState<ReadonlyMap<string, number | null>>(new Map());
+  const laterMap = new Map((state.later ?? []).map((e) => [e.key, e.until] as [string, number]));
+  for (const [k, v] of laterPending) { if (v === null) laterMap.delete(k); else laterMap.set(k, v); }
+  const notepadShown = laterPending.size === 0 ? notepad : {
+    ...notepad,
+    waiting: notepad.waiting.map((r) => {
+      if (!laterPending.has(r.key)) return r;
+      const u = laterPending.get(r.key);
+      const { laterUntil: _drop, ...rest } = r;
+      return u === null || u === undefined ? rest : { ...rest, laterUntil: u };
+    }),
+  };
   const groups = todayGroups({
-    notepad, unanswered, pad, routeDone: dayData[today]?.done ?? null,
+    notepad: notepadShown, unanswered, pad, routeDone: dayData[today]?.done ?? null,
     approvals, taskRows, recallRows, syncRows, children: state.children, now,
+    later: laterMap,
+    askingSids: new Set((working?.jobs ?? []).filter((j) => j.asking).map((j) => j.sid)),
+    teamToday: state.teamToday,
   });
   const past = day !== today ? dayGroups(day, pad, dayData[day]?.done ?? null) : null;
   // Every count and the bar describe the day on screen (review r1): a past day's from its lines.
@@ -301,7 +326,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   // Picking Done in the Today column offers Undo in place (Reminders, Gmail).
   const [colFilter, setColFilter] = useState<'all' | 'waiting' | 'working'>('all');
   const [colClosed, setColClosed] = useState<Record<string, boolean>>({});
-  const [undo, setUndo] = useState<{ id: string; prev: PadStatus; text: string } | null>(null);
+  const [undo, setUndo] = useState<{ kind: 'done'; id: string; prev: PadStatus; text: string } | { kind: 'later'; key: string; text: string } | null>(null);
+  const [laterMenu, setLaterMenu] = useState<{ key: string; anchor: HTMLElement; text: string } | null>(null);
   useEffect(() => {
     if (!undo) return undefined;
     const id = window.setTimeout(() => setUndo(null), 6000);
@@ -346,7 +372,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     return () => window.clearTimeout(t);
   }, [error]);
 
-  const actionsOf = (e: AgendaEntry): RowActions => rowActions(e, { readOnly });
+  const actionsOf = (e: AgendaEntry): RowActions => rowActions(e, { readOnly, later: !!onLater && day === today });
   const explain = (e: unknown): string => {
     const code = codeOf(e);
     return code === 'unknown_note' ? t('super.agenda.detail.archived') : code === 'pad_full' ? t('super.agenda.full') : (e instanceof Error && e.message) || t('super.agenda.failed');
@@ -357,12 +383,35 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     setError(null);
     try { await onPadStatus(id, status); return true; } catch (e) { fail(e, id); return false; }
   };
+  /** Later or Bring back now: drawn at once, held until the server answers; a refusal puts the
+   *  row back where it was with its reason (criterion 6). Resolves true when it landed. */
+  const putOff = async (key: string, until: number | null): Promise<boolean> => {
+    if (!onLater) return false;
+    setError(null);
+    setLaterPending((m) => new Map(m).set(key, until));
+    try {
+      await onLater(key, until);
+      return true;
+    } catch {
+      setError({ text: t('super.today.laterFailed') });
+      return false;
+    } finally {
+      setLaterPending((m) => { const n = new Map(m); n.delete(key); return n; });
+    }
+  };
 
   // A question's own press, as today: a card a child left opens in the Super chat's slot; a
   // routine, its approval row; a member, its page; a child's permission or need, that child.
   const showsChild = (r: AgendaRow) => !r.member && !r.routine
     && (r.chip === 'permission' || r.chip === 'queued' || r.chip === 'needsYou' || r.chip === 'refusal' || r.chip === 'stalled' || !!r.direct);
   const cardItem = (r: AgendaRow) => agendaOpensSlot(state.queue, r.item);
+  /** A member's one stage card on this stage: today's team row names it, else the team card whose
+   *  job is that member's. Null when no such card stands (it was closed). */
+  const memberCard = (slug: string): string | null => {
+    const id = state.teamToday?.find((j) => j.member === slug)?.card
+      ?? state.containers?.find((c) => c.kind === 'team' && state.team?.find((j) => j.id === c.ref)?.member === slug)?.id;
+    return id && state.containers?.some((c) => c.id === id) ? id : null;
+  };
   const pressQuestion = (r: AgendaRow) => {
     if (!r.item) return;
     if (cardItem(r) && showOwnerSlot(r.item)) return;
@@ -370,7 +419,14 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       if (canOpenMember && !showApprovalRow(`routine:${r.routine}`)) requestOpenAgents({ slug: r.member || r.routine });
       return;
     }
-    if (r.member) { if (canOpenMember) requestOpenAgents({ slug: r.member }); return; }
+    if (r.member) {
+      // His conversation with the member, in the right panel, when its stage card stands (review r1,
+      // approved frame c1); the member's page otherwise.
+      const card = onOpenTeam ? memberCard(r.member) : null;
+      if (card && onOpenTeam) { onOpenTeam(card); return; }
+      if (canOpenMember) requestOpenAgents({ slug: r.member });
+      return;
+    }
     if (showsChild(r) && r.sid && canShowChild(r.sid)) { onShowChild(r.sid); return; }
     // A child the page cannot show: its item comes to the band, where it is answered in place
     // (field 2026-11-26: the press did nothing). Only a band item: never another item's answer.
@@ -379,7 +435,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   };
   /** The band can show this very item (a refused command, a permission, a stopped member). */
   const inBand = (item: string) => bandHeadFor({ queue: state.queue as SuperQueueItem[] }, item)?.id === item;
-  const fallbackActs = (r: AgendaRow) => (r.member || r.routine ? canOpenMember : showsChild(r) ? (!!r.sid && canShowChild(r.sid)) || (!!r.item && inBand(r.item)) : true);
+  const fallbackActs = (r: AgendaRow) => (r.member && !r.routine && onOpenTeam && memberCard(r.member) ? true : r.member || r.routine ? canOpenMember : showsChild(r) ? (!!r.sid && canShowChild(r.sid)) || (!!r.item && inBand(r.item)) : true);
   const questionClickable = (r: AgendaRow) => !!r.item && ((cardItem(r) && ownerSlotMounted(r.item)) || fallbackActs(r));
 
   const fmtTime = useCallback((ms: number) => {
@@ -393,6 +449,17 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(y, m - 1, dd, 12));
   }, [locale]);
 
+  const fmtBack = (ms: number) => {
+    const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false }).format(ms);
+    return localDay(ms) === today ? clock : `${new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(ms)} ${clock}`;
+  };
+  /** A Later row's second line: when it comes back, and, when a job stands still on it, that. */
+  const laterLine = (e: AgendaEntry): ReactNode => (
+    <>
+      <span className="today-later-when" data-testid="today-later-when">{tr(t, 'super.today.backAt', 'back {time}', { time: fmtBack(e.laterUntil ?? now) })}</span>
+      {e.kind === 'question' && e.row?.chip !== 'queued' && <span className="today-job-waits" data-testid="today-job-waits">{' · '}{tr(t, 'super.today.jobWaits', 'a job waits on this')}</span>}
+    </>
+  );
   const jobOf = (e: AgendaEntry): DetailJob | null => {
     const sid = e.row?.for;
     if (!sid) return null;
@@ -426,16 +493,29 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     : tr(t, 'super.today.askStopped', 'A command was stopped: your answer is needed');
 
   // ── One row, by kind ──────────────────────────────────────────────────────────
+  const laterText = (e: AgendaEntry): string => e.approval?.title ?? e.inbox?.title ?? ((e.row?.chip === 'ask' && e.row.line) || e.row?.text) ?? '';
+  const laterHover = (e: AgendaEntry) => ({
+    later: (anchor: HTMLElement) => setLaterMenu({ key: e.key, anchor, text: laterText(e) }),
+    bringBack: () => { void putOff(e.key, null); },
+  });
   const rowOf = (e: AgendaEntry) => {
     const a = actionsOf(e);
+    const lh = laterHover(e);
+    const backLine = e.group === 'later' ? laterLine(e) : undefined;
+    const rowTime = (ms: number | null) => (e.group === 'later' || ms === null ? '' : fmtTime(ms));
+    if (e.kind === 'team' && e.team) {
+      const j = e.team;
+      const m = teamMember?.(j.member) ?? { slug: j.member, name: j.member, hasPhoto: false };
+      return <MemberDoneRow key={e.key} member={m} brief={j.brief} failed={j.status === 'failed'} onOpen={onOpenTeam ? () => onOpenTeam(j.card) : undefined} />;
+    }
     if (e.kind === 'approval' && e.approval) {
       const ap = e.approval;
       return (
         <AgendaRowView
           key={e.key} mark={markQ} entry={e} actions={a} size={size} label={ap.title}
-          line={superApprovalSentence(ap, t)}
+          line={backLine ?? superApprovalSentence(ap, t)}
           chips={<span className="super-agenda-chip" data-kind="approval">{t('super.jobs.chip.approval')}</span>}
-          time="" onPress={onShowApproval ? () => onShowApproval(ap.key) : undefined} onHover={{}}
+          time="" onPress={onShowApproval ? () => onShowApproval(ap.key) : undefined} onHover={lh}
         />
       );
     }
@@ -444,10 +524,10 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       const line = indexStopLine(parseStopDetail(r.detail), t);
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line}
+          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine}
           chips={<span className="super-agenda-chip" data-kind="recall" data-state={indexUpdate}>{t(indexUpdate === 'running' ? 'super.agenda.index.running' : indexUpdate === 'failed' ? 'super.agenda.index.failed' : 'aiteam.inbox.update-index')}</span>}
-          time={e.at !== null ? fmtTime(e.at) : ''}
-          onPress={onUpdateIndex && indexUpdate !== 'running' ? () => onUpdateIndex(r) : undefined} onHover={{}}
+          time={rowTime(e.at)}
+          onPress={onUpdateIndex && indexUpdate !== 'running' ? () => onUpdateIndex(r) : undefined} onHover={lh}
         />
       );
     }
@@ -458,9 +538,9 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         : tr(t, `super.agenda.sync.${syncReason(e.inbox)}`, e.inbox.title);
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={stuck?.place || undefined}
+          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine ?? (stuck?.place || undefined)}
           chips={<span className="super-agenda-chip" data-kind="sync">{tr(t, 'super.agenda.chip.sync', 'Brain sync')}</span>}
-          time={e.at !== null ? fmtTime(e.at) : ''} onHover={{}}
+          time={rowTime(e.at)} onHover={lh}
         />
       );
     }
@@ -468,10 +548,10 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       const r = e.inbox;
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={r.title} line={r.detail}
+          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={r.title} line={backLine ?? r.detail}
           chips={<span className="super-agenda-chip" data-kind="task">{tr(t, 'super.agenda.chip.task', 'Task')}</span>}
-          time={e.at !== null ? fmtTime(e.at) : ''}
-          onPress={onOpenTask ? () => onOpenTask(r.ref) : undefined} onHover={{}}
+          time={rowTime(e.at)}
+          onPress={onOpenTask ? () => onOpenTask(r.ref) : undefined} onHover={lh}
         />
       );
     }
@@ -493,20 +573,25 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       // The Super's own question is named by its words (approved drawing): its chip already says
       // who asks. A job's or member's question keeps who asks as its name, the words under it.
       const own = r.chip === 'ask' && !!r.line;
-      const line = r.allowed
+      // An AI Team member asking him (approved frame c1): its photo with a pink dot, the question
+      // as the title, "<Member> · asks you" under it.
+      const asker = r.member && !r.routine ? (teamMember?.(r.member) ?? { slug: r.member, name: r.text || r.member, hasPhoto: false }) : null;
+      const line = e.group === 'later' ? laterLine(e) : r.allowed
         ? <span data-testid="super-agenda-allowed">{t('owner.answer.allowedWaiting')}</span>
         : remote && r.chip === 'refusal'
           ? <span data-testid="super-agenda-phone-refusal">{t('owner.answer.phoneRefusal')}</span>
+          : asker && r.chip === 'question' && r.line ? <span data-testid="today-member-asks">{asker.name}{' · '}{tr(t, 'super.today.asksYou', 'asks you')}</span>
           : r.chip === 'refusal' ? refusalLine(r)
           : own ? undefined : r.line || undefined;
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={own ? r.line as string : r.text} line={line}
+          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={own || (asker && r.chip === 'question' && r.line) ? r.line as string : r.text} line={line}
+          lead={asker ? <MemberMark member={asker} state="asking" /> : undefined}
           chips={r.chip ? <span className="super-agenda-chip" data-kind={r.chip}>{t(`super.jobs.chip.${r.chip}`)}</span> : undefined}
           time={e.at !== null ? fmtTime(e.at) : ''}
           onPress={questionPress(e)}
           threadOn={threadRowKey === e.key}
-          onHover={{ ask: onWriteAbout ? () => onWriteAbout(r) : undefined }}
+          onHover={{ ...lh, ask: onWriteAbout ? () => onWriteAbout(r) : undefined }}
         />
       );
     }
@@ -521,14 +606,15 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       </>
     );
     const ask = onWriteAbout ? () => onWriteAbout(aboutRow(e)) : undefined;
+    const lineLater = e.group === 'later' ? laterLine(e) : undefined;
     const toggleDetail = () => { setMenu(null); setSelected((k) => (k === e.key ? null : e.key)); };
     // The press filters the chat (Ask writes about the line without filtering); small and medium
     // reach the detail from the strip's line name, wide and full open it inline with the filter.
     const threaded = a.press === 'thread' && !!onThread;
     return (
       <AgendaRowView
-        key={e.key} mark={markQ} entry={e} actions={a} size={size} label={r.text} chips={chips}
-        time={e.group === 'earlier' || (e.fromDay && r.section !== 'done') ? '' : fmtTime(e.at ?? r.at)}
+        key={e.key} mark={markQ} entry={e} actions={a} size={size} label={r.text} chips={chips} line={lineLater}
+        time={e.group === 'earlier' || e.group === 'later' || (e.fromDay && r.section !== 'done') ? '' : fmtTime(e.at ?? r.at)}
         selected={selected === e.key}
         threadOn={threadRowKey === e.key}
         onPress={threaded
@@ -540,7 +626,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           : a.press === 'detail' || a.press === 'thread' ? toggleDetail : undefined}
         // The status icon always opens the five statuses (owner 26 Nov); it never closes a line itself.
         onMenu={a.menu && onPadStatus ? (anchor) => setMenu({ key: e.key, anchor }) : undefined}
-        onHover={{ ask }}
+        onHover={{ ...lh, ask }}
       />
     );
   };
@@ -653,11 +739,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         </div>
       );
     }
-    const empty = TODAY_GROUPS.every((g) => groups[g].length === 0);
+    // The phone leaves Later out (criterion 2): its rows are put off on the Mac only.
+    const listed = readOnly ? TODAY_GROUPS.filter((g) => g !== 'later') : TODAY_GROUPS;
+    const empty = listed.every((g) => groups[g].length === 0);
     return (
       <div className="agenda-groups" {...listHandlers}>
         {empty && <div className="super-agenda-empty">{t('super.agenda.emptyHint')}</div>}
-        {TODAY_GROUPS.map((g) => {
+        {listed.map((g) => {
           const rows = order(groups[g]);
           if (!rows.length) return null;
           const capped = cap && g === 'done' && !doneOpen && rows.length > 5;
@@ -669,9 +757,9 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
               {staleNote(g, rows)}
             </h3>
           );
-          if (g === 'earlier') {
+          if (g === 'earlier' || g === 'later') {
             return (
-              <details key={g} className="super-agenda-sec agenda-earlier" data-section={g} data-testid="super-agenda-section-earlier">
+              <details key={g} className={`super-agenda-sec agenda-${g}`} data-section={g} data-testid={`super-agenda-section-${g}`}>
                 <summary>{head}</summary>
                 {shown.map(rowOf)}
               </details>
@@ -749,6 +837,27 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   // Shown unless the open detail is the line it belongs to (that detail shows it).
   const inDetail = !!error?.note && selectedEntry?.row?.note === error.note && actionsOf(selectedEntry).detail !== 'none';
   const errorLine = error && !inDetail && <p className="agenda-error" role="alert" data-testid="super-agenda-error" title={error.text}>{error.text}</p>;
+  // Later's menu and its Undo line belong to every size that offers Later on a row (end review
+  // r1, control-drawn-without-its-surface): drawn once here, placed by each size below.
+  const undoLine = undo && (
+    <div className="today-undo" role="status" data-testid="today-undo" data-kind={undo.kind}>
+      <span>{undo.kind === 'done' ? tr(t, 'super.today.markedDone', '{name} marked done', { name: undo.text }) : tr(t, 'super.today.movedLater', 'Moved to Later')}</span>
+      <button type="button" data-testid="today-undo-btn" onClick={() => { const u = undo; setUndo(null); if (u.kind === 'done') void setStatus(u.id, u.prev); else void putOff(u.key, null); }}>{tr(t, 'super.today.undo', 'Undo')}</button>
+    </div>
+  );
+  const laterMenuEl = laterMenu && (
+    <AgendaLaterMenu
+      anchor={laterMenu.anchor}
+      now={Date.now()}
+      locale={locale}
+      onClose={() => setLaterMenu(null)}
+      onPick={(until) => {
+        const m = laterMenu;
+        void putOff(m.key, until).then((ok) => { if (ok) setUndo({ kind: 'later', key: m.key, text: m.text }); });
+      }}
+    />
+  );
+  const overlays = <>{statusMenu}{laterMenuEl}</>;
 
   // The card head's pieces, drawn into its slots: the ≡ (a day menu: earlier days, back to today)
   // and, on the right, search and list/board. Nothing here adds a row.
@@ -819,17 +928,19 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       return q?.row?.chip === 'refusal' ? { ...j, askLine: refusalLine(q.row) } : j;
     });
     const { agents, bound } = bindJobs(groups, jobs);
+    // D10: a job asking him whose question has its own row is drawn only as that row.
+    const covered = askingCovered(groups, jobs);
     const jobBy = new Map(jobs.map((j) => [j.sid, j]));
     // Only a row that can reach its answer stands in for the job's own press (its chat, its steps).
     const askOpen = (sid: string) => { const q = askRows.get(sid); return q?.row && questionClickable(q.row) ? questionPress(q) : undefined; };
     const agentsOf = (e: AgendaEntry) => (agents.get(e.key) ?? []).map((sid) => jobBy.get(sid)!).filter(Boolean);
     const allEntries = TODAY_GROUPS.flatMap((g) => groups[g]);
-    const boundAll = allEntries.filter((e) => agents.has(e.key));
+    const boundAll = allEntries.filter((e) => agents.has(e.key) && agentsOf(e).length > 0);
     const boundAsking = boundAll.filter((e) => agentsOf(e).some((j) => j.asking));
     const boundWorking = boundAll.filter((e) => !boundAsking.includes(e));
     const isBound = (e: AgendaEntry) => agents.has(e.key);
     // A loose job waiting on him is its question row in Waiting, never a second row in Working.
-    const loose = jobs.filter((j) => !bound.has(j.sid) && !askRows.has(j.sid));
+    const loose = jobs.filter((j) => !bound.has(j.sid) && !askRows.has(j.sid) && !covered.has(j.sid));
     const free = { earlier: groups.earlier.filter((e) => !isBound(e)), mine: groups.mine.filter((e) => !isBound(e)), done: groups.done.filter((e) => !isBound(e)) };
     const terms = working?.terms;
     // A bound job's question rows: its line stands for them (one row per job).
@@ -852,27 +963,27 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         {selected === e.key && actionsOf(e).detail !== 'none' && <div className="today-detail" data-testid="today-detail">{detailBody(e)}</div>}
       </Fragment>
     ));
-    const section = (key: string, label: string, n: number, body: ReactNode) => {
-      const isClosed = colClosed[key] ?? (key === 'super' || key === 'done');
+    const section = (key: string, label: string, n: number, body: ReactNode, note?: ReactNode) => {
+      // D2: Up next, Later, Done today and From earlier days start closed.
+      const isClosed = colClosed[key] ?? (key === 'super' || key === 'done' || key === 'later' || key === 'earlier');
       return (
         <section key={key} className="today-sec super-agenda-sec" data-section={key} data-testid={`super-agenda-section-${key}`} data-closed={isClosed ? 'true' : undefined}>
           <button type="button" className="today-sec-h" aria-expanded={!isClosed} onClick={() => setColClosed((m) => ({ ...m, [key]: !isClosed }))}>
             <span className="today-chev" aria-hidden />
             <span>{label}</span>
             <span className="super-agenda-n" data-testid={`super-agenda-count-${key}`}>{n}</span>
+            {note}
           </button>
           {!isClosed && body}
         </section>
       );
     };
-    const undoLine = undo && (
-      <div className="today-undo" role="status" data-testid="today-undo">
-        <span>{tr(t, 'super.today.markedDone', '{name} marked done', { name: undo.text })}</span>
-        <button type="button" data-testid="today-undo-btn" onClick={() => { const u = undo; setUndo(null); void setStatus(u.id, u.prev); }}>{tr(t, 'super.today.undo', 'Undo')}</button>
-      </div>
+    const laterRows = groups.later;
+    const laterNote = laterRows.length > 0 && (
+      <span className="today-sec-note" data-testid="today-later-next">{'· '}{tr(t, 'super.today.nextBack', 'next back {time}', { time: fmtBack(laterRows[0].laterUntil ?? now) })}</span>
     );
     const browsing = !!past || !!results;
-    const empty = !browsing && TODAY_GROUPS.every((g) => groups[g].length === 0) && counts.working === 0 && counts.waiting === 0;
+    const empty = !browsing && TODAY_GROUPS.every((g) => groups[g].length === 0) && counts.working === 0 && counts.waiting === 0 && laterRows.length === 0;
     return (
       <div className="super-agenda today-col" {...common}>
         {head ?? (
@@ -899,18 +1010,19 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
               {empty && emptyHint !== null && <div className="super-agenda-empty">{emptyHint ?? t('super.agenda.emptyHint')}</div>}
               {shows('waiting') && counts.waiting > 0 && section('waiting', groupName('waiting'), counts.waiting, <>{withDetail(waitingRows)}{workRows(boundAsking)}{terms?.nWaiting ? terms.waiting : null}</>)}
               {shows('waiting') && undoLine}
-              {shows('rest') && free.earlier.length > 0 && section('earlier', groupName('earlier'), free.earlier.length, withDetail(free.earlier))}
               {shows('working') && counts.working > 0 && section('working', tr(t, 'super.today.filter.working', 'Working'), counts.working, <>{workRows(boundWorking)}{working && loose.length > 0 && <TodayJobs jobs={loose} canOpen={working.canOpen} onOpen={working.onOpen} />}{terms?.nWorking ? terms.working : null}</>)}
               {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Up next'), upNext.length, withDetail(upNext))}
               {afterWork}
+              {shows('rest') && laterRows.length > 0 && section('later', groupName('later'), laterRows.length, withDetail(laterRows), laterNote)}
               {shows('rest') && free.mine.length > 0 && section('mine', groupName('mine'), free.mine.length, withDetail(free.mine))}
               {doneOn && shows('rest') && free.done.length > 0 && section('done', tr(t, 'super.today.doneToday', 'Done today'), free.done.length, withDetail(free.done))}
+              {shows('rest') && free.earlier.length > 0 && section('earlier', groupName('earlier'), free.earlier.length, withDetail(free.earlier))}
               {extra}
             </>
           )}
           {onPadAdd && !readOnly && day === today && !browsing && <AgendaFab row onAdd={onPadAdd} explain={explain} onStart={() => setError(null)} />}
         </div>
-        {statusMenu}
+        {overlays}
       </div>
     );
   }
@@ -936,7 +1048,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           </div>
         )}
         <div className="agenda-foot" data-find={sade ? findOn : undefined}>
-          {errorLine || (!past && (
+          {errorLine || undoLine || (!past && (
             <span className="agenda-foot-waiting" data-on={progress.waiting > 0 ? 'true' : undefined}>
               {tr(t, 'super.agenda.summaryWaiting', '{n} waiting on you', { n: String(progress.waiting) })}
             </span>
@@ -944,7 +1056,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           {sade && find}
           {fab}
         </div>
-        {statusMenu}{floatingDetail}{chrome}
+        {overlays}{floatingDetail}{chrome}
       </div>
     );
   }
@@ -969,7 +1081,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
             <span>{past ? tr(t, 'super.agenda.progress', '{done} of {total} done', { done: String(progress.done), total: String(progress.total) }) : groupName(filter === 'onit' ? 'super' : filter)}</span>{!toolsInHead && find}
           </div>
           <div className="agenda-scroll">
-            {errorLine}
+            {errorLine}{undoLine}
             {results ?? (past ? groupList(false) : (
               <div className="agenda-groups" {...listHandlers}>
                 {rows.length === 0 && <div className="super-agenda-empty">{t('super.agenda.emptyHint')}</div>}
@@ -979,7 +1091,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           </div>
           {strip}
         </div>
-        {statusMenu}{floatingDetail}{chrome}
+        {overlays}{floatingDetail}{chrome}
       </div>
     );
   }
@@ -1001,11 +1113,11 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         <div className="agenda-scroll">
           {header(true)}
           {!sade && bar}
-          {errorLine}
+          {errorLine}{undoLine}
           {lines(false)}
         </div>
         {strip}
-        {statusMenu}{floatingDetail}{chrome}
+        {overlays}{floatingDetail}{chrome}
       </div>
     );
   }
@@ -1021,13 +1133,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           <div className="agenda-scroll">
             {header(true)}
             {bar}
-            {errorLine}
+            {errorLine}{undoLine}
             {lines(false)}
           </div>
           {strip}
         </div>
         {detailPane}
-        {statusMenu}{chrome}
+        {overlays}{chrome}
       </div>
     );
   }
@@ -1052,13 +1164,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           {bar}
           <span className="agenda-count" data-testid="super-agenda-progress">{summary}</span>
         </div>
-        {errorLine}
+        {errorLine}{undoLine}
         {lines(true)}
         </div>
         {strip}
       </div>
       {detailPane}
-      {statusMenu}{chrome}
+      {overlays}{chrome}
     </div>
   );
 }

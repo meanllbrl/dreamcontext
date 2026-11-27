@@ -2,6 +2,7 @@ import {
   useEffect, useMemo, useRef, useState, useReducer, useCallback, useLayoutEffect,
   type CSSProperties, type ReactNode,
 } from 'react';
+import { shownQuestion } from '../../lib/questionText';
 import { createPortal, flushSync } from 'react-dom';
 import { BrandMark } from '../brand/BrandMark';
 import type { EmptyHero } from './chat/Banners';
@@ -209,7 +210,7 @@ import {
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
 import { isVisibleRect, planFlights, relativeTo, type FlightInput, type FlightRole, type FlightStep, type Rect } from './super/handoverMotion';
-import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
+import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperLater, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
 import { fetchRemoteStage, postRemoteLayout, remoteLayoutPatch, remoteStageState } from './super/remoteStage';
 import { useRemoteStage } from './super/useRemoteStage';
 import { usePhoneChatNav } from './usePhoneChatNav';
@@ -4339,7 +4340,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       source: vault,
       detail: item.kind === 'permission' || (item.kind === 'member' && item.of === 'permission') ? t('super.queue.permissionAlarm')
         : item.kind === 'approval' ? t('super.queue.approval').replace('{name}', item.member ?? '')
-          : (item.ownerText ?? t('super.queue.escalatedAlarm')),
+          : (shownQuestion(item.ownerText) || t('super.queue.escalatedAlarm')),
       sessionId: mainChatSession?.claudeId ?? null,
     });
     if (mainChatSession && !mainChatSession.attention && fresh.some((q) => q.kind !== 'permission')) {
@@ -4959,6 +4960,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const setAgendaStatus = useCallback(async (id: string, status: PadStatus) => {
     const sid = activeSuperIdRef.current;
     applySuperAnswer(sid, await postSuperPadStatus(scopedApi, id, status, sid));
+  }, [scopedApi, applySuperAnswer]);
+  // Later (task bekleyen-sonra C4): main's record only; the answer is the filtered view.
+  const setAgendaLater = useCallback(async (key: string, until: number | null) => {
+    applySuperAnswer(MAIN_SUPER, await postSuperLater(scopedApi, key, until));
   }, [scopedApi, applySuperAnswer]);
   const addAgendaLine = useCallback(async (text: string) => {
     const sid = activeSuperIdRef.current;
@@ -7693,6 +7698,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             onPadStatus={isMacPhoneSurface() ? undefined : setAgendaStatus}
             // His own lines need the shell's key: a browser dashboard has none, so no add box there.
             onPadAdd={isMacPhoneSurface() || !isDesktop() ? undefined : addAgendaLine}
+            // Later is his alone, on main's own page (D3, D7): never a member's stage, never the phone.
+            onLater={isMacPhoneSurface() || !isDesktop() || stageMember || activeSuperId !== MAIN_SUPER ? undefined : setAgendaLater}
             onPadRemove={isMacPhoneSurface() || !isDesktop() ? undefined : removeAgendaLine}
             loadAgendaDay={isMacPhoneSurface() ? undefined : loadAgendaDay}
             loadAgendaDays={isMacPhoneSurface() ? undefined : loadAgendaDays}
