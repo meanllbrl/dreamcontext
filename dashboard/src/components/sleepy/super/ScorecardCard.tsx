@@ -4,9 +4,12 @@ import { phoneAllows } from '../../../lib/phoneSurface';
 import { useScorecard, useScorecardWrite, type ScorecardWrite } from '../../../hooks/useScorecard';
 import {
   barTone, checksMet, formatValue, goalChange, goalMoveForRun, latestRateable, localDay, lowerIsBetter,
-  askState, nextVerdict, ratingKeyOf, trendWord, unratedCount, type ScoreCorrection, type ScoreGoal, type ScoreLesson,
+  askState, nextVerdict, ratingKeyOf, trendWord, TERMINAL, type ScoreCorrection, type ScoreGoal, type ScoreLesson,
   type ScoreRating, type ScoreRun, type ScorecardData,
 } from '../../../lib/scorecardModel';
+import { FREE_NOTE, memberDrafts, useMemberDrafts, type HeldRun } from './memberDrafts';
+import { setMemberTab } from './memberTabs';
+import { ReadFailedLine, TodaySection } from './TodaySection';
 import './ScorecardCard.css';
 
 /**
@@ -28,8 +31,17 @@ import './ScorecardCard.css';
 
 export interface ScorecardCardProps {
   slug: string;
-  variant: 'tile' | 'full';
+  /** `section`: the member panel's Overview part (Recent jobs, What <name> follows, the note box);
+   *  `notes`: the Instructions tab's list of his notes and lessons, each with Undo, and the note
+   *  box; `headline`: the head's "★ 4.3 ↑ from 3.9" line. All read the same shared query. */
+  variant: 'tile' | 'full' | 'section' | 'headline' | 'notes';
+  /** The member's name (the panel's "What Philip follows", "Leave Philip a note"). */
+  name?: string;
   phone?: boolean;
+  /** The panel's member key (`<vault>:<slug>`, memberDrafts): section only. */
+  member?: string;
+  /** Opens the full card as a panel tab ("All work ›", the learned line): section only. */
+  onOpen?: () => void;
 }
 
 /** Below this card width the two columns stack (the phone's order). */
@@ -99,10 +111,24 @@ function ClearedUndo({ onUndo, busy }: { onUndo: () => void; busy: boolean }) {
   );
 }
 
-export function ScorecardCard({ slug, variant, phone }: ScorecardCardProps) {
+export function ScorecardCard({ slug, variant, phone, member, onOpen, name }: ScorecardCardProps) {
   const { t } = useI18n();
   const q = useScorecard(slug);
   const data = q.data;
+  // The head's line says nothing until there is an average (no retry block inside the head).
+  if (variant === 'headline') return data ? <ScoreHeadline data={data} /> : null;
+  if (variant === 'section' || variant === 'notes') {
+    if (!data && q.isError) {
+      return (
+        <TodaySection id={variant === 'notes' ? 'notes' : 'scorecard'} label={t(variant === 'notes' ? 'superStage.member.panel.notes' : 'superStage.member.panel.recent')}>
+          <ReadFailedLine text={t('scorecard.readFailed')} testId="sc-section-error" onRetry={() => void q.refetch()} />
+        </TodaySection>
+      );
+    }
+    if (!data) return null;
+    const props = { slug, data, member: member ?? slug, name: firstName(name || slug), onOpen, phone: !!phone || data.phone };
+    return variant === 'notes' ? <NotesSection {...props} /> : <ScoreSection {...props} />;
+  }
   if (!data && q.isError) {
     return (
       <div className={variant === 'tile' ? 'mcb-tile sc-tile' : 'mcb-body'} data-testid="sc-error" data-ref="scorecard">
@@ -128,7 +154,6 @@ function ScoreTile({ slug, data }: { slug: string; data: ScorecardData }) {
   const { t, locale } = useI18n();
   const w = useSend(slug);
   const avg = data.trend.average;
-  const toRate = data.toRate ?? unratedCount(data.runs);
   if (avg === null) {
     const latest = latestRateable(data.runs);
     return (
@@ -158,7 +183,6 @@ function ScoreTile({ slug, data }: { slug: string; data: ScorecardData }) {
         <span className="mcb-big" data-testid="sc-tile-avg">{avg.toFixed(1)} ★</span>
         <Bars bars={data.trend.bars} small />
       </span>
-      {toRate > 0 && <span className="mcb-sub sc-accent">{t('scorecard.toRate').replace('{n}', String(toRate))}</span>}
     </div>
   );
 }
@@ -532,7 +556,8 @@ function Trend({ ctx }: { ctx: Ctx }) {
 function Runs({ ctx }: { ctx: Ctx }) {
   const { t } = useI18n();
   const runs = ctx.data.runs.filter((r) => r.status !== 'running' && r.status !== 'waiting');
-  const firstUnrated = runs.find((r) => !r.rating && (r.ask === undefined || r.ask === 'open'))?.key ?? null;
+  // No accent "rate this one" row (owner r6, 26 Nov: unrated jobs never pile up as a to-do).
+  const firstUnrated: string | null = null;
   return (
     <section className="sc-section" data-testid="sc-runs">
       <h4 className="sc-label">{t('scorecard.recentRuns')}</h4>
@@ -787,7 +812,10 @@ export function RunStars({ member, sessionKey, request }: {
   const key = ratingKeyOf(sessionKey, data.prefix);
   const r: ScoreRating | null = data.card.ratings[key] ?? null;
   const state = askState(request, r, Date.now());
-  if (state === 'none' && !cleared) return null;
+  // Quiet stars under every answer he may rate (owner r6, 26 Nov: ChatGPT's feedback under an
+  // answer): no words asking, and no 72-hour window on the Mac; the request facts still decide
+  // which answers are rateable at all.
+  if (!r && !cleared && !request?.eligible) return null;
   const lessons = data.card.lessons.filter((l) => l.run === key && (l.status === 'active' || l.status === 'held'));
   const canUndo = (id: string) => phoneAllows('POST', `/api/agents/${encodeURIComponent(member)}/scorecard/lessons/${encodeURIComponent(id)}/undo`);
   // Stars only: the server keeps the stored note (an absent note never erases it).
@@ -795,13 +823,12 @@ export function RunStars({ member, sessionKey, request }: {
   const clear = () => { const was = r ? { stars: r.stars, ...(r.note ? { note: r.note } : {}) } : null; w.send({ kind: 'rate', run: sessionKey, stars: null }, () => setCleared(was)); };
   const undoClear = () => { if (cleared) w.send({ kind: 'rate', run: sessionKey, stars: cleared.stars, ...(cleared.note ? { note: cleared.note } : {}) }, () => setCleared(null)); };
   return (
-    <div className="sc-runstars" data-testid="run-stars" data-run={sessionKey} data-ask={state}>
+    <div className={`sc-runstars${r || cleared ? '' : ' sc-runstars--quiet'}`} data-testid="run-stars" data-run={sessionKey} data-ask={state}>
       <span className="sc-runstars-row">
         <Stars value={r?.stars ?? 0} judged={!!r?.judged} label={r?.judged ? t('scorecard.superRating') : t('scorecard.rateRun')} disabled={w.busy} onRate={rate} />
-        {!r && !cleared && <span className="mcb-muted">{t('scorecard.rateRun')}</span>}
         {!r && cleared && <ClearedUndo onUndo={undoClear} busy={w.busy} />}
         {r && <span className="mcb-muted" data-testid="run-stars-rated">{ratedLine(t, r, 'rated')}{r.via === 'telegram' ? ` · ${t('scorecard.fromTelegram')}` : ''}</span>}
-        {!r?.note && !noting && <button type="button" className="mcb-link" data-testid="run-stars-note" disabled={!r} title={r ? undefined : t('scorecard.starsFirst')} onClick={() => setNoting(true)}>{t('scorecard.addNote')}</button>}
+        {r && !r.note && !noting && <button type="button" className="mcb-link" data-testid="run-stars-note" onClick={() => setNoting(true)}>{t('scorecard.addNote')}</button>}
       </span>
       {r?.note && <span className="sc-runstars-note">“{r.note}”</span>}
       {noting && r && (
@@ -823,6 +850,340 @@ export function RunStars({ member, sessionKey, request }: {
       {r && (
         <button type="button" className="mcb-link sc-clear sc-runstars-clear" data-testid="run-stars-clear" disabled={w.busy} onClick={clear}>{t('scorecard.clear')}</button>
       )}
+      <WriteError error={w.error} />
+    </div>
+  );
+}
+
+// ─── The member panel (plan uye-ekrani-jakob r6) ─────────────────────────────────
+
+/** The head's rating line: "★ 4.3 · up from 3.9 two weeks ago". Nothing before the first rating. */
+function ScoreHeadline({ data }: { data: ScorecardData }) {
+  const { t } = useI18n();
+  const { average, before } = data.trend;
+  if (average === null) return null;
+  const word = trendWord(average, before);
+  return (
+    <span className="member-head-rating" data-testid="sc-headline">
+      <span className="member-head-star" aria-hidden="true">★</span>
+      <span className="member-head-avg" data-testid="sc-headline-avg">{average.toFixed(1)}</span>
+      {word && before !== null && (
+        <span className={`member-head-trend is-${word}`} data-testid="sc-headline-trend">
+          {word === 'up' ? '↑ ' : word === 'down' ? '↓ ' : ''}{t(`scorecard.trend.${word}`).replace('{x}', before.toFixed(1))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Where a job came from: one of its routines, a job he gave it, or a job the Super handed it. */
+export function runOrigin(run: Pick<ScoreRun, 'key' | 'viaSuper'>, slug: string): HeldRun['origin'] {
+  if (run.viaSuper) return 'super';
+  const head = run.key.slice(run.key.indexOf('/') >= 0 && run.key.indexOf('/') < run.key.indexOf('::') ? run.key.indexOf('/') + 1 : 0);
+  const source = head.split('::')[0];
+  return source === slug ? 'you' : 'routine';
+}
+
+/** The jobs "Rate a job" offers: finished ones, newest first (rated ones show their stars). */
+export function rateableRuns(runs: readonly ScoreRun[], limit = 8): ScoreRun[] {
+  return runs.filter((r) => r.status !== null && TERMINAL.has(r.status)).slice(0, limit);
+}
+
+function originWord(o: HeldRun['origin'], t: (k: string) => string): string {
+  return t(o === 'routine' ? 'superStage.member.panel.routine' : o === 'super' ? 'superStage.member.forSuper' : 'superStage.member.panel.forYou');
+}
+
+/** The panel's word for the member: its first name ("Philip Ads" -> "Philip"). */
+export function firstName(name: string): string {
+  return name.trim().split(/\s+/)[0] || name;
+}
+
+/** How many finished jobs Overview's "Recent jobs" shows; "All work ›" opens the rest. */
+export const RECENT_JOBS = 3;
+
+/** One line of what the member follows: his own note (a "what good looks like" line) or a lesson a
+ *  rating's note became. Newest first, one list (owner 26 Nov: "Notların ve öğrendikleri"). */
+export type FollowItem = { kind: 'note'; id: string; text: string; at: string } | { kind: 'lesson'; id: string; text: string; at: string; lesson: ScoreLesson };
+export function followItems(data: Pick<ScorecardData, 'card'>): FollowItem[] {
+  const notes: FollowItem[] = data.card.criteria.filter((c) => !c.removedAt).map((c) => ({ kind: 'note' as const, id: c.id, text: c.text, at: c.at }));
+  const lessons: FollowItem[] = data.card.lessons.filter((l) => l.status === 'active' || l.status === 'held')
+    .map((l) => ({ kind: 'lesson' as const, id: l.id, text: l.text, at: l.at, lesson: l }));
+  return [...notes, ...lessons].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
+
+interface SectionProps { slug: string; data: ScorecardData; member: string; name: string; onOpen?: () => void; phone: boolean }
+
+function ctxOf(slug: string, data: ScorecardData, phone: boolean): Ctx {
+  const base = `/api/agents/${encodeURIComponent(slug)}/scorecard`;
+  return { slug, data, phone, can: (what) => !phone && phoneAllows('POST', `${base}/${what}`) };
+}
+
+/**
+ * The panel's Overview part of the scorecard (owner 26 Nov, direction A): "Recent jobs", his last
+ * finished jobs with their stars or Rate ("All work ›" opens the full card), and "What <name>
+ * follows", the newest of his notes and lessons ("All N ›" opens the Instructions tab, where the
+ * whole list is), the goal, and the box to leave it a note. A job he rates here is held in place
+ * with its outcome (1-2 stars: the note, then drafting / the lesson / Try again) until he leaves
+ * the member. Every write and its outcome are the full card's own pieces.
+ */
+function ScoreSection({ slug, data, member, name, onOpen, phone }: SectionProps) {
+  const { t, locale } = useI18n();
+  useMemberDrafts();
+  const ctx = ctxOf(slug, data, phone);
+  const canRate = phoneAllows('POST', `/api/agents/${encodeURIComponent(slug)}/scorecard/rate`);
+  const held = memberDrafts.held(member);
+  const recent = rateableRuns(data.runs, RECENT_JOBS);
+  const follows = followItems(data);
+  const g = data.goal;
+  const goal = g && g.here && !g.gone && typeof g.latest === 'number' && typeof g.target === 'number' ? g : null;
+  const allWork = onOpen ? (
+    <button type="button" className="member-sec-link" data-testid="sc-all-work" onClick={onOpen}>{t('superStage.member.panel.allWork')} ›</button>
+  ) : undefined;
+  if (data.damaged) {
+    return (
+      <TodaySection id="scorecard" label={t('superStage.member.panel.recent')} aside={allWork}>
+        <button type="button" className="member-row member-row--line" data-testid="sc-section-damaged" onClick={onOpen}>
+          <span className="sc-failed">{t('scorecard.damaged')}</span><span className="member-row-chev" aria-hidden>›</span>
+        </button>
+      </TodaySection>
+    );
+  }
+  const heldKeys = new Set(held.map((h) => h.key));
+  const pick = (run: ScoreRun) => memberDrafts.hold(member, {
+    key: run.key, runKey: run.runKey, title: run.title, origin: runOrigin(run, slug), at: run.lastAt,
+  });
+  const newest = follows[0];
+  return (
+    <>
+      {(recent.length > 0 || held.length > 0) && (
+        <TodaySection id="scorecard" label={t('superStage.member.panel.recent')} aside={allWork}>
+          {/* A job he rated here that newer jobs pushed off the list keeps its row on top. */}
+          {held.filter((h) => !recent.some((r) => r.key === h.key)).map((h) => <HeldRow key={h.key} ctx={ctx} member={member} held={h} />)}
+          {recent.map((run) => (heldKeys.has(run.key)
+            ? <HeldRow key={run.key} ctx={ctx} member={member} held={held.find((h) => h.key === run.key)!} />
+            : <RecentRow key={run.key} ctx={ctx} run={run} canRate={canRate} origin={originWord(runOrigin(run, slug), t)} when={runDay(run.lastAt, locale, t)} onRated={() => pick(run)} />))}
+        </TodaySection>
+      )}
+      <TodaySection id="follows" label={t('superStage.member.panel.follows').replace('{name}', name)}
+        aside={follows.length > 0 ? (
+          <button type="button" className="member-sec-link" data-testid="sc-follows-all" onClick={() => setMemberTab(member, 'instructions')}>
+            {t('superStage.member.panel.allN').replace('{n}', String(follows.length))} ›
+          </button>
+        ) : undefined}>
+        {newest && (
+          <button type="button" className="member-row member-learned" data-testid="sc-learned-line" onClick={() => setMemberTab(member, 'instructions')}>
+            <span className="member-learned-mark" aria-hidden>✦</span>
+            <span className="member-row-main">
+              <span className="member-row-name" title={newest.text}>{newest.text}</span>
+              <span className="member-row-sub">{followSource(newest, data, locale, t)}</span>
+            </span>
+            <span className="member-row-chev" aria-hidden>›</span>
+          </button>
+        )}
+        {goal && <GoalMini goal={goal} />}
+        <NoteBox ctx={ctx} member={member} name={name} />
+      </TodaySection>
+    </>
+  );
+}
+
+/** "Your note · Nov 24", "From your 2 ★ · Nov 23", "Held: …" (a lesson waiting for Use it). */
+function followSource(item: FollowItem, data: ScorecardData, locale: string, t: (k: string) => string): string {
+  if (item.kind === 'note') {
+    return t('superStage.member.panel.yourNote').replace('{date}', new Date(item.at).toLocaleDateString(locale, { month: 'short', day: 'numeric' }));
+  }
+  const l = item.lesson;
+  return l.status === 'held' ? `${t('scorecard.held')}${heldWhy(l.flags, t) ? `: ${heldWhy(l.flags, t)}` : ''}` : lessonSource(l, data, locale, t);
+}
+
+/**
+ * "Leave <name> a note": one line he wants it to follow from its next job on. It is his own "what
+ * good looks like" line (the card's criteria route, owner only), so it joins every session's
+ * owner block at once, with no model in between. His text lives in memberDrafts, so a refetch, a
+ * tab change or a presentation never loses it, and the panel waits while he types.
+ */
+function NoteBox({ ctx, member, name }: { ctx: Ctx; member: string; name: string }) {
+  const { t } = useI18n();
+  const w = useSend(ctx.slug);
+  useMemberDrafts();
+  const note = memberDrafts.note(member, FREE_NOTE);
+  useEffect(() => {
+    memberDrafts.boxDrawn(member, true);
+    return () => memberDrafts.boxDrawn(member, false);
+  }, [member]);
+  if (!ctx.can('criteria')) return null;
+  const text = note.text.trim();
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    if (!text) return;
+    w.send({ kind: 'criteria', op: 'add', text }, () => memberDrafts.clearNote(member, FREE_NOTE));
+  };
+  return (
+    <form className="member-notebox" data-testid="sc-note-box" onSubmit={save}>
+      <textarea rows={1} maxLength={300} value={note.text} data-testid="sc-note-box-input"
+        placeholder={t('superStage.member.panel.notePlaceholder').replace('{name}', name)}
+        aria-label={t('superStage.member.panel.notePlaceholder').replace('{name}', name)}
+        onChange={(e) => memberDrafts.setNote(member, FREE_NOTE, { text: e.target.value })}
+        onFocus={() => memberDrafts.setNote(member, FREE_NOTE, { focused: true })}
+        onBlur={() => memberDrafts.setNote(member, FREE_NOTE, { focused: false })} />
+      <span className="member-notebox-foot">
+        <span className="member-notebox-hint">{t('superStage.member.panel.noteHint')}</span>
+        <button type="submit" className="sc-btn" disabled={w.busy || !text} data-testid="sc-note-box-save">{t('scorecard.save')}</button>
+      </span>
+      <WriteError error={w.error} />
+    </form>
+  );
+}
+
+/**
+ * The Instructions tab's list (owner 26 Nov: "Notların ve öğrendikleri listesi, her satırda Geri
+ * al"): his notes and the lessons his ratings became, newest first, each with Undo (a lesson that
+ * waits also has Use it), then the note box.
+ */
+function NotesSection({ slug, data, member, name, phone }: SectionProps) {
+  const { t, locale } = useI18n();
+  const ctx = ctxOf(slug, data, phone);
+  const items = followItems(data);
+  return (
+    <TodaySection id="notes" label={t('superStage.member.panel.notes')} count={items.length}>
+      {items.length === 0 && <p className="mcb-muted member-sec-state" data-testid="sc-notes-empty">{t('superStage.member.panel.notesEmpty').replace('{name}', name)}</p>}
+      {items.map((it) => (
+        <div key={`${it.kind}:${it.id}`} className="member-row member-follow" data-testid="sc-follow-row" data-kind={it.kind} data-status={it.kind === 'lesson' ? it.lesson.status : undefined}>
+          <span className="member-row-main">
+            <span className="member-row-name member-follow-text" title={it.text}>{it.text}</span>
+            <span className="member-row-sub">{followSource(it, data, locale, t)}</span>
+          </span>
+          <span className="member-follow-act">
+            {it.kind === 'note' ? <NoteUndo ctx={ctx} id={it.id} /> : <LessonActions ctx={ctx} l={it.lesson} />}
+          </span>
+        </div>
+      ))}
+      <NoteBox ctx={ctx} member={member} name={name} />
+    </TodaySection>
+  );
+}
+
+/** Undo on one of his notes: the line leaves what it follows (the criteria route's remove). */
+function NoteUndo({ ctx, id }: { ctx: Ctx; id: string }) {
+  const { t } = useI18n();
+  const w = useSend(ctx.slug);
+  if (!ctx.can('criteria')) return null;
+  return (
+    <>
+      <button type="button" className="mcb-link" data-testid="sc-note-undo" disabled={w.busy} onClick={() => w.send({ kind: 'criteria', op: 'remove', id })}>{t('scorecard.undo')}</button>
+      <WriteError error={w.error} />
+    </>
+  );
+}
+
+/** The goal in one line and a bar: "Goal · <title>  3,8% → 4,5%". */
+function GoalMini({ goal }: { goal: ScoreGoal }) {
+  const { t } = useI18n();
+  const latest = goal.latest as number;
+  const target = goal.target as number;
+  const base = typeof goal.baseline === 'number' ? goal.baseline : latest;
+  const span = target - base;
+  const done = span === 0 ? 1 : Math.max(0, Math.min(1, (latest - base) / span));
+  return (
+    <div className="member-goal" data-testid="sc-goal-mini">
+      <span className="member-goal-row">
+        <span className="member-goal-name" title={goal.title ?? goal.insight}>{t('scorecard.goal')} · {goal.title ?? goal.insight}</span>
+        <span className="member-goal-num"><span className="sc-strong">{formatValue(latest, goal.unit)}</span> → {formatValue(target, goal.unit)}</span>
+      </span>
+      <span className="member-goal-bar" aria-hidden="true"><span style={{ width: `${Math.round(done * 100)}%` }} /></span>
+    </div>
+  );
+}
+
+/** One of Overview's recent jobs: its stars when rated (a press re-rates), else "Rate", which
+ *  opens the stars in place. Once a write is saved the row is held with its outcome. */
+function RecentRow({ ctx, run, origin, when, canRate, onRated }: { ctx: Ctx; run: ScoreRun; origin: string; when: string; canRate: boolean; onRated: () => void }) {
+  const { t } = useI18n();
+  const w = useSend(ctx.slug);
+  const [open, setOpen] = useState(false);
+  const met = checksMet(run.check);
+  const r = run.rating;
+  return (
+    <div className="member-rate-row" data-testid="sc-recent-row" data-run={run.key} data-rated={r ? 'true' : 'false'}>
+      <span className="member-row-main">
+        <span className="member-row-name" title={run.title}>{run.title}</span>
+        <span className="member-row-sub">
+          {origin} · {when}
+          {met ? ` · ${t('superStage.member.panel.checks').replace('{n}', String(met.met)).replace('{total}', String(met.total))}` : ''}
+        </span>
+      </span>
+      {r || open ? (
+        <Stars value={r?.stars ?? 0} judged={!!r?.judged} label={t('scorecard.rateRun')} disabled={w.busy || !canRate}
+          onRate={canRate ? (n) => w.send({ kind: 'rate', run: run.key, stars: n }, onRated) : undefined} />
+      ) : canRate ? (
+        <button type="button" className="mcb-link member-rate-link" data-testid="sc-rate" onClick={() => setOpen(true)}>{t('superStage.member.panel.rate')}</button>
+      ) : null}
+      <WriteError error={w.error} />
+    </div>
+  );
+}
+
+/**
+ * A job he rated here, held in place until he leaves the member: its live stars, and for 1-2 stars
+ * the note field (his text lives in memberDrafts, so a refetch or a presentation never loses it),
+ * then the draft and the lesson exactly as the full card draws them.
+ */
+function HeldRow({ ctx, member, held }: { ctx: Ctx; member: string; held: HeldRun }) {
+  const { t, locale } = useI18n();
+  const w = useSend(ctx.slug);
+  const run = ctx.data.runs.find((r) => r.key === held.key);
+  const r: ScoreRating | null = run?.rating ?? ctx.data.card.ratings[held.key] ?? null;
+  const stars = r?.stars ?? 0;
+  const note = memberDrafts.note(member, held.key);
+  const [dismissed, setDismissed] = useState(false);
+  const low = !!r && r.stars <= 2;
+  const asking = low && !r?.note && !dismissed;
+  // Lessons by the run (as RunStars): a job past the first page still shows its lesson.
+  const lessons = ctx.data.card.lessons.filter((l) => l.run === held.key && (l.status === 'active' || l.status === 'held'));
+  const draft = r?.draft;
+  // The note's draft lives only while its field is drawn (it holds the panel): a re-rate to 3+ stars
+  // or a note saved elsewhere drops it; a field that unmounts with focus (no blur fires) lets go of it.
+  const settled = !!r && (r.stars > 2 || !!r.note);
+  useEffect(() => { if (!asking) memberDrafts.fieldGone(member, held.key, settled); }, [asking, settled, member, held.key]);
+  useEffect(() => () => memberDrafts.fieldGone(member, held.key, false), [member, held.key]);
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    if (!r || !note.text.trim()) return;
+    w.send({ kind: 'rate', run: held.key, stars: r.stars, note: note.text.trim() }, () => memberDrafts.clearNote(member, held.key));
+  };
+  return (
+    <div className={`member-rate-row member-rate-row--held${low ? ' is-low' : ''}`} data-testid="sc-held-row" data-run={held.key}>
+      <span className="member-row-main">
+        <span className="member-row-name" title={held.title}>{held.title}</span>
+        <span className="member-row-sub">{originWord(held.origin, t)} · {runDay(held.at, locale, t)}</span>
+      </span>
+      <Stars value={stars} judged={!!r?.judged} label={t('scorecard.rateRun')} disabled={w.busy}
+        onRate={(n) => { setDismissed(false); w.send({ kind: 'rate', run: held.key, stars: n }); }} />
+      {r && !asking && !draft && lessons.length === 0 && (
+        <span className="member-rate-done mcb-muted" data-testid="sc-held-rated">{t('superStage.member.panel.rated').replace('{n}', String(r.stars))}</span>
+      )}
+      {asking && (
+        <form className="sc-note-form member-note" data-testid="sc-held-note" onSubmit={save}>
+          <textarea maxLength={2000} rows={2} value={note.text} placeholder={t('scorecard.notePlaceholder')} data-testid="sc-held-note-input"
+            onChange={(e) => memberDrafts.setNote(member, held.key, { text: e.target.value })}
+            onFocus={() => memberDrafts.setNote(member, held.key, { focused: true })}
+            onBlur={() => memberDrafts.setNote(member, held.key, { focused: false })} />
+          <span className="sc-form-actions">
+            <button type="button" className="mcb-link" data-testid="sc-held-note-cancel"
+              onClick={() => { memberDrafts.clearNote(member, held.key); setDismissed(true); }}>{t('superStage.member.cards.cancel')}</button>
+            <button type="submit" className="sc-btn" disabled={w.busy || !note.text.trim()} data-testid="sc-held-note-save">{t('scorecard.save')}</button>
+          </span>
+        </form>
+      )}
+      {r?.note && <span className="member-rate-note">“{r.note}”</span>}
+      {draft?.state === 'running' && <p className="mcb-muted" data-testid="sc-draft-running">{t('scorecard.drafting')}</p>}
+      {draft?.state === 'failed' && (
+        <p className="sc-failed" data-testid="sc-draft-failed">
+          {t('scorecard.draftFailed')}
+          {ctx.can('draft') && <> · <button type="button" className="mcb-link" disabled={w.busy} onClick={() => w.send({ kind: 'draft', run: held.runKey })}>{t('scorecard.tryAgain')}</button></>}
+        </p>
+      )}
+      {lessons.map((l) => <RunLesson key={l.id} ctx={ctx} l={l} />)}
       <WriteError error={w.error} />
     </div>
   );

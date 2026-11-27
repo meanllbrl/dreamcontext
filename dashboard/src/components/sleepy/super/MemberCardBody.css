@@ -49,7 +49,7 @@
 }
 .mcb-new:hover { background: var(--color-bg-tertiary); }
 .mcb-own { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
-.mcb-link { padding: 0; border: 0; background: transparent; color: var(--color-accent); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
+.mcb-link { padding: 0; border: 0; background: transparent; color: var(--color-accent-ink); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
 .mcb-link:hover { text-decoration: underline; }
 .mcb-danger, .agent-btn--danger {
   align-self: flex-start; padding: var(--space-1) var(--space-3); border: 1px solid var(--color-error); border-radius: var(--radius-md);

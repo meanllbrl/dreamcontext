@@ -111,7 +111,9 @@ import { useMemberHeldSessions, useMemberSummaries } from './super/useMemberSumm
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
-import { MemberCardBody } from './super/MemberCardBody';
+import { MemberCardBody, MemberEditHost, type MemberEdit } from './super/MemberCardBody';
+import { memberDrafts, memberKey } from './super/memberDrafts';
+import type { MemberCardVariant } from './super/MemberStage';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { cardTitle } from './super/superTitles';
 import type { SurveyRead } from './chat/SurveyCard';
@@ -970,6 +972,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const [superPeek, setSuperPeek] = useState<{ kind: 'transcript'; claudeId: string; title: string } | null>(null);
   /** The member stage's task strip (plan-r10 1c): the task a face click or "Görevleri" put on top. */
   const [memberTask, setMemberTask] = useState<string | null>(null);
+  // A member page's edit dialog (plan uye-ekrani-jakob D8): hosted here for the page's whole life,
+  // so a panel tab, a presentation or the narrow switch never unmounts it with his text in it.
+  const [memberEdit, setMemberEdit] = useState<MemberEdit | null>(null);
   const memberTaskRef = useRef(memberTask);
   memberTaskRef.current = memberTask;
   /** The phone's member view (plan-r10 AC9): its Super's session, read from its transcript. */
@@ -7426,6 +7431,18 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   };
   // ── The member stage's props (plan-r10 1, 1c, 1e, 1f) ──
   const stageMember = memberOf(activeSuperId);
+  // The panel head's switch turning an off member on opens its chat in place: once per off -> on
+  // flip of the member on screen (a server that still says off leaves the line, never a loop).
+  const stageMemberOn = stageMember ? findAgent(memberRoster.data, stageMember)?.enabled === true : false;
+  const stageMemberOnRef = useRef<{ slug: string | null; on: boolean }>({ slug: null, on: false });
+  useEffect(() => {
+    const was = stageMemberOnRef.current;
+    stageMemberOnRef.current = { slug: stageMember, on: stageMemberOn };
+    if (!stageMember || was.slug !== stageMember || was.on || !stageMemberOn) return;
+    if (memberRefusal?.slug === stageMember && memberRefusal.refusal === 'off') {
+      void openMemberStageRef.current(stageMember, memberTaskRef.current ?? undefined);
+    }
+  }, [stageMember, stageMemberOn, memberRefusal]);
   /** The phone (one chat, no stage) shows the member's own view over its chats while it is up. */
   /** The phone's tab on screen, when it is a member's mirror: that member (its head, its placeholder). */
   const mobileMemberSlug = (() => {
@@ -7447,6 +7464,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownParkedTerminals]);
   const stageSummary = stageMember ? memberSummaries.find((m) => m.slug === stageMember) : undefined;
+  // Leaving a member lets go of what he rated there and of its open dialog (memberDrafts.leave).
+  const leftMemberRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = leftMemberRef.current;
+    leftMemberRef.current = stageMember ? memberKey(vault ?? '', stageMember) : null;
+    if (prev && prev !== leftMemberRef.current) memberDrafts.leave(prev);
+    setMemberEdit((e) => (e && e.slug !== stageMember ? null : e));
+  }, [stageMember, vault]);
   const stageMemberInfo = stageMember ? {
     slug: stageMember,
     vault: vault ?? '',
@@ -7461,8 +7486,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     // Its routines' open questions, answered on its stage (the card is chat UI: mounted from here).
     routineQuestions: <MemberRoutineQuestions slug={stageMember} />,
     // Its own stage cards' bodies (plan r4 K2): chat UI too, so handed in from here.
-    card: (ref: MemberCardRef, variant: 'tile' | 'full') => (
-      <MemberCardBody slug={stageMember} cardRef={ref} variant={variant}
+    card: (ref: MemberCardRef, variant: MemberCardVariant, opts?: { onOpen?: (ref: MemberCardRef) => void }) => (
+      <MemberCardBody slug={stageMember} cardRef={ref} variant={variant} vault={vault ?? ''}
+        onOpen={opts?.onOpen} onEdit={setMemberEdit}
+        unapproved={!!stageSummary?.approval || (memberRefusal?.slug === stageMember && memberRefusal.refusal === 'unapproved')}
         enabled={stageSummary?.enabled !== false}
         working={(stageSummary?.ownerWorking ?? 0) > 0 || !!stageSummary?.superOnly || (stageSummary?.pending ?? 0) > 0}
         phone={isMacPhoneSurface()}
@@ -7581,9 +7608,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             key={activeSuperId}
             state={stageView}
             member={stageMemberInfo}
-            // Yön 2 (owner 25 Nov): the main Super is a page with Today at its right; a member's
-            // stage and the phone's remote screen keep the stage for now.
-            page={!stageMember && !remoteDesktop}
+            // Yön 2 (owner 25 Nov): the Super is a page with Today at its right; a member too, its
+            // panel at the right (plan uye-ekrani-jakob D1). The phone's remote screen keeps the stage.
+            page={!remoteDesktop}
             focusCard={cardFocus}
             onFocusCardDone={() => setCardFocus(null)}
             initialWidth={superWidth || hostRef.current?.clientWidth || 0}
@@ -7635,6 +7662,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             remote={remoteDesktop ? { touch: remoteTouch } : undefined}
           />
         )}
+        {stageMember && <MemberEditHost edit={memberEdit} onClose={() => setMemberEdit(null)} />}
         {/* A remote screen whose project is handed over while no Mac window runs the Super Agent:
             the stage is drawn from the record, and the chat waits for the window. */}
         {handedOver && remoteDesktop && remoteSuperRow && !remoteSuperRow.live && (

@@ -43,6 +43,20 @@ export function isRateableSession(contextRoot: string, s: HistorySession): boole
   return s.kind === 'run' && ended && !isDeliveryNote(contextRoot, s);
 }
 
+/**
+ * A run's name in the scorecard: a job in the member's own thread (a task it was given, a job he
+ * typed) is named by its ask, never by the member's name, which every such run shares. "Assigned: "
+ * is the task line's own prefix (`assignTask`). A routine's run keeps its routine's title.
+ */
+export function rateTitle(member: string, s: Pick<HistorySession, 'source' | 'title' | 'rows'>): string {
+  if (s.source !== member) return s.title;
+  const ask = s.rows.find((r) => r.kind === 'user' && r.via !== 'app')?.text ?? '';
+  const line = ask.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+  return line.replace(/^Assigned:\s*/, '').slice(0, 200) || s.title;
+}
+
+const named = (member: string, s: HistorySession): HistorySession => ({ ...s, title: rateTitle(member, s) });
+
 export interface RunsPage {
   /** Rateable sessions of the page, newest first. */
   runs: HistorySession[];
@@ -57,7 +71,7 @@ export function rateableRuns(projectRoot: string, member: string, opts: { before
     audience: 'owner', runsOnly: true, before: opts.before ?? null, maxSessions: opts.maxSessions ?? 20,
     maxRows: Number.MAX_SAFE_INTEGER, home: opts.home,
   });
-  return { runs: page.sessions.filter((s) => isRateableSession(contextRoot, s)), nextBefore: page.nextBefore };
+  return { runs: page.sessions.filter((s) => isRateableSession(contextRoot, s)).map((s) => named(member, s)), nextBefore: page.nextBefore };
 }
 
 /** The run of this member whose history key is `sessionKey`, or null (paged, newest first). Past
@@ -68,7 +82,7 @@ export function findRun(projectRoot: string, member: string, sessionKey: string,
   for (;;) {
     const page = listAgentHistory(contextRoot, member, { audience: 'owner', runsOnly: true, before, maxSessions: 50, maxRows: Number.MAX_SAFE_INTEGER, home });
     const hit = page.sessions.find((s) => s.key === sessionKey);
-    if (hit) return { run: hit, rateable: isRateableSession(contextRoot, hit) };
+    if (hit) return { run: named(member, hit), rateable: isRateableSession(contextRoot, hit) };
     if (!page.nextBefore) break;
     before = page.nextBefore;
   }

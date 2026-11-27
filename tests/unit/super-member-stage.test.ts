@@ -216,14 +216,19 @@ describe("the stage's head is the member's (AC2)", () => {
   const parts = src('dashboard/src/components/sleepy/super/MemberStage.tsx');
   it('the surface names its super; a member passes its own head; main\'s head is unchanged', () => {
     expect(stage).toMatch(/data-super-id=\{member \? `m:\$\{member\.slug\}` : 'main'\}/);
-    expect(stage).toMatch(/who=\{member \? <MemberStageHead info=\{member\} spawn=\{member\.spawn\} \/> : undefined\}/);
+    expect(stage).toMatch(/who=\{member \? <MemberStageHead info=\{member\} \/> : undefined\}/);
+    // Profile is a row of the member's ⋯ (plan uye-ekrani-jakob D11), never a head button.
+    expect(stage).toMatch(/onProfile=\{member \? \(\) => requestManageMembers\(\{ slug: member\.slug \}\) : undefined\}/);
     expect(stage).toMatch(/\{who \?\? \(\s*<>\s*<BrandMark size=\{28\} \/>/);
   });
-  it('name, photo, model, Profil, the Claude-only note; a global member: its project first and the Global chip, no switcher', () => {
+  it('name and photo in the chat head; model and the Claude-only note in the panel head; a global member: its project first and the Global chip, no switcher', () => {
     expect(parts).toContain('data-testid="super-member-name"');
     expect(parts).toMatch(/<AgentAvatar of="agent" slug=\{info\.slug\}/);
-    expect(parts).toMatch(/onClick=\{\(\) => requestManageMembers\(\{ slug: info\.slug \}\)\}/);
-    expect(parts).toMatch(/t\('superStage\.member\.claudeOnly'\)/);
+    expect(parts).not.toContain('data-testid="super-member-profile"');
+    expect(parts).not.toContain('data-testid="super-member-model"');
+    const panel = src('dashboard/src/components/sleepy/super/MemberPanel.tsx');
+    expect(panel).toMatch(/t\('superStage\.member\.claudeOnly'\)/);
+    expect(panel).toContain('memberModelLabel(tool ? null : agent, spawn)');
     expect(parts).toContain('data-testid="super-member-project"');
     expect(parts).toContain('data-testid="super-member-global"');
     // The project name comes before the face; no select, no job line in the head.
@@ -233,6 +238,7 @@ describe("the stage's head is the member's (AC2)", () => {
     expect(head).not.toContain("superStage.member.subtitle");
     expect(head).not.toContain('member-project-chip');
     expect(parts).toContain('data-testid="member-agenda-tasks"');
+    expect(src('dashboard/src/components/sleepy/super/MemberPanel.tsx')).toContain('data-testid="member-agenda-tasks"');
   });
   it('the member\'s composer asks "<name> ne yapsın?"', () => {
     expect(surface).toMatch(/idlePlaceholder=\{cs\.mode === 'super' \|\| memberMirrorsRef\.current\.has\(cs\.claudeId\) \? superPlaceholderFor\(cs\) : undefined\}/);
@@ -522,7 +528,7 @@ describe('the phone mirror and the task strip look right (observed run 3)', () =
   });
   it('the task strip takes its own room above the chat: in flow, and the chat is re-pinned when it grows', () => {
     const stage = src('dashboard/src/components/sleepy/super/SuperSurface.tsx');
-    expect(stage).toMatch(/<div className="super-member-top" ref=\{memberTopRef\} data-testid="super-member-top">/);
+    expect(stage).toMatch(/<div className="super-member-top" ref=\{memberTopRef\} data-testid="super-member-top" data-alone=/);
     expect(stage).toMatch(/const ro = new ResizeObserver\(\(\) => \{[\s\S]{0,120}slotsChangedRef\.current\(\);/);
     const css = src('dashboard/src/components/sleepy/super/TaskStrip.css');
     expect(css).toMatch(/\.super-member-top \{[^}]*flex: none;/);

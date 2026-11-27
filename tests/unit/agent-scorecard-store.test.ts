@@ -19,7 +19,7 @@ import {
   type MemberCard,
 } from '../../src/lib/agents/scorecard.js';
 import {
-  addCriterion, commitLesson, ownerBlockChars, rateRun, removeCriterion, setVerdict, trendOf, undoLesson, useLesson,
+  addCriterion, commitLesson, ownerBlockChars, rateRun, rateTitle, rateableRuns, removeCriterion, setVerdict, trendOf, undoLesson, useLesson,
 } from '../../src/lib/agents/scorecard-ops.js';
 import { buildOwnerBlock, renderOwnerBlock } from '../../src/lib/agents/owner-block.js';
 import type { OwnerTurnLine } from '../../src/lib/owner-words.js';
@@ -130,6 +130,29 @@ describe('ratings', () => {
     expect(readScorecard(projectRoot, 'herodot', home).card.ratings[key].note).toBe(note);
     withScorecard(projectRoot, 'herodot', (card) => { commitLesson(card, r.runKey, note, r.rating!.noteFold!, NOW); }, { home });
     expect(buildOwnerBlock({ projectRoot, member: 'herodot', home })).toContain(`- ${note}`);
+  });
+});
+
+describe('a job\'s name in the scorecard (owner 26 Nov: the rate list named every job after the member)', () => {
+  it('a task the member was given is named by the task; a routine\'s run by its routine; the rating keeps that name', () => {
+    makeAgent(); routine('daily-digest');
+    const fired = '2026-11-19T10:00:00.000Z';
+    put(contextRoot, 'herodot', { runId: fired, kind: 'user', at: fired, text: 'Assigned: Pause creatives older than 60 days\n\nOnly Meta.' } as Omit<ThreadEntry, 'id' | 'via'>);
+    run('herodot', fired);
+    const routineKey = run('daily-digest', '2026-11-19T09:00:00.000Z');
+    const page = rateableRuns(projectRoot, 'herodot', { home });
+    const title = (key: string) => page.runs.find((r) => r.key === key)?.title;
+    expect(title(`herodot::${fired}`)).toBe('Pause creatives older than 60 days');
+    expect(title(routineKey)).toBe('Routine daily-digest');
+    const r = rateRun(projectRoot, 'herodot', { run: `herodot::${fired}`, stars: 4, by: 'owner', home, now: NOW });
+    expect(r.rating?.title).toBe('Pause creatives older than 60 days');
+  });
+  it('rateTitle: the first line of the first ask; an app\'s words or no ask keep the source\'s title', () => {
+    const row = (kind: 'user' | 'agent', text: string, via?: 'app') => ({ id: 'x', kind, text, at: NOW.toISOString(), ...(via ? { via } : {}) });
+    expect(rateTitle('herodot', { source: 'herodot', title: 'Herodot', rows: [row('user', '  \nWrite the weekly digest\nmore')] })).toBe('Write the weekly digest');
+    expect(rateTitle('herodot', { source: 'herodot', title: 'Herodot', rows: [row('user', 'from an app', 'app')] })).toBe('Herodot');
+    expect(rateTitle('herodot', { source: 'herodot', title: 'Herodot', rows: [row('agent', 'Done.')] })).toBe('Herodot');
+    expect(rateTitle('herodot', { source: 'daily-digest', title: 'Routine daily-digest', rows: [row('user', 'Assigned: x')] })).toBe('Routine daily-digest');
   });
 });
 
