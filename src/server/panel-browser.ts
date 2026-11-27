@@ -551,7 +551,11 @@ export async function panelBrowserOp(root: string, b: Record<string, unknown>): 
   const answer = (ok: boolean, extra: Record<string, unknown> = {}) => ({ status: 200, body: { ok, state: panelState(root), ...extra } });
   switch (b.op) {
     case 'open': {
-      if (b.url === undefined) return answer(true);
+      if (b.url === undefined) {
+        // Reopen with no page to go back to: Chrome starts on its blank page.
+        const o = await openPanelBrowser(root);
+        return o.ok ? answer(true) : answer(false, { reason: o.reason });
+      }
       const r = await navigatePanel(root, b.url);
       return r.ok ? answer(true) : r.reason === 'no_chrome' || r.reason === 'profile_refused' || r.reason === 'start_failed' || r.reason === 'no_page' ? answer(false, { reason: r.reason }) : bad('open', 'url');
     }

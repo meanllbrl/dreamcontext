@@ -81,7 +81,12 @@ export interface PageOptions {
   };
   /** The widths he dragged the panel to (C15), per what it shows: Today, or a card. */
   panelWant?: { today?: number; card?: number };
+  /** The Browser tab is selected (task super-sag-panel UX 6): a card-wide panel, no card drawn. */
+  browser?: boolean;
 }
+
+/** The Browser tab's key in the panel (`open` while it is selected). */
+export const PANEL_BROWSER_KEY = 'b:panel';
 
 /** The cards the view puts in the panel, in its order (only cards still on the record). */
 export function panelCards(items: readonly StageItem[], view: SuperView): string[] {
@@ -136,8 +141,10 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
   const H = Math.max(0, Math.round(stage.height));
   const model = opts.tabs;
   const ids = model ? [...model.cards] : panelCards(items, view);
-  const shows = model ? model.show.filter((id) => items.some((i) => i.id === id)) : [];
-  const open = model ? (shows[0] ?? null) : openCard(ids, opts);
+  const browser = !!opts.browser;
+  // The Browser tab draws its own body: every card waits behind its tab meanwhile.
+  const shows = browser ? [] : model ? model.show.filter((id) => items.some((i) => i.id === id)) : [];
+  const open = browser ? PANEL_BROWSER_KEY : model ? (shows[0] ?? null) : openCard(ids, opts);
   const oneColumn = W < PAGE.SWITCH_PX;
   const side = opts.side ?? 'chat';
   let chatW: number;
@@ -152,7 +159,7 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
     chatW = W - panelW;
     panelX = chatW;
   }
-  const present = model?.present && open !== null ? model.present : undefined;
+  const present = model?.present && open !== null && !browser ? model.present : undefined;
   // The phone's presentation is a full page: no switch and no tab row over it, one ✕ in its bar.
   const full = oneColumn && side === 'panel' && !!present;
   // The tab row shows wherever the panel side shows (D2): it carries Today's actions, so even the
@@ -179,6 +186,7 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
     } else shown.push(body);
   } else shown.push(body);
   const rectOf = (id: string): Rect | null => {
+    if (browser) return null;
     if (!model) return id === open ? body : null;
     const i = shows.indexOf(id);
     return i >= 0 && shown[i] ? shown[i] : null;

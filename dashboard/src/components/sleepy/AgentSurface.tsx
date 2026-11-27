@@ -207,7 +207,7 @@ import {
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
 import { isVisibleRect, planFlights, relativeTo, type FlightInput, type FlightRole, type FlightStep, type Rect } from './super/handoverMotion';
-import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperLater, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
+import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperLater, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, postPanelBrowser, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
 import { fetchRemoteStage, postRemoteLayout, remoteLayoutPatch, remoteStageState } from './super/remoteStage';
 import { useRemoteStage } from './super/useRemoteStage';
 import { usePhoneChatNav } from './usePhoneChatNav';
@@ -603,6 +603,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // pinned to. `/agent/capabilities` and `/agent/session-model` stay on the singleton: they are
   // agnostic (machine-level facts / keyed by claudeId), same answer for every instance.
   const scopedApi = useApi();
+  // The Super panel's browser route (W3): stable, since the Browser tab watches per `call`.
+  const panelBrowserCall = useCallback((b: Record<string, unknown>) => postPanelBrowser(scopedApi, b), [scopedApi]);
   // The whole surface is mounted once (App.tsx) and toggled between a hidden state and
   // a fullscreen overlay by this local flag. Sessions live in the detached-DOM garage
   // either way, so toggling `expanded` NEVER remounts xterm/WebSocket/PTY.
@@ -7625,6 +7627,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             onPadRemove={isMacPhoneSurface() || !isDesktop() ? undefined : removeAgendaLine}
             loadAgendaDay={isMacPhoneSurface() ? undefined : loadAgendaDay}
             loadAgendaDays={isMacPhoneSurface() ? undefined : loadAgendaDays}
+            // The panel browser is the Mac's and main's (D12): never the phone, a browser dashboard or a member's stage.
+            onPanelBrowser={isMacPhoneSurface() || !isDesktop() || stageMember || activeSuperId !== MAIN_SUPER ? undefined : panelBrowserCall}
+            superRunning={!!superChatSession}
             onDropOwed={isMacPhoneSurface() ? undefined : dropOwedLine}
             onOpenCard={isMacPhoneSurface() ? undefined : openCardOnStage}
             endPending={endPending}

@@ -271,3 +271,8 @@
 .super-card-frame[data-chrome='panel'] .super-web-one-line > .wb-widget.wb-widget--web > .wb-widget-head { display: none; }
 .super-card-view--editor { position: relative; display: flex; flex-direction: column; min-height: 0; }
 .super-card-view--editor > .wbp-editor { flex: 1 1 auto; min-height: 0; }
+
+/* The Browser tab (W3, UX 6): the globe sits last after a thin line; its body fills the panel. */
+.super-page-tabs-sep { display: inline-block; width: 1px; height: 16px; margin: 0 4px; background: var(--color-border); vertical-align: middle; }
+.super-page-tabs-end .super-page-tabs-btn[data-on='true'] { background: var(--color-bg-tertiary); color: var(--color-text); }
+.super-page-body > .panel-browser { position: absolute; inset: 0; }

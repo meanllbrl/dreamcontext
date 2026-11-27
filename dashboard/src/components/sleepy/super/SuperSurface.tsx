@@ -57,6 +57,9 @@ import { MemberAgendaTasks, MemberApprovalBand, MemberRefusalLine, MemberStageHe
 import { TaskStrip } from './TaskStrip';
 import { planPage, type PagePanel } from './superPage';
 import { PagePanelView } from './PagePanelView';
+import { PanelBrowser } from './PanelBrowser';
+import { readPanelBrowser, subscribePanelBrowser } from './panelBrowserStore';
+import type { PanelBrowserAnswer } from './superApi';
 import { TodayTabActions, agendaDayName, todayTabLabel, type TodayCtl } from './TodayTabActions';
 import { readPanelWant, writePanelWant, type PanelWant } from './panelWidthStore';
 import { pageOf, panelActionsOf } from './panelActions';
@@ -66,7 +69,7 @@ import { usePageTabs } from './usePageTabs';
 import { presentName, slideLabel, stepIndex, type PageTab } from './presentTabs';
 import { PresentBar, PresentThumbs, type Slide, type TabMenuItem } from './PresentTabParts';
 import { KIND_GLYPH, fullscreenOf, whiteboardPath as whiteboardPathOf } from './SuperContainer';
-import { openPresentWindow } from '../../../lib/desktop';
+import { openExternalUrl, openPresentWindow } from '../../../lib/desktop';
 import { agentFileUrl } from '../../../api/client';
 import { inlineMediaKind } from '../chat/chatEntities';
 import './SuperSurface.css';
@@ -146,6 +149,10 @@ export interface SuperSurfaceProps {
   loadAgendaDay?: (date: string) => Promise<AgendaDay | null>;
   /** The days that have a file (the agenda search). Absent: it reads what is loaded. */
   loadAgendaDays?: () => Promise<string[]>;
+  /** The panel browser's owner route (`POST /api/super/browser`): the main Super's desktop page only. Absent: no Browser tab. */
+  onPanelBrowser?: (body: Record<string, unknown>) => Promise<PanelBrowserAnswer | null>;
+  /** The main Super's chat holds a socket here (the browser's picture comes over it). */
+  superRunning?: boolean;
   /** His "Gerek yok" on an unanswered agenda line. Absent: read only. */
   onDropOwed?: (id: string) => void;
   /** The owner opens a card himself (POST /api/super/open): the state is applied before it
@@ -513,9 +520,41 @@ export function SuperSurface(props: SuperSurfaceProps) {
     exitPatch,
     hidden: detachedKeys,
   });
+  // The Browser tab (W3, UX 6, C11): window-local, never stored. The globe or ⇧⌘B opens and shows
+  // it; the Super using the browser while the tab is not shown opens it unselected with a dot.
+  const browserOk = !!props.page && !!props.onPanelBrowser;
+  const [browserTab, setBrowserTab] = useState<{ open: boolean; selected: boolean; unseen: boolean; focus: number }>({ open: false, selected: false, unseen: false, focus: 0 });
+  const [browserTitle, setBrowserTitle] = useState<string>(() => readPanelBrowser()?.title ?? '');
+  const browserSelected = browserOk && browserTab.open && browserTab.selected;
+  useEffect(() => {
+    if (!browserOk) return undefined;
+    let lastAct = readPanelBrowser()?.superActing?.at ?? 0;
+    let lastUrl = readPanelBrowser()?.url ?? '';
+    return subscribePanelBrowser((s) => {
+      setBrowserTitle(s?.title ?? '');
+      if (!s) return;
+      const acted = !!s.superActing && s.superActing.at !== lastAct;
+      const moved = !!s.url && s.url !== lastUrl;
+      lastAct = s.superActing?.at ?? lastAct;
+      lastUrl = s.url ?? lastUrl;
+      if (acted) setBrowserTab((b) => (b.selected && b.open ? b : { ...b, open: true, selected: b.open && b.selected, unseen: true }));
+      else if (moved) setBrowserTab((b) => (b.open && !b.selected ? { ...b, unseen: true } : b));
+    });
+  }, [browserOk]);
+  const pickBrowser = useCallback(() => setBrowserTab((b) => ({ open: true, selected: true, unseen: false, focus: b.focus + 1 })), []);
+  const leaveBrowser = useCallback(() => setBrowserTab((b) => (b.selected ? { ...b, selected: false } : b)), []);
+  const closeBrowser = useCallback(() => { setBrowserTab((b) => ({ ...b, open: false, selected: false, unseen: false })); ptabs.pick('today'); }, [ptabs]);
+  // A tab the Super opens (a new presentation, a job) is shown: the Browser tab steps back.
+  const activeTabKey = ptabs.active?.key ?? null;
+  const lastActiveTab = useRef(activeTabKey);
+  useEffect(() => {
+    if (lastActiveTab.current === activeTabKey) return;
+    lastActiveTab.current = activeTabKey;
+    if (activeTabKey !== null) leaveBrowser();
+  }, [activeTabKey, leaveBrowser]);
   const plan: StagePlan & { page?: PagePanel } = useMemo(
-    () => props.page ? planPage(items, view, size, { side: pageSide, tabs: ptabs.plan, panelWant }) : planStage(items, view, size, { dragging: pinned, terminals: props.terminals.length, agendaPill, selected, stripStart, railStart, asking: ownerAsk, layoutChoices: layoutChoices.length, groupExit: !!shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, recent: topped, leanRight: props.leanRight, miniRail: props.miniRail, folded: !sheetOpen }),
-    [props.page, ptabs.plan, pageSide, panelWant, items, view, size, pinned, props.terminals.length, agendaPill, selected, stripStart, railStart, ownerAsk, layoutChoices.length, shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, topped, props.leanRight, props.miniRail, sheetOpen],
+    () => props.page ? planPage(items, view, size, { side: pageSide, tabs: ptabs.plan, panelWant, browser: browserSelected }) : planStage(items, view, size, { dragging: pinned, terminals: props.terminals.length, agendaPill, selected, stripStart, railStart, asking: ownerAsk, layoutChoices: layoutChoices.length, groupExit: !!shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, recent: topped, leanRight: props.leanRight, miniRail: props.miniRail, folded: !sheetOpen }),
+    [props.page, ptabs.plan, pageSide, panelWant, browserSelected, items, view, size, pinned, props.terminals.length, agendaPill, selected, stripStart, railStart, ownerAsk, layoutChoices.length, shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, topped, props.leanRight, props.miniRail, sheetOpen],
   );
   cuesPlanRef.current = plan;
   // A narrow stage's tabs (owner 2026-11-17, round 2): a message he sends while a card's tab is
@@ -1379,7 +1418,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
     const titles = tab.cards.map((id) => { const c = byId.get(id); return c ? titleOf(c) : id; });
     return presentName(titles, presentedGroup(tab.cards, state.groups, state.containers)?.name);
   };
-  const activePresent = props.page && ptabs.active?.kind === 'present' ? ptabs.active : null;
+  const activePresent = props.page && !browserSelected && ptabs.active?.kind === 'present' ? ptabs.active : null;
   const slidesOf = (tab: PageTab): Slide[] => {
     const name = tabName(tab);
     return tab.cards.map((id) => {
@@ -1415,7 +1454,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   };
   const dayName = useCallback((d: string) => agendaDayName(locale, d), [locale]);
   const todayLabel = todayTabLabel(t('super.today.title'), todayPicked, localDay(Date.now()), dayName);
-  const panelCard = props.page && ptabs.active && ptabs.show[0] ? byId.get(ptabs.show[0]) : undefined;
+  const panelCard = props.page && !browserSelected && ptabs.active && ptabs.show[0] ? byId.get(ptabs.show[0]) : undefined;
   const panelHead = (() => {
     if (!panelCard) return null;
     const id = panelCard.id;
@@ -1440,8 +1479,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
       menu,
     };
   })();
-  const pageKeysRef = useRef({ ptabs, activePresent, full, fullOfCard, setFull });
-  pageKeysRef.current = { ptabs, activePresent, full, fullOfCard, setFull };
+  const pageKeysRef = useRef({ ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, pickBrowser, closeBrowser });
+  pageKeysRef.current = { ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, pickBrowser, closeBrowser };
   // A presentation tab taken to its own window (owner 25 Nov: "O tablar window halinde de
   // olabilmeli"): the window shows its pictures; closing it closes the tab, "Buraya al" brings it back.
   const closeTabRef = useRef(ptabs.close);
@@ -1517,6 +1556,17 @@ export function SuperSurface(props: SuperSurfaceProps) {
       if (!e.metaKey || e.ctrlKey || k.full) return;
       // The letter he typed; with Option held, the physical key (a Mac's Option turns ⌥W into "∑").
       const key = e.altKey && (e.code === 'KeyW' || e.code === 'KeyT') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
+      // ⇧⌘B opens the Browser tab with its address focused; ⌘W on it closes it (UX 6).
+      if (k.browserOk && e.shiftKey && !e.altKey && e.code === 'KeyB') {
+        e.preventDefault(); e.stopPropagation();
+        k.pickBrowser();
+        return;
+      }
+      if (k.browserSelected && key === 'w' && !e.shiftKey && !e.altKey) {
+        e.preventDefault(); e.stopPropagation();
+        k.closeBrowser();
+        return;
+      }
       if (key === 'w' && !e.shiftKey && k.ptabs.active) {
         e.preventDefault(); e.stopPropagation();
         k.ptabs.close(null, e.altKey ? 'all' : 'one');
@@ -1897,6 +1947,25 @@ export function SuperSurface(props: SuperSurfaceProps) {
         todayActions={<TodayTabActions ctl={todayCtl} canAdd={!!props.onPadAdd && !remote} loadDays={props.loadAgendaDays} fmtDay={dayName} />}
         head={panelHead}
         note={boardGone}
+        browser={browserOk && !plan.page.switch ? {
+          open: browserTab.open,
+          selected: browserTab.selected,
+          unseen: browserTab.unseen,
+          name: browserTitle || t('super.browser.newTab'),
+          onPick: pickBrowser,
+          onClose: closeBrowser,
+          onLeave: leaveBrowser,
+          menu: (() => {
+            const s = readPanelBrowser();
+            const url = s?.state === 'live' && s.url && /^https?:\/\//i.test(s.url) ? s.url : null;
+            return [
+              { key: 'chrome', label: t('super.browser.openInChrome'), disabled: !url, go: () => { if (url) void openExternalUrl(url); } },
+              { key: 'copy', label: t('super.browser.copyLink'), disabled: !url, go: () => { if (url) void navigator.clipboard?.writeText(url).catch(() => {}); } },
+              { key: 'reload', label: t('super.browser.reload'), disabled: s?.state !== 'live', go: () => { void props.onPanelBrowser?.({ op: 'nav', to: 'reload' }); } },
+            ];
+          })(),
+          body: <PanelBrowser call={props.onPanelBrowser} superRunning={!!props.superRunning} remote={!!remote} focusKey={browserTab.focus} />,
+        } : undefined}
         pageWidth={plan.width}
         onWant={(slot, w, commit) => {
           setPanelWant((m) => (w === null ? (() => { const n = { ...m }; delete n[slot]; return n; })() : { ...m, [slot]: w }));

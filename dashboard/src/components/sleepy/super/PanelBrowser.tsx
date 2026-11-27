@@ -64,6 +64,8 @@ function usePanelFrame(): BrowserFrame | null {
 }
 
 const ACTING_MS = 4000;
+/** The browser tools the acting line names in his language; any other shows as the tool calls it. */
+const ACTING_VERBS = new Set(['navigate', 'click', 'type', 'snapshot', 'take screenshot', 'press key', 'fill form', 'hover']);
 
 export function PanelBrowser({ call, superRunning, remote, focusKey }: {
   /** The owner route; absent on a surface that may not drive it (the phone, a browser dashboard). */
@@ -250,7 +252,7 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
       </div>
       {acting && (
         <div className="panel-browser-acting" role="status" data-testid="panel-browser-acting">
-          {tr(t, 'super.browser.acting', 'The Super Agent: {verb}').replace('{verb}', acting.verb)}
+          {tr(t, 'super.browser.acting', 'The Super Agent: {verb}').replace('{verb}', ACTING_VERBS.has(acting.verb) ? tr(t, `super.browser.verb.${acting.verb.replace(/ /g, '_')}`, acting.verb) : acting.verb)}
         </div>
       )}
     </div>
