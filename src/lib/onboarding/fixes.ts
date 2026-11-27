@@ -6,9 +6,10 @@ import runtimePins from '../../../assets/runtime-pins.json' with { type: 'json' 
 import { accountEnvFor, resolveConfigDir } from '../claude-accounts.js';
 import { claudeAuthStatus, resetClaudeAuthCache } from '../claude-auth.js';
 import {
-  CLI_RC_MARKER, NODE_RC_MARKER, RC_MARKER, claudeAwarePath, ensureDirOnShellPath, findClaudeBin, fixClaudeShellPath,
+  CLI_RC_MARKER, NODE_RC_MARKER, RC_MARKER, claudeAwarePath, ensureDirOnShellPath, fixClaudeShellPath,
   type ShellPathFix,
 } from '../claude-path.js';
+import { claudeCommand } from '../claude-launch.js';
 import { clearToolSignedOut } from '../account-switch.js';
 import { INSTANCE_PRIMARY_ID } from '../instance-accounts.js';
 import { bridgeNode, nodeTooOldMessage } from '../t3-bridge/node-floor.js';
@@ -82,9 +83,12 @@ export interface FixOptions {
   deviceOnly?: boolean;
 }
 
+/** Claude's sign-in through the launcher (kind none: no model turn), as the PATH word `claude`. */
+const CLAUDE_SIGNIN = claudeCommand('none', ['auth', 'login'], { bin: 'word' });
+
 /** The argv a TTY runs with inherited stdio for a sign-in (the CLI surface). */
 export const CLI_INTERACTIVE: Partial<Record<FixId, string[]>> = {
-  'claude-signin': ['claude', 'auth', 'login'],
+  'claude-signin': [CLAUDE_SIGNIN.file, ...CLAUDE_SIGNIN.args],
   'codex-signin': ['codex', 'login'],
   'github-signin': ['gh', 'auth', 'login', '--web', '--git-protocol', 'https'],
   'gh-signin': ['gh', 'auth', 'login', '--web', '--git-protocol', 'https'],
@@ -129,7 +133,8 @@ export interface FixDeps {
   ensureCliInstalled(onOutput: (chunk: string) => void): Promise<EnsureCliResult>;
   addToShellPath(dir: string, marker: string): ShellPathFix;
   fixClaudeShellPath(): { ok: boolean; message: string };
-  findClaudeBin(): string | null;
+  /** `claude --version` on the installed binary (plan D12: built by the launcher, kind none), or null. */
+  claudeVersionCommand(): { file: string; args: string[] } | null;
   preferredConfigDir(): string;
   accountEnv(configDir: string): Record<string, string | undefined>;
   claudeLogin(o: { configDir: string; onSpawned: (pid: number) => void }): Promise<{ spawned: boolean; timedOut: boolean }>;
@@ -220,7 +225,10 @@ export const defaultFixDeps: FixDeps = {
   ensureCliInstalled: (onOutput) => ensureCliInstalled(undefined, { onOutput }),
   addToShellPath: (dir, marker) => ensureDirOnShellPath(dir, marker),
   fixClaudeShellPath,
-  findClaudeBin,
+  claudeVersionCommand: () => {
+    const c = claudeCommand('none', ['--version'], { bin: 'direct' });
+    return c.resolved ? c : null;
+  },
   preferredConfigDir: () => resolveConfigDir(null),
   accountEnv: (configDir) => accountEnvFor(configDir),
   async claudeLogin({ configDir, onSpawned }) {
@@ -231,6 +239,7 @@ export const defaultFixDeps: FixDeps = {
       env: accountEnvFor(configDir),
       discardOutput: true,
       timeoutMs: CLAUDE_LOGIN_TIMEOUT_MS,
+      guard: 'none',
       onSpawned: (child) => { if (child.pid) onSpawned(child.pid); },
     });
     return { spawned: r.spawned, timedOut: r.timedOut };
@@ -525,7 +534,7 @@ async function claudeInstall(env: RecipeEnv): Promise<FixOutcome> {
       cwd: ctx.home, env: stripSecretsEnv(deps.env), timeoutMs: CLAUDE_INSTALL_TIMEOUT_MS, stream: true,
     }, sink, signal);
     if (run.canceled) return fail('canceled', 'Canceled.');
-    const installed = run.ok && (await claudeRuns(env, join(ctx.home, '.local', 'bin', 'claude')));
+    const installed = run.ok && (await claudeRuns(env, claudeCommand('none', ['--version'], { bin: 'local-bin', home: ctx.home })));
     if (!installed) {
       const viaNpm = await claudeViaNpm(env);
       if (!viaNpm.ok) return run.ok ? fail('failed', 'Claude was installed but does not start.') : runFailure(run, 'The Claude installer');
@@ -538,9 +547,9 @@ async function claudeInstall(env: RecipeEnv): Promise<FixOutcome> {
   }
 }
 
-async function claudeRuns({ sink, signal, deps }: RecipeEnv, bin: string | null): Promise<boolean> {
-  if (!bin || !existsSync(bin)) return false;
-  const r = await deps.run(bin, ['--version'], { timeoutMs: VERSION_TIMEOUT_MS }, sink, signal);
+async function claudeRuns({ sink, signal, deps }: RecipeEnv, cmd: { file: string; args: string[] } | null): Promise<boolean> {
+  if (!cmd || !existsSync(cmd.file)) return false;
+  const r = await deps.run(cmd.file, cmd.args, { timeoutMs: VERSION_TIMEOUT_MS }, sink, signal);
   return r.ok;
 }
 
@@ -552,7 +561,7 @@ async function claudeViaNpm(env: RecipeEnv): Promise<FixOutcome> {
     env: npmEnv(ctx, deps), timeoutMs: NPM_TIMEOUT_MS, stream: true,
   }, sink, signal));
   if (!r.ok) return runFailure(r, 'The Claude install');
-  return (await claudeRuns(env, deps.findClaudeBin())) ? { ok: true } : fail('failed', 'Claude was installed but does not start.');
+  return (await claudeRuns(env, deps.claudeVersionCommand())) ? { ok: true } : fail('failed', 'Claude was installed but does not start.');
 }
 
 function claudePath({ deps }: RecipeEnv): FixOutcome {

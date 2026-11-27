@@ -118,6 +118,17 @@ export interface RunAutoSleepResult {
  * Called by `dreamcontext sleep auto-run`, which the Stop hook spawns detached —
  * so THIS function is already off the user's turn and may take 40 minutes.
  */
+/** The Claude argv of a background sleep (kind flag, claude-launch-sites.ts). */
+export function autoSleepClaudeArgs(prompt: string): string[] {
+  return [
+    '-p', prompt,
+    '--permission-mode', 'bypassPermissions',
+    '--output-format', 'json',
+    '--disallowedTools', AUTO_SLEEP_DISALLOWED_TOOLS,
+    ...autoSleepModelArgs(),
+  ];
+}
+
 export async function runAutoSleep(
   contextRoot: string,
   opts: RunAutoSleepOptions = {},
@@ -161,15 +172,10 @@ export async function runAutoSleep(
     const execution = await exec(
       codexNode && opts.tool
         ? toolRunArgs({ tool: opts.tool, surface: 'sleep', prompt, extraRoots: linkedWritableRoots(projectRoot) })
-        : [
-          '-p', prompt,
-          '--permission-mode', 'bypassPermissions',
-          '--output-format', 'json',
-          '--disallowedTools', AUTO_SLEEP_DISALLOWED_TOOLS,
-          ...autoSleepModelArgs(),
-        ],
+        : autoSleepClaudeArgs(prompt),
       {
         ...(codexNode ? { command: { file: codexNode, prefix: [codexCli] } } : {}),
+        guard: codexNode ? 'not-claude' : 'flag',
         cwd: projectRoot,
         timeoutMs: AUTO_SLEEP_TIMEOUT_MS,
         // DREAMCONTEXT_AUTO_SLEEP is the guard that stops this session's own

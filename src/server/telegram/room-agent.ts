@@ -491,6 +491,7 @@ export class RoomRunner {
       cwd: dirs.cwd,
       timeoutMs: this.deps.timeoutMs ?? ROOM_TIMEOUT_MS,
       env,
+      guard: 'flag',
       onSpawned: (child) => {
         st.child = child;
         if (st.stopped && child.pid) this.killChild(child);

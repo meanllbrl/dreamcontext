@@ -77,6 +77,7 @@ import { acquireFileLockWithin, releaseFileLock } from '../../lib/file-lock.js';
 import { today } from '../../lib/id.js';
 import { getTaskBackend } from '../../lib/task-backend/index.js';
 import { goalLiveActor, type ActorOptions } from './goal-live.js';
+import { claudeCommand } from '../../lib/claude-launch.js';
 
 /**
  * `dreamcontext builder base|spawn|fork|resume|wait|status`: the Develop lead starts and
@@ -139,7 +140,10 @@ function launchDetached(argv: string[], o: { cwd: string; env: NodeJS.ProcessEnv
   const fd = openSync(o.logFile, 'a');
   try {
     const env = { ...o.env, PATH: claudeAwarePath(o.env.PATH ?? '') };
-    const child = spawn('claude', argv, { cwd: o.cwd, env, detached: true, stdio: ['ignore', fd, fd] });
+    // Kind flag (plan D12): `--settings` lands at the front for base, fork and resume alike, so a
+    // fork keeps the base's argv shape (its prompt cache).
+    const cmd = claudeCommand('flag', argv, { bin: 'word' });
+    const child = spawn(cmd.file, cmd.args, { cwd: o.cwd, env, detached: true, stdio: ['ignore', fd, fd] });
     if (child.pid == null) throw new BuilderInputError('could not start claude (not on PATH?)');
     child.unref();
     return child.pid;

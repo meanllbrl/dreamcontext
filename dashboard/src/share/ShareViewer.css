@@ -76,6 +76,10 @@ body {
   font-size: 12px; font-weight: 500; color: var(--sv-text2); background: var(--sv-bg3);
   border-radius: 999px; padding: 2px 10px; white-space: nowrap;
 }
+/* The copy (tahta-uyku-kopya frame 4): one grey chip with a moon dot, the return line beside it. */
+.sv-chip--off { gap: 6px; }
+.sv-moon { width: 8px; height: 8px; border-radius: 50%; background: var(--sv-text3); flex: none; }
+.sv-off { flex: none; font-size: 12px; color: var(--sv-text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .sv-spacer { flex: 1; }
 .sv-saved { flex: none; font-size: 12px; color: var(--sv-text3); white-space: nowrap; }
 .sv-me { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
@@ -136,6 +140,12 @@ html .wbc-input { box-sizing: border-box; }
 .sv-canvas .excalidraw .layer-ui__wrapper__footer-right { display: none !important; }
 .sv-loading { display: grid; place-items: center; height: 100%; color: var(--sv-text2); font-size: 13px; }
 .sv-brand { position: absolute; right: 16px; bottom: 16px; font-size: 11px; color: var(--sv-text3); z-index: 4; pointer-events: none; }
+/* The copy's line carries state ("Mac çevrimdışı · ..."): secondary text at 12 px on its own
+   surface, never bare over the canvas (about 5.9:1 light, 7:1 dark; review r1). */
+.sv-brand.sv-brand--copy {
+  font-size: 12px; color: var(--sv-text2); background: var(--sv-bg);
+  border: 1px solid var(--sv-border); border-radius: 8px; padding: 4px 8px;
+}
 
 .sv-card {
   box-sizing: border-box; height: 100%; width: 100%; overflow: hidden;
@@ -184,6 +194,8 @@ html .wbc-input { box-sizing: border-box; }
   .sv-head { height: 52px; padding: 0 12px; gap: 8px; }
   .sv-canvas { top: 52px; }
   .sv-saved, .sv-me-name, .sv-brand { display: none; }
+  /* The copy on a phone keeps its line at the bottom (frame 4, 390). */
+  .sv-brand.sv-brand--copy { display: block; left: auto; right: 12px; max-width: calc(100% - 24px); text-align: right; }
   .sv-toast { left: 12px; right: 12px; transform: none; top: 64px; max-width: none; }
   /* Comment on a phone: the one tool sits at the right under the bar (frame g-comment 390). */
   .sv-tools { left: auto; right: 12px; top: 8px; transform: none; }

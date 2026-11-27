@@ -6,12 +6,13 @@ import { Sheet, useShareT } from '../apps/Sheet';
 import { Toggle } from '../settings/SettingRow';
 import { copyPreservingUnicode } from '../../lib/clipboard';
 import {
-  closeLiveShare, fetchGuestChanges, guestChangesKey, openLiveShare, revealLiveShare, setShareAccess, undoGuestRound, useLiveShares, useRefreshShares,
+  closeLiveShare, EDGE_STATUS_KEY, fetchGuestChanges, guestChangesKey, openLiveShare, revealLiveShare, setShareAccess, undoGuestRound, useEdgeStatus, useLiveShares, useRefreshShares,
   type ShareAccess, type ShareKind,
 } from '../../lib/sharesApi';
 import {
-  clock, connectedNames, errorKey, levelKey, levelOf, newLevel, openRound, passwordOk, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
+  clock, connectedNames, copyWanted, errorKey, levelKey, levelOf, newLevel, openRound, passwordOk, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
 } from './shareSheetModel';
+import { EdgeFormRow, EdgeOpenRow } from './EdgeConnect';
 import './ShareSheet.css';
 
 /**
@@ -96,6 +97,10 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
   const vapi = useMemo(() => new ApiClient(vault), [vault]);
   const qc = useQueryClient();
   const isBoard = kind === 'board';
+  // board: the copy while the Mac sleeps (tahta-uyku-kopya). On by default once connected.
+  const edge = useEdgeStatus(isBoard);
+  const [copyOn, setCopyOn] = useState(true);
+  const withCopy = isBoard && copyWanted(edge.data, copyOn);
   const [pw, setPw] = useState(() => suggestPassword());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -120,7 +125,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     if (pwOn && !passwordOk(pw)) { setErr(t('liveShare.password.short', { n: String(PASSWORD_MIN) })); return; }
     setBusy(true); setErr(null);
     try {
-      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && aiOn, access: level });
+      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && aiOn, access: level, ...(isBoard ? { copy: withCopy } : {}) });
       refresh();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -157,7 +162,12 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
   const close = async (then?: () => void) => {
     if (!share || busy) return;
     setBusy(true); setErr(null);
-    try { await closeLiveShare(api, share.id); setSecret(null); refresh(); then?.(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    try {
+      await closeLiveShare(api, share.id); setSecret(null); refresh();
+      // A copy that could not be deleted yet shows its pending line on the form.
+      if (share.copy?.on) void qc.invalidateQueries({ queryKey: EDGE_STATUS_KEY });
+      then?.();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   /** A failed start: drop it and start again with the sheet's settings. A failed link that had a
    *  password this sheet never saw (opened elsewhere) goes back to the form, never opens without one. */
@@ -168,7 +178,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     try {
       await closeLiveShare(api, share.id);
       if (hadPassword && !pwOn) { setPwOn(true); refresh(); return; }
-      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && aiOn, access: level });
+      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && aiOn, access: level, ...(isBoard ? { copy: withCopy } : {}) });
       refresh();
     } catch (e) { setErr((e as Error).message); refresh(); } finally { setBusy(false); }
   };
@@ -236,14 +246,15 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
             <p className="live-share__hint">{t('liveShare.password.note')}</p>
           </>
         )}
-        {stopped && <p className="live-share__hint" role="note">{t('liveShare.stopped')}</p>}
+        {isBoard && <EdgeFormRow status={edge.data} on={copyOn} onChange={setCopyOn} board={name} />}
+        {stopped &&<p className="live-share__hint" role="note">{t('liveShare.stopped')}</p>}
         {errLine}
       </>
     );
     const openBtn = <button type="button" className="app-card__launch" disabled={busy || !!stopped || facts.loading} onClick={() => void start()}>{t('liveShare.open')}</button>;
     foot = isBoard ? (
       <>
-        <span className="live-share__hint live-share__foot-note">{t('liveShare.awake')}</span>
+        <span className="live-share__hint live-share__foot-note">{t(withCopy ? 'liveShare.edge.foot' : 'liveShare.awake')}</span>
         {openBtn}
       </>
     ) : (
@@ -298,6 +309,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
               </div>
             )}
             {undoNote && <p className={undoNote.bad ? 'live-share__err' : 'live-share__hint'} role="status">{undoNote.text}</p>}
+            <EdgeOpenRow share={share!} />
           </>
         ) : (
           <>

@@ -19,6 +19,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { GuestSession, Share } from './registry.js';
 import { shareDeps } from './registry.js';
+import { CLOSED_BODY, CLOSED_TITLE, DOOR_CSP, doorPage as page, escapeHtml, limiterKey, type DoorReferrer } from '../../lib/shares/edge/contract.js';
+
+export { DOOR_CSP, limiterKey };
 
 export const SESSION_COOKIE = '__Host-dcs';
 export const TICKET_COOKIE = '__Host-dct';
@@ -31,8 +34,6 @@ export const MINT_PER_IP_MINUTE = 30;
 /** New sessions a whole share mints per minute, whatever the addresses. */
 export const MINT_PER_SHARE_MINUTE = 60;
 const LOGIN_BODY_MAX = 4096;
-
-export const DOOR_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'";
 
 const eqStr = (a: string, b: string): boolean => {
   const x = Buffer.from(a);
@@ -155,57 +156,10 @@ export function clientIp(req: IncomingMessage): string | null {
   return typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
 }
 
-/**
- * The limiter key of an address: an IPv4 address as is, an IPv6 address by its /64 (one holder of
- * a /64 has 2^64 addresses). An IPv4-mapped IPv6 address counts as its IPv4 address.
- */
-export function limiterKey(ip: string): string {
-  const a = ip.toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
-  if (!a.includes(':')) return a;
-  const mapped = /^(?:[0:]*:)?ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a);
-  if (mapped) return mapped[1];
-  const [head, tail = ''] = a.split('::', 2) as [string, string?];
-  const left = head ? head.split(':') : [];
-  const right = a.includes('::') && tail ? tail.split(':') : [];
-  const fill = a.includes('::') ? Array(Math.max(0, 8 - left.length - right.length)).fill('0') : [];
-  const groups = [...left, ...fill, ...right].slice(0, 4).map((g) => (g.replace(/^0+(?=.)/, '') || '0'));
-  while (groups.length < 4) groups.push('0');
-  return `${groups.join(':')}::/64`;
-}
 
 // ─── Pages ──────────────────────────────────────────────────────────────────
 
-const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
-const PAGE_STYLE = [
-  ':root{color-scheme:light dark;--bg:#fff;--text:#292d34;--text2:#646464;--border:#e8e8e8;--bg2:#f6f7fa;--accent:#6647f0;--bad:#b91c1c}',
-  '@media (prefers-color-scheme:dark){:root{--bg:#16171b;--text:#ececf1;--text2:#a1a1aa;--border:#2c2d33;--bg2:#1f2026;--accent:#8b74ff;--bad:#f87171}}',
-  '*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text)}',
-  "body{font:14px/1.5 'Inter',ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;flex-direction:column;min-height:100vh}",
-  'main{flex:1;width:100%;max-width:400px;margin:0 auto;padding:48px 20px 24px}',
-  "h1{font:700 20px/1.25 'Plus Jakarta Sans','Inter',ui-sans-serif,system-ui,sans-serif;margin:24px 0 6px}",
-  '.sub{font-size:14px;color:var(--text2);margin:0 0 18px}',
-  'label{display:block;font-size:12px;font-weight:600;color:var(--text2);margin:12px 0 6px}',
-  'input{width:100%;font:15px/1.2 ui-sans-serif,system-ui,sans-serif;border:1px solid var(--border);background:var(--bg2);color:var(--text);border-radius:9px;padding:12px}',
-  'input:focus{outline:2px solid var(--accent);outline-offset:1px}',
-  'button{display:block;width:100%;padding:12px;border:0;border-radius:9px;background:var(--accent);color:#fff;font:600 15px/1.2 ui-sans-serif,system-ui,sans-serif;margin-top:14px;cursor:pointer}',
-  '.err{color:var(--bad);font-size:13px;margin:10px 0 0}',
-  '.en{color:var(--text2);font-size:12px;margin-top:20px}',
-  'footer{text-align:center;font-size:11px;color:var(--text2);padding:16px}',
-].join('');
-
-/**
- * A door page's referrer policy. `no-referrer` everywhere except a page that holds a form:
- * browsers send `Origin: null` on a POST from a `no-referrer` page, and the login checks Origin.
- * `same-origin` keeps the real Origin and still sends nothing to another site.
- */
-type DoorReferrer = 'no-referrer' | 'same-origin';
-
-function page(title: string, body: string, referrer: DoorReferrer = 'no-referrer'): string {
-  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
-    + `<meta name="referrer" content="${referrer}"><title>${escapeHtml(title)}</title><style>${PAGE_STYLE}</style></head>`
-    + `<body><main>${body}</main><footer>dreamcontext canlı link</footer></body></html>`;
-}
 
 function doorHeaders(extra: Record<string, string | string[]> = {}, referrer: DoorReferrer = 'no-referrer'): Record<string, string | string[]> {
   return {
@@ -225,9 +179,6 @@ export function wantsHtml(req: IncomingMessage): boolean {
   return (m === 'GET' || m === 'HEAD') && String(req.headers.accept ?? '').includes('text/html');
 }
 
-const CLOSED_TITLE = 'Bu paylaşım kapandı';
-const CLOSED_BODY = `<h1>${CLOSED_TITLE}</h1><p class="sub">Linki gönderen kişi paylaşımı kapattı ya da link hiç geçerli değildi. Yeniden görmek için ondan yeni bir link iste.</p>`
-  + '<p class="en" lang="en">This share is closed, or the link was never valid. Ask the person who sent it for a new link.</p>';
 
 /**
  * The one page for an unknown token, a wrong token, no session and a closed share: the same body

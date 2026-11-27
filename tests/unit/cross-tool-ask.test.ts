@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { askCommand, askRefusal, composeAskPrompt, findAgentFile, readAskOutput, runAsk } from '../../src/lib/cross-tool-ask.js';
+import { claudeArgs } from '../helpers/launch-argv.js';
 import { CLAUDE_ONLY, toolNote } from '../../src/lib/tool-text.js';
 
 let dir: string;
@@ -17,9 +18,9 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 describe('the envelope', () => {
   it('read-only by default on every tool, and --write is the ask-write row', () => {
     const c = askCommand({ tool: 'claude', prompt: 'p', cwd: dir }, 'p');
-    expect('args' in c && c.args).toEqual(['-p', 'p', '--output-format', 'json', '--strict-mcp-config', '--permission-mode', 'dontAsk', '--tools', 'Read,Grep,Glob']);
+    expect('args' in c && claudeArgs(c.args)).toEqual(['-p', 'p', '--output-format', 'json', '--strict-mcp-config', '--permission-mode', 'dontAsk', '--tools', 'Read,Grep,Glob']);
     const cw = askCommand({ tool: 'claude', prompt: 'p', cwd: dir, write: true, model: 'sonnet' }, 'p');
-    expect('args' in cw && cw.args).toEqual(['-p', 'p', '--output-format', 'json', '--strict-mcp-config', '--permission-mode', 'acceptEdits', '--tools', 'Read,Grep,Glob,Edit,MultiEdit,Write', '--model', 'sonnet']);
+    expect('args' in cw && claudeArgs(cw.args)).toEqual(['-p', 'p', '--output-format', 'json', '--strict-mcp-config', '--permission-mode', 'acceptEdits', '--tools', 'Read,Grep,Glob,Edit,MultiEdit,Write', '--model', 'sonnet']);
     const x = askCommand({ tool: 'codex', prompt: 'p', cwd: dir, model: 'opus' }, 'p', { node: '/n', cli: '/cli.js' });
     expect('args' in x && x.args).toEqual(['/cli.js', 't3-run', '--surface', 'ask', '--prompt=p']);
     const a = askCommand({ tool: 'antigravity', prompt: 'p', cwd: dir, write: true }, 'p', { node: '/n', cli: '/cli.js' });

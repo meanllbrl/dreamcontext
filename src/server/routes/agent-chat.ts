@@ -78,7 +78,8 @@ import {
 import { clearSessionEdits, recordSessionEdit } from '../../lib/session-edits.js';
 import { forgetSessionFacts, readSessionFactsAsync } from '../../lib/session-facts.js';
 import { tabSessionEnv } from '../../lib/session-origin.js';
-import { claudeAwarePath, claudeDirectCommand } from '../../lib/claude-path.js';
+import { claudeAwarePath } from '../../lib/claude-path.js';
+import { claudeCommand, settingsByEnvRef, shellWord } from '../../lib/claude-launch.js';
 import { killPortable } from '../../lib/proc.js';
 import { claudeAuthWatcher } from '../../lib/claude-auth-watch.js';
 import { claudeAuthStatus } from '../../lib/claude-auth.js';
@@ -819,6 +820,73 @@ export function reapChild(
   else child.kill();
 }
 
+/** The pieces of a chat child's argv, each computed by the spawn (`handleAgentChat`). */
+export interface ChatChildArgParts {
+  permissionArgs: readonly string[];
+  extraArgs: readonly string[];
+  allowed: readonly string[];
+  settingSources: string | null;
+  addDirs: readonly string[];
+  briefingArg: readonly string[];
+  agentsArg: readonly string[];
+  idArg: readonly string[];
+  model: string;
+  effort: string;
+  assistantTools: readonly string[];
+  superTools: readonly string[];
+  deniedArgs: readonly string[];
+  assistantSettingArgs: readonly string[];
+  mcpArgs: readonly string[];
+}
+
+/**
+ * A chat child's Claude argv, before the launcher (plan tahta-uyku-kopya D12) adds its one
+ * `--settings` at the front. Exported so the launcher's argv test runs the real shape.
+ */
+export function chatChildArgs(p: ChatChildArgParts): string[] {
+  return [
+      '-p',
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+      '--verbose',
+      '--include-partial-messages',
+      '--permission-prompt-tool', 'stdio',
+      // A board-only agent's card or Chat tab runs under its board's rules (project settings only, an
+      // exact allowlist) in place of the pane's mode, like its runs (board-scope.ts), but at `default`:
+      // the owner is here, so a step outside the list is his permission card, never a silent denial.
+      // An agent in a Chat tab (its stage included) runs at its autonomy level (agents/permission.ts),
+      // decided above from its manifest; the pane's bypass flag never reaches it.
+      // A card that is not board-only runs at the owner's pane mode, never wider than the agent's
+      // autonomy level (owner 2026-11-07); a home board that only presents adds its `.env*` Read deny.
+      ...p.permissionArgs,
+      ...p.extraArgs,
+      ...(p.allowed.length ? ['--allowedTools', ...p.allowed] : []),
+      ...(p.settingSources ? ['--setting-sources', p.settingSources] : []),
+      ...p.addDirs.flatMap((d) => ['--add-dir', d]),
+      ...p.briefingArg,
+      ...p.agentsArg,
+      ...p.idArg,
+      ...(p.model ? ['--model', p.model] : []),
+      ...(p.effort ? ['--effort', p.effort] : []),
+      ...p.assistantTools,
+      ...p.superTools,
+      // Variadic, but every later element is a `--` flag, so it swallows nothing.
+      ...p.deniedArgs,
+      ...p.assistantSettingArgs,
+      // Every account (#0 included) reaches the MCP stores BY REFERENCE (`mcp-store.ts`): the
+      // computer file, then the project file (the later one wins a name). They are named as env
+      // variables, never as text, because this whole argv becomes a login-shell string.
+      // `--strict-mcp-config` is deliberately NOT passed, so a project's own `.mcp.json` still applies.
+      // No MCP for a scoped card (its allowlist names no MCP tool; out of scope by decision).
+      // The browser override rides LAST: between two `--mcp-config` files the later one wins,
+      // and the stores may carry the owner's headed `playwright` too.
+      // A Super child takes these same stores (owner 2026-11-26). Only a NARROWED child (the first
+      // read, `childMcpNarrowed`): strict, and only its subset and the browser override, LAST as above.
+      // An app's own assistant: strict, and only the manifest's servers.
+      ...p.mcpArgs,
+  ];
+}
+
 /**
  * The process the chat spawns. POSIX: the user's interactive login shell running the quoted
  * `exec claude …` script (it supplies nvm/brew PATH), in its own process group. win32: there is
@@ -835,9 +903,13 @@ export function chatSpawnCommand(o: {
   shell?: string;
   /** A bridge pane's child (`bridgeChatCommand`): on win32 it is spawned instead of claude. */
   bridge?: { file: string; args: string[] };
+  /** win32: the launcher's command for this argv (`claudeCommand`, plan D12). */
+  claude?: { file: string; args: string[] };
 }): { file: string; args: string[]; detached: boolean; windowsHide: boolean } {
   if ((o.platform ?? process.platform) === 'win32') {
-    return { ...(o.bridge ?? claudeDirectCommand(o.argv)), detached: false, windowsHide: true };
+    const direct = o.bridge ?? o.claude;
+    if (!direct) throw new Error('a win32 chat needs the launcher command');
+    return { file: direct.file, args: direct.args, detached: false, windowsHide: true };
   }
   return { file: o.shell ?? (process.env.SHELL || '/bin/zsh'), args: ['-ilc', o.script], detached: true, windowsHide: false };
 }
@@ -2917,7 +2989,6 @@ export function startChatSession(
   const spawnSettings: Record<string, unknown> = autoModeSettings();
   /** The lean allowlist is in this spawn's settings file: the child runs without strict. */
   let leanAllowlisted = false;
-  let modeNoteArg: string[] = [];
   let cleanupModeNote = () => { /* nothing written */ };
   const tmpFiles: string[] = [];
   // The Super Agent's briefing revision (K9): a new session carries it in its system prompt; a
@@ -2981,25 +3052,10 @@ export function startChatSession(
       leanConnectorRules,
     ));
   }
-  try {
-    const settings = join(tmpdir(), `dreamcontext-chat-settings-${randomUUID()}.json`);
-    if (!tmpPathOk(settings)) throw new Error('unsafe tmpdir');
-    writeFileSync(settings, JSON.stringify(spawnSettings), { encoding: 'utf-8', mode: 0o600 });
-    tmpFiles.push(settings);
-    modeNoteArg = ['--settings', settings];
-    leanAllowlisted = leanConnectorRules.length > 0;
-    
-  } catch {
-    // No carve-outs and no mode note this spawn — auto mode keeps its defaults. An app chat with no
-    // gate is no chat: read-only Bash would run past the allow list.
-    if (app?.hooks) {
-      releaseHeld();
-      cleanupBriefing(); cleanupAgents(); cleanupModeNote(); cleanupDeferred();
-      app.dispose();
-      refuseApp('This app\'s chat cannot open: its settings could not be written.');
-      return;
-    }
-  }
+  // These settings ride the launcher's ONE `--settings` file (plan tahta-uyku-kopya D12), with the
+  // share-edge deny entries merged in. Its write cannot fail silently: the launcher throws and
+  // this chat does not start (below), so the allowlist is in force whenever a child runs.
+  leanAllowlisted = leanConnectorRules.length > 0;
   if (tmpFiles.length) {
     cleanupModeNote = () => {
       for (const p of tmpFiles) { try { rmSync(p, { force: true }); } catch { /* tmp cleanup */ } }
@@ -3050,49 +3106,24 @@ export function startChatSession(
   // installs). Never downloads the model, never blocks, one build per vault.
   if (isAssistant) ensureIndexBuilt(contextRoot);
 
-  const argv = [
-    '-p',
-    '--input-format', 'stream-json',
-    '--output-format', 'stream-json',
-    '--verbose',
-    '--include-partial-messages',
-    '--permission-prompt-tool', 'stdio',
-    // A board-only agent's card or Chat tab runs under its board's rules (project settings only, an
-    // exact allowlist) in place of the pane's mode, like its runs (board-scope.ts), but at `default`:
-    // the owner is here, so a step outside the list is his permission card, never a silent denial.
-    // An agent in a Chat tab (its stage included) runs at its autonomy level (agents/permission.ts),
-    // decided above from its manifest; the pane's bypass flag never reaches it.
-    // A card that is not board-only runs at the owner's pane mode, never wider than the agent's
-    // autonomy level (owner 2026-11-07); a home board that only presents adds its `.env*` Read deny.
-    ...(app ? ['--permission-mode', app.permissionMode] : envelope?.permissionArgs ?? agentChat?.levelArgs ?? ['--permission-mode', card ? narrowerMode(permissionModeFor(bypass), card.levelMode) : assistantConfig ? assistantPermissionMode(assistantConfig.autonomy) : opts.memberCrew ? memberCrewPermissionMode(contextRoot, [opts.memberCrew, ...(opts.memberCrewCap ?? [])], bypass) : permissionModeFor(bypass)]),
-    ...(app ? [] : envelope?.extraArgs ?? []),
-    ...(app?.allowed.length ? ['--allowedTools', ...app.allowed] : []),
-    ...(app?.settingSources ? ['--setting-sources', app.settingSources] : []),
-    ...(app?.addDirs.flatMap((d) => ['--add-dir', d]) ?? []),
-    ...briefingArg,
-    ...agentsArg,
-    // The `--settings` file is a flag source the scope cannot narrow: a scoped card goes without.
-    ...(scopedCard ? [] : modeNoteArg),
-    ...idArg,
-    ...(spawnModel ? ['--model', spawnModel] : []),
-    ...(spawnEffort ? ['--effort', spawnEffort] : []),
-    ...(assistantConfig ? assistantAllowedTools(assistantConfig.autonomy) : []),
-    ...superAllowedTools(isSuper, bypass),
-    // Variadic, but every later element is a `--` flag, so it swallows nothing.
-    ...chatDeniedToolArgs(scopedCard, app?.denied),
-    ...assistantSettingArgs(isAssistant),
-    // Every account (#0 included) reaches the MCP stores BY REFERENCE (`mcp-store.ts`): the
-    // computer file, then the project file (the later one wins a name). They are named as env
-    // variables, never as text, because this whole argv becomes a login-shell string.
-    // `--strict-mcp-config` is deliberately NOT passed, so a project's own `.mcp.json` still applies.
-    // No MCP for a scoped card (its allowlist names no MCP tool; out of scope by decision).
-    // The browser override rides LAST: between two `--mcp-config` files the later one wins,
-    // and the stores may carry the owner's headed `playwright` too.
-    // A Super child takes these same stores (owner 2026-11-26). Only a NARROWED child (the first
-    // read, `childMcpNarrowed`): strict, and only its subset and the browser override, LAST as above.
-    // An app's own assistant: strict, and only the manifest's servers.
-    ...(scopedCard ? [] : leanChildMcpArgs(app?.own ? { leanMcpPath: app.mcpConfig, projectMcp: null, browser: null } : narrowMcp ? { leanMcpPath, projectMcp: leanProjectMcpSafe, browser: browserOverride?.configPath ?? null, allowlisted: leanAllowlisted && !scopedCard } : null, [...storeMcp.refs, computerMcpPath, browserOverride?.configPath ?? null])),
-  ];
+  // The argv's order and every piece are the builder's (`chatChildArgs`); the comments live there.
+  const argv = chatChildArgs({
+    permissionArgs: app ? ['--permission-mode', app.permissionMode] : envelope?.permissionArgs ?? agentChat?.levelArgs ?? ['--permission-mode', card ? narrowerMode(permissionModeFor(bypass), card.levelMode) : assistantConfig ? assistantPermissionMode(assistantConfig.autonomy) : opts.memberCrew ? memberCrewPermissionMode(contextRoot, [opts.memberCrew, ...(opts.memberCrewCap ?? [])], bypass) : permissionModeFor(bypass)],
+    extraArgs: app ? [] : envelope?.extraArgs ?? [],
+    allowed: app?.allowed ?? [],
+    settingSources: app?.settingSources ?? null,
+    addDirs: app?.addDirs ?? [],
+    briefingArg,
+    agentsArg,
+    idArg,
+    model: spawnModel,
+    effort: spawnEffort,
+    assistantTools: assistantConfig ? assistantAllowedTools(assistantConfig.autonomy) : [],
+    superTools: superAllowedTools(isSuper, bypass),
+    deniedArgs: chatDeniedToolArgs(scopedCard, app?.denied),
+    assistantSettingArgs: assistantSettingArgs(isAssistant),
+    mcpArgs: scopedCard ? [] : leanChildMcpArgs(app?.own ? { leanMcpPath: app.mcpConfig, projectMcp: null, browser: null } : narrowMcp ? { leanMcpPath, projectMcp: leanProjectMcpSafe, browser: browserOverride?.configPath ?? null, allowlisted: leanAllowlisted && !scopedCard } : null, [...storeMcp.refs, computerMcpPath, browserOverride?.configPath ?? null]),
+  });
   // Quoted for the login-shell script string exactly like the terminal/title/capture
   // spawns: every element here is either a fixed flag literal or a whitelist-sanitized
   // value (UUID / model alias / effort level), so plain double-quoting is sufficient —
@@ -3140,7 +3171,27 @@ export function startChatSession(
     cleanupBriefing(); cleanupAgents(); cleanupModeNote(); cleanupDeferred();
     return;
   }
-  const script = bridgeScript ?? `exec claude ${argv.map((a) => `"${a}"`).join(' ')}`;
+  // Kind flag (plan D12), every chat, scoped cards included. The chat's own settings are a flag
+  // source the scope cannot narrow, so a scoped card passes none: it gets the deny entries only.
+  let claudeCmd: ReturnType<typeof claudeCommand> | null = null;
+  if (!bridgeScript) {
+    try {
+      claudeCmd = claudeCommand('flag', argv, { settings: scopedCard ? undefined : spawnSettings, bin: process.platform === 'win32' ? 'direct' : 'word' });
+    } catch (err) {
+      const why = `Claude could not start: ${(err as Error).message}`;
+      noteLeanChildFailed(why);
+      try { ws.send(JSON.stringify({ type: '_meta', subtype: 'error', code: 'spawn_refused', message: why })); } catch { /* gone */ }
+      try { ws.close(); } catch { /* already closed */ }
+      releaseHeld();
+      cleanupBriefing(); cleanupAgents(); cleanupModeNote(); cleanupDeferred();
+      app?.dispose();
+      return;
+    }
+  }
+  // POSIX: the launcher's `word` file (`claude`, resolved by the login shell's PATH) and its argv,
+  // the settings path by env reference like the stores (HOME's text never enters the script).
+  const launchRef = claudeCmd ? settingsByEnvRef(claudeCmd) : { argv: [], env: {} };
+  const script = bridgeScript ?? `exec ${shellWord(claudeCmd!.file)} ${launchRef.argv.map((a) => `"${a}"`).join(' ')}`;
   // Does this process run Bypass? Read from what it is actually launched with (the bridge's
   // mode, whose `bypassPermissions` is Codex/Antigravity full access, or Claude's own
   // `--permission-mode` value), never from the pane's flag: an app, an agent level or an
@@ -3235,7 +3286,7 @@ export function startChatSession(
   const ordinaryWork = superCrewEnv === '1' && !bridgeCommand && !app && !scopedCard && !card && !isAssistant
     && spawnModeAt >= 0 && ordinaryWorkMode(argv[spawnModeAt + 1]);
   const ordinaryRoots = ordinaryWork ? linkedWritableRoots(projectRoot) : [];
-  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && bridgeTool !== 'claude' ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
+  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && bridgeTool !== 'claude' ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
   // An app chat's hook and listed verbs call `dreamcontext` with no login-shell PATH behind them.
   if (app) childEnv.PATH = cliAwarePath(childEnv.PATH ?? '');
   // On the app's own Node the CLI lives only in its launcher folder: every chat's hooks need it.
@@ -3243,7 +3294,7 @@ export function startChatSession(
   // Held from the spawn to the child's exit; nothing async ran since `appChatHasRoom`.
   const releaseAppSlot = app ? reserveAppChat(app.hash, appSeat) : () => { /* not an app chat */ };
   // Its own process group on POSIX, so the whole tree can be ended at once (win32: see chatSpawnCommand).
-  const spawnCmd = chatSpawnCommand({ argv, script, ...(bridgeCommand ? { bridge: bridgeCommand } : {}) });
+  const spawnCmd = chatSpawnCommand({ argv, script, ...(bridgeCommand ? { bridge: bridgeCommand } : {}), ...(claudeCmd ? { claude: { file: claudeCmd.file, args: claudeCmd.args } } : {}) });
   const spawnEnv = { ...process.env, ...childEnv, ...accountEnv } as NodeJS.ProcessEnv;
   const child: ChildProcessWithoutNullStreams = spawn(spawnCmd.file, spawnCmd.args, {
     cwd: projectRoot,

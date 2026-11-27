@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename } from 'node:path';
-import { resolveWin32ClaudeBin, whichOnPathWin32 } from '../claude-path.js';
+import { whichOnPathWin32 } from '../claude-path.js';
+import { claudeBinForDisplay } from '../claude-launch.js';
 import type { ProbeRunner, ShellFacts, ShellResult } from './types.js';
 
 /** The PATH a Finder-launched app starts with: what "a fresh Terminal" builds on. */
@@ -142,7 +143,7 @@ export async function win32ShellFacts(
   p('npm', whichOnPathWin32(['npm.cmd', 'npm.exe'], env, exists));
   p('dreamcontext', whichOnPathWin32(['dreamcontext.exe', 'dreamcontext.cmd'], env, exists));
   const listDir = (d: string) => { try { return readdirSync(d); } catch { return []; } };
-  p('claude', resolveWin32ClaudeBin({ env, home: env.USERPROFILE || homedir(), exists, listDir })
+  p('claude', claudeBinForDisplay({ env, home: env.USERPROFILE || homedir(), exists, listDir })
     ?? whichOnPathWin32(['claude.cmd'], env, exists));
   p('gh', whichOnPathWin32(['gh.exe'], env, exists));
   p('clt', '0');

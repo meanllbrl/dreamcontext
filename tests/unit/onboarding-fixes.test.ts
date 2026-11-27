@@ -63,7 +63,7 @@ function fakeDeps(answer: (c: Call) => ShellResult = () => ({ ok: true, stdout: 
     ensureCliInstalled: async () => ({ status: 'installed' }),
     addToShellPath: (dir, marker) => { shellPaths.push({ dir, marker }); return { dir, line: '', wrote: ['/rc'], alreadyConfigured: [] }; },
     fixClaudeShellPath: () => ({ ok: true, message: 'ok' }),
-    findClaudeBin: () => null,
+    claudeVersionCommand: () => null,
     preferredConfigDir: () => home,
     claudeLogin: async () => ({ spawned: true, timedOut: false }),
     claudeLoggedIn: async () => true,

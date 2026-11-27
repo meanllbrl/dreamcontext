@@ -2,7 +2,7 @@
  * The live-link sheet and pill as pure functions (tunel-paylasim, approved drawing rapor.html
  * sections 2 and 4). No React: the root vitest runs it as it is.
  */
-import type { GuestRound, LiveShare, ShareAccess, ShareKind, ShareStage } from '../../lib/sharesApi';
+import type { EdgeStatus, GuestRound, LiveShare, ShareAccess, ShareCopy, ShareKind, ShareStage } from '../../lib/sharesApi';
 
 /** Which of the sheet's four faces shows (drawing section 2: a, b, c, d). */
 export type SheetPhase = 'form' | 'starting' | 'open' | 'broken';
@@ -128,6 +128,71 @@ export function clock(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+// ─── The copy while the Mac sleeps (tahta-uyku-kopya, approved drawing frames 1-3) ──────────
+
+/**
+ * Cloudflare's token page with the permissions already chosen (D10, C1-PERMS): Workers scripts
+ * and KV storage to edit, account settings to read (the account's name and workers.dev name).
+ * W1-L1 pins the set on a real account.
+ */
+export const EDGE_TOKEN_PAGE = `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(JSON.stringify([
+  { key: 'workers_scripts', type: 'edit' },
+  { key: 'workers_kv_storage', type: 'edit' },
+  { key: 'account_settings', type: 'read' },
+]))}&name=dreamcontext-share`;
+
+/**
+ * The i18n key of a connect or disconnect refusal (C1-WIRE). Only a real `cloudflare_unreachable`
+ * or no code at all (the request never got an answer) reads as unreachable; any other code (the
+ * server's `owner_page_only`, a body too large) has no line of its own: null, and the sheet shows
+ * the request's own message instead (`ownerPost`'s reopen line, review r1).
+ */
+export function edgeErrorKey(code: string | undefined): string | null {
+  switch (code) {
+    case 'token_format': return 'liveShare.edge.err.format';
+    case 'token_scope': return 'liveShare.edge.err.scope';
+    case 'token_multi_account': return 'liveShare.edge.err.multi';
+    case 'foreign_worker': return 'liveShare.edge.err.foreign';
+    case 'not_protected': return 'liveShare.edge.err.protect';
+    case 'open_copies': return 'liveShare.edge.err.openCopies';
+    case 'cloudflare_unreachable': case '': case undefined: return 'liveShare.edge.err.unreachable';
+    default: return null;
+  }
+}
+
+/** The connection's address without its scheme, as the sheet shows it. */
+export function edgeHost(address: string | undefined): string {
+  return (address ?? '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+}
+
+/** "HH:MM" of a ms time in local time ("" when there is none). */
+export function clockMs(ms: number | undefined): string {
+  return typeof ms === 'number' && Number.isFinite(ms) ? clock(new Date(ms).toISOString()) : '';
+}
+
+/** The copy will be asked for on this open: connected, the switch on, and the daily limit not spent (D23). */
+export function copyWanted(status: EdgeStatus | undefined, on: boolean): boolean {
+  return !!status?.connected && on && status.lastError !== 'edge_exhausted';
+}
+
+/** The open link's copy line (frame 3): its i18n key, its time, and whether it is a failure. */
+export function copyLine(copy: ShareCopy | undefined): { key: string; time: string; bad: boolean } | null {
+  if (!copy || !copy.on) return null;
+  const time = clockMs(copy.savedAt);
+  switch (copy.state) {
+    case 'ok': return { key: time ? 'liveShare.copy.ok' : 'liveShare.copy.pushing', time, bad: false };
+    case 'budget': return { key: 'liveShare.copy.budget', time, bad: false };
+    case 'error': return { key: time ? 'liveShare.copy.error' : 'liveShare.copy.errorNone', time, bad: true };
+    case 'fallback': return { key: copy.error === 'edge_exhausted' ? 'liveShare.copy.fallbackLimit' : 'liveShare.copy.fallback', time, bad: true };
+    default: return { key: 'liveShare.copy.pushing', time, bad: false };
+  }
+}
+
+/** The closed links whose copy is not deleted yet (the pending-revoke line), for this board. */
+export function pendingFor(status: EdgeStatus | undefined, board: string): Array<{ board: string; since: number }> {
+  return (status?.pendingRevokes ?? []).filter((p) => p.board === board);
 }
 
 /** Which day an ISO time fell on, from `now` (local days). */

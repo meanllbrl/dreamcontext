@@ -21,10 +21,8 @@ import { scheduleTurnText } from '../../src/lib/super/schedule-job.js';
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import type { AutomationManifest } from '../../src/lib/automations/types.js';
 
-vi.mock('../../src/lib/claude-path.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/lib/claude-path.js')>()),
-  findClaudeBin: () => '/fake/bin/claude',
-}));
+vi.mock('../../src/lib/claude-launch.js', async (importOriginal) =>
+  (await import('../helpers/launch-argv.js')).pinClaudeBin(await importOriginal(), '/fake/bin/claude'));
 vi.mock('../../src/lib/t3-bridge/node-floor.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/lib/t3-bridge/node-floor.js')>()),
   bridgeNode: () => '/fake/bin/node',

@@ -190,8 +190,8 @@ describe('the terminal agent PTY', () => {
   });
 
   it('agentExecLine never swallows the prompt', () => {
-    expect(agentExecLine(' --x', ' "$0"', ['$A'])).toBe('exec claude --x "$0" --mcp-config "$A"');
-    expect(agentExecLine(' --x', '', [])).toBe('exec claude --x');
+    expect(agentExecLine(' --x', ' "$0"', ['$A'], fakeHome)).toBe('exec claude --settings "$DREAMCONTEXT_LAUNCH_SETTINGS" --x "$0" --mcp-config "$A"');
+    expect(agentExecLine(' --x', '', [], fakeHome)).toBe('exec claude --settings "$DREAMCONTEXT_LAUNCH_SETTINGS" --x');
   });
 });
 
@@ -199,6 +199,8 @@ describe('automations and Settings children', () => {
   async function runArgv(o: { env: Record<string, string | undefined>; shared: boolean; browser?: string }): Promise<string[]> {
     let argv: string[] = [];
     await executeClaudeDetached(['-p', 'x'], {
+      guard: 'flag',
+      launchHome: fakeHome,
       cwd: projectRoot,
       env: o.env,
       timeoutMs: 1000,

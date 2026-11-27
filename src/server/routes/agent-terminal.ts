@@ -38,7 +38,8 @@ import { trackChild } from '../lifecycle.js';
 import { handleMacCardUpgrade } from './run-terminal.js';
 import { registerParkable, parkFocusGraceMs, PARK_ANSWER_MS, type ParkOutcome } from '../chat-park.js';
 import { resolveAgentSession } from '../../lib/agent-session-map.js';
-import { claudeAwarePath, claudeDirectCommand, findClaudeBin, whichOnPathWin32 } from '../../lib/claude-path.js';
+import { claudeAwarePath, whichOnPathWin32 } from '../../lib/claude-path.js';
+import { claudeBinForDisplay, claudeCommand, claudeInstalled, claudeShellLine, LAUNCH_SETTINGS_ENV, settingsByEnvRef, shellWord } from '../../lib/claude-launch.js';
 import type { FixOutcome } from '../../lib/onboarding/fixes.js';
 import { detectLinuxPackageManager, manualCommand } from '../../lib/onboarding/platform.js';
 import type { FixId } from '../../lib/onboarding/types.js';
@@ -263,7 +264,7 @@ function detectOnPath(cmd: 'claude' | 'npm', timeoutMs = 8000): Promise<boolean>
 function detectOnPathUncached(cmd: 'claude' | 'npm', timeoutMs: number): Promise<boolean> {
   // Windows has no login shell to ask: look for the binary directly (claude.exe / npm.cmd).
   if (process.platform === 'win32') {
-    return Promise.resolve(cmd === 'claude' ? findClaudeBin() !== null : whichOnPathWin32(['npm.cmd', 'npm.exe']) !== null);
+    return Promise.resolve(cmd === 'claude' ? claudeInstalled() : whichOnPathWin32(['npm.cmd', 'npm.exe']) !== null);
   }
   return new Promise((resolve) => {
     const shell = process.env.SHELL || '/bin/zsh';
@@ -312,7 +313,7 @@ export async function handleAgentCapabilities(
   // state (on disk, invisible to the shell) — the System doctor offers the one-click
   // echo for it, because the surfaces we DON'T control the env of (the user's own
   // terminal, "Open in Terminal") still need the rc line.
-  const claudeBin = desktop && !claudeOnPath ? findClaudeBin() : null;
+  const claudeBin = desktop && !claudeOnPath ? claudeBinForDisplay() : null;
   const claudeCli = claudeOnPath || claudeBin !== null;
   // Installed is not the same as usable: an unauthenticated CLI answers every
   // headless turn with `authentication_failed` and names a remedy (`/login`) that
@@ -378,6 +379,21 @@ export async function handleOpenFullDiskAccess(req: IncomingMessage, res: Server
 // ─── Open in external Terminal (macOS) ────────────────────────────────────────
 
 /** Escape a string for inclusion inside an AppleScript double-quoted literal. */
+/**
+ * "Terminal'de aç"'s line: `cd '<cwd>' && [export PATH=…] && exec claude --settings <path> <flags>`.
+ * Built from the launcher (plan D12: kind flag), so the owner's Terminal session carries the
+ * share-edge deny entries too. The settings file outlives this request: Terminal starts Claude
+ * after `osascript` has exited (the launcher never deletes a file in use).
+ */
+export function openTerminalLine(cwd: string, flags: string, claudeBin: string | null, home?: string): string {
+  const claudeDir = claudeBin ? dirname(claudeBin) : null;
+  const pathPrefix = claudeDir && !(process.env.PATH ?? '').split(':').includes(claudeDir)
+    ? `export PATH="$PATH":'${claudeDir.replace(/'/g, `'\\''`)}' && `
+    : '';
+  const cmd = claudeCommand('flag', flags.trim().split(/\s+/).filter(Boolean), { bin: 'word', home });
+  return `cd '${cwd.replace(/'/g, `'\\''`)}' && ${pathPrefix}exec ${[cmd.file, ...cmd.argv].map(shellWord).join(' ')}`;
+}
+
 function escapeForAppleScript(s: string): string {
   return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
@@ -425,12 +441,13 @@ export async function handleOpenTerminal(
   // on PATH, and APPENDED, so a `claude` the user's rc resolves is never redirected.
   // `"$PATH":'<dir>'` — the expansion stays double-quoted (a PATH with spaces can't
   // word-split) while the literal directory stays single-quoted (no re-expansion).
-  const claudeBin = findClaudeBin();
-  const claudeDir = claudeBin ? dirname(claudeBin) : null;
-  const pathPrefix = claudeDir && !(process.env.PATH ?? '').split(':').includes(claudeDir)
-    ? `export PATH="$PATH":'${claudeDir.replace(/'/g, `'\\''`)}' && `
-    : '';
-  const shellCmd = `cd '${cwd.replace(/'/g, `'\\''`)}' && ${pathPrefix}exec claude${flag}`;
+  let shellCmd: string;
+  try {
+    shellCmd = openTerminalLine(cwd, flag, claudeBinForDisplay());
+  } catch (err) {
+    sendError(res, 500, 'spawn_failed', err instanceof Error ? err.message : 'Could not open Terminal.');
+    return;
+  }
   const appleScript = `tell application "Terminal"\n  activate\n  do script "${escapeForAppleScript(shellCmd)}"\nend tell`;
 
   try {
@@ -862,10 +879,11 @@ function parseEffortsFromCli(): Promise<string[]> {
     let out = '';
     let settled = false;
     const done = (v: string[]) => { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } };
-    const direct = process.platform === 'win32' ? claudeDirectCommand(['--help']) : null;
+    // Kind none (plan D12): `--help` takes no model turn.
+    const direct = process.platform === 'win32' ? claudeCommand('none', ['--help'], { bin: 'direct' }) : null;
     const child = direct
       ? spawn(direct.file, direct.args, { stdio: ['ignore', 'pipe', 'ignore'] })
-      : spawn(shell, ['-ilc', 'claude --help'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      : spawn(shell, ['-ilc', claudeShellLine('none', ['--help']).line], { stdio: ['ignore', 'pipe', 'ignore'] });
     const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } done([...EFFORT_LEVELS]); }, 8000);
     child.stdout?.on('data', (c: Buffer) => { out += c.toString('utf-8'); });
     child.on('error', () => done([...EFFORT_LEVELS]));
@@ -1242,9 +1260,22 @@ const liveSpawnModels = new Map<string, string>();
  * store files are env references (`$DREAMCONTEXT_MCP_CFG_n`), double-quoted, so a HOME with a
  * space or `$(` never reaches the shell as text.
  */
-export function agentExecLine(flags: string, promptArg: string, mcpRefs: readonly string[]): string {
+export function agentExecLine(flags: string, promptArg: string, mcpRefs: readonly string[], home?: string): string {
+  return agentExecCommand(flags, promptArg, mcpRefs, home).line;
+}
+
+/**
+ * {@link agentExecLine} and the env its line needs. Kind flag (plan D12): the launcher's
+ * `--settings` goes first, before the flags, the prompt reference and the variadic
+ * `--mcp-config`, and it rides by env reference (`"$DREAMCONTEXT_LAUNCH_SETTINGS"`) like the
+ * stores, so HOME's text never enters the `-c` string. The flags are sanitized tokens.
+ */
+export function agentExecCommand(flags: string, promptArg: string, mcpRefs: readonly string[], home?: string): { line: string; env: Record<string, string> } {
   const mcp = mcpRefs.length ? ` --mcp-config ${mcpRefs.map((r) => `"${r}"`).join(' ')}` : '';
-  return `exec claude${flags}${promptArg}${mcp}`;
+  const cmd = claudeCommand('flag', flags.trim().split(/\s+/).filter(Boolean), { bin: 'word', home });
+  const byRef = settingsByEnvRef(cmd);
+  const settings = cmd.settingsPath ? ` --settings "$${LAUNCH_SETTINGS_ENV}"` : '';
+  return { line: `exec ${cmd.file}${settings}${flags}${promptArg}${mcp}`, env: byRef.env };
 }
 
 /**
@@ -1443,13 +1474,20 @@ export function startPtySession(
   const codexResume = opts.codex
     ? bridgeResumeTarget({ tool: 'codex', mapped: mappedId, resumeId, projectRoot, held: new Set() })
     : '';
-  const shellArgs = kind === 'shell'
+  // The launcher's settings path rides in this env (agentExecCommand), set when the args are built.
+  let launchEnv: Record<string, string> = {};
+  const agentLine = (): string => {
+    const c = agentExecCommand(`${idArg}${modelFlag}${effortFlag}${flag}`, promptArg, storeMcp.refs);
+    launchEnv = c.env;
+    return c.line;
+  };
+  const buildShellArgs = (): string[] => kind === 'shell'
     ? ['-il']
     : kind === 'exec'
       ? execShellArgs(shell, execCommand)
       : opts.codex
         ? ['-ilc', codexExecLine({ model, effort, resume: codexResume, signedInFile: !!codexEnv?.pre.length, promptArg, bin: codexCommand() }), ...(promptArg ? [submitPrompt] : [])]
-        : ['-ilc', agentExecLine(`${idArg}${modelFlag}${effortFlag}${flag}`, promptArg, storeMcp.refs), ...(promptArg ? [submitPrompt] : [])];
+        : ['-ilc', agentLine(), ...(promptArg ? [submitPrompt] : [])];
   // An agent PTY exports its tab's STABLE roster id so the SessionStart hook (which
   // inherits this env through `claude`) can record roster id → live conversation id
   // on every rotation — the other half of the resume-staleness fix above. ONLY when
@@ -1463,6 +1501,8 @@ export function startPtySession(
   const tabEnv = kind === 'agent' && pinId && idArg ? tabSessionEnv(pinId) : {};
   let term: PtyLike;
   try {
+    // Inside the try: the launcher throws when its guard or settings file does not hold.
+    const shellArgs = buildShellArgs();
     term = pty.spawn(shell, shellArgs, {
       name: 'xterm-color',
       cols: 80,
@@ -1473,7 +1513,7 @@ export function startPtySession(
       // `export PATH` echo never reached the user's rc. Appended, never prepended —
       // a `claude` the rc already resolves keeps winning.
       // On the app's own Node the launcher folder rides too (hooks, and `dreamcontext` typed here).
-      env: { ...process.env, PATH: appRuntimePath(opts.codex ? codexAwarePath(claudeAwarePath()) : claudeAwarePath()), TERM: 'xterm-256color', COLORFGBG: colorfgbg, ...tabEnv, ...deferredEnv, ...statusEnv, ...storeMcp.env, ...(codexEnv?.env ?? {}) } as Record<string, string>,
+      env: { ...process.env, PATH: appRuntimePath(opts.codex ? codexAwarePath(claudeAwarePath()) : claudeAwarePath()), TERM: 'xterm-256color', COLORFGBG: colorfgbg, ...tabEnv, ...deferredEnv, ...statusEnv, ...storeMcp.env, ...launchEnv, ...(codexEnv?.env ?? {}) } as Record<string, string>,
     }) as unknown as PtyLike;
   } catch (err) {
     // pty.spawn can throw synchronously (documented posix_spawnp failure when the

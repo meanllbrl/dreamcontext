@@ -3,8 +3,9 @@ import { CaptureUpdateAction, Excalidraw, reconcileElements, restoreElements } f
 import '@excalidraw/excalidraw/index.css';
 import './ShareViewer.css';
 import {
-  accessChip, accessOf, accessToast, commentsRevOf, GUEST_COMMENT_TEXT_MAX, initialOf, initialViewer, kindLabel, nextPollMs, onAccess, onBoard, onPoll, openCount, POLL_MS,
-  saveOutcome, type GuestAccess, type PollAnswer, type ViewerState,
+  accessChip, accessOf, accessToast, ALIVE_HIDDEN_MS, ALIVE_MS, commentsRevOf, copyChip, copyIdOf, copyNote, fallbackOf, GUEST_COMMENT_TEXT_MAX, initialOf, initialViewer,
+  kindLabel, moveTarget, nextPollMs, OFFLINE_LOST_TOAST, onAccess, onAlive, onBoard, onPoll, openCount, POLL_MS, POLL_TIMEOUT_MS, saveOutcome, tokenOfHash,
+  EDGE_HEALTH_TIMEOUT_MS, shouldMove, type GuestAccess, type PollAnswer, type PollOpts, type ViewerState,
 } from './viewerModel';
 import {
   applyGuestLocks, applyRemote, applySaveAnswer, guestWriteInit, readSaveAnswer, replaceScene, SAVE_DEBOUNCE_MS, SavedSigs,
@@ -21,10 +22,48 @@ import type { ReconcileFns } from '../components/whiteboard/sceneSync';
  * (cards locked, no pictures), saves 1 s after the last change and polls every 3 s. The level is
  * the server's: every `/__share/rev` answer carries it and a change replaces the whole scene. It
  * reads and writes only the share's own `/__share/*` routes; it never imports the dashboard.
+ *
+ * The same page is the copy a copy-backed link shows while the Mac sleeps (tahta-uyku-kopya D16,
+ * D17), served by the edge at `/c/<cid>/`: view only, no comments, no rev poll; it asks
+ * `/c/<cid>/__edge/alive` every 30 s and goes back through the link's door when the Mac is up.
  */
 
 interface GuestWidget { kind?: string; title?: string; markdown?: string; items?: Array<{ text: string; done: boolean }> }
-interface BoardBody { name?: string; rev?: string; access?: string; elements?: unknown[]; me?: { name?: unknown }; owner?: unknown }
+interface BoardBody { name?: string; rev?: string; access?: string; elements?: unknown[]; me?: { name?: unknown }; owner?: unknown; fallback?: unknown; savedAt?: unknown }
+
+/** The copy's id when this page is the edge's copy (`/c/<cid>/`), else null (the live page). */
+const COPY_ID = typeof location === 'object' ? copyIdOf(location.pathname) : null;
+/** Where this page's data lives: the copy's own paths, or the live share's root. */
+const BASE = COPY_ID ? `/c/${COPY_ID}` : '';
+/** The guest's name for this link, kept on the live origin so a return to it pre-fills it (D17). */
+const NAME_KEY = 'dc-share-name';
+/** How long the D16 toast shows before the page moves to the copy. */
+const MOVE_AFTER_TOAST_MS = 3_500;
+
+/** The copy door's token: taken from `#t=` once (then stripped from the address), kept for this tab. */
+function copyToken(): string | null {
+  if (!COPY_ID) return null;
+  const key = `dc-copy-t:${COPY_ID}`;
+  const fromHash = tokenOfHash(location.hash);
+  try {
+    if (fromHash) {
+      sessionStorage.setItem(key, fromHash);
+      history.replaceState(null, '', location.pathname + location.search);
+      return fromHash;
+    }
+    return tokenOfHash(`#t=${sessionStorage.getItem(key) ?? ''}`);
+  } catch {
+    return fromHash;
+  }
+}
+const COPY_TOKEN = copyToken();
+
+function storedName(): string {
+  try { return localStorage.getItem(NAME_KEY) ?? ''; } catch { return ''; }
+}
+function storeName(name: string): void {
+  try { localStorage.setItem(NAME_KEY, name); } catch { /* private mode */ }
+}
 
 type GuestFile = { id: string; mimeType: string; dataURL: string; created: number };
 type SceneEl = GuestEl & Record<string, unknown>;
@@ -46,16 +85,42 @@ const FNS: ReconcileFns<SceneEl, unknown> = {
 const TOAST_MS = 9_000;
 const RETRY_MS = 3_000;
 
+/** A read whose answer must START within {@link POLL_TIMEOUT_MS} (`timedOut` otherwise); once the
+ *  headers are in, the body downloads as long as it takes (a big board on a slow phone, review r1).
+ *  Any other failure is the guest's own network (status 0). */
 async function ask(path: string): Promise<PollAnswer> {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  let timedOut = false;
+  const timer = ctl ? window.setTimeout(() => { timedOut = true; ctl.abort(); }, POLL_TIMEOUT_MS) : 0;
   try {
-    const r = await fetch(path, { cache: 'no-store', credentials: 'same-origin' });
+    const r = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...(ctl ? { signal: ctl.signal } : {}) });
+    window.clearTimeout(timer);
     let body: unknown = null;
     try { body = await r.json(); } catch { /* an edge error page */ }
     return { status: r.status, body };
   } catch {
-    return { status: 0, body: null };
+    return timedOut ? { status: 0, body: null, timedOut: true } : { status: 0, body: null };
+  } finally {
+    window.clearTimeout(timer);
   }
 }
+
+/** True when the edge of `to` answers its health within {@link EDGE_HEALTH_TIMEOUT_MS}. */
+async function edgeAnswers(to: string): Promise<boolean> {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctl ? window.setTimeout(() => ctl.abort(), EDGE_HEALTH_TIMEOUT_MS) : 0;
+  try {
+    const r = await fetch(`${new URL(to).origin}/__edge/health`, { cache: 'no-store', mode: 'cors', credentials: 'omit', ...(ctl ? { signal: ctl.signal } : {}) });
+    return r.ok;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** How this page reads its misses (viewerModel {@link PollOpts}). */
+const pollOpts = (fallback: string | null): PollOpts => ({ timeoutIsMiss: fallback !== null, neverGone: COPY_ID !== null });
 
 async function write(path: string, method: 'PUT' | 'POST', payload: unknown): Promise<PollAnswer> {
   try {
@@ -141,6 +206,13 @@ export default function ShareViewer(): ReactNode {
   const [toast, setToast] = useState<Toast | null>(null);
   const [askName, setAskName] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
+  // The copy (D16): when it was saved (the chip's HH:MM). The live page: where gone moves (D17).
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const savedAtRef = useRef<number | null>(null);
+  const fallbackRef = useRef<string | null>(null);
+  // The move check (D17): one edge ask at a time; leaving once the page is going for sure.
+  const checkingRef = useRef(false);
+  const leavingRef = useRef(false);
   const stateRef = useRef(state);
   const accessRef = useRef<GuestAccess>('view');
   const meRef = useRef<string | null>(null);
@@ -179,6 +251,45 @@ export default function ShareViewer(): ReactNode {
     toastTimer.current = window.setTimeout(() => setToast(null), TOAST_MS);
   }, []);
 
+  /**
+   * Gone under a copy-backed link (D17): the page goes to the copy's door only when the edge
+   * answers and `miss`, the Mac's answer that just turned the page gone, was not a good one
+   * (`shouldMove`). Only the edge is asked here (at most {@link EDGE_HEALTH_TIMEOUT_MS}), so the
+   * move stays inside AC 5's 20 s (review r2: a second rev ask added a full poll timeout).
+   * Otherwise it is the guest's own network: the page keeps its last frame (and a pending Edit
+   * save) and the polls carry on; a good answer from the Mac takes it back to open. An Edit
+   * guest's unsaved change is named before a real move (D16), which waits for the toast to be
+   * read. 'leaving' once the page is going; 'stay' or 'busy' (a check already in flight) keep
+   * the polls running.
+   */
+  const moveOrStay = useCallback(async (to: string, miss: PollAnswer): Promise<'leaving' | 'stay' | 'busy'> => {
+    if (leavingRef.current) return 'leaving';
+    if (checkingRef.current) return 'busy';
+    checkingRef.current = true;
+    const edge = await edgeAnswers(to);
+    checkingRef.current = false;
+    if (!shouldMove(edge, miss)) return 'stay';
+    leavingRef.current = true;
+    window.clearTimeout(saveTimer.current);
+    const api = apiRef.current;
+    const unsaved = accessRef.current === 'edit' && api ? saved.current.changed(api.getSceneElementsIncludingDeleted()).length > 0 : false;
+    if (unsaved) {
+      showToast(OFFLINE_LOST_TOAST);
+      window.setTimeout(() => location.replace(to), MOVE_AFTER_TOAST_MS);
+    } else location.replace(to);
+    return 'leaving';
+  }, [showToast]);
+
+  /** A miss (or a final answer): gone on a copy-backed link checks for the move instead of showing. */
+  const settlePoll = useCallback((a: PollAnswer): ViewerState => {
+    const next = onPoll(stateRef.current, a, Date.now(), pollOpts(fallbackRef.current)).state;
+    const to = moveTarget(next, fallbackRef.current);
+    if (to) { void moveOrStay(to, a); return stateRef.current; }
+    stateRef.current = next;
+    setState(next);
+    return next;
+  }, [moveOrStay]);
+
   const settleName = useCallback((ok: boolean) => {
     const w = nameWaiter.current;
     nameWaiter.current = null;
@@ -213,7 +324,7 @@ export default function ShareViewer(): ReactNode {
     for (const id of ids) {
       loaded.current.add(id);
       try {
-        const r = await fetch(`/__share/files/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+        const r = await fetch(`${BASE}/__share/files/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
         if (!r.ok) { loaded.current.delete(id); continue; }
         const blob = await r.blob();
         const file: GuestFile = { id, mimeType: blob.type, dataURL: await dataUrlOf(blob), created: Date.now() };
@@ -233,10 +344,16 @@ export default function ShareViewer(): ReactNode {
    * whole scene; otherwise an Edit page folds it in (path a) and View swaps it as before.
    */
   const fetchBoard = useCallback(async (mode: 'poll' | 'replace' = 'poll'): Promise<BoardBody | null> => {
-    const a = await ask('/__share/board');
+    const a = await ask(`${BASE}/__share/board`);
     const body = a.body as BoardBody | null;
     if (a.status === 200 && body && Array.isArray(body.elements) && typeof body.rev === 'string') {
-      const level = accessOf(body) ?? accessRef.current;
+      // The copy is always View; the live board names where its gone page moves.
+      const level = COPY_ID ? 'view' : accessOf(body) ?? accessRef.current;
+      if (COPY_ID) {
+        const at = typeof body.savedAt === 'number' ? body.savedAt : null;
+        savedAtRef.current = at;
+        setSavedAt(at);
+      } else fallbackRef.current = fallbackOf(body);
       ownerRef.current = ownerOf(body);
       const name = nameOf(body);
       if (name) setMe(name);
@@ -265,9 +382,9 @@ export default function ShareViewer(): ReactNode {
       void loadPictures(body.elements);
       return body;
     }
-    setState((s) => onPoll(s, a, Date.now()).state);
+    settlePoll(a);
     return null;
-  }, [loadPictures, putScene]);
+  }, [loadPictures, putScene, settlePoll]);
 
   /** The level moved (a poll, or a save refused with read_only / access_changed): path (c). */
   const changeLevel = useCallback(async (to: GuestAccess | null) => {
@@ -336,6 +453,7 @@ export default function ShareViewer(): ReactNode {
     const a = await write('/__share/name', 'POST', { name });
     const body = a.body as { me?: { name?: unknown } } | null;
     if (a.status === 200 && typeof body?.me?.name === 'string') {
+      storeName(body.me.name);
       meRef.current = body.me.name;
       setMe(body.me.name);
       setNameError(null);
@@ -380,14 +498,23 @@ export default function ShareViewer(): ReactNode {
   useEffect(() => { void fetchBoard(); }, [fetchBoard]);
 
   useEffect(() => {
+    // The copy never asks the Mac's routes (D16): it has its own alive poll below.
+    if (COPY_ID) return undefined;
     let stop = false;
     let t = 0;
     const tick = async () => {
-      if (stop) return;
+      if (stop || leavingRef.current) return;
       if (stateRef.current.phase === 'closed') return;
       const a = await ask('/__share/rev');
       if (stop) return;
-      const step = onPoll(stateRef.current, a, Date.now());
+      const step = onPoll(stateRef.current, a, Date.now(), pollOpts(fallbackRef.current));
+      const to = moveTarget(step.state, fallbackRef.current);
+      if (to) {
+        // A check in flight elsewhere (review r2) or a stay: the loop keeps its next tick.
+        if (await moveOrStay(to, a) === 'leaving') return;
+        if (!stop) t = window.setTimeout(tick, POLL_MS);
+        return;
+      }
       setState(step.state);
       if (step.state.phase === 'closed') return;
       const lvl = onAccess(accessRef.current, a);
@@ -400,7 +527,29 @@ export default function ShareViewer(): ReactNode {
     };
     t = window.setTimeout(tick, POLL_MS);
     return () => { stop = true; window.clearTimeout(t); };
-  }, [changeLevel, fetchBoard, noteCommentsRev]);
+  }, [changeLevel, fetchBoard, moveOrStay, noteCommentsRev]);
+
+  // The copy (D17): every 30 s (45 s hidden) ask whether the Mac is up; then back through the
+  // link's door, which sends the guest live. A newer copy (the Mac up, its tunnel down) is shown.
+  useEffect(() => {
+    if (!COPY_ID) return undefined;
+    let stop = false;
+    let t = 0;
+    const wait = () => (document.hidden ? ALIVE_HIDDEN_MS : ALIVE_MS);
+    const tick = async () => {
+      if (stop) return;
+      const a = await ask(`${BASE}/__edge/alive`);
+      if (stop) return;
+      const next = onAlive(a, COPY_TOKEN);
+      if (next === 'closed') { setState((s) => onPoll(s, { status: 401, body: null }, Date.now()).state); return; }
+      if (next === 'live' && COPY_TOKEN) { location.replace(`/k/${COPY_TOKEN}`); return; }
+      const at = a.status === 200 && a.body && typeof (a.body as { savedAt?: unknown }).savedAt === 'number' ? (a.body as { savedAt: number }).savedAt : null;
+      if (at !== null && at !== savedAtRef.current) await fetchBoard('replace');
+      t = window.setTimeout(tick, wait());
+    };
+    t = window.setTimeout(tick, wait());
+    return () => { stop = true; window.clearTimeout(t); };
+  }, [fetchBoard]);
 
   // At Edit the Comment tool sits in Excalidraw's own toolbar, after the drawing tools (frame g-edit).
   useEffect(() => {
@@ -460,8 +609,18 @@ export default function ShareViewer(): ReactNode {
     <div className={`sv-root${dark ? ' sv-dark' : ''}${edit ? ' sv-edit' : ''}${dockShown ? ' sv-docked' : ''}`}>
       <header className="sv-head">
         <span className="sv-name">{first?.name ?? ''}</span>
-        <span className="sv-chip"><Icon d={chipIcon} />{accessChip(access)}</span>
-        <span className="sv-spacer" />
+        {COPY_ID ? (
+          <>
+            {phone ? <span className="sv-spacer" /> : null}
+            <span className="sv-chip sv-chip--off" data-testid="sv-offline"><span className="sv-moon" aria-hidden="true" />{copyChip(savedAt, phone)}</span>
+            {phone ? null : <><span className="sv-spacer" /><span className="sv-off">{copyNote(!!COPY_TOKEN)}</span></>}
+          </>
+        ) : (
+          <>
+            <span className="sv-chip"><Icon d={chipIcon} />{accessChip(access)}</span>
+            <span className="sv-spacer" />
+          </>
+        )}
         {edit && saveStatus !== 'idle' ? <span className="sv-saved" aria-live="polite">{SAVE_LABEL[saveStatus]}</span> : null}
         {comments ? (
           <button type="button" className="sv-count" data-testid="sv-comments" aria-label={`Yorumlar: ${open} açık`} aria-expanded={phone ? undefined : dockShown} onClick={() => (dockShown ? setPanelCloseAsk((n) => n + 1) : setPanelAsk((n) => n + 1))}>
@@ -526,14 +685,16 @@ export default function ShareViewer(): ReactNode {
         ) : null}
       </div>
       {comments && !phone && first ? <div className={`sv-dock${dockShown ? ' sv-dock--on' : ''}`} ref={dockRef} /> : null}
-      <span className="sv-brand">dreamcontext canlı link</span>
+      {COPY_ID && phone
+        ? <span className="sv-brand sv-brand--copy">{COPY_TOKEN ? 'Mac çevrimdışı · uyanınca canlıya döner' : 'Mac çevrimdışı · uyanınca linki yeniden aç'}</span>
+        : <span className="sv-brand">dreamcontext canlı link</span>}
       {toast ? (
         <div className="sv-toast" role="status" onClick={() => setToast(null)}>
           <Icon d={INFO} size={16} />
           <span><b>{toast.lead}</b> {toast.rest}</span>
         </div>
       ) : null}
-      {askName && comments ? <NamePrompt onSubmit={submitName} onCancel={cancelName} error={nameError} /> : null}
+      {askName && comments ? <NamePrompt onSubmit={submitName} onCancel={cancelName} error={nameError} initial={storedName()} /> : null}
     </div>
   );
 }

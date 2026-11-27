@@ -260,6 +260,7 @@ async function signInto(configDir: string): Promise<SignInOutcome> {
     env: accountEnvFor(configDir),
     discardOutput: true,
     timeoutMs: LOGIN_TIMEOUT_MS,
+    guard: 'none',
   });
 
   if (!execution.spawned) {

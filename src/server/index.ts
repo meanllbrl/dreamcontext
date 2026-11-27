@@ -377,7 +377,10 @@ import { startProjectCatchUpJob } from './project-catch-up-job.js';
 import { startBrainAutoSyncJob } from './brain-auto-sync-job.js';
 import { configureMacListener, macSession, registerHandsfreeMacRoutes, writeMacServerHint } from './routes/handsfree-mac.js';
 import { registerShareRoutes } from './routes/shares.js';
+import { registerShareEdgeRoutes } from './routes/shares-edge.js';
+import { edgeCopies } from '../lib/shares/edge/publish.js';
 import { closeAllShares, sweepShareDirs } from './shares/registry.js';
+import { sweepLaunchSettings } from '../lib/claude-launch.js';
 import { setThermalSource } from '../lib/voice/whisperPressure.js';
 import { authFor, handleHandsfreeLogin, handleHandsfreeLogout } from './handsfree-auth.js';
 import { handleHandsfreePhone, handlePhonePages } from './handsfree-login.js';
@@ -420,6 +423,8 @@ export function buildRouter(): Router {
   registerHandsfreeMacRoutes(router);
   // Live links: one app or one board over its own quick tunnel (src/server/routes/shares.ts).
   registerShareRoutes(router);
+  // The board copy on the owner's Cloudflare account (plan tahta-uyku-kopya C1-WIRE).
+  registerShareEdgeRoutes(router);
   // Telegram bindings (W2): page-called under /api/telegram, Rust-called under their own prefixes.
   registerTelegramRoutes(router);
   // Version-skew heal: ensure-dashboard shuts a stale server down through this.
@@ -1825,6 +1830,10 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       startOrphanSweep();
       // Live links are memory-only: what a dead server left in ~/.dreamcontext/shares goes.
       try { sweepShareDirs(); } catch { /* best-effort */ }
+      // The edge copies a dead server of this install left on Cloudflare (D5, D15): records first.
+      void edgeCopies.reconcile().catch(() => undefined);
+      // The launcher's settings files unused for 30 days (plan tahta-uyku-kopya D12).
+      try { sweepLaunchSettings(); } catch { /* best-effort */ }
       // Voice takes older than 24 h (or past 200 MB) go now, not at the next take.
       pruneTakes();
       // The retired per-routine Telegram channel's token files: deleted once, here.

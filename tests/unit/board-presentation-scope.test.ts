@@ -57,10 +57,10 @@ import { serializeWhiteboard } from '../../src/lib/whiteboards/format.js';
 import type { WhiteboardElement } from '../../src/lib/whiteboards/widgets.js';
 import { DEFAULT_AGENT_AUTONOMY, type AutomationManifest } from '../../src/lib/automations/types.js';
 
-vi.mock('../../src/lib/claude-path.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/lib/claude-path.js')>()),
-  findClaudeBin: () => '/fake/bin/claude',
-}));
+import { claudeArgs } from '../helpers/launch-argv.js';
+
+vi.mock('../../src/lib/claude-launch.js', async (importOriginal) =>
+  (await import('../helpers/launch-argv.js')).pinClaudeBin(await importOriginal(), '/fake/bin/claude'));
 
 let projectRoot: string;
 let contextRoot: string;
@@ -98,8 +98,9 @@ function promptOf(call: { args: string[] }): string {
 }
 
 /** The argv with the prompt blanked. */
-function shape(args: readonly string[]): string[] {
-  const out = [...args];
+/** A spawn's argv without the launcher's --settings pair (a pure builder's: `launched` false), its prompt masked. */
+function shape(args: readonly string[], launched = true): string[] {
+  const out = launched ? claudeArgs(args) : [...args];
   const i = out.indexOf('-p');
   if (i >= 0) out[i + 1] = '<prompt>';
   return out;

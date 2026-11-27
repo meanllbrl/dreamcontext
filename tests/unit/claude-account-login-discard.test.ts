@@ -32,6 +32,7 @@ describe('discardOutput leaves NO buffer for anything to leak', () => {
   it('a child that prints a secret yields an EMPTY stdout and stderrTail', async () => {
     const logged: string[] = [];
     const execution = await executeClaudeDetached(['auth', 'login'], {
+      guard: 'none',
       cwd: process.cwd(),
       timeoutMs: 15_000,
       discardOutput: true,
@@ -52,6 +53,7 @@ describe('discardOutput leaves NO buffer for anything to leak', () => {
 
   it('WITHOUT the flag the same child DOES buffer it — so the guard is load-bearing, not decorative', async () => {
     const execution = await executeClaudeDetached(['auth', 'login'], {
+      guard: 'none',
       cwd: process.cwd(),
       timeoutMs: 15_000,
       spawnImpl: leakySpawn(),
@@ -69,6 +71,7 @@ describe('discardOutput leaves NO buffer for anything to leak', () => {
     }) as unknown as typeof nodeSpawn;
 
     await executeClaudeDetached(['auth', 'login'], {
+      guard: 'none',
       cwd: process.cwd(),
       timeoutMs: 15_000,
       discardOutput: true,

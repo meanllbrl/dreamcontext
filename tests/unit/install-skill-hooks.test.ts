@@ -73,7 +73,7 @@ describe('ensureClaudeHooks: legacy npx handlers are rewritten in place', () => 
     ensureClaudeHooks(dir);
     const once = readFileSync(settingsPath(), 'utf-8');
     const second = ensureClaudeHooks(dir);
-    expect(second).toEqual({ added: [], updated: [], migrated: false });
+    expect(second).toEqual({ added: [], updated: [], migrated: false, denyAdded: false });
     expect(readFileSync(settingsPath(), 'utf-8')).toBe(once);
   });
 

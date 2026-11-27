@@ -7,8 +7,15 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
  */
 export const NAME_MAX = 40;
 
-export function NamePrompt({ onSubmit, onCancel, error }: { onSubmit: (name: string) => Promise<void> | void; /** Esc: the guest backs out (a comment waiting on the name is not sent). */ onCancel?: () => void; error: string | null }): ReactNode {
-  const [name, setName] = useState('');
+export function NamePrompt({ onSubmit, onCancel, error, initial = '' }: {
+  onSubmit: (name: string) => Promise<void> | void;
+  /** Esc: the guest backs out (a comment waiting on the name is not sent). */
+  onCancel?: () => void;
+  error: string | null;
+  /** The name this guest gave on this link's origin before (tahta-uyku-kopya D17): one press to go on. */
+  initial?: string;
+}): ReactNode {
+  const [name, setName] = useState(() => initial.slice(0, NAME_MAX));
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement | null>(null);
   useEffect(() => { input.current?.focus(); }, []);

@@ -88,3 +88,19 @@
 .live-share__changes-t b { font-weight: var(--font-weight-semibold); }
 .live-share__changes-t span { color: var(--color-text-secondary); font-size: var(--font-size-xs); }
 .live-share__foot-note { flex: 1; font-size: var(--font-size-sm); }
+
+/* The copy while the Mac sleeps (tahta-uyku-kopya, frames 1-3): one more switch row under the
+   password, the three connect steps opening in place, the account line with its quiet disconnect. */
+.live-edge { display: flex; flex-direction: column; gap: var(--space-2); }
+.live-edge__steps { margin: 0; padding-left: var(--space-5); font-size: var(--font-size-sm); color: var(--color-text); list-style: decimal; }
+.live-edge__steps li + li { margin-top: var(--space-1); }
+.live-edge__link {
+  background: none; border: 0; padding: 0; font: inherit; font-size: var(--font-size-sm);
+  color: var(--color-accent-ink, var(--color-accent)); cursor: pointer; flex: none;
+}
+.live-edge__link--strong { font-weight: var(--font-weight-medium); }
+.live-edge__link:disabled { color: var(--color-text-secondary); cursor: default; }
+.live-edge__link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.live-edge__account { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+.live-edge__account > span { min-width: 0; overflow-wrap: anywhere; }
+.live-edge__account b { font-weight: var(--font-weight-semibold); color: var(--color-text); }

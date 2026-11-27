@@ -9,7 +9,7 @@ import type { ApiClient } from '../api/client';
 
 export type ShareKind = 'app' | 'board';
 export type ShareState = 'starting' | 'open' | 'closing' | 'broken';
-export type ShareStage = 'download' | 'tunnel' | 'probe';
+export type ShareStage = 'download' | 'tunnel' | 'probe' | 'copy';
 /** What a board link's guests may do (wb-paylasim-yetki D1); an app link is always `view`. */
 export type ShareAccess = 'view' | 'comment' | 'edit';
 
@@ -30,9 +30,52 @@ export interface LiveShare {
   password: boolean;
   ai: boolean;
   openedAt: string;
+  /** The board's copy while the Mac sleeps (tahta-uyku-kopya C1-WIRE); an older server sends none. */
+  copy?: ShareCopy;
 }
 
-export interface OpenShareInput { kind: ShareKind; vault: string; slug: string; password?: string | null; ai?: boolean; access?: ShareAccess }
+/** C1-WIRE `PublicShare.copy`. */
+export type CopyState = 'off' | 'starting' | 'ok' | 'pushing' | 'budget' | 'error' | 'fallback';
+export type EdgeError = 'token_format' | 'token_scope' | 'token_multi_account' | 'foreign_worker' | 'cloudflare_unreachable' | 'not_protected' | 'budget' | 'edge_exhausted' | 'not_connected';
+export interface ShareCopy { on: boolean; state: CopyState; savedAt?: number; error?: EdgeError }
+
+export interface OpenShareInput { kind: ShareKind; vault: string; slug: string; password?: string | null; ai?: boolean; access?: ShareAccess; copy?: boolean }
+
+/** `GET /api/shares/edge` (C1-WIRE): never the key, the account id or the storage id. */
+export interface EdgeStatus {
+  connected: boolean;
+  protected: boolean;
+  unprotected?: string[];
+  account?: { name: string };
+  address?: string;
+  version?: string;
+  usage: { writes: number; day: string };
+  lastError?: EdgeError;
+  pendingRevokes: Array<{ board: string; since: number }>;
+}
+
+export const EDGE_STATUS_KEY = ['shares-edge'] as const;
+
+/** The Cloudflare connection the board sheet shows; asked when the sheet opens (D23: the health). */
+export function useEdgeStatus(enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: EDGE_STATUS_KEY,
+    queryFn: () => api.get<EdgeStatus>('/shares/edge'),
+    enabled,
+    staleTime: 2_000,
+    refetchInterval: (q) => ((q.state.data as EdgeStatus | undefined)?.pendingRevokes.length ? 5_000 : false),
+  });
+}
+
+/** The owner pastes his Cloudflare key in the sheet (D10): his own page only, never an agent. */
+export function connectEdge(api: ApiClient, token: string): Promise<EdgeStatus> {
+  return api.ownerPost('/shares/edge/connect', { token });
+}
+
+export function disconnectEdge(api: ApiClient): Promise<EdgeStatus> {
+  return api.post('/shares/edge/disconnect', {});
+}
 
 export const LIVE_SHARES_KEY = ['live-shares'] as const;
 

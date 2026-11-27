@@ -1,0 +1,40 @@
+{
+  "_doc": "plan tahta-uyku-kopya D12. literals: today's strings naming the claude binary in a start position outside src/lib/claude-launch.ts, each with why it starts nothing. baseNotStarts: base-commit (fcf536490) hits no registry entry claims, each with why it was not a start. notReached: vendor files that start Claude but no dreamcontext bundle reaches (proved by the esbuild metafile check). sdkQuery: the only files that may import the Agent SDK's query.",
+  "literals": [
+    { "file": "src/lib/claude-auth.ts", "within": "CLAUDE_LOGIN_COMMAND", "text": "claude auth login", "reason": "shown text: the command the owner is told to run" },
+    { "file": "src/lib/claude-auth.ts", "within": "parseAuthStatus", "text": "claude auth status exited with code", "reason": "an error message" },
+    { "file": "src/lib/claude-update.ts", "within": "checkOnce", "text": "claude update exited with code", "reason": "an error message" },
+    { "file": "src/lib/onboarding/platform.ts", "within": "manualCommand", "text": "claude auth login", "reason": "shown text: the manual step on the onboarding card" },
+    { "file": "src/vendor/t3/apps/server/src/textGeneration/ClaudeTextGeneration.ts", "within": "makeClaudeTextGeneration", "text": "claude", "reason": "vendor T3 text generation: no dreamcontext bundle reaches it (notReached)" }
+  ],
+  "baseNotStarts": [
+    { "key": "src/cli/commands/setup.ts#claudeReady", "reason": "presence check (now claudeInstalled)" },
+    { "key": "src/cli/commands/sleep.ts#registerSleepCommand", "reason": "presence check (now claudeInstalled)" },
+    { "key": "src/lib/onboarding/readiness.ts#defaultReadinessDeps", "reason": "presence check (now claudeBinForDisplay)" },
+    { "key": "src/lib/onboarding/readiness.ts#<module>", "reason": "presence check default (now claudeBinForDisplay)" },
+    { "key": "src/lib/onboarding/runner.ts#win32ShellFacts", "reason": "the facts line's path (now claudeBinForDisplay)" },
+    { "key": "src/lib/whiteboards/quick-edit-jobs.ts#quickEditStatus", "reason": "presence check (now claudeInstalled)" },
+    { "key": "src/server/routes/agent-terminal.ts#detectOnPathUncached", "reason": "presence check (now claudeInstalled)" },
+    { "key": "src/server/routes/agent-terminal.ts#handleAgentCapabilities", "reason": "presence check (now claudeBinForDisplay)" },
+    { "key": "src/lib/automations/runner.ts#executeClaudeDetached", "reason": "the launcher itself (now spawns claudeCommand)" },
+    { "key": "src/lib/claude-path.ts#findClaudeBin", "reason": "resolver definitions, moved into claude-launch.ts" },
+    { "key": "src/lib/claude-path.ts#resolveWin32ClaudeBin", "reason": "resolver definitions, moved into claude-launch.ts" },
+    { "key": "src/lib/claude-path.ts#claudeDirectCommand", "reason": "resolver definitions, replaced by claudeCommand bin direct" },
+    { "key": "src/lib/claude-path.ts#win32ClaudeFallback", "reason": "resolver definitions, moved into claude-launch.ts" },
+    { "key": "src/lib/claude-path.ts#claudeAwarePath", "reason": "a PATH string, moved into claude-launch.ts" },
+    { "key": "src/lib/claude-path.ts#fixClaudeShellPath", "reason": "writes a shell profile, moved into claude-launch.ts" },
+    { "key": "src/lib/claude-auth.ts#CLAUDE_LOGIN_COMMAND", "reason": "shown text" },
+    { "key": "src/lib/claude-auth.ts#parseAuthStatus", "reason": "an error message" },
+    { "key": "src/lib/claude-update.ts#checkOnce", "reason": "an error message" },
+    { "key": "src/lib/onboarding/platform.ts#manualCommand", "reason": "shown text" },
+    { "key": "src/vendor/t3/apps/server/src/textGeneration/ClaudeTextGeneration.ts#makeClaudeTextGeneration", "reason": "vendor, not reached (notReached)" }
+  ],
+  "notReached": [
+    { "file": "src/vendor/t3/apps/server/src/textGeneration/ClaudeTextGeneration.ts", "reason": "T3's commit-message generator; dreamcontext only reaches T3's Claude through claude-kit.ts -> ClaudeAdapterV2" },
+    { "file": "src/vendor/t3/apps/server/src/provider/ClaudeProvider.ts", "reason": "T3's provider probe; same" }
+  ],
+  "sdkQuery": [
+    { "file": "src/vendor/t3/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts", "reason": "the T3 Claude engine; its launchArgs carry the launcher's --settings (src/lib/t3-bridge/session.ts claudeBridgeLaunchArgs)" },
+    { "file": "src/vendor/t3/apps/server/src/provider/ClaudeProvider.ts", "reason": "not reached (notReached)" }
+  ]
+}

@@ -105,6 +105,10 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/shares/:id/reveal': deny(SECRET),
   'POST /api/shares/:id/access': deny(LIVE_LINK),
   'POST /api/shares/:id/close': deny(LIVE_LINK),
+  // The board copy on the owner's Cloudflare account (tahta-uyku-kopya G2): a key to his account.
+  'GET /api/shares/edge': deny(SECRET),
+  'POST /api/shares/edge/connect': deny(SECRET),
+  'POST /api/shares/edge/disconnect': deny(LIVE_LINK),
 
   // Tasks
   'GET /api/tasks': allow(READ),

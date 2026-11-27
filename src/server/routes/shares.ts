@@ -59,6 +59,8 @@ export async function handleShareCreate(req: IncomingMessage, res: ServerRespons
       kind: String(b.kind ?? ''), vault, slug: typeof b.slug === 'string' ? b.slug : '',
       password: typeof b.password === 'string' ? b.password : null, ai: b.ai === true,
       ownerName: ownerFirstName(vault), access: b.access,
+      // D13: a board's copy is on by default once Cloudflare is connected; the sheet's switch says off.
+      copy: b.copy !== false,
     });
     sendJson(res, existing ? 200 : 201, { ...publicShare(share), existing });
   } catch (e) {
