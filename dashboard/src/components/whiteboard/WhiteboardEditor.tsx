@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { useVault } from '../../context/VaultContext';
+import { useVault, useVaultId } from '../../context/VaultContext';
 import { useRenameWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../../hooks/useWhiteboards';
 import type { SaveState } from '../../hooks/whiteboardSaveLoop';
 import type { ExportNote } from '../../lib/exportDownload';
@@ -20,7 +20,7 @@ import type { WhiteboardCanvasApi } from './LazyWhiteboardCanvas';
 import { LiveShareButton } from '../shares/ShareSheet';
 import { GuestChangesButton } from './GuestChangesButton';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
-import { useBoardClaim } from './boardEditorClaim';
+import { boardClaimKey, useBoardClaim } from './boardEditorClaim';
 import '../../pages/WhiteboardsPage.css';
 
 /**
@@ -38,7 +38,9 @@ import '../../pages/WhiteboardsPage.css';
 
 export function WhiteboardEditor(props: EditorProps) {
   const { t } = useI18n();
-  const edits = useBoardClaim(props.slug, !props.compact);
+  // Keyed by project too: a window holds several live projects and every one has its own boards.
+  const { vault } = useVaultId();
+  const edits = useBoardClaim(boardClaimKey(vault, props.slug), !props.compact);
   if (!edits) {
     return (
       <div className="wbp-editor" data-testid="wb-editor-held">

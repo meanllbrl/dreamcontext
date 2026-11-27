@@ -3,7 +3,8 @@ import { useI18n } from '../../../context/I18nContext';
 import { tr } from '../../../lib/assignToAgent';
 import type { BrowserFrame, PanelBrowserState } from '../../../lib/chatProtocol';
 import { readBrowserLive, subscribeBrowserLive } from '../chat/browserLiveStore';
-import { PANEL_LIVE_KEY, readPanelBrowser, subscribePanelBrowser } from './panelBrowserStore';
+import { panelLiveKey, readPanelBrowser, subscribePanelBrowser } from './panelBrowserStore';
+import { useVaultId } from '../../../context/VaultContext';
 import type { PanelBrowserAnswer } from './superApi';
 import './PanelBrowser.css';
 
@@ -51,15 +52,15 @@ function windowKey(e: { metaKey: boolean; key: string; shiftKey: boolean }): boo
   return !['a', 'c', 'x', 'z', 'v'].includes(e.key.toLowerCase());
 }
 
-function usePanelState(): PanelBrowserState | null {
-  const [s, setS] = useState<PanelBrowserState | null>(() => readPanelBrowser());
-  useEffect(() => subscribePanelBrowser((next) => setS(next)), []);
+function usePanelState(vault: string): PanelBrowserState | null {
+  const [s, setS] = useState<PanelBrowserState | null>(() => readPanelBrowser(vault));
+  useEffect(() => { setS(readPanelBrowser(vault)); return subscribePanelBrowser(vault, (next) => setS(next)); }, [vault]);
   return s;
 }
 
-function usePanelFrame(): BrowserFrame | null {
-  const [f, setF] = useState<BrowserFrame | null>(() => readBrowserLive(PANEL_LIVE_KEY)?.frame ?? null);
-  useEffect(() => subscribeBrowserLive(PANEL_LIVE_KEY, (s) => setF(s?.frame ?? null)), []);
+function usePanelFrame(vault: string): BrowserFrame | null {
+  const [f, setF] = useState<BrowserFrame | null>(() => readBrowserLive(panelLiveKey(vault))?.frame ?? null);
+  useEffect(() => { setF(readBrowserLive(panelLiveKey(vault))?.frame ?? null); return subscribeBrowserLive(panelLiveKey(vault), (s) => setF(s?.frame ?? null)); }, [vault]);
   return f;
 }
 
@@ -78,8 +79,9 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
   focusKey?: number;
 }) {
   const { t } = useI18n();
-  const state = usePanelState();
-  const frame = usePanelFrame();
+  const vaultKey = useVaultId().vault ?? '';
+  const state = usePanelState(vaultKey);
+  const frame = usePanelFrame(vaultKey);
   const [address, setAddress] = useState('');
   const [editing, setEditing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);

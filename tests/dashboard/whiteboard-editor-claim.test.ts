@@ -9,10 +9,18 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { claimBoardEditor, boardEditorOwner } = await import('../../dashboard/src/components/whiteboard/boardEditorClaim.js');
+const { claimBoardEditor, boardEditorOwner, boardClaimKey } = await import('../../dashboard/src/components/whiteboard/boardEditorClaim.js');
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 
 describe('claimBoardEditor', () => {
+  it('two projects in one window each edit their own board of the same name', () => {
+    const a = claimBoardEditor(boardClaimKey('/p/a', 'control-panel'), true);
+    const b = claimBoardEditor(boardClaimKey('/p/b', 'control-panel'), true);
+    expect(boardEditorOwner(boardClaimKey('/p/a', 'control-panel'))).toBe(a.id);
+    expect(boardEditorOwner(boardClaimKey('/p/b', 'control-panel'))).toBe(b.id);
+    a.release();
+    b.release();
+  });
   it('a second compact mount waits until the first releases', () => {
     const a = claimBoardEditor('plan');
     const b = claimBoardEditor('plan');
@@ -46,7 +54,7 @@ describe('the shared editor (source)', () => {
     expect(src).toMatch(/\{!compact && \(\s*<div className="wbp-float-left">/);
   });
   it('a held board shows the way to the page, never a second editor', () => {
-    expect(src).toContain('useBoardClaim(props.slug, !props.compact)');
+    expect(src).toContain('useBoardClaim(boardClaimKey(vault, props.slug), !props.compact)');
     expect(src).toContain('data-testid="wb-editor-held"');
   });
   it('the page mounts the shared editor', () => {

@@ -146,6 +146,45 @@ describe('start, idle close and state (C2, C7, C17)', () => {
     expect(sent.at(-1)).toMatchObject({ state: 'closed' });
   });
 
+  it('a Super restarted in place while the tab is shown: its new socket gets frames, the screencast never stays paused', async () => {
+    const now = { t: 2_000_000 };
+    standIns(now);
+    let emit: ((f: Record<string, unknown>) => void) | null = null;
+    const paused: boolean[] = [];
+    setPanelDepsForTests({
+      chromePath: () => '/fake/chrome', profileDir: () => '/tmp/fake-profile', freePort: async () => 47124,
+      spawnChrome: () => Object.assign(new EventEmitter(), { pid: 4343, unref: () => {} }) as never,
+      killGroup: () => {}, now: () => now.t,
+      createMirror: ((o: { send: (f: Record<string, unknown>) => void }) => {
+        emit = o.send;
+        return {
+          attachNow: async () => true, command: async () => ({}),
+          shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
+          setPaused: (on: boolean) => { paused.push(on); }, setFast: () => {}, replay: () => {}, dispose: () => {},
+        };
+      }) as never,
+    });
+    const oldSent: Array<Record<string, unknown>> = [];
+    const offOld = subscribePanel(ROOT, (f) => oldSent.push(f));
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    watchPanel(ROOT, true);
+    // The respawn: the old socket goes first, the new one comes after (the worse order).
+    offOld();
+    expect(paused.at(-1)).toBe(true);
+    const newSent: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => newSent.push(f));
+    expect(paused.at(-1)).toBe(false);
+    emit!({ subtype: 'browser_frame', source: 'panel', data: 'x' });
+    expect(newSent.some((f) => f.subtype === 'browser_frame')).toBe(true);
+    expect(idleDue(ROOT, now.t + PANEL_IDLE_MS * 2)).toBe(false);
+    // The tab hidden: no frames, idle runs again.
+    watchPanel(ROOT, false);
+    const n = newSent.length;
+    emit!({ subtype: 'browser_frame', source: 'panel', data: 'y' });
+    expect(newSent.slice(n).some((f) => f.subtype === 'browser_frame')).toBe(false);
+    expect(idleDue(ROOT, now.t + PANEL_IDLE_MS)).toBe(true);
+  });
+
   it('reports no Chrome as a failed start with its reason', async () => {
     setPanelDepsForTests({ chromePath: () => null });
     expect(await openPanelBrowser(ROOT)).toEqual({ ok: false, reason: 'no_chrome' });

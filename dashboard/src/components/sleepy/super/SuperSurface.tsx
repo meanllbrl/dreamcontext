@@ -524,13 +524,15 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // it; the Super using the browser while the tab is not shown opens it unselected with a dot.
   const browserOk = !!props.page && !!props.onPanelBrowser;
   const [browserTab, setBrowserTab] = useState<{ open: boolean; selected: boolean; unseen: boolean; focus: number }>({ open: false, selected: false, unseen: false, focus: 0 });
-  const [browserTitle, setBrowserTitle] = useState<string>(() => readPanelBrowser()?.title ?? '');
+  const [browserTitle, setBrowserTitle] = useState<string>(() => readPanelBrowser(vault ?? '')?.title ?? '');
   const browserSelected = browserOk && browserTab.open && browserTab.selected;
   useEffect(() => {
     if (!browserOk) return undefined;
-    let lastAct = readPanelBrowser()?.superActing?.at ?? 0;
-    let lastUrl = readPanelBrowser()?.url ?? '';
-    return subscribePanelBrowser((s) => {
+    const key = vault ?? '';
+    setBrowserTitle(readPanelBrowser(key)?.title ?? '');
+    let lastAct = readPanelBrowser(key)?.superActing?.at ?? 0;
+    let lastUrl = readPanelBrowser(key)?.url ?? '';
+    return subscribePanelBrowser(key, (s) => {
       setBrowserTitle(s?.title ?? '');
       if (!s) return;
       const acted = !!s.superActing && s.superActing.at !== lastAct;
@@ -540,7 +542,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       if (acted) setBrowserTab((b) => (b.selected && b.open ? b : { ...b, open: true, selected: b.open && b.selected, unseen: true }));
       else if (moved) setBrowserTab((b) => (b.open && !b.selected ? { ...b, unseen: true } : b));
     });
-  }, [browserOk]);
+  }, [browserOk, vault]);
   const pickBrowser = useCallback(() => setBrowserTab((b) => ({ open: true, selected: true, unseen: false, focus: b.focus + 1 })), []);
   const leaveBrowser = useCallback(() => setBrowserTab((b) => (b.selected ? { ...b, selected: false } : b)), []);
   const closeBrowser = useCallback(() => { setBrowserTab((b) => ({ ...b, open: false, selected: false, unseen: false })); ptabs.pick('today'); }, [ptabs]);
@@ -1956,7 +1958,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
           onClose: closeBrowser,
           onLeave: leaveBrowser,
           menu: (() => {
-            const s = readPanelBrowser();
+            const s = readPanelBrowser(vault ?? '');
             const url = s?.state === 'live' && s.url && /^https?:\/\//i.test(s.url) ? s.url : null;
             return [
               { key: 'chrome', label: t('super.browser.openInChrome'), disabled: !url, go: () => { if (url) void openExternalUrl(url); } },

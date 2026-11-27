@@ -41,6 +41,8 @@ import { claimOwnedPort, ownedLoopbackPorts } from './owned-ports.js';
 /** C17 mode, fixed by the C16 spike of 2026-11-27 (step 6 true). */
 export const PANEL_IDLE_MODE = 'recovers' as const;
 export const PANEL_IDLE_MS = 10 * 60 * 1000;
+/** How long a shown Browser tab stays "watched" with no socket (a Super restarting in place). */
+export const UNWATCH_GRACE_MS = 30_000;
 const START_TIMEOUT_MS = 15_000;
 const ACTING_MS = 4000;
 const MAX_EVENTS = 64;
@@ -63,7 +65,7 @@ export interface PanelStateFrame {
 
 export type PanelSend = (frame: Record<string, unknown>) => void;
 
-interface Sub { send: PanelSend; watching: boolean }
+interface Sub { send: PanelSend }
 
 interface Inst {
   root: string;
@@ -80,6 +82,11 @@ interface Inst {
   lastUse: number;
   acting: { verb: string; at: number } | null;
   idleTimer: ReturnType<typeof setInterval> | null;
+  /** The Browser tab is shown. The panel's, never one socket's: a main Super restarted in place
+   *  subscribes again while the tab stays shown, and its new socket gets frames at once. */
+  watching: boolean;
+  /** Drops `watching` once no socket has come back (a closed window never sends watch off). */
+  unwatchTimer: ReturnType<typeof setTimeout> | null;
   /** Bumped on every close, so a start that finishes after a close is dropped. */
   epoch: number;
 }
@@ -138,7 +145,7 @@ function inst(root: string): Inst {
   const key = keyOf(root);
   let i = insts.get(key);
   if (!i) {
-    i = { root: key, state: 'idle', proc: null, pgid: 0, port: 0, release: () => { /* none */ }, mirror: null, starting: null, subs: new Set(), viewport: null, lastUse: deps.now(), acting: null, idleTimer: null, epoch: 0 };
+    i = { root: key, state: 'idle', proc: null, pgid: 0, port: 0, release: () => { /* none */ }, mirror: null, starting: null, subs: new Set(), viewport: null, lastUse: deps.now(), acting: null, idleTimer: null, watching: false, unwatchTimer: null, epoch: 0 };
     insts.set(key, i);
   }
   return i;
@@ -309,8 +316,7 @@ function tell(i: Inst): void {
 }
 
 function anyWatching(i: Inst): boolean {
-  for (const s of i.subs) if (s.watching) return true;
-  return false;
+  return i.watching && i.subs.size > 0;
 }
 
 /** The mirror's own output: frames to watching sockets only; its "closed" means Chrome went away. */
@@ -320,9 +326,10 @@ function onMirror(i: Inst, mirror: BrowserMirror, frame: BrowserMetaFrame): void
     closePanelBrowser(i.root, 'chrome_gone');
     return;
   }
-  for (const s of i.subs) {
-    if (!s.watching) continue;
-    try { s.send(frame as unknown as Record<string, unknown>); } catch { /* closing */ }
+  if (anyWatching(i)) {
+    for (const s of i.subs) {
+      try { s.send(frame as unknown as Record<string, unknown>); } catch { /* closing */ }
+    }
   }
   // A page title or address change reaches the tab's name.
   const page = mirror.shownPage();
@@ -362,6 +369,8 @@ async function start(i: Inst): Promise<OpenResult> {
     if (p && !ownedLoopbackPorts().has(p)) port = p;
   }
   if (!port) return { ok: false, reason: 'start_failed' };
+  // Closed while a port was found (a server stop): nothing is spawned.
+  if (i.epoch !== epoch) return { ok: false, reason: 'start_failed' };
   const marker = randomBytes(16).toString('hex');
   const release = claimOwnedPort(port);
   let proc: ChildProcess;
@@ -381,7 +390,11 @@ async function start(i: Inst): Promise<OpenResult> {
     new Promise<boolean>((r) => { timer = setTimeout(() => r(false), START_TIMEOUT_MS); timer.unref?.(); }),
   ]);
   clearTimeout(timer);
-  if (i.epoch !== epoch || i.mirror !== mirror) return { ok: false, reason: 'start_failed' };
+  if (i.epoch !== epoch || i.mirror !== mirror) {
+    // Closed during the attach: this start's own Chrome goes too, never left running detached.
+    if (i.mirror === mirror) stopProcess(i);
+    return { ok: false, reason: 'start_failed' };
+  }
   if (!attached) {
     stopProcess(i);
     return { ok: false, reason: 'start_failed' };
@@ -465,12 +478,23 @@ export function idleDue(root: string, now: number): boolean {
 /** The main Super chat's socket listens here; the current state goes at once. */
 export function subscribePanel(root: string, send: PanelSend): () => void {
   const i = inst(root);
-  const sub: Sub = { send, watching: false };
+  const sub: Sub = { send };
   i.subs.add(sub);
+  if (i.unwatchTimer) { clearTimeout(i.unwatchTimer); i.unwatchTimer = null; }
   try { send(stateFrame(i) as unknown as Record<string, unknown>); } catch { /* closing */ }
+  if (anyWatching(i) && i.mirror) {
+    i.mirror.setPaused(false);
+    i.mirror.setFast(true);
+    i.mirror.replay();
+  }
   return () => {
     if (!i.subs.delete(sub)) return;
-    i.mirror?.setPaused(!anyWatching(i));
+    if (i.subs.size > 0) return;
+    i.mirror?.setPaused(true);
+    if (i.watching && !i.unwatchTimer) {
+      i.unwatchTimer = setTimeout(() => { i.unwatchTimer = null; if (i.subs.size === 0) i.watching = false; }, UNWATCH_GRACE_MS);
+      i.unwatchTimer.unref?.();
+    }
   };
 }
 
@@ -478,8 +502,9 @@ export function subscribePanel(root: string, send: PanelSend): () => void {
 export function watchPanel(root: string, on: boolean): void {
   const i = inst(root);
   i.lastUse = deps.now();
-  for (const s of i.subs) s.watching = on;
-  i.mirror?.setPaused(!on);
+  i.watching = on;
+  if (i.unwatchTimer) { clearTimeout(i.unwatchTimer); i.unwatchTimer = null; }
+  i.mirror?.setPaused(!anyWatching(i));
   i.mirror?.setFast(on);
   if (on) i.mirror?.replay();
 }
@@ -707,7 +732,7 @@ export function mintPanelToken(root: string): { endpoint: string; retire: () => 
 
 /** Tests only. */
 export function resetPanelForTests(): void {
-  for (const i of insts.values()) { stopProcess(i); if (i.idleTimer) clearInterval(i.idleTimer); }
+  for (const i of insts.values()) { stopProcess(i); if (i.idleTimer) clearInterval(i.idleTimer); if (i.unwatchTimer) clearTimeout(i.unwatchTimer); }
   insts.clear();
   stopPanelEndpoint();
 }

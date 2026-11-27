@@ -18,6 +18,7 @@ const { mapPoint, modsOf, PanelBrowser } = await import('../../dashboard/src/com
 const { PagePanelView } = await import('../../dashboard/src/components/sleepy/super/PagePanelView.js');
 const { parseChatLine, plainLine } = await import('../../dashboard/src/lib/chatProtocol.js');
 const { PANEL_BROWSER_KEY, planPage } = await import('../../dashboard/src/components/sleepy/super/superPage.js');
+const store = await import('../../dashboard/src/components/sleepy/super/panelBrowserStore.js');
 
 const noop = () => {};
 
@@ -131,5 +132,23 @@ describe('planPage with the Browser tab', () => {
     expect(p.cards.a.where).toBe('tab');
     expect(p.page.bar).toBeUndefined();
     expect(p.page.rect.width).toBe(withCard.page.rect.width);
+  });
+});
+
+describe('panelBrowserStore: one panel browser per project', () => {
+  it('the state, frames and teardown of another project never touch this one', () => {
+    store.__resetPanelBrowserForTests();
+    const seen: string[] = [];
+    const off = store.subscribePanelBrowser('/p/a', (s) => seen.push(s?.state ?? 'none'));
+    store.setPanelBrowser('/p/a', { state: 'live', title: 'A', url: 'https://a.test/' } as never);
+    store.setPanelBrowser('/p/b', { state: 'closed' } as never);
+    store.clearPanelBrowser('/p/b');
+    expect(seen).toEqual(['live']);
+    expect(store.readPanelBrowser('/p/a')).toMatchObject({ state: 'live', title: 'A' });
+    expect(store.panelLiveKey('/p/a')).not.toBe(store.panelLiveKey('/p/b'));
+    store.clearPanelBrowser('/p/a');
+    expect(store.readPanelBrowser('/p/a')).toBeNull();
+    expect(seen).toEqual(['live', 'none']);
+    off();
   });
 });
