@@ -116,13 +116,34 @@ const drag = async (page, r) => {
   await page.mouse.up();
 };
 const clickScene = async (page, s, x, y) => { const p = screen(s, x, y); await page.mouse.click(p.x, p.y); };
+/** Bring a shape to the canvas's centre (Excalidraw's own state), clear of its properties panel
+ *  and of the box: at 50 % a card near the left edge sits under the panel, which takes the click. */
+const centreOn = async (page, e) => {
+  await page.evaluate(({ cx, cy }) => {
+    const root = document.querySelector('.wbp-canvas .excalidraw');
+    const key = root && Object.keys(root).find((k) => k.startsWith('__reactFiber$'));
+    for (let f = key ? root[key] : null; f; f = f.return) {
+      const a = f.stateNode;
+      if (a?.scene && a.state?.zoom) {
+        const z = a.state.zoom.value;
+        a.setState({ scrollX: a.state.width / 2 / z - cx, scrollY: a.state.height / 2.6 / z - cy });
+        return;
+      }
+    }
+  }, { cx: e.x + e.w / 2, cy: e.y + e.h / 2 });
+  await new Promise((r) => setTimeout(r, 250));
+  return sceneOf(page);
+};
 const field = (page) => page.locator('[data-testid="board-composer"]');
 /** The open chat card (one per board: the newest request's), where a result now shows. */
 const card = (page) => page.locator('[data-testid="board-chat-card"]').first();
 const ask = async (page, words) => {
   const input = field(page).locator('textarea').first();
   await input.click();
-  await input.fill(words);
+  // Typed AFTER what the box holds, as his hand does: a selected shape drops its chip into the
+  // draft, and fill() would erase it, which takes the chip off and unselects the shape.
+  await input.evaluate((el) => { el.selectionStart = el.selectionEnd = el.value.length; });
+  await page.keyboard.insertText(words);
   const t0 = Date.now();
   await input.press('Enter');
   return t0;
@@ -217,6 +238,7 @@ async function timedChange(page, theme, w, label, words, kind, changed) {
   let s = await sceneOf(page);
   await page.keyboard.press('Escape');
   const card = cardOf(s, label);
+  s = await centreOn(page, card);
   await clickScene(page, s, card.x + 20, card.y + 20);
   await until(async () => (await sceneOf(page)).selected.includes(card.id), 3000);
   s = await sceneOf(page);
@@ -317,6 +339,7 @@ async function scenario(page, w, theme, full) {
     await page.keyboard.press('Escape');
     s = await sceneOf(page);
     const cc = cardOf(s, 'Seçenek');
+    s = await centreOn(page, cc);
     await clickScene(page, s, cc.x + 20, cc.y + 20);
     await until(async () => (await sceneOf(page)).selected.includes(cc.id), 3000);
     await ask(page, REAL ? 'Bunu turuncu yap' : 'yavaş yeşil yap');

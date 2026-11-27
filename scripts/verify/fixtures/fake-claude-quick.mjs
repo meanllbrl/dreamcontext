@@ -14,7 +14,9 @@
  */
 const args = process.argv.slice(2);
 const msg = args[args.indexOf('-p') + 1] ?? '';
-const typed = /^Request from the owner: (.*)$/m.exec(msg)?.[1] ?? '';
+// The whole request, up to the blank line before the board data: a selected shape's chip block
+// comes first, on its own lines, and the owner's words after it.
+const typed = /^Request from the owner: ([\s\S]*?)\n\nThe board data is inside/m.exec(msg)?.[1] ?? '';
 const request = typed.toLocaleLowerCase('tr');
 const fence = /<board-data-[0-9a-f]+>\n([\s\S]*?)\n<\/board-data-/.exec(msg);
 const data = fence ? JSON.parse(fence[1]) : { scope: [], near: [], board: null };
