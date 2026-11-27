@@ -138,20 +138,28 @@ describe('the component wiring', () => {
     expect(src).toMatch(/onKeyUp=\{\(e\) => e\.stopPropagation\(\)\}/);
   });
 
-  it('one send in flight: a second Enter while one is starting or running is held, never a second job', () => {
+  // Intent changed (owner 27 Nov, "yeni bir session değil mi her mesaj?"): the slot is the Super's
+  // only. A Quick message is its own job and starts at once; the server holds back one that
+  // touches the same shapes or area (quick-edit-jobs.ts).
+  it('the Super keeps one send in flight; a Quick send never waits for the slot', () => {
     // The in-flight count is synchronous: set in run, read by Enter and by the drain in the same commit.
-    expect(runner).toMatch(/if \(busyRef\.current \|\| inFlightRef\.current > 0 \|\| !canvasRef\.current \|\| itemBlocked\(h, cardsRef\.current\)\) \{ setHeld\(\(cur\) => \[\.\.\.cur, h\]\); return true; \}/);
+    expect(runner).toMatch(/const superFree = \(\) => !busyRef\.current && inFlightRef\.current === 0;/);
+    expect(runner).toMatch(/const wait = !canvasRef\.current \|\| itemBlocked\(h, cardsRef\.current\) \|\| \(h\.mode === 'super' && !superFree\(\)\);/);
     const runFn = runner.slice(runner.indexOf('const run = (h: Held) =>'), runner.indexOf('const busy = '));
-    expect(runFn).toMatch(/inFlightRef\.current \+= 1;/);
+    // Only the Super's branch counts a flight; a Quick start holds nothing.
+    expect(runFn).toMatch(/if \(h\.mode === 'super'\) \{\s*inFlightRef\.current \+= 1;/);
+    expect(runFn).toMatch(/void startQuick\(h\)\.catch\(\(\) => undefined\);/);
+    expect(runFn.match(/inFlightRef\.current \+= 1/g)?.length).toBe(1);
     // Super: released when its send is refused; else when its work track ends (once).
     expect(runFn).toMatch(/void startSuper\(h\)\s*\.then\(\(sent\) => \{ if \(!sent\) release\(\); \}/);
     expect(runner).toMatch(/if \(!shown\) \{ setTrack\(null\); if \(track\.flight\) \{ track\.flight = false; release\(\); \} \}/);
     expect(runner).toMatch(/setTrack\(\(cur\) => \{ if \(cur\?\.flight\) \{ cur\.flight = false; release\(\); \} return next; \}\)/);
-    // Quick: released once when startQuick ends (its turn settled, failed or was refused).
-    expect(runFn).toMatch(/void startQuick\(h, [\s\S]{0,120}\.finally\(\(\) => \{[^}]*release\(\); \}\);/);
-    expect(runner.match(/release\(\)/g)?.length).toBeGreaterThan(0);
-    // Held messages drain one at a time, only when nothing is in flight and the canvas is held.
-    expect(runner).toMatch(/if \(!attached \|\| busy \|\| inFlightRef\.current > 0 \|\| !next\) return;/);
+    // A running turn found on attach is followed and landed, never counted against the slot.
+    const attach = runner.slice(runner.indexOf('const attach = useCallback'), runner.indexOf('// ── (d)'));
+    expect(attach).not.toMatch(/inFlightRef/);
+    // Held messages drain by drainReady, only while the canvas is held.
+    expect(runner).toMatch(/const \{ start, drop \} = drainReady\(held, superFree\(\), cardsRef\.current\);/);
+    expect(runner).toMatch(/if \(!attached \|\| start\.length === 0\) return;/);
     expect(runner).toMatch(/\}, \[busy, held, freed, attached, chats\.cards\]\);/);
     // The box no longer holds a slot of its own and is never busy.
     expect(src).not.toMatch(/inFlightRef/);
@@ -184,7 +192,7 @@ describe('the component wiring', () => {
     expect(runner).toMatch(/if \(!res\.accepted\) \{ setNote\(\{ text: refusal\(res\.reason\), bad: true \}\); restore\(h\); return false; \}/);
     // The quick turn starts after the box let go: every refusal before the job gives the words back.
     const startQ = runner.indexOf('const startQuick');
-    const taken = runner.indexOf('onStarted();', startQ);
+    const taken = runner.indexOf('begun = true;', startQ);
     const block = runner.slice(startQ, taken);
     expect(block.match(/restore\(h\)/g)?.length).toBe(3);
     // A card's words go back into that card's field (its draft, kept in the runner: review r1),

@@ -165,6 +165,8 @@ export type QuickJobState = 'queued' | 'running' | 'applying' | 'done' | 'failed
 export interface QuickJobView {
   state: QuickJobState;
   startedAt: string;
+  /** A queued job's reason (quick-edit-jobs.ts): the same shapes or area are being edited, or this Mac runs its most. */
+  waiting?: 'same' | 'capacity';
   reply?: string;
   notBoard?: boolean;
   outOfScope?: boolean;

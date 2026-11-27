@@ -1,8 +1,11 @@
 /**
- * The quick edit's jobs (plan C1, Decision 11), in memory and keyed on (vault, board, id): one
- * runs per board and one more may wait; a third send is refused (`busy`). Machine-wide at most
- * {@link QUICK_MAX_RUNNING} run at once and {@link QUICK_MAX_PER_MINUTE} start a minute (per
- * server process). Every key has a death: a settled job lives {@link QUICK_JOB_TTL_MS}.
+ * The quick edit's jobs (plan C1, Decision 11), in memory and keyed on (vault, board, id). Each
+ * Quick request is its own job (owner 27 Nov: "yeni bir session değil mi her mesaj?"): jobs of
+ * one board run side by side unless they touch the same shapes or overlapping areas
+ * ({@link footprintsMeet}); such a job waits, in arrival order, for the earlier one and says why
+ * (`waiting: 'same'`). Machine-wide at most {@link QUICK_MAX_RUNNING} run at once (a later one
+ * waits, `waiting: 'capacity'`) and {@link QUICK_MAX_PER_MINUTE} start a minute (per server
+ * process). Every key has a death: a settled job lives {@link QUICK_JOB_TTL_MS}.
  *
  * Stop: before the apply starts, the child's process group is killed and the board is never
  * touched; once `applying`, the edit stands (one short locked write) and "Geri al" undoes it.
@@ -49,6 +52,9 @@ export type QuickFailCode = 'spawn' | 'timeout' | 'limit' | 'unreadable' | 'too_
 export interface QuickJobView {
   state: QuickJobState;
   startedAt: string;
+  /** A queued job's reason: an earlier job of this board touches the same shapes or area
+   *  (`same`), or this Mac already runs its most (`capacity`). */
+  waiting?: 'same' | 'capacity';
   reply?: string;
   notBoard?: boolean;
   outOfScope?: boolean;
@@ -99,7 +105,45 @@ interface Job {
   /** The board was written: a later failure must not say nothing changed. */
   committed: boolean;
   timer: NodeJS.Timeout | null;
-  queuedAt: number;
+  /** Its place in arrival order (the oldest queued job starts first). */
+  seq: number;
+  /** What it touches, read at its start: the scope's ids (grown) and the boxes of them and its area. */
+  foot: Footprint;
+}
+
+/** What a job touches: element ids, and boxes on the board (its area, its scope's elements). */
+export interface Footprint { ids: string[]; boxes: QuickArea[] }
+
+const boxesMeet = (a: QuickArea, b: QuickArea) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Two jobs meet when they share an element or their boxes overlap. A job that names no
+ *  element and no area (an add on an empty spot) meets nothing. */
+export function footprintsMeet(a: Footprint, b: Footprint): boolean {
+  if (a.ids.some((id) => b.ids.includes(id))) return true;
+  return a.boxes.some((x) => b.boxes.some((y) => boxesMeet(x, y)));
+}
+
+/** The footprint of a request on the board as it is now (unreadable board: its ids and area only). */
+export function footprintOf(root: string, slug: string, req: Pick<QuickJobRequest, 'scope' | 'area'>): Footprint {
+  const ids = req.scope?.ids ?? [];
+  const boxes: QuickArea[] = req.area ? [req.area] : [];
+  if (!ids.length) return { ids: [], boxes };
+  try {
+    const { board } = readWhiteboard(root, slug);
+    const grown = expandScope(board.elements, ids);
+    const byId = new Map(board.elements.map((e) => [e.id, e]));
+    for (const id of grown) {
+      const e = byId.get(id) as { x?: unknown; y?: unknown; width?: unknown; height?: unknown } | undefined;
+      if (!e || typeof e.x !== 'number' || typeof e.y !== 'number') continue;
+      const w = typeof e.width === 'number' ? e.width : 0;
+      const h = typeof e.height === 'number' ? e.height : 0;
+      // Arrows and lines can have negative sizes: their box is normalised.
+      boxes.push({ x: Math.min(e.x, e.x + w), y: Math.min(e.y, e.y + h), w: Math.max(1, Math.abs(w)), h: Math.max(1, Math.abs(h)) });
+    }
+    return { ids: grown, boxes };
+  } catch {
+    return { ids: [...ids], boxes };
+  }
 }
 
 type Exec = typeof executeClaudeDetached;
@@ -124,7 +168,7 @@ export interface QuickDeps {
 }
 
 const jobs = new Map<string, Job>();
-/** Per board: the running job's key, then the waiting one's. */
+/** Per board: every unfinished job's key, in arrival order (running and waiting alike). */
 const lanes = new Map<string, string[]>();
 const starts: number[] = [];
 let deps: QuickDeps = {};
@@ -189,32 +233,52 @@ export function quickEditStatus(home?: string): QuickStatus {
 
 // ─── start / read / stop ──────────────────────────────────────────────────
 
-export type StartRefusal = { status: 409 | 429; error: 'busy' | 'rate'; message: string };
+export type StartRefusal = { status: 429; error: 'rate'; message: string };
 
 export function startQuickEdit(root: string, slug: string, req: QuickJobRequest): { ok: true; job: string } | ({ ok: false } & StartRefusal) {
   const now = (deps.now ?? Date.now)();
   const boardKey = boardKeyOf(root, slug);
-  const lane = lanes.get(boardKey) ?? [];
-  if (lane.length >= 2) return { ok: false, status: 409, error: 'busy', message: 'Bir düzenleme sırada; o bitince tekrar dene.' };
   while (starts.length && now - starts[0] >= 60_000) starts.shift();
   if (starts.length >= QUICK_MAX_PER_MINUTE) return { ok: false, status: 429, error: 'rate', message: `Dakikada en fazla ${QUICK_MAX_PER_MINUTE} hızlı düzenleme.` };
-  if (lane.length === 0 && runningCount() >= QUICK_MAX_RUNNING) {
-    return { ok: false, status: 429, error: 'rate', message: `Bu Mac'te aynı anda en fazla ${QUICK_MAX_RUNNING} hızlı düzenleme.` };
-  }
   starts.push(now);
   const id = randomBytes(16).toString('base64url');
   const key = jobKeyOf(root, slug, id);
   const job: Job = {
-    key, boardKey, root, slug, id, req, child: null, stopRequested: false, committed: false, timer: null, queuedAt: now,
-    view: { state: 'queued', startedAt: new Date(now).toISOString() },
+    key, boardKey, root, slug, id, req, child: null, stopRequested: false, committed: false, timer: null, seq: ++arrivals,
+    view: { state: 'queued', startedAt: new Date(now).toISOString() }, foot: footprintOf(root, slug, req),
   };
   jobs.set(key, job);
+  const lane = lanes.get(boardKey) ?? [];
   lane.push(key);
   lanes.set(boardKey, lane);
   // A safety net: the key dies even if nothing ever settles it.
   expireLater(job, QUICK_JOB_TTL_MS + QUICK_TOOL_TIMEOUT_MS);
-  if (lane.length === 1) void run(job);
+  startReady();
   return { ok: true, job: id };
+}
+
+let arrivals = 0;
+
+/** Why a queued job cannot start yet: an earlier unfinished job of its board meets it, or the
+ *  Mac runs its most. Null: it may start. */
+function waitReason(job: Job): 'same' | 'capacity' | null {
+  for (const key of lanes.get(job.boardKey) ?? []) {
+    if (key === job.key) break;
+    const earlier = jobs.get(key);
+    if (earlier && footprintsMeet(earlier.foot, job.foot)) return 'same';
+  }
+  return runningCount() >= QUICK_MAX_RUNNING ? 'capacity' : null;
+}
+
+/** Start every queued job that may start, oldest first; the rest say why they wait. */
+function startReady(): void {
+  const queued = [...jobs.values()].filter((j) => j.view.state === 'queued').sort((a, b) => a.seq - b.seq);
+  for (const j of queued) {
+    const why = waitReason(j);
+    if (why) { if (j.view.waiting !== why) j.view = { ...j.view, waiting: why }; continue; }
+    // `run` marks it running before its first await, so the next job's count sees it.
+    void run(j);
+  }
 }
 
 function killGroup(pid: number, signal: NodeJS.Signals): void {
@@ -262,10 +326,7 @@ function settle(job: Job, patch: Partial<QuickJobView> & { state: QuickJobState 
   const i = lane.indexOf(job.key);
   if (i >= 0) lane.splice(i, 1);
   if (lane.length === 0) lanes.delete(job.boardKey);
-  else if (i === 0) {
-    const next = jobs.get(lane[0]);
-    if (next && next.view.state === 'queued') void run(next);
-  }
+  startReady();
 }
 
 function failed(job: Job, code: QuickFailCode, error: string): void {
@@ -290,7 +351,8 @@ export function untouchedIdentity(given: string, disk: string, id: string, recor
 
 async function run(job: Job): Promise<void> {
   const t0 = (deps.now ?? Date.now)();
-  job.view = { ...job.view, state: 'running', startedAt: new Date(t0).toISOString() };
+  const { waiting: _waited, ...was } = job.view;
+  job.view = { ...was, state: 'running', startedAt: new Date(t0).toISOString() };
   let cwd: string | null = null;
   try {
     // The board as it is now, and the scope grown from it (C3).

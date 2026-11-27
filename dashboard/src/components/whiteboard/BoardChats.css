@@ -86,7 +86,7 @@
 .wbc-min:focus-visible,
 .wbc-tick:focus-visible,
 .wbc-btn:focus-visible,
-.wbc-send:focus-visible,
+.wbc-pointer:focus-visible,
 .wbc-pill-open:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
 .wbc-turns {
@@ -144,45 +144,35 @@
 @media (prefers-reduced-motion: reduce) { .wbc-dots i { animation: none; } }
 
 .wbc-field {
+  /* The Chat's own composer (CardComposer), in the card's dark island: the card sets
+     data-theme="dark", so the composer reads the dark tokens in either app theme. */
   flex: none;
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
   margin: 0 var(--space-2) var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  border-radius: var(--radius-lg, 12px);
-  border: 1px solid var(--wbc-island-line);
-  background: rgba(255, 255, 255, 0.03);
-}
-.wbc-input {
-  flex: 1;
   min-width: 0;
-  max-height: 120px;
-  resize: none;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--wbc-island-text);
-  font: inherit;
-  line-height: 1.4;
-  padding: var(--space-1) 0;
-  field-sizing: content;
 }
-.wbc-input::placeholder { color: var(--wbc-island-quiet); }
-.wbc-send {
-  flex: none;
+.wbc-field .chat-cmp { margin: 0; }
+
+/* A card, pill or Waiting pill out of view: a pointer on the view's edge that takes him there. */
+.wbc-pointer {
+  position: absolute;
+  z-index: 2;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 28px;
+  gap: var(--space-1);
   height: 28px;
-  border: 0;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-full);
-  background: var(--color-accent-strong);
-  color: var(--color-accent-text);
+  border: 1px solid var(--wbc-island-line);
+  background: var(--wbc-island);
+  color: var(--wbc-island-text);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  box-shadow: 0 6px 16px -6px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }
-.wbc-send:disabled { opacity: 0.4; cursor: default; }
+.wbc-pointer:hover { border-color: color-mix(in srgb, #9d8cff 60%, transparent); }
+.wbc-pointer-arrow { flex: none; display: inline-block; color: #9d8cff; font-weight: 600; line-height: 1; }
 
 /* A card folded to its spot, and a Quick message waiting for the slot. */
 .wbc-pill {

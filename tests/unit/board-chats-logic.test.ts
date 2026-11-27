@@ -5,12 +5,14 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  BOARD_CHAT_MAX_BYTES, QUICK_THREAD_CHARS, addTurn, cardScope, cardThread, cardTitle, chatId, closeCard, closeDone, drainNext, dropCardItems,
+  BOARD_CHAT_MAX_BYTES, QUICK_THREAD_CHARS, addTurn, cardScope, cardThread, cardTitle, chatId, closeCard, closeDone, drainReady, dropCardItems,
   focusCard, itemBlocked, itemCard, markSuperAsked, nextTurn, openCard, placeCard, readCards, removeTurn, reviveOnLoad, settleTurn, spotOf,
   storedCard, toScreen, type BoardChat, type HeldLink, type Turn, type TurnEvent, type TurnState,
   askLabel, bottomStrip, clearOfCard, pastWall, stackPills, topStrip,
+  boxInView, cardOffset, centreOn, edgePointer, pointInView, spreadPointers,
 } from '../../dashboard/src/components/whiteboard/boardChatsLogic.js';
 import { readCard as serverReadCard } from '../../src/lib/whiteboards/board-chats.js';
+import { waitingSays } from '../../dashboard/src/components/whiteboard/boardChatsStore.js';
 
 const turn = (id: string, state: TurnState, extra: Partial<Turn> = {}): Turn => ({
   id, ask: `ask ${id}`, state, ids: [], sel: null, area: null, scope: null, atts: [], startedAt: 1, ...extra,
@@ -256,27 +258,31 @@ describe('the board queue (C7)', () => {
     card('c_idle', [turn('t3', 'done')]),
   ];
 
-  it('nothing starts while one is in flight or starting; then the oldest that may start', () => {
-    const held = [{ id: 1, cardId: 'c_run' }, { id: 2 }, { id: 3, cardId: 'c_idle' }];
-    expect(drainNext(held, 1, 0, cs).next).toBeNull();
-    expect(drainNext(held, 0, 1, cs).next).toBeNull();
-    // A follow-up never starts while its card has a running turn: the older Super message goes.
-    expect(drainNext(held, 0, 0, cs).next?.id).toBe(2);
+  // Intent changed (owner 27 Nov, "yeni bir session değil mi her mesaj?"): Quick items never wait
+  // for the slot; the Super's do, one at a time.
+  it('every Quick item starts at once; a Super item only with the Super free, one at a time', () => {
+    const held = [
+      { id: 1, mode: 'super' as const }, { id: 2, mode: 'quick' as const }, { id: 3, mode: 'super' as const }, { id: 4, mode: 'quick' as const },
+    ];
+    expect(drainReady(held, false, cs).start.map((h) => h.id)).toEqual([2, 4]);
+    expect(drainReady(held, true, cs).start.map((h) => h.id)).toEqual([1, 2, 4]);
   });
 
-  it('a waiting follow-up and a waiting Super message: the older starts, exactly one', () => {
-    const held = [{ id: 1, cardId: 'c_idle' }, { id: 2 }];
-    const { next } = drainNext(held, 0, 0, cs);
-    expect(next?.id).toBe(1);
+  it('a follow-up waits while its card runs; a card\'s follow-ups go one at a time, in order', () => {
+    const held = [
+      { id: 1, mode: 'quick' as const, cardId: 'c_run' }, { id: 2, mode: 'quick' as const, cardId: 'c_idle' },
+      { id: 3, mode: 'quick' as const, cardId: 'c_idle' }, { id: 4, mode: 'quick' as const },
+    ];
+    expect(drainReady(held, true, cs).start.map((h) => h.id)).toEqual([2, 4]);
   });
 
   it('a closed card\'s items are dropped and never start', () => {
-    const held = [{ id: 1, cardId: 'c_closed' }, { id: 2, turnOf: 't_closed' }, { id: 3 }];
-    const { next, drop } = drainNext(held, 0, 0, cs);
+    const held = [{ id: 1, mode: 'quick' as const, cardId: 'c_closed' }, { id: 2, mode: 'super' as const, turnOf: 't_closed' }, { id: 3, mode: 'quick' as const }];
+    const { start, drop } = drainReady(held, true, cs);
     expect(drop.map((h) => h.id)).toEqual([1, 2]);
-    expect(next?.id).toBe(3);
-    // Even with the slot taken, the drop is known (the queue row loses them at once).
-    expect(drainNext(held, 1, 0, cs).drop.map((h) => h.id)).toEqual([1, 2]);
+    expect(start.map((h) => h.id)).toEqual([3]);
+    // Even with the Super busy, the drop is known (the queue row loses them at once).
+    expect(drainReady(held, false, cs).drop.map((h) => h.id)).toEqual([1, 2]);
   });
 
   it('closing a card removes its follow-ups and its Ask Super; Send now\'s rule', () => {
@@ -377,5 +383,63 @@ describe('the left wall (properties panel)', () => {
     expect(pastWall(300, 220, 240, 1200)).toBe(300);
     expect(pastWall(100, 220, 240, 390)).toBe(100);
     expect(pastWall(100, 220, 0, 1200)).toBe(100);
+  });
+});
+
+// Owner 27 Nov: "benim görüşümde değilse benim görüşüme zorla girmesin olduğu yerde beni beklesin".
+describe('a card waits at its spot', () => {
+  const vp = { left: 0, top: 40, right: 1000, bottom: 700 };
+  const size = { width: 340, height: 300 };
+
+  it('its place is chosen once (today\'s placement) and then only moves with the board', () => {
+    const spot = { x: 200, y: 200 };
+    const off = cardOffset(spot, size, vp);
+    const first = placeCard(spot, size, { width: vp.right, height: vp.bottom, top: vp.top, left: vp.left });
+    expect({ left: spot.x + off.dx, top: spot.y + off.dy }).toEqual(first);
+    // Panned so the spot sits at the very edge: the card is NOT pulled back into view.
+    const panned = { x: 990, y: 690 };
+    const box = { left: panned.x + off.dx, top: panned.y + off.dy, right: panned.x + off.dx + size.width, bottom: panned.y + off.dy + size.height };
+    expect(box.left).toBe(990 + 12);
+    expect(boxInView(box, vp)).toBe(false);
+    expect(boxInView({ left: 900, top: 100, right: 1240, bottom: 400 }, vp)).toBe(true);
+  });
+
+  it('out of view it is an edge pointer toward it, kept inside the view', () => {
+    const ptr = { width: 180, height: 28 };
+    const right = edgePointer({ x: 3000, y: 370 }, vp, ptr);
+    expect(right.angle).toBe(0);
+    expect(right.left).toBe(1000 - 8 - 180);
+    const up = edgePointer({ x: 500, y: -900 }, vp, ptr);
+    expect(up.angle).toBe(-90);
+    expect(up.top).toBe(40 + 8);
+    const corner = edgePointer({ x: -5000, y: 5000 }, vp, ptr);
+    // Bottom-left: on the bottom edge, along the line toward it, inside the view.
+    expect(corner.top).toBe(700 - 8 - 28);
+    expect(corner.left).toBeGreaterThanOrEqual(8);
+    expect(corner.left).toBeLessThan(500);
+    expect(corner.angle).toBeGreaterThan(90);
+    expect(pointInView({ x: 500, y: 300 }, vp)).toBe(true);
+    expect(pointInView({ x: 500, y: 30 }, vp)).toBe(false);
+  });
+
+  it('pointers never cover each other', () => {
+    const size2 = { width: 180, height: 28 };
+    const out = spreadPointers([{ id: 'a', left: 812, top: 356 }, { id: 'b', left: 812, top: 356 }, { id: 'c', left: 812, top: 360 }], size2, vp);
+    for (const p of out) for (const q of out) if (p !== q) expect(Math.abs(p.top - q.top) >= 28 || Math.abs(p.left - q.left) >= 180).toBe(true);
+  });
+
+  it('going there centres the spot', () => {
+    const s = centreOn({ x: 400, y: 300 }, { width: 1000, height: 800 }, 2);
+    expect(toScreen({ x: 400, y: 300 }, { ...s, zoom: 2 })).toEqual({ x: 500, y: 400 });
+  });
+});
+
+describe('a job the server holds back says why on its card', () => {
+  it('queued with a reason shows it; running takes it away; another word is never replaced', () => {
+    expect(waitingSays({ state: 'queued', startedAt: '', waiting: 'same' }, null)).toBe('waitSame');
+    expect(waitingSays({ state: 'queued', startedAt: '', waiting: 'capacity' }, 'waitSame')).toBe('waitCapacity');
+    expect(waitingSays({ state: 'running', startedAt: '' }, 'waitSame')).toBeNull();
+    expect(waitingSays({ state: 'queued', startedAt: '', waiting: 'same' }, 'stopping')).toBe('stopping');
+    expect(waitingSays({ state: 'queued', startedAt: '' }, null)).toBeNull();
   });
 });

@@ -5,17 +5,31 @@
  * others are pills on their own spots. A Quick message waiting for the slot shows a Waiting pill
  * at its spot. With more than one card, a bar says how many and closes the finished ones.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useFieldBox } from '../../lib/superPageBridge';
-import { askLabel, bottomStrip, clearOfCard, focusCard, pastWall, isLive, liveTurn, modelLabel, placeCard, stackPills, toScreen, topStrip, type BoardChat, type StripRect, type Turn, type View } from './boardChatsLogic';
+import {
+  askLabel, bottomStrip, boxInView, cardOffset, centreOn, clearOfCard, edgePointer, focusCard, pastWall, pointInView, isLive, liveTurn, modelLabel,
+  spreadPointers, stackPills, toScreen, topStrip, type BoardChat, type CardOffset, type StripRect, type Turn, type View,
+} from './boardChatsLogic';
 import { storeMutate } from './boardChatsStore';
+import type { QuickTool } from './quickEditLogic';
+import { fieldAttachments } from './boardAttachments';
 import type { BoardChatRunner } from './useBoardChatRunner';
+import { Composer } from '../sleepy/chat/Composer';
+import type { ComposerHost, ComposerHostModel } from '../sleepy/chat/composerHost';
+import { readScratch } from '../sleepy/chat/composerScratch';
+import { ModelChip } from '../settings/window/ModelChip';
+import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
+import '../sleepy/chat/composer.css';
 import './BoardChats.css';
 
 const CARD_W = 340;
 const CARD_H_GUESS = 300;
 const PILL_H = 32;
 const PILL_W = 220;
+/** An edge pointer's box. */
+const PTR_W = 180;
+const PTR_H = 28;
 
 /** Space kept between the cards or pills and the board's bottom box. */
 const BOX_GAP = 8;
@@ -96,12 +110,53 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   const ceiling = strip.ceiling;
   const area = { width: size.width, height: floor, top: ceiling, left: strip.wall };
 
+  // The visible part of the canvas: under the top bars, above the bottom strip, right of the
+  // properties panel. A card, pill or Waiting pill whose spot leaves it waits on the board and
+  // is shown by an edge pointer instead (owner 27 Nov: "olduğu yerde beni beklesin").
+  const vp: StripRect = { left: strip.wall, top: ceiling, right: size.width, bottom: floor };
+  const boardSpotOf = (c: BoardChat) => c.anchor ?? null;
   const spotOfCard = (c: BoardChat) => (c.anchor ? toScreen(c.anchor, view) : { x: size.width / 2, y: size.height / 3 });
-  const pills = cards.filter((c) => !c.open).map((c) => { const p = spotOfCard(c); return { id: c.id, left: pastWall(p.x + 8, PILL_W, strip.wall, size.width), top: p.y - PILL_H / 2, width: PILL_W }; });
-  const waiting = runner.held.filter((h) => h.mode === 'quick' && !h.cardId).map((h) => {
-    const p = h.box ? toScreen({ x: h.box[0] + h.box[2], y: h.box[1] }, view) : { x: size.width / 2, y: size.height / 3 };
-    return { id: `w${h.id}`, left: pastWall(p.x + 8, PILL_W, strip.wall, size.width), top: p.y - PILL_H / 2, width: PILL_W, text: h.text, itemId: h.id };
+  const pointers: Array<{ id: string; left: number; top: number; angle: number; title: string; running: boolean; go: () => void }> = [];
+  const goTo = (p: { x: number; y: number } | null, then?: () => void) => {
+    const ex = runner.canvas()?.excalidraw;
+    if (p && ex) {
+      const st = ex.getAppState();
+      ex.updateScene({ appState: { ...centreOn(p, { width: st.width, height: st.height }, st.zoom.value) } });
+    }
+    then?.();
+  };
+  const pointer = (id: string, p: { x: number; y: number }, title: string, running: boolean, board: { x: number; y: number } | null, then?: () => void) => {
+    pointers.push({ id, ...edgePointer(p, vp, { width: PTR_W, height: PTR_H }), title, running, go: () => goTo(board, then) });
+  };
+  const pills = cards.filter((c) => !c.open).flatMap((c) => {
+    const p = spotOfCard(c);
+    if (!pointInView(p, vp)) { pointer(c.id, p, c.title || t('whiteboard.chat.untitled'), !!liveTurn(c), boardSpotOf(c)); return []; }
+    return [{ id: c.id, left: pastWall(p.x + 8, PILL_W, strip.wall, size.width), top: p.y - PILL_H / 2, width: PILL_W }];
   });
+  const waiting = runner.held.filter((h) => h.mode === 'quick' && !h.cardId).flatMap((h) => {
+    const at = h.box ? { x: h.box[0] + h.box[2], y: h.box[1] } : null;
+    const p = at ? toScreen(at, view) : { x: size.width / 2, y: size.height / 3 };
+    if (!pointInView(p, vp)) { pointer(`w${h.id}`, p, `${t('whiteboard.chat.waiting')} · ${askLabel(h.text)}`, true, at); return []; }
+    return [{ id: `w${h.id}`, left: pastWall(p.x + 8, PILL_W, strip.wall, size.width), top: p.y - PILL_H / 2, width: PILL_W, text: h.text, itemId: h.id }];
+  });
+  // The open card's place, chosen once when it opens with its spot in view, then kept as an
+  // offset from its spot: it moves with the board and never slides to follow the view.
+  const offsets = useRef(new Map<string, CardOffset>());
+  const openCards = cards.filter((c) => c.open);
+  for (const id of [...offsets.current.keys()]) if (!openCards.some((c) => c.id === id)) offsets.current.delete(id);
+  const cardWidth = Math.min(CARD_W, Math.max(240, size.width - 24));
+  const shownCards = openCards.flatMap((c) => {
+    const spot = spotOfCard(c);
+    let off = offsets.current.get(c.id);
+    if (!off && pointInView(spot, vp)) { off = cardOffset(spot, { width: cardWidth, height: CARD_H_GUESS }, vp); offsets.current.set(c.id, off); }
+    const box = off ? { left: spot.x + off.dx, top: spot.y + off.dy, right: spot.x + off.dx + cardWidth, bottom: spot.y + off.dy + CARD_H_GUESS } : null;
+    if (!off || !box || !boxInView(box, vp)) {
+      pointer(c.id, spot, c.title || t('whiteboard.chat.untitled'), !!liveTurn(c), boardSpotOf(c));
+      return [];
+    }
+    return [{ card: c, spot, pos: { left: Math.round(box.left), top: Math.round(box.top) } }];
+  });
+  const shownPointers = spreadPointers(pointers, { width: PTR_W, height: PTR_H }, vp);
   // The open card's box (layer coordinates), reported by the card after it is placed: pills keep
   // clear of it, so none hides under the card (one owner: clearOfCard).
   const [openBox, setOpenBox] = useState<StripRect | null>(null);
@@ -113,8 +168,25 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
 
   return (
     <div ref={layerRef} className="wbc-layer" data-testid="board-chats" style={barLift ? { ['--wbc-bar-lift' as string]: `${barLift}px` } : undefined}>
-      {cards.filter((c) => c.open).map((c) => (
-        <ChatCard key={c.id} card={c} spot={spotOfCard(c)} size={area} now={now} runner={runner} vault={vault} t={t} superOn={superOn} onBox={setOpenBox} />
+      {shownCards.map(({ card: c, spot, pos }) => (
+        <ChatCard key={c.id} card={c} spot={spot} pos={pos} width={cardWidth} size={area} now={now} runner={runner} vault={vault} t={t} superOn={superOn} onBox={setOpenBox} />
+      ))}
+      {shownPointers.map((p) => (
+        <button
+          key={`p${p.id}`}
+          type="button"
+          className="wbc-pointer"
+          style={{ left: p.left, top: p.top, width: PTR_W }}
+          onClick={p.go}
+          title={t('whiteboard.chat.goThere')}
+          aria-label={`${t('whiteboard.chat.goThere')}: ${p.title}`}
+          data-testid="board-chat-pointer"
+          data-state={p.running ? 'running' : 'done'}
+        >
+          <span className="wbc-pointer-arrow" style={{ transform: `rotate(${p.angle}deg)` }} aria-hidden>→</span>
+          {p.running && <span className="wbc-spin" aria-hidden />}
+          <span className="wbc-pill-title">{p.title}</span>
+        </button>
       ))}
       {pills.map((p) => {
         const c = cards.find((x) => x.id === p.id) as BoardChat;
@@ -147,11 +219,14 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   );
 }
 
-function ChatCard({ card, spot, size, now, runner, vault, t, superOn, onBox }: {
+function ChatCard({ card, spot, pos, width, size, now, runner, vault, t, superOn, onBox }: {
   /** Its placed box (layer coordinates), so the layer keeps the pills clear of it. */
   onBox: Dispatch<SetStateAction<StripRect | null>>;
   card: BoardChat;
   spot: { x: number; y: number };
+  /** Its place: its spot plus the offset chosen when it opened (it moves with the board only). */
+  pos: { left: number; top: number };
+  width: number;
   size: { width: number; height: number; top: number; left: number };
   now: number;
   runner: BoardChatRunner;
@@ -168,8 +243,6 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn, onBox }: {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const width = Math.min(CARD_W, Math.max(240, size.width - 24));
-  const pos = placeCard(spot, { width, height: h }, size);
   // The box it occupies, for the layer's pills: re-reported only when it changes.
   const shown = Math.min(h, Math.max(160, Math.min(520, size.height - size.top - 24)));
   useLayoutEffect(() => {
@@ -180,29 +253,16 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn, onBox }: {
   const live = liveTurn(card);
   const says = runner.says[card.id] ?? null;
   const notSaved = card.saved === 'failed' || says === 'notSaved';
-  // The field's words are kept by the runner (a fold keeps them; given-back words land there once,
-  // bumping draftRev); typing writes through without re-rendering the editor (review r2).
-  const [draft, setLocal] = useState(() => runner.draftOf(card.id));
-  useEffect(() => { setLocal(runner.draftOf(card.id)); }, [runner.draftRev, card.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const setDraft = (text: string) => { setLocal(text); runner.setDraft(card.id, text); };
   const queued = runner.held.filter((x) => x.cardId === card.id);
   const newest = card.turns[card.turns.length - 1];
-  const send = () => {
-    const text = draft.trim();
-    if (!text) return;
-    setDraft('');
-    runner.submit({ text, mode: 'quick', cardId: card.id, area: card.area, box: card.area, sel: null, scope: null, atts: [], model: card.model });
-  };
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    e.stopPropagation();
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
-  };
   const elapsed = live ? Math.max(0, Math.round((now - live.startedAt) / 1000)) : null;
+  const waitWord = says === 'waitSame' ? t('whiteboard.chat.waitSame') : says === 'waitCapacity' ? t('whiteboard.chat.waitCapacity') : null;
   const tickLabel = live ? t('whiteboard.chat.stopClose') : t('whiteboard.chat.doneClose');
   return (
     <div
       ref={ref}
       className="wbc-card"
+      data-theme="dark"
       style={{ left: pos.left, top: pos.top, width, maxHeight: Math.max(160, Math.min(520, size.height - size.top - 24)) }}
       data-testid="board-chat-card"
       data-state={live ? 'running' : newest.state}
@@ -218,7 +278,7 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn, onBox }: {
         <span className="wbc-meta">
           {says === 'stopping' ? t('whiteboard.chat.stopping')
             : says === 'couldNotStop' ? t('whiteboard.chat.couldNotStop')
-              : elapsed !== null ? t('whiteboard.chat.drawing').replace('{s}', String(elapsed)) : ''}
+              : waitWord ? '' : elapsed !== null ? t('whiteboard.chat.drawing').replace('{s}', String(elapsed)) : ''}
           {notSaved && <span className="wbc-bad" data-testid="board-chat-not-saved"> · {t('whiteboard.chat.notSaved')}</span>}
         </span>
         <button type="button" className="wbc-min" aria-label={t('whiteboard.chat.minimize')} title={t('whiteboard.chat.minimize')} onClick={() => storeMutate(vault, (cs) => focusCard(cs, card.id, false))}>–</button>
@@ -226,7 +286,7 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn, onBox }: {
       </div>
       <div className="wbc-turns">
         {card.turns.map((turn) => (
-          <TurnView key={turn.id} turn={turn} newest={turn.id === newest.id} card={card} runner={runner} t={t} superOn={superOn} />
+          <TurnView key={turn.id} turn={turn} newest={turn.id === newest.id} card={card} runner={runner} t={t} superOn={superOn} waitWord={turn.id === newest.id ? waitWord : null} />
         ))}
         {queued.map((q) => (
           <div key={q.id} className="wbc-turn" data-testid="board-chat-queued">
@@ -235,26 +295,102 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn, onBox }: {
           </div>
         ))}
       </div>
-      <div className="wbc-field">
-        <textarea
-          className="wbc-input"
-          rows={1}
-          value={draft}
-          placeholder={t('whiteboard.chat.placeholder')}
-          aria-label={t('whiteboard.chat.placeholder')}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKey}
-          data-testid="board-chat-input"
-        />
-        <button type="button" className="wbc-send" aria-label={t('whiteboard.chat.send')} disabled={!draft.trim()} onClick={send} data-testid="board-chat-send">
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
-        </button>
-      </div>
+      <CardComposer card={card} live={live ?? null} runner={runner} vault={vault} t={t} />
     </div>
   );
 }
 
-function TurnView({ turn, newest, card, runner, t, superOn }: {
+/**
+ * The card's field is the Chat's own `<Composer>` (owner 27 Nov: "bu chat'in composer'u da
+ * bizimkinin bir versiyonu olsa güzel olur"), cut down for a card the way the board's box is:
+ * no mode trigger, no `@`, the quick edit's model pick in the model's place. Send, Stop (the
+ * card's running turn), the attachment chips and ⏎ behave as in the Chat; a message written
+ * while the card runs is queued under its turn and starts when it ends.
+ */
+function CardComposer({ card, live, runner, vault, t }: {
+  card: BoardChat;
+  live: Turn | null;
+  runner: BoardChatRunner;
+  vault: string;
+  t: (key: string) => string;
+}) {
+  const scratch = `boardchat:${card.id}`;
+  // The words are kept by the runner (a fold keeps them; given-back words land there once,
+  // bumping draftRev); the composer adopts them on each bump.
+  const draftRef = useRef(runner.draftOf(card.id));
+  const epochRef = useRef(0);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const next = runner.draftOf(card.id);
+    if (next === draftRef.current) return;
+    draftRef.current = next;
+    epochRef.current += 1;
+    rerender();
+  }, [runner.draftRev, card.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const sendRef = useRef<(text: string) => boolean>(() => false);
+  sendRef.current = (text: string) => {
+    if (!text.trim()) return false;
+    runner.submit({
+      text, mode: 'quick', cardId: card.id, area: card.area, box: card.area, sel: null, scope: null,
+      atts: fieldAttachments(readScratch(scratch).attachments), model: card.model,
+    });
+    return true;
+  };
+  const host = useMemo<ComposerHost>(() => ({
+    claudeId: '',
+    scratchId: scratch,
+    get busy() { return !!liveRef.current; },
+    getModel: (): ComposerHostModel => ({ draft: draftRef.current, draftEpoch: epochRef.current, history: [], items: [], context: null }),
+    syncDraft: (text) => { draftRef.current = text; runner.setDraft(card.id, text); },
+    setFocusTarget: () => undefined,
+    send: (text) => sendRef.current(text),
+    // A running card takes no steer: the message waits under the turn (the runner's queue).
+    steer: () => false,
+    enqueue: (text) => { sendRef.current(text); },
+    interrupt: () => { const l = liveRef.current; if (l?.state === 'running') runner.stop(l.id); },
+  }), [scratch]); // eslint-disable-line react-hooks/exhaustive-deps
+  const model = card.model;
+  const pickModel = (tool: QuickTool, m: string) => storeMutate(vault, (cs) => cs.map((c) => (c.id === card.id ? { ...c, model: { tool, model: m } } : c)));
+  return (
+    <div className="wbc-field chat-pane" data-testid="board-chat-composer">
+      <Composer
+        session={host}
+        model=""
+        effort=""
+        modelConfig={FALLBACK_MODEL_CONFIG}
+        onModelChange={() => {}}
+        onEffortChange={() => {}}
+        showModel={false}
+        busy={!!live}
+        connected
+        modelSlot={(
+          <ModelChip
+            value={{ tool: model.tool, model: model.model, effort: '' }}
+            fallback={model.model ? undefined : { model: '', effort: '', text: t('whiteboard.quick.toolDefault') }}
+            target={{ efforts: [] }}
+            onPick={(tool, m) => pickModel(tool as QuickTool, m)}
+            onEffort={() => undefined}
+            withAntigravity
+            className="bsf-model"
+            label={t('whiteboard.quick.model')}
+            testId="board-chat-model"
+          />
+        )}
+        idlePlaceholder={t('whiteboard.chat.placeholder')}
+        quote={null}
+        onClearQuote={() => {}}
+        mentions={[]}
+        onSignIn={() => {}}
+      />
+    </div>
+  );
+}
+
+function TurnView({ turn, newest, card, runner, t, superOn, waitWord }: {
+  /** Its job is held back by the server: why (the same shapes are being edited; the Mac is full). */
+  waitWord: string | null;
   turn: Turn;
   newest: boolean;
   card: BoardChat;
@@ -270,7 +406,7 @@ function TurnView({ turn, newest, card, runner, t, superOn }: {
       {live && (
         <div className="wbc-line" data-testid="board-chat-running">
           <span className="wbc-dots" aria-hidden><i /><i /><i /></span>
-          <span>{t('whiteboard.chat.isDrawing').replace('{model}', modelLabel(card.model))}</span>
+          <span data-testid={waitWord ? 'board-chat-waiting-same' : undefined}>{waitWord ?? t('whiteboard.chat.isDrawing').replace('{model}', modelLabel(card.model))}</span>
           {turn.state === 'running' && <button type="button" className="wbc-btn" onClick={() => runner.stop(turn.id)} data-testid="board-chat-stop"><span className="wbc-stop-glyph" aria-hidden />{t('whiteboard.quick.stop')}</button>}
         </div>
       )}
