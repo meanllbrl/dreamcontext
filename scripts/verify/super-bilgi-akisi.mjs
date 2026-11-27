@@ -26,7 +26,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { markAnnouncementsSeen } from './lib/measure.mjs';
-import { openSuper, superEntryShows } from './lib/shell-nav.mjs';
+import { handOver, openSuper, superEntryShows } from './lib/shell-nav.mjs';
 import { openDrawer } from './lib/phone-shell.mjs';
 
 const REPO = process.env.VERIFY_REPO || join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -512,7 +512,7 @@ async function flow(pw, base) {
   await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
   await page.waitForTimeout(1500);
   ok('the Super Agent door shows', await until(page, () => superEntryShows(page), 20000));
-  await openSuper(page);
+  await handOver(page, { base, vault: VAULT, projectRoot: PROJ });
   ok('the super took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
   await until(page, async () => (await composer(page).count()) > 0, 20000);
   await settle(page);

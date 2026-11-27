@@ -90,18 +90,27 @@ export async function openAgendaSections(page) {
 export async function adoptOpenChats({ base, vault, projectRoot }) {
   const { readFileSync } = await import('node:fs');
   const { join } = await import('node:path');
-  let roster;
-  try {
-    roster = JSON.parse(readFileSync(join(projectRoot, '_dream_context', 'state', '.agent-sessions.json'), 'utf-8'));
-  } catch { return []; }
+  // The surface mirrors its roster to disk a moment after a chat starts: wait for it (up to 10 s).
   const adopt = []; const titles = {};
-  for (const m of roster.sessions ?? []) {
-    if (m?.kind !== 'chat' || typeof m.sessionId !== 'string' || m.mode === 'assistant' || m.mode === 'super') continue;
-    if (/super agent/i.test(String(m.title ?? ''))) continue;
-    adopt.push(m.sessionId); titles[m.sessionId] = String(m.title ?? '').slice(0, 120);
+  for (let i = 0; i < 40 && !adopt.length; i++) {
+    try {
+      const roster = JSON.parse(readFileSync(join(projectRoot, '_dream_context', 'state', '.agent-sessions.json'), 'utf-8'));
+      for (const m of roster.sessions ?? []) {
+        if (m?.kind !== 'chat' || typeof m.sessionId !== 'string' || m.mode === 'assistant' || m.mode === 'super') continue;
+        if (/super agent/i.test(String(m.title ?? ''))) continue;
+        adopt.push(m.sessionId); titles[m.sessionId] = String(m.title ?? '').slice(0, 120);
+      }
+    } catch { /* not written yet */ }
+    if (!adopt.length) await new Promise((r) => setTimeout(r, 250));
   }
   if (!adopt.length) return [];
   const res = await fetch(`${base}/api/super/enable`, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Dreamcontext-Vault': vault }, body: JSON.stringify({ adopt, titles }) });
   if (!res.ok) throw new Error(`adoptOpenChats: /api/super/enable answered ${res.status}`);
   return adopt;
+}
+
+/** Hand the open chats to the Super and open its stage: what the old hand-over button did in one call. */
+export async function handOver(page, ctx) {
+  await adoptOpenChats(ctx);
+  await openSuper(page);
 }

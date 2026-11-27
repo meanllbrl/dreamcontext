@@ -30,7 +30,7 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { openSuper } from './lib/shell-nav.mjs';
+import { goPage, openSuper } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
 import { appendFileSync, chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -211,7 +211,9 @@ async function runEngine(engineName) {
   const centreInput = page.locator('[data-super-slot="centre"] .chat-cmp-input');
   const oldStack = page.locator('.agent-dock:not(.agent-dock--floating), .agent-fab');
   const nav = async (label) => {
-    await page.locator('nav button').filter({ has: page.locator('.sidebar-label', { hasText: new RegExp(`^\\s*${label}\\s*$`, 'i') }) }).first().click();
+    // The label the check speaks in -> the page id the shell navigates by (tabs or rail, classic sidebar as a fallback).
+    const id = { chat: 'chat', tasks: 'tasks', insights: 'lab', whiteboard: 'whiteboards', whiteboards: 'whiteboards' }[label.toLowerCase()] ?? label.toLowerCase();
+    await goPage(page, id, new RegExp(`^\\s*${label}\\s*$`, 'i'));
     await page.waitForTimeout(700);
   };
   const lastSuperText = () => superFrames().at(-1)?.blocks.join('\n') ?? '';
@@ -261,7 +263,7 @@ async function runEngine(engineName) {
     await page.keyboard.press('Enter');
     await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
     await page.waitForTimeout(1200);
-    await openSuper(page);
+    await handOver(page, { base, vault: 'acme-app', projectRoot: PROJ });
     ok('the Super stage shows', await until(page, async () => (await page.locator('[data-testid="super-surface"]:visible').count()) > 0));
     ok('the super agent took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
     const child = reports().find((r) => r.kind === 'handover')?.children?.[0];

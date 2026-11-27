@@ -28,7 +28,7 @@
  * Run: npm run build && npm run verify:super-ask-show. Output: tmp/super-ask-show/.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { openSuper, superEntryShows } from './lib/shell-nav.mjs';
+import { handOver, openSuper, superEntryShows } from './lib/shell-nav.mjs';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -350,7 +350,7 @@ async function flow(pw, base) {
   await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
   await page.waitForTimeout(1500);
   ok('the Super Agent door shows', await until(page, () => superEntryShows(page), 20000));
-  await openSuper(page);
+  await handOver(page, { base, vault: VAULT, projectRoot: PROJ });
   ok('the Super stage shows', await until(page, async () => (await page.locator('[data-testid="super-surface"]:visible').count()) > 0));
   ok('the super took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
   await until(page, async () => (await composer(page).count()) > 0, 20000);

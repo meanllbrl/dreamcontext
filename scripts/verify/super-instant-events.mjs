@@ -248,7 +248,7 @@ async function main() {
     await page.keyboard.press('Enter');
     await until(page, async () => reports().some((r) => r.role === 'child' && r.kind === 'turn-end'), 60000);
     await page.waitForTimeout(1500);
-    await openSuper(page);
+    await handOver(page, { base, vault: 'orbit', projectRoot: PROJ });
     await motionIdle(page);
 
     // ── 1. The child asks while the Super is mid-turn: the owner has it at once ───────────

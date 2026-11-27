@@ -487,7 +487,7 @@ async function main() {
     await until(page, async () => reports().some((r) => r.kind === 'opened'), 60000);
     await until(page, async () => reports().filter((r) => r.role === 'child' && r.kind === 'turn-end').length >= 5, 60000);
     await page.waitForTimeout(2000);
-    await openSuper(page);
+    await handOver(page, { base, vault: 'orbit', projectRoot: PROJ });
     await motionIdle(page);
     await until(page, async () => reports().some((r) => r.kind === 'handover'), 90000);
 

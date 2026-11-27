@@ -243,7 +243,7 @@ async function main() {
     await page.keyboard.press('Enter');
     await until(page, async () => reports().some((r) => r.kind === 'child-turn'), 60000);
     await page.waitForTimeout(1500);
-    await openSuper(page);
+    await handOver(page, { base, vault: 'orbit', projectRoot: PROJ });
     await motionIdle(page);
     ok('the Super asked the owner inside an event turn (super ask accepted)', await until(page, async () => reports().some((r) => r.kind === 'asked' && r.status === 0), 90000), JSON.stringify(reports().filter((r) => r.kind === 'asked')));
     ok('the question card is drawn in the Super chat', await until(page, async () => (await page.locator(CARD).count()) >= 1, 30000));
