@@ -48,6 +48,8 @@ export interface RunnerHandles {
   saveKind: SaveKind;
   /** Clear the board's area if it is still this one (the area a request was sent with). */
   clearRegion: (only: Region) => void;
+  /** Put a request's area back on the board (only when the board has none now). */
+  giveBackRegion: (area: Region) => void;
   setQuickBox: (box: Region | null) => void;
   setWork: (work: FieldWork | null) => void;
   t: (key: string) => string;
@@ -100,7 +102,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     const ids = canvasRef.current?.excalidraw.getAppState().selectedElementIds ?? {};
     return Object.keys(ids).filter((k) => ids[k]).sort().join(',');
   };
-  const land = (view: QuickJobView | null, before: Set<string> | null, selAtSend: string | null, area: Region | null) => {
+  const land = (view: QuickJobView | null, before: Set<string> | null, selAtSend: string | null) => {
     const api = canvasRef.current;
     const written = view?.elements ?? [];
     if (!view || view.state !== 'done' || written.length === 0 || !api) return;
@@ -110,8 +112,6 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       const added = addedIds(written, before);
       if (added.length) api.selectIds(added);
     }
-    // Its area is done with; one the owner drew since stays. A failed or stopped job keeps it for a retry.
-    if (area) h$.current.clearRegion(area);
   };
   const attach = useCallback((api: WhiteboardCanvasApi | null) => {
     canvasRef.current = api;
@@ -122,7 +122,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       for (const turn of c.turns) {
         if (!isLive(turn.state) || counted.current.has(turn.id)) continue;
         counted.current.add(turn.id);
-        void settled(vault, turn.id).then((view) => land(view, null, null, null));
+        void settled(vault, turn.id).then((view) => land(view, null, null));
       }
     }
   }, [board, vault]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -149,7 +149,10 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       writeDraft(h.cardId, cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${h.text}` : h.text);
       setDraftRev((n) => n + 1);
     } else giveBackRef.current(h.text);
+    giveArea(h);
   };
+  /** A box request's area, taken off the board at its send, comes back when it drew nothing. */
+  const giveArea = (h: Held) => { if (!h.cardId && h.area) h$.current.giveBackRegion(h.area); };
 
   /** Turns whose Ask Super is queued or on its way (review r1): a second press sends nothing. */
   const askingRef = useRef(new Set<string>());
@@ -248,11 +251,14 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       showQuickBox();
       let view: QuickJobView | null;
       try { view = await settled(vault, turnId); } finally { quickBoxes.current.delete(turnId); showQuickBox(); }
-      land(view, before, selAtSend, h.area);
+      land(view, before, selAtSend);
+      // Nothing drawn (failed, stopped): its area comes back for a retry.
+      if (view?.state !== 'done') giveArea(h);
     } catch (err) {
       refuseTurn(vault, turnId);
       // Words come back only when nothing started: after the job took them, a resend would do it twice.
       if (!begun) restore(h);
+      else giveArea(h);
       throw err;
     }
   };
@@ -286,6 +292,9 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
    *  still runs; a Super message while the Super's slot is taken). */
   const submit = (item: Omit<Held, 'id'>): boolean => {
     const h: Held = { ...item, id: ++heldSeq.current, selKey: selectionKey() };
+    // The area belongs to this request from its send (review r3): the box's next request, Quick or
+    // Super, never carries it, and no outline sits under the Drawing mark.
+    if (!h.cardId && h.area) h$.current.clearRegion(h.area);
     // The owner's new message replaces the box's last note; a queued start never wipes one.
     setNote(null);
     const wait = !canvasRef.current || itemBlocked(h, cardsRef.current) || (h.mode === 'super' && !superFree());

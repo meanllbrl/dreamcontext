@@ -135,8 +135,10 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   const canvasRef = useRef<WhiteboardCanvasApi | null>(null);
   // Only the area a request was sent with: one the owner drew since stays (review r1).
   const clearRegion = useCallback((only: Region) => setRegion((cur) => (cur && cur.every((v, i) => v === only[i]) ? null : cur)), []);
+  // A request that gave nothing back (refused, failed, stopped) returns its area, unless he drew another.
+  const giveBackRegion = useCallback((area: Region) => setRegion((cur) => cur ?? area), []);
   // The board's one-message slot, queue and chat cards (C7): lives as long as this editor.
-  const runner = useBoardChatRunner(slug, { vault: vault ?? '', bus, flush, saveKind: saveState.kind, clearRegion, setQuickBox, setWork, t });
+  const runner = useBoardChatRunner(slug, { vault: vault ?? '', bus, flush, saveKind: saveState.kind, clearRegion, giveBackRegion, setQuickBox, setWork, t });
   const attachRunner = runner.attach;
   const onCanvasApi = useCallback((api: WhiteboardCanvasApi | null) => {
     canvasRef.current = api;
