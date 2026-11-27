@@ -348,6 +348,18 @@ async function main() {
     await shot(page, '04b-after-esc-light.png');
     ok('…and only it: the Today column and the stage stay', (await agendaCard(page).count()) === 1 && await agendaCard(page).isVisible() && (await page.getByTestId('super-centre').count()) >= 1);
 
+    // One Esc closes one layer: with the day menu over an open row detail, the menu goes first, the detail second.
+    await rowWith(page, 'Telegram botları').locator('.super-agenda-row-btn').click();
+    if (!(await until(page, async () => detail.isVisible(), 1500))) { await page.mouse.move(5, 5); await rowWith(page, 'Telegram botları').locator('.super-agenda-row-btn').click(); }
+    ok('the detail is open for the layered Esc check', await until(page, async () => detail.isVisible(), 4000));
+    await page.getByTestId('super-today-day').click();
+    ok('…and the day menu opens over it', await until(page, async () => (await page.getByTestId('super-today-day-menu').count()) === 1, 3000));
+    await page.mouse.move(5, 5);
+    await page.keyboard.press('Escape');
+    ok('…the first Esc closes the menu alone', await until(page, async () => (await page.getByTestId('super-today-day-menu').count()) === 0, 3000) && (await detail.count()) === 1, 'menu or detail wrong');
+    await page.keyboard.press('Escape');
+    ok('…the second Esc closes the detail', await until(page, async () => (await detail.count()) === 0, 3000), 'still open');
+
     // Another day: the calendar button in the tab row lists Today, Yesterday and earlier days that have an agenda.
     const openDays = async () => { await page.getByTestId('super-today-day').click(); await until(page, async () => (await page.getByTestId('super-today-day-menu').count()) === 1, 3000); };
     await openDays();
