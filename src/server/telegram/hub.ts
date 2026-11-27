@@ -175,6 +175,9 @@ export const LINES = {
   notWritten: "Mesajın Mac'e yazılamadı; tekrar gönder.",
   writtenNotDone: "Mesajın Mac'e yazıldı ama iş bitmedi; tekrar göndermeden önce Mac'e bak.",
   stale: 'Bu soru artık geçerli değil.',
+  /** A tap from a keyboard the hub just redrew on the same message (a toggle, `⋯` / Geri): the
+   *  question is still open, only that keyboard is gone (rich-asks D9). */
+  redrawn: 'Düğmeler yenilendi, tekrar dokun.',
   working: '⏳ İşleniyor…',
   /** The window took an answer and did not confirm in time: it may have acted, so it is never sent twice. */
   unconfirmed: '✓ Gönderildi (Mac henüz onaylamadı)',
@@ -2652,7 +2655,13 @@ export class TelegramHub implements TelegramHubApi {
     const ok = !!rec && rec.key === ab.key && rec.botId === ab.binding.botId && rec.chatId === ab.binding.chatId
       && Number(message?.message_id) === rec.messageId && (message?.edit_date === undefined || rec.hubEdited === true)
       && sha256(typeof message?.text === 'string' ? message.text : '') === rec.textHash && idx >= 0 && idx < rec.options;
-    if (!ok) { await ab.transport.answerCallbackQuery(id, LINES.stale).catch(() => {}); return; }
+    if (!ok) {
+      // The record is gone because the hub redrew this message's keyboard (his phone still showed
+      // the old one): the question is open, so never "no longer valid".
+      const redrawn = !rec && [...this.buttons.values()].some((x) => x.key === ab.key && x.hubEdited === true && x.messageId === Number(message?.message_id));
+      await ab.transport.answerCallbackQuery(id, redrawn ? LINES.redrawn : LINES.stale).catch(() => {});
+      return;
+    }
     if (rec!.singleUse) this.buttons.delete(rec!.id);
     const started = this.now();
     const work = this.handleButton(ab, rec!, idx).catch(() => LINES.stale as string | null);

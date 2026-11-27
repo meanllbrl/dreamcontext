@@ -44,6 +44,7 @@ import { loneMedia } from '../../lib/telegram/preview-media.js';
 import { REFUSAL_WHY } from '../../lib/telegram/files.js';
 import { answerMemberPick } from './member-picks.js';
 import type { PageThumber, PreviewShooter } from './page-shot.js';
+import type { PagePdfRenderer } from './page-pdf.js';
 import { caption as pictureCaption, fitsTelegram, isTall, justSent, overPhotoDimensions, pngFile, sendAlbum, sendMedia, sendPictures, sendWhole, type MediaItem, type Snapshotter } from './pictures.js';
 import { cleanOwnerText } from '../../lib/telegram/inbound.js';
 import type { NextTextCapture } from './capture.js';
@@ -81,7 +82,7 @@ interface RichAsk {
 
 type RichView = 'main' | 'more';
 /** A tap from a keyboard the message no longer shows (`⋯` / Geri swapped it): nothing is sent. */
-export const VIEW_CHANGED_LINE = 'Düğmeler yenilendi, tekrar dokun.';
+export const VIEW_CHANGED_LINE = LINES.redrawn;
 /** The rich ask's message budget: under Telegram's 4,096 with room for the hub's own marks. */
 export const RICH_BUDGET = 3800;
 
@@ -115,6 +116,8 @@ export interface RichAsksDeps {
   capture: NextTextCapture;
   /** A report page's first-screen thumbnail (`page-shot.ts` `pageThumbJpeg`); none = no thumbnail. */
   thumb?: PageThumber;
+  /** A report page printed to PDF (cards.ts `reportPdf`); none = headless Chromium. Tests pass a fake. */
+  renderPdf?: PagePdfRenderer;
 }
 
 /** The head an ask's first question carries. */
@@ -233,7 +236,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       if (!c) continue;
       if (items.length >= 10) { if (report) counts.reportMissed++; continue; }
       const t0 = Date.now();
-      const out = await cardOut({ contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
+      const out = await cardOut({ contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}), mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
       const made = Date.now() - t0;
       if (out.kind !== 'media') { await hub.reply(ab, out.line); continue; }
       // A file that just reached the chat (the same card on the stage, a retry of this ask) is
