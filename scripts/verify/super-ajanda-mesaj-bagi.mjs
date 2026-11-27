@@ -10,13 +10,14 @@
  * Run: npm run build && node scripts/verify/super-ajanda-mesaj-bagi.mjs. Output: tmp/super-ajanda-mesaj-bagi/.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { AGENDA_ROOT, handOver, openAgendaSections, openSuper } from './lib/shell-nav.mjs';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { knownFirstRead403, markAnnouncementsSeen } from './lib/measure.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-verify-super-ajanda-mesaj-bagi-${process.pid}`);
@@ -310,7 +311,8 @@ async function inOthersPile(page, groupId, ids) {
 }
 
 // ─── the flow ───────────────────────────────────────────────────────────────────────────
-const agendaCard = (page) => page.locator('[data-testid="super-container"][data-kind="agenda"]');
+// The agenda is the Super page's Today panel now (one size, no card on the stage); AGENDA_ROOT names both homes.
+const agendaCard = (page) => page.locator(AGENDA_ROOT);
 // The pad line itself (data-kind note), never the "Your message" row of the turn that noted it.
 const rowWith = (page, text) => agendaCard(page).locator('[data-testid="super-agenda-row"][data-kind="note"]').filter({ hasText: text }).first();
 const chip = (page) => centre(page).locator('[data-testid="super-thread-chip"]');
@@ -381,7 +383,10 @@ async function flow(pw, base) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
   await markAnnouncementsSeen(context, base).catch(() => {});
   const page = await context.newPage();
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[desk] ${m.text()}`); });
+  const known403 = knownFirstRead403();
+  page.on('console', (m) => { if (m.type() === 'error' && !known403.console(m.text())) errors.push(`[desk] ${m.text()}`); });
+  page.on('response', (r) => { if (!known403.response(r) && r.status() === 403) errors.push(`[403] ${r.request().method()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`); });
+
   page.on('pageerror', (e) => errors.push(`[desk] ${e}`));
   await openChat(page, base);
   ok('a chat opens', await until(page, async () => (await page.locator('.chat-cmp-input:visible').count()) > 0));
@@ -389,7 +394,7 @@ async function flow(pw, base) {
   await first.click(); await first.fill('hello'); await page.keyboard.press('Enter');
   await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
   await page.waitForTimeout(1500);
-  await page.locator('[data-testid="drawer-super-row"]:visible, [data-testid="super-handover-btn"]:visible').first().click();
+  await openSuper(page);
   ok('the super took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
   await until(page, async () => (await composer(page).count()) > 0, 20000);
   await settle(page);
@@ -406,10 +411,9 @@ async function flow(pw, base) {
   const pad = (record().pad ?? []).find((p) => p.id === id);
   const arrived = frames().find((f) => (f.blocks[0] ?? '').includes(FIRST))?.t ?? 0;
   ok('its ref was stamped over 60 s after his message arrived (the field case)', (pad?.refs?.[0]?.at ?? 0) - arrived > 60_000, JSON.stringify({ arrived, refs: pad?.refs }));
-  if (!(record().containers ?? []).some((k) => k.kind === 'agenda')) await owner(page, { agenda: 'open' });
-  ok('the agenda is a card on the stage', await until(page, async () => (await agendaCard(page).count()) === 1, 15000));
+  ok('the agenda is on screen (the Today panel)', await until(page, async () => (await agendaCard(page).count()) >= 1, 15000));
   await settle(page);
-  if ((await agendaCard(page).getAttribute('data-size')) !== 'large') await setSize(page, 'large');
+  await openAgendaSections(page);
   ok('the line is on the agenda', await until(page, async () => (await rowWith(page, LINE).count()) === 1, 15000));
 
   await pressRow(page, LINE);

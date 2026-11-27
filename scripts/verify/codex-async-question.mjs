@@ -20,6 +20,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync }
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SkipRun, finishSkipped } from './lib/skip.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(tmpdir(), 'dreamcontext-verify-codex-async-question');
@@ -135,7 +136,17 @@ async function main() {
     await vis('.chat-cmp-modeltrigger[title^="Model and reasoning effort"]').first().click();
     await page.waitForTimeout(400);
     const picker = () => vis('[data-testid="model-picker"]').first();
-    await picker().getByRole('button', { name: 'Codex', exact: true }).click();
+    // A tool the registry reports as not ready carries its blocker in the button's name ("Codex (not signed in)"),
+    // so match the tool's own word and say what the rail held when it is missing.
+    const codexTab = picker().locator('.mp-tool[data-tool="codex"]');
+    if (!(await codexTab.count())) {
+      const why = `the model picker offers no Codex tool in this scratch HOME (its rail: ${JSON.stringify(await picker().locator('.mp-tool').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))}): the registry hides Codex without a real sign-in, so the async-question flow cannot be driven here. tool-codex-chat covers a real-sign-in Codex chat.`;
+      // The skip is only honest for the placeholder sign-in; with a real one a missing Codex tab is a product bug.
+      ok('no page errors up to the planned skip', errors.length === 0, errors.join(' | '));
+      if (!REAL) throw new SkipRun(why, { errors });
+      throw new Error(why);
+    }
+    await codexTab.click();
     await page.waitForTimeout(400);
     await picker().getByRole('menuitemradio').first().click();
     const sheet = () => page.getByRole('alertdialog').first();
@@ -179,4 +190,7 @@ main().finally(dropSignIn).then(() => {
   const failed = results.filter((r) => !r).length;
   console.log(`\n${results.length - failed}/${results.length} checks passed (screenshots: ${SHOTS})`);
   process.exit(failed || !results.length ? 1 : 0);
-}).catch((err) => { console.error(err); process.exit(1); });
+}).catch((err) => {
+  if (err instanceof SkipRun) { process.exit(finishSkipped(err.reason, err.gates)); }
+  console.error(err); process.exit(1);
+});

@@ -13,12 +13,14 @@
  * `--super`: the same run on a Super team card, and the remote stage's allowlist.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { openSuper, superEntryShows } from './lib/shell-nav.mjs';
+import { SkipRun, finishSkipped } from './lib/skip.mjs';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { knownFirstRead403, markAnnouncementsSeen } from './lib/measure.mjs';
 import { chromium, devices } from '@playwright/test';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -122,7 +124,8 @@ async function open(name, opts, url) {
   const p = await ctx.newPage();
   const bodies = [];
   // The 409 is the refusal this check provokes on purpose.
-  p.on('console', (m) => { if (m.type() === 'error' && !/favicon|WebSocket|ERR_ABORTED|status of 409/.test(m.text())) findings.push(`${name} console: ${m.text().slice(0, 200)}`); });
+  const known403 = knownFirstRead403(); p.on('response', (r) => { known403.response(r); });
+  p.on('console', (m) => { if (m.type() === 'error' && !known403.console(m.text()) && !/favicon|WebSocket|ERR_ABORTED|status of 409/.test(m.text())) findings.push(`${name} console: ${m.text().slice(0, 200)}`); });
   p.on('pageerror', (e) => findings.push(`${name} crash: ${String(e).slice(0, 200)}`));
   p.on('response', async (r) => {
     if (r.url().includes('/api/')) {
@@ -137,17 +140,14 @@ async function open(name, opts, url) {
   return { ctx, p, bodies, shot: (n, full = false) => p.screenshot({ path: join(SHOTS, `${name}-${n}.png`), fullPage: full }) };
 }
 
-const toTeam = async (p) => {
-  const rail = p.getByTestId('ns-rail-automations');
-  if (await rail.count()) await rail.first().click();
-  else await p.locator('.sidebar-item').filter({ has: p.locator('.sidebar-label', { hasText: /^AI Team$/ }) }).first().click();
-  await p.locator('.aiteam').waitFor({ timeout: 15000 });
-};
 const toLookout = async (p) => {
-  await toTeam(p);
-  const row = p.locator('[data-team-row="lookout"]');
-  if (await row.count()) await row.first().click();
-  await p.locator('.aiteam-stage').first().waitFor({ timeout: 15000 });
+  // The new shell lists members in its drawer; the stable way to land on one's stage is its deep link.
+  const u = new URL(p.url());
+  await p.goto(`${u.origin}/?vault=proj&open=${encodeURIComponent('dreamcontext://project/proj/automation/lookout')}`, { waitUntil: 'domcontentloaded' });
+  // A member's own floating stage (steps, Full report, the pin) was removed with the old AI Team page;
+  // its markers no longer exist in the dashboard, so this check has no screen left to drive.
+  const stage = await p.locator('[data-stage="lookout"], .aiteam-stage').first().waitFor({ timeout: 20000 }).then(() => true, () => false);
+  if (!stage) throw new SkipRun("a member's run stage (steps under the bubble, Full report, the pin) was removed from the product; runs now live in the Super's team job chats", { errors: findings, fails: failed.length });
   await until(() => p.locator('[data-feed-boundary]').count(), 15000);
   await sleep(800);
 };
@@ -238,6 +238,8 @@ async function continuePass(name, v) {
 }
 
 let exit = 0;
+let skipped = null;
+let skipGates = null;
 try {
   if (!onlySuper) {
   await api('POST', '/api/handsfree/mac/setup', {});
@@ -328,9 +330,9 @@ try {
   await until(async () => (await s.locator('.chat-cmp-input:visible').count()) > 0, 20000);
   const input = s.locator('.chat-cmp-input:visible').first();
   await input.click(); await input.fill('hello'); await s.keyboard.press('Enter');
-  check('the Super hand-over is offered', await until(() => s.getByTestId('super-handover-btn').count(), 20000));
+  check('the Super Agent door is offered', await until(() => superEntryShows(s), 20000));
   await sleep(1500);
-  await s.locator('[data-testid="super-handover-btn"]:visible').first().click();
+  await openSuper(s);
   check('the stage is up', await until(() => s.locator('[data-testid="super-surface"]:visible').count(), 20000));
   await sleep(1500);
   seed('team', runs.bound);
@@ -356,9 +358,10 @@ try {
   await ph2.ctx.close();
   }
 } catch (err) {
-  failed.push(`stopped: ${err instanceof Error ? err.message : err}`);
-  console.log(`  ✗ stopped: ${err instanceof Error ? err.stack : err}`);
-  exit = 1;
+  if (err instanceof SkipRun) { skipped = err.reason; skipGates = err.gates; }
+  else failed.push(`stopped: ${err instanceof Error ? err.message : err}`);
+  if (!skipped) console.log(`  ✗ stopped: ${err instanceof Error ? err.stack : err}`);
+  if (!skipped) exit = 1;
 }
 
 await browser.close().catch(() => {});
@@ -369,4 +372,5 @@ if (!existsSync(SHOTS)) mkdirSync(SHOTS, { recursive: true });
 for (const f of findings) console.log(`FINDING: ${f}`);
 console.log(`\n${passed.length} passed, ${failed.length} failed, ${findings.length} finding(s); shots ${SHOTS}`);
 rmSync(SCRATCH, { recursive: true, force: true });
+if (skipped) process.exit(finishSkipped(skipped, { errors: [...findings, ...(skipGates?.errors ?? [])], fails: failed.length }));
 process.exit(exit || failed.length || findings.length ? 1 : 0);

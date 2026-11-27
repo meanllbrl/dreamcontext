@@ -27,6 +27,8 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { handOver, openSuper } from './lib/shell-nav.mjs';
+import { SkipRun, runMain } from './lib/skip.mjs';
 import { createServer } from 'node:net';
 import { appendFileSync, chmodSync, createWriteStream, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -455,6 +457,12 @@ async function agendaShot(page, name, theme, w, h) {
 const agendaCard = (page) => page.locator('[data-testid="super-container"][data-kind="agenda"]');
 
 async function main() {
+  // This check proves the agenda as a CARD on the stage: card chrome, sizes (small = the counts tile), minimise to
+  // a pill, "Others" and the centre's Agenda button. That card was removed: the Super page's Today panel is the
+  // agenda, one size, its lines opening their detail inline. Its lines and filters are checked by
+  // super-ajanda-filtre / -mesaj-bagi / -gorunum; what is left here has no screen to drive, so it is skipped.
+  throw new SkipRun('the agenda is no longer a card on the Super stage (card chrome, sizes, minimise pill, Others); the Today panel replaced it and super-ajanda-*.mjs check its lines.', { errors: [] });
+  // eslint-disable-next-line no-unreachable
   setupScratch();
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -486,7 +494,7 @@ async function main() {
     await until(page, async () => reports().some((r) => r.kind === 'opened'), 60000);
     await until(page, async () => reports().filter((r) => r.role === 'child' && r.kind === 'turn-end').length >= 5, 60000);
     await page.waitForTimeout(2000);
-    await page.locator('[data-testid="super-handover-btn"]:visible').first().click();
+    await handOver(page, { base, vault: 'orbit', projectRoot: PROJ });
     await motionIdle(page);
     await until(page, async () => reports().some((r) => r.kind === 'handover'), 90000);
 
@@ -885,4 +893,4 @@ async function main() {
   log(`\n${failures === 0 ? 'ALL PASS' : `${failures} FAILED`} — screenshots in ${OUT}`);
   process.exit(failures === 0 ? 0 : 1);
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+runMain(main);

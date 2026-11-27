@@ -441,7 +441,9 @@ try {
   const pt = [{ x: mb.x + mb.width / 2, y: mb.y + mb.height / 2, id: 1 }];
   const before = received().length;
   await cdp2.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt });
-  report.check('holding it records', await until(async () => (await vis('.chat-cmp-mic.is-recording').count()) === 1, 5000));
+  const recording = await until(async () => (await vis('.chat-cmp-mic.is-recording').count()) === 1, 5000);
+  if (!recording) console.log('DIAG mic: ' + JSON.stringify(await phone.evaluate(() => ({ mic: document.querySelector('.chat-cmp-mic')?.className, title: document.querySelector('.chat-cmp-mic')?.getAttribute('title'), toast: [...document.querySelectorAll('[role=status],[role=alert],.chat-cmp-note,.chat-cmp-voice-note')].map((e) => e.innerText.slice(0, 120)) }))), JSON.stringify(mb));
+  report.check('holding it records', recording);
   await phone.waitForTimeout(2600);
   await cdp2.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   report.check('the take went to the stood-in whisper', await until(async () => stt.length >= 1, 20000), JSON.stringify(stt));

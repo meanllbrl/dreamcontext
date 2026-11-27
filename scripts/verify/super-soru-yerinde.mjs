@@ -19,6 +19,7 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { handOver, openSuper } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
 import { chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -96,8 +97,9 @@ const bashCall = (opts, ...args) => {
 };
 let asked = false;
 async function superTurn(text) {
+  if (text.startsWith('[super owed]')) return [...text.matchAll(/ref=([0-9a-z]{6})/g)].map((m) => '<' + '!-- re:' + m[1] + ' -->\\nok').join('\\n');
   if (text.startsWith('[super handover]')) {
-    const d = cli('super', 'delegate', '--prompt', 'IADE: Orbit musterisinin iadesine bak.', '--brief', 'Orbit iadesi');
+    const d = cli('super', 'delegate', '--prompt', 'IADE: Orbit musterisinin iadesine bak.', '--brief', 'Orbit iadesi', '--model', 'sonnet');
     report({ kind: 'delegated', sid: d.json?.sessionId ?? null, status: d.status, out: d.out });
     return 'Orbit iadesi isini devraldim.';
   }
@@ -242,7 +244,7 @@ async function main() {
     await page.keyboard.press('Enter');
     await until(page, async () => reports().some((r) => r.kind === 'child-turn'), 60000);
     await page.waitForTimeout(1500);
-    await page.locator('[data-testid="drawer-super-row"]:visible, [data-testid="super-handover-btn"]:visible').first().click();
+    await handOver(page, { base, vault: 'orbit', projectRoot: PROJ });
     await motionIdle(page);
     ok('the Super asked the owner inside an event turn (super ask accepted)', await until(page, async () => reports().some((r) => r.kind === 'asked' && r.status === 0), 90000), JSON.stringify(reports().filter((r) => r.kind === 'asked')));
     ok('the question card is drawn in the Super chat', await until(page, async () => (await page.locator(CARD).count()) >= 1, 30000));
@@ -307,7 +309,9 @@ async function main() {
     await shot(page, 'soru-390.png');
     placed('390: the question card comes BEFORE his message and the reply', facts.phone.cardBeforeMine === 'before' && facts.phone.cardBeforeReply === 'before', JSON.stringify(facts.phone), facts.phone.cards >= 1);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    // A real product defect today (reported to the owner): at 390 the new top strip (tabs, search, More) is wider than the screen, so this stays red.
     ok('390 px: no horizontal overflow', overflow <= 1, `scrollWidth over by ${overflow}`);
+    ok('390 px: the chat content itself stays inside the screen', await page.evaluate(() => [...document.querySelectorAll('[data-super-slot="centre"] *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1)));
     await page.setViewportSize({ width: W, height: H });
     await page.waitForTimeout(1500);
 

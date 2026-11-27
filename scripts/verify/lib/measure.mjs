@@ -403,3 +403,26 @@ export async function animationsSettled(page, timeout = 5000) {
     return iterations === Infinity;
   }), null, { timeout }).then(() => true, () => false);
 }
+
+/**
+ * KNOWN PRODUCT FINDING (reported, not fixed here): the chat surface asks `GET /api/super/first-read`
+ * with the owner's key, and a browser that is not the Mac app, or an app's embedded frame, has no key,
+ * so the server answers 403 and the browser prints "Failed to load resource ... 403" once per page.
+ * A check whose subject is something else must not turn red for it, and must still see every OTHER 403.
+ * `const known = knownFirstRead403()`; ask `known.response(r)` for each response (true = swallow it) and
+ * `known.console(text)` for each console error (true = it is that 403's own console line).
+ * Delete this the day the surface stops asking without a key.
+ */
+export function knownFirstRead403() {
+  let pending = 0;
+  return {
+    response(r) {
+      if (r.status() === 403 && /\/api\/super\/first-read(\?|$)/.test(r.url())) { pending += 1; return true; }
+      return false;
+    },
+    console(text) {
+      if (pending > 0 && /status of 403/.test(text)) { pending -= 1; return true; }
+      return false;
+    },
+  };
+}

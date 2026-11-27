@@ -19,7 +19,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { knownFirstRead403, markAnnouncementsSeen } from './lib/measure.mjs';
+import { AGENDA_ROOT, openAgendaSections, openSuper } from './lib/shell-nav.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-verify-super-ajanda-filtre-${process.pid}`);
@@ -63,6 +64,7 @@ const ask = (input) => new Promise((resolve) => {
   awaiting = (r) => { out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'answered' }] }] } }); resolve(r); };
 });
 async function superTurn(text) {
+  if (text.startsWith('[super owed]')) return [...text.matchAll(/ref=([0-9a-z]{6})/g)].map((m) => '<' + '!-- re:' + m[1] + ' -->\\nok').join('\\n');
   if (text.startsWith('[super handover]')) { report({ kind: 'handover' }); return 'arranged'; }
   if (text.startsWith('[super answer]')) { report({ kind: 'answer', text }); return 'noted'; }
   if (text.startsWith('[super')) { report({ kind: 'event', text: text.slice(0, 400) }); return 'ok'; }
@@ -311,7 +313,7 @@ async function inOthersPile(page, groupId, ids) {
 }
 
 // ─── the flow ───────────────────────────────────────────────────────────────────────────
-const agendaCard = (page) => page.locator('[data-testid="super-container"][data-kind="agenda"]');
+const agendaCard = (page) => page.locator(AGENDA_ROOT);
 // The pad line itself (data-kind note), never the "Your message" row of the turn that noted it.
 const rowWith = (page, text) => agendaCard(page).locator('[data-testid="super-agenda-row"][data-kind="note"]').filter({ hasText: text }).first();
 const chip = (page) => centre(page).locator('[data-testid="super-thread-chip"]');
@@ -324,6 +326,8 @@ async function owner(page, body) {
   return page.evaluate(async ([b, v]) => (await fetch('/api/super/layout', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dreamcontext-Vault': v }, body: JSON.stringify(b) })).status, [body, VAULT]);
 }
 async function setSize(page, size) {
+  // The Today panel has one size (column): a build without the card's size menu has none to set.
+  if (!(await agendaCard(page).locator('[data-testid="super-card-size-btn"], [data-testid="super-card-more"]').count())) return false;
   await agendaCard(page).hover();
   await agendaCard(page).locator('[data-testid="super-card-size-btn"], [data-testid="super-card-more"]').first().click();
   const opt = page.getByTestId(`super-size-${size}`);
@@ -338,6 +342,7 @@ async function pressRow(page, text) {
   // Pressed with the focus elsewhere (a real press from the stage); the hover strip sits over the
   // row's right end, so the press lands on the words.
   await page.evaluate(() => document.activeElement?.blur?.());
+  await openAgendaSections(page);
   await rowWith(page, text).locator('.super-agenda-name').click({ position: { x: 8, y: 6 } });
   await page.waitForTimeout(700);
 }
@@ -367,7 +372,9 @@ async function flow(pw, base) {
   const videoT0 = Date.now();
   await markAnnouncementsSeen(context, base).catch(() => {});
   const page = await context.newPage();
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[desk] ${m.text()}`); });
+  const known403 = knownFirstRead403();
+  page.on('response', (r) => { known403.response(r); });
+  page.on('console', (m) => { if (m.type() === 'error' && !known403.console(m.text())) errors.push(`[desk] ${m.text()}`); });
   page.on('pageerror', (e) => errors.push(`[desk] ${e}`));
   await openChat(page, base);
   ok('a chat opens', await until(page, async () => (await page.locator('.chat-cmp-input:visible').count()) > 0));
@@ -375,7 +382,7 @@ async function flow(pw, base) {
   await first.click(); await first.fill('hello'); await page.keyboard.press('Enter');
   await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
   await page.waitForTimeout(1500);
-  await page.locator('[data-testid="drawer-super-row"]:visible, [data-testid="super-handover-btn"]:visible').first().click();
+  await openSuper(page);
   ok('the super took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
   await until(page, async () => (await composer(page).count()) > 0, 20000);
   await settle(page);
@@ -389,9 +396,10 @@ async function flow(pw, base) {
   const b = await superVerb(page, `note add now ${LINE_B}`);
   ok('line B noted in his turn', b.status === 0, b.out);
   if (!(record().containers ?? []).some((k) => k.kind === 'agenda')) await owner(page, { agenda: 'open' });
-  ok('the agenda is a card on the stage', await until(page, async () => (await agendaCard(page).count()) === 1, 15000));
+  ok('the agenda is on the stage (the Today panel)', await until(page, async () => (await agendaCard(page).count()) === 1, 15000));
   await settle(page);
-  if ((await agendaCard(page).getAttribute('data-size')) !== 'large') await setSize(page, 'large');
+  await openAgendaSections(page);
+  if ((await agendaCard(page).getAttribute('data-size')) && (await agendaCard(page).getAttribute('data-size')) !== 'large') await setSize(page, 'large');
   ok('line A is on the agenda', await until(page, async () => (await rowWith(page, LINE_A).count()) === 1, 15000));
   // The owner's own line, added with the agenda's +: no turn noted it (the empty state's line).
   // The + box is the Mac shell's (this page is a browser), so the line goes in through the same
@@ -552,8 +560,9 @@ async function flow(pw, base) {
   ok('the press filters at once', (await chip(page).count()) === 1);
   await chip(page).getByTestId('super-thread-label').hover();
   await chip(page).getByTestId('super-thread-label').click();
-  ok('the strip\'s line name opens the line\'s detail', await until(page, async () => (await page.getByTestId('super-agenda-detail-float').count()) === 1, 3000));
-  const det = page.getByTestId('super-agenda-detail-float');
+  ok('the strip\'s line name opens the line\'s detail', await until(page, async () => (await page.locator('[data-testid="super-agenda-detail-float"], [data-testid="super-agenda-detail"]').count()) >= 1, 3000));
+  // At wide sizes the detail is drawn inline (testid super-agenda-detail), narrower ones float it.
+  const det = page.locator('[data-testid="super-agenda-detail-float"], [data-testid="super-agenda-detail"]').first();
   ok('Done is in the detail', (await det.getByTestId('super-agenda-detail-done').count()) === 1);
   await page.waitForTimeout(500);
   await shot(page, 'final-1-detail.png');
@@ -689,7 +698,7 @@ async function flow(pw, base) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await page.mouse.move(5, 5);
     await page.waitForTimeout(400);
-    const rows = await rowLayout(page, '[data-testid="super-container"][data-kind="agenda"]');
+    const rows = await rowLayout(page, AGENDA_ROOT);
     const wide = rows.filter((r) => r.size !== 'small' && r.size !== 'medium');
     ok(`1440 ${scheme}: every row with chips gives the words the whole row, chips below`, wide.length > 0 && wide.every((r) => r.ratio >= 0.9 && r.metaBelow), JSON.stringify(rows));
     const box = await agendaCard(page).boundingBox();
@@ -745,7 +754,7 @@ async function flow(pw, base) {
   } else {
     note('phone: the phone agenda sheet is drawn only on the Mac phone surface; at 390 px in this harness the desktop shell narrows instead');
     // The narrow shell's agenda: its button opens it; the same rows, the same layout.
-    const openAg = page.locator('[data-testid="super-agenda-open"], [data-testid="super-agenda-pill-btn"]').filter({ visible: true });
+    const openAg = page.locator('[data-testid="super-agenda-open"], [data-testid="super-agenda-pill-btn"], button, [role="tab"]').filter({ hasText: /^\s*(Today|Agenda)\b/ }).filter({ visible: true }); // the new narrow shell: a Chat | Today switch
     ok('390: the narrow shell offers its agenda', (await openAg.count()) > 0);
     if (await openAg.count()) {
       await openAg.first().click();

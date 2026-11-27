@@ -8,7 +8,9 @@
  *
  * Run: npm run build && node scripts/verify/super-question-line.mjs. Output: tmp/super-question-line/.
  */
+import { knownFirstRead403 } from './lib/measure.mjs';
 import { spawn, spawnSync } from 'node:child_process';
+import { openSuper } from './lib/shell-nav.mjs';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -327,8 +329,11 @@ async function flow(pw, base) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
   await markAnnouncementsSeen(context, base).catch(() => {});
   const page = await context.newPage();
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[desk] ${m.text()}`); });
+  const knownFirst = knownFirstRead403();
+  page.on('console', (m) => { if (m.type() === 'error' && !knownFirst.console(m.text())) errors.push(`[desk] ${m.text()}`); });
   page.on('pageerror', (e) => errors.push(`[desk] ${e}`));
+  // A bare "403 (Forbidden)" names no request; say which one it was so a red line explains itself.
+  page.on('response', (r) => { if (!knownFirst.response(r) && r.status() === 403) errors.push(`[desk] 403 ${r.request().method()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`); });
   await openChat(page, base);
   for (const scheme of ['dark', 'light']) {
     console.log(`\n── ${scheme}`);
@@ -338,7 +343,7 @@ async function flow(pw, base) {
       await first.click(); await first.fill('hello'); await page.keyboard.press('Enter');
       await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
       await page.waitForTimeout(1500);
-      await page.locator('[data-testid="drawer-super-row"]:visible, [data-testid="super-handover-btn"]:visible').first().click();
+      await openSuper(page);
       ok('the super took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
       await until(page, async () => (await composer(page).count()) > 0, 20000);
       await settle(page);
