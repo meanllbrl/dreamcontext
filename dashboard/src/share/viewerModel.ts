@@ -7,15 +7,21 @@
  *  - 410, or 401 (the session ended with the share): closed at once and for good ("Bu paylaşım
  *    kapandı"). These two are the ONLY final answers.
  *  - the guest's own network failing (status 0): nothing; a phone that drops for a while keeps
- *    its last frame and carries on when it is back.
+ *    its last frame and carries on when it is back. A poll that got no answer in
+ *    {@link POLL_TIMEOUT_MS} (`timedOut`: a sleeping Mac's tunnel often answers nothing) is a miss.
  *  - anything else (404 `board_gone`, an edge 5xx such as Cloudflare's 530 while the owner's
  *    tunnel reconnects, a body that is not JSON): the last frame stays on the first miss; a second
  *    miss at least {@link GONE_AFTER_MS} after the first reads as gone. Gone keeps asking every
  *    {@link GONE_POLL_MS} and opens again on a good rev. Never a parse crash.
+ *
+ * A copy-backed link (tahta-uyku-kopya D17) names its `fallback` in the board answer: gone then
+ * moves the page to the copy ({@link moveTarget}) instead of waiting.
  */
 export const POLL_MS = 3_000;
 export const GONE_AFTER_MS = 5_000;
 export const GONE_POLL_MS = 15_000;
+/** A poll that has not answered by then is aborted and counts as a miss (D17). */
+export const POLL_TIMEOUT_MS = 5_000;
 
 export type ViewerPhase = 'loading' | 'open' | 'closed' | 'gone';
 
@@ -33,8 +39,9 @@ export function nextPollMs(state: ViewerState): number {
   return state.phase === 'gone' ? GONE_POLL_MS : POLL_MS;
 }
 
-/** One poll's outcome: the HTTP status (0 = the network) and the parsed body (null = not JSON). */
-export interface PollAnswer { status: number; body: unknown }
+/** One poll's outcome: the HTTP status (0 = the network) and the parsed body (null = not JSON).
+ *  `timedOut`: status 0 because the poll was aborted after {@link POLL_TIMEOUT_MS}. */
+export interface PollAnswer { status: number; body: unknown; timedOut?: boolean }
 
 export interface PollStep { state: ViewerState; refetch: boolean }
 
@@ -53,10 +60,25 @@ export function onPoll(prev: ViewerState, answer: PollAnswer, now: number): Poll
     if (prev.phase === 'gone') return { state: { phase: 'loading', rev: null, missSince: null }, refetch: true };
     return { state: { phase: prev.phase === 'loading' ? 'loading' : 'open', rev: prev.rev, missSince: null }, refetch: rev !== prev.rev };
   }
-  if (answer.status === 0 || prev.phase === 'gone') return { state: prev, refetch: false };
+  if ((answer.status === 0 && !answer.timedOut) || prev.phase === 'gone') return { state: prev, refetch: false };
   if (prev.missSince === null) return { state: { ...prev, missSince: now }, refetch: false };
   if (now - prev.missSince >= GONE_AFTER_MS) return { state: { ...prev, phase: 'gone' }, refetch: false };
   return { state: prev, refetch: false };
+}
+
+/** The board answer's `fallback` (C1-WIRE): an https address on the edge, else null. */
+export function fallbackOf(body: unknown): string | null {
+  const f = body && typeof body === 'object' ? (body as { fallback?: unknown }).fallback : null;
+  if (typeof f !== 'string') return null;
+  try {
+    const u = new URL(f);
+    return u.protocol === 'https:' && /^\/k\/[A-Za-z0-9_-]+$/.test(u.pathname) && !u.search && !u.hash ? u.href : null;
+  } catch { return null; }
+}
+
+/** Where a gone page moves (D17): the copy's door when the link has one; null keeps today's gone. */
+export function moveTarget(state: ViewerState, fallback: string | null): string | null {
+  return state.phase === 'gone' && fallback ? fallback : null;
 }
 
 /** The board arrived (its rev is now the shown one). A closed or gone viewer ignores it. */
@@ -177,3 +199,50 @@ export function initialOf(name: string): string {
   const first = [...name.trim()][0] ?? '?';
   return first.toLocaleUpperCase('tr-TR');
 }
+
+// ─── the copy (tahta-uyku-kopya D16, D17) ──────────────────────────────────────────────────
+
+/** The copy's alive poll: every 30 s, every 45 s while the tab is hidden. */
+export const ALIVE_MS = 30_000;
+export const ALIVE_HIDDEN_MS = 45_000;
+
+/** `/c/<cid>/...`: the copy's id, or null on a live page. */
+export function copyIdOf(pathname: string): string | null {
+  const m = /^\/c\/([0-9a-f]{32})\//.exec(pathname);
+  return m ? m[1] : null;
+}
+
+/** The token the copy door put in the fragment (`#t=<token>`), or null. */
+export function tokenOfHash(hash: string): string | null {
+  const m = /^#t=([A-Za-z0-9_-]{20,128})$/.exec(hash);
+  return m ? m[1] : null;
+}
+
+/** What the copy page does with an alive answer: go live (the door again), close, or stay. */
+export function onAlive(answer: PollAnswer, token: string | null): 'live' | 'closed' | 'stay' {
+  if (answer.status === 401 || answer.status === 410) return 'closed';
+  const live = answer.status === 200 && !!answer.body && typeof answer.body === 'object' && (answer.body as { live?: unknown }).live === true;
+  return live && token ? 'live' : 'stay';
+}
+
+/** "HH:MM" of a ms time in local time ("" when unreadable). */
+export function clockOf(ms: unknown): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** The copy's top-bar chip: the long one on a desktop, the short one on a phone (frame 4). */
+export function copyChip(savedAt: unknown, phone: boolean): string {
+  const at = clockOf(savedAt);
+  if (phone) return at ? `Son hâl ${at}` : 'Son hâl';
+  return at ? `Mac çevrimdışı · son hâl ${at}` : 'Mac çevrimdışı · son hâl';
+}
+
+/** The line beside the chip: the page returns to live by itself only while it holds the token. */
+export function copyNote(hasToken: boolean): string {
+  return hasToken ? 'Mac uyanınca canlıya döner' : 'Mac uyanınca linki yeniden aç';
+}
+
+/** The D16 toast a live guest sees when the Mac goes away with their change unsaved. */
+export const OFFLINE_LOST_TOAST = { lead: 'Mac çevrimdışı oldu;', rest: 'son değişikliğin kaydedilmedi.' };

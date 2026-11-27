@@ -39,7 +39,8 @@ let now: number;
 let goneCalls: number;
 
 function world(o: Parameters<typeof fakeCloudflare>[0] = {}) {
-  const cf = fakeCloudflare(o);
+  // A connected account already has its one namespace (connect made it).
+  const cf = fakeCloudflare({ namespaces: [{ id: 'ns1', title: 'dreamcontext-share' }], ...o });
   const creds: EdgeCredentials = { v: 1, token: cf.token, accountId: 'acc1', accountName: 'Mehmet test', subdomain: 'mehmet', namespaceId: 'ns1', connectedAt: T0 };
   const alive = new Set<number>([4242]);
   const edge = new EdgeCopies({
@@ -186,7 +187,7 @@ describe('timing (D6, D8; criterion 10)', () => {
     now = T0 + 61_000;
     const { file } = resolveWhiteboardPath(ctx, slug);
     writeFileSync(file, readFileSync(file, 'utf8').replace('Lansman Panosu', 'Lansman Panosu 2'));
-    for (let t = now; t <= now + 20_000; t += 5_000) { now = t; await w.edge.tick(); }
+    for (let t = now, end = now + 20_000; t <= end; t += 5_000) { now = t; await w.edge.tick(); }
     expect(JSON.parse(w.text(copyKey(cid)) as string).name).toBe('Lansman Panosu 2');
     expect(w.edge.status('sh1')).toMatchObject({ on: true, state: 'ok', savedAt: now - 5_000 });
   });
@@ -219,7 +220,7 @@ describe('timing (D6, D8; criterion 10)', () => {
     const before = w.text(copyKey(cid));
     now = T0 + 61_000;
     await changeBoardThroughOwnerRoute();
-    for (let t = now; t <= now + 40 * 60_000; t += 5_000) { now = t; await w.edge.tick(); }
+    for (let t = now, end = now + 40 * 60_000; t <= end; t += 5_000) { now = t; await w.edge.tick(); }
     expect(w.text(copyKey(cid))).toBe(before);
     expect(usageToday(home, now).writes).toBe(899);
     expect(w.edge.status('sh1')?.state).toBe('budget');
