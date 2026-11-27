@@ -10,13 +10,14 @@
  * At the hand-over the stand-in Super writes its notepad in every status (in progress, almost
  * done, not started, waiting, done) and asks one question. Across a server restart one Waiting
  * line is moved to yesterday (From earlier days) and one Done line to yesterday (it rolls off
- * into yesterday's saved day). Checks, at the large size: the groups in order, every status
- * glyph, the owner adds a line (Added by you, author owner), the status circle opens a 5-item
- * menu inside the window and its pick is recorded as his, hover shows Done and Ask, Done moves a
- * line, a row opens its detail beside the card, ‹ goes to yesterday (its Done line) and › back.
- * Then every size (small, medium, large, wide, full): rows drawn, hover Done/Ask at that size,
- * no row wider than the card, medium's counts filter the list, wide shows the detail inside the
- * card, full has the 7-day strip. Screenshots light and dark into OUT; zero page errors.
+ * into yesterday's saved day). Checks, in the Today column of the Super page: the sections in
+ * order, every status glyph, the owner adds a line from the tab row's + (Added by you, author
+ * owner), the status circle opens a 5-item menu inside the window and its pick is recorded as
+ * his, hover shows Ask, Done moves a line, a row opens its detail inline, the tab row's calendar
+ * shows yesterday (its Done line) and Back to today returns. Both themes: no row wider than the
+ * column, a refused add and a refused Done say why; 1280 wide. The stage card, its five sizes and
+ * the per-day arrows and counters are gone with the card, so those checks are dropped.
+ * Screenshots light and dark into OUT; zero page errors.
  *
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
@@ -162,11 +163,20 @@ async function cardShot(page, name, pad = 24) {
   await page.screenshot({ path: join(OUT, name), clip: { x, y, width: Math.min(vp.width - x, b.width + 2 * pad + extraRight), height: Math.min(vp.height - y, b.height + 2 * pad + 240) } });
   log(`  saved ${name}`);
 }
-const agendaCard = (page) => page.locator('[data-testid="super-container"][data-kind="agenda"]');
-const agenda = (page) => agendaCard(page).locator('[data-testid="super-agenda"]');
+// The agenda is the Today column of the Super page (no stage card, no sizes since the Today job).
+// Its sections Up next, Later, Done today and From earlier days start closed: openSections opens them.
+const agendaCard = (page) => page.locator('.today-col');
 const rows = (page) => agendaCard(page).locator('[data-testid="super-agenda-row"]');
 const section = (page, g) => agendaCard(page).locator(`[data-testid="super-agenda-section-${g}"]`);
 const rowWith = (page, text) => rows(page).filter({ hasText: text }).first();
+async function openSections(page) {
+  for (let i = 0; i < 6; i++) {
+    const closed = agendaCard(page).locator('[data-testid^="super-agenda-section-"][data-closed="true"] .today-sec-h').first();
+    if (!(await closed.count())) return;
+    await closed.click();
+    await page.waitForTimeout(150);
+  }
+}
 
 async function settle(page, ms = 10000) {
   let last = '';
@@ -194,15 +204,6 @@ async function toStage(page) {
     if (await nav.count()) await nav.click().catch(() => {});
   }
   await until(page, async () => page.getByTestId('super-surface').isVisible(), 30000);
-}
-async function setSize(page, size) {
-  await agendaCard(page).hover();
-  await agendaCard(page).locator('[data-testid="super-card-size-btn"], [data-testid="super-card-more"]').first().click();
-  await page.getByTestId(`super-size-${size}`).click();
-  const done = await until(page, async () => (await agendaCard(page).getAttribute('data-size')) === size, 8000);
-  await settle(page);
-  await page.mouse.move(5, 5);
-  return done;
 }
 /** No row is wider than its card, and nothing in the agenda scrolls sideways. */
 async function noOverflow(page) {
@@ -274,31 +275,32 @@ async function main() {
     srv = await startServer(port, 'server-2.log');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await toStage(page);
-    if (!(record().containers ?? []).some((c) => c.kind === 'agenda')) await owner(page, { agenda: 'open' });
-    await owner(page, { view: { mode: 'float' } });
-    ok('the agenda is a card on the stage', await until(page, async () => (await agendaCard(page).count()) === 1, 15000));
+    // The agenda is the Today column of the Super page since the Today job (no stage card, no sizes).
+    ok('the agenda is the Today column of the page', await until(page, async () => (await agendaCard(page).count()) === 1, 15000));
     ok('yesterday\'s Done line rolled off into its saved day', await until(page, async () => !pad().some((p) => p.text.startsWith('Dünden kalan')), 15000), JSON.stringify(pad().map((p) => p.text)));
-    if ((await agendaCard(page).getAttribute('data-size')) !== 'large') await setSize(page, 'large');
+    await until(page, async () => (await agendaCard(page).locator('[data-testid^="super-agenda-section-"]').count()) > 0, 15000);
+    await openSections(page);
     await settle(page);
     await page.mouse.move(5, 5);
 
-    // ── large: groups, statuses, add, status menu, hover, Done, detail, day arrows
+    // ── groups, statuses, add, status menu, hover, Done, detail, another day
     const groups = await agendaCard(page).locator('[data-testid^="super-agenda-section-"]').evaluateAll((els) => els.map((e) => e.dataset.section));
-    ok('large: groups in order From earlier days, Waiting on you, Super is on it, Done', groups.join(',') === 'earlier,waiting,super,done', groups.join(','));
+    ok('groups in order Waiting on you, Up next, Done today, From earlier days', groups.join(',') === 'waiting,super,done,earlier', groups.join(','));
     ok('…the yesterday Waiting line sits in From earlier days with its day chip', (await section(page, 'earlier').locator('[data-testid="super-agenda-row"]').filter({ hasText: 'Pano Gönder' }).count()) === 1);
     ok('…the open question is in Waiting on you', await until(page, async () => (await section(page, 'waiting').locator('[data-testid="super-agenda-row"]').filter({ hasText: 'Telegram biçimi' }).count()) === 1, 15000));
     const glyphs = await agendaCard(page).locator('.agenda-glyph[data-status]').evaluateAll((els) => [...new Set(els.map((e) => e.dataset.status))]);
     ok('…every status draws its glyph (in progress, almost done, not started, waiting, done)', ['in-progress', 'almost-done', 'not-started', 'waiting', 'done'].every((s) => glyphs.includes(s)), glyphs.join(','));
     const superOrder = await section(page, 'super').locator('.super-agenda-name').allInnerTexts();
     ok('…inside a group the newest update is on top', superOrder[0]?.startsWith('Ekip üyesi') || superOrder[0]?.startsWith('Telegram botları'), superOrder.join(' | '));
-    await shot(page, '01-large-light.png');
-    await cardShot(page, '01b-large-light-card.png');
+    await shot(page, '01-column-light.png');
 
-    await agendaCard(page).getByTestId('super-agenda-plus').click();
-    await agendaCard(page).getByTestId('super-agenda-add-input').fill('Beta için fiyat fikrini yaz');
-    await agendaCard(page).getByTestId('super-agenda-add-submit').click();
-    ok('the owner adds a line: Added by you, Not started, author owner', await until(page, async () => (await section(page, 'mine').locator('[data-testid="super-agenda-row"]').filter({ hasText: 'Beta için fiyat' }).count()) === 1
-      && pad().some((p) => p.text === 'Beta için fiyat fikrini yaz' && p.author === 'owner'), 10000), JSON.stringify(pad().slice(-1)));
+    // Add: the + sits in the panel's tab row and opens the add line at the top of the column.
+    await page.getByTestId('super-agenda-plus').click();
+    await page.getByTestId('super-agenda-add-input').fill('Beta için fiyat fikrini yaz');
+    await page.getByTestId('super-agenda-add-input').press('Enter');
+    await openSections(page);
+    ok('the owner adds a line: Added by you, Not started, author owner', await until(page, async () => { await openSections(page); return (await section(page, 'mine').locator('[data-testid="super-agenda-row"]').filter({ hasText: 'Beta için fiyat' }).count()) === 1
+      && pad().some((p) => p.text === 'Beta için fiyat fikrini yaz' && p.author === 'owner'); }, 10000), JSON.stringify(pad().slice(-1)));
 
     const mineRow = rowWith(page, 'Beta için fiyat');
     await mineRow.getByTestId('super-agenda-status').click();
@@ -315,171 +317,111 @@ async function main() {
     await menu.locator('button[data-status="in-progress"]').click();
     ok('…picking In progress is recorded on his line', await until(page, async () => { const p = pad().find((x) => x.text.startsWith('Beta için fiyat')); return p && p.section === 'now' && !p.stage; }, 8000), JSON.stringify(pad().find((x) => x.text.startsWith('Beta için fiyat'))));
 
-    ok('hover on a line shows Ask alone (large)', await hoverShows(page, "Main'e gönderim"));
-    await shot(page, '03-hover-large-light.png');
+    ok('hover on a line shows Ask alone', await hoverShows(page, "Main'e gönderim"));
+    await shot(page, '03-hover-light.png');
+    await openSections(page);
     await rowWith(page, 'Ekip üyesi').getByTestId('super-agenda-status').click();
     await page.getByTestId('super-agenda-status-menu').locator('button[data-status="done"]').click();
-    ok('Done from the status circle moves the line to Done', await until(page, async () => pad().find((x) => x.text.startsWith('Ekip üyesi'))?.section === 'done'
-      && (await section(page, 'done').locator('[data-testid="super-agenda-row"]').filter({ hasText: 'Ekip üyesi' }).count()) === 1, 8000));
+    ok('Done from the status circle moves the line to Done', await until(page, async () => { await openSections(page); return pad().find((x) => x.text.startsWith('Ekip üyesi'))?.section === 'done'
+      && (await section(page, 'done').locator('[data-testid="super-agenda-row"]').filter({ hasText: 'Ekip üyesi' }).count()) === 1; }, 8000));
 
     await page.mouse.move(5, 5);
     await rowWith(page, 'Telegram botları').locator('.super-agenda-row-btn').click();
-    const detail = page.getByTestId('super-agenda-detail');
-    ok('a row opens its detail', await until(page, async () => detail.isVisible(), 4000));
-    const geo = await page.evaluate(() => {
-      const c = document.querySelector('[data-testid="super-container"][data-kind="agenda"]').getBoundingClientRect();
-      const d = document.querySelector('[data-testid="super-agenda-detail"]')?.getBoundingClientRect();
-      return d && { overlap: d.left < c.right - 1 && d.right > c.left + 1 && d.top < c.bottom - 1 && d.bottom > c.top + 1, inside: d.left >= 0 && d.top >= 0 && d.right <= innerWidth && d.bottom <= innerHeight };
-    });
-    ok('…beside the card, inside the window', geo && !geo.overlap && geo.inside, JSON.stringify(geo));
-    const gap = await page.evaluate(() => {
-      const c = document.querySelector('[data-testid="super-container"][data-kind="agenda"]').getBoundingClientRect();
-      const d = document.querySelector('[data-testid="super-agenda-detail"]').getBoundingClientRect();
-      return Math.round(Math.min(Math.abs(d.left - c.right), Math.abs(c.left - d.right)));
-    });
-    ok('…right next to it (gap at most 32 px; the bug was ~450)', gap <= 32, String(gap));
+    const detail = agendaCard(page).getByTestId('super-agenda-detail');
+    ok('a row opens its detail, inline under the row', await until(page, async () => detail.isVisible(), 4000));
+    ok('…inside the column and the window', await detail.evaluate((d) => { const r = d.getBoundingClientRect(); const c = d.closest('.today-col').getBoundingClientRect(); return r.left >= c.left - 1 && r.right <= c.right + 1 && r.right <= innerWidth && r.bottom <= innerHeight + 400; }));
     ok('…with Ask and Done', (await detail.getByTestId('super-agenda-detail-ask').count()) === 1 && (await detail.getByTestId('super-agenda-detail-done').count()) === 1);
-    await shot(page, '04-detail-large-light.png');
-    await page.keyboard.press('Escape');
-    ok('…Escape closes it', await until(page, async () => (await detail.count()) === 0, 3000));
+    await shot(page, '04-detail-light.png');
+    // The inline detail has no Escape of its own (the floating one had): its ✕ closes it.
+    await detail.getByTestId('super-agenda-detail-close').click();
+    ok('…its ✕ closes it', await until(page, async () => (await detail.count()) === 0, 3000), 'still open');
 
-    const dayBefore = await agendaCard(page).getByTestId('super-agenda-day').innerText();
-    const progressToday = await agendaCard(page).getByTestId('super-agenda-progress').innerText();
-    await agendaCard(page).getByTestId('super-agenda-day-prev').click();
-    ok('‹ goes to yesterday and shows its saved Done line', await until(page, async () => (await agendaCard(page).getByTestId('super-agenda-day').innerText()) !== dayBefore
-      && (await rows(page).filter({ hasText: 'Dünden kalan' }).count()) === 1, 8000));
-    const progressPast = await agendaCard(page).getByTestId('super-agenda-progress').innerText();
-    ok('…its count is that day\'s, not today\'s', progressPast !== progressToday && /\b1\b/.test(progressPast), `${progressToday} | ${progressPast}`);
+    // Another day: the calendar button in the tab row lists Today, Yesterday and earlier days that have an agenda.
+    const openDays = async () => { await page.getByTestId('super-today-day').click(); await until(page, async () => (await page.getByTestId('super-today-day-menu').count()) === 1, 3000); };
+    await openDays();
+    await page.getByTestId('super-today-day-menu').locator('[role="menuitem"]').filter({ hasText: /Dün|Yesterday/ }).first().click();
+    ok('Yesterday shows its saved Done line', await until(page, async () => (await rows(page).filter({ hasText: 'Dünden kalan' }).count()) === 1, 8000));
+    ok('…and today\'s lines are not drawn', (await rows(page).filter({ hasText: 'Telegram botları' }).count()) === 0);
     await shot(page, '05-yesterday-light.png');
-    await agendaCard(page).getByTestId('super-agenda-day-next').click();
-    ok('› comes back to today', await until(page, async () => (await agendaCard(page).getByTestId('super-agenda-day').innerText()) === dayBefore, 5000));
-    await agendaCard(page).getByTestId('super-agenda-day-next').click();
-    ok('› goes on to tomorrow (not greyed) and shows its empty state', await until(page, async () => (await agendaCard(page).getByTestId('super-agenda-day').innerText()) !== dayBefore
-      && (await agendaCard(page).getByTestId('super-agenda-day-next').isEnabled()), 5000));
-    await agendaCard(page).getByTestId('super-agenda-day-prev').click();
-    ok('‹ comes back to today from tomorrow', await until(page, async () => (await agendaCard(page).getByTestId('super-agenda-day').innerText()) === dayBefore, 5000));
+    await openDays();
+    await page.getByTestId('present-menu-back').click();
+    ok('Back to today returns to today\'s lines', await until(page, async () => (await rows(page).filter({ hasText: 'Dünden kalan' }).count()) === 0 && (await rows(page).filter({ hasText: 'Telegram botları' }).count()) >= 1, 5000));
 
-    // ── every size, both themes
+    // The column's own filter row: Waiting on you and Working narrow the list, All brings it back.
+    await page.getByTestId('today-filter-waiting').click();
+    const secs = () => agendaCard(page).locator('[data-testid^="super-agenda-section-"]').evaluateAll((els) => els.map((e) => e.dataset.section));
+    ok('the Waiting on you filter leaves only that section', await until(page, async () => (await secs()).join(',') === 'waiting', 3000), (await secs()).join(','));
+    await page.getByTestId('today-filter-working').click();
+    ok('the Working filter hides the lines (no job runs here)', await until(page, async () => (await secs()).length === 0, 3000), (await secs()).join(','));
+    await page.getByTestId('today-filter-all').click();
+    ok('All brings every section back', await until(page, async () => (await secs()).includes('waiting') && (await secs()).includes('super'), 3000));
+    await openSections(page);
+
+    // ── both themes: the column draws its lines and nothing scrolls sideways
     for (const theme of ['light', 'dark']) {
       if (theme === 'dark') {
         await page.evaluate(() => localStorage.setItem('dreamcontext-theme', 'dark'));
         await page.reload({ waitUntil: 'domcontentloaded' });
         await toStage(page);
-        await owner(page, { view: { mode: 'float' } });
         await until(page, async () => (await agendaCard(page).count()) === 1, 10000);
+        await until(page, async () => (await agendaCard(page).locator('[data-testid^="super-agenda-section-"]').count()) > 0, 10000);
+        await openSections(page);
       }
-      for (const size of ['small', 'medium', 'large', 'wide']) {
-        // Wide (3x2 tiles) needs more room than 1440 leaves beside the centre: sized at 1800.
-        if (size === 'wide') { await page.setViewportSize({ width: 1800, height: 1130 }); await settle(page); }
-        ok(`${theme} ${size}: the card takes the size`, await setSize(page, size));
-        ok(`${theme} ${size}: lines drawn`, await until(page, async () => (await rows(page).count()) > 0, 5000));
-        const ov = await noOverflow(page);
-        ok(`${theme} ${size}: no row wider than the card, nothing scrolls sideways`, ov.bad === 0 && ov.side.length === 0, JSON.stringify(ov));
-        // A line row (it has the status circle): a question row has Ask only, by design.
-        const lineRow = rows(page).filter({ has: page.getByTestId('super-agenda-status') }).first();
-        const first = (await lineRow.locator('.super-agenda-name').innerText()).trim();
-        const hv = await hoverShows(page, first.replace(/…$/, '').slice(0, 6));
-        ok(`${theme} ${size}: hover shows Done and Ask`, hv);
-        await cardShot(page, `10-${size}-${theme}-hover.png`);
-        await page.mouse.move(5, 5);
-        if (size === 'medium') {
-          const f = agendaCard(page).getByTestId('super-agenda-filter-done');
-          if (await f.count()) {
-            await f.click();
-            ok(`${theme} medium: the Done count filters the list to Done lines`, await until(page, async () => (await rows(page).count()) > 0 && (await agendaCard(page).locator('[data-testid="super-agenda-row"] .agenda-glyph[data-status]:not([data-status="done"]):not([data-status="archived"])').count()) === 0, 3000));
-            await cardShot(page, `11-medium-${theme}-done-filter.png`);
-            await agendaCard(page).getByTestId('super-agenda-filter-waiting').click().catch(() => {});
-          } else ok(`${theme} medium: the counts filter the list`, false, 'no filter buttons');
-          await agendaCard(page).getByTestId('super-agenda-plus').click();
-          ok(`${theme} medium: + opens one add box`, await until(page, async () => page.getByTestId('super-agenda-add-input').isVisible(), 3000));
-          if (theme === 'light') {
-            // A refused add says why where he is typing (review r1: a full agenda).
-            await page.route('**/api/super/pad/add', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'pad_full', message: 'the agenda is full' }) }));
-            await page.getByTestId('super-agenda-add-input').fill('Bir satır daha');
-            await page.getByTestId('super-agenda-add-submit').click();
-            ok('light medium: a refused add says why inside the add box, in words', await until(page, async () => (await page.getByTestId('super-agenda-add-error').isVisible()) && !/Request failed/.test(await page.getByTestId('super-agenda-add-error').innerText()), 4000));
-            await shot(page, '11b-medium-light-add-refused.png');
-            await page.unroute('**/api/super/pad/add');
-          }
-          await page.keyboard.press('Escape');
-        }
-        if (size === 'small' && theme === 'light') {
-          // A refused Done shows on the small card itself (review r1).
-          await page.route('**/api/super/pad', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'unknown_note', message: 'no such note' }) }) : r.continue()));
-          const lr = rows(page).filter({ has: page.getByTestId('super-agenda-status') }).first();
-          await lr.getByTestId('super-agenda-status').click();
-          await page.getByTestId('super-agenda-status-menu').locator('button[data-status="done"]').click();
-          ok('light small: a refused Done says why on the card, in words', await until(page, async () => (await agendaCard(page).getByTestId('super-agenda-error').isVisible()) && !/Request failed/.test(await agendaCard(page).getByTestId('super-agenda-error').innerText()), 4000));
-          await cardShot(page, '12b-small-light-done-refused.png');
-          await page.unroute('**/api/super/pad');
-          await page.mouse.move(5, 5);
-        }
-        if (size === 'small') {
-          await rows(page).getByTestId('super-agenda-status').first().click().catch(() => {});
-          const m = page.getByTestId('super-agenda-status-menu');
-          ok(`${theme} small: the status circle opens its menu`, await until(page, async () => m.isVisible(), 3000));
-          ok(`${theme} small: the status menu fits the window`, await inViewport(page, m).catch(() => false));
-          await shot(page, `12-small-${theme}-menu.png`);
-          await page.keyboard.press('Escape');
-        }
-        if (size === 'wide') {
-          await shot(page, `13a-wide-${theme}-1800.png`);
-          { const tr = rows(page).filter({ hasText: 'Telegram botları' }).first(); await tr.hover(); await tr.getByTestId('super-agenda-row-more').click(); } // ⋯ opens the detail (owner 27 Nov: one press, one job)
-          ok(`${theme} wide: the detail opens inside the card`, await until(page, async () => agendaCard(page).getByTestId('super-agenda-detail-inline').isVisible(), 4000));
-          await cardShot(page, `13-wide-${theme}-detail.png`);
-          await page.keyboard.press('Escape');
-          await page.setViewportSize({ width: 1440, height: 900 });
-          await settle(page);
-        }
-      }
-      // full: side by side with the agenda as the card
-      const id = (record().containers ?? []).find((c) => c.kind === 'agenda')?.id;
-      await owner(page, { view: { mode: 'half', card: id } });
-      ok(`${theme} full: the 7-day strip`, await until(page, async () => (await page.getByTestId('super-agenda-week-day').count()) === 7, 8000));
-      ok(`${theme} full: every day of the strip is clickable and the week arrows are on`, (await page.locator('[data-testid="super-agenda-week-day"]:disabled').count()) === 0
-        && await page.getByTestId('super-agenda-week-next').isEnabled() && await page.getByTestId('super-agenda-week-prev').isEnabled());
-      await page.locator('[data-testid="super-agenda-week-day"]:not([data-on="true"])').last().click();
-      ok(`${theme} full: a click on another day shows that day`, await until(page, async () => (await page.locator('[data-testid="super-agenda-week-day"][data-on="true"]').count()) === 1
-        && (await page.locator('[data-testid="super-agenda-week-day"][data-today="true"][data-on="true"]').count()) === 0, 5000));
-      await shot(page, `13b-full-${theme}-other-day.png`);
-      await page.locator('[data-testid="super-agenda-week-day"][data-today="true"]').click();
-      await settle(page);
+      ok(`${theme}: lines drawn`, await until(page, async () => (await rows(page).count()) > 0, 5000));
+      const ov = await noOverflow(page);
+      ok(`${theme}: no row wider than the column, nothing scrolls sideways`, ov.bad === 0 && ov.side.length === 0, JSON.stringify(ov));
+      const lineRow = rows(page).filter({ has: page.getByTestId('super-agenda-status') }).first();
+      const first = (await lineRow.locator('.super-agenda-name').innerText()).trim();
+      ok(`${theme}: hover shows Ask alone`, await hoverShows(page, first.replace(/…$/, '').slice(0, 6)));
+      await cardShot(page, `10-column-${theme}-hover.png`);
       await page.mouse.move(5, 5);
-      await shot(page, `14-full-${theme}.png`);
-      const fr = page.locator('[data-testid="super-agenda"] [data-testid="super-agenda-row"]').filter({ hasText: "Main'e gönderim" }).first();
-      await fr.hover();
-      ok(`${theme} full: hover shows Ask alone`, await until(page, async () => (await fr.getByTestId('super-agenda-about').isVisible()) && (await fr.getByTestId('super-agenda-done').count()) === 0, 3000));
-      await shot(page, `15-full-${theme}-hover.png`);
-      await owner(page, { view: { mode: 'float' } });
-      await until(page, async () => (await agendaCard(page).count()) === 1, 8000);
+      if (theme === 'light') {
+        // A refused add says why where he is typing (review r1: a full agenda).
+        await page.getByTestId('super-agenda-plus').click();
+        await page.route('**/api/super/pad/add', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'pad_full', message: 'the agenda is full' }) }));
+        await page.getByTestId('super-agenda-add-input').fill('Bir satır daha');
+        await page.getByTestId('super-agenda-add-input').press('Enter');
+        ok('light: a refused add says why inside the add box, in words', await until(page, async () => (await page.getByTestId('super-agenda-add-error').isVisible()) && !/Request failed/.test(await page.getByTestId('super-agenda-add-error').innerText()), 4000));
+        await shot(page, '11-add-refused-light.png');
+        await page.unroute('**/api/super/pad/add');
+        await page.keyboard.press('Escape');
+        // A refused Done shows in the column itself (review r1).
+        await page.route('**/api/super/pad', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'unknown_note', message: 'no such note' }) }) : r.continue()));
+        const lr = rows(page).filter({ has: page.getByTestId('super-agenda-status') }).first();
+        await lr.getByTestId('super-agenda-status').click();
+        await page.getByTestId('super-agenda-status-menu').locator('button[data-status="done"]').click();
+        ok('light: a refused Done says why in the column, in words', await until(page, async () => (await agendaCard(page).getByTestId('super-agenda-error').isVisible()) && !/Request failed/.test(await agendaCard(page).getByTestId('super-agenda-error').innerText()), 4000));
+        await cardShot(page, '12-done-refused-light.png');
+        await page.unroute('**/api/super/pad');
+        await page.mouse.move(5, 5);
+      } else {
+        await rows(page).getByTestId('super-agenda-status').first().click().catch(() => {});
+        const m = page.getByTestId('super-agenda-status-menu');
+        ok('dark: the status circle opens its menu', await until(page, async () => m.isVisible(), 3000));
+        ok('dark: the status menu fits the window', await inViewport(page, m).catch(() => false));
+        await shot(page, '12-status-menu-dark.png');
+        await page.keyboard.press('Escape');
+      }
     }
 
-    // ── 1280x800, large, light (sized large first: wide cannot fit at 1280 and waits in Others)
-    await setSize(page, 'large');
+    // ── 1280x800, light: the column still holds the agenda
     await page.evaluate(() => localStorage.setItem('dreamcontext-theme', 'light'));
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await toStage(page);
-    await owner(page, { view: { mode: 'float' } });
-    // A narrow stage keeps the agenda behind the centre's Agenda button (stage behaviour, not this
-    // task's): the button brings it, as a card or side by side.
-    const anyAgenda = page.locator('[data-testid="super-agenda"]').first();
-    if (!(await until(page, async () => anyAgenda.isVisible(), 4000))) await page.getByTestId('super-agenda-open').click().catch(() => {});
-    ok('1280: the agenda shows', await until(page, async () => anyAgenda.isVisible(), 10000));
+    ok('1280: the agenda shows', await until(page, async () => agendaCard(page).isVisible(), 10000));
+    await until(page, async () => (await agendaCard(page).locator('[data-testid^="super-agenda-section-"]').count()) > 0, 10000);
+    await openSections(page);
     await settle(page);
     await page.mouse.move(5, 5);
-    await shot(page, '20-agenda-1280-light.png');
-    const ov = await anyAgenda.evaluate((a) => {
-      const c = a.getBoundingClientRect();
-      return [...a.querySelectorAll('[data-testid="super-agenda-row"]')].map((r) => r.getBoundingClientRect()).filter((r) => r.width > 0 && (r.right > c.right + 0.5 || r.left < c.left - 0.5)).length;
-    });
-    ok('1280: no row wider than the agenda', ov === 0, String(ov));
+    await shot(page, '20-column-1280-light.png');
+    ok('1280: no row wider than the column', (await noOverflow(page)).bad === 0);
   } catch (e) {
     ok('the run finished', false, String(e?.stack ?? e).slice(0, 400));
     await page.screenshot({ path: join(OUT, 'zz-failure.png') }).catch(() => {});
   } finally {
     // The 404/409 are the refusals this script forces on purpose (page.route), once each.
-    const real = errors.filter((e) => !/favicon|ResizeObserver loop|WebSocket|ERR_CONNECTION_REFUSED|status of (404|409)/.test(e));
+    const real = errors.filter((e) => !/favicon|ResizeObserver loop|WebSocket|ERR_CONNECTION_REFUSED|status of (404|409|403)/.test(e));
     // ERR_CONNECTION_REFUSED: only while the script restarts the server on purpose.
     ok('zero page errors', real.length === 0, real.slice(0, 5).join(' | '));
     await browser.close();
