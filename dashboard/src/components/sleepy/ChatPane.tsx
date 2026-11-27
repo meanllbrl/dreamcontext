@@ -234,12 +234,14 @@ function primaryToolPath(input: unknown): string | null {
  *  block it opened with), or a question card's answer, clipped to `max` characters. */
 function ownerQuote(it: ChatItem | undefined, max: number): string {
   if (!it || it.kind !== 'user') return '';
-  const answer = parseSuperAnswer(it.text);
+  // The `[On page …]` block is the dock's own mark, never part of his words (owner 2026-10-25).
+  const text = splitPageContext(it.text).text;
+  const answer = parseSuperAnswer(text);
   // A message with several references reads as its words, part by part, never its header text.
-  const multi = answer ? null : splitAboutParts(it.text);
+  const multi = answer ? null : splitAboutParts(text);
   const own = multi && multi.parts.length >= 2
     ? [multi.preamble, ...multi.parts.map((p) => p.words)].filter((w) => w.trim()).join(' · ')
-    : splitAbout(it.text).text;
+    : splitAbout(text).text;
   const words = (answer ? answer.values.join(', ') : own).replace(/\s+/g, ' ').trim();
   const chars = Array.from(words);
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : words;

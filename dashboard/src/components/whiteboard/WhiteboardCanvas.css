@@ -296,8 +296,10 @@
 }
 
 /* Excalidraw's help button is not drawn on the board page (its bottom-centre field sits there
-   instead, 2026-11-11); the `?` shortcut still opens the help. */
-.wb-canvas-wrap .help-icon {
+   instead, 2026-11-11); the `?` shortcut still opens the help. Written with `.excalidraw` in it:
+   Excalidraw's own `.excalidraw .help-icon {display:flex}` ties on specificity, so whichever
+   stylesheet loads last would win; this one must beat it by selector, not by load order. */
+.wb-canvas-wrap .excalidraw .help-icon {
   display: none;
 }
 

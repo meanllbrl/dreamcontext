@@ -74,21 +74,27 @@ export const TAB_MORE: readonly Page[] = ['roadmap', 'hypotheses', 'brain', ...M
 /** The tabs that move into More at a narrow window (≤900, a fixed breakpoint). */
 export const TAB_NARROW_TO_MORE: readonly Page[] = ['lab', 'apps'];
 
+/** The tabs that ALSO move into More at a phone-width window (≤480): five text tabs and More are
+ *  about 260 px, wider than a 390 px bar once the project's mark and the right-hand tools are in
+ *  it, so the bar keeps Chat and Tasks and everything else sits one tap away in More. */
+export const TAB_PHONE_TO_MORE: readonly Page[] = ['whiteboards', 'knowledge'];
+
 /** The bar's tabs and More's rows at this width. Every page is reachable exactly once. */
-export function tabsModel(narrow: boolean): { tabs: ('chat' | Page)[]; more: Page[] } {
+export function tabsModel(narrow: boolean, phone = false): { tabs: ('chat' | Page)[]; more: Page[] } {
   if (!narrow) return { tabs: [...TAB_PAGES], more: [...TAB_MORE] };
-  const moved = new Set<string>(TAB_NARROW_TO_MORE);
+  const leaving = phone ? [...TAB_NARROW_TO_MORE, ...TAB_PHONE_TO_MORE] : TAB_NARROW_TO_MORE;
+  const moved = new Set<string>(leaving);
   return {
     tabs: TAB_PAGES.filter((p) => !moved.has(p)),
-    more: [...TAB_NARROW_TO_MORE, ...TAB_MORE],
+    more: [...TAB_PAGES.filter((p): p is Page => p !== 'chat' && moved.has(p)), ...TAB_MORE],
   };
 }
 
 /** The tab lit for what the project shows: Chat while its chat is open, More when the page sits in
  *  More, else the page's own tab. */
-export function litTab(page: Page, chatOpen: boolean, narrow: boolean): TabEntry {
+export function litTab(page: Page, chatOpen: boolean, narrow: boolean, phone = false): TabEntry {
   if (chatOpen) return 'chat';
-  const { tabs } = tabsModel(narrow);
+  const { tabs } = tabsModel(narrow, phone);
   return (tabs as string[]).includes(page) ? page : 'more';
 }
 
