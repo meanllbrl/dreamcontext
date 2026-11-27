@@ -79,6 +79,8 @@ export interface PageOptions {
     /** The shown tab is a presentation: its bar above, and with 2+ pictures its strip below. */
     present?: { count: number };
   };
+  /** The widths he dragged the panel to (C15), per what it shows: Today, or a card. */
+  panelWant?: { today?: number; card?: number };
 }
 
 /** The cards the view puts in the panel, in its order (only cards still on the record). */
@@ -97,8 +99,26 @@ export function openCard(ids: readonly string[], opts: PageOptions): string | nu
   return ids[0] ?? null;
 }
 
-/** The panel's width beside the chat: Today's column, or the wider card panel. */
-export function panelWidth(width: number, showsCard: boolean): number {
+/** The narrowest panel he can drag to (C15, D17): 300, or less when the window cannot hold both. */
+export const PANEL_FLOOR = 300;
+
+/** The bounds of a dragged panel width: the chat keeps CHAT_MIN, the panel PANEL_FLOOR unless the
+ *  window is too narrow for both, where the chat's bound wins. */
+export function panelBounds(width: number): { min: number; max: number } {
+  const max = Math.max(0, Math.round(width) - PAGE.CHAT_MIN);
+  return { min: Math.min(PANEL_FLOOR, max), max };
+}
+
+/**
+ * The panel's width beside the chat: Today's column, or the wider card panel. `wanted` is the
+ * width he dragged it to (C15): clamped to panelBounds, never trusted beyond them; an invalid one
+ * (NaN, zero, negative) is ignored and the default stands.
+ */
+export function panelWidth(width: number, showsCard: boolean, wanted?: number): number {
+  if (wanted !== undefined && Number.isFinite(wanted) && wanted > 0) {
+    const { min, max } = panelBounds(width);
+    return Math.max(min, Math.min(Math.round(wanted), max));
+  }
   if (!showsCard) return width < PAGE.TIGHT_PX ? PAGE.TODAY_TIGHT : PAGE.TODAY;
   const want = Math.round((width * PAGE.PANEL_SHARE) / 4) * 4;
   return Math.max(PAGE.PANEL_MIN, Math.min(want, width - PAGE.CHAT_MIN));
@@ -128,14 +148,16 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
     panelX = 0;
     panelW = side === 'panel' ? W : 0;
   } else {
-    panelW = panelWidth(W, open !== null);
+    panelW = panelWidth(W, open !== null, open !== null ? opts.panelWant?.card : opts.panelWant?.today);
     chatW = W - panelW;
     panelX = chatW;
   }
   const present = model?.present && open !== null ? model.present : undefined;
   // The phone's presentation is a full page: no switch and no tab row over it, one ✕ in its bar.
   const full = oneColumn && side === 'panel' && !!present;
-  const tabsOn = ids.length > 0 && !full;
+  // The tab row shows wherever the panel side shows (D2): it carries Today's actions, so even the
+  // one-column form with only Today has it. Only the phone's full page goes without.
+  const tabsOn = !full;
   const top = oneColumn && !full ? PAGE.SWITCH : 0;
   const bodyY = top + (tabsOn ? PAGE.TABS : 0);
   let body: Rect = { x: panelX, y: bodyY, width: panelW, height: Math.max(0, H - bodyY) };
@@ -143,10 +165,13 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
   let thumbs: Rect | undefined;
   const shown: Rect[] = [];
   if (present && panelW > 0) {
-    bar = { x: panelX, y: bodyY, width: panelW, height: PAGE.BAR };
+    // The bar (counter, ← →, Tek / Yan yana) only says something with 2+ pictures; the phone's
+    // full page keeps it for its ✕ (D15). One picture's only header is its tab.
+    const barOn = present.count >= 2 || full;
+    if (barOn) bar = { x: panelX, y: bodyY, width: panelW, height: PAGE.BAR };
     const stripH = present.count >= 2 ? (oneColumn ? PAGE.THUMBS_PHONE : PAGE.THUMBS) : 0;
     if (stripH) thumbs = { x: panelX, y: H - stripH, width: panelW, height: stripH };
-    const y = bodyY + PAGE.BAR;
+    const y = bodyY + (barOn ? PAGE.BAR : PAGE.PAD);
     body = { x: panelX + PAGE.PAD, y, width: Math.max(0, panelW - 2 * PAGE.PAD), height: Math.max(0, H - stripH - y - PAGE.PAD) };
     if (shows.length >= 2) {
       const w = Math.max(0, Math.floor((body.width - PAGE.PAD) / 2));
@@ -172,6 +197,8 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
       shape: it.shape,
       owner: false,
       z: i + 1,
+      // A card the panel shows has one header: its tab (C13, D15).
+      ...(where === 'present' ? { chrome: 'panel' as const } : {}),
     };
   });
   const centre: Rect = { x: 0, y: top, width: chatW, height: Math.max(0, H - top) };

@@ -27,6 +27,7 @@ import { searchDays, searchSources } from './agendaSearch';
 import { AgendaFind } from './AgendaFind';
 import type { AgendaDay } from './superApi';
 import { MemberDoneRow, MemberMark, TodayJobs, WorkRow, type TodayJob, type TodayMember } from './TodayJobs';
+import type { TodayCtl } from './TodayTabActions';
 import './SuperAgenda.css';
 import './TodayColumn.css';
 
@@ -105,9 +106,12 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  * Nothing polls: the record is pushed; a day's archived Done lines come from `loadDay` (today's
  * merge on open, on a day change and after a pad change).
  */
-export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, head, filter: filterOn = true, done: doneOn = true, afterWork, emptyHint, only }: {
+export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOn = true, done: doneOn = true, afterWork, emptyHint, only }: {
   /** The record (the stage), or the phone's digest of it (PhoneAgenda): only these read. */
   state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later' | 'containers' | 'team'>> & { teamToday?: readonly TeamTodayRow[]; children?: Readonly<Record<string, SuperChild>> };
+  /** The Today column's day, search and add line, driven from the panel's tab row (C12).
+   *  Absent: the agenda keeps its own (the stage card sizes, the phone). */
+  ctl?: TodayCtl;
   /** Later (task bekleyen-sonra): put a Waiting row off until `until`, or bring it back (`null`).
    *  Main's own page only: absent = no Later button anywhere (the phone, a member's page). */
   onLater?: (key: string, until: number | null) => Promise<void>;
@@ -227,7 +231,11 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   const today = localDay(now);
 
   // The day shown. It follows today across midnight unless he browsed away.
-  const [picked, setPicked] = useState<string | null>(null);
+  // In the Today column the panel's tab row drives the day, the search and the add line (`ctl`,
+  // C12); everywhere else the agenda keeps its own state.
+  const [pickedOwn, setPickedOwn] = useState<string | null>(null);
+  const picked = ctl ? ctl.picked : pickedOwn;
+  const setPicked = ctl ? ctl.onPick : setPickedOwn;
   const day = picked && picked !== today ? picked : today;
   // A browsed day that has become today stops being browsed, so the card follows today again.
   useEffect(() => { if (picked === today) setPicked(null); }, [picked, today]);
@@ -247,8 +255,12 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
 
   // The search (owner 17 Nov): a magnifier opens a field on the header row; it reads the lines of
   // EVERY day, so on open the days that have a file are loaded once (the cache is `dayData`).
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState('');
+  const [searchOwn, setSearchOwn] = useState(false);
+  const [queryOwn, setQueryOwn] = useState('');
+  const searchOpen = ctl ? ctl.searchOpen : searchOwn;
+  const setSearchOpen = ctl ? ctl.onSearch : setSearchOwn;
+  const query = ctl ? ctl.query : queryOwn;
+  const setQuery = ctl ? ctl.onQuery : setQueryOwn;
   // Typing stays light: the list follows the field a moment later, never blocking a keystroke.
   const deferredQuery = useDeferredValue(query);
   const markQ = searchOpen && deferredQuery.trim() ? deferredQuery : undefined;
@@ -323,7 +335,15 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     return () => projectBus.removeEventListener(OPEN_ROW_DETAIL, on);
   }, [readOnly, projectBus]);
   const [menu, setMenu] = useState<{ key: string; anchor: HTMLElement } | null>(null);
-  // Picking Done in the Today column offers Undo in place (Reminders, Gmail).
+  // A day picked from the tab row clears the selection and the menu, as the agenda's own arrows do.
+  const shownDay = useRef(day);
+  useEffect(() => {
+    if (shownDay.current === day) return;
+    shownDay.current = day;
+    setSelected(null);
+    setMenu(null);
+  }, [day]);
+  // The Today column ticks a line Done with one click and offers Undo in place (Reminders, Gmail).
   const [colFilter, setColFilter] = useState<'all' | 'waiting' | 'working'>('all');
   const [colClosed, setColClosed] = useState<Record<string, boolean>>({});
   const [undo, setUndo] = useState<{ kind: 'done'; id: string; prev: PadStatus; text: string } | { kind: 'later'; key: string; text: string } | null>(null);
@@ -917,7 +937,9 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   if (size === 'column') {
     // The Super page's Today column (Yön 2, round 4 frames): a segmented filter, then flat
     // sections by who acts next, each a disclosure (Slack sections); the running jobs are the
-    // Working section; Up next and Done today start closed; "Add to agenda" is the last row.
+    // Working section; Up next and Done today start closed. No head row (owner 27 Nov): the panel's
+    // tab row carries search, the day and "+", whose line opens at the top of the list (`ctl`).
+    const canAddHere = !!onPadAdd && !readOnly && day === today;
     // One row per piece of work (owner 25 Nov, option A): a line that names a running job is the
     // title and the job's agents sit under it, in the section of its most urgent state.
     // One row per job (field 2026-11-26): a job waiting on him is drawn once, by its line when a
@@ -986,11 +1008,11 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     const empty = !browsing && TODAY_GROUPS.every((g) => groups[g].length === 0) && counts.working === 0 && counts.waiting === 0 && laterRows.length === 0;
     return (
       <div className="super-agenda today-col" {...common}>
-        {head ?? (
-          <div className="today-head" data-find={findOn}>
-            <h2 className="today-title">{day === today ? tr(t, 'super.today.title', 'Today') : fmtDay(day)}</h2>
-            {find}
-            {loadDay && <AgendaDayNav day={day} onDay={onDay} locale={locale} long={false} />}
+        {head}
+        {ctl?.adding && canAddHere && !browsing && (
+          <div className="today-addline" data-testid="today-addline">
+            <AgendaAddForm onAdd={onPadAdd!} explain={explain} onStart={() => setError(null)} onClose={() => ctl.onAdding(false)} />
+            <p className="today-addline-hint">{tr(t, 'super.today.addHint', 'Enter adds · Esc closes')}</p>
           </div>
         )}
         {filterOn && !browsing && (
@@ -1020,7 +1042,6 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
               {extra}
             </>
           )}
-          {onPadAdd && !readOnly && day === today && !browsing && <AgendaFab row onAdd={onPadAdd} explain={explain} onStart={() => setError(null)} />}
         </div>
         {overlays}
       </div>
@@ -1179,13 +1200,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
 const VIEW_KEY = 'dc-super-agenda-view';
 const VIEW_EVENT = 'dc-super-agenda-view';
 
-/** The floating + and the small box it opens (one box, no picker: a line he adds is his). Enter
- *  adds, Escape or leaving the box cancels. Read-only while its request runs, so a double Enter
- *  writes one line and the box keeps its focus. Its own component, so a pushed record never wipes
- *  what he is typing. */
-function AgendaFab({ onAdd, explain, onStart, row = false }: {
-  /** The Today column's last row ("Add to agenda", Reminders' New Reminder) instead of the round +. */
-  row?: boolean;
+/** The floating + and the small box it opens (one box, no picker: a line he adds is his). */
+function AgendaFab({ onAdd, explain, onStart }: {
   onAdd: (text: string) => Promise<void>;
   /** A refusal's words; the box shows them over itself, where he is typing. */
   explain: (e: unknown) => string;
@@ -1193,59 +1209,70 @@ function AgendaFab({ onAdd, explain, onStart, row = false }: {
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const label = t('super.agenda.addTitle');
+  return (
+    <div className="agenda-fab" data-open={open ? 'true' : undefined}>
+      {open ? (
+        <AgendaAddForm onAdd={onAdd} explain={explain} onStart={onStart} closeOnBlur
+          onClose={(focusBack) => { setOpen(false); if (focusBack) requestAnimationFrame(() => btnRef.current?.focus()); }} />
+      ) : (
+        <button ref={btnRef} type="button" className="agenda-fab-btn" data-testid="super-agenda-plus" aria-label={label} title={label} onClick={() => setOpen(true)}>
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden><path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The add box (the floating + 's, and the Today column's line at the top). Enter adds, Escape
+ *  cancels. Read-only while its request runs, so a double Enter writes one line and the box keeps
+ *  its focus. Its own component, so a pushed record never wipes what he is typing. */
+function AgendaAddForm({ onAdd, explain, onStart, onClose, closeOnBlur = false }: {
+  onAdd: (text: string) => Promise<void>;
+  explain: (e: unknown) => string;
+  onStart?: () => void;
+  /** Closed: by Esc or an add (focus goes back to the + that opened it), or by leaving the box. */
+  onClose: (focusBack: boolean) => void;
+  /** The floating box closes when he leaves it; the column's line stays until Esc or its +. */
+  closeOnBlur?: boolean;
+}) {
+  const { t } = useI18n();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState('');
-  const btnRef = useRef<HTMLButtonElement | null>(null);
-  const close = (focusBack: boolean) => {
-    setOpen(false); setText(''); setRefused('');
-    if (focusBack) requestAnimationFrame(() => btnRef.current?.focus());
-  };
   const submit = async () => {
     const line = text.trim();
     if (!line || busy) return;
     setBusy(true);
     setRefused('');
     onStart?.();
-    try { await onAdd(line); close(true); } catch (e) { setRefused(explain(e)); } finally { setBusy(false); }
+    try { await onAdd(line); setText(''); onClose(true); } catch (e) { setRefused(explain(e)); } finally { setBusy(false); }
   };
   const label = t('super.agenda.addTitle');
   return (
-    <div className={row ? 'agenda-fab today-add' : 'agenda-fab'} data-open={open ? 'true' : undefined}>
-      {open ? (
-        <form
-          className="agenda-fab-form"
-          data-testid="super-agenda-add"
-          onSubmit={(e) => { e.preventDefault(); void submit(); }}
-          onBlur={(e) => { if (!busy && !e.currentTarget.contains(e.relatedTarget as Node | null)) close(false); }}
-        >
-          {refused && <p className="agenda-error agenda-add-error" role="alert" data-testid="super-agenda-add-error">{refused}</p>}
-          <input
-            className="agenda-fab-input"
-            data-testid="super-agenda-add-input"
-            value={text}
-            maxLength={160}
-            autoFocus
-            readOnly={busy}
-            placeholder={t('super.agenda.addPlaceholder')}
-            aria-label={label}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); } }}
-          />
-          <button type="submit" className="agenda-fab-go" data-testid="super-agenda-add-submit" aria-label={t('super.agenda.add')} title={t('super.agenda.add')} disabled={busy || !text.trim()}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
-          </button>
-        </form>
-      ) : (
-        row ? (
-          <button ref={btnRef} type="button" className="today-add-btn" data-testid="super-agenda-plus" onClick={() => setOpen(true)}>
-            <span className="today-add-circle" aria-hidden />
-            <span>{tr(t, 'super.today.add', 'Add to agenda')}</span>
-          </button>
-        ) : <button ref={btnRef} type="button" className="agenda-fab-btn" data-testid="super-agenda-plus" aria-label={label} title={label} onClick={() => setOpen(true)}>
-          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden><path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
-        </button>
-      )}
-    </div>
+    <form
+      className="agenda-fab-form"
+      data-testid="super-agenda-add"
+      onSubmit={(e) => { e.preventDefault(); void submit(); }}
+      onBlur={closeOnBlur ? (e) => { if (!busy && !e.currentTarget.contains(e.relatedTarget as Node | null)) onClose(false); } : undefined}
+    >
+      {refused && <p className="agenda-error agenda-add-error" role="alert" data-testid="super-agenda-add-error">{refused}</p>}
+      <input
+        className="agenda-fab-input"
+        data-testid="super-agenda-add-input"
+        value={text}
+        maxLength={160}
+        autoFocus
+        readOnly={busy}
+        placeholder={t('super.agenda.addPlaceholder')}
+        aria-label={label}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(true); } }}
+      />
+      <button type="submit" className="agenda-fab-go" data-testid="super-agenda-add-submit" aria-label={t('super.agenda.add')} title={t('super.agenda.add')} disabled={busy || !text.trim()}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
+      </button>
+    </form>
   );
 }

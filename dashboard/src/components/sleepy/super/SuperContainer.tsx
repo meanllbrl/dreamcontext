@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { TeamTile, teamRingKind, teamStatusOf, type TeamCard } from './TeamTile';
 import { OpenStageButton, TeamHeadTitle } from './TeamHelpers';
 import { useI18n } from '../../../context/I18nContext';
@@ -7,6 +7,8 @@ import { pageFitKey, setPageFit } from '../../../lib/pageFit';
 import { CONTAINER_SIZES, SIZE_UNITS, type ContainerSize, type MemberCardRef, type SuperChild, type SuperContainer as Container } from '../../../lib/superTypes';
 import type { WidgetSize } from '../../../lib/whiteboardWidgets';
 import { BoardEmbed, BoardFullscreen } from '../chat/BoardEmbed';
+import type { WhiteboardCanvasApi } from '../../whiteboard/WhiteboardCanvas';
+import { whiteboardSlugOf } from '../../../lib/boardFit';
 import { DocumentReader } from '../../appLink/DocumentReader';
 import { KnowledgeWidget } from '../../whiteboard/widgets/KnowledgeWidget';
 import { TaskWidget } from '../../whiteboard/widgets/TaskWidget';
@@ -226,6 +228,11 @@ export interface SuperContainerProps extends SuperCardActions {
   onSelectThumb?: (id: string) => void;
   /** A remote stage's child chat (no live session here): its status comes from the row. */
   remoteChild?: RemoteRow | null;
+  /** Hosted in the page's panel (plan.chrome 'panel'): its full screen, or null when it has none
+   *  (yet), for the tab row's button (C13). Called on every render; the host keeps the latest. */
+  onPanelFull?: (id: string, full: (() => void) | null) => void;
+  /** A whiteboard edited in the panel went from disk: its tab closes saying `text` (D16). */
+  onBoardRemoved?: (id: string, text: string) => void;
 }
 
 /**
@@ -275,6 +282,19 @@ export function SuperContainer(props: SuperContainerProps) {
   const [allowedHref, setAllowedHref] = useState<string | null>(null);
   const full = fullscreenOf(c, props.title, allowedHref);
   const openFull = full ? () => (full.kind === 'video' ? videoFullscreen() : props.onFullscreen(c.id, full)) : undefined;
+  // In the page's panel the tab is the card's only header (C13): no lights, no actions, no head;
+  // its full screen goes to the tab row.
+  const panel = plan.chrome === 'panel' && !props.parked;
+  const panelFullRef = useRef(props.onPanelFull);
+  panelFullRef.current = props.onPanelFull;
+  const hasFull = !!openFull;
+  const openFullRef = useRef(openFull);
+  openFullRef.current = openFull;
+  useEffect(() => {
+    if (!panel) return undefined;
+    panelFullRef.current?.(c.id, hasFull ? () => openFullRef.current?.() : null);
+    return () => panelFullRef.current?.(c.id, null);
+  }, [panel, hasFull, c.id]);
   // The size menu (and, on a small tile, the "more" menu that holds it). A card parked off the
   // stage closes it (a hidden menu would keep the window's arrow keys and Esc).
   const [menu, setMenu] = useState<null | 'size' | 'more'>(null);
@@ -337,6 +357,7 @@ export function SuperContainer(props: SuperContainerProps) {
       data-kind={c.kind}
       data-open-stage={c.kind === 'team' && props.team && !props.remote ? 'true' : undefined}
       data-where={plan.where}
+      data-chrome={panel ? 'panel' : undefined}
       data-shape={plan.shape}
       data-size={floating ? drawnSize : undefined}
       data-mini={plan.mini ? 'true' : undefined}
@@ -394,7 +415,7 @@ export function SuperContainer(props: SuperContainerProps) {
       {/* Top left, the Mac window controls (owner 2026-11-08): red close, yellow minimise, green
           full screen, always in colour, their glyphs shown on hover and focus. A floating card is
           already small: its yellow is off and its green brings it back side by side. */}
-      {!thumb && !plan.mini && (
+      {!thumb && !plan.mini && !panel && (
         <CardLights
           floating={floating}
           close={closeLight}
@@ -404,7 +425,7 @@ export function SuperContainer(props: SuperContainerProps) {
             : { label: t('super.card.fullscreen'), onClick: openFull, testId: 'super-card-fullscreen' }}
         />
       )}
-      {!thumb && !plan.mini && <div className="super-card-actions">
+      {!thumb && !plan.mini && !panel && <div className="super-card-actions">
         {floating ? (
           <>
             {/* A 160 px tile holds the lights and two buttons: To Others joins size and full
@@ -776,10 +797,12 @@ const fits = (current: ContainerSize, drawn: ContainerSize) => current === drawn
 function LargeBody(p: BodyProps): ReactNode {
   const { t } = useI18n();
   const c = p.container;
+  // In the page's panel the tab names it (C13): no head row here.
+  const panel = p.plan.chrome === 'panel';
   if (c.kind === 'chat' && p.shownSlot) {
     return (
       <div className="super-card-large" data-testid="super-shown" data-page-tab={p.shownSlot === 'page' ? 'true' : undefined}>
-        {p.shownSlot !== 'page' && <div className="super-card-large-head">
+        {p.shownSlot !== 'page' && !panel && <div className="super-card-large-head">
           <span className="super-card-glyph" aria-hidden>{KIND_GLYPH.chat}</span>
           <span className="super-card-large-title">{p.title}</span>
           <span className="super-card-large-note">{t('super.focus.readOnly')}</span>
@@ -792,7 +815,7 @@ function LargeBody(p: BodyProps): ReactNode {
   }
   return (
     <div className="super-card-large" data-testid={c.kind === 'chat' ? 'super-shown-card' : undefined}>
-      <CardHead kind={c.kind} title={p.title} container={c} team={p.team} />
+      {!panel && <CardHead kind={c.kind} title={p.title} container={c} team={p.team} />}
       <div className="super-card-large-body">
         {c.kind === 'chat'
           ? <AgentCard session={p.session} child={p.child} title={p.title} asksOwner={p.asksOwner} status={p.status!} tall />
@@ -865,7 +888,7 @@ function WebCardBody(p: BodyProps & { large: boolean }): ReactNode {
       data-inert={p.large ? undefined : 'true'} data-testid="super-web-card" data-web-state={p.parked ? 'parked' : tile ? 'tile' : p.large ? 'large' : 'float'}>
       {/* The page's own widget carries the title and its actions: one line, never two. A sheet (a
           phone) and a thumb keep the head they have. */}
-      {!tile && !oneLine && <CardHead kind={c.kind} title={p.title} container={c} />}
+      {!tile && !oneLine && p.plan.chrome !== 'panel' && <CardHead kind={c.kind} title={p.title} container={c} />}
       <div className="super-card-large-body super-web-body">
         <div ref={keepRef} className="super-web-keep" style={keepStyle}>
           <ZoomPane live={live} interactive={p.large} control={live ? control : undefined} device={device} onDevice={setDevice}>
@@ -961,14 +984,41 @@ function viewFor(p: BodyProps): ReactNode {
     case 'team':
       return p.team ? <div className="super-card-view super-card-view--team"><TeamTile card={p.team} /></div> : null;
     case 'board':
-      return <div className="super-card-view super-card-view--board"><BoardContainer path={c.ref} /></div>;
     case 'whiteboard': {
+      // In the page's panel a whiteboard is the real board (D16): the Whiteboard page's editor,
+      // compact, saved to the same file, with its comments. A loose board outside whiteboards/
+      // and the phone keep the read-only canvas, with no head of their own (C13).
+      const panel = p.plan.chrome === 'panel';
+      const slug = c.kind === 'whiteboard' ? c.ref : whiteboardSlugOf(c.ref);
+      if (panel && slug && !p.remote && whiteboardPath(slug)) {
+        return (
+          <div className="super-card-view super-card-view--board super-card-view--editor" data-testid="super-panel-board-editor">
+            <Suspense fallback={null}>
+              <WhiteboardEditor key={slug} slug={slug} compact
+                onOpenPage={() => p.onOpenPage('whiteboards', slug)}
+                onRemoved={(text) => p.onBoardRemoved?.(c.id, text)}
+                onPlaced={fitBoard} />
+            </Suspense>
+          </div>
+        );
+      }
+      if (c.kind === 'board') return <div className="super-card-view super-card-view--board"><BoardContainer path={c.ref} bare={panel} /></div>;
       const path = whiteboardPath(c.ref);
-      return path ? <div className="super-card-view super-card-view--board"><BoardEmbed path={path} onOpenBoard={() => p.onOpenPage('whiteboards', c.ref)} /></div> : null;
+      return path ? <div className="super-card-view super-card-view--board"><BoardEmbed path={path} bare={panel} onOpenBoard={() => p.onOpenPage('whiteboards', c.ref)} /></div> : null;
     }
     default:
       return null;
   }
+}
+
+/** The Whiteboard page's editor, loaded when a board first opens in the panel (it brings the
+ *  canvas module, which sets Excalidraw's asset path on load). */
+const WhiteboardEditor = lazy(() => import('../../whiteboard/WhiteboardEditor').then((m) => ({ default: m.WhiteboardEditor })));
+
+/** The panel's board opens fitted to its tab (D16): once, when the editor has placed it. */
+function fitBoard(api: WhiteboardCanvasApi | null): void {
+  if (!api) return;
+  try { api.excalidraw.scrollToContent(undefined, { fitToContent: true, animate: false }); } catch { /* an empty board has nothing to fit */ }
 }
 
 /** The longest a layout switch runs (the last staggered arrival, then its content fade). */
@@ -1003,11 +1053,11 @@ function WebPlaceholder({ title, onLoad }: { title: string; onLoad: () => void }
 }
 
 /** A board by path: the read-only preview, and its own full screen. */
-function BoardContainer({ path }: { path: string }) {
+function BoardContainer({ path, bare = false }: { path: string; bare?: boolean }) {
   const [full, setFull] = useState(false);
   return (
     <>
-      <BoardEmbed path={path} onOpenBoard={() => setFull(true)} />
+      <BoardEmbed path={path} bare={bare} onOpenBoard={() => setFull(true)} />
       {full && <BoardFullscreen path={path} onClose={() => setFull(false)} />}
     </>
   );

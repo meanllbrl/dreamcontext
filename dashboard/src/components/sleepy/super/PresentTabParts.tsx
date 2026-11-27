@@ -147,7 +147,7 @@ export interface TabMenuItem {
 }
 
 /** The tab menu (right click on a tab, or the row's ⋯): portalled, closes on Esc, a click outside, a pick. */
-export function TabMenu({ at, items, onClose }: { at: { x: number; y: number }; items: readonly TabMenuItem[]; onClose: () => void }) {
+export function TabMenu({ at, items, onClose, testId = 'present-tab-menu' }: { at: { x: number; y: number }; items: readonly TabMenuItem[]; onClose: () => void; testId?: string }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState(at);
   // Kept inside the window: a menu opened near its right edge opens to the left.
@@ -175,7 +175,7 @@ export function TabMenu({ at, items, onClose }: { at: { x: number; y: number }; 
     return () => { window.removeEventListener('keydown', onKey, true); window.removeEventListener('pointerdown', onDown, true); };
   }, [onClose]);
   return createPortal(
-    <div ref={ref} className="present-tab-menu" role="menu" data-testid="present-tab-menu" style={{ left: pos.x, top: pos.y }}>
+    <div ref={ref} className="present-tab-menu" role="menu" data-testid={testId} style={{ left: pos.x, top: pos.y }}>
       {items.map((it) => (
         <div key={it.key} role="none">
           {it.sep && <div className="present-tab-menu-sep" role="separator" />}

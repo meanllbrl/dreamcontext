@@ -6,6 +6,7 @@ import { pollMs } from '../../../lib/windowActivity';
 import type { AgentFace } from '../../../../../src/lib/agents/figure.js';
 import { AgentAvatar } from '../../agents/AgentAvatar';
 import type { TerminalRowItem } from './TerminalsRow';
+import { Orb } from '../../core/Orb';
 
 /**
  * Today's running jobs (Yön 2, round 4 frames `yon2-main`, `yon2-agenda`, `yon2-dogus-*`): one
@@ -88,18 +89,21 @@ function useSessionModel(session: ChatSession | undefined): JobProgress | null {
   return session ? jobProgress(session.getModel().items) : null;
 }
 
-/** The ring: filled by `progress` (0..1), or a spinning arc when it is unknown. 16 px. */
-export function JobRing({ progress, born }: { progress: number | null; born?: boolean }) {
-  const r = 6.25;
-  const c = 2 * Math.PI * r;
-  const p = progress === null ? 0.28 : Math.max(0.06, Math.min(1, progress));
-  return (
-    <svg className="today-ring" data-spin={progress === null || born ? 'true' : undefined} data-born={born ? 'true' : undefined} width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-      <circle className="today-ring-track" cx="8" cy="8" r={r} fill="none" strokeWidth="1.75" />
-      {!born && <circle className="today-ring-fill" cx="8" cy="8" r={r} fill="none" strokeWidth="1.75" strokeLinecap="round" strokeDasharray={`${p * c} ${c}`} transform="rotate(-90 8 8)" />}
-      <circle className="today-ring-dot" cx="8" cy="8" r="2.25" />
-    </svg>
-  );
+/**
+ * What a running row wears as its mark (owner 26 Nov: "one row spins, the others look stopped").
+ * Every row that is really working wears the SAME live orb: it never depends on whether the job
+ * keeps a to-do list (that is the "Step 3 of 5" bar's job) or on how young the row is. The only
+ * other marks are a question dot (it waits on the owner) and a member's photo.
+ */
+export type JobMarkKind = 'live' | 'ask' | 'member';
+export function jobMarkKind(job: { asking?: boolean; member?: unknown }): JobMarkKind {
+  if (job.member) return 'member';
+  return job.asking ? 'ask' : 'live';
+}
+
+/** The live mark: the orb (baked frame strip, one CSS transform; no timer, no per-row cost). */
+export function JobRing({ small }: { small?: boolean }) {
+  return <Orb state="breathing" className={small ? 'today-orb today-orb--sm' : 'today-orb'} />;
 }
 
 function elapsed(ms: number, t: (k: string) => string): string {
@@ -121,7 +125,7 @@ function JobRow({ job, title, now, open, onToggle, onOpen, canOpen }: {
   const name = title ?? job.title;
   const mark = job.member
     ? <MemberMark member={job.member} state={job.asking ? 'asking' : 'running'} />
-    : job.asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={prog?.progress ?? null} born={born} />;
+    : jobMarkKind(job) === 'ask' ? <span className="today-ask-dot" aria-hidden /> : <JobRing />;
   // A press opens the agent's live chat in the panel (owner 25 Nov); with no chat in this window
   // it opens the steps instead. The steps have their own small toggle.
   const press = canOpen && onOpen ? onOpen : steps.length ? onToggle : undefined;
@@ -161,7 +165,7 @@ function AgentSubRow({ job, now, onOpen, canOpen }: { job: TodayJob; now: number
   const line = job.asking ? job.askLine ?? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.lastLine || job.brief || t('super.steps.working');
   return (
     <button type="button" className="today-agent" data-testid="today-agent" data-sid={job.sid} data-asking={job.asking ? 'true' : undefined} onClick={canOpen ? onOpen : undefined}>
-      <span className="today-mark">{job.asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={prog?.progress ?? null} born={born} />}</span>
+      <span className="today-mark">{jobMarkKind(job) === 'ask' ? <span className="today-ask-dot" aria-hidden /> : <JobRing small />}</span>
       <span className="today-agent-name" title={job.title}>{job.title}</span>
       <span className="today-agent-line" data-live={job.asking ? undefined : 'true'}>{line}</span>
       <span className="today-time">{born ? t('super.today.now') : elapsed(now - job.startedAt, t)}</span>
@@ -190,7 +194,7 @@ export function WorkRow({ title, jobs, canOpen, onOpen }: {
   return (
     <div className="today-job today-work" data-testid="today-work" data-asking={asking ? 'true' : undefined}>
       <div className="today-job-btn today-work-head">
-        <span className="today-mark">{asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={null} />}</span>
+        <span className="today-mark">{asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing />}</span>
         <span className="today-name" title={title}>{title}</span>
         <span className="today-time">{elapsed(now - started, t)}</span>
         <span className="today-line">{t('super.today.agents').replace('{n}', String(jobs.length))}</span>

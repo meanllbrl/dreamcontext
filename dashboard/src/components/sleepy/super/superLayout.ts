@@ -192,6 +192,9 @@ export interface CardPlan {
   /** Presented at its page's own width (StageItem.fit): the page is laid out in the card, never
    *  at the desktop width and scaled down to it. */
   fitted?: boolean;
+  /** Hosted in the page's panel (superPage.ts): its tab is its only header, so the card draws no
+   *  lights, actions or head of its own (C13). */
+  chrome?: 'panel';
 }
 
 /** A filmstrip's strip (owner 2026-10-29: "every time I select one, it swaps places"): every

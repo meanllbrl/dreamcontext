@@ -106,11 +106,11 @@ export function runCardFor(verb: 'on' | 'off' | 'login', identity: BrowserIdenti
   const why = verb === 'login' ? `it opens a Chrome window on this browser for you to log in; close the window when you are done; ${shared}`
     : verb === 'on' ? `it gives this browser to the chat and its approved routines; ${shared}`
       : 'it deletes this browser and every login in it';
-  const id = `browser-${verb}-${identity.kind === 'member' ? identity.slug : 'project'}`;
+  const id = `browser-${verb}-${identity.kind === 'member' ? identity.slug : identity.kind}`;
   return ['```dream-view', JSON.stringify({ type: 'run', id, command, why }), '```'].join('\n');
 }
 
-interface WhoOpts { project?: boolean; projectRoot?: string }
+interface WhoOpts { project?: boolean; super?: boolean; projectRoot?: string }
 
 /** The project root the verb works on: `--project-root`, else the brain above the current folder. */
 function projectRootOf(opts: WhoOpts, deps: BrowserCliDeps): string | null {
@@ -125,6 +125,8 @@ function projectRootOf(opts: WhoOpts, deps: BrowserCliDeps): string | null {
  */
 function identityOf(who: string | undefined, opts: WhoOpts, projectRoot: string, deps: BrowserCliDeps, forRemoval = false): BrowserIdentity | string {
   if (opts.project) return { kind: 'project' };
+  // The Super panel's browser opens from its Browser tab; the CLI can only remove it (C1).
+  if (opts.super) return forRemoval ? { kind: 'super' } : "the Super Agent's browser opens from the Browser tab in its panel; the CLI can only remove it (browser off --super)";
   if (!who) return 'name a member, or --project';
   if (!isSafeAutomationSlug(who)) return `"${who}" is not a member name`;
   const id = identityOfMember(who, projectRoot, deps.home);
@@ -154,7 +156,7 @@ export function runList(deps: BrowserCliDeps): number {
   const rows = listProfiles(deps.home);
   if (!rows.length) { deps.print('No browsers yet. `dreamcontext browser login <member> <url>` makes one.'); return 0; }
   for (const r of rows) {
-    const who = r.identity.kind === 'member' ? r.identity.slug : '(project)';
+    const who = r.identity.kind === 'member' ? r.identity.slug : r.identity.kind === 'super' ? "(the Super Agent's browser)" : '(project)';
     const scope = r.identity.kind === 'member' && r.identity.scope === 'global' ? 'global member' : r.projectRoot ?? `project ${r.projectKey ?? '?'}`;
     let gone = '';
     if (r.identity.kind === 'member') {
@@ -323,6 +325,7 @@ export function registerBrowserCommand(program: Command, deps: BrowserCliDeps = 
   cmd.command('off [who]')
     .description('Remove a browser with every login in it (refused while Chrome has it open)')
     .option('--project', "The project's own browser")
+    .option('--super', "The Super Agent's browser (its panel's Browser tab)")
     .option('--project-root <path>', 'The project (default: the one above this folder)')
     .action((who: string | undefined, opts: WhoOpts) => { process.exitCode = runOff(who, opts, deps); });
   cmd.command('login [who] [url]')

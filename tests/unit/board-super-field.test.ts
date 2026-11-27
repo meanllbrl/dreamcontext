@@ -317,7 +317,7 @@ describe('the page controls in Excalidraw\'s top row (review r2: one place decid
     expect(hook).toMatch(/for \(const c of Array\.from\(row\.children\)\) ro\.observe\(c\);/);
     expect(hook).toMatch(/new MutationObserver/);
     expect(hook).toMatch(/useEffect\(\(\) => \{ setNeed\(0\); \}, \[locale\]\);/);
-    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/pages/WhiteboardsPage.tsx', import.meta.url)), 'utf-8');
+    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/WhiteboardEditor.tsx', import.meta.url)), 'utf-8');
     expect(page).toMatch(/useTopRowFit\(toggleEl, canvasBox, locale\)/);
     expect(page).toMatch(/topRight=\{controlsAside \? null : controls\}/);
   });
@@ -392,7 +392,7 @@ describe('the mode switch (Decision 1, 2; criteria 1, 17)', () => {
   });
 
   it('the field mounts whatever Super\'s state, and says why a segment is off', () => {
-    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/pages/WhiteboardsPage.tsx', import.meta.url)), 'utf-8');
+    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/WhiteboardEditor.tsx', import.meta.url)), 'utf-8');
     expect(page).not.toMatch(/presence\?\.on && \(\s*<BoardSuperField/);
     const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/BoardSuperField.tsx', import.meta.url)), 'utf-8');
     expect(src).toMatch(/disabled=\{!superOn\}/);
@@ -452,7 +452,7 @@ describe('the empty region (Decision 12; criterion 2)', () => {
     expect(canvas).toMatch(/if \(ids\.length && regionRef\.current\) onRegionRef\.current\?\.\(null\);/);
     const outline = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/RegionOutline.tsx', import.meta.url)), 'utf-8');
     expect(outline).toMatch(/if \(e\.key !== 'Escape'\) return;/);
-    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/pages/WhiteboardsPage.tsx', import.meta.url)), 'utf-8');
+    const page = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/WhiteboardEditor.tsx', import.meta.url)), 'utf-8');
     expect(page).toMatch(/useEffect\(\(\) => \{ setRegion\(null\); setQuickBox\(null\); \}, \[slug\]\);/);
   });
 });
