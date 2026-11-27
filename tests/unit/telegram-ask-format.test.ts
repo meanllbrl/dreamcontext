@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MAC_LINE, drawingCaption, drawingTag, formatAskCardMessages, formatAskQuestion, formatAskQuestionHtml, jobLabel,
+  DRAWING_ON_MAC, MAC_LINE, WHY_MAX, drawingCaption, drawingTag, formatAskCardMessages, formatAskQuestion, formatAskQuestionHtml, jobLabel,
   partition, sentences, withDrawingNotes,
   type AskCardOpts, type AskCardQuestion, type AskQuestionOut, type PartKey,
 } from '../../src/lib/telegram/ask-format.js';
@@ -39,7 +39,9 @@ function checkPartition(q: AskCardQuestion, opts: AskCardOpts, out: AskQuestionO
     // The drawing note leads its option's text on the label line, not as a unit.
     if (part.startsWith('option:')) want = want.replace(/^Çizimi Mac'te \(Telegram'a çizilemedi\)\.\s*/u, '');
     // Splits keep every character: the units, in order, are the source's units.
-    expect(flat(mine.map((u) => u.md).join(' ')), part).toBe(flat(want));
+    // A hard cut (a sentence with no space) ends its open part with "…" and the rest follows with no space.
+    const got = want.includes('…') ? mine.map((u) => u.md).join(' ') : mine.map((u) => u.md).join(' ').replace(/… /g, '');
+    expect(flat(got), part).toBe(flat(want));
   }
   if (!opts.report) expect(out.placed.some((u) => u.place === 'report')).toBe(false);
   const fold = plain(foldOf(out.html));
@@ -349,10 +351,10 @@ describe('length (D7): folds, never cuts, the Mac line at the limit', () => {
     for (let i = 0; i < 8; i++) expect(text.html).toContain(`<b>Seçenek ${i}</b>`);
   });
 
-  it('an uncuttable word wall goes behind the Mac line whole', () => {
-    const out = check({ question: 'Q?', description: 'ç'.repeat(5000) }, { title: 'T' });
+  it('an uncuttable word wall is cut hard at the limit; over the message limit its rest goes behind the Mac line', () => {
+    const out = check({ question: 'Q?', description: 'ç'.repeat(5000) }, { title: 'T', max: 400 });
     expect(out.fits).toBe(true);
-    expect(out.html).toBe(`❓ <b>T</b>\nQ?\n\n${MAC_LINE}`);
+    expect(out.html).toBe(`❓ <b>T</b>\nQ?\n\n${'ç'.repeat(WHY_MAX - 1)}…\n\n${MAC_LINE}`);
   });
 });
 
@@ -434,5 +436,44 @@ describe('descriptions reach the senders', () => {
     const [q] = richQuestionsOf([card]);
     expect(q.description).toBe(card.description);
     expect(q.options[0].description).toBe('Küçük iş, yerel commit, push yok');
+  });
+});
+
+describe('reviewer notes (telegram-soru-kucukler)', () => {
+  const Q = { question: 'Hangi yön?', options: [{ label: 'A', description: 'Bedeli: kısa.' }, { label: 'B', description: 'Bedeli: uzun.' }] };
+
+  it('shortens a 140 KB text in linear time', () => {
+    const sentence = 'Bu cümle uzun bir ayrıntı anlatıyor ve yine de bitmiyor, çünkü metin çok büyük. ';
+    const big = sentence.repeat(Math.ceil(140_000 / sentence.length));
+    const t0 = performance.now();
+    const out = formatAskQuestion({ ...Q, description: big }, { title: 'T', max: 4000 });
+    const ms = performance.now() - t0;
+    expect(out.fits).toBe(true);
+    expect(out.html.length).toBeLessThanOrEqual(4000);
+    expect(ms).toBeLessThan(100);
+  });
+
+  it('keeps the "drawing on the Mac" note when the option lines are dropped', () => {
+    const q = { ...Q, options: [{ label: 'A', description: `${DRAWING_ON_MAC} Bedeli: kısa.` }, { label: 'B', description: 'Bedeli: uzun.' }] };
+    const big = 'Uzun bir cümle burada duruyor ve fazla yer tutuyor. '.repeat(60);
+    const out = formatAskQuestion({ ...q, description: big }, { title: 'T', max: 110 });
+    expect(out.html).not.toContain('<b>B</b>'); // the label lines went...
+    expect(out.html).toContain(`<b>A</b>: ${DRAWING_ON_MAC}`); // ...the drawing note did not
+  });
+
+  it('cuts a space-less sentence hard at the limit, whole characters only', () => {
+    const link = `https://ornek.com/${'ç'.repeat(100)}😀${'ş'.repeat(100)}`;
+    const out = formatAskQuestion({ ...Q, description: link }, { title: 'T' });
+    const open = out.placed.find((u) => u.place === 'open' && u.part === 'description')!;
+    const cps = [...open.md];
+    expect(cps.length).toBeLessThanOrEqual(WHY_MAX);
+    expect(open.md.endsWith('…')).toBe(true);
+    expect(open.md).not.toMatch(/[\ud800-\udbff]$|^[\udc00-\udfff]/);
+    expect(out.placed.filter((u) => u.part === 'description').map((u) => u.md.replace(/…$/, '')).join('')).toBe(link);
+  });
+
+  it('keeps the line breaks of a multi-line question', () => {
+    const out = formatAskQuestion({ question: 'Birinci satır\nİkinci satır\n\n\n\nÜçüncü', options: [] }, { title: 'T' });
+    expect(out.html).toContain('Birinci satır\nİkinci satır\n\nÜçüncü');
   });
 });
