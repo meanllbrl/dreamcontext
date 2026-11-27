@@ -8,6 +8,9 @@ import type { PageTab } from './presentTabs';
 import { CloseGlyph, DetachGlyph, DetachedLine, StackGlyph, TabMenu, type TabMenuItem } from './PresentTabParts';
 import { dragWidth, stepWidth, type PanelSlot } from './panelWidthStore';
 
+/** What the tab row reads of a tab model: the Super's PageTabs fits, and so does a normal chat's. */
+export type PanelTabsModel = Pick<PageTabs, 'tabs' | 'active' | 'pick' | 'close' | 'reopen' | 'canReopen'>;
+
 /** The shown card's actions at the right of the tab row (C13): its only header. */
 export interface PanelHead {
   /** A job's chat is read-only here: a small tag says so. */
@@ -64,17 +67,29 @@ const FullGlyph = () => (
  * Today, and the line between chat and panel that he drags (C15). The tab row is the ONE header
  * (task super-sag-panel): Today's actions while Today is selected, the shown card's otherwise.
  * In the one-column form (the phone) a "Chat · Today" switch picks the side.
+ *
+ * ONE panel for two surfaces (task normal-sohbet-super-in-sag-panelini-paylasir, plan D1): a
+ * normal chat draws the same component with `noToday` (no Today tab: the agenda stays the
+ * Super's), its own width `slot`, and the shown presentation as `cardBody` (it has no stage loop
+ * drawing cards at the body rect).
  */
-export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today, todayLabel, todayActions, head, note, pageWidth, onWant, onDetach, detached, onBringBack, browser }: {
+export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today, todayLabel, todayActions, head, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
   /** The Browser tab; absent where the panel has no browser (the phone, a browser dashboard). */
   browser?: PanelBrowserTab;
+  /** A normal chat's panel: no Today tab, and the row's end shows the shown tab's actions. */
+  noToday?: boolean;
+  /** The width slot the divider stores to; absent = Today's or a card's (the Super page). */
+  slot?: PanelSlot;
+  /** The shown card tab's body, drawn by the panel itself (a normal chat). */
+  cardBody?: ReactNode;
   onDetach?: (tab: PageTab) => void;
   detached: readonly { key: string; name: string }[];
   onBringBack: (key: string) => void;
   panel: PagePanel;
   jobs: readonly TodayJob[];
   waiting: number;
-  tabs: PageTabs;
+  /** The tab row's model: the Super's usePageTabs, or a normal chat's own (only what the row reads). */
+  tabs: PanelTabsModel;
   nameOf: (tab: PageTab) => string;
   side: 'chat' | 'panel';
   onSide: (side: 'chat' | 'panel') => void;
@@ -131,7 +146,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
   };
 
   // The divider (C15, D17): the panel's left border, dragged live, stored on release only.
-  const slot: PanelSlot = panel.open === null ? 'today' : 'card';
+  const slot: PanelSlot = slotOverride ?? (panel.open === null ? 'today' : 'card');
   const [drag, setDrag] = useState<number | null>(null);
   const dragRef = useRef<{ right: number } | null>(null);
   const bounds = panelBounds(pageWidth);
@@ -167,7 +182,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
 
   // The phone's presentation is a full page with its own ✕ (PresentBar): no panel chrome over it.
   if (panel.full) return null;
-  const todaySelected = !browserOn && activeKey === null;
+  const todaySelected = !noToday && !browserOn && activeKey === null;
   return (
     <>
       {panel.switch && (
@@ -182,14 +197,16 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
       )}
       {r.width > 0 && (
         <aside className="super-page-panel" data-testid="super-page-panel" data-page-side="panel" data-phone={panel.switch ? 'true' : undefined} data-dragging={drag !== null ? 'true' : undefined}
-          style={{ left: r.x, top: r.y, width: r.width, height: panel.open === null || browserOn ? r.height : (panel.tabs?.height ?? 0) }}>
+          style={{ left: r.x, top: r.y, width: r.width, height: panel.open === null || browserOn || (cardBody !== undefined && activeKey) ? r.height : (panel.tabs?.height ?? 0) }}>
           {panel.tabs && (
             <div ref={tabsRef} className="super-page-tabs" role="tablist" data-testid="super-page-tabs">
+              {!noToday && (
               <button type="button" role="tab" className="super-page-tab" aria-selected={todaySelected} data-testid="super-page-tab-today" data-day={todayLabel !== t('super.today.title') ? 'other' : undefined} onClick={() => pick('today')}>
                 {live && <JobRing />}
                 <span className="super-page-tab-name" title={todayLabel}>{todayLabel}</span>
                 {waiting > 0 && <span className="super-page-tab-dot" aria-hidden />}
               </button>
+              )}
               {tabs.tabs.map((tab) => {
                 const name = nameOf(tab);
                 return (
@@ -272,6 +289,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
             </div>
           )}
           {browserOn && browser && <div className="super-page-body" data-testid="super-page-browser-body">{browser.body}</div>}
+          {!browserOn && activeKey && cardBody !== undefined && <div className="super-page-body" data-testid="chat-panel-card-body">{cardBody}</div>}
           {panel.open === null && !browserOn && (
             <div className="super-page-body">
               {detached.map((d) => <DetachedLine key={d.key} name={d.name} onBack={() => onBringBack(d.key)} />)}

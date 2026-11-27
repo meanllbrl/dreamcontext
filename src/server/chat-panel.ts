@@ -18,7 +18,7 @@ import { cdpOf, checkInput, panelHref } from './panel-browser.js';
  * lives in memory only, and is dropped when the chat's last process goes. It never holds a
  * child, an agenda or a queue: those stay the Super's.
  *
- * What the window shows is the window's: which tab is open, which picture, closed tabs. The
+ * What the window shows is the window's: which tab is open, which picture,op is input | navigate | nav | viewport | watch | fluid | closed tabs. The
  * stage is the list it builds them from, pushed down the chat's own socket on every change
  * (`_meta` `chat_panel`) and read back by `state` after a reconnect.
  */
@@ -281,7 +281,8 @@ export async function chatBrowserOp(pinId: string, b: Record<string, unknown>): 
       return { status: 200, body: { ok: true, state: 'live' } };
     }
     case 'navigate': {
-      const h = panelHref(b.to, ownedLoopbackPorts());
+      // The Browser tab's address row sends `url` (PanelBrowser); `to` is accepted too.
+      const h = panelHref(b.url ?? b.to, ownedLoopbackPorts());
       if (!h.ok) return { status: 400, body: { ok: false, error: 'invalid_url', reason: h.reason } };
       const ok = (await m.command('Page.navigate', { url: h.href })) !== null;
       return { status: ok ? 200 : 409, body: ok ? { ok: true } : { ok: false, error: 'no_page' } };
@@ -296,6 +297,10 @@ export async function chatBrowserOp(pinId: string, b: Record<string, unknown>): 
       if (target) await m.command('Page.navigateToHistoryEntry', { entryId: target.id });
       return { status: 200, body: { ok: true } };
     }
+    // The Super panel's frame pace and smooth mode: a chat's mirror keeps its own pace.
+    case 'watch':
+    case 'fluid':
+      return { status: 200, body: { ok: true } };
     case 'viewport': {
       const w = Number(b.width);
       const h = Number(b.height);

@@ -26,6 +26,7 @@ import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type 
 import * as queue from './chat/chatQueue';
 import { typedOwnFor } from './chat/composerScratch';
 import { dropBrowserLive, pushBrowserFrame } from './chat/browserLiveStore';
+import { applyChatPanel } from './chat/chatPanelStore';
 import { clearPanelBrowser, panelLiveKey, setPanelBrowser } from './super/panelBrowserStore';
 import { createNotifyCoalescer } from './chat/notifyCoalescer';
 import { leanMcpParam, superEventText } from './super/superHandover';
@@ -2600,6 +2601,14 @@ export function createChatSession(
       try {
         const f = JSON.parse(raw) as { type?: unknown; subtype?: unknown; session?: unknown; cards?: unknown };
         if (f.type === '_meta' && f.subtype === 'cards' && applyCardsFrame(f.session, f.cards)) return;
+      } catch { /* not ours */ }
+    }
+    // This chat's right panel (task normal-sohbet-super-in-sag-panelini-paylasir, C5): what its
+    // agent presented. Kept out of the conversation model, like the browser's frames.
+    if (raw.includes('"subtype":"chat_panel"')) {
+      try {
+        const f = JSON.parse(raw) as { type?: unknown; subtype?: unknown; stage?: unknown };
+        if (f.type === '_meta' && f.subtype === 'chat_panel' && applyChatPanel(session.claudeId, f.stage)) return;
       } catch { /* not ours */ }
     }
     // The server's answer to a reattach — not a protocol event, so it never reaches the parser.
