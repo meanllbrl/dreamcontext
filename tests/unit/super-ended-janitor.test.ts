@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { linkedReposFilePath } from '../../src/lib/linked-repos.js';
 import { canonicalRemote } from '../../src/lib/git-sync/origin-setup.js';
 import { createChildWorktree } from '../../src/lib/super/worktrees.js';
-import { applySweep, childHolds, holdForResume, planSweep, readSuperRecords, sweepEnded, type SweepGuards } from '../../src/lib/super/worktree-sweep.js';
+import { BUILD_IDLE_MS, applySweep, childHolds, holdForResume, planSweep, readSuperRecords, sweepEnded, type SweepGuards } from '../../src/lib/super/worktree-sweep.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, superIdOfMember, superRecordPath } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperChild, type SuperState } from '../../src/lib/super/types.js';
 
@@ -90,8 +90,13 @@ describe('sweepEnded', () => {
       c: { worktree: c.path, branch: c.branch, repo: 'product', endedAt: 5 },
       live: { worktree: live.path, branch: live.branch, repo: 'product' },
     });
-    const r = await sweep();
-    expect(r?.removed.sort()).toEqual([a.path, b.path].sort());
+    // c just ended: the Super may resume it, so its build output stays (field 2026-11-27).
+    const first = await sweep();
+    expect(first?.stripped).toEqual([]);
+    expect(existsSync(join(c.path, 'node_modules'))).toBe(true);
+    // A day after its end, only its ignored build output goes.
+    const r = await sweepEnded({ root: join(home, '.claude-worktrees'), contextRoot: ctx, home, guards: guardsFrom({}), now: Date.now() + BUILD_IDLE_MS + 60_000 });
+    expect(first?.removed.sort()).toEqual([a.path, b.path].sort());
     expect(r?.stripped).toEqual([c.path]);
     expect(existsSync(a.path)).toBe(false);
     expect(existsSync(live.path)).toBe(true);

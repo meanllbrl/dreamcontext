@@ -5,6 +5,7 @@ import { join, normalize } from 'node:path';
 import { resolveLinkedRepos } from '../linked-repos.js';
 import { worktreeIsolationAllowed } from '../worktree-gate.js';
 import { safeChildPath } from '../../server/safe-path.js';
+import { seedWorktreeDeps } from '../worktree-deps.js';
 import { acceptableWorktree, superWorktreeRoot } from './store.js';
 import { SUPER_BRANCH_RE, SUPER_SLUG_RE, validBase } from './types.js';
 import type { SuperChild } from './types.js';
@@ -234,73 +235,22 @@ async function headIsKept(worktree: string): Promise<boolean> {
   return r.code === 0 && r.stdout.split('\n').some((l) => l.trim() && !/^refs\/remotes\/[^/]+\/HEAD$/.test(l.trim()));
 }
 
-// ─── node_modules (plan sirket-yavaslik D11) ────────────────────────────────────
+// ─── node_modules (plan sirket-yavaslik D11; every package folder since 2026-11-27) ─────
 
-/** How long the clone may take before it is given up and its half removed. */
-export const NODE_MODULES_CLONE_MS = 25_000;
-const LOCKFILE = 'package-lock.json';
-
-export interface NodeModulesSeed { seeded: boolean; why: string }
-
-/**
- * The installed packages of the hidden lockfile npm keeps in node_modules agree with the
- * lockfile: every package it lists has the lockfile's version, and it lists nearly all of them
- * (a platform's optional packages are never installed).
- */
-export function installMatchesLock(lockText: string, hiddenText: string): boolean {
-  try {
-    const lock = (JSON.parse(lockText) as { packages?: Record<string, { version?: string; optional?: boolean }> }).packages ?? {};
-    const hidden = (JSON.parse(hiddenText) as { packages?: Record<string, { version?: string }> }).packages ?? {};
-    const wanted = Object.entries(lock).filter(([k, v]) => k.startsWith('node_modules/') && !v.optional);
-    const have = Object.keys(hidden);
-    if (have.length === 0 || wanted.length === 0) return false;
-    if (!have.every((k) => lock[k] !== undefined && lock[k].version === hidden[k].version)) return false;
-    return wanted.filter(([k]) => hidden[k] !== undefined).length >= wanted.length * 0.9;
-  } catch {
-    return false;
-  }
+/** Seed every package folder (root, dashboard/, desktop/) and log one line; never fails the
+ *  worktree it was asked for. What the clone cannot do, the first heavy step installs
+ *  (lib/worktree-deps.ts ensureWorktreeDeps). */
+/** A resumed child's worktree (re-added, or kept but stripped by the janitor): its deps come back
+ *  the way a new worktree's do. */
+export async function seedChildDeps(repoPath: string, worktreePath: string, branch: string): Promise<void> {
+  if (!SUPER_BRANCH_RE.test(branch)) return;
+  await seedQuietly(repoPath, worktreePath, `refs/heads/${branch}`);
 }
 
-/**
- * A new worktree gets the source checkout's root node_modules as an APFS clone (`cp -c`), when the
- * install provably fits it: the source's lockfile hashes to the blob at the worktree's start commit
- * and its node_modules agrees with that lockfile. Anything else (not macOS, another lockfile, a
- * stale install, a clone that fails or runs long) does nothing but say why; the child installs as
- * it does today. Never a symlink: a child's `npm i` must never write into the source checkout.
- * Measured 2026-11-21: children searched for node_modules and playwright in every worktree.
- */
-export async function seedNodeModules(sourcePath: string, worktreePath: string, sha: string, o: { platform?: NodeJS.Platform; timeoutMs?: number } = {}): Promise<NodeModulesSeed> {
-  if ((o.platform ?? process.platform) !== 'darwin') return { seeded: false, why: 'not macOS (no APFS clone)' };
-  const src = join(sourcePath, 'node_modules');
-  try {
-    const st = await fsp.lstat(src);
-    if (!st.isDirectory()) return { seeded: false, why: 'the source node_modules is not a folder' };
-  } catch { return { seeded: false, why: 'no node_modules in the source checkout' }; }
-  try { await fsp.lstat(join(worktreePath, 'node_modules')); return { seeded: false, why: 'the worktree already has node_modules' }; } catch { /* free */ }
-  let lockText: string;
-  try { lockText = await fsp.readFile(join(sourcePath, LOCKFILE), 'utf-8'); } catch { return { seeded: false, why: `no ${LOCKFILE} in the source checkout` }; }
-  const here = (await git(sourcePath, ['hash-object', '--', LOCKFILE])).stdout.trim();
-  const there = (await git(sourcePath, ['rev-parse', '--verify', '--quiet', `${sha}:${LOCKFILE}`])).stdout.trim();
-  if (!here || here !== there) return { seeded: false, why: `${LOCKFILE} differs between the source checkout and the worktree's start` };
-  let hidden: string;
-  try { hidden = await fsp.readFile(join(src, '.package-lock.json'), 'utf-8'); } catch { return { seeded: false, why: 'node_modules has no .package-lock.json' }; }
-  if (!installMatchesLock(lockText, hidden)) return { seeded: false, why: 'the source node_modules is stale against its lockfile' };
-  const dest = join(worktreePath, 'node_modules');
-  const ok = await new Promise<boolean>((done) => {
-    execFile('cp', ['-c', '-R', src, dest], { timeout: o.timeoutMs ?? NODE_MODULES_CLONE_MS }, (err) => done(!err));
-  });
-  if (!ok) {
-    await fsp.rm(dest, { recursive: true, force: true }).catch(() => undefined);
-    return { seeded: false, why: 'the APFS clone failed or ran past its time; removed' };
-  }
-  return { seeded: true, why: 'cloned from the source checkout' };
-}
-
-/** Seed and log one line; never fails the worktree it was asked for. */
 async function seedQuietly(sourcePath: string, worktreePath: string, sha: string): Promise<void> {
   try {
-    const r = await seedNodeModules(sourcePath, worktreePath, sha);
-    process.stderr.write(`[super] node_modules for ${worktreePath}: ${r.seeded ? 'cloned' : `not cloned (${r.why})`}\n`);
+    const rows = await seedWorktreeDeps(sourcePath, worktreePath, sha);
+    if (rows.length) process.stderr.write(`[super] node_modules for ${worktreePath}: ${rows.map((r) => `${r.dir || '.'} ${r.state === 'cloned' ? 'cloned' : `not cloned (${r.why})`}`).join('; ')}\n`);
   } catch { /* a nicety */ }
 }
 
@@ -701,5 +651,6 @@ export async function reattachChildWorktree(o: {
   await fsp.mkdir(superWorktreeRoot(o.home ?? homedir()), { recursive: true });
   const r = await git(co.repo.path, ['worktree', 'add', path, branch]);
   if (r.code !== 0) return { why: `git worktree add: ${r.stderr.trim().slice(0, 300) || `exit ${r.code}`}` };
+  await seedQuietly(co.repo.path, path, `refs/heads/${branch}`);
   return { worktree: path, branch, repo: co.repo.name };
 }

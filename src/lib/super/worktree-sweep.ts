@@ -208,11 +208,12 @@ export function classify(f: WorktreeFacts, g: SweepGuards, now: number): Verdict
   if (held) return { action: 'keep', reason: 'live-child', why: held };
   const ended = g.ended.get(f.path);
   const idle = now - Math.max(f.lastActive, ended?.endedAt ?? 0);
-  // D13: a dirty tree stays; only its git-ignored build output goes (an ended child's at once,
-  // anyone else's once idle a day).
+  // D13: a dirty tree stays; only its git-ignored build output goes, once idle a day. An ended
+  // child's too: the Super resumes ended children (review fixes, a follow-up), and stripping at
+  // the end left the resumed child with no node_modules or dist mid-job (field 2026-11-27).
   if (f.dirty !== false) {
-    if (f.dirty === true && f.heavy.length && (ended || idle >= BUILD_IDLE_MS)) {
-      return { action: 'strip', why: ended ? `child ${ended.child} ended with uncommitted changes: only its git-ignored build output goes` : `idle ${days(idle)}, uncommitted changes kept: only git-ignored build output goes` };
+    if (f.dirty === true && f.heavy.length && idle >= BUILD_IDLE_MS) {
+      return { action: 'strip', why: ended ? `child ${ended.child} ended ${days(idle)} ago with uncommitted changes: only its git-ignored build output goes` : `idle ${days(idle)}, uncommitted changes kept: only git-ignored build output goes` };
     }
     return { action: 'keep', reason: 'dirty', why: f.dirty === null ? 'git could not read its status' : 'uncommitted changes' };
   }

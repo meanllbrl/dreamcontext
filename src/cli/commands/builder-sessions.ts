@@ -47,6 +47,7 @@ import {
 } from '../../lib/builder-spawn.js';
 import { HEAVY_LOCK_BUSY_EXIT, heavyLockPath, heavySlotDir, heavySpawnPlan, listProcesses, repoToplevel } from '../../lib/builder-tools.js';
 import { acquireHeavyReporting } from '../../lib/heavy-acquire.js';
+import { ensureDepsBeforeHeavy } from '../../lib/worktree-deps.js';
 import { contentTree, describeHit, distFingerprint, dropReceipt, findReceipt, planArgvReceipt, receiptState, receiptsDir, writeReceipt } from '../../lib/check-receipt.js';
 import {
   branchOf, buildCommand, cliSpawnTests, distGateApplies, distProof, distProofHeld, judgeSuiteRun, pinTree, recordToplevel, seedDist, splitBaseRed, suiteRecordsHere, summaryFromReport, treeDiff, writeSuiteRecord,
@@ -197,6 +198,8 @@ async function runCheckLocked(argv: string[], cwd: string, logFile: string, opts
   }
   // Queued behind the same check from another session: its receipt may be there now.
   if (!opts.fresh && useReceipt(argv, cwd, logFile)) { held.release(); return 0; }
+  // A worktree's npm deps match their lockfiles before the check runs (lib/worktree-deps.ts).
+  await ensureDepsBeforeHeavy(cwd, (l) => { process.stderr.write(`builder test: ${l}\n`); });
   const planned = planArgvReceipt(cwd, argv);
   const before = 'plan' in planned ? receiptState(planned.plan) : null;
   const ran = Date.now();

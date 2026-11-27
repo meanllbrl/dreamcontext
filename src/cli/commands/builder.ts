@@ -20,6 +20,7 @@ import {
   type OrphanCheck,
 } from '../../lib/builder-tools.js';
 import { HEAVY_HOT_WAIT_S, acquireHeavyReporting, queueReport } from '../../lib/heavy-acquire.js';
+import { ensureDepsBeforeHeavy } from '../../lib/worktree-deps.js';
 import { contentTree, describeHit, dropReceipt, exitNotOwned, findReceipt, firstFailures, gitToplevel, logTail, planShellReceipt, receiptState, scratchLog, writeReceipt, type ReceiptPlan } from '../../lib/check-receipt.js';
 import {
   CEILING_STREAK_LIMIT, branchOf, buildCommand, buildInputsChanged, configOf, distCheck, distGateApplies, distProof, distProofHeld, judgeSuiteRun, parseVitestLog, pinTree,
@@ -671,6 +672,9 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions): 
     const refused = suiteGate(deps, suite, opts, command);
     if (refused !== null) { held.release(); return refused; }
   }
+  // An agent worktree's npm deps (root, dashboard/, desktop/) match their lockfiles before the
+  // check runs; one repair at a time per worktree, whatever line (lib/worktree-deps.ts).
+  await ensureDepsBeforeHeavy(deps.cwd(), (l) => deps.printErr(`builder heavy: ${l}`));
   const before = receiptPlan ? receiptState(receiptPlan) : null;
   const ran = Date.now();
   const red = recordable ? readSuiteRecord(suite.top, suite.branch, suite.target).record : null;
