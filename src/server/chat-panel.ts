@@ -204,7 +204,7 @@ export async function presentToChat(pinId: string, projectRoot: string, args: Pr
   const key = (x: PanelPresentation) => x.cards.map((c) => c.path).sort().join('\n');
   e.stage.presentations = [...e.stage.presentations.filter((x) => key(x) !== key(p)), p].slice(-MAX_PANEL_PRESENTATIONS);
   const sent = pushChatStage(pinId);
-  return { ok: true, presented: { id: p.id, title: p.title, count: cards.length, kinds: [...new Set(cards.map((c) => c.kind))], paths: cards.map((c) => c.path) }, window: sent ? 'sent' : 'none' };
+  return { ok: true, presented: { id: p.id, title: p.title, count: cards.length, kinds: cards.map((c) => c.kind), paths: cards.map((c) => c.path) }, window: sent ? 'sent' : 'none' };
 }
 
 /** `dreamcontext present close [id|all]`: the agent takes a presentation (or all) off its panel. */

@@ -98,7 +98,7 @@ describe('/api/panel/v/:verb — a chat presents on its own panel only', () => {
     const r = await verb('present', tokenA, { refs: ['docs/a.png', 'docs/b.png', './docs/c.png'], title: 'Homepage variants', titles: ['A · Hero', 'B · Proof'] });
     expect(r.status).toBe(200);
     const presented = (r.json.result as { presented: { count: number; title: string; kinds: string[] } }).presented;
-    expect(presented).toMatchObject({ count: 3, title: 'Homepage variants', kinds: ['image'] });
+    expect(presented).toMatchObject({ count: 3, title: 'Homepage variants', kinds: ['image', 'image', 'image'] });
     const st = chatStage('chat-a');
     expect(st.presentations).toHaveLength(1);
     expect(st.presentations[0].cards.map((c) => c.title)).toEqual(['A · Hero', 'B · Proof', 'c']);

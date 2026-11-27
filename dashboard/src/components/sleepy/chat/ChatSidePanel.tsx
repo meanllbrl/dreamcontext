@@ -55,7 +55,6 @@ export function useChatPanelBus(): ChatPanelBus | null {
 }
 
 const presentationKey = (id: string) => `c:${id}`;
-const BROWSER_KEY = 'b:chat';
 
 /** The presentation's pictures as the bar, the strip and the viewers read them. */
 function slidesOf(p: ChatPanelPresentation, vault: string | null): Slide[] {

@@ -1,5 +1,7 @@
 import { createContext, useContext } from 'react';
 import { BrowserLive } from './BrowserLive';
+import { useChatPanelBus } from './ChatSidePanel';
+import { BrowserRightLine } from './PresentRow';
 
 /**
  * WHERE the live browser is drawn: inside the step that is driving it (owner pick, 2026-10-09).
@@ -39,7 +41,10 @@ export function lastBrowserToolId(items: ReadonlyArray<{ kind: string; id: strin
 /** Draws the live browser when `ids` contains this pane's host step. Nothing otherwise. */
 export function BrowserSlot({ ids }: { ids: readonly string[] }) {
   const host = useContext(BrowserHostContext);
+  const panel = useChatPanelBus();
   if (!host?.hostToolId || !ids.includes(host.hostToolId)) return null;
+  // A desktop chat's right panel shows the browser itself: the step keeps one line (ekran-2).
+  if (panel?.hostsBrowser) return <BrowserRightLine sessionId={host.sessionId} onShow={panel.showBrowser} />;
   return (
     <div className="chat-browser-slot">
       <BrowserLive sessionId={host.sessionId} />
