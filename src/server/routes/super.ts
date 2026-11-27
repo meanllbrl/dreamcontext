@@ -97,7 +97,7 @@ import { childMcpNeedingSignIn, connectorOnAccount, knownChildMcp, unknownMcpNam
 import { listClaudeAccounts } from '../../lib/claude-accounts.js';
 import { readStatusCache } from '../../lib/mcp-live.js';
 import {
-  MERGE_RETURNS_MS, WorktreeRefused, bounded, childCheckout, createChildWorktree, discardFreshWorktree, git, mergeChildren, reattachChildWorktree, removeChildWorktree, repoOfWorktree,
+  MERGE_RETURNS_MS, WorktreeRefused, bounded, childCheckout, createChildWorktree, discardFreshWorktree, git, mergeChildren, reattachChildWorktree, removeChildWorktree, seedChildDeps, repoOfWorktree,
   worktreeStatus, plannedChildWorktree, type CreatedWorktree, type MergeChild,
 } from '../../lib/super/worktrees.js';
 import { pendingReturns } from '../../lib/super/returns.js';
@@ -3606,6 +3606,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         const r = await reattachChildWorktree({ projectRoot: dirname(root), child: ch, removing: removingWorktrees() });
         if ('why' in r) worktreeNote = `resumed without its worktree: ${r.why}`;
         else reattached = r;
+      } else if (co.worktree && co.branch && co.repo) {
+        // Kept, but the janitor may have stripped its node_modules: they come back before it runs.
+        await seedChildDeps(co.repo.path, co.worktree, co.branch);
       }
     }
     let r = await sendSuperCommand(c.token, 'resume', { child, mode, model: model ?? '', effort: effort ?? '', title: ch.brief });

@@ -58,8 +58,11 @@ describe('classify', () => {
     expect(classify(facts('a', { lastActive: NOW, merged: false, safe: false }), g, NOW)).toMatchObject({ action: 'remove', category: 'child-worktree' });
     // Detached with commits nowhere else: kept.
     expect(classify(facts('a', { lastActive: NOW, branch: null, merged: false, safe: false }), g, NOW)).toMatchObject({ action: 'keep', reason: 'unmerged' });
-    // Dirty: only its git-ignored build output goes, at once.
-    expect(classify(facts('a', { lastActive: NOW, dirty: true, heavy: [`${W}/a/node_modules`] }), g, NOW)).toMatchObject({ action: 'strip' });
+    // Dirty: kept whole while it may be resumed (field 2026-11-27: a resumed child found its
+    // node_modules and dist gone); only its git-ignored build output goes, a day after its end.
+    expect(classify(facts('a', { lastActive: NOW, dirty: true, heavy: [`${W}/a/node_modules`] }), g, NOW)).toMatchObject({ action: 'keep', reason: 'dirty' });
+    const old = guards({ ended: new Map([[`${W}/a`, { child: 'kid', endedAt: NOW - BUILD_IDLE_MS, superId: 'main' as const }]]) });
+    expect(classify(facts('a', { lastActive: NOW - BUILD_IDLE_MS, dirty: true, heavy: [`${W}/a/node_modules`] }), old, NOW)).toMatchObject({ action: 'strip' });
     expect(classify(facts('a', { lastActive: NOW, dirty: true }), g, NOW)).toMatchObject({ action: 'keep', reason: 'dirty' });
   });
 
