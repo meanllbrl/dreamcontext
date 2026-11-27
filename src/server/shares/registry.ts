@@ -34,7 +34,7 @@ export type CloseReason = 'owner' | 'cli' | 'removed' | 'board_gone' | 'broken' 
  * What a link's guests may do. A board (wb-paylasim-yetki D1): view, comment, edit. An app
  * (app-link-salt-okur): `view` = "Yalnız görüntüleme" (the gateway refuses a guest's every write
  * and filters its WebSocket), `edit` = "Kullanabilir" (the guest uses the app's page and backend,
- * saves included, tunnel plan D4); a new app link starts at `view`; `comment` is not an app level.
+ * saves included, tunnel plan D4); a new app link starts at `edit` (owner, 2026-11-26); `comment` is not an app level.
  */
 export type ShareAccess = 'view' | 'comment' | 'edit';
 export const SHARE_ACCESS: readonly ShareAccess[] = ['view', 'comment', 'edit'];
@@ -262,7 +262,8 @@ export function openShare(input: OpenInput): { share: Share; existing: boolean }
   if (password !== null && (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX)) {
     throw new ShareError(400, 'weak_password', `The password needs at least ${PASSWORD_MIN} characters.`);
   }
-  const access = input.access === undefined || input.access === null ? 'view' : input.access;
+  // A level not given: a board View, an app Kullanabilir (guests use it, saves included; owner, 2026-11-26).
+  const access = input.access === undefined || input.access === null ? (input.kind === 'app' ? 'edit' : 'view') : input.access;
   if (!isShareAccess(access)) throw new ShareError(400, 'bad_access', 'access must be view, comment or edit.');
   if (input.kind === 'app' && access === 'comment') throw new ShareError(400, 'bad_access', APP_ACCESS_MESSAGE);
   const target = handler.resolve({ vault: input.vault, slug: input.slug });
@@ -521,11 +522,12 @@ export function setShareAccess(id: string, access: unknown): Share {
   if (!share || (share.state !== 'open' && share.state !== 'starting')) throw new ShareError(404, 'not_open', 'This live link is not open.');
   if (!isShareAccess(access)) throw new ShareError(400, 'bad_access', 'access must be view, comment or edit.');
   if (share.kind === 'app' && access === 'comment') throw new ShareError(400, 'bad_access', APP_ACCESS_MESSAGE);
-  const lowered = share.kind === 'app' && share.access !== 'view' && access === 'view';
+  const changed = share.kind === 'app' && share.access !== access;
   share.access = access;
-  // An app link lowered to view: every pipe opened while guests could use the app (a WebSocket
-  // that carries their writes, a request on its way) is cut now; their pages reconnect as viewers.
-  if (lowered) {
+  // An app link's level changed: every guest pipe opened at the old level (a WebSocket filtered or
+  // not, a request on its way) is cut now, so the change applies at once to everyone connected
+  // ("Buradaki değişiklik bağlı herkese hemen uygulanır"); their pages reconnect at the new level.
+  if (changed) {
     for (const s of share.upstream) { try { s.destroy(); } catch { /* gone */ } }
     share.upstream.clear();
   }

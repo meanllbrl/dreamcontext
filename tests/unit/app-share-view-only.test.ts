@@ -1,9 +1,10 @@
-// An app live link is VIEW ONLY (app-link-salt-okur). Proven first on a real "notes" app with its
-// own save button and a relay that makes the backend use its own DC_TOKEN: before the fix a guest
-// wrote the app's data, created a task in the brain through the app and talked over a two-way
-// WebSocket. Now: the gateway refuses a guest's every non-GET/HEAD request before any route, and a
-// guest WebSocket carries only control frames toward the backend. Reads still work, and the
-// owner's own window still writes while the link is open.
+// An app live link's two levels (app-link-salt-okur), proven on a real "notes" app with its own
+// save button and a relay that makes the backend use its own DC_TOKEN. Kullanabilir (the default
+// for a new link, owner 2026-11-26: "bu ok"): the guest uses the app as the owner does, saves and
+// brain writes through the app included. Yalnız görüntüleme (when the owner picks it): the gateway
+// refuses a guest's every non-GET/HEAD request before any route, and a guest WebSocket carries only
+// control frames toward the backend; reads still work, and the owner's own window still writes.
+// In both, the agent doors stay shut while AI is off (the gate that predates this branch).
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'node:http';
 import net from 'node:net';
@@ -15,8 +16,8 @@ import { runtimeFor, stopAllRuntimes, type AppRuntime } from '../../src/lib/apps
 import { closeAllGateways, configureGateways, gatewayFor, GUEST_METHODS, type AppGateway } from '../../src/server/apps/gateway.js';
 import { guestFrameFilter } from '../../src/server/apps/guest-ws-filter.js';
 import { setAppsHomeForTests } from '../../src/server/routes/apps.js';
-import { closeShare, configureSharesForTests, openShare, type Share } from '../../src/server/shares/registry.js';
-import { fakeWorld, openAndWait, sessionCookie, upgradeViaTunnel, viaTunnel } from './share-fixture.js';
+import { closeShare, configureSharesForTests, openShare, setShareAccess, type Share } from '../../src/server/shares/registry.js';
+import { fakeWorld, openAndWait, sessionCookie, upgradeViaTunnel, viaTunnel, waitFor } from './share-fixture.js';
 
 const FIXTURE = join(__dirname, '..', 'fixtures', 'apps', 'notes-backend');
 const PATH = [dirname(process.execPath), '/usr/bin', '/bin', '/usr/sbin'].join(delimiter);
@@ -142,13 +143,13 @@ describe('the guest WebSocket filter', () => {
   });
 });
 
-describe('an app live link is view only (proven on an app with its own save button)', () => {
+describe('an app live link at Yalnız görüntüleme (proven on an app with its own save button)', () => {
   let share: Share;
   let cookie: string;
   const notesFile = () => join(rt.dataDir(), 'notes.json');
 
   it('the guest cannot save, cannot make the backend write the brain, through any method or path', async () => {
-    share = await openAndWait(() => openShare({ kind: 'app', vault: 'acme', slug: 'notes' }).share);
+    share = await openAndWait(() => openShare({ kind: 'app', vault: 'acme', slug: 'notes', access: 'view' }).share);
     expect(share.access).toBe('view');
     cookie = sessionCookie(await viaTunnel(share, 'GET', `/k/${share.token}`));
     const seen = dashSeen.length;
@@ -213,6 +214,63 @@ describe('an app live link is view only (proven on an app with its own save butt
     owner.sock.write(text);
     expect((await back).equals(text)).toBe(true);
     owner.sock.destroy();
+
+    // Agent doors through the backend stay shut at Yalnız görüntüleme, even driven by a GET.
+    const ask = JSON.parse((await viaTunnel(share, 'GET', '/relay?path=/__dc/ask', { cookie })).body);
+    expect(ask.status).toBe(409);
+    expect(JSON.parse(ask.body).error).toBe('shared_live');
+    await closeShare(share.id, 'removed');
+  }, 30_000);
+});
+
+describe('an app live link at Kullanabilir (the default): the guest uses the app, saves included', () => {
+  let share: Share;
+  let cookie: string;
+  const notesFile = () => join(rt.dataDir(), 'notes.json');
+
+  it('a new link opens at Kullanabilir; the guest saves, and reads it back', async () => {
+    share = await openAndWait(() => openShare({ kind: 'app', vault: 'acme', slug: 'notes' }).share);
+    expect(share.access).toBe('edit');
+    cookie = sessionCookie(await viaTunnel(share, 'GET', `/k/${share.token}`));
+    const json = { cookie, origin: share.origin!, 'content-type': 'application/json' };
+    const save = await viaTunnel(share, 'POST', '/save', json, '{"text":"written by a guest"}');
+    expect(save.status).toBe(200);
+    expect(JSON.parse(readFileSync(notesFile(), 'utf-8'))).toEqual({ text: 'written by a guest' });
+    const notes = await viaTunnel(share, 'GET', '/notes', { cookie });
+    expect(JSON.parse(JSON.parse(notes.body).text)).toEqual({ text: 'written by a guest' });
+  }, 30_000);
+
+  it('the agent doors through the backend stay shut while AI is off', async () => {
+    const json = { cookie, origin: share.origin!, 'content-type': 'application/json' };
+    for (const path of ['/__dc/ask', '/__dc/team/say']) {
+      const r = JSON.parse((await viaTunnel(share, 'POST', '/relay', json, JSON.stringify({ path, body: {} }))).body);
+      expect(r.status, path).toBe(409);
+      expect(JSON.parse(r.body).error, path).toBe('shared_live');
+    }
+  }, 30_000);
+
+  it('a guest WebSocket is two-way; a level change either way cuts guest sockets at once', async () => {
+    const { status, sock } = await upgradeViaTunnel(share, '/ws', { cookie });
+    expect(status).toBe(101);
+    const text = frame(0x1, '{"save":"guest"}');
+    const back = collect(sock, 300);
+    sock.write(text);
+    expect((await back).equals(text)).toBe(true);
+    let closed = false;
+    sock.once('close', () => { closed = true; });
+    setShareAccess(share.id, 'view');
+    await waitFor(() => closed, 1000, 'guest socket cut');
+    const save = await viaTunnel(share, 'POST', '/save', { cookie, origin: share.origin!, 'content-type': 'application/json' }, '{"text":"after"}');
+    expect(JSON.parse(save.body).error).toBe('view_only');
+    expect(JSON.parse(readFileSync(notesFile(), 'utf-8'))).toEqual({ text: 'written by a guest' });
+
+    // Raised back to Kullanabilir: the filtered socket is cut too, so the page reconnects two-way.
+    const viewer = await upgradeViaTunnel(share, '/ws', { cookie });
+    expect(viewer.status).toBe(101);
+    let viewerClosed = false;
+    viewer.sock.once('close', () => { viewerClosed = true; });
+    setShareAccess(share.id, 'edit');
+    await waitFor(() => viewerClosed, 1000, 'filtered socket cut on raise');
     await closeShare(share.id, 'removed');
   }, 30_000);
 });

@@ -10,7 +10,7 @@ import {
   type ShareAccess, type ShareKind,
 } from '../../lib/sharesApi';
 import {
-  clock, connectedNames, errorKey, levelKey, levelOf, openRound, passwordOk, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
+  clock, connectedNames, errorKey, levelKey, levelOf, newLevel, openRound, passwordOk, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
 } from './shareSheetModel';
 import './ShareSheet.css';
 
@@ -84,10 +84,12 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
   const [aiPick, setAi] = useState<boolean | null>(null);
   const ai = aiPick ?? !!(prior?.ai ?? (share?.state === 'broken' ? share.ai : false));
   const [pwOn, setPwOn] = useState(!!prior?.password);
-  // board: what guests may do. Starts at View (or the link being opened again); the open link's
-  // level is the server's, and a change there applies at once to everyone connected (D6).
+  // What guests may do. A new link starts at newLevel (a board View, an app Kullanabilir), a link
+  // being opened again at its own level; the open link's level is the server's, and a change there
+  // applies at once to everyone connected (D6).
   const [levelPick, setLevel] = useState<ShareAccess | null>(null);
-  const level: ShareAccess = levelPick ?? levelOf(prior ?? (share?.state === 'broken' ? share : null));
+  const again = prior ?? (share?.state === 'broken' ? share : null);
+  const level: ShareAccess = levelPick ?? (again ? levelOf(again) : newLevel(kind));
   const [levelBusy, setLevelBusy] = useState<ShareAccess | null>(null);
   const vapi = useMemo(() => new ApiClient(vault), [vault]);
   const qc = useQueryClient();
@@ -341,8 +343,8 @@ const LEVEL_ICON: Record<ShareAccess, ReactNode> = {
 const APP_USE_ICON: ReactNode = <><path d="M9 4v9.5l-2-2a1.6 1.6 0 0 0-2.3 2.3L9.5 19h8l1.5-6.5V10a1.5 1.5 0 0 0-3 0V9a1.5 1.5 0 0 0-3 0V8a1.5 1.5 0 0 0-3 0V4a1.5 1.5 0 0 0-3 0z" /></>;
 
 /**
- * "Guests can": a board's View | Comment | Edit (frames s1, s2), an app's Yalnız görüntüleme |
- * Kullanabilir (app-link-salt-okur). Native radios, so arrows and the screen reader work.
+ * "Guests can": a board's View | Comment | Edit (frames s1, s2), an app's Kullanabilir |
+ * Yalnız görüntüleme (app-link-salt-okur). Native radios, so arrows and the screen reader work.
  */
 function LevelPicker({ kind = 'board', value, onChange, busy = false }: { kind?: ShareKind; value: ShareAccess; onChange: (l: ShareAccess) => void; busy?: boolean }) {
   const t = useShareT();

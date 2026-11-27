@@ -147,7 +147,7 @@ describe('POST /api/shares/:id/access (wb-paylasim-yetki G1)', () => {
     expect(s.access).toBe('view');
   });
 
-  it('a bad level is 400 bad_access; an app link takes only View, at open and later', async () => {
+  it('a bad level is 400 bad_access; an app link takes Edit (its default) or View, never Comment, at open and later', async () => {
     const s = await openAndWait(() => openShare({ kind: 'board', vault: 'demo', slug: 'bad' }).share);
     for (const access of ['admin', '', 7, null, 'EDIT']) {
       const r = await call(handleShareAccess, 'POST', OWNER_CLICK, { access }, { id: s.id });
@@ -155,16 +155,22 @@ describe('POST /api/shares/:id/access (wb-paylasim-yetki G1)', () => {
       expect(r.body.error).toBe('bad_access');
     }
     fakeKind('app');
-    const app = await call(handleShareCreate, 'POST', OWNER_CLICK, { kind: 'app', vault: 'demo', slug: 'ap', access: 'edit' });
-    expect(app.status).toBe(400);
-    expect(app.body.error).toBe('bad_access');
+    const comment = await call(handleShareCreate, 'POST', OWNER_CLICK, { kind: 'app', vault: 'demo', slug: 'ap', access: 'comment' });
+    expect(comment.status).toBe(400);
+    expect(comment.body.error).toBe('bad_access');
     const a = await openAndWait(() => openShare({ kind: 'app', vault: 'demo', slug: 'ap2' }).share);
+    expect(a.access).toBe('edit');
+    const bad = await call(handleShareAccess, 'POST', OWNER_CLICK, { access: 'comment' }, { id: a.id });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe('bad_access');
+    const down = await call(handleShareAccess, 'POST', OWNER_CLICK, { access: 'view' }, { id: a.id });
+    expect(down.status).toBe(200);
     expect(a.access).toBe('view');
-    for (const access of ['edit', 'comment']) {
-      const r = await call(handleShareAccess, 'POST', OWNER_CLICK, { access }, { id: a.id });
-      expect(r.status).toBe(400);
-      expect(r.body.error).toBe('bad_access');
-    }
+    const up = await call(handleShareAccess, 'POST', OWNER_CLICK, { access: 'edit' }, { id: a.id });
+    expect(up.status).toBe(200);
+    expect(a.access).toBe('edit');
+    const v = await openAndWait(() => openShare({ kind: 'app', vault: 'demo', slug: 'ap3', access: 'view' }).share);
+    expect(v.access).toBe('view');
   });
 
   it('a link that is not open answers 404', async () => {

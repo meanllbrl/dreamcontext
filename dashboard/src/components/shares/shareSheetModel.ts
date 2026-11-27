@@ -78,16 +78,25 @@ export function pillState(rows: readonly LiveShare[] | undefined): { count: numb
 
 /**
  * The levels the sheet offers, in order. A board (frames s1, s2): View, Comment (W2), Edit. An app
- * (app-link-salt-okur): Yalnız görüntüleme (`view`), Kullanabilir (`edit`).
+ * (app-link-salt-okur): Kullanabilir (`edit`, the default, first), Yalnız görüntüleme (`view`).
  */
 export function shownLevels(kind: ShareKind = 'board'): ShareAccess[] {
-  return kind === 'app' ? ['view', 'edit'] : ['view', 'comment', 'edit'];
+  return kind === 'app' ? ['edit', 'view'] : ['view', 'comment', 'edit'];
 }
 
 /** The i18n key of a level's name and its one line: the app's own words for its two levels. */
 export function levelKey(kind: ShareKind, l: ShareAccess, what: 'name' | 'hint'): string {
   const base = kind === 'app' ? 'liveShare.app.level' : 'liveShare.level';
   return what === 'name' ? `${base}.${l}` : `${base}.hint.${l}`;
+}
+
+/**
+ * The level a NEW link's form starts at: a board at View; an app at Kullanabilir (`edit`), since a
+ * guest using the app, saves included, is what an app link is for (owner, 2026-11-26); the owner
+ * picks Yalnız görüntüleme when he wants it.
+ */
+export function newLevel(kind: ShareKind): ShareAccess {
+  return kind === 'app' ? 'edit' : 'view';
 }
 
 /** A share's level as the sheet reads it (an older server's row has none: view). */

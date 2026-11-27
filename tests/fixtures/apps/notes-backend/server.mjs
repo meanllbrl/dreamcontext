@@ -32,7 +32,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/health') { res.writeHead(200); res.end('ok'); return; }
-    if (url.pathname === '/whoami') { json(res, 200, { guest: req.headers['x-dc-guest'] ?? null, access: req.headers['x-dc-guest-access'] ?? null }); return; }
+    if (url.pathname === '/whoami') { json(res, 200, { guest: req.headers['x-dc-guest'] ?? null }); return; }
     if (url.pathname === '/save' && req.method === 'POST') {
       const { text } = JSON.parse((await readBody(req)) || '{}');
       json(res, 200, await relay('/__dc/data/write', { path: 'notes.json', content: JSON.stringify({ text }) }));
