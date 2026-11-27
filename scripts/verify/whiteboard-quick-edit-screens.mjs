@@ -119,10 +119,25 @@ const clickScene = async (page, s, x, y) => { const p = screen(s, x, y); await p
 const field = (page) => page.locator('[data-testid="board-composer"]');
 /** The open chat card (one per board: the newest request's), where a result now shows. */
 const card = (page) => page.locator('[data-testid="board-chat-card"]').first();
+/** Empty the box the way his hand does (select all, Delete): the chips of an earlier step go, and
+ *  with them their elements' selection. Call it BEFORE selecting what the next step is about. */
+const clearBox = async (page) => {
+  const input = page.locator('[data-testid="board-composer"] textarea').first();
+  if (!(await input.count())) return;
+  await input.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(120);
+};
+/** Type at the end of the draft, as a hand does: fill() would replace the whole draft and wipe
+ *  the chips' tokens in it (a chip whose token goes unselects its element). */
+const typeAtEnd = async (page, input, words) => {
+  await input.evaluate((el) => { el.focus(); const n = el.value.length; el.setSelectionRange(n, n); });
+  await page.keyboard.type(words);
+};
 const ask = async (page, words) => {
   const input = field(page).locator('textarea').first();
-  await input.click();
-  await input.fill(words);
+  await typeAtEnd(page, input, words);
   const t0 = Date.now();
   await input.press('Enter');
   return t0;
@@ -178,7 +193,11 @@ async function timedAdd(page, theme, w, words, { shots = false } = {}) {
   let s = await sceneOf(page);
   await page.keyboard.press('Escape');
   const spot = await emptySpot(page, s, Math.min(260, s.width / 3), Math.min(200, s.height / 5));
-  if (!spot) { ok(`${theme}@${w.name}: an empty spot for a region`, false); return null; }
+  if (!spot) {
+    ok(`${theme}@${w.name}: an empty spot for a region`, false, `zoom ${s.zoom}, ${s.elements.length} elements`);
+    await shot(page, theme, w, 'no-spot');
+    return null;
+  }
   await drag(page, spot);
   const chipped = await until(async () => (await page.locator('[data-testid="board-region"]').count()) === 1, 3000);
   ok(`${theme}@${w.name}: a drag over empty canvas leaves a region`, chipped);
@@ -236,13 +255,15 @@ await app.look(`/?vault=proj#wb=${SLUG}`, async (page, w) => {
   await openBoard(page);
   for (const [name, words] of PROMPTS) {
     // back to the cards at 100%, so the next prompt finds an empty spot as the owner would
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const root = document.querySelector('.wbp-canvas .excalidraw');
       const key = root && Object.keys(root).find((k) => k.startsWith('__reactFiber$'));
       for (let f = key ? root[key] : null; f; f = f.return) {
         const api = f.stateNode;
         if (api?.scene && api.state?.zoom) {
           api.updateScene({ appState: { zoom: { value: 1 } } });
+          // The zoom lands on a later frame: scrolling in the same breath kept the old zoom (3.9 after the fit below).
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
           const cards = api.scene.getNonDeletedElements().filter((e) => /Seçenek/.test(e.text ?? '') || e.type === 'rectangle' && e.width === 220);
           api.scrollToContent(cards, { fitToViewport: false, animate: false });
           return;

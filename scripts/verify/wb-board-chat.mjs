@@ -138,10 +138,26 @@ const cards = (page) => page.locator('[data-testid="board-chat-card"]');
 const pills = (page) => page.locator('[data-testid="board-chat-pill"]');
 const dockPill = (page) => page.locator('[data-testid="super-dock"] [data-testid="super-dock-pill"]');
 const dockWin = (page) => page.locator('[data-testid="super-dock-window"]');
+/** Empty the box the way his hand does (select all, Delete): the chips of an earlier step go, and
+ *  with them their elements' selection. Call it BEFORE selecting what the next step is about. */
+const clearBox = async (page) => {
+  const input = page.locator('[data-testid="board-composer"] textarea').first();
+  if (!(await input.count())) return;
+  await input.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(120);
+};
+/** Type at the end of the draft, as a hand does: fill() would replace the whole draft and wipe
+ *  the chips' tokens in it (a chip whose token goes unselects its element). */
+const typeAtEnd = async (page, input, words) => {
+  await input.evaluate((el) => { el.focus(); const n = el.value.length; el.setSelectionRange(n, n); });
+  await page.keyboard.type(words);
+};
 const ask = async (page, words) => {
   const input = boxInput(page);
   await press(input, 'the writing box takes its click');
-  await input.fill(words);
+  await typeAtEnd(page, input, words);
   await input.press('Enter');
 };
 const setMode = async (page, m) => {

@@ -131,7 +131,8 @@ async function giveFiles(page, how, files) {
     }
   }, { how, files });
   return until(async () => {
-    const states = await field(page).locator('[data-testid="chat-cmp-hl-img"]').evaluateAll((els) => els.map((e) => e.dataset.state));
+    // File chips carry a load state; element chips (what an earlier edit added) carry none.
+    const states = (await field(page).locator('[data-testid="chat-cmp-hl-img"]').evaluateAll((els) => els.map((e) => e.dataset.state))).filter(Boolean);
     return states.length >= files.length && states.every((s) => s === 'ready');
   }, 15_000);
 }
@@ -143,9 +144,26 @@ const shot = async (page, name) => {
   app.taken.push(file);
 };
 
+/** Empty the box the way his hand does (select all, Delete): the chips of an earlier step go, and
+ *  with them their elements' selection. Call it BEFORE selecting what the next step is about. */
+const clearBox = async (page) => {
+  const input = page.locator('[data-testid="board-composer"] textarea').first();
+  if (!(await input.count())) return;
+  await input.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(120);
+};
+/** Type at the end of the draft, as a hand does: fill() would replace the whole draft and wipe
+ *  the chips' tokens in it (a chip whose token goes unselects its element). */
+const typeAtEnd = async (page, input, words) => {
+  await input.evaluate((el) => { el.focus(); const n = el.value.length; el.setSelectionRange(n, n); });
+  await page.keyboard.type(words);
+};
 /** One request in a fresh empty area: answers the elements it added (read from the board file). */
 async function request(page, name, words, { files, how = 'drop', area = [320, 240], expectAdd = true } = {}) {
   await closeCards(page);
+  await clearBox(page);
   await page.keyboard.press('Escape');
   const before = new Set(onDisk().map((e) => e.id));
   let spot = await emptySpot(page, area[0], area[1]);
@@ -157,8 +175,7 @@ async function request(page, name, words, { files, how = 'drop', area = [320, 24
   if (files) ok(`${name}: the ${how === 'drop' ? 'dropped' : 'pasted'} file shows as a chip in the field`, await giveFiles(page, how, files));
   if (files) await shot(page, `${name}-staged`);
   const input = field(page).locator('textarea').first();
-  await input.click();
-  await input.fill(words);
+  await typeAtEnd(page, input, words);
   const t0 = Date.now();
   await input.press('Enter');
   await until(() => running(page), 4000, 30);
