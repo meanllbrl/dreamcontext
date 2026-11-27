@@ -344,6 +344,12 @@ async function globalWindow(page) {
   ok('(8) in the Global window the list sits beside the chat', beside(geo8), JSON.stringify(geo8));
   const ht = await ghead.innerText().catch(() => '');
   ok('(8) head "Global team › Bora" with "No project"', (await ghead.getAttribute('data-place')) === 'global' && /Global team/.test(ht) && ht.includes('Bora') && (await ghead.getByTestId('super-member-noproject').count()) === 1, ht);
+  // "No project" must be SEEN at every width the head fits, not only counted (it hid at 1280).
+  for (const w of [1280, 1440]) {
+    await page.setViewportSize({ width: w, height: 900 }); await calm(page, 600);
+    const np = ghead.getByTestId('super-member-noproject');
+    ok(`(8) "No project" is visible in the Global head at ${w}`, (await np.isVisible().catch(() => false)) && ((await np.boundingBox().catch(() => null))?.width ?? 0) > 24, '');
+  }
   // The panel draws a beat after the head: read the tabs once they are there.
   let gtabs = [];
   await until(page, async () => { gtabs = await gwin.locator('[data-testid="member-tabs"] [role="tab"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid').replace('member-tab-', ''))); return gtabs.length > 0; }, 10000);
