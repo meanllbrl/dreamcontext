@@ -338,6 +338,8 @@ export interface AutomationPost {
   textFrom: string;
   text: string;
   needsYou: boolean;
+  /** The run answers a message the owner wrote to it: a retry would not re-send his message. */
+  asked: boolean;
   newestId: string;
 }
 
@@ -418,7 +420,7 @@ export function readInbox(raw: unknown): Inbox {
     posts.push({
       key: p.key, vault: p.vault, slug: str(p.slug), title: unwrapUntrusted(p.title) || str(p.slug), hasPhoto: p.hasPhoto === true,
       runId: str(p.runId), at: str(p.at), status: str(p.status), textFrom: str(p.textFrom), text: unwrapUntrusted(p.text),
-      needsYou: p.needsYou === true, newestId: p.newestId,
+      needsYou: p.needsYou === true, asked: p.asked === true, newestId: p.newestId,
     });
   }
   const running: RunningAutomation[] = [];

@@ -23,7 +23,7 @@ describe('× on a peek = seen (markPeekSeen)', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
   it('a post advances its thread\'s read watermark, exactly like "Seen"', () => {
-    markPeekSeen({ kind: 'post', post: { key: 'acme::digest::r1', vault: 'acme', slug: 'digest', title: 'Digest', hasPhoto: false, runId: 'r1', at: '', status: 'ok', textFrom: 'error', text: 'x', needsYou: false, newestId: 'e9' } });
+    markPeekSeen({ kind: 'post', post: { key: 'acme::digest::r1', vault: 'acme', slug: 'digest', title: 'Digest', hasPhoto: false, runId: 'r1', at: '', status: 'ok', textFrom: 'error', text: 'x', needsYou: false, asked: false, newestId: 'e9' } });
     expect(calls).toEqual([{ url: '/api/assistant/inbox/seen', body: { vault: 'acme', slug: 'digest', upToId: 'e9' } }]);
   });
 

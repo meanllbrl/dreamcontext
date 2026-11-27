@@ -1,8 +1,9 @@
 import { AppIcon } from './AppIcon';
-import { forwardRef, useState } from 'react';
+import { forwardRef, useState, type CSSProperties } from 'react';
+import { bandSpec, type BandSpec } from './notchBand';
 import { useI18n } from '../../context/I18nContext';
 import { answerPermission, dismissHandoff, type AnswerFailure } from './GlanceList';
-import { AgentAvatar, dismissNotice, markPostSeen, muteAutomation, openAutomation, openChat } from './InboxList';
+import { AgentAvatar, dismissNotice, markPostSeen, openAutomation, openChat, retryAutomation } from './InboxList';
 import {
   accountLine, glanceStatus, handoffPhase, openAppWindow,
   type AutomationPost, type GlanceChat, type Handoff, type InboxNotice, type RunningAutomation,
@@ -16,6 +17,9 @@ import {
  *
  * What it shows, most urgent first: the permission to answer; a question to go answer; the
  * hand-off that just finished; else (hover) up to three live lines.
+ *
+ * Every notification is a BAND (notchBand.ts, owner r4): one floor around the camera, title
+ * left, button right, no description. Only the hover list still grows down out of the pill.
  */
 
 export type PeekItem =
@@ -70,128 +74,18 @@ export const NotchPeek = forwardRef<HTMLDivElement, {
   onFailed: (failure: AnswerFailure) => void;
   onOpenChat: () => void;
   onDone: () => void;
-}>(function NotchPeek({ item, assistant, onFailed, onOpenChat, onDone }, ref) {
-  const { t } = useI18n();
-  const [busy, setBusy] = useState(false);
-  /** × = seen: the same write the Seen / Dismiss buttons make, then the peek folds. */
-  const seen = () => { markPeekSeen(item); onDone(); };
-  const answer = async (sessionId: string, ask: GlanceChat['ask'], choice: 'allow' | 'deny') => {
-    if (!ask) return;
-    setBusy(true);
-    const outcome = await answerPermission({ sessionId, ask }, choice);
-    setBusy(false);
-    if (outcome === 'ok' || outcome === 'stale') onDone(); else onFailed({ ask: ask.id, outcome });
-  };
+  /** The camera housing's width: the band's middle column, nothing written under it. */
+  housing: number;
+  /** The housing's height: the band's one row is exactly as tall. */
+  rowHeight: number;
+}>(function NotchPeek({ item, assistant, onFailed, onOpenChat, onDone, housing, rowHeight }, ref) {
+  const band = bandSpec(item);
+  if (band) {
+    return <NotchBand ref={ref} item={item} band={band} housing={housing} rowHeight={rowHeight} onFailed={onFailed} onDone={onDone} />;
+  }
 
   return (
     <div className="dc-peek" ref={ref} data-kind={item.kind}>
-      {item.kind !== 'summary' && item.kind !== 'progress' && (
-        <button type="button" className="dc-peek__close" aria-label={t('notch.peek.seen')} title={t('notch.peek.seen')} onClick={seen}>×</button>
-      )}
-      {item.kind === 'permission' && item.chat.ask && (
-        <>
-          <p className="dc-peek__line"><strong>{item.chat.vault}</strong> needs permission</p>
-          <code className="dc-glance__cmd">{item.chat.ask.tool ? `${item.chat.ask.tool} · ` : ''}{item.chat.ask.text}</code>
-          <div className="dc-glance__actions">
-            <button type="button" className="dc-glance__btn" disabled={busy} onClick={() => void answer(item.chat.sessionId, item.chat.ask, 'deny')}>Deny</button>
-            <button type="button" className="dc-glance__btn dc-glance__btn--primary" disabled={busy} onClick={() => void answer(item.chat.sessionId, item.chat.ask, 'allow')}>Allow</button>
-            <button type="button" className="dc-peek__quiet" onClick={() => { openChat(item.chat.vault, item.chat.sessionId); onDone(); }}>Open {item.chat.vault}</button>
-          </div>
-        </>
-      )}
-      {item.kind === 'question' && item.chat.ask && (
-        <>
-          <p className="dc-peek__line"><strong>{item.chat.vault}</strong> has a question</p>
-          {item.chat.ask.text && <p className="dc-peek__text">{item.chat.ask.text}</p>}
-          <div className="dc-glance__actions">
-            <button type="button" className="dc-glance__btn dc-glance__btn--primary" onClick={() => { openChat(item.chat.vault, item.chat.sessionId); onDone(); }}>Answer in {item.chat.vault}</button>
-            {assistant && <button type="button" className="dc-peek__quiet" onClick={onOpenChat}>Ask the assistant</button>}
-          </div>
-        </>
-      )}
-      {item.kind === 'finished' && (
-        <>
-          <p className="dc-peek__line">
-            <strong>{item.handoff.vault}</strong> {handoffPhase(item.handoff) === 'closed' ? 'closed' : 'finished'}
-            {item.handoff.brief && <span className="dc-peek__brief"> · {item.handoff.brief}</span>}
-          </p>
-          {item.handoff.lastText && <p className="dc-peek__text">{item.handoff.lastText}</p>}
-          <div className="dc-glance__actions">
-            <button type="button" className="dc-glance__btn dc-glance__btn--primary" onClick={() => { openChat(item.handoff.vault, item.handoff.sessionId); onDone(); }}>Open {item.handoff.vault}</button>
-            {assistant && <button type="button" className="dc-peek__quiet" onClick={onOpenChat}>Follow up</button>}
-            {handoffPhase(item.handoff) === 'closed' && (
-              <button type="button" className="dc-peek__quiet" onClick={seen}>Clear</button>
-            )}
-          </div>
-        </>
-      )}
-      {item.kind === 'progress' && (
-        <div className="dc-peek__progress">
-          {item.avatar
-            ? <img className="dc-peek__avatar" src={item.avatar} alt="" />
-            : <span className="dc-peek__avatar dc-peek__avatar--initial" aria-hidden>{item.name.slice(0, 1)}</span>}
-          <p className="dc-peek__text dc-peek__text--progress">{item.text}</p>
-        </div>
-      )}
-      {item.kind === 'notice' && item.notice.kind === 'finished' && (
-        <>
-          <p className="dc-peek__line"><strong>{item.notice.vault}</strong> finished{item.notice.title && <span className="dc-peek__brief"> · {item.notice.title}</span>}</p>
-          {item.notice.lastText && <p className="dc-peek__text">{item.notice.lastText}</p>}
-          <div className="dc-glance__actions">
-            <button type="button" className="dc-glance__btn dc-glance__btn--primary" onClick={() => {
-              if (item.notice.kind !== 'finished') return;
-              openChat(item.notice.vault, item.notice.sessionId);
-              void dismissNotice(item.notice.id);
-              onDone();
-            }}>Open the chat</button>
-            <button type="button" className="dc-peek__quiet" onClick={seen}>Dismiss</button>
-          </div>
-        </>
-      )}
-      {item.kind === 'notice' && item.notice.kind === 'app' && (
-        <>
-          <p className="dc-peek__line">
-            <AppIcon key={item.notice.id} vault={item.notice.vault} slug={item.notice.slug} name={item.notice.name} className="dc-peek__app-icon" />
-            <strong>{item.notice.name}</strong><span className="dc-peek__brief"> · {item.notice.vault}</span>
-          </p>
-          {item.notice.body && <p className="dc-peek__text">{item.notice.body}</p>}
-          <div className="dc-glance__actions">
-            <button type="button" className="dc-glance__btn dc-glance__btn--primary" onClick={() => {
-              if (item.notice.kind !== 'app') return;
-              void openAppWindow(item.notice.vault, item.notice.slug);
-              void dismissNotice(item.notice.id);
-              onDone();
-            }}>Open</button>
-            <button type="button" className="dc-peek__quiet" onClick={seen}>Dismiss</button>
-          </div>
-        </>
-      )}
-      {item.kind === 'notice' && item.notice.kind === 'account' && (
-        <>
-          <p className="dc-peek__line"><strong>Account</strong>{item.notice.vault && <span className="dc-peek__brief"> · {item.notice.vault}</span>}</p>
-          <p className="dc-peek__text">{accountLine(item.notice)}</p>
-        </>
-      )}
-      {item.kind === 'post' && (
-        <>
-          <div className="dc-peek__agent">
-            <AgentAvatar vault={item.post.vault} slug={item.post.slug} title={item.post.title} hasPhoto={item.post.hasPhoto} size={24} />
-            <p className="dc-peek__line"><strong>{item.post.title}</strong><span className="dc-peek__brief"> · {item.post.vault}</span></p>
-          </div>
-          {item.post.text && <p className="dc-peek__text">{item.post.text}</p>}
-          <div className="dc-glance__actions">
-            <button type="button" className="dc-glance__btn dc-glance__btn--primary" onClick={() => { openAutomation(item.post.vault, item.post.slug); void markPostSeen(item.post); onDone(); }}>Open</button>
-            <button type="button" className="dc-peek__quiet" onClick={seen}>{t('notch.peek.seen')}</button>
-            <button type="button" className="dc-peek__quiet" onClick={() => { void muteAutomation(item.post.vault, item.post.slug, true); onDone(); }}>Ignore {item.post.title}</button>
-          </div>
-        </>
-      )}
-      {item.kind === 'started' && (
-        <button type="button" className="dc-peek__agent dc-peek__agent--button" onClick={() => { openAutomation(item.run.vault, item.run.slug); onDone(); }}>
-          <AgentAvatar vault={item.run.vault} slug={item.run.slug} title={item.run.title} hasPhoto={item.run.hasPhoto} size={24} working />
-          <span className="dc-peek__line"><strong>{item.run.title}</strong> started<span className="dc-peek__brief"> · {item.run.vault}</span></span>
-        </button>
-      )}
       {item.kind === 'summary' && (
         <>
           {item.chats.length === 0 && item.handoffs.length === 0 && !item.inbox && !item.running?.length && <p className="dc-peek__line dc-peek__idle">{assistant ? 'All quiet. Hold the hotkey to talk.' : 'All quiet.'}</p>}
@@ -220,6 +114,114 @@ export const NotchPeek = forwardRef<HTMLDivElement, {
           </ul>
           <button type="button" className="dc-peek__quiet dc-peek__open" onClick={onOpenChat}>{assistant ? 'Open the assistant ↵' : 'See everything ↵'}</button>
         </>
+      )}
+    </div>
+  );
+});
+
+/** The band's status mark: ✓ done, ✕ stopped, ? asks, ! account, or the app's own icon. */
+function BandMark({ item, mark }: { item: PeekItem; mark: BandSpec['mark'] }) {
+  if (!mark) return null;
+  if (mark === 'app' && item.kind === 'notice' && item.notice.kind === 'app') {
+    return <AppIcon key={item.notice.id} vault={item.notice.vault} slug={item.notice.slug} name={item.notice.name} className="dc-band__mark dc-band__mark--app" />;
+  }
+  return (
+    <span className="dc-band__mark" data-mark={mark} aria-hidden>
+      {mark === 'ok' && <svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6l4.6-5" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+      {mark === 'fail' && <svg viewBox="0 0 12 12"><path d="m3.3 3.3 5.4 5.4m0-5.4-5.4 5.4" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /></svg>}
+      {mark === 'ask' && '?'}
+      {mark === 'warn' && '!'}
+    </span>
+  );
+}
+
+/**
+ * ONE floor (notchBand.ts): the band the camera sits in IS the notification. Left wing: the mark
+ * and the title from the band's outer left edge; the housing in the middle, nothing under it;
+ * right wing: the button(s) at the outer right edge. The grid gives both wings the wider one's
+ * width, so the band stays centred on the camera. Only a permission adds a second line.
+ */
+const NotchBand = forwardRef<HTMLDivElement, {
+  item: PeekItem;
+  band: BandSpec;
+  housing: number;
+  rowHeight: number;
+  onFailed: (failure: AnswerFailure) => void;
+  onDone: () => void;
+}>(function NotchBand({ item, band, housing, rowHeight, onFailed, onDone }, ref) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const title = item.kind === 'notice' && item.notice.kind === 'account'
+    ? accountLine(item.notice)
+    : band.text ?? t(band.titleKey).replace('{name}', () => band.name);
+
+  const open = () => {
+    switch (item.kind) {
+      case 'question': case 'permission': openChat(item.chat.vault, item.chat.sessionId); break;
+      case 'finished': openChat(item.handoff.vault, item.handoff.sessionId); break;
+      case 'post': openAutomation(item.post.vault, item.post.slug); void markPostSeen(item.post); break;
+      case 'started': openAutomation(item.run.vault, item.run.slug); break;
+      case 'notice':
+        if (item.notice.kind === 'finished') openChat(item.notice.vault, item.notice.sessionId);
+        else if (item.notice.kind === 'app') void openAppWindow(item.notice.vault, item.notice.slug);
+        void dismissNotice(item.notice.id);
+        break;
+      default: break;
+    }
+    onDone();
+  };
+  const retry = async () => {
+    if (item.kind !== 'post') return;
+    setBusy(true);
+    const started = await retryAutomation(item.post);
+    setBusy(false);
+    // A 200 only means the job was queued: the runner may still stop it (not approved, the sleep
+    // lock). So the stopped post is NOT marked read here; it stays in the inbox until a new run
+    // of that automation actually posts. A refusal of the route itself (gone, not the owner's)
+    // takes him to the automation's page, which says why.
+    if (!started) openAutomation(item.post.vault, item.post.slug);
+    onDone();
+  };
+  const answer = async (choice: 'allow' | 'deny') => {
+    if (item.kind !== 'permission' || !item.chat.ask) return;
+    const ask = item.chat.ask;
+    setBusy(true);
+    const outcome = await answerPermission({ sessionId: item.chat.sessionId, ask }, choice);
+    setBusy(false);
+    if (outcome === 'ok' || outcome === 'stale') onDone(); else onFailed({ ask: ask.id, outcome });
+  };
+
+  const style = { ['--band-gap' as string]: `${housing}px`, ['--band-row' as string]: `${rowHeight}px` } as CSSProperties;
+  return (
+    <div
+      className="dc-peek dc-band"
+      ref={ref}
+      data-kind={item.kind}
+      data-tone={band.tone}
+      data-two={band.second ? '' : undefined}
+      role={band.tone === 'fail' ? 'alert' : 'status'}
+      style={style}
+    >
+      <div className="dc-band__wing dc-band__wing--left">
+        <BandMark item={item} mark={band.mark} />
+        <strong className="dc-band__title" title={title}>{title}</strong>
+      </div>
+      <div className="dc-band__wing dc-band__wing--right">
+        {band.action === 'open' && <button type="button" className="dc-band__btn dc-band__btn--primary" onClick={open}>{t('notch.band.open')}</button>}
+        {band.action === 'answer' && <button type="button" className="dc-band__btn dc-band__btn--primary" onClick={open}>{t('notch.band.answer')}</button>}
+        {band.action === 'retry' && <button type="button" className="dc-band__btn dc-band__btn--primary" disabled={busy} onClick={() => void retry()}>{t('notch.band.retry')}</button>}
+        {band.action === 'allow-deny' && (
+          <>
+            <button type="button" className="dc-band__btn" disabled={busy} onClick={() => void answer('deny')}>Deny</button>
+            <button type="button" className="dc-band__btn dc-band__btn--primary" disabled={busy} onClick={() => void answer('allow')}>Allow</button>
+          </>
+        )}
+      </div>
+      {band.second && (
+        <div className="dc-band__second">
+          {band.second.tool && <span className="dc-band__tool">{band.second.tool}</span>}
+          <code className="dc-band__cmd" title={band.second.text}>{band.second.text}</code>
+        </div>
       )}
     </div>
   );
