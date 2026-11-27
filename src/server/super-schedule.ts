@@ -37,7 +37,7 @@ import {
 import { fireClock, scheduleJob, scheduleTurnText } from '../lib/super/schedule-job.js';
 import { isConditionData } from '../lib/automations/condition.js';
 import {
-  ONCE_CATCHUP_HOURS, SCHEDULE_SLUG_PREFIX, onceSlot, readRunLimit, resolveOnceDate, runsLeft, type RunLimit,
+  ONCE_CATCHUP_HOURS, SCHEDULE_SLUG_PREFIX, localDate, onceSlot, readRunLimit, resolveOnceDate, runsLeft, type RunLimit,
 } from '../lib/super/schedule-limit.js';
 import { DEFAULT_CATCHUP_HOURS } from '../lib/automations/types.js';
 import { openInBackground, telegramHub, type TelegramHub } from './telegram/hub.js';
@@ -414,6 +414,27 @@ function row(root: string, m: AutomationManifest, now: Date): Record<string, unk
   };
 }
 
+/** The most `--in` reaches: a follow-up check is today's or tomorrow's, never a plan. */
+export const IN_MAX_MINUTES = 24 * 60;
+
+/**
+ * `--in <minutes>`: a one-off N minutes from now (the Super's own "I'll look again in 30
+ * minutes", owner 2026-11-27: a promised timed check is a real wake, never only a sentence).
+ * Rounded up to the next whole minute, as `--at` + `--on` of that local moment, so it rides the
+ * same one-off path (it retires itself after its one fire). Returns those two keys, or why not.
+ */
+export function inMinutes(b: Record<string, unknown>, now: Date): { at: string; on: string } | string {
+  if (['at', 'on', 'once', 'days', 'times'].some((k) => b[k] !== undefined)) {
+    return '--in is a one-off N minutes from now: drop --at, --on, --once, --days and --times';
+  }
+  const raw = typeof b.in === 'number' ? String(b.in) : typeof b.in === 'string' ? b.in.trim() : '';
+  const mins = /^\d{1,4}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isInteger(mins) || mins < 1 || mins > IN_MAX_MINUTES) return `--in is whole minutes from now, 1 to ${IN_MAX_MINUTES}`;
+  const when = new Date(Math.ceil((now.getTime() + mins * 60_000) / 60_000) * 60_000);
+  const at = `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+  return { at, on: localDate(when) };
+}
+
 /** The verb's body, for the main Super only (the route checks that before calling). */
 export async function scheduleVerb(contextRoot: string, b: Record<string, unknown>, deps: ScheduleDeps & { nowDate?: () => Date } = {}): Promise<ScheduleVerbResult> {
   const op = b.op;
@@ -424,6 +445,11 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
     return { ok: true, result: { schedules: rows } };
   }
   if (op === 'add') {
+    if (b.in !== undefined) {
+      const inAt = inMinutes(b, now);
+      if (typeof inAt === 'string') return bad('invalid_args', inAt);
+      b = { ...b, ...inAt };
+    }
     const job = typeof b.job === 'string' ? b.job.trim() : '';
     if (!job || job.length > MAX_JOB) return bad('invalid_args', `--job is the owner's job in his words (1-${MAX_JOB} characters)`);
     const days = parseDays(b.days ?? 'daily');

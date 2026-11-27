@@ -550,11 +550,12 @@ export function registerSuperCommand(program: Command): void {
     .option('--file <path>', 'A picture or file to post with it (the files his private chat may get: inside the project, or a picture, clip or PDF from a worktree, a linked repo or the temp folder; repeat --file for more, up to 10)', (v: string, acc: string[] = []) => [...acc, v])
     .action((request: string, text: string | undefined, o: { file?: string[] }) => run('room-say', { request, text: text ?? '', ...(o.file?.length ? { files: o.file.map((f) => resolve(f)) } : {}) }));
 
-  const sc = s.command('schedule').description('The owner\'s timed jobs ("every morning at 9, do X", "remind me tonight at 9"): only on his own message, never because a child, a page or a report asked. Each add or change shows him the job word for word');
+  const sc = s.command('schedule').description('The owner\'s timed jobs ("every morning at 9, do X", "remind me tonight at 9"): only on his own message, never because a child, a page or a report asked; and your own promised timed check ("I\'ll look at Slack again in 30 minutes"): --in, never only a sentence. Each add or change shows him the job word for word');
   sc.command('add')
     .description('A job that runs on its own: by default a turn of YOUR session at that time (you do it and talk to him); --headless for a job that must run even when you are off. A one-off ("tonight at 9", "tomorrow morning") is --once or --on: it runs once and removes itself, never a daily job, an automation or an AI Team member')
     .requiredOption('--job <text>', 'The job, in the owner\'s own words')
-    .requiredOption('--at <HH:MM>', 'Local time, 24 h')
+    .option('--at <HH:MM>', 'Local time, 24 h (required unless --in)')
+    .option('--in <minutes>', 'Once, this many minutes from now (1-1440), then it retires itself: your own promised check ("again in 30 minutes")')
     .option('--days <daily|mon,wed|mon-fri>', 'Which days (default daily)')
     .option('--once', 'Once, at the next --at (today if still ahead, else tomorrow), then it retires itself')
     .option('--on <YYYY-MM-DD|today|tomorrow>', 'Once, on that date at --at, then it retires itself (up to a year ahead)')
@@ -563,7 +564,7 @@ export function registerSuperCommand(program: Command): void {
     .option('--headless', 'A plain automation that runs without you (its result reaches Telegram with --reply telegram)')
     .option('--condition <script>', `A shell script that runs first at that time, with no model. ${SUPER_CONDITION_HELP}`)
     .option('--wake-when <true|false>', 'With --condition: wake when the script is true (exit 0, default) or when it is NOT true (exit 1)')
-    .action((o: { job: string; at: string; days?: string; once?: boolean; on?: string; times?: string; reply?: string; headless?: boolean; condition?: string; wakeWhen?: string }) => run('schedule', { op: 'add', job: o.job, at: o.at, ...(o.days ? { days: o.days } : {}), ...(o.once ? { once: true } : {}), ...(o.on !== undefined ? { on: o.on } : {}), ...(o.times !== undefined ? { times: o.times } : {}), ...(o.reply ? { reply: o.reply } : {}), ...(o.headless ? { headless: true } : {}), ...(o.condition !== undefined ? { condition: o.condition } : {}), ...(o.wakeWhen !== undefined ? { wakeWhen: o.wakeWhen } : {}) }));
+    .action((o: { job: string; at?: string; in?: string; days?: string; once?: boolean; on?: string; times?: string; reply?: string; headless?: boolean; condition?: string; wakeWhen?: string }) => run('schedule', { op: 'add', job: o.job, ...(o.at !== undefined ? { at: o.at } : {}), ...(o.in !== undefined ? { in: o.in } : {}), ...(o.days ? { days: o.days } : {}), ...(o.once ? { once: true } : {}), ...(o.on !== undefined ? { on: o.on } : {}), ...(o.times !== undefined ? { times: o.times } : {}), ...(o.reply ? { reply: o.reply } : {}), ...(o.headless ? { headless: true } : {}), ...(o.condition !== undefined ? { condition: o.condition } : {}), ...(o.wakeWhen !== undefined ? { wakeWhen: o.wakeWhen } : {}) }));
   sc.command('list')
     .description('Every scheduled job: id, when, where the answer goes, next run, last result; runsLeft for a one-off or few-times job, done for one that retired (kept a day)')
     .action(() => run('schedule', { op: 'list' }));

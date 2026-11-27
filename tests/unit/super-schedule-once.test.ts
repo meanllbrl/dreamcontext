@@ -120,6 +120,33 @@ describe('--on', () => {
   });
 });
 
+describe('--in (the Super\'s own promised check, owner 2026-11-27)', () => {
+  it('a one-off N minutes ahead, rounded up to the minute, that fires once and retires', async () => {
+    const said: string[] = [];
+    const id = await add({ in: '30' }, new Date(2026, 10, 22, 16, 41, 20), said);
+    expect(await rowOf(id, at(22, 17))).toMatchObject({ once: '2026-11-22', runsLeft: 1, next: 'Sun 2026-11-22 17:12' });
+    expect(said.join('\n')).toContain('Kuruldu');
+    expect((await tick(at(22, 17, 13))).ran.map((r) => r.slug)).toEqual([id]);
+    expect(getAutomation(contextRoot, id, home)!.enabled).toBe(false);
+  });
+  it('crosses midnight onto the next date', async () => {
+    const id = await add({ in: 45 }, at(22, 23, 40));
+    expect(await rowOf(id, at(22, 23, 40))).toMatchObject({ once: '2026-11-23', next: 'Mon 2026-11-23 00:25' });
+  });
+  it('refuses a bad count and any other timing beside it', async () => {
+    const refuse = async (body: Record<string, unknown>) => {
+      const r = await scheduleVerb(contextRoot, { op: 'add', job: 'x', ...body }, verbDeps([], at(22, 20)));
+      expect(r).toMatchObject({ ok: false, error: 'invalid_args' });
+    };
+    for (const v of ['0', '-5', '1441', '2.5', 'soon', '']) await refuse({ in: v });
+    await refuse({ in: '30', at: '21:00' });
+    await refuse({ in: '30', once: true });
+    await refuse({ in: '30', on: 'today' });
+    await refuse({ in: '30', days: 'mon' });
+    await refuse({ in: '30', times: '2' });
+  });
+});
+
 describe('--times', () => {
   it('times=3 runs three mornings, then retires; list counts down', async () => {
     const said: string[] = [];

@@ -389,19 +389,18 @@ button.chat-m-compact-head:focus-visible { outline: 2px solid var(--color-border
 
 /* ── Message chrome ──────────────────────────────────────────────────────────────── */
 
-/* Floats OUT of flow, hanging off its message's bottom-left (bottom-RIGHT for a user
-   bubble, which is right-aligned). As an in-flow child it reserved its own ~34px of
-   height under EVERY message even while invisible, which is what put a dead band
-   between consecutive bubbles for a bar you only ever see on one of them. Now the
-   messages sit at the transcript's own gap and the bar, when shown, rides over the
-   entry below it — `z-index` because a later sibling row would otherwise paint on top
-   (both rows are `position: relative` with `z-index: auto`, so they paint in DOM
-   order). It stays laid out while hidden, so the scroller's height never moves on
-   hover — only its paint changes. */
+/* Floats OUT of flow at its OWN message's top-right corner (the Slack / Discord / Teams
+   place), riding the gap above it. As an in-flow child it once reserved ~34px under EVERY
+   message even while invisible (a dead band between bubbles); hung off the bottom edge it then
+   covered the first word of the NEXT entry (owner 2026-11-27, a collapsed "Birleştirmeye hazır"
+   row under a hovered answer). Here the most it can cover is the end of its own first line,
+   the message the pointer is on. `z-index` because a later sibling row would otherwise paint
+   on top (both rows are `position: relative` with `z-index: auto`, so they paint in DOM order).
+   It stays laid out while hidden, so the scroller's height never moves on hover. */
 .chat-m-hoverbar {
   position: absolute;
-  top: 100%;
-  left: 0;
+  top: calc(-1 * var(--space-3));
+  right: 0;
   z-index: 2;
   display: inline-flex;
   align-items: center;
@@ -412,12 +411,24 @@ button.chat-m-compact-head:focus-visible { outline: 2px solid var(--color-border
   background: var(--color-bg-elevated);
   box-shadow: var(--shadow-md);
   opacity: 0;
-  transform: translateY(-2px);
+  transform: translateY(2px);
   transition: opacity var(--transition-fast), transform var(--transition-fast);
   pointer-events: none;
 }
-/* The user's bubble is right-aligned, so its bar hangs from the right edge. */
-.chat-msg-user-row .chat-m-hoverbar { left: auto; right: 0; }
+/* The user's bubble is right-aligned with empty floor to its left: the bar sits there, beside
+   its top line, and covers nothing. The phone clips a row's sides (MobileChat.css), so there it
+   keeps the corner. */
+.chat-msg-user-row .chat-m-hoverbar { top: 0; right: calc(100% + var(--space-2)); }
+/* An invisible bridge over the gap, so the pointer on its way to the bar never leaves the row. */
+.chat-msg-user-row .chat-m-hoverbar::after { content: ''; position: absolute; top: 0; bottom: 0; left: 100%; width: var(--space-2); }
+.agent-surface[data-mobile] .chat-msg-user-row .chat-m-hoverbar { top: calc(-1 * var(--space-3)); right: 0; }
+.agent-surface[data-mobile] .chat-msg-user-row .chat-m-hoverbar::after { content: none; }
+/* A narrow desktop pane (a split down to 280px) leaves too little floor left of a long bubble for
+   the bar: it would run past the pane's edge, Copy cut off. There it keeps the corner too. */
+@container chat-transcript (max-width: 460px) {
+  .chat-msg-user-row .chat-m-hoverbar { top: calc(-1 * var(--space-3)); right: 0; }
+  .chat-msg-user-row .chat-m-hoverbar::after { content: none; }
+}
 .chat-msg-user-row:hover .chat-m-hoverbar,
 .chat-msg-assistant-row:hover .chat-m-hoverbar,
 .chat-m-hoverbar:focus-within {

@@ -134,6 +134,8 @@
      view by roughly twice what it should. One or the other, and ours is the one that also
      keeps the stick-to-bottom bookkeeping consistent. */
   overflow-anchor: none;
+  /* Named for what sits inside it and must know the pane's width (the user bar, molecules.css). */
+  container: chat-transcript / inline-size;
 }
 /* The content column, and the ONE element the pane's ResizeObserver can watch for content
    height (the scroller's own box never changes when its content grows). `flex: 1 0 auto`

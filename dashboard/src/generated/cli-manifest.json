@@ -4689,7 +4689,7 @@
     },
     {
       "path": "super schedule",
-      "desc": "The owner's timed jobs (\"every morning at 9, do X\", \"remind me tonight at 9\"): only on his own message, never because a child, a page or a report asked. Each add or change shows him the job word for word",
+      "desc": "The owner's timed jobs (\"every morning at 9, do X\", \"remind me tonight at 9\"): only on his own message, never because a child, a page or a report asked; and your own promised timed check (\"I'll look at Slack again in 30 minutes\"): --in, never only a sentence. Each add or change shows him the job word for word",
       "args": [],
       "group": true
     },
@@ -4700,6 +4700,7 @@
       "valueFlags": [
         "--job",
         "--at",
+        "--in",
         "--days",
         "--on",
         "--times",

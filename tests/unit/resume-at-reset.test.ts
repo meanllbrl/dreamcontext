@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createResumeAtReset, RESUME_GRACE_MS, RESET_CONTINUE_TEXT, type ResumeAtResetDeps } from '../../src/lib/resume-at-reset.js';
+import { armsOnRefusal, continuesAtReset, createResumeAtReset, holdsForResume, RESUME_GRACE_MS, RESUME_HOLD_MAX_MS, RESET_CONTINUE_TEXT, type ResumeAtResetDeps } from '../../src/lib/resume-at-reset.js';
 
 function rig(over: Partial<ResumeAtResetDeps> = {}) {
   const timers: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
@@ -95,7 +95,8 @@ describe('the route arms it only under Continue, and cancels it', () => {
   it('reads the tool\'s own rule; Stop arms nothing', () => {
     // d627ba32 (Antigravity): rules come from rulesOfTool, which has no rule for a third tool, so it never continues.
     expect(route).toMatch(/const rulesOfTool = \(tool: string\) => \(tool === 'codex' \? codexRules\(\) : tool === 'claude' \? claudeRules\(\) : null\);/);
-    expect(route).toMatch(/if \(rulesOfTool\(tool\)\?\.onExhausted !== 'continue'\) return;/);
+    expect(route).toMatch(/const continues = \(tool: string\): boolean => continuesAtReset\(\{ superWork: isSuper \|\| superChildPane, rule: rulesOfTool\(tool\)\?\.onExhausted \}\);/);
+    expect(route).toMatch(/if \(until === undefined\) return;\s*if \(!continues\(tool\)\) return;/);
     expect(route).toMatch(/if \(choice\.accountId === null\) armResumeAtReset\(choice\.earliestResetAt, activeAccountId, 'claude'\);/);
     expect(route).toMatch(/if \(!choice\.target\) armResumeAtReset\(choice\.earliestResetAt, toolAccountId, accounts\.tool\);/);
   });
@@ -107,7 +108,7 @@ describe('the route arms it only under Continue, and cancels it', () => {
   it('the rule is read again when it fires: a switch to Stop since arming sends nothing', () => {
     const at = route.indexOf('resumeAtReset.arm(until, () => {');
     expect(at).toBeGreaterThan(0);
-    expect(route.slice(at, at + 400)).toMatch(/onExhausted !== 'continue'\) return;/);
+    expect(route.slice(at, at + 400)).toMatch(/if \(!continues\(tool\)\) return;/);
   });
   it('fires through the switch gate, and a wall still up (re-armed) sends nothing', () => {
     const at = route.indexOf('resumeAtReset.arm(until, () => {');
@@ -126,8 +127,8 @@ describe('the route arms it only under Continue, and cancels it', () => {
     const at = route.indexOf("const fromMirror = typeof raw !== 'string' && mirrorFrames.has(raw);");
     expect(route.slice(at - 300, at)).toMatch(/ownerSeq \+= 1;\s*resumeAtReset\.cancel\(\);\s*dropHeldContinue\(\);\s*$/);
   });
-  it('one account, or switching off: it still arms, on a reset the API stated only', () => {
-    expect(route).toMatch(/if \(!recorded\.estimated\) armResumeAtReset\(recorded\.until, accountId, tool\);/);
+  it('one account, or switching off: it still arms, on a reset the API stated (Super work: any)', () => {
+    expect(route).toMatch(/if \(armsOnRefusal\(recorded, isSuper \|\| superChildPane\)\) armResumeAtReset\(recorded\.until, accountId, tool\);/);
     expect(route).toMatch(/if \(listClaudeAccounts\(\)\.length < 2\) \{ armOnRefusal\(recorded, activeAccountId, 'claude'\); return; \}/);
     // d627ba32: the Codex path became the per-tool `accounts` adapter (Codex and Antigravity).
     expect(route).toMatch(/if \(accounts\.list\(\)\.length < 2\) \{ armOnRefusal\(recorded, toolAccountId, accounts\.tool\); return; \}/);
@@ -137,5 +138,46 @@ describe('the route arms it only under Continue, and cancels it', () => {
     expect(route).toMatch(/reason: 'resumed_at_reset'/);
     const proto = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'lib', 'chatProtocol.ts'), 'utf-8');
     expect(proto).toMatch(/\|\| reason === 'resumed_at_reset'/);
+  });
+});
+
+describe('a Super Agent and its children always go on at the reset (owner 2026-11-27)', () => {
+  it('Super work continues under Stop and with no rule; a chat he drives follows its rule', () => {
+    expect(continuesAtReset({ superWork: true, rule: 'stop' })).toBe(true);
+    expect(continuesAtReset({ superWork: true, rule: undefined })).toBe(true);
+    expect(continuesAtReset({ superWork: false, rule: 'stop' })).toBe(false);
+    expect(continuesAtReset({ superWork: false, rule: undefined })).toBe(false);
+    expect(continuesAtReset({ superWork: false, rule: 'continue' })).toBe(true);
+  });
+  it('arms on a stated reset always, on an estimated one only for Super work', () => {
+    expect(armsOnRefusal({}, false)).toBe(true);
+    expect(armsOnRefusal({ estimated: false }, false)).toBe(true);
+    expect(armsOnRefusal({ estimated: true }, false)).toBe(false);
+    expect(armsOnRefusal({ estimated: true }, true)).toBe(true);
+  });
+});
+
+describe('a Super or child with no window still resumes (review r1, reset-resume-needs-an-attached-window)', () => {
+  const route = readFileSync(join(__dirname, '..', '..', 'src', 'server', 'routes', 'agent-chat.ts'), 'utf-8');
+  it('says when the armed timer fires, and forgets it on cancel', () => {
+    const r = rig();
+    expect(r.r.firesAt()).toBeNull();
+    r.r.arm(r.state.now + 5 * 60_000, () => {});
+    expect(r.r.firesAt()).toBe(r.state.now + 5 * 60_000 + RESUME_GRACE_MS);
+    r.r.cancel();
+    expect(r.r.firesAt()).toBeNull();
+  });
+  it('holds a quiet pane only for a resume due within the hold', () => {
+    const now = 1_000_000;
+    expect(holdsForResume(null, now)).toBe(false);
+    expect(holdsForResume(now + 5 * 3_600_000, now)).toBe(true);
+    expect(holdsForResume(now + RESUME_HOLD_MAX_MS, now)).toBe(true);
+    expect(holdsForResume(now + RESUME_HOLD_MAX_MS + 1, now)).toBe(false);
+  });
+  it('a detached Super or child counts as alive for the fire; a chat he drives does not', () => {
+    expect(route).toMatch(/alive: \(\) => alive && \(!detached \|\| isSuper \|\| superChildPane\) && !stdinEnding\(\),/);
+  });
+  it('the idle reap of a pane with no window waits for a near resume of Super work', () => {
+    expect(route).toMatch(/if \(quiet\(\) && !\(\(isSuper \|\| superChildPane\) && holdsForResume\(resumeAtReset\.firesAt\(\), Date\.now\(\)\)\)\) serverDrain\('detached-idle'\); else armDetachReap\(\);/);
   });
 });
