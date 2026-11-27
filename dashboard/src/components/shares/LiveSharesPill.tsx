@@ -4,7 +4,7 @@ import { useApi } from '../../context/VaultContext';
 import { useShareT } from '../apps/Sheet';
 import { copyPreservingUnicode } from '../../lib/clipboard';
 import { closeAllLiveShares, closeLiveShare, revealLiveShare, useLiveShares, useRefreshShares, type LiveShare } from '../../lib/sharesApi';
-import { connectedNames, levelOf, minutesOpen, pillState, stageStep } from './shareSheetModel';
+import { connectedNames, levelKey, levelOf, minutesOpen, pillState, stageStep } from './shareSheetModel';
 import { ShareSheet } from './ShareSheet';
 import './ShareSheet.css';
 
@@ -98,7 +98,7 @@ function SharesPopover({ anchor, side, rows, onClose, onAgain }: { anchor: HTMLE
         const mins = minutesOpen(s.openedAt, now);
         return (
           <div key={s.id} className="live-pop__row">
-            <span className="live-pop__name">{s.name} · {kind}{s.kind === 'board' ? ` · ${t(`liveShare.level.${levelOf(s)}`)}` : ''}</span>
+            <span className="live-pop__name">{s.name} · {kind} · {t(levelKey(s.kind, levelOf(s), 'name'))}</span>
             <span className="live-pop__meta">
               {s.state === 'broken' ? (
                 <span className="live-share__live"><span className="live-share__dot live-share__dot--bad" aria-hidden="true" />{t('liveShare.pop.broken')}</span>
