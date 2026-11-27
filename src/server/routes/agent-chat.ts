@@ -107,6 +107,7 @@ import {
 import { isCliOwnLine, readLimitSignal, type LimitSignal } from '../../lib/claude-limit-signal.js';
 import { clearSignedOut, isAuthFailureFrame, recordSignedOut } from '../../lib/claude-signed-out.js';
 import { dropFromOutbox } from '../../lib/super/outbox.js';
+import { clipLine, firstLineOf, lastLineOf } from '../../lib/super/last-line.js';
 import { clearAccountRejection, readAccountRejections, recordAccountRejection } from '../../lib/claude-limit-rejections.js';
 import { meterEndsRefusal, meterShowsRoomSince, readUsageMeter, readUsageMeterFrame, recordUsageMeter } from '../../lib/claude-usage-meter.js';
 import { chatSpawnAccount } from '../../lib/automations/account.js';
@@ -1599,21 +1600,13 @@ export function liveChatUpdatedAt(
  *  last line of the newest assistant text. Whitespace collapsed, clipped to 140 with `…`. */
 export function liveChatLastLine(entries: readonly Pick<ChatEntry, 'status' | 'pendingQuestion' | 'lastAssistantText'>[]): string | null {
   const live = entries.filter((e) => e.status !== 'gone');
-  const clip = (t: string): string | null => {
-    const one = t.replace(/\s+/g, ' ').trim();
-    if (!one) return null;
-    return one.length > 140 ? `${one.slice(0, 139)}…` : one;
-  };
   const asking = live.find((e) => e.pendingQuestion);
   if (asking?.pendingQuestion) {
     const q = asking.pendingQuestion;
-    return q.isPermission ? clip(q.toolName) : clip(q.text.split('\n').find((l) => l.trim()) ?? '');
+    return q.isPermission ? clipLine(q.toolName) : firstLineOf(q.text);
   }
   for (const e of [...live].reverse()) {
-    const newest = e.lastAssistantText[e.lastAssistantText.length - 1];
-    if (!newest) continue;
-    const lines = newest.split('\n').map((l) => l.trim()).filter(Boolean);
-    const line = clip(lines[lines.length - 1] ?? '');
+    const line = lastLineOf(e.lastAssistantText[e.lastAssistantText.length - 1]);
     if (line) return line;
   }
   return null;

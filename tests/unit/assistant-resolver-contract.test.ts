@@ -15,7 +15,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -221,5 +221,81 @@ describe('REFUSE — the tailnet, a non-desktop server, and every other resolver
       expect(r.status(), name).toBeGreaterThanOrEqual(400);
       expect(r.status(), name).toBeLessThan(500);
     }
+  });
+});
+
+// ─── The second reserved name: the Global team's home (plan ekip-penceresi-v2 C5) ──────────
+// ONE reserved-vault table holds both; every resolver above treats `__global__` the same way.
+describe('__global__ — the same reserved-vault rule as __assistant__', () => {
+  let globalRoot = '';
+  beforeAll(async () => {
+    const { prepareGlobalHome } = await import('../../src/server/routes/global-team.js');
+    const { PRE_TOOL_USE_ENTRIES } = await import('../../src/cli/commands/install-skill.js');
+    const { globalTeamProjectRoot } = await import('../../src/lib/global-team/home.js');
+    globalRoot = globalTeamProjectRoot(HOME);
+    await prepareGlobalHome(HOME, async (args, cwd) => {
+      if (args[0] === 'init') mkdirSync(join(cwd, '_dream_context', 'state'), { recursive: true });
+      if (args[0] === 'setup') {
+        mkdirSync(join(cwd, '.claude'), { recursive: true });
+        const PreToolUse = PRE_TOOL_USE_ENTRIES.map((p) => ({ matcher: p.matcher, hooks: [{ type: 'command', command: p.command }] }));
+        writeFileSync(join(cwd, '.claude', 'settings.json'), JSON.stringify({ hooks: { PreToolUse } }));
+      }
+    });
+  });
+
+  it('both names are in the one table', async () => {
+    const { RESERVED_VAULTS, isReservedVaultName } = await import('../../src/lib/vaults.js');
+    expect(Object.keys(RESERVED_VAULTS).sort()).toEqual(['__assistant__', '__global__']);
+    expect(isReservedVaultName('__global__')).toBe(true);
+    expect(isReservedVaultName('acme-app')).toBe(false);
+  });
+
+  it('is never in vaults.json nor the Launcher list', async () => {
+    expect(readFileSync(vaultsFilePath(HOME), 'utf-8')).not.toContain('__global__');
+    expect(listVaults(HOME).map((v) => v.name)).toEqual(['acme-app']);
+    const r = makeRes();
+    await handleVaultsGet(req({ url: '/api/vaults' }), r.res, {}, null as unknown as string);
+    expect(JSON.stringify(r.body())).not.toContain('global-team');
+  });
+
+  it('addVault refuses the reserved name, and the reserved PATH under another name (direct or through a symlink)', () => {
+    expect(() => addVault('__global__', ACME, HOME)).toThrow(/reserved/);
+    expect(() => addVault('sneaky', globalRoot, HOME)).toThrow(/hidden folder/);
+    const link = join(HOME, 'link-to-global');
+    symlinkSync(globalRoot, link);
+    expect(() => addVault('sneaky2', link, HOME)).toThrow(/hidden folder/);
+    expect(() => addVault('assistant-alias', home.assistantProjectRoot(HOME), HOME)).toThrow(/hidden folder/);
+  });
+
+  it('resolveVaultProjectRoot maps it ONLY when the caller allows it', () => {
+    expect(resolveVaultProjectRoot('__global__', { allowGlobal: true })).toBe(globalRoot);
+    expect(resolveVaultProjectRoot('__global__')).toBeNull();
+    expect(resolveVaultProjectRoot('__global__', { allowAssistant: true })).toBeNull();
+  });
+
+  it('resolveRequestVault maps it for a loopback desktop request, refuses a tailnet peer', () => {
+    expect(resolveRequestVault(req({ url: '/api/tasks', headers: { 'x-dreamcontext-vault': '__global__' } }))).toBe(join(globalRoot, '_dream_context'));
+    const r = req({ url: `/api/tasks?token=${NETWORK_TOKEN}`, remote: '100.64.1.2', headers: { 'x-dreamcontext-vault': '__global__', cookie: `dreamcontext_token=${NETWORK_TOKEN}` } });
+    expect(resolveRequestVault(r)).toBe('FORBIDDEN');
+  });
+
+  it('chat WS upgrade: loopback desktop accepted; a tailnet peer with a valid token and a website refused 403', () => {
+    expect(upgradeStatus((s) => attachAgentChat(s, { networkToken: NETWORK_TOKEN }), '/api/agent/chat?vault=__global__', '127.0.0.1', { origin: 'http://127.0.0.1:4173' })).toBe('accepted');
+    process.env.DREAMCONTEXT_REMOTE = '1';
+    try {
+      expect(upgradeStatus((s) => attachAgentChat(s, { networkToken: NETWORK_TOKEN }), `/api/agent/chat?vault=__global__&token=${NETWORK_TOKEN}`, '100.64.1.2')).toBe(403);
+    } finally { delete process.env.DREAMCONTEXT_REMOTE; }
+    for (const origin of ['https://evil.example', 'null']) {
+      expect(upgradeStatus((s) => attachAgentChat(s, { networkToken: NETWORK_TOKEN }), '/api/agent/chat?vault=__global__', '127.0.0.1', { origin }), origin).toBe(403);
+    }
+  });
+
+  it('the terminal refuses it; resolveVaultContextRoot, peers and federation never resolve it', () => {
+    expect(upgradeStatus((s) => attachAgentTerminal(s), '/api/agent/terminal?vault=__global__', '127.0.0.1')).toBeGreaterThanOrEqual(400);
+    expect(() => resolveVaultContextRoot('__global__', HOME)).toThrow(/hidden vault/);
+    expect(() => resolveVaultContextRoot(globalRoot, HOME)).toThrow(/hidden vault/);
+    expect(() => resolvePeer('__global__', HOME)).toThrow();
+    const targets = resolveConnectedVaults({ name: 'acme-app', path: ACME }, join(ACME, '_dream_context'), HOME);
+    expect(targets.map((t) => t.name)).not.toContain('__global__');
   });
 });

@@ -46,6 +46,7 @@ import { clearFresh, hasFreshLatch, isRotating, onRotatingChanged } from './fres
 import { readHandoffRecord, type HandoffRecord } from '../context-watch.js';
 import { memberCallState, ownerWords } from '../agents/team-roster.js';
 import { noteReply } from './read-marks.js';
+import { lastLineOf } from './last-line.js';
 import { agentTaskById } from '../../migrations/index.js';
 import { migrationEventLine } from './migration-ids.js';
 import { ASK_HIS_KINDS } from '../ask-rules.js';
@@ -4355,14 +4356,16 @@ export function setOwnerWatchProbe(fn: () => string | null): void {
  * one more reply for the Team count, seen at once when he watched it arrive. Main's work, an
  * interrupted turn and main's own Super append nothing. The origin is taken BEFORE any await.
  */
-export function noteMemberTurnEnd(superRoot: string, entry: Pick<ChatEntry, 'sessionId' | 'status' | 'lastTurn'>, from: string | undefined, now = Date.now()): Promise<unknown> | null {
+export function noteMemberTurnEnd(superRoot: string, entry: Pick<ChatEntry, 'sessionId' | 'status' | 'lastTurn' | 'lastAssistantText'>, from: string | undefined, now = Date.now()): Promise<unknown> | null {
   if (entry.status !== 'idle' || from !== 'working') return null;
   const { root, superId } = parseSuperKey(superRoot);
   if (superId === 'main') return null;
   if (entry.lastTurn?.interrupted) return null;
   if (isMainWork(memberTurnOrigin(entry.sessionId))) return null;
   const seen = watchedSession() === entry.sessionId;
-  return noteReply(root, superId, now, seen).catch((err: unknown) => {
+  // The Team list row's line (ekip-penceresi-v2 C8): this reply's last line, read now.
+  const line = lastLineOf(entry.lastAssistantText?.[entry.lastAssistantText.length - 1]);
+  return noteReply(root, superId, now, seen, line).catch((err: unknown) => {
     // Loud, never silent: the banner went out but the Team count will not rise for this reply.
     console.warn(`[super] ${root} ${superId}: the reply of ${entry.sessionId} was not counted: ${(err as Error)?.message ?? err}`);
     return null;
