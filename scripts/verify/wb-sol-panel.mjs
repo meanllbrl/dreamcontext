@@ -474,7 +474,7 @@ try {
     const { context, page } = await open(1440, 900, 'light');
     await tab(page, 'chat');
     const sends = watchSends(page);
-    await page.getByTestId('drawer-new-window').click();
+    await page.keyboard.press('Control+n');
     await page.getByTestId('drawer-new-menu').getByRole('menuitem', { name: 'northwind', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.project-instance[data-active]')?.getAttribute('data-instance-vault') === 'northwind', null, { timeout: 20_000 }).catch(() => {});
     await page.waitForTimeout(2500);
@@ -501,7 +501,7 @@ try {
     // K8c: New chat window's pick of a MOUNTED project goes through activate(), the same call a
     // notification's link lands with (landLink). Only that project is open after it.
     await moveVia(page, 'orbit');
-    await page.getByTestId('drawer-new-window').click();
+    await page.keyboard.press('Control+n');
     await page.getByTestId('drawer-new-menu').getByRole('menuitem', { name: 'northwind', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.project-instance[data-active]')?.getAttribute('data-instance-vault') === 'northwind', null, { timeout: 20_000 }).catch(() => {});
     await page.waitForTimeout(1500);

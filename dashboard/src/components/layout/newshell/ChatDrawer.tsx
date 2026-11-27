@@ -125,7 +125,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
   const phone = !!p.device || !!p.home;
   const renameDone = useRef(false);
   const rootRef = useRef<HTMLElement | null>(null);
-  const newRowRef = useRef<HTMLButtonElement | null>(null);
+  const newRowRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const justDragged = useRef(false);
   /** Where focus was when a menu opened: it goes back there when the menu closes. */
@@ -172,7 +172,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
     if (x !== menu.x || y !== menu.y) setMenu({ ...menu, x, y });
   }, [menu]);
 
-  // ⌘N: the picker opens where New chat window sits.
+  // ⌘N: the picker opens under the Projects heading (the New chat window row is gone on desktop).
   const seenNonce = useRef(p.newWindowNonce);
   useEffect(() => {
     if (p.newWindowNonce === seenNonce.current) return;
@@ -737,12 +737,13 @@ export function ChatDrawer(p: ChatDrawerProps) {
       <div className="ns-dr-scroll" ref={scrollRef} data-scroll-frame="true" data-accordion={accordion ? 'true' : undefined}>
         <div className="ns-sb-spacer" ref={spacerTopRef} aria-hidden="true" />
         {!navMode && (<>
-        <button ref={newRowRef} type="button" className="ns-dr-row ns-dr-entry" data-testid="drawer-new-window"
+        {p.device && (
+        <button type="button" className="ns-dr-row ns-dr-entry" data-testid="drawer-new-window"
           onClick={(e) => openMenu({ kind: 'new', x: e.clientX, y: e.clientY })}>
           <svg className="ns-dr-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13h3l7-7-3-3-7 7v3zM9 4l3 3" /></svg>
           <span className="ns-dr-t">{t('shell.drawer.newWindow')}</span>
-          {!p.device && <kbd className="ns-dr-kbd">⌘N</kbd>}
         </button>
+        )}
         {!p.device && (
         <button type="button" className="ns-dr-row ns-dr-entry" data-testid="drawer-new-project-row" onClick={p.onNewProject}>
           <svg className="ns-dr-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11zM8 7.8v3M6.5 9.3h3" /></svg>
@@ -761,7 +762,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         )}
         </>)}
 
-        <div className="ns-dr-sec" data-searching={search !== null ? 'true' : undefined}>
+        <div ref={newRowRef} className="ns-dr-sec" data-searching={search !== null ? 'true' : undefined}>
           {search === null ? <span>{t('shell.drawer.projects')}</span> : (
             <input ref={searchRef} type="search" className="ns-dr-search" data-testid="drawer-project-search" value={search}
               placeholder={t('shell.drawer.searchProjects')} aria-label={t('shell.drawer.searchProjects')}
