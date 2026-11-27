@@ -1,13 +1,13 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { Command } from 'commander';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { planDecide, planLink, planOpen, planPacket, planRecord, planStatus } from '../../src/cli/commands/plan.js';
+import { finalPlanPath, planDecide, planLink, planOpen, planPacket, planRecord, planStatus } from '../../src/cli/commands/plan.js';
 import { registerTasksCommand } from '../../src/cli/commands/tasks.js';
 import { handleTasksReadiness } from '../../src/server/routes/tasks.js';
 import { planGateGaps } from '../../src/lib/plan-ledger.js';
-import { plansDir, readPlanLedgers, reviewPath } from '../../src/lib/plan-store.js';
+import { planFilePath, plansDir, readPlanLedgers, reviewPath } from '../../src/lib/plan-store.js';
 import { makePlanVault, makeReadyTask, reviewText, writePlan, type PlanVault, type ReviewFinding } from '../helpers/plan-vault.js';
 
 /**
@@ -223,5 +223,82 @@ describe('end-review fixes (2026-11-08)', () => {
     expect(ac).toMatch(/Resolve plan finding r1-critic-1 \(Critical, x\):.*tmp\/plans\/one\/r1-critic\.md/);
     expect(ac).toMatch(/Resolve plan finding r1-critic-1 \(Critical, y\):.*tmp\/plans\/two\/r1-critic\.md/);
     // A re-run of the same split skips its own criterion.
+  });
+});
+
+describe('plan tool gaps (2026-11-26)', () => {
+  it('link after an owner-accepted NEEDS_WORK writes the revised plan.md (not the round snapshot) and names the real verdicts', async () => {
+    const slug = await openPlan('acc');
+    await round('acc', { [E]: [{ cls: 'draft-lost' }] });
+    await planDecide(v.deps, 'acc', 'accept', { finding: 'r1-edge-cases-1', note: 'Sahip: test kriteri olarak kapat' });
+    const p = planFilePath(v.root, 'acc');
+    writeFileSync(p, readFileSync(p, 'utf-8').replace('- contract text r1', '- contract text r2 owner fix'));
+    const msg = await planLink(v.deps, 'acc');
+    expect(msg).toMatch(/plus the owner's revision/);
+    const td = (await v.backend.get(slug))!.technical_details;
+    expect(td).toContain('- contract text r2 owner fix');
+    expect(td).not.toContain('- contract text r1');
+    expect(td).toMatch(/round 1, critic SOLID, edge-cases NEEDS_WORK; owner-accepted r1-edge-cases-1\. The revision after it carries the owner's decisions and was not re-reviewed/);
+    expect(td).not.toMatch(/critic \+ edge-cases SOLID/);
+    expect(existsSync(finalPlanPath(v.root, 'acc'))).toBe(true);
+    expect(planStatus(v.deps, 'acc').text).toMatch(/Next: done\. Round 1: critic SOLID, edge-cases NEEDS_WORK; owner-accepted r1-edge-cases-1/);
+    expect(await planLink(v.deps, 'acc')).toMatch(/Already linked/);
+  });
+
+  it('an all-SOLID plan still reads SOLID; an edit after it with no owner decision links the reviewed snapshot and says so', async () => {
+    const slug = await openPlan('sol');
+    await round('sol', {});
+    const p = planFilePath(v.root, 'sol');
+    writeFileSync(p, readFileSync(p, 'utf-8').replace('- contract text r1', '- contract text unreviewed'));
+    const msg = await planLink(v.deps, 'sol');
+    expect(msg).toMatch(/plan\.md changed after round 1 with no owner decision since, so the reviewed snapshot was linked/);
+    const td = (await v.backend.get(slug))!.technical_details;
+    expect(td).toMatch(/round 1, critic \+ edge-cases SOLID\. Full plan: tmp\/plans\/sol\/plan\.r1\.md/);
+    expect(td).toContain('- contract text r1');
+    expect(td).not.toContain('unreviewed');
+  });
+
+  it('decide close: the owner ends the loop, open Majors are accepted with it, every door opens without another round', async () => {
+    const slug = await openPlan('cl');
+    await round('cl', { critic: [{ cls: 'scope' }], [E]: [{ cls: 'draft-lost' }] });
+    expect((await doors(slug, 'cl')).link).toBe(false);
+    expect(planStatus(v.deps, 'cl').text).toMatch(/Owner ended the review loop[\s\S]*`dreamcontext plan decide cl close --note "<his words>"`/);
+    const said = await planDecide(v.deps, 'cl', 'close', { note: 'inceleme döngüsünü burada bitir, tasks ready' });
+    expect(said).toMatch(/Review loop ended on the owner's word after round 1; accepted with it: r1-critic-1, r1-edge-cases-1/);
+    const st = planStatus(v.deps, 'cl').state;
+    expect(st.done).toBe(true);
+    expect(st.round).toBe(1);
+    expect(await doors(slug, 'cl')).toMatchObject({ ready: true, route: true });
+    const td = (await v.backend.get(slug))!.technical_details;
+    expect(td).toMatch(/critic NEEDS_WORK, edge-cases NEEDS_WORK; owner-accepted r1-critic-1, r1-edge-cases-1; the owner ended the review loop \("inceleme döngüsünü burada bitir, tasks ready"\)/);
+    await expect(planPacket(v.deps, 'cl', 'critic')).rejects.toThrow(/is done \(round 1: critic NEEDS_WORK/);
+  });
+
+  it('link carries a `## Waves` section and the owner-approval record, so tasks ready finds them in the task', async () => {
+    const slug = await openPlan('wv');
+    await round('wv', {});
+    const p = planFilePath(v.root, 'wv');
+    // A planner who titles the map `## Waves` and records the approval on one line, in a revision
+    // the owner's close carries.
+    writeFileSync(p, readFileSync(p, 'utf-8').replace('## Wave map', '## Waves').replace('## Build notes', 'UX/UI change: ux. Owner-approved outcome: the owner said yes to the chip row flow on 26 Nov.\n\n## Build notes'));
+    await planDecide(v.deps, 'wv', 'close', { note: 'onaylandı' });
+    await planLink(v.deps, 'wv');
+    const td = (await v.backend.get(slug))!.technical_details;
+    expect(td).toMatch(/### Wave map\nEXECUTION: lead\n- W1 src\/lib\/thing\.ts/);
+    expect(td).not.toContain('(none written)\n\n### Build notes');
+    expect(td).toMatch(/### Owner approval\nUX\/UI change: ux\.\nOwner-approved outcome: the owner said yes/);
+    expect(await doors(slug, 'wv')).toMatchObject({ ready: true, route: true });
+  });
+
+  it('decide close is refused with an open Critical, before any round, and while a round is in progress', async () => {
+    await openPlan('c0');
+    await expect(planDecide(v.deps, 'c0', 'close', { note: 'stop' })).rejects.toThrow(/no complete round/);
+    writePlan(v, 'c0', 1);
+    await planPacket(v.deps, 'c0', 'critic');
+    await expect(planDecide(v.deps, 'c0', 'close', { note: 'stop' })).rejects.toThrow(/still in progress/);
+    await openPlan('c1');
+    await round('c1', { critic: [{ cls: 'auth', level: 'Critical' }] });
+    await expect(planDecide(v.deps, 'c1', 'close', { note: 'stop' })).rejects.toThrow(/open Critical \(r1-critic-1\) cannot be closed past/);
+    expect(planStatus(v.deps, 'c1').state.done).toBe(false);
   });
 });

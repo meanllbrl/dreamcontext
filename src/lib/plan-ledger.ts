@@ -89,7 +89,7 @@ export interface LedgerRound {
   afterFinalCheck?: boolean;
 }
 
-export type LedgerEventKind = 'continue' | 'narrow' | 'split' | 'accept' | 'add' | 'merge' | 'redesign' | 'abandon';
+export type LedgerEventKind = 'continue' | 'narrow' | 'split' | 'accept' | 'add' | 'merge' | 'redesign' | 'abandon' | 'close';
 
 export interface LedgerEvent {
   at: string;
@@ -446,7 +446,7 @@ export interface PlanState {
 
 const COMPLETE: readonly LensVerdict[] = ['SOLID', 'NEEDS_WORK', 'PASS', 'FAIL'];
 export const isCompleteVerdict = (v: LensVerdict | undefined): boolean => !!v && COMPLETE.includes(v);
-const CLEARING_DECISIONS: readonly LedgerEventKind[] = ['continue', 'narrow', 'split', 'abandon'];
+const CLEARING_DECISIONS: readonly LedgerEventKind[] = ['continue', 'narrow', 'split', 'abandon', 'close'];
 
 /** The lens that owns an id (`r3-edge-cases-1` → `edge-cases`); null for a malformed id. */
 export function ownerOf(id: string): string | null {
@@ -528,6 +528,9 @@ export function computePlanState(ledger: Ledger): PlanState {
     if (it.event) {
       const e = it.event;
       if (e.kind === 'accept' && e.finding) accepted.add(e.finding);
+      // The owner ended the review loop: every Major still open is accepted on his word (a
+      // Critical is never accepted; `plan decide close` refuses while one is open).
+      if (e.kind === 'close') for (const f of latestOpen) if (f.level === 'Major') accepted.add(f.id);
       if (e.kind === 'redesign') standing = standing.filter((s) => !(s.kind === 'redesign' && s.cls === resolve(e.cls ?? '')));
       if (e.kind === 'split') for (const id of e.moved ?? []) movedSeq.set(id, it.seq);
       if (CLEARING_DECISIONS.includes(e.kind)) {
@@ -633,6 +636,28 @@ export function computePlanState(ledger: Ledger): PlanState {
   };
 }
 
+/**
+ * How a done loop's latest complete round really ended, in one clause: every lens's verdict,
+ * plus the owner's acceptances and his closing of the loop when the verdicts alone are not a
+ * pass. Every line that tells the lead or the task "it passed" reads this, never a fixed
+ * "SOLID": an owner-accepted NEEDS_WORK must read as what it is.
+ */
+export function reviewOutcome(ledger: Ledger, s: PlanState): string {
+  const round = ledger.rounds.find((r) => r.n === s.latestComplete);
+  if (!round) return 'not reviewed';
+  const lenses = roundLenses(ledger, round);
+  const pass = isCodeLedger(ledger) ? 'PASS' : 'SOLID';
+  const verdicts = lenses.map((l) => round.lenses[l]?.verdict ?? 'PENDING');
+  const accepted = new Set(s.accepted);
+  const acceptedHere = [...new Set(lenses.flatMap((l) => (round.lenses[l]?.findings ?? []).map((f) => f.id)))].filter((id) => accepted.has(id));
+  const closedBy = [...ledger.events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)).filter((e) => e.kind === 'close' && (e.seq ?? 0) > (round.openSeq ?? 0)).pop();
+  if (verdicts.every((v) => v === pass) && acceptedHere.length === 0 && !closedBy) return `${lenses.join(' + ')} ${pass}`;
+  const parts = [lenses.map((l, i) => `${l} ${verdicts[i]}`).join(', ')];
+  if (acceptedHere.length > 0) parts.push(`owner-accepted ${acceptedHere.join(', ')}`);
+  if (closedBy) parts.push(`the owner ended the review loop${closedBy.note ? ` ("${closedBy.note.replace(/\s+/g, ' ').slice(0, 160)}")` : ''}`);
+  return parts.join('; ');
+}
+
 /** May the pragmatist join round `n`? Round 1, and the first round opened after an `add`. */
 export function pragmatistAllowed(ledger: Ledger, n: number): boolean {
   if (n === 1) return true;
@@ -661,6 +686,11 @@ export function noteLines(text: string, prefix: 'sweep' | 'redesign' | 'split', 
     .filter((x): x is string => !!x)
     .map((rest) => rest.split('|').map((p) => p.trim()))
     .filter((p) => p.length >= parts && p.slice(0, parts).every((x) => x.length > 0 && !/^<.*>$/.test(x)));
+}
+
+/** The plan's wave map: `## Wave map`, or `## Waves` (both spellings are written by planners). */
+export function waveMapSection(planText: string): string | null {
+  return planSection(planText, 'Wave map') ?? planSection(planText, 'Waves');
 }
 
 /** The body of the plan's `## <title…>` section (prefix match), or null. */
@@ -729,7 +759,7 @@ function codeNextAction(ledger: Ledger, s: PlanState): string {
       const lines = n.lenses.map((l) => `- ${l}: \`${loopCommand(ledger, 'packet', `--lens ${l}`)}\`${n.redispatch.includes(l) ? ' (re-dispatch: its review did not land)' : ''}, then \`${loopCommand(ledger, 'record', `--lens ${l} --file <its review>`)}\``);
       return [`Next: review ${n.lenses.join(' + ')}${opening ? ` (opens round ${s.round + 1})` : ` (round ${s.round})`}.`, ...lines].join('\n');
     }
-    case 'done': return `Next: done. Every reviewer of round ${s.latestComplete} PASS with nothing open: record review-end, then the final check. A red final check comes back to this loop: fix it, write changes.md, then \`${loopCommand(ledger, 'packet', '--lens reviewer --tree <FIX> --paths <files the fix changed>')}\` opens round ${s.round + 1}.`;
+    case 'done': return `Next: done. Round ${s.latestComplete}: ${reviewOutcome(ledger, s)}, nothing open: record review-end, then the final check. A red final check comes back to this loop: fix it, write changes.md, then \`${loopCommand(ledger, 'packet', '--lens reviewer --tree <FIX> --paths <files the fix changed>')}\` opens round ${s.round + 1}.`;
     case 'stop': return `Next: STOP. Ask the owner this card (an owner card; a Super Agent never answers it):\n\n${codeStopCard(ledger, s)}`;
     case 'redesign':
     case 'revise': {
@@ -794,8 +824,13 @@ export function renderStopCard(ledger: Ledger, s: PlanState): string {
   if (criticals.length > 0) {
     lines.push('', `Kritik bulgu açık kalır (${criticals.map((f) => f.id).join(', ')}): Daralt ve Devam'da bu planda kalır, Böl'de takip görevinin işaretsiz kriteri olur; hiçbir seçenek onu düşürmez.`);
   }
-  lines.push('', `Owner's pick → \`dreamcontext plan decide ${ledger.plan} <narrow|split|continue> --note "<his words>"\` (split also needs --task <follow-up> --class <c>).`);
+  lines.push('', `Owner's pick → \`dreamcontext plan decide ${ledger.plan} <narrow|split|continue> --note "<his words>"\` (split also needs --task <follow-up> --class <c>).`, ownerCloseLine(ledger));
   return lines.join('\n');
+}
+
+/** Where the owner's "stop reviewing, go to ready" goes: a decision, never one more round. */
+function ownerCloseLine(ledger: Ledger): string {
+  return `Owner ended the review loop ("burada bitir", "tasks ready'ye geç")? Record it, never one more round: \`dreamcontext plan decide ${ledger.plan} close --note "<his words>"\` (open Majors are accepted with it; an open Critical still blocks).`;
 }
 
 /** The one next action, as the lead reads it in `plan status`. */
@@ -808,15 +843,15 @@ export function renderNextAction(ledger: Ledger, s: PlanState): string {
       const lines = n.lenses.map((l) => `- ${l}: \`dreamcontext plan packet ${ledger.plan} --lens ${l}\`${n.redispatch.includes(l) ? ' (re-dispatch: its review did not land)' : ''}, then \`plan record ${ledger.plan} --lens ${l} --file <its review>\``);
       return [`Next: review ${n.lenses.join(' + ')}${s.round === 0 ? ' (opens round 1)' : ` (round ${s.round})`}.`, ...lines].join('\n');
     }
-    case 'done': return `Next: done. Both lenses SOLID with nothing open. Write it into the task: \`dreamcontext plan link ${ledger.plan}\`.`;
+    case 'done': return `Next: done. Round ${s.latestComplete}: ${reviewOutcome(ledger, s)}, nothing open. Write it into the task: \`dreamcontext plan link ${ledger.plan}\`.`;
     case 'stop': return `Next: STOP. Ask the owner this card (an owner card; a Super Agent never answers it):\n\n${renderStopCard(ledger, s)}`;
     case 'redesign': {
       const req = n.classes.map((c) => `redesign: ${c} | <the new layer that covers the whole class>`);
-      return [`Next: redesign. ${n.classes.length === 1 ? 'This class is' : 'These classes are'} in a 2nd counted round, so the fix moves to the layer covering the whole class. The next round opens only when \`## Changes in this revision\` carries:`, ...req.map((r) => `  ${r}`), '', PLAN_REVISION_RECIPE].join('\n');
+      return [`Next: redesign. ${n.classes.length === 1 ? 'This class is' : 'These classes are'} in a 2nd counted round, so the fix moves to the layer covering the whole class. The next round opens only when \`## Changes in this revision\` carries:`, ...req.map((r) => `  ${r}`), ownerCloseLine(ledger), '', PLAN_REVISION_RECIPE].join('\n');
     }
     default: {
       const split = s.splitPending ? `\nAfter the split, \`## Changes in this revision\` must carry \`split: ${s.splitPending.classes.join(', ')} | <what was cut>\`; each moved id (${s.splitPending.moved.join(', ')}) is owed to its lens.` : '';
-      return `Next: revise, then \`plan packet\` opens round ${s.round + 1}.${split}\n\n${PLAN_REVISION_RECIPE}`;
+      return `Next: revise, then \`plan packet\` opens round ${s.round + 1}.${split}\n${ownerCloseLine(ledger)}\n\n${PLAN_REVISION_RECIPE}`;
     }
   }
 }

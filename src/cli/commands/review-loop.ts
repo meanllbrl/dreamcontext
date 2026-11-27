@@ -450,7 +450,7 @@ export function registerReviewLoopCommands(builder: Command): void {
       return o.json ? JSON.stringify(r.json, null, 2) : r.text;
     }));
 
-  common(review.command('decide').argument('<task>').argument('<decision>', DECIDE_KINDS.filter((k) => k !== 'add').join(' | ')))
+  common(review.command('decide').argument('<task>').argument('<decision>', DECIDE_KINDS.filter((k) => k !== 'add' && k !== 'close').join(' | ')))
     .requiredOption('--note <words>', 'The owner\'s words')
     .option('--finding <id>', 'accept: the Major finding the owner accepts')
     .option('--cancel-task', 'abandon: also cancel the task (required while a Critical is open)')

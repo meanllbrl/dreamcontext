@@ -10,12 +10,13 @@ import { getTaskBackend } from '../../lib/task-backend/index.js';
 import type { TaskBackend } from '../../lib/task-backend/types.js';
 import { cliStatusAuthor, statusChangeEntry } from '../../lib/task-history.js';
 import {
-  changesLines, classResolver, computePlanState, FIXED_SECOND_LENSES, nextSeq, normClass, ownerOf, parseReview, planGateGaps, planSection,
+  changesLines, classResolver, computePlanState, reviewOutcome, waveMapSection, FIXED_SECOND_LENSES, nextSeq, normClass, ownerOf, parseReview, planGateGaps, planSection,
   pragmatistAllowed, renderNextAction, renderStopCard, PLAN_BUDGET_BASE, PLAN_LEDGER_VERSION, PLAN_LENSES, CODE_LENSES, isCodeLedger, loopCommand,
   type FindingLevel, type Ledger, type LedgerEvent, type LedgerRound, type PlanState,
   ownerRisks,
 } from '../../lib/plan-ledger.js';
 import { lintWaveMap } from '../../lib/plan-lint.js';
+import { approvalRecordLines } from '../../lib/handoff-readiness.js';
 import { PLAN_REVIEW_RULES } from '../../lib/plan-review-rules.js';
 import {
   assertSafePath, ensurePlansDir, ledgerPath, packetPath, planDir, planFilePath, PlanStoreError, readExternalNoLink,
@@ -222,7 +223,7 @@ export async function planPacket(deps: PlanDeps, plan: string, lens: string): Pr
     const ledger = loadLedger(deps, plan);
     let state = computePlanState(ledger);
     if (state.abandoned) throw new PlanRefusal(`Plan ${plan} was abandoned; nothing more is reviewed on it.`);
-    if (state.done) throw new PlanRefusal(`Plan ${plan} is done (both lenses SOLID, nothing open). Next: \`dreamcontext plan link ${plan}\`.`);
+    if (state.done) throw new PlanRefusal(`Plan ${plan} is done (round ${state.latestComplete}: ${reviewOutcome(ledger, state)}, nothing open). Next: \`dreamcontext plan link ${plan}\`.`);
     const fixed = ledger.lenses;
     if (lens !== 'pragmatist' && !fixed.includes(lens)) throw new PlanRefusal(`This plan's lenses are ${fixed.join(' + ')} (chosen at open).`);
     const now = deps.now().toISOString();
@@ -410,8 +411,8 @@ export function planStatus(deps: PlanDeps, plan: string): PlanStatusResult {
 
 // ─── decide / merge-class ───────────────────────────────────────────────────
 
-export type DecideKind = 'continue' | 'narrow' | 'accept' | 'add' | 'abandon' | 'split';
-export const DECIDE_KINDS: readonly DecideKind[] = ['continue', 'narrow', 'accept', 'add', 'abandon', 'split'];
+export type DecideKind = 'continue' | 'narrow' | 'accept' | 'add' | 'abandon' | 'split' | 'close';
+export const DECIDE_KINDS: readonly DecideKind[] = ['continue', 'narrow', 'accept', 'add', 'abandon', 'split', 'close'];
 
 export interface DecideOpts { note?: string; finding?: string; cancelTask?: boolean; task?: string; classes?: string[] }
 
@@ -469,6 +470,21 @@ export async function decideIn(store: LoopStore, deps: PlanDeps, kind: string, o
       }
       case 'split':
         return splitPlan(store, deps, ledger, s, note, opts);
+      case 'close': {
+        // The owner (or the Super on his word) ends the review loop where it stands, so the
+        // gate needs no extra critic round only to re-read what he already settled.
+        if (code) throw new PlanRefusal('A code review loop ends on a PASS or at its stop card, never by closing it: record the owner\'s pick there.');
+        const latest = latestRound(ledger);
+        if (!latest) throw new PlanRefusal('Nothing was reviewed yet: a plan with no complete round cannot be closed (abandon it instead).');
+        if (!s.roundComplete) throw new PlanRefusal(`Round ${latest.n} is still in progress (${s.next.kind === 'review' ? `waiting on ${s.next.lenses.join(', ')}` : 'not complete'}): record its reviews first, then close.`);
+        const crit = s.open.filter((f) => f.level === 'Critical').map((f) => f.id);
+        if (crit.length > 0) throw new PlanRefusal(`An open Critical (${crit.join(', ')}) cannot be closed past: fix it, or cut its part (narrow/split).`);
+        const majors = s.open.filter((f) => f.level === 'Major').map((f) => f.id);
+        event(deps, ledger, 'close', { note });
+        const after = saveIn(store, ledger);
+        const still = after.done ? '' : ' The plan is still not done: a later owner addition or split reopened it, so its new revision is reviewed.';
+        return `Review loop ended on the owner's word after round ${s.latestComplete}${majors.length > 0 ? `; accepted with it: ${majors.join(', ')}` : ''}.${still}\n${renderNextAction(ledger, after)}`;
+      }
     }
   });
 }
@@ -548,6 +564,9 @@ export async function mergeClassIn(store: LoopStore, deps: Pick<PlanDeps, 'now'>
 
 const blockRe = (plan: string): RegExp => new RegExp(`<!-- dreamcontext-plan:${plan} sha:([0-9a-f]+) -->[\\s\\S]*?<!-- /dreamcontext-plan:${plan} -->`);
 
+/** The revision written after the last reviewed round to carry the owner's decisions (link writes it). */
+export const finalPlanPath = (root: string, plan: string): string => join(planDir(root, plan), 'plan.final.md');
+
 export async function planLink(deps: PlanDeps, plan: string): Promise<string> {
   return withPlanLock(deps.root, plan, async () => {
     const ledger = loadLedger(deps, plan);
@@ -555,16 +574,39 @@ export async function planLink(deps: PlanDeps, plan: string): Promise<string> {
     if (gaps.length > 0) throw new PlanRefusal(`Not linked: the plan gate refuses ${ledger.task}:\n${gaps.map((g) => `- ${g.problem}`).join('\n')}\nBuilding past this is the owner's call, never the Super's: ask him as an owner card (build anyway / revise / drop) and act on his answer.`);
     const s = computePlanState(ledger);
     if (s.abandoned) throw new PlanRefusal(`Plan ${plan} was abandoned; it is never linked.`);
-    const snapFile = snapshotPath(deps.root, plan, s.latestComplete);
-    const snap = readSafe(deps.root, snapFile);
+    const reviewed = ledger.rounds.find((r) => r.n === s.latestComplete)!;
+    let snapFile = snapshotPath(deps.root, plan, s.latestComplete);
+    let snap = readSafe(deps.root, snapFile);
+    // The owner's decisions taken during or after the last reviewed round (an accepted Major, the
+    // loop closed) land as a revision of plan.md that no round reads, by design: that revision is
+    // the plan to build, so it is what the task gets, marked as not re-reviewed. Without such a
+    // decision an edit after the last round is unreviewed and the reviewed snapshot stands.
+    const ownerAfter = ledger.events.some((e) => (e.kind === 'accept' || e.kind === 'close') && (e.seq ?? 0) > (reviewed.openSeq ?? 0));
+    const planPath = planFilePath(deps.root, plan);
+    const current = existsSync(planPath) ? readSafe(deps.root, planPath) : null;
+    const revised = current !== null && sha(current) !== sha(snap);
+    let carried = '';
+    let unlinked = '';
+    if (revised && ownerAfter) {
+      snapFile = finalPlanPath(deps.root, plan);
+      writeSafe(deps.root, snapFile, current!);
+      snap = current!;
+      carried = ` The revision after it carries the owner's decisions and was not re-reviewed.`;
+    } else if (revised) {
+      unlinked = `\nNote: plan.md changed after round ${s.latestComplete} with no owner decision since, so the reviewed snapshot was linked, not plan.md. To build the change: \`dreamcontext plan decide ${plan} add --note "<his words>"\` and review it, or record the owner's word with \`plan decide ${plan} close\`.`;
+    }
     const digest = sha(snap).slice(0, 16);
     const sect = (t: string): string => planSection(snap, t) || '(none written)';
+    // The owner-approval record the plan holds goes with it, so \`tasks ready\` finds it in the task.
+    const approval = approvalRecordLines(snap);
+    const header = `Reviewed plan ${plan}: round ${s.latestComplete}, ${reviewOutcome(ledger, s)}.${carried} Full plan: ${relative(deps.root, snapFile)} (machine-local).`;
     const block = [
       `<!-- dreamcontext-plan:${plan} sha:${digest} -->`,
-      `Reviewed plan ${plan}: round ${s.latestComplete}, ${ledger.lenses.join(' + ')} SOLID. Full plan: ${relative(deps.root, snapFile)} (machine-local).`,
+      header,
       '', '### Contracts', sect('Contracts'),
-      '', '### Wave map', sect('Wave map'),
+      '', '### Wave map', waveMapSection(snap) || '(none written)',
       '', '### Build notes', sect('Build notes'),
+      ...(approval.length > 0 ? ['', '### Owner approval', ...approval] : []),
       `<!-- /dreamcontext-plan:${plan} -->`,
     ].join('\n');
     const backend = deps.backend();
@@ -572,14 +614,14 @@ export async function planLink(deps: PlanDeps, plan: string): Promise<string> {
     if (!task) throw new PlanRefusal(`Task ${ledger.task} no longer exists.`);
     const re = blockRe(plan);
     const found = re.exec(task.rawBody ?? '');
-    if (found && found[1] === digest) return `Already linked: ${ledger.task} carries this snapshot (round ${s.latestComplete}).`;
+    if (found && found[1] === digest && found[0].includes(header)) return `Already linked: ${ledger.task} carries this plan (round ${s.latestComplete}${carried ? ', with the owner\'s revision' : ''}).${unlinked}`;
     if (found) {
       await backend.updateFields(ledger.task, { updated_at: today() }, { body: (task.rawBody ?? '').replace(re, () => block) });
-      return `Re-linked ${plan} into ${ledger.task} (snapshot of round ${s.latestComplete} replaces the earlier block).`;
+      return `Re-linked ${plan} into ${ledger.task} (round ${s.latestComplete}${carried ? ' plus the owner\'s revision' : ' snapshot'} replaces the earlier block).${unlinked}`;
     }
     await backend.insertSection(ledger.task, SECTION_MAP.technical_details, block, { position: 'bottom', replacePlaceholders: true });
     await backend.updateFields(ledger.task, { updated_at: today() });
-    return `Linked ${plan} into ${ledger.task}'s technical details (round ${s.latestComplete} snapshot). Next: \`dreamcontext tasks ready ${ledger.task}\`.`;
+    return `Linked ${plan} into ${ledger.task}'s technical details (round ${s.latestComplete}${carried ? ' plus the owner\'s revision' : ' snapshot'}). Next: \`dreamcontext tasks ready ${ledger.task}\`.${unlinked}`;
   });
 }
 
@@ -662,7 +704,7 @@ export function registerPlanCommand(program: Command): void {
     .option('--cancel-task', 'abandon: also cancel the task (required while a Critical is open)')
     .option('--task <slug>', 'split: the follow-up task that takes the moved findings')
     .option('--class <class>', 'split: a whole class to move (repeatable)', collect)
-    .description('Record the owner\'s decision: continue | narrow | accept | add | abandon | split')
+    .description('Record the owner\'s decision: continue | narrow | accept | add | abandon | split | close (he ended the review loop)')
     .action((name: string, decision: string, opts: { note: string; finding?: string; cancelTask?: boolean; task?: string; class?: string[] }) => run(() =>
       planDecide(defaultDeps(), name, decision, { note: opts.note, finding: opts.finding, cancelTask: opts.cancelTask, task: opts.task, classes: opts.class })));
 

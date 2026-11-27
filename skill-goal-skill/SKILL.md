@@ -418,7 +418,8 @@ note, a Minor never costs a round.
   task, its findings become criteria, this plan is rewritten and reviewed once more; **Devam**
   unlimited rounds, a recurring class still stops). Record his pick with `plan decide`; never
   proceed past a stop, and an open Critical is never dropped.
-- `done` (both lenses SOLID, nothing open) → Phase 3.
+- `done` (both lenses SOLID, or every open Major owner-accepted; nothing open) → Phase 3. The
+  owner saying "stop reviewing, go to ready" is `plan decide <plan> close`, never one more round.
 - An owner addition is priced first (a new trust boundary or outbound surface): a done plan
   goes to build and the addition gets a new plan; otherwise `plan decide add` (whole rewrite,
   the pragmatist next round, rounds keep counting).
