@@ -188,6 +188,8 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
       bypass, serverStarted: true, sessionId: resumed ? '' : o.sessionId, resumeId: resumed ? o.sessionId : '', model, effort, mode: 'super',
       account: '', initialPrompt: '', deferPrompt: false, vault: o.vault || basename(projectRoot),
       ...(o.member ? { agent: o.member } : {}),
+      // A wake, never a respawn: the Global team's G1 refuses it (plan ekip-penceresi-v2 C5).
+      cause: 'wake',
     });
   } catch (err) {
     appendOpenLog('telegram_headless_failed', { session: short, error: String((err as Error)?.message ?? err).slice(0, 120), cause }, o.home);

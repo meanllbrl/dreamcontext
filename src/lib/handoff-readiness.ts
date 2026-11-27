@@ -169,6 +169,11 @@ function fieldLines(lines: string[]): string[] {
 const SCOPE_RE = new RegExp(`${label('UX\\/UI change')}(.*)$`, 'i');
 const APPROVED_RE = new RegExp(`${label('Owner-approved outcome')}(.*)$`, 'i');
 const DRAWING_RE = new RegExp(`${label('Approved drawing')}\`?([^\`\\s]+)\`?`, 'i');
+/** The drawing's path on a line, without the sentence punctuation that follows it in prose
+ *  (`a1.html, a2.html` or `a1.html (shots: …)`): a path never ends in `,;:.)]`. */
+function drawingOf(line: string): string {
+  return (DRAWING_RE.exec(line)?.[1] ?? '').replace(/[,;:.)\]]+$/, '');
+}
 /**
  * The owner-approval record lines a plan text carries (each field on its own line, as the gate
  * reads them): `plan link` copies them into the task, so the record the plan holds is the one
@@ -242,7 +247,7 @@ export function outcomeApprovalGaps(
     });
   }
   if (scope === 'ui') {
-    const drawing = lines.map((l) => DRAWING_RE.exec(l)?.[1] ?? '').filter(Boolean).pop() ?? '';
+    const drawing = lines.map(drawingOf).filter(Boolean).pop() ?? '';
     if (!drawing) {
       gaps.push({
         field: 'technical_details',

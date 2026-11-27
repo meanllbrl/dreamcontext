@@ -693,6 +693,11 @@ export async function handleAgentsSetEnabled(
         const { stopMemberSuper } = await import('./super.js');
         await stopMemberSuper(contextRoot, params.slug).catch((err: unknown) => console.warn(`[super] ${params.slug}: its Super did not stop: ${(err as Error).message}`));
       }
+      // A global member: off here is off everywhere, its general chat in the Global team too (G5).
+      if (isGlobalHere(contextRoot, params.slug)) {
+        const { stopGlobalMemberEverywhere } = await import('./super.js');
+        await stopGlobalMemberEverywhere(params.slug);
+      }
     }
     sendSummary(res, contextRoot, params.slug);
   } catch (err) {

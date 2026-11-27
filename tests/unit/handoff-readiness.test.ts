@@ -141,6 +141,16 @@ describe("outcome approval — a UX/UI plan needs the owner's recorded yes", () 
     ]);
   });
 
+  it('a drawing path followed by prose punctuation is read without it (a1.html, a2.html …)', () => {
+    const seen: string[] = [];
+    const take = (p: string) => { seen.push(p); return true; };
+    const line = (d: string) => `UX/UI change: ui\n${OUTCOME}\nApproved drawing: ${d}`;
+    expect(outcomeApprovalGaps({ technical_details: line('_dream_context/tmp/x/a1.html, a2.html and a3.html beside it') }, take)).toEqual([]);
+    expect(outcomeApprovalGaps({ technical_details: line('docs/flow.html; shots in docs/') }, take)).toEqual([]);
+    expect(outcomeApprovalGaps({ technical_details: line('docs/end.html.') }, take)).toEqual([]);
+    expect(seen).toEqual(['_dream_context/tmp/x/a1.html', 'docs/flow.html', 'docs/end.html']);
+  });
+
   it('the drawing path itself does not make a plan a UI plan', () => {
     const tech = `- src/cli/commands/runs.ts\nUX/UI change: ux\n${OUTCOME}\nApproved drawing: docs/flow.html`;
     expect(outcomeScope(tech).scope).toBe('ux');

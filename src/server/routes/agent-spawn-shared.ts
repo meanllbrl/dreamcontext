@@ -10,6 +10,7 @@ import { UUID_RE } from '../../lib/agent-session-map.js';
 import { findTranscriptBySessionId } from '../../lib/transcript-locate.js';
 import { CHAT_MODES, DEFAULT_CHAT_MODE, type ChatMode } from '../chat-modes.js';
 import { assistantExists, assistantProjectRoot, isAssistantVault } from '../../lib/assistant/home.js';
+import { globalTeamContextRoot, globalTeamProjectRoot, isGlobalTeamVault } from '../../lib/global-team/home.js';
 import { isMacExposed, isPhoneSocket, isTunnelSocket } from '../phone-origin.js';
 import { isSameOriginAsHost } from '../remote-access.js';
 
@@ -161,9 +162,14 @@ export function projectRootOf(contextRoot: string): string {
  */
 export function resolveVaultProjectRoot(
   name: string | null,
-  opts: { allowAssistant?: boolean } = {},
+  opts: { allowAssistant?: boolean; allowGlobal?: boolean } = {},
 ): string | null {
   if (!name) return null;
+  // The Global team's home (plan ekip-penceresi-v2 C5): only for a caller that has already proven
+  // loopback + desktop + this origin AND that the home is ready (the chat upgrade does).
+  if (isGlobalTeamVault(name)) {
+    return opts.allowGlobal && existsSync(globalTeamContextRoot()) ? globalTeamProjectRoot() : null;
+  }
   // The Assistant's HIDDEN vault is reachable only when the caller has already proven the
   // request is loopback + desktop (the chat upgrade does, BEFORE its tailnet OR). Every other
   // caller — the terminal among them — gets null for it, exactly like an unknown name.

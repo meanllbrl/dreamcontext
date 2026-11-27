@@ -21,6 +21,8 @@ import { isDesktop } from './desktop.js';
 import { wireSuperWake } from './headless-super.js';
 import { isLoopback } from './routes/agent-spawn-shared.js';
 import { assistantContextRoot, assistantExists, isAssistantVault } from '../lib/assistant/home.js';
+import { globalTeamContextRoot, isGlobalTeamVault } from '../lib/global-team/home.js';
+import { globalHomeIsReady, globalTeamRequestRefusal, handleGlobalTeamOpen } from './routes/global-team.js';
 import { declineAllProposals } from '../lib/assistant/proposals.js';
 import {
   handleAssistantStatus, handleAssistantRollup, handleAssistantGlance, handleAssistantOwnerAnswer, handleAssistantDelegationDismiss, handleAssistantCreate, handleAssistantProfileGet, handleAssistantProfileSet,
@@ -741,6 +743,8 @@ export function buildRouter(): Router {
   router.get('/api/super/agenda-days', handleSuperAgendaDays);
   router.post('/api/super/open', handleSuperOpen);
   router.post('/api/super/member', handleSuperMember);
+  // The Global team's home: prepared (and repaired) on every open from the side menu.
+  router.post('/api/global-team/open', handleGlobalTeamOpen);
   router.post('/api/assistant/look', handleAssistantLook);
   router.post('/api/assistant/apps', handleAssistantApps);
   router.post('/api/assistant/app-open', handleAssistantAppOpen);
@@ -1292,7 +1296,7 @@ export function buildRouter(): Router {
  * `/api/super/v` (the Super Agent's verbs) is here for the same reason; the owner's
  * `/api/super/*` routes are not — the window names its vault.
  */
-const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner'];
+const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team'];
 
 export function isVaultAgnostic(pathname: string): boolean {
   return VAULT_AGNOSTIC_PREFIXES.some(
@@ -1313,7 +1317,13 @@ export function apiVaultGate(req: IncomingMessage, pathname: string, pinnedRoot:
   if (isPhoneSocket(req)) return phoneVaultGate(req, pathname);
   const hv = resolveRequestVault(req);
   if (hv === 'INVALID') return { ok: false, status: 400, error: 'invalid_vault', message: 'Unknown or invalid vault.' };
-  if (hv === 'FORBIDDEN') return { ok: false, status: 403, error: 'assistant_local_only', message: 'The dreamcontext Assistant is only reachable from this machine\'s desktop app.' };
+  if (hv === 'FORBIDDEN') return { ok: false, status: 403, error: 'assistant_local_only', message: 'This is only reachable from this machine\'s desktop app.' };
+  // G3 (plan ekip-penceresi-v2 C5): on the Global team's home a GET is served against the home's
+  // own brain (it writes only under the home's root), any other method only from its write list.
+  if (hv && isGlobalTeamVault(requestedVaultName(req)) && !isVaultAgnostic(pathname)) {
+    const refused = globalTeamRequestRefusal(req.method, pathname);
+    if (refused) return { ok: false, ...refused };
+  }
   const root = hv ?? pinnedRoot;
   if (!isVaultAgnostic(pathname) && root == null) {
     return {
@@ -1402,6 +1412,12 @@ export function resolveRequestVault(req: IncomingMessage): string | null | 'INVA
     // Desktop + loopback only (a phone socket is never loopback).
     if (!isLoopback(req) || !isDesktop()) return 'FORBIDDEN';
     return assistantExists() ? assistantContextRoot() : 'INVALID';
+  }
+  // The Global team's home (plan ekip-penceresi-v2 C5): the same reserved-vault rule, and it is
+  // present only while READY (G4): a half-made or out-of-date home is INVALID until reopened.
+  if (isGlobalTeamVault(h)) {
+    if (isPhoneSocket(req) || !isLoopback(req) || !isDesktop()) return 'FORBIDDEN';
+    return globalHomeIsReady() ? globalTeamContextRoot() : 'INVALID';
   }
   // Reject anything path-shaped or containing null bytes / dots.
   if (/[/\\:.\x00]/.test(h)) return 'INVALID';

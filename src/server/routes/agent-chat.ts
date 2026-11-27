@@ -127,6 +127,8 @@ import { isAutomationBoundSession } from '../../lib/automations/session-registry
 import { taskOfAnySession } from '../../lib/agents/task-starter.js';
 import { resolveBoardAssets } from './knowledge.js';
 import { isTrustedRemotePeer } from '../remote-access.js';
+import { globalHomeAdmits, globalHomeIsReady, isGlobalHomeRoot } from './global-team.js';
+import { GLOBAL_HOME_BRIEFING, isGlobalTeamVault } from '../../lib/global-team/home.js';
 import { assistantContextRoot, assistantExists, isAssistantVault, readAssistantConfig, DEFAULT_ASSISTANT_CONFIG, DEFAULT_ASSISTANT_MODEL, type Autonomy } from '../../lib/assistant/home.js';
 import { listCards, onCardsChange } from '../../lib/cards/records.js';
 import { flushHeldReports } from '../runs/delivery.js';
@@ -1744,8 +1746,17 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
     // branch runs BEFORE the tailnet OR below, so a remote peer holding a valid network token
     // never reaches the assistant — its session carries a credential that drives every project.
     const assistant = isAssistantVault(vault);
+    const globalTeam = isGlobalTeamVault(vault);
     const phone = isPhoneSocket(req);
-    if (phone) {
+    if (phone && globalTeam) { rejectUpgrade(socket, 403); return; }
+    if (globalTeam) {
+      // The Global team's home (plan ekip-penceresi-v2 C5): the Assistant's gate, copied, BEFORE
+      // the tailnet OR. Loopback desktop, the app's own page, this very origin, a READY home.
+      if (!isDesktop() || !isLoopback(req)) { rejectUpgrade(socket, 403); return; }
+      if (isForeignOriginUpgrade(req)) { rejectUpgrade(socket, 403); return; }
+      if (!isSameOriginStrict(req)) { rejectUpgrade(socket, 403); return; }
+      if (!globalHomeIsReady()) { rejectUpgrade(socket, 400); return; }
+    } else if (phone) {
       // Mac mode's phone listener: cloudflared dials from 127.0.0.1, so nothing here is trusted
       // for being loopback. Only a MAC device session with the tunnel's own Origin opens a chat
       // (the listener's upgrade gate checked these first; again here so this never relies on
@@ -1770,7 +1781,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
       if (!isDesktop() || !trusted) { rejectUpgrade(socket, 403); return; }
     }
 
-    const projectRoot = resolveVaultProjectRoot(vault, { allowAssistant: assistant });
+    const projectRoot = resolveVaultProjectRoot(vault, { allowAssistant: assistant, allowGlobal: globalTeam });
     if (!projectRoot) { rejectUpgrade(socket, 400); return; }
 
     // An app's conversation, from its frame or from any other pane (apps/app-chat-gate.ts): every
@@ -2236,6 +2247,9 @@ interface ChatSpawnOpts {
   /** A tool other than Claude (plan r5, Track T): the pane runs `dreamcontext t3-chat`, the T3
    *  bridge child, which speaks the same stream-json. Absent = today's Claude path, unchanged. */
   tool?: BridgeTool;
+  /** Why the server started this chat on its own: `wake` = a headless wake of a Super for mail
+   *  (headless-super.ts). Its opts are otherwise a respawn's, so the Global team's G1 reads this. */
+  cause?: 'wake';
 }
 
 /** `respawnTo`'s value when the only reason is an MCP grant (agent-chat `grantAskedMcp`). */
@@ -2440,6 +2454,17 @@ export function startChatSession(
     try { initialWs.send(JSON.stringify({ type: '_meta', subtype: 'error', code: 'app_refused', message })); } catch { /* gone */ }
     try { initialWs.close(); } catch { /* already closed */ }
   };
+  // ── The Global team's home (plan ekip-penceresi-v2 C5 G1): ONE predicate, at the one spawn
+  // function every door calls (the upgrade, a headless wake, a crew child, every respawn). Only an
+  // approved, enabled global member's own chat runs there, and only while the home is ready (G4).
+  if (isGlobalHomeRoot(projectRoot)) {
+    const admit = globalHomeIsReady() ? globalHomeAdmits(requested) : { ok: false as const, reason: 'the Global team is not ready; open it again from the side menu' };
+    if (!admit.ok) {
+      try { initialWs.send(JSON.stringify({ type: 'dc_meta', subtype: 'error', code: 'global_team_refused', message: `Not opened: ${admit.reason}.` })); } catch { /* gone */ }
+      try { initialWs.close(); } catch { /* already closed */ }
+      return;
+    }
+  }
   const appHit = lookupAppChatOf([requested.resumeId, requested.sessionId, requested.resumeId ? resolveAgentSession(join(projectRoot, '_dream_context'), requested.resumeId) : '']);
   if (appHit.kind === 'damaged') { refuseApp('This app conversation cannot be read, so it stays closed.'); return; }
   let app: AppChatEnvelope | null = null;
@@ -2957,7 +2982,9 @@ export function startChatSession(
     const ownBrief = app ? app.briefing : card ? card.briefing : agentChat ? [agentChat.briefing, tabBrief].filter(Boolean).join('\n\n') : tabBrief;
     // Named only when the `--agents` definitions really ride this spawn (`subagents` is cleared
     // when their file could not be written), so the model is never told about agents it lacks.
-    const modeBrief = [ownBrief, subagents?.roster ?? '', superTeamBlock, superToolsSpawn, superModelsSpawn].filter(Boolean).join('\n\n');
+    // A global member talking without a project (plan ekip-penceresi-v2 Decision 10).
+    const globalHomeBrief = isGlobalHomeRoot(projectRoot) ? GLOBAL_HOME_BRIEFING : '';
+    const modeBrief = [ownBrief, globalHomeBrief, subagents?.roster ?? '', superTeamBlock, superToolsSpawn, superModelsSpawn].filter(Boolean).join('\n\n');
     // A Super Agent's delegated child (lean, above) is also told how to reach its Super Agent, and
     // gets the lean surface: each card's rule and example, the full text as a file it reads when it
     // needs more (measured ~8k tokens less on every call). No reference file: the full text.

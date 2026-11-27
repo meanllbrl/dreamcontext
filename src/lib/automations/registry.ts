@@ -21,6 +21,7 @@ import { assertOwned, currentLogin, foreignOwner } from '../agents/owner.js';
 import { GLOBAL_REGISTRY_KEY } from '../agents/scope.js';
 import { overlayApprovedText, pruneApprovedTexts, readApprovedText, saveApprovedText } from './approved-text.js';
 import { realPath } from '../real-path.js';
+import { reservedVaultAtPath } from '../vaults.js';
 import { conditionSha } from './condition.js';
 import { showHiddenChars } from '../hidden-chars.js';
 
@@ -331,6 +332,9 @@ function findProjectKey(registry: AutomationsRegistry, projectRoot: string): str
 /** Idempotently register a project (create an empty approvals bucket if one
  *  doesn't already exist). Never clobbers an existing project's approvals. */
 export function registerProject(projectRoot: string, home?: string): void {
+  // A hidden machine vault (the Global team's home, plan ekip-penceresi-v2 Decision 11) is never a
+  // scheduler root: no routine runs there.
+  if (reservedVaultAtPath(projectRoot, home ?? homedir())) return;
   const registry = readAutomationsRegistry(home);
   if (findProjectKey(registry, projectRoot)) return;
   registry.projects[projectRoot] = { approvals: {} };
@@ -350,7 +354,7 @@ export function unregisterProject(projectRoot: string, home?: string): boolean {
 
 /** Every project root currently registered on this machine. */
 export function listRegisteredProjects(home?: string): string[] {
-  return Object.keys(readAutomationsRegistry(home).projects).filter((k) => k !== GLOBAL_REGISTRY_KEY);
+  return Object.keys(readAutomationsRegistry(home).projects).filter((k) => k !== GLOBAL_REGISTRY_KEY && !reservedVaultAtPath(k, home ?? homedir()));
 }
 
 /** What {@link listDistinctProjects} answers. */
