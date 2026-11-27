@@ -219,10 +219,10 @@ const FABLE = factForFamily('fable') as ModelFact;
 export const LEGACY_MODEL_PRICES: readonly LegacyModelPrice[] = Object.freeze([
   { pattern: /fable-5(?!-\d)|mythos-5(?!-\d)/, price: { in: 10, out: 50, cacheWrite: 12.5, cacheRead: 1 } },
   { pattern: /mythos/, price: FABLE.price },
-  { pattern: /opus-5(?!-5)/, price: { in: 5, out: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
+  { pattern: /opus-5(?!-\d{1,2}\b)/, price: { in: 5, out: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
   { pattern: /opus-4-[5-8]/, price: { in: 5, out: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
   { pattern: /opus-4-[01]\b|opus-4-\d{8}|3-opus/, price: { in: 15, out: 75, cacheWrite: 18.75, cacheRead: 1.5 } },
-  { pattern: /sonnet-5(?!-5)/, price: { in: 2, out: 10, cacheWrite: 2.5, cacheRead: 0.2 } },
+  { pattern: /sonnet-5(?!-\d{1,2}\b)/, price: { in: 2, out: 10, cacheWrite: 2.5, cacheRead: 0.2 } },
   { pattern: /sonnet-4|3-[57]-sonnet/, price: { in: 3, out: 15, cacheWrite: 3.75, cacheRead: 0.3 } },
   { pattern: /haiku-4|haiku-3|3-haiku/, price: { in: 1, out: 5, cacheWrite: 1.25, cacheRead: 0.1 } },
 ]);

@@ -23,7 +23,8 @@ import { hasFullDiskAccess, openFullDiskAccessPane } from '../../lib/full-disk-a
 import { isAgentHost, isAgentRequest, isDesktop } from '../desktop.js';
 import { cutProcessGroups, pathUnderAny } from '../../lib/automations/runner.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
-import { LEGACY_MODEL_OPTIONS, modelOptionsFrom, modelPickerId } from '../../lib/model-list.js';
+import { claudeCachedModelIds, modelOptionsFrom, modelPickerId, resolveClaudeModels, type ResolvedClaudeModels } from '../../lib/model-list.js';
+import { noteSeenModel, seenModelIds, seenModelsRev } from '../../lib/model-seen.js';
 import { priceForModelId, SMALL_WINDOW_MODEL, type TokenPrice } from '../../lib/model-facts.js';
 import { foldJsonl } from '../../lib/jsonl-fold.js';
 import { tabSessionEnv } from '../../lib/session-origin.js';
@@ -892,7 +893,39 @@ interface ModelConfig { models: PricedModelOpt[]; legacyModels: PricedModelOpt[]
 // `~/.claude/settings.json`, and we must reflect it without a server restart. Caching the
 // defaults was the bug behind the composer being frozen at opus/high.
 interface StaticModelConfig { models: ModelOpt[]; efforts: string[]; }
-let staticModelConfigCache: StaticModelConfig | null = null;
+let effortsCache: string[] | null = null;
+
+// The model ROWS are not cached for the server's lifetime: the current model of a family moves
+// (owner, 2026-11-26: Opus read "5.5" after the CLI had moved on), so the list is rebuilt whenever
+// `~/.claude.json` changes (the CLI refreshes its model caches there) or a session reports an id
+// not seen before (`model-seen.ts`). An unchanged file costs one stat.
+interface ClaudeModelsState { key: string; models: ModelOpt[]; resolved: ResolvedClaudeModels }
+let claudeModelsState: ClaudeModelsState | null = null;
+
+function claudeModelsNow(): ClaudeModelsState {
+  const file = join(homedir(), '.claude.json');
+  let mtime = 0;
+  try { mtime = statSync(file).mtimeMs; } catch { /* no file: the build's table */ }
+  const key = `${mtime}:${seenModelsRev()}`;
+  if (claudeModelsState && claudeModelsState.key === key) return claudeModelsState;
+  let globalJson: Record<string, unknown> | null = null;
+  try { globalJson = JSON.parse(readFileSync(file, 'utf-8')) as Record<string, unknown>; } catch { /* the build's table */ }
+  const seen = seenModelIds();
+  claudeModelsState = {
+    key,
+    // The base aliases plus the extras the CLI has cached (e.g. Fable): ONE list, shared with
+    // the AI Team's temporary-model check (`agentModelChoices`).
+    models: modelOptionsFrom(globalJson, seen),
+    resolved: resolveClaudeModels([...claudeCachedModelIds(globalJson), ...seen]),
+  };
+  return claudeModelsState;
+}
+
+/** The picker id of a reported model against the RESOLVED Legacy group: once `claude-opus-5-6`
+ *  is current, a chat still on `claude-opus-5-5` keeps its own Legacy row. */
+function pickerIdOf(full: string): string {
+  return modelPickerId(full, claudeModelsNow().resolved.legacy.map((m) => m.id));
+}
 
 /** Read a JSON file in the user's HOME. */
 async function readHomeJson(path: string): Promise<Record<string, unknown> | null> {
@@ -900,13 +933,9 @@ async function readHomeJson(path: string): Promise<Record<string, unknown> | nul
 }
 
 async function buildStaticModelConfig(): Promise<StaticModelConfig> {
-  if (staticModelConfigCache) return staticModelConfigCache;
-  // The base aliases plus the extras the CLI has cached (e.g. Fable): ONE list, shared with
-  // the AI Team's temporary-model check (`agentModelChoices`).
-  const models: ModelOpt[] = modelOptionsFrom(await readHomeJson(join(homedir(), '.claude.json')));
-  const efforts = await parseEffortsFromCli();
-  staticModelConfigCache = { models, efforts };
-  return staticModelConfigCache;
+  const models: ModelOpt[] = claudeModelsNow().models;
+  effortsCache ??= await parseEffortsFromCli();
+  return { models, efforts: effortsCache };
 }
 
 async function buildModelConfig(): Promise<ModelConfig> {
@@ -916,12 +945,12 @@ async function buildModelConfig(): Promise<ModelConfig> {
   const defaultEffort = typeof settings.effortLevel === 'string' && efforts.includes(settings.effortLevel)
     ? settings.effortLevel
     : (efforts.includes('high') ? 'high' : efforts[0] ?? 'high');
-  const defaultModel = modelPickerId(String(settings.model ?? 'opus')) || 'opus';
+  const defaultModel = pickerIdOf(String(settings.model ?? 'opus')) || 'opus';
   // Priced HERE, not in the cached static build: `priceForModel` is the same function the
   // per-session cost estimate runs on, so the menu's "$5/M in" and the toolbar's "$12.12"
   // can never disagree about what a model costs.
   const priced: PricedModelOpt[] = models.map((m) => ({ ...m, priceIn: priceForModel(m.id).in }));
-  const legacyModels = LEGACY_MODEL_OPTIONS.map((m) => ({ ...m, priceIn: priceForModel(m.id).in }));
+  const legacyModels = claudeModelsNow().resolved.legacy.map((m) => ({ ...m, priceIn: priceForModel(m.id).in }));
   return { models: priced, legacyModels, efforts, defaultModel, defaultEffort };
 }
 
@@ -958,7 +987,7 @@ export function latestTranscriptModel(raw: string): string | null {
     // `<synthetic>` marks a locally-generated reply (a `/effort` echo, a "Please run /login"
     // notice) — no model ran it, and reporting it made the composer's picker read
     // "<synthetic>" instead of the model the session is actually on.
-    if (typeof model === 'string' && model && model !== '<synthetic>') return modelPickerId(model);
+    if (typeof model === 'string' && model && model !== '<synthetic>') return pickerIdOf(model);
   }
   return null;
 }
@@ -985,7 +1014,7 @@ export async function handleAgentSessionModel(
   // immediately instead of reading as the CLI default until the first flush.
   const folded = await transcriptFoldFor(contextRoot, id, req);
   if (folded === REFUSED) { sendJson(res, 200, { model: null }); return; }
-  const fromTranscript = folded !== null && folded.latestModel !== null ? modelPickerId(folded.latestModel) : null;
+  const fromTranscript = folded !== null && folded.latestModel !== null ? pickerIdOf(folded.latestModel) : null;
   sendJson(res, 200, { model: fromTranscript ?? liveSpawnModels.get(id) ?? null });
 }
 
@@ -1112,7 +1141,11 @@ function foldTranscriptRow(s: TranscriptFold, row: unknown): void {
   const obj = row as { isSidechain?: unknown; message?: { id?: unknown; usage?: Record<string, unknown>; model?: unknown } } | null;
   const m = obj?.message;
   const seen = m?.model;
-  if (typeof seen === 'string' && seen && seen !== '<synthetic>') s.latestModel = seen;
+  if (typeof seen === 'string' && seen && seen !== '<synthetic>') {
+    // The id a real session reported: the pickers name the family's current model from it.
+    if (seen !== s.latestModel) noteSeenModel(seen);
+    s.latestModel = seen;
+  }
   const u = m?.usage;
   if (!u || typeof u !== 'object') return;
   s.rev += 1;
@@ -1162,7 +1195,7 @@ export async function foldedSessionStats(path: string): Promise<SessionStats> {
 export async function foldedTranscriptModel(path: string): Promise<string | null> {
   try {
     const s = await foldJsonl(path, 'transcript', newTranscriptFold, foldTranscriptRow);
-    return s.latestModel !== null ? modelPickerId(s.latestModel) : null;
+    return s.latestModel !== null ? pickerIdOf(s.latestModel) : null;
   } catch { return null; }
 }
 

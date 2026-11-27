@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { refreshAntigravityModels } from '../antigravity-models.js';
 import { refreshCodexHealth } from '../codex-bin.js';
 import { BASE_MODEL_OPTIONS, modelOptionsFrom, type ModelOption } from '../model-list.js';
+import { seenModelIds } from '../model-seen.js';
 import { listTools, type ToolId, type ToolInfo, type ToolLookup } from '../t3-bridge/registry.js';
 
 /**
@@ -116,9 +117,10 @@ export async function refreshSuperTools(home: string = homedir()): Promise<void>
       if (after) blockCache = after;
     }).catch(() => { /* the cached list stands */ });
   } catch { /* the cached list stands */ }
+  let claudeJson: Record<string, unknown> | null = null;
+  try { claudeJson = JSON.parse(await readFile(join(home, '.claude.json'), 'utf-8')) as Record<string, unknown>; } catch { /* the ids sessions reported still count */ }
   try {
-    const raw = await readFile(join(home, '.claude.json'), 'utf-8');
-    claudeModelsCache = modelOptionsFrom(JSON.parse(raw) as Record<string, unknown>).filter((m) => SAFE_ID.test(m.id));
+    claudeModelsCache = modelOptionsFrom(claudeJson, seenModelIds(home)).filter((m) => SAFE_ID.test(m.id));
   } catch { /* keep what we had */ }
   const next = liveToolsBlock();
   if (next) blockCache = next;
