@@ -545,7 +545,14 @@ export function SuperSurface(props: SuperSurfaceProps) {
   }, [browserOk, vault]);
   const pickBrowser = useCallback(() => setBrowserTab((b) => ({ open: true, selected: true, unseen: false, focus: b.focus + 1 })), []);
   const leaveBrowser = useCallback(() => setBrowserTab((b) => (b.selected ? { ...b, selected: false } : b)), []);
-  const closeBrowser = useCallback(() => { setBrowserTab((b) => ({ ...b, open: false, selected: false, unseen: false })); ptabs.pick('today'); }, [ptabs]);
+  // Closing the tab closes the panel's Chrome too (owner 2026-11-27: a closed browser must not
+  // hold RAM); the server waits for the Super only while it is using the page.
+  const onPanelBrowser = props.onPanelBrowser;
+  const closeBrowser = useCallback(() => {
+    setBrowserTab((b) => ({ ...b, open: false, selected: false, unseen: false }));
+    ptabs.pick('today');
+    void onPanelBrowser?.({ op: 'close' });
+  }, [ptabs, onPanelBrowser]);
   // A tab the Super opens (a new presentation, a job) is shown: the Browser tab steps back.
   const activeTabKey = ptabs.active?.key ?? null;
   const lastActiveTab = useRef(activeTabKey);
