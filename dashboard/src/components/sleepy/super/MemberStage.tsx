@@ -45,6 +45,14 @@ export interface MemberStageInfo {
   /** Its routines' open questions (MemberRoutineQuestions), handed in by the Chat surface: the
    *  answer card is chat UI, which this pure stage module must not import (super-size.test.ts). */
   routineQuestions?: ReactNode;
+  /** Where the stage is (plan ekip-penceresi-v2 C4): a project, or the Global team's general chat.
+   *  Presentation only: the panel's tabs, its counts and Profile's project-bound sections. */
+  place?: 'project' | 'global';
+  /** The member's Profile (the panel's fourth tab, and a not-live member's whole panel), handed in
+   *  by the Chat surface like the routine questions: its sections are Team UI. */
+  profile?: ReactNode;
+  /** The Routines tab's body: the routine list with its inline editor (C3). */
+  routines?: ReactNode;
 }
 
 /** The member's model as its chip says it: "Opus · medium". */
@@ -64,7 +72,7 @@ export function memberModelLabel(agent: Pick<AgentSummary, 'model' | 'effort'> |
  * (the member opens in another project from that project's Ekip list), no job line (it is on
  * the profile) and no autonomy label (it is in the composer). Main's head is `SuperCentreHead`.
  */
-export function MemberStageHead({ info }: { info: MemberStageInfo }) {
+export function MemberStageHead({ info, onName }: { info: MemberStageInfo; /** A page: the name opens the panel on Profile (C4). */ onName?: () => void }) {
   const { t } = useI18n();
   const { data: agents } = useAgents();
   const agent = findAgent(agents, info.slug);
@@ -87,7 +95,9 @@ export function MemberStageHead({ info }: { info: MemberStageInfo }) {
         </>
       )}
       <AgentAvatar of="agent" slug={info.slug} title={name} hasPhoto={!!agent?.hasPhoto} size={28} face={agent?.face} />
-      <span className="super-member-name" data-testid="super-member-name" title={name}>{name}</span>
+      {onName
+        ? <button type="button" className="super-member-name super-member-name-btn" data-testid="super-member-name" title={name} onClick={onName}>{name}</button>
+        : <span className="super-member-name" data-testid="super-member-name" title={name}>{name}</span>}
       {global && (
         <span className="super-member-global" data-testid="super-member-global" title={t('superStage.member.globalHint')}>
           <TeamIcon name="globe" size={12} />{t('superStage.member.global')}

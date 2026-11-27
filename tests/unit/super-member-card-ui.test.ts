@@ -12,7 +12,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { applyLayoutPatch, patchEchoed } from '../../dashboard/src/components/sleepy/super/superLayout.js';
-import { memberEditRequest, instructionsParts, memberRoutines, ownAutomation, plainWords } from '../../dashboard/src/components/sleepy/super/MemberCardBody.js';
+import { memberEditTarget, instructionsParts, memberRoutines, ownAutomation, plainWords } from '../../dashboard/src/components/sleepy/super/MemberCardBody.js';
 import { panelCloseOf } from '../../dashboard/src/components/sleepy/super/GroupPanel.js';
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../../dashboard/src/components/sleepy/super/${rel}`, import.meta.url)), 'utf8');
@@ -78,10 +78,13 @@ describe('member cards in the window', () => {
     expect(body).toContain('data-testid="member-own-edit"');
   });
 
-  it('every edit button opens the Team window on that member (plan ai-team-alt-ekranlar, Decision 11)', () => {
-    expect(memberEditRequest({ slug: 'ua', kind: 'instructions' })).toEqual({ slug: 'ua', section: 'instructions' });
-    expect(memberEditRequest({ slug: 'ua', kind: 'own-routine', automation: 'ua' })).toEqual({ slug: 'ua', section: 'routines', routine: 'ua' });
-    expect(memberEditRequest({ slug: 'ua', kind: 'routine' })).toEqual({ slug: 'ua', section: 'routines', newRoutine: true });
+  it('every edit button opens in place in the panel, through the edit gate (plan ekip-penceresi-v2, C3)', () => {
+    expect(memberEditTarget({ slug: 'ua', kind: 'instructions' })).toEqual({ slug: 'ua', section: 'instructions' });
+    expect(memberEditTarget({ slug: 'ua', kind: 'own-routine', automation: 'ua' })).toEqual({ slug: 'ua', section: 'routines', routine: 'ua' });
+    expect(memberEditTarget({ slug: 'ua', kind: 'routine' })).toEqual({ slug: 'ua', section: 'routines', routine: 'new' });
+    const surface = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/AgentSurface.tsx', import.meta.url)), 'utf8');
+    expect(surface).toContain('const startMemberEdit = (edit: MemberEdit) => { if (memberEdit) void memberEdit.start(memberEditTarget(edit)); };');
+    expect(surface).not.toContain('requestManageMembers(memberEditRequest');
   });
 
   it('the body asks in-app; its delete is the Team window\'s dialog, over the window, disabled while it works', () => {

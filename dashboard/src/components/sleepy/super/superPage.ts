@@ -83,6 +83,19 @@ export interface PageOptions {
   panelWant?: { today?: number; card?: number };
   /** The Browser tab is selected (task super-sag-panel UX 6): a card-wide panel, no card drawn. */
   browser?: boolean;
+  /**
+   * A member's page (plan ekip-penceresi-v2, Decision 5): its panel is Telegram's info column, open
+   * or closed by his choice (`true`/`false`), or by the width rule when he never chose (`null`:
+   * open when the chat keeps CHAT_MIN beside it). Absent = main's page (always open). A closed
+   * panel gives the chat the whole width; a card shown (a presentation, a job) still opens it.
+   */
+  memberPanel?: boolean | null;
+}
+
+/** Is a member's panel open (Decision 5)? His choice, else the width rule. */
+export function memberPanelOpen(width: number, choice: boolean | null, todayWant?: number): boolean {
+  if (choice !== null) return choice;
+  return Math.round(width) - panelWidth(width, false, todayWant) >= PAGE.CHAT_MIN;
 }
 
 /** The Browser tab's key in the panel (`open` while it is selected). */
@@ -154,6 +167,11 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
     chatW = side === 'chat' ? W : 0;
     panelX = 0;
     panelW = side === 'panel' ? W : 0;
+  } else if (opts.memberPanel !== undefined && open === null && !memberPanelOpen(W, opts.memberPanel, opts.panelWant?.today)) {
+    // A member's closed panel (Decision 5): the chat takes the whole width, no Today column.
+    panelW = 0;
+    chatW = W;
+    panelX = W;
   } else {
     panelW = panelWidth(W, open !== null, open !== null ? opts.panelWant?.card : opts.panelWant?.today);
     chatW = W - panelW;
@@ -163,8 +181,9 @@ export function planPage(items: readonly StageItem[], view: SuperView, stage: { 
   // The phone's presentation is a full page: no switch and no tab row over it, one ✕ in its bar.
   const full = oneColumn && side === 'panel' && !!present;
   // The tab row shows wherever the panel side shows (D2): it carries Today's actions, so even the
-  // one-column form with only Today has it. Only the phone's full page goes without.
-  const tabsOn = !full;
+  // one-column form with only Today has it. Only the phone's full page, and a closed member
+  // panel, go without.
+  const tabsOn = !full && (oneColumn || panelW > 0);
   const top = oneColumn && !full ? PAGE.SWITCH : 0;
   const bodyY = top + (tabsOn ? PAGE.TABS : 0);
   let body: Rect = { x: panelX, y: bodyY, width: panelW, height: Math.max(0, H - bodyY) };

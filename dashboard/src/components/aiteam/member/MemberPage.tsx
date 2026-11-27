@@ -1,26 +1,24 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useI18n } from '../../../context/I18nContext';
-import { useAgent, useUpdateAgentIdentity, type AgentSummary } from '../../../hooks/useAgents';
+import { useAgent, type AgentSummary } from '../../../hooks/useAgents';
 import type { FeedMessage } from '../../../hooks/useAutomations';
 import { formFromAgent, ModelFields, AutonomyField, BoardFields, SoulField, type IdentityForm } from '../../agents/identityFields';
+import { FilesSection, LearningSection, ModelView, modelForm, toDraft } from './MemberProfile';
 import { AgentPermissionsSection } from '../../agents/AgentPermissionsSection';
-import { patternView, TextBlocks, visibleLessons } from '../../agents/AgentProfilePanel';
+import { TextBlocks } from '../../agents/AgentProfilePanel';
 import { TelegramMemberSection } from '../../telegram/TelegramMemberSection';
 import { ScorecardCard } from '../../sleepy/super/ScorecardCard';
 import { memberRoutines, ownAutomation } from '../../sleepy/super/MemberCardBody';
 import { PlaceInTeam } from '../PlaceInTeam';
 import { TeamApproval } from '../TeamApproval';
 import { TeamAmendments } from '../TeamAmendments';
-import { teamFiles } from '../TeamPanel';
 import type { PendingApproval, TeamAutomation } from '../teamModel';
 import { pageSections } from '../teamWindowModel';
-import type { DraftFields } from '../teamDrafts';
 import { FieldSection } from './FieldSection';
 import { MemberHead } from './MemberHead';
 import { RoutinesSection } from './RoutinesSection';
 import { useEdit } from './windowEdit';
 
-const FILES_SHOWN = 5;
 
 /**
  * ONE page per member, no tabs (Decision 4, ChatGPT Configure / Slack app settings): the head,
@@ -161,119 +159,3 @@ export function MemberPage({ agent, automations, routinesRead = 'ok', onRetryRou
   );
 }
 
-/** A draft holds strings and booleans only. */
-function toDraft(p: Partial<IdentityForm>): DraftFields {
-  const out: DraftFields = {};
-  for (const [k, v] of Object.entries(p)) if (typeof v === 'string' || typeof v === 'boolean') out[k] = v;
-  return out;
-}
-
-function modelForm(v: DraftFields, form: IdentityForm | null): Pick<IdentityForm, 'tool' | 'model' | 'effort' | 'account' | 'whiteboard'> {
-  return {
-    tool: (v.tool as IdentityForm['tool']) ?? 'claude',
-    model: String(v.model ?? ''),
-    effort: (v.effort as IdentityForm['effort']) ?? '',
-    account: String(v.account ?? ''),
-    whiteboard: form?.whiteboard ?? '',
-  };
-}
-
-function ModelView({ agent }: { agent: AgentSummary }) {
-  const { t } = useI18n();
-  return (
-    <dl className="tw-kv">
-      <dt>{t('aiteam.window.runsOn')}</dt><dd>{agent.tool === 'codex' ? 'Codex' : agent.tool === 'antigravity' ? 'Antigravity' : 'Claude'}</dd>
-      <dt>{t('agents.profile.model')}</dt><dd>{agent.model ?? t('agents.profile.modelDefault')}</dd>
-      <dt>{t('agents.profile.effort')}</dt><dd>{agent.effort ?? t('agents.profile.effortDefault')}</dd>
-      <dt>{t('aiteam.window.account')}</dt><dd>{agent.account || t('aiteam.window.accountDefault')}</dd>
-      <dt>{t('aiteam.window.decides')}</dt><dd>{t(agent.autonomy === 'free' ? 'aiteam.window.autonomy.free' : 'aiteam.window.autonomy.balanced')}</dd>
-    </dl>
-  );
-}
-
-/** "Learn from its runs" (saved at once) and what it learned, read-only (Pattern notes). */
-function LearningSection({ slug, readOnly, detail, onToast }: {
-  slug: string;
-  readOnly: boolean;
-  detail: { learning: boolean; pattern: { playbook: string; lessons: { date: string; text: string }[] } } | null;
-  onToast(msg: string): void;
-}) {
-  const { t } = useI18n();
-  const update = useUpdateAgentIdentity();
-  const [more, setMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const view = detail ? patternView(detail.learning, detail.pattern) : null;
-  const lessons = detail?.pattern.lessons ?? [];
-  const flip = async () => {
-    if (!detail) return;
-    setError(null);
-    try {
-      await update.mutateAsync({ slug, patch: { learning: !detail.learning } });
-      onToast(t(detail.learning ? 'aiteam.window.learningOff' : 'aiteam.window.learningOn'));
-    } catch (err) { setError((err as Error).message); }
-  };
-  return (
-    <section className="tw-sect" data-section="learning" data-pattern-state={view ?? undefined} aria-label={t('aiteam.window.sectionName.learning')}>
-      <div className="tw-sh">
-        <h3 className="tw-h">{t('aiteam.window.sectionName.learning')}</h3>
-        {detail && (
-          <span className="tw-onoff tw-a">
-            <button type="button" role="switch" aria-checked={detail.learning} disabled={readOnly || update.isPending}
-              aria-label={t('aiteam.window.learnSwitch')} data-testid="tw-learning-switch"
-              className={`agent-switch${detail.learning ? ' agent-switch--on' : ''}`} onClick={() => { void flip(); }}>
-              <span className="agent-switch-knob" aria-hidden="true" />
-            </button>
-            {t('aiteam.window.learnSwitch')}
-          </span>
-        )}
-      </div>
-      {error && <p className="tw-error" role="alert">{error}</p>}
-      {!detail && <p className="tw-note">{t('agents.page.loading')}</p>}
-      {view === 'off' && <p className="tw-empty">{t('agents.profile.patternOff')}</p>}
-      {view === 'empty' && <p className="tw-empty">{t('agents.profile.patternEmpty')}</p>}
-      {view === 'off-stale' && <p className="tw-empty">{t('agents.profile.patternOffStale')}</p>}
-      {detail && (view === 'present' || view === 'off-stale') && (
-        <>
-          {detail.pattern.playbook.trim() && <div className="tw-prose"><TextBlocks text={detail.pattern.playbook} /></div>}
-          {lessons.length > 0 && (
-            <ol className="tw-lessons">
-              {visibleLessons(lessons, more).map((l, i) => (
-                <li key={`${l.date}-${i}`} className="tw-les" data-lesson><span className="tw-les-d">{l.date}</span><span>{l.text}</span></li>
-              ))}
-            </ol>
-          )}
-          {lessons.length > visibleLessons(lessons, false).length && !more && (
-            <button type="button" className="tw-textbtn" onClick={() => setMore(true)}>{t('agents.profile.lessonsMore').replace('{n}', String(lessons.length))}</button>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
-
-function FilesSection({ messages, onOpenFile }: { messages: readonly FeedMessage[]; onOpenFile(path: string): void }) {
-  const { t } = useI18n();
-  const [all, setAll] = useState(false);
-  const files = useMemo(() => teamFiles(messages), [messages]);
-  const shown = all ? files : files.slice(0, FILES_SHOWN);
-  return (
-    <section className="tw-sect" data-section="files" aria-label={t('aiteam.window.sectionName.files')}>
-      <div className="tw-sh">
-        <h3 className="tw-h">{t('aiteam.window.sectionName.files')}</h3>
-        <span className="tw-n">{files.length}</span>
-        {files.length > FILES_SHOWN && !all && <button type="button" className="tw-a" onClick={() => setAll(true)}>{t('aiteam.window.allFiles')}</button>}
-      </div>
-      {files.length === 0 && <p className="tw-empty">{t('aiteam.window.noFiles')}</p>}
-      <ul className="tw-files">
-        {shown.map((f) => (
-          <li key={f.path}>
-            <button type="button" className="tw-file" onClick={() => onOpenFile(f.path)} title={f.path}>
-              <span className="tw-file-t">{f.title || f.name}</span>
-              <span className="tw-file-s">{new Date(f.at).toLocaleDateString()}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}

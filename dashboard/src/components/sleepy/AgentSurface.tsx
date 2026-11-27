@@ -113,8 +113,10 @@ import { useMemberHeldSessions, useMemberSummaries } from './super/useMemberSumm
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
-import { MemberCardBody, memberEditRequest } from './super/MemberCardBody';
-import { requestManageMembers } from '../../lib/openAgents';
+import { MemberCardBody, memberEditTarget, type MemberEdit } from './super/MemberCardBody';
+import { useMemberEdit } from '../aiteam/member/MemberEditProvider';
+import { MemberProfile, MemberRoutines } from '../aiteam/member/MemberProfile';
+import { GLOBAL_TEAM_VAULT, requestOpenAgents } from '../../lib/openAgents';
 import { memberDrafts, memberKey } from './super/memberDrafts';
 import type { MemberCardVariant } from './super/MemberStage';
 import { AgentAvatar } from '../agents/AgentAvatar';
@@ -4447,6 +4449,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const memberSpawnRef = useRef<(slug: string) => { model: string; effort: string }>(() => memberSuperSpawn(null));
   const memberRoster = useAgents();
   memberSpawnRef.current = (slug) => memberSuperSpawn(findAgent(memberRoster.data, slug));
+  // The instance's member edit gate (plan ekip-penceresi-v2, Decision 4): every change of the
+  // stage's member passes it, so a switch that would replace a form with unsaved text asks first.
+  const memberEdit = useMemberEdit();
+  const memberEditRef = useRef(memberEdit);
+  memberEditRef.current = memberEdit;
   // Each session's own chat card offers the sizes the server computed for it (K4): the record
   // lives here, the card lives in the session's pane, so the items are published by session id.
   // Every super's record counts (main's children ask too); a session whose items closed is
@@ -6409,6 +6416,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // chat is ensured with that id. A refusal (its approval card, off, gone) is said on the stage.
   const openMemberSeq = useRef(0);
   const openMemberStage = async (slug: string, task?: string) => {
+    // The one stage-member funnel (Decision 4): a switch that replaces another member's open form
+    // asks first; Keep editing leaves the stage where it is. Only then is anything awaited.
+    const edit = memberEditRef.current;
+    const form = edit?.current();
+    if (edit && form && form.target.slug !== slug && !(await edit.guardMember(slug))) return;
     const sid = memberSuperId(slug);
     const seq = ++openMemberSeq.current;
     setActiveSuperId(sid);
@@ -7538,7 +7550,23 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     leftMemberRef.current = stageMember ? memberKey(vault ?? '', stageMember) : null;
     if (prev && prev !== leftMemberRef.current) memberDrafts.leave(prev);
   }, [stageMember, vault]);
+  // The edit gate knows which member is on screen: a form is "on screen" only while its stage is.
+  const stageShownMember = superView === 'super' && expanded ? stageMember : null;
+  useEffect(() => { memberEdit?.setStage(stageShownMember); }, [memberEdit, stageShownMember]);
+  const memberPlace: 'project' | 'global' = vault === GLOBAL_TEAM_VAULT ? 'global' : 'project';
+  /** A panel Edit (Instructions, its own routine, + New routine) starts in place, through the gate. */
+  const startMemberEdit = (edit: MemberEdit) => { if (memberEdit) void memberEdit.start(memberEditTarget(edit)); };
+  const leaveDeletedMember = () => { setActiveSuperId(MAIN_SUPER); setSuperView('super'); };
   const stageMemberInfo = stageMember ? {
+    place: memberPlace,
+    profile: memberEdit ? (
+      <MemberProfile key={stageMember} slug={stageMember} place={memberPlace}
+        notes={<MemberCardBody slug={stageMember} cardRef="scorecard" variant="notes" vault={vault ?? ''} onEdit={startMemberEdit}
+          enabled={stageSummary?.enabled !== false} working={false} onDeleted={leaveDeletedMember} />}
+        onSelect={(slug) => requestOpenAgents({ slug })}
+        onDeleted={leaveDeletedMember} />
+    ) : undefined,
+    routines: memberEdit && memberPlace === 'project' ? <MemberRoutines key={stageMember} slug={stageMember} /> : undefined,
     slug: stageMember,
     vault: vault ?? '',
     task: memberTask,
@@ -7554,13 +7582,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     // Its own stage cards' bodies (plan r4 K2): chat UI too, so handed in from here.
     card: (ref: MemberCardRef, variant: MemberCardVariant, opts?: { onOpen?: (ref: MemberCardRef) => void }) => (
       <MemberCardBody slug={stageMember} cardRef={ref} variant={variant} vault={vault ?? ''}
-        onOpen={opts?.onOpen} onEdit={(edit) => requestManageMembers(memberEditRequest(edit))}
+        onOpen={opts?.onOpen} onEdit={startMemberEdit}
         unapproved={!!stageSummary?.approval || (memberRefusal?.slug === stageMember && memberRefusal.refusal === 'unapproved')}
         enabled={stageSummary?.enabled !== false}
         working={(stageSummary?.ownerWorking ?? 0) > 0 || !!stageSummary?.superOnly || (stageSummary?.pending ?? 0) > 0}
         phone={isMacPhoneSurface()}
         onNewRoutine={(title: string) => newRoutineChip(stageMember, title)}
-        onDeleted={() => { setActiveSuperId(MAIN_SUPER); setSuperView('super'); }} />
+        onDeleted={leaveDeletedMember} />
     ),
   } : undefined;
   let body: React.ReactNode;

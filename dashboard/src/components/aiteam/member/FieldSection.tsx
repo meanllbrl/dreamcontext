@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { useUpdateAgentIdentity } from '../../../hooks/useAgents';
 import { clearDraft, type DraftFields, type DraftTarget } from '../teamDrafts';
-import { agoWords, changedSince, sectionFields, sectionWord, SECTION_FIELDS } from '../teamWindowModel';
+import { agoWords, changedSince, foldText, sectionFields, sectionWord, SECTION_FIELDS } from '../teamWindowModel';
 import { identityErrorKey, identityPatch, soulErrorOf, type IdentityForm } from '../../agents/identityFields';
 import { useDraftFailed, useEdit, useSectionForm } from './windowEdit';
 
@@ -139,6 +139,26 @@ export function FieldSection({
       )}
       {open && !values && <p className="tw-note">{t('agents.page.loading')}</p>}
     </section>
+  );
+}
+
+/**
+ * A long text read in place (Decision 3): its first `FOLD_LINES` source lines, then "Show all · N
+ * lines"; open, "Show less". `render` draws the markdown (the profile's TextBlocks).
+ */
+export function FoldedText({ text, render }: { text: string; render(text: string): ReactNode }) {
+  const { t } = useI18n();
+  const [all, setAll] = useState(false);
+  const fold = foldText(text);
+  return (
+    <div className="tw-fold" data-testid="tw-fold" data-folded={fold.folded && !all ? 'true' : 'false'} data-lines={fold.lines}>
+      {render(fold.folded && !all ? fold.shown : text)}
+      {fold.folded && (
+        <button type="button" className="tw-textbtn tw-fold-btn" data-testid="tw-fold-toggle" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          {all ? t('aiteam.window.showLess') : t('aiteam.window.showAll').replace('{n}', String(fold.lines))}
+        </button>
+      )}
+    </div>
   );
 }
 

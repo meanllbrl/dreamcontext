@@ -32,7 +32,7 @@ export const EditContext = createContext<EditApi | null>(null);
 
 export function useEdit(): EditApi {
   const api = useContext(EditContext);
-  if (!api) throw new Error('useEdit outside the Team window');
+  if (!api) throw new Error('useEdit outside MemberEditProvider');
   return api;
 }
 

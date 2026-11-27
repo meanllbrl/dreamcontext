@@ -1029,12 +1029,12 @@ function ScoreSection({ slug, data, member, name, onOpen, phone }: SectionProps)
       )}
       <TodaySection id="follows" label={t('superStage.member.panel.follows').replace('{name}', name)}
         aside={follows.length > 0 ? (
-          <button type="button" className="member-sec-link" data-testid="sc-follows-all" onClick={() => setMemberTab(member, 'instructions')}>
+          <button type="button" className="member-sec-link" data-testid="sc-follows-all" onClick={() => setMemberTab(member, 'profile')}>
             {t('superStage.member.panel.allN').replace('{n}', String(follows.length))} ›
           </button>
         ) : undefined}>
         {newest && (
-          <button type="button" className="member-row member-learned" data-testid="sc-learned-line" onClick={() => setMemberTab(member, 'instructions')}>
+          <button type="button" className="member-row member-learned" data-testid="sc-learned-line" onClick={() => setMemberTab(member, 'profile')}>
             <span className="member-learned-mark" aria-hidden>✦</span>
             <span className="member-row-main">
               <span className="member-row-name" title={newest.text}>{newest.text}</span>

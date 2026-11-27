@@ -302,7 +302,7 @@ describe('the profile\'s tabs', () => {
     expect(memberTab(M)).toBe('tasks');
     expect(memberTab(memberKey('v', 'gantt'))).toBe('overview');
     const sc = src(`${SUPER}ScorecardCard.tsx`);
-    expect(sc).toContain("onClick={() => setMemberTab(member, 'instructions')}");
+    expect(sc).toContain("onClick={() => setMemberTab(member, 'profile')}");
     expect(src(`${SUPER}MemberPanel.tsx`)).toContain("onClick={() => setMemberTab(member, 'tasks')}");
   });
   it('Tasks groups: waiting on his review, in progress, planned (any other open kind)', () => {
@@ -348,15 +348,15 @@ describe('the member page wiring', () => {
     expect(surface).toContain('onPadAdd={memberPage ? undefined : props.onPadAdd}');
     const slots = panel.slice(panel.indexOf('export function memberPanelSlots'));
     // Overview: what needs him (review tasks), then the scorecard's parts, after Up next.
-    expect(slots).toContain("afterWork: <>{tasks('overview')}{info.card?.('scorecard', 'section')}</>");
-    expect(slots).toContain("<MemberTabBar slug={info.slug} member={member} tab={tab} waiting={waiting} />");
+    expect(slots).toContain("afterWork: <>{place !== 'global' && tasks('overview')}{info.card?.('scorecard', 'section')}</>");
+    expect(slots).toContain("<MemberTabBar slug={info.slug} member={member} tab={tab} waiting={waiting} place={place} />");
     // From another tab, a dot on Overview says Waiting on you has something (review r7).
     expect(panel).toContain("k === 'overview' && tab !== 'overview' && waiting > 0 &&");
-    expect(slots).toContain("{tasks('all')}");
-    expect(slots).toContain("{info.card?.('routines', 'section')}");
-    expect(slots).toContain("{info.card?.('instructions', 'section')}{info.card?.('scorecard', 'notes')}");
-    // No tabs for a member with no chat: the head and Instructions.
-    expect(slots).toContain("if (!live) return { head, afterWork: null, extra: info.card?.('instructions', 'section') ?? null };");
+    expect(slots).toContain("only: panel(tasks('all'))");
+    expect(slots).toContain("panel(info.routines ?? info.card?.('routines', 'section'))");
+    expect(slots).toContain("panel(info.profile ?? info.card?.('instructions', 'section'))");
+    // No tabs for a member with no chat: the head and Profile (its approval card reachable).
+    expect(slots).toContain("if (!live) return { head, afterWork: null, extra: info.profile ?? info.card?.('instructions', 'section') ?? null };");
     expect(surface).toContain('const memberTabNow = useMemberTab(memberDraftKey);');
     // Off, unapproved, opening or unreachable: head + Instructions only.
     expect(surface).toContain('!!superSession && !member.refusal, memberTabNow, memberWaiting)');
@@ -381,14 +381,17 @@ describe('the member page wiring', () => {
     expect(f).toMatch(/if \(!viewNamesMemberCard\) \{\s*try \{ localStorage\.setItem\(mark, '1'\);/);
     expect(f).toMatch(/if \(floatedRef\.current === superSession\.claudeId\) return;\s*floatedRef\.current = superSession\.claudeId;\s*onLayout\(\{ view: \{ mode: 'float' \} \}\);/);
   });
-  it('the ⋯ has Profile (Üyeleri yönet on the member); the switch reads "Chat · <first name>"', () => {
+  it('the ⋯ has Profile (the panel opens on Profile, C4); the switch reads "Chat · <first name>"', () => {
     expect(src(`${SUPER}SuperHeadMenu.tsx`)).toContain('data-testid="super-head-profile"');
-    expect(surface).toContain('onProfile={member ? () => requestManageMembers({ slug: member.slug }) : undefined}');
+    expect(surface).toContain('onProfile={member ? openMemberProfile : undefined}');
+    expect(surface).toContain("setMemberTab(memberDraftKey, 'profile');");
+    expect(surface).toContain('who={member ? <MemberStageHead info={member} onName={props.page ? openMemberProfile : undefined} /> : undefined}');
     expect(surface).toContain('todayLabel={member ? memberName.split(/\\s+/)[0] : todayLabel}');
     expect(surface).toContain("const todayLabel = todayTabLabel(t('super.today.title')");
   });
-  it('the page\'s edit buttons open the Team window (plan ai-team-alt-ekranlar, Decision 11); leaving lets go of the drafts', () => {
-    expect(chat).toContain('onEdit={(edit) => requestManageMembers(memberEditRequest(edit))}');
+  it('the page\'s edit buttons edit in place through the gate (plan ekip-penceresi-v2, C3); leaving lets go of the drafts', () => {
+    expect(chat).toContain('onOpen={opts?.onOpen} onEdit={startMemberEdit}');
+    expect(chat).not.toContain('memberEditRequest');
     expect(chat).not.toContain('MemberEditHost');
     expect(chat).toContain('if (prev && prev !== leftMemberRef.current) memberDrafts.leave(prev);');
   });

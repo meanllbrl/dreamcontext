@@ -85,6 +85,38 @@ export function pageSections(o: { pending: number; global: boolean; readOnly: bo
   });
 }
 
+/**
+ * The member panel's Profile sections, in order (plan ekip-penceresi-v2 C3): today's page
+ * sections without `routines` (the Routines tab holds them) and `learned` (Overview holds it).
+ * In the Global team's general chat (`place: 'global'`) the project-bound sections (Telegram,
+ * permissions, place) are not drawn: Profile ends with one line saying where they are set.
+ */
+export type ProfileSection = Exclude<PageSection, 'routines' | 'learned'> | 'projectLine';
+export function profileSections(o: { pending: number; global: boolean; readOnly: boolean; place: 'project' | 'global' }): ProfileSection[] {
+  const out: ProfileSection[] = [];
+  for (const s of pageSections(o)) {
+    if (s === 'routines' || s === 'learned') continue;
+    if (o.place === 'global' && (s === 'telegram' || s === 'permissions' || s === 'place')) continue;
+    if (o.place === 'global' && s === 'delete') out.push('projectLine');
+    out.push(s);
+  }
+  if (o.place === 'global' && !out.includes('projectLine')) out.push('projectLine');
+  return out;
+}
+
+/** Instructions fold at this many SOURCE lines (Decision 3: "Show all · N lines" is then true). */
+export const FOLD_LINES = 12;
+
+/** A text folded at `at` source lines: what shows, how many lines it has, and whether it folds.
+ *  A fence cut open by the fold is closed, so the shown part never swallows the page. */
+export function foldText(text: string, at = FOLD_LINES): { shown: string; lines: number; folded: boolean } {
+  const all = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+  if (all.length <= at) return { shown: all.join('\n'), lines: all.length, folded: false };
+  const head = all.slice(0, at);
+  const fences = head.filter((l) => /^\s*```/.test(l)).length;
+  return { shown: head.join('\n') + (fences % 2 === 1 ? '\n```' : ''), lines: all.length, folded: true };
+}
+
 /** The right column's view. */
 export type WindowView =
   | { kind: 'member'; slug: string }

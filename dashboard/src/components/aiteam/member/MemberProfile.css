@@ -1,0 +1,13 @@
+/* A member's Profile in its chat's panel (plan ekip-penceresi-v2, Decision 3): the member page's
+   sections in a narrow column. Labels sit above values; no grey bands. */
+.mp-profile { display: flex; flex-direction: column; min-width: 0; padding: 0 var(--space-4) var(--space-6); }
+.mp-profile .tw-sect { padding: var(--space-4) 0 var(--space-3); }
+.mp-profile .tw-kv { grid-template-columns: 1fr; row-gap: 2px; align-items: start; }
+.mp-profile .tw-kv dt { margin-top: var(--space-2); font-size: var(--font-size-2xs); }
+.mp-profile .tw-kv dt:first-child { margin-top: 0; }
+.mp-profile .tw-prose { font-size: var(--font-size-xs); line-height: 1.55; }
+.mp-profile .tw-inp--area { min-height: 160px; }
+.mp-line { margin: var(--space-2) 0 0; }
+.mp-pad { padding: var(--space-4); }
+.mp-note { margin: var(--space-2) 0 0; }
+.tw-fold-btn { margin-top: var(--space-1); font-size: var(--font-size-xs); }

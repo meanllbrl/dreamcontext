@@ -32,6 +32,7 @@ import {
   type AgentsFocus, type ManageMembersDetail, type OpenAgentsDetail,
 } from './lib/openAgents';
 import { ManageMembersModal } from './components/aiteam/ManageMembersModal';
+import { MemberEditProvider } from './components/aiteam/member/MemberEditProvider';
 import { intentCloses, placeKey, type ShownPlace } from './components/aiteam/teamWindowModel';
 import { useAgents } from './hooks/useAgents';
 import { isMacPhoneSurface } from './lib/phoneSurface';
@@ -760,12 +761,17 @@ export function ProjectInstance({
               {/* Mounted OUTSIDE Shell, exactly as it was at the app root: the agent floater
                   keeps its PTY/scrollback alive across navigation and collapse/expand, which
                   only holds while it is not remounted by the page switch. */}
-              <AgentSurface stageBesideDrawer={drawerVisible}
-                arrival={newShell && pendingDrawerIntent && landsOnChat(pendingDrawerIntent.intent) ? pendingDrawerIntent : null} />
-              {/* AFTER the surface: an intent rung before it subscribed would be lost. */}
-              {newShell && <DrawerIntentBridge pending={pendingDrawerIntent} onConsumed={onDrawerIntentConsumed} />}
-              {manage && isActive && <ManageMembersModal focus={manage} onClose={closeManage} />}
-              {manage && isActive && <ManageCloser onClose={closeManage} />}
+              {/* The member edit gate (plan ekip-penceresi-v2, Decision 4): ABOVE both the chat
+                  surface (the member panel's Profile) and the Team window, so a form edits the
+                  same way from every door and a member switch asks before it replaces one. */}
+              <MemberEditProvider>
+                <AgentSurface stageBesideDrawer={drawerVisible}
+                  arrival={newShell && pendingDrawerIntent && landsOnChat(pendingDrawerIntent.intent) ? pendingDrawerIntent : null} />
+                {/* AFTER the surface: an intent rung before it subscribed would be lost. */}
+                {newShell && <DrawerIntentBridge pending={pendingDrawerIntent} onConsumed={onDrawerIntentConsumed} />}
+                {manage && isActive && <ManageMembersModal focus={manage} onClose={closeManage} />}
+                {manage && isActive && <ManageCloser onClose={closeManage} />}
+              </MemberEditProvider>
             </I18nProvider>
           </ProjectProvider>
         </VaultProvider>

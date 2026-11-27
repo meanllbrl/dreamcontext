@@ -2048,6 +2048,26 @@
   flex: none;
 }
 .super-chat-fold:hover { color: var(--color-text); }
+/* A member page's info column button (plan ekip-penceresi-v2, Decision 5), Telegram's. */
+.super-member-info {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--space-8);
+  height: var(--space-8);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.super-member-info:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.super-member-info[aria-pressed='true'] { color: var(--color-text); }
+.super-member-info:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+.super-member-name-btn { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer; }
+.super-member-name-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.super-member-name-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 .super-chat-fold--bar {
   position: absolute;
   z-index: var(--sz-queue);

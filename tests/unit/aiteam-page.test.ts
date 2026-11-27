@@ -87,9 +87,11 @@ describe('teammates in all projects', () => {
   });
 
   // The Team window names the Global team as a place (plan ai-team-alt-ekranlar, Decision 6c,
-  // owner 26 Nov): its `aiteam.window.*` copy is the one exception to the tek-ekip AC2 rule.
+  // owner 26 Nov): its `aiteam.window.*` copy, and the Profile's one global line (plan
+  // ekip-penceresi-v2, UX flow 3: "Global: an edit applies in every project."), are the exceptions
+  // to the tek-ekip AC2 rule.
   it('no word of the interface says Global, in either language, outside the Team window', () => {
-    const words = read('context/I18nContext.tsx').split('\n').filter((l) => /^\s*'(aiteam|agents\.identity|launcher\.)/.test(l) && !/^\s*'aiteam\.window\./.test(l));
+    const words = read('context/I18nContext.tsx').split('\n').filter((l) => /^\s*'(aiteam|agents\.identity|launcher\.)/.test(l) && !/^\s*'aiteam\.(window\.|profile\.globalLine')/.test(l));
     expect(words.length).toBeGreaterThan(100);
     expect(words.filter((l) => /\bglobal\b/i.test(l.split(/':\s/).slice(1).join(' ')))).toEqual([]);
   });
