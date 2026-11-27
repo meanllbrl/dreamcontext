@@ -1,36 +1,40 @@
 #!/usr/bin/env node
 /**
- * The notch band, r4 (owner, 2026-11-26): ONE floor, the band the camera sits in IS the
- * notification. This drives the REAL `Notch` component (the dashboard's own source through
- * Vite, `?assistant=1`) in Chromium and photographs each state on a desktop with a MacBook
- * camera housing, the way the owner sees it under the menu bar.
+ * The notch's question card (owner chose A, 2026-11-27): a question, a permission, a finish or a
+ * stopped automation opens a 440 px CARD whose first row straddles the camera (who left, the
+ * action right, nothing under the housing), the WHAT on up to two lines, the WHERE small and grey.
+ * Folded with an unanswered ask, the notch is the 288 px COMPACT (asker face + "?"); a hover opens
+ * the same ask's card again. This drives the REAL `Notch` component (the dashboard's own source
+ * through Vite, `?assistant=1`) in Chromium on a desktop with a MacBook camera housing.
  *
- *   node scripts/verify/notch-band-look.mjs <out-dir> [ref-dir]
+ *   node scripts/verify/notch-band-look.mjs <out-dir>
  *
  * - The Tauri bridge is a stub: `assistant_geometry` answers a 14" MacBook's housing (200 x 37
- *   at the top of a 1512 px screen) and every `set_frames` the notch asks for is recorded; the
- *   page sizes the notch's iframe to exactly that frame, so what is photographed is the window
- *   the notch seated itself into, not a guess.
- * - Every /api route is stubbed (no server, no owner data): a quiet idle notch first, then the
- *   state arrives on the next poll, as it does live (an arrival listed at boot never peeks).
- * - Checks, per state: the pill row is hidden, the band is one row (two for the permission),
- *   the band's window is never wider than 560 px, and the title + button straddle the housing
- *   (nothing drawn under the camera).
- * - With a ref dir, each result-<n>.png is resized to its ref-<n>.png's width.
+ *   at the top of a 1512 px screen) and every `set_frames` is recorded; the page sizes the
+ *   notch's iframe to that frame, so the photograph is the window the notch seated itself into.
+ * - Every /api route is stubbed (no server, no owner data). A scene's `before` is served first,
+ *   its `after` from `switchAt` ms on (an arrival listed at boot never peeks).
+ * - Checks, per card: painted width 440 +- 1, the window is the card, no row-1 element intersects
+ *   the housing rect, the WHAT's line count and clamp, the permission's buttons inside the card,
+ *   no page errors. Compact: pill 288 +- 1, the face and "?", a hover opens the ask's card, an
+ *   event peek that drains over the compact folds back to the compact.
+ * - Writes result-<n>.png at 1280 px wide (the width of the owner's ref-1 crop).
  */
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = process.argv[2] ?? join(REPO, 'tmp', 'notch-band-look');
-const REF = process.argv[3] ?? null;
 mkdirSync(OUT, { recursive: true });
 
 const GEO = { x: 0, y: 0, width: 1512, height: 982, notch_width: 200, notch_height: 37 };
+const CARD_W = 440;
+const COMPACT_W = GEO.notch_width + 88;
+const SHOT_W = 1280;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -56,8 +60,9 @@ async function startVite(port) {
 }
 
 /** The Tauri bridge the notch talks to, as an init script (runs in the notch's iframe). */
-const TAURI_STUB = `(() => {
+const tauriStub = (seenAsks) => `(() => {
   if (!location.search.includes('assistant=1')) return;
+  ${seenAsks ? `try { localStorage.setItem('dc.notch.seenAsks', ${JSON.stringify(JSON.stringify(seenAsks))}); } catch {}` : ''}
   const GEO = ${JSON.stringify(GEO)};
   let frame = { x: 0, y: 0, width: 300, height: 37 };
   let cb = 0;
@@ -91,10 +96,10 @@ const TAURI_STUB = `(() => {
 
 const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
-/** One scene's live data: `before` for the first 5 s (what is listed at boot never peeks; dev StrictMode polls twice at once), `after` from then on. */
 function routesFor(page, scene) {
   const S = { t0: 0 };
-  const state = () => { if (!S.t0) S.t0 = Date.now(); return Date.now() - S.t0 > 5000 ? scene.after : scene.before; };
+  const switchAt = scene.switchAt ?? 5000;
+  const state = () => { if (!S.t0) S.t0 = Date.now(); return Date.now() - S.t0 > switchAt ? scene.after : scene.before; };
   return page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (!path.startsWith('/api/')) return route.continue();
@@ -114,32 +119,46 @@ function routesFor(page, scene) {
   });
 }
 
-const CHAT = (kind, text, tool = '') => ({ sessionId: 's-acme', vault: 'acme', activity: 'asking', title: '', ask: { id: `a-${kind}`, kind, tool, text } });
-const POST = { key: 'dreamcontext::darwin-gece::r1', vault: 'dreamcontext', slug: 'darwin-gece', title: 'darwin-gece', hasPhoto: false, runId: 'r1', at: '2026-11-26T22:00:00Z', status: 'timeout', textFrom: 'error', text: 'TIMEOUT: automation exceeded its 60-minute timeout', needsYou: false, asked: false, newestId: 'e1' };
-const FINISHED = { id: 'n-acme', kind: 'finished', at: Date.now(), sessionId: 's-acme', vault: 'acme', mode: '', title: 'ajanda düzeni', lastText: '3 dosya değişti, testler geçti.' };
+const SINCE = new Date(Date.now() - 3 * 60_000).toISOString();
+const SUPER = { kind: 'super', name: 'Super', logo: false };
+const ASK = (vault, kind, text, asker, tool = '') => ({
+  sessionId: `s-${vault}`, vault, activity: 'asking', title: '', since: SINCE, asker,
+  ask: { id: `a-${kind}`, kind, tool, text },
+});
+const Q90 = 'Haftalık satış raporu her pazartesi sabah ekip kanalına kendiliğinden gönderilsin mi, yoksa elle mi?';
+const Q200 = 'Ajandanın yeni düzeni maketteki gibi kodlansın mı, yoksa önce Waiting on you bölümü ayrı bir sütuna mı taşınsın; ikisi birlikte yapılırsa bu hafta sonuna kadar bitmez, sırayı sen seç, ben ona göre başlarım.';
+const MCP = 'mcp__claude_ai_Notion__notion-query-multiple-data-sources';
+const OWNER_Q = ASK('acme-storefront-knowledge-base', 'question', Q90, SUPER);
+const POST = { key: 'dreamcontext::darwin-gece::r1', vault: 'dreamcontext', slug: 'darwin-gece', title: 'darwin-gece', hasPhoto: false, runId: 'r1', at: new Date().toISOString(), status: 'timeout', textFrom: 'error', text: 'TIMEOUT: automation exceeded its 60-minute timeout', needsYou: false, asked: false, newestId: 'e1' };
+const FINISHED = { id: 'n-tilki', kind: 'finished', at: Date.now(), sessionId: 's-tilki', vault: 'tilki', mode: '', title: 'ajanda düzeni', lastText: '3 dosya değişti, testler geçti.' };
 const QUIET = { working: 1 };
 
-const SCENES = [
-  { n: 1, name: 'stopped', before: QUIET, after: { ...QUIET, posts: [POST] }, expect: { title: 'darwin-gece stopped', buttons: ['Retry'], rows: 1, tone: 'fail' } },
-  { n: 2, name: 'permission', before: QUIET, after: { ...QUIET, chats: [CHAT('permission', 'npm test', 'Bash')] }, expect: { title: 'acme wants to run', buttons: ['Deny', 'Allow'], rows: 2, tone: 'ask' }, withQuiet: true },
-  { n: 3, name: 'finished', before: QUIET, after: { ...QUIET, events: [FINISHED] }, expect: { title: 'acme finished', buttons: ['Open'], rows: 1, tone: 'ok' }, withQuiet: true },
-  { n: 4, name: 'desktop', before: QUIET, after: { ...QUIET, chats: [CHAT('question', 'Ajandanın yeni düzeni maketteki gibi kodlansın mı?')] }, expect: { title: 'acme has a question', buttons: ['Answer'], rows: 1, tone: 'ask' }, desktop: true },
-  { n: 5, name: 'question', before: QUIET, after: { ...QUIET, chats: [CHAT('question', 'Ajandanın yeni düzeni maketteki gibi kodlansın mı?')] }, expect: { title: 'acme has a question', buttons: ['Answer'], rows: 1, tone: 'ask' } },
+const CARD_SCENES = [
+  { n: 1, name: 'owner case: Super asks in acme-storefront-knowledge-base', after: { ...QUIET, chats: [OWNER_Q] },
+    expect: { who: 'Super', right: ['Answer'], maxLines: 2, clamped: false, where: 'acme-storefront-knowledge-base' }, withQuiet: true },
+  { n: 2, name: '200-char question', after: { ...QUIET, chats: [ASK('tilki', 'question', Q200, { kind: 'chat', name: 'Claude' })] },
+    expect: { who: 'Claude', right: ['Answer'], lines: 2, clamped: true } },
+  { n: 3, name: 'permission: unbreakable MCP tool, long meta', after: { ...QUIET, chats: [ASK('acme-storefront-knowledge-base-very-long-project-name', 'permission', `${MCP} {"data_source_urls":["collection://a","collection://b"],"query":"weekly"}`, { kind: 'chat', name: 'Claude' }, MCP)] },
+    expect: { who: 'Claude', tool: MCP, foot: ['Deny', 'Allow'] } },
+  { n: 4, name: 'long member name', after: { ...QUIET, chats: [ASK('dreamcontext', 'question', 'Fiyat sayfası bu hafta mı yayına girsin?', { kind: 'member', name: 'Atlas, the strategist who owns pricing and packaging', slug: 'strateji', hasPhoto: false })] },
+    expect: { right: ['Answer'], maxLines: 2 } },
+  { n: 5, name: 'finished', after: { ...QUIET, events: [FINISHED] }, expect: { right: ['Open'] } },
+  { n: 6, name: 'stopped automation', after: { ...QUIET, posts: [POST] }, expect: { right: ['Retry'] } },
 ];
 
 /** The desktop the notch sits on: a wallpaper, the menu bar, a window, the camera housing. */
-function deskHtml(base, desktop) {
+function deskHtml(base) {
   return `<!doctype html><html><head><style>
     html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     .desk { position: absolute; inset: 0; background: radial-gradient(120% 140% at 30% 0%, #1d3557 0%, #10192e 45%, #070b16 100%); }
     .menubar { position: absolute; inset: 0 0 auto 0; height: 37px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; background: rgb(10 14 26 / 0.55); color: #e8eaf0; font: 500 13px -apple-system, system-ui, sans-serif; }
     .menubar span { margin-right: 18px; } .menubar b { font-weight: 700; margin-right: 18px; }
-    .win { position: absolute; top: ${desktop ? 70 : 56}px; left: 50%; translate: -50% 0; width: ${desktop ? 1300 : 980}px; height: ${desktop ? 860 : 400}px; border-radius: 12px; background: #f7f7fb; box-shadow: 0 20px 60px rgb(0 0 0 / 0.45); }
+    .win { position: absolute; top: 56px; left: 50%; translate: -50% 0; width: 1300px; height: 400px; border-radius: 12px; background: #f7f7fb; box-shadow: 0 20px 60px rgb(0 0 0 / 0.45); }
     .housing { position: absolute; top: 0; left: 50%; width: ${GEO.notch_width}px; height: ${GEO.notch_height}px; translate: -50% 0; background: #000; border-radius: 0 0 12px 12px; z-index: 1; }
-    iframe { position: absolute; top: 0; left: 50%; translate: -50% 0; border: 0; background: transparent; z-index: 2; color-scheme: normal; }
+    iframe { position: absolute; top: 0; left: 50%; translate: -50% 0; border: 0; background: transparent; z-index: 2; color-scheme: dark; }
   </style></head><body>
     <div class="desk"></div><div class="win"></div>
-    <div class="menubar"><div><b></b><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span></div><div><span>100%</span><span>Wi-Fi</span><span>Per 26 Kas 22:41</span></div></div>
+    <div class="menubar"><div><b></b><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span></div><div><span>100%</span><span>Wi-Fi</span><span>Per 27 Kas 14:10</span></div></div>
     <div class="housing"></div>
     <iframe id="notch" allowtransparency="true" src="${base}/?assistant=1" width="300" height="37"></iframe>
     <script>
@@ -154,101 +173,176 @@ function check(name, ok, detail) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  ${JSON.stringify(detail)}`}`);
 }
 
-async function shootScene(browser, base, scene) {
-  const view = scene.desktop ? { width: 1512, height: 982 } : { width: 1512, height: 320 };
-  const ctx = await browser.newContext({ viewport: view, deviceScaleFactor: 2, colorScheme: 'dark' });
-  await ctx.addInitScript(TAURI_STUB);
+const VIEW = { width: GEO.width, height: 320 };
+
+async function openDesk(browser, base, scene) {
+  const ctx = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 2, colorScheme: 'dark' });
+  await ctx.addInitScript(tauriStub(scene.seenAsks));
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') console.log('console:', m.text()); });
   await routesFor(page, scene);
   // Same origin as the notch: the app draws nothing when a page of another origin frames it.
-  await page.route(`${base}/__notch-desk`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: deskHtml(base, scene.desktop) }));
+  await page.route(`${base}/__notch-desk`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: deskHtml(base) }));
   await page.goto(`${base}/__notch-desk`);
   const frame = await (await page.waitForSelector('#notch')).contentFrame();
-  await frame.waitForSelector('.dc-notch', { timeout: 30000, state: 'attached' }).catch(async (e) => { console.log('frame body:', (await frame.content()).slice(0, 1500), errors); throw e; });
-  let quietShot = null;
-  if (scene.withQuiet) {
-    await page.waitForTimeout(2500);
-    quietShot = await page.screenshot({ clip: { x: view.width / 2 - 360, y: 0, width: 720, height: 77 } });
-  }
-  await frame.waitForSelector('.dc-band', { timeout: 20000, state: 'attached' }).catch(async (e) => { console.log('notch:', await frame.evaluate(() => document.querySelector('.dc-notch')?.outerHTML.slice(0, 1500)), errors); throw e; });
-  await page.waitForTimeout(900); // the drop-in settles, the window lands on the band
-  const m = await frame.evaluate(() => {
-    const root = document.querySelector('.dc-notch');
-    const band = document.querySelector('.dc-band');
-    const pill = document.querySelector('.dc-notch__pill');
-    const title = band.querySelector('.dc-band__title');
-    const right = band.querySelector('.dc-band__wing--right');
-    const second = band.querySelector('.dc-band__second');
-    const br = band.getBoundingClientRect();
-    return {
-      classes: root.className,
-      pillHidden: getComputedStyle(pill).visibility === 'hidden',
-      title: title.textContent,
-      titleRect: title.getBoundingClientRect().toJSON(),
-      buttons: [...right.querySelectorAll('button')].map((b) => b.textContent),
-      rightRect: [...right.querySelectorAll('button')].map((b) => b.getBoundingClientRect().toJSON()),
-      band: br.toJSON(),
-      second: !!second,
-      rowH: band.querySelector('.dc-band__wing').getBoundingClientRect().height,
-      vw: innerWidth,
-      vh: innerHeight,
-    };
-  });
-  const frames = await page.evaluate(() => window.__frames || []);
-  const last = frames[frames.length - 1];
-  const e = scene.expect;
-  check(`${scene.n} ${scene.name}: "${e.title}" left, [${e.buttons.join(', ')}] right`, m.title === e.title && JSON.stringify(m.buttons) === JSON.stringify(e.buttons), m);
-  check(`${scene.n} ${scene.name}: avatar and ears hidden (one floor)`, m.pillHidden && m.classes.includes('dc-notch--band') && m.classes.includes(`dc-notch--tone-${e.tone}`), m.classes);
-  const centre = m.vw / 2;
-  const gapL = centre - GEO.notch_width / 2;
-  const gapR = centre + GEO.notch_width / 2;
-  check(`${scene.n} ${scene.name}: nothing under the camera (title ends left of it, buttons start right of it)`,
-    m.titleRect.right <= gapL + 0.5 && m.rightRect.every((r) => r.left >= gapR - 0.5), { titleRight: m.titleRect.right, gapL, gapR, right: m.rightRect.map((r) => r.left) });
-  check(`${scene.n} ${scene.name}: ${e.rows === 2 ? 'grows down by the command only' : 'one row, as tall as the housing'}`,
-    m.second === (e.rows === 2) && Math.round(m.rowH) === GEO.notch_height && (e.rows === 2 ? m.band.height > GEO.notch_height : Math.round(m.band.height) === GEO.notch_height), m);
-  check(`${scene.n} ${scene.name}: the window is the band (${last?.width}x${last?.height}), at most 560 px`,
-    !!last && last.width <= 560 && last.width === Math.ceil(m.band.width) && last.height === Math.ceil(m.band.height), { last, band: m.band });
-  check(`${scene.n} ${scene.name}: no page errors`, errors.length === 0, errors);
-
-  const bandShot = scene.desktop
-    ? await page.screenshot()
-    : await page.screenshot({ clip: { x: view.width / 2 - 360, y: 0, width: 720, height: Math.ceil(m.band.height) + 40 } });
-  await ctx.close();
-  return { quietShot, bandShot };
+  await frame.waitForSelector('.dc-notch', { timeout: 30000, state: 'attached' });
+  return { ctx, page, frame, errors };
 }
 
-/** Stack the shots (quiet pill above the band, as the earlier result pictures did) at `width` px. */
-async function compose(browser, shots, width) {
-  const ctx = await browser.newContext({ viewport: { width, height: 100 }, deviceScaleFactor: 1 });
+/** The card's geometry in PAGE coordinates (the iframe's offset added). */
+async function measureCard(page, frame) {
+  const off = await page.evaluate(() => document.getElementById('notch').getBoundingClientRect().left);
+  const m = await frame.evaluate(() => {
+    const card = document.querySelector('.dc-card');
+    const r = (el) => el.getBoundingClientRect().toJSON();
+    const row = card.querySelector('.dc-card__row');
+    const leaves = [...row.querySelectorAll('.dc-face, .dc-card__who, .dc-card__btn, .dc-card__tool')]
+      .map((el) => ({ cls: el.className, ...r(el) })).filter((x) => x.width > 0);
+    const what = card.querySelector('.dc-card__what');
+    const lh = parseFloat(getComputedStyle(what).lineHeight);
+    return {
+      kind: card.dataset.kind,
+      card: r(card),
+      leaves,
+      who: card.querySelector('.dc-card__who')?.textContent ?? null,
+      right: [...card.querySelectorAll('.dc-card__wing--right .dc-card__btn')].map((b) => b.textContent),
+      tool: card.querySelector('.dc-card__tool')?.textContent ?? null,
+      foot: [...card.querySelectorAll('.dc-card__btns .dc-card__btn')].map((b) => ({ text: b.textContent, ...r(b) })),
+      where: [...card.querySelectorAll('.dc-card__where')].map((e) => e.textContent).join(' '),
+      whatText: what.textContent,
+      lines: Math.round(what.clientHeight / lh),
+      clamped: what.scrollHeight > what.clientHeight + 1,
+      notchClasses: document.querySelector('.dc-notch').className,
+      pillHidden: getComputedStyle(document.querySelector('.dc-notch__pill')).visibility === 'hidden',
+      // The face's ring (box-shadow, 3.5 px) must fit inside its wing, which clips.
+      ringFits: (() => {
+        const f = card.querySelector('.dc-face');
+        if (!f?.hasAttribute('data-ring')) return true;
+        const a = f.getBoundingClientRect();
+        const w = f.closest('.dc-card__wing').getBoundingClientRect();
+        return a.top - 3.5 >= w.top - 0.5 && a.bottom + 3.5 <= w.bottom + 0.5 && a.left - 3.5 >= w.left - 0.5;
+      })(),
+    };
+  });
+  const shift = (x) => ({ ...x, left: x.left + off, right: x.right + off });
+  return { ...m, card: shift(m.card), leaves: m.leaves.map(shift), foot: m.foot.map(shift) };
+}
+
+function cardChecks(tag, m, frames, errors, e) {
+  const gapL = VIEW.width / 2 - GEO.notch_width / 2;
+  const gapR = VIEW.width / 2 + GEO.notch_width / 2;
+  check(`${tag}: card painted ${CARD_W} +- 1 wide (${m.card.width.toFixed(1)})`, Math.abs(m.card.width - CARD_W) <= 1, m.card);
+  check(`${tag}: card centred on the camera`, Math.abs((m.card.left + m.card.right) / 2 - VIEW.width / 2) <= 1, m.card);
+  const under = m.leaves.filter((l) => l.top < GEO.notch_height && l.right > gapL + 0.5 && l.left < gapR - 0.5);
+  check(`${tag}: no row-1 element under the housing (${m.leaves.length} checked)`, under.length === 0, { gapL, gapR, under });
+  const last = frames[frames.length - 1];
+  check(`${tag}: the window is the card (${last?.width}x${last?.height})`, !!last && last.width === CARD_W && last.height >= Math.floor(m.card.height), { last, card: m.card });
+  if (e.who) check(`${tag}: who is "${e.who}"`, m.who === e.who, m.who);
+  if (e.right) check(`${tag}: camera row action [${e.right.join(', ')}]`, JSON.stringify(m.right) === JSON.stringify(e.right), m.right);
+  if (e.tool) check(`${tag}: the tool sits in the camera row`, m.tool === e.tool, m.tool);
+  if (e.foot) {
+    check(`${tag}: [${e.foot.join(', ')}] on the bottom row`, JSON.stringify(m.foot.map((f) => f.text)) === JSON.stringify(e.foot), m.foot);
+    check(`${tag}: both buttons fully inside the card`, m.foot.every((f) => f.left >= m.card.left - 0.5 && f.right <= m.card.right + 0.5 && f.bottom <= m.card.bottom + 0.5), { card: m.card, foot: m.foot });
+  }
+  if (e.maxLines) check(`${tag}: the question on <= ${e.maxLines} lines (${m.lines})`, m.lines >= 1 && m.lines <= e.maxLines, m.lines);
+  if (e.lines) check(`${tag}: the question on exactly ${e.lines} lines (${m.lines})`, m.lines === e.lines, m.lines);
+  if (e.clamped !== undefined) check(`${tag}: ${e.clamped ? 'clamped with an ellipsis' : 'never ellipsized'}`, m.clamped === e.clamped, { clamped: m.clamped, text: m.whatText });
+  if (e.where) check(`${tag}: the project in full ("${e.where}")`, m.where.includes(e.where), m.where);
+  check(`${tag}: the pill's face and ears are hidden behind the card`, m.notchClasses.includes('dc-notch--peek') && m.pillHidden, m);
+  check(`${tag}: the face's ask ring is never clipped`, m.ringFits, m.leaves);
+  check(`${tag}: no page errors`, errors.length === 0, errors);
+}
+
+const clip = (h) => ({ x: VIEW.width / 2 - SHOT_W / 4, y: 0, width: SHOT_W / 2, height: Math.min(VIEW.height, Math.ceil(h) + 40) });
+
+async function cardScene(browser, base, scene) {
+  const { ctx, page, frame, errors } = await openDesk(browser, base, { ...scene, before: QUIET });
+  const shots = [];
+  if (scene.withQuiet) { await page.waitForTimeout(2500); shots.push(await page.screenshot({ clip: clip(37) })); }
+  await frame.waitForSelector('.dc-card', { timeout: 20000, state: 'attached' });
+  await page.waitForTimeout(900); // the drop-in settles, the window lands on the card
+  const m = await measureCard(page, frame);
+  cardChecks(`${scene.n} ${scene.name}`, m, await page.evaluate(() => window.__frames || []), errors, scene.expect);
+  shots.push(await page.screenshot({ clip: clip(m.card.height) }));
+  await ctx.close();
+  return shots;
+}
+
+/** Folded with the owner's question waiting: compact, hover card, an event drains back to it. */
+async function compactScene(browser, base) {
+  const scene = {
+    seenAsks: [`${OWNER_Q.sessionId}:${OWNER_Q.ask.id}`],
+    before: { ...QUIET, chats: [OWNER_Q] },
+    after: { ...QUIET, chats: [OWNER_Q], posts: [POST] },
+    switchAt: 14_000,
+  };
+  const { ctx, page, frame, errors } = await openDesk(browser, base, scene);
+  const shots = [];
+  const tag = '7 compact';
+  await frame.waitForSelector('.dc-notch--compact', { timeout: 20000, state: 'attached' });
+  await page.waitForTimeout(1200);
+  const pill = () => frame.evaluate(() => {
+    const p = document.querySelector('.dc-notch__pill');
+    return {
+      w: p.getBoundingClientRect().width,
+      classes: document.querySelector('.dc-notch').className,
+      ask: document.querySelector('.dc-notch__ask')?.textContent ?? null,
+      face: !!document.querySelector('.dc-notch__ear--left .dc-face'),
+      card: !!document.querySelector('.dc-card'),
+    };
+  });
+  const c = await pill();
+  check(`${tag}: a reload with a waiting ask boots folded as the compact`, c.classes.includes('dc-notch--compact') && !c.card, c);
+  check(`${tag}: pill ${COMPACT_W} +- 1 wide (${c.w.toFixed(1)})`, Math.abs(c.w - COMPACT_W) <= 1, c);
+  check(`${tag}: the asker's face left, "?" right`, c.face && c.ask === '?', c);
+  shots.push(await page.screenshot({ clip: clip(37) }));
+
+  await frame.hover('.dc-notch__pill');
+  await frame.waitForSelector('.dc-card', { timeout: 5000, state: 'attached' });
+  await page.waitForTimeout(700);
+  const h = await measureCard(page, frame);
+  cardChecks(`${tag}: hover`, h, await page.evaluate(() => window.__frames || []), errors, { who: 'Super', right: ['Answer'], where: 'acme-storefront-knowledge-base' });
+  shots.push(await page.screenshot({ clip: clip(h.card.height) }));
+  await page.mouse.move(VIEW.width / 2, VIEW.height - 10);
+  await frame.waitForSelector('.dc-card', { timeout: 5000, state: 'detached' });
+  check(`${tag}: leaving folds the hover card back to the compact`, (await pill()).classes.includes('dc-notch--compact'), await pill());
+
+  const peeked = await frame.waitForSelector('.dc-card[data-kind="post"]', { timeout: 20000, state: 'attached' }).then(() => true, () => false);
+  check(`${tag}: a stopped automation peeks over the compact`, peeked, null);
+  await frame.waitForSelector('.dc-card', { timeout: 35000, state: 'detached' });
+  await page.waitForTimeout(800);
+  const back = await pill();
+  check(`${tag}: the drained event folds back to the compact, not the pill`, back.classes.includes('dc-notch--compact') && Math.abs(back.w - COMPACT_W) <= 1 && back.ask === '?', back);
+  check(`${tag}: no page errors`, errors.length === 0, errors);
+  await ctx.close();
+  return shots;
+}
+
+/** Stack the shots at SHOT_W px. */
+async function compose(browser, shots) {
+  const ctx = await browser.newContext({ viewport: { width: SHOT_W, height: 100 }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
-  const imgs = shots.filter(Boolean).map((b) => `<img src="data:image/png;base64,${b.toString('base64')}">`).join('<div class="sep"></div>');
-  await page.setContent(`<!doctype html><style>html,body{margin:0;background:#eeeef3}img{display:block;width:${width}px;height:auto}.sep{height:${Math.round(width / 40)}px}</style><div id="c">${imgs}</div>`);
+  const imgs = shots.map((b) => `<img src="data:image/png;base64,${b.toString('base64')}">`).join('<div class="sep"></div>');
+  await page.setContent(`<!doctype html><style>html,body{margin:0;background:#eeeef3}img{display:block;width:${SHOT_W}px;height:auto}.sep{height:24px}</style><div id="c">${imgs}</div>`);
   await page.waitForFunction(() => [...document.images].every((i) => i.complete));
   const buf = await (await page.$('#c')).screenshot();
   await ctx.close();
   return buf;
 }
 
-function pngWidth(path) {
-  const b = readFileSync(path);
-  return b.readUInt32BE(16);
-}
-
 const port = await freePort();
 const vite = await startVite(port);
 const browser = await chromium.launch();
+const base = `http://127.0.0.1:${port}`;
 try {
-  for (const scene of SCENES) {
-    const { quietShot, bandShot } = await shootScene(browser, `http://127.0.0.1:${port}`, scene);
-    const refPath = REF ? join(REF, `ref-${scene.n}.png`) : null;
-    const width = refPath && existsSync(refPath) ? pngWidth(refPath) : (scene.desktop ? 3024 : 1440);
-    const out = await compose(browser, [quietShot, bandShot], width);
-    writeFileSync(join(OUT, `result-${scene.n}.png`), out);
-    console.log(`wrote result-${scene.n}.png (${width} px wide)`);
+  for (const scene of CARD_SCENES) {
+    writeFileSync(join(OUT, `result-${scene.n}.png`), await compose(browser, await cardScene(browser, base, scene)));
+    console.log(`wrote result-${scene.n}.png`);
   }
+  writeFileSync(join(OUT, 'result-7.png'), await compose(browser, await compactScene(browser, base)));
+  console.log('wrote result-7.png');
 } finally {
   await browser.close();
   vite.kill();

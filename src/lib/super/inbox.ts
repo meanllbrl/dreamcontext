@@ -679,9 +679,10 @@ function noteHead(root: string, state: SuperState): void {
 }
 
 /** Per handed-over vault, its queue head when that is a permission or an escalation. */
-export function superAttentionRows(): Array<{ root: string; vault: string; item: SuperQueueItem }> {
-  const out: Array<{ root: string; vault: string; item: SuperQueueItem }> = [];
-  for (const h of heads.values()) if (h.enabled && h.head) out.push({ root: rootOf(h.root), vault: h.vault, item: h.head });
+/** `superId` says WHICH super asks (main, or a member's `m:<slug>`): the notch draws its face. */
+export function superAttentionRows(): Array<{ root: string; vault: string; superId: SuperId; item: SuperQueueItem }> {
+  const out: Array<{ root: string; vault: string; superId: SuperId; item: SuperQueueItem }> = [];
+  for (const h of heads.values()) if (h.enabled && h.head) out.push({ root: rootOf(h.root), vault: h.vault, superId: idOf(h.root), item: h.head });
   return out;
 }
 
