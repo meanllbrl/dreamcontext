@@ -84,8 +84,11 @@ const openTeam = async (page) => {
 const pick = (page, slug) => until(page, async () => {
   await win(page).locator(`[data-testid="manage-members-member"][data-slug="${slug}"]`).click().catch(() => {});
   await page.waitForTimeout(700);
-  return (await win(page).locator(`[data-testid="tw-member-page"][data-slug="${slug}"], [data-testid="tw-removed"]`).count()) > 0;
+  // v2 (list + chat): the member's chat beside the list, or the kept text of a draft it can no longer take.
+  return (await page.locator(`[data-testid="super-member-head"][data-slug="${slug}"]:visible`).count()) > 0 || (await win(page).getByTestId('tw-removed').count()) > 0;
 }, 15000);
+/** The member panel's tab (Overview · Tasks · Routines · Profile). */
+const toTab = async (page, k) => { await page.locator(`[data-testid="member-tab-${k}"]:visible`).first().click(); await page.waitForTimeout(500); };
 const calm = async (page, ms = 800) => { await page.mouse.move(5, 5); await page.waitForTimeout(ms); };
 async function shot(page, n, { light = true, keepMouse = false } = {}) {
   if (!keepMouse) await calm(page, 600); else await page.waitForTimeout(600);
@@ -119,7 +122,8 @@ async function readFails(browser, base) {
   await load(page, base);
   ok('(1) Team opens', await openTeam(page));
   ok('(1) Philip\'s page', await pick(page, SLUG));
-  const sect = win(page).getByTestId('tw-routines');
+  await toTab(page, 'routines');
+  const sect = page.locator('[data-testid="tw-routines"]:visible').first();
   await sect.scrollIntoViewIfNeeded().catch(() => {});
   ok('(1) the routines section says the read failed', await until(page, async () => (await sect.locator('[data-routines-failed]').count()) === 1, 10000), await sect.innerText().catch(() => ''));
   ok('(1) …and never says there is no routine', !(await sect.innerText()).includes('has no routine'));
@@ -135,7 +139,8 @@ async function desk(browser, base) {
   const { context, page, watch } = await newContext(browser, base, 'desk');
   await load(page, base);
 
-  // (4) seeded before the window first opens (the store is read once per app run).
+  // (4) a draft kept from an earlier app run: the instance reads the store once, at load, so
+  // seed it and load again.
   const seeded = await putDraft(page, {
     target: { slug: SLUG, section: 'routines', routine: 'gone-routine' },
     draft: { title: 'Weekend check', job: 'Pause any ad set that spent over its limit.', rows: ROWS, review: true },
@@ -144,6 +149,7 @@ async function desk(browser, base) {
     at: Date.now() - 120000,
   });
   ok('(4) setup: a kept draft for a removed routine', seeded.status === 200, JSON.stringify(seeded).slice(0, 200));
+  await load(page, base);
   ok('(4) Team opens', await openTeam(page));
   await pick(page, SLUG);
   const removed = win(page).getByTestId('tw-removed');
@@ -157,18 +163,19 @@ async function desk(browser, base) {
 
   // (2) The biweekly routine keeps its saved first-week date; an unchanged Save is no conflict.
   await pick(page, SLUG);
-  const row = win(page).locator(`[data-routine="${BIWEEKLY}"]`);
+  await toTab(page, 'routines');
+  const row = page.locator(`[data-routine="${BIWEEKLY}"]:visible`).first();
   await row.scrollIntoViewIfNeeded();
   await until(page, async () => !(await row.locator('.tw-rt-id').isDisabled().catch(() => true)), 8000);
   await row.locator('.tw-rt-id').click();
-  const open = win(page).locator(`[data-routine="${BIWEEKLY}"][data-routine-open]`);
+  const open = page.locator(`[data-routine="${BIWEEKLY}"][data-routine-open]:visible`);
   const date = open.locator('input[type="date"]');
   ok('(2) the routine opens with its first-week date', await until(page, async () => (await date.count()) === 1, 8000));
   ok('(2) …the saved date, not today', (await date.inputValue()) === ANCHOR, await date.inputValue().catch(() => '(none)'));
   await open.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await shot(page, 2);
   await open.locator('[data-save="routine"]').click();
-  ok('(2) an unchanged Save closes with no "changed since" warning', await until(page, async () => (await open.count()) === 0, 8000) && (await win(page).locator('[data-conflict]').count()) === 0);
+  ok('(2) an unchanged Save closes with no "changed since" warning', await until(page, async () => (await open.count()) === 0, 8000) && (await page.locator('[data-conflict]:visible').count()) === 0);
   const manifest = findFile(join(PROJ, '_dream_context'), `${BIWEEKLY}.md`);
   const saved = manifest ? readFileSync(manifest, 'utf-8') : '';
   ok('(2) the saved date is still the first week', saved.includes(ANCHOR), manifest ?? '(manifest not found)');
@@ -183,14 +190,14 @@ async function desk(browser, base) {
   await page.keyboard.press('Escape');
   ok('(6) Esc closes the confirm', await until(page, async () => (await confirm.count()) === 0, 4000));
   await page.waitForTimeout(600);
-  ok('(6) …and the Team window stays open, routine kept', (await win(page).count()) === 1 && (await win(page).locator(`[data-routine="${BIWEEKLY}"]`).count()) === 1);
+  ok('(6) …and the Team window stays open, routine kept', (await win(page).count()) === 1 && (await page.locator(`[data-routine="${BIWEEKLY}"]:visible`).count()) === 1);
   await shot(page, '6b', { light: false });
   await open.getByRole('button', { name: /Cancel|Vazgeç/ }).first().click().catch(() => {});
 
   // (5) The delete dialog keeps Tab inside itself.
   await pick(page, 'pera');
-  await win(page).getByTestId('tw-member-more').click();
-  await win(page).getByTestId('tw-member-delete').click();
+  await toTab(page, 'profile');
+  await page.locator('[data-testid="tw-delete"]:visible').first().click();
   const del = page.locator('[data-testid="tw-delete-dialog"]:visible');
   ok('(5) the delete dialog', await until(page, async () => (await del.count()) === 1 && (await del.locator('[data-delete-confirm]').count()) === 1, 8000));
   const inside = [];
@@ -220,6 +227,7 @@ async function classic(browser, base) {
     at: Date.now() - 60000,
   });
   ok('(3) setup: a kept every-project draft', seeded.status === 200, JSON.stringify(seeded).slice(0, 200));
+  await load(page, base); // read at load, as after a relaunch
   ok('(3) Team opens in the classic shell', await openTeam(page));
   const newPage = win(page).getByTestId('tw-new-page');
   if (!(await until(page, async () => (await newPage.count()) === 1, 4000))) {

@@ -43,6 +43,7 @@ import {
   type AgentPlacementPatch,
 } from '../../lib/agents/types.js';
 import { isSafeAutomationSlug, readManifestFrontmatter } from '../../lib/agents/slot.js';
+import { reservedVaultAtPath } from '../../lib/vaults.js';
 import { cadenceLabel, getRunTarget, listAutomations, parsePattern, resolveMemberPhoto, runChildAlive } from '../../lib/automations/store.js';
 import { readThread } from '../../lib/automations/threads.js';
 import { listInboxRows, type InboxRow } from '../../lib/owner-inbox.js';
@@ -454,6 +455,8 @@ export async function handleAgentsCreate(
     }
     refuseGlobalName(slug);
     const projectRoot = dirname(contextRoot);
+    // The Global team's hidden home (plan ekip-penceresi-v2, C5) holds global members only.
+    if (body.scope !== 'global' && reservedVaultAtPath(projectRoot)) throw new AutomationError('Only a global member can be made in the Global team.');
     registerProject(projectRoot);
     const input = {
       slug,

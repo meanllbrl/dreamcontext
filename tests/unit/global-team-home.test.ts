@@ -188,7 +188,7 @@ describe('G3: what the home serves, by method', () => {
     }
   });
   it('the member chat\'s own writes are served', () => {
-    for (const url of ['/api/super/member', '/api/super/seen', '/api/agent/super-answer', '/api/team-draft', '/api/agents/mira/update', '/api/agents/mira/approve', '/api/agents/mira/scorecard/rate']) {
+    for (const url of ['/api/super/member', '/api/super/seen', '/api/agent/super-answer', '/api/team-draft', '/api/agent/sessions', '/api/agents', '/api/agents/mira/update', '/api/agents/mira/approve', '/api/agents/mira/scorecard/rate']) {
       expect(gate('POST', url), url).toMatchObject({ ok: true });
     }
   });

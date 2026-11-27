@@ -28,6 +28,10 @@ describe('the Team window as list + chat (plan ekip-penceresi-v2, C2)', () => {
     expect(css).toMatch(/\.tw-window\.tw-dock \{[^}]*grid-template-columns: 264px minmax\(0, 1fr\);[^}]*pointer-events: none;/);
     expect(css).toMatch(/\.tw-dock > \* \{ pointer-events: auto; \}/);
     expect(css).toMatch(/\.tw-dock \.tw-tl \{[^}]*border-radius: 14px 0 0 14px;/);
+    // On a member's page (the Super page drops its card gutter at 0,8,0) the chat still starts
+    // where the list ends: the list never lays over the chat.
+    expect(css).toContain('.project-instance[data-shell="new"][data-instance] .agent-surface.expanded[data-team-list]:has(.super-surface[data-page][data-page]) { left: var(--team-list-inset); }');
+    expect(css).toContain('.project-instance[data-shell="new"]:has(.agent-surface.expanded .super-surface[data-page][data-page]) .tw-window.tw-dock { inset: 0; }');
     // The chat card starts where the list ends, through ONE value the window writes.
     expect(modal).toMatch(/const inset = fits \? TEAM_LIST_W : turn === 'chat' \? RAIL_W : 0;\s*useEffect\(\(\) => \{ setTeamListInset\(vault, inset\); \}, \[vault, inset\]\);\s*useEffect\(\(\) => \(\) => setTeamListInset\(vault, 0\), \[vault\]\);/);
     const term = read('components/sleepy/AgentTerminal.css');
@@ -38,9 +42,10 @@ describe('the Team window as list + chat (plan ekip-penceresi-v2, C2)', () => {
   });
 
   it('the right slot is the chat by default; a page asked for draws over it', () => {
-    for (const tag of ['<TeamListColumn', '<NewMemberPage', '<GlobalTeamPage', '<OrgView']) expect(modal, tag).toContain(tag);
-    // No management page and no second chat: the member's chat is AgentSurface's stage.
-    expect(modal).not.toMatch(/<MemberPage\b|<AllWorkPage\b|<DeleteDialog\b|TeamConversation|<Composer\b|ChatPane/);
+    for (const tag of ['<TeamListColumn', '<NewMemberPage', '<OrgView']) expect(modal, tag).toContain(tag);
+    // No management page and no second chat: the member's chat is AgentSurface's stage; the
+    // Global team is its own window (C6), never a page here.
+    expect(modal).not.toMatch(/<MemberPage\b|<AllWorkPage\b|<GlobalTeamPage\b|<DeleteDialog\b|TeamConversation|<Composer\b|ChatPane/);
     expect(modal).toMatch(/\{page && \(fits \|\| turn === 'chat'\) && <div className="tw-slot" data-testid="tw-slot">\{page\}<\/div>\}/);
     for (const f of ['member/RoutinesSection.tsx', 'member/FieldSection.tsx', 'member/MemberProfile.tsx', 'NewMemberPage.tsx', 'TeamListColumn.tsx', 'OrgChart.tsx', 'TeamApproval.tsx', 'TeamAmendments.tsx', 'TeamSyncStrip.tsx']) {
       expect(code(read(`components/aiteam/${f}`)), f).not.toMatch(/<Composer\b|<ChatPane\b|<AgentStage\b|<TeamConversation\b/);
@@ -68,8 +73,12 @@ describe('the Team window as list + chat (plan ekip-penceresi-v2, C2)', () => {
   });
 
   it('a move that replaces the form on screen asks first; the selected row follows the real stage', () => {
-    expect(modal).toMatch(/if \(cur\?\.kind === 'new' && next\.kind !== 'new'\) \{\s*if \(!\(await leaveNew\(\)\)\) return;\s*\} else if \(next\.kind !== 'stage' && \(!cur \|\| cur\.kind === 'stage'\)\) \{\s*if \(!\(await edit\.guardAway\(\)\)\) return;/);
+    expect(modal).toMatch(/if \(cur\?\.kind === 'new' && next\.kind !== 'new'\) \{\s*if \(!\(await leaveNew\(show\)\)\) return;\s*\} else if \(next\.kind !== 'stage' && \(!cur \|\| cur\.kind === 'stage'\)\) \{\s*if \(!\(await edit\.guardAway\(\)\)\) return;/);
     expect(modal).toMatch(/if \(mine && draftDirty\(held\)\) \{\s*if \(!\(await edit\.askDiscard\(held!\.target\)\)\) return false;/);
+    // Leaving the new form: the next view goes up in the same tick the form closes, so the new
+    // page never sees itself drawn without a form (its open effect would take the slot back).
+    expect(modal).toMatch(/show\(\);\s*edit\.finish\(\);/);
+    expect(modal).toMatch(/show\(\);\s*edit\.closeForm\(\);\s*return true;/);
     expect(modal).toMatch(/selected=\{slot\?\.kind === 'stage' \? edit\.stage : null\}/);
   });
 
@@ -180,7 +189,7 @@ describe('a project not on screen: queued, never a timer (end review Major 4)', 
 
   it('"Üyeleri yönet" for another project is queued per project and taken by its instance once active', () => {
     const at = chrome.indexOf('const manageMembers = useCallback');
-    const body = chrome.slice(at, chrome.indexOf('}, [activate, addTab, consumeManage]);', at));
+    const body = chrome.slice(at, chrome.indexOf('}, [activate, addTab, consumeManage, openGlobalTeam]);', at));
     expect(body).not.toMatch(/requestAnimationFrame|setTimeout/);
     expect(body).toMatch(/setPendingManage\(\(prev\) => \(\{ \.\.\.prev, \[target\]: \{ nonce/);
     expect(body).toMatch(/if \(!intentLands\(result, !!tab && !tab\.cold\)\) consumeManage\(target, nonce\)/);

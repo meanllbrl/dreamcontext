@@ -3,7 +3,6 @@ import { useKeptDraft } from './member/windowEdit';
 import { scrollMemberSection, useMemberEdit } from './member/MemberEditProvider';
 import { TeamListColumn } from './TeamListColumn';
 import { NewMemberPage, NEW_TARGET, newSeed } from './NewMemberPage';
-import { GlobalTeamPage } from './GlobalTeamPage';
 import { OrgView } from './OrgChart';
 import { buildRoster } from './teamModel';
 import { teamTreeOf } from './teamTree';
@@ -48,9 +47,11 @@ function readLast(vault: string): string | null {
  * gate (`MemberEditProvider`), so Profile edits the same way with or without the list. A move
  * that replaces the form on screen asks first; closing the list asks nothing and keeps the text.
  */
-export function ManageMembersModal({ focus, onClose }: {
+export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
   focus: ManageMembersDetail & { nonce: number };
   onClose(): void;
+  /** A project's Team, or the Global team window (C6: global members only, no org chart). */
+  scope?: 'project' | 'global';
 }) {
   const { t, locale } = useI18n();
   const vault = useVault().vault ?? '';
@@ -63,7 +64,10 @@ export function ManageMembersModal({ focus, onClose }: {
   const canMakeGlobal = useCanMakeGlobal();
   const automations = useMemo(() => automationsQ.data ?? [], [automationsQ.data]);
   const rows = useMemo(() => buildRoster(agentsQ.data ?? [], automations, feed), [agentsQ.data, automations, feed]);
-  const groups = useMemo(() => windowGroups(ekip, rows), [ekip, rows]);
+  const groups = useMemo(() => {
+    const all = windowGroups(ekip, rows);
+    return scope === 'global' ? { ...all, project: [] } : all;
+  }, [ekip, rows, scope]);
   const members = useMemo(() => (agentsQ.data ? [...groups.project, ...groups.global] : null), [agentsQ.data, groups]);
   const [query, setQuery] = useState('');
   const shown = useMemo(() => filterGroups(groups, query, locale), [groups, query, locale]);
@@ -104,18 +108,22 @@ export function ManageMembersModal({ focus, onClose }: {
   useEffect(() => { setTeamListInset(vault, inset); }, [vault, inset]);
   useEffect(() => () => setTeamListInset(vault, 0), [vault]);
 
-  /** Leaving the new-member form in place: asks when it holds text, else it just closes. */
-  const leaveNew = useCallback(async () => {
+  /** Leaving the new-member form in place: asks when it holds text, else it just closes.
+   *  `show` puts the next view up in the SAME tick the form closes: a form closed while the new
+   *  page is still drawn would start its draft again and take the slot back (its open effect). */
+  const leaveNew = useCallback(async (show: () => void) => {
     const cur = edit.current();
-    if (!cur || cur.target.slug !== 'new') return true;
+    if (!cur || cur.target.slug !== 'new') { show(); return true; }
     const held = getDraft(vault);
     const mine = !!held && sameTarget(held.target, cur.target);
     if (mine && draftDirty(held)) {
       if (!(await edit.askDiscard(held!.target))) return false;
+      show();
       edit.finish();
       return true;
     }
     if (mine) clearDraft(vault);
+    show();
     edit.closeForm();
     return true;
   }, [edit, vault]);
@@ -123,13 +131,14 @@ export function ManageMembersModal({ focus, onClose }: {
   /** Every in-window move (Decision 4): a move that replaces the form on screen asks first. */
   const go = useCallback(async (next: TeamSlot, panel?: TeamLanding['panel']) => {
     const cur = slotRef.current;
+    let shown = false;
+    const show = () => { shown = true; setSlot(next); setTurn('chat'); };
     if (cur?.kind === 'new' && next.kind !== 'new') {
-      if (!(await leaveNew())) return;
+      if (!(await leaveNew(show))) return;
     } else if (next.kind !== 'stage' && (!cur || cur.kind === 'stage')) {
       if (!(await edit.guardAway())) return;
     }
-    setSlot(next);
-    setTurn('chat');
+    if (!shown) show();
     if (next.kind !== 'stage') return;
     if (panel) {
       setMemberTab(memberKey(vault, next.slug), panel.tab);
@@ -247,7 +256,7 @@ export function ManageMembersModal({ focus, onClose }: {
       const line = keptBlock === 'removed' ? 'aiteam.window.removed' : keptBlock === 'readOnly' ? 'aiteam.window.keptReadOnly' : 'aiteam.window.keptRoutineGone';
       page = (
         <div className="tw-tr" data-testid="tw-removed" data-block={keptBlock}>
-          <div className="tw-tbody"><div className="tw-col">
+          <div className="tw-tbody tw-tbody--alone"><div className="tw-col">
             <p className="tw-error" role="alert">{t(line).replace('{name}', current?.title ?? slot.slug)}</p>
             <textarea className="tw-inp tw-inp--area" readOnly rows={12} value={keptDraftText(kept.draft)} data-kept-text />
             <div className="tw-btns"><span className="tw-sp" /><button type="button" className="tw-btn" onClick={() => {
@@ -270,7 +279,8 @@ export function ManageMembersModal({ focus, onClose }: {
         onClose={onClose} />
     );
   } else if (slot.kind === 'global') {
-    page = <GlobalTeamPage members={groups.global} onSelect={(slug) => { void go({ kind: 'stage', slug }); }} onNew={() => newMember(true)} onClose={onClose} />;
+    // The Global team is its own window (C6): ProjectInstance hands this request to it first.
+    page = null;
   } else if (slot.kind === 'org') {
     page = (
       <div className="tw-tr tw-tr--org">
@@ -284,8 +294,10 @@ export function ManageMembersModal({ focus, onClose }: {
   } else {
     page = (
       <div className="tw-tr tw-empty-page" data-testid="tw-empty">
-        <p className="tw-empty">{t('aiteam.window.noMembers')}</p>
-        <button type="button" className="tw-btn tw-btn--primary" onClick={() => newMember(false)}>{t('aiteam.newTeammate')}</button>
+        <p className="tw-empty">{t(scope === 'global' ? 'aiteam.window.globalEmpty' : 'aiteam.window.noMembers')}</p>
+        <button type="button" className="tw-btn tw-btn--primary" onClick={() => newMember(scope === 'global')}>
+          {t(scope === 'global' ? 'aiteam.window.globalNew' : 'aiteam.newTeammate')}
+        </button>
       </div>
     );
   }
@@ -295,7 +307,7 @@ export function ManageMembersModal({ focus, onClose }: {
     <div ref={rootRef} className="tw-window tw-dock" role="region" aria-label={t('aiteam.window.title')} data-testid="manage-members-modal"
       data-fits={fits ? 'true' : 'false'} data-turn={turn} data-slot={slot?.kind ?? 'none'}>
       {listShown && (
-        <TeamListColumn scope="project" project={vault} groups={shown} query={query} onQuery={setQuery}
+        <TeamListColumn scope={scope} project={vault} groups={shown} query={query} onQuery={setQuery}
           selected={slot?.kind === 'stage' ? edit.stage : null}
           newOn={slot?.kind === 'new'} orgOn={slot?.kind === 'org'}
           unsaved={unsavedSlug(kept)} draftNew={draftNew}

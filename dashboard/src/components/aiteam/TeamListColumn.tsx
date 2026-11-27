@@ -91,14 +91,17 @@ export function TeamListColumn({
     <nav className="tw-tl tw-dock-list" aria-label={t('aiteam.window.title')} data-scope={scope}>
       <div className="tw-tl-head">
         <input className="tw-find" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('aiteam.window.find')} aria-label={t('aiteam.window.find')} data-testid="tw-find" />
-        <div className="tw-menu-wrap">
-          <button ref={toggleRef} type="button" className="tw-iconbtn" aria-haspopup="menu" aria-expanded={menu}
-            aria-label={t('aiteam.window.more')} onClick={() => setMenu((o) => !o)} data-testid="tw-more">⋯</button>
-          {menu && <ListMenu menuRef={menuRef} toggleRef={toggleRef} orgOn={orgOn} syncWaits={syncWaits}
-            onClose={() => setMenu(false)}
-            onOrg={() => { setMenu(false); onOrg(); }}
-            onSync={() => { setMenu(false); setSyncOpen((o) => !o); }} />}
-        </div>
+        {/* The Global team has no org chart (it is a project's); its ⋯ shows only for the sync. */}
+        {(scope === 'project' || syncWaits) && (
+          <div className="tw-menu-wrap">
+            <button ref={toggleRef} type="button" className="tw-iconbtn" aria-haspopup="menu" aria-expanded={menu}
+              aria-label={t('aiteam.window.more')} onClick={() => setMenu((o) => !o)} data-testid="tw-more">⋯</button>
+            {menu && <ListMenu menuRef={menuRef} toggleRef={toggleRef} orgOn={orgOn} orgShown={scope === 'project'} syncWaits={syncWaits}
+              onClose={() => setMenu(false)}
+              onOrg={() => { setMenu(false); onOrg(); }}
+              onSync={() => { setMenu(false); setSyncOpen((o) => !o); }} />}
+          </div>
+        )}
       </div>
       <div className="tw-scroll">
         {scope === 'project' && (
@@ -134,10 +137,11 @@ export function TeamListColumn({
   );
 }
 
-function ListMenu({ menuRef, toggleRef, orgOn, syncWaits, onClose, onOrg, onSync }: {
+function ListMenu({ menuRef, toggleRef, orgOn, orgShown, syncWaits, onClose, onOrg, onSync }: {
   menuRef: RefObject<HTMLDivElement | null>;
   toggleRef: RefObject<HTMLButtonElement | null>;
   orgOn: boolean;
+  orgShown: boolean;
   syncWaits: boolean;
   onClose(): void;
   onOrg(): void;
@@ -147,7 +151,7 @@ function ListMenu({ menuRef, toggleRef, orgOn, syncWaits, onClose, onOrg, onSync
   useStageMenu(menuRef, onClose, () => toggleRef.current);
   return (
     <div ref={menuRef} className="tw-menu" role="menu" data-popover data-testid="tw-menu">
-      <button type="button" role="menuitemradio" aria-checked={orgOn} onClick={onOrg} data-testid="manage-members-org">{t('aiteam.page.org')}</button>
+      {orgShown && <button type="button" role="menuitemradio" aria-checked={orgOn} onClick={onOrg} data-testid="manage-members-org">{t('aiteam.page.org')}</button>}
       {syncWaits && <button type="button" role="menuitem" onClick={onSync} data-testid="tw-menu-sync">{t('aiteam.window.brainSync')}</button>}
     </div>
   );

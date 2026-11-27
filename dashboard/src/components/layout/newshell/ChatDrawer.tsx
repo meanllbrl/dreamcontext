@@ -75,6 +75,8 @@ export interface ChatDrawerProps {
   /** "Üyeleri yönet" from a list (desktop only): the modal in `vault` (null: the project in view);
    *  `create` opens it on New member, `global` with "All projects" picked. */
   onManage?(vault: string | null, opts?: ManageMembersDetail): void;
+  /** The Global team window is in front (plan ekip-penceresi-v2, C6): its row reads as current. */
+  globalOn?: boolean;
   /** The local new shell's ONE sidebar (tek-kenar C3): docked on every page, its body following
    *  the page on screen. Absent: today's chat drawer (device shells). */
   sidebar?: SidebarProps;
@@ -779,7 +781,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         )}
         {!p.device && p.onManage && (
           <GlobalTeamRow count={ownMembersOf(p.rows.find((r) => r.active) ?? { children: [] }).filter((m) => m.global).length}
-            onOpen={() => p.onManage?.(null, { section: 'global' })} />
+            current={p.globalOn === true} onOpen={() => p.onManage?.(null, { section: 'global' })} />
         )}
         </>)}
 

@@ -30,6 +30,7 @@ import { ASSISTANT_WAKE_EVENT } from '../../lib/assistantBridge';
 import { APP_LINK_OPEN_EVENT, isProjectAppLink, parseAppLink } from '../../lib/appLink';
 import type { ProjectRollup } from '../sleepy/agentStatus';
 import { ProjectInstance, type PendingAppLink, type PendingStartIntent } from '../../ProjectInstance';
+import { GlobalTeamInstance } from '../aiteam/GlobalTeamInstance';
 import { ProjectSwitcher } from '../search/ProjectSwitcher';
 import { markProjectSwitch } from '../../lib/projectSwitchPage';
 import { UpgradeRelaunchBanner } from './UpgradeRelaunchBanner';
@@ -1469,6 +1470,20 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       throw err;
     })
   ), [notify]);
+  /** The Global team window (plan ekip-penceresi-v2, C6): mounted at its first open and kept, so
+   *  its chats live on; in front while `globalShown`. It is never the `activeVault` (that feeds
+   *  layout prefs and the drawer): the project instances stand down while it is shown, and any
+   *  move to a project (a drawer row, the picker, a Team, back/forward) brings that project back. */
+  const [globalShown, setGlobalShown] = useState(false);
+  const globalShownRef = useRef(false);
+  globalShownRef.current = globalShown;
+  const [globalNonce, setGlobalNonce] = useState(0);
+  const openGlobalTeam = useCallback(() => {
+    setFloatingOpen(false);
+    setGlobalNonce((n) => n + 1);
+    setGlobalShown(true);
+  }, []);
+  const leaveGlobalTeam = useCallback(() => setGlobalShown(false), []);
   /** "Üyeleri yönet" for a project not on screen: queued per project (like a drawer intent) and
    *  taken by that project's instance once it is mounted and active, never by a timer. */
   const [pendingManage, setPendingManage] = useState<Record<string, ManageMembersDetail & { nonce: number }>>({});
@@ -1483,12 +1498,18 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   /** "Üyeleri yönet": the modal opens in that project, which comes forward first; `create` opens
    *  it on New member (the drawer Team row's "⋯"). */
   const manageMembers = useCallback((vault: string | null, opts?: ManageMembersDetail) => {
+    // The Global team is its own window (plan ekip-penceresi-v2, C6), in front of every project.
+    if (opts?.section === 'global') { openGlobalTeam(); return; }
+    // With the Global window in front, the project instance is not active yet: a direct request
+    // would reach the Global window's bridge. It waits in the queue for the project instead.
+    const fromGlobal = globalShownRef.current;
+    setGlobalShown(false);
     const target = vault ?? activeRef.current;
     if (!target) return;
     setFloatingOpen(false);
     // Only the keys the window reads travel (C1 of plan ai-team-alt-ekranlar).
     const ask = readManageMembersDetail(opts ?? {});
-    if (target === activeRef.current) { requestManageMembers(ask); return; }
+    if (target === activeRef.current && !fromGlobal) { requestManageMembers(ask); return; }
     manageSeqRef.current += 1;
     const nonce = manageSeqRef.current;
     setPendingManage((prev) => ({ ...prev, [target]: { nonce, ...ask } }));
@@ -1498,7 +1519,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       // Another window took it, or the ceiling refused: nothing waits here.
       if (!intentLands(result, !!tab && !tab.cold)) consumeManage(target, nonce);
     });
-  }, [activate, addTab, consumeManage]);
+  }, [activate, addTab, consumeManage, openGlobalTeam]);
 
   // "Remove from app…" (owner 2026-11-03): ask, drop the registry entry (the folder stays). When the
   // project is this window's only one, the window lands on another project FIRST: the server refuses
@@ -1703,11 +1724,13 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     place.kind === 'chat' ? { kind: 'page', page: 'chat' } : { kind: 'page', page: place.page, ...(place.id ? { id: place.id } : {}) }
   );
   const goToPlace = useCallback((place: Place) => {
+    setGlobalShown(false);
     stampInput();
     const id = recorder.move(targetOf(place));
     void queueDrawerIntent(place.vault, placeIntent(place), undefined, { prepare: true, moveId: id }).then((r) => settleMove(id, place.vault, r));
   }, [recorder, queueDrawerIntent, settleMove, stampInput]);
   const stepTo = useCallback((direction: -1 | 1) => {
+    setGlobalShown(false);
     stampInput();
     let queued: { vault: string; nonce: number } | null = null;
     // The step first (it ends the previous move and walks on from it), the prepare after: a fast
@@ -1724,6 +1747,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
    *  it, else any page of it. */
   const switchTo = useCallback((vault: string) => {
     if (!vault) return;
+    setGlobalShown(false);
     // A move to the project on screen: nothing to land, a prepare elsewhere ends.
     if (vault === activeRef.current) { gate.cancel(); return; }
     stampInput();
@@ -1769,6 +1793,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       ? (intent.page === 'chat' ? targetOf({ vault, kind: 'chat' }) : targetOf({ vault, kind: 'page', page: intent.page, id: intent.id ?? null, label: null }))
       : landsOnChat(intent) ? targetOf({ vault, kind: 'chat' }) : null;
     if (!target) return queueDrawerIntent(vault, intent);
+    // A move to a place of a project: the Global team window steps back for it.
+    setGlobalShown(false);
     stampInput();
     const id = recorder.move(target);
     // A row of the project a move is landing in (the accordion shows its rows at once): the press
@@ -2042,6 +2068,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
           </div>
           <TitleBar
             activeVault={activeVault}
+            globalShown={globalShown}
             rows={pickerRows}
             pickerOpen={pickerOpen}
             onNewProject={() => { setPickerOpen(false); setNewProjectOpen(true); }}
@@ -2112,6 +2139,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                 newWindowNonce={newWindowNonce}
                 onSwitchMember={switchMember}
                 onManage={manageMembers}
+                globalOn={globalShown}
                 {...(deviceShell ? { device: true } : {})}
                 {...(tunnel ? { foot: <PhoneDrawerFoot /> } : {})}
                 {...(deviceShell ? {} : {
@@ -2138,7 +2166,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   key={p.instanceId}
                   vault={p.vault}
                   instanceId={p.instanceId}
-                  isActive={p.vault === activeVault}
+                  isActive={p.vault === activeVault && !globalShown}
                   sidebarCollapsed={sidebarCollapsed}
                   onToggleSidebar={toggleSidebar}
                   onRollup={handleRollup}
@@ -2146,6 +2174,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   onLinkConsumed={consumeLink}
                   pendingStart={pendingStarts[p.vault] ?? null}
                   onStartConsumed={consumeStart}
+                  onGlobalTeam={openGlobalTeam}
                   drawerToggleNonce={drawerToggleNonce}
                   drawerVisible={drawerVisible && !peekOnly}
                   onDrawerToggle={onDrawerToggle}
@@ -2159,6 +2188,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   onPrepared={handlePrepared}
                 />
               ))}
+              {/* The Global team window (C6): desktop only, mounted from its first open on. */}
+              {!deviceShell && globalNonce > 0 && <GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />}
             </div>
           </div>
           {/* History across projects (D7): a pick reopens the chat in ITS OWN project. */}

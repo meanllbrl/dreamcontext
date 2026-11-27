@@ -588,11 +588,14 @@ function threadEscSid(): string | null {
 /** The surface's own entrances (AgentTerminal.css): the dock zoom, and the new shell's page-in. */
 const ENTRANCES = new Set(['agent-surface-zoom-in', 'agent-surface-page-in']);
 
-export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
+export function AgentSurface({ stageBesideDrawer = false, arrival = null, memberOnly = null }: {
   /** New shell: the drawer click this project lands on, known from its first render. */
   arrival?: PendingDrawerIntent | null;
   /** The new shell's chat drawer stands beside this surface: the Super stage leans right. */
   stageBesideDrawer?: boolean;
+  /** The Global team window (plan ekip-penceresi-v2, C6): members only. No main Super, no plain
+   *  panes; every fall back to them asks the window to land on a member instead (Decision 8). */
+  memberOnly?: { onNoMember(): void } | null;
 } = {}) {
   // Which project this surface belongs to. Every session it spawns, every file it uploads and
   // the checklist bridge it registers are bound to THIS vault — one window holds several live
@@ -7388,13 +7391,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   useEffect(() => { setFirstReadStarted(false); }, [vault]);
   useEffect(() => {
     setFirstReadPending(false); setFirstReadRefused(null);
-    if (!vault || isMobile || !canSpawn) return undefined;
+    // The Global team's window has no main Super, so no first read to offer (C6).
+    if (!vault || isMobile || !canSpawn || memberOnly !== null) return undefined;
     let live = true;
     scopedApi.ownerGet<{ pending?: boolean }>('/super/first-read')
       .then((r) => { if (live) setFirstReadPending(r?.pending === true); })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [vault, isMobile, canSpawn, scopedApi]);
+  }, [vault, isMobile, canSpawn, scopedApi, memberOnly]);
   const firstReadLive = useMemo(() => Object.values(mainSuperState?.children ?? {}).some((c) =>
     c.firstRead === true && c.endedAt === undefined && (c.row === 'working' || c.row === 'asking' || c.row === 'waiting')),
   [mainSuperState?.children]);
@@ -7563,6 +7567,18 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // With the Team list beside the chat, the list lands on the next member (plan ekip-penceresi-v2,
   // C2); only without it does a deleted member's stage give way to the main Super.
   const leaveDeletedMember = () => { if (teamInset > 0) return; setActiveSuperId(MAIN_SUPER); setSuperView('super'); };
+  // Members only (the Global team window): the surface stays on the stage, and wherever it would
+  // fall back to the main Super (a deleted member, a collapse, a link) the window lands it on a
+  // member instead. The main Super never draws there (the server refuses it in the home anyway).
+  const noMemberRef = useRef(memberOnly?.onNoMember);
+  noMemberRef.current = memberOnly?.onNoMember;
+  const onlyMembers = memberOnly !== null;
+  useEffect(() => {
+    if (!onlyMembers) return;
+    if (superView !== 'super') setSuperView('super');
+    if (activeSuperId === MAIN_SUPER) noMemberRef.current?.();
+    else if (!expanded) setExpanded(true);
+  }, [onlyMembers, superView, activeSuperId, expanded]);
   const stageMemberInfo = stageMember ? {
     place: memberPlace,
     profile: memberEdit ? (
@@ -7930,6 +7946,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
            strip above it, which is why it lives on their common ancestor: one number, so
            the two can never disagree and drift a divider off its pane edge. */
         data-team-list={teamInset > 0 ? 'true' : undefined}
+        data-member-only={onlyMembers ? (activeSuperId === MAIN_SUPER ? 'empty' : 'member') : undefined}
         style={{ '--pane-count': shownPanes.length, ...(teamInset > 0 ? { '--team-list-inset': `${teamInset}px` } : {}) } as CSSProperties}
       >
         {/* Overlay chrome — ONE row: collapse, the session TABS themselves (one group per

@@ -92,6 +92,9 @@
 .agent-surface.expanded[data-team-list] {
   left: calc(var(--app-content-left) + var(--team-list-inset));
 }
+/* The Global team window (C6) draws members only: while no member is on the stage (the instant
+   before the list lands one), nothing of the main Super shows through. */
+.agent-surface[data-member-only="empty"] { visibility: hidden; }
 .project-instance[data-sidebar="collapsed"] .agent-surface.expanded[data-team-list] {
   left: calc(var(--sidebar-width-collapsed) + var(--team-list-inset));
 }

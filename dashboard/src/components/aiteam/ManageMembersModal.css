@@ -144,6 +144,8 @@
 .tw-onoff { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--font-size-2xs); }
 .tw-tag { padding: 0 7px; border: 1px solid var(--color-border); border-radius: var(--radius-full); color: var(--color-text-secondary); font-size: var(--font-size-2xs); font-weight: var(--font-weight-normal); white-space: nowrap; }
 .tw-tbody { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-1) var(--space-8) var(--space-6); }
+/* A page with no head above it (a kept draft it can no longer save): its own top room. */
+.tw-tbody.tw-tbody--alone { padding-top: var(--space-6); }
 .tw-col { max-width: 640px; }
 .tw-col--wide { max-width: 960px; }
 .tw-crumb { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; font-size: var(--font-size-md, 15px); }
@@ -351,6 +353,15 @@
 .tw-slot > .tw-tr, .tw-slot > section { flex: 1; min-height: 0; }
 .tw-dock .aiteam-toast { pointer-events: auto; }
 
+/* A member's chat is the Super PAGE, which drops the card gutter (TodayColumn.css: inset 0, at
+   0,8,0). There the list is the page's own left column, flush to the frame with one line between
+   it and the chat, and the chat starts where it ends: this rule outranks the page's (0,9,0), so
+   the list never lays over the chat (drawing a1). */
+.project-instance[data-shell="new"][data-instance] .agent-surface.expanded[data-team-list]:has(.super-surface[data-page][data-page]) { left: var(--team-list-inset); }
+.project-instance[data-shell="new"]:has(.agent-surface.expanded .super-surface[data-page][data-page]) .tw-window.tw-dock { inset: 0; }
+.project-instance[data-shell="new"]:has(.agent-surface.expanded .super-surface[data-page][data-page]) .tw-dock :is(.tw-tl, .tw-rail) { border-width: 0 1px 0 0; border-radius: 0; }
+.project-instance[data-shell="new"]:has(.agent-surface.expanded .super-surface[data-page][data-page]) .tw-dock .tw-slot { border: 0; border-radius: 0; }
+
 /* Narrow (Decision 6): the list and the chat take turns, as on a phone. */
 .tw-dock[data-fits="false"] { grid-template-columns: minmax(0, 1fr); }
 .tw-dock[data-fits="false"][data-turn="chat"] { grid-template-columns: 44px minmax(0, 1fr); }
@@ -377,3 +388,12 @@
   .tw-thead, .tw-tfoot { padding-left: var(--space-4); padding-right: var(--space-4); }
   .tw-tbody { padding: var(--space-1) var(--space-4) var(--space-6); }
 }
+
+/* The Global team window's first open (C6): the home is prepared, or says why it is not. */
+.gt-prep {
+  position: absolute; inset: 14px var(--space-4) var(--space-4);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3);
+  border: 1px solid var(--color-border); border-radius: 14px; background: var(--color-bg);
+  text-align: center; padding: var(--space-6);
+}
+.gt-prep .tw-note, .gt-prep .tw-error { font-size: var(--font-size-sm); max-width: 48ch; }

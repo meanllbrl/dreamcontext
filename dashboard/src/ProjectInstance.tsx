@@ -196,7 +196,7 @@ function OpenStatsBridge({ nav }: { nav: ShellNavigation }) {
  * instance's bus (`AgentSurface` takes it, the task strip with it); `{create}`, `{whiteboard}` and
  * a bare request open "Üyeleri yönet". `requestManageMembers` opens the modal. Renders nothing.
  */
-function OpenAgentsBridge({ onManage, onTeamListOpen }: {
+export function OpenAgentsBridge({ onManage, onTeamListOpen }: {
   onManage: (detail: ManageMembersDetail) => void;
   /** The Team list's own press (plan ekip-penceresi-v2, C2): the place change it causes keeps the list. */
   onTeamListOpen?: () => void;
@@ -596,14 +596,18 @@ export interface ProjectInstanceProps {
   preparing?: PrepareTarget | null;
   /** While preparing: what it shows, once a frame, for the window's gate. */
   onPrepared?: (vault: string, report: PrepareReport) => void;
+  /** A Team request for the Global team (plan ekip-penceresi-v2, C6): its own window opens. */
+  onGlobalTeam?: () => void;
 }
 
 export function ProjectInstance({
   vault, instanceId, isActive, sidebarCollapsed, onToggleSidebar, onRollup, pendingLink = null, onLinkConsumed,
   pendingStart = null, onStartConsumed, drawerToggleNonce = 0, onDrawerToggle, onDrawerDismiss,
   drawerVisible = false, onDrawerFacts, pendingDrawerIntent = null, onDrawerIntentConsumed,
-  pendingManage = null, onManageConsumed, preparing = null, onPrepared,
+  pendingManage = null, onManageConsumed, preparing = null, onPrepared, onGlobalTeam,
 }: ProjectInstanceProps) {
+  const globalTeamRef = useRef(onGlobalTeam);
+  globalTeamRef.current = onGlobalTeam;
   const handlePrepared = useCallback((r: PrepareReport) => onPrepared?.(vault, r), [onPrepared, vault]);
   const newShell = useIsNewShell();
   /*
@@ -642,6 +646,8 @@ export function ProjectInstance({
   const [manage, setManage] = useState<(ManageMembersDetail & { nonce: number }) | null>(null);
   const openManage = useCallback((detail: ManageMembersDetail) => {
     if (isMacPhoneSurface()) return;
+    // The Global team is its own window now (C6), never a page of a project's list.
+    if (detail.section === 'global' && globalTeamRef.current) { setManage(null); globalTeamRef.current(); return; }
     focusSeq.current += 1;
     setManage({ ...detail, nonce: focusSeq.current });
   }, []);

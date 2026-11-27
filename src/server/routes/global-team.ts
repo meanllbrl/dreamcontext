@@ -47,6 +47,12 @@ const GLOBAL_TEAM_WRITE_PATHS: ReadonlySet<string> = new Set([
   '/api/agent/super-stage/layout', '/api/agent/super-stage/seen',
   '/api/agent/drop', '/api/agent/drop-path', '/api/agent/voice/stt',
   '/api/team-draft',
+  // The window's open chats (its roster, `<home>/_dream_context/state/.agent-sessions.json`), so
+  // a relaunch brings the general chats back.
+  '/api/agent/sessions',
+  // "New global member" in the Global team window; the create handler refuses a project scope
+  // in the home (only a global member is born there).
+  '/api/agents',
 ]);
 
 /** A global member's own manifest writes (`/api/agents/<slug>/<verb>`), for a GLOBAL slug only.
