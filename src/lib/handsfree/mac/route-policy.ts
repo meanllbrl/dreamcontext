@@ -328,6 +328,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/super/later': deny(SUPER),
   // The Super panel's browser is the Mac's (super-sag-panel D12, G1).
   'POST /api/super/browser': deny(SUPER),
+  'POST /api/panel/v/:verb': deny(WINDOW),
+  'GET /api/chat-panel/state': allow(`${CHAT}: one chat's panel (what its agent presented); side-effect free`),
+  'POST /api/chat-panel/browser': deny('laptop-only: a chat\'s browser is driven from the Mac (the phone watches it)'),
   // The Super never reads past days through it: it has `super state`.
   'GET /api/super/agenda-day': deny(SUPER),
   'GET /api/super/agenda-days': deny(SUPER),
