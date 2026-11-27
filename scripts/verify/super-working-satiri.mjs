@@ -91,6 +91,7 @@ async function oneTurn(page, width, message, { theme = 'dark', orb = false } = {
   }
   const samples = [];
   let shotThinking = false;
+  let shotLive = false;
   let shotStep = false;
   const t0 = Date.now();
   // Sample every 250 ms until the answer lands.
@@ -104,11 +105,17 @@ async function oneTurn(page, width, message, { theme = 'dark', orb = false } = {
       const live = [...root.querySelectorAll('.chat-working'), ...(line ? [line] : [])].map((el) => el.getBoundingClientRect().bottom);
       const bottom = live.length ? Math.round(Math.max(...live)) : null;
       const answer = [...root.querySelectorAll('.chat-msg-assistant-row')].some((r) => r.textContent?.includes('Banner onaylı'));
-      return { pill, orb: !!line?.querySelector('.dc-orb-strip--breathing'), lineText: line ? line.textContent.replace(/[▸▾]/g, '').trim() : null, top: box ? Math.round(box.top) : null, h: box ? Math.round(box.height) : null, bottom, answer };
+      return { pill, preStep: !!root.querySelector('[data-testid="super-live-line"] .dc-orb-strip--breathing'), orb:!!line?.querySelector('.dc-orb-strip--breathing'), lineText: line ? line.textContent.replace(/[▸▾]/g, '').trim() : null, top: box ? Math.round(box.top) : null, h: box ? Math.round(box.height) : null, bottom, answer };
     });
     samples.push(snap);
     if (snap.answer) break;
     const elapsed = Date.now() - t0;
+    // The live line before the first step (SuperLiveLine, its own component): the orb as the turn opens.
+    if (!shotLive && snap.preStep) {
+      await page.screenshot({ path: join(OUT, `${PREFIX}-live-${tag}.png`) });
+      await s.locator('[data-testid="super-live-line"]').first().screenshot({ path: join(OUT, `${PREFIX}-live-${tag}-zoom.png`) }).catch(() => {});
+      shotLive = true;
+    }
     // A thinking gap: after the first step landed (≈ 5.5-8 s into the turn).
     if (!shotThinking && elapsed > 6200) { await page.screenshot({ path: join(OUT, `${PREFIX}-thinking-${tag}.png`) }); shotThinking = true; }
     // A running step: the second step is in hand ≈ 8.5-11 s.
@@ -121,6 +128,7 @@ async function oneTurn(page, width, message, { theme = 'dark', orb = false } = {
   const withLine = live.filter((x) => x.lineText !== null);
   const linePhase = live.filter((x) => x.lineText !== null);
   ok(`${tag} the answer lands`, samples.some((x) => x.answer));
+  ok(`${tag} the live line before the first step shows the breathing orb (shot ${PREFIX}-live-${tag}.png)`, shotLive);
   ok(`${tag} 1 no Working pill while the turn runs`, live.every((x) => x.pill === 0), `pill seen in ${live.filter((x) => x.pill).length}/${live.length} samples`);
   ok(`${tag} 2 a live line in every sample, never empty, with the elapsed time`,
     live.length > 0 && live.every((x) => x.lineText && /\d+\s?(s|sn)\b/.test(x.lineText)),

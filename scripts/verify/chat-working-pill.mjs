@@ -66,6 +66,20 @@ async function runTurn() {
   out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ANSWER-DONE' }] } });
   out({ type: 'result', subtype: 'success', is_error: false, result: 'DONE', num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 10, output_tokens: 10 }, session_id: 'verify-session' });
 }
+// The orb's other pills (task: yükleniyor animasyonu orb, AC1): a reply that opens a dream-view or
+// a dream-html fence and holds it open, so 'Building a view…' or the HTML placeholder stays up.
+async function runPending(fence) {
+  out({ type: 'system', subtype: 'init', session_id: 'verify-session', model: 'claude-opus-5', cwd: process.cwd(), permissionMode: 'bypassPermissions', slash_commands: [] });
+  out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } });
+  const delta = (text) => out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } } });
+  delta('Drawing it now.\\n\\n');
+  await sleep(300);
+  delta(fence === 'html' ? '\`\`\`dream-html\\n<section><h2>Spend by week</h2>' : '\`\`\`dream-view\\n{"type":"pin"');
+  await sleep(15000);
+  out({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 } });
+  out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'PENDING-DONE' }] } });
+  out({ type: 'result', subtype: 'success', is_error: false, result: 'PENDING-DONE', num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 10, output_tokens: 10 }, session_id: 'verify-session' });
+}
 process.stdin.on('data', (c) => {
   buf += c.toString('utf-8');
   let nl;
@@ -73,7 +87,13 @@ process.stdin.on('data', (c) => {
     const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
     let o; try { o = JSON.parse(line); } catch { continue; }
     if (o.type === 'control_request') { out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id, response: {} } }); continue; }
-    if (o.type === 'user' && !started) { started = true; runTurn(); }
+    if (o.type === 'user' && !started) {
+      started = true;
+      const said = JSON.stringify(o.message ?? '');
+      if (said.includes('PENDVIEW')) runPending('view');
+      else if (said.includes('PENDHTML')) runPending('html');
+      else runTurn();
+    }
   }
 });
 process.stdin.on('end', () => process.exit(0));
@@ -256,9 +276,18 @@ const report = {
  * in the expanded notch (580x560, `?assistant=1`: the same ChatPane on notch black in BOTH
  * themes, so the dark ink even with a light app). Screenshot to VERIFY_SHOTS; the pill may grow
  * by at most 4 px for the orb (measured against the same pill with the orb taken out).
+ * `pending` ('view' | 'html'): instead of the Working pill, the reply holds a dream-view fence
+ * open ('Building a view…', ChatViews PendingViewPill) or a dream-html one (HtmlView HtmlPending's
+ * head line), measured and shot the same way on that pill.
  */
-async function shotPill(chromium, base, report, { theme, width, height, notch = false }) {
-  const tag = notch ? `notch-${theme}` : `${theme}-${width}`;
+const PILLS = {
+  working: { say: 'GO', sel: '.chat-working', name: 'the working pill' },
+  view: { say: 'PENDVIEW', sel: '.chat-view-pending', name: "the 'Building a view…' pill" },
+  html: { say: 'PENDHTML', sel: '.chat-htmlpending-head', name: 'the HTML placeholder line' },
+};
+async function shotPill(chromium, base, report, { theme, width, height, notch = false, pending = null }) {
+  const P = PILLS[pending ?? 'working'];
+  const tag = `${pending ? `${pending}-` : ''}${notch ? `notch-${theme}` : `${theme}-${width}`}`;
   const ok = (label, cond, detail) => report.check(tag, `${tag}: ${label}`, cond, detail);
   const browser = await chromium.launch();
   try {
@@ -298,12 +327,12 @@ async function shotPill(chromium, base, report, { theme, width, height, notch = 
     ok('a chat composer is up', await until(async () => (await vis('.chat-cmp-input').count()) > 0));
     if (!notch) { await page.setViewportSize({ width, height }); await page.waitForTimeout(800); }
     await vis('.chat-cmp-input').first().click();
-    await vis('.chat-cmp-input').first().fill('GO');
+    await vis('.chat-cmp-input').first().fill(P.say);
     await page.keyboard.press('Enter');
-    ok('the working pill shows the searching orb', await until(async () => (await page.locator('.chat-working .dc-orb-strip--searching:visible').count()) > 0, 20000));
+    ok(`${P.name} shows the searching orb`, await until(async () => (await page.locator(`${P.sel} .dc-orb-strip--searching:visible`).count()) > 0, 20000));
     await page.waitForTimeout(1500);
-    const m = await page.evaluate(() => {
-      const pill = [...document.querySelectorAll('.chat-working')].find((e) => e.getBoundingClientRect().height > 0);
+    const m = await page.evaluate((sel) => {
+      const pill = [...document.querySelectorAll(sel)].find((e) => e.getBoundingClientRect().height > 0);
       const orb = pill?.querySelector('.dc-orb');
       const strip = pill?.querySelector('.dc-orb-strip');
       if (!pill || !orb || !strip) return null;
@@ -312,14 +341,20 @@ async function shotPill(chromium, base, report, { theme, width, height, notch = 
       const bare = pill.getBoundingClientRect().height;
       orb.style.display = '';
       const bg = getComputedStyle(strip).backgroundImage;
-      return { h, bare, ink: /-dark[.-]/.test(bg) ? 'dark' : /-light[.-]/.test(bg) ? 'light' : bg, theme: document.documentElement.getAttribute('data-theme'), label: pill.textContent };
-    });
-    ok('the pill grows by at most 4 px for the orb', m && m.h - m.bare <= 4, JSON.stringify(m));
+      // The orb sits in the row: its middle on the text's middle (within 2 px).
+      const o = orb.getBoundingClientRect();
+      const text = [...pill.querySelectorAll('span, b, strong')].find((e) => !e.closest('.dc-orb') && e.textContent.trim() && e.getBoundingClientRect().height > 0);
+      const tr = text?.getBoundingClientRect();
+      return { h, bare, ink: /-dark[.-]/.test(bg) ? 'dark' : /-light[.-]/.test(bg) ? 'light' : bg, theme: document.documentElement.getAttribute('data-theme'), label: pill.textContent.slice(0, 60),
+        orbMid: Math.round(o.top + o.height / 2), textMid: tr ? Math.round(tr.top + tr.height / 2) : null };
+    }, P.sel);
+    ok(`${P.name} grows by at most 4 px for the orb`, m && m.h - m.bare <= 4, JSON.stringify(m));
+    ok(`${P.name}: the orb sits on the text's middle line (within 2 px)`, m && m.textMid !== null && Math.abs(m.orbMid - m.textMid) <= 2, JSON.stringify(m));
     ok(`the orb uses the ${notch || theme === 'dark' ? 'dark' : 'light'} ink`, m && m.ink === (notch || theme === 'dark' ? 'dark' : 'light'), JSON.stringify(m));
     const shot = process.env.VERIFY_SHOTS;
     if (shot) {
       await page.screenshot({ path: `${shot}/orb-pill-${tag}.png` });
-      await page.locator('.chat-working:visible').first().screenshot({ path: `${shot}/orb-pill-${tag}-zoom.png` }).catch(() => {});
+      await page.locator(`${P.sel}:visible`).first().screenshot({ path: `${shot}/orb-pill-${tag}-zoom.png` }).catch(() => {});
     }
     ok('no console errors', errors.length === 0, errors.slice(0, 5).join('\n'));
   } finally {
@@ -354,6 +389,9 @@ if (ONLY !== 'pill') {
   for (const theme of ['light', 'dark']) {
     for (const [width, height] of [[1440, 900], [390, 844]]) await pass((base) => shotPill(chromium, base, report, { theme, width, height }));
     await pass((base) => shotPill(chromium, base, report, { theme, notch: true }));
+    for (const pending of ['view', 'html']) {
+      for (const [width, height] of [[1440, 900], [390, 844]]) await pass((base) => shotPill(chromium, base, report, { theme, width, height, pending }));
+    }
   }
 }
 
