@@ -7,7 +7,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
-  KILL_GRACE_MS, PANEL_IDLE_MS, SUPER_BUSY_MS, cdpOf, checkInput, closePanelBrowser, handleLazyHit, idleDue, mintPanelToken,
+  KILL_GRACE_MS, OPENED_MS, PANEL_IDLE_MS, SUPER_BUSY_MS, cdpOf, checkInput, closePanelBrowser, handleLazyHit, idleDue, mintPanelToken,
   openPanelBrowser, panelBrowserOp, panelChromeArgv, panelHref, panelState, resetPanelForTests,
   noteSuperBrowserCall, noteSuperTurnEnd, openAgentTab, setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
 } from '../../src/server/panel-browser.js';
@@ -511,6 +511,49 @@ describe('tabs, fluid mode and agent-opened addresses (owner 2026-11-27)', () =>
     expect(tabsNow()).toHaveLength(2);
     expect(shownNow()).toBe('T1');
     expect((await openAgentTab(ROOT, 'file:///etc/passwd')).ok).toBe(false);
+  });
+
+  it('an agent\'s `opened` is an event: a window subscribing later never acts on it, and a close clears it', async () => {
+    const now = { t: 7_500_000 };
+    tabStandIns(now);
+    expect(await openAgentTab(ROOT, 'https://funnel.example.com/a')).toEqual({ ok: true });
+    const fresh: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => fresh.push(f));
+    expect(fresh.at(-1)).toMatchObject({ opened: { show: true } });
+    now.t += OPENED_MS;
+    const late: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => late.push(f));
+    expect(late.at(-1)).toBeDefined();
+    expect(late.at(-1)).not.toHaveProperty('opened');
+    expect(await openAgentTab(ROOT, 'https://funnel.example.com/b')).toEqual({ ok: true });
+    closePanelBrowser(ROOT, 'test');
+    const afterClose: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => afterClose.push(f));
+    expect(afterClose.at(-1)).not.toHaveProperty('opened');
+  });
+
+  it('two agent addresses at once each get their own tab', async () => {
+    const now = { t: 7_600_000 };
+    const { tabsNow } = tabStandIns(now);
+    const [a, b] = await Promise.all([openAgentTab(ROOT, 'https://a.example.com/'), openAgentTab(ROOT, 'https://b.example.com/')]);
+    expect([a, b]).toEqual([{ ok: true }, { ok: true }]);
+    expect(tabsNow().map((t) => t.url)).toEqual(['https://a.example.com/', 'https://b.example.com/']);
+  });
+
+  it('an agent\'s address cancels the owner\'s close still waiting for the Super', async () => {
+    const now = { t: 7_700_000 };
+    tabStandIns(now);
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    noteSuperBrowserCall(ROOT, 'browser_navigate');
+    vi.useFakeTimers();
+    try {
+      await panelBrowserOp(ROOT, { op: 'close' });
+      expect(await openAgentTab(ROOT, 'https://funnel.example.com/a')).toEqual({ ok: true });
+      noteSuperTurnEnd(ROOT);
+      now.t += SUPER_BUSY_MS * 3;
+      vi.advanceTimersByTime(30_000);
+      expect(panelState(ROOT)).toBe('live');
+    } finally { vi.useRealTimers(); }
   });
 
   it('an agent\'s address with no Chrome on this Mac is refused, so the caller opens a card instead', async () => {

@@ -58,6 +58,9 @@ export const SUPER_BUSY_MS = 60_000;
 export const KILL_GRACE_MS = 3000;
 const START_TIMEOUT_MS = 15_000;
 const ACTING_MS = 4000;
+/** How long an agent's `opened` rides the state: an event for the windows watching then, never
+ *  state a window that subscribes later (a reload, a second window) acts on again. */
+export const OPENED_MS = 4000;
 const MAX_EVENTS = 64;
 const MAX_TEXT = 4096;
 const MAX_KEY = 32;
@@ -335,6 +338,7 @@ export function cdpOf(e: PanelInput, vp: { width: number; height: number } | nul
 function stateFrame(i: Inst): PanelStateFrame {
   const page = i.mirror?.shownPage() ?? null;
   const acting = i.acting && deps.now() - i.acting.at < ACTING_MS ? i.acting : null;
+  const opened = i.opened && deps.now() - i.opened.at < OPENED_MS ? i.opened : null;
   return {
     subtype: 'browser_state', source: 'panel', state: i.state,
     ...(i.reason ? { reason: i.reason } : {}),
@@ -342,7 +346,7 @@ function stateFrame(i: Inst): PanelStateFrame {
     ...(acting ? { superActing: acting } : {}),
     ...(i.mirror && i.state === 'live' ? { tabs: i.mirror.tabs().map((t) => ({ id: t.id, url: t.url.slice(0, MAX_HREF), title: t.title.slice(0, 200) })), tab: i.mirror.shownTab() ?? undefined } : {}),
     fluid: i.fluid,
-    ...(i.opened ? { opened: i.opened } : {}),
+    ...(opened ? { opened } : {}),
   };
 }
 
@@ -531,6 +535,7 @@ export function closePanelBrowser(root: string, _why: string): void {
   const i = insts.get(keyOf(root));
   if (!i) return;
   dropCloseWanted(i);
+  i.opened = null;
   i.epoch += 1;
   const had = i.state !== 'idle' && i.state !== 'closed';
   stopProcess(i);
@@ -678,9 +683,24 @@ export async function tabPanel(root: string, b: Record<string, unknown>): Promis
  * address is shown instead of a twin. False (with the reason) when the browser cannot open it,
  * so the caller can fall back to a card.
  */
-export async function openAgentTab(root: string, url: string, how: { show: boolean } = { show: true }): Promise<{ ok: true } | { ok: false; reason: string }> {
+export function openAgentTab(root: string, url: string, how: { show: boolean } = { show: true }): Promise<{ ok: true } | { ok: false; reason: string }> {
+  // One at a time per project: two at once (an `open web` and a child's pin) would both find the
+  // one blank tab and the second address would replace the first.
+  const key = keyOf(root);
+  const run = (agentTabQueue.get(key) ?? Promise.resolve()).then(() => openAgentTabNow(root, url, how));
+  agentTabQueue.set(key, run.then(() => undefined, () => undefined));
+  return run;
+}
+
+const agentTabQueue = new Map<string, Promise<void>>();
+
+async function openAgentTabNow(root: string, url: string, how: { show: boolean }): Promise<{ ok: true } | { ok: false; reason: string }> {
   const h = panelHref(url);
   if (!h.ok) return h;
+  // A new address for him outweighs a close still waiting for the Super's turn to end (the same
+  // as his own navigate): the tab he is told about must not vanish when the Super goes quiet.
+  const pending = insts.get(keyOf(root));
+  if (pending) dropCloseWanted(pending);
   const opened = await openPanelBrowser(root);
   if (!opened.ok) return opened;
   const i = inst(root);
