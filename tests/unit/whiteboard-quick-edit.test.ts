@@ -224,6 +224,14 @@ describe('quick edit: apply (C3)', () => {
     const els2 = [rect('A', 0, 0), rect('B', 200, 0)];
     const o2 = applyQuickEdit({ elements: els2 }, ans, { scope: [], identities: {}, area: null, built: await buildAdds(ans), seen: new Set(['A', 'B']) });
     expect(els2.find((e) => e.id === o2.added[0])!.x).toBeLessThan(300);
+    // The other landing order (review r2): an AREA request lands second, its drawing fits the area,
+    // but a parallel no-area job drew there meanwhile: it moves too, level with the area.
+    const area = { x: 200, y: 0, w: 120, h: 120 };
+    const els3 = [rect('A', 0, 0), rect('B', 210, 10)];
+    const o3 = applyQuickEdit({ elements: els3 }, ans, { scope: [], identities: {}, area, built: await buildAdds(ans), seen: new Set(['A']) });
+    const m3 = els3.find((e) => e.id === o3.added[0])!;
+    expect(m3.x).toBeGreaterThanOrEqual(310);
+    expect(m3.y).toBe(0);
   });
 
   it('fitInto never scales text below the kit minimum: a small area is outgrown and it says so', () => {

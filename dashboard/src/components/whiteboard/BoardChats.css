@@ -220,7 +220,7 @@
   width: 12px;
   height: 12px;
   border-radius: var(--radius-full);
-  border: 2px solid rgba(157, 140, 255, 0.3);
+  border: 2px solid color-mix(in srgb, var(--wbc-island-accent) 30%, transparent);
   border-top-color: var(--wbc-island-accent);
   animation: var(--dc-motion-status-name, wbc-spin) 0.9s linear infinite;
   animation-play-state: var(--dc-motion-play, running);

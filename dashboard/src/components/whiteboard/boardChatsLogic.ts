@@ -570,6 +570,9 @@ export interface HeldItem extends HeldLink {
   scope: QuickScope | null;
   atts: Attachment[];
   box: Region | null;
+  /** The canvas selection when the owner pressed send (a key): its landing selects its drawing
+   *  only while the selection is still this one (review r2: a queued job starts much later). */
+  selKey?: string;
 }
 
 /** The card an item belongs to (an Ask Super's by its turn). */

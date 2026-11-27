@@ -884,6 +884,21 @@ export function applyQuickEdit(board: { elements: WhiteboardElement[] }, answer:
   const added: WhiteboardElement[] = [];
   let grew = false;
   const adds = answer.add ?? [];
+  // Quick jobs run side by side (owner 27 Nov): each model placed against the board IT read. A
+  // group that lands on something drawn since that read (another job's drawing, in either landing
+  // order, in an area or not) goes right of everything, level with the area when there is one.
+  // Elements the model was shown are never avoided (it may draw on them on purpose).
+  const clearOfFresh = (placed: WhiteboardElement[]) => {
+    if (!ctx.seen || !placed.length) return;
+    const mine = unionBBox(placed.map(elementBBox))!;
+    const meets = (b: { x: number; y: number; w: number; h: number }) => mine.x < b.x + b.w && b.x < mine.x + mine.w && mine.y < b.y + b.h && b.y < mine.y + mine.h;
+    if (!elements.some((e) => !e.isDeleted && !ctx.seen!.has(e.id) && meets(elementBBox(e)))) return;
+    const all = unionBBox([...elements, ...added].filter((e) => !e.isDeleted).map(elementBBox));
+    if (!all) return;
+    const dx = all.x + all.w + 40 - mine.x;
+    const dy = ctx.area ? ctx.area.y - mine.y : 0;
+    for (const el of placed) { el.x = num(el.x) + dx; el.y = num(el.y) + dy; }
+  };
   if (adds.length && (!ctx.built || ctx.built.length !== adds.length)) throw new QuickEditRefusal('refused', 'a quick edit\'s drawings are built before the apply');
   adds.forEach((a, i) => {
     const { elements: placed } = prepareImport(structuredClone(ctx.built![i]) as WhiteboardElement[], [...elements, ...added], { at: { x: a.at[0], y: a.at[1] }, now });
@@ -900,18 +915,8 @@ export function applyQuickEdit(board: { elements: WhiteboardElement[] }, answer:
         const dy = ctx.area.y - mine.y;
         for (const el of placed) { el.x = num(el.x) + dx; el.y = num(el.y) + dy; }
       }
-    } else if (ctx.seen && placed.length) {
-      // The model placed it against the board it read. Something drawn since (a parallel job's
-      // add) may sit there now: then it goes right of everything, level with where it was put.
-      const mine = unionBBox(placed.map(elementBBox))!;
-      const meets = (b: { x: number; y: number; w: number; h: number }) => mine.x < b.x + b.w && b.x < mine.x + mine.w && mine.y < b.y + b.h && b.y < mine.y + mine.h;
-      const fresh = elements.filter((e) => !e.isDeleted && !ctx.seen!.has(e.id)).map(elementBBox);
-      const all = unionBBox([...elements, ...added].filter((e) => !e.isDeleted).map(elementBBox));
-      if (all && fresh.some(meets)) {
-        const dx = all.x + all.w + 40 - mine.x;
-        for (const el of placed) el.x = num(el.x) + dx;
-      }
     }
+    clearOfFresh(placed);
     added.push(...placed);
   });
   // ── widgets: what prepareQuickWidgets resolved, placed in the area / beside the selection ──
@@ -924,6 +929,7 @@ export function applyQuickEdit(board: { elements: WhiteboardElement[] }, answer:
     const focus = unionBBox(focusIds.map((id) => elementBBox(elements[index.get(id)!])));
     const placed = placeQuickWidgets([...(asked.length ? ctx.widgets! : []), ...(pics.length ? ctx.pictures! : [])], [...elements, ...added], { area: ctx.area, focus }, now);
     if (placed.grew) grew = true;
+    clearOfFresh(placed.elements);
     added.push(...placed.elements);
   }
   if (added.length > QUICK_BUILT_MAX) throw new QuickEditRefusal('too_big', `a quick edit draws at most ${QUICK_BUILT_MAX} elements`);

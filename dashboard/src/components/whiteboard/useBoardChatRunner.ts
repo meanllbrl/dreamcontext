@@ -100,7 +100,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     const ids = canvasRef.current?.excalidraw.getAppState().selectedElementIds ?? {};
     return Object.keys(ids).filter((k) => ids[k]).sort().join(',');
   };
-  const land = (view: QuickJobView | null, before: Set<string> | null, selAtSend: string | null) => {
+  const land = (view: QuickJobView | null, before: Set<string> | null, selAtSend: string | null, area: Region | null) => {
     const api = canvasRef.current;
     const written = view?.elements ?? [];
     if (!view || view.state !== 'done' || written.length === 0 || !api) return;
@@ -110,6 +110,8 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       const added = addedIds(written, before);
       if (added.length) api.selectIds(added);
     }
+    // Its area is done with; one the owner drew since stays. A failed or stopped job keeps it for a retry.
+    if (area) h$.current.clearRegion(area);
   };
   const attach = useCallback((api: WhiteboardCanvasApi | null) => {
     canvasRef.current = api;
@@ -120,7 +122,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       for (const turn of c.turns) {
         if (!isLive(turn.state) || counted.current.has(turn.id)) continue;
         counted.current.add(turn.id);
-        void settled(vault, turn.id).then((view) => land(view, null, null));
+        void settled(vault, turn.id).then((view) => land(view, null, null, null));
       }
     }
   }, [board, vault]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -229,7 +231,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       if (scope !== h.scope) storeMutate(vault, (cs) => settleTurn(cs, turnId, { scope }));
       const thread = card ? cardThread({ ...card, turns: card.turns.filter((x) => x.id !== turnId) }) : [];
       const before = canvasRef.current?.sceneIds() ?? null;
-      const selAtSend = selectionKey();
+      const selAtSend = h.selKey ?? null;
       const r = await startTurn(vault, board, turnId, {
         text: h.text, scope, area: areaOf(h.area), attachments: quickAttachmentPaths(h.atts), tool: h.model.tool, model: h.model.model,
         ...(thread.length ? { thread } : {}),
@@ -242,13 +244,11 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
         return;
       }
       begun = true;
-      // The job took its area: the board's area is free for the next request at once.
-      if (h.area) h$.current.clearRegion(h.area);
       quickBoxes.current.set(turnId, h.box);
       showQuickBox();
       let view: QuickJobView | null;
       try { view = await settled(vault, turnId); } finally { quickBoxes.current.delete(turnId); showQuickBox(); }
-      land(view, before, selAtSend);
+      land(view, before, selAtSend, h.area);
     } catch (err) {
       refuseTurn(vault, turnId);
       // Words come back only when nothing started: after the job took them, a resend would do it twice.
@@ -285,7 +285,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   /** A message from the box or a card: run now, or held (no canvas yet; a follow-up whose card
    *  still runs; a Super message while the Super's slot is taken). */
   const submit = (item: Omit<Held, 'id'>): boolean => {
-    const h: Held = { ...item, id: ++heldSeq.current };
+    const h: Held = { ...item, id: ++heldSeq.current, selKey: selectionKey() };
     // The owner's new message replaces the box's last note; a queued start never wipes one.
     setNote(null);
     const wait = !canvasRef.current || itemBlocked(h, cardsRef.current) || (h.mode === 'super' && !superFree());
