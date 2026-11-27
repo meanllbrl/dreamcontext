@@ -194,10 +194,14 @@ export const CARD_GAP_PX = 12;
 
 /** The open card's painted box: right of its spot, flipped left when it would leave the canvas,
  *  held inside it. Its size never changes with zoom (C4 criterion 4). */
-export function placeCard(spot: { x: number; y: number }, size: { width: number; height: number }, canvas: { width: number; height: number; top?: number }, inset = 12): { left: number; top: number } {
+export function placeCard(spot: { x: number; y: number }, size: { width: number; height: number }, canvas: { width: number; height: number; top?: number; left?: number }, inset = 12): { left: number; top: number } {
+  // The left wall: Excalidraw's properties panel while something is selected (it covered the card
+  // after an add, since the canvas selects what the add drew). Honoured only when the card fits
+  // right of it; on a narrow view the card keeps the whole width.
+  const wall = canvas.left && canvas.left + size.width <= canvas.width - inset ? canvas.left : inset;
   let left = spot.x + CARD_GAP_PX;
   if (left + size.width > canvas.width - inset) left = spot.x - CARD_GAP_PX - size.width;
-  left = Math.max(inset, Math.min(left, canvas.width - inset - size.width));
+  left = Math.max(wall, Math.min(left, canvas.width - inset - size.width));
   // Too tall for the room: the head (title, fold, tick) wins and stays under the top strip.
   const ceiling = Math.max(inset, canvas.top ?? 0);
   const top = Math.max(ceiling, Math.min(spot.y - CARD_GAP_PX, canvas.height - inset - size.height));

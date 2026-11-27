@@ -188,6 +188,9 @@ describe('where a card is painted (C4, criterion 4)', () => {
     // Right of its spot; flipped left at the right edge.
     expect(placeCard({ x: 200, y: 300 }, size, canvas).left).toBe(212);
     expect(placeCard({ x: 1000, y: 300 }, size, canvas).left).toBe(1000 - 12 - 360);
+    // The properties panel's wall: the card goes right of it when it fits there, else ignores it.
+    expect(placeCard({ x: 100, y: 300 }, size, { ...canvas, left: 220 }).left).toBe(220);
+    expect(placeCard({ x: 100, y: 300 }, size, { width: 390, height: 800, left: 220 }).left).toBe(12);
   });
 });
 

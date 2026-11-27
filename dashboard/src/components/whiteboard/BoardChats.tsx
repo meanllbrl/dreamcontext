@@ -21,6 +21,8 @@ const PILL_W = 220;
 const BOX_GAP = 8;
 /** The bars drawn over the canvas top: Excalidraw's toolbar and the board's title row. */
 const TOP_STRIP = '.wbp-canvas .App-menu_top, .wbp-canvas .App-top-bar, [data-testid="wb-top-name"], [data-testid="wb-top-right"]';
+/** Excalidraw's properties panel, on the canvas's left while something is selected. */
+const LEFT_WALL = '.wbp-canvas .App-menu__left';
 
 export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: {
   runner: BoardChatRunner;
@@ -48,7 +50,7 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   const barRef = useRef<HTMLDivElement | null>(null);
   const badRef = useRef<HTMLDivElement | null>(null);
   const fieldBox = useFieldBox(bus);
-  const [strip, setStrip] = useState<{ floor: number; barLift: number; ceiling: number }>({ floor: size.height, barLift: 0, ceiling: 0 });
+  const [strip, setStrip] = useState<{ floor: number; barLift: number; ceiling: number; wall: number }>({ floor: size.height, barLift: 0, ceiling: 0, wall: 0 });
   const liftRef = useRef(0);
   liftRef.current = strip.barLift;
   const fieldRef = useRef(fieldBox);
@@ -78,7 +80,10 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
       return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
     });
     const ceiling = Math.min(topStrip({ layer: { top: layer.top, height: layer.height }, bars: topBars, gap: BOX_GAP }), Math.max(0, next.floor - PILL_H));
-    setStrip((cur) => (cur.floor === next.floor && cur.barLift === next.barLift && cur.ceiling === ceiling ? cur : { ...next, ceiling }));
+    // The left wall, in the same pass: the properties panel's right edge, when it is drawn.
+    const panel = document.querySelector(LEFT_WALL)?.getBoundingClientRect() ?? null;
+    const wall = panel && panel.width > 0 && panel.height > 0 ? Math.max(0, Math.round(panel.right - layer.left + BOX_GAP)) : 0;
+    setStrip((cur) => (cur.floor === next.floor && cur.barLift === next.barLift && cur.ceiling === ceiling && cur.wall === wall ? cur : { ...next, ceiling, wall }));
   }, []);
   useLayoutEffect(measure);
   useEffect(() => {
@@ -89,7 +94,7 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   const floor = strip.floor;
   const barLift = strip.barLift;
   const ceiling = strip.ceiling;
-  const area = { width: size.width, height: floor, top: ceiling };
+  const area = { width: size.width, height: floor, top: ceiling, left: strip.wall };
 
   const spotOfCard = (c: BoardChat) => (c.anchor ? toScreen(c.anchor, view) : { x: size.width / 2, y: size.height / 3 });
   const pills = cards.filter((c) => !c.open).map((c) => { const p = spotOfCard(c); return { id: c.id, left: p.x + 8, top: p.y - PILL_H / 2, width: PILL_W }; });
@@ -147,7 +152,7 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn, onBox }: {
   onBox: Dispatch<SetStateAction<StripRect | null>>;
   card: BoardChat;
   spot: { x: number; y: number };
-  size: { width: number; height: number; top: number };
+  size: { width: number; height: number; top: number; left: number };
   now: number;
   runner: BoardChatRunner;
   vault: string;
