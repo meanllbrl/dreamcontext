@@ -39,7 +39,16 @@ vi.mock('../../dashboard/src/hooks/useAutomations.js', () => ({
 }));
 vi.mock('../../dashboard/src/components/agents/AgentAvatar.js', () => ({ AgentAvatar: () => null }));
 // The question card's survey and the phone's permission card are not what is pinned here.
-vi.mock('../../dashboard/src/components/sleepy/chat/SurveyCard.js', () => ({ SurveyCard: () => null, SurveyReceipt: () => null }));
+// The mock draws only who the card is told asks (`asker`), so the member card's hand-off is pinned.
+vi.mock('../../dashboard/src/components/sleepy/chat/SurveyCard.js', async () => {
+  const { createElement: h } = await import('react');
+  return {
+    SurveyCard: ({ asker }: { asker?: { name: string; slug?: string; onOpen?: () => void } }) => (asker
+      ? h('span', { 'data-testid': 'survey-asker', 'data-name': asker.name, 'data-slug': asker.slug ?? '', 'data-open': typeof asker.onOpen === 'function' ? 'yes' : 'no' })
+      : null),
+    SurveyReceipt: () => null,
+  };
+});
 vi.mock('../../dashboard/src/components/sleepy/super/SuperPermissionCard.js', () => ({ RemotePermission: () => null }));
 
 const { JobBar } = await import('../../dashboard/src/components/sleepy/super/JobBar.js');
@@ -229,10 +238,16 @@ describe("the Super chat's member card (B1, B2)", () => {
 
   it("the member's own question is the chat's own question card, who asks and Open on one line", () => {
     const html = tail(mirror({ id: 'q-m4', member: 'otobot', of: 'ask', ownerText: 'Which list?', ask: { questions: [{ question: 'Which list?', options: [{ label: 'Growth', description: 'the growth list' }, { label: 'Sales' }] }] } }));
-    expect(has(html, 'super-member-open')).toBe(true);
-    // The card itself is SurveyCard (mocked here): the head is the only thing this card draws.
-    expect(html).toContain('chat-memberask-head');
-    expect(readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/super/SuperQuestionCard.tsx', import.meta.url)), 'utf8')).toMatch(/<SurveyCard key=\{`\$\{item\.id\}:\$\{attempt\}`\} item=\{pending\} session=\{host\} draftKey/);
+    // The card itself is SurveyCard (mocked here): who asks (name, slug) and its Open are handed to
+    // the card's own head line (soru-karti C1), and the member card draws no head of its own.
+    expect(has(html, 'survey-asker')).toBe(true);
+    expect(html).toContain('data-name="Otobot"');
+    expect(html).toContain('data-slug="otobot"');
+    expect(html).toContain('data-open="yes"');
+    expect(html).not.toContain('chat-memberask-head');
+    expect(readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/super/SuperQuestionCard.tsx', import.meta.url)), 'utf8')).toMatch(/<SurveyCard key=\{`\$\{item\.id\}:\$\{attempt\}`\} item=\{pending\} session=\{host\} draftKey=\{surveyDraftKey\(MAIN_RECORD, item\.id\)\} asker=\{\{ name, slug, hasPhoto, onOpen: open \}\} \/>/);
+    // The real card draws that Open, under the id every surface finds it by.
+    expect(readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/chat/SurveyCard.tsx', import.meta.url)), 'utf8')).toMatch(/className="chat-surveycard-open" data-testid="super-member-open" disabled=\{!asker\.slug\} onClick=\{asker\.onOpen\}/);
     // No look-alike controls of its own.
     expect(has(html, 'super-member-option')).toBe(false);
     expect(has(html, 'super-member-reply')).toBe(false);
@@ -243,10 +258,10 @@ describe("the Super chat's member card (B1, B2)", () => {
       { question: 'Which list?', options: [{ label: 'Growth' }, { label: 'Sales' }, { label: 'Both' }, { label: 'None' }, { label: 'Later' }] },
       { question: 'Which channel?', multiSelect: true, options: [{ label: 'Mail' }, { label: 'SMS' }] },
     ] } }));
-    expect(multi).toContain('chat-memberask-head');
+    expect(has(multi, 'survey-asker')).toBe(true);
     // A child's question carries no card of its own on the mirror (only its words): Open, as before.
     const child = tail(mirror({ id: 'q-m8', member: 'otobot', of: 'question', ownerText: 'Ship it? (options: Yes | No)' }));
-    expect(child).not.toContain('chat-memberask-head');
+    expect(has(child, 'survey-asker')).toBe(false);
     expect(has(child, 'super-member-open')).toBe(true);
     expect(has(child, 'super-member-option')).toBe(false);
   });

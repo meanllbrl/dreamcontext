@@ -181,36 +181,6 @@
 .super-surface[data-page] .super-card-frame[data-where='present'] .super-card-lights { display: none; }
 .today-term-glyph { font: 600 10px var(--font-mono, ui-monospace, monospace); color: var(--color-text-tertiary); width: 16px; text-align: center; }
 
-/* The Super page's question: flat in the chat, never a boxed card (approved r4 frame
-   yon2-decision-1440-dark). Scoped to the page's own chat, so every other chat, the member stage
-   and the phone keep the card. */
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard {
-  max-width: none; padding: 0; gap: 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none;
-}
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-context {
-  display: flex; align-items: center; gap: var(--space-2); padding: 0; border: 0; border-radius: 0; background: transparent;
-  color: var(--color-text-tertiary); font-size: var(--font-size-sm); line-height: 20px;
-}
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-context::before {
-  content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--today-pink);
-}
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-context::after { content: var(--super-q-lead, ''); }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-context-label { display: none; }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-title { font-family: inherit; font-size: var(--font-size-lg, 18px); line-height: 24px; font-weight: var(--font-weight-semibold); }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-desc { font-size: var(--font-size-sm); line-height: 20px; margin: 0 0 var(--space-2); }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-options { gap: 0; }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt {
-  align-items: center; padding: var(--space-3); margin: 0 calc(-1 * var(--space-3)); border: 0; border-top: 1px solid var(--color-border);
-  border-radius: 0; background: transparent;
-}
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt:last-child { border-bottom: 1px solid var(--color-border); }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt:is(:hover, .on) { background: var(--color-bg-tertiary); border-radius: var(--radius-md); border-color: transparent; }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt:is(:hover, .on) + .chat-surveycard-opt { border-top-color: transparent; }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt.on { background: var(--color-accent-soft); }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt-mark { display: none; }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt-title { font-size: var(--font-size-sm); }
-.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt-desc { font-size: var(--font-size-sm); }
-
 /* Step n of m (frame d1): a thin green bar under the line, only when the job keeps a to-do list. */
 .today-stepbar { grid-column: 2 / 4; display: flex; align-items: center; gap: var(--space-2); margin-top: 4px; }
 .today-stepbar-track { flex: 0 0 64px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--today-run, var(--color-success)) 20%, transparent); overflow: hidden; }

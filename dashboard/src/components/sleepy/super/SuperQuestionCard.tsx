@@ -89,12 +89,10 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
   /** Bumped when a send to the super wrote nothing: a fresh card, answerable again. */
   const [attempt, setAttempt] = useState(0);
 
-  const { t } = useI18n();
   const own = childQuestionOf(item, child);
-  // The Super page draws the card flat (TodayColumn.css): its context line ends "· a decision from you".
-  const lead = { '--super-q-lead': JSON.stringify(`· ${t('super.today.decisionLead')}`) } as React.CSSProperties;
+  // The very card every chat draws, its look the same on every host (soru-karti D1).
   const wrap = (card: React.ReactNode) => (
-    <div data-testid="super-question-card" data-state="open" data-item={item.id} data-kind={item.kind} style={lead}>
+    <div data-testid="super-question-card" data-state="open" data-item={item.id} data-kind={item.kind}>
       {card}
     </div>
   );
@@ -272,13 +270,8 @@ export function MemberAskCard({ item, name, slug, hasPhoto, answer, open }: {
   };
   return (
     <div className="chat-memberask" data-testid="super-member-card" data-item={item.id} data-member={slug} data-of={item.of} data-row="question">
-      <div className="chat-memberask-head">
-        <AgentAvatar slug={slug} title={name} hasPhoto={hasPhoto} size={18} />
-        <span className="chat-memberask-name">{name}</span>
-        <span className="chat-memberask-says">{t('super.queue.memberAsks')}</span>
-        <button type="button" className="chat-memberask-open" data-testid="super-member-open" disabled={!slug} onClick={open}>{t('owner.answer.open')}</button>
-      </div>
-      <SurveyCard key={`${item.id}:${attempt}`} item={pending} session={host} draftKey={surveyDraftKey(MAIN_RECORD, item.id)} />
+      {/* Who asks (face, name) and its Open sit on the card's own head line (soru-karti C1). */}
+      <SurveyCard key={`${item.id}:${attempt}`} item={pending} session={host} draftKey={surveyDraftKey(MAIN_RECORD, item.id)} asker={{ name, slug, hasPhoto, onOpen: open }} />
       {answer.note && <p className="chat-agentthread-note" data-testid="super-member-note">{t(answer.note)}</p>}
     </div>
   );

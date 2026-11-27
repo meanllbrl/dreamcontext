@@ -258,7 +258,7 @@ async function main() {
     const titles = () => card.locator('.chat-surveycard-page').evaluateAll((ps) => ps.map((p) => ({
       q: p.querySelector('.chat-surveycard-title')?.textContent?.trim(),
       opts: [...p.querySelectorAll('.chat-surveycard-opt-title')].map((o) => o.textContent.trim()).filter((x) => x !== 'Other'),
-      multi: !!p.querySelector('.chat-surveycard-opt-mark.box'),
+      multi: !!p.querySelector('.chat-surveycard-key.multi'),
     })));
     let seen = [];
     ok('a question card on the phone with FOUR pages and all their options', await until(phone, async () => {
@@ -267,7 +267,7 @@ async function main() {
       return seen.length === 4 && seen.map((s) => s.opts.join('|')).join(' / ') === 'Grid|List / Red|Blue|Green / Yes|No / Me|The team';
     }, 20000), JSON.stringify(seen));
     ok('…the second question is multi-select (boxes), the others single', JSON.stringify(seen.map((s) => s.multi)) === '[false,true,false,false]', JSON.stringify(seen));
-    ok('…the Super\'s words lead as the context strip', /four choices for you/.test(await card.locator('.chat-surveycard-context').innerText().catch(() => '')));
+    ok('…the Super\'s words lead as the context strip', /four choices for you/.test(await card.locator('.chat-surveycard-about').innerText().catch(() => '')));
     const cardBox = await card.boundingBox();
     ok(`…it fits the phone's width (${Math.round(cardBox?.width ?? 0)} px <= 390, no sideways scroll)`, !!cardBox && cardBox.x >= 0 && cardBox.x + cardBox.width <= 391
       && !(await phone.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));

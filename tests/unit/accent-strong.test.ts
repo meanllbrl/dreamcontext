@@ -107,7 +107,6 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/layout/newshell/ChatDrawer.css::.ns-dr-handle:hover::after': 'resize handle line (non-text, 3:1 rule)',
   'components/layout/newshell/ChatDrawer.css::.ns-dr-guide': 'resize guide line (non-text, 3:1 rule)',
   'components/sleepy/chat/cards.css::.chat-surveycard-dot.done .chat-surveycard-dot-i': 'progress dot',
-  'components/sleepy/chat/cards.css::.chat-surveycard-opt.on .chat-surveycard-opt-mark': 'check mark',
   'components/settings/SettingRow.css::.setting-switch:checked': 'switch track',
   'components/layout/newshell/TeamList.css::.ns-team-switch[aria-checked="true"]': 'switch track (the Ekip list\'s on/off, plan-r10 1d)',
   'components/layout/newshell/TeamList.css::.ns-team-mrow.is-sel::before': 'selected-row marker bar (2px, no text)',
