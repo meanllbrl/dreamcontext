@@ -199,6 +199,22 @@ function boundsOf(el: DropElement): [number, number, number, number] | null {
   return Number.isFinite(x0) && Number.isFinite(y0) && Number.isFinite(x1) && Number.isFinite(y1) ? [x0, y0, x1, y1] : null;
 }
 
+/** Every selected unit's id, topmost first and NOT capped (a bound text is its container). The
+ *  board's composer chips the whole selection from this, while the wire keeps its own cap. */
+export function selectionUnitIds(elements: readonly DropElement[], selectedIds: Iterable<string>): string[] {
+  const live = elements.filter((el) => !el.isDeleted);
+  const byId = new Map(live.map((el) => [el.id, el]));
+  const order = new Map(live.map((el, i) => [el.id, i]));
+  const units = new Set<string>();
+  for (const id of selectedIds) {
+    const el = byId.get(id);
+    if (!el) continue;
+    const container = el.type === 'text' && el.containerId ? byId.get(el.containerId) : undefined;
+    units.add(container ? container.id : el.id);
+  }
+  return [...units].sort((a, b) => (order.get(b) ?? 0) - (order.get(a) ?? 0));
+}
+
 /**
  * The selection as the writing field sends it, or null when nothing live is selected. Units fold
  * like {@link dropUnits} (a bound text is its container), all are counted, the ids run topmost

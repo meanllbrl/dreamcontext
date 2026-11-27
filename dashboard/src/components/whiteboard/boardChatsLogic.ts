@@ -75,11 +75,11 @@ export function modelLabel(m: QuickModel): string {
 
 /** An ask as the owner reads it: each `[Board element … "Label"]` ref shown as `[Label]` (the
  *  stored ask stays raw, the server needs it). The box's queue row, the card and the pills share it. */
-export const askLabel = (text: string): string => text.replace(/\[Board element [^\]]*?: [^"\]]*"([^"]*)"\]\s*/g, '[$1] ').trim();
+export const askLabel = (text: string): string => text.replace(/\[Board elements? [^\]]*?: [^"\]]*"([^"]*)"\]\s*/g, '[$1] ').trim();
 
 /** A card's title: its first ask's first line, shortened. */
 export function cardTitle(ask: string): string {
-  const line = ask.replace(/\[Board element [^\]]*\]\s*/g, '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+  const line = ask.replace(/\[Board elements? [^\]]*\]\s*/g, '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
   return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1).trimEnd()}…` : line;
 }
 

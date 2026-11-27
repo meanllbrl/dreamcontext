@@ -7,7 +7,7 @@ import { splitAbout } from '../super/superHandover';
 import { useDismissOnOutside } from '../../../lib/useDismissOnOutside';
 import { formatFileSize } from '../../../lib/phoneAttach';
 import { cardGlyph } from '../../../lib/cardMention';
-import { isChatReply, isMediaRef, isTokenRef, parseRefTokens, refTokenId } from './composerRefs';
+import { boardGroupItems, isChatReply, isMediaRef, isTokenRef, parseRefTokens, refTokenId } from './composerRefs';
 import type { Attachment } from './composerScratch';
 import { rectOf, usePicturePeek } from './PicturePeek';
 
@@ -144,6 +144,9 @@ export function refsInOrder(draft: string, staged: readonly Attachment[]): Attac
 /** What a ref's popover shows: where it came from and its whole line or quote. */
 function refDetail(att: Attachment): { from: 'agenda' | 'super' | 'owner' | 'claude' | 'card'; text: string; reply: { ref: string; from: 'super' | 'owner' } | null } {
   if (isChatReply(att)) return { from: 'claude', text: (att.text ?? '').replace(/^> /, ''), reply: null };
+  // A board group chip: every element it carries, by its words, one per line.
+  const group = boardGroupItems(att.text ?? '');
+  if (group) return { from: 'agenda', text: [...new Set(group.map((x) => x.label))].join('\n'), reply: null };
   const about = splitAbout(att.text ?? '').about;
   if (about?.kind === 'reply') return { from: about.from, text: about.quote, reply: { ref: about.ref, from: about.from } };
   if (about?.kind === 'card') return { from: 'card', text: about.quote, reply: null };

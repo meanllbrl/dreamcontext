@@ -45,7 +45,7 @@ import { WIDGET_REGISTRY } from './widgets/registry';
 import { WidgetFrame, WidgetNotice } from './widgets/WidgetFrame';
 import { sameWidgetSlot, widgetSlotProps, type WidgetSlotProps } from './widgetSlot';
 import { installImageThemeShim } from '../../lib/excalidrawImageTheme';
-import { selectionRef, type DropElement, type SelectionRef } from './agentDrop';
+import { selectionRef, selectionUnitIds, type DropElement, type SelectionRef } from './agentDrop';
 import { sendIds } from './boardComposerLogic';
 import { RegionOutline, useRegionCapture } from './RegionOutline';
 import { quickEditScope, type QuickScope, type Region, type ScopeElement } from './quickEditLogic';
@@ -85,6 +85,8 @@ export interface WhiteboardCanvasApi {
   sendTargets: (chipped: readonly string[]) => { scope: QuickScope | null; sel: SelectionRef | null };
   /** Every element id the scene holds now, tombstones included. */
   sceneIds: () => Set<string>;
+  /** Every selected unit now, topmost first, uncapped (the composer chips all of them). */
+  selectedUnits: () => string[];
   /** Select exactly these ids (an added drawing becomes the selection, Decision 8). */
   selectIds: (ids: readonly string[]) => void;
   /** Put an empty note in the middle of the view (the empty board's "Add a note"). */
@@ -135,14 +137,20 @@ export interface WhiteboardCanvasProps {
 }
 
 /** One element chip's mark on the canvas: its frame and number in the chip's colour. */
-export interface ChipMark { id: string; slot: number; n: number }
+export interface ChipMark {
+  id: string;
+  slot: number;
+  n: number;
+  /** A group chip frames all its elements as one box under one number (`id` is its first). */
+  ids?: readonly string[];
+}
 type MarkBox = { id: string; slot: number; n: number; box: [number, number, number, number] };
 
 /** The scene box of each marked element (a shape with its bound text), skipping deleted ones. */
 function markBoxesOf(elements: readonly unknown[], marks: readonly ChipMark[]): MarkBox[] {
   const out: MarkBox[] = [];
   for (const m of marks) {
-    const ref = selectionRef(elements as readonly DropElement[], [m.id]);
+    const ref = selectionRef(elements as readonly DropElement[], m.ids ?? [m.id]);
     if (ref) out.push({ ...m, box: ref.box });
   }
   return out;
@@ -210,7 +218,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const marksRef = useRef(marks);
   marksRef.current = marks;
   const [markBoxes, setMarkBoxes] = useState<MarkBox[]>([]);
-  const marksKey = marks.map((m) => `${m.id}:${m.slot}:${m.n}`).join(',');
+  const marksKey = marks.map((m) => `${m.ids ? m.ids.join('+') : m.id}:${m.slot}:${m.n}`).join(',');
   useEffect(() => {
     const api = apiRef.current;
     const next = api && marksRef.current.length ? markBoxesOf(api.getSceneElements(), marksRef.current) : [];
@@ -379,6 +387,10 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           scope: quickEditScope(els as unknown as readonly ScopeElement[], ids),
           sel: ids.length ? selectionRef(els as unknown as readonly DropElement[], ids) : null,
         };
+      },
+      selectedUnits: () => {
+        const live = api.getAppState().selectedElementIds;
+        return selectionUnitIds(api.getSceneElementsIncludingDeleted() as unknown as readonly DropElement[], Object.keys(live).filter((id) => live[id]));
       },
       sceneIds: () => new Set(api.getSceneElementsIncludingDeleted().map((e) => e.id)),
       selectIds: (ids) => {
@@ -739,7 +751,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           </button>,
           toolbarSlot,
         )}
-        {view && markBoxes.map((m) => <ChipFrame key={m.id} mark={m} view={view} />)}
+        {view && markBoxes.map((m) => <ChipFrame key={`${m.id}:${m.n}`} mark={m} view={view} />)}
         <BoardComments slug={boardSlug} api={readyApi} wrapRef={wrapRef} toolSlot={commentSlot} phone={phone} ask={commentAsk} />
         {view && (quickBox || region) && (
           <RegionOutline

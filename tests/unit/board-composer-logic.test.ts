@@ -5,9 +5,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  chipFor, chipOrder, chippedIds, elementIdOf, elementRefText, newlySelected, sendIds, slotOf, type ChipElement,
+  chipFor, chipOrder, chippedIds, elementIdOf, elementIdsOf, foldInnerText, elementRefText, groupRefText, newlySelected, sendIds, slotOf, type ChipElement,
 } from '../../dashboard/src/components/whiteboard/boardComposerLogic.js';
-import { refKey, refToken } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
+import { boardGroupItems, refKey, refToken } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
 import type { Attachment } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 
 const box = (id: string, type: string, x: number, y: number, w: number, h: number, extra: Partial<ChipElement> = {}): ChipElement =>
@@ -95,5 +95,46 @@ describe('selection changes', () => {
     expect(newlySelected(['p1'], ['p2'])).toEqual(['p2']);
     // A click on empty canvas adds nothing (and removes nothing: there is no removal to return).
     expect(newlySelected(['p2'], [])).toEqual([]);
+  });
+});
+
+describe('one chip for several elements picked together', () => {
+  const chips = [
+    { id: 'a1', kind: 'Rectangle', label: 'ABD (Teksas)' },
+    { id: 'b2', kind: 'Text', label: 'Say "hi"; [x]' },
+    { id: 'c3', kind: 'Image', label: 'Image' },
+  ];
+  const text = groupRefText('t004', chips, '3 shapes');
+  it('carries every id with its words, and the count as its label', () => {
+    expect(text).toBe("[Board elements on t004: a1=ABD (Teksas); b2=Say 'hi', 'x'; c3=Image \"3 shapes\"]");
+  });
+  it('reads back as the same elements, in order, on its own board only', () => {
+    const att = { kind: 'about' as const, text };
+    expect(elementIdsOf(att, 't004')).toEqual(['a1', 'b2', 'c3']);
+    expect(elementIdsOf(att, 'other')).toEqual([]);
+    expect(boardGroupItems(text)?.map((x) => x.id)).toEqual(['a1', 'b2', 'c3']);
+    expect(elementIdsOf({ kind: 'about', text: elementRefText('t004', chips[0]) }, 't004')).toEqual(['a1']);
+  });
+  it('the same group twice is one target, a different group is another', () => {
+    expect(refKey({ text })).toBe(refKey({ text: groupRefText('t004', [...chips].reverse(), 'x') }));
+    expect(refKey({ text })).not.toBe(refKey({ text: groupRefText('t004', chips.slice(0, 2), '2') }));
+  });
+  it('is one chip in the order and the send scope carries all its ids', () => {
+    const att = { id: 'k1', kind: 'about', name: '3 shapes', text } as Attachment;
+    expect(chippedIds([att], 't004')).toEqual(['a1', 'b2', 'c3']);
+    expect(chipOrder('', [att], 't004').map((x) => x.ids)).toEqual([['a1', 'b2', 'c3']]);
+  });
+});
+
+describe('a drawn step is one shape, not a shape and its words', () => {
+  const els: ChipElement[] = [
+    box('r1', 'rectangle', 0, 0, 200, 80),
+    box('t1', 'text', 10, 10, 100, 20, { text: 'Step' }),
+    box('t2', 'text', 400, 10, 100, 20, { text: 'Lone note' }),
+    box('t3', 'text', 20, 20, 50, 10, { text: 'Bound', containerId: 'r1' }),
+  ];
+  it('drops a free text lying inside a picked shape; keeps a lone text and a bound one', () => {
+    expect(foldInnerText(['r1', 't1', 't2', 't3'], els)).toEqual(['r1', 't2', 't3']);
+    expect(foldInnerText(['t1', 't2'], els)).toEqual(['t1', 't2']);
   });
 });
