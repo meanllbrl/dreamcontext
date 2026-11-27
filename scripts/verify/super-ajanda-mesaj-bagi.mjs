@@ -10,7 +10,7 @@
  * Run: npm run build && node scripts/verify/super-ajanda-mesaj-bagi.mjs. Output: tmp/super-ajanda-mesaj-bagi/.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { openSuper } from './lib/shell-nav.mjs';
+import { AGENDA_ROOT, handOver, openAgendaSections, openSuper } from './lib/shell-nav.mjs';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -311,7 +311,8 @@ async function inOthersPile(page, groupId, ids) {
 }
 
 // ─── the flow ───────────────────────────────────────────────────────────────────────────
-const agendaCard = (page) => page.locator('[data-testid="super-container"][data-kind="agenda"]');
+// The agenda is the Super page's Today panel now (one size, no card on the stage); AGENDA_ROOT names both homes.
+const agendaCard = (page) => page.locator(AGENDA_ROOT);
 // The pad line itself (data-kind note), never the "Your message" row of the turn that noted it.
 const rowWith = (page, text) => agendaCard(page).locator('[data-testid="super-agenda-row"][data-kind="note"]').filter({ hasText: text }).first();
 const chip = (page) => centre(page).locator('[data-testid="super-thread-chip"]');
@@ -407,10 +408,9 @@ async function flow(pw, base) {
   const pad = (record().pad ?? []).find((p) => p.id === id);
   const arrived = frames().find((f) => (f.blocks[0] ?? '').includes(FIRST))?.t ?? 0;
   ok('its ref was stamped over 60 s after his message arrived (the field case)', (pad?.refs?.[0]?.at ?? 0) - arrived > 60_000, JSON.stringify({ arrived, refs: pad?.refs }));
-  if (!(record().containers ?? []).some((k) => k.kind === 'agenda')) await owner(page, { agenda: 'open' });
-  ok('the agenda is a card on the stage', await until(page, async () => (await agendaCard(page).count()) === 1, 15000));
+  ok('the agenda is on screen (the Today panel)', await until(page, async () => (await agendaCard(page).count()) >= 1, 15000));
   await settle(page);
-  if ((await agendaCard(page).getAttribute('data-size')) !== 'large') await setSize(page, 'large');
+  await openAgendaSections(page);
   ok('the line is on the agenda', await until(page, async () => (await rowWith(page, LINE).count()) === 1, 15000));
 
   await pressRow(page, LINE);
