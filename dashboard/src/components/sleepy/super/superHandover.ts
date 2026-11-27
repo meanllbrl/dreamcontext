@@ -116,6 +116,27 @@ export function endedChildIds(state: Pick<SuperState, 'children'> | null | undef
   return new Set(Object.entries(state.children).filter(([, c]) => c?.endedAt !== undefined).map(([k]) => k));
 }
 
+/**
+ * The children this window has no tab for at all (field 2026-11-26, Tilki: "bu izin promptu
+ * çıkıyor ama o sessiona tıklıyor gidiyorum ve orada yok hiçbir durum"). A child the SERVER
+ * started while no window was there (headless-child.ts) is in no window's roster, so its chat
+ * card drew the read-only transcript, its permission row had no Allow / Deny, and the request
+ * waited for ever. Not ended, not opened here in any form (a dormant or parked tab is resumed by
+ * its own path), and not a tool other than Claude (only a window starts one). Whether it really
+ * runs on the server is the caller's check (`live-chats`): a passive reattach of a conversation
+ * nothing runs would start it again. Pure.
+ */
+export function unopenedChildren(
+  children: SuperState['children'],
+  rosterClaudeIds: ReadonlySet<string>,
+  superSession: string | null = null,
+): string[] {
+  return Object.entries(children)
+    .filter(([sid, c]) => !!c && sid !== superSession && c.endedAt === undefined && !c.tool && !rosterClaudeIds.has(sid))
+    .map(([sid]) => sid)
+    .sort();
+}
+
 /** How long past the server's own delegate deadline a just-opened child stays marked before
  *  the record names it: the server records it at once when the window answers, so only a
  *  delegate the server gave up on ever runs this out. */
