@@ -548,7 +548,8 @@ async function flow(pw, base) {
     });
     ok('A: the preview spans the card (≥ 95 % of its width)', geo.solo && geo.block && geo.solo >= geo.block * 0.95, JSON.stringify(geo));
     ok('A: the list reads at card type (≤ 14 px)', geo.size === null || parseFloat(geo.size) <= 14, JSON.stringify(geo));
-    ok('A: both options and Other are plain rows', geo.rows === 3, JSON.stringify(geo));
+    // Other is a write-your-own field under the rows now, not a row of its own.
+    ok('A: both options are plain rows (Other is the field below them)', geo.rows === 2, JSON.stringify(geo));
   }
   await clickAnswer(page, 'Approve and send');
   ok('A: answered', await until(page, async () => !openAskItem(), 15000));

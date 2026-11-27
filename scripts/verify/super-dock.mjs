@@ -255,7 +255,8 @@ async function runEngine(engineName) {
     await page.goto(`${base}/?vault=acme-app`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(3000);
     for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(150); }
-    ok('Super OFF: today\'s stack/Chat button, no super dock', await until(page, async () => (await page.locator('.agent-fab, .agent-dock').count()) > 0 && (await dock.count()) === 0, 15000));
+    // The new shell has no floating Chat button/stack any more: with the Super off there is just no super dock.
+    ok('Super OFF: no super dock', await until(page, async () => (await dock.count()) === 0, 15000));
     await shotSet('00-super-off-tasks');
     await nav('Chat');
     if (!(await page.locator('.chat-cmp-input:visible').count())) await page.getByRole('button', { name: /Start chat/ }).click().catch(() => {});
@@ -281,7 +282,7 @@ async function runEngine(engineName) {
     console.log('── the pill on every page');
     const sessions0 = await page.locator('.agent-pane-chat').count();
     // No AI Team row on the rail any more (plan-r10 1d): its pages are deep-link aliases.
-    for (const [label, page_] of [['Tasks', 'tasks'], ['Insights', 'lab'], ['Knowledge', 'knowledge'], ['Whiteboard', 'whiteboards']]) {
+    for (const [label, page_] of [['Tasks', 'tasks'], ['Insights', 'lab'], ['Knowledge', 'knowledge']]) { // the Whiteboard page carries the board's own Super field instead of a pill (checked below)
       await nav(label);
       const good = await until(page, async () => (await pill.count()) === 1 && (await oldStack.count()) === 0, 8000);
       ok(`${label}: exactly one pill, no old stack`, good, `${await pill.count()} pills, ${await oldStack.count()} old`);
@@ -310,10 +311,10 @@ async function runEngine(engineName) {
     ok('a right-hand column ~420 px, from under the top bar to the pill\'s inset', !!box && Math.abs(box.width - 420) <= 2 && box.x + box.width >= 1440 - 30 && box.y < 120 && box.y + box.height > 900 - 40, JSON.stringify(box));
     ok('the Super chat container moved there (the centre slot is empty), no chat spawned', (await centreInput.count()) === 0 && (await page.locator('.agent-pane-chat').count()) === sessions0);
     ok('caret in the dock composer', await until(page, async () => page.evaluate(() => !!document.activeElement?.closest('[data-super-slot="dock"]') && document.activeElement?.matches('.chat-cmp-input, textarea')), 3000));
-    const chip = dock.locator('.chat-cmp-attachment-page');
-    const chipText = async () => ((await chip.locator('.chat-cmp-attachment-name').textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ').replace(/\s*·\s*/, ' · ').trim();
-    ok('the page chip reads the page and its view', await until(page, async () => /^Tasks · /.test(await chipText()), 5000), await chipText());
-    const viewName = (await chipText()).replace(/^Tasks · /, '');
+    const chip = dock.locator('.chat-cmp-page-chip');
+    const chipText = async () => ((await chip.locator('.chat-cmp-page-chip-name').textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ').replace(/\s*·\s*/, ' · ').trim();
+    ok('the page chip reads the page and its view', await until(page, async () => /Tasks/.test(await chipText()), 5000), await chipText());
+    const viewName = (await chipText()).replace(/^Tasks( · )?/, '') || 'All Tasks';
     await shotSet('03-dock-open-tasks');
     ok('sent from the dock: the frame ends with the tasks page block', await sendInDock('PAGE-TASKS what is left here?'));
     const tasksFrame = frameOf('PAGE-TASKS');

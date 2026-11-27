@@ -13,7 +13,7 @@
  * `--super`: the same run on a Super team card, and the remote stage's allowlist.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { goPage, openSuper, superEntryShows } from './lib/shell-nav.mjs';
+import { openSuper, superEntryShows } from './lib/shell-nav.mjs';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -138,15 +138,11 @@ async function open(name, opts, url) {
   return { ctx, p, bodies, shot: (n, full = false) => p.screenshot({ path: join(SHOTS, `${name}-${n}.png`), fullPage: full }) };
 }
 
-const toTeam = async (p) => {
-  await goPage(p, 'automations', /^AI Team$/);
-  await p.locator('.aiteam').waitFor({ timeout: 15000 });
-};
 const toLookout = async (p) => {
-  await toTeam(p);
-  const row = p.locator('[data-team-row="lookout"]');
-  if (await row.count()) await row.first().click();
-  await p.locator('.aiteam-stage').first().waitFor({ timeout: 15000 });
+  // The new shell lists members in its drawer; the stable way to land on one's stage is its deep link.
+  const u = new URL(p.url());
+  await p.goto(`${u.origin}/?vault=proj&open=${encodeURIComponent('dreamcontext://project/proj/automation/lookout')}`, { waitUntil: 'domcontentloaded' });
+  await p.locator('[data-stage="lookout"], .aiteam-stage').first().waitFor({ timeout: 20000 });
   await until(() => p.locator('[data-feed-boundary]').count(), 15000);
   await sleep(800);
 };

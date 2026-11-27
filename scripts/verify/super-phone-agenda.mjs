@@ -259,10 +259,11 @@ try {
     `n:${id('done', 'Sürüm notları yayında')}`,
   ];
   const rowKeys = () => sheet.evaluate((el) => [...el.querySelectorAll('[data-testid="super-agenda-row"]')].map((r) => r.getAttribute('data-row')));
-  const keys = await rowKeys();
+  // An owed-reply row (o:<id>, "Cevaplanmadı") may sit in Waiting: the Mac record's pad lines are what this compares.
+  const keys = (await rowKeys()).filter((k) => !/^o:/.test(k ?? ''));
   report.check('the sheet\'s rows are the Mac record\'s, in the stage\'s order (Waiting, Now, Done)', JSON.stringify(keys) === JSON.stringify(expected), `${JSON.stringify(keys)} vs ${JSON.stringify(expected)}`);
   const secs = await sheet.evaluate((el) => [...el.querySelectorAll('[data-testid^="super-agenda-section-"]')].map((s) => s.getAttribute('data-section')));
-  report.check('the same three sections as the desktop', JSON.stringify(secs) === '["waiting","now","done"]', JSON.stringify(secs));
+  report.check('the same three sections as the desktop', JSON.stringify(secs) === '["waiting","super","done"]', JSON.stringify(secs));
   const askText = await sheet.locator(`[data-row="q:${ask?.id}"]`).innerText().catch(() => '');
   report.check('the Super\'s own question reads its words under "Claude"', /Claude/.test(askText) && /bu akşam yayına/.test(askText), askText);
   report.check('every row\'s ↩ is a 44px touch target', await sheet.evaluate((el) => [...el.querySelectorAll('[data-testid="super-agenda-about"]')].every((b) => Math.round(b.getBoundingClientRect().height) >= 44)), JSON.stringify(await sheet.evaluate((el) => [...el.querySelectorAll('[data-testid="super-agenda-about"]')].map((b) => [b.getBoundingClientRect().height, b.getBoundingClientRect().width, getComputedStyle(b).height, b.closest('.phone-agenda-body') ? 1 : 0]))));
