@@ -296,7 +296,7 @@ async function main() {
   }
   const taken = swapShots();
   console.log(taken ? `\nscreenshots (${taken}): ${FINAL}` : `\nno screenshots taken; ${FINAL} left as it was`);
-  process.exit(summary() ? 0 : 1);
+  { const s = summary(); console.log(`\n${s}`); process.exit(/ 0 failed$/.test(s) ? 0 : 1); };
 }
 
 main();

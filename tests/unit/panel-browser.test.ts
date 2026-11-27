@@ -104,7 +104,12 @@ function standIns(now: { t: number }) {
     now: () => now.t,
     createMirror: (() => ({
       attachNow: async () => true,
-      command: async (method: string, params: unknown) => { commands.push({ method, params }); return {}; },
+      command: async (method: string, params: unknown) => {
+        commands.push({ method, params });
+        // A slow press, as a real page's focus change is: a batch behind it must wait.
+        if ((params as { type?: string } | null)?.type === 'mousePressed') await new Promise((r) => setTimeout(r, 20));
+        return {};
+      },
       shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
       setPaused: () => {},
       setFast: () => {},
@@ -168,6 +173,15 @@ describe('panelBrowserOp (C6)', () => {
     standIns({ t: 5 });
     const r = await panelBrowserOp(ROOT, { op: 'open' });
     expect(r).toMatchObject({ status: 200, body: { ok: true, state: 'live' } });
+  });
+  it('two input batches in flight reach Chrome in arrival order', async () => {
+    const { commands } = standIns({ t: 5 });
+    await openPanelBrowser(ROOT);
+    commands.length = 0;
+    const click = panelBrowserOp(ROOT, { op: 'input', events: [{ t: 'mouse', kind: 'down', x: 1, y: 1, button: 'left', clicks: 1, mods: 0 }, { t: 'mouse', kind: 'up', x: 1, y: 1, button: 'left', clicks: 1, mods: 0 }] });
+    const keys = panelBrowserOp(ROOT, { op: 'input', events: [{ t: 'text', text: 'm' }] });
+    await Promise.all([click, keys]);
+    expect(commands.map((c) => (c.params as { type?: string }).type ?? c.method)).toEqual(['mousePressed', 'mouseReleased', 'Input.insertText']);
   });
   it('input while Chrome is not live is dropped, not queued', async () => {
     const r = await panelBrowserOp(ROOT, { op: 'input', events: [{ t: 'text', text: 'x' }] });

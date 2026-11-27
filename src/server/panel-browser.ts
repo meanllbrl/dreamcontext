@@ -513,16 +513,26 @@ export async function navPanel(root: string, to: 'back' | 'forward' | 'reload'):
 }
 
 /** C5: forwarded 1:1; while Chrome is not live the batch is dropped, never queued. */
-export async function inputPanel(root: string, events: PanelInput[]): Promise<{ ok: boolean; state: PanelState }> {
+export function inputPanel(root: string, events: PanelInput[]): Promise<{ ok: boolean; state: PanelState }> {
   const i = insts.get(keyOf(root));
-  if (!i || i.state !== 'live' || !i.mirror) return { ok: false, state: i?.state ?? 'idle' };
+  if (!i || i.state !== 'live' || !i.mirror) return Promise.resolve({ ok: false, state: i?.state ?? 'idle' });
   i.lastUse = deps.now();
-  for (const e of events) {
-    const c = cdpOf(e, i.viewport);
-    await i.mirror.command(c.method, c.params);
-  }
-  return { ok: true, state: i.state };
+  // Batches reach Chrome in the order they arrived: two requests in flight never interleave
+  // (a click that focuses a field, then the keys typed into it).
+  const run = async (): Promise<{ ok: boolean; state: PanelState }> => {
+    const mirror = i.mirror;
+    if (i.state !== 'live' || !mirror) return { ok: false, state: i.state };
+    for (const e of events) {
+      const c = cdpOf(e, i.viewport);
+      await mirror.command(c.method, c.params);
+    }
+    return { ok: true, state: i.state };
+  };
+  const next = inputChain.get(i)?.then(run, run) ?? run();
+  inputChain.set(i, next);
+  return next;
 }
+const inputChain = new WeakMap<Inst, Promise<unknown>>();
 
 /** D10: the page's CSS viewport follows the tab body; kept for every later start. */
 export async function setPanelViewport(root: string, width: number, height: number): Promise<boolean> {

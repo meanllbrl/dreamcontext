@@ -89,6 +89,7 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const queue = useRef<PanelInputEvent[]>([]);
   const raf = useRef<number | null>(null);
+  const sending = useRef<Promise<unknown>>(Promise.resolve());
   const lastUrl = useRef<string>('');
 
   const live = state?.state === 'live';
@@ -135,7 +136,8 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
   const flush = useCallback(() => {
     raf.current = null;
     const batch = queue.current.splice(0, 64);
-    if (batch.length && call) void call({ op: 'input', events: batch });
+    // One batch at a time: the next leaves only once the last was answered, so order holds.
+    if (batch.length && call) sending.current = sending.current.then(() => call({ op: 'input', events: batch })).catch(() => null);
     if (queue.current.length) raf.current = requestAnimationFrame(flush);
   }, [call]);
   const push = useCallback((e: PanelInputEvent) => {

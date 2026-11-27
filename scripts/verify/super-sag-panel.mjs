@@ -274,8 +274,8 @@ async function main() {
     const tabName = () => page.locator('[data-testid="super-page-tab-browser"] .super-page-tab-name').innerText();
     ok('the tab is named by the page title', await until(page, async () => (await tabName()).includes('Deneme'), 20000), await tabName().catch(() => ''));
     await shot(page, '1440 dark: browser on a page');
-    const box = await picture.boundingBox();
-    await page.mouse.click(box.x + 80, box.y + 40);
+    const pbox = await picture.boundingBox();
+    await page.mouse.click(pbox.x + 80, pbox.y + 40);
     ok('a click on the picture follows the link', await until(page, async () => (await tabName()).includes('İkinci'), 20000), await tabName().catch(() => ''));
     await page.waitForTimeout(800);
     const box2 = await picture.boundingBox();
@@ -339,6 +339,6 @@ async function main() {
   } catch (e) { ok('ran to the end', false, e?.stack ?? e); }
   finally { srv?.kill(); try { rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* the server may still be writing */ } }
   console.log(`\nscreenshots: ${OUT}`);
-  process.exit(summary() ? 0 : 1);
+  { const s = summary(); console.log(`\n${s}`); process.exit(/ 0 failed$/.test(s) ? 0 : 1); };
 }
 main();
