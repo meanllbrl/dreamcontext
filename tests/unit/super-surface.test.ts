@@ -118,7 +118,8 @@ describe('hand over / take back (D5, D9, D17)', () => {
   it('homing is suspended while handed over: only the centre and the shown child are placed', () => {
     const place = surface.slice(surface.indexOf('const superShownSid = (() =>'), surface.indexOf('// Keep activePaneId pointing at a real pane'));
     // The shown child: the half card, else the first presented chat (plan-r8 F11).
-    expect(place).toMatch(/const cid = shownChild\(superState\);/);
+    // On the page, the child its job tab shows (owner 26 Nov).
+    expect(place).toMatch(/const cid = pageShown \? pageShown\.cid : shownChild\(superState\);/);
     expect(place).toMatch(/homedSessions\(\{ handedOver, superSid, shownSid: superShownSid/);
     expect(place).toMatch(/\} else place\(superSid, 'centre'\);/);
     expect(place).toMatch(/place\(superShownSid, 'shown'\)/);
@@ -387,7 +388,7 @@ describe('the window rules (D10, AC12)', () => {
     expect((frame.match(/data-super-slot="[a-z]+" \/>/g) ?? []).length).toBe(1);
     // …rendered only by the ONE card the surface names as the shown slot, and only when large.
     expect(frame).toMatch(/if \(c\.kind === 'chat' && p\.shownSlot\) \{/);
-    expect(src).toMatch(/shownSlot=\{shownCard\?\.id === c\.id\}/);
+    expect(src).toMatch(/shownSlot=\{shownCard\?\.id === c\.id \? \(jobTab \? 'page' : true\) : false\}/);
     expect(src).toMatch(/\['half', 'present', 'sheet'\]\.includes\(plan\.cards\[c\.id\]\?\.where \?\? ''\)/);
   });
 
@@ -469,8 +470,8 @@ describe('the window rules (D10, AC12)', () => {
     expect(stage).toMatch(/if \(drop && h === 'centre'\) actions\.onAskAbout\(id\);\n\s*else if/);
   });
 
-  it('a handed-over child\'s chat is read-only; the Super Agent\'s own has no mode menu', () => {
-    expect(surface).toMatch(/readOnly=\{marked\.has\(cs\.claudeId\)\}/);
+  it('a handed-over child\'s chat is read-only (but the one a page job tab shows); the Super Agent\'s own has no mode menu', () => {
+    expect(surface).toMatch(/readOnly=\{marked\.has\(cs\.claudeId\) && !\(pageShown\?\.write && pageShown\.cid === cs\.claudeId\)\}/);
     const pane = read(`${SLEEPY}/ChatPane.tsx`);
     expect(pane).toMatch(/\) : readOnly === 'silent' \? null : readOnly \? \(\s*<SuperReadOnlyLine finished={readOnly === 'finished'} \/>/);
     expect(pane).toMatch(/onModeChange=\{bare \|\| agentBound \|\| mode === 'super' \? undefined : onModeChange\}/);

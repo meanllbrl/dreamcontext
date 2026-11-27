@@ -66,7 +66,7 @@ export function PresentBar({ rect, at, count, pair, onStep, onPair, phone, name,
   const { t } = useI18n();
   const pos = pair && count >= 2 ? `${at + 1}–${Math.min(count, at + 2)} / ${count}` : `${at + 1} / ${count}`;
   return (
-    <div className="present-bar" data-testid="present-bar" data-phone={phone ? 'true' : undefined}
+    <div className="present-bar" data-testid="present-bar" data-page-side="bar" data-phone={phone ? 'true' : undefined}
       style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
       {phone && onClose && (
         <button type="button" className="present-bar-x" data-testid="present-close" aria-label={t('super.present.closeLabel')} title={t('super.present.closeLabel')} onClick={onClose}>
@@ -112,7 +112,7 @@ export function PresentThumbs({ rect, slides, shown, onPick, phone }: {
   }, [shownKey]);
   const at = slides.findIndex((s) => s.id === shown[0]);
   return (
-    <div className="present-thumbs" data-testid="present-thumbs" data-phone={phone ? 'true' : undefined}
+    <div className="present-thumbs" data-testid="present-thumbs" data-page-side="thumbs" data-phone={phone ? 'true' : undefined}
       style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
       {phone && (
         <div className="present-dots" aria-hidden>

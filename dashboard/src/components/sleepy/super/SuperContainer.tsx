@@ -187,8 +187,9 @@ export interface SuperContainerProps extends SuperCardActions {
   /** The hand-over has landed: a non-chat card may mount its view (SuperSurface). */
   viewReady: boolean;
   asksOwner: AsksOwner;
-  /** This card hosts the shown chat's slot (the half card, or the first presented chat). */
-  shownSlot: boolean;
+  /** This card hosts the shown chat's slot (the half card, or the first presented chat);
+   *  `page`: a job tab of the page, which names it already, so the slot is the whole card. */
+  shownSlot: boolean | 'page';
   /** A shown child with no live chat (finished, or a dormant tab after a relaunch): its saved
    *  transcript, read only, in the chat pane (AgentSurface's ChildTranscript). A render prop, so
    *  the stage never imports the chat pane itself. */
@@ -777,12 +778,12 @@ function LargeBody(p: BodyProps): ReactNode {
   const c = p.container;
   if (c.kind === 'chat' && p.shownSlot) {
     return (
-      <div className="super-card-large" data-testid="super-shown">
-        <div className="super-card-large-head">
+      <div className="super-card-large" data-testid="super-shown" data-page-tab={p.shownSlot === 'page' ? 'true' : undefined}>
+        {p.shownSlot !== 'page' && <div className="super-card-large-head">
           <span className="super-card-glyph" aria-hidden>{KIND_GLYPH.chat}</span>
           <span className="super-card-large-title">{p.title}</span>
           <span className="super-card-large-note">{t('super.focus.readOnly')}</span>
-        </div>
+        </div>}
         {/* A live child is homed into the slot by AgentSurface; one with no live chat (finished,
             or a dormant tab after a relaunch) has nothing to home, so its transcript is read here. */}
         {p.session || !p.childTranscript ? <div className="super-slot" data-super-slot="shown" /> : p.childTranscript(c.ref)}

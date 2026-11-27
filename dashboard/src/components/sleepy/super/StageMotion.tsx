@@ -2,6 +2,7 @@ import { Component, type ReactNode, type RefObject } from 'react';
 import { isLightMode } from '../../../lib/lightMode';
 import { planLayoutMotion, type Rect, type StageBox } from './handoverMotion';
 import { prefersReducedMotion, runLayoutMotion, type LayoutRun } from './motionRunner';
+import { runPageSlide, slides, type PageSlideRun } from './pageSlide';
 import type { StagePlan } from './superLayout';
 
 export const cssEsc = (v: string) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(v) : v.replace(/["\\]/g, ''));
@@ -20,7 +21,13 @@ interface StageMotionProps {
   children: ReactNode;
 }
 
-type Snapshot = { snap: true } | { snap: false; before: Map<string, StageBox> };
+type Snapshot = { snap: true } | { snap: false; before: Map<string, StageBox> } | { slide: { fromX: number } };
+
+/** The page's right panel, when this plan is the page (planPage) in its two-column form. */
+const pagePanelOf = (plan: StagePlan): { rect: Rect; switch: boolean } | null => {
+  const page = (plan as StagePlan & { page?: { rect: Rect; switch: boolean } }).page;
+  return page && !page.switch ? page : null;
+};
 
 const rectIn = (el: Element, origin: DOMRect): Rect => {
   const r = el.getBoundingClientRect();
@@ -54,6 +61,7 @@ export function samePlan(a: StagePlan, b: StagePlan): boolean {
  */
 export class StageMotion extends Component<StageMotionProps> {
   private run: LayoutRun | null = null;
+  private slide: PageSlideRun | null = null;
 
   getSnapshotBeforeUpdate(prev: StageMotionProps): Snapshot | null {
     if (prev.dragId === this.props.dragId && (prev.plan === this.props.plan || samePlan(prev.plan, this.props.plan))) return null;
@@ -61,6 +69,15 @@ export class StageMotion extends Component<StageMotionProps> {
     if (!root || !this.props.animate || !prev.animate) return { snap: true };
     if (prev.plan.width !== this.props.plan.width || prev.plan.height !== this.props.plan.height) return { snap: true };
     const origin = root.getBoundingClientRect();
+    // The page's panel edge moves (Today into a job's tab, or back): the panel slides by
+    // transform, the chat takes its width once (pageSlide.ts). Read off the DOM, so a slide
+    // interrupted midway starts where it is.
+    const was = pagePanelOf(prev.plan);
+    const now = pagePanelOf(this.props.plan);
+    if (was && now && Math.abs(was.rect.x - now.rect.x) >= 1) {
+      const side = root.querySelector<HTMLElement>('[data-page-side="panel"]');
+      return { slide: { fromX: side ? side.getBoundingClientRect().left - origin.left : was.rect.x } };
+    }
     const before = new Map<string, StageBox>();
     for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-stage-key]'))) {
       const key = el.dataset.stageKey ?? '';
@@ -87,6 +104,26 @@ export class StageMotion extends Component<StageMotionProps> {
     }
     this.run?.cancel();
     this.run = null;
+    // A change that leaves the panel's edge where it is (a re-measure, a card's update) lets a
+    // running slide finish; it lands without a motion of its own meanwhile.
+    if (this.slide && !('slide' in snap) && !snap.snap) return;
+    this.slide?.cancel();
+    this.slide = null;
+    if ('slide' in snap) {
+      const now = pagePanelOf(this.props.plan);
+      if (!root || !now || !slides(snap.slide.fromX, now.rect.x, { reduced: prefersReducedMotion(), light: isLightMode() })) return;
+      const p = this.props.plan;
+      const panel = Array.from(root.querySelectorAll<HTMLElement>('[data-page-side]'));
+      for (const c of Object.values(p.cards)) {
+        if (c.where !== 'present') continue;
+        const el = root.querySelector<HTMLElement>(`[data-stage-key="${cssEsc(c.id)}"]`);
+        if (el) panel.push(el);
+      }
+      const run = runPageSlide({ panel, fromX: snap.slide.fromX, toX: now.rect.x });
+      this.slide = run;
+      void run.finished.then(() => { if (this.slide === run) this.slide = null; });
+      return;
+    }
     if (snap.snap || !root) return;
     const p = this.props.plan;
     const after = new Map<string, StageBox>([['centre', { rect: p.centre, where: 'centre' }]]);
@@ -114,6 +151,8 @@ export class StageMotion extends Component<StageMotionProps> {
   componentWillUnmount() {
     this.run?.cancel();
     this.run = null;
+    this.slide?.cancel();
+    this.slide = null;
   }
 
   render() {
