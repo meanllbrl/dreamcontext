@@ -2027,7 +2027,6 @@ export function SuperSurface(props: SuperSurfaceProps) {
         );
       })()}
       {plan.page && <PagePanelView panel={plan.page} jobs={todayJobs} waiting={todayWaiting}
-        todayLabel={member ? memberName.split(/\s+/)[0] : undefined}
         tabs={ptabs} nameOf={tabName}
         onDetach={plan.page.switch ? undefined : detachTab}
         detached={Object.entries(detached).map(([key, d]) => ({ key, name: d.name }))} onBringBack={bringBack}
@@ -2041,7 +2040,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
             waiting: <TodayTerminals terminals={termsAsking} onOpen={props.onTerminal} />, nWaiting: termsAsking.length,
           },
         }, todayCtl)}
-        todayLabel={todayLabel}
+        todayLabel={member ? memberName.split(/\s+/)[0] : todayLabel}
         todayActions={<TodayTabActions ctl={todayCtl} canAdd={!!props.onPadAdd && !remote} loadDays={props.loadAgendaDays} fmtDay={dayName} />}
         head={panelHead}
         note={boardGone}

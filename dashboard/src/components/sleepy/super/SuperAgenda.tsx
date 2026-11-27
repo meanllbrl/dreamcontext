@@ -662,7 +662,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         const prev = menuEntry.row!.status as PadStatus;
         const text = menuEntry.row!.text;
         // Done from the Today column keeps its Undo row.
-        void setStatus(id, s).then((ok) => { if (ok && s === 'done' && size === 'column') setUndo({ id, prev, text }); });
+        void setStatus(id, s).then((ok) => { if (ok && s === 'done' && size === 'column') setUndo({ kind: 'done', id, prev, text }); });
       }}
     />
   );
