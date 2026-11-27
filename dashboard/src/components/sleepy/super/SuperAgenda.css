@@ -237,7 +237,8 @@ button.super-agenda-row-btn:focus-visible { outline: 2px solid var(--color-borde
 .super-agenda-row-btn .super-agenda-chip[data-kind='day'] { color: var(--color-text-tertiary); }
 .super-agenda-row-btn .super-agenda-chip:is([data-kind='permission'], [data-kind='question'], [data-kind='ask'], [data-kind='needsYou']) { color: var(--color-text-secondary); font-weight: var(--font-weight-medium); }
 
-/* Hover: Done and Ask over the time; a touch screen has none (a tap opens the detail with both). */
+/* Hover: Done and Ask over the time; a touch screen has none (a tap opens the detail with both:
+   at wide and full the press adds the detail under hover: none, SuperAgenda `tapDetail`). */
 .agenda-hover {
   position: absolute;
   top: 2px;
@@ -255,7 +256,7 @@ button.super-agenda-row-btn:focus-visible { outline: 2px solid var(--color-borde
 /* Over the selected row the strip keeps the row's tint (its own fill would cut a grey hole in it)
    and the time it covers steps aside. */
 .super-agenda-row[data-thread='on'] .agenda-hover { background: transparent; }
-.super-agenda-row[data-thread='on'][data-hover]:is(:hover, :has(:focus-visible)) :is(.agenda-time, .super-agenda-meta) { visibility: hidden; }
+.super-agenda:not(.today-col) .super-agenda-row[data-thread='on'][data-hover]:is(:hover, :has(:focus-visible)) :is(.agenda-time, .super-agenda-meta) { visibility: hidden; }
 @media (hover: none) {
   .super-agenda-row:hover .agenda-hover { display: none; }
   .super-agenda-row[data-thread='on'][data-hover]:hover :is(.agenda-time, .super-agenda-meta) { visibility: visible; }

@@ -215,7 +215,7 @@ async function sideAndFull(p, name, how) {
   if (fsOk) {
     const box = await fs.boundingBox();
     check(`[${name}] S6 full screen covers the window`, box && box.width >= 1880 && box.height >= 990, JSON.stringify(box));
-    await fs.locator('[data-testid="super-agenda-section-earlier"] .super-agenda-row-btn').first().click();
+    { const er = fs.locator('[data-testid="super-agenda-section-earlier"] [data-testid="super-agenda-row"]').first(); await er.hover(); await er.getByTestId('super-agenda-row-more').click(); } // ⋯ opens the detail (owner 27 Nov)
     await wait(p, 500);
     check(`[${name}] S6 full screen: a line's detail opens beside the list`, (await fs.getByTestId('super-agenda-detail-inline').count()) === 1);
     // Its status menu opens in front of the full screen and takes the click (review r2).
@@ -370,7 +370,7 @@ async function scene(browser, size, dark) {
     }
     if (size === 'wide') {
       await p.evaluate(() => { { const r0 = document.querySelector('[data-testid="super-container"][data-kind="agenda"] [data-testid="super-agenda"]'); (r0.querySelector('.agenda-scroll') ?? r0).scrollTop = 0; } });
-      await card(p).locator('[data-testid="super-agenda-section-earlier"] .super-agenda-row-btn').first().click();
+      { const er = card(p).locator('[data-testid="super-agenda-section-earlier"] [data-testid="super-agenda-row"]').first(); await er.hover(); await er.getByTestId('super-agenda-row-more').click(); } // ⋯ opens the detail (owner 27 Nov)
       await until(p, async () => (await card(p).getByTestId('super-agenda-detail-inline').count()) === 1, 4000);
       const d0 = await measure(p, undefined, '.agenda-head');
       await scrollEnd(p);

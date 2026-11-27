@@ -731,10 +731,15 @@ async function flow(pw, base) {
   await page.waitForTimeout(1200);
   if (await setSize(page, 'wide')) {
     await pressRow(page, LINE_A);
-    ok('wide: the press filters and opens the inline detail', (await chip(page).count()) === 1 && (await agendaCard(page).getByTestId('super-agenda-detail').count()) === 1);
+    // One press, one job (owner 27 Nov, direction A): the press only filters; ⋯ opens the detail.
+    ok('wide: the press filters and opens no detail', (await chip(page).count()) === 1 && (await agendaCard(page).getByTestId('super-agenda-detail').count()) === 0);
+    await rowWith(page, LINE_A).hover();
+    await rowWith(page, LINE_A).getByTestId('super-agenda-row-more').click();
+    ok('wide: ⋯ opens the inline detail', await until(page, async () => (await agendaCard(page).getByTestId('super-agenda-detail').count()) === 1, 3000));
     await shot(page, 'dark-8-wide.png');
+    await rowWith(page, LINE_A).getByTestId('super-agenda-row-more').click();
     await pressRow(page, LINE_A);
-    ok('wide: a second press clears filter and detail', (await chip(page).count()) === 0 && (await agendaCard(page).getByTestId('super-agenda-detail').count()) === 0);
+    ok('wide: ⋯ closes the detail, a second press clears the filter', (await chip(page).count()) === 0 && (await agendaCard(page).getByTestId('super-agenda-detail').count()) === 0);
   } else note('wide size not reachable');
 
   console.log('\n── phone 390');

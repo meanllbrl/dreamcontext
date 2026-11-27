@@ -13,7 +13,7 @@ import { ownerSlotMounted, showOwnerSlot } from './superJobsStore';
 import { indexStopLine } from '../../../lib/indexStop';
 import type { SuperQueueItem } from '../../../lib/superTypes';
 import {
-  TODAY_GROUPS, agendaProgress, askingCovered, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, jobAskRows, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
+  TODAY_GROUPS, aboutRowOf, agendaProgress, askTarget, askingCovered, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, jobAskRows, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
   type AgendaEntry, type AgendaFilter, type AgendaGroup, type DayGroup, type RowActions,
 } from './agendaGroups';
 import { AgendaRowView, type AgendaSize } from './AgendaRow';
@@ -26,7 +26,7 @@ import { AgendaDayNav, AgendaWeekStrip } from './AgendaDayNav';
 import { searchDays, searchSources } from './agendaSearch';
 import { AgendaFind } from './AgendaFind';
 import type { AgendaDay } from './superApi';
-import { MemberDoneRow, MemberMark, TodayJobs, WorkRow, type TodayJob, type TodayMember } from './TodayJobs';
+import { MemberDoneRow, MemberMark, TodayJobs, WorkRow, type JobAsk, type TodayJob, type TodayMember } from './TodayJobs';
 import type { TodayCtl } from './TodayTabActions';
 import './SuperAgenda.css';
 import './TodayColumn.css';
@@ -106,7 +106,7 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  * Nothing polls: the record is pushed; a day's archived Done lines come from `loadDay` (today's
  * merge on open, on a day change and after a pad change).
  */
-export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOn = true, done: doneOn = true, afterWork, emptyHint, only }: {
+export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onWriteAboutCard, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOn = true, done: doneOn = true, afterWork, emptyHint, only }: {
   /** The record (the stage), or the phone's digest of it (PhoneAgenda): only these read. */
   state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later' | 'containers' | 'team'>> & { teamToday?: readonly TeamTodayRow[]; children?: Readonly<Record<string, SuperChild>> };
   /** The Today column's day, search and add line, driven from the panel's tab row (C12).
@@ -131,6 +131,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   onShowQuestion: (item: string) => void;
   /** Ask on a row: its About chip into the Super composer. Absent: no Ask. */
   onWriteAbout?: (row: AgendaRow) => void;
+  /** ↩ on a running job with no agenda row (C4): its card's About chip. Absent: no ↩ there. */
+  onWriteAboutCard?: (id: string, title: string) => void;
   /** A row with a thread key was pressed (ajanda-filtre D1): filter the Super chat to it. The same
    *  row again clears it (the store decides). Absent: a line's press opens its detail, as before. */
   onThread?: (press: ThreadPress) => boolean;
@@ -392,7 +394,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     return () => window.clearTimeout(t);
   }, [error]);
 
-  const actionsOf = (e: AgendaEntry): RowActions => rowActions(e, { readOnly, later: !!onLater && day === today });
+  const actionsOf = (e: AgendaEntry): RowActions => rowActions(e, { readOnly, later: !!onLater && day === today, size });
   const explain = (e: unknown): string => {
     const code = codeOf(e);
     return code === 'unknown_note' ? t('super.agenda.detail.archived') : code === 'pad_full' ? t('super.agenda.full') : (e instanceof Error && e.message) || t('super.agenda.failed');
@@ -490,10 +492,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
 
   const inlineDetail = size === 'wide' || size === 'full' || size === 'column';
   // An archived line keeps its day file's id: a message about it joins its thread (C3).
-  const aboutRow = (e: AgendaEntry): AgendaRow => (e.live || e.kind !== 'line' ? e.row! : { ...e.row!, archived: true });
+  const aboutRow = (e: AgendaEntry): AgendaRow => aboutRowOf(e)!;
+  // One press, one job (owner 27 Nov): pressing a row closes another row's open detail.
+  const closeOther = (key: string) => { if (selected && selected !== key) { setMenu(null); setSelected(null); } };
   /** A thread row's press: filter (or, the same row, unfilter); a question or owner-card row then
    *  brings its card into view through its own door, once the filtered chat has drawn (D3). */
   const pressThread = (e: AgendaEntry, r: AgendaRow, focusItem?: string): boolean => {
+    closeOther(e.key);
     if (!onThread || !r.thread) return false;
     const on = onThread({ rowKey: e.key, row: r, key: r.thread, ...(focusItem ? { focusItem } : {}) });
     if (on && focusItem) requestAnimationFrame(() => requestAnimationFrame(() => pressQuestion(r)));
@@ -532,7 +537,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       const ap = e.approval;
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={ap.title}
+          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={ap.title}
           line={backLine ?? superApprovalSentence(ap, t)}
           chips={<span className="super-agenda-chip" data-kind="approval">{t('super.jobs.chip.approval')}</span>}
           time="" onPress={onShowApproval ? () => onShowApproval(ap.key) : undefined} onHover={lh}
@@ -544,7 +549,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       const line = indexStopLine(parseStopDetail(r.detail), t);
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine}
+          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine}
           chips={<span className="super-agenda-chip" data-kind="recall" data-state={indexUpdate}>{t(indexUpdate === 'running' ? 'super.agenda.index.running' : indexUpdate === 'failed' ? 'super.agenda.index.failed' : 'aiteam.inbox.update-index')}</span>}
           time={rowTime(e.at)}
           onPress={onUpdateIndex && indexUpdate !== 'running' ? () => onUpdateIndex(r) : undefined} onHover={lh}
@@ -558,7 +563,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         : tr(t, `super.agenda.sync.${syncReason(e.inbox)}`, e.inbox.title);
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine ?? (stuck?.place || undefined)}
+          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine ?? (stuck?.place || undefined)}
           chips={<span className="super-agenda-chip" data-kind="sync">{tr(t, 'super.agenda.chip.sync', 'Brain sync')}</span>}
           time={rowTime(e.at)} onHover={lh}
         />
@@ -568,7 +573,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       const r = e.inbox;
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={r.title} line={backLine ?? r.detail}
+          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={r.title} line={backLine ?? r.detail}
           chips={<span className="super-agenda-chip" data-kind="task">{tr(t, 'super.agenda.chip.task', 'Task')}</span>}
           time={rowTime(e.at)}
           onPress={onOpenTask ? () => onOpenTask(r.ref) : undefined} onHover={lh}
@@ -580,7 +585,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     if (e.kind === 'owed') {
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={r.text}
+          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={r.text}
           chips={<span className="super-agenda-chip" data-kind="owed">{tr(t, r.owedKind === 'result' ? 'super.agenda.owed.result' : 'super.agenda.owed.msg', r.owedKind === 'result' ? 'Result' : 'Your message')}</span>}
           time={e.at !== null ? fmtTime(e.at) : ''}
           onPress={a.press === 'thread' && onThread ? () => pressThread(e, r) : undefined}
@@ -605,7 +610,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           : own ? undefined : r.line || undefined;
       return (
         <AgendaRowView
-          key={e.key} mark={markQ} entry={e} actions={a} size={size} label={own || (asker && r.chip === 'question' && r.line) ? r.line as string : r.text} line={line}
+          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={own || (asker && r.chip === 'question' && r.line) ? r.line as string : r.text} line={line}
           lead={asker ? <MemberMark member={asker} state="asking" /> : undefined}
           chips={r.chip ? <span className="super-agenda-chip" data-kind={r.chip}>{t(`super.jobs.chip.${r.chip}`)}</span> : undefined}
           time={e.at !== null ? fmtTime(e.at) : ''}
@@ -628,25 +633,24 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     const ask = onWriteAbout ? () => onWriteAbout(aboutRow(e)) : undefined;
     const lineLater = e.group === 'later' ? laterLine(e) : undefined;
     const toggleDetail = () => { setMenu(null); setSelected((k) => (k === e.key ? null : e.key)); };
-    // The press filters the chat (Ask writes about the line without filtering); small and medium
-    // reach the detail from the strip's line name, wide and full open it inline with the filter.
+    // One press, one job (owner 27 Nov): the press only filters the chat; ⋯ opens the detail at
+    // column, wide and full (small and medium reach it from the strip's line name). Ask writes
+    // about the line without filtering. A touch screen at wide and full has no hover, so no ⋯: there
+    // the tap opens the detail with the filter, as before (the column draws its ⋯ on touch).
     const threaded = a.press === 'thread' && !!onThread;
+    const tapDetail = threaded && size !== 'column' && a.hover.includes('more');
     return (
       <AgendaRowView
-        key={e.key} mark={markQ} entry={e} actions={a} size={size} label={r.text} chips={chips} line={lineLater}
+        key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={r.text} chips={chips} line={lineLater}
         time={e.group === 'earlier' || e.group === 'later' || (e.fromDay && r.section !== 'done') ? '' : fmtTime(e.at ?? r.at)}
         selected={selected === e.key}
         threadOn={threadRowKey === e.key}
         onPress={threaded
-          ? () => {
-            const on = pressThread(e, aboutRow(e));
-            // Wide/full: the inline detail follows the filter, on with it and off with it (D2).
-            if (inlineDetail && a.detail !== 'none') { setMenu(null); setSelected(on ? e.key : null); }
-          }
-          : a.press === 'detail' || a.press === 'thread' ? toggleDetail : undefined}
+          ? () => { pressThread(e, aboutRow(e)); if (tapDetail && noHover()) { closeOther(e.key); toggleDetail(); } }
+          : a.press === 'detail' || a.press === 'thread' ? () => { closeOther(e.key); toggleDetail(); } : undefined}
         // The status icon always opens the five statuses (owner 26 Nov); it never closes a line itself.
         onMenu={a.menu && onPadStatus ? (anchor) => setMenu({ key: e.key, anchor }) : undefined}
-        onHover={{ ...lh, ask }}
+        onHover={{ ...lh, ask, more: toggleDetail }}
       />
     );
   };
@@ -973,8 +977,16 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     // a line he moved by hand never claims one, so it always keeps its own row (end review r2).
     const upNext = [...groups.waiting.filter((e) => e.kind === 'owed'), ...groups.super.filter((e) => !isBound(e) && !(claimsJob(e) && bound.has(e.row!.for!)))];
     const counts = { waiting: waitingRows.length + boundAsking.length + (terms?.nWaiting ?? 0), working: boundWorking.length + loose.length + (terms?.nWorking ?? 0) };
+    // ↩ on a job (C1, D5): its question (Answer), else the line naming it, else its card; drawn
+    // only when the chat can take the chip (D6: the handler is absent while it is closed).
+    const jobAsk = (j: TodayJob | null, line?: AgendaEntry): JobAsk | undefined => {
+      const target = askTarget({ job: { askRow: j ? askRows.get(j.sid)?.row : undefined, boundRow: line ? aboutRow(line) : undefined, cardId: j?.cardId, title: j?.title ?? line?.row?.text ?? '' } });
+      if (!target) return undefined;
+      if (target.kind === 'row') return onWriteAbout ? { verb: target.verb, onAsk: () => onWriteAbout(target.row) } : undefined;
+      return onWriteAboutCard ? { verb: 'write', onAsk: () => onWriteAboutCard(target.id, target.title) } : undefined;
+    };
     const workRows = (rows: AgendaEntry[]) => rows.map((e) => (
-      <WorkRow key={e.key} title={e.row?.text ?? ''} jobs={agentsOf(e)}
+      <WorkRow key={e.key} title={e.row?.text ?? ''} jobs={agentsOf(e)} askOf={(j) => jobAsk(j, e)}
         canOpen={(sid) => !!askOpen(sid) || working!.canOpen(sid)}
         onOpen={(sid) => { const answer = askOpen(sid); if (answer) answer(); else working!.onOpen(sid); }} />
     ));
@@ -1032,7 +1044,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
               {empty && emptyHint !== null && <div className="super-agenda-empty">{emptyHint ?? t('super.agenda.emptyHint')}</div>}
               {shows('waiting') && counts.waiting > 0 && section('waiting', groupName('waiting'), counts.waiting, <>{withDetail(waitingRows)}{workRows(boundAsking)}{terms?.nWaiting ? terms.waiting : null}</>)}
               {shows('waiting') && undoLine}
-              {shows('working') && counts.working > 0 && section('working', tr(t, 'super.today.filter.working', 'Working'), counts.working, <>{workRows(boundWorking)}{working && loose.length > 0 && <TodayJobs jobs={loose} canOpen={working.canOpen} onOpen={working.onOpen} />}{terms?.nWorking ? terms.working : null}</>)}
+              {shows('working') && counts.working > 0 && section('working', tr(t, 'super.today.filter.working', 'Working'), counts.working, <>{workRows(boundWorking)}{working && loose.length > 0 && <TodayJobs jobs={loose} canOpen={working.canOpen} onOpen={working.onOpen} askOf={(j) => jobAsk(j)} />}{terms?.nWorking ? terms.working : null}</>)}
               {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Up next'), upNext.length, withDetail(upNext))}
               {afterWork}
               {shows('rest') && laterRows.length > 0 && section('later', groupName('later'), laterRows.length, withDetail(laterRows), laterNote)}
@@ -1275,4 +1287,9 @@ function AgendaAddForm({ onAdd, explain, onStart, onClose, closeOnBlur = false }
       </button>
     </form>
   );
+}
+
+/** No hover on this screen (a finger): what hover shows is not there. JSDOM-safe: no matchMedia means hover. */
+function noHover(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(hover: none)').matches;
 }

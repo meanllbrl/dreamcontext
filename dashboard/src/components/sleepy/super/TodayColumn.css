@@ -39,8 +39,8 @@
 .today-chev::before { content: ''; position: absolute; left: 2px; top: 1px; width: 5px; height: 5px; border-right: 1.25px solid currentColor; border-bottom: 1.25px solid currentColor; transform: rotate(45deg); transition: transform 120ms ease; }
 .today-sec[data-closed='true'] .today-chev::before { transform: rotate(-45deg); left: 1px; top: 2px; }
 
-/* Agenda lines in the column: name 14, a grey second line, the time on the right. */
-.today-col .super-agenda-row { grid-template-columns: 24px minmax(0, 1fr); border-radius: var(--radius-md); min-height: 32px; }
+/* Agenda lines in the column: name 14, a grey second line, the time in the row's gutter. */
+.today-col .super-agenda-row { grid-template-columns: 24px minmax(0, 1fr) auto; border-radius: var(--radius-md); min-height: 32px; }
 .today-col .super-agenda-row .super-agenda-name { font-size: var(--font-size-sm); line-height: 18px; }
 .today-col .super-agenda-row .super-agenda-line { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); }
 .today-col .super-agenda-row .agenda-time { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
@@ -82,11 +82,45 @@
 .today-agent .today-orb { transform: scale(0.64); }
 .today-ask-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--today-pink); display: block; }
 
-/* "Aç": shown on hover or focus, where the time sits (opens the job's live chat at the right). */
-.today-open { position: absolute; right: var(--space-2); top: 6px; height: 22px; padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); font: inherit; font-size: var(--font-size-2xs); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); cursor: pointer; opacity: 0; transition: opacity 120ms ease; }
-.today-job:is(:hover, :focus-within) .today-open { opacity: 1; }
-.today-job:is(:hover, :focus-within) .today-time { visibility: hidden; }
-.today-open:hover { color: var(--color-text); }
+/* The row's gutter (D3, the owner's approved drawing yon-a, 27 Nov "başlık sıkışıyor"): a 32px
+   column holding the time, with ↩ in its place on hover. The row's other actions (Later, Bring
+   back, Not needed, ⋯, Steps) show on hover at the right end of the grey line, over its last
+   words, never in the title's column: at rest nothing takes width and the title never narrows;
+   hover moves nothing and never changes the row's height. A row with no grey line shows them
+   in an empty 22px band under the title. */
+.today-gut { position: relative; align-self: stretch; display: flex; justify-content: flex-end; min-width: 32px; box-sizing: border-box; padding: 6px var(--space-1) 0 0; }
+.today-gut-a { display: grid; justify-items: end; align-items: center; height: 18px; }
+.today-gut-a > * { grid-area: 1 / 1; }
+.today-gut .today-time { white-space: nowrap; }
+.today-strip { position: absolute; right: var(--space-1); bottom: 5px; display: inline-flex; gap: 4px; padding-left: var(--space-1); background: var(--today-rowbg); opacity: 0; pointer-events: none; }
+/* A row with no grey line (most of today's plain lines) keeps an empty 22px band under its title, so
+   its icons sit there under ↩: hover never covers a word, however many lines the title takes (r9,
+   chosen by measurement; a one-line row stands 46px). */
+.today-col .super-agenda-row:not(:has(.super-agenda-line, .super-agenda-meta:not(:empty))):has(.today-strip) > .super-agenda-row-btn { padding-bottom: 22px; }
+.today-col .super-agenda-row:not(:has(.super-agenda-line, .super-agenda-meta:not(:empty))) > .today-gut .today-strip { bottom: 2px; }
+.today-icon { width: 24px; height: 18px; display: inline-grid; place-items: center; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-elevated); color: var(--color-text-secondary); cursor: pointer; }
+.today-ask { height: 20px; margin: -1px 0; opacity: 0; pointer-events: none; }
+.today-icon:hover { color: var(--color-text); background: var(--color-bg-tertiary); }
+.today-icon:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+:is(.super-agenda-row, .today-job, .today-work-top):is(:hover, :has(:focus-visible)) > .today-gut :is(.today-ask, .today-strip),
+.today-strip:has([aria-expanded='true']) { opacity: 1; pointer-events: auto; }
+:is(.super-agenda-row, .today-job, .today-work-top):is(:hover, :has(:focus-visible)) > .today-gut .today-gut-a[data-ask] .today-time { visibility: hidden; }
+.today-col .super-agenda-row, .today-job { --today-rowbg: var(--color-bg); }
+.today-col .super-agenda-row:is(:hover, [data-selected='true']) { --today-rowbg: var(--color-bg-secondary); }
+/* The filtered row: the strip wears the row's own tint (the same accent-soft layer over the column's
+   ground), solid, so neither a grey patch nor the grey line's cut letters show through it. */
+.today-col .super-agenda-row[data-thread='on'] > .today-gut .today-strip { background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)) var(--color-bg); }
+@media (hover: none) {
+  :is(.today-ask, .today-strip) { opacity: 1; pointer-events: auto; }
+  .today-gut-a[data-ask] .today-time { visibility: hidden; }
+  /* A finger has no hover, so the strip is always drawn right under ↩: nothing that acts at once
+     and cannot be undone sits one slip from it. Not needed drops a debt with no undo, so on touch
+     it stays as it was before the strip (not offered on touch). */
+  .today-strip > [data-action='notNeeded'] { display: none; }
+  .today-strip:not(:has(> :not([data-action='notNeeded']))) { display: none; }
+}
+/* Several agents on one line: the head is the line with its own gutter. */
+.today-work-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-radius: var(--radius-md); }
 
 /* The ring: green fill by the job's to-do list, a breathing dot in it; spins when unknown. */
 .today-ring { display: block; overflow: visible; }

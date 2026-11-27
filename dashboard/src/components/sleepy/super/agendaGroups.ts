@@ -340,9 +340,10 @@ export type RowMark = 'status' | 'check' | 'icon';
 /** `thread`: the press filters the Super chat to the row's thread (ajanda-filtre D1); on a
  *  wide card it opens the inline detail too (D2), the view decides that by size. */
 export type RowPress = 'detail' | 'legacy' | 'none' | 'thread';
-/** A row's hover holds Ask alone (owner 2026-11-17: Done lives in the detail, the detail is a
- *  press away); an unanswered debt adds Not needed. */
-export type HoverAction = 'ask' | 'notNeeded' | 'later' | 'bringBack';
+/** A row's hover: Ask (↩), an unanswered debt's Not needed, Later / Bring back, and `more` (⋯),
+ *  the line's detail. Owner 27 Nov ("tıklama tek iş"): the press only opens the row's
+ *  conversation, so at column, wide and full the detail moved from the press to ⋯. */
+export type HoverAction = 'ask' | 'notNeeded' | 'later' | 'bringBack' | 'more';
 /**
  * The word on the 'ask' action (owner 26 Nov: "her zaman ask demesi, bazen sadece cevap
  * veriyoruz"): Answer on what waits on him (a question, a waiting line), Write on the rest.
@@ -372,18 +373,56 @@ const NONE: RowActions = { mark: 'icon', menu: false, press: 'legacy', hover: []
  * passes `readOnly`: no hover action, no menu, and a line's press does what it did there before
  * (nothing).
  */
-export function rowActions(entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'> & Partial<Pick<AgendaEntry, 'group' | 'key'>>, opts: { readOnly?: boolean; later?: boolean } = {}): RowActions {
+export function rowActions(entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'> & Partial<Pick<AgendaEntry, 'group' | 'key'>>, opts: { readOnly?: boolean; later?: boolean; size?: string } = {}): RowActions {
   const base = rowActionsToday(entry, opts);
   // ajanda-filtre D1: a row that carries a thread key filters the Super chat, on both shells;
   // every other row keeps today's press.
   const threaded = !!entry.row?.thread && (entry.kind === 'line' || entry.kind === 'question' || entry.kind === 'owed');
-  const out = threaded ? { ...base, press: 'thread' as const } : base;
+  let out = threaded ? { ...base, press: 'thread' as const } : base;
   // Later (D3, D7): only main's own Today offers it, never the phone or a member's page.
-  if (opts.readOnly || !opts.later || entry.group === undefined || entry.key === undefined) return out;
-  const e = { ...entry, group: entry.group, key: entry.key };
-  if (e.group === 'later') return { ...out, hover: ['bringBack'] };
-  if (canLater(e)) return { ...out, hover: [...out.hover, 'later'] };
+  if (!opts.readOnly && opts.later && entry.group !== undefined && entry.key !== undefined) {
+    const e = { ...entry, group: entry.group, key: entry.key };
+    if (e.group === 'later') out = { ...out, hover: ['bringBack', ...out.hover.filter((a) => a === 'ask')] };
+    else if (canLater(e)) out = { ...out, hover: entry.kind === 'line' ? ['later', ...out.hover] : [...out.hover, 'later'] };
+  }
+  // ⋯ (owner 27 Nov, C2): computed last; a line's detail at the sizes where the press no longer
+  // opens it (column, wide, full). Small, medium and large reach it from the strip's name.
+  if (entry.kind === 'line' && out.detail !== 'none' && (opts.size === 'column' || opts.size === 'wide' || opts.size === 'full')) {
+    out = { ...out, hover: [...out.hover, 'more'] };
+  }
   return out;
+}
+
+/** The row an About chip names: an archived line keeps its day file's id (C3). */
+export function aboutRowOf(e: Pick<AgendaEntry, 'kind' | 'live' | 'row'>): AgendaRow | undefined {
+  if (!e.row) return undefined;
+  return e.live || e.kind !== 'line' ? e.row : { ...e.row, archived: true };
+}
+
+/** What ↩ on a Today row puts in the composer (C1): an agenda row's About block, or a job's card. */
+export type AskTarget =
+  | { kind: 'row'; row: AgendaRow; verb: 'answer' | 'write' }
+  | { kind: 'card'; id: string; title: string; verb: 'write' }
+  | null;
+/** A running job as ↩ reads it: its open question row (not queued), the line naming it, its card. */
+export interface AskJob { askRow?: AgendaRow; boundRow?: AgendaRow; cardId?: string; title: string }
+/**
+ * The ONE reference a Today row's ↩ stages (C1, D5), the same target its press answers: a line,
+ * question or owed row → its own row; a job waiting on him → its question (Answer); a job a line
+ * names → that line (Write); a loose or member job → its card; anything else → null (no ↩). Pure.
+ */
+export function askTarget(input: { entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'> } | { job: AskJob }): AskTarget {
+  if ('entry' in input) {
+    const e = input.entry;
+    if (e.kind !== 'line' && e.kind !== 'question' && e.kind !== 'owed') return null;
+    const row = aboutRowOf(e);
+    return row ? { kind: 'row', row, verb: askVerb(e) } : null;
+  }
+  const j = input.job;
+  if (j.askRow && j.askRow.chip !== 'queued') return { kind: 'row', row: j.askRow, verb: 'answer' };
+  if (j.boundRow) return { kind: 'row', row: j.boundRow, verb: 'write' };
+  if (j.cardId) return { kind: 'card', id: j.cardId, title: j.title, verb: 'write' };
+  return null;
 }
 
 function rowActionsToday(entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'>, opts: { readOnly?: boolean }): RowActions {

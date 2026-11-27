@@ -240,11 +240,13 @@ describe('no row draws an action rowActions did not return', () => {
         const kind = /data-kind="([^"]+)"/.exec(attrs)![1];
         const live = /data-live="true"/.test(attrs);
         const k = kind === 'note' ? 'line' : kind;
-        const want = G.rowActions({ kind: k, live, row: { section: /data-state="([^"]+)"/.exec(attrs)![1] } } as never);
+        const want = G.rowActions({ kind: k, live, row: { section: /data-state="([^"]+)"/.exec(attrs)![1] } } as never, { size });
         expect(/data-testid="super-agenda-status"/.test(inner), `${size} ${attrs}`).toBe(want.menu);
         // Owner 2026-11-17: no Done or Details on a row's hover, at any size (Done is in the detail).
         expect(/data-testid="super-agenda-done"|data-testid="super-agenda-detail-open"/.test(inner), `${size} ${attrs}`).toBe(false);
         expect(/data-testid="super-agenda-about"/.test(inner), `${size} ${attrs}`).toBe(want.hover.includes('ask'));
+        // Owner 27 Nov (one press, one job): ⋯ opens a line's detail at wide and full, never smaller.
+        expect(/data-testid="super-agenda-row-more"/.test(inner), `${size} ${attrs}`).toBe(want.hover.includes('more'));
       }
     }
     vi.useRealTimers();
@@ -306,10 +308,16 @@ describe('the filter strip (owner 2026-11-17): the press filters, the line name 
     expect(got).toEqual(['mine n:n3']);
   });
 
-  it('no row offers Done or Details on its hover; Done is in the detail', () => {
+  it('no row offers Done on its hover; Done is in the detail, which ⋯ opens at column, wide and full (owner 27 Nov)', () => {
     const live = G.rowActions({ kind: 'line', live: true, row: { section: 'now', status: 'in-progress' } } as never);
     expect(live.hover).toEqual(['ask']);
     expect(live.menu).toBe(true);
+    for (const size of ['column', 'wide', 'full']) expect(G.rowActions({ kind: 'line', live: true, row: { section: 'now' } } as never, { size }).hover, size).toEqual(['ask', 'more']);
+    for (const size of ['small', 'medium', 'large']) expect(G.rowActions({ kind: 'line', live: true, row: { section: 'now' } } as never, { size }).hover, size).toEqual(['ask']);
+    // An archived line keeps its read-only detail behind ⋯; a question or owed row has no detail.
+    expect(G.rowActions({ kind: 'line', live: false, row: { section: 'done' } } as never, { size: 'column' }).hover).toEqual(['ask', 'more']);
+    expect(G.rowActions({ kind: 'question', row: {} } as never, { size: 'column' }).hover).toEqual(['ask']);
+    expect(G.rowActions({ kind: 'owed', row: {} } as never, { size: 'column' }).hover).toEqual(['notNeeded', 'ask']);
   });
 });
 
@@ -573,7 +581,9 @@ describe('Later and the order of Waiting on you (bekleyen-sonra C6, D1, D3, D4, 
     expect(G.rowActions(w, { later: false }).hover).not.toContain('later');
     expect(G.rowActions(w, {}).hover).not.toContain('later');
     expect(G.rowActions(w, { later: true, readOnly: true }).hover).not.toContain('later');
-    expect(G.rowActions(g.later[0], { later: true }).hover).toEqual(['bringBack']);
+    // Owner 27 Nov: a Later row keeps ↩ beside Bring back (a question: no ⋯, it has no detail).
+    expect(G.rowActions(g.later[0], { later: true }).hover).toEqual(['bringBack', 'ask']);
+    expect(G.rowActions(g.later[0], { later: true, size: 'column' }).hover).toEqual(['bringBack', 'ask']);
     expect(G.rowActions(g.later[0], { later: true, readOnly: true }).hover).not.toContain('bringBack');
   });
 

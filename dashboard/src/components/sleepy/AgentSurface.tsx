@@ -7713,6 +7713,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             onPickElement={pickElementFromCard}
             onCommentCardText={commentOnCard}
             onWriteAbout={writeAboutRow}
+            onWriteAboutCard={commentOnCard}
             onThread={threadRow}
             onEndChild={endChildFromCard}
             onKeepChild={keepChildRunning}
