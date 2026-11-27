@@ -92,7 +92,7 @@ async function superTurn(text) {
   if (text.includes('GO-ASKOWNER')) { const r = bashCall('super', 'ask', 'Ship the login fix now?', '--options', 'Ship it|Wait'); report({ kind: 'asked', r }); return 'Ship the login fix now?'; }
   // Asked with no tool row the chat can read (the tail must still draw it).
   if (text.includes('GO-ASKQUIET')) { const r = cli('super', 'ask', 'Rename the app to Acme Go?', '--options', 'Yes|No'); report({ kind: 'askedQuiet', r }); return 'One more question for you.'; }
-  const go = text.match(/GO-CHILDASK (\\S+)/);
+  const go = text.match(/GO-CHILDASK ([^\\s<]+)/);
   if (go) { report({ kind: 'sent', r: cli('super', 'send', go[1], 'ASK-Q') }); return 'asked the child'; }
   if (text.startsWith('[super answer]')) { report({ kind: 'answer', text }); return 'noted'; }
   report({ kind: 'owner', text });

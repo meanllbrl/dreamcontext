@@ -114,7 +114,7 @@ async function superTurn(blocks) {
     if (q) { const r = bashCall('super', 'queue', 'ask', q.id, 'The login button: blue or green?'); report({ kind: 'escalated', r }); return 'The login button: blue or green?'; }
     return '';
   }
-  const ca = text.match(/GO-CHILDASK (\\S+)/);
+  const ca = text.match(/GO-CHILDASK ([^\\s<]+)/);
   if (ca) { report({ kind: 'sentAsk', r: cli('super', 'send', ca[1], 'ASK-COLOUR') }); return 'Asked the child.'; }
   if (text.startsWith('[super answer]')) { report({ kind: 'answer', text, blocks }); return 'noted'; }
   const fin = text.match(/GO-CHILDFINISH (\\S+)/);

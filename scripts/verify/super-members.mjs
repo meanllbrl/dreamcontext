@@ -110,8 +110,8 @@ const STANDIN = superStandin({
     }
     if (text.includes('GO-TWO')) {
       const steps = [
-        cli('super', 'delegate', '--prompt', 'MIRA-CHILD Kampanya taslağı bir', '--brief', 'Taslak bir'),
-        cli('super', 'delegate', '--prompt', 'MIRA-CHILD Kampanya taslağı iki', '--brief', 'Taslak iki'),
+        cli('super', 'delegate', '--prompt', 'MIRA-CHILD Kampanya taslağı bir', '--brief', 'Taslak bir', '--model', 'sonnet'),
+        cli('super', 'delegate', '--prompt', 'MIRA-CHILD Kampanya taslağı iki', '--brief', 'Taslak iki', '--model', 'sonnet'),
       ];
       report({ kind: 'two', slug, steps });
       return 'İki taslağı başlattım.';
