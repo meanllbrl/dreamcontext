@@ -89,7 +89,7 @@ import {
   switchStrategyFor, switchWeightsFor,
 } from '../../lib/claude-accounts.js';
 import { claudeRules, codexRules } from '../../lib/account-rules.js';
-import { createResumeAtReset, RESET_CONTINUE_TEXT } from '../../lib/resume-at-reset.js';
+import { armsOnRefusal, continuesAtReset, createResumeAtReset, holdsForResume, RESET_CONTINUE_TEXT } from '../../lib/resume-at-reset.js';
 import { isServerTurnText } from '../../lib/usage-readers.js';
 import { ensureSandbox } from '../../lib/claude-account-sandbox.js';
 import { mcpStoreFiles, storeFileRefs, storeServers } from '../../lib/mcp-store.js';
@@ -4216,7 +4216,9 @@ export function startChatSession(
     now: Date.now,
     setTimer: (fn, ms) => { const h = setTimeout(fn, ms); h.unref?.(); return h; },
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
-    alive: () => alive && !detached && !stdinEnding(),
+    // A Super or its child takes turns with no window (a closed window, a headless start), so a
+    // missing socket does not stop its resume; a chat he drives resumes only into his open pane.
+    alive: () => alive && (!detached || isSuper || superChildPane) && !stdinEnding(),
     idle: () => turnsInFlight === 0 && !switchPending,
     ownerSeq: () => ownerSeq,
   });
@@ -4224,12 +4226,13 @@ export function startChatSession(
   const rulesOfTool = (tool: string) => (tool === 'codex' ? codexRules() : tool === 'claude' ? claudeRules() : null);
   const toolAutoSwitch = (): boolean => rulesOfTool(accounts?.tool ?? '')?.autoSwitch ?? autoSwitchEnabled();
   const toolStrategy = (): string => rulesOfTool(accounts?.tool ?? '')?.strategy ?? switchStrategyFor();
+  const continues = (tool: string): boolean => continuesAtReset({ superWork: isSuper || superChildPane, rule: rulesOfTool(tool)?.onExhausted });
   const armResumeAtReset = (until: number | undefined, accountId: string | null, tool: string): void => {
     if (until === undefined) return;
-    if (rulesOfTool(tool)?.onExhausted !== 'continue') return;
+    if (!continues(tool)) return;
     resumeAtReset.arm(until, () => {
       // The rule is read again at the reset: a switch to Stop since arming means nothing goes out.
-      if (rulesOfTool(tool)?.onExhausted !== 'continue') return;
+      if (!continues(tool)) return;
       const seq = ownerSeq;
       const resumed = () => sendMeta({ subtype: 'account_switch', switched: false, reason: 'resumed_at_reset', accountId, ...(tool !== 'claude' ? { tool } : {}) });
       // Through the same gate as an owner message: the account it lands on is decided again,
@@ -4252,9 +4255,9 @@ export function startChatSession(
     const at = heldTexts.indexOf(RESET_CONTINUE_TEXT);
     if (at >= 0) heldTexts.splice(at, 1);
   };
-  /** A refusal that will not be switched away from: arm only on a reset the API stated. */
+  /** A refusal that will not be switched away from: arm on a reset the API stated (Super work: any). */
   const armOnRefusal = (recorded: { until: number; estimated?: boolean }, accountId: string | null, tool: string): void => {
-    if (!recorded.estimated) armResumeAtReset(recorded.until, accountId, tool);
+    if (armsOnRefusal(recorded, isSuper || superChildPane)) armResumeAtReset(recorded.until, accountId, tool);
   };
 
   /** A turn runs on a pane whose TASK handoff record is pending (no `actedAt`, no `consumedAt`):
@@ -4868,7 +4871,9 @@ export function startChatSession(
     // Idle now: the next busy run's cap starts from here.
     detachBusyFrom = Date.now();
     if (!detachIdleTimer) {
-      detachIdleTimer = setTimeout(() => { detachIdleTimer = null; if (quiet()) serverDrain('detached-idle'); else armDetachReap(); }, detachIdleMs());
+      // A pane armed to resume at a reset that is near waits for it instead of ending (its resume
+      // would die with it): looked at again after the next quiet spell.
+      detachIdleTimer = setTimeout(() => { detachIdleTimer = null; if (quiet() && !((isSuper || superChildPane) && holdsForResume(resumeAtReset.firesAt(), Date.now()))) serverDrain('detached-idle'); else armDetachReap(); }, detachIdleMs());
     }
   }
 
