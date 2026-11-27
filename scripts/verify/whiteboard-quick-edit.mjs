@@ -12,6 +12,7 @@
  * (scripts/verify/fixtures/fake-claude-quick.mjs). Light and dark, 1440 and 390 px; every state
  * screenshotted; collect, don't fail fast: every check prints ✓/✗, exit 0 iff all pass and the
  * page logged no console error.
+ * Intent changed (task tahtada-ajanla-calisma): selectors moved to board-composer and the card; result-line checks moved into wb-board-chat.mjs
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -81,9 +82,9 @@ const cardOf = (s, label) => {
   return t.containerId ? s.elements.find((e) => e.id === t.containerId) : s.elements.find((e) => e.type !== 'text' && sameGroup(e, t)) ?? null;
 };
 const labelOf = (s, card) => s.elements.find((e) => e.type === 'text' && (e.containerId === card.id || sameGroup(e, card)));
-/** An empty screen rect (px) inside the canvas, clear of every element and of the field. */
+/** An empty screen rect (px) inside the canvas, clear of every element and of the box. */
 const emptySpot = async (page, s, w, h) => {
-  const field = await page.locator('[data-testid="board-super-field"]').boundingBox();
+  const field = await page.locator('[data-testid="board-composer"]').boundingBox();
   const boxes = s.elements.map((e) => {
     const a = screen(s, e.x, e.y);
     return { x: a.x - 12, y: a.y - 12, w: e.w * s.zoom + 24, h: e.h * s.zoom + 24 };
@@ -115,30 +116,62 @@ const drag = async (page, r) => {
   await page.mouse.up();
 };
 const clickScene = async (page, s, x, y) => { const p = screen(s, x, y); await page.mouse.click(p.x, p.y); };
-const field = (page) => page.locator('[data-testid="board-super-field"]');
+/** Bring a shape to the canvas's centre (Excalidraw's own state), clear of its properties panel
+ *  and of the box: at 50 % a card near the left edge sits under the panel, which takes the click. */
+const centreOn = async (page, e) => {
+  await page.evaluate(({ cx, cy }) => {
+    const root = document.querySelector('.wbp-canvas .excalidraw');
+    const key = root && Object.keys(root).find((k) => k.startsWith('__reactFiber$'));
+    for (let f = key ? root[key] : null; f; f = f.return) {
+      const a = f.stateNode;
+      if (a?.scene && a.state?.zoom) {
+        const z = a.state.zoom.value;
+        a.setState({ scrollX: a.state.width / 2 / z - cx, scrollY: a.state.height / 2.6 / z - cy });
+        return;
+      }
+    }
+  }, { cx: e.x + e.w / 2, cy: e.y + e.h / 2 });
+  await new Promise((r) => setTimeout(r, 250));
+  return sceneOf(page);
+};
+const field = (page) => page.locator('[data-testid="board-composer"]');
+/** The open chat card (one per board: the newest request's), where a result now shows. */
+const card = (page) => page.locator('[data-testid="board-chat-card"]').first();
 const ask = async (page, words) => {
-  const input = field(page).locator('.bsf-input');
+  const input = field(page).locator('textarea').first();
   await input.click();
-  await input.fill(words);
+  // Typed AFTER what the box holds, as his hand does: a selected shape drops its chip into the
+  // draft, and fill() would erase it, which takes the chip off and unselects the shape.
+  await input.evaluate((el) => { el.selectionStart = el.selectionEnd = el.value.length; });
+  await page.keyboard.insertText(words);
   const t0 = Date.now();
   await input.press('Enter');
   return t0;
 };
-const lineText = (page) => field(page).locator('.bsf-line').innerText().catch(() => '');
+const lineText = (page) => card(page).locator('.wbc-reply').last().innerText().catch(() => '');
 const boardBytes = () => readFileSync(BOARD_FILE, 'utf-8');
 const journal = () => (existsSync(JOURNAL) ? readFileSync(JOURNAL, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-const waitIdle = (page) => until(async () => (await field(page).locator('[data-testid="board-quick-running"]').count()) === 0, 70_000);
-const inside = (e, r) => e.x >= r[0] - 2 && e.y >= r[1] - 2 && e.x + e.w <= r[0] + r[2] + 2 && e.y + e.h <= r[1] + r[3] + 2;
-const regionOf = async (page) => {
-  const t = await field(page).locator('[data-testid="board-quick-region-chip"]').innerText().catch(() => '');
-  return t;
+const waitIdle = (page) => until(async () => (await page.locator('[data-testid="board-chat-card"][data-state="running"], [data-testid="board-chat-pill"][data-state="running"], [data-testid="board-queue"]').count()) === 0, 70_000);
+/** Close every settled card (its tick), so no card covers the shapes the next step clicks. */
+const closeCards = async (page) => {
+  await waitIdle(page);
+  for (let i = 0; i < 20; i++) {
+    const tick = page.locator('[data-testid="board-chat-tick"], [data-testid="board-chat-pill-tick"]').first();
+    if (!(await tick.count())) return;
+    await tick.click().catch(() => {});
+    await page.waitForTimeout(150);
+  }
 };
+const inside = (e, r) => e.x >= r[0] - 2 && e.y >= r[1] - 2 && e.x + e.w <= r[0] + r[2] + 2 && e.y + e.h <= r[1] + r[3] + 2;
 
 /** The new shell lands on the chat: reach the Whiteboards page by its rail (or the More menu on a phone), then the board. */
 async function openBoard(page) {
   for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(120); }
+  // The shell's top tabs (ns-tab-*), else its rail, else the More menu.
+  const tab = page.getByTestId('ns-tab-whiteboards').first();
   const rail = page.getByTestId('ns-rail-whiteboards').first();
-  if (await rail.isVisible().catch(() => false)) await rail.click();
+  if (await until(() => tab.isVisible(), 5000)) await tab.click();
+  else if (await rail.isVisible().catch(() => false)) await rail.click();
   else {
     await page.getByTestId('ns-rail-more').first().click();
     await page.getByTestId('ns-more-whiteboards').first().click();
@@ -162,20 +195,21 @@ const shot = async (page, theme, w, name) => {
 
 /** An add in a fresh empty region, timed from Enter to the first new shape on the board. */
 async function timedAdd(page, theme, w, words, { shots = false } = {}) {
+  if (!shots) await closeCards(page);
   let s = await sceneOf(page);
   await page.keyboard.press('Escape');
   const spot = await emptySpot(page, s, Math.min(260, s.width / 3), Math.min(200, s.height / 5));
   if (!spot) { ok(`${theme}@${w.name}: an empty spot for a region`, false); return null; }
   await drag(page, spot);
-  const chipped = await until(async () => /(Area|Alan) · \d+×\d+/.test(await regionOf(page)), 3000);
-  ok(`${theme}@${w.name}: a drag over empty canvas leaves a region and its chip`, chipped && (await page.locator('[data-testid="board-region"]').count()) === 1, await regionOf(page));
+  const chipped = await until(async () => (await page.locator('[data-testid="board-region"]').count()) === 1, 3000);
+  ok(`${theme}@${w.name}: a drag over empty canvas leaves a region`, chipped);
   if (shots) await shot(page, theme, w, 'region');
   s = await sceneOf(page);
   const region = [(spot.x - s.left) / s.zoom - s.scrollX, (spot.y - s.top) / s.zoom - s.scrollY, spot.w / s.zoom, spot.h / s.zoom].map(Math.round);
   const before = new Set(s.elements.map((e) => e.id));
   const t0 = await ask(page, words);
   if (shots) {
-    await until(async () => (await field(page).locator('[data-testid="board-quick-running"]').count()) === 1, 3000, 20);
+    await until(async () => (await card(page).getAttribute('data-state').catch(() => null)) === 'running', 3000, 20);
     await shot(page, theme, w, 'running');
   }
   let added = [];
@@ -193,16 +227,18 @@ async function timedAdd(page, theme, w, words, { shots = false } = {}) {
   ok(`${theme}@${w.name}: "${words}" lands with no reload`, landed, `${ms} ms`);
   ok(`${theme}@${w.name}: the added shapes are selected and the region is cleared`, selected && (await page.locator('[data-testid="board-region"]').count()) === 0);
   ok(`${theme}@${w.name}: the drawing lies wholly inside the region (criterion 19)`, within, JSON.stringify(region));
-  ok(`${theme}@${w.name}: the field shows the reply and Geri al`, (await field(page).locator('[data-testid="board-quick-undo"]').count()) === 1, await lineText(page));
+  ok(`${theme}@${w.name}: the card shows the reply and Geri al`, (await card(page).locator('[data-testid="board-quick-undo"]').count()) === 1, await lineText(page));
   if (shots) await shot(page, theme, w, 'done');
   return { kind: 'add in region', words, ms, inside: within, ids: all.map((e) => e.id) };
 }
 
 /** A change to the selected card, timed from Enter until the card shows it. */
 async function timedChange(page, theme, w, label, words, kind, changed) {
+  await closeCards(page);
   let s = await sceneOf(page);
   await page.keyboard.press('Escape');
   const card = cardOf(s, label);
+  s = await centreOn(page, card);
   await clickScene(page, s, card.x + 20, card.y + 20);
   await until(async () => (await sceneOf(page)).selected.includes(card.id), 3000);
   s = await sceneOf(page);
@@ -219,10 +255,13 @@ const fillOf = (s, id) => s.elements.find((e) => e.id === id)?.fill;
 
 async function scenario(page, w, theme, full) {
   const f = field(page);
-  ok(`${theme}@${w.name}: the field shows with Super off`, await until(async () => (await f.count()) === 1, 20_000));
+  ok(`${theme}@${w.name}: the box shows with Super off`, await until(async () => (await f.count()) === 1, 20_000));
+  await f.locator('[data-testid="board-mode-trigger"]').click();
   ok(`${theme}@${w.name}: Hızlı düzenle is the default; Super'e sor says Super is off`,
-    (await f.locator('[data-testid="board-mode-quick"]').getAttribute('aria-pressed')) === 'true'
+    (await f.getAttribute('data-mode')) === 'quick'
+    && (await f.locator('[data-testid="board-mode-quick"]').getAttribute('aria-checked')) === 'true'
     && await f.locator('[data-testid="board-mode-super"]').isDisabled());
+  await page.keyboard.press('Escape');
   await until(async () => !!(await sceneOf(page)), 10_000);
 
   // An add in a region, with the region, running and done states drawn.
@@ -231,8 +270,8 @@ async function scenario(page, w, theme, full) {
 
   // Geri al, after a moment (the page must not have bumped what it received, or undo skips).
   await new Promise((r) => setTimeout(r, 2500));
-  await f.locator('[data-testid="board-quick-undo"]').click();
-  const undone = await until(async () => (await f.locator('[data-testid="board-quick-undone"]').count()) === 1, 10_000);
+  await card(page).locator('[data-testid="board-quick-undo"]').click();
+  const undone = await until(async () => (await card(page).locator('[data-note="undone"]').count()) === 1, 10_000);
   const gone = first ? (await sceneOf(page)).elements.every((e) => !first.ids.includes(e.id)) : false;
   ok(`${theme}@${w.name}: Geri al removes the drawing in one click, nothing skipped`, undone && gone && !/left as you|dokunulmadı/.test(await lineText(page)), await lineText(page));
   await shot(page, theme, w, 'undone');
@@ -240,19 +279,20 @@ async function scenario(page, w, theme, full) {
   // Not a board change: nothing written, Super'e sor offered.
   const bytes = boardBytes();
   await ask(page, 'Bu hafta kaç görev kapattık?');
-  const nb = await until(async () => (await f.locator('[data-testid="board-quick-notboard"]').count()) === 1, 70_000);
-  ok(`${theme}@${w.name}: a non-board request writes nothing and offers Super'e sor`, nb && boardBytes() === bytes && (await f.locator('[data-testid="board-quick-ask-super"]').count()) === 1, await lineText(page));
+  const nb = await until(async () => (await card(page).locator('[data-note="notBoard"]').count()) === 1, 70_000);
+  ok(`${theme}@${w.name}: a non-board request writes nothing and offers Super'e sor`, nb && boardBytes() === bytes && (await card(page).locator('[data-testid="board-quick-ask-super"]').count()) === 1, await lineText(page));
   await shot(page, theme, w, 'not-board');
   if (!full) return;
 
   // A change to a shape he did not select: nothing written, "select it".
+  await closeCards(page);
   await page.keyboard.press('Escape');
   await clickScene(page, await sceneOf(page), -400, -400);
   const bytes2 = boardBytes();
   await ask(page, "Seçenek D'yi kırmızı yap");
-  const oos = await until(async () => (await f.locator('[data-testid="board-quick-outofscope"], [data-testid="board-quick-done"]').count()) === 1, 70_000);
+  const oos = await until(async () => (await card(page).locator('[data-testid="board-chat-done"]').count()) === 1, 70_000);
   const oosLine = await lineText(page);
-  ok(`${theme}@${w.name}: a change to an unselected shape writes nothing and says to select it`, oos && boardBytes() === bytes2 && (await f.locator('[data-testid="board-quick-outofscope"]').count()) === 1, oosLine);
+  ok(`${theme}@${w.name}: a change to an unselected shape writes nothing and says to select it`, oos && boardBytes() === bytes2 && (await card(page).locator('[data-note="outOfScope"]').count()) === 1, oosLine);
   await shot(page, theme, w, 'out-of-scope');
 
   // Recolor, rename, grow the selected card.
@@ -264,7 +304,7 @@ async function scenario(page, w, theme, full) {
   ok(`${theme}@${w.name}: the label of the selected shape changes (criterion 9)`, renamedOk);
   // Undo the rename: the label comes back, nothing skipped (the page kept the agent's identity).
   await new Promise((r) => setTimeout(r, 2500));
-  await f.locator('[data-testid="board-quick-undo"]').click();
+  await card(page).locator('[data-testid="board-quick-undo"]').click();
   const back = await until(async () => (labelOf(await sceneOf(page), d)?.text ?? '').includes('Seçenek D'), 10_000);
   ok(`${theme}@${w.name}: Geri al restores the label, nothing skipped`, back && !/left as you|dokunulmadı/.test(await lineText(page)), await lineText(page));
   timings.push(await timedChange(page, theme, w, 'Seçenek D', 'Biraz büyüt', 'scale', (s, b) => (s.elements.find((e) => e.id === d.id)?.w ?? 0) > b.card.w + 1));
@@ -277,30 +317,33 @@ async function scenario(page, w, theme, full) {
   }
 
   // Durdur before the apply: the board file stays byte-identical.
+  await closeCards(page);
   await page.keyboard.press('Escape');
   let s = await sceneOf(page);
   const spot = await emptySpot(page, s, Math.min(220, s.width / 3), Math.min(180, s.height / 5));
   await drag(page, spot);
-  await until(async () => /(Area|Alan) ·/.test(await regionOf(page)), 3000);
+  await until(async () => (await page.locator('[data-testid="board-region"]').count()) === 1, 3000);
   const frozen = boardBytes();
   await ask(page, REAL ? 'Buraya ayrıntılı bir ev çiz, pencereleri ve kapısıyla' : 'Buraya yavaş bir elma çiz');
-  const stopBtn = f.locator('[data-testid="board-quick-stop"]');
+  const stopBtn = card(page).locator('[data-testid="board-chat-stop"]');
   await until(async () => (await stopBtn.count()) === 1, 3000, 15);
   await shot(page, theme, w, 'running-stop');
   await stopBtn.click();
-  const stopped = await until(async () => (await f.locator('[data-testid="board-quick-stopped"], [data-testid="board-quick-done"]').count()) === 1, 30_000);
-  const wasStopped = (await f.locator('[data-testid="board-quick-stopped"]').count()) === 1;
+  const stopped = await until(async () => (await card(page).locator('[data-testid="board-chat-stopped"], [data-testid="board-chat-done"]').count()) === 1, 30_000);
+  const wasStopped = (await card(page).locator('[data-testid="board-chat-stopped"]').count()) === 1;
   ok(`${theme}@${w.name}: Durdur ends the edit and the board file is byte-identical (criterion 5)`, stopped && wasStopped && boardBytes() === frozen, wasStopped ? 'stopped' : `the apply had begun: ${await lineText(page)}`);
 
   // The owner's hand during a run: he moves the card the edit is about; his move survives.
   {
+    await closeCards(page);
     await page.keyboard.press('Escape');
     s = await sceneOf(page);
     const cc = cardOf(s, 'Seçenek');
+    s = await centreOn(page, cc);
     await clickScene(page, s, cc.x + 20, cc.y + 20);
     await until(async () => (await sceneOf(page)).selected.includes(cc.id), 3000);
     await ask(page, REAL ? 'Bunu turuncu yap' : 'yavaş yeşil yap');
-    await until(async () => (await f.locator('[data-testid="board-quick-running"]').count()) === 1, 3000);
+    await until(async () => (await card(page).getAttribute('data-state').catch(() => null)) === 'running', 3000);
     const s1 = await sceneOf(page);
     const x0 = s1.elements.find((e) => e.id === cc.id).x;
     // His hand: drag the card 80 px right with the mouse while the edit runs.

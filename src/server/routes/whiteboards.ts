@@ -24,7 +24,7 @@ import {
 } from '../../lib/whiteboards/store.js';
 import { mergeElements } from '../../lib/whiteboards/merge.js';
 import {
-  ELEMENT_ID_RE, latestUndoable, rebaseAfterUndo, QUICK_SCOPE_MAX, QUICK_TEXT_MAX, readArea, readJournal, undoQuickEdit, writeJournal,
+  ELEMENT_ID_RE, latestUndoable, rebaseAfterUndo, QUICK_SCOPE_MAX, QUICK_TEXT_MAX, QUICK_THREAD_CHARS, readArea, readThread, readJournal, undoQuickEdit, writeJournal,
   type QuickArea,
 } from '../../lib/whiteboards/quick-edit.js';
 import { quickEditStatus, readQuickJob, startQuickEdit, stopQuickJob } from '../../lib/whiteboards/quick-edit-jobs.js';
@@ -678,6 +678,12 @@ export async function handleQuickEditStart(
     }
     attachments = a as string[];
   }
+  const thread = readThread(body?.thread);
+  if (!thread.ok) {
+    if (thread.code === 'thread_too_big') sendError(res, 413, 'thread_too_big', `A chat's earlier turns are at most ${QUICK_THREAD_CHARS} characters.`);
+    else sendError(res, 400, 'invalid', 'thread is a list of {ask, reply} strings.');
+    return;
+  }
   const pick = readQuickPick(body?.tool, body?.model);
   if (!pick) {
     sendError(res, 400, 'invalid', 'tool is claude, codex or antigravity; model is that tool\'s model name.');
@@ -695,7 +701,7 @@ export async function handleQuickEditStart(
     sendJson(res, 412, { error: 'no_claude', message: status.text });
     return;
   }
-  const started = startQuickEdit(contextRoot, params.slug, { text, scope, area, attachments, pick, selfOrigin: requestSelfOrigin(req) });
+  const started = startQuickEdit(contextRoot, params.slug, { text, scope, area, attachments, pick, selfOrigin: requestSelfOrigin(req), ...(thread.thread ? { thread: thread.thread } : {}) });
   if (!started.ok) {
     sendError(res, started.status, started.error, started.message);
     return;

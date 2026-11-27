@@ -532,6 +532,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'PUT /api/whiteboard-prefs': allow(PROJECT_WRITE),
   'GET /api/team-draft': allow(READ),
   'PUT /api/team-draft': allow(PROJECT_WRITE),
+  'GET /api/board-chats': allow(READ),
+  'PUT /api/board-chats/:id': allow(PROJECT_WRITE),
+  'DELETE /api/board-chats/:id': allow(PROJECT_WRITE),
 
   // Roadmap
   'GET /api/roadmap': allow(READ),

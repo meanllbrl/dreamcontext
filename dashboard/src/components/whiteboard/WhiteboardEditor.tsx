@@ -10,6 +10,9 @@ import { PagePopupProvider } from './PagePopup';
 import { DEFAULT_BOARD_SLUG, goneBoardTarget } from '../../pages/whiteboards/boardSwitcherLogic';
 import { clearBoardHash, forgetLoadBoardHash, formatBoardHash } from '../../pages/whiteboards/boardHash';
 import { BoardSuperField, type FieldSeed, type FieldWork } from './BoardSuperField';
+import { useBoardChatRunner } from './useBoardChatRunner';
+import { BoardChatsLayer } from './BoardChats';
+import { useSuperPresence } from '../../lib/superPageBridge';
 import type { ChipMark } from './WhiteboardCanvas';
 import type { Region } from './quickEditLogic';
 import { useCanvasBox } from '../../pages/whiteboards/useCanvasBox';
@@ -107,12 +110,17 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   const [toggleEl, setToggleEl] = useState<HTMLElement | null>(null);
   const controlsAside = useTopRowFit(toggleEl, canvasBox, locale);
   const canvasRef = useRef<WhiteboardCanvasApi | null>(null);
+  const clearRegion = useCallback(() => setRegion(null), []);
+  // The board's one-message slot, queue and chat cards (C7): lives as long as this editor.
+  const runner = useBoardChatRunner(slug, { vault: vault ?? '', bus, flush, saveKind: saveState.kind, clearRegion, setQuickBox, setWork, t });
+  const attachRunner = runner.attach;
   const onCanvasApi = useCallback((api: WhiteboardCanvasApi | null) => {
     canvasRef.current = api;
     onApi(api);
-  }, [onApi]);
+    attachRunner(api);
+  }, [onApi, attachRunner]);
   const getCanvasApi = useCallback(() => canvasRef.current, []);
-  const clearRegion = useCallback(() => setRegion(null), []);
+  const presence = useSuperPresence(bus);
   const [exportNote, setExportNote] = useState<ExportNote | null>(null);
   const boards = useWhiteboardList();
   useBoardHash(compact ? null : slug);
@@ -213,7 +221,10 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
         <PagePopupProvider>
           <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} chipMarks={chipMarks} onEmpty={setEmpty} onOpenBoard={onOpen} />
+              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} chipMarks={chipMarks} onEmpty={setEmpty} onOpenBoard={onOpen}
+                trackView={runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
+                overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} bus={bus} view={view} size={size} t={t} superOn={!!presence?.on} />}
+              />
             </Suspense>
             {controlsAside && <div className="wbp-float-right" data-testid="wbp-controls-aside">{controls}</div>}
             {!compact && (
@@ -240,16 +251,12 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
                 bus={bus}
                 board={slug}
                 selection={selection}
-                saveKind={saveState.kind}
-                flush={flush}
-                onWork={setWork}
                 canvas={canvasBox}
                 region={region}
-                onClearRegion={clearRegion}
                 canvasApi={getCanvasApi}
-                onQuickBox={setQuickBox}
                 onChipMarks={setChipMarks}
                 seed={seed}
+                runner={runner}
               />
             )}
           </div>

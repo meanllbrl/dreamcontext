@@ -11,8 +11,8 @@ import type { SuperDockPill } from '../components/sleepy/super/superHandover';
  *   answering (no surface, a dormant tab) reads as `off`.
  * - {@link openSuperFromPage}: open the dock window.
  * - The presence store: AgentSurface publishes the Super's state (on, connected, busy, the
- *   pill's model, its children); the page publishes that its field is mounted, so the corner
- *   pill steps aside. The field renders only after the first publish.
+ *   pill's model, its children); the page publishes its field's painted box (window px), so the
+ *   corner pill lifts clear of it (task tahtada-ajanla-calisma C2/C3).
  *
  * Pure but for the React hooks at the bottom: root vitest imports this file.
  */
@@ -85,9 +85,12 @@ export interface SuperPresence {
   children: SuperPresenceChild[];
 }
 
+/** A page field's painted box in window px (left, right, top): the pill keeps clear of it. */
+export interface FieldBox { left: number; right: number; top: number }
+
 interface Store {
   presence: SuperPresence | null;
-  fieldMounted: boolean;
+  fieldBox: FieldBox | null;
   listeners: Set<() => void>;
 }
 
@@ -96,7 +99,7 @@ const stores = new WeakMap<EventTarget, Store>();
 function storeOf(bus: EventTarget): Store {
   let s = stores.get(bus);
   if (!s) {
-    s = { presence: null, fieldMounted: false, listeners: new Set() };
+    s = { presence: null, fieldBox: null, listeners: new Set() };
     stores.set(bus, s);
   }
   return s;
@@ -127,16 +130,19 @@ export function readSuperPresence(bus: EventTarget): SuperPresence | null {
   return storeOf(bus).presence;
 }
 
-/** The page: its writing field is (not) on screen. */
-export function publishFieldMounted(bus: EventTarget, mounted: boolean): void {
+/** The page: its writing field's painted box (null: not on screen). The store keeps the same
+ *  object while the three numbers are unchanged, so a reader re-renders only on a real move. */
+export function publishFieldBox(bus: EventTarget, box: FieldBox | null): void {
   const s = storeOf(bus);
-  if (s.fieldMounted === mounted) return;
-  s.fieldMounted = mounted;
+  const prev = s.fieldBox;
+  if (prev === box) return;
+  if (prev && box && prev.left === box.left && prev.right === box.right && prev.top === box.top) return;
+  s.fieldBox = box ? { left: box.left, right: box.right, top: box.top } : null;
   notify(s);
 }
 
-export function readFieldMounted(bus: EventTarget): boolean {
-  return storeOf(bus).fieldMounted;
+export function readFieldBox(bus: EventTarget): FieldBox | null {
+  return storeOf(bus).fieldBox;
 }
 
 function useStore<T>(bus: EventTarget, read: (s: Store) => T): T {
@@ -152,8 +158,8 @@ export function useSuperPresence(bus: EventTarget): SuperPresence | null {
   return useStore(bus, (s) => s.presence);
 }
 
-export function useFieldMounted(bus: EventTarget): boolean {
-  return useStore(bus, (s) => s.fieldMounted);
+export function useFieldBox(bus: EventTarget): FieldBox | null {
+  return useStore(bus, (s) => s.fieldBox);
 }
 
 // ── "working": tied to the message, not to the Super's turn (plan Decision 8) ───────────────

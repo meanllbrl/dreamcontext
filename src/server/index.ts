@@ -104,6 +104,7 @@ import {
   handleLauncherUiGet,
   handleLauncherUiSet,
 } from './routes/launcher.js';
+import { handleBoardChatDelete, handleBoardChatPut, handleBoardChatsGet } from './routes/board-chats.js';
 import { handleBrainSettingsGet, handleBrainSettingsPut, handleRoadmapPrefsGet, handleRoadmapPrefsPut, handleLabPrefsGet, handleLabPrefsPut, handleWhiteboardPrefsGet, handleWhiteboardPrefsPut, handleTeamDraftGet, handleTeamDraftPut } from './routes/ui-settings.js';
 import {
   handleObjectivesList,
@@ -1018,6 +1019,10 @@ export function buildRouter(): Router {
   router.put('/api/whiteboard-prefs', handleWhiteboardPrefsPut);
   router.get('/api/team-draft', handleTeamDraftGet);
   router.put('/api/team-draft', handleTeamDraftPut);
+  // This Mac's board chats (whiteboard quick edit cards, C5).
+  router.get('/api/board-chats', handleBoardChatsGet);
+  router.put('/api/board-chats/:id', handleBoardChatPut);
+  router.delete('/api/board-chats/:id', handleBoardChatDelete);
 
   // Roadmap computed model (progress, forecast, member tasks, warnings).
   router.get('/api/roadmap', handleRoadmapModel);

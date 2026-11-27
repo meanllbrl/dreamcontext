@@ -281,6 +281,26 @@ describe('quick edit routes', () => {
     expect(v3.edit).toBeUndefined();
   });
 
+  it('board chat (C1): a follow-up thread rides fenced after the board data; none = no fence; over 6000 characters is 413', async () => {
+    auto = () => ({ reply: 'Yearly büyüdü.', notBoard: false, update: [{ id: 'A', fill: 'green' }] });
+    const slug = await boardWith([rect('A')]);
+    const thread = [{ ask: 'Turn this into 5 price options', reply: 'Added 5 cards.' }];
+    await settle(slug, (await call('POST', `/api/whiteboards/${slug}/quick-edit`, { text: 'make Yearly stand out', thread })).body.job);
+    const user = spawned[0].args[spawned[0].args.indexOf('-p') + 1];
+    expect(user.split('\n')[0]).toBe('Request from the owner: make Yearly stand out');
+    const fence = user.match(/<chat-thread-([0-9a-f]+)>\n(.*)\n<\/chat-thread-\1>/);
+    expect(fence).not.toBeNull();
+    expect(JSON.parse(fence![2])).toEqual(thread);
+    expect(user.indexOf('<chat-thread-')).toBeGreaterThan(user.indexOf('</board-data-'));
+    await settle(slug, (await call('POST', `/api/whiteboards/${slug}/quick-edit`, { text: 'again' })).body.job);
+    expect(spawned[1].args[spawned[1].args.indexOf('-p') + 1]).not.toContain('chat-thread');
+    const big = await call('POST', `/api/whiteboards/${slug}/quick-edit`, { text: 'x', thread: [{ ask: 'a'.repeat(3000), reply: 'b'.repeat(3001) }] });
+    expect(big.status).toBe(413);
+    expect(big.body.error).toBe('thread_too_big');
+    expect((await call('POST', `/api/whiteboards/${slug}/quick-edit`, { text: 'x', thread: 'nope' })).status).toBe(400);
+    expect(spawned).toHaveLength(2);
+  });
+
   it('a job on another board or another vault is 404', async () => {
     auto = () => ({ reply: 'x', notBoard: true });
     const slug = await boardWith([rect('A')]);

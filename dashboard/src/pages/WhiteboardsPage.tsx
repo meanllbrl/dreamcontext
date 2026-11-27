@@ -22,6 +22,7 @@ import { touchRecent } from './whiteboards/explorerLogic';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { loadBoardHash } from './whiteboards/boardHash';
 import { publishPageDetail } from '../lib/pageContext';
+import { hydrateBoardChats, isBoardChatsRead, setBoardChatWords } from '../components/whiteboard/boardChatsStore';
 import './WhiteboardsPage.css';
 
 interface WhiteboardsPageProps {
@@ -44,15 +45,21 @@ export function WhiteboardsPage({ focus }: WhiteboardsPageProps = {}) {
   // The page's memory (explorer, last board, viewports, panel) is read back from the server
   // before anything reads it synchronously: after a desktop relaunch localStorage is empty.
   const prefsKey = vault ?? '';
-  const [readFor, setReadFor] = useState<string | null>(() => (isWhiteboardPrefsHydrated(prefsKey) ? prefsKey : null));
+  const [readFor, setReadFor] = useState<string | null>(() => (isWhiteboardPrefsHydrated(prefsKey) && isBoardChatsRead(prefsKey) ? prefsKey : null));
   const prefsReady = readFor === prefsKey;
+  setBoardChatWords(prefsKey, t);
   useEffect(() => {
     if (prefsReady) return;
     let live = true;
-    void hydrateWhiteboardPrefs(prefsKey, {
-      load: () => api.get<{ settings: unknown }>('/whiteboard-prefs').then((r) => r.settings),
-      save: (values) => api.put('/whiteboard-prefs', { settings: values }),
-    }).then(() => { if (live) setReadFor(prefsKey); });
+    // The board chats (task tahtada-ajanla-calisma, C5) are read in the same gate: one GET; a
+    // failed read resolves too, and the page says "Chats could not be read".
+    void Promise.all([
+      hydrateWhiteboardPrefs(prefsKey, {
+        load: () => api.get<{ settings: unknown }>('/whiteboard-prefs').then((r) => r.settings),
+        save: (values) => api.put('/whiteboard-prefs', { settings: values }),
+      }),
+      hydrateBoardChats(prefsKey, api),
+    ]).then(() => { if (live) setReadFor(prefsKey); });
     return () => { live = false; };
   }, [api, prefsKey, prefsReady]);
   if (!prefsReady) return <div className="wbp-editor"><LoadingSkeleton shape="canvas" label={t('common.loading')} /></div>;

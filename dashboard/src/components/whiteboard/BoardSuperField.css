@@ -85,7 +85,9 @@
 .bsf-note--bad { color: var(--color-error-ink); }
 
 /* Quick | Super: the Chat's mode trigger, and its small menu above it. */
-.bsf-modepick { position: relative; display: inline-flex; }
+/* Static on purpose: the menu anchors to `.chat-cmp` (position: relative) and so escapes
+   `.chat-cmp-card`'s overflow: hidden, like the Chat's own toolbar panels (composer.css). */
+.bsf-modepick { display: inline-flex; }
 .bsf-modemenu {
   position: absolute;
   bottom: calc(100% + var(--space-2));

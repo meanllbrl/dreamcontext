@@ -188,7 +188,7 @@ import { chatRestoreDone, markChatRestoreDone } from '../../lib/chatRestoreOpen'
 import { HandoverButton } from './super/HandoverButton';
 import { SuperCentreHead, SuperSurface, jobLookOf, prefersReducedMotion, runFlights, type FlightRun, type StageShowChild } from './super/SuperSurface';
 import { SuperDock } from './super/SuperDock';
-import { SUPER_PAGE_OPEN_EVENT, SUPER_PAGE_SEND_EVENT, answerPageSend, publishSuperPresence, useFieldMounted, type SuperPageSendDetail } from '../../lib/superPageBridge';
+import { SUPER_PAGE_OPEN_EVENT, SUPER_PAGE_SEND_EVENT, answerPageSend, publishSuperPresence, useFieldBox, type SuperPageSendDetail } from '../../lib/superPageBridge';
 import { chatWindowPanes, pageCorner, sessionHome, superLanding, superOwnedIds, superPaneReattach, superRowMarks, busyChildren } from './super/sessionHome';
 import { JobBar } from './super/JobBar';
 import { ownerRowKind, publishSessionGrantItems, type SessionGrantItems } from './super/ownerAnswer';
@@ -204,7 +204,7 @@ import {
   bandCount, bandHead, homedSessions, isSuperSession, markedChildren, withAboutTask, needsOwner, ownerQueueCount, placeDelegatedChild, queueHead, shouldRecap, shownChild, ownerAnswerPicks, superAnswerPicks, superWindowRefusal, terminalTabs,
   SUPER_CHILD_VERBS, windowTabsFor, type HandoverTab, type SuperCaller, type SuperSendTarget,
   linkOpensSuperStage, superStageOfLink, presenceChatId, leanMcpFor, agendaAboutBlock, agendaRefName, type AgendaRow,
-  freshPending, superDockLift, superDockOn, superDockPill, superSlotFor,
+  boardPillLift, freshPending, superDockLift, superDockOn, superDockPill, superSlotFor,
   cardSelectionBlock, selectionQuote, plainJobName, unopenedChildren,
 } from './super/superHandover';
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
@@ -7240,8 +7240,19 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     });
   });
   useEffect(() => () => publishSuperPresence(bus, null), [bus]);
-  // The board writing field carries the pill's job while it is on screen.
-  const fieldMounted = useFieldMounted(bus);
+  // A ready whiteboard: the corner pill rises clear of the board's writing field (its painted
+  // box, published by the field; task tahtada-ajanla-calisma C3). Re-read on a window resize.
+  const fieldBox = useFieldBox(bus);
+  const [viewportSize, setViewportSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  useEffect(() => {
+    const onResize = () => setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  // The pill's own width when drawn, else its widest (the Others pill's max-width).
+  const boardLift = dockLift === 'board'
+    ? boardPillLift(fieldBox, viewportSize, superDockPillRef.current?.getBoundingClientRect().width || 232, 20)
+    : 0;
   const superDropReady = !!started && !!(caps?.embeddedTerminal || (caps?.claudeCli && agentSettings.chatView));
   useEffect(() => {
     if (!dockOn || !superDropReady) return;
@@ -8071,9 +8082,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
         pageCorner({ newShell: windowed, superPill: dockOn && !!superDockPillModel, superDock: dockOn, chips: dockShown.length }) === 'super' && superDockPillModel ? (
           <SuperDock
             pill={superDockPillModel}
-            pillHidden={fieldMounted}
             open={dockOpen}
             lift={dockLift}
+            boardLift={boardLift}
             head={(
               <SuperCentreHead
                 chat="column"

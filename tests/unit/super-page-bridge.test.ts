@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  SUPER_PAGE_SEND_EVENT, WORK_GRACE_MS, WORK_MAX_MS, answerPageSend, publishFieldMounted, publishSuperPresence,
-  readFieldMounted, readSuperPresence, sendFromPage, startTrack, workGoing, type SuperPageSendDetail, type SuperPresence,
+  SUPER_PAGE_SEND_EVENT, WORK_GRACE_MS, WORK_MAX_MS, answerPageSend, publishFieldBox, publishSuperPresence,
+  readFieldBox, readSuperPresence, sendFromPage, startTrack, workGoing, type SuperPageSendDetail, type SuperPresence,
 } from '../../dashboard/src/lib/superPageBridge.js';
 import { sendToSuper } from '../../dashboard/src/components/sleepy/super/superQuestions.js';
 import { msgRef as clientRef } from '../../dashboard/src/lib/superTypes.js';
@@ -120,14 +120,22 @@ describe('presence', () => {
     expect(readSuperPresence(bus)).toBeNull();
   });
 
-  it('the field is mounted per bus', () => {
+  // Intent changed (task tahtada-ajanla-calisma, C2): the field publishes its painted box, not a
+  // flag that hid the corner pill.
+  it('the field box is per bus, kept as the same object while it does not move, null when gone', () => {
     const a = new EventTarget();
     const b = new EventTarget();
-    publishFieldMounted(a, true);
-    expect(readFieldMounted(a)).toBe(true);
-    expect(readFieldMounted(b)).toBe(false);
-    publishFieldMounted(a, false);
-    expect(readFieldMounted(a)).toBe(false);
+    publishFieldBox(a, { left: 10, right: 400, top: 700 });
+    const first = readFieldBox(a);
+    expect(first).toEqual({ left: 10, right: 400, top: 700 });
+    expect(readFieldBox(b)).toBeNull();
+    publishFieldBox(a, { left: 10, right: 400, top: 700 });
+    expect(readFieldBox(a)).toBe(first);
+    publishFieldBox(a, { left: 10, right: 420, top: 700 });
+    expect(readFieldBox(a)).not.toBe(first);
+    expect(readFieldBox(a)?.right).toBe(420);
+    publishFieldBox(a, null);
+    expect(readFieldBox(a)).toBeNull();
   });
 });
 
