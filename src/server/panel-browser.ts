@@ -74,6 +74,15 @@ export interface PanelStateFrame {
   title?: string;
   url?: string;
   superActing?: { verb: string; at: number };
+  /** Every tab (page) of the panel's Chrome, in the order they opened. */
+  tabs?: Array<{ id: string; url: string; title: string }>;
+  /** The shown tab's id. */
+  tab?: string;
+  /** The owner's fluid mode is on (frames ~30 a second while the tab is seen). */
+  fluid?: boolean;
+  /** An agent opened an address for the owner as a tab: `show` = the window shows the Browser
+   *  tab (an explicit open); otherwise it gets the unseen dot (a child's dev-server pin). */
+  opened?: { at: number; show: boolean };
 }
 
 export type PanelSend = (frame: Record<string, unknown>) => void;
@@ -107,6 +116,10 @@ interface Inst {
   /** The owner closed the tab while the Super was using the browser: close once it is quiet. */
   closeWanted: boolean;
   closeTimer: ReturnType<typeof setInterval> | null;
+  /** The owner's fluid mode (his switch; an agent has no way to it). Applies only while watched. */
+  fluid: boolean;
+  /** The last time an agent opened an address here as a tab. */
+  opened: { at: number; show: boolean } | null;
 }
 
 export type OpenResult = { ok: true } | { ok: false; reason: PanelFailReason };
@@ -163,7 +176,7 @@ function inst(root: string): Inst {
   const key = keyOf(root);
   let i = insts.get(key);
   if (!i) {
-    i = { root: key, state: 'idle', proc: null, pgid: 0, port: 0, release: () => { /* none */ }, mirror: null, starting: null, subs: new Set(), viewport: null, lastUse: deps.now(), acting: null, superTurn: false, idleTimer: null, watching: false, unwatchTimer: null, epoch: 0, closeWanted: false, closeTimer: null };
+    i = { root: key, state: 'idle', proc: null, pgid: 0, port: 0, release: () => { /* none */ }, mirror: null, starting: null, subs: new Set(), viewport: null, lastUse: deps.now(), acting: null, superTurn: false, idleTimer: null, watching: false, unwatchTimer: null, epoch: 0, closeWanted: false, closeTimer: null, fluid: false, opened: null };
     insts.set(key, i);
   }
   return i;
@@ -325,6 +338,9 @@ function stateFrame(i: Inst): PanelStateFrame {
     ...(i.reason ? { reason: i.reason } : {}),
     ...(page && i.state === 'live' ? { title: page.title, url: page.url } : {}),
     ...(acting ? { superActing: acting } : {}),
+    ...(i.mirror && i.state === 'live' ? { tabs: i.mirror.tabs().map((t) => ({ id: t.id, url: t.url.slice(0, MAX_HREF), title: t.title.slice(0, 200) })), tab: i.mirror.shownTab() ?? undefined } : {}),
+    fluid: i.fluid,
+    ...(i.opened ? { opened: i.opened } : {}),
   };
 }
 
@@ -335,6 +351,17 @@ function tell(i: Inst): void {
 
 function anyWatching(i: Inst): boolean {
   return i.watching && i.subs.size > 0;
+}
+
+/**
+ * The one place the mirror's pace is set: no screencast at all while nobody watches (no frame is
+ * made for a hidden tab or window), the owner's pace while watched, fluid only when he turned it on.
+ */
+function pace(i: Inst): void {
+  const on = anyWatching(i);
+  i.mirror?.setPaused(!on);
+  i.mirror?.setFast(on);
+  i.mirror?.setFluid(on && i.fluid);
 }
 
 /** The mirror's own output: frames to watching sockets only; its "closed" means Chrome went away. */
@@ -358,6 +385,18 @@ function onMirror(i: Inst, mirror: BrowserMirror, frame: BrowserMetaFrame): void
 }
 const lastSent = new WeakMap<Inst, { url: string; title: string }>();
 
+/** The tab list or the shown tab changed: the window hears it, and a newly shown tab is sized. */
+function onTabs(i: Inst, mirror: BrowserMirror): void {
+  if (i.mirror !== mirror) return;
+  const shown = mirror.shownTab();
+  if (shown && shownSized.get(i) !== shown) {
+    shownSized.set(i, shown);
+    void sizeShown(i, mirror);
+  }
+  tell(i);
+}
+const shownSized = new WeakMap<Inst, string>();
+
 // ── Start and stop (C2) ───────────────────────────────────────────────────────────────────
 
 async function waitShown(mirror: BrowserMirror, ms: number): Promise<void> {
@@ -371,8 +410,13 @@ async function waitShown(mirror: BrowserMirror, ms: number): Promise<void> {
 async function onStart(i: Inst, mirror: BrowserMirror): Promise<void> {
   await mirror.command('Browser.setDownloadBehavior', { behavior: 'deny' });
   await waitShown(mirror, 2000);
+  await sizeShown(i, mirror);
+  pace(i);
+}
+
+/** The shown tab's CSS viewport follows the panel body (D10); a tab switched to gets it too. */
+async function sizeShown(i: Inst, mirror: BrowserMirror): Promise<void> {
   if (i.viewport) await mirror.command('Emulation.setDeviceMetricsOverride', { width: i.viewport.width, height: i.viewport.height, deviceScaleFactor: 0, mobile: false });
-  mirror.setPaused(!anyWatching(i));
 }
 
 async function start(i: Inst): Promise<OpenResult> {
@@ -400,7 +444,7 @@ async function start(i: Inst): Promise<OpenResult> {
   i.port = port;
   i.release = release;
   let mirror: BrowserMirror;
-  mirror = deps.createMirror({ source: 'panel', port, server: '\u0000panel', marker, send: (f) => onMirror(i, mirror, f) });
+  mirror = deps.createMirror({ source: 'panel', port, server: '\u0000panel', marker, follow: 'owner', send: (f) => onMirror(i, mirror, f), onTabs: () => onTabs(i, mirror) });
   i.mirror = mirror;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const attached = await Promise.race([
@@ -524,7 +568,7 @@ export function ownerClosePanel(root: string): boolean {
   if (!i) return true;
   i.watching = false;
   if (i.unwatchTimer) { clearTimeout(i.unwatchTimer); i.unwatchTimer = null; }
-  i.mirror?.setPaused(true);
+  pace(i);
   if (!superBusy(root, deps.now())) { closePanelBrowser(root, 'owner'); return true; }
   i.closeWanted = true;
   if (!i.closeTimer) {
@@ -560,14 +604,13 @@ export function subscribePanel(root: string, send: PanelSend): () => void {
   if (i.unwatchTimer) { clearTimeout(i.unwatchTimer); i.unwatchTimer = null; }
   try { send(stateFrame(i) as unknown as Record<string, unknown>); } catch { /* closing */ }
   if (anyWatching(i) && i.mirror) {
-    i.mirror.setPaused(false);
-    i.mirror.setFast(true);
+    pace(i);
     i.mirror.replay();
   }
   return () => {
     if (!i.subs.delete(sub)) return;
     if (i.subs.size > 0) return;
-    i.mirror?.setPaused(true);
+    pace(i);
     if (i.watching && !i.unwatchTimer) {
       i.unwatchTimer = setTimeout(() => { i.unwatchTimer = null; if (i.subs.size === 0) i.watching = false; }, UNWATCH_GRACE_MS);
       i.unwatchTimer.unref?.();
@@ -582,9 +625,82 @@ export function watchPanel(root: string, on: boolean): void {
   if (on) dropCloseWanted(i);
   i.watching = on;
   if (i.unwatchTimer) { clearTimeout(i.unwatchTimer); i.unwatchTimer = null; }
-  i.mirror?.setPaused(!anyWatching(i));
-  i.mirror?.setFast(on);
+  pace(i);
   if (on) i.mirror?.replay();
+}
+
+/** The owner's fluid switch (op `fluid`, owner route only). Kept for the panel's next starts. */
+export function setPanelFluid(root: string, on: boolean): void {
+  const i = inst(root);
+  if (i.fluid === on) return;
+  i.fluid = on;
+  pace(i);
+  tell(i);
+}
+
+/** The owner's tab strip: a new tab (optionally on an address), pick one, close one. */
+export async function tabPanel(root: string, b: Record<string, unknown>): Promise<{ ok: true; closing?: 'after_super' } | { ok: false; reason: string; field?: string }> {
+  const what = b.do;
+  if (what === 'new') {
+    let href = 'about:blank';
+    if (b.url !== undefined) {
+      const h = panelHref(b.url);
+      if (!h.ok) return { ok: false, reason: h.reason, field: 'url' };
+      href = h.href;
+    }
+    dropCloseWanted(inst(root));
+    const opened = await openPanelBrowser(root);
+    if (!opened.ok) return { ok: false, reason: opened.reason };
+    const i = inst(root);
+    i.lastUse = deps.now();
+    const id = await i.mirror?.newTab(href);
+    return id ? { ok: true } : { ok: false, reason: 'no_page' };
+  }
+  if (what !== 'select' && what !== 'close') return { ok: false, reason: 'invalid', field: 'do' };
+  if (typeof b.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(b.id)) return { ok: false, reason: 'invalid', field: 'id' };
+  const i = insts.get(keyOf(root));
+  if (!i || i.state !== 'live' || !i.mirror) return { ok: false, reason: 'not_live' };
+  i.lastUse = deps.now();
+  if (what === 'select') return i.mirror.selectTab(b.id) ? { ok: true } : { ok: false, reason: 'unknown_tab' };
+  const tabs = i.mirror.tabs();
+  if (!tabs.some((t) => t.id === b.id)) return { ok: false, reason: 'unknown_tab' };
+  // The last tab closes the browser itself, as a browser window does (and frees its memory).
+  if (tabs.length <= 1) return ownerClosePanel(root) ? { ok: true } : { ok: true, closing: 'after_super' };
+  return (await i.mirror.closeTab(b.id)) ? { ok: true } : { ok: false, reason: 'no_page' };
+}
+
+/**
+ * An agent opens an address FOR the owner (`super open web <url>`, a child's dev-server pin): it
+ * goes into this browser as a new tab, never a separate web card (owner 2026-11-27). Chrome starts
+ * if needed; its first blank tab is reused rather than left behind. A tab already on the same
+ * address is shown instead of a twin. False (with the reason) when the browser cannot open it,
+ * so the caller can fall back to a card.
+ */
+export async function openAgentTab(root: string, url: string, how: { show: boolean } = { show: true }): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const h = panelHref(url);
+  if (!h.ok) return h;
+  const opened = await openPanelBrowser(root);
+  if (!opened.ok) return opened;
+  const i = inst(root);
+  const mirror = i.mirror;
+  if (!mirror) return { ok: false, reason: 'start_failed' };
+  i.lastUse = deps.now();
+  const tabs = mirror.tabs();
+  const same = tabs.find((t) => sameAddress(t.url, h.href));
+  let ok: boolean;
+  if (same) ok = mirror.selectTab(same.id);
+  else if (tabs.length === 1 && tabs[0].url === 'about:blank' && mirror.shownTab() === tabs[0].id) ok = !!(await mirror.command('Page.navigate', { url: h.href }));
+  else ok = !!(await mirror.newTab(h.href));
+  if (!ok) return { ok: false, reason: 'no_page' };
+  i.opened = { at: deps.now(), show: how.show };
+  tell(i);
+  return { ok: true };
+}
+
+/** Two addresses name the same page (a trailing slash or the fragment aside). */
+function sameAddress(a: string, b: string): boolean {
+  const norm = (x: string): string => { try { const u = new URL(x); u.hash = ''; return u.href.replace(/\/$/, ''); } catch { return x; } };
+  return norm(a) === norm(b);
 }
 
 export function panelState(root: string): PanelState {
@@ -701,6 +817,18 @@ export async function panelBrowserOp(root: string, b: Record<string, unknown>): 
     case 'close': {
       const now = ownerClosePanel(root);
       return answer(true, now ? {} : { closing: 'after_super' });
+    }
+    case 'fluid': {
+      if (typeof b.on !== 'boolean') return bad('fluid', 'on');
+      setPanelFluid(root, b.on);
+      return answer(true);
+    }
+    case 'tab': {
+      const r = await tabPanel(root, b);
+      if (r.ok) return answer(true, r.closing ? { closing: r.closing } : {});
+      if (r.field === 'url') return { status: 400, body: { ok: false, error: 'invalid_url', reason: r.reason } };
+      if (r.field) return bad('tab', r.field);
+      return answer(false, { reason: r.reason });
     }
     default:
       return bad('browser', 'op');

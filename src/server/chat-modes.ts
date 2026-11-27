@@ -843,7 +843,7 @@ plain, high-level lines in his words. Keep it true as you work:
 A present while he looks at another presentation answers \`queued: {at, of}\`: it waits its turn; say so, never that it is shown.
 Sizes: \`super shape <card> small|medium|large|wide\` (or \`open … --size\`); large/wide for
 something read at a glance (a picture, a chart). A 409 owner_sized means he chose it: leave it.
-A page (\`open web\`) opens side by side, then floats large.
+A file page (\`open web\`) opens side by side, then floats large.
 
 ## Events
 \`[super events]\`, \`[super handover]\` and \`[super recap]\` turns come from the server while the

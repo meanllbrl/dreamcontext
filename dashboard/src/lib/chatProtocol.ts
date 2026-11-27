@@ -144,7 +144,16 @@ export interface PanelBrowserState {
   title?: string;
   url?: string;
   superActing?: { verb: string; at: number };
+  /** The browser's tabs, in the order they opened, and the shown one's id. */
+  tabs?: PanelBrowserTab[];
+  tab?: string;
+  /** The owner's fluid mode. */
+  fluid?: boolean;
+  /** An agent opened an address as a tab: `show` = bring the Browser tab forward. */
+  opened?: { at: number; show: boolean };
 }
+
+export interface PanelBrowserTab { id: string; url: string; title: string }
 
 /** Text from the server drawn as text only: capped, control and bidi characters stripped (C10). */
 export function plainLine(v: unknown, max = 120): string {
@@ -1392,6 +1401,11 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
       const s = obj.state;
       if (s !== 'idle' && s !== 'starting' && s !== 'live' && s !== 'closed' && s !== 'failed') return ignored('_meta:browser_state');
       const acting = isRecord(obj.superActing) && typeof obj.superActing.at === 'number' ? { verb: plainLine(obj.superActing.verb, 60), at: obj.superActing.at } : undefined;
+      const tabs = Array.isArray(obj.tabs)
+        ? obj.tabs.slice(0, 40).filter((t): t is Record<string, unknown> => isRecord(t) && typeof t.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(t.id))
+          .map((t) => ({ id: t.id as string, url: plainLine(t.url, 2048), title: plainLine(t.title) }))
+        : undefined;
+      const opened = isRecord(obj.opened) && typeof obj.opened.at === 'number' ? { at: obj.opened.at, show: obj.opened.show === true } : undefined;
       return {
         kind: 'panel-browser-state',
         state: {
@@ -1400,6 +1414,10 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
           ...(typeof obj.title === 'string' ? { title: plainLine(obj.title) } : {}),
           ...(typeof obj.url === 'string' ? { url: plainLine(obj.url, 2048) } : {}),
           ...(acting ? { superActing: acting } : {}),
+          ...(tabs ? { tabs } : {}),
+          ...(typeof obj.tab === 'string' && tabs?.some((t) => t.id === obj.tab) ? { tab: obj.tab } : {}),
+          ...(typeof obj.fluid === 'boolean' ? { fluid: obj.fluid } : {}),
+          ...(opened ? { opened } : {}),
         },
       };
     }

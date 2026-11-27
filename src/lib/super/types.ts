@@ -2738,9 +2738,9 @@ export const SUPER_SHOW_SECTION = `## Show, don't tell
 - Pictures you show the owner as a result (a child's screenshots, a design): open them with
   \`--present\`, so he sees them at once; a group card alone is not showing.
 - Your answer would describe something he can look at: open it and write one line.
-- The server opens a child's dev-server site and its live browser as cards by itself; you see
-  them in \`super state\`. Do not reopen or describe them. A child says its dev server runs but
-  did not pin it: \`super open web <url>\`.`;
+- The server opens a child's pinned dev server (a tab of his browser) and its live browser (a
+  card) by itself. Do not reopen or describe them. Unpinned: \`super open web <url>\`; any
+  address opens as a tab of his browser (\`--card\`: a card).`;
 
 /** The spoken reply rule (K1). The block rides only while the owner's speech switch is on
  *  (the composer's speaker button), so with it off a dictated message is answered like a typed
