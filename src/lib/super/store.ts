@@ -1165,7 +1165,9 @@ export function sanitizeSuperState(input: unknown, opts: SanitizeOpts = {}): Sup
   const later = member ? [] : sanitizeLater(raw.later, opts.now ?? Date.now(), (key) => {
     const id = key.slice(2);
     if (key.startsWith('q:')) return queue.some((q) => q.id === id && q.state !== 'done');
-    if (key.startsWith('n:')) return pad.some((p) => p.id === id && p.section !== 'done');
+    // Only a Waiting line can be put off: moved to Now, done or removed, its entry goes (one place,
+    // so the Mac, phone and Telegram counts read the same list).
+    if (key.startsWith('n:')) return pad.some((p) => p.id === id && p.section === 'waiting');
     return owed.some((o) => o.id === id);
   });
   return {

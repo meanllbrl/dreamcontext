@@ -603,7 +603,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--color-accent);
+  background: var(--mood-waiting, #ff5fc4);
 }
 .window-chrome[data-shell="new"][data-touch="true"] .ns-tab { min-height: var(--touch-target); }
 
