@@ -375,7 +375,7 @@ async function flow(page, w) {
 
   // ── (c) criterion 3: a follow-up continues the card, with the thread ──
   const sentBefore = quickMessages().length;
-  const fu = cards(page).locator('[data-testid="board-chat-input"]');
+  const fu = cards(page).locator('[data-testid="board-chat-composer"] textarea');
   await press(fu, `${tag}: the card's field is clickable`);
   await fu.fill('Buraya bir elma ekle');
   await fu.press('Enter');
