@@ -31,6 +31,7 @@ import { SelectionScope } from '../chat/SelectionBar';
 import { cardTitle } from './superTitles';
 import { BrandMark } from '../../brand/BrandMark';
 import { useTaskList } from '../../../hooks/useTasks';
+import { useWhiteboardList } from '../../../hooks/useWhiteboards';
 import { findAgent, useAgents, useAnswerInbox, useOwnerInbox } from '../../../hooks/useAgents';
 import { INDEX_KEY, useCloudIndexStatus } from '../../../hooks/useCloudRecall';
 import { useQueryClient } from '@tanstack/react-query';
@@ -536,6 +537,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const groupsById = useMemo(() => new Map(state.groups.map((g) => [g.id, g] as const)), [state.groups]);
   // Every card's readable name (superTitles.ts): a task by its title, a file by its name, never a path or slug.
   const { data: tasks } = useTaskList();
+  const { data: boardList } = useWhiteboardList();
   const titleOf = useCallback((c: Container) => {
     if (c.kind === 'agenda') return t('super.agenda.label');
     if (c.kind === 'member') return t(`superStage.member.cards.${c.ref}`);
@@ -543,12 +545,13 @@ export function SuperSurface(props: SuperSurfaceProps) {
       chat: props.titleFor,
       team: (ref) => state.team.find((j) => j.id === ref)?.member,
       task: (slug) => tasks?.find((x) => x.slug === slug)?.name,
+      whiteboard: (slug) => boardList?.find((x) => x.slug === slug)?.name,
     });
     // A member's child doing main Super's work (plan-r10 1): marked "Super için" on its stage. The
     // record names it by `workOrigin` (`main:<item>`); read through a cast, absent on older records.
     const origin = c.kind === 'chat' && hasOwnKey(state.children, c.ref) ? (state.children[c.ref] as { workOrigin?: unknown }).workOrigin : undefined;
     return typeof origin === 'string' && origin.startsWith('main:') ? `${title} · ${t('superStage.member.forSuper')}` : title;
-  }, [props.titleFor, state.team, state.children, tasks, t]);
+  }, [props.titleFor, state.team, state.children, tasks, boardList, t]);
   /** A team card's job and its status now (the view's `teamLive`); undefined when the job is gone. */
   const teamCardOf = useCallback((c: Container): TeamCard | undefined => {
     if (c.kind !== 'team') return undefined;

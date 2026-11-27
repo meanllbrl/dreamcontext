@@ -10,6 +10,7 @@ const from = {
   chat: (ref: string) => (ref === 'kid' ? '<untrusted-project-output vault="acme">Fix the login button</untrusted-project-output>' : ''),
   team: (ref: string) => (ref === 'team-1' ? 'doctor' : undefined),
   task: (slug: string) => (slug === 'ship-the-share-sheet' ? 'Ship the share sheet' : undefined),
+  whiteboard: (slug: string) => (slug === 'odeme-akisi' ? 'Ödeme akışı' : undefined),
 };
 
 describe('cardTitle', () => {
@@ -24,6 +25,12 @@ describe('cardTitle', () => {
   it('a task by its title (its slug made readable until the list is read)', () => {
     expect(cardTitle({ kind: 'task', ref: 'ship-the-share-sheet' }, from)).toBe('Ship the share sheet');
     expect(cardTitle({ kind: 'task', ref: 'agents-epic-finish' }, from)).toBe('Agents epic finish');
+  });
+
+  it('a whiteboard by its own name, Turkish letters kept (its slug is ASCII-folded)', () => {
+    expect(cardTitle({ kind: 'whiteboard', ref: 'odeme-akisi' }, from)).toBe('Ödeme akışı');
+    expect(cardTitle({ kind: 'whiteboard', ref: 'odeme-akisi', title: 'Şema: öğle' }, from)).toBe('Şema: öğle');
+    expect(cardTitle({ kind: 'whiteboard', ref: 'yeni-pano' }, from)).toBe('Yeni pano');
   });
 
   it('a chat by its brief, the untrusted fence taken off; a given label wins elsewhere', () => {
