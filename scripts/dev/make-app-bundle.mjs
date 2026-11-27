@@ -38,6 +38,7 @@ const result = mod.ensureAppBundle(
     projectRoot: resolve(opt('project', process.cwd())),
     vault: opt('vault', 'demo'),
     slug: opt('slug', 'fixture-app'),
+    hash: opt('hash', '0123456789abcdef'),
     name: opt('name', 'Fixture App'),
     iconPath: opt('icon', null),
     runnerPath: resolve(runner),
