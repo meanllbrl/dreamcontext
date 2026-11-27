@@ -160,7 +160,7 @@ for (const run of RUNS) {
 
     // Overlays: New chat window's picker, a project's right-click menu, History.
     if (await showDrawer(page)) {
-      await page.getByTestId('drawer-new-window').click();
+      await page.keyboard.press('Control+n');
       await settle(page, 300);
       await shot(page, run, 'overlay-new-window');
       await page.keyboard.press('Escape');

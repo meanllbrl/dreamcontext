@@ -179,7 +179,7 @@ try {
   await until(async () => (await proj(p, 'acme').locator('[data-testid="drawer-window-row"]').count()) >= 2, 15_000);
   const names = async () => (await proj(p, 'acme').locator('[data-testid="drawer-window-row"]').allTextContents()).map((t) => t.trim());
   report.before = await names();
-  await p.locator('[data-testid="drawer-new-window"]').click();
+  await p.keyboard.press('Control+n');
   await sleep(500);
   await p.locator('[data-testid="drawer-new-menu"] button', { hasText: 'acme' }).first().click();
   await until(async () => (await proj(p, 'acme').locator('[data-testid="drawer-window-row"]').count()) >= 3, 15_000);

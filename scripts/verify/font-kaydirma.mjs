@@ -165,7 +165,7 @@ async function run(base) {
       if (tops.length > 1) pitch = tops[1] - tops[0];
     }
     if (pitch === null && cs) pitch = Math.round(parseFloat(cs.lineHeight));
-    const row = Array.from(document.querySelectorAll('.ns-drawer *, .ns-rail *, nav *')).find((n) => n.childElementCount === 0 && (n.textContent || '').trim() === 'New chat window');
+    const row = Array.from(document.querySelectorAll('.ns-drawer *, .ns-rail *, nav *')).find((n) => n.childElementCount === 0 && (n.textContent || '').trim() === 'New project');
     const side = row ? getComputedStyle(row).fontSize : null;
     const zoom = getComputedStyle(document.documentElement).getPropertyValue('--zoom').trim();
     const base = getComputedStyle(document.documentElement).getPropertyValue('--font-size-base').trim();
