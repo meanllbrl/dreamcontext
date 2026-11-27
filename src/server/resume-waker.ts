@@ -12,7 +12,7 @@
  */
 import { homedir } from 'node:os';
 import {
-  dropResumeRecord, listResumeRecords, remindResumePane, saveResumeRecord, wakeStep, type ResumeRecord, type WakeStep,
+  dropResumeRecord, listResumeRecords, readResumeRecord, remindResumePane, saveResumeRecord, wakeStep, type ResumeRecord, type WakeStep,
 } from '../lib/resume-record.js';
 
 export const RESUME_SWEEP_MS = 60_000;
@@ -74,8 +74,11 @@ export async function sweepResumeRecords(deps: ResumeWakerDeps = {}): Promise<Ar
       out.push({ session: rec.session, step });
       continue;
     }
+    // Read again right before the mark: a pane that re-armed or dropped it since keeps its own.
+    const now2 = readResumeRecord(rec.session, home);
+    if (!now2 || now2.armedAt !== rec.armedAt || now2.until !== rec.until) { out.push({ session: rec.session, step: 'wait' }); continue; }
     // Marked before the start: a start that never comes up is tried again only after WAKE_RETRY_MS.
-    const { v: _v, ...rest } = rec;
+    const { v: _v, ...rest } = now2;
     saveResumeRecord({ ...rest, wokenAt: now }, home);
     let outcome: WakeOutcome;
     try {

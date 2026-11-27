@@ -95,7 +95,7 @@ describe('the route arms it only under Continue, and cancels it', () => {
   it('reads the tool\'s own rule; Stop arms nothing', () => {
     // d627ba32 (Antigravity): rules come from rulesOfTool, which has no rule for a third tool, so it never continues.
     expect(route).toMatch(/const rulesOfTool = \(tool: string\) => \(tool === 'codex' \? codexRules\(\) : tool === 'claude' \? claudeRules\(\) : null\);/);
-    expect(route).toMatch(/const continues = \(tool: string\): boolean => continuesAtReset\(\{ superWork: isSuper \|\| superChildPane, rule: rulesOfTool\(tool\)\?\.onExhausted \}\);/);
+    expect(route).toMatch(/const continues = \(tool: string\): boolean => continuesAtReset\(\{ superWork: superWork\(\), rule: rulesOfTool\(tool\)\?\.onExhausted \}\);/);
     expect(route).toMatch(/if \(until === undefined\) return;\s*if \(!continues\(tool\)\) return;/);
     expect(route).toMatch(/if \(choice\.accountId === null\) armResumeAtReset\(choice\.earliestResetAt, activeAccountId, 'claude'\);/);
     expect(route).toMatch(/if \(!choice\.target\) armResumeAtReset\(choice\.earliestResetAt, toolAccountId, accounts\.tool\);/);
@@ -129,7 +129,7 @@ describe('the route arms it only under Continue, and cancels it', () => {
     expect(route.slice(at - 300, at)).toMatch(/ownerSeq \+= 1;\s*ownerCancelsResume\(\);\s*dropHeldContinue\(\);\s*$/);
   });
   it('one account, or switching off: it still arms, on a reset the API stated (Super work: any)', () => {
-    expect(route).toMatch(/if \(armsOnRefusal\(recorded, isSuper \|\| superChildPane\)\) armResumeAtReset\(recorded\.until, accountId, tool, recorded\.estimated === true\);/);
+    expect(route).toMatch(/if \(armsOnRefusal\(recorded, superWork\(\)\)\) armResumeAtReset\(recorded\.until, accountId, tool, recorded\.estimated === true\);/);
     expect(route).toMatch(/if \(listClaudeAccounts\(\)\.length < 2\) \{ armOnRefusal\(recorded, activeAccountId, 'claude'\); return; \}/);
     // d627ba32: the Codex path became the per-tool `accounts` adapter (Codex and Antigravity).
     expect(route).toMatch(/if \(accounts\.list\(\)\.length < 2\) \{ armOnRefusal\(recorded, toolAccountId, accounts\.tool\); return; \}/);
@@ -176,7 +176,10 @@ describe('a Super or child with no window still resumes (review r1, reset-resume
     expect(route).not.toMatch(/holdsForResume/);
   });
   it('Super work writes its arm to disk, re-arms from it at the start, and the owner and the continue drop it', () => {
-    expect(route).toMatch(/const resumeSession = \(\): string => \(\(isSuper \|\| superChildPane\) && !card && !app \? pinId : ''\);/);
+    expect(route).toMatch(/const resumeSession = \(\): string => \(superWork\(\) && !card && !app \? pinId : ''\);/
+    );
+    // His own chat (adopted, or a child he reopened) is no Super work: his Stop rule holds.
+    expect(route).toMatch(/const superWork = \(\): boolean => isSuper \|\| \(superChildPane && delegatedChildMcp\(pinId\) !== null\);/);
     expect(route).toMatch(/if \(armed && sid\) \{\s*saveResumeRecord\(/);
     expect(route).toMatch(/registerResumePane\(resumeSession\(\), rearmFromRecord\)[^\n]*\n\s*rearmFromRecord\(\);/);
     expect(route).toMatch(/const resumed = \(\) => \{\s*\/\/[^\n]*\n\s*if \(resumeSession\(\)\) dropResumeRecord\(resumeSession\(\)\);/);

@@ -4207,10 +4207,13 @@ export function startChatSession(
   const rulesOfTool = (tool: string) => (tool === 'codex' ? codexRules() : tool === 'claude' ? claudeRules() : null);
   const toolAutoSwitch = (): boolean => rulesOfTool(accounts?.tool ?? '')?.autoSwitch ?? autoSwitchEnabled();
   const toolStrategy = (): string => rulesOfTool(accounts?.tool ?? '')?.strategy ?? switchStrategyFor();
-  const continues = (tool: string): boolean => continuesAtReset({ superWork: isSuper || superChildPane, rule: rulesOfTool(tool)?.onExhausted });
+  // Super work: the Super, or a child its Super started (read now: the owner may adopt it while it
+  // runs). His own chat, adopted or reopened by him, follows his tool's rule (Stop by default).
+  const superWork = (): boolean => isSuper || (superChildPane && delegatedChildMcp(pinId) !== null);
+  const continues = (tool: string): boolean => continuesAtReset({ superWork: superWork(), rule: rulesOfTool(tool)?.onExhausted });
   // Super work's resume also lives on disk (resume-record.ts): a process that ends, or an app that
   // restarts, before the reset is started again by the server's waker, and comes back here.
-  const resumeSession = (): string => ((isSuper || superChildPane) && !card && !app ? pinId : '');
+  const resumeSession = (): string => (superWork() && !card && !app ? pinId : '');
   const armResumeAtReset = (until: number | undefined, accountId: string | null, tool: string, estimated = false): void => {
     if (until === undefined) return;
     if (!continues(tool)) return;
@@ -4272,7 +4275,7 @@ export function startChatSession(
   };
   /** A refusal that will not be switched away from: arm on a reset the API stated (Super work: any). */
   const armOnRefusal = (recorded: { until: number; estimated?: boolean }, accountId: string | null, tool: string): void => {
-    if (armsOnRefusal(recorded, isSuper || superChildPane)) armResumeAtReset(recorded.until, accountId, tool, recorded.estimated === true);
+    if (armsOnRefusal(recorded, superWork())) armResumeAtReset(recorded.until, accountId, tool, recorded.estimated === true);
   };
 
   /** A turn runs on a pane whose TASK handoff record is pending (no `actedAt`, no `consumedAt`):
