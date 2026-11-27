@@ -68,6 +68,9 @@ describe('startChildHeadless', () => {
     expect(o).toMatchObject({ model: 'opus', effort: 'high', mode: 'develop', initialPrompt: 'do the job', leanMcp: ['posthog'], resumeId: '', bypass: false });
     expect(o.sessionId).toBe((r as { sessionId: string }).sessionId);
     expect(o.memberCrew).toBeUndefined();
+    // No folder name forced in: the session registers it under the vault's REGISTERED name
+    // (`chatVaultName`, field 2026-11-28: `not_your_child` for its own Super).
+    expect(o.vault).toBeUndefined();
   });
 
   it('bypass only when the vault\'s switch says bypass; auto is never bypass', async () => {

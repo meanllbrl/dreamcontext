@@ -151,6 +151,14 @@ export function superVaultName(contextRootOrKey: string): string {
   return v?.name ?? basename(dirname(want));
 }
 
+/** The vault name a chat is registered under: the window's when it sends one, else the vault's
+ *  REGISTERED name (`superVaultName`), the one every Super check compares with, never the folder's
+ *  (field 2026-11-28: a server-started child of `dreamcontext-brain`, registered `dreamcontext`,
+ *  was its own Super's `not_your_child`). */
+export function chatVaultName(windowVault: string | undefined, contextRoot: string): string {
+  return windowVault || superVaultName(contextRoot);
+}
+
 export function superView(contextRoot: string, state: SuperState): SuperStateView {
   const teamLive = teamLiveRows(rootOf(contextRoot), state);
   const bannered = serverBannered(state.queue);

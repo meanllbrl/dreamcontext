@@ -16,7 +16,7 @@
  * (`reattach=passive`), and with nobody coming it is reaped like any detached chat (idle 15 min).
  */
 import { EventEmitter } from 'node:events';
-import { basename, dirname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { chatInjector, onChatInjector } from '../lib/assistant/chat-registry.js';
 import { getAgent } from '../lib/agents/store.js';
 import { superEntry } from '../lib/super/store.js';
@@ -72,7 +72,7 @@ export class HeadlessSocket extends EventEmitter {
 
 export interface HeadlessSuperOpts {
   contextRoot: string;
-  /** The registered vault name the chat registry lists it under (basename of the project when unknown). */
+  /** The registered vault name the chat registry lists it under (the session derives it, `superVaultName`, when absent). */
   vault?: string;
   /** The Super's recorded session (main's `session`, or the member record's). */
   sessionId: string;
@@ -186,7 +186,7 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
   try {
     (startOverride ?? startChatSession)(sock as unknown as import('ws').WebSocket, projectRoot, {
       bypass, serverStarted: true, sessionId: resumed ? '' : o.sessionId, resumeId: resumed ? o.sessionId : '', model, effort, mode: 'super',
-      account: '', initialPrompt: '', deferPrompt: false, vault: o.vault || basename(projectRoot),
+      account: '', initialPrompt: '', deferPrompt: false, vault: o.vault,
       ...(o.member ? { agent: o.member } : {}),
     });
   } catch (err) {
