@@ -115,7 +115,7 @@ import { insightPath } from '../../lib/lab/store.js';
 import { DEFAULT_WHITEBOARD, ensureDefaultWhiteboard, listWhiteboards, resolveWhiteboardPath } from '../../lib/whiteboards/store.js';
 import { noteDismissed } from '../../lib/super/proactive.js';
 import { RECORD_FULL_MESSAGE, cardCounts, cardOutcome, makeRoom, noCardWarnings, roomPossible } from '../../lib/super/room.js';
-import { childIsLive, isLiveChatCard } from '../../lib/super/live.js';
+import { childIsLive, foldLiveForRoom, isLiveChatCard, liveFoldRoom } from '../../lib/super/live.js';
 import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds } from '../../lib/assistant/chat-registry.js';
 import { superAllowRefusal } from '../../lib/shell-wipe-guard.js';
 import { permissionResponse, questionResponse, superAnswerPicks, type OpenRequest, type RequestResponse } from '../../lib/super/request-answer.js';
@@ -2070,7 +2070,7 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   const auto = (s: SuperState): ImageGroupPlan =>
     isMediaKind(kind as ContainerKind) && !groupName && !noGroup ? planImageGroup(s, ids, refs, imageChains.get(chainKey), now, forChild, kind as ContainerKind) : null;
   // `before`: the record as it stood before a pull (below): what floated, and on its own, then.
-  const plan = (s: SuperState, before: SuperState = s): { fits: boolean; limit: 'stage' | 'record'; fresh: number; groupId: string | null; name: string; cards: string[] } => {
+  const plan = (s: SuperState, before: SuperState = s): { fits: boolean; limit: 'stage' | 'record'; fresh: number; fold: number; groupId: string | null; name: string; cards: string[] } => {
     const fresh = ids.filter((id) => !s.containers.some((k) => k.id === id)).length;
     const a = auto(s);
     const target = groupName ? s.groups.find((g) => g.name === groupName) : a && 'join' in a ? s.groups.find((g) => g.id === a.join) : undefined;
@@ -2087,8 +2087,12 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
     }
     // The record counts what is left once its oldest finished cards retire (room.ts).
     const record = roomPossible(s, fresh, ids);
-    const stage = addFloat <= 0 || floatCount(before) + addFloat <= MAX_FLOAT;
-    const r = { fits: record && stage, limit: (record ? 'stage' : 'record') as 'stage' | 'record', fresh };
+    // Over the cap: live jobs' chats fold into the Running group first (live.ts), so a card the
+    // owner must see never waits on a stage full of running jobs. Other cards: `super stack`.
+    const over = addFloat <= 0 ? 0 : floatCount(before) + addFloat - MAX_FLOAT;
+    const fold = over > 0 && liveFoldRoom(before, ids) >= over ? over : 0;
+    const stage = over <= 0 || fold > 0;
+    const r = { fits: record && stage, limit: (record ? 'stage' : 'record') as 'stage' | 'record', fresh, fold };
     if (groupName) return { ...r, groupId: target?.id ?? newGroupId(), name: groupName, cards: ids };
     if (a && 'join' in a) return { ...r, groupId: a.join, name: '', cards: a.cards };
     if (a) return { ...r, groupId: newGroupId(), name: a.make.name, cards: a.make.cards };
@@ -2127,6 +2131,8 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
     if (!check.fits) { refused = true; refusedBy = check.limit; return; }
     const p = plan(pull(s));
     makeRoom(s, p.fresh, ids);
+    // Decided on the record as it stood before the pull (`check`), as the stage check was.
+    if (check.fold) foldLiveForRoom(s, check.fold, ids);
     groupId = p.groupId;
     autoGrouped = !!p.groupId && !groupName;
     kept = [];
