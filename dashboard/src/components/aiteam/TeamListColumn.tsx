@@ -48,7 +48,10 @@ export function TeamListColumn({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const now = new Date();
-  const syncWaits = (sync && !sync.active) || inbox.length > 0;
+  // The brain sync is a project's: the Global team's hidden home has none to confirm, so the
+  // Global window never draws it (its writes are refused there).
+  const syncOn = scope === 'project';
+  const syncWaits = syncOn && ((sync && !sync.active) || inbox.length > 0);
 
   const row = (m: WindowMember) => {
     const cur = m.slug === selected;
@@ -91,8 +94,8 @@ export function TeamListColumn({
     <nav className="tw-tl tw-dock-list" aria-label={t('aiteam.window.title')} data-scope={scope}>
       <div className="tw-tl-head">
         <input className="tw-find" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('aiteam.window.find')} aria-label={t('aiteam.window.find')} data-testid="tw-find" />
-        {/* The Global team has no org chart (it is a project's); its ⋯ shows only for the sync. */}
-        {(scope === 'project' || syncWaits) && (
+        {/* The Global team has no org chart and no brain sync (both are a project's): no ⋯ there. */}
+        {scope === 'project' && (
           <div className="tw-menu-wrap">
             <button ref={toggleRef} type="button" className="tw-iconbtn" aria-haspopup="menu" aria-expanded={menu}
               aria-label={t('aiteam.window.more')} onClick={() => setMenu((o) => !o)} data-testid="tw-more">⋯</button>
@@ -132,7 +135,7 @@ export function TeamListColumn({
       </div>
       {syncOpen
         ? <div className="tw-tl-foot"><TeamSyncStrip onToast={onToast} initiallyOpen /></div>
-        : inbox.length > 0 && <div className="tw-tl-foot"><TeamSyncStrip onToast={onToast} needsOnly /></div>}
+        : syncOn && inbox.length > 0 && <div className="tw-tl-foot"><TeamSyncStrip onToast={onToast} needsOnly /></div>}
     </nav>
   );
 }

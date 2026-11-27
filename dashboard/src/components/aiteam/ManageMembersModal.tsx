@@ -27,8 +27,9 @@ import '../../pages/AiTeamPage.css';
 import './ManageMembersModal.css';
 
 const TOAST_MS = 4200;
-/** The narrow window's back rail (Decision 6: list and chat take turns, Telegram mobile). */
-const RAIL_W = 44;
+/** The narrow window's back rail (Decision 6: list and chat take turns, Telegram mobile): wide
+ *  enough for its word ("‹ Team", "‹ Ekip"), never a bare icon. Its CSS column is the same 72px. */
+const RAIL_W = 72;
 
 /** The member last talked to here (Decision 8), as the provider wrote it. */
 function readLast(vault: string): string | null {
@@ -318,8 +319,8 @@ export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
       )}
       {!fits && turn === 'chat' && (
         <div className="tw-rail">
-          <button type="button" className="tw-back" aria-label={t('aiteam.window.backToTeam')} title={t('aiteam.window.backToTeam')}
-            onClick={() => setTurn('list')} data-testid="tw-back">‹</button>
+          <button type="button" className="tw-back" title={t('aiteam.window.backToTeam')}
+            onClick={() => setTurn('list')} data-testid="tw-back"><span aria-hidden="true">‹</span>{t('aiteam.window.backWord')}</button>
         </div>
       )}
       {page && (fits || turn === 'chat') && <div className="tw-slot" data-testid="tw-slot">{page}</div>}

@@ -100,7 +100,10 @@ describe('the Global team window', () => {
     expect(modal).toContain('<TeamListColumn scope={scope}');
     expect(modal).toContain("t(scope === 'global' ? 'aiteam.window.globalEmpty' : 'aiteam.window.noMembers')");
     expect(modal).toContain("onClick={() => newMember(scope === 'global')}");
-    expect(list).toMatch(/\{\(scope === 'project' \|\| syncWaits\) && \(/);
+    // No ⋯ and no sync foot in the Global window: org chart and brain sync are a project's.
+    expect(list).toMatch(/\{scope === 'project' && \(\s*<div className="tw-menu-wrap">/);
+    expect(list).toContain("const syncWaits = syncOn && (");
+    expect(list).toContain(': syncOn && inbox.length > 0 && <div className="tw-tl-foot">');
     expect(list).toMatch(/\{orgShown && <button type="button" role="menuitemradio"/);
   });
 
@@ -126,6 +129,18 @@ describe('the Global team window', () => {
     const block = read('components/sleepy/super/SuperSurface.css').match(/\n\.super-surface \{[^}]*\}/)?.[0] ?? '';
     expect(block).toContain('overflow: clip;');
     expect(block).not.toMatch(/overflow:\s*hidden/);
+  });
+
+  it('while the Global window is in front ONE side-menu row reads as current: the Global team row', () => {
+    const drawer = code(read('components/layout/newshell/ChatDrawer.tsx'));
+    const row = code(read('components/layout/newshell/GlobalTeamRow.tsx'));
+    // The drawer's own selected look (`.is-sel` is styled; `.ns-dr-entry.is-cur` is not).
+    expect(row).toContain("className={`ns-dr-row ns-dr-entry${current ? ' is-sel' : ''}`}");
+    expect(drawer).toContain('const litOf = (row: DrawerProjectRow): boolean => row.active && !p.globalOn;');
+    expect(drawer).not.toMatch(/ns-dr-proj\$\{row\.active/);
+    expect(drawer).toContain("aria-current={litOf(row) ? 'true' : undefined}");
+    // Its chats, Super and Team rows are not lit either.
+    expect(drawer).toMatch(/const child = \(row: DrawerProjectRow, c0: DrawerChild\) => \{\s*const c = unlit\(c0\);/);
   });
 
   it('the retired pages are gone', () => {

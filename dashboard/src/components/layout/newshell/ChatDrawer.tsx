@@ -304,6 +304,10 @@ export function ChatDrawer(p: ChatDrawerProps) {
   const [search, setSearch] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const searching = !!search?.trim();
+  // ONE row reads as the place on screen: while the Global team window is in front that is its own
+  // row, never the active project (whose `active` still drives the drawer's behaviour).
+  const litOf = (row: DrawerProjectRow): boolean => row.active && !p.globalOn;
+  const unlit = (c: DrawerChild): DrawerChild => (p.globalOn && 'selected' in c && c.selected ? { ...c, selected: false, ...(c.kind === 'team' ? { openSlug: undefined } : {}) } as DrawerChild : c);
   // A search reaches every project, hidden ones too, in one flat list.
   // The projects and boards modes list the same projects, every one folded with its mark.
   const listRows = p.sidebar && p.sidebar.mode !== 'chat' ? p.sidebar.navRows : p.rows;
@@ -329,7 +333,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
             data-dragging={drag?.name === row.name ? 'true' : undefined}>
             {/* Sibling buttons, never one inside the other: the row's own toggle (name, notes, mark),
                 "+" and "⋯". The rest of the row (the gaps) toggles on a pointer click. */}
-            <ProjectRowShell row={row} className={`ns-dr-row ns-dr-proj${row.active ? ' is-cur' : ''}`}
+            <ProjectRowShell row={row} className={`ns-dr-row ns-dr-proj${litOf(row) ? ' is-cur' : ''}`}
               onPointerDown={p.device ? undefined : (e) => { if (!searching && !inGroup) startDrag(e, row.name); }}
               onClick={(e) => {
                 if (justDragged.current || (e.target instanceof Element && e.target.closest('button'))) return;
@@ -538,7 +542,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         data-dragging={drag?.name === row.name ? 'true' : undefined}>
         {/* A drag-reorder started on a project row is a move too (`data-move`): it never cancels a
             prepare. A right-click (menu) is input and does. */}
-        <ProjectRowShell row={row} quiet={quietMarks} className={`ns-dr-row ns-dr-proj${row.active || busy ? ' is-cur' : ''}`}
+        <ProjectRowShell row={row} quiet={quietMarks} className={`ns-dr-row ns-dr-proj${litOf(row) || busy ? ' is-cur' : ''}`}
           data-row-key={projectRowKey(row.name)} data-move="true" aria-busy={busy ? true : undefined}
           onPointerDown={(e) => { if (!searching && !inGroup) startDrag(e, row.name); }}
           onClick={(e) => {
@@ -554,7 +558,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
               </button>
             )}
             <button type="button" className="ns-dr-toggle" data-testid="sidebar-project-row" data-move="true"
-              aria-current={row.active ? 'true' : undefined}
+              aria-current={litOf(row) ? 'true' : undefined}
               aria-label={`${[row.name, row.otherWindow ? t('shell.drawer.otherWindow') : '', row.asleep ? t('shell.drawer.asleep') : ''].filter(Boolean).join(', ')}${words ? ` (${words})` : ''}`}
               title={words ? `${row.name} (${words})` : row.name}
               aria-expanded={accordion ? boardsOpen : undefined}
@@ -624,7 +628,9 @@ export function ChatDrawer(p: ChatDrawerProps) {
     pick(vault, { kind: 'member', slug: m.slug, title: m.title });
   };
 
-  const child = (row: DrawerProjectRow, c: DrawerChild) => {
+  const child = (row: DrawerProjectRow, c0: DrawerChild) => {
+    // With the Global team window in front, no project chat reads as the one on screen.
+    const c = unlit(c0);
     if (c.kind === 'super') {
       return (
         <SuperRow key="super" vault={row.name} selected={c.selected} on={c.on} working={c.working} asking={c.asking} waiting={c.waiting} label={t('shell.drawer.superAgent')}

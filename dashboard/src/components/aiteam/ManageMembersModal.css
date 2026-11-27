@@ -323,6 +323,8 @@
 }
 .tw-tl-head { display: flex; align-items: center; gap: var(--space-1); margin: 0 var(--space-1) var(--space-2); }
 .tw-tl-head .tw-find { flex: 1; min-width: 0; margin: 0; padding: 7px 10px; border-color: transparent; background: var(--color-bg-tertiary); font-size: var(--font-size-sm); }
+/* Its own focus ring (the rule above, later and as specific, cancelled the shared one). */
+.tw-tl-head .tw-find:focus-visible { border-color: var(--color-border-focus); }
 .tw-tl-head .tw-menu { min-width: 184px; }
 .tw-tl-foot { flex: none; max-height: 45%; overflow-y: auto; padding-top: var(--space-2); border-top: 1px solid var(--color-border); }
 .tw-dock .tw-grp { padding: var(--space-3) var(--space-2) var(--space-1); }
@@ -338,6 +340,8 @@
 .tw-face--md { width: 36px; height: 36px; font-size: 16px; }
 /* The selected chat: a neutral surface (AC2), never an accent. */
 .tw-dock .tw-mrow.is-cur { background: var(--color-bg-tertiary); }
+/* Hover is never the selected look: a half wash on a row that is not the current one. */
+.tw-dock .tw-mrow:not(.is-cur):hover { background: color-mix(in srgb, var(--color-bg-tertiary) 55%, transparent); }
 .tw-slot {
   grid-column: 2;
   display: flex;
@@ -364,7 +368,7 @@
 
 /* Narrow (Decision 6): the list and the chat take turns, as on a phone. */
 .tw-dock[data-fits="false"] { grid-template-columns: minmax(0, 1fr); }
-.tw-dock[data-fits="false"][data-turn="chat"] { grid-template-columns: 44px minmax(0, 1fr); }
+.tw-dock[data-fits="false"][data-turn="chat"] { grid-template-columns: 72px minmax(0, 1fr); }
 .tw-dock[data-fits="false"] .tw-tl { border-radius: 14px; }
 .tw-rail {
   grid-column: 1;
@@ -376,7 +380,8 @@
   border-radius: 14px 0 0 14px;
   background: var(--color-bg-elevated);
 }
-.tw-back { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--color-text-secondary); font-size: 22px; line-height: 1; cursor: pointer; }
+.tw-back { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 64px; height: 32px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-md); background: none; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); line-height: 1; white-space: nowrap; overflow: hidden; cursor: pointer; }
+.tw-back > span { font-size: var(--font-size-lg); }
 .tw-back:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
 .tw-back:focus-visible, .tw-mrow:focus-visible, .tw-plus:focus-visible, .tw-iconbtn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
 

@@ -188,12 +188,16 @@ describe('G3: what the home serves, by method', () => {
     }
   });
   it('the member chat\'s own writes are served', () => {
-    for (const url of ['/api/super/member', '/api/super/seen', '/api/agent/super-answer', '/api/team-draft', '/api/agent/sessions', '/api/agents', '/api/agents/mira/update', '/api/agents/mira/approve', '/api/agents/mira/scorecard/rate']) {
+    for (const url of ['/api/super/member', '/api/super/seen', '/api/agent/super-answer', '/api/team-draft', '/api/agent/sessions', '/api/agents', '/api/agents/mira/update', '/api/agents/mira/approve', '/api/agents/mira/scorecard/rate',
+      // The cards a member posts in its general chat: a learned rule's taps, a named file's Allow.
+      '/api/learned/k7m2q6xw4b/undo', '/api/learned/k7m2q6xw4b/keep', '/api/learned/k7m2q6xw4b/drop', '/api/agent/grant']) {
       expect(gate('POST', url), url).toMatchObject({ ok: true });
     }
   });
   it('a project\'s write family is refused with 404', () => {
-    for (const url of ['/api/tasks', '/api/tasks/x/status', '/api/automations/x/approve', '/api/automations', '/api/git/commit', '/api/grants', '/api/super/enable', '/api/super/disable', '/api/super/first-read', '/api/knowledge', '/api/whiteboards']) {
+    for (const url of ['/api/tasks', '/api/tasks/x/status', '/api/automations/x/approve', '/api/automations', '/api/git/commit', '/api/grants', '/api/super/enable', '/api/super/disable', '/api/super/first-read', '/api/knowledge', '/api/whiteboards',
+      // The brain sync is a project's (the Global list never draws it); a learned id that is not one.
+      '/api/agents/sync/confirm', '/api/agents/inbox/x1', '/api/learned/../undo', '/api/learned/k7m2q6xw4b/approve']) {
       expect(gate('POST', url), url).toMatchObject({ ok: false, status: 404 });
     }
     expect(gate('DELETE', '/api/tasks/x')).toMatchObject({ ok: false, status: 404 });

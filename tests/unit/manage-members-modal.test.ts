@@ -115,8 +115,11 @@ describe('narrow and keys (Decision 6)', () => {
   it('under the width the list and the chat take turns, with a back rail', () => {
     expect(modal).toMatch(/const measure = \(\) => setFits\(teamListFits\(host\.clientWidth - 32\)\);/);
     expect(modal).toMatch(/const listShown = fits \|\| turn === 'list';/);
-    expect(modal).toMatch(/onClick=\{\(\) => setTurn\('list'\)\} data-testid="tw-back"/);
-    expect(css).toMatch(/\.tw-dock\[data-fits="false"\]\[data-turn="chat"\] \{ grid-template-columns: 44px minmax\(0, 1fr\); \}/);
+    // The back control carries its word ("‹ Team"), and the rail is wide enough for it (JS = CSS).
+    expect(modal).toContain(`data-testid="tw-back"><span aria-hidden="true">‹</span>{t('aiteam.window.backWord')}</button>`);
+    expect(modal).toContain('const RAIL_W = 72;');
+    expect(css).toContain('.tw-dock[data-fits="false"][data-turn="chat"] { grid-template-columns: 72px minmax(0, 1fr); }');
+    expect(css).toMatch(/\.tw-back \{[^}]*white-space: nowrap;/);
   });
 
   it('Esc inside the chat is the chat\'s; in the list it goes to the innermost layer first', () => {

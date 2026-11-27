@@ -27,7 +27,7 @@ export function GlobalTeamRow({ count, onOpen, current = false }: { count: numbe
   const state = globalRowState(count, canMakeGlobal());
   if (!state.shown) return null;
   return (
-    <button type="button" className={`ns-dr-row ns-dr-entry${current ? ' is-cur' : ''}`} aria-current={current ? 'page' : undefined}
+    <button type="button" className={`ns-dr-row ns-dr-entry${current ? ' is-sel' : ''}`} aria-current={current ? 'page' : undefined}
       data-testid="drawer-global-team" onClick={onOpen}
       aria-label={state.count !== null ? `${t('aiteam.window.global.row')} (${state.count})` : t('aiteam.window.global.row')}>
       <span className="ns-dr-ico ns-dr-ico--team" aria-hidden="true"><TeamIcon name="globe" size={16} /></span>

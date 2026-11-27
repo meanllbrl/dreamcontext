@@ -53,7 +53,14 @@ const GLOBAL_TEAM_WRITE_PATHS: ReadonlySet<string> = new Set([
   // "New global member" in the Global team window; the create handler refuses a project scope
   // in the home (only a global member is born there).
   '/api/agents',
+  // "Allow" on a file a member names outside the home: records that one path in the home's own
+  // grant list (the member's file card in its general chat).
+  '/api/agent/grant',
 ]);
+
+/** The owner's Undo / Keep / Drop on a LEARNED card a member posts in its general chat. The rule
+ *  stores it reaches from the home are the home's own, his personal ones and the member's. */
+const LEARNED_TAP_RE = /^\/api\/learned\/[A-Za-z0-9_-]{1,64}\/(?:undo|keep|drop)$/;
 
 /** A global member's own manifest writes (`/api/agents/<slug>/<verb>`), for a GLOBAL slug only.
  *  Never place, board scope, bring-here or permissions: those are a project's. */
@@ -62,7 +69,7 @@ const MEMBER_WRITE_RE = /^\/api\/agents\/([a-z0-9][a-z0-9-]{0,63})\/(?:(update|e
 
 /** Whether a non-GET `pathname` may run on `__global__`. */
 export function isGlobalTeamWrite(pathname: string, home: string = homedir()): boolean {
-  if (GLOBAL_TEAM_WRITE_PATHS.has(pathname)) return true;
+  if (GLOBAL_TEAM_WRITE_PATHS.has(pathname) || LEARNED_TAP_RE.test(pathname)) return true;
   const m = MEMBER_WRITE_RE.exec(pathname);
   if (!m) return false;
   if (m[2] && !GLOBAL_MEMBER_VERBS.has(m[2])) return false;
@@ -165,7 +172,12 @@ export async function handleGlobalTeamOpen(req: IncomingMessage, res: ServerResp
   try {
     await prepareGlobalHome();
   } catch (err) {
-    sendError(res, 500, 'global_team_unready', `The Global team could not be prepared: ${(err as Error).message}`);
+    // A failed setup run carries its whole command line and stderr: the server log keeps them,
+    // the window gets one short reason.
+    const e = err as Error & { cmd?: string };
+    if (e.cmd !== undefined) console.warn('[global-team] setup failed:', e.message);
+    const why = e.cmd !== undefined ? 'its setup step failed' : e.message;
+    sendError(res, 500, 'global_team_unready', `The Global team could not be prepared: ${why}`);
     return;
   }
   sendJson(res, 200, { ready: true });

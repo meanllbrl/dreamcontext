@@ -291,7 +291,9 @@ async function desk(browser, base) {
   await page.setViewportSize({ width: 960, height: 900 }); await calm(page, 900);
   const turnChat = await win(page).getAttribute('data-turn');
   const back = win(page).getByTestId('tw-back');
-  ok('(11) narrow: the chat with "‹ Team"', (await win(page).getAttribute('data-fits')) === 'false' && turnChat === 'chat' && (await back.count()) === 1, `fits ${await win(page).getAttribute('data-fits')} turn ${turnChat}`);
+  const backText = ((await back.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+  const backFits = await back.evaluate((e) => e.scrollWidth <= e.clientWidth + 1).catch(() => false);
+  ok('(11) narrow: the chat with "‹ Team"', (await win(page).getAttribute('data-fits')) === 'false' && turnChat === 'chat' && (await back.count()) === 1 && /‹\s*Team/.test(backText) && backFits, `fits ${await win(page).getAttribute('data-fits')} turn ${turnChat} back "${backText}" fits ${backFits}`);
   await page.screenshot({ path: join(OUT, 'result-6-960-dark.png') });
   await back.click();
   ok('(11) "‹ Team" shows the list', await until(page, async () => (await win(page).getAttribute('data-turn')) === 'list' && (await win(page).locator('.tw-dock-list').count()) === 1, 4000));
@@ -328,6 +330,13 @@ async function globalWindow(page) {
   await until(page, async () => (await grows.count()) === 2, 10000);
   const gslugs = await grows.evaluateAll((els) => els.map((e) => e.getAttribute('data-slug')));
   ok('(8) the list holds the global members only', gslugs.sort().join() === 'ada,bora', JSON.stringify(gslugs));
+  // Org chart and brain sync are a project's: the Global list draws no ⋯ (its writes would be refused).
+  ok('(8) the Global list has no ⋯ menu (no org chart, no brain sync)', (await gwin.getByTestId('tw-more').count()) === 0 && (await gwin.getByTestId('tw-menu-sync').count()) === 0);
+  // ONE side-menu row reads as the place on screen: the Global team row, not the project.
+  const lit = await page.evaluate(() => [...document.querySelectorAll('.ns-drawer .ns-dr-row.is-sel, .ns-drawer .ns-dr-row.is-cur, .ns-drawer [aria-current]')]
+    .filter((e) => e.getClientRects().length > 0).map((e) => e.getAttribute('data-testid') || e.className));
+  const globalLit = await page.locator('[data-testid="drawer-global-team"]:visible').first().evaluate((e) => e.classList.contains('is-sel') && getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)').catch(() => false);
+  ok('(8) the side menu lights the Global team row only', globalLit && lit.every((x) => x === 'drawer-global-team'), JSON.stringify(lit));
   await press(gwin.locator('[data-testid="manage-members-member"][data-slug="bora"]'));
   const ghead = gwin.locator('[data-testid="super-member-head"]');
   ok('(8) Bora\'s general chat in 2 presses', await until(page, async () => (await ghead.getAttribute('data-slug').catch(() => null)) === 'bora', 15000) && presses === 2, `presses ${presses}`);
