@@ -128,7 +128,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
         <div className="super-page-switch" role="group" data-testid="super-page-switch" style={{ left: 12, right: 12, top: 8, height: PAGE.SWITCH - 16 }}>
           <button type="button" aria-pressed={side === 'chat'} onClick={() => onSide('chat')}>{t('super.today.chat')}</button>
           <button type="button" aria-pressed={side === 'panel'} data-testid="super-page-switch-today" onClick={() => onSide('panel')}>
-            {live && <JobRing progress={null} />}
+            {live && <JobRing />}
             {todayLabel}
             {(waiting > 0 || tabs.tabs.some((x) => x.queued || x.unseen)) && <span className="super-page-tab-dot" aria-hidden />}
           </button>
@@ -140,7 +140,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
           {panel.tabs && (
             <div className="super-page-tabs" role="tablist" data-testid="super-page-tabs">
               <button type="button" role="tab" className="super-page-tab" aria-selected={todaySelected} data-testid="super-page-tab-today" data-day={todayLabel !== t('super.today.title') ? 'other' : undefined} onClick={() => tabs.pick('today')}>
-                {live && <JobRing progress={null} />}
+                {live && <JobRing />}
                 <span className="super-page-tab-name" title={todayLabel}>{todayLabel}</span>
                 {waiting > 0 && <span className="super-page-tab-dot" aria-hidden />}
               </button>

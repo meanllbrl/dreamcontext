@@ -79,7 +79,7 @@
 .today-agent-name { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text); overflow-wrap: anywhere; min-width: 0; }
 .today-agent-line { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .today-agent[data-asking='true'] .today-agent-line { color: var(--today-pink); }
-.today-agent .today-ring { transform: scale(0.8); }
+.today-agent .today-orb { transform: scale(0.64); }
 .today-ask-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--today-pink); display: block; }
 
 /* "Aç": shown on hover or focus, where the time sits (opens the job's live chat at the right). */
@@ -88,15 +88,8 @@
 .today-job:is(:hover, :focus-within) .today-time { visibility: hidden; }
 .today-open:hover { color: var(--color-text); }
 
-/* The ring: blue fill by the job's to-do list, a breathing dot in it; spins when unknown. */
-.today-ring { display: block; overflow: visible; }
-.today-ring-track { stroke: color-mix(in srgb, var(--today-blue) 24%, transparent); }
-.today-ring-fill { stroke: var(--today-blue); transition: stroke-dasharray 400ms ease; }
-.today-ring-dot { fill: var(--today-blue); animation: var(--dc-motion-status-name, today-breathe) 1.6s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
-.today-ring[data-spin='true'] { animation: var(--dc-motion-status-name, today-spin) 1.1s linear infinite; animation-play-state: var(--dc-motion-play, running); }
-.today-ring[data-spin='true'] .today-ring-track { stroke: var(--today-blue); stroke-dasharray: 10 30; }
-.today-ring[data-born='true'] .today-ring-track { stroke: var(--today-blue); stroke-dasharray: 2.5 2.5; }
-.today-ring[data-born='true'] { animation: none; }
+/* The live mark: the orb (Orb.tsx) at 16 px in the 16 px mark column; the sub-rows a notch smaller. */
+.today-orb { display: block; transform: scale(0.8); }
 @keyframes today-breathe { 50% { opacity: 0.45; } }
 @keyframes today-spin { to { transform: rotate(360deg); } }
 
@@ -163,8 +156,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .today-line[data-live='true'], .today-step-text[data-live='true'] { animation: none; }
-  .today-ring, .today-ring-dot, .today-step[data-state='now'] .today-step-mark, .today-job[data-born='true'], .today-job[data-born='true']::before { animation: none; }
-  .today-ring-fill { transition: none; }
+  .today-step[data-state='now'] .today-step-mark, .today-job[data-born='true'], .today-job[data-born='true']::before { animation: none; }
 }
 
 /* The page is the page: no card gutter around it (the shell's chat frame) and no status glow on
