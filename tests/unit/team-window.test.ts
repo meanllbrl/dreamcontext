@@ -7,12 +7,15 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { slotRowFromSlot, slotFromRow, withCadence, newSlotRow, rowsWords } from '../../dashboard/src/lib/agentDraft.js';
 import {
-  windowGroups, filterGroups, pageSections, planRequest, landingView, startStep, leaveAsks, unsavedSlug, draftDirty,
+  windowGroups, filterGroups, pageSections, landTeamRequest, landingSlug, rowLine, teamListFits, lastTeamKey, TEAM_LIST_W,
+  startStep, unsavedSlug, draftDirty,
   sectionFields, changedSince, keptUnwritable, deleteLines, nextAfterDelete, intentCloses, placeKey, escBelongsToLayer, agoWords,
   hasModalOpen, newMemberScope, keptDraftText,
   type WindowMember, type DeletePlan,
 } from '../../dashboard/src/components/aiteam/teamWindowModel.js';
-import { readManageMembersDetail } from '../../dashboard/src/lib/openAgents.js';
+import { setTeamListInset, teamListInset } from '../../dashboard/src/components/aiteam/teamListInset.js';
+import { memberIntent } from '../../dashboard/src/lib/drawerIntents.js';
+import { readManageMembersDetail, readOpenAgentsDetail } from '../../dashboard/src/lib/openAgents.js';
 import { newSeed, newPrompt } from '../../dashboard/src/components/aiteam/NewMemberPage.js';
 import type { DraftEntry } from '../../dashboard/src/components/aiteam/teamDrafts.js';
 import { routineFields, routineChanged } from '../../dashboard/src/components/aiteam/member/RoutinesSection.js';
@@ -24,7 +27,7 @@ const ekip = (slug: string): EkipMember => ({
   slug, title: slug.toUpperCase(), hasPhoto: false, global: false, enabled: true, ownerWorking: 0, asking: false, approval: false,
   unread: 0, superOnly: false, lastAt: 0, question: null,
 });
-const wm = (slug: string, o: Partial<WindowMember> = {}): WindowMember => ({ slug, title: slug, role: '', hasPhoto: false, global: false, readOnly: false, ekip: null, ...o });
+const wm = (slug: string, o: Partial<WindowMember> = {}): WindowMember => ({ slug, title: slug, role: '', hasPhoto: false, global: false, readOnly: false, ekip: null, line: '', at: null, ...o });
 const entry = (o: Partial<DraftEntry> = {}): DraftEntry => ({ target: { slug: 'ada', section: 'instructions' }, draft: { prompt: 'new' }, original: { prompt: 'old' }, at: 1, ...o });
 /** Keys come back as the key itself with its fills, so the lines are checked by shape. */
 const t = (k: string) => k;
@@ -67,35 +70,46 @@ describe('the member page\'s sections (Decision 4)', () => {
   });
 });
 
-describe('where an open request lands (Decisions 5c, 11)', () => {
+describe('where a Team request lands (plan ekip-penceresi-v2, C2 landing table)', () => {
   const members = [wm('ada'), wm('ro', { readOnly: true }), wm('glob', { global: true })];
-  it('create starts the new draft, carrying the board and Works in', () => {
-    expect(planRequest({ create: true, whiteboard: 'growth' }, null, null)).toEqual({ view: { kind: 'new', global: false, whiteboard: 'growth' }, edit: { slug: 'new', section: 'new' } });
-    expect(planRequest({ create: true, global: true }, members, null)?.view).toEqual({ kind: 'new', global: true });
+  it('a bare open lands on the stage of Decision 8\'s member, else the empty state', () => {
+    expect(landTeamRequest({}, members, null)).toEqual({ slot: { kind: 'stage', slug: 'ada' }, edit: null });
+    expect(landTeamRequest({}, members, 'glob')).toEqual({ slot: { kind: 'stage', slug: 'glob' }, edit: null });
+    expect(landTeamRequest({}, [], null)).toEqual({ slot: { kind: 'empty' }, edit: null });
   });
-  it('the Global team page needs no roster; anything else waits for it', () => {
-    expect(planRequest({ section: 'global' }, null, null)).toEqual({ view: { kind: 'global' }, edit: null });
-    expect(planRequest({ slug: 'ada' }, null, null)).toBeNull();
+  it('a member page request is that member\'s stage', () => {
+    expect(landTeamRequest({ slug: 'ada' }, members, 'glob')).toEqual({ slot: { kind: 'stage', slug: 'ada' }, edit: null });
   });
-  it('an unknown slug shows its own empty state, never another member\'s edit', () => {
-    expect(planRequest({ slug: 'nobody', section: 'instructions' }, members, null)).toEqual({ view: { kind: 'unknown', slug: 'nobody' }, edit: null });
+  it('an editing section opens the panel on Profile, scrolls it in and starts that edit', () => {
+    expect(landTeamRequest({ slug: 'ada', section: 'instructions' }, members, null)).toEqual({
+      slot: { kind: 'stage', slug: 'ada' }, panel: { tab: 'profile', section: 'instructions' }, edit: { slug: 'ada', section: 'instructions' },
+    });
+    expect(landTeamRequest({ slug: 'ada', section: 'model' }, members, null)?.edit).toEqual({ slug: 'ada', section: 'model' });
+    expect(landTeamRequest({ slug: 'ada', section: 'model' }, members, null)?.panel).toEqual({ tab: 'profile', section: 'model' });
   });
-  it('an editing section starts that edit; work is a view; read-only never edits', () => {
-    expect(planRequest({ slug: 'ada', section: 'instructions' }, members, null)?.edit).toEqual({ slug: 'ada', section: 'instructions' });
-    expect(planRequest({ slug: 'ada', section: 'model' }, members, null)?.edit).toEqual({ slug: 'ada', section: 'model' });
-    expect(planRequest({ slug: 'ada', section: 'routines', routine: 'daily' }, members, null)?.edit).toEqual({ slug: 'ada', section: 'routines', routine: 'daily' });
-    expect(planRequest({ slug: 'ada', section: 'routines', newRoutine: true }, members, null)?.edit).toEqual({ slug: 'ada', section: 'routines', routine: 'new' });
-    expect(planRequest({ slug: 'ada', section: 'routines' }, members, null)?.edit).toBeNull();
-    expect(planRequest({ slug: 'ada', section: 'work' }, members, null)).toEqual({ view: { kind: 'work', slug: 'ada' }, edit: null });
-    expect(planRequest({ slug: 'ro', section: 'instructions' }, members, null)).toEqual({ view: { kind: 'member', slug: 'ro' }, edit: null });
-    expect(planRequest({ slug: 'ada' }, members, null)).toEqual({ view: { kind: 'member', slug: 'ada' }, edit: null });
+  it('a routine (or a new one) opens Routines with that row in edit; Routines alone only opens the tab', () => {
+    expect(landTeamRequest({ slug: 'ada', section: 'routines', routine: 'daily' }, members, null)).toEqual({
+      slot: { kind: 'stage', slug: 'ada' }, panel: { tab: 'routines', section: 'routines' }, edit: { slug: 'ada', section: 'routines', routine: 'daily' },
+    });
+    expect(landTeamRequest({ slug: 'ada', section: 'routines', newRoutine: true }, members, null)?.edit).toEqual({ slug: 'ada', section: 'routines', routine: 'new' });
+    expect(landTeamRequest({ slug: 'ada', section: 'routines' }, members, null)).toEqual({ slot: { kind: 'stage', slug: 'ada' }, panel: { tab: 'routines', section: 'routines' }, edit: null });
   });
-  it('a bare open lands on the kept draft, else the first project member, else empty', () => {
-    expect(planRequest({}, members, entry({ target: { slug: 'glob', section: 'soul' } }))?.view).toEqual({ kind: 'member', slug: 'glob' });
-    expect(landingView(members, entry({ target: { slug: 'new', section: 'new' }, draft: { scope: 'global' } }))).toEqual({ kind: 'new', global: true });
-    expect(landingView([wm('glob', { global: true }), wm('ada')], null)).toEqual({ kind: 'member', slug: 'ada' });
-    expect(landingView([wm('glob', { global: true })], null)).toEqual({ kind: 'member', slug: 'glob' });
-    expect(landingView([], null)).toEqual({ kind: 'empty' });
+  it('All work opens the stage on Overview', () => {
+    expect(landTeamRequest({ slug: 'ada', section: 'work' }, members, null)).toEqual({ slot: { kind: 'stage', slug: 'ada' }, panel: { tab: 'overview' }, edit: null });
+  });
+  it('a read-only member shows the section, never an edit', () => {
+    expect(landTeamRequest({ slug: 'ro', section: 'instructions' }, members, null)).toEqual({ slot: { kind: 'stage', slug: 'ro' }, panel: { tab: 'profile', section: 'instructions' }, edit: null });
+    expect(landTeamRequest({ slug: 'ro', section: 'routines', routine: 'daily' }, members, null)?.edit).toBeNull();
+  });
+  it('create and Global team need no roster; anything else waits for it', () => {
+    expect(landTeamRequest({ create: true, whiteboard: 'growth' }, null, null)).toEqual({ slot: { kind: 'new', global: false, whiteboard: 'growth' }, edit: { slug: 'new', section: 'new' } });
+    expect(landTeamRequest({ create: true, global: true }, members, null)?.slot).toEqual({ kind: 'new', global: true });
+    expect(landTeamRequest({ section: 'global' }, null, null)).toEqual({ slot: { kind: 'global' }, edit: null });
+    expect(landTeamRequest({ slug: 'ada' }, null, null)).toBeNull();
+    expect(landTeamRequest({}, null, null)).toBeNull();
+  });
+  it('an unknown slug shows its own line, never another member\'s edit', () => {
+    expect(landTeamRequest({ slug: 'nobody', section: 'instructions' }, members, null)).toEqual({ slot: { kind: 'unknown', slug: 'nobody' }, edit: null });
   });
   it('the request detail keeps section, routine and newRoutine only in their allowed shapes (C1)', () => {
     expect(readManageMembersDetail({ slug: 'ada', section: 'routines', routine: 'daily-x' })).toEqual({ slug: 'ada', section: 'routines', routine: 'daily-x' });
@@ -103,6 +117,51 @@ describe('where an open request lands (Decisions 5c, 11)', () => {
     expect(readManageMembersDetail({ slug: 'ada', section: 'model', routine: 'daily' })).toEqual({ slug: 'ada', section: 'model' });
     expect(readManageMembersDetail({ slug: 'ada', section: 'evil' })).toEqual({ slug: 'ada' });
     expect(readManageMembersDetail({ slug: 'ada', task: 'x' })).toEqual({ slug: 'ada' });
+  });
+});
+
+describe('the list beside the chat (Decisions 6-8)', () => {
+  const waits = (o: Partial<EkipMember>) => ({ ...ekip('w'), ...o });
+  it('lands on the member last talked to, else the first waiting, else the first project member, else a global one', () => {
+    const list = [wm('glob', { global: true }), wm('ada'), wm('bob', { ekip: waits({ slug: 'bob', asking: true }) })];
+    expect(landingSlug(list, 'glob')).toBe('glob');
+    expect(landingSlug(list, 'gone')).toBe('bob');
+    expect(landingSlug(list, null)).toBe('bob');
+    expect(landingSlug([wm('ada'), wm('bob', { ekip: waits({ slug: 'bob', approval: true }) })], null)).toBe('bob');
+    expect(landingSlug([wm('glob', { global: true }), wm('ada'), wm('bob')], null)).toBe('ada');
+    expect(landingSlug([wm('glob', { global: true })], null)).toBe('glob');
+    expect(landingSlug([], 'ada')).toBeNull();
+    expect(lastTeamKey('kitup')).toBe('dc.team.last.kitup');
+  });
+  it('a row\'s line: its last reply here, else its newest job, else its role, on one line', () => {
+    expect(rowLine('Sent the\n report  ', 'Job', 'Role')).toBe('Sent the report');
+    expect(rowLine('  ', 'Daily note ready', 'Role')).toBe('Daily note ready');
+    expect(rowLine(null, undefined, 'Growth lead')).toBe('Growth lead');
+    expect(rowLine(null, null, '')).toBe('');
+    const g = windowGroups([{ ...ekip('a'), lastLine: 'Done', lastAt: Date.UTC(2026, 10, 27, 8, 30) }], [row('a', { preview: 'Job', role: 'R' } as Partial<TeamRow>)]);
+    expect(g.project[0].line).toBe('Done');
+    expect(g.project[0].at).toBe('2026-11-27T08:30:00.000Z');
+  });
+  it('the list fits while the stage keeps its two-column width beside it; else they take turns', () => {
+    expect(TEAM_LIST_W).toBe(264);
+    expect(teamListFits(264 + 720)).toBe(true);
+    expect(teamListFits(264 + 719)).toBe(false);
+    expect(teamListFits(1280 - 32)).toBe(true);
+  });
+  it('the inset is one value per project; 0 removes it', () => {
+    setTeamListInset('a', 264);
+    expect(teamListInset('a')).toBe(264);
+    expect(teamListInset('b')).toBe(0);
+    setTeamListInset('a', 0);
+    expect(teamListInset('a')).toBe(0);
+  });
+  it('the list\'s own press is tagged, keeps the list open and survives the open request', () => {
+    const tagged = memberIntent('ada', 'Ada', undefined, 'team-list');
+    expect(tagged).toEqual({ kind: 'member', slug: 'ada', title: 'Ada', from: 'team-list' });
+    expect(intentCloses(tagged)).toBe(false);
+    expect(intentCloses(memberIntent('ada', 'Ada'))).toBe(true);
+    expect(memberIntent('ada', 'Ada', undefined, 'elsewhere')).not.toHaveProperty('from');
+    expect(readOpenAgentsDetail({ slug: 'ada', from: 'team-list' })).toEqual({ slug: 'ada', from: 'team-list' });
   });
 });
 
@@ -118,14 +177,6 @@ describe('the edit gate and the leave guard (Decision 5)', () => {
     expect(draftDirty(entry({ draft: { prompt: ' old' } }))).toBe(false);
     expect(draftDirty(entry({ draft: { prompt: 'old', extra: true } }))).toBe(true);
     expect(draftDirty(entry({ draft: { prompt: 'old' }, whenTouched: true }))).toBe(true);
-  });
-  it('a move asks only while a typed draft is kept, and never for staying on its own form', () => {
-    const kept = entry();
-    expect(leaveAsks(null, { kind: 'global' }, null)).toBe(false);
-    expect(leaveAsks(kept, { kind: 'member', slug: 'bob' }, null)).toBe(true);
-    expect(leaveAsks(kept, { kind: 'member', slug: 'ada' }, { slug: 'ada', section: 'instructions' })).toBe(false);
-    expect(leaveAsks(kept, { kind: 'member', slug: 'ada' }, { slug: 'ada', section: 'soul' })).toBe(true);
-    expect(leaveAsks(entry({ draft: { prompt: 'old' } }), { kind: 'org' }, null)).toBe(false);
   });
   it('the Unsaved mark sits on the kept member, never on the new-member draft', () => {
     expect(unsavedSlug(entry())).toBe('ada');

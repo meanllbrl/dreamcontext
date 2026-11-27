@@ -1,8 +1,9 @@
 /**
- * The Team window (plan ai-team-alt-ekranlar; was "Üyeleri yönet", plan-r10 1d): a list and ONE
- * page per member, members of all projects too, NO chat pane, and "Open chat" opens the member's stage. A source scan:
- * the modal is React with query hooks all through it (root vitest has no DOM), like
- * aiteam-page.test.ts. The rendered modal is scripts/verify/super-members.mjs's job.
+ * The Team window (plan ekip-penceresi-v2, C1/C2; was "Üyeleri yönet", plan-r10 1d): Telegram's
+ * chat list docked at the left of the chat, and a right slot that holds the member's real chat
+ * (`AgentSurface`'s stage, shown through it) or a page asked for. A source scan: the window is
+ * React with query hooks all through it (root vitest has no DOM), like aiteam-page.test.ts. The
+ * rendered window is scripts/verify/ekip-penceresi.mjs's job.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,84 +14,113 @@ const read = (rel: string) => readFileSync(join(ROOT, 'dashboard/src', rel), 'ut
 const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
 
 const modal = code(read('components/aiteam/ManageMembersModal.tsx'));
+const list = code(read('components/aiteam/TeamListColumn.tsx'));
+const css = read('components/aiteam/ManageMembersModal.css');
 
-describe('the Team window (plan ai-team-alt-ekranlar, Decision 2)', () => {
+describe('the Team window as list + chat (plan ekip-penceresi-v2, C2)', () => {
   it('keeps the pinned test id, and is a page-like region: no scrim, no aria-modal, no Tab trap', () => {
     expect(modal).toContain('data-testid="manage-members-modal"');
-    expect(modal).toMatch(/className="tw-window" role="region" aria-label=\{t\('aiteam\.window\.title'\)\}/);
+    expect(modal).toMatch(/className="tw-window tw-dock" role="region" aria-label=\{t\('aiteam\.window\.title'\)\}/);
     expect(modal).not.toMatch(/aria-modal|mm-scrim|trapTab|focusablesIn/);
-    const css = read('components/aiteam/ManageMembersModal.css');
-    expect(css).toMatch(/\.tw-window \{\s*position: absolute;\s*inset: var\(--space-3\);/);
-    expect(css).toMatch(/grid-template-columns: 248px minmax\(0, 1fr\);/);
-    expect(css).toMatch(/\.tw-col \{ max-width: 640px; \}/);
   });
 
-  it('hosts the list and ONE page: member, new member, global, org chart', () => {
-    for (const tag of ['<TeamWindowList', '<MemberPage', '<NewMemberPage', '<GlobalTeamPage', '<OrgView', '<DeleteDialog']) {
-      expect(modal, tag).toContain(tag);
-    }
-    const list = code(read('components/aiteam/TeamWindowList.tsx'));
-    expect(list).toContain('<TeamSyncStrip');
-    expect(list).toContain('<MemberMark m={m.ekip} />');
-    expect(list).toContain('data-testid="manage-members-member"');
-    // Its marks come from the drawer's own rows, so they add up to the Team row's mark.
-    expect(modal).toMatch(/const ekip = useProjectEkip\(\);/);
-    expect(modal).toMatch(/windowGroups\(ekip, rows\)/);
+  it('the window frame lets presses through to the chat; the list is a 264 px card at its left', () => {
+    expect(css).toMatch(/\.tw-window\.tw-dock \{[^}]*grid-template-columns: 264px minmax\(0, 1fr\);[^}]*pointer-events: none;/);
+    expect(css).toMatch(/\.tw-dock > \* \{ pointer-events: auto; \}/);
+    expect(css).toMatch(/\.tw-dock \.tw-tl \{[^}]*border-radius: 14px 0 0 14px;/);
+    // The chat card starts where the list ends, through ONE value the window writes.
+    expect(modal).toMatch(/const inset = fits \? TEAM_LIST_W : turn === 'chat' \? RAIL_W : 0;\s*useEffect\(\(\) => \{ setTeamListInset\(vault, inset\); \}, \[vault, inset\]\);\s*useEffect\(\(\) => \(\) => setTeamListInset\(vault, 0\), \[vault\]\);/);
+    const term = read('components/sleepy/AgentTerminal.css');
+    expect(term).toMatch(/\.agent-surface\.expanded\[data-team-list\] \{\s*left: calc\(var\(--space-4\) \+ var\(--team-list-inset\) - 1px\);/);
+    const surface = code(read('components/sleepy/AgentSurface.tsx'));
+    expect(surface).toMatch(/const teamInset = useTeamListInset\(vault \?\? ''\);/);
+    expect(surface).toMatch(/data-team-list=\{teamInset > 0 \? 'true' : undefined\}/);
   });
 
-  it('has NO chat pane: no composer, no conversation, no stage, no run drawer', () => {
-    expect(modal).not.toMatch(/TeamConversation|AgentStage|stageSession|RunFoot|TeamRoster|<Composer|ChatPane|AgentConversation/);
-    for (const f of ['member/MemberPage.tsx', 'member/MemberHead.tsx', 'member/RoutinesSection.tsx', 'member/FieldSection.tsx', 'NewMemberPage.tsx', 'GlobalTeamPage.tsx', 'TeamWindowList.tsx', 'OrgChart.tsx', 'TeamApproval.tsx', 'TeamAmendments.tsx', 'TeamSyncStrip.tsx']) {
+  it('the right slot is the chat by default; a page asked for draws over it', () => {
+    for (const tag of ['<TeamListColumn', '<NewMemberPage', '<GlobalTeamPage', '<OrgView']) expect(modal, tag).toContain(tag);
+    // No management page and no second chat: the member's chat is AgentSurface's stage.
+    expect(modal).not.toMatch(/<MemberPage\b|<AllWorkPage\b|<DeleteDialog\b|TeamConversation|<Composer\b|ChatPane/);
+    expect(modal).toMatch(/\{page && \(fits \|\| turn === 'chat'\) && <div className="tw-slot" data-testid="tw-slot">\{page\}<\/div>\}/);
+    for (const f of ['member/RoutinesSection.tsx', 'member/FieldSection.tsx', 'member/MemberProfile.tsx', 'NewMemberPage.tsx', 'TeamListColumn.tsx', 'OrgChart.tsx', 'TeamApproval.tsx', 'TeamAmendments.tsx', 'TeamSyncStrip.tsx']) {
       expect(code(read(`components/aiteam/${f}`)), f).not.toMatch(/<Composer\b|<ChatPane\b|<AgentStage\b|<TeamConversation\b/);
     }
   });
 
-  it('"Open chat" passes the leave guard, closes the window and opens the member\'s stage', () => {
-    expect(code(read('components/aiteam/member/MemberHead.tsx'))).toMatch(/t\('aiteam\.manage\.openChat'\)/);
-    expect(modal).toMatch(/void leave\(\{ kind: 'empty' \}, \(\) => \{ onClose\(\); requestOpenAgents\(\{ slug \}\); \}\);/);
+  it('every request lands through ONE function; a member press is the open request, tagged', () => {
+    expect(modal).toMatch(/const landing = landTeamRequest\(focus, members, readLast\(vault\)\);\s*if \(!landing\) return;/);
+    expect(modal).toMatch(/if \(!edit\.hydrated \|\| handled\.current === focus\.nonce\) return;/);
+    expect(modal).toMatch(/void edit\.start\(landing\.edit, seed, focus\.global === true\);/);
+    expect(modal).toMatch(/void go\(landing\.slot, landing\.panel\);/);
+    expect(modal).toMatch(/requestOpenAgents\(\{ slug: next\.slug, from: 'team-list' \}\);/);
+    expect(modal).toMatch(/onSelect=\{\(slug\) => \{ void go\(\{ kind: 'stage', slug \}\); \}\}/);
   });
 
-  it('unsaved text lives in the draft store, read once before any kept line or gate answer', () => {
-    expect(modal).toMatch(/hydrateDrafts\(vault, \{\s*load: \(\) => api\.get<\{ settings: unknown \}>\('\/team-draft'\)\.then\(\(r\) => r\.settings\),\s*save: \(values\) => api\.put\('\/team-draft', \{ settings: values \}\),/);
-    expect(modal).toMatch(/void flushDraft\(vault\);/);
+  it('the gate is the instance\'s: no second store read, no second edit context', () => {
+    expect(modal).toMatch(/const edit = useMemberEdit\(\);/);
+    expect(modal).not.toMatch(/hydrateDrafts|EditContext\.Provider|beginDraft|flushDraft/);
     expect(modal).not.toMatch(/useState<[^>]*DraftFields/);
-    // The request waits for the store and the roster (planRequest answers null until it has loaded).
-    expect(modal).toMatch(/if \(!hydrated \|\| handled\.current === focus\.nonce\) return;\s*const plan = planRequest\(focus, members, getDraft\(vault\)\);\s*if \(!plan\) return;/);
+    // A new-member draft lands in the slot; a member's lands on its stage (the provider opens it).
+    expect(modal).toMatch(/useEffect\(\(\) => register\(\(target, global\) => \{/);
+    const provider = code(read('components/aiteam/member/MemberEditProvider.tsx'));
+    expect(provider).toMatch(/for \(const l of \[\.\.\.landers\.current\]\.reverse\(\)\) if \(l\(target, global\)\) return;/);
+    expect(provider).toMatch(/window\.localStorage\.setItem\(lastTeamKey\(vault\), slug\)/);
   });
 
-  it('every edit start passes ONE gate, and a refused put lands on the kept draft and asks', () => {
-    expect(modal).toMatch(/const answer = beginDraft\(vault, target\);\s*const held = getDraft\(vault\);\s*const step = startStep\(answer, held\);/);
-    expect(modal).toMatch(/if \(!\(await askDiscard\(held\.target\)\)\) return;/);
-    expect(modal).toMatch(/if \(!ok\) void startEdit\(target\);\s*return ok;/);
-    // A new request on the open window re-targets through leave; the first one lands at once.
-    expect(modal).toMatch(/if \(first\) land\(\);\s*else void leave\(plan\.view, land\);/);
+  it('a move that replaces the form on screen asks first; the selected row follows the real stage', () => {
+    expect(modal).toMatch(/if \(cur\?\.kind === 'new' && next\.kind !== 'new'\) \{\s*if \(!\(await leaveNew\(\)\)\) return;\s*\} else if \(next\.kind !== 'stage' && \(!cur \|\| cur\.kind === 'stage'\)\) \{\s*if \(!\(await edit\.guardAway\(\)\)\) return;/);
+    expect(modal).toMatch(/if \(mine && draftDirty\(held\)\) \{\s*if \(!\(await edit\.askDiscard\(held!\.target\)\)\) return false;/);
+    expect(modal).toMatch(/selected=\{slot\?\.kind === 'stage' \? edit\.stage : null\}/);
   });
 
-  it('moves inside the window ask first only while the form on screen holds unsaved text', () => {
-    expect(modal).toMatch(/const onScreen = !!held && !!cur && sameTarget\(held\.target, cur\.target\);\s*if \(onScreen && leaveAsks\(held, next, cur\.target\)\)/);
-  });
-
-  it('after a delete the next member of its group is selected, the last one leaves the empty state', () => {
-    expect(modal).toMatch(/const next = nextAfterDelete\(group, plan\.slug\);/);
-    expect(modal).toMatch(/setView\(next \? \{ kind: 'member', slug: next \} : \{ kind: 'empty' \}\);/);
+  it('after a delete the next member of its group is shown, the last one leaves the empty state', () => {
+    expect(modal).toMatch(/void go\(next \? \{ kind: 'stage', slug: next \} : \{ kind: 'empty' \}\);/);
+    expect(modal).toMatch(/if \(!group\) return;/);
+    expect(code(read('components/sleepy/AgentSurface.tsx'))).toMatch(/const leaveDeletedMember = \(\) => \{ if \(teamInset > 0\) return; setActiveSuperId\(MAIN_SUPER\); setSuperView\('super'\); \};/);
   });
 });
 
-describe('focus and Esc (Decision 5a)', () => {
-  it('focus moves in on open and back to the opener; Esc goes to the innermost layer first', () => {
-    expect(modal).toMatch(/rootRef\.current\?\.querySelector<HTMLElement>\('input, button'\)\?\.focus\(\);/);
-    expect(modal).toMatch(/return \(\) => \{ if \(opener\?\.isConnected\) opener\.focus\(\); \};/);
+describe('the list column (C1, drawing a1)', () => {
+  it('rows: face, name, time, last line and the drawer\'s own mark', () => {
+    expect(list).toContain('data-testid="manage-members-member"');
+    expect(list).toMatch(/<AgentAvatar of="agent" slug=\{m\.slug\} title=\{m\.title\} hasPhoto=\{m\.hasPhoto\} size=\{36\} \/>/);
+    expect(list).toMatch(/rosterTime\(m\.at, now, t\)/);
+    expect(list).toMatch(/<span className="tw-who-r" data-line>\{m\.line\}<\/span>/);
+    expect(list).toContain('<MemberMark m={m.ekip} />');
+    expect(modal).toMatch(/const ekip = useProjectEkip\(\);/);
+    expect(modal).toMatch(/windowGroups\(ekip, rows\)/);
+  });
+  it('Org chart and Brain sync live in ⋯; the foot shows the sync only when a row waits on him', () => {
+    expect(list).toMatch(/data-testid="manage-members-org">\{t\('aiteam\.page\.org'\)\}/);
+    expect(list).toMatch(/data-testid="tw-menu-sync">\{t\('aiteam\.window\.brainSync'\)\}/);
+    expect(list).toMatch(/inbox\.length > 0 && <div className="tw-tl-foot"><TeamSyncStrip onToast=\{onToast\} needsOnly \/><\/div>/);
+    expect(list).not.toMatch(/className=\{`tw-foot/);
+    expect(code(read('components/aiteam/TeamSyncStrip.tsx'))).toMatch(/const notice = !needsOnly && sync && !sync\.active;/);
+  });
+  it('the global group reads "In this project too" in a project\'s list', () => {
+    expect(list).toMatch(/\{scope === 'project' && <div className="tw-gcap">\{t\('aiteam\.window\.globalHere'\)\}<\/div>\}/);
+  });
+});
+
+describe('narrow and keys (Decision 6)', () => {
+  it('under the width the list and the chat take turns, with a back rail', () => {
+    expect(modal).toMatch(/const measure = \(\) => setFits\(teamListFits\(host\.clientWidth - 32\)\);/);
+    expect(modal).toMatch(/const listShown = fits \|\| turn === 'list';/);
+    expect(modal).toMatch(/onClick=\{\(\) => setTurn\('list'\)\} data-testid="tw-back"/);
+    expect(css).toMatch(/\.tw-dock\[data-fits="false"\]\[data-turn="chat"\] \{ grid-template-columns: 44px minmax\(0, 1fr\); \}/);
+  });
+
+  it('Esc inside the chat is the chat\'s; in the list it goes to the innermost layer first', () => {
+    expect(modal).toMatch(/if \(target && target !== document\.body && !root\?\.contains\(target\)\) return;/);
     expect(modal).toMatch(/if \(escBelongsToLayer\(\{/);
     expect(modal).toMatch(/expandedTrigger: !!root\?\.querySelector\('\[aria-expanded="true"\]\[aria-haspopup\]'\)/);
     expect(modal).toMatch(/window\.addEventListener\('keydown', onKey, true\)/);
-    // A modal over the window (the delete dialog, an in-app confirm) owns Esc: one rule, no per-dialog flag.
     expect(modal).toMatch(/modalAbove: hasModalOpen\(document, root\),/);
-    expect(modal).not.toMatch(/e\.key !== 'Escape' \|\| deleteFor/);
     // Every modal over the window keeps Tab inside it.
     expect(code(read('components/aiteam/member/DeleteDialog.tsx'))).toMatch(/if \(e\.key === 'Tab'\) \{ trapTab\(e, boxRef\.current\); return; \}/);
     expect(code(read('lib/confirmDialog.ts'))).toMatch(/else if \(e\.key === 'Tab'\) trapTab\(e, card\);/);
-    const list = code(read('components/layout/newshell/TeamList.tsx'));
-    expect(list).toMatch(/if \(e\.key !== 'Escape' \|\| e\.defaultPrevented\) return;\s*e\.preventDefault\(\);\s*e\.stopImmediatePropagation\(\);/);
+    const drawerList = code(read('components/layout/newshell/TeamList.tsx'));
+    expect(drawerList).toMatch(/if \(e\.key !== 'Escape' \|\| e\.defaultPrevented\) return;\s*e\.preventDefault\(\);\s*e\.stopImmediatePropagation\(\);/);
   });
 
   it('trapTab still wraps at both ends (the phone sheet keeps it)', async () => {

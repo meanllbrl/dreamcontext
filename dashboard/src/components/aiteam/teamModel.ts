@@ -695,6 +695,8 @@ export interface EkipMember {
   lastAt: number;
   /** The open question's words when the read knows them (a headless routine's), else null. */
   question: string | null;
+  /** Its last reply line in this place (server read marks, plan ekip-penceresi-v2 C8). */
+  lastLine?: string;
 }
 
 /** The drawer's headless rows (`teamRowsOf`) a project may still carry: in-flight headless
@@ -768,6 +770,7 @@ export function buildEkip(
       superOnly,
       lastAt: typeof s.lastAt === 'number' && Number.isFinite(s.lastAt) ? s.lastAt : 0,
       question: headlessAsk ? (h?.preview ?? null) : null,
+      ...(typeof s.lastLine === 'string' && s.lastLine.trim() ? { lastLine: s.lastLine } : {}),
     };
   });
   const sub = (m: EkipMember) => (m.asking || m.approval ? 0 : m.unread > 0 ? 1 : 2);

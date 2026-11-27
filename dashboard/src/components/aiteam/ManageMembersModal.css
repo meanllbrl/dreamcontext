@@ -295,10 +295,84 @@
 .tw-dlg-list li { display: flex; gap: var(--space-2); }
 .tw-dlg-k { flex: none; width: 92px; color: var(--color-text-tertiary); }
 
+/* ── The Team window as list + chat (plan ekip-penceresi-v2, C1/C2, drawing a1) ──
+   The window is a frame the size of the chat card that lets presses through: the list card is
+   docked at its left (264 px), the chat card (`.agent-surface[data-team-list]`) starts where the
+   list ends, and a page asked for (new member, org chart, empty) fills the right cell over it. */
+.tw-window.tw-dock {
+  inset: 14px var(--space-4) var(--space-4);
+  grid-template-columns: 264px minmax(0, 1fr);
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+}
+.project-instance:not([data-shell="new"]) .tw-window.tw-dock { top: 0; bottom: 0; left: var(--app-content-left); right: 0; }
+.tw-dock > * { pointer-events: auto; }
+.tw-dock .tw-tl {
+  grid-column: 1;
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-right-color: var(--color-border);
+  border-radius: 14px 0 0 14px;
+  background: var(--color-bg-elevated);
+}
+.tw-tl-head { display: flex; align-items: center; gap: var(--space-1); margin: 0 var(--space-1) var(--space-2); }
+.tw-tl-head .tw-find { flex: 1; min-width: 0; margin: 0; padding: 7px 10px; border-color: transparent; background: var(--color-bg-tertiary); font-size: var(--font-size-sm); }
+.tw-tl-head .tw-menu { min-width: 184px; }
+.tw-tl-foot { flex: none; max-height: 45%; overflow-y: auto; padding-top: var(--space-2); border-top: 1px solid var(--color-border); }
+.tw-dock .tw-grp { padding: var(--space-3) var(--space-2) var(--space-1); }
+.tw-dock .tw-gcap { padding: 0 var(--space-2) var(--space-1); }
+.tw-mrow--chat { align-items: center; gap: 10px; min-height: 52px; padding: 7px var(--space-2); }
+.tw-mrow--chat .tw-who { flex: 1; gap: 2px; }
+.tw-who-top, .tw-who-bot { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.tw-who-bot { align-items: center; }
+.tw-mrow--chat .tw-who-n { flex: 0 1 auto; min-width: 0; font-weight: var(--font-weight-semibold); }
+.tw-who-t { flex: none; margin-left: auto; color: var(--color-text-tertiary); font-size: var(--font-size-2xs); font-variant-numeric: tabular-nums; }
+.tw-mrow--chat .tw-who-r { flex: 1; min-width: 0; font-size: var(--font-size-xs); }
+.tw-mrow--chat .tw-end { margin-left: 0; }
+.tw-face--md { width: 36px; height: 36px; font-size: 16px; }
+/* The selected chat: a neutral surface (AC2), never an accent. */
+.tw-dock .tw-mrow.is-cur { background: var(--color-bg-tertiary); }
+.tw-slot {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-left: 0;
+  border-radius: 0 14px 14px 0;
+  background: var(--color-bg-elevated);
+}
+.tw-slot > .tw-tr, .tw-slot > section { flex: 1; min-height: 0; }
+.tw-dock .aiteam-toast { pointer-events: auto; }
+
+/* Narrow (Decision 6): the list and the chat take turns, as on a phone. */
+.tw-dock[data-fits="false"] { grid-template-columns: minmax(0, 1fr); }
+.tw-dock[data-fits="false"][data-turn="chat"] { grid-template-columns: 44px minmax(0, 1fr); }
+.tw-dock[data-fits="false"] .tw-tl { border-radius: 14px; }
+.tw-rail {
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: 14px 0 0 14px;
+  background: var(--color-bg-elevated);
+}
+.tw-back { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--color-text-secondary); font-size: 22px; line-height: 1; cursor: pointer; }
+.tw-back:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.tw-back:focus-visible, .tw-mrow:focus-visible, .tw-plus:focus-visible, .tw-iconbtn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+
 /* One column under 900 px, as the old modal did: the list on top, the page under it. */
 @media (max-width: 900px) {
-  .tw-window { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 38%) minmax(0, 1fr); }
-  .tw-tl { border-right: 0; border-bottom: 1px solid var(--color-border); }
+  .tw-window:not(.tw-dock) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 38%) minmax(0, 1fr); }
+  .tw-window:not(.tw-dock) .tw-tl { border-right: 0; border-bottom: 1px solid var(--color-border); }
   .tw-tpl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tw-thead, .tw-tfoot { padding-left: var(--space-4); padding-right: var(--space-4); }
   .tw-tbody { padding: var(--space-1) var(--space-4) var(--space-6); }

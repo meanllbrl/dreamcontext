@@ -196,7 +196,11 @@ function OpenStatsBridge({ nav }: { nav: ShellNavigation }) {
  * instance's bus (`AgentSurface` takes it, the task strip with it); `{create}`, `{whiteboard}` and
  * a bare request open "Üyeleri yönet". `requestManageMembers` opens the modal. Renders nothing.
  */
-function OpenAgentsBridge({ onManage }: { onManage: (detail: ManageMembersDetail) => void }) {
+function OpenAgentsBridge({ onManage, onTeamListOpen }: {
+  onManage: (detail: ManageMembersDetail) => void;
+  /** The Team list's own press (plan ekip-penceresi-v2, C2): the place change it causes keeps the list. */
+  onTeamListOpen?: () => void;
+}) {
   const { isActive, bus } = useVault();
   const agentsQ = useAgents({ enabled: isActive });
   const agentsRef = useRef(agentsQ.data);
@@ -207,8 +211,9 @@ function OpenAgentsBridge({ onManage }: { onManage: (detail: ManageMembersDetail
       const route = routeOpenAgents(readOpenAgentsDetail((event as CustomEvent<unknown>).detail));
       if (route.to === 'manage') { onManage(route.detail); return; }
       const title = agentsRef.current?.find((a) => a.slug === route.slug)?.title ?? route.slug;
-      const intent = memberIntent(route.slug, title, route.task);
+      const intent = memberIntent(route.slug, title, route.task, route.from);
       if (!intent) return;
+      if (intent.from === 'team-list') onTeamListOpen?.();
       openAgentSurface(bus);
       emitInstance<DrawerIntent>(bus, DRAWER_INTENT_EVENT, intent);
     };
@@ -219,7 +224,7 @@ function OpenAgentsBridge({ onManage }: { onManage: (detail: ManageMembersDetail
       window.removeEventListener(OPEN_AGENTS_EVENT, onOpen);
       window.removeEventListener(MANAGE_MEMBERS_EVENT, onManageEvent);
     };
-  }, [isActive, bus, onManage]);
+  }, [isActive, bus, onManage, onTeamListOpen]);
   return null;
 }
 
@@ -658,6 +663,13 @@ export function ProjectInstance({
     if (!base.moved && Date.now() - base.at < OPEN_NAVIGATES_MS) { baselineRef.current = { ...base, key, moved: true }; return; }
     setManage(null);
   }, []);
+  // The list's own member press opens the chat beside it (plan ekip-penceresi-v2, C2): the place
+  // change that causes (a page under the window, the chat expanding) moves the baseline once
+  // instead of closing the list.
+  const onTeamListOpen = useCallback(() => {
+    const base = baselineRef.current;
+    if (base) baselineRef.current = { ...base, moved: false, at: Date.now() };
+  }, []);
   // Input 3: the project going inactive by any path closes it (the draft store keeps the text).
   useEffect(() => { if (!isActive) setManage(null); }, [isActive]);
   // The window's queued "Üyeleri yönet" for this project: taken once, when this project is on screen.
@@ -730,7 +742,7 @@ export function ProjectInstance({
                       />
                     )}
                     <AgentPageNavBridge nav={nav} />
-                    <OpenAgentsBridge onManage={openManage} />
+                    <OpenAgentsBridge onManage={openManage} onTeamListOpen={onTeamListOpen} />
                     <OpenStatsBridge nav={nav} />
                     <NavFocusAgentsBridge nav={nav} onAgentsFocus={focusAgents} />
                     <TalkToAgentBridge />

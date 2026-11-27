@@ -80,6 +80,21 @@
   border-radius: 14px;
   transform-origin: 50% 50%;
 }
+/* The Team list docked at the chat's left (plan ekip-penceresi-v2, C2): the chat card starts
+   where the list card ends and the two read as one surface (the list's right edge is the chat's
+   left border). The stage measures what is left, so it never lays out under the list. */
+.project-instance[data-shell="new"][data-instance] .agent-surface.expanded[data-team-list] {
+  left: calc(var(--space-4) + var(--team-list-inset) - 1px);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  animation: none;
+}
+.agent-surface.expanded[data-team-list] {
+  left: calc(var(--app-content-left) + var(--team-list-inset));
+}
+.project-instance[data-sidebar="collapsed"] .agent-surface.expanded[data-team-list] {
+  left: calc(var(--sidebar-width-collapsed) + var(--team-list-inset));
+}
 /* There it comes and goes like a page, not like a window out of a dock: a short fade with a
    breath of scale in (transform and opacity only), and gone at once on the way out. The zoom
    kept a shrinking ghost of the chat on screen for 280 ms after a page was picked (owner,

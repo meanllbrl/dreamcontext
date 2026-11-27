@@ -115,6 +115,7 @@ import { PhoneMemberStage } from './super/PhoneMemberStage';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
 import { MemberCardBody, memberEditTarget, type MemberEdit } from './super/MemberCardBody';
 import { useMemberEdit } from '../aiteam/member/MemberEditProvider';
+import { useTeamListInset } from '../aiteam/teamListInset';
 import { MemberProfile, MemberRoutines } from '../aiteam/member/MemberProfile';
 import { GLOBAL_TEAM_VAULT, requestOpenAgents } from '../../lib/openAgents';
 import { memberDrafts, memberKey } from './super/memberDrafts';
@@ -4454,6 +4455,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const memberEdit = useMemberEdit();
   const memberEditRef = useRef(memberEdit);
   memberEditRef.current = memberEdit;
+  // The Team list docked at the chat area's left (plan ekip-penceresi-v2, C2): the surface starts
+  // after it, so the stage measures `content - inset` and never lays out under the list.
+  const teamInset = useTeamListInset(vault ?? '');
   // Each session's own chat card offers the sizes the server computed for it (K4): the record
   // lives here, the card lives in the session's pane, so the items are published by session id.
   // Every super's record counts (main's children ask too); a session whose items closed is
@@ -7556,7 +7560,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const memberPlace: 'project' | 'global' = vault === GLOBAL_TEAM_VAULT ? 'global' : 'project';
   /** A panel Edit (Instructions, its own routine, + New routine) starts in place, through the gate. */
   const startMemberEdit = (edit: MemberEdit) => { if (memberEdit) void memberEdit.start(memberEditTarget(edit)); };
-  const leaveDeletedMember = () => { setActiveSuperId(MAIN_SUPER); setSuperView('super'); };
+  // With the Team list beside the chat, the list lands on the next member (plan ekip-penceresi-v2,
+  // C2); only without it does a deleted member's stage give way to the main Super.
+  const leaveDeletedMember = () => { if (teamInset > 0) return; setActiveSuperId(MAIN_SUPER); setSuperView('super'); };
   const stageMemberInfo = stageMember ? {
     place: memberPlace,
     profile: memberEdit ? (
@@ -7923,7 +7929,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
            and that cap cannot be computed without N. Read by BOTH the pane row and the tab
            strip above it, which is why it lives on their common ancestor: one number, so
            the two can never disagree and drift a divider off its pane edge. */
-        style={{ '--pane-count': shownPanes.length } as CSSProperties}
+        data-team-list={teamInset > 0 ? 'true' : undefined}
+        style={{ '--pane-count': shownPanes.length, ...(teamInset > 0 ? { '--team-list-inset': `${teamInset}px` } : {}) } as CSSProperties}
       >
         {/* Overlay chrome — ONE row: collapse, the session TABS themselves (one group per
             pane; the header IS the tab strip, so there's no separate title row and no

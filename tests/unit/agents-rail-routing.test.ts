@@ -82,7 +82,7 @@ describe('routing (plan-r10 1c, 1d: requestOpenAgents, requestManageMembers)', (
     const at = src.indexOf('function OpenAgentsBridge');
     const body = src.slice(at, src.indexOf('\n}\n', at));
     expect(body).toMatch(/routeOpenAgents\(readOpenAgentsDetail\(/);
-    expect(body).toMatch(/memberIntent\(route\.slug, title, route\.task\)/);
+    expect(body).toMatch(/memberIntent\(route\.slug, title, route\.task, route\.from\)/);
     expect(body).toMatch(/emitInstance<DrawerIntent>\(bus, DRAWER_INTENT_EVENT, intent\)/);
     expect(body).toMatch(/route\.to === 'manage'\) \{ onManage\(route\.detail\)/);
     expect(body).toMatch(/MANAGE_MEMBERS_EVENT/);

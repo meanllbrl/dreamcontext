@@ -9,7 +9,7 @@ import {
   beginDraft, clearDraft, flushDraft, getDraft, hydrateDrafts, isDraftsHydrated, putDraft, sameTarget,
   type DraftFields, type DraftTarget,
 } from '../teamDrafts';
-import { draftDirty, sectionWord, startStep } from '../teamWindowModel';
+import { draftDirty, lastTeamKey, sectionWord, startStep } from '../teamWindowModel';
 import { EditContext, useKeptDraft, type EditApi, type WindowEditing } from './windowEdit';
 
 /**
@@ -41,6 +41,9 @@ export interface MemberEditApi extends EditApi {
   guardAway(): Promise<boolean>;
   /** The chat surface says which member its stage shows (null = none). */
   setStage(slug: string | null): void;
+  /** The member the stage shows now (null = none): the Team list's selected row follows it, so a
+   *  switch he refused never highlights the wrong member. */
+  stage: string | null;
   /** The Team window takes landings while it shows a slot (C2); returns its release. */
   registerLander(fn: EditLander): () => void;
   /** Close the form without touching the store (a move away keeps the text). */
@@ -160,7 +163,11 @@ export function MemberEditProvider({ children }: { children: ReactNode }) {
   const setStage = useCallback((slug: string | null) => {
     stageRef.current = slug;
     setStageState(slug);
-  }, []);
+    // The member last talked to here (Decision 8): the Team row lands on it next time.
+    if (slug && vault) {
+      try { window.localStorage.setItem(lastTeamKey(vault), slug); } catch { /* a refused storage only loses the landing */ }
+    }
+  }, [vault]);
 
   // Coming back to the member that holds the kept draft brings its form back.
   useEffect(() => {
@@ -177,6 +184,7 @@ export function MemberEditProvider({ children }: { children: ReactNode }) {
     guardMember,
     guardAway,
     setStage,
+    stage,
     current: () => editingRef.current,
     closeForm: () => setEditing(null),
     registerLander: (fn) => {
@@ -202,7 +210,7 @@ export function MemberEditProvider({ children }: { children: ReactNode }) {
       return ok;
     },
     finish: () => { clearDraft(vault); setEditing(null); },
-  }), [vault, editing, hydrated, askDiscard, start, guardMember, guardAway, setStage]);
+  }), [vault, editing, hydrated, askDiscard, start, guardMember, guardAway, setStage, stage]);
 
   return (
     <MemberEditContext.Provider value={value}>
