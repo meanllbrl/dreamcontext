@@ -71,7 +71,7 @@ describe('the one-entry invariant', () => {
     expect(D.putDraft('acme', entry({ target: { slug: 'bob', section: 'instructions' } }))).toBe(false);
     expect(D.getDraft('acme')?.target.slug).toBe('ada');
     // Another project is its own entry.
-    expect(D.beginDraft('tilki', target)).toBe('free');
+    expect(D.beginDraft('zeta', target)).toBe('free');
     D.clearDraft('acme');
     expect(D.getDraft('acme')).toBeNull();
     expect(store[D.draftLocalKey('acme')]).toBeUndefined();

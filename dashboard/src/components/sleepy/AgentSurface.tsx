@@ -4662,7 +4662,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // started later (its row moves) is checked again, never left a ghost until a reload.
   const mainChildrenKey = mainSuperState?.enabled
     ? unopenedChildren(mainSuperState.children, new Set(sessionList.map((m) => m.claudeId).filter((c): c is string => !!c)), mainSuperState.session)
-      .map((sid) => `${sid}:${mainSuperState.children[sid]?.row ?? ''}:${mainSuperState.children[sid]?.rowAt ?? ''}`).join(',')
+      .map((sid) => `${sid}:${hasOwnKey(mainSuperState.children, sid) ? mainSuperState.children[sid].row ?? '' : ''}:${hasOwnKey(mainSuperState.children, sid) ? mainSuperState.children[sid].rowAt ?? '' : ''}`).join(',')
     : '';
   useEffect(() => {
     // Only once the roster is restored: a relaunch reopens its own child tabs (passively) from it,
@@ -4679,7 +4679,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       for (const child of unopenedChildren(st.children, open, st.session)) {
         if (!live.has(child)) continue;
         if (!admitTab()) return;
-        const c = st.children[child];
+        if (!hasOwnKey(st.children, child)) continue;
+        const c = hasOwnKey(st.children, child) ? st.children[child] : undefined;
+        if (!c) continue;
         const s = spawn(false, child, true, 'chat', '', c.model ?? '', true, '', false, c.effort ?? '', false, (c.mode as ChatMode | undefined) ?? DEFAULT_CHAT_MODE, '', '', 'passive') as ChatSession;
         s.setSuperChild(true);
         sessionListRef.current = [...sessionListRef.current, { id: s.id, title: c.brief || titleFor(s), kind: 'chat', bypass: s.bypass, claudeId: s.claudeId }];

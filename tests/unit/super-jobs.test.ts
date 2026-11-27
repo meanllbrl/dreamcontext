@@ -58,7 +58,7 @@ describe('superNotepad: the agenda is the super\'s own notepad', () => {
         { id: 'q-p', sessionId: 'c2', kind: 'permission', state: 'pending', ownerText: 'should never show', createdAt: 2 },
         { id: 'q-w', sessionId: 'c2', kind: 'question', state: 'pending', createdAt: 3 },
       ],
-      pad: [{ id: 'n1', section: 'waiting', text: 'Your pick between the two paywall designs', at: 4 }],
+      pad: [{ id: 'n1', section: 'waiting', text: 'Your pick between the two paywall designs', at: Date.now() }],
     }), look());
     expect(s.waiting.map((r) => [r.item ?? r.note, r.chip ?? null])).toEqual([['q-p', 'permission'], ['q-e', 'question'], ['q-w', 'queued'], ['n1', null]]);
     expect(s.waiting[0].line).toBe('');
@@ -233,7 +233,7 @@ describe('the bar asks no question at all (owner 2026-11-13: "şu tip soru bile 
     // The band's head and count skip questions; the stage and the dock band both read them.
     // The item he pressed on its Today row comes first, only while it is a band item (bandHeadFor).
     expect(read(`${SUPER}/SuperSurface.tsx`)).toMatch(/const head = bandHeadFor\(state, bandFocus\);/);
-    expect(read(`${SUPER}/superHandover.ts`)).toMatch(/return f && needsOwner\(f\) && bandItem\(f\) \? f : bandHead\(state\);/);
+    expect(read(`${SUPER}/superHandover.ts`)).toMatch(/return f && waitingNow\(state\)\(f\) && bandItem\(f\) \? f : bandHead\(state\);/);
     expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/head=\{bandHead\(superState\)\}\n\s*waiting=\{bandCount\(superState\)\}/);
   });
 });

@@ -118,7 +118,7 @@ export function endedChildIds(state: Pick<SuperState, 'children'> | null | undef
 }
 
 /**
- * The children this window has no tab for at all (field 2026-11-26, Tilki: "bu izin promptu
+ * The children this window has no tab for at all (field 2026-11-26, another project: "bu izin promptu
  * çıkıyor ama o sessiona tıklıyor gidiyorum ve orada yok hiçbir durum"). A child the SERVER
  * started while no window was there (headless-child.ts) is in no window's roster, so its chat
  * card drew the read-only transcript, its permission row had no Allow / Deny, and the request

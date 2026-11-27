@@ -46,7 +46,7 @@ describe('the quiet steps line', () => {
     expect(pane).not.toContain('stepsKey');
     expect(pane).not.toContain('openSteps');
     // A one-piece answer group (the lone answer) draws no reply line.
-    expect(pane).toContain('const lines = [...spans.values()].filter((l) => l.n > 1);');
+    expect(src('dashboard/src/components/sleepy/replyLines.ts')).toContain('if (run && run.n > 1) out.push(');
     const row = src('dashboard/src/components/sleepy/chat/TranscriptItem.tsx');
     expect(row).not.toContain('super-steps-link');
     expect(row).not.toContain('onToggleSteps');

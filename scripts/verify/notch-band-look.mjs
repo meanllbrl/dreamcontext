@@ -114,17 +114,17 @@ function routesFor(page, scene) {
   });
 }
 
-const CHAT = (kind, text, tool = '') => ({ sessionId: 's-tilki', vault: 'tilki', activity: 'asking', title: '', ask: { id: `a-${kind}`, kind, tool, text } });
+const CHAT = (kind, text, tool = '') => ({ sessionId: 's-acme', vault: 'acme', activity: 'asking', title: '', ask: { id: `a-${kind}`, kind, tool, text } });
 const POST = { key: 'dreamcontext::darwin-gece::r1', vault: 'dreamcontext', slug: 'darwin-gece', title: 'darwin-gece', hasPhoto: false, runId: 'r1', at: '2026-11-26T22:00:00Z', status: 'timeout', textFrom: 'error', text: 'TIMEOUT: automation exceeded its 60-minute timeout', needsYou: false, asked: false, newestId: 'e1' };
-const FINISHED = { id: 'n-tilki', kind: 'finished', at: Date.now(), sessionId: 's-tilki', vault: 'tilki', mode: '', title: 'ajanda düzeni', lastText: '3 dosya değişti, testler geçti.' };
+const FINISHED = { id: 'n-acme', kind: 'finished', at: Date.now(), sessionId: 's-acme', vault: 'acme', mode: '', title: 'ajanda düzeni', lastText: '3 dosya değişti, testler geçti.' };
 const QUIET = { working: 1 };
 
 const SCENES = [
   { n: 1, name: 'stopped', before: QUIET, after: { ...QUIET, posts: [POST] }, expect: { title: 'darwin-gece stopped', buttons: ['Retry'], rows: 1, tone: 'fail' } },
-  { n: 2, name: 'permission', before: QUIET, after: { ...QUIET, chats: [CHAT('permission', 'npm test', 'Bash')] }, expect: { title: 'tilki wants to run', buttons: ['Deny', 'Allow'], rows: 2, tone: 'ask' }, withQuiet: true },
-  { n: 3, name: 'finished', before: QUIET, after: { ...QUIET, events: [FINISHED] }, expect: { title: 'tilki finished', buttons: ['Open'], rows: 1, tone: 'ok' }, withQuiet: true },
-  { n: 4, name: 'desktop', before: QUIET, after: { ...QUIET, chats: [CHAT('question', 'Ajandanın yeni düzeni maketteki gibi kodlansın mı?')] }, expect: { title: 'tilki has a question', buttons: ['Answer'], rows: 1, tone: 'ask' }, desktop: true },
-  { n: 5, name: 'question', before: QUIET, after: { ...QUIET, chats: [CHAT('question', 'Ajandanın yeni düzeni maketteki gibi kodlansın mı?')] }, expect: { title: 'tilki has a question', buttons: ['Answer'], rows: 1, tone: 'ask' } },
+  { n: 2, name: 'permission', before: QUIET, after: { ...QUIET, chats: [CHAT('permission', 'npm test', 'Bash')] }, expect: { title: 'acme wants to run', buttons: ['Deny', 'Allow'], rows: 2, tone: 'ask' }, withQuiet: true },
+  { n: 3, name: 'finished', before: QUIET, after: { ...QUIET, events: [FINISHED] }, expect: { title: 'acme finished', buttons: ['Open'], rows: 1, tone: 'ok' }, withQuiet: true },
+  { n: 4, name: 'desktop', before: QUIET, after: { ...QUIET, chats: [CHAT('question', 'Ajandanın yeni düzeni maketteki gibi kodlansın mı?')] }, expect: { title: 'acme has a question', buttons: ['Answer'], rows: 1, tone: 'ask' }, desktop: true },
+  { n: 5, name: 'question', before: QUIET, after: { ...QUIET, chats: [CHAT('question', 'Ajandanın yeni düzeni maketteki gibi kodlansın mı?')] }, expect: { title: 'acme has a question', buttons: ['Answer'], rows: 1, tone: 'ask' } },
 ];
 
 /** The desktop the notch sits on: a wallpaper, the menu bar, a window, the camera housing. */

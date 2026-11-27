@@ -166,8 +166,8 @@ describe('the delete dialog (Decision 8)', () => {
     expect(local.goes).toEqual(['aiteam.window.delete.goesSelf', '1: Daily', 'aiteam.window.delete.goesApprovals']);
     expect(local.blocker).toBeNull();
     expect(local.stays).toEqual(['aiteam.window.delete.stays']);
-    const glob = deleteLines(plan({ global: true, routines: [{ project: 'acme', slug: 'd', title: 'Daily' }, { project: 'tilki', slug: 'w', title: '$& Weekly' }] }), fill);
-    expect(glob.goes[1]).toBe('2: Daily (acme), $& Weekly (tilki)');
+    const glob = deleteLines(plan({ global: true, routines: [{ project: 'acme', slug: 'd', title: 'Daily' }, { project: 'acme', slug: 'w', title: '$& Weekly' }] }), fill);
+    expect(glob.goes[1]).toBe('2: Daily (acme), $& Weekly (acme)');
     expect(glob.goes.at(-1)).toBe('aiteam.window.delete.goesEveryProject');
   });
   it('after a delete the next member is selected, else the one before, else none', () => {

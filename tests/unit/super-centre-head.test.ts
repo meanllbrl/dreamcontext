@@ -71,7 +71,7 @@ describe('the Super head keeps Add a card, New session and Turn off in a ⋯ men
     expect(rule).toBeGreaterThan(telegram);
     expect(off).toBeGreaterThan(rule);
     expect(menu).toContain('role="menu"');
-    expect(menu.match(/role="menuitem"/g)?.length).toBe(4);
+    expect(menu.match(/role="menuitem"/g)?.length).toBe(5); // Add, New session, Telegram, Profile (member page), Turn off
   });
 
   it('a member\'s stage gets the same Telegram row, bound to that member (owner 2026-11-09)', () => {

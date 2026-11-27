@@ -117,6 +117,8 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/sleepy/chat/notices.css::.chat-notice-wire': 'dashed connector line',
   'pages/BrainPage.css::.brain-toggle--on': 'switch track',
   'components/sleepy/chat/cards.css::.chat-msg-caret': 'typing caret',
+  'components/sleepy/chat/cards.css::.chat-reply-line': 'hairline beside an answer (1px, no text)',
+  'components/sleepy/chat/cards.css::.chat-queue': 'soft accent tint under the queue tray (8 %, text stays on the surface colour)',
   'components/sleepy/chat/atoms.css::.chat-a-glyph-brand': 'brand glyph square',
   'components/tasks/SleepEvalDeck.css::.se-banner-dot': 'status dot',
   'components/tasks/SleepEvalDeck.css::.se-progress-fill': 'progress bar',

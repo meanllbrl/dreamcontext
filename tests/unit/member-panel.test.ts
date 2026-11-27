@@ -330,16 +330,18 @@ describe('the member page wiring', () => {
   });
   it('the column\'s slots: head + tabs, no filter, no Done today; Overview after Up next; another tab replaces the lists', () => {
     const col = agenda.slice(agenda.indexOf("if (size === 'column')"), agenda.indexOf("if (size === 'small')"));
-    expect(col).toContain('{head ?? (');
+    // No head row in the column (owner 27 Nov): the panel's tab row carries the title, the day and "+".
+    expect(col).not.toContain('{head ?? (');
     expect(col).toContain('{filterOn && !browsing && (');
     expect(col).toContain("{doneOn && shows('rest') && free.done.length > 0 && section('done'");
     const i = (s: string) => col.indexOf(s);
-    expect(i("section('waiting'")).toBeLessThan(i("section('earlier'"));
-    expect(i("section('earlier'")).toBeLessThan(i("section('working'"));
+    expect(i("section('waiting'")).toBeLessThan(i("section('working'"));
     expect(i("section('working'")).toBeLessThan(i("section('super'"));
     expect(i("section('super'")).toBeLessThan(i('{afterWork}'));
     expect(i('{afterWork}')).toBeLessThan(i("section('mine'"));
-    expect(i("section('done'")).toBeLessThan(i('{extra}'));
+    // From earlier days comes last, under Done (owner 26 Nov).
+    expect(i("section('done'")).toBeLessThan(i("section('earlier'"));
+    expect(i("section('earlier'")).toBeLessThan(i('{extra}'));
     expect(surface).toMatch(/head: memberSlots\.head, filter: false, done: false, afterWork: memberSlots\.afterWork,/);
     expect(surface).toContain('emptyHint: null, only: memberSlots.only,');
     expect(col).toContain('{only !== undefined ? only : browsing ? lines(true) : (');
@@ -382,7 +384,8 @@ describe('the member page wiring', () => {
   it('the ⋯ has Profile (Üyeleri yönet on the member); the switch reads "Chat · <first name>"', () => {
     expect(src(`${SUPER}SuperHeadMenu.tsx`)).toContain('data-testid="super-head-profile"');
     expect(surface).toContain('onProfile={member ? () => requestManageMembers({ slug: member.slug }) : undefined}');
-    expect(surface).toContain('{todayLabel || t(\'super.today.title\')}');
+    expect(surface).toContain('todayLabel={member ? memberName.split(/\\s+/)[0] : todayLabel}');
+    expect(surface).toContain("const todayLabel = todayTabLabel(t('super.today.title')");
   });
   it('the page\'s edit buttons open the Team window (plan ai-team-alt-ekranlar, Decision 11); leaving lets go of the drafts', () => {
     expect(chat).toContain('onEdit={(edit) => requestManageMembers(memberEditRequest(edit))}');

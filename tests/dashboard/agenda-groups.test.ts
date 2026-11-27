@@ -72,18 +72,19 @@ describe('groups by who acts next (criterion 3)', () => {
       syncRows: [{ id: 's1', kind: 'brain-sync-paused', ref: '', agent: null, title: 'Sync', actions: [], createdAt: 'not a date' }] as never,
     }));
     // Only a line FINISHED on an earlier day is history; open ones stay where they act.
-    expect(keys(g.earlier)).toEqual(['n:n8']);
+    // The Super's Waiting line left from Friday is not confirmed today: it sits in Earlier (owner 26 Nov), not in Waiting on you.
+    expect(keys(g.earlier)).toEqual(['n:n8', 'n:n5']);
     expect(g.earlier[0].fromDay).toBe('2026-11-13');
     expect(keys(g.super)).toEqual(['n:n1', 'n:n2', 'n:n9']); // n1's job moved at 14:45: it is the newest
     expect(g.super.find((e) => e.key === 'n:n9')?.fromDay).toBe('2026-11-13');
     expect(g.super.find((e) => e.key === 'n:n1')?.fromDay).toBeUndefined();
-    expect(g.waiting.find((e) => e.key === 'n:n5')?.fromDay).toBe('2026-11-13');
+    expect(g.earlier.find((e) => e.key === 'n:n5')?.fromDay).toBe('2026-11-13');
     expect(keys(g.mine)).toEqual(['n:n4']);
     expect(keys(g.done)).toEqual(['n:n6', 'n:n7']);
     expect(g.done[1].fromDay).toBe('2026-11-12');
     // Waiting: question 14:30, Super's waiting line 12:00, owed 08:00, task 07:00, recall 06:00, then the untimed rows.
-    expect(keys(g.waiting)).toEqual(['q:q1', 'n:n3', 'o:o1', 't1', 'r1', 'n:n5', 'agent:turing', 's1']);
-    expect(g.waiting.map((e) => e.kind)).toEqual(['question', 'line', 'owed', 'task', 'recall', 'line', 'approval', 'sync']);
+    expect(keys(g.waiting)).toEqual(['q:q1', 'n:n3', 'o:o1', 't1', 'r1', 'agent:turing', 's1']);
+    expect(g.waiting.map((e) => e.kind)).toEqual(['question', 'line', 'owed', 'task', 'recall', 'approval', 'sync']);
   });
 
   it('an earlier day\'s Super Waiting line not confirmed today is never in Waiting on you nor its count (owner 26 Nov)', () => {
@@ -121,7 +122,7 @@ describe('groups by who acts next (criterion 3)', () => {
 
   it('progress counts today and the open leftovers, not what an earlier day finished; questions count in Y', () => {
     const p = G.agendaProgress(G.todayGroups(input()));
-    expect(p).toEqual({ done: 2, total: 10, working: 3, waiting: 4 });
+    expect(p).toEqual({ done: 2, total: 9, working: 3, waiting: 3 });
   });
 
   it('no filter, column or small list draws an earlier day\'s finished line as work', () => {

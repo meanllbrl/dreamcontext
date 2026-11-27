@@ -423,10 +423,10 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * 2026-11-18 (soru-azaltma, owner "daha az soru kartı"): +1,162 for the short ask rules that open
    * the Asking section (`ASK_RULES_SHORT`, lib/ask-rules.ts: a card only when the work is truly
    * blocked, the two kind lists word for word). No briefing line said when NOT to ask, and plain
-   * chats asked half as many cards again as the Super. Ceiling 12,400 → 13,500; actual 13,443. 2026-11-25 cut: the Write-tool scripts rule (izin-takilma) and the Telegram file-link line (tg-dosya-linki) → 13,700; actual 13,640. Merged cut (guvenlik-yeniden-yaz names the mapfile, $(cat) and array-expansion forms) → 14,070.
+   * chats asked half as many cards again as the Super. Ceiling 12,400 → 13,500; actual 13,443. 2026-11-25 cut: the Write-tool scripts rule (izin-takilma) and the Telegram file-link line (tg-dosya-linki) → 13,700; actual 13,640. Merged cut (guvenlik-yeniden-yaz names the mapfile, $(cat) and array-expansion forms) → 14,070. 2026-11-27 cut: the `<dc-browser>` note line (uye-tarayici) → 14,250; actual 14,189.
    */
   it('stays small enough to ride in every chat turn', () => {
-    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(14100);
+    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(14250);
   });
 
   /**
@@ -437,7 +437,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * is.
    */
   it('is the length its docstring claims — within a wording tweak', () => {
-    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 14070)).toBeLessThanOrEqual(20);
+    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 14189)).toBeLessThanOrEqual(20);
   });
 
   /**
@@ -476,6 +476,8 @@ describe('CHAT_SURFACE_BRIEFING', () => {
     const named = new Set(expanded.match(/dc-[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z]+)?/g) ?? []);
     // `dc-mode` is the host's data attribute, not a class the agent writes.
     named.delete('dc-mode');
+    // `<dc-browser>` is the host's note tag on a message, not a class either.
+    named.delete('dc-browser');
     const missing = [...named].filter((cls) => !kit.includes(`.${cls}`));
     expect(missing, `briefing names dc- classes the kit does not define: ${missing.join(', ')}`).toEqual([]);
   });

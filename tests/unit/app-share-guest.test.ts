@@ -178,7 +178,8 @@ describe('app guest end to end (C6)', () => {
     }
     const write = await viaTunnel(share, 'POST', '/__dc/data/write', { cookie, origin: share.origin!, authorization: `Bearer ${rt.dcToken}`, 'content-type': 'application/json' }, '{"path":"a.json","content":"{}"}');
     expect(write.status).toBe(403);
-    expect(JSON.parse(write.body).error).toBe('view_only');
+    // A new link is Kullanabilir (owner, 2026-11-26): the guest's write is not view-only, it is the backend's alone.
+    expect(JSON.parse(write.body).error).toBe('backend_only');
     expect((await viaTunnel(share, 'GET', '/__dc/sdk.js', { cookie })).status).toBe(200);
     expect(JSON.parse((await viaTunnel(share, 'GET', '/__dc/theme', { cookie })).body)).toEqual({ theme: 'dark' });
     expect((await viaTunnel(share, 'GET', '/__dc/config', { cookie })).status).toBe(200);
@@ -200,6 +201,9 @@ describe('app guest end to end (C6)', () => {
       expect(JSON.parse(r.body).error, String(origin)).toBe('view_only');
     }
     expect((await viaTunnel(view, 'GET', '/echo', { cookie: vc })).status).toBe(200);
+    const viewWrite = await viaTunnel(view, 'POST', '/__dc/data/write', { cookie: vc, origin: view.origin!, authorization: `Bearer ${rt.dcToken}`, 'content-type': 'application/json' }, '{"path":"a.json","content":"{}"}');
+    expect(viewWrite.status).toBe(403);
+    expect(JSON.parse(viewWrite.body).error).toBe('view_only');
     await closeShare(view.id, 'removed');
   }, 30_000);
 

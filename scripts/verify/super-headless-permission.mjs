@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * A child the server started with NO window open asks a permission; the window that opens later
- * must let the owner answer it (field 2026-11-26, Tilki: "bu izin promptu çıkıyor ama o sessiona
+ * must let the owner answer it (field 2026-11-26, another project: "bu izin promptu çıkıyor ama o sessiona
  * tıklıyor gidiyorum ve orada yok hiçbir durum"). Before the fix the band read "A permission is
  * waiting in that chat." with no Allow / Deny, and the child's card drew its read-only transcript.
  *

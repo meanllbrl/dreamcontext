@@ -544,10 +544,11 @@ describe('commands (M4, N5, N6, P4)', () => {
     const kb = keyboard(e).flat();
     tg.push(TOKEN, { callback_query: { id: `cb${idx}${Math.random()}`, data: kb[idx].callback_data, from: { id: OWNER }, message: { message_id: e.params.message_id, chat: { id: OWNER, type: 'private' }, text: plain(String(e.params.text)) } } });
   }
+  // His own Waiting lines (`author: 'owner'`) stay his whatever their age; a Super line from an earlier day is not (owner 26 Nov).
   const agendaPad = [
     { id: 'n1', section: 'now', text: 'Paywall testini bitir', at: 1 },
-    { id: 'n2', section: 'waiting', text: 'Pano Gönder ve al: iki kopyayla dene, sonra sonraki sürüme geç, sonra da ekran görüntülerine bak', at: 1 },
-    { id: 'n3', section: 'waiting', text: 'Raporu yaz', at: 1 },
+    { id: 'n2', section: 'waiting', text: 'Pano Gönder ve al: iki kopyayla dene, sonra sonraki sürüme geç, sonra da ekran görüntülerine bak', at: 1, author: 'owner' },
+    { id: 'n3', section: 'waiting', text: 'Raporu yaz', at: 1, author: 'owner' },
     { id: 'n4', section: 'done', text: 'Eski iş', at: 1 },
   ];
 

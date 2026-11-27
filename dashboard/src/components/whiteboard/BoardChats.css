@@ -46,6 +46,7 @@
   margin: -5px 0 0 -5px;
   border-radius: var(--radius-full);
   background: var(--color-accent-strong);
+  color: var(--color-accent-text);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent-strong) 35%, transparent);
   pointer-events: none;
 }
@@ -136,7 +137,7 @@
 .wbc-stop-glyph { width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
 
 .wbc-dots { display: inline-flex; gap: 3px; }
-.wbc-dots i { width: 5px; height: 5px; border-radius: var(--radius-full); background: #9d8cff; animation: wbc-dot 1s infinite ease-in-out; }
+.wbc-dots i { width: 5px; height: 5px; border-radius: var(--radius-full); background: #9d8cff; animation: var(--dc-motion-status-name, wbc-dot) 1s infinite ease-in-out; animation-play-state: var(--dc-motion-play, running); }
 .wbc-dots i:nth-child(2) { animation-delay: 0.15s; }
 .wbc-dots i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes wbc-dot { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
@@ -222,7 +223,8 @@
   border-radius: var(--radius-full);
   border: 2px solid rgba(157, 140, 255, 0.3);
   border-top-color: #9d8cff;
-  animation: wbc-spin 0.9s linear infinite;
+  animation: var(--dc-motion-status-name, wbc-spin) 0.9s linear infinite;
+  animation-play-state: var(--dc-motion-play, running);
 }
 .wbc-spin--idle { animation: none; border-color: var(--wbc-island-quiet); border-right-color: transparent; }
 @keyframes wbc-spin { to { transform: rotate(360deg); } }
@@ -259,8 +261,10 @@
   margin: -6px 0 0 -6px;
   border-radius: var(--radius-full);
   background: var(--color-accent-strong);
+  color: var(--color-accent-text);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-strong) 30%, transparent);
-  animation: wbc-pulse 1.6s ease-in-out infinite;
+  animation: var(--dc-motion-status-name, wbc-pulse) 1.6s ease-in-out infinite;
+  animation-play-state: var(--dc-motion-play, running);
 }
-@keyframes wbc-pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--color-accent-strong) 12%, transparent); } }
+@keyframes wbc-pulse { 50% { transform: scale(1.3); } }
 @media (prefers-reduced-motion: reduce) { .wbc-super-dot { animation: none; } }

@@ -60,7 +60,8 @@ describe('the wiring', () => {
     expect(src).toMatch(/onPageShown\?\.\(pageShownCid === undefined \? null : \{ cid: pageShownCid, write: jobTab \}\)/);
     // Only a job's own tab is writable; a presentation holding a child's chat stays read only.
     expect(src).toMatch(/const jobTab = !!props\.page && ptabs\.active\?\.kind === 'job'/);
-    expect(src).toMatch(/data-page-side="panel"/);
+    // The panel (its own file since sag-panel) carries the attribute the stage motion slides.
+    expect(read(`${superDir}/PagePanelView.tsx`)).toMatch(/data-page-side="panel"/);
   });
 
   it('the shell homes that child and gives it a composer', () => {
@@ -72,7 +73,7 @@ describe('the wiring', () => {
 
   it('a job tab is the slot alone (the tab names it); the stage keeps its read-only head', () => {
     const frame = read(`${superDir}/SuperContainer.tsx`);
-    expect(frame).toMatch(/\{p\.shownSlot !== 'page' && <div className="super-card-large-head">/);
+    expect(frame).toMatch(/\{p\.shownSlot !== 'page' && !panel && <div className="super-card-large-head">/);
   });
 
   it('the stage motion slides the page panel instead of flying it', () => {

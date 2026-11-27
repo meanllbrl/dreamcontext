@@ -181,7 +181,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
         </div>
       )}
       {r.width > 0 && (
-        <aside className="super-page-panel" data-testid="super-page-panel" data-phone={panel.switch ? 'true' : undefined} data-dragging={drag !== null ? 'true' : undefined}
+        <aside className="super-page-panel" data-testid="super-page-panel" data-page-side="panel" data-phone={panel.switch ? 'true' : undefined} data-dragging={drag !== null ? 'true' : undefined}
           style={{ left: r.x, top: r.y, width: r.width, height: panel.open === null || browserOn ? r.height : (panel.tabs?.height ?? 0) }}>
           {panel.tabs && (
             <div ref={tabsRef} className="super-page-tabs" role="tablist" data-testid="super-page-tabs">

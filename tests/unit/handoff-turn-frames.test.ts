@@ -48,10 +48,12 @@ class FakeChild extends EventEmitter {
   }
   /** The text of every USER frame written to stdin, in order. */
   userTexts(): string[] {
+    // The first message of a chat may carry the `<dc-browser>` note (chat-browser-note): not what these tests pin.
+    const bare = (t: string): string => t.replace(/<dc-browser variant=[a-z]+>[\s\S]*?<\/dc-browser>\n?/g, '');
     return this.frames().filter((f) => f.type === 'user').map((f) => {
       const content = (f.message as { content?: unknown } | undefined)?.content;
-      if (typeof content === 'string') return content;
-      if (Array.isArray(content)) return content.map((c) => (c as { text?: string }).text ?? '').join('');
+      if (typeof content === 'string') return bare(content);
+      if (Array.isArray(content)) return bare(content.map((c) => (c as { text?: string }).text ?? '').join(''));
       return '';
     });
   }

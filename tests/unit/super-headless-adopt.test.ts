@@ -1,6 +1,6 @@
 /**
  * A child the server started with no window (headless-child.ts) is adopted by the Mac window
- * (field 2026-11-26, Tilki: a permission row "A permission is waiting in that chat" whose chat
+ * (field 2026-11-26, another project: a permission row "A permission is waiting in that chat" whose chat
  * showed only the read-only transcript, so nothing could answer it).
  */
 import { describe, it, expect } from 'vitest';

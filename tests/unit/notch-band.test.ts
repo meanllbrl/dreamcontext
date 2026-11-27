@@ -21,7 +21,7 @@ const post = (o: Partial<AutomationPost>): PeekItem => ({
 });
 const ask = (kind: 'permission' | 'question'): PeekItem => ({
   kind,
-  chat: { sessionId: 's1', vault: 'tilki', ask: { id: 'a1', kind, tool: kind === 'permission' ? 'Bash' : undefined, text: 'npm test' } as never },
+  chat: { sessionId: 's1', vault: 'acme', ask: { id: 'a1', kind, tool: kind === 'permission' ? 'Bash' : undefined, text: 'npm test' } as never },
 });
 
 describe('peekShape: every notification is a band, only the hover list is a list', () => {
@@ -36,18 +36,18 @@ describe('peekShape: every notification is a band, only the hover list is a list
 
 describe('bandSpec: the table of the approved drawing', () => {
   it('a finished chat: ✓ "<project> finished" / Open, green edge', () => {
-    const s = bandSpec({ kind: 'notice', notice: { id: 'n', kind: 'finished', at: 0, vault: 'tilki', sessionId: 's', title: '', lastText: 'a long reply' } as never })!;
-    expect(s).toMatchObject({ tone: 'ok', mark: 'ok', titleKey: 'notch.band.finished', name: 'tilki', action: 'open' });
+    const s = bandSpec({ kind: 'notice', notice: { id: 'n', kind: 'finished', at: 0, vault: 'acme', sessionId: 's', title: '', lastText: 'a long reply' } as never })!;
+    expect(s).toMatchObject({ tone: 'ok', mark: 'ok', titleKey: 'notch.band.finished', name: 'acme', action: 'open' });
     expect(s.second).toBeUndefined();
   });
 
   it('a finished hand-off reads the same; a closed one says closed', () => {
-    const h = { sessionId: 's', vault: 'tilki', status: 'idle' } as unknown as Handoff;
+    const h = { sessionId: 's', vault: 'acme', status: 'idle' } as unknown as Handoff;
     expect(bandSpec({ kind: 'finished', handoff: h })).toMatchObject({ tone: 'ok', mark: 'ok', action: 'open' });
   });
 
   it('a question: pink ? "<project> has a question" / Answer, no question text', () => {
-    expect(bandSpec(ask('question'))).toEqual({ tone: 'ask', mark: 'ask', titleKey: 'notch.band.question', name: 'tilki', action: 'answer' });
+    expect(bandSpec(ask('question'))).toEqual({ tone: 'ask', mark: 'ask', titleKey: 'notch.band.question', name: 'acme', action: 'answer' });
   });
 
   it('a permission is the one band with a second line: the tool and the command', () => {
