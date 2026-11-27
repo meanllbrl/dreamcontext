@@ -7,6 +7,7 @@
  *
  *   npm run build && node scripts/verify/super-unclear-borc.mjs
  */
+import { goPage } from './lib/shell-nav.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -238,7 +239,7 @@ async function main() {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
   try {
     await page.goto(`${base}/?vault=orbit`, { waitUntil: 'domcontentloaded' });
-    await page.locator('[data-testid="ns-rail-chat"]').first().click({ timeout: 30_000 });
+    await goPage(page, 'chat', /^Chat$/);
     await page.locator('[data-testid="drawer-super-row"]').first().click({ timeout: 20_000 });
     ok('the Super stage came up', await until(page, async () => page.getByTestId('super-centre').isVisible(), 30000));
     await until(page, async () => !!record().session, 20000);

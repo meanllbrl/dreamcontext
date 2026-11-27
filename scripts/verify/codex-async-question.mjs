@@ -135,7 +135,11 @@ async function main() {
     await vis('.chat-cmp-modeltrigger[title^="Model and reasoning effort"]').first().click();
     await page.waitForTimeout(400);
     const picker = () => vis('[data-testid="model-picker"]').first();
-    await picker().getByRole('button', { name: 'Codex', exact: true }).click();
+    // A tool the registry reports as not ready carries its blocker in the button's name ("Codex (not signed in)"),
+    // so match the tool's own word and say what the rail held when it is missing.
+    const codexTab = picker().locator('.mp-tool[data-tool="codex"]');
+    if (!(await codexTab.count())) throw new Error(`the model picker has no Codex tool; its rail: ${JSON.stringify(await picker().locator('.mp-tool').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))}`);
+    await codexTab.click();
     await page.waitForTimeout(400);
     await picker().getByRole('menuitemradio').first().click();
     const sheet = () => page.getByRole('alertdialog').first();
