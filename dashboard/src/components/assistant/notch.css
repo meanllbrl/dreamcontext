@@ -914,10 +914,12 @@ html:has(.dc-notch) #root {
 .dc-notch--band.dc-notch--tone-fail { --band-edge: color-mix(in srgb, var(--color-error) 75%, transparent); }
 .dc-notch--band.dc-notch--tone-ask { --band-edge: color-mix(in srgb, var(--mood-waiting) 70%, transparent); }
 .dc-notch--band.dc-notch--tone-warn { --band-edge: color-mix(in srgb, var(--color-warning) 70%, transparent); }
-.dc-notch--band:has(.dc-band[data-two]) { border-radius: 0 0 20px 20px; }
+.dc-notch--band:has(.dc-card) { border-radius: 0 0 22px 22px; }
 /* The avatar, the ears and their marks leave every grown state. */
 .dc-notch--band .dc-notch__pill { visibility: hidden; }
 
+/* The one-row band (an account limit, the Assistant thinking, an app's notice): symmetric,
+   never wider than a card (notchBand.ts `BAND_MAX_W` = `CARD_W`). */
 .dc-band {
   position: absolute;
   top: 0;
@@ -925,7 +927,7 @@ html:has(.dc-notch) #root {
   right: 0;
   margin-inline: auto;
   width: max-content;
-  max-width: 560px;
+  max-width: 440px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--band-gap, 24px) minmax(0, 1fr);
   grid-template-rows: var(--band-row, 37px) auto;
@@ -963,10 +965,6 @@ html:has(.dc-notch) #root {
   font-weight: 700;
   color: var(--notch-surface);
 }
-.dc-band__mark svg { width: 11px; height: 11px; }
-.dc-band__mark[data-mark='ok'] { background: var(--color-success); }
-.dc-band__mark[data-mark='fail'] { background: var(--color-error); color: var(--color-text); }
-.dc-band__mark[data-mark='ask'] { background: var(--mood-waiting); }
 .dc-band__mark[data-mark='warn'] { background: var(--color-warning); }
 .dc-band__mark--app { border-radius: 5px; object-fit: cover; background: var(--color-bg-secondary); color: var(--color-text); }
 .dc-band__btn {
@@ -984,33 +982,189 @@ html:has(.dc-notch) #root {
 .dc-band__btn--primary { background: var(--color-text); color: var(--notch-surface); }
 .dc-band__btn:disabled { opacity: 0.5; cursor: default; }
 .dc-band__btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.dc-band__second {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  /* As wide as the band, never widening it: the command ends in an ellipsis instead. */
-  width: 0;
-  min-width: 100%;
+
+/* ── THE CARD (NotchPeek.tsx `NotchCard`, notchBand.ts `cardSpec`) ───────────────────────────
+   Owner chose A, 2026-11-27: the notch speaks like the Dynamic Island. WHO + the one action in
+   the camera row, WHAT under it on up to two lines, WHERE small and grey. Always 440 px: text
+   wraps, it never widens the island. Row 1 is a grid whose middle column IS the housing, so
+   nothing can paint under the camera, and both wings are equally wide (centred on the camera). */
+.dc-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: 440px;
   box-sizing: border-box;
-  padding: 0 14px 10px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  white-space: nowrap;
-  overflow: hidden;
+  padding: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
 }
-.dc-band__tool { color: var(--color-text-tertiary); font-weight: var(--font-weight-semibold); }
-.dc-band__cmd {
+.dc-card__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--band-gap, 24px) minmax(0, 1fr);
+  height: var(--band-row, 37px);
+  align-items: center;
+}
+.dc-card__wing {
+  display: flex;
+  /* As tall as the camera row: the wing clips a long name, so a content-high wing would clip
+     the face's 3.5 px ask ring at its top and bottom too. */
+  align-self: stretch;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.dc-card__wing--left { grid-column: 1; gap: 8px; padding: 0 8px 0 14px; }
+.dc-card__wing--right { grid-column: 3; gap: 6px; padding: 0 10px 0 8px; justify-content: flex-end; }
+.dc-card__who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold);
+}
+.dc-card__tool {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--color-text);
-  background: color-mix(in srgb, var(--color-text) 9%, var(--notch-surface));
-  border-radius: 6px;
-  padding: 3px 8px;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-tertiary);
 }
+.dc-card__body { padding: 2px 18px 12px 14px; }
+.dc-card[data-kind='permission'] .dc-card__body { padding: 2px 10px 10px 14px; }
+.dc-card__what {
+  font-size: 14px;
+  line-height: 19px;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.dc-card__what[data-lines='1'] { -webkit-line-clamp: 1; line-clamp: 1; }
+.dc-card__what[data-mono] {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 500;
+  padding-right: 8px;
+}
+.dc-card__where {
+  display: block;
+  margin-top: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: color-mix(in srgb, var(--color-text) 58%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A permission's bottom row: the WHERE left (ellipsized first), the two buttons right. */
+.dc-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.dc-card__foot .dc-card__where { margin-top: 0; flex: 1 1 auto; }
+.dc-card__btns { display: flex; gap: 6px; flex: none; }
+.dc-card__btn {
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-full);
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.25;
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--color-text) 16%, var(--notch-surface));
+  color: var(--color-text);
+  cursor: pointer;
+}
+.dc-card__btn--primary { background: var(--color-text); color: var(--notch-surface); }
+.dc-card__btn:disabled { opacity: 0.5; cursor: default; }
+.dc-card__btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+/* WHO's face (NotchPeek.tsx `NotchFace`): a logo, a photo or the initial disc, never empty.
+   An ask rings it pink; a finish or a stop wears a ✓ / ✕ badge on its corner. */
+.dc-face {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: var(--radius-full);
+}
+.dc-face[data-ring] { box-shadow: 0 0 0 2px var(--notch-surface), 0 0 0 3.5px var(--mood-waiting); }
+.dc-face__img {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-full);
+  object-fit: cover;
+  background: var(--color-bg-secondary);
+}
+.dc-face__disc {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-full);
+  /* One neutral look, never an identity colour (design: colour is for state and action):
+     a hashed hue read as red beside a green check, or vanished inside the pink ask ring. */
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.dc-face__badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--notch-surface);
+  color: var(--notch-surface);
+}
+.dc-face__badge svg { width: 8px; height: 8px; }
+.dc-face__badge[data-badge='ok'] { background: var(--color-success); }
+.dc-face__badge[data-badge='fail'] { background: var(--color-error); color: var(--color-text); }
+
+/* ── THE COMPACT (Notch.tsx `compact`, notchModel `foldedLook`) ──────────────────────────────
+   Folded with an unanswered ask: the asker's face ringed pink left of the camera, the pink "?"
+   (or the waiting number) right of it. 44 px ears, the pink edge, a 14 px radius. */
+.dc-notch--compact .dc-notch__pill {
+  border-radius: 0 0 14px 14px;
+  box-shadow: inset 1.5px 0 0 color-mix(in srgb, var(--mood-waiting) 35%, transparent), inset -1.5px 0 0 color-mix(in srgb, var(--mood-waiting) 35%, transparent), inset 0 -1.5px 0 color-mix(in srgb, var(--mood-waiting) 65%, transparent);
+}
+.dc-notch__ask {
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--mood-waiting);
+  color: var(--notch-surface);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+.dc-notch__ask[data-count] { font-size: 11.5px; }
 
 /* ── THE OPEN PANEL'S TWO FACES: tabs on the bar ─────────────────────────────────────────── */
 .dc-notch__bar { align-items: center; padding: var(--space-1) var(--space-3); }

@@ -31,6 +31,7 @@ import {
 import { listVaults } from '../../lib/vaults.js';
 import { isSuperChild } from '../../lib/super/store.js';
 import { isSuperManaged, superAttentionRows, superWork } from '../../lib/super/inbox.js';
+import { askerFor, realAskerDeps } from '../notch-asker.js';
 import { noteNotchPoll } from '../../lib/super/owner-question.js';
 import { dismissDelegation, listDelegations, recordDelegation } from '../../lib/assistant/delegations.js';
 import { notifyAssistantAutonomy } from './agent-chat.js';
@@ -846,6 +847,12 @@ export async function handleAssistantGlance(req: IncomingMessage, res: ServerRes
   const now = Date.now();
   const rank: Record<string, number> = { asking: 0, working: 1, starting: 2, stale: 3 };
   const clip = (s: string) => (s.length > GLANCE_TEXT_CAP ? `${s.slice(0, GLANCE_TEXT_CAP)}…` : s);
+  // WHO asks (the notch's question card): its name is wrapped like every project string.
+  const deps = realAskerDeps();
+  const who = (row: Parameters<typeof askerFor>[0]) => {
+    const a = askerFor(row, deps);
+    return { ...a, name: wrapUntrusted(row.vault, a.name) };
+  };
   // One row per project at work: the Super's, carrying its children's count. A Super chat that
   // asks keeps its ordinary row (the question), and the rollup still counts the work.
   const work = superWork(now).filter((w) => w.own !== 'asking');
@@ -872,6 +879,7 @@ export async function handleAssistantGlance(req: IncomingMessage, res: ServerRes
           text: wrapUntrusted(c.vault, clip(c.pendingQuestion.text)),
         }
         : null,
+      ...(activity === 'asking' && c.pendingQuestion ? { asker: who({ vault: c.vault, sessionId: c.sessionId }) } : {}),
     }));
   // What the Assistant handed off, live first then the recently closed. The brief is the
   // Assistant's own words, but those may echo project output, so it is wrapped like the rest.
@@ -889,7 +897,7 @@ export async function handleAssistantGlance(req: IncomingMessage, res: ServerRes
   }));
   // A notch is reading the rows: a Super Agent question at the head will show in it.
   noteNotchPoll();
-  const heads = superGlanceRows(clip);
+  const heads = superGlanceRows(clip, who);
   // One row per project: its question wins, and the bubble still counts the work behind it.
   const waiting = new Set(heads.map((h) => h.vault));
   const workRows = work.filter((w) => !waiting.has(w.vault)).map((w) => ({
@@ -907,10 +915,14 @@ export async function handleAssistantGlance(req: IncomingMessage, res: ServerRes
  * (drawn from the child's own pending request), a question the Super Agent escalated (its
  * words, fenced like project text: they may echo the child), or its own `ask`.
  */
-function superGlanceRows(clip: (s: string) => string): Array<Record<string, unknown>> {
+function superGlanceRows(
+  clip: (s: string) => string,
+  who: (row: Parameters<typeof askerFor>[0]) => unknown,
+): Array<Record<string, unknown>> {
   const rows: Array<Record<string, unknown>> = [];
-  for (const { vault, item } of superAttentionRows()) {
+  for (const { root, vault, superId, item } of superAttentionRows()) {
     const c = getChat(item.sessionId);
+    const asker = who({ vault, sessionId: item.sessionId, root, superId });
     if (item.kind === 'permission') {
       // The row is what the owner route answers: the permission open now, whatever the queue
       // head says. One held behind a plain question opens the chat, with no Allow or Deny.
@@ -918,20 +930,20 @@ function superGlanceRows(clip: (s: string) => string): Array<Record<string, unkn
       const pq = open ?? pendingRequest(c, item.requestId);
       if (!c || !pq || !pq.isPermission) continue;
       rows.push({
-        sessionId: c.sessionId, vault, activity: 'asking', since: c.updatedAt, super: true,
+        sessionId: c.sessionId, vault, activity: 'asking', since: c.updatedAt, super: true, asker,
         title: c.title ? wrapUntrusted(vault, clip(c.title)) : '',
         ask: { id: pq.requestId, kind: open ? 'permission' : 'question', tool: pq.toolName, text: wrapUntrusted(vault, clip(pq.text)) },
       });
     } else if (item.kind === 'ask') {
       // The Super Agent's OWN question (plan r4 D7): no child id, no child title; its words fenced.
       rows.push({
-        sessionId: item.sessionId, vault, activity: 'asking', since: new Date(item.createdAt).toISOString(), super: true,
+        sessionId: item.sessionId, vault, activity: 'asking', since: new Date(item.createdAt).toISOString(), super: true, asker,
         title: '',
         ask: { id: item.id, kind: 'question', tool: 'SuperAsk', text: wrapUntrusted(vault, clip(item.ownerText ?? '')), ...(item.options?.length ? { options: item.options } : {}) },
       });
     } else {
       rows.push({
-        sessionId: item.sessionId, vault, activity: 'asking', since: new Date(item.createdAt).toISOString(), super: true,
+        sessionId: item.sessionId, vault, activity: 'asking', since: new Date(item.createdAt).toISOString(), super: true, asker,
         title: c?.title ? wrapUntrusted(vault, clip(c.title)) : '',
         ask: { id: item.requestId ?? item.id, kind: 'question', tool: 'AskUserQuestion', text: wrapUntrusted(vault, clip(item.ownerText ?? '')) },
       });
