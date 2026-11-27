@@ -1,0 +1,699 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { homedir } from 'node:os';
+import { ensureProfile, superProfileExists } from '../lib/browser-profiles.js';
+import { panelAttachServer } from '../lib/browser-override.js';
+import { validateSuperWebUrl } from '../lib/super/web-url.js';
+import { systemChrome } from '../cli/commands/browser.js';
+import { callsServerTool, createBrowserMirror, type BrowserMetaFrame, type BrowserMirror, type FrameMetadata } from './browser-mirror.js';
+import { claimOwnedPort, ownedLoopbackPorts } from './owned-ports.js';
+
+/**
+ * The Super panel's browser (plan super-sag-panel C2, C3, C5, C17): ONE headless system Chrome
+ * per project, started on first use (the owner typing an address in the panel's Browser tab, or
+ * the main Super's first browser call through the lazy endpoint), mirrored into the tab with the
+ * chat's frames code (`browser-mirror.ts`) and driven by the owner's input over CDP.
+ *
+ * ── Who reaches it ───────────────────────────────────────────────────────────────────────
+ * Only the app's own window (the route checks `fromOwnerPage`, G1) and the main Super's
+ * Playwright server (a per-spawn 256-bit token on a loopback listener, G4). Chrome's own
+ * debugging port is loopback, claimed as owned (no web card can load it) and carries this
+ * launch's `--dc-spawn` marker, which the mirror reads back before it shows anything (G3).
+ * Named residual, accepted for member browsers already: a same-user process can attach to
+ * Chrome's loopback port, and can read the token in the MCP server's argv.
+ *
+ * ── Which addresses ──────────────────────────────────────────────────────────────────────
+ * `panelHref` binds what the OWNER types (G2), through the web card's one rule
+ * (`validateSuperWebUrl`: owned ports and odd local spellings refused) with two widenings for a
+ * real browser: a scheme-less address gets one, and an http page on a remote host is allowed.
+ * Links, redirects and the Super's own navigations follow Chrome and Playwright's permissions.
+ *
+ * ── When it closes ───────────────────────────────────────────────────────────────────────
+ * After IDLE_MS with nobody watching, no owner input, no endpoint hit and no Super browser call
+ * (C17). The spike (2026-11-27, @playwright/mcp 0.0.86) measured that an attached Playwright
+ * reconnects through the lazy endpoint after Chrome was closed under it, so the idle close runs
+ * whether or not a Super is attached (mode `recovers`). Downloads are denied on every start and
+ * again after each attach (the spike found no getter, so it is re-set).
+ */
+
+/** C17 mode, fixed by the C16 spike of 2026-11-27 (step 6 true). */
+export const PANEL_IDLE_MODE = 'recovers' as const;
+export const PANEL_IDLE_MS = 10 * 60 * 1000;
+const START_TIMEOUT_MS = 15_000;
+const ACTING_MS = 4000;
+const MAX_EVENTS = 64;
+const MAX_TEXT = 4096;
+const MAX_KEY = 32;
+const MAX_HREF = 2048;
+
+export type PanelState = 'idle' | 'starting' | 'live' | 'closed' | 'failed';
+export type PanelFailReason = 'no_chrome' | 'profile_refused' | 'start_failed';
+
+export interface PanelStateFrame {
+  subtype: 'browser_state';
+  source: 'panel';
+  state: PanelState;
+  reason?: string;
+  title?: string;
+  url?: string;
+  superActing?: { verb: string; at: number };
+}
+
+export type PanelSend = (frame: Record<string, unknown>) => void;
+
+interface Sub { send: PanelSend; watching: boolean }
+
+interface Inst {
+  root: string;
+  state: PanelState;
+  reason?: string;
+  proc: ChildProcess | null;
+  pgid: number;
+  port: number;
+  release: () => void;
+  mirror: BrowserMirror | null;
+  starting: Promise<OpenResult> | null;
+  subs: Set<Sub>;
+  viewport: { width: number; height: number } | null;
+  lastUse: number;
+  acting: { verb: string; at: number } | null;
+  idleTimer: ReturnType<typeof setInterval> | null;
+  /** Bumped on every close, so a start that finishes after a close is dropped. */
+  epoch: number;
+}
+
+export type OpenResult = { ok: true } | { ok: false; reason: PanelFailReason };
+
+/** What the module calls out to; tests stand them in. */
+export interface PanelDeps {
+  chromePath: () => string | null;
+  profileDir: (root: string) => string | null;
+  freePort: () => Promise<number | null>;
+  spawnChrome: (path: string, argv: string[]) => ChildProcess;
+  killGroup: (pgid: number) => void;
+  createMirror: typeof createBrowserMirror;
+  now: () => number;
+}
+
+async function osFreePort(): Promise<number | null> {
+  return new Promise((resolve) => {
+    const s = createServer();
+    s.once('error', () => resolve(null));
+    s.listen(0, '127.0.0.1', () => {
+      const a = s.address();
+      const port = a && typeof a === 'object' ? a.port : null;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+const defaultDeps: PanelDeps = {
+  chromePath: () => systemChrome(process.env, process.platform, homedir()),
+  profileDir: (root) => ensureProfile({ kind: 'super' }, root),
+  freePort: osFreePort,
+  spawnChrome: (path, argv) => spawn(path, argv, { stdio: 'ignore', detached: true }),
+  killGroup: (pgid) => {
+    if (!Number.isInteger(pgid) || pgid <= 1) return;
+    try { process.kill(-pgid, 'SIGKILL'); } catch { /* gone */ }
+  },
+  createMirror: createBrowserMirror,
+  now: Date.now,
+};
+let deps: PanelDeps = defaultDeps;
+
+/** Tests only. */
+export function setPanelDepsForTests(d: Partial<PanelDeps> | null): void {
+  deps = d ? { ...defaultDeps, ...d } : defaultDeps;
+}
+
+const insts = new Map<string, Inst>();
+
+function keyOf(root: string): string {
+  try { return realpathSync(root); } catch { return root; }
+}
+
+function inst(root: string): Inst {
+  const key = keyOf(root);
+  let i = insts.get(key);
+  if (!i) {
+    i = { root: key, state: 'idle', proc: null, pgid: 0, port: 0, release: () => { /* none */ }, mirror: null, starting: null, subs: new Set(), viewport: null, lastUse: deps.now(), acting: null, idleTimer: null, epoch: 0 };
+    insts.set(key, i);
+  }
+  return i;
+}
+
+/** Chrome's argv: an array, never a shell string. No `--remote-allow-origins` (G3). */
+export function panelChromeArgv(profile: string, port: number, marker: string): string[] {
+  return [
+    '--headless=new',
+    `--user-data-dir=${profile}`,
+    `--remote-debugging-port=${port}`,
+    `--dc-spawn=${marker}`,
+    '--use-mock-keychain', '--password-store=basic', '--disable-sync',
+    '--no-first-run', '--no-default-browser-check',
+    'about:blank',
+  ];
+}
+
+// ── Addresses (G2) ────────────────────────────────────────────────────────────────────────
+
+const REFUSED_SCHEME_RE = /^(javascript|file|data|chrome|chrome-extension|devtools|about|view-source|blob|filesystem|ws|wss|ftp):/i;
+const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+export type PanelHref = { ok: true; href: string } | { ok: false; reason: string };
+
+/** The owner's typed address as the URL Chrome opens, or the refusal (G2). */
+export function panelHref(raw: unknown, owned: ReadonlySet<number> = ownedLoopbackPorts()): PanelHref {
+  if (typeof raw !== 'string' || !raw.trim()) return { ok: false, reason: 'empty' };
+  let text = raw.trim();
+  if (text.length > MAX_HREF || /[\u0000-\u001f\u007f\s\\]/.test(text)) return { ok: false, reason: 'invalid' };
+  if (REFUSED_SCHEME_RE.test(text)) return { ok: false, reason: 'scheme' };
+  if (!SCHEME_RE.test(text)) {
+    // A bare `localhost:5173` the shared rule already reads as an http page; a bare `foo.html`
+    // is a project file there, which a browser address never is.
+    const bare = validateSuperWebUrl(text, owned);
+    if (bare.ok && bare.kind === 'file') return { ok: false, reason: 'file' };
+    if (bare.ok) return { ok: true, href: bare.href };
+    if (bare.reason === 'owned-port' || bare.reason === 'local') return bare;
+    text = `https://${text}`;
+  }
+  let u: URL;
+  try { u = new URL(text); } catch { return { ok: false, reason: 'invalid' }; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, reason: 'scheme' };
+  if (u.protocol === 'http:' && !LOOPBACK_NAMES.has(u.hostname.toLowerCase())) {
+    // A real browser opens a remote http page: its https twin passes the shared rule's checks.
+    const twin = validateSuperWebUrl(`https:${text.slice(text.indexOf(':') + 1)}`, owned);
+    if (!twin.ok) return twin;
+    if (twin.kind !== 'url') return { ok: false, reason: 'file' };
+    return { ok: true, href: u.href };
+  }
+  const v = validateSuperWebUrl(text, owned);
+  if (!v.ok) return v;
+  if (v.kind !== 'url') return { ok: false, reason: 'file' };
+  return { ok: true, href: v.href };
+}
+
+// ── Input (C5, G6) ────────────────────────────────────────────────────────────────────────
+
+export type PanelInput =
+  | { t: 'mouse'; kind: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'right' | 'middle' | 'none'; clicks: number; mods: number }
+  | { t: 'wheel'; x: number; y: number; dx: number; dy: number; mods: number }
+  | { t: 'key'; kind: 'down' | 'up'; key: string; code: string; mods: number }
+  | { t: 'text'; text: string };
+
+export type InputCheck = { ok: true; events: PanelInput[] } | { ok: false; op: string; field: string };
+
+const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const modsOk = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 15;
+const shortStr = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
+
+/** The whole batch or nothing; a refusal names the op and field, never a value. */
+export function checkInput(raw: unknown): InputCheck {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_EVENTS) return { ok: false, op: 'input', field: 'events' };
+  const out: PanelInput[] = [];
+  for (const e of raw) {
+    const o = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
+    switch (o.t) {
+      case 'mouse': {
+        if (o.kind !== 'down' && o.kind !== 'up' && o.kind !== 'move') return { ok: false, op: 'mouse', field: 'kind' };
+        if (!fin(o.x) || !fin(o.y)) return { ok: false, op: 'mouse', field: 'x' };
+        if (o.button !== 'left' && o.button !== 'right' && o.button !== 'middle' && o.button !== 'none') return { ok: false, op: 'mouse', field: 'button' };
+        if (!Number.isInteger(o.clicks) || (o.clicks as number) < 0 || (o.clicks as number) > 3) return { ok: false, op: 'mouse', field: 'clicks' };
+        if (!modsOk(o.mods)) return { ok: false, op: 'mouse', field: 'mods' };
+        out.push({ t: 'mouse', kind: o.kind, x: o.x, y: o.y, button: o.button, clicks: o.clicks as number, mods: o.mods });
+        break;
+      }
+      case 'wheel': {
+        if (!fin(o.x) || !fin(o.y)) return { ok: false, op: 'wheel', field: 'x' };
+        if (!fin(o.dx) || !fin(o.dy) || Math.abs(o.dx) > 10000 || Math.abs(o.dy) > 10000) return { ok: false, op: 'wheel', field: 'dx' };
+        if (!modsOk(o.mods)) return { ok: false, op: 'wheel', field: 'mods' };
+        out.push({ t: 'wheel', x: o.x, y: o.y, dx: o.dx, dy: o.dy, mods: o.mods });
+        break;
+      }
+      case 'key': {
+        if (o.kind !== 'down' && o.kind !== 'up') return { ok: false, op: 'key', field: 'kind' };
+        if (!shortStr(o.key, MAX_KEY) || !o.key) return { ok: false, op: 'key', field: 'key' };
+        if (!shortStr(o.code, MAX_KEY)) return { ok: false, op: 'key', field: 'code' };
+        if (!modsOk(o.mods)) return { ok: false, op: 'key', field: 'mods' };
+        out.push({ t: 'key', kind: o.kind, key: o.key, code: o.code, mods: o.mods });
+        break;
+      }
+      case 'text': {
+        if (!shortStr(o.text, MAX_TEXT) || !o.text) return { ok: false, op: 'text', field: 'text' };
+        out.push({ t: 'text', text: o.text });
+        break;
+      }
+      default:
+        return { ok: false, op: 'input', field: 't' };
+    }
+  }
+  return { ok: true, events: out };
+}
+
+/** Windows virtual key codes for the keys Chrome needs one for (editing and moving). */
+const VK: Record<string, number> = {
+  Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ' ': 32, PageUp: 33, PageDown: 34, End: 35, Home: 36,
+  ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46,
+};
+const MOD_ALT = 1;
+const MOD_CTRL = 2;
+const MOD_META = 4;
+
+/** One input event as its CDP call (pure, so the mapping is a unit test). */
+export function cdpOf(e: PanelInput, vp: { width: number; height: number } | null): { method: string; params: Record<string, unknown> } {
+  const clampX = (x: number) => Math.max(0, Math.min(vp ? vp.width : x, x));
+  const clampY = (y: number) => Math.max(0, Math.min(vp ? vp.height : y, y));
+  switch (e.t) {
+    case 'mouse':
+      return { method: 'Input.dispatchMouseEvent', params: { type: e.kind === 'down' ? 'mousePressed' : e.kind === 'up' ? 'mouseReleased' : 'mouseMoved', x: clampX(e.x), y: clampY(e.y), button: e.button, clickCount: e.clicks, modifiers: e.mods } };
+    case 'wheel':
+      return { method: 'Input.dispatchMouseEvent', params: { type: 'mouseWheel', x: clampX(e.x), y: clampY(e.y), deltaX: e.dx, deltaY: e.dy, modifiers: e.mods } };
+    case 'key': {
+      const printable = e.key.length === 1 && !(e.mods & (MOD_CTRL | MOD_META | MOD_ALT));
+      const text = e.kind === 'down' ? (printable ? e.key : e.key === 'Enter' ? '\r' : undefined) : undefined;
+      const vk = VK[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase().charCodeAt(0) : undefined);
+      return {
+        method: 'Input.dispatchKeyEvent',
+        params: {
+          type: e.kind === 'down' ? (text ? 'keyDown' : 'rawKeyDown') : 'keyUp',
+          key: e.key, code: e.code, modifiers: e.mods,
+          ...(text ? { text, unmodifiedText: text } : {}),
+          ...(vk !== undefined ? { windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk } : {}),
+        },
+      };
+    }
+    case 'text':
+      return { method: 'Input.insertText', params: { text: e.text } };
+  }
+}
+
+// ── State to the window (C7) ──────────────────────────────────────────────────────────────
+
+function stateFrame(i: Inst): PanelStateFrame {
+  const page = i.mirror?.shownPage() ?? null;
+  const acting = i.acting && deps.now() - i.acting.at < ACTING_MS ? i.acting : null;
+  return {
+    subtype: 'browser_state', source: 'panel', state: i.state,
+    ...(i.reason ? { reason: i.reason } : {}),
+    ...(page && i.state === 'live' ? { title: page.title, url: page.url } : {}),
+    ...(acting ? { superActing: acting } : {}),
+  };
+}
+
+function tell(i: Inst): void {
+  const f = stateFrame(i) as unknown as Record<string, unknown>;
+  for (const s of i.subs) { try { s.send(f); } catch { /* a closing socket */ } }
+}
+
+function anyWatching(i: Inst): boolean {
+  for (const s of i.subs) if (s.watching) return true;
+  return false;
+}
+
+/** The mirror's own output: frames to watching sockets only; its "closed" means Chrome went away. */
+function onMirror(i: Inst, mirror: BrowserMirror, frame: BrowserMetaFrame): void {
+  if (i.mirror !== mirror) return;
+  if (frame.subtype === 'browser_state') {
+    closePanelBrowser(i.root, 'chrome_gone');
+    return;
+  }
+  for (const s of i.subs) {
+    if (!s.watching) continue;
+    try { s.send(frame as unknown as Record<string, unknown>); } catch { /* closing */ }
+  }
+  // A page title or address change reaches the tab's name.
+  const page = mirror.shownPage();
+  if (page && (page.url !== lastSent.get(i)?.url || page.title !== lastSent.get(i)?.title)) {
+    lastSent.set(i, page);
+    tell(i);
+  }
+}
+const lastSent = new WeakMap<Inst, { url: string; title: string }>();
+
+// ── Start and stop (C2) ───────────────────────────────────────────────────────────────────
+
+async function waitShown(mirror: BrowserMirror, ms: number): Promise<void> {
+  for (const end = deps.now() + ms; deps.now() < end;) {
+    if (mirror.shownPage()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** The setup every start gets, the first and each later one (C2 onStart). */
+async function onStart(i: Inst, mirror: BrowserMirror): Promise<void> {
+  await mirror.command('Browser.setDownloadBehavior', { behavior: 'deny' });
+  await waitShown(mirror, 2000);
+  if (i.viewport) await mirror.command('Emulation.setDeviceMetricsOverride', { width: i.viewport.width, height: i.viewport.height, deviceScaleFactor: 0, mobile: false });
+  mirror.setPaused(!anyWatching(i));
+}
+
+async function start(i: Inst): Promise<OpenResult> {
+  const epoch = i.epoch;
+  const chrome = deps.chromePath();
+  if (!chrome) return { ok: false, reason: 'no_chrome' };
+  const profile = deps.profileDir(i.root);
+  if (!profile) return { ok: false, reason: 'profile_refused' };
+  let port: number | null = null;
+  for (let n = 0; n < 5 && !port; n += 1) {
+    const p = await deps.freePort();
+    if (p && !ownedLoopbackPorts().has(p)) port = p;
+  }
+  if (!port) return { ok: false, reason: 'start_failed' };
+  const marker = randomBytes(16).toString('hex');
+  const release = claimOwnedPort(port);
+  let proc: ChildProcess;
+  try { proc = deps.spawnChrome(chrome, panelChromeArgv(profile, port, marker)); } catch { release(); return { ok: false, reason: 'start_failed' }; }
+  proc.on?.('error', () => { /* reported by the attach timing out */ });
+  proc.unref?.();
+  i.proc = proc;
+  i.pgid = typeof proc.pid === 'number' ? proc.pid : 0;
+  i.port = port;
+  i.release = release;
+  let mirror: BrowserMirror;
+  mirror = deps.createMirror({ source: 'panel', port, server: '\u0000panel', marker, send: (f) => onMirror(i, mirror, f) });
+  i.mirror = mirror;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const attached = await Promise.race([
+    mirror.attachNow(),
+    new Promise<boolean>((r) => { timer = setTimeout(() => r(false), START_TIMEOUT_MS); timer.unref?.(); }),
+  ]);
+  clearTimeout(timer);
+  if (i.epoch !== epoch || i.mirror !== mirror) return { ok: false, reason: 'start_failed' };
+  if (!attached) {
+    stopProcess(i);
+    return { ok: false, reason: 'start_failed' };
+  }
+  await onStart(i, mirror);
+  return { ok: true };
+}
+
+function stopProcess(i: Inst): void {
+  const mirror = i.mirror;
+  i.mirror = null;
+  mirror?.dispose();
+  if (i.pgid > 1) deps.killGroup(i.pgid);
+  i.proc = null;
+  i.pgid = 0;
+  i.release();
+  i.release = () => { /* none */ };
+  i.port = 0;
+}
+
+function armIdle(i: Inst): void {
+  if (i.idleTimer) return;
+  i.idleTimer = setInterval(() => {
+    if (idleDue(i.root, deps.now())) closePanelBrowser(i.root, 'idle');
+  }, 60_000);
+  i.idleTimer.unref?.();
+}
+
+/** Start Chrome (or join the start already running). Parallel callers share one start. */
+export function openPanelBrowser(root: string): Promise<OpenResult> {
+  const i = inst(root);
+  i.lastUse = deps.now();
+  if (i.state === 'live' && i.mirror) return Promise.resolve({ ok: true });
+  if (i.starting) return i.starting;
+  i.state = 'starting';
+  i.reason = undefined;
+  tell(i);
+  i.starting = start(i).then((r) => {
+    i.starting = null;
+    if (r.ok) { i.state = 'live'; armIdle(i); } else if (i.state === 'starting') { i.state = 'failed'; i.reason = r.reason; }
+    tell(i);
+    return r;
+  }, () => {
+    i.starting = null;
+    stopProcess(i);
+    i.state = 'failed';
+    i.reason = 'start_failed';
+    tell(i);
+    return { ok: false as const, reason: 'start_failed' as const };
+  });
+  return i.starting;
+}
+
+/** Close Chrome (its own process group only), release the port, tell the window. */
+export function closePanelBrowser(root: string, _why: string): void {
+  const i = insts.get(keyOf(root));
+  if (!i) return;
+  i.epoch += 1;
+  const had = i.state !== 'idle' && i.state !== 'closed';
+  stopProcess(i);
+  i.starting = null;
+  if (i.idleTimer) { clearInterval(i.idleTimer); i.idleTimer = null; }
+  if (had) { i.state = 'closed'; i.reason = undefined; tell(i); }
+}
+
+/** Server stop: every panel Chrome goes. */
+export function closeAllPanelBrowsers(): void {
+  for (const i of insts.values()) closePanelBrowser(i.root, 'server_stop');
+}
+
+/** C17: true when Chrome runs and nothing has used it for PANEL_IDLE_MS. */
+export function idleDue(root: string, now: number): boolean {
+  const i = insts.get(keyOf(root));
+  if (!i || i.state !== 'live') return false;
+  if (anyWatching(i)) return false;
+  return now - i.lastUse >= PANEL_IDLE_MS;
+}
+
+// ── The window's channel (C6, C7) ─────────────────────────────────────────────────────────
+
+/** The main Super chat's socket listens here; the current state goes at once. */
+export function subscribePanel(root: string, send: PanelSend): () => void {
+  const i = inst(root);
+  const sub: Sub = { send, watching: false };
+  i.subs.add(sub);
+  try { send(stateFrame(i) as unknown as Record<string, unknown>); } catch { /* closing */ }
+  return () => {
+    if (!i.subs.delete(sub)) return;
+    i.mirror?.setPaused(!anyWatching(i));
+  };
+}
+
+/** Every subscriber of `root` starts or stops getting frames (the Browser tab selected or not). */
+export function watchPanel(root: string, on: boolean): void {
+  const i = inst(root);
+  i.lastUse = deps.now();
+  for (const s of i.subs) s.watching = on;
+  i.mirror?.setPaused(!on);
+  i.mirror?.setFast(on);
+  if (on) i.mirror?.replay();
+}
+
+export function panelState(root: string): PanelState {
+  return insts.get(keyOf(root))?.state ?? 'idle';
+}
+
+export async function navigatePanel(root: string, raw: unknown): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const h = panelHref(raw);
+  if (!h.ok) return h;
+  const opened = await openPanelBrowser(root);
+  if (!opened.ok) return opened;
+  const i = inst(root);
+  i.lastUse = deps.now();
+  const r = await i.mirror?.command('Page.navigate', { url: h.href });
+  return r ? { ok: true } : { ok: false, reason: 'no_page' };
+}
+
+export async function navPanel(root: string, to: 'back' | 'forward' | 'reload'): Promise<boolean> {
+  const i = insts.get(keyOf(root));
+  if (!i || i.state !== 'live' || !i.mirror) return false;
+  i.lastUse = deps.now();
+  if (to === 'reload') return !!(await i.mirror.command('Page.reload', {}));
+  const h = await i.mirror.command('Page.getNavigationHistory', {});
+  const idx = typeof h?.currentIndex === 'number' ? h.currentIndex : -1;
+  const entries = Array.isArray(h?.entries) ? h.entries as Array<{ id?: unknown }> : [];
+  const target = entries[to === 'back' ? idx - 1 : idx + 1];
+  if (!target || typeof target.id !== 'number') return false;
+  return !!(await i.mirror.command('Page.navigateToHistoryEntry', { entryId: target.id }));
+}
+
+/** C5: forwarded 1:1; while Chrome is not live the batch is dropped, never queued. */
+export async function inputPanel(root: string, events: PanelInput[]): Promise<{ ok: boolean; state: PanelState }> {
+  const i = insts.get(keyOf(root));
+  if (!i || i.state !== 'live' || !i.mirror) return { ok: false, state: i?.state ?? 'idle' };
+  i.lastUse = deps.now();
+  for (const e of events) {
+    const c = cdpOf(e, i.viewport);
+    await i.mirror.command(c.method, c.params);
+  }
+  return { ok: true, state: i.state };
+}
+
+/** D10: the page's CSS viewport follows the tab body; kept for every later start. */
+export async function setPanelViewport(root: string, width: number, height: number): Promise<boolean> {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 200 || height < 200 || width > 4096 || height > 4096) return false;
+  const i = inst(root);
+  i.viewport = { width, height };
+  if (i.state === 'live' && i.mirror) await i.mirror.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
+  return true;
+}
+
+/** The Super chat called its Playwright server: the tab names what it does for 4 s (C7). */
+export function noteSuperBrowserCall(root: string, verb: string): void {
+  const i = inst(root);
+  const clean = verb.replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, '').slice(0, 60);
+  i.lastUse = deps.now();
+  i.acting = { verb: clean, at: deps.now() };
+  tell(i);
+}
+
+/**
+ * One owner request (C6 body) against `root`. `{ status, body }` for the route to send; a refusal
+ * names the op and field, never a value the owner typed.
+ */
+export async function panelBrowserOp(root: string, b: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
+  const bad = (op: string, field: string) => ({ status: 400, body: { ok: false, error: 'invalid_args', op, field } });
+  const answer = (ok: boolean, extra: Record<string, unknown> = {}) => ({ status: 200, body: { ok, state: panelState(root), ...extra } });
+  switch (b.op) {
+    case 'open': {
+      if (b.url === undefined) return answer(true);
+      const r = await navigatePanel(root, b.url);
+      return r.ok ? answer(true) : r.reason === 'no_chrome' || r.reason === 'profile_refused' || r.reason === 'start_failed' || r.reason === 'no_page' ? answer(false, { reason: r.reason }) : bad('open', 'url');
+    }
+    case 'navigate': {
+      const r = await navigatePanel(root, b.url);
+      return r.ok ? answer(true) : r.reason === 'no_chrome' || r.reason === 'profile_refused' || r.reason === 'start_failed' || r.reason === 'no_page' ? answer(false, { reason: r.reason }) : { status: 400, body: { ok: false, error: 'invalid_url', reason: r.reason } };
+    }
+    case 'nav': {
+      if (b.to !== 'back' && b.to !== 'forward' && b.to !== 'reload') return bad('nav', 'to');
+      return answer(await navPanel(root, b.to));
+    }
+    case 'input': {
+      const c = checkInput(b.events);
+      if (!c.ok) return bad(c.op, c.field);
+      const r = await inputPanel(root, c.events);
+      return { status: 200, body: { ok: r.ok, state: r.state } };
+    }
+    case 'viewport': {
+      const ok = await setPanelViewport(root, b.width as number, b.height as number);
+      return ok ? answer(true) : bad('viewport', 'width');
+    }
+    case 'watch': {
+      if (typeof b.on !== 'boolean') return bad('watch', 'on');
+      watchPanel(root, b.on);
+      return answer(true);
+    }
+    case 'close': {
+      watchPanel(root, false);
+      return answer(true);
+    }
+    default:
+      return bad('browser', 'op');
+  }
+}
+
+/** The verb of a Super `assistant` frame calling `server`'s browser tool (`browser_navigate` → `navigate`), or null. */
+export function superBrowserVerb(obj: Record<string, unknown>, server: string): string | null {
+  if (!callsServerTool(obj, server)) return null;
+  const content = (obj.message as { content?: unknown } | undefined)?.content as Array<{ type?: unknown; name?: unknown }>;
+  const prefix = `mcp__${server}__`;
+  const use = content.find((b) => b?.type === 'tool_use' && typeof b.name === 'string' && b.name.startsWith(prefix));
+  const name = typeof use?.name === 'string' ? use.name.slice(prefix.length) : '';
+  return name.replace(/^browser_/, '').replace(/_/g, ' ').slice(0, 40) || null;
+}
+
+/** D7: the main Super attaches only where he opened the panel browser once, and only to a server we may give it. */
+export function panelAttachWanted(root: string): boolean {
+  try { return superProfileExists(root) && panelAttachServer(root) !== null; } catch { return false; }
+}
+
+export function panelEndpointUp(): boolean {
+  return endpoint !== null;
+}
+
+/** Frame metadata re-exported for the route's tests. */
+export type { FrameMetadata };
+
+// ── The lazy CDP endpoint (C3, G4) ────────────────────────────────────────────────────────
+
+let endpoint: { server: Server; port: number; release: () => void } | null = null;
+const tokens = new Map<string, string>();
+
+function findToken(given: string): string | null {
+  if (!/^[0-9a-f]{64}$/.test(given)) return null;
+  const g = Buffer.from(given, 'utf8');
+  let hit: string | null = null;
+  for (const [t, root] of tokens) {
+    if (timingSafeEqual(Buffer.from(t, 'utf8'), g)) hit = root;
+  }
+  return hit;
+}
+
+async function chromeVersionBody(port: number): Promise<string | null> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 3000);
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: ctl.signal });
+    return r.ok ? await r.text() : null;
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
+export async function handleLazyHit(req: IncomingMessage, res: ServerResponse, myPort: number): Promise<void> {
+  const notFound = () => { res.writeHead(404); res.end(); };
+  if (req.method !== 'GET' || req.headers.host !== `127.0.0.1:${myPort}`) return notFound();
+  const path = (req.url ?? '').split('?')[0];
+  const m = /^\/([0-9a-f]{64})\/json\/version\/?$/.exec(path);
+  const root = m ? findToken(m[1]) : null;
+  if (!root) return notFound();
+  const opened = await openPanelBrowser(root);
+  const i = insts.get(keyOf(root));
+  if (!opened.ok || !i || !i.port) { res.writeHead(503); res.end(); return; }
+  i.lastUse = deps.now();
+  const body = await chromeVersionBody(i.port);
+  if (!body) { res.writeHead(503); res.end(); return; }
+  // Playwright attaches right after this answer: downloads are denied again once it has.
+  const mirror = i.mirror;
+  const t = setTimeout(() => { void mirror?.command('Browser.setDownloadBehavior', { behavior: 'deny' }); }, 2500);
+  t.unref?.();
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(body);
+}
+
+/** Started with the server, so its port is known before any spawn writes its argv. */
+export async function startPanelEndpoint(): Promise<number | null> {
+  if (endpoint) return endpoint.port;
+  const server = createServer((req, res) => { void handleLazyHit(req, res, endpoint?.port ?? -1).catch(() => { if (!res.headersSent) { res.writeHead(500); res.end(); } }); });
+  const port = await new Promise<number | null>((resolve) => {
+    server.once('error', () => resolve(null));
+    server.listen(0, '127.0.0.1', () => {
+      const a = server.address();
+      resolve(a && typeof a === 'object' ? a.port : null);
+    });
+  });
+  if (!port) return null;
+  server.unref();
+  endpoint = { server, port, release: claimOwnedPort(port) };
+  return port;
+}
+
+export function stopPanelEndpoint(): void {
+  if (!endpoint) return;
+  endpoint.release();
+  endpoint.server.close();
+  endpoint = null;
+  tokens.clear();
+}
+
+/** One main-Super spawn's door: the endpoint URL its Playwright attaches to, retired on dispose. */
+export function mintPanelToken(root: string): { endpoint: string; retire: () => void } | null {
+  if (!endpoint) return null;
+  const token = randomBytes(32).toString('hex');
+  tokens.set(token, keyOf(root));
+  let retired = false;
+  return {
+    endpoint: `http://127.0.0.1:${endpoint.port}/${token}`,
+    retire: () => { if (!retired) { retired = true; tokens.delete(token); } },
+  };
+}
+
+/** Tests only. */
+export function resetPanelForTests(): void {
+  for (const i of insts.values()) { stopProcess(i); if (i.idleTimer) clearInterval(i.idleTimer); }
+  insts.clear();
+  stopPanelEndpoint();
+}

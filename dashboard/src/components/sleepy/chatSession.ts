@@ -26,6 +26,7 @@ import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type 
 import * as queue from './chat/chatQueue';
 import { typedOwnFor } from './chat/composerScratch';
 import { dropBrowserLive, pushBrowserFrame } from './chat/browserLiveStore';
+import { PANEL_LIVE_KEY, clearPanelBrowser, setPanelBrowser } from './super/panelBrowserStore';
 import { createNotifyCoalescer } from './chat/notifyCoalescer';
 import { leanMcpParam, superEventText } from './super/superHandover';
 import { createChildAlarmGate } from './super/childAlarm';
@@ -2659,7 +2660,9 @@ export function createChatSession(
     }
     // Nor is a browser frame: it feeds the small live window in the browser step and nothing else,
     // so six frames a second never re-render the transcript (chat/browserLiveStore.ts).
-    if (ev.kind === 'browser-frame') { pushBrowserFrame(session.id, ev.frame); return; }
+    // The Super panel's browser is the window's, not this session's: its own key (super-sag-panel C7).
+    if (ev.kind === 'browser-frame') { if (ev.source !== 'panel') pushBrowserFrame(session.id, ev.frame); else if (mode === 'super') pushBrowserFrame(PANEL_LIVE_KEY, ev.frame); return; }
+    if (ev.kind === 'panel-browser-state') { if (mode === 'super') { setPanelBrowser(ev.state); panelHeld = true; } return; }
     if (ev.kind === 'browser-closed') { dropBrowserLive(session.id); return; }
     // The agenda (phone mirror only: a desktop session reads the record itself and drops it).
     if (ev.kind === 'super-digest') {
@@ -3204,6 +3207,8 @@ export function createChatSession(
   let superHandler: SuperCommandHandler | null = null;
   let superEventSeq = 0;
   const superListeners = new Set<(signal: SuperSignal) => void>();
+  /** This Super session reported the panel browser: its teardown clears the window's copy. */
+  let panelHeld = false;
   let superDigest: SuperDigestWire | null = null;
   const digestListeners = new Set<(digest: SuperDigestWire | null) => void>();
   function onSuperDigest(fn: (digest: SuperDigestWire | null) => void): () => void {
@@ -3594,6 +3599,7 @@ export function createChatSession(
     speech?.dispose();
     unlendCue?.();
     dropBrowserLive(session.id);
+    if (panelHeld) clearPanelBrowser();
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     clearConnectTimer();
     clearStableTimer();

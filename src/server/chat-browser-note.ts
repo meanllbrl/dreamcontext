@@ -39,12 +39,14 @@ import type { BrowserVariant, ResolvedPlaywright } from '../lib/browser-override
 export type NotedVariant = Exclude<BrowserVariant, 'none'>;
 
 const BLOCK_HEAD = '<dc-browser variant=';
-const BLOCK_RE = /^<dc-browser variant=(has|temp|off)>/;
+const BLOCK_RE = /^<dc-browser variant=(has|temp|off|panel)>/;
 
 /** A spawn's or the present moment's browser state, as `browserPlan` returns it. */
 export interface BrowserState {
   resolution: ResolvedPlaywright['kind'];
   on: boolean;
+  /** The main Super attaches to the panel browser (super-sag-panel C8): turning on respawns. */
+  panel?: boolean;
 }
 
 /**
@@ -82,6 +84,14 @@ const CARD_HOW = 'Run it yourself with the address in single quotes: from a chat
 /** The note for a variant. `none` has none. `projectRoot` is the project the chat runs in. */
 export function browserNote(variant: BrowserVariant, identity: BrowserIdentity | null, projectRoot: string): string | null {
   if (variant === 'none' || !identity) return null;
+  if (variant === 'panel') {
+    // C9: the panel's Chrome is his and stays open; no close advice, no login command.
+    return [
+      `${BLOCK_HEAD}panel>`,
+      "Browser (this replaces any earlier browser note): the owner's Browser tab in your panel is your Playwright browser: a page he opens there is the one browser_snapshot reads. Never close it. His logins live in it: never buy, send, post or delete on a site without asking him first.",
+      '</dc-browser>',
+    ].join('\n');
+  }
   const { whose } = names(identity);
   const login = `\`${browserVerbCommand('login', identity, projectRoot, { placeholder: "'<url>'" })}\``;
   const loginLine = `- A site asks you to log in: never type or ask for the owner's password. Close your browser first (\`browser_close\`), then ${login}. ${CARD_HOW} He logs in in a Chrome window and closes it; the card's report is your signal to go on, logged in.`;
@@ -131,7 +141,11 @@ export function reconcileBrowser(o: {
   // The switch decides the browser under `none` (whether there is one) and under `found` (whose
   // profile), unless the owner's own definition chose the profile (`variant` none): then nothing.
   const switchMatters = !!now && (now.resolution === 'none' || (now.resolution === 'found' && o.variant !== 'none'));
-  const respawn = !!now && (now.resolution !== o.spawned.resolution || (switchMatters && now.on !== o.spawned.on));
+  const respawn = !!now && (
+    // The panel attach decides the browser by itself: it turning on or off is a respawn, and
+    // while it holds, the project switch and resolution no longer change what the Super carries.
+    !!now.panel !== !!o.spawned.panel
+    || (!now.panel && (now.resolution !== o.spawned.resolution || (switchMatters && now.on !== o.spawned.on))));
   // A process about to be replaced owes no note: its successor tells what it carries.
   if (respawn) return { respawn, note: null };
   const note = o.variant !== 'none' && o.held !== o.variant ? browserNote(o.variant, o.identity, o.projectRoot) : null;

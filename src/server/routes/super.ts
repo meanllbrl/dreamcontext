@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
+import { panelBrowserOp } from '../panel-browser.js';
 import { isCrossSiteRequest, isLoopback, isSameOriginStrict, requireLocalDesktop } from './agent-spawn-shared.js';
 import {
   WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, type WindowIdentity, type WindowResult,
@@ -5836,3 +5837,19 @@ export async function resumeCutChild(key: string, child: string): Promise<boolea
   }
 }
 setCutChildResumer(resumeCutChild);
+
+/**
+ * POST /api/super/browser (super-sag-panel C6, G1): the owner drives the Super panel's browser.
+ * Only the app's own window (`fromOwnerPage`), before anything in the body is read; the project is
+ * the request's own, never a body field. Its own route, never under `/api/super/v/:verb`, so no
+ * agent token reaches it. Input bodies are never logged or echoed.
+ */
+export async function handleSuperBrowser(req: IncomingMessage, res: ServerResponse, _params: Params, contextRoot: string): Promise<void> {
+  if (!fromOwnerPage(req)) {
+    sendJson(res, 403, { ok: false, error: 'owner_page_only', message: ownerRefusalMessage(req, 'Only the app\'s own window can use this browser.') });
+    return;
+  }
+  const body = ((await parseJsonBody(req)) ?? {}) as Record<string, unknown>;
+  const r = await panelBrowserOp(dirname(contextRoot), body);
+  sendJson(res, r.status, r.body);
+}

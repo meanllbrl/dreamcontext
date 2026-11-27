@@ -125,6 +125,21 @@ export async function postSuperLater(api: ApiClient, key: string, until: number 
   return readSuperStateView(r?.state);
 }
 
+/** What `POST /api/super/browser` answers (super-sag-panel C6). */
+export interface PanelBrowserAnswer { ok: boolean; state?: string; reason?: string; error?: string }
+
+/** `POST /api/super/browser` — the owner drives the Super panel's browser. Null when refused or unreachable. */
+export async function postPanelBrowser(api: ApiClient, body: Record<string, unknown>): Promise<PanelBrowserAnswer | null> {
+  try {
+    const r = await api.ownerPost<PanelBrowserAnswer>('/super/browser', body);
+    return r && typeof r === 'object' ? r : null;
+  } catch (err) {
+    // A refused address comes back as a 400 whose code names it (`invalid_url`, `invalid_args`).
+    const code = (err as { code?: unknown } | null)?.code;
+    return { ok: false, error: typeof code === 'string' ? code : 'unreachable' };
+  }
+}
+
 /** One day of the agenda (`GET /api/super/agenda-day`, C4): its Done lines and its still-open ones. */
 export interface AgendaDay { date: string; done: SuperPadItem[]; open: SuperPadItem[] }
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;

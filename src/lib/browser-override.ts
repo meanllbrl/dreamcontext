@@ -108,7 +108,7 @@ const OWNER_PROFILE_FLAGS = ['--user-data-dir', '--isolated', '--storage-state',
  * project's Playwright on today's per-folder profile: a browser, logins not kept), `off` (no
  * browser), `none` (no note).
  */
-export type BrowserVariant = 'has' | 'temp' | 'off' | 'none';
+export type BrowserVariant = 'has' | 'temp' | 'off' | 'none' | 'panel';
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -381,6 +381,67 @@ export function prepareBrowserOverride(
       if (disposed) return;
       disposed = true;
       release();
+      try { rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ }
+    },
+  };
+}
+
+/**
+ * The Playwright server the main Super attaches to the panel browser with (plan super-sag-panel
+ * C8, D7), or null: a server the owner pointed at another browser or gave his own profile is left
+ * alone (`owner-attached`, `name-taken`, or `ownerChoseProfile`); a project with none gets the
+ * built-in.
+ */
+export function panelAttachServer(projectRoot: string, home: string = homedir()): PlaywrightServer | null {
+  const r = resolvePlaywright(projectRoot, home);
+  if (r.kind === 'none') return builtinServer();
+  if (r.kind !== 'found') return null;
+  return ownerChoseProfile(r.server, ownConfigOf(r.server)) ? null : r.server;
+}
+
+/**
+ * The server definition attached to `endpoint` (the lazy door, `panel-browser.ts` C3): no
+ * `--headless`, no config, no profile and no debugging port of its own; Chrome is the panel's.
+ * A project definition is emitted canonically, as `overrideDefinition` does (G4).
+ */
+export function panelDefinition(found: PlaywrightServer, endpoint: string): RawServer {
+  if (found.scope === 'project') return { type: 'stdio', command: 'npx', args: ['-y', `${OFFICIAL}@latest`, '--cdp-endpoint', endpoint] };
+  const args: string[] = [];
+  const theirs = stringArgs(found.raw);
+  for (let i = 0; i < theirs.length; i += 1) {
+    const a = theirs[i];
+    if (a === '--headless' || a === '--headed') continue;
+    if (a === '--config') { i += 1; continue; }
+    if (a.startsWith('--config=')) continue;
+    args.push(a);
+  }
+  args.push('--cdp-endpoint', endpoint);
+  return { ...found.raw, type: 'stdio', args };
+}
+
+/** The main Super's per-spawn `--mcp-config` for the panel browser (port null: no mirror of its own). */
+export function preparePanelAttach(projectRoot: string, endpoint: string, home: string = homedir()): BrowserOverride | null {
+  const found = panelAttachServer(projectRoot, home);
+  if (!found) return null;
+  const dir = join(overrideDir(), randomUUID());
+  const mcpConfig = join(dir, 'mcp.json');
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(mcpConfig, `${JSON.stringify({ mcpServers: { [found.name]: panelDefinition(found, endpoint) } }, null, 2)}\n`, { mode: 0o600 });
+  } catch {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* nothing written */ }
+    return null;
+  }
+  let disposed = false;
+  return {
+    configPath: mcpConfig,
+    port: null,
+    server: found.name,
+    marker: null,
+    mode: 'profile',
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
       try { rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ }
     },
   };
