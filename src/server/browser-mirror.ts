@@ -21,9 +21,13 @@ import WebSocket from 'ws';
  * that most recently appeared or navigated, which is what an agent opening or using a tab does.
  *
  * ── What it refuses ──────────────────────────────────────────────────────────────────────
- * The port was free when it was picked, not necessarily when Chrome came up. Whatever answers
- * there must look like Chrome's DevTools endpoint on that same loopback port, or the mirror
- * stays dark (`unrecognized-shape-returns-null`).
+ * The port was free when it was picked, not necessarily when Chrome came up, and a browser that
+ * closed after its idle time leaves the port to whoever binds it next. Whatever answers there
+ * must look like Chrome's DevTools endpoint on that same loopback port, AND, on every attach (the
+ * first and each one after a close), `SystemInfo.getInfo` must return a command line carrying this
+ * spawn's own `--dc-spawn=<marker>` (plan uye-kendi-tarayicisi G3 d, measured T17: the launch line
+ * is readable there). Anything else and the mirror stays dark, so another identity's browser,
+ * logged in somewhere, is never shown in this chat. It stays a watch-only client.
  */
 
 /** What the pane receives. `data` is a base64 JPEG. */
@@ -43,6 +47,8 @@ export interface BrowserMirrorOptions {
   port: number;
   /** The MCP server's name, so `mcp__<server>__` identifies its tool calls. */
   server: string;
+  /** This spawn's `--dc-spawn` value (browser-override.ts). A browser without it stays dark. */
+  marker: string;
   send: (frame: BrowserMetaFrame) => void;
   /** Injected for tests. */
   fetchJson?: (url: string) => Promise<unknown>;
@@ -60,6 +66,8 @@ export interface CdpSocket {
 /** Chrome is launched by the first browser call; give it this long to answer. */
 const ATTACH_WINDOW_MS = 30_000;
 const POLL_MS = 400;
+/** How long the marker check waits for `SystemInfo.getInfo` before it leaves the browser dark (G3 d). */
+const INFO_TIMEOUT_MS = 5000;
 /** At most this often to the pane (~6 fps). Frames in between are replaced, never queued. */
 const MIN_FRAME_GAP_MS = 160;
 /** How often the shown page's title and address are asked for while it paints. */
@@ -89,6 +97,12 @@ export function devtoolsUrlFrom(body: unknown, port: number): string | null {
   if (typeof url !== 'string') return null;
   const ok = new RegExp(`^ws://(127\\.0\\.0\\.1|localhost):${port}/devtools/browser/[A-Za-z0-9-]+$`).test(url);
   return ok ? url : null;
+}
+
+/** True when a Chrome command line carries exactly this spawn's marker switch. */
+export function carriesMarker(commandLine: unknown, marker: string): boolean {
+  if (typeof commandLine !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(marker)) return false;
+  return commandLine.split(/\s+/).some((part) => part === `--dc-spawn=${marker}` || part === `"--dc-spawn=${marker}"`);
 }
 
 async function defaultFetchJson(url: string): Promise<unknown> {
@@ -344,6 +358,23 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       sock.on('message', onMessage);
       sock.on('close', () => { if (socket === sock) reset(true); });
       sock.on('error', () => { if (socket === sock) { sock.close(); reset(true); } });
+      // Is this OUR browser? Asked before anything is watched, on every attach (G3 d).
+      // A Chrome that never answers stays dark and frees the attach, so the next call retries.
+      let infoTimeout: ReturnType<typeof setTimeout> | undefined;
+      const info = await Promise.race([
+        call('SystemInfo.getInfo'),
+        new Promise<null>((r) => { infoTimeout = setTimeout(() => r(null), INFO_TIMEOUT_MS); infoTimeout.unref?.(); }),
+      ]);
+      clearTimeout(infoTimeout);
+      if (socket !== sock) return;
+      if (!carriesMarker(info?.commandLine, opts.marker)) {
+        // Dark, silently: never a frame, never a "closed" (nothing was shown).
+        socket = null;
+        for (const resolve of pending.values()) resolve(null);
+        pending.clear();
+        sock.close();
+        return;
+      }
       await call('Target.setDiscoverTargets', { discover: true });
     } finally {
       attaching = false;

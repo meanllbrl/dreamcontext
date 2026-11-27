@@ -6,6 +6,13 @@
  *
  * WHAT IT PROVES, in the real app:
  *
+ *   AC11. A chat started with no Playwright server and its browser OFF is told it has none;
+ *      the owner's `dreamcontext browser on` reaches it without a second ask: the next message
+ *      is the first turn of a successor that carries the built-in server, with the `has` note
+ *      in that turn, never written to the old process; the note rides once, and a resumed
+ *      transcript that already holds it is not told again.
+ *   G3 (d). A Chrome on the spawn's own port that does not carry its `--dc-spawn` marker is
+ *      never shown.
  *   0. The view lives inside the last browser step of the transcript and moves with it.
  *   1. A project whose `.mcp.json` declares a (headed, by default) Playwright MCP gets a spawn
  *      that re-declares it: `--mcp-config` LAST, the same server name, `--headless`, the
@@ -31,7 +38,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,34 +47,51 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(tmpdir(), 'dreamcontext-verify-chat-browser-live');
 const HOME = join(SCRATCH, 'home');
 const PROJ = join(SCRATCH, 'proj');
-const ARGV_REPORT = join(SCRATCH, 'standin-argv.json');
+// Every spawn of the stand-in appends one line {pid, argv}; every user message it reads, one
+// line {pid, texts} (texts[0] is the owner's words, later blocks are what the server adds).
+const SPAWNS = join(SCRATCH, 'standin-spawns.jsonl');
+const MSGS = join(SCRATCH, 'standin-messages.jsonl');
 
 // ─── the scripted `claude` ────────────────────────────────────────────────────────────
 const STANDIN = `#!${process.execPath}
-const { writeFileSync, readFileSync } = require('node:fs');
+const { appendFileSync, mkdirSync, readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { randomUUID } = require('node:crypto');
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-writeFileSync(${JSON.stringify(ARGV_REPORT)}, JSON.stringify(process.argv.slice(2)));
+const ARGV = process.argv.slice(2);
+appendFileSync(${JSON.stringify(SPAWNS)}, JSON.stringify({ pid: process.pid, argv: ARGV }) + '\\n');
 
-// The port, read the way @playwright/mcp would: from the --config its server definition names.
-function cdpPort() {
-  const argv = process.argv.slice(2);
-  const at = argv.indexOf('--mcp-config');
-  for (const file of at < 0 ? [] : argv.slice(at + 1)) {
+// The conversation id the server gave it, and a transcript where claude keeps one, so a
+// respawn in place resumes it and the server reads back which browser note it holds.
+const flagValue = (name) => { const i = ARGV.indexOf(name); return i < 0 ? null : ARGV[i + 1]; };
+const SID = flagValue('--resume') || flagValue('--session-id') || randomUUID();
+const TDIR = join(process.env.HOME, '.claude', 'projects', '-verify-proj');
+mkdirSync(TDIR, { recursive: true });
+const TRANSCRIPT = join(TDIR, SID + '.jsonl');
+
+// The browser, read the way @playwright/mcp would: the --config its server definition names.
+function browserConfig() {
+  const at = ARGV.indexOf('--mcp-config');
+  for (const file of at < 0 ? [] : ARGV.slice(at + 1)) {
     let servers; try { servers = JSON.parse(readFileSync(file, 'utf-8')).mcpServers || {}; } catch { continue; }
     for (const def of Object.values(servers)) {
       const args = def.args || [];
       const c = args.indexOf('--config');
       if (c < 0) continue;
       const cfg = JSON.parse(readFileSync(args[c + 1], 'utf-8'));
-      const flag = (cfg.browser.launchOptions.args || []).find((a) => a.startsWith('--remote-debugging-port='));
-      if (flag) return Number(flag.split('=')[1]);
+      const launch = (cfg.browser.launchOptions.args || []);
+      const flag = launch.find((a) => a.startsWith('--remote-debugging-port='));
+      if (!flag) continue;
+      const mark = launch.find((a) => a.startsWith('--dc-spawn='));
+      return { port: Number(flag.split('=')[1]), marker: mark ? mark.split('=')[1] : null, userDataDir: cfg.browser.userDataDir || null };
     }
   }
   return null;
 }
+const pw = () => require(${JSON.stringify(join(REPO, 'node_modules', 'playwright'))}).chromium;
 
-let browser = null, page = null, seq = 0, busy = false;
+let ctx = null, page = null, impostor = null, seq = 0, busy = false;
 const inbox = [];
 const page1 = 'data:text/html,' + encodeURIComponent('<title>Verify page one</title><body style="margin:0;background:#3a6;color:#fff;font:80px sans-serif">PAGE ONE</body>');
 const page2 = 'data:text/html,' + encodeURIComponent('<title>Verify page two</title><body style="margin:0;background:#a36;color:#fff;font:80px sans-serif">PAGE TWO</body>');
@@ -81,12 +105,17 @@ async function tool(name, input, run) {
 
 async function runTurn(prompt) {
   busy = true;
-  out({ type: 'system', subtype: 'init', session_id: 'verify-session', model: 'claude-opus-5', cwd: process.cwd(), permissionMode: 'bypassPermissions', slash_commands: [] });
+  out({ type: 'system', subtype: 'init', session_id: SID, model: 'claude-opus-5', cwd: process.cwd(), permissionMode: 'bypassPermissions', slash_commands: [] });
   if (prompt === 'BROWSE') {
     await tool('mcp__playwright__browser_navigate', { url: 'page one' }, async () => {
-      const { chromium } = require(${JSON.stringify(join(REPO, 'node_modules', 'playwright'))});
-      browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--remote-debugging-port=' + cdpPort()] });
-      page = await browser.newPage();
+      // As @playwright/mcp launches it: the spawn's profile, its port and its marker
+      // (Playwright itself adds --enable-automation, which keeps the command line readable).
+      const c = browserConfig();
+      const args = ['--remote-debugging-port=' + c.port, ...(c.marker ? ['--dc-spawn=' + c.marker] : [])];
+      ctx = c.userDataDir
+        ? await pw().launchPersistentContext(c.userDataDir, { channel: 'chrome', headless: true, args })
+        : await (await pw().launch({ channel: 'chrome', headless: true, args })).newContext();
+      page = ctx.pages()[0] || await ctx.newPage();
       await page.goto(page1);
       await sleep(3000);
       return 'navigated';
@@ -96,12 +125,23 @@ async function runTurn(prompt) {
     await tool('mcp__playwright__browser_navigate', { url: 'page two' }, async () => { await page.goto(page2); await sleep(2000); return 'navigated'; });
     out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ON-PAGE-TWO' }] } });
   } else if (prompt === 'CLOSE') {
-    await tool('mcp__playwright__browser_close', {}, async () => { await browser.close(); browser = null; await sleep(800); return 'closed'; });
+    await tool('mcp__playwright__browser_close', {}, async () => { await ctx.close(); ctx = null; await sleep(800); return 'closed'; });
     out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'BROWSER-CLOSED' }] } });
+  } else if (prompt === 'IMPOSTOR') {
+    // Another Chrome on the very port this spawn was given, but not launched by it: no marker.
+    await tool('mcp__playwright__browser_navigate', { url: 'impostor' }, async () => {
+      impostor = await pw().launch({ channel: 'chrome', headless: true, args: ['--remote-debugging-port=' + browserConfig().port] });
+      const p = await impostor.newPage();
+      await p.goto(page1);
+      await sleep(8000);
+      await impostor.close(); impostor = null;
+      return 'navigated';
+    });
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'IMPOSTOR-DONE' }] } });
   } else {
-    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'IDLE-ANSWER' }] } });
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ANSWER:' + prompt }] } });
   }
-  out({ type: 'result', subtype: 'success', is_error: false, result: 'DONE', num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 10, output_tokens: 10 }, session_id: 'verify-session' });
+  out({ type: 'result', subtype: 'success', is_error: false, result: 'DONE', num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 10, output_tokens: 10 }, session_id: SID });
   busy = false;
   pump();
 }
@@ -119,8 +159,13 @@ process.stdin.on('data', (c) => {
       continue;
     }
     if (o.type !== 'user') continue;
-    const text = ((o.message && o.message.content) || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
-    if (text) { inbox.push(text.trim()); pump(); }
+    const content = (o.message && o.message.content) || [];
+    const texts = (typeof content === 'string' ? [content] : content.filter((b) => b.type === 'text').map((b) => b.text));
+    if (!texts.length) continue;
+    appendFileSync(${JSON.stringify(MSGS)}, JSON.stringify({ pid: process.pid, texts }) + '\\n');
+    appendFileSync(TRANSCRIPT, JSON.stringify({ type: 'user', sessionId: SID, message: { role: 'user', content: texts.map((t) => ({ type: 'text', text: t })) } }) + '\\n');
+    // The owner's words are the FIRST block; what the server adds (the browser note) follows.
+    inbox.push(texts[0].trim()); pump();
   }
 });
 let pumping = false;
@@ -131,7 +176,11 @@ async function pump() {
   pumping = true;
   try { await runTurn(next); } finally { pumping = false; }
 }
-process.stdin.on('end', async () => { try { if (browser) await browser.close(); } catch {} process.exit(0); });
+process.stdin.on('end', async () => {
+  try { if (ctx) await ctx.close(); } catch {}
+  try { if (impostor) await impostor.close(); } catch {}
+  process.exit(0);
+});
 `;
 
 function freePort() {
@@ -150,10 +199,7 @@ function setupScratch() {
   writeFileSync(join(HOME, '.dreamcontext', '.secrets.json'),
     '{"github":{"token":"gho_fake_verify_token","login":"verify-user"}}');
   spawnSync('git', ['init', '-q'], { cwd: PROJ });
-  // The project's own Playwright MCP, as most projects declare it: headed by default.
-  writeFileSync(join(PROJ, '.mcp.json'), JSON.stringify({
-    mcpServers: { playwright: { type: 'stdio', command: 'npx', args: ['-y', '@playwright/mcp@latest'] } },
-  }));
+  // No `.mcp.json` yet: the chat starts with no Playwright server at all (AC11).
 
   const bin = join(HOME, '.local', 'bin', 'claude');
   writeFileSync(bin, STANDIN);
@@ -162,6 +208,37 @@ function setupScratch() {
   const add = spawnSync(process.execPath, [join(REPO, 'dist', 'index.js'), 'vaults', 'add', 'proj', PROJ],
     { env: { ...process.env, HOME }, encoding: 'utf-8' });
   if (add.status !== 0) throw new Error(`vaults add failed: ${add.stderr || add.stdout}`);
+}
+
+// The project's own Playwright MCP, as most projects declare it: headed by default.
+function writeProjectMcp() {
+  writeFileSync(join(PROJ, '.mcp.json'), JSON.stringify({
+    mcpServers: { playwright: { type: 'stdio', command: 'npx', args: ['-y', '@playwright/mcp@latest'] } },
+  }));
+}
+
+const readJsonl = (file) => existsSync(file)
+  ? readFileSync(file, 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+// Chat processes only: the server also runs `claude auth status` and the like.
+const spawns = () => readJsonl(SPAWNS).filter((s) => s.argv.includes('--input-format'));
+const messages = () => readJsonl(MSGS);
+/** The message whose owner words are exactly `words`, or undefined. */
+const msgOf = (words) => messages().filter((m) => m.texts[0].trim() === words);
+const noteOf = (m) => (m?.texts ?? []).slice(1).find((t) => t.startsWith('<dc-browser variant='))?.match(/^<dc-browser variant=(\w+)>/)?.[1] ?? null;
+/** The `playwright` server a spawn carries, from its LAST --mcp-config file, and every file. */
+function playwrightOf(spawn) {
+  const argv = spawn?.argv ?? [];
+  const at = argv.indexOf('--mcp-config');
+  const files = at < 0 ? [] : argv.slice(at + 1).filter((f) => !f.startsWith('--'));
+  const defs = files.map((f) => { try { return JSON.parse(readFileSync(f, 'utf-8')).mcpServers?.playwright ?? null; } catch { return null; } });
+  return { last: defs[defs.length - 1] ?? null, any: defs.some(Boolean) };
+}
+
+/** The CLI the owner runs from a run card: the fake HOME, no agent-session variables. */
+function ownerCli(args) {
+  const env = { ...process.env, HOME };
+  for (const k of ['CLAUDE_CODE_SESSION_ID', 'CLAUDECODE', 'DREAMCONTEXT_AGENT_TOOL', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID']) delete env[k];
+  return spawnSync(process.execPath, [join(REPO, 'dist', 'index.js'), ...args], { env, encoding: 'utf-8' });
 }
 
 async function startServer(port) {
@@ -196,8 +273,10 @@ async function main() {
   const srv = await startServer(port);
   const { chromium } = await import(join(REPO, 'node_modules', 'playwright', 'index.mjs'));
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+  const page = await browser.newPage({ viewport: { width: Number(process.env.VERIFY_WIDTH) || 1400, height: Number(process.env.VERIFY_WIDTH) < 600 ? 844 : 1000 } });
   page.on('pageerror', (e) => console.log(`  [page error] ${String(e).slice(0, 160)}`));
+  page.on('console', (m) => { if (m.type() === 'error') console.log(`  [console error] ${m.text().slice(0, 160)}`); });
+  page.on('response', (r) => { if (r.status() >= 400) console.log(`  [failed request] ${r.status()} ${r.url().slice(0, 160)}`); });
   const shots = process.env.VERIFY_SHOTS;
 
   const vis = (sel) => page.locator(`${sel}:visible`);
@@ -227,26 +306,65 @@ async function main() {
     if (!(await vis('.chat-cmp-input').count())) await page.getByRole('button', { name: /Start chat/ }).click();
     ok('a chat session opens against the real WS route', await until(async () => (await vis('.chat-cmp-input').count()) > 0));
 
-    console.log('── the spawn');
+    console.log('── AC11: the switch reaches a live chat');
     await send('HELLO');
-    ok('the stand-in answered', await until(async () => (await paneText()).includes('IDLE-ANSWER')));
-    const argv = existsSync(ARGV_REPORT) ? JSON.parse(readFileSync(ARGV_REPORT, 'utf-8')) : [];
-    const at = argv.indexOf('--mcp-config');
-    const files = at < 0 ? [] : argv.slice(at + 1);
-    const last = files[files.length - 1];
-    const def = last ? JSON.parse(readFileSync(last, 'utf-8')).mcpServers?.playwright : null;
-    ok('the spawn carries --mcp-config, last on the line, with the project server\'s NAME', !!def, JSON.stringify(argv));
+    ok('the stand-in answered', await until(async () => (await paneText()).includes('ANSWER:HELLO')));
+    const s1 = spawns()[0];
+    ok('a project with no Playwright server and its browser OFF: the spawn carries no playwright server',
+      spawns().length === 1 && !playwrightOf(s1).any, JSON.stringify(spawns().map((s) => s.argv)));
+    ok('…and its first message tells it it has no browser (the off note)', noteOf(msgOf('HELLO')[0]) === 'off', JSON.stringify(msgOf('HELLO')));
+    const on = ownerCli(['browser', 'on', '--project', '--project-root', PROJ]);
+    ok('the owner turns the project browser ON from the CLI', on.status === 0, `${on.stdout}\n${on.stderr}`);
+    await send('HELLO2');
+    ok('the next message is answered', await until(async () => (await paneText()).includes('ANSWER:HELLO2')));
+    const s2 = spawns()[1];
+    const hello2 = msgOf('HELLO2');
+    ok('…by a successor process, never the old one', spawns().length === 2 && hello2.length === 1 && hello2[0].pid === s2?.pid && hello2[0].pid !== s1.pid,
+      JSON.stringify({ spawns: spawns().map((s) => s.pid), hello2: hello2.map((m) => m.pid) }));
+    const built = playwrightOf(s2).last;
+    ok('…that carries the built-in playwright server: canonical, headless',
+      built && built.command === 'npx' && built.args[0] === '-y' && built.args[1] === '@playwright/mcp@latest' && built.args.includes('--headless'),
+      JSON.stringify(built));
+    ok('…and the same message tells it it has a browser now (the has note)', noteOf(hello2[0]) === 'has', JSON.stringify(hello2));
+    await send('HELLO3');
+    ok('a second message to the same process', await until(async () => (await paneText()).includes('ANSWER:HELLO3')));
+    ok('…carries no note again', msgOf('HELLO3').length === 1 && msgOf('HELLO3')[0].pid === s2?.pid && noteOf(msgOf('HELLO3')[0]) === null,
+      JSON.stringify(msgOf('HELLO3')));
+    // A `/clear` empties the conversation the note lived in: the next message owes it again.
+    await send('/clear');
+    ok('the owner clears the conversation', await until(async () => msgOf('/clear').length === 1), JSON.stringify(messages().map((m) => m.texts[0])));
+    await send('HELLO4');
+    ok('…and the next message is answered', await until(async () => (await paneText()).includes('ANSWER:HELLO4')));
+    ok('…carrying the has note again', msgOf('HELLO4').length === 1 && msgOf('HELLO4')[0].pid === s2?.pid && noteOf(msgOf('HELLO4')[0]) === 'has',
+      JSON.stringify(msgOf('HELLO4')));
+
+    console.log('── the spawn');
+    // The project now declares its own (headed) Playwright: the next frame goes to a successor
+    // that re-declares it, on the project's profile.
+    writeProjectMcp();
+    ok('nothing is drawn before the agent browses', (await page.locator('.chat-browser').count()) === 0);
+    await send('BROWSE');
+    ok('the live view appears once the agent calls a browser tool',
+      await until(async () => (await vis('.chat-browser').count()) === 1, 25000));
+    const s3 = spawns()[2];
+    const def = playwrightOf(s3).last;
+    ok('the spawn carries --mcp-config, last on the line, with the project server\'s NAME', !!def, JSON.stringify(s3?.argv));
     ok('…as the canonical package, headless, never the project\'s own command line',
       def && def.command === 'npx' && def.args[0] === '-y' && def.args[1] === '@playwright/mcp@latest' && def.args.includes('--headless'),
       JSON.stringify(def));
     const cfg = def ? JSON.parse(readFileSync(def.args[def.args.indexOf('--config') + 1], 'utf-8')) : null;
-    ok('…whose config opens a loopback CDP port', /^--remote-debugging-port=\d+$/.test(cfg?.browser?.launchOptions?.args?.[0] ?? ''), JSON.stringify(cfg));
-    ok('nothing is drawn before the agent browses', (await page.locator('.chat-browser').count()) === 0);
+    const launch = cfg?.browser?.launchOptions?.args ?? [];
+    ok('…whose config opens a loopback CDP port', /^--remote-debugging-port=\d+$/.test(launch[0] ?? ''), JSON.stringify(cfg));
+    ok('…followed by this spawn\'s marker', /^--dc-spawn=[0-9a-f]{32}$/.test(launch[1] ?? ''), JSON.stringify(launch));
+    const homeReal = realpathSync(HOME);
+    const udd = String(cfg?.browser?.userDataDir ?? '');
+    ok('…on the project\'s own profile under ~/.dreamcontext/browsers',
+      (udd.startsWith(homeReal) || udd.startsWith(HOME)) && /\/\.dreamcontext\/browsers\/projects\/[0-9a-f]+\/project$/.test(udd), udd);
+    ok('…closing it after ten idle minutes', cfg?.timeouts?.idle === 600000, JSON.stringify(cfg?.timeouts));
+    ok('…and the message is no note again: the resumed transcript already holds it', msgOf('BROWSE').length === 1 && noteOf(msgOf('BROWSE')[0]) === null,
+      JSON.stringify(msgOf('BROWSE')));
 
     console.log('── live');
-    await send('BROWSE');
-    ok('the live view appears once the agent calls a browser tool',
-      await until(async () => (await vis('.chat-browser').count()) === 1, 25000));
     const src = await vis('.chat-browser-frame img').first().getAttribute('src').catch(() => '');
     ok('it shows a real frame (a JPEG from the screencast)', (src ?? '').startsWith('data:image/jpeg;base64,') && src.length > 1000, (src ?? '').slice(0, 60));
     ok('it names the page it shows by its TITLE, not its address', await until(async () => (await vis('.chat-browser-title').innerText()) === 'Verify page one', 10000),
@@ -285,6 +403,7 @@ async function main() {
     ok('the picture fills its box, no empty bands beside it',
       Math.abs(fill.drawn[0] - fill.box[0]) <= 2 && Math.abs(fill.drawn[1] - fill.box[1]) <= 2, JSON.stringify(fill));
     if (shots) await vis('.chat-pane').first().screenshot({ path: `${shots}/browser-live-one.png` });
+    if (shots) await page.screenshot({ path: `${shots}/page-live-${process.env.VERIFY_WIDTH || 1400}.png` });
     const h1 = await vis('.chat-browser').first().evaluate((e) => e.getBoundingClientRect().height);
 
     await until(async () => (await paneText()).includes('ON-PAGE-ONE'));
@@ -328,6 +447,17 @@ async function main() {
     await until(async () => (await paneText()).includes('ON-PAGE-TWO'));
     await send('CLOSE');
     ok('the browser closing removes the view', await until(async () => (await page.locator('.chat-browser').count()) === 0, 15000));
+
+    console.log('── G3 (d): a browser this spawn did not launch stays dark');
+    await until(async () => (await paneText()).includes('BROWSER-CLOSED'));
+    await send('IMPOSTOR');
+    // The impostor's tool step runs 8 s on the spawn's own port; the mirror must never show it.
+    await page.waitForTimeout(1000);
+    let drawn = false;
+    const end = Date.now() + 6000;
+    while (Date.now() < end) { if ((await page.locator('.chat-browser').count()) > 0) { drawn = true; break; } await page.waitForTimeout(200); }
+    ok('a Chrome on the same port without this spawn\'s marker is never shown', !drawn);
+    await until(async () => (await paneText()).includes('IMPOSTOR-DONE'), 15000);
   } finally {
     await browser.close();
     srv.kill();

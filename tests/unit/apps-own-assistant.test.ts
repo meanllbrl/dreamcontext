@@ -156,6 +156,8 @@ describe('the envelope of the own assistant', () => {
     expect(rules).toContain(`Read(/${r(join(dc, 'claude-accounts'))}/**)`);
     expect(rules).toContain(`Read(/${r(join(dc, 'vaults.json'))})`);
     expect(rules).toContain(`Read(/${r(join(dc, 'assistant'))}/**)`);
+    // The browser profiles are named even before the folder exists (plan uye-kendi-tarayicisi G6).
+    expect(rules).toContain(`Read(/${r(join(dc, 'browsers'))}/**)`);
     expect(rules).toContain(`Read(/${r(join(dc, 'apps'))}/**)`);
     expect(rules).toContain(`Read(/${r(join(dc, 'apps', 'learn'))}/**)`);
     expect(rules).toContain(`Read(/${r(join(dc, 'apps', 'backup'))}/**)`);
