@@ -425,6 +425,12 @@ async function flow(page, w) {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await openBoard(page, 'Sunum düzenleri', 4);
   const back = await until(async () => (await shown(page)) === onServer && onServer >= 3, 10_000);
+  // The open card's spot may land out of the reloaded view: it waits there as an edge pointer
+  // (criterion 4); its pointer takes the view to it, as the owner would.
+  for (let i = 0; (await cards(page).count()) === 0 && i < (await pointers(page).count()); i += 1) {
+    await pointers(page).nth(i).click().catch(() => {});
+    await page.waitForTimeout(600);
+  }
   ok(`${tag}: after a reload every card is back (criterion 6)`, back && (await cards(page).locator('[data-testid="board-chat-turn"]').count()) === 2, `${onServer} on the server, ${await cards(page).count()} cards + ${await pills(page).count()} pills + ${await pointers(page).count()} pointers`);
   await shotPair(page, w, 'f-after-reload');
   await headClear(page, `${tag} after a reload`);
