@@ -77,6 +77,7 @@ const bashCall = (...args) => {
   return r;
 };
 async function superTurn(text) {
+  if (text.startsWith('[super owed]')) return [...text.matchAll(/ref=([0-9a-z]{6})/g)].map((m) => '<' + '!-- re:' + m[1] + ' -->\\nok').join('\\n');
   if (text.startsWith('[super handover]')) { report({ kind: 'handover', children: Object.keys(cli('super', 'state').json?.children ?? {}) }); return 'arranged'; }
   if (text.startsWith('[super event')) return 'noted';
   if (text.includes('GO-ASKOWNER')) { const r = bashCall('super', 'ask', 'Ship the login fix now?', '--options', 'Ship it|Wait'); report({ kind: 'asked', r }); return 'Ship the login fix now?'; }

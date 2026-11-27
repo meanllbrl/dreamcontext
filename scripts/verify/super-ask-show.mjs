@@ -78,6 +78,7 @@ const ask = (input) => new Promise((resolve) => {
   awaiting = (r) => { out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'answered' }] }] } }); resolve(r); };
 });
 async function superTurn(text) {
+  if (text.startsWith('[super owed]')) return [...text.matchAll(/ref=([0-9a-z]{6})/g)].map((m) => '<' + '!-- re:' + m[1] + ' -->\\nok').join('\\n');
   if (text.startsWith('[super handover]')) { report({ kind: 'handover' }); return 'arranged'; }
   if (text.startsWith('[super answer]')) { report({ kind: 'answer', text }); return 'noted'; }
   if (text.startsWith('[super')) { report({ kind: 'event', text: text.slice(0, 400) }); return 'ok'; }

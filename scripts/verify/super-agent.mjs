@@ -123,12 +123,13 @@ const ask = (request) => new Promise((resolve) => {
   awaiting = (r) => { out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'answered' }] }] } }); resolve(r); };
 });
 async function superTurn(text) {
+  if (text.startsWith('[super owed]')) return [...text.matchAll(/ref=([0-9a-z]{6})/g)].map((m) => '<' + '!-- re:' + m[1] + ' -->\\nok').join('\\n');
   if (text.startsWith('[super handover]')) {
     const steps = [cli('super', 'state')];
     const children = Object.keys(steps[0].json?.children ?? {});
     for (const c of children) steps.push(cli('super', 'send', c, 'NOTE-CHECK'));
-    steps.push(cli('super', 'delegate', '--prompt', 'CHILD-D2 COMMIT a.txt=two', '--brief', 'Worktree two', '--worktree', 'acme-code', '--slug', 'd2'));
-    steps.push(cli('super', 'delegate', '--prompt', 'CHILD-D3 COMMIT a.txt=three', '--brief', 'Worktree three', '--worktree', 'acme-code', '--slug', 'd3'));
+    steps.push(cli('super', 'delegate', '--prompt', 'CHILD-D2 COMMIT a.txt=two', '--brief', 'Worktree two', '--worktree', 'acme-code', '--slug', 'd2', '--model', 'sonnet'));
+    steps.push(cli('super', 'delegate', '--prompt', 'CHILD-D3 COMMIT a.txt=three', '--brief', 'Worktree three', '--worktree', 'acme-code', '--slug', 'd3', '--model', 'sonnet'));
     steps.push(cli('super', 'open', 'task', 'fix-the-login-form'));
     steps.push(cli('super', 'open', 'knowledge', 'login-notes'));
     steps.push(cli('super', 'open', 'web', 'https://example.com/'));

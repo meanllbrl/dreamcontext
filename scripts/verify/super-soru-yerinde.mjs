@@ -97,8 +97,9 @@ const bashCall = (opts, ...args) => {
 };
 let asked = false;
 async function superTurn(text) {
+  if (text.startsWith('[super owed]')) return [...text.matchAll(/ref=([0-9a-z]{6})/g)].map((m) => '<' + '!-- re:' + m[1] + ' -->\\nok').join('\\n');
   if (text.startsWith('[super handover]')) {
-    const d = cli('super', 'delegate', '--prompt', 'IADE: Orbit musterisinin iadesine bak.', '--brief', 'Orbit iadesi');
+    const d = cli('super', 'delegate', '--prompt', 'IADE: Orbit musterisinin iadesine bak.', '--brief', 'Orbit iadesi', '--model', 'sonnet');
     report({ kind: 'delegated', sid: d.json?.sessionId ?? null, status: d.status, out: d.out });
     return 'Orbit iadesi isini devraldim.';
   }

@@ -87,6 +87,7 @@ async function childTurn(text) {
 
 const childSid = () => { try { return Object.keys(JSON.parse(readFileSync(RECORD, 'utf-8')).children ?? {})[0]; } catch { return undefined; } };
 async function superTurn(text) {
+  if (text.startsWith('[super owed]')) return [...text.matchAll(/ref=([0-9a-z]{6})/g)].map((m) => '<' + '!-- re:' + m[1] + ' -->\\nok').join('\\n');
   if (text.startsWith('[super handover]')) {
     const c = childSid();
     if (c) { cli('super', 'brief', c, 'Veritabanı kurulumu'); cli('super', 'send', c, 'ASK1: veritabanını sor.'); }

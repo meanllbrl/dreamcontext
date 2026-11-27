@@ -166,6 +166,7 @@ const containers = () => { try { return JSON.parse(readFileSync(RECORD, 'utf-8')
 const byBrief = (name) => Object.entries(children()).find(([, c]) => (c.brief ?? '').toLowerCase() === name.toLowerCase())?.[0];
 let busyOnce = false;
 async function superTurn(text) {
+  if (text.startsWith('[super owed]')) return [...text.matchAll(/ref=([0-9a-z]{6})/g)].map((m) => '<' + '!-- re:' + m[1] + ' -->\\nok').join('\\n');
   if (text.startsWith('[super handover]')) {
     await sleep(800);
     const fiy = byBrief('Fiyat sayfası');

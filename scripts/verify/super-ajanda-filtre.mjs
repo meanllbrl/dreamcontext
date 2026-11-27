@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { knownFirstRead403, markAnnouncementsSeen } from './lib/measure.mjs';
 import { AGENDA_ROOT, openAgendaSections, openSuper } from './lib/shell-nav.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -64,6 +64,7 @@ const ask = (input) => new Promise((resolve) => {
   awaiting = (r) => { out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'answered' }] }] } }); resolve(r); };
 });
 async function superTurn(text) {
+  if (text.startsWith('[super owed]')) return [...text.matchAll(/ref=([0-9a-z]{6})/g)].map((m) => '<' + '!-- re:' + m[1] + ' -->\\nok').join('\\n');
   if (text.startsWith('[super handover]')) { report({ kind: 'handover' }); return 'arranged'; }
   if (text.startsWith('[super answer]')) { report({ kind: 'answer', text }); return 'noted'; }
   if (text.startsWith('[super')) { report({ kind: 'event', text: text.slice(0, 400) }); return 'ok'; }
@@ -371,7 +372,9 @@ async function flow(pw, base) {
   const videoT0 = Date.now();
   await markAnnouncementsSeen(context, base).catch(() => {});
   const page = await context.newPage();
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[desk] ${m.text()}`); });
+  const known403 = knownFirstRead403();
+  page.on('response', (r) => { known403.response(r); });
+  page.on('console', (m) => { if (m.type() === 'error' && !known403.console(m.text())) errors.push(`[desk] ${m.text()}`); });
   page.on('pageerror', (e) => errors.push(`[desk] ${e}`));
   await openChat(page, base);
   ok('a chat opens', await until(page, async () => (await page.locator('.chat-cmp-input:visible').count()) > 0));
