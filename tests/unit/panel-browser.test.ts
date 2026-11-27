@@ -1,0 +1,284 @@
+/**
+ * The Super panel's own browser (src/server/panel-browser.ts, task super-sag-panel W3): the typed
+ * address rule (G2), the input check (C5, G6), the CDP mapping, the idle close (C17), the lazy
+ * CDP door (C3, G4) and the route's op dispatcher. Chrome, its port and its mirror are stand-ins.
+ */
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  PANEL_IDLE_MS, cdpOf, checkInput, closePanelBrowser, handleLazyHit, idleDue, mintPanelToken,
+  openPanelBrowser, panelBrowserOp, panelChromeArgv, panelHref, panelState, resetPanelForTests,
+  setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
+} from '../../src/server/panel-browser.js';
+
+const ROOT = '/tmp/dc-panel-browser-test-root';
+
+afterEach(() => {
+  resetPanelForTests();
+  setPanelDepsForTests(null);
+});
+
+describe('panelHref (G2)', () => {
+  const owned = new Set([4949]);
+  it.each([
+    ['localhost:5173', 'http://localhost:5173/'],
+    ['example.com', 'https://example.com/'],
+    ['http://example.com', 'http://example.com/'],
+    ['https://example.com/a?b=1', 'https://example.com/a?b=1'],
+    ['http://127.0.0.1:3000', 'http://127.0.0.1:3000/'],
+  ])('opens %s as %s', (raw, href) => {
+    expect(panelHref(raw, owned)).toEqual({ ok: true, href });
+  });
+  it.each([
+    'javascript:alert(1)', 'file:///etc/passwd', 'about:blank', 'chrome://settings', 'data:text/html,x',
+    'http://127.1', 'http://0.0.0.0', 'http://foo.localhost', 'http://[::ffff:127.0.0.1]',
+    'localhost:4949', 'http://localhost:4949', 'foo.html', '', '   ', 'a b.com',
+  ])('refuses %s', (raw) => {
+    expect(panelHref(raw, owned).ok).toBe(false);
+  });
+  it('refuses a non-string', () => {
+    expect(panelHref(42, owned).ok).toBe(false);
+  });
+});
+
+describe('checkInput (C5)', () => {
+  const click = { t: 'mouse', kind: 'down', x: 10, y: 20, button: 'left', clicks: 1, mods: 0 };
+  it('passes a good batch through', () => {
+    const r = checkInput([click, { t: 'key', kind: 'down', key: 'a', code: 'KeyA', mods: 8 }, { t: 'text', text: 'hi' }, { t: 'wheel', x: 1, y: 2, dx: 0, dy: 120, mods: 0 }]);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.events).toHaveLength(4);
+  });
+  it('refuses an empty batch and one over 64 events', () => {
+    expect(checkInput([])).toEqual({ ok: false, op: 'input', field: 'events' });
+    expect(checkInput(Array.from({ length: 65 }, () => click))).toEqual({ ok: false, op: 'input', field: 'events' });
+    expect(checkInput(Array.from({ length: 64 }, () => click)).ok).toBe(true);
+  });
+  it('names the op and field, never the value', () => {
+    expect(checkInput([{ ...click, mods: 16 }])).toEqual({ ok: false, op: 'mouse', field: 'mods' });
+    expect(checkInput([{ ...click, x: Number.NaN }])).toEqual({ ok: false, op: 'mouse', field: 'x' });
+    expect(checkInput([{ t: 'key', kind: 'down', key: 'x'.repeat(33), code: 'KeyA', mods: 0 }])).toEqual({ ok: false, op: 'key', field: 'key' });
+    expect(checkInput([{ t: 'wheel', x: 1, y: 2, dx: 0, dy: 20000, mods: 0 }])).toEqual({ ok: false, op: 'wheel', field: 'dx' });
+    expect(checkInput([{ t: 'eval', code: 'x' }])).toEqual({ ok: false, op: 'input', field: 't' });
+  });
+});
+
+describe('cdpOf', () => {
+  it('maps a click to a pressed mouse event clamped to the viewport', () => {
+    expect(cdpOf({ t: 'mouse', kind: 'down', x: 900, y: -5, button: 'left', clicks: 1, mods: 0 }, { width: 800, height: 600 }))
+      .toEqual({ method: 'Input.dispatchMouseEvent', params: { type: 'mousePressed', x: 800, y: 0, button: 'left', clickCount: 1, modifiers: 0 } });
+  });
+  it('a printable key carries its text; a modified one does not', () => {
+    const a = cdpOf({ t: 'key', kind: 'down', key: 'a', code: 'KeyA', mods: 0 }, null);
+    expect(a.params).toMatchObject({ type: 'keyDown', text: 'a', windowsVirtualKeyCode: 65 });
+    const cmdA = cdpOf({ t: 'key', kind: 'down', key: 'a', code: 'KeyA', mods: 4 }, null);
+    expect(cmdA.params.type).toBe('rawKeyDown');
+    expect(cmdA.params.text).toBeUndefined();
+    expect(cdpOf({ t: 'key', kind: 'down', key: 'Enter', code: 'Enter', mods: 0 }, null).params).toMatchObject({ text: '\r', windowsVirtualKeyCode: 13 });
+  });
+  it('pasted text is inserted', () => {
+    expect(cdpOf({ t: 'text', text: 'merhaba' }, null)).toEqual({ method: 'Input.insertText', params: { text: 'merhaba' } });
+  });
+});
+
+describe('panelChromeArgv (G3)', () => {
+  it('is headless on its own profile and never allows remote origins', () => {
+    const argv = panelChromeArgv('/p', 9333, 'm'.repeat(32));
+    expect(argv).toContain('--headless=new');
+    expect(argv).toContain('--user-data-dir=/p');
+    expect(argv).toContain('--remote-debugging-port=9333');
+    expect(argv.some((a) => a.startsWith('--remote-allow-origins'))).toBe(false);
+  });
+});
+
+/** A started panel Chrome whose mirror attaches at once. */
+function standIns(now: { t: number }) {
+  const commands: Array<{ method: string; params: unknown }> = [];
+  const killed: number[] = [];
+  setPanelDepsForTests({
+    chromePath: () => '/fake/chrome',
+    profileDir: () => '/tmp/fake-profile',
+    freePort: async () => 47123,
+    spawnChrome: () => Object.assign(new EventEmitter(), { pid: 4242, unref: () => {} }) as never,
+    killGroup: (pgid) => { killed.push(pgid); },
+    now: () => now.t,
+    createMirror: (() => ({
+      attachNow: async () => true,
+      command: async (method: string, params: unknown) => {
+        commands.push({ method, params });
+        // A slow press, as a real page's focus change is: a batch behind it must wait.
+        if ((params as { type?: string } | null)?.type === 'mousePressed') await new Promise((r) => setTimeout(r, 20));
+        return {};
+      },
+      shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
+      setPaused: () => {},
+      setFast: () => {},
+      replay: () => {},
+      dispose: () => {},
+    })) as never,
+  });
+  return { commands, killed };
+}
+
+describe('start, idle close and state (C2, C7, C17)', () => {
+  it('starts once for parallel callers, tells subscribers, and closes when idle', async () => {
+    const now = { t: 1_000_000 };
+    const { killed, commands } = standIns(now);
+    const sent: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => sent.push(f));
+    expect(sent[0]).toMatchObject({ source: 'panel', state: 'idle' });
+    const [a, b] = await Promise.all([openPanelBrowser(ROOT), openPanelBrowser(ROOT)]);
+    expect(a).toEqual({ ok: true });
+    expect(b).toEqual({ ok: true });
+    expect(panelState(ROOT)).toBe('live');
+    expect(commands.some((c) => c.method === 'Browser.setDownloadBehavior')).toBe(true);
+    expect(sent.at(-1)).toMatchObject({ state: 'live', title: 'Example', url: 'https://example.com/' });
+
+    expect(idleDue(ROOT, now.t + PANEL_IDLE_MS - 1)).toBe(false);
+    watchPanel(ROOT, true);
+    expect(idleDue(ROOT, now.t + PANEL_IDLE_MS * 2)).toBe(false); // the tab is shown
+    watchPanel(ROOT, false);
+    expect(idleDue(ROOT, now.t + PANEL_IDLE_MS)).toBe(true);
+
+    closePanelBrowser(ROOT, 'idle');
+    expect(panelState(ROOT)).toBe('closed');
+    expect(killed).toEqual([4242]);
+    expect(sent.at(-1)).toMatchObject({ state: 'closed' });
+  });
+
+  it('a Super restarted in place while the tab is shown: its new socket gets frames, the screencast never stays paused', async () => {
+    const now = { t: 2_000_000 };
+    standIns(now);
+    let emit: ((f: Record<string, unknown>) => void) | null = null;
+    const paused: boolean[] = [];
+    setPanelDepsForTests({
+      chromePath: () => '/fake/chrome', profileDir: () => '/tmp/fake-profile', freePort: async () => 47124,
+      spawnChrome: () => Object.assign(new EventEmitter(), { pid: 4343, unref: () => {} }) as never,
+      killGroup: () => {}, now: () => now.t,
+      createMirror: ((o: { send: (f: Record<string, unknown>) => void }) => {
+        emit = o.send;
+        return {
+          attachNow: async () => true, command: async () => ({}),
+          shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
+          setPaused: (on: boolean) => { paused.push(on); }, setFast: () => {}, replay: () => {}, dispose: () => {},
+        };
+      }) as never,
+    });
+    const oldSent: Array<Record<string, unknown>> = [];
+    const offOld = subscribePanel(ROOT, (f) => oldSent.push(f));
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    watchPanel(ROOT, true);
+    // The respawn: the old socket goes first, the new one comes after (the worse order).
+    offOld();
+    expect(paused.at(-1)).toBe(true);
+    const newSent: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => newSent.push(f));
+    expect(paused.at(-1)).toBe(false);
+    emit!({ subtype: 'browser_frame', source: 'panel', data: 'x' });
+    expect(newSent.some((f) => f.subtype === 'browser_frame')).toBe(true);
+    expect(idleDue(ROOT, now.t + PANEL_IDLE_MS * 2)).toBe(false);
+    // The tab hidden: no frames, idle runs again.
+    watchPanel(ROOT, false);
+    const n = newSent.length;
+    emit!({ subtype: 'browser_frame', source: 'panel', data: 'y' });
+    expect(newSent.slice(n).some((f) => f.subtype === 'browser_frame')).toBe(false);
+    expect(idleDue(ROOT, now.t + PANEL_IDLE_MS)).toBe(true);
+  });
+
+  it('reports no Chrome as a failed start with its reason', async () => {
+    setPanelDepsForTests({ chromePath: () => null });
+    expect(await openPanelBrowser(ROOT)).toEqual({ ok: false, reason: 'no_chrome' });
+    expect(panelState(ROOT)).toBe('failed');
+  });
+});
+
+describe('panelBrowserOp (C6)', () => {
+  it('refuses a bad op or field naming it, never echoing the value', async () => {
+    const r = await panelBrowserOp(ROOT, { op: 'input', events: [{ t: 'key', kind: 'down', key: 'SECRET-'.repeat(10), code: 'x', mods: 0 }] });
+    expect(r.status).toBe(400);
+    expect(r.body).toEqual({ ok: false, error: 'invalid_args', op: 'key', field: 'key' });
+    expect(JSON.stringify(r.body)).not.toContain('SECRET');
+    expect((await panelBrowserOp(ROOT, { op: 'rm' })).body).toMatchObject({ error: 'invalid_args', op: 'browser', field: 'op' });
+    expect((await panelBrowserOp(ROOT, { op: 'nav', to: 'up' })).status).toBe(400);
+  });
+  it('a refused address is invalid_url and starts nothing', async () => {
+    const spawn = vi.fn();
+    setPanelDepsForTests({ spawnChrome: spawn as never });
+    const r = await panelBrowserOp(ROOT, { op: 'navigate', url: 'file:///etc/passwd' });
+    expect(r).toMatchObject({ status: 400, body: { ok: false, error: 'invalid_url' } });
+    expect(spawn).not.toHaveBeenCalled();
+  });
+  it('open with no address starts Chrome (Reopen)', async () => {
+    standIns({ t: 5 });
+    const r = await panelBrowserOp(ROOT, { op: 'open' });
+    expect(r).toMatchObject({ status: 200, body: { ok: true, state: 'live' } });
+  });
+  it('two input batches in flight reach Chrome in arrival order', async () => {
+    const { commands } = standIns({ t: 5 });
+    await openPanelBrowser(ROOT);
+    commands.length = 0;
+    const click = panelBrowserOp(ROOT, { op: 'input', events: [{ t: 'mouse', kind: 'down', x: 1, y: 1, button: 'left', clicks: 1, mods: 0 }, { t: 'mouse', kind: 'up', x: 1, y: 1, button: 'left', clicks: 1, mods: 0 }] });
+    const keys = panelBrowserOp(ROOT, { op: 'input', events: [{ t: 'text', text: 'm' }] });
+    await Promise.all([click, keys]);
+    expect(commands.map((c) => (c.params as { type?: string }).type ?? c.method)).toEqual(['mousePressed', 'mouseReleased', 'Input.insertText']);
+  });
+  it('input while Chrome is not live is dropped, not queued', async () => {
+    const r = await panelBrowserOp(ROOT, { op: 'input', events: [{ t: 'text', text: 'x' }] });
+    expect(r).toMatchObject({ status: 200, body: { ok: false, state: 'idle' } });
+  });
+});
+
+/** A request/response pair for the lazy door. */
+function hit(url: string, host: string, method = 'GET') {
+  const req = { method, url, headers: { host } } as unknown as IncomingMessage;
+  const out = { status: 0 };
+  const res = { writeHead: (s: number) => { out.status = s; return res; }, end: () => {}, headersSent: false } as unknown as ServerResponse;
+  return { req, res, out };
+}
+
+describe('the lazy CDP door (C3, G4)', () => {
+  it('answers 404 to a wrong token, a wrong Host, a wrong path and a retired token', async () => {
+    const port = await startPanelEndpoint();
+    expect(port).toBeTypeOf('number');
+    const door = mintPanelToken(ROOT);
+    expect(door).not.toBeNull();
+    const token = door!.endpoint.split('/').pop()!;
+    const host = `127.0.0.1:${port}`;
+
+    const wrong = hit(`/${'0'.repeat(64)}/json/version`, host);
+    await handleLazyHit(wrong.req, wrong.res, port!);
+    expect(wrong.out.status).toBe(404);
+
+    const badHost = hit(`/${token}/json/version`, `evil.test:${port}`);
+    await handleLazyHit(badHost.req, badHost.res, port!);
+    expect(badHost.out.status).toBe(404);
+
+    const badPath = hit(`/${token}/json/list`, host);
+    await handleLazyHit(badPath.req, badPath.res, port!);
+    expect(badPath.out.status).toBe(404);
+
+    const post = hit(`/${token}/json/version`, host, 'POST');
+    await handleLazyHit(post.req, post.res, port!);
+    expect(post.out.status).toBe(404);
+
+    door!.retire();
+    const retired = hit(`/${token}/json/version`, host);
+    await handleLazyHit(retired.req, retired.res, port!);
+    expect(retired.out.status).toBe(404);
+  });
+
+  it('a good token starts Chrome; no Chrome answers 503', async () => {
+    setPanelDepsForTests({ chromePath: () => null });
+    const port = await startPanelEndpoint();
+    const door = mintPanelToken(ROOT)!;
+    const token = door.endpoint.split('/').pop()!;
+    const h = hit(`/${token}/json/version`, `127.0.0.1:${port}`);
+    await handleLazyHit(h.req, h.res, port!);
+    expect(h.out.status).toBe(503);
+    expect(panelState(ROOT)).toBe('failed');
+  });
+
+  it('mints nothing before the endpoint runs', () => {
+    expect(mintPanelToken(ROOT)).toBeNull();
+  });
+});

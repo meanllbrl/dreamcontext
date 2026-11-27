@@ -196,6 +196,6 @@ async function main() {
   } catch (e) { ok('ran to the end', false, e?.stack ?? e); }
   finally { srv?.kill(); try { rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* the server may still be writing */ } }
   console.log(`\nscreenshots: ${OUT}`);
-  process.exit(summary() ? 0 : 1);
+  { const s = summary(); console.log(`\n${s}`); process.exit(/ 0 failed$/.test(s) ? 0 : 1); };
 }
 main();

@@ -41,7 +41,8 @@ import { parkedSince } from './chat-park.js';
 import { armSuperOutbox } from '../lib/super/outbox.js';
 import { handleWindowCommand } from './routes/window-control.js';
 import { setWindowControlBase } from '../lib/window-control.js';
-import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperLater, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
+import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperLater, handleSuperBrowser, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
+import { closeAllPanelBrowsers, startPanelEndpoint, stopPanelEndpoint } from './panel-browser.js';
 import { serveStatic } from './static.js';
 import { handleHealthGet } from './routes/health.js';
 import { handleTasksList, handleTasksCreate, handleTasksGet, handleTasksReadiness, handleTasksObjection, handleTasksFilingApproval, handleTasksUpdate, handleTasksChangelog, handleTasksAssignAgent, handleTasksAgentAction, handleTasksInsert, handleTasksSyncStatus, handleTasksSync, handleTasksSyncJobStart, handleTasksSyncJobStatus, handleTasksSyncTest, handleTasksDelete, handleTasksMembers, handleTasksContainers, handleTasksProvision, handleTasksTokenStatus, handleTasksSetToken, handleTaskOverrides, handleTaskOverrideDocGet, handleTaskOverrideDocSave, handleTaskOverrideAddField, handleTaskOverrideRemoveField, handleTaskOverrideAddStatus, handleTaskOverrideRemoveStatus } from './routes/tasks.js';
@@ -734,6 +735,7 @@ export function buildRouter(): Router {
   router.post('/api/super/pad', handleSuperPad);
   router.post('/api/super/pad/add', handleSuperPadAdd);
   router.post('/api/super/later', handleSuperLater);
+  router.post('/api/super/browser', handleSuperBrowser);
   router.post('/api/super/pad/remove', handleSuperPadRemove);
   router.get('/api/super/agenda-day', handleSuperAgendaDay);
   router.get('/api/super/agenda-days', handleSuperAgendaDays);
@@ -1780,6 +1782,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         // `reapOrphanCopies` (orphan-chats.ts) ends such a leftover before its conversation
         // is resumed.
         killTrackedChildren();
+        // The Super panel's Chrome: its own process group only (C2).
+        closeAllPanelBrowsers();
+        stopPanelEndpoint();
         // Live links first (before the app runtimes and gateways they hold): every share's
         // cloudflared is killed (SIGKILL after 3 s), awaited below inside the 5 s exit.
         const sharesDone = closeAllShares('shutdown').catch(() => undefined);
@@ -1884,6 +1889,8 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     // 2026-11-22): the desktop server only, the same server the Telegram wake runs in.
     // Wired before the inbox boots, so team mail held from before a restart is woken by its first pump.
     wireSuperWake({ wake: isDesktop() });
+    // The panel browser's lazy door (super-sag-panel C3): up before any Super spawn writes its argv.
+    void startPanelEndpoint().catch(() => { /* the Super then spawns without the panel attach */ });
     void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null })
       .catch((err) => console.warn(`[super] boot failed: ${(err as Error).message}`))
       // Queued super sends a relaunch must not lose (lib/super/outbox.ts).

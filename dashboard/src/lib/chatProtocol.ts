@@ -133,6 +133,22 @@ export interface BrowserFrame {
   url: string;
   title: string;
   at: number;
+  /** Chrome's screencast metadata (the panel browser maps a click back to page pixels with it). */
+  metadata?: { deviceWidth: number; deviceHeight: number; offsetTop: number; pageScaleFactor: number };
+}
+
+/** The Super panel's browser, as its server module reports it (src/server/panel-browser.ts). */
+export interface PanelBrowserState {
+  state: 'idle' | 'starting' | 'live' | 'closed' | 'failed';
+  reason?: string;
+  title?: string;
+  url?: string;
+  superActing?: { verb: string; at: number };
+}
+
+/** Text from the server drawn as text only: capped, control and bidi characters stripped (C10). */
+export function plainLine(v: unknown, max = 120): string {
+  return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, '').slice(0, max) : '';
 }
 
 /** A context handoff as the server watches it happen (src/lib/handoff-progress.ts). MIRRORED
@@ -182,9 +198,11 @@ export type ChatEvent =
   /** One frame of the session's headless browser (server: src/server/browser-mirror.ts). Not
    *  conversation state: chatSession hands it to `chat/browserLiveStore.ts` before the reducer, so
    *  a frame never re-renders the transcript. */
-  | { kind: 'browser-frame'; frame: BrowserFrame }
+  | { kind: 'browser-frame'; frame: BrowserFrame; source?: 'panel' }
   /** That browser went away (closed by the agent, or its session ended). */
   | { kind: 'browser-closed' }
+  /** The Super panel's browser state (super-sag-panel C10): its frames ride `browser-frame` with source panel. */
+  | { kind: 'panel-browser-state'; state: PanelBrowserState }
   /** The Super Agent's spoken turn opened (read its answer aloud) or ended. */
   | { kind: 'voice-turn'; open: boolean }
   /** The CLI's authoritative roster of tasks STILL RUNNING in the background, pushed on
@@ -1360,12 +1378,31 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
     const width = typeof obj.width === 'number' && obj.width > 0 ? obj.width : 0;
     const height = typeof obj.height === 'number' && obj.height > 0 ? obj.height : 0;
     if (!data || !width || !height) return ignored('_meta:browser_frame');
+    const md = isRecord(obj.metadata) ? obj.metadata : null;
+    const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+    const metadata = md ? { deviceWidth: num(md.deviceWidth, width), deviceHeight: num(md.deviceHeight, height), offsetTop: num(md.offsetTop, 0), pageScaleFactor: num(md.pageScaleFactor, 1) || 1 } : undefined;
     return {
       kind: 'browser-frame',
-      frame: { data, width, height, url: str(obj.url) ?? '', title: str(obj.title) ?? '', at: typeof obj.at === 'number' ? obj.at : 0 },
+      frame: { data, width, height, url: str(obj.url) ?? '', title: str(obj.title) ?? '', at: typeof obj.at === 'number' ? obj.at : 0, ...(metadata ? { metadata } : {}) },
+      ...(obj.source === 'panel' ? { source: 'panel' as const } : {}),
     };
   }
   if (subtype === 'browser_state') {
+    if (obj.source === 'panel') {
+      const s = obj.state;
+      if (s !== 'idle' && s !== 'starting' && s !== 'live' && s !== 'closed' && s !== 'failed') return ignored('_meta:browser_state');
+      const acting = isRecord(obj.superActing) && typeof obj.superActing.at === 'number' ? { verb: plainLine(obj.superActing.verb, 60), at: obj.superActing.at } : undefined;
+      return {
+        kind: 'panel-browser-state',
+        state: {
+          state: s,
+          ...(typeof obj.reason === 'string' ? { reason: plainLine(obj.reason, 40) } : {}),
+          ...(typeof obj.title === 'string' ? { title: plainLine(obj.title) } : {}),
+          ...(typeof obj.url === 'string' ? { url: plainLine(obj.url, 2048) } : {}),
+          ...(acting ? { superActing: acting } : {}),
+        },
+      };
+    }
     return obj.state === 'closed' ? { kind: 'browser-closed' } : ignored('_meta:browser_state');
   }
   // A spoken owner message to the Super Agent was written / its turn ended (K1).

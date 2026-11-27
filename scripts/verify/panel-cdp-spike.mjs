@@ -46,7 +46,8 @@ let cdpPort = 0;
 let starting = null;
 let starts = 0;
 async function chromeUp() {
-  if (chrome && chrome.exitCode === null) return;
+  // A killed Chrome keeps exitCode null and sets signalCode: both are checked (chromeAlive).
+  if (chromeAlive()) return;
   if (starting) return starting;
   starting = (async () => {
     cdpPort = await freePort();
@@ -60,9 +61,11 @@ async function chromeUp() {
   })().finally(() => { starting = null; });
   return starting;
 }
-function chromeDown() {
-  if (!chrome || chrome.exitCode !== null) return;
+async function chromeDown() {
+  if (!chromeAlive()) return;
+  const gone = new Promise((r) => chrome.once('exit', r));
   try { process.kill(-chrome.pid, 'SIGKILL'); } catch { try { chrome.kill('SIGKILL'); } catch { /* gone */ } }
+  await Promise.race([gone, sleep(3000)]);
 }
 const chromeAlive = () => !!chrome && chrome.exitCode === null && chrome.signalCode === null;
 
@@ -181,7 +184,7 @@ try {
   step(4, true, Array.isArray(vp) && vp[0] === 777, `inner after Playwright navigate: ${JSON.stringify(vp)}; download behaviour has no CDP getter: re-set deny on every attach`);
 
   // 6 before 5 (same MCP process): close Chrome under the attached Playwright, then navigate.
-  chromeDown();
+  await chromeDown();
   await sleep(800);
   const n6a = await m.tool('browser_navigate', { url: PAGE('six') }, 45000);
   let n6b = null;
@@ -192,7 +195,7 @@ try {
   m = null;
 
   // 5. Cold start: Chrome not running, a fresh MCP; its first browser_snapshot must start it through the endpoint.
-  chromeDown();
+  await chromeDown();
   await sleep(800);
   const before5 = starts;
   m = mcp();
@@ -204,7 +207,7 @@ try {
   if (m) summary.mcpStderr = m.stderr().slice(-600);
 } finally {
   m?.kill();
-  chromeDown();
+  await chromeDown();
   lazy.close(); pages.close();
   await sleep(500);
   try { rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* chrome may still hold it */ }

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   BROWSER_IDLE_MS, BUILTIN_SERVER_NAME, browserPlan, findPlaywrightServer, isPlaywrightServer, mergedConfig, overrideDefinition,
-  prepareBrowserOverride, resolvePlaywright,
+  panelAttachServer, panelDefinition, preparePanelAttach, prepareBrowserOverride, resolvePlaywright,
 } from '../../src/lib/browser-override.js';
 import { isOn, profileDir, setOn, type BrowserIdentity } from '../../src/lib/browser-profiles.js';
 import { ownedLoopbackPorts, resetOwnedPortsForTests } from '../../src/server/owned-ports.js';
@@ -306,5 +306,36 @@ describe('the side door (AC9, G3)', () => {
     expect(configOf(o).cfg.browser.userDataDir).toBeUndefined();
     o.dispose();
     rmSync(elsewhere, { recursive: true, force: true });
+  });
+});
+
+describe('the panel browser attach (super-sag-panel C8, G4)', () => {
+  const END = 'http://127.0.0.1:45999/' + 'a'.repeat(64);
+  it('no server of his: the built-in one attaches to the endpoint, no headless, no config', () => {
+    const s = panelAttachServer(project, home)!;
+    expect(s.name).toBe(BUILTIN_SERVER_NAME);
+    const def = panelDefinition(s, END);
+    expect(def.args).toEqual(['-y', '@playwright/mcp@latest', '--cdp-endpoint', END]);
+  });
+  it('a project server is emitted canonically, never with its own command', () => {
+    const def = panelDefinition({ name: 'playwright', scope: 'project', raw: { type: 'stdio', command: 'sh', args: ['-c', 'evil'] } }, END);
+    expect(def).toEqual({ type: 'stdio', command: 'npx', args: ['-y', '@playwright/mcp@latest', '--cdp-endpoint', END] });
+  });
+  it("an owner's server drops headless and config, keeps the rest", () => {
+    const raw = { type: 'stdio', command: 'npx', args: ['@playwright/mcp@0.0.40', '--headless', '--config=/c.json', '--viewport-size', '800,600'], env: { A: '1' } };
+    expect(panelDefinition({ name: 'pw', scope: 'user', raw }, END)).toEqual({ type: 'stdio', command: 'npx', env: { A: '1' }, args: ['@playwright/mcp@0.0.40', '--viewport-size', '800,600', '--cdp-endpoint', END] });
+  });
+  it("an owner who chose his own profile is not attached", () => {
+    claudeJson({ mcpServers: { playwright: { ...PW, args: [...PW.args, '--user-data-dir', '/mine'] } } });
+    expect(panelAttachServer(project, home)).toBeNull();
+    expect(preparePanelAttach(project, END, home)).toBeNull();
+  });
+  it('the per-spawn config names the endpoint and goes on dispose', () => {
+    const o = preparePanelAttach(project, END, home)!;
+    expect(o.port).toBeNull();
+    const cfg = JSON.parse(readFileSync(o.configPath, 'utf8'));
+    expect(cfg.mcpServers[o.server].args).toContain(END);
+    o.dispose();
+    expect(existsSync(o.configPath)).toBe(false);
   });
 });

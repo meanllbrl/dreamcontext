@@ -6,7 +6,10 @@
  *  - search opens in the same row; the day menu renames the tab and hides +;
  *  - a whiteboard opened in the panel has ONE header row (its tab) and is the real editor;
  *  - the divider resizes the panel, the width survives a reload, double-click resets it;
- *  - the tab row also shows at 390 with only Today open.
+ *  - the tab row also shows at 390 with only Today open;
+ *  - W3: the globe opens the Browser tab (address focused), a typed local address shows the
+ *    page's picture, a click follows a link and typed text reaches the page, the tab is named
+ *    by the page title (needs Google Chrome on this Mac).
  *
  *   npm run build && node scripts/verify/super-sag-panel.mjs [outDir]
  *
@@ -15,6 +18,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, createWriteStream, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -244,6 +248,54 @@ async function main() {
     await shot(page, '1440 light: default panel');
     await applyTheme(page, 'dark');
 
+    // W3: the panel's own browser (UX 6-9). A local test page the panel's Chrome opens.
+    const tp = await freePort();
+    const pages = createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      if ((req.url ?? '').startsWith('/two')) {
+        res.end('<!doctype html><title>İkinci sayfa</title><body style="margin:0;font:20px sans-serif;padding:24px"><input id="q" style="font-size:20px;width:300px;height:40px" oninput="document.title=\'Yazıldı: \'+this.value"><p>İkinci sayfa</p></body>');
+      } else {
+        res.end('<!doctype html><title>Deneme sayfası</title><body style="margin:0;font:20px sans-serif"><a href="/two" style="display:block;width:100%;height:120px;background:#6d5dfc;color:#fff;padding:24px;box-sizing:border-box">İkinci sayfaya git</a><p style="padding:24px">Panel tarayıcısı deneme sayfası.</p></body>');
+      }
+    });
+    await new Promise((r) => pages.listen(tp, '127.0.0.1', r));
+    const globe = page.locator('[data-testid="super-page-tabs-browser"]');
+    ok('the globe sits in the tab row', (await globe.count()) === 1);
+    await globe.click();
+    await page.waitForTimeout(600);
+    ok('the globe opens the Browser tab', (await page.locator('[data-testid="super-page-tab-browser"]').count()) === 1);
+    ok('the address takes focus', await page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'panel-browser-address'));
+    ok('Today is not selected while the browser shows', (await page.locator('[data-testid="super-page-tab-today"][aria-selected="true"]').count()) === 0);
+    await shot(page, '1440 dark: browser empty');
+    await page.locator('[data-testid="panel-browser-address"]').fill(`localhost:${tp}`);
+    await page.keyboard.press('Enter');
+    const picture = page.locator('.panel-browser-picture');
+    ok('the page picture appears', await until(page, async () => (await picture.count()) === 1 && (await picture.evaluate((i) => i.naturalWidth > 0)), 60000));
+    const tabName = () => page.locator('[data-testid="super-page-tab-browser"] .super-page-tab-name').innerText();
+    ok('the tab is named by the page title', await until(page, async () => (await tabName()).includes('Deneme'), 20000), await tabName().catch(() => ''));
+    await shot(page, '1440 dark: browser on a page');
+    const pbox = await picture.boundingBox();
+    await page.mouse.click(pbox.x + 80, pbox.y + 40);
+    ok('a click on the picture follows the link', await until(page, async () => (await tabName()).includes('İkinci'), 20000), await tabName().catch(() => ''));
+    await page.waitForTimeout(800);
+    const box2 = await picture.boundingBox();
+    await page.mouse.click(box2.x + 100, box2.y + 44);
+    await page.keyboard.type('merhaba');
+    ok('typed text reaches the page', await until(page, async () => (await tabName()).includes('merhaba'), 20000), await tabName().catch(() => ''));
+    await shot(page, '1440 dark: browser after typing');
+    await applyTheme(page, 'light');
+    await page.waitForTimeout(600);
+    await shot(page, '1440 light: browser on a page');
+    await applyTheme(page, 'dark');
+    await page.locator('[data-testid="super-page-tab-today"]').click();
+    await page.waitForTimeout(400);
+    ok('Today shows again and the Browser tab stays', (await page.locator('[data-testid="super-page-tab-today"][aria-selected="true"]').count()) === 1
+      && (await page.locator('[data-testid="super-page-tab-browser"]').count()) === 1);
+    await page.locator('[data-testid="super-page-tab-browser-close"]').click();
+    await page.waitForTimeout(300);
+    ok('the Browser tab closes', (await page.locator('[data-testid="super-page-tab-browser"]').count()) === 0);
+    pages.close();
+
     // 1000 px: two card tabs, names cut, actions whole.
     await say(page, 'TWO');
     await until(page, async () => readNd(REPORTS).some((r) => r.kind === 'two'), 60000);
@@ -254,6 +306,13 @@ async function main() {
     ok('at 1000 px the tab actions stay whole', actsWhole);
     const cardTabW = await tabs.evaluate((el) => [...el.querySelectorAll('[data-testid="super-page-tab"]')].map((b) => Math.round(b.getBoundingClientRect().width)));
     ok('at 1000 px both card tabs stay visible (name cut, never 0 px)', cardTabW.length >= 2 && cardTabW.every((w) => w >= 40), JSON.stringify(cardTabW));
+    const selWhole = await tabs.evaluate((el) => {
+      const sel = el.querySelector('[role="tab"][aria-selected="true"]');
+      if (!sel) return false;
+      const a = el.getBoundingClientRect(); const b = sel.getBoundingClientRect();
+      return b.left >= a.left - 0.5;
+    });
+    ok('at 1000 px the selected tab is not cut at the left', selWhole);
     await shot(page, '1000 dark: two card tabs');
 
     // 390: the tab row shows with only Today open.
@@ -287,6 +346,6 @@ async function main() {
   } catch (e) { ok('ran to the end', false, e?.stack ?? e); }
   finally { srv?.kill(); try { rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* the server may still be writing */ } }
   console.log(`\nscreenshots: ${OUT}`);
-  process.exit(summary() ? 0 : 1);
+  { const s = summary(); console.log(`\n${s}`); process.exit(/ 0 failed$/.test(s) ? 0 : 1); };
 }
 main();

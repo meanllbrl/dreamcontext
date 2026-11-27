@@ -69,7 +69,8 @@ import { clearSessionCheckout, enterSessionCheckout, exitSessionCheckout } from 
 import { describeFreshStart, freshSessionOnDefaultBranch } from '../../lib/session-start-branch.js';
 import { createWorktreeWatcher } from '../worktree-frames.js';
 import { createBrowserMirror } from '../browser-mirror.js';
-import { browserPlan, prepareBrowserOverride, type BrowserVariant } from '../../lib/browser-override.js';
+import { browserPlan, prepareBrowserOverride, preparePanelAttach, type BrowserVariant } from '../../lib/browser-override.js';
+import { mintPanelToken, noteSuperBrowserCall, panelAttachWanted, panelEndpointUp, subscribePanel, superBrowserVerb } from '../panel-browser.js';
 import { identityOfMember, type BrowserIdentity } from '../../lib/browser-profiles.js';
 import { heldBrowserVariant, reconcileBrowser, type NotedVariant } from '../chat-browser-note.js';
 import {
@@ -2724,15 +2725,22 @@ export function startChatSession(
       : opts.memberCrew && opts.memberCrew !== AMBIGUOUS_CREW ? identityOfMember(opts.memberCrew, projectRoot)
         : { kind: 'project' };
   /** What this spawn carries (D4) and is told (D9); the reconcile compares against it (C4). */
-  let browserSpawned: ReturnType<typeof browserPlan> | null = null;
+  let browserSpawned: (ReturnType<typeof browserPlan> & { panel?: boolean }) | null = null;
   if (browserIdentity) { try { browserSpawned = browserPlan(browserIdentity, projectRoot); } catch { browserSpawned = null; } }
-  const browserOverride = scopedCard || app?.own || opts.firstRead ? null : prepareBrowserOverride(projectRoot, undefined, undefined, { identity: browserIdentity });
+  // The main Super drives the panel's browser where he opened it once (super-sag-panel C8, D7):
+  // its Playwright attaches through this spawn's own token on the lazy door, retired on dispose.
+  const mainSuperPanel = isSuper && !agentChat && !scopedCard && !card && !app && !opts.firstRead && !bridgeTool && !!browserIdentity;
+  const panelDoor = mainSuperPanel && panelAttachWanted(projectRoot) ? mintPanelToken(projectRoot) : null;
+  const panelAttach = panelDoor ? preparePanelAttach(projectRoot, panelDoor.endpoint) : null;
+  if (panelDoor && !panelAttach) panelDoor.retire();
+  if (browserSpawned) browserSpawned = { ...browserSpawned, panel: !!panelAttach };
+  const browserOverride = panelAttach ?? (scopedCard || app?.own || opts.firstRead ? null : prepareBrowserOverride(projectRoot, undefined, undefined, { identity: browserIdentity }));
   /**
    * The variant this spawn really carries: no override written is no browser of ours (only `off`
    * says so), and a G1 refusal or the owner's own profile is no `has` (the project's server on
    * today's folder profile is `temp`).
    */
-  const browserVariant: BrowserVariant = !browserSpawned ? 'none'
+  const browserVariant: BrowserVariant = panelAttach ? 'panel' : !browserSpawned ? 'none'
     : browserSpawned.variant === 'off' ? 'off'
       : !browserOverride ? 'none'
         : browserSpawned.variant === 'has' && browserOverride.mode !== 'profile' ? (browserSpawned.resolution === 'found' ? 'temp' : 'none')
@@ -4620,6 +4628,11 @@ export function startChatSession(
   const browserMirror = browserOverride?.port && browserOverride.marker
     ? createBrowserMirror({ port: browserOverride.port, server: browserOverride.server, marker: browserOverride.marker, send: (frame) => sendMeta(frame) })
     : null;
+  // The panel browser's state and frames reach the main Super's window socket only: never a
+  // phone's socket, never the mirrors or Telegram (G7). One subscription for this process's life.
+  const unsubscribePanel = mainSuperPanel
+    ? subscribePanel(projectRoot, (frame) => { if (!socketDevice.get(ws)) sendMeta(frame); })
+    : () => { /* not the main Super */ };
 
   // Hand the client this project's known slash commands right away, so `/` autocompletes on
   // the very FIRST message instead of only after the CLI has emitted its own `system:init`
@@ -4729,6 +4742,8 @@ export function startChatSession(
     cleanupAgents();
     cleanupModeNote();
     browserMirror?.dispose();
+    unsubscribePanel();
+    panelDoor?.retire();
     browserOverride?.dispose();
     removeLeanMcpConfig(leanMcpPath);
     envelope?.dispose();
@@ -5089,6 +5104,7 @@ export function startChatSession(
 
       registry?.observe(obj);
       browserMirror?.observe(obj);
+      if (panelAttach) { const verb = superBrowserVerb(obj, panelAttach.server); if (verb) noteSuperBrowserCall(projectRoot, verb); }
       superSignals?.observe(obj);
       // A compaction drops the message that carried the briefing update (never the system prompt).
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary' && !superBrief.inPrompt) superBrief.due = true;
@@ -6405,8 +6421,8 @@ export function startChatSession(
     if (detached || ws.readyState !== ws.OPEN) return false;
     // Never under a hand-off rotation or a sign-in running through this process (as `followMcpDrift`).
     if (mcpConnecting || isRotating(chatRegistryId) || hasFreshLatch(chatRegistryId)) return false;
-    let now: ReturnType<typeof browserPlan>;
-    try { now = browserPlan(browserIdentity, projectRoot); } catch { return false; }
+    let now: ReturnType<typeof browserPlan> & { panel?: boolean };
+    try { now = { ...browserPlan(browserIdentity, projectRoot), panel: mainSuperPanel && panelAttachWanted(projectRoot) && panelEndpointUp() }; } catch { return false; }
     if (!reconcileBrowser({ identity: browserIdentity, projectRoot, spawned: browserSpawned, now, variant: browserVariant, held: browserHeld }).respawn) return false;
     console.info(`[chat] ${chatRegistryId.slice(0, 8)}: restarting in place, its browser changed (${browserSpawned.resolution}/${browserSpawned.on ? 'on' : 'off'} -> ${now.resolution}/${now.on ? 'on' : 'off'})`);
     mcpGrantPending = true;

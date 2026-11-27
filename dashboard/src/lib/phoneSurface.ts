@@ -176,6 +176,7 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/super/pad/add',
   'POST /api/super/pad/remove',
   'POST /api/super/later',
+  'POST /api/super/browser',
   'GET /api/super/agenda-day',
   'GET /api/super/agenda-days',
   'POST /api/super/open',

@@ -1,0 +1,264 @@
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useI18n } from '../../../context/I18nContext';
+import { tr } from '../../../lib/assignToAgent';
+import type { BrowserFrame, PanelBrowserState } from '../../../lib/chatProtocol';
+import { readBrowserLive, subscribeBrowserLive } from '../chat/browserLiveStore';
+import { panelLiveKey, readPanelBrowser, subscribePanelBrowser } from './panelBrowserStore';
+import { useVaultId } from '../../../context/VaultContext';
+import type { PanelBrowserAnswer } from './superApi';
+import './PanelBrowser.css';
+
+/**
+ * The Super panel's Browser tab body (super-sag-panel UX 6-9): an address row, the live picture
+ * of the panel's Chrome, and his pointer, wheel and keys forwarded to the page. The picture and
+ * its state come over the main Super chat's socket (panelBrowserStore, browserLiveStore key
+ * `panel`); everything he does goes to `POST /api/super/browser` (`call`).
+ */
+
+export type PanelInputEvent =
+  | { t: 'mouse'; kind: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'right' | 'middle' | 'none'; clicks: number; mods: number }
+  | { t: 'wheel'; x: number; y: number; dx: number; dy: number; mods: number }
+  | { t: 'key'; kind: 'down' | 'up'; key: string; code: string; mods: number }
+  | { t: 'text'; text: string };
+
+/** CDP's modifier bits: Alt 1, Ctrl 2, Meta 4, Shift 8. */
+export function modsOf(e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): number {
+  return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+}
+
+/**
+ * A point on the drawn picture as page CSS pixels (C4 metadata): the picture is drawn at its own
+ * aspect ratio, so the fraction across it is the fraction across the page's device rect; the
+ * offset of a top bar and the pinch scale come off after.
+ */
+export function mapPoint(px: number, py: number, rect: { left: number; top: number; width: number; height: number }, frame: Pick<BrowserFrame, 'width' | 'height' | 'metadata'>): { x: number; y: number } | null {
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const dw = frame.metadata?.deviceWidth || frame.width;
+  const dh = frame.metadata?.deviceHeight || frame.height;
+  const scale = frame.metadata?.pageScaleFactor || 1;
+  const top = frame.metadata?.offsetTop ?? 0;
+  const fx = (px - rect.left) / rect.width;
+  const fy = (py - rect.top) / rect.height;
+  if (fx < 0 || fy < 0 || fx > 1 || fy > 1) return null;
+  return { x: Math.round((fx * dw) / scale), y: Math.round((fy * dh - top) / scale) };
+}
+
+const BUTTONS: Record<number, 'left' | 'middle' | 'right'> = { 0: 'left', 1: 'middle', 2: 'right' };
+
+/** Keys the window keeps for itself while the page has focus (its own shortcuts). */
+function windowKey(e: { metaKey: boolean; key: string; shiftKey: boolean }): boolean {
+  if (!e.metaKey) return false;
+  // ⌘V reaches the page as a paste; ⌘A/C/X/Z go to the page as keys.
+  return !['a', 'c', 'x', 'z', 'v'].includes(e.key.toLowerCase());
+}
+
+function usePanelState(vault: string): PanelBrowserState | null {
+  const [s, setS] = useState<PanelBrowserState | null>(() => readPanelBrowser(vault));
+  useEffect(() => { setS(readPanelBrowser(vault)); return subscribePanelBrowser(vault, (next) => setS(next)); }, [vault]);
+  return s;
+}
+
+function usePanelFrame(vault: string): BrowserFrame | null {
+  const [f, setF] = useState<BrowserFrame | null>(() => readBrowserLive(panelLiveKey(vault))?.frame ?? null);
+  useEffect(() => { setF(readBrowserLive(panelLiveKey(vault))?.frame ?? null); return subscribeBrowserLive(panelLiveKey(vault), (s) => setF(s?.frame ?? null)); }, [vault]);
+  return f;
+}
+
+const ACTING_MS = 4000;
+/** The browser tools the acting line names in his language; any other shows as the tool calls it. */
+const ACTING_VERBS = new Set(['navigate', 'click', 'type', 'snapshot', 'take screenshot', 'press key', 'fill form', 'hover']);
+
+export function PanelBrowser({ call, superRunning, remote, focusKey }: {
+  /** The owner route; absent on a surface that may not drive it (the phone, a browser dashboard). */
+  call?: (body: Record<string, unknown>) => Promise<PanelBrowserAnswer | null>;
+  /** The main Super's chat holds a socket here: without it no picture can arrive (UX 6). */
+  superRunning: boolean;
+  /** The phone's remote view: the browser is the Mac's (D12). */
+  remote?: boolean;
+  /** Bumped when the globe or ⇧⌘B opens the tab: the address takes focus. */
+  focusKey?: number;
+}) {
+  const { t } = useI18n();
+  const vaultKey = useVaultId().vault ?? '';
+  const state = usePanelState(vaultKey);
+  const frame = usePanelFrame(vaultKey);
+  const [address, setAddress] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const addressRef = useRef<HTMLInputElement | null>(null);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const queue = useRef<PanelInputEvent[]>([]);
+  const raf = useRef<number | null>(null);
+  const sending = useRef<Promise<unknown>>(Promise.resolve());
+  const lastUrl = useRef<string>('');
+
+  const live = state?.state === 'live';
+  const url = state?.url ?? frame?.url ?? '';
+  if (url && url !== 'about:blank') lastUrl.current = url;
+
+  // The address row follows the page unless he is typing in it.
+  useEffect(() => { if (!editing) setAddress(url === 'about:blank' ? '' : url); }, [url, editing]);
+  useEffect(() => { addressRef.current?.focus(); }, [focusKey]);
+
+  // Frames only while this tab is shown (C11: selecting it watches).
+  useEffect(() => {
+    if (!call || remote) return;
+    void call({ op: 'watch', on: true });
+    return () => { void call({ op: 'watch', on: false }); };
+  }, [call, remote]);
+
+  // D10: the page's CSS viewport follows the tab body.
+  useEffect(() => {
+    const el = viewRef.current;
+    if (!el || !call || remote || typeof ResizeObserver === 'undefined') return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const send = () => {
+      const r = el.getBoundingClientRect();
+      const width = Math.round(r.width);
+      const height = Math.round(r.height);
+      if (width >= 200 && height >= 200) void call({ op: 'viewport', width: Math.min(width, 4096), height: Math.min(height, 4096) });
+    };
+    const ro = new ResizeObserver(() => { if (timer) clearTimeout(timer); timer = setTimeout(send, 200); });
+    ro.observe(el);
+    send();
+    return () => { ro.disconnect(); if (timer) clearTimeout(timer); };
+  }, [call, remote, live]);
+
+  // The Super-acting line lasts 4 s after its last call.
+  const acting = state?.superActing && now - state.superActing.at < ACTING_MS ? state.superActing : null;
+  useEffect(() => {
+    if (!state?.superActing) return;
+    setNow(Date.now());
+    const id = setTimeout(() => setNow(Date.now()), ACTING_MS + 50);
+    return () => clearTimeout(id);
+  }, [state?.superActing]);
+
+  const flush = useCallback(() => {
+    raf.current = null;
+    const batch = queue.current.splice(0, 64);
+    // One batch at a time: the next leaves only once the last was answered, so order holds.
+    if (batch.length && call) sending.current = sending.current.then(() => call({ op: 'input', events: batch })).catch(() => null);
+    if (queue.current.length) raf.current = requestAnimationFrame(flush);
+  }, [call]);
+  const push = useCallback((e: PanelInputEvent) => {
+    const q = queue.current;
+    // Moves in one frame collapse to the last one.
+    if (e.t === 'mouse' && e.kind === 'move' && q.length && q[q.length - 1].t === 'mouse' && (q[q.length - 1] as { kind: string }).kind === 'move') q[q.length - 1] = e;
+    else q.push(e);
+    if (raf.current === null) raf.current = requestAnimationFrame(flush);
+  }, [flush]);
+  useEffect(() => () => { if (raf.current !== null) cancelAnimationFrame(raf.current); }, []);
+
+  const point = (e: { clientX: number; clientY: number }) => {
+    const img = imgRef.current;
+    if (!img || !frame) return null;
+    return mapPoint(e.clientX, e.clientY, img.getBoundingClientRect(), frame);
+  };
+  const onPointer = (kind: 'down' | 'up' | 'move') => (e: ReactPointerEvent<HTMLImageElement>) => {
+    if (!live) return;
+    const p = point(e);
+    if (!p) return;
+    if (kind === 'down') { viewRef.current?.focus(); e.currentTarget.setPointerCapture?.(e.pointerId); }
+    if (kind !== 'move') e.preventDefault();
+    const button = kind === 'move' ? (e.buttons & 1 ? 'left' : 'none') : BUTTONS[e.button] ?? 'left';
+    push({ t: 'mouse', kind, x: p.x, y: p.y, button, clicks: kind === 'move' ? 0 : Math.min(3, Math.max(1, e.detail || 1)), mods: modsOf(e) });
+  };
+  // Wheel needs a non-passive listener to keep the panel from scrolling instead.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!live || !frame) return;
+      const p = mapPoint(e.clientX, e.clientY, img.getBoundingClientRect(), frame);
+      if (!p) return;
+      e.preventDefault();
+      push({ t: 'wheel', x: p.x, y: p.y, dx: Math.max(-10000, Math.min(10000, e.deltaX)), dy: Math.max(-10000, Math.min(10000, e.deltaY)), mods: modsOf(e) });
+    };
+    img.addEventListener('wheel', onWheel, { passive: false });
+    return () => img.removeEventListener('wheel', onWheel);
+  });
+  const onKey = (kind: 'down' | 'up') => (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!live || windowKey(e) || e.key.length > 32 || e.code.length > 32) return;
+    if (e.metaKey && e.key.toLowerCase() === 'v') return; // the paste event carries it
+    e.preventDefault();
+    e.stopPropagation();
+    push({ t: 'key', kind, key: e.key, code: e.code, mods: modsOf(e) });
+  };
+  const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (!live) return;
+    const text = e.clipboardData.getData('text/plain').slice(0, 4096);
+    if (!text) return;
+    e.preventDefault();
+    push({ t: 'text', text });
+  };
+
+  const go = async (raw: string) => {
+    if (!call || !raw.trim()) return;
+    setRefused(null);
+    setEditing(false);
+    const r = await call({ op: 'navigate', url: raw.trim() });
+    if (r && !r.ok && r.error === 'invalid_url') setRefused(tr(t, 'super.browser.refused', 'This address cannot be opened here.'));
+  };
+  const nav = (to: 'back' | 'forward' | 'reload') => { if (call && live) void call({ op: 'nav', to }); };
+
+  if (remote) {
+    return <div className="panel-browser panel-browser--note" data-testid="panel-browser" data-state="remote"><p>{t('super.remote.browserMacOnly')}</p></div>;
+  }
+  if (!superRunning || !call) {
+    return (
+      <div className="panel-browser panel-browser--note" data-testid="panel-browser" data-state="no-super">
+        <p>{tr(t, 'super.browser.startSuper', 'Start the Super Agent to use the browser.')}</p>
+      </div>
+    );
+  }
+  const s = state?.state ?? 'idle';
+  const showPicture = live && !!frame;
+  return (
+    <div className="panel-browser" data-testid="panel-browser" data-state={s}>
+      <form className="panel-browser-bar" onSubmit={(e) => { e.preventDefault(); void go(address); }}>
+        <button type="button" className="panel-browser-btn" aria-label={tr(t, 'super.browser.back', 'Back')} title={tr(t, 'super.browser.back', 'Back')} disabled={!live} onClick={() => nav('back')}>‹</button>
+        <button type="button" className="panel-browser-btn" aria-label={tr(t, 'super.browser.forward', 'Forward')} title={tr(t, 'super.browser.forward', 'Forward')} disabled={!live} onClick={() => nav('forward')}>›</button>
+        <button type="button" className="panel-browser-btn" aria-label={tr(t, 'super.browser.reload', 'Reload')} title={tr(t, 'super.browser.reload', 'Reload')} disabled={!live} onClick={() => nav('reload')}>↻</button>
+        <input ref={addressRef} className="panel-browser-address" data-testid="panel-browser-address" type="text" inputMode="url" spellCheck={false} autoComplete="off"
+          placeholder={tr(t, 'super.browser.placeholder', 'Type an address, like localhost:5173')}
+          aria-label={tr(t, 'super.browser.address', 'Address')}
+          value={address} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)}
+          onChange={(e) => { setAddress(e.target.value); setRefused(null); }}
+          onKeyDown={(e) => { if (e.key === 'Escape') { setAddress(url); (e.target as HTMLInputElement).blur(); } }} />
+      </form>
+      {refused && <div className="panel-browser-refused" role="status" data-testid="panel-browser-refused">{refused}</div>}
+      <div ref={viewRef} className="panel-browser-view" data-testid="panel-browser-view" tabIndex={0}
+        onKeyDown={onKey('down')} onKeyUp={onKey('up')} onPaste={onPaste}>
+        {showPicture && (
+          <img ref={imgRef} className="panel-browser-picture" alt={frame.title || frame.url} draggable={false}
+            src={`data:image/jpeg;base64,${frame.data}`}
+            onPointerDown={onPointer('down')} onPointerUp={onPointer('up')} onPointerMove={onPointer('move')}
+            onContextMenu={(e) => e.preventDefault()} />
+        )}
+        {!showPicture && (
+          <div className="panel-browser-empty" data-testid="panel-browser-empty">
+            {s === 'starting' || (live && !frame)
+              ? <p>{tr(t, 'super.browser.opening', 'Opening the browser…')}</p>
+              : s === 'failed'
+                ? (
+                  <>
+                    <p>{state?.reason === 'no_chrome' ? tr(t, 'super.browser.noChrome', 'Google Chrome is needed for this browser. Install it, then reopen.') : tr(t, 'super.browser.failed', 'The browser did not open.')}</p>
+                    <button type="button" className="panel-browser-reopen" data-testid="panel-browser-reopen" onClick={() => { void (lastUrl.current ? go(lastUrl.current) : call({ op: 'open' })); }}>
+                      {tr(t, 'super.browser.reopen', 'Reopen')}
+                    </button>
+                  </>
+                )
+                : <p>{tr(t, 'super.browser.signIn', 'Sites you sign into here, the Super Agent can use too.')}</p>}
+          </div>
+        )}
+      </div>
+      {acting && (
+        <div className="panel-browser-acting" role="status" data-testid="panel-browser-acting">
+          {tr(t, 'super.browser.acting', 'The Super Agent: {verb}').replace('{verb}', ACTING_VERBS.has(acting.verb) ? tr(t, `super.browser.verb.${acting.verb.replace(/ /g, '_')}`, acting.verb) : acting.verb)}
+        </div>
+      )}
+    </div>
+  );
+}

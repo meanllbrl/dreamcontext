@@ -100,3 +100,23 @@ describe('reconcileBrowser (C4)', () => {
     expect(at('none', 'has')).toBeNull(); // owner-attached, name-taken: no note
   });
 });
+
+describe('the panel browser note (super-sag-panel C9)', () => {
+  const SUPER: BrowserIdentity = { kind: 'super' } as BrowserIdentity;
+  it('names the Browser tab, never advises closing it and gives no login command', () => {
+    const n = browserNote('panel', SUPER, ROOT)!;
+    expect(n).toMatch(/^<dc-browser variant=panel>/);
+    expect(n).toMatch(/Browser tab/);
+    expect(n).not.toMatch(/browser_close/);
+    expect(n).not.toMatch(/dreamcontext browser login/);
+  });
+  it('the transcript reads a held panel note', () => {
+    expect(heldBrowserVariant(user(browserNote('panel', SUPER, ROOT)!))).toBe('panel');
+  });
+  it('the attach turning on or off respawns; while it holds the switch changes nothing', () => {
+    const P = (panel: boolean, on = false): BrowserState => ({ resolution: 'none', on, panel });
+    expect(reconcileBrowser({ identity: SUPER, projectRoot: ROOT, spawned: P(false), now: P(true), variant: 'panel', held: null }).respawn).toBe(true);
+    expect(reconcileBrowser({ identity: SUPER, projectRoot: ROOT, spawned: P(true), now: P(false), variant: 'panel', held: 'panel' }).respawn).toBe(true);
+    expect(reconcileBrowser({ identity: SUPER, projectRoot: ROOT, spawned: P(true, false), now: P(true, true), variant: 'panel', held: 'panel' })).toEqual({ respawn: false, note: null });
+  });
+});

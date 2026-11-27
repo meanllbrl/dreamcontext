@@ -5,8 +5,14 @@ import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
  * other pages show, so the Super panel and the Whiteboard page can hold the same board at once:
  * the page always edits (it is where he goes to edit), else the oldest holder; any other holder
  * shows a note with the way to the page until it is released. Another window or the phone is
- * covered by the editor's own disk watch, not by this claim.
+ * covered by the editor's own disk watch, not by this claim. A board is named by its project AND
+ * slug (`boardClaimKey`): one window holds several live projects, each with its own `control-panel`.
  */
+
+/** The claim key of one project's board. */
+export function boardClaimKey(vault: string | null, slug: string): string {
+  return `${vault ?? ''}\u0000${slug}`;
+}
 
 
 interface Holder { id: number; page: boolean }
