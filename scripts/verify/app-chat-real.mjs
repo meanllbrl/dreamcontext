@@ -117,6 +117,12 @@ const frameOf = async (p) => {
   }
   return null;
 };
+/** A permission card folds its command behind one toggle (one short "why" line is what shows first); open it. */
+const unfold = async (f) => {
+  const t = f.locator('[data-testid="permission-toggle"]').first();
+  await t.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+  if ((await t.getAttribute('aria-expanded').catch(() => null)) === 'false') await t.click().catch(() => {});
+};
 const see = async (f, where, text, timeout = 8000) => {
   const ok = await f.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout }).then(() => true, () => false);
   if (!ok) app.findings.push(`${where}: "${text}" is not drawn`);
@@ -201,6 +207,7 @@ try {
     const onDialog = (d) => { dialogs.push(d.message()); return accept ? d.accept() : d.dismiss(); };
     p.on('dialog', onDialog);
     await send(f, 'PERM');
+    await unfold(f);
     await see(f, where, 'grep -r TOKEN');
     if (await f.getByText('Always allow').count()) app.findings.push(`${where}: "Always allow" is drawn`);
     if (await f.getByText('Run here').count()) app.findings.push(`${where}: "Run here" is drawn`);
@@ -208,6 +215,7 @@ try {
     await see(f, where, 'allowed');
     accept = false;
     await send(f, 'BIDI');
+    await unfold(f);
     await see(f, where, 'echo safe');
     await f.getByRole('button', { name: /^Allow|^İzin/ }).first().click();
     await p.waitForTimeout(300);
