@@ -13,7 +13,7 @@
  * `--super`: the same run on a Super team card, and the remote stage's allowlist.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { openSuper, superEntryShows } from './lib/shell-nav.mjs';
+import { goPage, openSuper, superEntryShows } from './lib/shell-nav.mjs';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -139,9 +139,7 @@ async function open(name, opts, url) {
 }
 
 const toTeam = async (p) => {
-  const rail = p.getByTestId('ns-rail-automations');
-  if (await rail.count()) await rail.first().click();
-  else await p.locator('.sidebar-item').filter({ has: p.locator('.sidebar-label', { hasText: /^AI Team$/ }) }).first().click();
+  await goPage(p, 'automations', /^AI Team$/);
   await p.locator('.aiteam').waitFor({ timeout: 15000 });
 };
 const toLookout = async (p) => {
