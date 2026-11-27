@@ -62,6 +62,7 @@ const STATES = [
   ['team-folded-asking', 'Katlı Team, üyesi soruyor'],
   ['collapsed-asking', 'Kapalı proje, içinde soru'],
   ['selected-asking', 'Seçili soruyor, onay, okunmamış'],
+  ['other-asking', 'Biri seçili, başka projenin Super’i soruyor'],
   ['hover', 'Fare proje satırında'],
   ['focus', 'Klavye odağı proje satırında'],
 ];
