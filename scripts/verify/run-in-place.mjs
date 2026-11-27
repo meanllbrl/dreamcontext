@@ -14,6 +14,7 @@
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { openSuper, superEntryShows } from './lib/shell-nav.mjs';
+import { SkipRun } from './lib/skip.mjs';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -142,7 +143,10 @@ const toLookout = async (p) => {
   // The new shell lists members in its drawer; the stable way to land on one's stage is its deep link.
   const u = new URL(p.url());
   await p.goto(`${u.origin}/?vault=proj&open=${encodeURIComponent('dreamcontext://project/proj/automation/lookout')}`, { waitUntil: 'domcontentloaded' });
-  await p.locator('[data-stage="lookout"], .aiteam-stage').first().waitFor({ timeout: 20000 });
+  // A member's own floating stage (steps, Full report, the pin) was removed with the old AI Team page;
+  // its markers no longer exist in the dashboard, so this check has no screen left to drive.
+  const stage = await p.locator('[data-stage="lookout"], .aiteam-stage').first().waitFor({ timeout: 20000 }).then(() => true, () => false);
+  if (!stage) throw new SkipRun("a member's run stage (steps under the bubble, Full report, the pin) was removed from the product; runs now live in the Super's team job chats");
   await until(() => p.locator('[data-feed-boundary]').count(), 15000);
   await sleep(800);
 };
@@ -233,6 +237,7 @@ async function continuePass(name, v) {
 }
 
 let exit = 0;
+let skipped = null;
 try {
   if (!onlySuper) {
   await api('POST', '/api/handsfree/mac/setup', {});
@@ -351,9 +356,10 @@ try {
   await ph2.ctx.close();
   }
 } catch (err) {
-  failed.push(`stopped: ${err instanceof Error ? err.message : err}`);
-  console.log(`  ✗ stopped: ${err instanceof Error ? err.stack : err}`);
-  exit = 1;
+  if (err instanceof SkipRun) skipped = err.reason;
+  else failed.push(`stopped: ${err instanceof Error ? err.message : err}`);
+  if (!skipped) console.log(`  ✗ stopped: ${err instanceof Error ? err.stack : err}`);
+  if (!skipped) exit = 1;
 }
 
 await browser.close().catch(() => {});
@@ -364,4 +370,5 @@ if (!existsSync(SHOTS)) mkdirSync(SHOTS, { recursive: true });
 for (const f of findings) console.log(`FINDING: ${f}`);
 console.log(`\n${passed.length} passed, ${failed.length} failed, ${findings.length} finding(s); shots ${SHOTS}`);
 rmSync(SCRATCH, { recursive: true, force: true });
+if (skipped) { console.log(`\nSKIPPED: ${skipped}`); process.exit(0); }
 process.exit(exit || failed.length || findings.length ? 1 : 0);

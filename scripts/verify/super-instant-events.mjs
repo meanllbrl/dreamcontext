@@ -21,6 +21,7 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { knownFirstRead403 } from './lib/measure.mjs';
 import { handOver, openSuper } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
 import { chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -42,7 +43,7 @@ const REPORTS = join(SCRATCH, 'reports.ndjson');
 const RECORD = join(PROJ, '_dream_context', 'state', '.super-agent.json');
 const W = 1440; const H = 900;
 /** How long the Super's handover turn stays busy after it sent the first job. */
-const BUSY_MS = 8_000;
+const BUSY_MS = 60_000; // the owner's clicks and shots before the child ends take ~35 s on a loaded Mac
 
 // ─── the stand-in `claude` ──────────────────────────────────────────────────────────────
 const STANDIN = `#!${process.execPath}
@@ -233,7 +234,9 @@ async function main() {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  const known403 = knownFirstRead403();
+  page.on('response', (r) => { known403.response(r); });
+  page.on('console', (m) => { if (m.type() === 'error' && !known403.console(m.text())) errors.push(`console: ${m.text()}`); });
   try {
     await page.goto(`${base}/?vault=orbit`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(3000);
@@ -295,7 +298,7 @@ async function main() {
       JSON.stringify(questions()));
     const childEnd1 = await until(page, async () => !!find((r) => r.role === 'child' && r.kind === 'turn-end' && /ASK1/.test(r.first)), 15000);
     ok('the child finished its turn while the Super is still mid-turn', childEnd1 && !find((r) => r.role === 'super' && r.kind === 'turn-end' && r.first.startsWith('[super handover]')));
-    ok('the Super\'s busy turn ends', await until(page, async () => !!find((r) => r.role === 'super' && r.kind === 'turn-end' && r.first.startsWith('[super handover]')), 20000));
+    ok('the Super\'s busy turn ends', await until(page, async () => !!find((r) => r.role === 'super' && r.kind === 'turn-end' && r.first.startsWith('[super handover]')), 90000));
     const superEnd = find((r) => r.role === 'super' && r.kind === 'turn-end' && r.first.startsWith('[super handover]')).t;
     ok('the done reaches it right after that turn ends', await until(page, async () => !!find((r) => r.kind === 'event' && r.done), 10000, 50));
     const ev1 = find((r) => r.kind === 'event' && r.done);

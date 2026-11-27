@@ -754,7 +754,7 @@ async function flow(pw, base) {
   } else {
     note('phone: the phone agenda sheet is drawn only on the Mac phone surface; at 390 px in this harness the desktop shell narrows instead');
     // The narrow shell's agenda: its button opens it; the same rows, the same layout.
-    const openAg = page.locator('[data-testid="super-agenda-open"], [data-testid="super-agenda-pill-btn"]').filter({ visible: true });
+    const openAg = page.locator('[data-testid="super-agenda-open"], [data-testid="super-agenda-pill-btn"], button, [role="tab"]').filter({ hasText: /^\s*(Today|Agenda)\b/ }).filter({ visible: true }); // the new narrow shell: a Chat | Today switch
     ok('390: the narrow shell offers its agenda', (await openAg.count()) > 0);
     if (await openAg.count()) {
       await openAg.first().click();

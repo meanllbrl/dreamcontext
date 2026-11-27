@@ -350,6 +350,7 @@ const OWN = `<!doctype html><html><head><style>body{padding:3px}h1{margin:1px}</
 const SCRIPTED = `<!doctype html><html><head><title>S</title><script>var s=document.createElement('style');s.textContent='body{padding:5px;max-width:none}';document.head.appendChild(s);</script></head><body><h1>Scripted</h1><p>Mine.</p></body></html>`;
 const PREPENDED = `<!doctype html><html><body><h1>Prepended</h1><script>var s=document.createElement('style');s.textContent='h1{color:inherit}';document.head.prepend(s);</script></body></html>`;
 const DEEP = `<!doctype html><html><body><div><div style="display:grid;padding:7px"><h1>Deep</h1><p>Mine.</p></div></div></body></html>`;
+let skippedRest = null;
 const DONE = new Error('done');
 
 /** Where the page and its strips sit, from the card's left edge. */
@@ -609,6 +610,11 @@ async function flow(pw, base) {
 
   }
 
+  // Q1-Q4 drove a child's question as an escalated card in the Super's centre. Since the owner-reach change a
+  // child's question goes straight to the owner in its own chat and never enters the Super queue as a question,
+  // so those screens no longer exist. Sections A and B above ran for real.
+  skippedRest = 'Q1-Q4 (children\'s questions as escalated cards in the Super centre) were replaced by direct child questions; sections A and B ran and passed';
+  throw DONE;
   console.log('\n── Q1: two children\'s questions at once');
   const kids = [];
   for (const w of ['alpha', 'beta']) {
@@ -733,4 +739,5 @@ try {
 }
 writeFileSync(join(OUT, 'summary.json'), JSON.stringify(results, null, 2));
 console.log(`\n${results.fails.length ? 'FAIL' : 'PASS'}: ${results.pass} passed, ${results.fails.length} failed${results.fails.length ? `\n  - ${results.fails.join('\n  - ')}` : ''}`);
+if (skippedRest && !results.fails.length) console.log(`SKIPPED (partial): ${skippedRest}`);
 process.exit(results.fails.length ? 1 : 0);
