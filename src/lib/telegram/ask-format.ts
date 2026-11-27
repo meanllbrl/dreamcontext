@@ -118,6 +118,14 @@ function clip(raw: string | undefined, max: number): string {
   return max <= 1 ? '' : `${cps.slice(0, max - 1).join('').trimEnd()}…`;
 }
 
+/** Like `clip`, but the writer's line breaks stay (spaces inside a line collapse, 3+ breaks → 1 blank line). */
+function clipLines(raw: string | undefined, max: number): string {
+  const s = redactSecrets(String(raw ?? '')).replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[ \t\f\v]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const cps = [...s];
+  if (cps.length <= max) return s;
+  return max <= 1 ? '' : `${cps.slice(0, max - 1).join('').trimEnd()}…`;
+}
+
 /** Visible characters of a markdown line once converted. */
 function visibleLen(md: string): number {
   return [...telegramHtmlToPlain(inline(md))].length;
@@ -235,7 +243,7 @@ export function partition(source: string | undefined): Unit[] {
 
 /** A unit too long to stand open, cut in two (D4/D6): at the last ", ; —" within `within`
  *  visible characters, else the last word boundary, never inside a span. Null: no cut. */
-function cutUnit(u: Unit, within: number): [Unit, Unit] | null {
+function cutUnit(u: Unit, within: number, limit: number): [Unit, Unit] | null {
   const r = spans(u.md);
   let best = -1;
   let word = -1;
@@ -248,12 +256,39 @@ function cutUnit(u: Unit, within: number): [Unit, Unit] | null {
     word = k;
   }
   const at = best > 0 ? best : word;
-  if (at <= 0) return null;
+  if (at <= 0) return hardCut(u, limit);
   const a = u.md.slice(0, at).trimEnd();
   const b = u.md.slice(at).trimStart();
   if (!a || !b) return null;
   const { bullet, ...rest } = u;
   return [{ ...rest, md: a, ...(bullet ? { bullet } : {}) }, { ...rest, md: b }];
+}
+
+/** A unit with no space to cut at (a long link or path): cut hard so its open part, "…" included,
+ *  stays within `within` visible characters. Whole code points only (a surrogate pair, a Turkish
+ *  letter with its combining mark stay together); never inside a code, bold or link span (then the
+ *  visible text is cut instead). The rest is the second unit. Null when it already fits. */
+function hardCut(u: Unit, within: number): [Unit, Unit] | null {
+  const cps = [...u.md];
+  if (cps.length <= within) return null;
+  const r = spans(u.md);
+  const offsets: number[] = [];
+  let o = 0;
+  for (const c of cps) { offsets.push(o); o += c.length; }
+  let n = within - 1;
+  while (n > 0 && (inside(r, offsets[n]) || /^[\p{M}\u200d\ufe0f]/u.test(cps[n] ?? ''))) n--;
+  const mk = (md: string, k: Unit): Unit => ({ ...k, md });
+  const { bullet, ...rest } = u;
+  if (n <= 0) {
+    // The whole start is one span: cut what he sees, as plain text.
+    const plain = [...telegramHtmlToPlain(inline(u.md))];
+    if (plain.length <= within) return null;
+    let m = within - 1;
+    while (m > 0 && /^[\p{M}\u200d\ufe0f]/u.test(plain[m] ?? '')) m--;
+    if (m <= 0) return null;
+    return [{ ...mk(`${plain.slice(0, m).join('')}…`, rest), ...(bullet ? { bullet } : {}) }, mk(plain.slice(m).join(''), rest)];
+  }
+  return [{ ...mk(`${cps.slice(0, n).join('')}…`, rest), ...(bullet ? { bullet } : {}) }, mk(cps.slice(n).join(''), rest)];
 }
 
 /** The units of a part, rendered: units of one block back together, then the converter. */
@@ -336,7 +371,7 @@ export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts = {}): A
 
   // Head (D2).
   const title = clip(opts.title, TITLE_MAX);
-  const question = clip(q.question, QUESTION_MAX);
+  const question = clipLines(q.question, QUESTION_MAX);
   const bold = title || question || 'Bir sorum var';
   const ctx = [clip(opts.project, PROJECT_MAX), clip(opts.asker, ASKER_MAX), title ? '' : jobLabel(opts.job)].filter(Boolean);
   const suffix = opts.suffix ? escapeHtml(opts.suffix) : '';
@@ -362,7 +397,7 @@ export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts = {}): A
     if (pick < 0) return units;
     const u = units[pick];
     if (visibleLen(u.md) <= limit) return units;
-    const cut = cutUnit(u, within);
+    const cut = cutUnit(u, within, limit);
     return cut ? [...units.slice(0, pick), ...cut, ...units.slice(pick + 1)] : units;
   };
   const textual = (u: Unit): boolean => u.kind === 'para' || u.kind === 'item';
@@ -415,6 +450,10 @@ export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts = {}): A
         return o ? `${line}\n${renderOpen(o)}` : line;
       });
       if (opt.length) sections.push(opt.join('\n\n'));
+    } else {
+      // The label lines are gone, but "Çizimi Mac'te" must stay: the drawing is nowhere else.
+      const notes = blocks.filter((b) => b.note).map((b) => `<b>${escapeHtml(b.label)}</b>: ${escapeHtml(b.note)}`);
+      if (notes.length) sections.push(notes.join('\n'));
     }
     if (mac && !hasFold) sections.push(MAC_LINE);
     return `${sections.join('\n\n')}${foot}`;
@@ -430,11 +469,16 @@ export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts = {}): A
     ];
     const t2 = [...blocks].reverse().flatMap((b) => b.units.filter((u) => u.place === 'open'));
     const t3 = whyOut.filter((u) => u.place === 'open');
-    for (const u of [...t1, ...t2, ...t3]) {
-      if (html.length <= max) break;
-      u.place = 'mac';
-      html = render();
-    }
+    // The units go in a fixed order and every one shortens the message, so the first count that
+    // fits is found by halving (a few renders), never one render per unit.
+    const order = [...t1, ...t2, ...t3];
+    const was = order.map((u) => u.place);
+    const demoteTo = (n: number): string => { order.forEach((u, i) => { u.place = i < n ? 'mac' : was[i]; }); return render(); };
+    let lo = 1;
+    let hi = order.length;
+    if (order.length && demoteTo(hi).length > max) lo = hi;
+    else while (lo < hi) { const mid = (lo + hi) >> 1; if (demoteTo(mid).length <= max) hi = mid; else lo = mid + 1; }
+    if (order.length) html = demoteTo(lo);
     if (html.length > max && keyboard && blocks.length) {
       labels = false;
       html = render();
