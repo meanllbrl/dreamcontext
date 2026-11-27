@@ -915,10 +915,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   useEffect(() => {
     if (!dayMenu) return undefined;
     const off = (e: PointerEvent) => { if (!(e.target as Element | null)?.closest?.('[data-testid="super-agenda-daymenu"], [data-testid="super-agenda-daymenu-btn"]')) setDayMenu(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setDayMenu(false); };
+    // One Esc closes one layer: the open menu is the topmost, so it takes the key alone (the row detail under it stays).
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setDayMenu(false); } };
     document.addEventListener('pointerdown', off, true);
-    document.addEventListener('keydown', esc, true);
-    return () => { document.removeEventListener('pointerdown', off, true); document.removeEventListener('keydown', esc, true); };
+    // On window, capture: it runs before every document listener, so a floating detail's own Esc
+    // (same card) never sees the key the menu took.
+    window.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('pointerdown', off, true); window.removeEventListener('keydown', esc, true); };
   }, [dayMenu]);
   const chrome = slots && (
     <>
