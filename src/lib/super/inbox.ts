@@ -4542,7 +4542,7 @@ export async function noteMemberToMain(contextRoot: string, slug: string, text: 
  *  run for this session (off, unapproved, not the recorded one: never a start try); `busy` =
  *  something holds the session that may give it up (retried on the backoff, never counted). */
 export type SuperWakeOutcome = 'live' | 'started' | 'gate' | 'start_failed' | 'busy';
-export type SuperWakeCause = 'telegram' | 'team' | 'child';
+export type SuperWakeCause = 'telegram' | 'team' | 'child' | 'reset';
 export interface SuperWakeCall { root: string; superId: SuperId; sessionId: string; member: string | null; cause: SuperWakeCause }
 let superWaker: ((o: SuperWakeCall) => Promise<SuperWakeOutcome>) | null = null;
 /** The server's waker (headless-super.ts `wireSuperWake`), or a test's. null = no wake (the window starts it). */

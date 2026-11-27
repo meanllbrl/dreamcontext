@@ -37,6 +37,7 @@ import { notchCovers } from '../lib/notch-state.js';
 import { recordNotification } from '../lib/notification-log.js';
 import { noteServerStopping, startSuperInbox } from '../lib/super/inbox.js';
 import { startSuperSchedule } from './super-schedule.js';
+import { startResumeWaker } from './resume-waker.js';
 import { parkedSince } from './chat-park.js';
 import { armSuperOutbox } from '../lib/super/outbox.js';
 import { handleWindowCommand } from './routes/window-control.js';
@@ -1904,6 +1905,8 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         })().catch((err) => console.warn(`[super] start-up worktree janitor failed: ${(err as Error).message}`));
         // The Super automations' fires (super-rutin): the desktop server only, one deliverer per Mac.
         if (isDesktop()) startSuperSchedule({ log: (l) => console.warn(l) });
+        // Limit-stopped Super work goes on at its reset, after a restart too (resume-waker.ts).
+        if (isDesktop()) startResumeWaker({ log: (l) => console.warn(l) });
       })
       .finally(() => server.listen(port, host, onListening));
   });

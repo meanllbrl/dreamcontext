@@ -79,20 +79,11 @@ export function continuesAtReset(pane: { superWork: boolean; rule: 'stop' | 'con
   return pane.superWork || pane.rule === 'continue';
 }
 
-/**
- * The longest a pane with no window is kept alive only to resume at its reset. A Super or a child
- * whose window is closed (or that never had one) is ended after a quiet spell; while it is armed
- * to resume within this long, that end waits for the resume instead, so a 5-hour wall goes on by
- * itself with nobody at the Mac. A STATED wall further off (a weekly one) does not hold a process
- * for days: it is ended as before, and nothing resumes it until a turn or event wakes the Super.
- * A wall known only by guess re-arms ~20 minutes out each time, so it is held until it opens.
+/*
+ * No process is held alive for its resume: a Super or child whose pane ends (a windowless one
+ * reaped when quiet, an app restart) keeps its resume on disk (resume-record.ts), and the server's
+ * waker (server/resume-waker.ts) starts it again at the reset, a weekly wall days away included.
  */
-export const RESUME_HOLD_MAX_MS = 6 * 3_600_000;
-
-/** Keep a quiet pane with no window alive because its resume is due soon? */
-export function holdsForResume(firesAt: number | null, now: number): boolean {
-  return firesAt !== null && firesAt - now <= RESUME_HOLD_MAX_MS;
-}
 
 /**
  * Arm on a refusal's reset? Only a reset the API stated, except for Super work, which arms on an
