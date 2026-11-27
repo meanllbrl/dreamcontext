@@ -401,6 +401,7 @@ async function flow(pw, base) {
   // The floating stage that painted "present" picture cards (filmstrip, compare, Others, V2-V7) was replaced by the
   // two-pane Super with card tabs: the record still says present/filmstrip, but there is no stage to measure.
   skippedRest = 'the stage that drew presented picture cards (filmstrip, compare, Others, resize shapes) was replaced by the two-pane Super; the super ask / show / record checks and the phone setup ran and passed';
+  ok('zero console and page errors up to the planned stop', errors.length === 0 && phoneErrors.length === 0, [...errors, ...phoneErrors].slice(0, 8).join('\n'));
   throw DONE;
   await settle(page);
   ok('DOM: presenting, the filmstrip, 3 picture cards drawn present', await until(page, async () => (await presenting(page)) && (await layoutOf(page)) === 'filmstrip'

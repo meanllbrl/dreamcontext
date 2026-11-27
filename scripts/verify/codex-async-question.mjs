@@ -139,7 +139,12 @@ async function main() {
     // A tool the registry reports as not ready carries its blocker in the button's name ("Codex (not signed in)"),
     // so match the tool's own word and say what the rail held when it is missing.
     const codexTab = picker().locator('.mp-tool[data-tool="codex"]');
-    if (!(await codexTab.count())) throw new SkipRun(`the model picker offers no Codex tool in this scratch HOME (its rail: ${JSON.stringify(await picker().locator('.mp-tool').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))}): the registry hides Codex without a real sign-in, so the async-question flow cannot be driven here. tool-codex-chat covers a real-sign-in Codex chat.`);
+    if (!(await codexTab.count())) {
+      const why = `the model picker offers no Codex tool in this scratch HOME (its rail: ${JSON.stringify(await picker().locator('.mp-tool').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))}): the registry hides Codex without a real sign-in, so the async-question flow cannot be driven here. tool-codex-chat covers a real-sign-in Codex chat.`;
+      // The skip is only honest for the placeholder sign-in; with a real one a missing Codex tab is a product bug.
+      if (!REAL) throw new SkipRun(why);
+      throw new Error(why);
+    }
     await codexTab.click();
     await page.waitForTimeout(400);
     await picker().getByRole('menuitemradio').first().click();

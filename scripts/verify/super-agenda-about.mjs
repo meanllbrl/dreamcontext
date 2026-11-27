@@ -502,10 +502,12 @@ async function main() {
     await until(page, async () => reports().some((r) => r.kind === 'handover'), 90000);
     ok('the super wrote its notepad (4 lines)', await until(page, async () => (record().pad ?? []).length === 4, 30000), JSON.stringify(reports().filter((r) => r.kind === 'handover')));
     // Since the owner-reach change a child's question goes straight to him in its own chat; it is no agenda row any more.
+    await until(page, async () => (await rowsOf(page, 'waiting').count()) >= 2, 20000); // the agenda is drawn before we claim a row is absent
     ok('a child\'s question is NOT an agenda row (it reaches him directly)', (await rowsOf(page, 'waiting').filter({ hasText: 'Fiyat sayfası' }).count()) === 0);
     // The per-row "About" icon (chip in the composer, strips, ↩) was replaced by the agenda's hover action bar
     // (data-action buttons: Answer this, ...), so the rest of this script's screens are gone. Not rewritten.
     skippedRest = 'the per-row About icon, its chip/strip flow and the float agenda card were replaced by the hover action bar; the notepad and the child-question-is-no-row checks ran and passed';
+    { const e0 = errors.filter((e) => !/favicon|WebSocket|ERR_CONNECTION_REFUSED/i.test(e)); ok('no page errors up to the planned stop', e0.length === 0, e0.slice(0, 3).join(' | ')); ok('no leak of real names or paths on screen', leaks.length === 0, JSON.stringify(leaks).slice(0, 300)); }
     throw DONE;
     await motionIdle(page);
 

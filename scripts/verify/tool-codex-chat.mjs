@@ -72,6 +72,10 @@ function setupScratch() {
   // HOME carries a copy of the real file (0600, only under this scratch folder, never printed).
   copyFileSync(join(process.env.DC_REAL_HOME || homedir(), '.codex', 'auth.json'), join(HOME, '.codex', 'auth.json'));
   chmodSync(join(HOME, '.codex', 'auth.json'), 0o600);
+  // The copied sign-in never outlives the run: removed on every exit path, signals included.
+  const dropSignIn = () => rmSync(join(HOME, '.codex', 'auth.json'), { force: true });
+  process.on('exit', dropSignIn);
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { dropSignIn(); process.exit(130); });
   writeFileSync(join(HOME, '.codex', 'config.toml'), 'model = "gpt-6-luna"\n');
   writeFileSync(join(HOME, '.codex', 'models_cache.json'), JSON.stringify({ models: [
     { slug: 'gpt-6-luna', display_name: 'GPT-6 Luna', default_reasoning_level: 'medium', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }] },

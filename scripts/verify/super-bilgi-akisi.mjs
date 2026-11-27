@@ -613,6 +613,7 @@ async function flow(pw, base) {
   // Q1-Q4 drove a child's question as an escalated card in the Super's centre. Since the owner-reach change a
   // child's question goes straight to the owner in its own chat and never enters the Super queue as a question,
   // so those screens no longer exist. Sections A and B above ran for real.
+  ok('zero console and page errors up to the planned stop', errors.length === 0 && (phone.errors ?? []).length === 0, [...errors, ...(phone.errors ?? [])].slice(0, 8).join('\n'));
   skippedRest = 'Q1-Q4 (children\'s questions as escalated cards in the Super centre) were replaced by direct child questions; sections A and B ran and passed';
   throw DONE;
   console.log('\n── Q1: two children\'s questions at once');

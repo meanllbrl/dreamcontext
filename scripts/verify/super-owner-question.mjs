@@ -290,7 +290,7 @@ async function main() {
     // The child's direct question now waits in the agenda's Waiting row (no chat card any more).
     ok('the child\'s question waits on him in the agenda (Waiting on you)', await until(page, async () => /Which colour for the login button/.test(await page.locator('body').innerText()), 15000));
     await page.screenshot({ path: join(OUT, '03-direct-question-1440.png') });
-    if (!fails.length) throw new SkipRun('the escalated-question card in the Super chat and its job-bar head were replaced by direct child questions in the agenda; sections above (Super ask card, tail question) and the agenda row passed.');
+    const skipReason = !fails.length ? 'the escalated-question card in the Super chat and its job-bar head were replaced by direct child questions in the agenda; sections above (Super ask card, tail question) and the agenda row passed.' : null;
 
     console.log('\n── a phone (390, touch) has no super chat by design: no card, no errors');
     const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
@@ -304,6 +304,7 @@ async function main() {
     await phoneCtx.close();
     const real = errors.filter((e) => !/favicon|ERR_CONNECTION|WebSocket|Failed to load resource/i.test(e));
     ok('no console errors', real.length === 0, real.join('\n'));
+    if (skipReason && !fails.length) throw new SkipRun(skipReason);
   } finally {
     await context.close();
     await browser.close();

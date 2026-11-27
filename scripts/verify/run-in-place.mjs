@@ -370,5 +370,5 @@ if (!existsSync(SHOTS)) mkdirSync(SHOTS, { recursive: true });
 for (const f of findings) console.log(`FINDING: ${f}`);
 console.log(`\n${passed.length} passed, ${failed.length} failed, ${findings.length} finding(s); shots ${SHOTS}`);
 rmSync(SCRATCH, { recursive: true, force: true });
-if (skipped) { console.log(`\nSKIPPED: ${skipped}`); process.exit(0); }
+if (skipped && !failed.length && !findings.length) { console.log(`\nSKIPPED: ${skipped}`); process.exit(0); }
 process.exit(exit || failed.length || findings.length ? 1 : 0);

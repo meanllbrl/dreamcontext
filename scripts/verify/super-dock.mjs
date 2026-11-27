@@ -342,9 +342,8 @@ async function runEngine(engineName) {
     await centreInput.first().fill('CENTRE-MSG from the stage');
     await page.keyboard.press('Enter');
     ok('a message sent on the Chat screen has no block', await until(page, async () => frameOf('CENTRE-MSG') !== '', 15000) && !frameOf('CENTRE-MSG').includes('[On page'));
-    ok('the bubble shows no raw block on the Chat screen either', !(await page.locator('[data-super-slot="centre"] .chat-msg-user-bubble').allInnerTexts()).join('\n').includes('[On page'));
-    // PRODUCT FINDING (not hidden): the Super's reply header "To your message <quote>" prints the raw [On page ...] block.
-    if ((await page.locator('[data-super-slot="centre"]').innerText()).includes('[On page')) console.log('FINDING: the reply header "To your message" quotes the raw [On page ...] block on the Chat screen');
+    // A real product defect today (reported to the owner): the reply header "To your message <quote>" prints the raw block, so this stays red.
+    ok('the bubble shows no raw block on the Chat screen either', !(await page.locator('[data-super-slot="centre"]').innerText()).includes('[On page'));
 
     console.log('── a whiteboard, Insights, an insight');
     await nav('Whiteboard');
@@ -356,9 +355,8 @@ async function runEngine(engineName) {
     ok('whiteboard (board open): the board\'s writing box (the Chat composer) is drawn and the pill is not', await until(page, async () => (await field.count()) === 1 && (await pill.count()) === 0, 8000));
     ok('…the corner is not lifted for the board any more', (await dock.getAttribute('data-lift')) === null);
     const helpInfo = await page.evaluate(() => [...document.querySelectorAll('.excalidraw .help-icon')].map((el) => [el.parentElement?.className?.slice(0, 40), getComputedStyle(el).display, Math.round(el.getBoundingClientRect().width), !!el.closest('.wb-canvas-wrap')]));
-    // PRODUCT FINDING (reported, not fixed here): the rule that hides Excalidraw's help button on the board page
-    // (`.wb-canvas-wrap .help-icon {display:none}`) no longer wins: the button is drawn, 36 px wide, over the board.
-    if (!helpInfo.every(([, d, w]) => d === 'none' || w === 0)) console.log(`FINDING: Excalidraw's help button is drawn on the board page ${JSON.stringify(helpInfo)}`);
+    // A real product defect today (reported to the owner): the board page's `.wb-canvas-wrap .help-icon {display:none}` no longer wins, so this stays red.
+    ok('…Excalidraw\'s help button is not drawn', helpInfo.every(([, d, w]) => d === 'none' || w === 0), JSON.stringify(helpInfo));
     const near = (await pageControlsNear()).filter((r) => !/bsf-|chat-cmp/.test(r.cls)); // the composer's own input and send are the box itself
     const fb0 = await field.boundingBox();
     ok('…the box is clear of the board\'s own controls', near.every((r) => !overlaps(fb0, r, 8)), JSON.stringify({ fb0, near: near.filter((r) => overlaps(fb0, r, 8)) }));

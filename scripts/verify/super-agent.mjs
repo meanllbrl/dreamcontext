@@ -906,7 +906,8 @@ async function flow(browser, base) {
   ok('the hand-over mounts no extra chat pane (centre + delegated only)', mountedAfter <= mountedBefore + 1 + delegated.length,
     `before=${mountedBefore} after=${mountedAfter} delegated=${delegated.length}`);
   ok('at most one child chat is shown besides the centre', shownChildren <= 1, `shown children=${shownChildren}`);
-  if (!stageDesign) throw new StageGone();
+  // The planned stop still answers for what ran: console and page errors so far.
+  if (!stageDesign) { ok('no console errors up to the planned stop', errors.length === 0, errors.slice(0, 5).join('\n')); throw new StageGone(); }
   await stage(page, base, adopted);
   const containerIds = () => page.locator('[data-testid="super-container"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-container-id')));
   const idsHanded = await containerIds();
