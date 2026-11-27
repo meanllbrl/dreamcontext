@@ -355,7 +355,8 @@ describe('counts and head for the new kinds', () => {
 });
 
 describe('an item already allowed, waiting for its chat to open (`allowed`)', () => {
-  const allowedRefusal = (over: Partial<SuperQueueItem> = {}) => refusedMirror({ id: 'q-al', allowed: 'once', ...over });
+  const WAITING = 'Allowed, runs when its chat is open: ';
+  const allowedRefusal = (over: Partial<SuperQueueItem> = {}) => refusedMirror({ id: 'q-al', allowed: 'once', ownerText: `${WAITING}Bash ${SCRIPT}`, ...over });
   const noAllow = (html: string) => {
     expect(html).not.toContain('owner.answer.allowOnce');
     expect(html).not.toContain('owner.answer.always');
@@ -371,12 +372,24 @@ describe('an item already allowed, waiting for its chat to open (`allowed`)', ()
     expect(member).toContain(SCRIPT);
     expect(has(member, 'super-queue-open-member')).toBe(true);
     noAllow(member);
-    const own = bar({ id: 'q-ao', sessionId: 'S', kind: 'owner', state: 'escalated', createdAt: 1, own: true, wait: { kind: 'refusal', id: 'rf-9', refusal: refusal() }, offer: { sizes: ['once', 'job'] }, allowed: 'once' } as SuperQueueItem);
+    const own = bar({ id: 'q-ao', sessionId: 'S', kind: 'owner', state: 'escalated', createdAt: 1, own: true, wait: { kind: 'refusal', id: 'rf-9', refusal: refusal() }, offer: { sizes: ['once', 'job'] }, allowed: 'once', ownerText: `${WAITING}Bash ${SCRIPT}` } as SuperQueueItem);
     expect(own).toContain('owner.answer.allowedWaiting');
     noAllow(own);
-    const perm = bar(mirror({ id: 'q-ap', of: 'permission', call: { tool: 'Bash', input: 'curl -s https://api.example.test/v1/top', whole: true }, offer: { sizes: ['once', 'job', 'member'] }, allowed: 'job' }));
+    const perm = bar(mirror({ id: 'q-ap', of: 'permission', call: { tool: 'Bash', input: 'curl -s https://api.example.test/v1/top', whole: true }, offer: { sizes: ['once', 'job', 'member'] }, allowed: 'job', ownerText: `${WAITING}Bash curl` }));
     expect(perm).toContain('owner.answer.allowedWaiting');
     noAllow(perm);
+  });
+
+  it('allowed while its chat is open (no waiting mark): the bar and the card say it runs next, never "when its chat is open"', () => {
+    const running = allowedRefusal({ ownerText: `Bash ${SCRIPT}` });
+    const row = bar(running);
+    expect(row).toContain('owner.answer.allowedRunning');
+    expect(row).not.toContain('owner.answer.allowedWaiting');
+    noAllow(row);
+    publishSuperQuestions('S', { open: [], members: [running], superSession: undefined, sessionFor: () => undefined }, 'k-running');
+    const card = renderToStaticMarkup(createElement(SuperQuestionTail, { session: { claudeId: 'S' } as never, anchored: new Set<string>() }));
+    expect(card).toContain('owner.answer.allowedRunning');
+    noAllow(card);
   });
 
   it("the Super chat's member card and the member's refusal card: the line and Open", () => {

@@ -78,6 +78,15 @@ export function allowedWaiting(item: Pick<SuperQueueItem, 'allowed' | 'state'>):
   return !!item.allowed && item.state !== 'done';
 }
 
+/** The server's mark on an allowed call kept for a chat that is not running (inbox.ts
+ *  `ALLOWED_WAITING_TEXT`, the start of the item's line). */
+export const ALLOWED_WAITING_MARK = 'Allowed, runs when its chat is open';
+
+/** The line an allowed item shows: waiting for its chat, or running now (its chat had the turn). */
+export function allowedLineKey(item: Pick<SuperQueueItem, 'ownerText'>): string {
+  return (item.ownerText ?? '').startsWith(ALLOWED_WAITING_MARK) ? 'owner.answer.allowedWaiting' : 'owner.answer.allowedRunning';
+}
+
 /** The sizes a surface may draw for this item, and what to say about them. */
 export interface GrantChoices {
   sizes: GrantSize[];
@@ -257,7 +266,9 @@ export interface OwnerAnswerState {
 /** What a surface shows after one answer: a 403 (no owner key), a closed window or a size no
  *  longer offered falls back to Open; a second answer is told; anything else may be tried again. */
 export function answerStateAfter(r: SendResult): OwnerAnswerState {
-  if (r.ok) return { busy: false, fallback: false, note: r.outcome === 'allowed_waiting' ? 'owner.answer.allowedWaiting' : r.outcome === 'rewrite_asked' ? 'owner.answer.rewriteAsked' : null };
+  // An Allow always says what became of it: before the record's own `allowed` mark arrives, the
+  // card has only this line to show that the press landed (field 2026-11-26: a silent Allow).
+  if (r.ok) return { busy: false, fallback: false, note: r.outcome === 'allowed_waiting' ? 'owner.answer.allowedWaiting' : r.outcome === 'allowed' ? 'owner.answer.allowedRunning' : r.outcome === 'rewrite_asked' ? 'owner.answer.rewriteAsked' : null };
   return {
     busy: false,
     fallback: r.openInstead,
@@ -300,7 +311,9 @@ const sessionKeys = new Map<string, string>();
 const sessionListeners = new Set<() => void>();
 
 export function publishSessionGrantItems(sessionId: string, view: SessionGrantItems | null): void {
-  const key = view ? `${view.record}\u0001${view.memberTitle ?? ''}\u0001${view.items.map((q) => `${q.id}:${q.state}:${q.requestId ?? ''}:${JSON.stringify(q.offer ?? null)}`).join(',')}` : '';
+  // Every field a card draws from is in the key: an item the owner allowed (`allowed`, its line)
+  // must reach the card, or it keeps its spent Allow, locked, forever (field 2026-11-26).
+  const key = view ? `${view.record}\u0001${view.memberTitle ?? ''}\u0001${view.items.map((q) => `${q.id}:${q.state}:${q.requestId ?? ''}:${q.allowed ?? ''}:${allowedLineKey(q)}:${JSON.stringify(q.offer ?? null)}`).join(',')}` : '';
   if (!view) { if (!sessionItems.delete(sessionId)) return; sessionKeys.delete(sessionId); }
   else {
     if (sessionKeys.get(sessionId) === key) return;

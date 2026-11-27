@@ -10,7 +10,7 @@ import {
   optionsFit, ownerWaitOf, permissionSummary, type JobLook, type OptionsFit,
 } from './superHandover';
 import {
-  MAIN_RECORD, allowAnswer, allowedWaiting, callOf, claimOwnerItem, releaseOwnerItem, recordOf, declineAnswer, grantChoices, oneChoiceQuestion, ownerRowKind, questionAnswer, rewriteAnswer, useOwnerAnswer, visibleText, type GrantChoices, noAllowReasonKey } from './ownerAnswer';
+  MAIN_RECORD, allowAnswer, allowedLineKey, allowedWaiting, callOf, claimOwnerItem, releaseOwnerItem, recordOf, declineAnswer, grantChoices, oneChoiceQuestion, ownerRowKind, questionAnswer, rewriteAnswer, useOwnerAnswer, visibleText, type GrantChoices, noAllowReasonKey } from './ownerAnswer';
 import { sizeWords } from '../chat/RefusalCard';
 import {
   claimOwnerAnswer, memberItemText, noteOwnerPending, openOwnerQuestions, ownerAnswerKey, ownerAnswerLocked, ownerPendingPresent,
@@ -645,15 +645,16 @@ function GrantHead({ item, record, memberName, onOpen, showOptions = true }: { i
 }
 
 /**
- * A permission or a refused command the owner already allowed, waiting for its call to run (its
- * chat is closed: `allowed`, set by the server). Asking again would grant twice: the row says it
+ * A permission or a refused command the owner already allowed, waiting for its call to run
+ * (`allowed`, set by the server; its chat open or closed, `allowedLineKey`). Asking again would grant twice: the row says it
  * is allowed and offers Open only.
  */
 function AllowedHead({ item, onOpen }: { item: SuperQueueItem; onOpen: () => void }) {
   const { t } = useI18n();
   const call = callOf(item);
   const input = call ? visibleText(call.input) : '';
-  const line = t('owner.answer.allowedWaiting');
+  // Running next in its open chat, or waiting for its chat (the server's mark on the item).
+  const line = t(allowedLineKey(item));
   return (
     <>
       <QueueText full={[call?.tool, input].filter(Boolean).join(' ') + ` · ${line}`}>

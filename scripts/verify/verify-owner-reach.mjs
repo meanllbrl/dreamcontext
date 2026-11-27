@@ -53,6 +53,13 @@ const OWNER_KEY = randomBytes(32).toString('hex');
  *  answer, at 1440 and 390 px, light and dark (criterion 15). Off: the walk alone. */
 const SHOTS = process.env.OWNER_REACH_SHOTS || '';
 const consoleErrors = [];
+/** OWNER_REACH_CLICK=<folder> (field 2026-11-26, "Allow donakalıyor"): case 2 is allowed by a CLICK
+ *  on the refusal card in Rota's own chat, "Always for this job" picked as in his screenshot, and
+ *  the card is shot at 1280 px (the reference's width) while the job holds its turn a few seconds:
+ *  `allow-<n>.png`. The card must leave its Allow for a line; the job then runs the call. */
+const CLICK = process.env.OWNER_REACH_CLICK || '';
+const CLICK_SIZE = CLICK ? 'job' : 'once';
+const HOLD_MS = CLICK ? 6000 : 0;
 
 /** The refused script: a plain `node <file>` in the project (no test runner, no verify path, so
  *  the heavy-step gate leaves it alone and only the grant decides). */
@@ -105,6 +112,8 @@ const STANDIN = superStandin({
       let onceFiles = [];
       try { onceFiles = (await import('node:fs')).readdirSync(${JSON.stringify(ONCE_DIR)}); } catch {}
       report({ kind: 'allowed-turn', slug, onceFiles, text: text.slice(0, 1200) });
+      // OWNER_REACH_CLICK: the job takes a moment before it runs the call, as a real one does.
+      await new Promise((r) => setTimeout(r, ${HOLD_MS}));
       const hookIn = { session_id: sid, hook_event_name: 'PreToolUse', cwd: process.cwd(), permission_mode: 'auto', tool_name: 'Bash', tool_input: { command: CMD, description: 'Write the weekly total' } };
       const h = spawnSync(process.execPath, [${JSON.stringify(CLI)}, 'hook', 'pre-tool-use'], { input: JSON.stringify(hookIn), cwd: process.cwd(), env: process.env, encoding: 'utf-8', timeout: 30000 });
       let decision = null; let reason = '';
@@ -306,17 +315,20 @@ async function caseRefusal(page) {
   const drawn = mirror?.wait?.refusal ? { tool: mirror.wait.refusal.tool, input: mirror.wait.refusal.input } : undefined;
   const other = await answer(page, { record: 'main', item: mirror?.id, answer: { kind: 'refusal', action: 'allow', size: 'once' }, via: 'bar', shown: { tool: 'Bash', input: `${CMD} --all` } });
   step('an Allow naming another call than the one shown: 409 changed, no grant', other.status === 409 && other.json?.error === 'changed' && onceFiles().length === before, JSON.stringify(other));
-  const res = await answer(page, { record: 'main', item: mirror?.id, answer: { kind: 'refusal', action: 'allow', size: 'once' }, via: 'bar', ...(drawn ? { shown: drawn } : {}) });
-  step('Allow once through the answer route: 200 allowed (the process is live)', res.status === 200 && res.json?.ok === true && res.json?.outcome === 'allowed', JSON.stringify(res));
+  if (CLICK) await clickAllow(page, item?.id);
+  else {
+    const res = await answer(page, { record: 'main', item: mirror?.id, answer: { kind: 'refusal', action: 'allow', size: 'once' }, via: 'bar', ...(drawn ? { shown: drawn } : {}) });
+    step('Allow once through the answer route: 200 allowed (the process is live)', res.status === 200 && res.json?.ok === true && res.json?.outcome === 'allowed', JSON.stringify(res));
+  }
   step('one server turn reaches Rota\'s live process, naming the call', await until(page, async () => reports().some((r) => r.kind === 'allowed-turn' && r.slug === 'rota'), 45000),
     JSON.stringify(reports().filter((r) => r.kind === 'stdin-user' && r.slug === 'rota').slice(-3)));
   const turn = reports().find((r) => r.kind === 'allowed-turn');
-  step('…the once grant was written before it ran', (turn?.onceFiles?.length ?? 0) > before, JSON.stringify(turn?.onceFiles));
+  if (CLICK_SIZE === 'once') step('…the once grant was written before it ran', (turn?.onceFiles?.length ?? 0) > before, JSON.stringify(turn?.onceFiles));
   step('the real hook answers `allow` for the bound process', await until(page, async () => reports().some((r) => r.kind === 'hook' && r.decision === 'allow'), 30000),
     JSON.stringify(reports().filter((r) => r.kind === 'hook')));
   step('the script ran and the job went on (exit 0, its output on disk)', await until(page, async () => reports().some((r) => r.kind === 'ran' && r.status === 0), 30000) && existsSync(SCRIPT_OUT),
     JSON.stringify(reports().filter((r) => r.kind === 'ran')));
-  step('the grant is consumed (none left)', await until(page, async () => onceFiles().length === before, 20000), JSON.stringify(onceFiles()));
+  if (CLICK_SIZE === 'once') step('the grant is consumed (none left)', await until(page, async () => onceFiles().length === before, 20000), JSON.stringify(onceFiles()));
   step('the refusal item closes', await until(page, async () => itemById(memberRecord('rota'), item?.id)?.state === 'done', 20000), JSON.stringify(itemById(memberRecord('rota'), item?.id)));
   step('main\'s mirror closes', await until(page, async () => itemById(mainRecord(), mirror?.id)?.state === 'done', 20000), JSON.stringify(itemById(mainRecord(), mirror?.id)));
   // An agent's own `claude` under the verify process (not under the bound pid) naming Rota's
@@ -327,6 +339,28 @@ async function caseRefusal(page) {
     cwd: PROJ, env: { ...env(), DREAMCONTEXT_MEMBER_SUPER: 'rota' }, encoding: 'utf-8', timeout: 30000,
   });
   step('a hook call from outside the bound process, forged environment: no allow', !/"permissionDecision"\s*:\s*"allow"/.test(forged.stdout ?? ''), forged.stdout);
+}
+
+/** The owner's own click (OWNER_REACH_CLICK): the size, Allow, then the card as he sees it. */
+async function clickAllow(page, itemId) {
+  const card = page.locator(`[data-testid="refusal-card"][data-item="${itemId}"]:visible`).first();
+  step('the refusal card is in Rota\'s chat', await until(page, async () => (await card.count()) > 0, 20000));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await applyTheme(page, 'dark');
+  await card.scrollIntoViewIfNeeded().catch(() => {});
+  mkdirSync(CLICK, { recursive: true });
+  await card.screenshot({ path: join(CLICK, 'allow-0-before-press.png') }).catch(() => {});
+  const size = card.locator(`[data-testid="grant-size-${CLICK_SIZE}"] input`);
+  if (await size.count()) await size.check();
+  await card.locator('[data-testid="grant-allow"]').click();
+  await page.waitForTimeout(2500);
+  await card.screenshot({ path: join(CLICK, 'allow-1-after-press.png') }).catch(() => {});
+  await page.screenshot({ path: join(CLICK, 'allow-1-after-press-page.png') }).catch(() => {});
+  const allowLeft = await card.locator('[data-testid="grant-allow"]').count();
+  const line = await card.locator('[data-testid="grant-allowed"]').count();
+  step('after his press the card leaves its Allow for a line (never a frozen Allow)', allowLeft === 0 && line === 1, `allow buttons ${allowLeft}, allowed line ${line}`);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await applyTheme(page, 'light');
 }
 
 /** Shots only: one saved rule of Rota's (as an Always for Rota answer writes it), then Rota's
