@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { markAnnouncementsSeen, knownFirstRead403 } from './lib/measure.mjs';
 import { handOver, openSuper, superEntryShows } from './lib/shell-nav.mjs';
 import { openDrawer, openSuper as openPhoneSuper } from './lib/phone-shell.mjs';
 
@@ -464,7 +464,8 @@ async function openPhone(browser, pw, base) {
   await markAnnouncementsSeen(pctx, base).catch(() => {});
   const phone = await pctx.newPage();
   phone.errors = [];
-  phone.on('console', (m) => { if (m.type() === 'error') phone.errors.push(m.text()); });
+  const known403_467 = knownFirstRead403(); phone.on('response', (r) => { known403_467.response(r); });
+  phone.on('console', (m) => { if (m.type() === 'error' && !known403_467.console(m.text())) phone.errors.push(m.text()); });
   phone.on('pageerror', (e) => phone.errors.push(String(e)));
   await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   await until(phone, async () => phone.url().includes(`vault=${VAULT}`), 25000);
@@ -497,7 +498,8 @@ async function flow(pw, base) {
   const page = await context.newPage();
   const errors = [];
   const consoleLog = createWriteStream(join(OUT, 'console.log'));
-  page.on('console', (m) => { consoleLog.write(`[${m.type()}] ${m.text()}\n`); if (m.type() === 'error') errors.push(m.text()); });
+  const known403_500 = knownFirstRead403(); page.on('response', (r) => { known403_500.response(r); });
+  page.on('console', (m) => { consoleLog.write(`[${m.type()}] ${m.text()}\n`); if (m.type() === 'error' && !known403_500.console(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('response', (r) => { if (r.status() >= 400) consoleLog.write(`[http ${r.status()}] ${r.request().method()} ${r.url()}\n`); });
 

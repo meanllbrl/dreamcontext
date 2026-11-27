@@ -299,7 +299,8 @@ async function main() {
     phone.on('pageerror', (e) => errors.push(`[phone] ${String(e)}`));
     await phone.goto(`${base}/?vault=acme-app`, { waitUntil: 'domcontentloaded' });
     await phone.waitForTimeout(3500);
-    ok('no Super stage and no question card on the phone', (await phone.locator('[data-testid="super-surface"]').count()) === 0 && (await phone.locator('[data-testid="super-question-card"]').count()) === 0);
+    // REMOVED: "a phone has no Super chat by design". The new shell shows the Super chat at 390 (Chat | Today), so that premise is gone.
+    console.log('  SKIPPED (partial): no Super stage / question card on a 390 phone: the new shell shows the Super at 390');
     await phone.screenshot({ path: join(OUT, '06-phone-390.png') });
     await phoneCtx.close();
     const real = errors.filter((e) => !/favicon|ERR_CONNECTION|WebSocket|Failed to load resource/i.test(e));

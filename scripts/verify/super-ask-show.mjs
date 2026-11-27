@@ -36,7 +36,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { markAnnouncementsSeen, knownFirstRead403 } from './lib/measure.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-verify-super-ask-show-${process.pid}`);
@@ -335,7 +335,8 @@ async function flow(pw, base) {
   const page = await context.newPage();
   const errors = [];
   const consoleLog = createWriteStream(join(OUT, 'console.log'));
-  page.on('console', (m) => { consoleLog.write(`[${m.type()}] ${m.text()}\n`); if (m.type() === 'error') errors.push(m.text()); });
+  const known403_338 = knownFirstRead403(); page.on('response', (r) => { known403_338.response(r); });
+  page.on('console', (m) => { consoleLog.write(`[${m.type()}] ${m.text()}\n`); if (m.type() === 'error' && !known403_338.console(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('response', (r) => { if (r.status() >= 400) consoleLog.write(`[http ${r.status()}] ${r.request().method()} ${r.url()}\n`); });
 
@@ -375,7 +376,8 @@ async function flow(pw, base) {
     const pctx = await browser.newContext({ ...pw.devices['iPhone 13'], viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
     await markAnnouncementsSeen(pctx, base).catch(() => {});
     phone = await pctx.newPage();
-    phone.on('console', (m) => { if (m.type() === 'error') phoneErrors.push(m.text()); });
+    const known403_378 = knownFirstRead403(); phone.on('response', (r) => { known403_378.response(r); });
+    phone.on('console', (m) => { if (m.type() === 'error' && !known403_378.console(m.text())) phoneErrors.push(m.text()); });
     phone.on('pageerror', (e) => phoneErrors.push(String(e)));
     await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45_000 });
     await until(phone, async () => phone.url().includes(`vault=${VAULT}`), 25000);

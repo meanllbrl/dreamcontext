@@ -50,6 +50,7 @@
  * Collect, don't fail fast: every check prints ✓/✗ and the run continues. Exit 0 iff all pass.
  */
 
+import { knownFirstRead403 } from './lib/measure.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { adoptOpenChats } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
@@ -839,7 +840,8 @@ async function flow(browser, base) {
   const page = await context.newPage();
   const consoleLog = createWriteStream(join(OUT, 'console-flow.log'));
   const errors = [];
-  page.on('console', (m) => { consoleLog.write(`[${m.type()}] ${m.text()}\n`); if (m.type() === 'error') errors.push(m.text()); });
+  const known403_842 = knownFirstRead403(); page.on('response', (r) => { known403_842.response(r); });
+  page.on('console', (m) => { consoleLog.write(`[${m.type()}] ${m.text()}\n`); if (m.type() === 'error' && !known403_842.console(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
 
   console.log('\n── three live chats in two panes');

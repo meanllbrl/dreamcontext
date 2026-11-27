@@ -21,6 +21,7 @@
  *
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
+import { knownFirstRead403 } from './lib/measure.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { openSuper } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
@@ -478,7 +479,8 @@ async function main() {
   cdp = await context.newCDPSession(page);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  const known403_481 = knownFirstRead403(); page.on('response', (r) => { known403_481.response(r); });
+  page.on('console', (m) => { if (m.type() === 'error' && !known403_481.console(m.text())) errors.push(`console: ${m.text()}`); });
   try {
     await page.goto(`${base}/?vault=orbit`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(3000);

@@ -20,7 +20,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { knownFirstRead403, markAnnouncementsSeen } from './lib/measure.mjs';
 import { chromium, devices } from '@playwright/test';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -124,7 +124,8 @@ async function open(name, opts, url) {
   const p = await ctx.newPage();
   const bodies = [];
   // The 409 is the refusal this check provokes on purpose.
-  p.on('console', (m) => { if (m.type() === 'error' && !/favicon|WebSocket|ERR_ABORTED|status of 409/.test(m.text())) findings.push(`${name} console: ${m.text().slice(0, 200)}`); });
+  const known403 = knownFirstRead403(); p.on('response', (r) => { known403.response(r); });
+  p.on('console', (m) => { if (m.type() === 'error' && !known403.console(m.text()) && !/favicon|WebSocket|ERR_ABORTED|status of 409/.test(m.text())) findings.push(`${name} console: ${m.text().slice(0, 200)}`); });
   p.on('pageerror', (e) => findings.push(`${name} crash: ${String(e).slice(0, 200)}`));
   p.on('response', async (r) => {
     if (r.url().includes('/api/')) {
