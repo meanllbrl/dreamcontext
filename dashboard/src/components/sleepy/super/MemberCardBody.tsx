@@ -10,8 +10,8 @@ import { confirmAction } from '../../../lib/desktop';
 import { RoutineCard } from '../../aiteam/TeamPanel';
 import { routineOf, setMemberEnabled, type TeamAutomation } from '../../aiteam/teamModel';
 import { DeleteDialog } from '../../aiteam/member/DeleteDialog';
-import type { ManageMembersDetail } from '../../../lib/openAgents';
 import type { MemberCardRef } from '../../../lib/superTypes';
+import type { DraftTarget } from '../../aiteam/teamDrafts';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { ScorecardCard } from './ScorecardCard';
 import { ReadFailedLine, TodaySection } from './TodaySection';
@@ -439,13 +439,15 @@ function SettingsCard(p: CardProps) {
   );
 }
 
+
 /**
- * Where an edit button of the member page lands (plan ai-team-alt-ekranlar, Decision 11): the
- * Team window, on that member. Instructions opens in edit; "+ New" (no Super chat took the chip)
- * opens Routines with an empty routine for it; Edit on its own routine opens that row in place.
+ * Where an edit button of the member panel lands (plan ekip-penceresi-v2, C3): in place, in the
+ * panel, through the instance's edit gate. Instructions opens in edit on Profile; "+ New" (no
+ * Super chat took the chip) opens an empty routine on Routines; Edit on its own routine opens
+ * that row on Routines.
  */
-export function memberEditRequest(edit: MemberEdit): ManageMembersDetail {
+export function memberEditTarget(edit: MemberEdit): DraftTarget {
   if (edit.kind === 'instructions') return { slug: edit.slug, section: 'instructions' };
   if (edit.kind === 'own-routine') return { slug: edit.slug, section: 'routines', routine: edit.automation };
-  return { slug: edit.slug, section: 'routines', newRoutine: true };
+  return { slug: edit.slug, section: 'routines', routine: 'new' };
 }

@@ -1545,6 +1545,9 @@ export interface SuperMemberSummary {
    *  the window spawns a cold member's Super when this is above 0 and no live chat holds it
    *  (plan-r10 1 "Spawning a cold member"). Never an owner-facing count. */
   pending: number;
+  /** The Team list row's line (ekip-penceresi-v2 C8): an open owner-facing question's first line,
+   *  else its newest reply's last line in this place. Absent = none known. */
+  lastLine?: string;
 }
 
 /** The cards a question can point at to be read: what carries information, never a picture

@@ -12,6 +12,7 @@ import type { DrawerIntent } from '../../lib/drawerIntents';
 import type { ManageMembersDetail } from '../../lib/openAgents';
 import type { BeginAnswer, DraftEntry, DraftFields, DraftSection, DraftTarget } from './teamDrafts';
 import type { EkipMember, TeamRow } from './teamModel';
+import { PAGE } from '../sleepy/super/superPage';
 
 /** Search folding: Turkish İ, I and ı all read as i, whatever language the app is in (an English
  *  lower-casing turns İ into i plus a combining dot, a Turkish one turns I into ı). */
@@ -35,6 +36,21 @@ export interface WindowMember {
   global: boolean;
   readOnly: boolean;
   ekip: EkipMember | null;
+  /** The row's second line (Decision 7): its last reply here, else its newest job line, else its role. */
+  line: string;
+  /** When it last said or did something here (ISO), for the row's time; null before anything. */
+  at: string | null;
+}
+
+/** The row's second line (plan ekip-penceresi-v2, Decision 7): the member's last reply line in
+ *  this place (server-backed, so it survives an app restart), else its newest job headline, else
+ *  its role. Whitespace is collapsed: the row is one line. */
+export function rowLine(lastLine: string | null | undefined, headline: string | null | undefined, role: string): string {
+  for (const s of [lastLine, headline, role]) {
+    const one = (s ?? '').replace(/\s+/g, ' ').trim();
+    if (one) return one;
+  }
+  return '';
 }
 
 export interface WindowGroups {
@@ -55,7 +71,12 @@ export function windowGroups(ekip: readonly EkipMember[] | null | undefined, ros
     const r = bySlug.get(slug);
     if (!r || seen.has(slug)) return;
     seen.add(slug);
-    out.push({ slug, title: r.title, role: r.role, hasPhoto: r.hasPhoto, global: r.global, readOnly: r.readOnly, ekip: e });
+    const ms = e?.lastAt ?? 0;
+    const at = ms > 0 ? new Date(ms).toISOString() : r.lastAt;
+    out.push({
+      slug, title: r.title, role: r.role, hasPhoto: r.hasPhoto, global: r.global, readOnly: r.readOnly, ekip: e,
+      line: rowLine(e?.lastLine, r.preview, r.role), at,
+    });
   };
   for (const e of ekip ?? []) add(e.slug, e);
   for (const r of roster) add(r.slug, null);
@@ -85,58 +106,112 @@ export function pageSections(o: { pending: number; global: boolean; readOnly: bo
   });
 }
 
-/** The right column's view. */
-export type WindowView =
-  | { kind: 'member'; slug: string }
+/**
+ * The member panel's Profile sections, in order (plan ekip-penceresi-v2 C3): today's page
+ * sections without `routines` (the Routines tab holds them) and `learned` (Overview holds it).
+ * In the Global team's general chat (`place: 'global'`) the project-bound sections (Telegram,
+ * permissions, place) are not drawn: Profile ends with one line saying where they are set.
+ */
+export type ProfileSection = Exclude<PageSection, 'routines' | 'learned'> | 'projectLine';
+export function profileSections(o: { pending: number; global: boolean; readOnly: boolean; place: 'project' | 'global' }): ProfileSection[] {
+  const out: ProfileSection[] = [];
+  for (const s of pageSections(o)) {
+    if (s === 'routines' || s === 'learned') continue;
+    if (o.place === 'global' && (s === 'telegram' || s === 'permissions' || s === 'place')) continue;
+    if (o.place === 'global' && s === 'delete') out.push('projectLine');
+    out.push(s);
+  }
+  if (o.place === 'global' && !out.includes('projectLine')) out.push('projectLine');
+  return out;
+}
+
+/** Instructions fold at this many SOURCE lines (Decision 3: "Show all · N lines" is then true). */
+export const FOLD_LINES = 12;
+
+/** A text folded at `at` source lines: what shows, how many lines it has, and whether it folds.
+ *  A fence cut open by the fold is closed, so the shown part never swallows the page. */
+export function foldText(text: string, at = FOLD_LINES): { shown: string; lines: number; folded: boolean } {
+  const all = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+  if (all.length <= at) return { shown: all.join('\n'), lines: all.length, folded: false };
+  const head = all.slice(0, at);
+  const fences = head.filter((l) => /^\s*```/.test(l)).length;
+  return { shown: head.join('\n') + (fences % 2 === 1 ? '\n```' : ''), lines: all.length, folded: true };
+}
+
+// ── The Team window as list + chat (plan ekip-penceresi-v2, C1/C2) ──────────────────────────────
+
+/** The list column's width (Decision 6). */
+export const TEAM_LIST_W = 264;
+
+/** Does the list fit beside the stage (Decision 6)? Else the list and the chat take turns. */
+export function teamListFits(contentWidth: number): boolean {
+  return Math.round(contentWidth) - TEAM_LIST_W >= PAGE.SWITCH_PX;
+}
+
+/** What the window's right side holds (C2): the member's real stage by default, else a page. */
+export type TeamSlot =
+  | { kind: 'stage'; slug: string }
   | { kind: 'new'; global: boolean; whiteboard?: string }
-  | { kind: 'global' }
-  | { kind: 'work'; slug: string }
   | { kind: 'org' }
+  | { kind: 'global' }
   | { kind: 'unknown'; slug: string }
   | { kind: 'empty' };
 
-/** What an open request asks for, before the gate: a view to show and an edit to start, if any. */
-export interface RequestPlan {
-  view: WindowView;
+/** Where a request lands (C2's table): the slot, the panel tab to open (with the section to
+ *  scroll in), and the edit to start through the gate. */
+export interface TeamLanding {
+  slot: TeamSlot;
+  panel?: { tab: 'overview' | 'routines' | 'profile'; section?: string };
   edit: DraftTarget | null;
 }
 
-/**
- * Where an open request lands (Decisions 5c, 11). An editing section (`instructions`,
- * `routines`, `model`) also starts that edit; `global` and `work` are views; a slug with no
- * section only selects. An unknown slug never falls back to another member's edit. `members`
- * is null while the roster has not loaded: the request waits.
- */
-export function planRequest(detail: ManageMembersDetail, members: readonly WindowMember[] | null, kept: DraftEntry | null): RequestPlan | null {
-  if (detail.create) return { view: { kind: 'new', global: detail.global === true, ...(detail.whiteboard ? { whiteboard: detail.whiteboard } : {}) }, edit: { slug: 'new', section: 'new' } };
-  if (detail.section === 'global') return { view: { kind: 'global' }, edit: null };
-  if (members === null) return null;
-  if (detail.slug) {
-    const known = members.some((m) => m.slug === detail.slug);
-    if (!known) return { view: { kind: 'unknown', slug: detail.slug }, edit: null };
-    const slug = detail.slug;
-    if (detail.section === 'work') return { view: { kind: 'work', slug }, edit: null };
-    const member = members.find((m) => m.slug === slug)!;
-    if (member.readOnly) return { view: { kind: 'member', slug }, edit: null };
-    if (detail.section === 'instructions') return { view: { kind: 'member', slug }, edit: { slug, section: 'instructions' } };
-    if (detail.section === 'model') return { view: { kind: 'member', slug }, edit: { slug, section: 'model' } };
-    if (detail.section === 'routines') {
-      const routine = detail.routine ?? (detail.newRoutine ? 'new' : undefined);
-      return { view: { kind: 'member', slug }, edit: routine ? { slug, section: 'routines', routine } : null };
-    }
-    return { view: { kind: 'member', slug }, edit: null };
-  }
-  // A bare open: the kept draft's member, else the first project member, else the empty state.
-  return { view: landingView(members, kept), edit: null };
+/** The member last talked to here (Decision 8), per project. */
+export function lastTeamKey(vault: string): string {
+  return `dc.team.last.${vault}`;
 }
 
-export function landingView(members: readonly WindowMember[], kept: DraftEntry | null): WindowView {
-  if (kept) {
-    if (kept.target.slug === 'new') return { kind: 'new', global: kept.draft.scope === 'global' };
-    return { kind: 'member', slug: kept.target.slug };
+/**
+ * Where a bare Team open lands (Decision 8): the member last talked to here, else the first one
+ * waiting on him, else the first member (project members first), else none (the empty state).
+ */
+export function landingSlug(members: readonly WindowMember[], last: string | null): string | null {
+  if (last && members.some((m) => m.slug === last)) return last;
+  const waiting = members.find((m) => !!m.ekip && (m.ekip.asking || m.ekip.approval || (m.ekip.waiting ?? 0) > 0));
+  if (waiting) return waiting.slug;
+  return (members.find((m) => !m.global) ?? members[0])?.slug ?? null;
+}
+
+/**
+ * The ONE landing function every Team request goes through (C2): `requestManageMembers`, a
+ * queued open, the list's own menu. Null until the roster is read (except create and global,
+ * which need no roster).
+ */
+export function landTeamRequest(detail: ManageMembersDetail, members: readonly WindowMember[] | null, last: string | null): TeamLanding | null {
+  if (detail.create) {
+    return { slot: { kind: 'new', global: detail.global === true, ...(detail.whiteboard ? { whiteboard: detail.whiteboard } : {}) }, edit: { slug: 'new', section: 'new' } };
   }
-  const first = members.find((m) => !m.global) ?? members[0];
-  return first ? { kind: 'member', slug: first.slug } : { kind: 'empty' };
+  if (detail.section === 'global') return { slot: { kind: 'global' }, edit: null };
+  if (members === null) return null;
+  if (!detail.slug) {
+    const slug = landingSlug(members, last);
+    return { slot: slug ? { kind: 'stage', slug } : { kind: 'empty' }, edit: null };
+  }
+  const slug = detail.slug;
+  const member = members.find((m) => m.slug === slug);
+  if (!member) return { slot: { kind: 'unknown', slug }, edit: null };
+  const slot: TeamSlot = { kind: 'stage', slug };
+  if (detail.section === 'work') return { slot, panel: { tab: 'overview' }, edit: null };
+  if (member.readOnly) {
+    return detail.section ? { slot, panel: { tab: detail.section === 'routines' ? 'routines' : 'profile', section: detail.section }, edit: null } : { slot, edit: null };
+  }
+  if (detail.section === 'instructions' || detail.section === 'model') {
+    return { slot, panel: { tab: 'profile', section: detail.section }, edit: { slug, section: detail.section } };
+  }
+  if (detail.section === 'routines') {
+    const routine = detail.routine ?? (detail.newRoutine ? 'new' : undefined);
+    return { slot, panel: { tab: 'routines', section: 'routines' }, edit: routine ? { slug, section: 'routines', routine } : null };
+  }
+  return { slot, edit: null };
 }
 
 /** The kept entry differs from what it started from: there is something to lose. */
@@ -163,18 +238,6 @@ export function startStep(answer: BeginAnswer, kept: DraftEntry | null): StartSt
   // A kept entry with nothing typed yet is no draft to keep: it gives way (Discard is implied).
   if (!draftDirty(kept)) return { do: 'start' };
   return { do: 'ask', kept: kept!.target };
-}
-
-/** An in-window move while a section holds unsaved text asks first (Decision 5a). */
-export function leaveAsks(kept: DraftEntry | null, next: WindowView, editing: DraftTarget | null): boolean {
-  if (!kept || !draftDirty(kept)) return false;
-  // Staying on the very form that holds the draft is no move.
-  if (editing && next.kind === 'member' && next.slug === kept.target.slug && sameEdit(editing, kept.target)) return false;
-  return true;
-}
-
-function sameEdit(a: DraftTarget, b: DraftTarget): boolean {
-  return a.slug === b.slug && a.section === b.section && (a.routine ?? '') === (b.routine ?? '');
 }
 
 /** A kept draft's member keeps an "Unsaved" mark in the list. */
@@ -309,6 +372,8 @@ export function placeKey(p: ShownPlace): string {
  *  on their own events, which always close it. */
 export function intentCloses(intent: DrawerIntent | null | undefined): boolean {
   if (!intent) return false;
+  // The list's own member press (plan ekip-penceresi-v2, C2): its chat opens beside the list.
+  if (intent.kind === 'member' && intent.from === 'team-list') return false;
   return intent.kind !== 'rename-window' && intent.kind !== 'close-window' && intent.kind !== 'move-window' && intent.kind !== 'close-chat';
 }
 

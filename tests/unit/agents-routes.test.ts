@@ -306,6 +306,29 @@ describe('writes', () => {
     resetSuperIndex();
   });
 
+  it('withRoutines: an open chat with no message yet is not at work (the Team window opens it to reach Delete); a sent message is', async () => {
+    const { superRecordPath, primeSuperIndex, resetSuperIndex } = await import('../../src/lib/super/store.js');
+    const { emptySuperState } = await import('../../src/lib/super/types.js');
+    const { registerChat, _resetChatRegistry } = await import('../../src/lib/assistant/chat-registry.js');
+    const { writeFileSync } = await import('node:fs');
+    createAgent(contextRoot, { slug: 'writer', title: 'Writer', prompt: 'Write.' }, { approve: { now: NOW } });
+    mkdirSync(join(contextRoot, 'state', '.super', 'members'), { recursive: true });
+    writeFileSync(superRecordPath(contextRoot, 'm:writer'), JSON.stringify({ ...emptySuperState(), session: 'sess-w', enabled: true, member: 'writer', queue: [] }));
+    resetSuperIndex();
+    await primeSuperIndex([contextRoot]);
+    _resetChatRegistry();
+    try {
+      const chat = registerChat({ sessionId: 'sess-w', conversationId: null, vault: 'v', mode: 'basic' });
+      const opened = makeRes();
+      await handleAgentsDelete(post({ withRoutines: true, dryRun: true }), opened.res, { slug: 'writer' }, contextRoot);
+      expect(opened.body().plan.blockers).toEqual([]);
+      chat.userSent('write the notes');
+      const busy = makeRes();
+      await handleAgentsDelete(post({ withRoutines: true, dryRun: true }), busy.res, { slug: 'writer' }, contextRoot);
+      expect(busy.body().plan.blockers).toEqual(['member_working']);
+    } finally { _resetChatRegistry(); resetSuperIndex(); }
+  });
+
   it('withRoutines: its agenda days are kept in the trash and removed with the record; a folder left without a record goes too', async () => {
     const { superRecordPath, superAgendaDaysDir, resetSuperIndex } = await import('../../src/lib/super/store.js');
     const { emptySuperState } = await import('../../src/lib/super/types.js');

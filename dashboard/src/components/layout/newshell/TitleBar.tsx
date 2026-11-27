@@ -5,12 +5,15 @@ import { BrandMark } from '../../brand/BrandMark';
 import { HandsfreeButton } from '../../handsfree/HandsfreeButton';
 import { PhoneChip } from '../../handsfree/phone/PhoneChip';
 import { VaultLogo } from '../VaultLogo';
+import { TeamIcon } from '../../aiteam/TeamIcons';
 import { ProjectPicker, type PickerRow } from './ProjectPicker';
 import { ZoomMenu } from './ZoomMenu';
 import { useBarSqueeze } from './useBarSqueeze';
 
 interface TitleBarProps {
   activeVault: string;
+  /** The Global team window is in front (plan ekip-penceresi-v2, Decision 13): its name, no tabs. */
+  globalShown?: boolean;
   rows: readonly PickerRow[];
   pickerOpen: boolean;
   /** The picker's last row: the app's Add Project flow. */
@@ -50,7 +53,7 @@ interface TitleBarProps {
  * above the page, below every full-screen view.
  */
 export function TitleBar({
-  activeVault, rows, pickerOpen, onNewProject, onPickerOpen, onPick, notice, onToggleDrawer, onDrawerHover, waiting = 0, touch = false,
+  activeVault, globalShown = false, rows, pickerOpen, onNewProject, onPickerOpen, onPick, notice, onToggleDrawer, onDrawerHover, waiting = 0, touch = false,
   zoom, onZoom, onCycleTheme, themeLabel, dark, setLeftSlot, setRightSlot, setTabsSlot, device,
 }: TitleBarProps) {
   const { t } = useI18n();
@@ -107,8 +110,17 @@ export function TitleBar({
           data-testid="ns-picker-btn"
           onClick={() => onPickerOpen(!pickerOpen)}
         >
-          <VaultLogo name={activeVault} hasLogo={!!active?.logo} stamp={active?.logoStamp ?? null} size={16} />
-          <span className="ns-tb-picker-name">{activeVault}</span>
+          {globalShown ? (
+            <>
+              <span className="ns-tb-globe" aria-hidden="true"><TeamIcon name="globe" size={16} /></span>
+              <span className="ns-tb-picker-name" data-testid="ns-global-title">{t('aiteam.window.globalTitle')}</span>
+            </>
+          ) : (
+            <>
+              <VaultLogo name={activeVault} hasLogo={!!active?.logo} stamp={active?.logoStamp ?? null} size={16} />
+              <span className="ns-tb-picker-name">{activeVault}</span>
+            </>
+          )}
           {!local && <svg className="ns-tb-caret" width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M1.5 3 4 5.5 6.5 3" fill="none" stroke="currentColor" strokeWidth="1.3" /></svg>}
         </button>
         {!local && <div className="chrome-slot ns-tb-slot" ref={setLeftSlot} />}

@@ -19,6 +19,8 @@
  * still read as two.
  */
 export const OPEN_AGENTS_EVENT = 'dreamcontext-open-agents';
+/** The hidden machine vault the Global team's general chat runs in (plan ekip-penceresi-v2 C5). */
+export const GLOBAL_TEAM_VAULT = '__global__';
 /** "Üyeleri yönet": the modal, in the active project. Detail: {@link ManageMembersDetail}. */
 export const MANAGE_MEMBERS_EVENT = 'dreamcontext-manage-members';
 
@@ -33,6 +35,8 @@ export interface AgentsFocus {
   global?: boolean;
   /** With `slug`: the task the member's stage opens on (its task strip). */
   task?: string;
+  /** The Team list (or its edit gate) asked: the open keeps the list on screen (C2's closer rule). */
+  from?: 'team-list';
   nonce: number;
 }
 
@@ -74,11 +78,12 @@ export const OPEN_TASK_SLUG = /^[a-z0-9][a-z0-9-]{0,251}$/;
  */
 export function readOpenAgentsDetail(detail: unknown): OpenAgentsDetail {
   if (!detail || typeof detail !== 'object') return {};
-  const { slug, create, whiteboard, task, global } = detail as { slug?: unknown; create?: unknown; whiteboard?: unknown; task?: unknown; global?: unknown };
+  const { slug, create, whiteboard, task, global, from } = detail as { slug?: unknown; create?: unknown; whiteboard?: unknown; task?: unknown; global?: unknown; from?: unknown };
   const out: OpenAgentsDetail = {};
   if (typeof slug === 'string' && slug.length <= 100 && AGENT_SLUG_RE.test(slug)) {
     out.slug = slug;
     if (typeof task === 'string' && OPEN_TASK_SLUG.test(task)) out.task = task;
+    if (from === 'team-list') out.from = 'team-list';
   }
   if (create === true) {
     out.create = true;
@@ -90,7 +95,7 @@ export function readOpenAgentsDetail(detail: unknown): OpenAgentsDetail {
 
 /** The same rules for "Üyeleri yönet" (no task: the modal has no strip). */
 export function readManageMembersDetail(detail: unknown): ManageMembersDetail {
-  const { task: _task, ...rest } = readOpenAgentsDetail(detail);
+  const { task: _task, from: _from, ...rest } = readOpenAgentsDetail(detail);
   const out: ManageMembersDetail = rest;
   if (!detail || typeof detail !== 'object') return out;
   const { section, routine, newRoutine } = detail as { section?: unknown; routine?: unknown; newRoutine?: unknown };
@@ -110,11 +115,11 @@ export function readManageMembersDetail(detail: unknown): ManageMembersDetail {
  * bare request opens "Üyeleri yönet".
  */
 export type OpenAgentsRoute =
-  | { to: 'member'; slug: string; task?: string }
+  | { to: 'member'; slug: string; task?: string; from?: 'team-list' }
   | { to: 'manage'; detail: ManageMembersDetail };
 
 export function routeOpenAgents(detail: OpenAgentsDetail): OpenAgentsRoute {
-  if (detail.slug && !detail.create) return { to: 'member', slug: detail.slug, ...(detail.task ? { task: detail.task } : {}) };
+  if (detail.slug && !detail.create) return { to: 'member', slug: detail.slug, ...(detail.task ? { task: detail.task } : {}), ...(detail.from ? { from: detail.from } : {}) };
   const manage: ManageMembersDetail = {};
   if (detail.slug) manage.slug = detail.slug;
   if (detail.create) manage.create = true;

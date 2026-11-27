@@ -4,6 +4,9 @@ import {
   SHELF_DETAIL_PANE_FRACTION, SHELF_TAGS_PANE_FRACTION, splitCheckoutTags, type ShelfEntry, type ShelfTag,
 } from '../../../lib/shelfModel';
 import { entryIdOf, type ShelfHandle } from './useShelf';
+import { useVaultId } from '../../../context/VaultContext';
+import { useI18n } from '../../../context/I18nContext';
+import { GLOBAL_TEAM_VAULT } from '../../../lib/openAgents';
 import './pinShelf.css';
 
 /**
@@ -131,7 +134,13 @@ export function PinShelf({
  * Renders nothing when the server reported no checkout.
  */
 export function CheckoutChips({ shelf, onOpenUrl }: { shelf: ShelfHandle; onOpenUrl: (url: string) => void }) {
+  const { vault } = useVaultId();
+  const { t } = useI18n();
   const { checkout } = splitCheckoutTags(shelf.layout.tags);
+  // The Global team's general chat has no project, so no checkout (plan ekip-penceresi-v2, C7).
+  if (vault === GLOBAL_TEAM_VAULT) {
+    return <span className="pin-inline" data-testid="composer-noproject"><span className="pin-chip">{t('aiteam.window.noProject')}</span></span>;
+  }
   if (checkout.length === 0) return null;
   return (
     <span className="pin-inline" data-testid="composer-checkout">

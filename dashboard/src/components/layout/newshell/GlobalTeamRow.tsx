@@ -22,12 +22,13 @@ export function globalRowState(count: number, canCreate: boolean): { shown: bool
  * anlaşılır olabilmeli ... nerede, nasıl gidilir"). It opens the Team window on the active
  * project with the Global team page. Never a drawer intent: the window re-targets.
  */
-export function GlobalTeamRow({ count, onOpen }: { count: number; onOpen(): void }) {
+export function GlobalTeamRow({ count, onOpen, current = false }: { count: number; onOpen(): void; current?: boolean }) {
   const { t } = useI18n();
   const state = globalRowState(count, canMakeGlobal());
   if (!state.shown) return null;
   return (
-    <button type="button" className="ns-dr-row ns-dr-entry" data-testid="drawer-global-team" onClick={onOpen}
+    <button type="button" className={`ns-dr-row ns-dr-entry${current ? ' is-sel' : ''}`} aria-current={current ? 'page' : undefined}
+      data-testid="drawer-global-team" onClick={onOpen}
       aria-label={state.count !== null ? `${t('aiteam.window.global.row')} (${state.count})` : t('aiteam.window.global.row')}>
       <span className="ns-dr-ico ns-dr-ico--team" aria-hidden="true"><TeamIcon name="globe" size={16} /></span>
       <span className="ns-dr-t">{t('aiteam.window.global.row')}</span>

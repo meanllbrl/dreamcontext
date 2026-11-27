@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { renameWithRetry } from '../fs-retry.js';
 import { superReadMarksPath } from './store.js';
+import { clipLine } from './last-line.js';
 import type { SuperId } from './types.js';
 
 /**
@@ -36,7 +37,12 @@ export interface ReadMark { key: string; ts: number }
  * = the newest time he looked at the member's stage. Unread = replies newer than `seenAt`. Main's
  * file never carries them (its unread is the window's message count).
  */
-export interface SuperReadMarks { since: number; read: ReadMark[]; replies?: number[]; seenAt?: number }
+export interface SuperReadMarks {
+  since: number; read: ReadMark[]; replies?: number[]; seenAt?: number;
+  /** The member's newest owner-turn reply, its last line (`last-line.ts`), for the Team list row
+   *  (plan ekip-penceresi-v2 C8). Local only, like the rest of the file. */
+  lastLine?: { text: string; at: number };
+}
 export interface ReadPatch { read?: ReadMark[]; seen?: true }
 /** Replies a member's marks remember. */
 export const MAX_REPLIES = 20;
@@ -58,7 +64,18 @@ export function sanitizeReadMarks(raw: unknown): SuperReadMarks | null {
     if (replies.length) out.replies = replies;
   }
   if (okTime(o.seenAt)) out.seenAt = o.seenAt;
+  const line = cleanLastLine(o.lastLine);
+  if (line) out.lastLine = line;
   return out;
+}
+
+/** A stored last line, or null: a one-line string of at most LAST_LINE_MAX and a finite time. */
+function cleanLastLine(raw: unknown): SuperReadMarks['lastLine'] | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.text !== 'string' || !okTime(o.at)) return null;
+  const text = clipLine(o.text);
+  return text ? { text, at: o.at } : null;
 }
 
 /** Finite, non-negative, sorted, the newest MAX_REPLIES; anything else dropped. */
@@ -92,8 +109,12 @@ export function mergeReadMarks(marks: SuperReadMarks, patch: ReadPatch): SuperRe
 }
 
 /** A member's reply fields, carried through a merge or a cap untouched. */
-function extras(m: SuperReadMarks): Pick<SuperReadMarks, 'replies' | 'seenAt'> {
-  return { ...(m.replies ? { replies: m.replies } : {}), ...(m.seenAt !== undefined ? { seenAt: m.seenAt } : {}) };
+function extras(m: SuperReadMarks): Pick<SuperReadMarks, 'replies' | 'seenAt' | 'lastLine'> {
+  return {
+    ...(m.replies ? { replies: m.replies } : {}),
+    ...(m.seenAt !== undefined ? { seenAt: m.seenAt } : {}),
+    ...(m.lastLine ? { lastLine: m.lastLine } : {}),
+  };
 }
 
 /** A request body as a patch, or null when it is not one. */
@@ -191,15 +212,19 @@ export function clearReadMarks(contextRoot: string, id: SuperId = 'main'): Promi
 
 /**
  * A member Super's turn for the owner ended at `at` (plan r4 D7). `seen`: he was looking at that
- * member's stage as it arrived, so it never counts (`seenAt` is raised with it). Never for main.
+ * member's stage as it arrived, so it never counts (`seenAt` is raised with it). `line`: the
+ * reply's last line (C8), kept as the Team list row's line; a turn with no text keeps the older
+ * one. Never for main.
  */
-export function noteReply(contextRoot: string, id: SuperId, at: number, seen: boolean): Promise<SuperReadMarks | null> {
+export function noteReply(contextRoot: string, id: SuperId, at: number, seen: boolean, line?: string | null): Promise<SuperReadMarks | null> {
   if (id === 'main') return Promise.resolve(null);
   const path = marksPath(contextRoot, id);
   return serial(path, async () => {
     const cur = (await loadFile(path)) ?? { since: at, read: [] };
     const next: SuperReadMarks = { ...cur, replies: cleanReplies([...(cur.replies ?? []), at]) };
     if (seen) next.seenAt = Math.max(cur.seenAt ?? 0, at);
+    const text = line ? clipLine(line) : null;
+    if (text && (!cur.lastLine || cur.lastLine.at <= at)) next.lastLine = { text, at };
     await saveFile(path, next);
     return next;
   });

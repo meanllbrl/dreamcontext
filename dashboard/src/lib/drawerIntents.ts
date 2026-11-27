@@ -44,7 +44,7 @@ export type DrawerIntent =
   | { kind: 'close-chat'; id: string }
   /** An AI Team member's stage (plan-r10 1, 1c): its Super, its ONE conversation, in this project.
    *  `task` (a task slug): the stage opens with that task's strip on top. */
-  | { kind: 'member'; slug: string; title: string; task?: string }
+  | { kind: 'member'; slug: string; title: string; task?: string; from?: 'team-list' }
   /** A page of this project (Project Relations, and every page a window move lands: the project
    *  rail, ← →, ⌘K across projects), with the item to open; `'chat'`: its chat surface, expanded
    *  as it stands (navigation B, C5). */
@@ -56,12 +56,14 @@ const TASK_SLUG = /^[a-z0-9][a-z0-9-]{0,251}$/;
 const MEMBER_SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
 /** The member intent, checked: a bad slug is no intent, a bad task is dropped (the stage still opens). */
-export function memberIntent(slug: unknown, title: unknown, task?: unknown): Extract<DrawerIntent, { kind: 'member' }> | null {
+export function memberIntent(slug: unknown, title: unknown, task?: unknown, from?: unknown): Extract<DrawerIntent, { kind: 'member' }> | null {
   if (typeof slug !== 'string' || !MEMBER_SLUG.test(slug)) return null;
   const name = typeof title === 'string' && title.trim() ? title.trim() : slug;
+  // The Team list's own press (plan ekip-penceresi-v2, C2): the list stays open around it.
+  const tag = from === 'team-list' ? { from: 'team-list' as const } : {};
   return typeof task === 'string' && TASK_SLUG.test(task)
-    ? { kind: 'member', slug, title: name, task }
-    : { kind: 'member', slug, title: name };
+    ? { kind: 'member', slug, title: name, task, ...tag }
+    : { kind: 'member', slug, title: name, ...tag };
 }
 
 export interface PendingDrawerIntent {

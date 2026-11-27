@@ -33,6 +33,39 @@ export class VaultError extends Error {
 /** Mirrors `ASSISTANT_VAULT` (src/lib/assistant/home.ts) — kept literal here so this
  *  low-level module imports nothing from the assistant. The resolver-contract test pins both. */
 export const RESERVED_ASSISTANT_NAME = '__assistant__';
+/** Mirrors `GLOBAL_TEAM_VAULT` (src/lib/global-team/home.ts): the Global team's home, where a
+ *  global member talks without a project (plan ekip-penceresi-v2 C5). */
+export const RESERVED_GLOBAL_TEAM_NAME = '__global__';
+
+/**
+ * THE ONE RESERVED-VAULT TABLE: every hidden machine vault, by its reserved name → its project root.
+ * None is ever in `vaults.json`: `addVault` refuses each NAME and each PATH (realpath compare, so a
+ * symlink or another name cannot register it), and `resolveVaultContextRoot` refuses both as a
+ * `--vault` argument. Who may reach each one is the server's (`resolveRequestVault`, the chat
+ * upgrade), never this module's.
+ */
+export const RESERVED_VAULTS: Readonly<Record<string, (home: string) => string>> = {
+  [RESERVED_ASSISTANT_NAME]: (home) => join(home, '.dreamcontext', 'assistant'),
+  [RESERVED_GLOBAL_TEAM_NAME]: (home) => join(home, '.dreamcontext', 'global-team'),
+};
+
+export function isReservedVaultName(name: unknown): boolean {
+  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(RESERVED_VAULTS, name);
+}
+
+/** The reserved name whose home `path` is (or sits inside), else null. Resolved and real paths. */
+export function reservedVaultAtPath(path: string, home: string = homedir()): string | null {
+  const resolved = resolve(path);
+  const realOf = (x: string): string | null => { try { return existsSync(x) ? realPath(x) : null; } catch { return null; } };
+  const real = realOf(resolved);
+  for (const [name, rootOf] of Object.entries(RESERVED_VAULTS)) {
+    const root = rootOf(home);
+    if (resolved === root || resolved.startsWith(`${root}/`)) return name;
+    const rootReal = realOf(root);
+    if (real && rootReal && (real === rootReal || real.startsWith(`${rootReal}/`))) return name;
+  }
+  return null;
+}
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
 
@@ -109,10 +142,18 @@ export function vaultAtPath(dirPath: string, vaults: readonly Vault[] = listVaul
 export function addVault(name: string, dirPath: string, home?: string): Vault {
   const resolved = resolve(dirPath);
 
-  // The Assistant's hidden vault is reached by this one reserved name and must never be
-  // registered — registering it would put it in the Launcher, ⌘P, peers and federation.
+  // A hidden vault (the Assistant's, the Global team's) is reached by its one reserved name and
+  // must never be registered — registering it would put it in the Launcher, ⌘P, peers and
+  // federation. Its PATH is refused too, so it cannot come in under another name.
   if (name === RESERVED_ASSISTANT_NAME) {
     throw new VaultError(`"${name}" is reserved for the dreamcontext Assistant.`);
+  }
+  if (isReservedVaultName(name)) {
+    throw new VaultError(`"${name}" is reserved for dreamcontext.`);
+  }
+  const reservedAt = reservedVaultAtPath(resolved, home ?? homedir());
+  if (reservedAt) {
+    throw new VaultError(`${resolved} is dreamcontext's own hidden folder (${reservedAt}), not a project.`);
   }
 
   // Validate existence
@@ -198,6 +239,9 @@ export function resolveVaultContextRoot(arg: string, home: string = homedir(), o
   if (arg === RESERVED_ASSISTANT_NAME) {
     throw new VaultError(`"${arg}" is the dreamcontext Assistant, not a project vault.`);
   }
+  if (isReservedVaultName(arg)) {
+    throw new VaultError(`"${arg}" is dreamcontext's own hidden vault, not a project vault.`);
+  }
   const vaults = listVaults(home);
 
   // Try registered-name match first
@@ -209,6 +253,9 @@ export function resolveVaultContextRoot(arg: string, home: string = homedir(), o
   if (!opts.ownAssistant && (resolved === hidden || resolved.startsWith(`${hidden}/`)
     || (existsSync(resolved) && existsSync(hidden) && realPath(resolved) === realPath(hidden)))) {
     throw new VaultError(`"${arg}" is the dreamcontext Assistant, not a project vault.`);
+  }
+  if (reservedVaultAtPath(resolved, home) === RESERVED_GLOBAL_TEAM_NAME) {
+    throw new VaultError(`"${arg}" is dreamcontext's own hidden vault, not a project vault.`);
   }
 
   // Require the directory to exist

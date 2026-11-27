@@ -57,8 +57,7 @@ import { pageFitKey, pageFitOf, pageFitsVersion, subscribePageFits } from '../..
 import { MemberAgendaTasks, MemberApprovalBand, MemberRefusalLine, MemberStageHead, type MemberStageInfo } from './MemberStage';
 import { memberPanelSlots } from './MemberPanel';
 import { memberKey, useHoldsPanel } from './memberDrafts';
-import { useMemberTab } from './memberTabs';
-import { requestManageMembers } from '../../../lib/openAgents';
+import { setMemberPanelOpen, setMemberTab, useMemberPanelChoice, useMemberTab } from './memberTabs';
 import type { MemberCardRef } from '../../../lib/superTypes';
 import { TaskStrip } from './TaskStrip';
 import { planPage, type PagePanel } from './superPage';
@@ -528,6 +527,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // A member's page (plan uye-ekrani-jakob): its tabs remembered by its slug (an off member has no
   // session), the panel held while he types a rating note, its own cards never a kept presentation.
   const memberDraftKey = member ? memberKey(props.vault, member.slug) : '';
+  // A member's panel is Telegram's info column (plan ekip-penceresi-v2, Decision 5): his choice per Mac.
+  const memberPanelChoice = useMemberPanelChoice();
   const panelHeld = useHoldsPanel(member ? memberDraftKey : null);
   const isMemberCard = (id: string) => state.containers.find((k) => k.id === id)?.kind === 'member';
   const ptabs = usePageTabs({
@@ -624,8 +625,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
     if (activeTabKey !== null) leaveBrowser();
   }, [activeTabKey, leaveBrowser]);
   const plan: StagePlan & { page?: PagePanel } = useMemo(
-    () => props.page ? planPage(items, view, size, { side: pageSide, tabs: ptabs.plan, panelWant, browser: browserSelected }) : planStage(items, view, size, { dragging: pinned, terminals: props.terminals.length, agendaPill, selected, stripStart, railStart, asking: ownerAsk, layoutChoices: layoutChoices.length, groupExit: !!shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, recent: topped, leanRight: props.leanRight, miniRail: props.miniRail, folded: !sheetOpen }),
-    [props.page, ptabs.plan, pageSide, panelWant, browserSelected, items, view, size, pinned, props.terminals.length, agendaPill, selected, stripStart, railStart, ownerAsk, layoutChoices.length, shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, topped, props.leanRight, props.miniRail, sheetOpen],
+    () => props.page ? planPage(items, view, size, { side: pageSide, tabs: ptabs.plan, panelWant, browser: browserSelected, ...(member ? { memberPanel: memberPanelChoice } : {}) }) : planStage(items, view, size, { dragging: pinned, terminals: props.terminals.length, agendaPill, selected, stripStart, railStart, asking: ownerAsk, layoutChoices: layoutChoices.length, groupExit: !!shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, recent: topped, leanRight: props.leanRight, miniRail: props.miniRail, folded: !sheetOpen }),
+    [props.page, ptabs.plan, pageSide, panelWant, browserSelected, member ? 1 : 0, memberPanelChoice, items, view, size, pinned, props.terminals.length, agendaPill, selected, stripStart, railStart, ownerAsk, layoutChoices.length, shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, topped, props.leanRight, props.miniRail, sheetOpen],
   );
   cuesPlanRef.current = plan;
   // A narrow stage's tabs (owner 2026-11-17, round 2): a message he sends while a card's tab is
@@ -1441,6 +1442,13 @@ export function SuperSurface(props: SuperSurfaceProps) {
     setPageSide('panel');
   };
   const memberPage = !!props.page && !!member;
+  /** A press on the member's name, or the ⋯'s Profile: the panel opens on Profile (C4). */
+  const openMemberProfile = () => {
+    if (!member) return;
+    setMemberTab(memberDraftKey, 'profile');
+    setMemberPanelOpen(true);
+    if (plan.page?.switch) setPageSide('panel');
+  };
   const memberTabNow = useMemberTab(memberDraftKey);
   // What his Waiting on you lists (Overview only): a dot on Overview from any other tab.
   const memberWaiting = memberPage ? state.queue.filter((q) => q.state !== 'done' && needsOwner(q)).length + taskRows.length + agendaApprovals.length : 0;
@@ -1810,8 +1818,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
             <SuperCentreHead
               chat={plan.chat}
               telegramMember={memberTelegram}
-              who={member ? <MemberStageHead info={member} /> : undefined}
-              onProfile={member ? () => requestManageMembers({ slug: member.slug }) : undefined}
+              who={member ? <MemberStageHead info={member} onName={props.page ? openMemberProfile : undefined} /> : undefined}
+              onProfile={member ? openMemberProfile : undefined}
               agenda={(
                 <>
                   {!agendaOnStage && !props.page && <AgendaButton state={state} look={jobLook} onOpen={openAgenda} />}
@@ -1831,6 +1839,16 @@ export function SuperSurface(props: SuperSurfaceProps) {
                   {/* A narrow stage ignores the bar: its sheet folds to the tabs instead, giving the chat its height. */}
                   {plan.chat === 'mini' && view.mode === 'present' && view.chat !== 'bar' && !plan.narrow && (
                     <button type="button" className="super-chat-fold" data-testid="super-chat-fold" aria-pressed={false} onClick={toggleBar}>{t('super.chat.toBar')}</button>
+                  )}
+                  {/* A member's page: the info column's button (Telegram's), open and closed per Mac. */}
+                  {memberPage && plan.page && !plan.page.switch && (
+                    <button type="button" className="super-member-info" data-testid="super-member-info" aria-pressed={plan.page.rect.width > 0}
+                      aria-label={t('superStage.member.panel.toggle')} title={t('superStage.member.panel.toggle')}
+                      onClick={() => setMemberPanelOpen(!(plan.page && plan.page.rect.width > 0))}>
+                      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
+                        <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" /><path d="M10 3v10" />
+                      </svg>
+                    </button>
                   )}
                 </>
               )}

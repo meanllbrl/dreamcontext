@@ -181,7 +181,7 @@ describe('New agent on a board presets that board as home', () => {
     // into the new-member draft and on to create.
     const modal = code(read('dashboard/src/components/aiteam/ManageMembersModal.tsx'));
     expect(modal).toMatch(/newSeed\(focus\.global === true, focus\.whiteboard\)/);
-    expect(modal).toMatch(/whiteboard=\{view\.whiteboard \?\? focus\.whiteboard\}/);
+    expect(modal).toMatch(/whiteboard=\{slot\.whiteboard \?\? focus\.whiteboard\}/);
     const model = code(read('dashboard/src/components/aiteam/teamWindowModel.ts'));
     expect(model).toMatch(/\.\.\.\(detail\.whiteboard \? \{ whiteboard: detail\.whiteboard \} : \{\}\)/);
     const newPage = code(read('dashboard/src/components/aiteam/NewMemberPage.tsx'));

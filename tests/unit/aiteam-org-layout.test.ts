@@ -106,9 +106,9 @@ describe('the Org chart in the page', () => {
     // member opens its stage.
     const modal = src('dashboard/src/components/aiteam/ManageMembersModal.tsx');
     expect(modal).toContain('<OrgView');
-    expect(modal).toContain('onTalk={openChat}');
-    // The Team window's list foot opens it (plan ai-team-alt-ekranlar, Decision 14).
-    expect(modal).toContain("onOrg={() => go({ kind: 'org' })}");
+    // Ekip penceresi v2 (C2): a member press in the chart lands on its stage; the list's ⋯ menu opens it.
+    expect(modal).toContain("onTalk={(slug) => { void go({ kind: 'stage', slug }); }}");
+    expect(modal).toContain("onOrg={() => { void go({ kind: 'org' }); }}");
   });
   it('the side panel has a Team tab; a card click selects, a double-click talks', () => {
     expect(src('dashboard/src/components/aiteam/TeamPanel.tsx')).toContain("tab === 'team' && team");

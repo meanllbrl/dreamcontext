@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { execFileSync } from 'node:child_process';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { globalTeamProjectRoot } from '../../lib/global-team/home.js';
 import { existsSync } from 'node:fs';
 import chalk from 'chalk';
 import { confirm } from '@inquirer/prompts';
@@ -253,8 +254,15 @@ async function maybeUpdateApp(opts?: UpgradeOpts): Promise<void> {
  *  - non-interactive without `--yes` → print a hint and refresh nothing
  *    (never spawn updates unattended in a script/CI/test run).
  */
+/** The Global team's home rides with the projects (plan ekip-penceresi-v2 C5 G4): its hooks are
+ *  what makes it ready, so a release that adds a gate refreshes it too. Never listed elsewhere. */
+function withGlobalTeamHome(vaults: Vault[]): Vault[] {
+  const root = globalTeamProjectRoot();
+  return existsSync(join(root, '_dream_context')) ? [...vaults, { name: 'Global team', path: root }] : vaults;
+}
+
 async function maybeUpdateAllProjects(opts?: UpgradeOpts): Promise<void> {
-  const vaults = (opts?.vaultLister ?? (() => listVaults()))();
+  const vaults = (opts?.vaultLister ?? (() => withGlobalTeamHome(listVaults())))();
   if (vaults.length === 0) return;
 
   const auto = opts?.yes === true;

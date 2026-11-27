@@ -113,8 +113,11 @@ import { useMemberHeldSessions, useMemberSummaries } from './super/useMemberSumm
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
-import { MemberCardBody, memberEditRequest } from './super/MemberCardBody';
-import { requestManageMembers } from '../../lib/openAgents';
+import { MemberCardBody, memberEditTarget, type MemberEdit } from './super/MemberCardBody';
+import { useMemberEdit } from '../aiteam/member/MemberEditProvider';
+import { useTeamListInset } from '../aiteam/teamListInset';
+import { MemberProfile, MemberRoutines } from '../aiteam/member/MemberProfile';
+import { GLOBAL_TEAM_VAULT, requestOpenAgents } from '../../lib/openAgents';
 import { memberDrafts, memberKey } from './super/memberDrafts';
 import type { MemberCardVariant } from './super/MemberStage';
 import { AgentAvatar } from '../agents/AgentAvatar';
@@ -585,11 +588,14 @@ function threadEscSid(): string | null {
 /** The surface's own entrances (AgentTerminal.css): the dock zoom, and the new shell's page-in. */
 const ENTRANCES = new Set(['agent-surface-zoom-in', 'agent-surface-page-in']);
 
-export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
+export function AgentSurface({ stageBesideDrawer = false, arrival = null, memberOnly = null }: {
   /** New shell: the drawer click this project lands on, known from its first render. */
   arrival?: PendingDrawerIntent | null;
   /** The new shell's chat drawer stands beside this surface: the Super stage leans right. */
   stageBesideDrawer?: boolean;
+  /** The Global team window (plan ekip-penceresi-v2, C6): members only. No main Super, no plain
+   *  panes; every fall back to them asks the window to land on a member instead (Decision 8). */
+  memberOnly?: { onNoMember(): void } | null;
 } = {}) {
   // Which project this surface belongs to. Every session it spawns, every file it uploads and
   // the checklist bridge it registers are bound to THIS vault — one window holds several live
@@ -4448,6 +4454,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const memberSpawnRef = useRef<(slug: string) => { model: string; effort: string }>(() => memberSuperSpawn(null));
   const memberRoster = useAgents();
   memberSpawnRef.current = (slug) => memberSuperSpawn(findAgent(memberRoster.data, slug));
+  // The instance's member edit gate (plan ekip-penceresi-v2, Decision 4): every change of the
+  // stage's member passes it, so a switch that would replace a form with unsaved text asks first.
+  const memberEdit = useMemberEdit();
+  const memberEditRef = useRef(memberEdit);
+  memberEditRef.current = memberEdit;
+  // The Team list docked at the chat area's left (plan ekip-penceresi-v2, C2): the surface starts
+  // after it, so the stage measures `content - inset` and never lays out under the list.
+  const teamInset = useTeamListInset(vault ?? '');
   // Each session's own chat card offers the sizes the server computed for it (K4): the record
   // lives here, the card lives in the session's pane, so the items are published by session id.
   // Every super's record counts (main's children ask too); a session whose items closed is
@@ -6410,6 +6424,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // chat is ensured with that id. A refusal (its approval card, off, gone) is said on the stage.
   const openMemberSeq = useRef(0);
   const openMemberStage = async (slug: string, task?: string) => {
+    // The one stage-member funnel (Decision 4): a switch that replaces another member's open form
+    // asks first; Keep editing leaves the stage where it is. Only then is anything awaited.
+    const edit = memberEditRef.current;
+    const form = edit?.current();
+    if (edit && form && form.target.slug !== slug && !(await edit.guardMember(slug))) return;
     const sid = memberSuperId(slug);
     const seq = ++openMemberSeq.current;
     setActiveSuperId(sid);
@@ -7376,13 +7395,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   useEffect(() => { setFirstReadStarted(false); }, [vault]);
   useEffect(() => {
     setFirstReadPending(false); setFirstReadRefused(null);
-    if (!vault || isMobile || !canSpawn) return undefined;
+    // The Global team's window has no main Super, so no first read to offer (C6).
+    if (!vault || isMobile || !canSpawn || memberOnly !== null) return undefined;
     let live = true;
     scopedApi.ownerGet<{ pending?: boolean }>('/super/first-read')
       .then((r) => { if (live) setFirstReadPending(r?.pending === true); })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [vault, isMobile, canSpawn, scopedApi]);
+  }, [vault, isMobile, canSpawn, scopedApi, memberOnly]);
   const firstReadLive = useMemo(() => Object.values(mainSuperState?.children ?? {}).some((c) =>
     c.firstRead === true && c.endedAt === undefined && (c.row === 'working' || c.row === 'asking' || c.row === 'waiting')),
   [mainSuperState?.children]);
@@ -7542,7 +7562,37 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     leftMemberRef.current = stageMember ? memberKey(vault ?? '', stageMember) : null;
     if (prev && prev !== leftMemberRef.current) memberDrafts.leave(prev);
   }, [stageMember, vault]);
+  // The edit gate knows which member is on screen: a form is "on screen" only while its stage is.
+  const stageShownMember = superView === 'super' && expanded ? stageMember : null;
+  useEffect(() => { memberEdit?.setStage(stageShownMember); }, [memberEdit, stageShownMember]);
+  const memberPlace: 'project' | 'global' = vault === GLOBAL_TEAM_VAULT ? 'global' : 'project';
+  /** A panel Edit (Instructions, its own routine, + New routine) starts in place, through the gate. */
+  const startMemberEdit = (edit: MemberEdit) => { if (memberEdit) void memberEdit.start(memberEditTarget(edit)); };
+  // With the Team list beside the chat, the list lands on the next member (plan ekip-penceresi-v2,
+  // C2); only without it does a deleted member's stage give way to the main Super.
+  const leaveDeletedMember = () => { if (teamInset > 0) return; setActiveSuperId(MAIN_SUPER); setSuperView('super'); };
+  // Members only (the Global team window): the surface stays on the stage, and wherever it would
+  // fall back to the main Super (a deleted member, a collapse, a link) the window lands it on a
+  // member instead. The main Super never draws there (the server refuses it in the home anyway).
+  const noMemberRef = useRef(memberOnly?.onNoMember);
+  noMemberRef.current = memberOnly?.onNoMember;
+  const onlyMembers = memberOnly !== null;
+  useEffect(() => {
+    if (!onlyMembers) return;
+    if (superView !== 'super') setSuperView('super');
+    if (activeSuperId === MAIN_SUPER) noMemberRef.current?.();
+    else if (!expanded) setExpanded(true);
+  }, [onlyMembers, superView, activeSuperId, expanded]);
   const stageMemberInfo = stageMember ? {
+    place: memberPlace,
+    profile: memberEdit ? (
+      <MemberProfile key={stageMember} slug={stageMember} place={memberPlace}
+        notes={<MemberCardBody slug={stageMember} cardRef="scorecard" variant="notes" vault={vault ?? ''} onEdit={startMemberEdit}
+          enabled={stageSummary?.enabled !== false} working={false} onDeleted={leaveDeletedMember} />}
+        onSelect={(slug) => requestOpenAgents({ slug })}
+        onDeleted={leaveDeletedMember} />
+    ) : undefined,
+    routines: memberEdit && memberPlace === 'project' ? <MemberRoutines key={stageMember} slug={stageMember} /> : undefined,
     slug: stageMember,
     vault: vault ?? '',
     task: memberTask,
@@ -7558,13 +7608,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     // Its own stage cards' bodies (plan r4 K2): chat UI too, so handed in from here.
     card: (ref: MemberCardRef, variant: MemberCardVariant, opts?: { onOpen?: (ref: MemberCardRef) => void }) => (
       <MemberCardBody slug={stageMember} cardRef={ref} variant={variant} vault={vault ?? ''}
-        onOpen={opts?.onOpen} onEdit={(edit) => requestManageMembers(memberEditRequest(edit))}
+        onOpen={opts?.onOpen} onEdit={startMemberEdit}
         unapproved={!!stageSummary?.approval || (memberRefusal?.slug === stageMember && memberRefusal.refusal === 'unapproved')}
         enabled={stageSummary?.enabled !== false}
         working={(stageSummary?.ownerWorking ?? 0) > 0 || !!stageSummary?.superOnly || (stageSummary?.pending ?? 0) > 0}
         phone={isMacPhoneSurface()}
         onNewRoutine={(title: string) => newRoutineChip(stageMember, title)}
-        onDeleted={() => { setActiveSuperId(MAIN_SUPER); setSuperView('super'); }} />
+        onDeleted={leaveDeletedMember} />
     ),
   } : undefined;
   let body: React.ReactNode;
@@ -7900,7 +7950,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
            and that cap cannot be computed without N. Read by BOTH the pane row and the tab
            strip above it, which is why it lives on their common ancestor: one number, so
            the two can never disagree and drift a divider off its pane edge. */
-        style={{ '--pane-count': shownPanes.length } as CSSProperties}
+        data-team-list={teamInset > 0 ? 'true' : undefined}
+        data-member-only={onlyMembers ? (activeSuperId === MAIN_SUPER ? 'empty' : 'member') : undefined}
+        style={{ '--pane-count': shownPanes.length, ...(teamInset > 0 ? { '--team-list-inset': `${teamInset}px` } : {}) } as CSSProperties}
       >
         {/* Overlay chrome — ONE row: collapse, the session TABS themselves (one group per
             pane; the header IS the tab strip, so there's no separate title row and no

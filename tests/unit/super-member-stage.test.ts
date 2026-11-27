@@ -216,9 +216,9 @@ describe("the stage's head is the member's (AC2)", () => {
   const parts = src('dashboard/src/components/sleepy/super/MemberStage.tsx');
   it('the surface names its super; a member passes its own head; main\'s head is unchanged', () => {
     expect(stage).toMatch(/data-super-id=\{member \? `m:\$\{member\.slug\}` : 'main'\}/);
-    expect(stage).toMatch(/who=\{member \? <MemberStageHead info=\{member\} \/> : undefined\}/);
-    // Profile is a row of the member's ⋯ (plan uye-ekrani-jakob D11), never a head button.
-    expect(stage).toMatch(/onProfile=\{member \? \(\) => requestManageMembers\(\{ slug: member\.slug \}\) : undefined\}/);
+    expect(stage).toContain('who={member ? <MemberStageHead info={member} onName={props.page ? openMemberProfile : undefined} /> : undefined}');
+    // Profile is a row of the member's ⋯ and a press on its name: the panel opens on Profile (plan ekip-penceresi-v2, C4).
+    expect(stage).toContain('onProfile={member ? openMemberProfile : undefined}');
     expect(stage).toMatch(/\{who \?\? \(\s*<>\s*<BrandMark size=\{28\} \/>/);
   });
   it('name and photo in the chat head; model and the Claude-only note in the panel head; a global member: its project first and the Global chip, no switcher', () => {

@@ -136,6 +136,13 @@ export const HOOK_SPECS: readonly HookSpec[] = [
   { event: 'SessionStart', name: 'ensure-dashboard', command: ENSURE_DASHBOARD_HOOK, timeout: 10, matcher: 'startup|resume' },
 ];
 
+/** Every PreToolUse gate the table installs, as the `{ matcher, command }` pairs a settings file
+ *  carries: a filter over {@link HOOK_SPECS}, never a second table. The Global team's home is ready
+ *  only while it carries all of them (`lib/global-team/home.ts` `globalHomeReady`). */
+export const PRE_TOOL_USE_ENTRIES: ReadonlyArray<{ matcher: string; command: string }> = HOOK_SPECS
+  .filter((s) => s.event === 'PreToolUse')
+  .map((s) => ({ matcher: s.matcher ?? '', command: s.command }));
+
 // ─── Catalog Types ──────────────────────────────────────────────────────────
 
 // ─── Platform Helpers ───────────────────────────────────────────────────────

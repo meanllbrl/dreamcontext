@@ -5615,6 +5615,28 @@ export function ownerSuperId(req: IncomingMessage, res: ServerResponse, contextR
 }
 
 /**
+ * G5 (plan ekip-penceresi-v2 C5): a GLOBAL member turned off stops its member Super in EVERY root
+ * that holds a record for it: each registered project and the Global team's home. Off in one
+ * project = off everywhere, as the manifest already says. Never throws; each root is its own try.
+ */
+export async function stopGlobalMemberEverywhere(slug: string, home?: string): Promise<string[]> {
+  const { listVaults } = await import('../../lib/vaults.js');
+  const { globalTeamContextRoot } = await import('../../lib/global-team/home.js');
+  const { listMemberSupers } = await import('../../lib/super/store.js');
+  const roots = new Set<string>([...listVaults(home).map((v) => join(v.path, '_dream_context')), globalTeamContextRoot(home)]);
+  const stopped: string[] = [];
+  for (const root of roots) {
+    try {
+      if (!existsSync(root)) continue;
+      if (!(await listMemberSupers(root)).includes(slug)) continue;
+      await stopMemberSuper(root, slug);
+      stopped.push(root);
+    } catch (err) { console.warn(`[super] ${slug}: its Super in ${root} did not stop: ${(err as Error).message}`); }
+  }
+  return stopped;
+}
+
+/**
  * A member's Super off (the owner's switch, or `POST /api/agents/:slug/enabled` false): its record
  * says so; main hears ONCE per open request that it waits, undelivered (its card then reads failed:
  * turned off); its live chat AND its live children stop; its in-memory keys die, but its index

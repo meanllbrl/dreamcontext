@@ -333,6 +333,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/super/agenda-days': deny(SUPER),
   'POST /api/super/open': deny(SUPER),
   'POST /api/super/member': deny(SUPER),
+  // The Global team's home is prepared from the Mac's side menu only (plan ekip-penceresi-v2 C5 G4).
+  'POST /api/global-team/open': deny(SUPER),
   // The bar's in-place answer can write a grant and the owner's words into a member's Super, so it
   // takes the shell's owner key, which the phone never holds; the phone answers through its own
   // phone-questions route (question and permission only, never a grant).

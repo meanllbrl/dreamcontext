@@ -6,6 +6,7 @@ import { globalAgentHome, isGlobalAgentHere } from '../lib/agents/scope.js';
 import { automationPath, getAutomation, removeAutomation, resolveAutomationPhoto } from '../lib/automations/store.js';
 import { listRegisteredProjects, revokeApproval } from '../lib/automations/registry.js';
 import { listVaults } from '../lib/vaults.js';
+import { globalTeamProjectRoot } from '../lib/global-team/home.js';
 import { readSuperState, superAgendaDaysDir, superIdOfMember, superReadMarksPath, superRecordPath } from '../lib/super/store.js';
 import { activityOf, getChat } from '../lib/assistant/chat-registry.js';
 import { agentActivity } from './automation-job.js';
@@ -41,6 +42,8 @@ function projectsOf(contextRoot: string, slug: string, global: boolean, home?: s
   const candidates = [
     ...listVaults(home).map((v) => ({ name: v.name, path: v.path })),
     ...listRegisteredProjects(home).map((p) => ({ name: basename(p), path: p })),
+    // The Global team's home holds its general chat (plan ekip-penceresi-v2 C5 G5).
+    { name: 'Global team', path: globalTeamProjectRoot(home) },
   ];
   for (const v of candidates) {
     const root = resolve(join(v.path, '_dream_context'));
@@ -52,11 +55,14 @@ function projectsOf(contextRoot: string, slug: string, global: boolean, home?: s
   return [...out.values()];
 }
 
+/** At work: on a turn, asking, or gone quiet mid-turn. NOT `starting`: that is a chat opened with
+ *  no message yet (a message flips it to `working` at once), and since the Team window opens the
+ *  member's chat to reach its Profile, counting it refused every Delete for its first 30 s. */
 const runs = (sid: string): boolean => {
   const e = getChat(sid);
   if (!e) return false;
   const a = activityOf(e);
-  return a === 'working' || a === 'starting' || a === 'asking' || a === 'stale';
+  return a === 'working' || a === 'asking' || a === 'stale';
 };
 
 /** Is the member at work in this project: its session on a turn, a child running, main's ask open? */

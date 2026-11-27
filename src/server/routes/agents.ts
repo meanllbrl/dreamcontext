@@ -43,6 +43,7 @@ import {
   type AgentPlacementPatch,
 } from '../../lib/agents/types.js';
 import { isSafeAutomationSlug, readManifestFrontmatter } from '../../lib/agents/slot.js';
+import { reservedVaultAtPath } from '../../lib/vaults.js';
 import { cadenceLabel, getRunTarget, listAutomations, parsePattern, resolveMemberPhoto, runChildAlive } from '../../lib/automations/store.js';
 import { readThread } from '../../lib/automations/threads.js';
 import { listInboxRows, type InboxRow } from '../../lib/owner-inbox.js';
@@ -454,6 +455,8 @@ export async function handleAgentsCreate(
     }
     refuseGlobalName(slug);
     const projectRoot = dirname(contextRoot);
+    // The Global team's hidden home (plan ekip-penceresi-v2, C5) holds global members only.
+    if (body.scope !== 'global' && reservedVaultAtPath(projectRoot)) throw new AutomationError('Only a global member can be made in the Global team.');
     registerProject(projectRoot);
     const input = {
       slug,
@@ -692,6 +695,11 @@ export async function handleAgentsSetEnabled(
       if ((await listMemberSupers(contextRoot)).includes(params.slug)) {
         const { stopMemberSuper } = await import('./super.js');
         await stopMemberSuper(contextRoot, params.slug).catch((err: unknown) => console.warn(`[super] ${params.slug}: its Super did not stop: ${(err as Error).message}`));
+      }
+      // A global member: off here is off everywhere, its general chat in the Global team too (G5).
+      if (isGlobalHere(contextRoot, params.slug)) {
+        const { stopGlobalMemberEverywhere } = await import('./super.js');
+        await stopGlobalMemberEverywhere(params.slug);
       }
     }
     sendSummary(res, contextRoot, params.slug);
