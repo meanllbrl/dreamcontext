@@ -219,6 +219,71 @@ export function placeCard(spot: { x: number; y: number }, size: { width: number;
 export interface StripRect { top: number; bottom: number; left: number; right: number }
 
 /**
+ * A card stays where it was asked (owner 27 Nov: "ekranda hep açık şekilde beni takip ediyor
+ * benim görüşümde değilse benim görüşüme zorla girmesin olduğu yerde beni beklesin"): its place
+ * is chosen ONCE, when it opens with its spot in view (today's {@link placeCard}), kept as an
+ * offset from the spot, and from then on moves only with the board. Out of view, it is an edge
+ * pointer ({@link edgePointer}) that takes him there.
+ */
+export interface CardOffset { dx: number; dy: number }
+
+export function cardOffset(spot: { x: number; y: number }, size: { width: number; height: number }, vp: StripRect, inset = 12): CardOffset {
+  const p = placeCard(spot, size, { width: vp.right, height: vp.bottom, top: vp.top, left: vp.left }, inset);
+  return { dx: p.left - spot.x, dy: p.top - spot.y };
+}
+
+/** Is a point inside the visible part of the canvas? */
+export const pointInView = (p: { x: number; y: number }, vp: StripRect): boolean => p.x >= vp.left && p.x <= vp.right && p.y >= vp.top && p.y <= vp.bottom;
+
+/** Does a box show any part inside the visible part of the canvas? */
+export const boxInView = (b: StripRect, vp: StripRect): boolean => b.left < vp.right && b.right > vp.left && b.top < vp.bottom && b.bottom > vp.top;
+
+/**
+ * An edge pointer for something out of view: on the view's edge, on the line from the view's
+ * centre to it, kept inside by `inset`. `angle` (degrees, 0 = right, 90 = down) points to it.
+ */
+export function edgePointer(p: { x: number; y: number }, vp: StripRect, size: { width: number; height: number }, inset = 8): { left: number; top: number; angle: number } {
+  const cx = (vp.left + vp.right) / 2;
+  const cy = (vp.top + vp.bottom) / 2;
+  const dx = p.x - cx;
+  const dy = p.y - cy;
+  const hw = Math.max(0, (vp.right - vp.left) / 2 - inset);
+  const hh = Math.max(0, (vp.bottom - vp.top) / 2 - inset);
+  const s = Math.min(dx === 0 ? Infinity : hw / Math.abs(dx), dy === 0 ? Infinity : hh / Math.abs(dy));
+  const k = Number.isFinite(s) ? Math.min(1, s) : 0;
+  const x = cx + dx * k;
+  const y = cy + dy * k;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
+  return {
+    left: Math.round(clamp(x - size.width / 2, vp.left + inset, vp.right - inset - size.width)),
+    top: Math.round(clamp(y - size.height / 2, vp.top + inset, vp.bottom - inset - size.height)),
+    angle: Math.round((Math.atan2(dy, dx) * 180) / Math.PI),
+  };
+}
+
+/** Edge pointers never cover each other: one that meets an earlier one moves along its edge. */
+export function spreadPointers<T extends { id: string; left: number; top: number }>(ptrs: readonly T[], size: { width: number; height: number }, vp: StripRect, gap = 6): T[] {
+  const placed: T[] = [];
+  const meets = (a: { left: number; top: number }, b: { left: number; top: number }) =>
+    a.left < b.left + size.width + gap && b.left < a.left + size.width + gap && a.top < b.top + size.height + gap && b.top < a.top + size.height + gap;
+  for (const p of [...ptrs].sort((a, b) => a.top - b.top || a.left - b.left)) {
+    let cur = { ...p };
+    for (let i = 0; i < ptrs.length && placed.some((q) => meets(cur, q)); i++) {
+      // Down the edge while there is room, else across it.
+      if (cur.top + 2 * size.height + gap <= vp.bottom) cur = { ...cur, top: cur.top + size.height + gap };
+      else cur = { ...cur, left: Math.max(vp.left, cur.left - size.width - gap) };
+    }
+    placed.push(cur);
+  }
+  return placed;
+}
+
+/** The scroll that puts a board point in the middle of a canvas of `size` at `zoom`. */
+export function centreOn(p: { x: number; y: number }, size: { width: number; height: number }, zoom: number): { scrollX: number; scrollY: number } {
+  return { scrollX: size.width / 2 / zoom - p.x, scrollY: size.height / 2 / zoom - p.y };
+}
+
+/**
  * The board's top strip (the bottom strip's twin): the toolbar and the board's title row, drawn
  * over the canvas. Out: the layer-relative ceiling no card or pill goes above, the bottom of the
  * lowest bar that sits in the layer's upper half (a bar lower than that is not a top strip).
@@ -446,7 +511,8 @@ export type TurnEvent =
   | { kind: 'attach' }
   | { kind: 'writeRefused' };
 
-export type Says = 'stopping' | 'couldNotStop' | 'notSaved' | null;
+/** A card's passing word. `waitSame` / `waitCapacity`: its job is queued on the server (the same shapes are being edited; this Mac runs its most). */
+export type Says = 'stopping' | 'couldNotStop' | 'notSaved' | 'waitSame' | 'waitCapacity' | null;
 
 export interface TurnStep {
   /** `removed`: the turn goes (a refused start). */
@@ -504,6 +570,9 @@ export interface HeldItem extends HeldLink {
   scope: QuickScope | null;
   atts: Attachment[];
   box: Region | null;
+  /** The canvas selection when the owner pressed send (a key): its landing selects its drawing
+   *  only while the selection is still this one (review r2: a queued job starts much later). */
+  selKey?: string;
 }
 
 /** The card an item belongs to (an Ask Super's by its turn). */
@@ -529,14 +598,30 @@ export function itemBlocked(h: HeldLink, cards: readonly BoardChat[]): 'closed' 
 }
 
 /**
- * The drain: with nothing in flight and nothing starting, the oldest item that may start, and
- * every item whose card was closed (dropped, never started). `next` null: nothing starts.
+ * The drain (owner 27 Nov: "yeni bir session değil mi her mesaj?"): every Quick item is its own
+ * job and never waits for the slot; it waits only while its card's turn runs, one per card, in
+ * order. The Super keeps one message in flight: its oldest item starts only when `superFree`.
+ * Items whose card was closed are dropped and never start. The server makes a Quick job that
+ * touches the same shapes or area wait for the earlier one (quick-edit-jobs.ts).
  */
-export function drainNext<T extends HeldLink>(held: readonly T[], counter: number, starting: number, cards: readonly BoardChat[]): { next: T | null; drop: T[] } {
+export function drainReady<T extends HeldLink & { mode: FieldMode }>(held: readonly T[], superFree: boolean, cards: readonly BoardChat[]): { start: T[]; drop: T[] } {
   const drop = held.filter((h) => cardClosed(h, cards));
-  if (counter > 0 || starting > 0) return { next: null, drop };
-  const next = held.find((h) => !itemBlocked(h, cards)) ?? null;
-  return { next, drop };
+  const start: T[] = [];
+  const cardsTaken = new Set<string>();
+  let superTaken = !superFree;
+  for (const h of held) {
+    if (drop.includes(h) || itemBlocked(h, cards)) continue;
+    if (h.mode === 'super') {
+      if (superTaken) continue;
+      superTaken = true;
+      start.push(h);
+      continue;
+    }
+    const card = itemCard(h, cards);
+    if (card) { if (cardsTaken.has(card)) continue; cardsTaken.add(card); }
+    start.push(h);
+  }
+  return { start, drop };
 }
 
 /** Closing a card removes every queued item that names it (C6). */

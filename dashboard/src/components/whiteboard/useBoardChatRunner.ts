@@ -2,6 +2,12 @@
  * One board's message slot and queue (task tahtada-ajanla-calisma, C7). Called at the top of
  * `WhiteboardEditor` (keyed by the board), so it lives exactly as long as one board's editor.
  *
+ * The slot is the SUPER's only (owner 27 Nov: "yeni bir session değil mi her mesaj?"): a Quick
+ * message is its own job and starts at once; it waits only for its own card's running turn (a
+ * follow-up), and the server makes it wait for an earlier job that touches the same shapes or
+ * area. Before, every Quick message waited for the one in flight, a Super message's work track
+ * included (up to 15 minutes while the Super's turn or its child ran): the held row's "Send now".
+ *
  * Moved from `BoardSuperField.tsx` with its semantics unchanged: the `inFlightRef` counter and
  * its `release()`, the held FIFO queue of both modes, the Super's work track with its one-second
  * tick and 3 s hysteresis, `run`, `startSuper`, `askSuper`, the drain and "Send now". Added:
@@ -20,11 +26,11 @@ import { QUICK_SCOPE_MAX, addedIds, areaOf, quickEditScope, startRefusalKey, und
 import { quickAttachmentPaths } from './boardAttachments';
 import type { WhiteboardCanvasApi } from './WhiteboardCanvas';
 import {
-  cardScope, cardThread, cardTitle, chatId, closeDone, dropCardItems, drainNext, findTurn, isLive, itemBlocked, markSuperAsked, settleTurn, spotOf,
+  cardScope, cardThread, cardTitle, chatId, closeDone, dropCardItems, drainReady, findTurn, isLive, itemBlocked, markSuperAsked, settleTurn, spotOf,
   type BoardChat, type HeldItem, type Turn,
 } from './boardChatsLogic';
 import {
-  refuseTurn, settled, startTurn, stopTurn, storeAddTurn, storeClose, storeMutate, storeOpenCard, tickCard, useBoardChats,
+  readBoardChatsSnapshot, refuseTurn, settled, startTurn, stopTurn, storeAddTurn, storeClose, storeMutate, storeOpenCard, tickCard, useBoardChats,
 } from './boardChatsStore';
 
 /** The marks hold this long after the work last read as going (a turn ending, a child starting). */
@@ -40,7 +46,10 @@ export interface RunnerHandles {
   bus: EventTarget;
   flush: () => void;
   saveKind: SaveKind;
-  clearRegion: () => void;
+  /** Clear the board's area if it is still this one (the area a request was sent with). */
+  clearRegion: (only: Region) => void;
+  /** Put a request's area back on the board (only when the board has none now). */
+  giveBackRegion: (area: Region) => void;
   setQuickBox: (box: Region | null) => void;
   setWork: (work: FieldWork | null) => void;
   t: (key: string) => string;
@@ -69,32 +78,40 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   const [working, setWorking] = useState(false);
   const [held, setHeld] = useState<Held[]>([]);
   const heldSeq = useRef(0);
-  /** Messages between `run` and their end (a quick turn settling, the Super's work track
-   *  ending), counted synchronously: the drain and a second Enter read it in the same commit,
-   *  before any state flips, so held messages go strictly one at a time. */
+  /** Super messages between `run` and their end (the Super's work track ending), counted
+   *  synchronously: the drain and a second Enter read it in the same commit, before any state
+   *  flips, so held Super messages go strictly one at a time. Quick turns never count. */
   const inFlightRef = useRef(0);
   const [freed, setFreed] = useState(0);
   const release = () => { inFlightRef.current = Math.max(0, inFlightRef.current - 1); setFreed((n) => n + 1); };
-  /** Between Enter and the work starting (the save, the server taking it). */
+  /** A Super message between Enter and the Super taking it (the save, the send). */
   const [starting, setStarting] = useState(0);
 
   // ── (a) the attach gate ──
   const canvasRef = useRef<WhiteboardCanvasApi | null>(null);
   const [attached, setAttached] = useState(false);
-  /** Turn ids this runner counted (its own runs and those found on attach): never twice. */
+  /** Turn ids this runner follows to land (its own runs and those found on attach): never twice. */
   const counted = useRef(new Set<string>());
-  const quickBoxes = useRef(0);
-  const land = (view: QuickJobView | null, before: Set<string> | null) => {
+  /** The running Quick turns' areas, oldest first: the Drawing mark shows the oldest still running
+   *  (jobs run side by side; a finished one's area is never marked). */
+  const quickBoxes = useRef(new Map<string, Region | null>());
+  const showQuickBox = () => { const first = quickBoxes.current.values().next(); h$.current.setQuickBox(first.done ? null : first.value); };
+  /** The canvas selection, as a key: a landing selects its drawing only when the owner has not
+   *  selected something else since its send (he may be composing the next request). */
+  const selectionKey = () => {
+    const ids = canvasRef.current?.excalidraw.getAppState().selectedElementIds ?? {};
+    return Object.keys(ids).filter((k) => ids[k]).sort().join(',');
+  };
+  const land = (view: QuickJobView | null, before: Set<string> | null, selAtSend: string | null) => {
     const api = canvasRef.current;
     const written = view?.elements ?? [];
     if (!view || view.state !== 'done' || written.length === 0 || !api) return;
     // Applying an element already in the loaded scene is a no-op (reconcileElements).
     api.applyRemoteElements(written);
-    if (before) {
+    if (before && selAtSend !== null && selectionKey() === selAtSend) {
       const added = addedIds(written, before);
       if (added.length) api.selectIds(added);
     }
-    h$.current.clearRegion();
   };
   const attach = useCallback((api: WhiteboardCanvasApi | null) => {
     canvasRef.current = api;
@@ -105,8 +122,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       for (const turn of c.turns) {
         if (!isLive(turn.state) || counted.current.has(turn.id)) continue;
         counted.current.add(turn.id);
-        inFlightRef.current += 1;
-        void settled(vault, turn.id).then((view) => land(view, null)).finally(release);
+        void settled(vault, turn.id).then((view) => land(view, null, null));
       }
     }
   }, [board, vault]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -133,7 +149,12 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       writeDraft(h.cardId, cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${h.text}` : h.text);
       setDraftRev((n) => n + 1);
     } else giveBackRef.current(h.text);
+    giveArea(h);
   };
+  /** A box request's area, taken off the board at its send, comes back when it drew nothing. */
+  const giveArea = (h: Held) => { if (!h.cardId && h.area) h$.current.giveBackRegion(h.area); };
+  /** The turn's card is still on the board (read from the store now, not the last render). */
+  const cardStays = (turnId: string) => !!findTurn(readBoardChatsSnapshot(vault).cards, turnId);
 
   /** Turns whose Ask Super is queued or on its way (review r1): a second press sends nothing. */
   const askingRef = useRef(new Set<string>());
@@ -190,7 +211,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   };
   const centreBox = (): FieldWork['box'] => { const c = viewCentre(); return [c.x, c.y, 0, 0]; };
 
-  const startQuick = async (h: Held, onStarted: () => void) => {
+  const startQuick = async (h: Held) => {
     const turnId = chatId('t');
     counted.current.add(turnId);
     const turn: Turn = { id: turnId, ask: h.text, state: 'starting', ids: [], sel: h.sel, area: h.area, scope: h.scope, atts: h.atts, startedAt: Date.now() };
@@ -215,6 +236,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       if (scope !== h.scope) storeMutate(vault, (cs) => settleTurn(cs, turnId, { scope }));
       const thread = card ? cardThread({ ...card, turns: card.turns.filter((x) => x.id !== turnId) }) : [];
       const before = canvasRef.current?.sceneIds() ?? null;
+      const selAtSend = h.selKey ?? null;
       const r = await startTurn(vault, board, turnId, {
         text: h.text, scope, area: areaOf(h.area), attachments: quickAttachmentPaths(h.atts), tool: h.model.tool, model: h.model.model,
         ...(thread.length ? { thread } : {}),
@@ -227,28 +249,29 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
         return;
       }
       begun = true;
-      onStarted();
-      quickBoxes.current += 1;
-      h$.current.setQuickBox(h.box);
-      const view = await settled(vault, turnId);
-      quickBoxes.current -= 1;
-      if (quickBoxes.current === 0) h$.current.setQuickBox(null);
-      land(view, before);
+      quickBoxes.current.set(turnId, h.box);
+      showQuickBox();
+      let view: QuickJobView | null;
+      try { view = await settled(vault, turnId); } finally { quickBoxes.current.delete(turnId); showQuickBox(); }
+      land(view, before, selAtSend);
+      // Nothing drawn (failed, stopped): its area comes back for a retry, unless the card was ticked
+      // meanwhile (a closed card asks for no retry; review r4).
+      if (view?.state !== 'done' && cardStays(turnId)) giveArea(h);
     } catch (err) {
       refuseTurn(vault, turnId);
       // Words come back only when nothing started: after the job took them, a resend would do it twice.
       if (!begun) restore(h);
+      else if (cardStays(turnId)) giveArea(h);
       throw err;
     }
   };
 
-  /** Start one message. A quick edit's flight ends when its turn settles (or is refused); the
-   *  Super's when its work track ends (or the send is refused). */
+  /** Start one message. A Super message holds the slot until its work track ends (or the send
+   *  is refused); a quick edit holds nothing: its card follows its own job. */
   const run = (h: Held) => {
-    setNote(null);
-    inFlightRef.current += 1;
-    setStarting((n) => n + 1);
     if (h.mode === 'super') {
+      inFlightRef.current += 1;
+      setStarting((n) => n + 1);
       const asked = h.turnOf ?? null;
       if (asked) asksRunning.current.add(asked);
       void startSuper(h)
@@ -259,32 +282,38 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
         });
       return;
     }
-    let started = false;
-    void startQuick(h, () => { if (!started) { started = true; setStarting((n) => n - 1); } })
-      .catch(() => undefined)
-      .finally(() => { if (!started) setStarting((n) => n - 1); release(); });
+    void startQuick(h).catch(() => undefined);
   };
 
   const busy = working || starting > 0;
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
-  /** A message from the box or a card: run now, or held. */
+  /** The Super's slot is free (read synchronously: a second Enter in the same commit sees it). */
+  const superFree = () => !busyRef.current && inFlightRef.current === 0;
+  /** A message from the box or a card: run now, or held (no canvas yet; a follow-up whose card
+   *  still runs; a Super message while the Super's slot is taken). */
   const submit = (item: Omit<Held, 'id'>): boolean => {
-    const h: Held = { ...item, id: ++heldSeq.current };
-    if (busyRef.current || inFlightRef.current > 0 || !canvasRef.current || itemBlocked(h, cardsRef.current)) { setHeld((cur) => [...cur, h]); return true; }
+    const h: Held = { ...item, id: ++heldSeq.current, selKey: selectionKey() };
+    // The area belongs to this request from its send (review r3): the box's next request, Quick or
+    // Super, never carries it, and no outline sits under the Drawing mark.
+    if (!h.cardId && h.area) h$.current.clearRegion(h.area);
+    // The owner's new message replaces the box's last note; a queued start never wipes one.
+    setNote(null);
+    const wait = !canvasRef.current || itemBlocked(h, cardsRef.current) || (h.mode === 'super' && !superFree());
+    if (wait) { setHeld((cur) => [...cur, h]); return true; }
     run(h);
     return true;
   };
-  // Held messages go one at a time, each when nothing is in flight (read synchronously: the
-  // effect can fire again in the same commit, before `busy` flips); a closed card's never start.
+  // Held messages start as soon as they may (drainReady): Quick ones each on its own, a card's
+  // follow-ups one at a time, the Super's one at a time; a closed card's never start.
   useEffect(() => {
     if (held.length === 0) return;
-    const { next, drop } = drainNext(held, inFlightRef.current, starting, cardsRef.current);
+    const { start, drop } = drainReady(held, superFree(), cardsRef.current);
     if (drop.length) { setHeld((cur) => cur.filter((x) => !drop.includes(x))); return; }
-    if (!attached || busy || inFlightRef.current > 0 || !next) return;
-    setHeld((cur) => cur.filter((x) => x !== next));
-    run(next);
+    if (!attached || start.length === 0) return;
+    setHeld((cur) => cur.filter((x) => !start.includes(x)));
+    for (const h of start) run(h);
   }, [busy, held, freed, attached, chats.cards]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** "Send now": counted like every run; never a follow-up whose card still runs. */
@@ -292,6 +321,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     const h = held.find((x) => x.id === id);
     if (!h || itemBlocked(h, cardsRef.current) || !canvasRef.current) return;
     setHeld((cur) => cur.filter((x) => x.id !== id));
+    setNote(null);
     run(h);
   };
   const editHeld = (id: number, text: string) => setHeld((cur) => (text.trim() ? cur.map((x) => (x.id === id ? { ...x, text } : x)) : cur.filter((x) => x.id !== id)));
@@ -310,7 +340,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       id: ++heldSeq.current, text: turn.ask, mode: 'super', area: turn.area, sel: turn.sel, scope: null, atts: [], model: found.card.model,
       box: turn.area ?? (turn.sel && selectionSendable(turn.sel) ? turn.sel.box : null), turnOf: turn.id,
     };
-    if (inFlightRef.current > 0) setHeld((cur) => [...cur, h]);
+    if (!superFree()) setHeld((cur) => [...cur, h]);
     else run(h);
   };
 

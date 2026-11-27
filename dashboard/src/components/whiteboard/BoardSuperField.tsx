@@ -155,6 +155,9 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
     if (!wrap) return undefined;
     const read = () => {
       const r = wrap.getBoundingClientRect();
+      // Stepped aside (covered: display none) the box has no place: a zero rect read as "top 0"
+      // made the board's cards think the whole canvas was under the box (390, Super window open).
+      if (layout.covered || (r.width === 0 && r.height === 0)) { publishFieldBox(bus, null); return; }
       publishFieldBox(bus, { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top) });
     };
     read();

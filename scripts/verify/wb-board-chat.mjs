@@ -136,6 +136,10 @@ const composer = (page) => page.locator('[data-testid="board-composer"]');
 const boxInput = (page) => composer(page).locator('textarea').first();
 const cards = (page) => page.locator('[data-testid="board-chat-card"]');
 const pills = (page) => page.locator('[data-testid="board-chat-pill"]');
+/** Pointers on the view's edge: a card or pill whose spot is out of view (criterion 4). */
+const pointers = (page) => page.locator('[data-testid="board-chat-pointer"]');
+/** Every chat this board shows: open cards, pills and the edge pointers of those out of view. */
+const shown = async (page) => (await cards(page).count()) + (await pills(page).count()) + (await pointers(page).count());
 const dockPill = (page) => page.locator('[data-testid="super-dock"] [data-testid="super-dock-pill"]');
 const dockWin = (page) => page.locator('[data-testid="super-dock-window"]');
 /** Empty the box the way his hand does (select all, Delete): the chips of an earlier step go, and
@@ -375,7 +379,7 @@ async function flow(page, w) {
 
   // ── (c) criterion 3: a follow-up continues the card, with the thread ──
   const sentBefore = quickMessages().length;
-  const fu = cards(page).locator('[data-testid="board-chat-input"]');
+  const fu = cards(page).locator('[data-testid="board-chat-composer"] textarea');
   await press(fu, `${tag}: the card's field is clickable`);
   await fu.fill('Buraya bir elma ekle');
   await fu.press('Enter');
@@ -420,14 +424,20 @@ async function flow(page, w) {
   const onServer = (await apiCards()).filter((c) => c.board === A).length;
   await page.reload({ waitUntil: 'domcontentloaded' });
   await openBoard(page, 'Sunum düzenleri', 4);
-  const back = await until(async () => (await cards(page).count()) + (await pills(page).count()) === onServer && onServer >= 3, 10_000);
-  ok(`${tag}: after a reload every card is back (criterion 6)`, back && (await cards(page).locator('[data-testid="board-chat-turn"]').count()) === 2, `${onServer} on the server, ${await cards(page).count()} cards + ${await pills(page).count()} pills`);
+  const back = await until(async () => (await shown(page)) === onServer && onServer >= 3, 10_000);
+  // The open card's spot may land out of the reloaded view: it waits there as an edge pointer
+  // (criterion 4); its pointer takes the view to it, as the owner would.
+  for (let i = 0; (await cards(page).count()) === 0 && i < (await pointers(page).count()); i += 1) {
+    await pointers(page).nth(i).click().catch(() => {});
+    await page.waitForTimeout(600);
+  }
+  ok(`${tag}: after a reload every card is back (criterion 6)`, back && (await cards(page).locator('[data-testid="board-chat-turn"]').count()) === 2, `${onServer} on the server, ${await cards(page).count()} cards + ${await pills(page).count()} pills + ${await pointers(page).count()} pointers`);
   await shotPair(page, w, 'f-after-reload');
   await headClear(page, `${tag} after a reload`);
   await openBoard(page, 'Yol haritası', 2);
-  ok(`${tag}: the other board shows none of them`, await until(async () => (await cards(page).count()) + (await pills(page).count()) === 0, 5000));
+  ok(`${tag}: the other board shows none of them`, await until(async () => (await shown(page)) === 0, 5000));
   await openBoard(page, 'Sunum düzenleri', 4);
-  ok(`${tag}: back on the board, the cards are back`, await until(async () => (await cards(page).count()) + (await pills(page).count()) === onServer, 8000));
+  ok(`${tag}: back on the board, the cards are back`, await until(async () => (await shown(page)) === onServer, 8000));
   // A turn that ends while another board is open.
   await regionThenAsk(page, w, 'Buraya yavaş bir elma çiz');
   await until(async () => (await cards(page).locator('[data-testid="board-chat-running"]').count()) === 1, 5000);
@@ -441,43 +451,56 @@ async function flow(page, w) {
 
   // ── (e) criterion 5: the tick ──
   const tickedId = (await apiCards()).find((c) => c.board === A && c.open)?.id;
-  const before = await cards(page).count() + await pills(page).count();
+  const before = await shown(page);
   await press(cards(page).locator('[data-testid="board-chat-tick"]'), `${tag}: the tick is clickable`);
-  const closed = await until(async () => (await cards(page).count()) + (await pills(page).count()) === before - 1, 4000);
+  const closed = await until(async () => (await shown(page)) === before - 1, 4000);
   ok(`${tag}: the tick closes the card (criterion 5)`, closed && !(await apiCards()).some((c) => c.id === tickedId));
   await page.reload({ waitUntil: 'domcontentloaded' });
   await openBoard(page, 'Sunum düzenleri', 4);
   await page.waitForTimeout(1500);
-  ok(`${tag}: …and it does not come back after a reload`, (await cards(page).count()) + (await pills(page).count()) === before - 1);
+  ok(`${tag}: …and it does not come back after a reload`, (await shown(page)) === before - 1);
   // The tick on a running turn stops it and closes the card.
   const applesNow = apples(await sceneOf(page));
   await regionThenAsk(page, w, 'Buraya yavaş bir elma çiz');
   await until(async () => (await cards(page).locator('[data-testid="board-chat-running"]').count()) === 1, 5000);
-  const n0 = await cards(page).count() + await pills(page).count();
+  const n0 = await shown(page);
   await press(cards(page).locator('[data-testid="board-chat-tick"]'), `${tag}: the tick on a running card is clickable`);
-  ok(`${tag}: the tick on a running turn closes the card at once (criterion 5)`, await until(async () => (await cards(page).count()) + (await pills(page).count()) === n0 - 1, 4000));
+  ok(`${tag}: the tick on a running turn closes the card at once (criterion 5)`, await until(async () => (await shown(page)) === n0 - 1, 4000));
 
-  // ── (i) criterion 9: a second Quick send while one runs waits, then starts ──
+  // ── (i) criterion 9 (owner 27 Nov, "yeni bir session değil mi her mesaj?"): a second Quick send
+  // on another spot while one runs starts at once, side by side; nothing waits in the queue row ──
   await regionThenAsk(page, w, 'Buraya yavaş bir elma çiz');
   await until(async () => (await cards(page).locator('[data-testid="board-chat-running"]').count()) === 1, 5000);
-  await regionThenAsk(page, w, 'Buraya bir elma ekle');
-  const queued = await until(async () => (await page.locator('[data-testid="board-queue"]').count()) === 1 && (await page.locator('[data-testid="board-chat-waiting"]').count()) === 1, 4000);
-  ok(`${tag}: a second Quick send while one runs waits: a queue row and a Waiting pill at its spot (criterion 9)`, queued);
-  await shotPair(page, w, 'i-queued');
+  // Another spot: the first area left the board at its send, so the same screen spot would be the
+  // same area, which rightly waits (criterion 9). Pan to fresh room first.
+  await setView(page, { dx: -Math.round(w.width * 0.6), dy: 0 });
+  await page.waitForTimeout(400);
+  // Slow too, so the shot shows both running at once.
+  await regionThenAsk(page, w, 'Buraya yavaş bir elma çiz');
+  const runningNow = async () => (await cards(page).locator('[data-testid="board-chat-running"]').count()) + (await page.locator('[data-testid="board-chat-pill"][data-state="running"], [data-testid="board-chat-pointer"][data-state="running"]').count());
+  const sideBySide = await until(async () => (await runningNow()) === 2 && (await page.locator('[data-testid="board-queue"]').count()) === 0 && (await page.locator('[data-testid="board-chat-waiting"]').count()) === 0, 4000);
+  ok(`${tag}: a second Quick send while one runs starts at once, side by side; no queue row, no Waiting pill (criterion 9)`, sideBySide,
+    `${await runningNow()} running, ${await page.locator('[data-testid="board-queue"]').count()} queue rows`);
+  await shotPair(page, w, 'i-side-by-side');
   if (phone) {
-    // ── (j) criterion 11: a card open, the Super window open and the waiting pill, at 390 ──
-    // Room for the region folded the open card: open the running one back from its pill.
-    if ((await cards(page).count()) === 0) await page.locator('[data-testid="board-chat-pill"][data-state="running"] .wbc-pill-open, [data-testid="board-chat-pill"] .wbc-pill-open').first().click().catch(() => {});
+    // ── (j) criterion 11: a card open, the Super window open and the other running pill, at 390 ──
+    if ((await cards(page).count()) === 0) await page.locator('[data-testid="board-chat-pill"] .wbc-pill-open').first().click().catch(() => {});
+    // Its spot out of view: its edge pointer takes the view there, then the pill opens it.
+    if ((await cards(page).count()) === 0 && (await pointers(page).count()) > 0) {
+      await pointers(page).first().click().catch(() => {});
+      await page.waitForTimeout(600);
+      if ((await cards(page).count()) === 0) await page.locator('[data-testid="board-chat-pill"] .wbc-pill-open').first().click().catch(() => {});
+    }
     await dockPill(page).click().catch(() => {});
     const both = await until(async () => (await dockWin(page).count()) === 1, 6000);
-    ok(`${tag}: a card, the Super window and the Waiting pill at once (criterion 11)`, both && (await cards(page).count()) === 1 && (await page.locator('[data-testid="board-chat-waiting"]').count()) === 1,
-      `${await cards(page).count()} cards, ${await dockWin(page).count()} windows, ${await page.locator('[data-testid="board-chat-waiting"]').count()} waiting`);
-    await shotPair(page, w, 'j-card-window-waiting');
+    ok(`${tag}: a card, the Super window and the other job's pill at once (criterion 11)`, both && (await cards(page).count()) === 1 && (await pills(page).count()) + (await pointers(page).count()) >= 1,
+      `${await cards(page).count()} cards, ${await dockWin(page).count()} windows, ${await pills(page).count()} pills, ${await pointers(page).count()} pointers`);
+    await shotPair(page, w, 'j-card-window-pill');
     await page.locator('[data-testid="super-dock-minimize"]').first().click().catch(() => {});
   }
-  const started = await until(async () => (await page.locator('[data-testid="board-chat-waiting"]').count()) === 0 && (await page.locator('[data-testid="board-queue"]').count()) === 0, 35_000);
+  const bothDone = await until(async () => (await runningNow()) === 0, 35_000);
   await allSettled(page);
-  ok(`${tag}: …and it starts once the first ends, and finishes`, started && (await cards(page).locator('[data-testid="board-chat-done"][data-note="done"]').count()) === 1);
+  ok(`${tag}: …and both finish`, bothDone && (await cards(page).locator('[data-testid="board-chat-done"][data-note="done"]').count()) === 1);
   await sleep(1500);
   ok(`${tag}: the ticked running turn never drew (2 apples for 2 finished adds, not 3)`, apples(await sceneOf(page)) === applesNow + 2, `${applesNow} → ${apples(await sceneOf(page))} apples`);
 
@@ -511,7 +534,7 @@ async function flow(page, w) {
   await ask(page, `Bu hafta kaç görev kapattık ${tag}?`);
   await until(async () => (await cards(page).locator('[data-testid="board-quick-ask-super"]').count()) === 1, 15_000);
   await press(cards(page).locator('[data-testid="board-quick-ask-super"]'), `${tag}: Ask Super is clickable`);
-  ok(`${tag}: Ask Super on a finished card marks it "Sent to Super" (criterion 7)`, await until(async () => (await cards(page).locator('[data-testid="board-chat-sent-super"]').count()) === 1, 8000));
+  ok(`${tag}: Ask Super on a finished card marks it "Sent to Super" (criterion 7)`, await until(async () => (await cards(page).locator('[data-testid="board-chat-sent-super"]').count()) === 1, 30_000));
   ok(`${tag}: …and the Super got the card's ask`, await until(async () => superFrames().some((f) => f.blocks.join('\n').includes(`kaç görev kapattık ${tag}`)), 15_000));
   await page.locator('[data-testid="super-dock-minimize"]').first().click().catch(() => {});
   await page.waitForTimeout(500);

@@ -237,14 +237,64 @@ describe('quick edit routes', () => {
     expect(readWhiteboard(roots.a, slug).board.elements[0].x).toBe(5);
   });
 
-  it('one runs, one waits, a third is busy; scope over 150 is refused; the minute cap answers 429', async () => {
-    const slug = await boardWith([rect('A')]);
-    const first = await call('POST', `/api/whiteboards/${slug}/quick-edit`, { text: '1' });
-    const second = await call('POST', `/api/whiteboards/${slug}/quick-edit`, { text: '2' });
-    expect([first.status, second.status]).toEqual([202, 202]);
-    expect((await call('GET', `/api/whiteboards/${slug}/quick-edit/${second.body.job}`)).body.state).toBe('queued');
-    const third = await call('POST', `/api/whiteboards/${slug}/quick-edit`, { text: '3' });
-    expect([third.status, third.body.error]).toEqual([409, 'busy']);
+  // Review r1 (edge-cases): a job that fails synchronously as it starts (a refused attachment)
+  // settles inside the start pass; the pass must never start the next job a second time.
+  it('a job failing as it starts never makes the next one start twice', async () => {
+    const slug = await boardWith([rect('A', 0)]);
+    const post = (body: Record<string, unknown>) => call('POST', `/api/whiteboards/${slug}/quick-edit`, body);
+    const state = async (job: string) => (await call('GET', `/api/whiteboards/${slug}/quick-edit/${job}`)).body;
+    const onA = () => ({ ids: ['A'], identities: identitiesOf(slug, ['A']) });
+    const first = await post({ text: 'R ilk', scope: onA() });
+    const bad = await post({ text: 'J1 dosyalı', scope: onA(), attachments: ['not-a-drop.pdf'] });
+    const next = await post({ text: 'J2 metni', scope: onA() });
+    expect(await state(bad.body.job)).toMatchObject({ state: 'queued', waiting: 'same' });
+    await call('POST', `/api/whiteboards/${slug}/quick-edit/${first.body.job}/stop`);
+    expect((await state(bad.body.job)).state).toBe('failed');
+    const j2 = await state(next.body.job);
+    expect(j2.state).toBe('running');
+    expect(j2.waiting).toBeUndefined();
+    const ranJ2 = () => spawned.filter((s) => `${s.turn ?? ''}${s.stdin ?? ''}${s.args.join(' ')}`.includes('J2 metni')).length;
+    for (let i = 0; i < 50 && ranJ2() === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ranJ2()).toBe(1);
+    await call('POST', `/api/whiteboards/${slug}/quick-edit/${next.body.job}/stop`);
+  });
+
+  // Intent changed (owner 27 Nov, "yeni bir session değil mi her mesaj?"): each Quick request is
+  // its own job; only one that touches the same shapes or an overlapping area waits, and says so.
+  it('jobs on different shapes run side by side; the same shapes or area wait and say why; the Mac\'s most waits', async () => {
+    const slug = await boardWith([rect('A', 0), rect('B', 1000)]);
+    const post = (body: Record<string, unknown>) => call('POST', `/api/whiteboards/${slug}/quick-edit`, body);
+    const state = async (job: string) => (await call('GET', `/api/whiteboards/${slug}/quick-edit/${job}`)).body;
+    const onA = await post({ text: 'A kırmızı', scope: { ids: ['A'], identities: identitiesOf(slug, ['A']) } });
+    const onB = await post({ text: 'B mavi', scope: { ids: ['B'], identities: identitiesOf(slug, ['B']) } });
+    const fresh = await post({ text: 'boş yere bir not' });
+    expect([onA.status, onB.status, fresh.status]).toEqual([202, 202, 202]);
+    expect((await state(onA.body.job)).state).toBe('running');
+    expect((await state(onB.body.job)).state).toBe('running');
+    expect((await state(fresh.body.job)).state).toBe('running');
+    // The same shape, and an area over it: queued behind the first, with the reason.
+    const againA = await post({ text: 'A büyüsün', scope: { ids: ['A'], identities: identitiesOf(slug, ['A']) } });
+    const overA = await post({ text: 'buraya ok', area: { x: 50, y: 10, w: 100, h: 100 } });
+    expect(await state(againA.body.job)).toMatchObject({ state: 'queued', waiting: 'same' });
+    expect(await state(overA.body.job)).toMatchObject({ state: 'queued', waiting: 'same' });
+    // A free area while three run: it waits for room on this Mac, never refused.
+    const free = await post({ text: 'sağa not', area: { x: 3000, y: 3000, w: 100, h: 100 } });
+    expect(free.status).toBe(202);
+    expect(await state(free.body.job)).toMatchObject({ state: 'queued', waiting: 'capacity' });
+    // B ends: the free one starts (room), the A ones still wait for A.
+    await call('POST', `/api/whiteboards/${slug}/quick-edit/${onB.body.job}/stop`);
+    expect((await state(free.body.job)).state).toBe('running');
+    expect((await state(againA.body.job)).waiting).toBe('same');
+    // A ends: the next A one starts; the area over A waits for it in turn (arrival order).
+    await call('POST', `/api/whiteboards/${slug}/quick-edit/${onA.body.job}/stop`);
+    const a2 = await state(againA.body.job);
+    expect(a2.state).toBe('running');
+    expect(a2.waiting).toBeUndefined();
+    expect(await state(overA.body.job)).toMatchObject({ state: 'queued', waiting: 'same' });
+    for (const j of [fresh, againA, overA, free]) await call('POST', `/api/whiteboards/${slug}/quick-edit/${j.body.job}/stop`);
+    resetQuickJobsForTests();
+    setQuickDepsForTests({ exec: fakeExec as never, env: {}, system: () => 'SYS', status: () => ({ ok: true }), kill: () => {} });
     const big = await call('POST', `/api/whiteboards/${slug}/quick-edit`, { text: 'x', scope: { ids: Array.from({ length: 151 }, (_, i) => `e${i}`), identities: {} } });
     expect([big.status, big.body.error]).toEqual([413, 'scope_too_big']);
     resetQuickJobsForTests();

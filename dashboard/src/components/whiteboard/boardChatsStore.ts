@@ -302,12 +302,30 @@ export async function follow(vault: string, turnId: string): Promise<void> {
   if (!found || !found.turn.job) return;
   s.followers.add(turnId);
   const signal = { stopped: false };
-  const r = await quickCalls(s.api, found.card.board, s.wait).follow(found.turn.job, () => undefined, signal);
+  const cardId = found.card.id;
+  // A job the server holds back says why on its card, until it runs (one owner: `waitingSays`).
+  const onRead = (v: QuickJobView) => {
+    const cur = s.says[cardId] ?? null;
+    const next = waitingSays(v, cur);
+    if (next === cur) return;
+    s.says = { ...s.says };
+    if (next) s.says[cardId] = next; else delete s.says[cardId];
+    notify(s);
+  };
+  const r = await quickCalls(s.api, found.card.board, s.wait).follow(found.turn.job, onRead, signal);
   if (r.kind === 'gone') { turnEvent(vault, turnId, { kind: 'gone' }, { reply: s.words('whiteboard.chat.unknown') }); return; }
   if (r.kind !== 'done') return;
   s.views.set(turnId, r.view);
   const outcome = r.view.state === 'done' ? 'done' : r.view.state === 'stopped' ? 'stopped' : 'failed';
   turnEvent(vault, turnId, { kind: 'ended', outcome }, settleData(r.view, s.words));
+}
+
+/** A card's word for a polled job: a queued job's reason; once it runs, a waiting word goes. Any
+ *  other word (stopping, could not stop, not saved) is never replaced here. */
+export function waitingSays(v: QuickJobView, cur: Says): Says {
+  const want: Says = v.state === 'queued' && v.waiting ? (v.waiting === 'same' ? 'waitSame' : 'waitCapacity') : null;
+  if (cur !== null && cur !== 'waitSame' && cur !== 'waitCapacity') return cur;
+  return want;
 }
 
 async function sendStop(vault: string, turnId: string): Promise<void> {
