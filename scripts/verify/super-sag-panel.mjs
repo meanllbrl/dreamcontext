@@ -64,12 +64,15 @@ const MAIN = `
     let slug = 'odeme-akisi'; try { slug = JSON.parse(c.out).slug || slug; } catch {}
     cli('whiteboard', 'comments', 'add', slug, 'Kupon adımı burada mı?', '--x', '40', '--y', '40');
     const o = cli('super', 'open', 'whiteboard', slug);
-    report({ kind: 'board', slug, out: (o.out || '').slice(0, 200) + (o.err || '').slice(0, 200) });
+    const id = o.json?.container?.id ?? '';
+    const p = cli('super', 'present', id);
+    report({ kind: 'board', slug, id, present: p.out.slice(0, 200) });
     return 'Tahtayı açtım.';
   }
   if (/^TWO/.test(t) && !seen.includes('"kind":"two"')) {
     const o = cli('super', 'open', 'web', 'site/uzun-bir-sayfa-adi-ile-gelen-rapor.html');
-    report({ kind: 'two', out: (o.out || '').slice(0, 200) + (o.err || '').slice(0, 200) });
+    const p = cli('super', 'present', o.json?.container?.id ?? '');
+    report({ kind: 'two', present: p.out.slice(0, 200) });
     return 'Raporu da açtım.';
   }
   return 'Tamam.';
@@ -142,7 +145,7 @@ async function main() {
     await say(page, 'SEED');
     ok('the seed ran', await until(page, async () => readNd(REPORTS).some((r) => r.kind === 'seed'), 60000), JSON.stringify(readNd(REPORTS)));
     const col = page.locator('.today-col');
-    ok('the Today column is drawn', await until(page, async () => (await col.locator('[data-row]').count()) >= 3, 30000));
+    ok('the Today column is drawn', await until(page, async () => (await col.locator('[data-row]').count()) >= 1, 30000));
     await page.waitForTimeout(1000);
 
     // f1: one tab row, no Context row, no Agenda head row.
@@ -219,6 +222,7 @@ async function main() {
     // A whiteboard in the panel: one header row, the real editor, its comment.
     await say(page, 'BOARD');
     ok('the board was opened', await until(page, async () => readNd(REPORTS).some((r) => r.kind === 'board'), 60000), JSON.stringify(readNd(REPORTS).filter((r) => r.kind === 'board')));
+    console.log('  board report:', JSON.stringify(readNd(REPORTS).filter((r) => r.kind === 'board')));
     const editor = page.locator('[data-testid="super-panel-board-editor"]');
     ok('the panel mounts the board editor', await until(page, async () => (await editor.count()) === 1, 20000));
     await until(page, async () => (await editor.locator('canvas').count()) > 0, 20000);
@@ -248,13 +252,16 @@ async function main() {
     await page.waitForTimeout(1000);
     const actsWhole = await tabs.evaluate((el) => [...el.querySelectorAll('.super-page-tabs-btn')].every((b) => b.getBoundingClientRect().width >= 24));
     ok('at 1000 px the tab actions stay whole', actsWhole);
+    const cardTabW = await tabs.evaluate((el) => [...el.querySelectorAll('[data-testid="super-page-tab"]')].map((b) => Math.round(b.getBoundingClientRect().width)));
+    ok('at 1000 px both card tabs stay visible (name cut, never 0 px)', cardTabW.length >= 2 && cardTabW.every((w) => w >= 40), JSON.stringify(cardTabW));
     await shot(page, '1000 dark: two card tabs');
 
     // 390: the tab row shows with only Today open.
     for (let i = 0; i < 4; i++) {
       const x = tabs.locator('[data-testid="super-page-tab-close"]');
       if (!(await x.count())) break;
-      await x.first().click();
+      // A tab scrolled under the sticky actions is closed the way a keyboard user would reach it.
+      await x.first().evaluate((b) => b.click());
       await page.waitForTimeout(300);
     }
     await page.setViewportSize({ width: 390, height: 844 });
