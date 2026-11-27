@@ -243,12 +243,15 @@ async function uploadPatiently<T>(ab: ActiveBinding, method: string, params: Rec
 }
 
 /** One media message; `buttons` as an inline keyboard (callback or url buttons). */
-export async function sendMedia(ab: ActiveBinding, item: MediaItem, captionHtml?: string, keyboard?: unknown[][]): Promise<{ message_id: number } | null> {
+export async function sendMedia(ab: ActiveBinding, item: MediaItem, captionHtml?: string, keyboard?: unknown[][], thumbnail?: Buffer | null): Promise<{ message_id: number } | null> {
   const params: Record<string, unknown> = { chat_id: ab.binding.chatId, parse_mode: 'HTML' };
   if (captionHtml) params.caption = captionHtml;
   if (item.kind === 'video') Object.assign(params, mp4VideoParams(item.file.data));
   if (keyboard?.length) params.reply_markup = { inline_keyboard: keyboard };
-  const r = await uploadPatiently<{ message_id?: number }>(ab, METHOD[item.kind], params, { [item.kind]: fileOf(item) });
+  const files: Record<string, UploadFile> = { [item.kind]: fileOf(item) };
+  // A document's first-screen picture (rich-asks D8b): a second file; the ledger keeps the document.
+  if (thumbnail && item.kind === 'document') { params.thumbnail = 'attach://thumb'; files.thumb = { name: 'thumb.jpg', data: thumbnail, contentType: 'image/jpeg' }; }
+  const r = await uploadPatiently<{ message_id?: number }>(ab, METHOD[item.kind], params, files);
   return r && typeof r === 'object' && Number.isSafeInteger(r.message_id) ? { message_id: r.message_id! } : r ? { message_id: 0 } : null;
 }
 

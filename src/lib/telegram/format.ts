@@ -209,8 +209,9 @@ function safeHref(raw: string): string | null {
   } catch { return null; }
 }
 
-/** Inline markdown on ONE line of raw text → HTML. Code spans are protected first. */
-function inline(raw: string): string {
+/** Inline markdown on ONE line of raw text → HTML. Code spans are protected first. Raw text in:
+ *  it escapes itself (ask-format.ts passes markdown here unescaped). */
+export function inline(raw: string): string {
   const codes: string[] = [];
   let s = raw.replace(/`([^`\n]+)`/g, (_m, c: string) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
   const links: string[] = [];
@@ -607,6 +608,19 @@ export function foldLong(html: string): string {
   // Code or a quote behind the fold stays open (Telegram nests neither in a quote).
   if (/<\/?(?:pre|blockquote)\b/i.test(rest) || visible(rest) < 200) return html;
   return `${blocks.slice(0, cut).join('\n\n')}\n\n<blockquote expandable>${rest}</blockquote>`;
+}
+
+/**
+ * Converter HTML made safe to sit INSIDE a quote (Telegram nests no `<pre>` or `<blockquote>` in a
+ * `<blockquote>`, the rule `foldLong` keeps with `opens()`): a code block becomes one `<code>`
+ * line per line, a nested quote its plain lines. Applied before anything is measured or dropped.
+ */
+export function quoteSafe(html: string): string {
+  const lines = (body: string): string => body.split('\n').map((l) => (l.trim() ? `<code>${l}</code>` : '')).filter(Boolean).join('\n');
+  return html
+    .replace(/<pre><code(?:\s+class="[^"]*")?>([\s\S]*?)<\/code><\/pre>/g, (_m, b: string) => lines(b))
+    .replace(/<pre>([\s\S]*?)<\/pre>/g, (_m, b: string) => lines(b))
+    .replace(/<blockquote(?:\s+expandable)?>([\s\S]*?)<\/blockquote>/g, '$1');
 }
 
 /** The whole pipeline for one outbound text: redact, format, split. */

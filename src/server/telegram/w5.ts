@@ -16,7 +16,7 @@ import { wirePresenter, type PhoneLink, type PresenterDeps } from './present.js'
 import { richQuestionsOf, wireRichAsks } from './rich-asks.js';
 import { insightRenderer } from './insight-render.js';
 import { NextTextCapture } from './capture.js';
-import { shootPreviewPng, type PreviewShooter } from './page-shot.js';
+import { pageThumbJpeg, shootPreviewPng, type PageThumber, type PreviewShooter } from './page-shot.js';
 
 /** What W5 reads of the live hands-free session (`macSession()`). */
 export interface W5Session {
@@ -30,6 +30,8 @@ export interface W5Deps {
   snapshot?: Snapshotter;
   /** An option drawing without the Mac window (headless Chromium); tests pass a fake. */
   shoot?: PreviewShooter;
+  /** A report page's first-screen thumbnail (rich-asks D8b; tests pass a fake). */
+  thumb?: PageThumber;
   session?: () => W5Session | null;
   renderInsight?: PresenterDeps['renderInsight'];
   settleMs?: number;
@@ -60,7 +62,7 @@ export function wireTelegramW5(hub: TelegramHub, deps: W5Deps = {}): () => void 
   // ONE next-text capture per bot for Yaz and Not ekle (capture.ts).
   const capture = new NextTextCapture(() => hub.now());
   const offCommands = wireCommands(hub, { ...deps.commands, capture });
-  const rich = wireRichAsks(hub, { snapshot, capture, shoot: deps.shoot ?? shootPreviewPng });
+  const rich = wireRichAsks(hub, { snapshot, capture, shoot: deps.shoot ?? shootPreviewPng, thumb: deps.thumb ?? pageThumbJpeg });
   setRichAsks(rich);
 
   const prevExtras = hub.answerExtras;

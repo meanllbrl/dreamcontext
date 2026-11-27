@@ -234,7 +234,8 @@ export class TelegramTransport {
   private async uploadOnce<T>(method: string, params: Record<string, unknown>, files: Record<string, UploadFile>): Promise<T> {
     const l = this.ledger!;
     const chat = Number(params.chat_id);
-    const entries = Object.values(files);
+    // A document's thumbnail (`thumb`, rich-asks D8b) rides along: the file is the document.
+    const entries = Object.entries(files).filter(([k]) => k !== 'thumb').map(([, f]) => f);
     if (entries.length !== 1) return this.uploadRaw<T>(method, params, files);
     const key = fileKeyOf(entries[0]);
     const flight = `${chat}\0${key}`;
