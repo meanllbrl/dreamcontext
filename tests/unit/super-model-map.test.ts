@@ -69,7 +69,7 @@ describe('§3 has one row per kind of work (super-cocuk-tasarruf D4)', () => {
 
   it('the guide says when to use --keep and what a HANDOFF: reply means', () => {
     expect(guide).toContain('`--keep` drops it (its own question, a reply needing the live\nconversation)');
-    expect(guide).toContain('opening `HANDOFF:` = `super delegate --succeeds <child>`');
+    expect(guide).toContain('opening `HANDOFF:` rotates itself:\nthe same child goes on in a fresh session; nothing to do');
   });
 });
 

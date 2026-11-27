@@ -178,7 +178,7 @@ export const SUPER_BRIEF_LINE = 'Start with `dreamcontext super state --brief` (
  * The kickoff prompt with the digest appended: a Super's successor gets the brief-state line, a
  * child's gets the digest its own hand-over stored. Reads one small file; runs no git.
  */
-export function withResumeDigest(prompt: string, record: { kind?: 'super'; at: string }, contextRoot: string, key: string): string {
+export function withResumeDigest(prompt: string, record: { kind?: 'super' | 'job'; at: string }, contextRoot: string, key: string): string {
   if (record.kind === 'super') return `${prompt} ${SUPER_BRIEF_LINE}`;
   const d = readStoredDigest(contextRoot, key, record.at);
   return d ? `${prompt}\n\n${d}` : prompt;
