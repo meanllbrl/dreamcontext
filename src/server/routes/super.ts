@@ -5930,18 +5930,36 @@ export async function startFirstRead(contextRoot: string): Promise<FirstReadStar
  * says the work was cut (inbox CUT_LINE), never a result.
  */
 export async function resumeCutChild(key: string, child: string): Promise<boolean> {
-  if (isLiveChat(child)) return true;
-  const { root, superId } = parseSuperKey(key);
   // Main's children only: a member's child's arrival is watched on main's record (expectChild),
   // so a reopen that never came would leave its row working for good. It gets `gone background=cut`.
-  if (superId !== 'main') return false;
+  return (await reopenRecordedChild(key, child, { members: false })) === 'ok';
+}
+
+/**
+ * The server's own reopen of a child that a usage limit stopped, at its reset (resume-record.ts,
+ * server/resume-waker.ts): the same checks and start as {@link resumeCutChild}, for a member's
+ * Super's child too. `ok` = live or coming up (its pane re-arms from the record and continues);
+ * `retry` = not now (the cap, a busy worktree, the phone, a start that failed); `drop` = never
+ * (ended, the owner's own chat, gone from the record, no conversation, the Super off).
+ */
+export function resumeChildAtReset(key: string, child: string): Promise<'ok' | 'retry' | 'drop'> {
+  return reopenRecordedChild(key, child, { members: true });
+}
+
+async function reopenRecordedChild(key: string, child: string, opts: { members: boolean }): Promise<'ok' | 'retry' | 'drop'> {
+  if (isLiveChat(child)) return 'ok';
+  const { root, superId } = parseSuperKey(key);
+  if (superId !== 'main' && !opts.members) return 'drop';
   const state = await readSuperState(root, superId, superSanitizeOpts()).catch(() => null);
-  const ch = state?.children[child];
-  if (!state || !state.enabled || !ch || ch.endedAt !== undefined || ch.adopted) return false;
-  if (phoneHeld(child) || !liveTranscriptPath(root, child)) return false;
-  if ((ch.worktree || ch.branch) && liveChildInWorktree(state, { path: ch.worktree, branch: ch.branch }, child)) return false;
+  if (!state) return 'retry';
+  const ch = state.children[child];
+  // The owner's own chat (adopted) is never reopened by the server: his "Stop" rule holds.
+  if (!state.enabled || !ch || ch.endedAt !== undefined || ch.adopted) return 'drop';
+  if (!liveTranscriptPath(root, child)) return 'drop';
+  if (phoneHeld(child)) return 'retry';
+  if ((ch.worktree || ch.branch) && liveChildInWorktree(state, { path: ch.worktree, branch: ch.branch }, child)) return 'retry';
   const live = (await readVaultLive(root).catch(() => 0)) + vaultDelegating(root) + vaultStarting(root);
-  if (!delegationAllowed(state, Date.now(), live).ok) return false;
+  if (!delegationAllowed(state, Date.now(), live).ok) return 'retry';
   const token = state.session ? superTokenOfSession(state.session) : null;
   const mode = ch.mode ?? 'basic';
   noteResuming(child, true);
@@ -5953,11 +5971,11 @@ export async function resumeCutChild(key: string, child: string): Promise<boolea
       const h = await startChildHeadless({ contextRoot: root, resumeId: child, mode, model: ch.model, effort: ch.effort, mcp: ch.mcp ?? [], tool: ch.tool, member: memberOfSuperId(superId) });
       if (h.ok) r = { ok: true, result: undefined } as WindowResult;
     }
-    if (!r.ok) return false;
-    if (!isLiveChat(child)) expectChild(root, child);
-    return true;
+    if (!r.ok) return 'retry';
+    if (superId === 'main' && !isLiveChat(child)) expectChild(root, child);
+    return 'ok';
   } catch {
-    return false;
+    return 'retry';
   } finally {
     noteResuming(child, false);
   }

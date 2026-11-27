@@ -89,7 +89,8 @@ import {
   switchStrategyFor, switchWeightsFor,
 } from '../../lib/claude-accounts.js';
 import { claudeRules, codexRules } from '../../lib/account-rules.js';
-import { armsOnRefusal, continuesAtReset, createResumeAtReset, holdsForResume, RESET_CONTINUE_TEXT } from '../../lib/resume-at-reset.js';
+import { armsOnRefusal, continuesAtReset, createResumeAtReset, RESET_CONTINUE_TEXT, RESUME_GRACE_MS } from '../../lib/resume-at-reset.js';
+import { dropResumeRecord, readResumeRecord, registerResumePane, saveResumeRecord } from '../../lib/resume-record.js';
 import { isServerTurnText } from '../../lib/usage-readers.js';
 import { ensureSandbox } from '../../lib/claude-account-sandbox.js';
 import { mcpStoreFiles, storeFileRefs, storeServers } from '../../lib/mcp-store.js';
@@ -4226,15 +4227,25 @@ export function startChatSession(
   const rulesOfTool = (tool: string) => (tool === 'codex' ? codexRules() : tool === 'claude' ? claudeRules() : null);
   const toolAutoSwitch = (): boolean => rulesOfTool(accounts?.tool ?? '')?.autoSwitch ?? autoSwitchEnabled();
   const toolStrategy = (): string => rulesOfTool(accounts?.tool ?? '')?.strategy ?? switchStrategyFor();
-  const continues = (tool: string): boolean => continuesAtReset({ superWork: isSuper || superChildPane, rule: rulesOfTool(tool)?.onExhausted });
-  const armResumeAtReset = (until: number | undefined, accountId: string | null, tool: string): void => {
+  // Super work: the Super, or a child its Super started (read now: the owner may adopt it while it
+  // runs). His own chat, adopted or reopened by him, follows his tool's rule (Stop by default).
+  const superWork = (): boolean => isSuper || (superChildPane && delegatedChildMcp(pinId) !== null);
+  const continues = (tool: string): boolean => continuesAtReset({ superWork: superWork(), rule: rulesOfTool(tool)?.onExhausted });
+  // Super work's resume also lives on disk (resume-record.ts): a process that ends, or an app that
+  // restarts, before the reset is started again by the server's waker, and comes back here.
+  const resumeSession = (): string => (superWork() && !card && !app ? pinId : '');
+  const armResumeAtReset = (until: number | undefined, accountId: string | null, tool: string, estimated = false): void => {
     if (until === undefined) return;
     if (!continues(tool)) return;
-    resumeAtReset.arm(until, () => {
+    const armed = resumeAtReset.arm(until, () => {
       // The rule is read again at the reset: a switch to Stop since arming means nothing goes out.
       if (!continues(tool)) return;
       const seq = ownerSeq;
-      const resumed = () => sendMeta({ subtype: 'account_switch', switched: false, reason: 'resumed_at_reset', accountId, ...(tool !== 'claude' ? { tool } : {}) });
+      const resumed = () => {
+        // The one continue for this reset is going out: nothing on disk may start it again.
+        if (resumeSession()) dropResumeRecord(resumeSession());
+        sendMeta({ subtype: 'account_switch', switched: false, reason: 'resumed_at_reset', accountId, ...(tool !== 'claude' ? { tool } : {}) });
+      };
       // Through the same gate as an owner message: the account it lands on is decided again,
       // and a wall that is still up (the decision re-arms the timer) sends nothing.
       switchGate = switchGate.then(() => (ownerSeq !== seq ? false : maybeSwitchAccount(RESET_CONTINUE_TEXT)))
@@ -4249,7 +4260,34 @@ export function startChatSession(
           writeOwnerTurn(RESET_CONTINUE_TEXT, silentOwnerTurn('server-continue'));
         });
     });
+    const sid = resumeSession();
+    if (armed && sid) {
+      saveResumeRecord({
+        session: sid, contextRoot, kind: isSuper ? 'super' : 'child',
+        superKey: keyOfRef(isSuper ? superOfSession(sid) : superOfChild(sid)),
+        until, tool, accountId, ...(estimated ? { estimated: true } : {}), armedAt: Date.now(),
+      });
+    }
   };
+  /** Re-arm from this conversation's record when nothing is armed: at the start (a process the
+   *  waker or a restart brought back) and when the waker finds it overdue (a fire that found the
+   *  pane busy). Never before a few seconds have passed, so the process is up first. */
+  const rearmFromRecord = (): void => {
+    const sid = resumeSession();
+    if (!sid || resumeAtReset.armed()) return;
+    const rec = readResumeRecord(sid);
+    if (!rec) return;
+    armResumeAtReset(Math.max(rec.until, Date.now() - RESUME_GRACE_MS + 5_000), rec.accountId, rec.tool, rec.estimated === true);
+  };
+  /** He spoke: the resume is his to decide now, in memory and on disk. */
+  const ownerCancelsResume = (): void => {
+    resumeAtReset.cancel();
+    if (resumeSession()) dropResumeRecord(resumeSession());
+  };
+  // A record on disk for this conversation (a process ended or the app restarted while it waited
+  // for a reset): armed again from it, and the waker can remind this pane while it lives.
+  const unregisterResumePane = resumeSession() ? registerResumePane(resumeSession(), rearmFromRecord) : () => {};
+  rearmFromRecord();
   /** An owner message arrived: a continue-at-reset text held for a restart is no longer needed. */
   const dropHeldContinue = (): void => {
     const at = heldTexts.indexOf(RESET_CONTINUE_TEXT);
@@ -4257,7 +4295,7 @@ export function startChatSession(
   };
   /** A refusal that will not be switched away from: arm on a reset the API stated (Super work: any). */
   const armOnRefusal = (recorded: { until: number; estimated?: boolean }, accountId: string | null, tool: string): void => {
-    if (armsOnRefusal(recorded, isSuper || superChildPane)) armResumeAtReset(recorded.until, accountId, tool);
+    if (armsOnRefusal(recorded, superWork())) armResumeAtReset(recorded.until, accountId, tool, recorded.estimated === true);
   };
 
   /** A turn runs on a pane whose TASK handoff record is pending (no `actedAt`, no `consumedAt`):
@@ -4403,7 +4441,7 @@ export function startChatSession(
     if (tgRef) turnTelegramRefs.add(tgRef);
     // Any owner message cancels a "continue at reset" (resume-at-reset.ts): he is here.
     ownerSeq += 1;
-    resumeAtReset.cancel();
+    ownerCancelsResume();
     // A turn already in flight when his frame goes in (read BEFORE his own turn is counted): the
     // Super's lease must then outlive that turn's end (inbox.ts superOwnerSpoke).
     const midTurn = turnsInFlight > 0;
@@ -4752,7 +4790,9 @@ export function startChatSession(
     clearLingerTimers();
     clearDetachTimers();
     if (switchStallTimer) { clearTimeout(switchStallTimer); switchStallTimer = null; }
+    // Its record stays on disk: the waker starts the conversation again at its reset.
     resumeAtReset.cancel();
+    unregisterResumePane();
     stopPing();
     if (live) unregisterLiveChat(live);
     if (mirrors) { mirrors.closeAll(MIRROR_CLOSE_ENDED, 'super ended'); superMirrorSets.delete(mirrors); digestKeys.delete(pinId); digestSeq.delete(pinId); stageKeys.delete(pinId); }
@@ -4871,9 +4911,9 @@ export function startChatSession(
     // Idle now: the next busy run's cap starts from here.
     detachBusyFrom = Date.now();
     if (!detachIdleTimer) {
-      // A pane armed to resume at a reset that is near waits for it instead of ending (its resume
-      // would die with it): looked at again after the next quiet spell.
-      detachIdleTimer = setTimeout(() => { detachIdleTimer = null; if (quiet() && !((isSuper || superChildPane) && holdsForResume(resumeAtReset.firesAt(), Date.now()))) serverDrain('detached-idle'); else armDetachReap(); }, detachIdleMs());
+      // A pane armed to resume at a reset ends like any other: its resume is on disk
+      // (resume-record.ts) and the server's waker starts it again at the reset.
+      detachIdleTimer = setTimeout(() => { detachIdleTimer = null; if (quiet()) serverDrain('detached-idle'); else armDetachReap(); }, detachIdleMs());
     }
   }
 
@@ -6643,7 +6683,7 @@ export function startChatSession(
       // He is here: a "continue at reset" waiting in the gate must not go out ahead of him, and
       // one already held for an account switch's restart gives way to his message.
       ownerSeq += 1;
-      resumeAtReset.cancel();
+      ownerCancelsResume();
       dropHeldContinue();
       const fromMirror = typeof raw !== 'string' && mirrorFrames.has(raw);
       // Where this turn came from (C3), decided ONCE, here. A frame held for a successor is
