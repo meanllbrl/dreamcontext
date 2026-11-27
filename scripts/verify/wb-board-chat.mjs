@@ -181,12 +181,12 @@ const press = async (loc, label) => {
 /** The open card's tick takes its own click (no pill or other overlay painted over the card). */
 const headClear = async (page, tag) => {
   if ((await cards(page).count()) === 0) return;
-  const r = await page.locator('[data-testid="board-chat-tick"]').first().evaluate((el) => {
+  const r = await page.locator('[data-testid="board-chat-card"] [data-testid="board-chat-tick"], [data-testid="board-chat-card"] .wbc-min').evaluateAll((els) => els.map((el) => {
     const b = el.getBoundingClientRect();
     const at = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
     return at === el || el.contains(at) ? 'ok' : `${at?.tagName}.${String(at?.className).slice(0, 40)} ${at?.closest('[data-testid]')?.getAttribute('data-testid') ?? ''}`;
-  }).catch((e) => String(e));
-  ok(`${tag}: the open card's tick is not covered (no pill painted over the open card)`, r === 'ok', r);
+  }).filter((v) => v !== 'ok').join('; ') || 'ok').catch((e) => String(e));
+  ok(`${tag}: the open card's tick and fold are not covered (no pill painted over the open card)`, r === 'ok', r);
 };
 /** Pan by (dx, dy) screen px and/or set the zoom, through Excalidraw's own state. */
 const setView = (page, { dx = 0, dy = 0, zoom = null }) => page.evaluate(({ dx, dy, zoom }) => {
