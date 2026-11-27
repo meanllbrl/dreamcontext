@@ -3993,6 +3993,27 @@
       ]
     },
     {
+      "path": "shares edge",
+      "desc": "The board copy on your Cloudflare account that a link shows while the Mac sleeps: status and disconnect (connect is in the app)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "shares edge connect",
+      "desc": "Not here: connecting is your click in the app's share sheet",
+      "args": []
+    },
+    {
+      "path": "shares edge disconnect",
+      "desc": "Delete this Mac's copies from Cloudflare and the saved key (refused while a copy-backed link is open)",
+      "args": []
+    },
+    {
+      "path": "shares edge status",
+      "desc": "Connected or not, the account name and address, the agent guard, today's KV writes (never the key)",
+      "args": []
+    },
+    {
       "path": "shares list",
       "desc": "List live links: what is shared, the guests' level, state, people connected (named guests labelled), password yes/no (never the link)",
       "args": []
@@ -4484,6 +4505,14 @@
       "args": [
         "<id>",
         "<status>"
+      ]
+    },
+    {
+      "path": "super note unlink",
+      "desc": "Take messages of his off a line (by their <owner-msg ref>) that were tied to it by mistake: pressing the line no longer shows them",
+      "args": [
+        "<id>",
+        "<refs...>"
       ]
     },
     {

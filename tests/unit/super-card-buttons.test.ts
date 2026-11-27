@@ -109,7 +109,7 @@ describe('the Mac window controls: red close, yellow minimise, green full screen
     expect(CSS).toMatch(/\.super-close-choice \{\s*position: absolute;\s*top: 38px;\s*right: 6px;/);
   });
   it('no lights on a mini or thumb tile, and none left behind while a closed card fades', () => {
-    expect(CONTAINER).toMatch(/\{!thumb && !plan\.mini && \(\s*<CardLights/);
+    expect(CONTAINER).toMatch(/\{!thumb && !plan\.mini && !panel && \(\s*<CardLights/);
     expect(CSS).toContain(".super-card-frame[data-cue='close'] .super-card-actions,\n.super-card-frame[data-cue='close'] .super-card-lights { display: none; }");
   });
   it('an off light carries no test id, so nothing finds a dead control by name', () => {
@@ -130,7 +130,7 @@ describe('the Mac window controls: red close, yellow minimise, green full screen
 
 describe('a rail mini tile is one button, with no toolbar on hover', () => {
   it('no hover buttons and no resize handle on a mini tile', () => {
-    expect(CONTAINER).toContain('{!thumb && !plan.mini && <div className="super-card-actions">');
+    expect(CONTAINER).toContain('{!thumb && !plan.mini && !panel && <div className="super-card-actions">');
     expect(CONTAINER).toContain('{floating && !plan.mini && props.onPressResize && (');
   });
   it('the tile shows it is clickable and carries its name as the tooltip', () => {
@@ -142,7 +142,7 @@ describe('a rail mini tile is one button, with no toolbar on hover', () => {
 describe('a chat folded to the bar takes its menus with it', () => {
   const SURF = SRC('components/sleepy/super/SuperSurface.tsx');
   it('the ⋯ unmounts with the hidden head, so no menu stays open out of sight', () => {
-    expect(SURF).toContain("{chat !== 'bar' && (column || onAdd || telegramMember) && (");
+    expect(SURF).toContain("{chat !== 'bar' && (column || onAdd || telegramMember || onProfile) && (");
   });
   it('the add menu opened under the ⋯ closes on the fold, and focus goes back only to a ⋯ on screen', () => {
     expect(SURF).toContain("useEffect(() => { if (plan.chat === 'bar' && addByButton.current) setAddMenu(null); }, [plan.chat]);");

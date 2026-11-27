@@ -11,9 +11,10 @@ const src = readFileSync(join(__dirname, '../../dashboard/src/components/layout/
 
 describe('Knowledge list: no chat badge', () => {
   it('the project row, its mark and the Hidden group are quiet in knowledge mode', () => {
-    expect(src).toContain("<ProjectRowShell row={row} quiet={mode === 'boards' || mode === 'knowledge'}");
-    expect(src).toContain("<ProjectMark row={row} quiet={mode === 'boards' || mode === 'knowledge'} />");
-    expect(src).toContain("quiet={mode === 'boards' || mode === 'knowledge'} />\n            {hiddenOpen");
+    expect(src).toContain("const quietMarks = mode === 'boards' || mode === 'knowledge';");
+    expect(src).toContain("<ProjectRowShell row={row} quiet={quietMarks}");
+    expect(src).toContain("<ProjectMark row={row} quiet={quietMarks} />");
+    expect(src).toContain("quiet={quietMarks} />\n            {hiddenOpen");
   });
   it('Chat keeps its marks (quiet is never on for chat mode)', () => {
     expect(src).not.toMatch(/quiet=\{mode === 'chat'/);
