@@ -64,7 +64,9 @@
   flex: 1 1 auto;
   min-height: 0;
   position: relative;
-  overflow: hidden;
+  /* clip, not hidden: a hidden box is still scrollable, and focus in a field near its edge (the
+     panel's Instructions box) scrolled it sideways, cutting the chat head on the left. */
+  overflow: clip;
   background-color: var(--color-bg);
   /* The stage's ONE stacking order, low to high (owner 2026-10-23: the agenda card covered an
      opened group). Every stage-level layer names one of these; no other number. Floating cards
