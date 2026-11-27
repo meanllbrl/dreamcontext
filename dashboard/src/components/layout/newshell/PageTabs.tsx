@@ -14,6 +14,8 @@ import { litTab, tabShortcutHint, tabShortcutTarget, tabsModel } from './railMod
 
 /** The width at and below which Insights and Apps move into More (tek-kenar C7, a fixed breakpoint). */
 export const TABS_NARROW_PX = 900;
+/** The width at and below which Whiteboards and Knowledge move into More too (a phone, 390 px). */
+export const TABS_PHONE_PX = 480;
 
 function MoreIcon({ page }: { page: Page }) {
   if (page === 'tasks') return <CheckedBoxIcon />;
@@ -39,9 +41,10 @@ export function PageTabs({ activePage, onNavigate, badges }: PageTabsProps) {
   const { dismissDrawer } = useChrome();
   const superUnread = useSuperUnreadCount(vault);
   const narrow = useIsNarrowWindow(TABS_NARROW_PX);
-  const { tabs, more } = tabsModel(narrow);
+  const phone = useIsNarrowWindow(TABS_PHONE_PX);
+  const { tabs, more } = tabsModel(narrow, phone);
   const { agentUnread, learningOff, showChat, chatRollup, chatOpen, appsWaiting } = badges;
-  const lit = litTab(activePage, chatOpen, narrow);
+  const lit = litTab(activePage, chatOpen, narrow, phone);
   const moreRef = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
 

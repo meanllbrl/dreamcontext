@@ -37,6 +37,17 @@ describe('page tabs', () => {
     expect(more.slice(0, 2)).toEqual(['lab', 'apps']);
   });
 
+  it('at a phone width (480 and below) Whiteboards and Knowledge move into More too, every page still reachable once', () => {
+    const { tabs, more } = tabsModel(true, true);
+    expect(tabs).toEqual(['chat', 'tasks']);
+    expect(more.slice(0, 4)).toEqual(['lab', 'whiteboards', 'apps', 'knowledge']);
+    const reach = [...tabs.filter((t: string) => t !== 'chat'), ...more, RAIL_FOOT];
+    expect(new Set(reach).size).toBe(reach.length);
+    expect([...reach].sort()).toEqual(classic());
+    expect(litTab('whiteboards', false, true, true)).toBe('more');
+    expect(litTab('whiteboards', false, true, false)).toBe('whiteboards');
+  });
+
   it('lights Chat while chat is open, the page tab, or More for a More page', () => {
     expect(litTab('tasks', true, false)).toBe('chat');
     expect(litTab('whiteboards', false, false)).toBe('whiteboards');
