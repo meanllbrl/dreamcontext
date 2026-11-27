@@ -275,6 +275,14 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     if (!sessionId || !socket) return;
     // A newer page may have taken the slot while we waited for the attach.
     if (order[order.length - 1] !== targetId) return;
+    // A tab the owner picks again was in the background: Chrome paints a hidden page no frames,
+    // so the view kept the last tab's picture under the new address. It comes to the front
+    // BEFORE the tab is announced, so the size the panel sets on it (onTabs) lands on a visible
+    // page and the first frame has the panel's size, not the window's.
+    if (follow === 'owner') {
+      await call('Page.bringToFront', {}, sessionId);
+      if (!socket || order[order.length - 1] !== targetId) return;
+    }
     shown = { targetId, sessionId };
     tabsChanged();
     scheduleTabsRefresh();

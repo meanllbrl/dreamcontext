@@ -339,6 +339,9 @@ describe('createBrowserMirror: pace and tabs (owner 2026-11-27)', () => {
     expect(mirror.selectTab('P1')).toBe(true);
     await flush(); await flush();
     expect(mirror.shownTab()).toBe('P1');
+    // A background tab paints nothing until it is brought to the front, then its screencast starts.
+    const toP1 = fake.sent.filter((m) => m.sessionId === 's-P1').map((m) => m.method);
+    expect(toP1.slice(-2)).toEqual(['Page.bringToFront', 'Page.startScreencast']);
     fake.event('Target.targetInfoChanged', { targetInfo: { targetId: 'P2', type: 'page', url: 'https://b.test/next', title: 'B2' } });
     await flush(); await flush();
     expect(mirror.shownTab()).toBe('P1');
@@ -358,6 +361,8 @@ describe('createBrowserMirror: pace and tabs (owner 2026-11-27)', () => {
     fake.event('Target.targetInfoChanged', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/2', title: 'A' } });
     await flush(); await flush();
     expect(mirror.shownTab()).toBe('P1');
+    // The agent's own page order is never changed by the mirror.
+    expect(fake.sent.some((m) => m.method === 'Page.bringToFront')).toBe(false);
     mirror.dispose();
   });
 
