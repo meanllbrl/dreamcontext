@@ -588,7 +588,7 @@ export function registerSuperCommand(program: Command): void {
   n.command('add <section> <text...>')
     .description('Write one line: now (what you are doing) | waiting (what you need from the owner) | done (what finished); returns its id (n1, n2, ...)')
     .option('--for <child>', 'A Now line about one job: it moves to Done by itself when that child is done, ended or gone (and back while it works again)')
-    .option('--origin <ref>', 'The owner message this line is about, outside his turn (in his turn it is linked by itself): pressing the line shows its messages')
+    .option('--origin <ref>', 'The owner message this line is about (never linked by itself, even in his turn; a --for line takes its job\'s message): pressing the line shows its messages')
     .action((section: string, text: string[], o: { for?: string; origin?: string }) => run('note-add', { section, text: text.join(' '), ...(o.for ? { for: o.for } : {}), ...(o.origin ? { origin: o.origin } : {}) }));
   n.command('done <id>')
     .description('Move a line to Done (it finished, or the owner gave what you waited for)')
@@ -599,6 +599,9 @@ export function registerSuperCommand(program: Command): void {
   n.command('link <id> <refs...>')
     .description('Tie messages of his to a line (by their <owner-msg ref>): ones you judge are about it though no flag linked them, like a follow-up with a second example. Pressing the line then shows them and your answers to them')
     .action((id: string, refs: string[]) => run('note-link', { id, refs }));
+  n.command('unlink <id> <refs...>')
+    .description('Take messages of his off a line (by their <owner-msg ref>) that were tied to it by mistake: pressing the line no longer shows them')
+    .action((id: string, refs: string[]) => run('note-unlink', { id, refs }));
   n.command('keep <id>')
     .description('A Now line flagged stale (no job behind it, unchanged for 2 h) still holds: keep it another 2 h')
     .action((id: string) => run('note-keep', { id }));

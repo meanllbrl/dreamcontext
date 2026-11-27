@@ -6735,6 +6735,7 @@ export function startChatSession(
 // existing importer — including this file's own handlers and
 // `tests/unit/agent-chat-history.test.ts` — keeps its import path.
 import { parseTranscriptHistory, type ChatHistoryItem } from '../../lib/transcript-history.js';
+import { readHandoffLog } from '../../lib/usage-records.js';
 import { titleFromOwnerMessage } from '../../lib/chat-tab-title-nudge.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
 import { phoneReadsAsRun, phoneRunItems } from '../../lib/automations/run-chat.js';
@@ -6813,6 +6814,20 @@ export async function handleAgentChatHistory(
     sendJson(res, 200, { ...history, items: shown(history.items) });
     return;
   }
+  // `earlier=<ms>` (ajanda-baglar): what an agenda line's filter needs from before what the pane
+  // holds: with `before=<ms>`, this conversation's own words said before that (its history is the
+  // newest 500 rows), then the conversations it took over by handoffs, back to the one that holds
+  // `earlier`; oldest first, words only (his messages and the agent's text, never capped: a line
+  // tied to an early message of a long conversation must still find it). A Claude chain only.
+  if (url.searchParams.has('earlier')) {
+    const since = Number(url.searchParams.get('earlier'));
+    const beforeRaw = url.searchParams.get('before');
+    const before = beforeRaw === null ? undefined : Number(beforeRaw);
+    if (!contextRoot || tool === 'codex' || bridgeSub || !Number.isFinite(since) || since <= 0 || (before !== undefined && !Number.isFinite(before))) { sendJson(res, 200, { items: [] }); return; }
+    const refused = (p: string) => phoneTranscriptRefused(req, contextRoot, p);
+    sendJson(res, 200, { items: shown(await earlierHistory(contextRoot, liveId || id, since, before, refused)) });
+    return;
+  }
   const path = tool === 'codex' ? null : findFirstTranscriptPath([liveId, id]);
   // A bridge sub-agent with no step log yet: nothing to show, never the parent thread's history.
   if (!path && bridgeSub) { sendJson(res, 200, { items: [] }); return; }
@@ -6843,6 +6858,56 @@ export async function handleAgentChatHistory(
   // An app's conversation says so with its history: an image in it must not paint before the
   // socket's `app_chat` arrives, or when no socket ever opens.
   sendJson(res, 200, { items: shown(parseTranscriptHistory(raw)), ...(lookupAppChat(id).kind === 'none' ? {} : { appChat: true }) });
+}
+
+/** A conversation's words (his messages, the agent's text), all of them: the thread filter reads
+ *  only these, so no tool row may push one out of a cap. */
+const WORD_KINDS: readonly ChatHistoryItem['kind'][] = ['user', 'text'];
+async function transcriptWords(p: string): Promise<ChatHistoryItem[]> {
+  return parseTranscriptHistory(await readTranscript(p), { kinds: WORD_KINDS, max: Number.MAX_SAFE_INTEGER });
+}
+
+/**
+ * What an agenda line's filter needs from before what its pane holds (ajanda-baglar), words only,
+ * oldest first: with `before`, `tip`'s own words said before then; then the conversations `tip`
+ * took over by handoffs (this vault's handoff log: `toSession` back to `fromSession`), walked back
+ * until one began at or before `since`. The walk is bounded by that time, never by a count. Each
+ * step is a handoff of THIS vault, so only its own conversations are read; a loop in the log, a
+ * transcript that is gone or one `refused` (a phone's foreign transcript) ends the walk.
+ */
+export async function earlierHistory(
+  contextRoot: string, tip: string, since: number, before?: number, refused: (path: string) => boolean = () => false,
+): Promise<ChatHistoryItem[]> {
+  const chunks: ChatHistoryItem[][] = [];
+  const firstAt = (items: ChatHistoryItem[]) => items.find((i) => typeof i.at === 'number' && i.at > 0)?.at;
+  if (before !== undefined) {
+    const id = sanitizeUuid(tip);
+    const p = id ? findFirstTranscriptPath([id]) : null;
+    if (p && !refused(p)) {
+      let own: ChatHistoryItem[] = [];
+      try { own = await transcriptWords(p); } catch { /* unreadable: the chain below may still hold it */ }
+      chunks.push(own.filter((i) => typeof i.at === 'number' && i.at > 0 && i.at < before));
+      const first = firstAt(own);
+      if (first !== undefined && first <= since) return chunks.flat();
+    }
+  }
+  const back = new Map<string, string>();
+  for (const h of readHandoffLog(contextRoot)) {
+    if (typeof h.toSession === 'string' && typeof h.fromSession === 'string' && h.toSession !== h.fromSession) back.set(h.toSession, h.fromSession);
+  }
+  const seen = new Set<string>([tip]);
+  for (let cur = back.get(tip); cur && !seen.has(cur); cur = back.get(cur)) {
+    seen.add(cur);
+    const id = sanitizeUuid(cur);
+    const p = id ? findFirstTranscriptPath([id]) : null;
+    if (!p || refused(p)) break;
+    let items: ChatHistoryItem[];
+    try { items = await transcriptWords(p); } catch { break; }
+    chunks.unshift(items);
+    const first = firstAt(items);
+    if (first !== undefined && first <= since) break;
+  }
+  return chunks.flat();
 }
 
 /** A transcript's text. */
