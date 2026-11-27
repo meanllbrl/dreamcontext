@@ -95,8 +95,9 @@ export function moveTarget(state: ViewerState, fallback: string | null): string 
 
 /**
  * The check before a gone live page moves (D17, review r1): it moves only when the edge answered
- * its health AND the Mac's own rev, asked again at the same moment, still did not answer. An edge
- * that does not answer means the guest's own network: the page stays on its last frame.
+ * its health AND `live`, the Mac's answer that just turned the page gone, was not a good one (never
+ * asked again: that would add a whole poll timeout to the move, review r2). An edge that does not
+ * answer means the guest's own network: the page stays on its last frame.
  */
 export function shouldMove(edgeAnswered: boolean, live: PollAnswer): boolean {
   return edgeAnswered && live.status !== 200;

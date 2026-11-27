@@ -4,7 +4,7 @@
 // its id and token from its own address and goes live only while it holds the token.
 import { describe, it, expect } from 'vitest';
 import {
-  copyChip, copyIdOf, copyNote, fallbackOf, GONE_AFTER_MS, moveTarget, onAlive, onPoll, POLL_MS, POLL_TIMEOUT_MS, shouldMove, tokenOfHash, type ViewerState,
+  copyChip, copyIdOf, copyNote, EDGE_HEALTH_TIMEOUT_MS, fallbackOf, GONE_AFTER_MS, moveTarget, onAlive, onPoll, POLL_MS, POLL_TIMEOUT_MS, shouldMove, tokenOfHash, type ViewerState,
 } from '../../dashboard/src/share/viewerModel.js';
 import { EDGE_ORIGIN_RE, liveViewerCsp, VIEWER_CSP } from '../../src/lib/shares/edge/contract.js';
 
@@ -36,7 +36,10 @@ describe('a sleeping Mac is a miss on a copy-backed page (D17)', () => {
     expect(onPoll(s, { status: 401, body: null }, 61_000, { neverGone: true }).state.phase).toBe('closed');
   });
 
-  it('the bound: the listener gone at t=0 is gone within 20 s (3 s poll, 5 s abort)', () => {
+  it('the bound: a Mac hung right after a good poll moves within 20 s, the edge check included', () => {
+    // The hang starts at t=0, right after a good poll: each tick waits POLL_MS, then its rev ask
+    // runs out at POLL_TIMEOUT_MS. Gone needs no second rev ask (review r2); only the edge's
+    // health (at most EDGE_HEALTH_TIMEOUT_MS) stands between gone and the move.
     let s = OPEN;
     let at = 0;
     while (s.phase !== 'gone' && at < 60_000) {
@@ -44,7 +47,7 @@ describe('a sleeping Mac is a miss on a copy-backed page (D17)', () => {
       s = onPoll(s, { status: 0, body: null, timedOut: true }, at, COPY_BACKED).state;
     }
     expect(s.phase).toBe('gone');
-    expect(at).toBeLessThanOrEqual(20_000);
+    expect(at + EDGE_HEALTH_TIMEOUT_MS).toBeLessThanOrEqual(20_000);
   });
 
   it('moves only when the edge answers and the Mac still does not (a stalled guest network stays)', () => {

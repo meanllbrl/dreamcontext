@@ -210,7 +210,9 @@ export default function ShareViewer(): ReactNode {
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const savedAtRef = useRef<number | null>(null);
   const fallbackRef = useRef<string | null>(null);
-  const movingRef = useRef(false);
+  // The move check (D17): one edge ask at a time; leaving once the page is going for sure.
+  const checkingRef = useRef(false);
+  const leavingRef = useRef(false);
   const stateRef = useRef(state);
   const accessRef = useRef<GuestAccess>('view');
   const meRef = useRef<string | null>(null);
@@ -251,24 +253,23 @@ export default function ShareViewer(): ReactNode {
 
   /**
    * Gone under a copy-backed link (D17): the page goes to the copy's door only when the edge
-   * answers and the Mac, asked again at that moment, still does not (`shouldMove`). Otherwise
-   * it is the guest's own network: the page keeps its last frame (and a pending Edit save) and
-   * the polls carry on; a good answer from the Mac takes it back to open. An Edit guest's
-   * unsaved change is named before a real move (D16), which waits for the toast to be read.
-   * True when the page is leaving.
+   * answers and `miss`, the Mac's answer that just turned the page gone, was not a good one
+   * (`shouldMove`). Only the edge is asked here (at most {@link EDGE_HEALTH_TIMEOUT_MS}), so the
+   * move stays inside AC 5's 20 s (review r2: a second rev ask added a full poll timeout).
+   * Otherwise it is the guest's own network: the page keeps its last frame (and a pending Edit
+   * save) and the polls carry on; a good answer from the Mac takes it back to open. An Edit
+   * guest's unsaved change is named before a real move (D16), which waits for the toast to be
+   * read. 'leaving' once the page is going; 'stay' or 'busy' (a check already in flight) keep
+   * the polls running.
    */
-  const moveOrStay = useCallback(async (to: string): Promise<boolean> => {
-    if (movingRef.current) return true;
-    movingRef.current = true;
-    const [edge, live] = await Promise.all([edgeAnswers(to), ask('/__share/rev')]);
-    if (!shouldMove(edge, live)) {
-      movingRef.current = false;
-      if (live.status === 200 || live.status === 401 || live.status === 410) {
-        const next = onPoll(stateRef.current, live, Date.now(), pollOpts(fallbackRef.current)).state;
-        if (next.phase !== 'gone') { stateRef.current = next; setState(next); }
-      }
-      return false;
-    }
+  const moveOrStay = useCallback(async (to: string, miss: PollAnswer): Promise<'leaving' | 'stay' | 'busy'> => {
+    if (leavingRef.current) return 'leaving';
+    if (checkingRef.current) return 'busy';
+    checkingRef.current = true;
+    const edge = await edgeAnswers(to);
+    checkingRef.current = false;
+    if (!shouldMove(edge, miss)) return 'stay';
+    leavingRef.current = true;
     window.clearTimeout(saveTimer.current);
     const api = apiRef.current;
     const unsaved = accessRef.current === 'edit' && api ? saved.current.changed(api.getSceneElementsIncludingDeleted()).length > 0 : false;
@@ -276,14 +277,14 @@ export default function ShareViewer(): ReactNode {
       showToast(OFFLINE_LOST_TOAST);
       window.setTimeout(() => location.replace(to), MOVE_AFTER_TOAST_MS);
     } else location.replace(to);
-    return true;
+    return 'leaving';
   }, [showToast]);
 
   /** A miss (or a final answer): gone on a copy-backed link checks for the move instead of showing. */
   const settlePoll = useCallback((a: PollAnswer): ViewerState => {
     const next = onPoll(stateRef.current, a, Date.now(), pollOpts(fallbackRef.current)).state;
     const to = moveTarget(next, fallbackRef.current);
-    if (to) { void moveOrStay(to); return stateRef.current; }
+    if (to) { void moveOrStay(to, a); return stateRef.current; }
     stateRef.current = next;
     setState(next);
     return next;
@@ -502,14 +503,15 @@ export default function ShareViewer(): ReactNode {
     let stop = false;
     let t = 0;
     const tick = async () => {
-      if (stop || movingRef.current) return;
+      if (stop || leavingRef.current) return;
       if (stateRef.current.phase === 'closed') return;
       const a = await ask('/__share/rev');
       if (stop) return;
       const step = onPoll(stateRef.current, a, Date.now(), pollOpts(fallbackRef.current));
       const to = moveTarget(step.state, fallbackRef.current);
       if (to) {
-        if (await moveOrStay(to)) return;
+        // A check in flight elsewhere (review r2) or a stay: the loop keeps its next tick.
+        if (await moveOrStay(to, a) === 'leaving') return;
         if (!stop) t = window.setTimeout(tick, POLL_MS);
         return;
       }

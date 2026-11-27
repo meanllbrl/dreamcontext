@@ -397,7 +397,9 @@ export class EdgeCopies {
     // Cloudflare's daily limit is spent: every push would be refused until 00:00 UTC.
     const exhausted = this.exhausted();
     for (const c of [...this.copies.values()]) {
-      if (c.busy || c.gone || exhausted || now < c.retryAt) continue;
+      if (c.busy || c.gone) continue;
+      // The board is read first, so a deleted board closes its share even while pushes wait
+      // (spent daily limit, backoff; review r2).
       let rev: string;
       try { rev = whiteboardRev(c.source.root, c.source.slug); }
       catch (e) {
@@ -405,6 +407,7 @@ export class EdgeCopies {
         continue;
       }
       if (rev !== c.seenRev) { c.seenRev = rev; c.changedAt = now; c.dirtySince ??= now; }
+      if (exhausted || now < c.retryAt) continue;
       const spacing = c.state === 'budget' || inBudgetMode(usageToday(this.deps.home, now)) ? BUDGET_PUSH_EVERY_MS : PUSH_SPACING_MS;
       const settled = now - c.changedAt >= DEBOUNCE_MS || (c.dirtySince !== null && now - c.dirtySince >= MAX_DIRTY_MS);
       const due = c.seenRev !== c.pushedRev && settled && now - c.lastPushAt >= spacing;

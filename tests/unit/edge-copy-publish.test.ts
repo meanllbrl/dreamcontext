@@ -242,6 +242,20 @@ describe('timing (D6, D8; criterion 10)', () => {
     await w.edge.revoke('sh1');
     expect(w.kv.has(recordKey(tokenHash(TOKEN)))).toBe(false);
   });
+
+  it('a board deleted while the daily limit is spent still closes its share (review r2)', async () => {
+    const w = world();
+    await w.edge.open(input());
+    now = T0 + 61_000;
+    const { file } = resolveWhiteboardPath(ctx, slug);
+    writeFileSync(file, readFileSync(file, 'utf8').replace('Lansman Panosu', 'Lansman Panosu 2'));
+    w.cf.state.down = 1027;
+    for (let t = now, end = now + 20_000; t <= end; t += 5_000) { now = t; await w.edge.tick(); }
+    expect(w.edge.exhausted()).toBe(true);
+    rmSync(file);
+    now += 5_000; await w.edge.tick();
+    expect(goneCalls).toBe(1);
+  });
 });
 
 describe('revocation (D15, G8; criterion 9)', () => {
