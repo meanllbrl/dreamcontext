@@ -108,6 +108,9 @@ export function appCredentialDenies(home: string, own: { projectRoot: string; sl
     ...credentialHomeDirs().filter((d) => d !== '.dreamcontext').map((d) => `Read(/${rulePath(join(home, d))}/**)`),
     ...CREDENTIAL_HOME_FILES.map((f) => `Read(/${rulePath(join(home, f))})`),
     `Read(/${rulePath(join(dc, 'assistant'))}/**)`,
+    // The members' and projects' browser profiles (their logins), named outright: the folder may
+    // be created after this chat starts, when the per-child rules below cannot see it (G6).
+    `Read(/${rulePath(join(dc, 'browsers'))}/**)`,
     `Read(/${rulePath(apps)}/**)`,
     `Read(/${rulePath(join(apps, 'learn'))}/**)`,
     `Read(/${rulePath(join(apps, 'backup'))}/**)`,

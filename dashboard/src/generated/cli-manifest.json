@@ -1216,6 +1216,48 @@
       ]
     },
     {
+      "path": "browser",
+      "desc": "Each AI Team member's, and the project's, own logged-in browser on this Mac: list, on, off, login",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "browser list",
+      "desc": "Every browser on this Mac: whose, its project, on or off, its size and the Chrome holding it",
+      "args": []
+    },
+    {
+      "path": "browser login",
+      "desc": "Open a Chrome window on a member's (or --project) browser for you to log in; returns when you close it",
+      "args": [
+        "[who]",
+        "[url]"
+      ],
+      "valueFlags": [
+        "--project-root"
+      ]
+    },
+    {
+      "path": "browser off",
+      "desc": "Remove a browser with every login in it (refused while Chrome has it open)",
+      "args": [
+        "[who]"
+      ],
+      "valueFlags": [
+        "--project-root"
+      ]
+    },
+    {
+      "path": "browser on",
+      "desc": "Give a member (or --project) a browser where the project has no Playwright server of its own",
+      "args": [
+        "[who]"
+      ],
+      "valueFlags": [
+        "--project-root"
+      ]
+    },
+    {
       "path": "builder",
       "desc": "Headless builder sessions: start, fork, resume and wait for them; machine load, the heavy-check lock, and whether a builder reported",
       "args": [],
