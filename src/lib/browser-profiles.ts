@@ -17,6 +17,7 @@ import { projectKey } from './local-store.js';
  *   ~/.dreamcontext/browsers/members/<slug>/                         a global member (one colleague, every project)
  *   ~/.dreamcontext/browsers/projects/<projectKey>/members/<slug>/   a project's own member
  *   ~/.dreamcontext/browsers/projects/<projectKey>/project/          the project (its Super, chats, routines)
+ *   ~/.dreamcontext/browsers/projects/<projectKey>/super/            the Super panel's browser (his Browser tab)
  *
  * The switch (D4) is a file beside Chrome's own files inside that directory, so `off` removes
  * the logins and the switch together. A project folder also records which project root it is
@@ -29,7 +30,9 @@ import { projectKey } from './local-store.js';
 
 export type BrowserIdentity =
   | { kind: 'member'; slug: string; scope: 'global' | 'project' }
-  | { kind: 'project' };
+  | { kind: 'project' }
+  /** The Super panel's browser (plan super-sag-panel C1): his Browser tab, driven by him and the main Super. */
+  | { kind: 'super' };
 
 /** The switch, a file inside the profile. Chrome never reads or writes it. */
 export const ON_MARKER = '.dreamcontext-browser-on';
@@ -64,7 +67,8 @@ function segments(identity: BrowserIdentity, projectRoot: string): string[] | nu
   }
   const key = projectKey(projectRoot);
   if (!HEX_KEY.test(key)) return null;
-  return identity.kind === 'member' ? ['projects', key, 'members', identity.slug] : ['projects', key, 'project'];
+  if (identity.kind === 'member') return ['projects', key, 'members', identity.slug];
+  return identity.kind === 'super' ? ['projects', key, 'super'] : ['projects', key, 'project'];
 }
 
 /** Where an identity's profile lives (D3). Pure: nothing is checked or created. */
@@ -84,7 +88,7 @@ export function identityOfMember(slug: string, projectRoot: string, home: string
 
 /** How `<who>` is written on the command line for an identity. */
 export function whoArg(identity: BrowserIdentity): string {
-  return identity.kind === 'member' ? identity.slug : '--project';
+  return identity.kind === 'member' ? identity.slug : identity.kind === 'super' ? '--super' : '--project';
 }
 
 /** One shell word, inert in any POSIX shell (zsh's `?` glob, `&`, `;`, `$(…)`, quotes). */
@@ -242,6 +246,14 @@ export function ensureProfile(identity: BrowserIdentity, projectRoot: string, ho
   return p;
 }
 
+/**
+ * D7: the main Super attaches to the panel browser only where he opened it at least once, i.e.
+ * where its profile exists (lstat-checked and contained, never created here).
+ */
+export function superProfileExists(projectRoot: string, home: string = homedir()): boolean {
+  return existingProfile({ kind: 'super' }, projectRoot, home) !== null;
+}
+
 /** The switch (D4): ON only when the marker is a real file inside a contained profile. */
 export function isOn(identity: BrowserIdentity, projectRoot: string, home: string = homedir()): boolean {
   const dir = existingProfile(identity, projectRoot, home);
@@ -364,6 +376,7 @@ export function listProfiles(home: string = homedir()): ListedProfile[] {
     const rootFile = join(base, PROJECT_ROOT_FILE);
     if (isRealFile(rootFile)) { try { projectRoot = readFileSync(rootFile, 'utf-8').trim() || undefined; } catch { projectRoot = undefined; } }
     add(join(base, 'project'), { kind: 'project' }, key, projectRoot);
+    add(join(base, 'super'), { kind: 'super' }, key, projectRoot);
     for (const slug of safeNames(join(base, 'members'))) {
       if (isSafeAutomationSlug(slug)) add(join(base, 'members', slug), { kind: 'member', slug, scope: 'project' }, key, projectRoot);
     }
