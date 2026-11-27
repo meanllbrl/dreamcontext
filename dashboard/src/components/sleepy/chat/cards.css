@@ -2366,11 +2366,28 @@ video.chat-msg-user-media-el { cursor: default; }
    transcript card. Accent-tinted while it is going to fire on its own; the tint drops when
    the queue is paused, because "waiting its turn" and "held back" must not look alike. */
 
+/* A TRAY ON THE COMPOSER (owner 2026-11-26: "why is this not the composer's size, on top of it"):
+   inset by the composer's own 12px side padding so its edges are the card's edges, top corners
+   rounded, and (when the composer follows directly) pulled down over the composer's 8px top
+   padding + its 1px rule + the card's 1px top border so it touches the card with no gap. Bottom border dropped: the card's own
+   top border is the seam. The tint sits over `--color-bg` so the pane colour never shows through. */
 .chat-queue {
   flex: 0 0 auto;
-  border-top: 1px solid var(--color-border);
-  background: var(--color-accent-soft, color-mix(in srgb, var(--color-accent) 8%, transparent));
+  min-width: 0;
+  margin: 6px 12px 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl, 16px) var(--radius-xl, 16px) 0 0;
+  overflow: hidden;
+  background:
+    linear-gradient(var(--color-accent-soft, color-mix(in srgb, var(--color-accent) 8%, transparent)), var(--color-accent-soft, color-mix(in srgb, var(--color-accent) 8%, transparent))),
+    var(--color-bg);
 }
+.chat-queue:has(+ .chat-cmp) { border-bottom: 0; margin-bottom: -10px; position: relative; z-index: 1; }
+/* The composer under an attached tray: its own top rule and the card's rounded top corners and
+   top border would leave stubs and notches beside the tray, so they go (same as `.is-shelved`). */
+.chat-queue + .chat-cmp { border-top-color: transparent; }
+.chat-queue + .chat-cmp .chat-cmp-card { border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: transparent; }
+.chat-queue:not(:has(+ .chat-cmp)) { border-radius: var(--radius-xl, 16px); margin-bottom: 6px; }
 .chat-queue[data-paused] { background: var(--color-bg-secondary); }
 .chat-queue-head {
   display: flex;
