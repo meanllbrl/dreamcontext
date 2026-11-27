@@ -107,6 +107,25 @@ export function isChatReply(a: Pick<Attachment, 'kind' | 'text'>): boolean {
 /** The block a whiteboard element's chip carries: `[Board element <id> on <board>: …]`. */
 export const BOARD_ELEMENT_RE = /^\[Board element ([^\s\]]+) on ([^\s:\]]+):/;
 
+/** The block ONE chip carries for several board elements picked together (a box drag, shift, a
+ *  group): `[Board elements on <board>: <id>=<label>; <id>=<label> "37 shapes"]`. Every id and its
+ *  words stay in the block, so the agent loses nothing; the chip reads the quoted count. */
+export const BOARD_GROUP_RE = /^\[Board elements on ([^\s:\]]+): /;
+
+/** The elements a group block names, in its order (null: not a group block). */
+export function boardGroupItems(text: string): { id: string; label: string }[] | null {
+  const head = BOARD_GROUP_RE.exec(text);
+  if (!head) return null;
+  const end = text.lastIndexOf(' "');
+  const body = text.slice(head[0].length, end > head[0].length ? end : text.length);
+  const out: { id: string; label: string }[] = [];
+  for (const part of body.split('; ')) {
+    const eq = part.indexOf('=');
+    if (eq > 0) out.push({ id: part.slice(0, eq), label: part.slice(eq + 1) });
+  }
+  return out;
+}
+
 /** What a ref names, for "the same target twice": `note:n7`, `item:q-1`, `reply:k3f9q0`, a chat
  *  reply's `quote:> …`. */
 export function refKey(att: Pick<Attachment, 'text'>): string | null {
@@ -122,6 +141,8 @@ export function refKey(att: Pick<Attachment, 'text'>): string | null {
   // A whiteboard element the owner selected (the board's composer): the element is the target.
   const el = BOARD_ELEMENT_RE.exec(text);
   if (el) return `el:${el[2]}/${el[1]}`;
+  const grp = BOARD_GROUP_RE.exec(text);
+  if (grp) return `els:${grp[1]}/${(boardGroupItems(text) ?? []).map((x) => x.id).sort().join(',')}`;
   // A normal chat's ↩: the quote is the target (the same message twice is one chip).
   return text.startsWith('> ') ? `quote:${text}` : null;
 }

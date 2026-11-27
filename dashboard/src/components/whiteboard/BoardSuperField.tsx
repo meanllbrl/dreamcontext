@@ -31,7 +31,7 @@ import { Composer } from '../sleepy/chat/Composer';
 import { QueuedRow } from '../sleepy/chat/QueuedMessages';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { boardAttachConv, fieldAttachments } from './boardAttachments';
-import { chipFor, chipOrder, chippedIds, elementRefText, newlySelected, slotOf, type ChipElement } from './boardComposerLogic';
+import { chipFor, chipOrder, chippedIds, elementRefText, foldInnerText, groupRefText, newlySelected, slotOf, type ChipElement } from './boardComposerLogic';
 import { askLabel, itemBlocked } from './boardChatsLogic';
 import type { BoardChatRunner } from './useBoardChatRunner';
 import '../sleepy/chat/composer.css';
@@ -44,6 +44,8 @@ export type { FieldWork } from './useBoardChatRunner';
 const SCROLL_BACK_GAP_PX = 8;
 /** After a send, the chips the composer takes off are not the owner unselecting their elements. */
 const SENT_QUIET_MS = 600;
+/** A selection that holds still this long (pointer up) drops its chip. */
+const SELECTION_SETTLE_MS = 220;
 
 /** The empty board's start buttons: words and a mode put in the box (`n` changes per press). */
 export interface FieldSeed { n: number; mode: FieldMode; text: string }
@@ -181,30 +183,74 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
   //    about: only its ✕ or Backspace in the text takes it off. ──
   const prevSel = useRef<string[]>([]);
   const quietUntil = useRef(0);
-  useEffect(() => { prevSel.current = []; }, [conv]);
+  // A box drag grows the selection step by step while the pointer is still down: the elements it
+  // adds wait here until the selection holds still and the pointer is up, then drop as ONE chip
+  // (owner 27 Nov: a big selection filled the box with a chip per shape). One element, one chip.
+  const pendingAdded = useRef<string[]>([]);
+  const settleTimer = useRef<number | null>(null);
+  const pointerIsDown = useRef(false);
+  const flushPending = useRef<() => void>(() => undefined);
+  flushPending.current = () => {
+    settleTimer.current = null;
+    if (pointerIsDown.current) { settleTimer.current = window.setTimeout(() => flushPending.current(), SELECTION_SETTLE_MS); return; }
+    const live = new Set(prevSel.current);
+    const ids = pendingAdded.current.filter((id) => live.has(id));
+    pendingAdded.current = [];
+    if (!ids.length) return;
+    const els = (canvasApi()?.getElements() ?? []) as unknown as readonly ChipElement[];
+    // A drawn step is its shape plus the words lying inside it: one thing to look at.
+    const shownIds = foldInnerText(ids, els);
+    const chips = ids.map((id) => chipFor(id, els)).filter((c): c is NonNullable<typeof c> => !!c);
+    if (chips.length >= 2) {
+      // Every id rides the block (a free text inside a shape stays in the send's scope); a lone
+      // drawn step is named by its words, several by their count.
+      const lone = shownIds.length === 1 ? chips.find((c) => c.id === shownIds[0]) : undefined;
+      const name = lone ? lone.label : t('whiteboard.field.groupChip').replace('{n}', String(shownIds.length));
+      insertRef(conv, { id: nextAttachmentId(), kind: 'about', name, text: groupRefText(board, chips, name) });
+    } else if (chips.length === 1) {
+      insertRef(conv, { id: nextAttachmentId(), kind: 'about', name: chips[0].label, text: elementRefText(board, chips[0]) });
+    }
+  };
   useEffect(() => {
-    const next = selection?.ids ?? [];
+    prevSel.current = [];
+    pendingAdded.current = [];
+    const down = () => { pointerIsDown.current = true; };
+    const up = () => { pointerIsDown.current = false; };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
+      settleTimer.current = null;
+    };
+  }, [conv]);
+  useEffect(() => {
+    // The whole selection, never the wire's capped list: a box drag of 40 shapes is 40 here.
+    const next = canvasApi()?.selectedUnits() ?? selection?.ids ?? [];
     const added = newlySelected(prevSel.current, next);
     prevSel.current = next;
     if (!added.length) return;
-    const els = (canvasApi()?.getElements() ?? []) as unknown as readonly ChipElement[];
-    for (const id of added) {
-      const chip = chipFor(id, els);
-      if (chip) insertRef(conv, { id: nextAttachmentId(), kind: 'about', name: chip.label, text: elementRefText(board, chip) });
-    }
+    for (const id of added) if (!pendingAdded.current.includes(id)) pendingAdded.current.push(id);
+    if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
+    settleTimer.current = window.setTimeout(() => flushPending.current(), SELECTION_SETTLE_MS);
   }, [selection, conv, board]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The chips in the box, in order: the canvas marks each element in its chip's colour; a chip
   // the owner took off (its ✕, or deleted in the text) unselects its element.
+  // Each chip as its elements joined with `+` (a group chip names several): one mark per chip.
   const [chipIds, setChipIds] = useState<string[]>([]);
   useEffect(() => {
-    const read = () => chipOrder(draftRef.current, readScratch(conv).attachments, board).map((x) => x.id);
+    const read = () => chipOrder(draftRef.current, readScratch(conv).attachments, board).map((x) => x.ids.join('+'));
+    const flat = (l: string[]) => l.flatMap((k) => k.split('+'));
     let last = read();
     setChipIds(last);
     reorderRef.current = () => { const now = read(); setChipIds((cur) => (cur.join() === now.join() ? cur : now)); };
     return subscribeScratch(conv, () => {
       const now = read();
-      const gone = last.filter((id) => !now.includes(id));
+      const gone = flat(last).filter((id) => !flat(now).includes(id));
       last = now;
       setChipIds((cur) => (cur.join() === now.join() ? cur : now));
       if (!gone.length || Date.now() < quietUntil.current) return;
@@ -215,7 +261,7 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
     });
   }, [conv, board]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    onChipMarksRef.current(chipIds.map((id, k) => ({ id, slot: slotOf(k), n: k + 1 })));
+    onChipMarksRef.current(chipIds.map((key, k) => { const ids = key.split('+'); return { id: ids[0], slot: slotOf(k), n: k + 1, ...(ids.length > 1 ? { ids } : {}) }; }));
   }, [chipIds]);
 
     // ── the deliveries: the board's runner (useBoardChatRunner) holds the slot, the queue, the

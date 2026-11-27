@@ -622,7 +622,7 @@
 .chat-cmp-ref-pop[data-slot="5"] { --ref-slot: var(--ref-slot-5); }
 .chat-cmp-ref-pop-source { color: var(--color-text-secondary); display: flex; gap: var(--space-1); align-items: baseline; }
 .chat-cmp-ref-pop-glyph { color: var(--ref-slot); }
-.chat-cmp-ref-pop-text { color: var(--color-text); overflow-wrap: anywhere; }
+.chat-cmp-ref-pop-text { color: var(--color-text); overflow-wrap: anywhere; white-space: pre-line; max-height: 40vh; overflow-y: auto; }
 .chat-cmp-ref-pop-actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
 .chat-cmp-ref-pop-btn {
   padding: var(--space-1) var(--space-2);

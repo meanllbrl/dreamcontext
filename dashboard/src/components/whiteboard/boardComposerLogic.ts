@@ -8,7 +8,7 @@
  * target twice flashes the chip already there (`insertRef`), and the message carries its block
  * before the words written after it (`composeOutgoing`).
  */
-import { BOARD_ELEMENT_RE, parseRefTokens, refTokenId } from '../sleepy/chat/composerRefs';
+import { BOARD_ELEMENT_RE, BOARD_GROUP_RE, boardGroupItems, parseRefTokens, refTokenId } from '../sleepy/chat/composerRefs';
 import type { Attachment } from '../sleepy/chat/composerScratch';
 
 /** How many colour slots the Chat's chips have (`--ref-slot-1` … `--ref-slot-5`). */
@@ -75,10 +75,38 @@ export function chipFor(id: string, elements: readonly ChipElement[]): ElementCh
   return { id, kind, label: text ? text.slice(0, 60) : kind };
 }
 
+/** A drawn flow's step words are a free text lying inside its shape, and the shape's chip already
+ *  reads them: of several elements picked together, that text is not a second item. */
+export function foldInnerText(ids: readonly string[], elements: readonly ChipElement[]): string[] {
+  const picked = ids.map((id) => elements.find((e) => e.id === id && !e.isDeleted)).filter((e): e is ChipElement => !!e);
+  const shapes = picked.filter((e) => e.type === 'rectangle' || e.type === 'ellipse' || e.type === 'diamond');
+  return picked
+    .filter((e) => !(e.type === 'text' && !e.containerId && shapes.some((sh) => inside(e, sh))))
+    .map((e) => e.id);
+}
+
 /** The block a chip's message part opens with. Never empty: an About without text is no ref. */
 export function elementRefText(board: string, chip: ElementChip): string {
   const label = chip.label.replace(/"/g, "'");
   return `[Board element ${chip.id} on ${board}: ${chip.kind} "${label}"]`;
+}
+
+/** The block ONE chip carries for several elements picked together (a box drag, shift, a group):
+ *  every id with its words, so the agent loses nothing, and the count as the chip's own label. */
+export function groupRefText(board: string, chips: readonly ElementChip[], name: string): string {
+  const clean = (x: string) => x.replace(/["\[\]]/g, "'").replace(/;/g, ',');
+  const items = chips.map((c) => `${c.id}=${clean(c.label)}`).join('; ');
+  return `[Board elements on ${board}: ${items} "${clean(name)}"]`;
+}
+
+/** The elements a staged chip names on this board: one for an element chip, all of them for a
+ *  group chip, none for another ref or another board. */
+export function elementIdsOf(att: Pick<Attachment, 'kind' | 'text'>, board: string): string[] {
+  if (att.kind !== 'about') return [];
+  const one = elementIdOf(att, board);
+  if (one) return [one];
+  const g = BOARD_GROUP_RE.exec(att.text ?? '');
+  return g && g[1] === board ? (boardGroupItems(att.text ?? '') ?? []).map((x) => x.id) : [];
 }
 
 /** The element a staged chip names on this board, or null (another ref, another board). */
@@ -90,10 +118,11 @@ export function elementIdOf(att: Pick<Attachment, 'kind' | 'text'>, board: strin
 
 /** The element chips in the order their tokens stand in the draft (pending ones last, in the
  *  order they were staged): each one's slot is its place in this list. */
-export function chipOrder(draft: string, staged: readonly Attachment[], board: string): { id: string; att: Attachment }[] {
+export function chipOrder(draft: string, staged: readonly Attachment[], board: string): { id: string; ids: string[]; att: Attachment }[] {
   const mine = staged
-    .map((att) => ({ att, id: elementIdOf(att, board) }))
-    .filter((x): x is { att: Attachment; id: string } => !!x.id);
+    .map((att) => ({ att, ids: elementIdsOf(att, board) }))
+    .filter((x) => x.ids.length > 0)
+    .map((x) => ({ att: x.att, ids: x.ids, id: x.ids[0] }));
   // Every About chip takes a slot by its place among all of them (the Chat's rule), so an element
   // chip after a reply chip wears the second colour, as it does in the text.
   const tokenIds = parseRefTokens(draft).map((t) => t.id);
@@ -114,8 +143,7 @@ export function slotOf(k: number): number {
 export function chippedIds(staged: readonly Pick<Attachment, 'kind' | 'text'>[], board: string): string[] {
   const out: string[] = [];
   for (const att of staged) {
-    const id = elementIdOf(att, board);
-    if (id && !out.includes(id)) out.push(id);
+    for (const id of elementIdsOf(att, board)) if (!out.includes(id)) out.push(id);
   }
   return out;
 }
