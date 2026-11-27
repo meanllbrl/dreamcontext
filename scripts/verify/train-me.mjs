@@ -30,6 +30,8 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
+import { goPage } from './lib/shell-nav.mjs';
+import { withNewMember } from './lib/automations.mjs';
 import { createServer } from 'node:net';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -181,6 +183,7 @@ function freePort() {
 }
 
 function cli(args) {
+  args = withNewMember(args);
   const r = spawnSync(process.execPath, [join(REPO, 'dist', 'index.js'), ...args],
     { cwd: PROJ, env: { ...process.env, HOME }, encoding: 'utf-8' });
   if (r.status !== 0) throw new Error(`${args.join(' ')} failed: ${r.stderr || r.stdout}`);
@@ -395,7 +398,7 @@ async function runTheme(chromium, base, theme, report) {
   console.log('── 4: an automation\'s Train button opens a train tab bound to it');
   for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(250); }
   const openPanel = async (t) => {
-    await page.locator('.sidebar-item', { hasText: 'Automations' }).first().click();
+    await goPage(page, 'automations', /Automations|AI Team/);
     // The page opens on the Messages feed; the cards are on its Agents switch.
     await until(async () => (await page.locator('.agents-switch-opt', { hasText: 'Automations' }).count()) > 0, 10000);
     await page.locator('.agents-switch-opt', { hasText: 'Automations' }).first().click().catch(() => {});

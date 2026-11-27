@@ -9,6 +9,7 @@
  * Run: npm run build && node scripts/verify/super-question-line.mjs. Output: tmp/super-question-line/.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { openSuper } from './lib/shell-nav.mjs';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -338,7 +339,7 @@ async function flow(pw, base) {
       await first.click(); await first.fill('hello'); await page.keyboard.press('Enter');
       await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
       await page.waitForTimeout(1500);
-      await page.locator('[data-testid="drawer-super-row"]:visible, [data-testid="super-handover-btn"]:visible').first().click();
+      await openSuper(page);
       ok('the super took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
       await until(page, async () => (await composer(page).count()) > 0, 20000);
       await settle(page);

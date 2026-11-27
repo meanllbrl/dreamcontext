@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { goPage, openSuper } from './lib/shell-nav.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(tmpdir(), `dc-verify-super-ask-atomic-${process.pid}`);
@@ -265,14 +266,13 @@ async function main() {
   const alarms = () => page.evaluate(() => ({ notes: window.__notes.length, chimes: Math.floor(window.__osc / 2), last: window.__notes[window.__notes.length - 1] ?? null }));
   const away = async () => {
     // Another page of the same project (the chat surface down), the window not focused.
-    await page.locator('.sidebar-item').filter({ has: page.locator('.sidebar-label', { hasText: /^Tasks$/ }) }).first().click();
+    await goPage(page, 'tasks', /^Tasks$/);
     await page.waitForTimeout(400);
     await page.evaluate(() => { window.__dcFocus = false; });
   };
   const back = async () => {
     await page.evaluate(() => { window.__dcFocus = true; });
-    const nav = page.locator('.sidebar-item').filter({ has: page.locator('.sidebar-label', { hasText: /^Chat$/ }) }).first();
-    if (await nav.count()) await nav.click();
+    await goPage(page, 'chat', /^Chat$/).catch(() => {});
     await page.waitForTimeout(800);
   };
   const say = async (loc, text) => { await loc.click(); await loc.fill(text); await page.keyboard.press('Enter'); };
@@ -305,7 +305,7 @@ async function main() {
     await page.waitForTimeout(1500);
 
     console.log('\n── hand over');
-    await page.locator('[data-testid="super-handover-btn"]:visible').first().click();
+    await openSuper(page);
     ok('the Super stage shows', await until(page, async () => (await page.locator('[data-testid="super-surface"]:visible').count()) > 0));
     ok('the super agent took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
     const child = reports().find((r) => r.kind === 'handover')?.children?.[0];

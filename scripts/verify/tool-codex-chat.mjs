@@ -21,9 +21,10 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SkipRun, runMain } from './lib/skip.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(tmpdir(), 'dreamcontext-verify-tool-codex');
@@ -66,7 +67,10 @@ function setupScratch() {
   writeFileSync(join(HOME, '.local', 'bin', 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${join(REPO, 'scripts/verify/fake-codex.mjs')}" "$@"\n`);
   chmodSync(join(HOME, '.local', 'bin', 'codex'), 0o755);
   // A signed-in Codex, as the registry reads it: presence of auth.json, a default model, its model cache.
-  writeFileSync(join(HOME, '.codex', 'auth.json'), '{"note":"verify placeholder, not a credential"}');
+  // The bridge reads the account's plan type from the sign-in, so a placeholder is refused: the scratch
+  // HOME carries a copy of the real file (0600, only under this scratch folder, never printed).
+  copyFileSync(join(process.env.DC_REAL_HOME || homedir(), '.codex', 'auth.json'), join(HOME, '.codex', 'auth.json'));
+  chmodSync(join(HOME, '.codex', 'auth.json'), 0o600);
   writeFileSync(join(HOME, '.codex', 'config.toml'), 'model = "gpt-6-luna"\n');
   writeFileSync(join(HOME, '.codex', 'models_cache.json'), JSON.stringify({ models: [
     { slug: 'gpt-6-luna', display_name: 'GPT-6 Luna', default_reasoning_level: 'medium', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }] },
@@ -156,7 +160,18 @@ function helpers(page) {
   return { vis, pane, paneText, until, busy, send, waitText, settled };
 }
 
+/** The bridge asks the Codex app-server for the account's plan type, which only a real ChatGPT sign-in has. */
+function realCodexSignIn() {
+  try {
+    const auth = JSON.parse(readFileSync(join(process.env.DC_REAL_HOME || homedir(), '.codex', 'auth.json'), 'utf-8'));
+    return !!(auth && (auth.tokens || auth.OPENAI_API_KEY));
+  } catch { return false; }
+}
+
 async function main() {
+  if (!realCodexSignIn()) {
+    throw new SkipRun('no real Codex sign-in on this Mac (~/.codex/auth.json holds no tokens): the bridge needs the account plan type, so this check cannot run here. Sign in with `codex login` to run it.');
+  }
   const { chromium } = await import('@playwright/test');
   setupScratch();
   const port = await freePort();
@@ -330,4 +345,4 @@ async function main() {
   process.exit(failed.length ? 1 : 0);
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+runMain(main);

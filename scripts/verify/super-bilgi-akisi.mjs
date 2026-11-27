@@ -26,6 +26,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { openSuper, superEntryShows } from './lib/shell-nav.mjs';
+import { openDrawer } from './lib/phone-shell.mjs';
 
 const REPO = process.env.VERIFY_REPO || join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** `before`: the base build, shots only (its card has none of this change's parts). */
@@ -380,7 +382,7 @@ async function reportCardStep(page) {
     return record().containers.filter((c) => c.kind === 'web').at(-1);
   };
   const web = await open('sprint-4-plan.html', 'Sprint-4-plan');
-  await superVerb(page, `ask --json ${spec([{ question: 'Start the 7 items of the Sprint 4 plan today?', multiSelect: false, options: [{ label: 'Approve and start' }, { label: 'I will change the list' }] }], 'Sprint 4 → approve')} --show ${web?.id}`);
+  await superVerb(page, `ask --json ${spec([{ question: 'Send the Sprint 4 plan to the team today?', multiSelect: false, options: [{ label: 'Approve and send' }, { label: 'I will change the list' }] }], 'Sprint 4 → approve')} --show ${web?.id}`);
   await settle(page);
   const q = openQuestionCard(page).first();
   await until(page, async () => (await q.count()) > 0, 15000);
@@ -411,7 +413,7 @@ async function reportCardStep(page) {
     ok('R: the note sits on its own strip under the page, on the same edge', outer.foot.top >= outer.frame.bottom - 1 && Math.abs(outer.note.x - outer.head.x) <= 1, JSON.stringify(outer));
     ok('R: the sandbox did not move', sandbox === 'allow-scripts' && /default-src 'none'/.test(csp), JSON.stringify({ sandbox, csp }));
   }
-  await clickAnswer(page, 'Approve and start');
+  await clickAnswer(page, 'Approve and send');
   await until(page, async () => !openAskItem(), 15000);
   await superVerb(page, `close ${web?.id}`);
   const bare = await open('bare.html', 'Bare');
@@ -465,7 +467,8 @@ async function openPhone(browser, pw, base) {
   await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   await until(phone, async () => phone.url().includes(`vault=${VAULT}`), 25000);
   for (let i = 0; i < 3; i++) { const x = phone.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await phone.waitForTimeout(300); }
-  const row = phone.locator('[data-testid="super-row"]:visible');
+  await openDrawer(phone);
+  const row = phone.locator('[data-testid="drawer-super-row"]:visible');
   await until(phone, async () => (await row.count()) > 0, 20000);
   let opened = false;
   for (let i = 0; i < 3 && !opened; i++) {
@@ -508,8 +511,8 @@ async function flow(pw, base) {
   await page.keyboard.press('Enter');
   await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
   await page.waitForTimeout(1500);
-  ok('the hand-over button shows', await until(page, async () => (await page.locator('[data-testid="super-handover-btn"]:visible').count()) > 0, 20000));
-  await page.locator('[data-testid="super-handover-btn"]:visible').first().click();
+  ok('the Super Agent door shows', await until(page, () => superEntryShows(page), 20000));
+  await openSuper(page);
   ok('the super took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
   await until(page, async () => (await composer(page).count()) > 0, 20000);
   await settle(page);
@@ -525,9 +528,9 @@ async function flow(pw, base) {
   if (!ONLY_Q) {
   console.log('\n── A: one option preview');
   const a = await superVerb(page, `ask --json ${spec([{
-    question: 'Start these 7 items today?', description: 'If you approve, the 7 start in parallel; each asks you again before it goes live.',
+    question: 'Send this plan to the team today?', description: 'If you approve, it goes to the team channel as one message.',
     multiSelect: false,
-    options: [{ label: 'Approve and start', description: '7 start, 6 move to sprint 5, 5 dropped', preview: LIST }, { label: 'I will change the list', description: 'Write by number: add, remove' }],
+    options: [{ label: 'Approve and send', description: '7 start, 6 move to sprint 5, 5 dropped, sent as one message', preview: LIST }, { label: 'I will change the list', description: 'Write by number: add, remove' }],
   }], 'Sprint 4 → plan')}`);
   ok('A: asked', a.status === 0 && !!a.json.item, a.out?.slice(0, 400));
   const card = openQuestionCard(page).first();
@@ -549,7 +552,7 @@ async function flow(pw, base) {
     ok('A: the list reads at card type (≤ 14 px)', geo.size === null || parseFloat(geo.size) <= 14, JSON.stringify(geo));
     ok('A: both options and Other are plain rows', geo.rows === 3, JSON.stringify(geo));
   }
-  await clickAnswer(page, 'Approve and start');
+  await clickAnswer(page, 'Approve and send');
   ok('A: answered', await until(page, async () => !openAskItem(), 15000));
   if (!BEFORE) {
     const many = `<div class="dc-doc"><ul class="dc-list">${Array.from({ length: 24 }, (_, i) => `<li>Item ${i + 1}: ${SEVEN[i % 7]}</li>`).join('')}</ul></div>`;
@@ -576,8 +579,8 @@ async function flow(pw, base) {
   ok('B: the report card is open', o.status === 0 && !!web, o.out?.slice(0, 300));
   await superVerb(page, 'half --off');
   await settle(page);
-  const b = await superVerb(page, `ask --json ${spec([{ question: 'Start the 7 items of the Sprint 4 plan today?', multiSelect: false,
-    options: [{ label: 'Approve and start', description: '7 start, 6 move, 5 dropped' }, { label: 'I will change the list', description: 'Write by number' }] }], 'Sprint 4 → approve')} --show ${web?.id}`);
+  const b = await superVerb(page, `ask --json ${spec([{ question: 'Send the Sprint 4 plan to the team today?', multiSelect: false,
+    options: [{ label: 'Approve and send', description: '7 start, 6 move, 5 dropped, sent as one message' }, { label: 'I will change the list', description: 'Write by number' }] }], 'Sprint 4 → approve')} --show ${web?.id}`);
   ok('B: asked with the report shown', b.status === 0 && !!b.json.item, b.out?.slice(0, 400));
   if (!BEFORE) ok('B: no warning (the report is the summary)', !b.json.warning, b.json.warning);
   if (!BEFORE) ok('B: record: the question points at the report', JSON.stringify(openAskItem()?.read) === JSON.stringify([web?.id]), JSON.stringify(openAskItem()));
@@ -597,7 +600,7 @@ async function flow(pw, base) {
     await page.waitForTimeout(2000);
     await shot(page, 'B-sonra-rapor-yaninda-1440.png');
   }
-  await clickAnswer(page, 'Approve and start');
+  await clickAnswer(page, 'Approve and send');
   ok('B: answered', await until(page, async () => !openAskItem(), 15000));
   await settle(page);
   ok('B: the report is still on the stage after the answer', (() => { const c = record().containers.find((x) => x.id === web?.id); return !!c && c.place === 'float'; })(), JSON.stringify(record().containers.find((x) => x.id === web?.id)));

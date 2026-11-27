@@ -21,6 +21,7 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { openSuper } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
 import { chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -247,7 +248,7 @@ async function main() {
     await page.keyboard.press('Enter');
     await until(page, async () => reports().some((r) => r.role === 'child' && r.kind === 'turn-end'), 60000);
     await page.waitForTimeout(1500);
-    await page.locator('[data-testid="super-handover-btn"]:visible').first().click();
+    await openSuper(page);
     await motionIdle(page);
 
     // ── 1. The child asks while the Super is mid-turn: the owner has it at once ───────────

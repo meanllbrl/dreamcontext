@@ -13,6 +13,7 @@
  * `--super`: the same run on a Super team card, and the remote stage's allowlist.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { openSuper, superEntryShows } from './lib/shell-nav.mjs';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -328,9 +329,9 @@ try {
   await until(async () => (await s.locator('.chat-cmp-input:visible').count()) > 0, 20000);
   const input = s.locator('.chat-cmp-input:visible').first();
   await input.click(); await input.fill('hello'); await s.keyboard.press('Enter');
-  check('the Super hand-over is offered', await until(() => s.getByTestId('super-handover-btn').count(), 20000));
+  check('the Super Agent door is offered', await until(() => superEntryShows(s), 20000));
   await sleep(1500);
-  await s.locator('[data-testid="super-handover-btn"]:visible').first().click();
+  await openSuper(s);
   check('the stage is up', await until(() => s.locator('[data-testid="super-surface"]:visible').count(), 20000));
   await sleep(1500);
   seed('team', runs.bound);

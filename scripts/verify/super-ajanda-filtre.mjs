@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { AGENDA_ROOT, openAgendaSections, openSuper } from './lib/shell-nav.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-verify-super-ajanda-filtre-${process.pid}`);
@@ -311,7 +312,7 @@ async function inOthersPile(page, groupId, ids) {
 }
 
 // ─── the flow ───────────────────────────────────────────────────────────────────────────
-const agendaCard = (page) => page.locator('[data-testid="super-container"][data-kind="agenda"]');
+const agendaCard = (page) => page.locator(AGENDA_ROOT);
 // The pad line itself (data-kind note), never the "Your message" row of the turn that noted it.
 const rowWith = (page, text) => agendaCard(page).locator('[data-testid="super-agenda-row"][data-kind="note"]').filter({ hasText: text }).first();
 const chip = (page) => centre(page).locator('[data-testid="super-thread-chip"]');
@@ -324,6 +325,8 @@ async function owner(page, body) {
   return page.evaluate(async ([b, v]) => (await fetch('/api/super/layout', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dreamcontext-Vault': v }, body: JSON.stringify(b) })).status, [body, VAULT]);
 }
 async function setSize(page, size) {
+  // The Today panel has one size (column): a build without the card's size menu has none to set.
+  if (!(await agendaCard(page).locator('[data-testid="super-card-size-btn"], [data-testid="super-card-more"]').count())) return false;
   await agendaCard(page).hover();
   await agendaCard(page).locator('[data-testid="super-card-size-btn"], [data-testid="super-card-more"]').first().click();
   const opt = page.getByTestId(`super-size-${size}`);
@@ -338,6 +341,7 @@ async function pressRow(page, text) {
   // Pressed with the focus elsewhere (a real press from the stage); the hover strip sits over the
   // row's right end, so the press lands on the words.
   await page.evaluate(() => document.activeElement?.blur?.());
+  await openAgendaSections(page);
   await rowWith(page, text).locator('.super-agenda-name').click({ position: { x: 8, y: 6 } });
   await page.waitForTimeout(700);
 }
@@ -375,7 +379,7 @@ async function flow(pw, base) {
   await first.click(); await first.fill('hello'); await page.keyboard.press('Enter');
   await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
   await page.waitForTimeout(1500);
-  await page.locator('[data-testid="drawer-super-row"]:visible, [data-testid="super-handover-btn"]:visible').first().click();
+  await openSuper(page);
   ok('the super took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
   await until(page, async () => (await composer(page).count()) > 0, 20000);
   await settle(page);
@@ -389,9 +393,10 @@ async function flow(pw, base) {
   const b = await superVerb(page, `note add now ${LINE_B}`);
   ok('line B noted in his turn', b.status === 0, b.out);
   if (!(record().containers ?? []).some((k) => k.kind === 'agenda')) await owner(page, { agenda: 'open' });
-  ok('the agenda is a card on the stage', await until(page, async () => (await agendaCard(page).count()) === 1, 15000));
+  ok('the agenda is on the stage (the Today panel)', await until(page, async () => (await agendaCard(page).count()) === 1, 15000));
   await settle(page);
-  if ((await agendaCard(page).getAttribute('data-size')) !== 'large') await setSize(page, 'large');
+  await openAgendaSections(page);
+  if ((await agendaCard(page).getAttribute('data-size')) && (await agendaCard(page).getAttribute('data-size')) !== 'large') await setSize(page, 'large');
   ok('line A is on the agenda', await until(page, async () => (await rowWith(page, LINE_A).count()) === 1, 15000));
   // The owner's own line, added with the agenda's +: no turn noted it (the empty state's line).
   // The + box is the Mac shell's (this page is a browser), so the line goes in through the same
@@ -689,7 +694,7 @@ async function flow(pw, base) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await page.mouse.move(5, 5);
     await page.waitForTimeout(400);
-    const rows = await rowLayout(page, '[data-testid="super-container"][data-kind="agenda"]');
+    const rows = await rowLayout(page, AGENDA_ROOT);
     const wide = rows.filter((r) => r.size !== 'small' && r.size !== 'medium');
     ok(`1440 ${scheme}: every row with chips gives the words the whole row, chips below`, wide.length > 0 && wide.every((r) => r.ratio >= 0.9 && r.metaBelow), JSON.stringify(rows));
     const box = await agendaCard(page).boundingBox();

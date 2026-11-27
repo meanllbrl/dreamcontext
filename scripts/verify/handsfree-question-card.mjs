@@ -554,7 +554,15 @@ try {
     report.check(`${W}: the Super Agent is handed over`, en.status === 200 && typeof en.json.session === 'string', JSON.stringify(en.json).slice(0, 200));
     await laptop(`mode=super&sessionId=${en.json.session}`);
     await openDrawer(phone);
-    report.check(`${W}: the drawer shows the handed-over state (proj's one row is the Super Agent)`, await until(async () => JSON.stringify(await phone.locator('[data-drawer-project="proj"] [data-testid="drawer-chat-row"] .ns-dr-t').allTextContents()) === '["Super Agent"]', 20000), JSON.stringify(await phone.locator('[data-drawer-project="proj"] [data-testid="drawer-chat-row"] .ns-dr-t').allTextContents()));
+    // The Super Agent is a row of the project in the drawer, beside its chats: handed over = a row named
+    // "Super Agent" is there, and it is not marked off. The dump names every row so a miss explains itself.
+    const superState = () => phone.evaluate(() => {
+      const proj = document.querySelector('[data-drawer-project="proj"]');
+      const rows = [...(proj?.querySelectorAll('.ns-dr-t') ?? [])].map((e) => ({ t: e.textContent, tid: e.closest('[data-testid]')?.getAttribute('data-testid') ?? null, off: e.closest('[data-off]')?.getAttribute('data-off') ?? null }));
+      return JSON.stringify({ proj: !!proj, rows });
+    });
+    const handedOver = async () => { const st = JSON.parse(await superState()); return st.rows.some((r) => r.t === 'Super Agent' && r.off === null); };
+    report.check(`${W}: the drawer shows the handed-over state (proj lists a Super Agent row, not marked off)`, await until(handedOver, 20000), await superState());
     await phone.waitForTimeout(10_500);
     await postLog('super');
     await api('POST', '/api/super/disable', {});

@@ -27,6 +27,7 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { openSuper } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
 import { appendFileSync, chmodSync, createWriteStream, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -486,7 +487,7 @@ async function main() {
     await until(page, async () => reports().some((r) => r.kind === 'opened'), 60000);
     await until(page, async () => reports().filter((r) => r.role === 'child' && r.kind === 'turn-end').length >= 5, 60000);
     await page.waitForTimeout(2000);
-    await page.locator('[data-testid="super-handover-btn"]:visible').first().click();
+    await openSuper(page);
     await motionIdle(page);
     await until(page, async () => reports().some((r) => r.kind === 'handover'), 90000);
 
