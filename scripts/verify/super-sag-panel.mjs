@@ -306,6 +306,13 @@ async function main() {
     ok('at 1000 px the tab actions stay whole', actsWhole);
     const cardTabW = await tabs.evaluate((el) => [...el.querySelectorAll('[data-testid="super-page-tab"]')].map((b) => Math.round(b.getBoundingClientRect().width)));
     ok('at 1000 px both card tabs stay visible (name cut, never 0 px)', cardTabW.length >= 2 && cardTabW.every((w) => w >= 40), JSON.stringify(cardTabW));
+    const selWhole = await tabs.evaluate((el) => {
+      const sel = el.querySelector('[role="tab"][aria-selected="true"]');
+      if (!sel) return false;
+      const a = el.getBoundingClientRect(); const b = sel.getBoundingClientRect();
+      return b.left >= a.left - 0.5;
+    });
+    ok('at 1000 px the selected tab is not cut at the left', selWhole);
     await shot(page, '1000 dark: two card tabs');
 
     // 390: the tab row shows with only Today open.

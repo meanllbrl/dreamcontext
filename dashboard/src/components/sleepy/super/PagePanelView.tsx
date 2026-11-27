@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { tr } from '../../../lib/assignToAgent';
 import { PAGE, panelBounds, type PagePanel } from './superPage';
@@ -101,6 +101,18 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
   // While the Browser tab is shown no card tab is (its card waits behind its tab).
   const activeKey = browserOn ? null : tabs.active?.key ?? null;
   const pick = (key: string) => { browser?.onLeave(); tabs.pick(key); };
+  // The selected tab stays in view: the row scrolls sideways when tabs outgrow it, and a scroll
+  // left over from a tab since closed (or a narrower window) must never cut the one shown.
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const selKey = browserOn ? "b:panel" : activeKey ?? "today";
+  useEffect(() => {
+    const row = tabsRef.current;
+    const el = row?.querySelector<HTMLElement>("[role=tab][aria-selected=true]");
+    if (!row || !el) return;
+    const pad = parseFloat(getComputedStyle(row).paddingLeft) || 0;
+    if (el.offsetLeft - pad < row.scrollLeft) row.scrollLeft = Math.max(0, el.offsetLeft - pad);
+    else el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [selKey, r.width]);
   const tabItems = (key: string): TabMenuItem[] => [
     { key: 'close', label: t('super.tabs.close'), keys: '⌘W', go: () => tabs.close(key, 'one') },
     { key: 'others', label: t('super.tabs.closeOthers'), disabled: tabs.tabs.length < 2, go: () => tabs.close(key, 'others') },
@@ -172,7 +184,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
         <aside className="super-page-panel" data-testid="super-page-panel" data-phone={panel.switch ? 'true' : undefined} data-dragging={drag !== null ? 'true' : undefined}
           style={{ left: r.x, top: r.y, width: r.width, height: panel.open === null || browserOn ? r.height : (panel.tabs?.height ?? 0) }}>
           {panel.tabs && (
-            <div className="super-page-tabs" role="tablist" data-testid="super-page-tabs">
+            <div ref={tabsRef} className="super-page-tabs" role="tablist" data-testid="super-page-tabs">
               <button type="button" role="tab" className="super-page-tab" aria-selected={todaySelected} data-testid="super-page-tab-today" data-day={todayLabel !== t('super.today.title') ? 'other' : undefined} onClick={() => pick('today')}>
                 {live && <JobRing progress={null} />}
                 <span className="super-page-tab-name" title={todayLabel}>{todayLabel}</span>
