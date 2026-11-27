@@ -24,13 +24,17 @@ import { listVaults, type Vault } from './vaults.js';
  *   session-start pull uses; `DREAMCONTEXT_BRAIN_SYNC=0` turns it off (the job's gate);
  * - never while an agent works there (a chat or child mid-turn, a sleep, a half-done git
  *   operation): a half-written edit is never committed; the next check tries again;
- * - `--strict --headless`: nobody watches, so a WARN-tier scrub hit stops it too and a team merge
+ * - `--strict --headless`: nobody watches, so a WARN-tier scrub hit stops it too (never a home-folder
+ *   path: a folder name is no secret, and it stopped two projects for weeks) and a team merge
  *   that needs /dream-sync is backed out to a clean tree (pending, `--resume` redoes it), as in the
  *   headless pull: the owner's repo is never left mid-merge;
  * - a stop only the owner settles (a prose conflict, a scrub block, a code conflict, a held
  *   push) is never forced and never retried in a loop: it waits a day, and the owner is told
  *   ONCE in his Waiting on you list with the one step to finish; the row closes by itself once
- *   any sync of that project lands (his `/dream-sync`, a sleep, the button);
+ *   any sync of that project lands (his `/dream-sync`, a sleep, the button). A stop at the same
+ *   place on the next day's try too is stuck: the row becomes one line naming the days and the
+ *   place, told once, and the notch lists it from every project (a project he never opens is
+ *   never silent, 2026-11-25);
  * - a failure (network, auth) waits an hour; nothing here ever throws.
  */
 
@@ -55,6 +59,10 @@ interface Pause {
   at: number;
   /** The owner was told about THIS reason (a row raised). Never raised twice for one reason. */
   told: boolean;
+  /** When the sync first stopped at this same place (reason + note); kept across the daily retries. */
+  since?: number;
+  /** The row says it is stuck (two days in a row at one place): told once, never again for it. */
+  stuck?: boolean;
 }
 
 interface AutoSyncRecord {
@@ -126,6 +134,18 @@ const TITLES: Record<PauseReason, string> = {
   held: 'Brain sync is paused and needs you. Open the project and run brain sync to see why.',
   failed: 'Brain sync has not reached GitHub for a day. Open the project and run brain sync to see why.',
 };
+
+/** A stop at the same place this long after the first is stuck (the second daily retry, or more). */
+export const STUCK_AFTER_MS = 20 * 60 * 60_000;
+
+/** What a stuck sync's row says, in one line: since when (a date stays true while the row stays,
+ *  a day count would not), the place, the one step. */
+export function stuckLine(reason: PauseReason, since: number, note: string | null): string {
+  const day = new Date(since).toISOString().slice(0, 10);
+  const place = note ? ` ${note.replace(/\s+/g, ' ').trim().slice(0, 160)}` : '';
+  const step = reason === 'conflict' ? 'Run /dream-sync in this project to finish it.' : 'Open the project and run brain sync to see it.';
+  return `Brain sync has stopped at the same place every day since ${day}.${place} ${step}`;
+}
 
 function retryAfter(reason: PauseReason): number {
   return reason === 'failed' ? FAILED_RETRY_MS : PAUSED_RETRY_MS;
@@ -266,10 +286,28 @@ async function checkProject(
     result.synced.push(name);
     return;
   }
-  const told = !!pause?.told && pause.reason === kind;
-  const next: Pause = { reason: kind, action: out.action, note: out.note, at: now(), told: true };
+  // The same place: the same reason and the same note (a scrub stop's note names its file and line).
+  const samePlace = !!pause && pause.reason === kind && pause.note === out.note;
+  // A stuck row names its place: once the stop moves, that row is no longer true and is replaced.
+  const told = !!pause?.told && pause.reason === kind && !(pause.stuck && !samePlace);
+  const since = samePlace ? pause!.since ?? pause!.at : now();
+  // A second daily stop at the same place is "stuck": told once more, as one line naming the days.
+  const stuck = now() - since >= STUCK_AFTER_MS;
+  const stuckTold = samePlace && !!pause!.stuck;
+  const next: Pause = { reason: kind, action: out.action, note: out.note, at: now(), told: true, since, ...(stuck ? { stuck: true } : {}) };
   updateLocalJson<AutoSyncRecord>(root, RECORD, {}, () => ({ pause: next }), home);
-  if (!told) {
+  if (stuck && !stuckTold) {
+    closeInboxRows(root, (r) => r.kind === BRAIN_SYNC_INBOX_KIND, home);
+    raiseInboxRow(root, {
+      kind: BRAIN_SYNC_INBOX_KIND,
+      ref: kind,
+      agent: null,
+      title: stuckLine(kind, since, out.note),
+      detail: JSON.stringify({ reason: kind, note: out.note, stuck: true, since: new Date(since).toISOString() }),
+      actions: ['dismiss'],
+      dedupeKey: BRAIN_SYNC_INBOX_KIND,
+    }, home, new Date(now()));
+  } else if (!told) {
     // A new reason replaces the old row; the same reason is never raised twice.
     closeInboxRows(root, (r) => r.kind === BRAIN_SYNC_INBOX_KIND, home);
     raiseInboxRow(root, {

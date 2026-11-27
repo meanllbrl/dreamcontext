@@ -1,4 +1,6 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { BoardGallery } from './whiteboards/BoardGallery';
+import { isAllBoards } from './whiteboards/galleryLogic';
 import { createPortal } from 'react-dom';
 import { TOGGLE_PAGE_DRAWER_EVENT, readDeviceShell, useIsNewShell } from '../lib/uxMode';
 import { useChromeSlots } from '../components/layout/chromeSlots';
@@ -7,12 +9,9 @@ import { useI18n } from '../context/I18nContext';
 import { useApi, useInstanceEvent, useVault } from '../context/VaultContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
 import { usePublishOpenItem } from '../lib/openItem';
-import { useDefaultWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../hooks/useWhiteboards';
-import type { SaveState } from '../hooks/whiteboardSaveLoop';
-import type { ExportNote } from '../lib/exportDownload';
-import { LazyWhiteboardCanvas } from '../components/whiteboard/LazyWhiteboardCanvas';
+import { useDefaultWhiteboard, useWhiteboardList } from '../hooks/useWhiteboards';
+import { WhiteboardEditor } from '../components/whiteboard/WhiteboardEditor';
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
-import { PagePopupProvider } from '../components/whiteboard/PagePopup';
 import { dropBoardAgentScratch } from '../components/whiteboard/boardAgentScratch';
 import { readLastBoard, writeLastBoard } from '../components/whiteboard/boardPlace';
 import { dropWhiteboardPref, hydrateWhiteboardPrefs, isWhiteboardPrefsHydrated } from '../components/whiteboard/whiteboardPrefs';
@@ -20,19 +19,9 @@ import { BoardExplorer } from './whiteboards/BoardExplorer';
 import { SidebarGlyph } from './whiteboards/boardGlyphs';
 import { useExplorerPrefs } from './whiteboards/useExplorerPrefs';
 import { touchRecent } from './whiteboards/explorerLogic';
-import { DEFAULT_BOARD_SLUG, goneBoardTarget } from './whiteboards/boardSwitcherLogic';
 import { useIsMobile } from '../hooks/useIsMobile';
-import { clearBoardHash, forgetLoadBoardHash, formatBoardHash, loadBoardHash } from './whiteboards/boardHash';
+import { loadBoardHash } from './whiteboards/boardHash';
 import { publishPageDetail } from '../lib/pageContext';
-import { BoardSuperField, type FieldWork } from '../components/whiteboard/BoardSuperField';
-import type { Region } from '../components/whiteboard/quickEditLogic';
-import { useCanvasBox } from './whiteboards/useCanvasBox';
-import { useTopRowFit } from './whiteboards/useTopRowFit';
-import { BoardSyncButton } from './whiteboards/BoardSyncButton';
-import type { SelectionRef } from '../components/whiteboard/agentDrop';
-import type { WhiteboardCanvasApi } from '../components/whiteboard/LazyWhiteboardCanvas';
-import { LiveShareButton } from '../components/shares/ShareSheet';
-import { isMacPhoneSurface } from '../lib/phoneSurface';
 import './WhiteboardsPage.css';
 
 interface WhiteboardsPageProps {
@@ -120,17 +109,18 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
   }, [openSlug, remembered, boards.data, boards.isError, fallback.data]);
 
   useEffect(() => {
-    if (openSlug && vault) writeLastBoard(vault, openSlug);
+    if (openSlug && vault && !isAllBoards(openSlug)) writeLastBoard(vault, openSlug);
   }, [openSlug, vault]);
   // The open board, for the window's places (navigation B, C4): `navigate('whiteboards', slug)`
   // opens it again (the focus target above).
-  usePublishOpenItem(bus, 'whiteboards', openSlug, boards.data?.find((b) => b.slug === openSlug)?.name ?? null);
+  const boardSlug = isAllBoards(openSlug) ? null : openSlug;
+  usePublishOpenItem(bus, 'whiteboards', boardSlug, boards.data?.find((b) => b.slug === boardSlug)?.name ?? null);
   // The open board, for the Super dock's page chip (lib/pageContext.ts).
   useEffect(() => {
-    if (!openSlug) return undefined;
-    publishPageDetail(bus, 'whiteboards', { page: 'whiteboards', board: openSlug });
+    if (!boardSlug) return undefined;
+    publishPageDetail(bus, 'whiteboards', { page: 'whiteboards', board: boardSlug });
     return () => publishPageDetail(bus, 'whiteboards', null);
-  }, [bus, openSlug]);
+  }, [bus, boardSlug]);
 
   // The board explorer (left sidebar) lives HERE, above the slug-keyed editor, so a board
   // switch keeps its search, its fields and its scroll, and it is there in every state.
@@ -150,12 +140,13 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
     if (!next) requestAnimationFrame(() => document.querySelector<HTMLElement>('.wbp-explorer-toggle')?.focus());
   }, [phone, changePrefs]);
   useEffect(() => {
-    if (openSlug) changePrefs((p) => touchRecent(p, openSlug));
+    if (openSlug && !isAllBoards(openSlug)) changePrefs((p) => touchRecent(p, openSlug));
   }, [openSlug, changePrefs]);
   // The new shell's drawer button and ⌘B on this page: its own explorer, not the chat drawer.
   useInstanceEvent(TOGGLE_PAGE_DRAWER_EVENT, () => setExplorerOpen(!explorerOpen));
 
-  const toggle = explorerOpen ? null : (
+  // In the window's sidebar the list is the sidebar's: the page draws no show toggle of its own.
+  const toggle = explorerOpen || inSidebar ? null : (
     <button
       type="button"
       className="wbp-explorer-toggle"
@@ -206,6 +197,9 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
   );
 
   function renderMain(explorerToggle: ReactNode) {
+  if (isAllBoards(openSlug)) {
+    return <div className="wbp-editor"><BoardGallery recent={prefs.recent} onOpen={setOpenSlug} explorerToggle={explorerToggle} /></div>;
+  }
   if (openSlug) {
     // Keyed on the slug: switching boards unmounts this editor first, so its save loop's
     // dispose flushes the unsaved scene while the canvas handle is still there.
@@ -238,209 +232,3 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
   }
 }
 
-// ── one board, full-bleed ────────────────────────────────────────────────────────────────────
-
-function WhiteboardEditor({ slug, onOpen, goneNote, onGone, recent, explorerToggle }: {
-  slug: string;
-  onOpen: (slug: string) => void;
-  goneNote: string | null;
-  onGone: (next: string, text: string) => void;
-  /** The explorer's recent boards, newest first: where a board deleted elsewhere moves the page. */
-  recent: readonly string[];
-  /** The "show the board list" button, when the explorer is hidden. */
-  explorerToggle?: ReactNode;
-}) {
-  const { t, locale } = useI18n();
-  const { load, saveState, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, placed } = useWhiteboardEditor(slug);
-  const { bus, vault } = useVault();
-  // The board writing field (2026-11-11), on every ready board.
-  const [selection, setSelection] = useState<SelectionRef | null>(null);
-  const [work, setWork] = useState<FieldWork | null>(null);
-  // The empty region the owner dragged out, and the box a quick edit is drawing in (task
-  // tahta-hizli-duzenle): page state, so the canvas draws them and the field sends them.
-  const [region, setRegion] = useState<Region | null>(null);
-  const [quickBox, setQuickBox] = useState<Region | null>(null);
-  useEffect(() => { setRegion(null); setQuickBox(null); }, [slug]);
-  // The canvas, measured once: the writing field's place and whether the page's controls fit
-  // in Excalidraw's top row both read it.
-  const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
-  const canvasBox = useCanvasBox(canvasEl);
-  // The save state and the Sync button ride Excalidraw's top-right row while it fits the
-  // canvas, else their own corner group under it (useTopRowFit decides, and re-measures on every
-  // width change of the row or its controls).
-  const [toggleEl, setToggleEl] = useState<HTMLElement | null>(null);
-  const controlsAside = useTopRowFit(toggleEl, canvasBox, locale);
-  const canvasRef = useRef<WhiteboardCanvasApi | null>(null);
-  const onCanvasApi = useCallback((api: WhiteboardCanvasApi | null) => {
-    canvasRef.current = api;
-    onApi(api);
-  }, [onApi]);
-  const getCanvasApi = useCallback(() => canvasRef.current, []);
-  const clearRegion = useCallback(() => setRegion(null), []);
-  const clearSelection = useCallback(() => {
-    canvasRef.current?.excalidraw.updateScene({ appState: { selectedElementIds: {} } as never });
-  }, []);
-  const [exportNote, setExportNote] = useState<ExportNote | null>(null);
-  const boards = useWhiteboardList();
-  useBoardHash(slug);
-
-  const doExport = async () => setExportNote(await exportFile());
-  // The list first: a rename patches it, never the loaded board.
-  const listed = boards.data?.find((b) => b.slug === slug)?.name;
-  const name = listed || (load.kind === 'ready' ? load.name : slug);
-
-  // The open board went from disk (the CLI, an agent, another window; useWhiteboardEditor): the
-  // page moves to the most recent other board that still exists, else the default, and says so
-  // there. Never off the default board, which the server makes again on the next ask.
-  const goneRef = useRef({ onGone, onOpen, recent, name, boards: boards.data });
-  goneRef.current = { onGone, onOpen, recent, name, boards: boards.data };
-  useEffect(() => {
-    if (!gone || slug === DEFAULT_BOARD_SLUG) return;
-    const cur = goneRef.current;
-    const existing = cur.boards ? new Set(cur.boards.map((b) => b.slug)) : null;
-    const next = goneBoardTarget(slug, cur.recent, existing);
-    // A function replacement: a `$` in the name is text, never a pattern.
-    cur.onGone(next, t('whiteboard.page.goneNote').replace('{board}', () => cur.name));
-    cur.onOpen(next);
-  }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const heading = <h1 className="wbp-sr-only">{name}</h1>;
-
-  if (load.kind === 'loading') {
-    return <div className="wbp-editor">{heading}{explorerToggle && <div className="wbp-state-top">{explorerToggle}</div>}<LoadingSkeleton shape="canvas" label={t('common.loading')} /></div>;
-  }
-
-  if (load.kind === 'corrupt' || load.kind === 'missing' || load.kind === 'error') {
-    return (
-      <div className="wbp-editor">
-        {heading}
-        {explorerToggle && <div className="wbp-state-top">{explorerToggle}</div>}
-        {goneNote && <div className="wbp-banner wbp-banner--quiet" role="status">{goneNote}</div>}
-        <div className="wbp-card-state" role="alert">
-          {load.kind === 'corrupt' && (
-            <>
-              <h2 className="wbp-state-title">{t('whiteboard.page.corruptTitle')}</h2>
-              <p className="wbp-state-body">{t('whiteboard.page.corruptBody')}</p>
-              <code className="wbp-state-file">{load.file}</code>
-              <p className="wbp-state-reason">{load.reason}</p>
-            </>
-          )}
-          {load.kind === 'missing' && <h2 className="wbp-state-title">{t('whiteboard.page.missing')}</h2>}
-          {load.kind === 'error' && (
-            <>
-              <h2 className="wbp-state-title">{t('whiteboard.page.loadFailed')}</h2>
-              <p className="wbp-state-reason">{load.message}</p>
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  const canExport = saveState.kind === 'failed' || saveState.kind === 'deleted';
-  // The page's controls in the canvas's own top-right row, before "+ Add": the save state, quiet
-  // until it fails, and the Sync button (the brain sync, boards merged element by element).
-  const controls = (
-    <>
-      <SaveStatus state={saveState} />
-      {/* Live link (tunel-paylasim): the board, live and read-only, for whoever gets the link. */}
-      {vault && !isMacPhoneSurface() && <LiveShareButton kind="board" vault={vault} slug={slug} name={name} />}
-      <BoardSyncButton ref={setToggleEl} flushAndWait={flushAndWait} refresh={refresh} />
-    </>
-  );
-
-  return (
-    <div className="wbp-editor">
-      {heading}
-      {canExport && (
-        <div className="wbp-banner wbp-banner--action" role="alert">
-          <span>{saveState.kind === 'deleted'
-            ? t('whiteboard.page.deleted')
-            : t('whiteboard.page.notSavedReason').replace('{reason}', () => saveState.reason)}</span>
-          <button type="button" className="wbp-btn" onClick={() => void doExport()}>
-            {saveState.kind === 'deleted' ? t('whiteboard.page.exportFile') : t('whiteboard.page.export')}
-          </button>
-        </div>
-      )}
-      {exportNote && <div className="wbp-banner wbp-banner--quiet" role="status">{exportNote.text}</div>}
-      {goneNote && <div className="wbp-banner wbp-banner--quiet" role="status">{goneNote}</div>}
-      <div className="wbp-body">
-        {/* Pages open in a panel on the board's right; the board stays in view on its left. */}
-        <PagePopupProvider>
-          <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''}>
-            <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} />
-            </Suspense>
-            {controlsAside && <div className="wbp-float-right" data-testid="wbp-controls-aside">{controls}</div>}
-            {explorerToggle && (
-              <div className="wbp-float-left">
-                {explorerToggle}
-                <span className="wbp-float-name" title={name}>{name}</span>
-              </div>
-            )}
-            {/* Mounted whatever Super's state: Hızlı düzenle needs no Super (Decision 2). */}
-            {(
-              <BoardSuperField
-                key={slug}
-                bus={bus}
-                board={slug}
-                boardName={name}
-                selection={selection}
-                onClearSelection={clearSelection}
-                saveKind={saveState.kind}
-                flush={flush}
-                onWork={setWork}
-                canvas={canvasBox}
-                region={region}
-                onClearRegion={clearRegion}
-                canvasApi={getCanvasApi}
-                onQuickBox={setQuickBox}
-              />
-            )}
-          </div>
-        </PagePopupProvider>
-      </div>
-    </div>
-  );
-}
-
-/**
- * Keep the board in the URL hash, so a reload lands back on it. Only the project in front
- * writes it (one URL per window); leaving the page takes it off.
- */
-function useBoardHash(slug: string): void {
-  const { isActive } = useVault();
-  useEffect(() => {
-    if (!isActive) return;
-    forgetLoadBoardHash();
-    writeHash(formatBoardHash(slug, window.location.hash));
-  }, [isActive, slug]);
-  const activeRef = useRef(isActive);
-  activeRef.current = isActive;
-  useLayoutEffect(() => () => {
-    if (activeRef.current) writeHash(clearBoardHash(window.location.hash));
-  }, []);
-}
-
-/** Replace the hash in place: a board switch is not a step the browser's Back should walk. */
-function writeHash(hash: string): void {
-  if (window.location.hash === hash || (!hash && !window.location.hash)) return;
-  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + hash);
-}
-
-function SaveStatus({ state }: { state: SaveState }) {
-  const { t } = useI18n();
-  switch (state.kind) {
-    case 'saved':
-      return <span className="wbp-status" role="status">{t('whiteboard.page.saved')}</span>;
-    case 'saving':
-      return <span className="wbp-status" role="status">{t('whiteboard.page.saving')}</span>;
-    case 'retrying':
-      return <span className="wbp-status wbp-status--bad" role="status" title={state.reason}>{t('whiteboard.page.notSaved')}</span>;
-    case 'failed':
-      // Short here; the reason and Export are in the banner over the board.
-      return <span className="wbp-status wbp-status--bad" role="alert" title={state.reason}>{t('whiteboard.page.notSaved')}</span>;
-    case 'deleted':
-      return <span className="wbp-status wbp-status--bad" role="alert">{t('whiteboard.page.notSaved')}</span>;
-  }
-}

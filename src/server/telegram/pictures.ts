@@ -9,10 +9,11 @@
  *    the first item (Telegram puts no buttons on an album: the caller sends them after).
  * Every caption is escaped and redacted (the transport redacts again as the last fence).
  */
-import { RENDER_MAX_SLICES } from '../../lib/telegram/contract.js';
+import { RENDER_MAX_SLICES, TG_UPLOAD_MAX_BYTES } from '../../lib/telegram/contract.js';
 import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import { sendHubCommand, superTokenOfSession, tokenOfSession } from '../../lib/window-control.js';
-import type { UploadFile } from '../../lib/telegram/transport.js';
+import { FILE_QUIET_MS, type UploadFile } from '../../lib/telegram/transport.js';
+import { fileKeyOf } from '../../lib/telegram/phone-ledger.js';
 import { isLayoutRender } from '../../lib/whiteboards/render-mark.js';
 import type { ActiveBinding } from './hub.js';
 import { mp4VideoParams } from '../../lib/telegram/mp4-info.js';
@@ -21,7 +22,7 @@ export type MediaKind = 'photo' | 'video' | 'document';
 export interface MediaItem {
   kind: MediaKind; file: UploadFile; title: string;
   /** What the file was made from when its own bytes vary run to run (a page printed to PDF
-   *  stamps its creation date): equal sources = the same file (sent-once.ts). */
+   *  stamps its creation date): equal sources = the same file for the phone ledger. */
   source?: string;
 }
 
@@ -57,9 +58,9 @@ export function caption(text: string): string {
   return `${out.replace(/&[a-z#0-9]*$/i, '')}…`;
 }
 
-/** Telegram's limits: a photo ≤10 MB, one request ≤50 MB (the transport's upload fence). */
+/** Telegram's limits: a photo ≤10 MB, one request ≤ the one send limit (49 MB, the transport's upload fence). */
 export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
-export const REQUEST_MAX_BYTES = 50 * 1024 * 1024;
+export const REQUEST_MAX_BYTES = TG_UPLOAD_MAX_BYTES;
 
 /** Can Telegram take this item in its form? (A larger photo fails `sendPhoto`.) */
 export function fitsTelegram(item: MediaItem): boolean {
@@ -197,6 +198,24 @@ export async function sendWhole(ab: ActiveBinding, item: MediaItem, captionHtml:
 
 const METHOD: Record<MediaKind, string> = { photo: 'sendPhoto', video: 'sendVideo', document: 'sendDocument' };
 
+/** The file as uploaded: what it was made from rides along as its ledger identity (phone-ledger.ts). */
+function fileOf(item: MediaItem): UploadFile {
+  return item.source !== undefined ? { ...item.file, same: item.source } : item.file;
+}
+
+/** Did this very file just reach the chat (inside the ledger's quiet window: a second door of the
+ *  same turn, a retry)? Such an item is left out before anything about it is said. */
+export function justSent(ab: ActiveBinding, item: MediaItem): boolean {
+  const l = ab.transport.ledger;
+  const had = l?.file(ab.binding.chatId, fileKeyOf(fileOf(item)));
+  return !!l && !!had && l.now() - had.at < FILE_QUIET_MS;
+}
+
+/** The chat message that carries this file now (phone ledger), or null. */
+export function messageOfFile(ab: ActiveBinding, item: MediaItem): number | null {
+  return ab.transport.ledger?.file(ab.binding.chatId, fileKeyOf(fileOf(item)))?.messageId ?? null;
+}
+
 /** How long one upload may wait in all for Telegram's "too many requests" before it gives up. */
 export const UPLOAD_WAIT_MAX_MS = 90_000;
 /** The wait itself (a test makes it instant). */
@@ -229,22 +248,31 @@ export async function sendMedia(ab: ActiveBinding, item: MediaItem, captionHtml?
   if (captionHtml) params.caption = captionHtml;
   if (item.kind === 'video') Object.assign(params, mp4VideoParams(item.file.data));
   if (keyboard?.length) params.reply_markup = { inline_keyboard: keyboard };
-  const r = await uploadPatiently<{ message_id?: number }>(ab, METHOD[item.kind], params, { [item.kind]: item.file });
+  const r = await uploadPatiently<{ message_id?: number }>(ab, METHOD[item.kind], params, { [item.kind]: fileOf(item) });
   return r && typeof r === 'object' && Number.isSafeInteger(r.message_id) ? { message_id: r.message_id! } : r ? { message_id: 0 } : null;
 }
 
 /** 2-10 photos/videos as one album, in order; `captionOf` gives each item its own caption. */
 export async function sendAlbum(ab: ActiveBinding, items: MediaItem[], captionOf?: (item: MediaItem) => string): Promise<boolean> {
+  return !!(await sendAlbumMessages(ab, items, captionOf));
+}
+
+/** `sendAlbum`, answering with the album's messages (null when it did not go). */
+export async function sendAlbumMessages(ab: ActiveBinding, items: MediaItem[], captionOf?: (item: MediaItem) => string): Promise<{ message_id: number }[] | null> {
   const list = items.filter((i) => i.kind !== 'document').slice(0, 10);
-  if (list.length < 2) return false;
+  if (list.length < 2) return null;
   const files: Record<string, UploadFile> = {};
   const media = list.map((it, i) => {
-    files[`f${i}`] = it.file;
+    files[`f${i}`] = fileOf(it);
     const cap = captionOf?.(it);
     return { type: it.kind, media: `attach://f${i}`, ...(it.kind === 'video' ? mp4VideoParams(it.file.data) : {}), ...(cap ? { caption: cap, parse_mode: 'HTML' } : {}) };
   });
-  const r = await uploadPatiently(ab, 'sendMediaGroup', { chat_id: ab.binding.chatId, media }, files);
-  return !!r;
+  const r = await uploadPatiently<unknown>(ab, 'sendMediaGroup', { chat_id: ab.binding.chatId, media }, files);
+  if (!r) return null;
+  return (Array.isArray(r) ? r : [r]).map((m) => {
+    const id = Number((m as { message_id?: unknown } | null)?.message_id);
+    return { message_id: Number.isSafeInteger(id) && id > 0 ? id : 0 };
+  });
 }
 
 /** A file name for a picture slice. */

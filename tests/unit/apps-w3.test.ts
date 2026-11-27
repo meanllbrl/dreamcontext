@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { sdkSource } from '../../src/server/apps/gateway-w3.js';
 import { describeChange, mcpHash, reviewMcpDefinition } from '../../src/lib/apps/mcp-review.js';
-import { McpBridgeError, callMcpTool, closeMcpClients, expandVars, prepareMcp, resolveMcpDefinition, writePin } from '../../src/lib/apps/mcp-bridge.js';
+import { McpBridgeError, callMcpTool, closeMcpClients, expandVars, mcpPinnedForInstalled, prepareMcp, resolveMcpDefinition, writePin } from '../../src/lib/apps/mcp-bridge.js';
 import { registerApp, updateApp } from '../../src/lib/apps/registry.js';
 import { acquireScheduleRunLock, readRuns, readScheduleState, setScheduleEnabled, tickApps } from '../../src/lib/apps/schedule.js';
 import { appsSnapshotLine } from '../../src/cli/commands/snapshot.js';
@@ -138,6 +138,24 @@ describe('MCP bridge', () => {
     writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { m: { command: 'machine' } } }));
     expect(resolveMcpDefinition(proj, 'm', home)?.source).toBe('machine');
     expect(() => prepareMcp({ home, projectRoot: proj, appRoot: root, appHash: rec.hash, allowed: [], name: 'm' })).toThrowError(expect.objectContaining({ code: 'mcp_not_in_manifest' }));
+  });
+  it('an app installed from someone else needs the owner pin for every source (owner 2026-11-26: approval at use)', () => {
+    const home = tmp();
+    const { proj, root, rec } = project(home, 'davetli', { mcp: ['m'] });
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { m: { command: 'machine' } } }));
+    expect(resolveMcpDefinition(proj, 'm', home)?.source).toBe('machine');
+    // Own app: a machine server needs no pin.
+    expect(prepareMcp({ home, projectRoot: proj, appRoot: root, appHash: rec.hash, allowed: ['m'], name: 'm' }).source).toBe('machine');
+    expect(() => prepareMcp({ home, projectRoot: proj, appRoot: root, appHash: rec.hash, allowed: ['m'], name: 'm', installed: true })).toThrowError(expect.objectContaining({ code: 'mcp_needs_owner_ok' }));
+    expect(mcpPinnedForInstalled(home, proj, rec.hash, 'm')).toBe(false);
+    const r = reviewMcpDefinition({ command: 'machine' });
+    if (!r.ok) throw new Error('setup');
+    writePin(home, rec.hash, 'm', r.def);
+    expect(prepareMcp({ home, projectRoot: proj, appRoot: root, appHash: rec.hash, allowed: ['m'], name: 'm', installed: true }).source).toBe('machine');
+    expect(mcpPinnedForInstalled(home, proj, rec.hash, 'm')).toBe(true);
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { m: { command: 'machine', args: ['--x'] } } }));
+    expect(() => prepareMcp({ home, projectRoot: proj, appRoot: root, appHash: rec.hash, allowed: ['m'], name: 'm', installed: true })).toThrowError(expect.objectContaining({ code: 'mcp_definition_changed' }));
+    expect(mcpPinnedForInstalled(home, proj, rec.hash, 'm')).toBe(false);
   });
   it('expands ${VAR} only from the app .env; a missing one is mcp_needs_key', () => {
     expect(expandVars('Bearer ${K}', { K: 'v' })).toBe('Bearer v');

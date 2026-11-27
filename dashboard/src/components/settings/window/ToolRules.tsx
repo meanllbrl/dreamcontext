@@ -19,7 +19,7 @@ export interface ToolRulesState {
 }
 type RulesResponse = Record<RulesTool, ToolRulesState>;
 
-const THRESHOLDS = [70, 80, 90] as const;
+const THRESHOLDS = [70, 80, 90, 100] as const;
 const WEIGHT_KEYS: ReadonlyArray<keyof Weights> = ['session', 'weekly', 'order'];
 
 /** Both tools' limit rules as they are in force (`GET /api/agent/accounts/rules`). */
@@ -32,7 +32,7 @@ export function useToolRules() {
   });
 }
 
-/** The threshold choices, with a stored value outside 70/80/90 kept as its own option. */
+/** The threshold choices, with a stored value outside 70/80/90/100 kept as its own option. */
 export function thresholdChoices(current: number | undefined): number[] {
   const base: number[] = [...THRESHOLDS];
   if (current !== undefined && !base.includes(current)) base.push(current);

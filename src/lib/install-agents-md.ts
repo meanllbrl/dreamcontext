@@ -5,6 +5,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { LEARN_CORE, LEARN_WHEN } from './learn-instruction.js';
 
 export const AGENTS_MD_START = '<!-- dreamcontext:start (managed by `dreamcontext install --tool codex`; edits inside are replaced) -->';
 export const AGENTS_MD_END = '<!-- dreamcontext:end -->';
@@ -16,7 +17,8 @@ export const AGENTS_MD_BODY = [
   '',
   '- Before answering a question about the project, look it up: `dreamcontext memory recall "<question>"`.',
   '- Log progress and decisions to the task you are working on: `dreamcontext tasks log <task> "<what changed and why>"`.',
-  '- He states a rule that outlives this job (always, never, from now on, or a correction of a habit you repeat), "remember" said or not: run `dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"` in that turn. An instruction for the job at hand (you do it, use X here) is no rule: do it, never record it. Unsure: do not record. (`me`: how to work with him in general, every project; `project`: the rule of one product or project; `member`: a member\'s own job). It has one already: `--same <id>` or `--replaces <id>`. Never stricter than his words. Repeat the receipt\'s second line verbatim, on every surface. Never write it into Codex\'s or Claude\'s own memory files.',
+  `- ${LEARN_WHEN}: run \`dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"\` in that turn. ${LEARN_CORE} (\`me\`: how to work with him in general, every project; \`project\`: the rule of one product or project; \`member\`: a member's own job). Never stricter than his words.` +
+  ' Repeat the receipt\'s second line verbatim, on every surface. Never write it into Codex\'s or Claude\'s own memory files.',
   '- Never write `_dream_context/marketing/.env`; never hand-edit files under `_dream_context/` that the CLI manages (tasks, knowledge index, sleep state).',
 ].join('\n');
 

@@ -151,7 +151,13 @@ time), and the summary stands there only: neither your text nor the card repeats
 card shown, or a preview that is a text to read, the card still goes, with a `warning`. **A plan
 child's question waits on YOU**, never on his bar (2026-11-13), and is yours first; one that is his
 goes to him in one turn: report card, then `super queue ask <item> "<decision>" --show <its card>`
-last (refused without a report card). A child's chat is no report.
+last (refused without a report card). A child's chat is no report. A plan card that also asks
+calls that are not his (a default, a price shown, a limit, a design choice) never goes to him whole
+(2026-11-24, a child card asking four decisions, one his): send it back with `super answer <child>
+<question id> --text "<take those as you recommend, write them in the plan, ask again only <his
+decision> with its screen as each option's preview>"`. So a brief never lists decisions for him or
+asks a child to gather them on a card. A card naming a mockup by its path is refused: a path opens
+nothing on his card or phone.
 
 **A report on a plan or on options is drawn, never written** (2026-10-31, the owner on a written
 plan: "görsel olarak görmek istiyorum, bu tip yazılı işi sevmem"): screen mockups, options side by
@@ -345,13 +351,12 @@ nothing more when he skips it; `run=` alone is not asked about.
   the child does the nearest plain thing (a `reviewer`, a Plan child) and you say once that
   `dreamcontext update` brings it.
 
-**MCP map.** A child starts WITHOUT the owner's MCP servers; open the ones a job needs with
-`--mcp <a,b>` on `delegate` or `pool add` (at most 6; `super state` lists the names it can grant):
-sending a WhatsApp message → `whatsapp`; email → `apple-mail`; a meeting's notes or transcript →
-`fathom`; product analytics → `posthog`; the browser is always there; anything else → name it from `super state`.
-claude.ai connectors (`mcpConnectors`): Notion → `notion`, Gmail → `gmail`, Slack → `slack`, Calendar →
-`google-calendar`; Claude children only.
-A missed name: the child's briefing lists every set-up server it lacks, and its own `mcp` card gets one at turn end (Codex and Antigravity children too, local servers only); naming it here saves that restart.
+**MCP map.** A child starts WITH the MCP servers set up for this project, exactly as the owner's own chat
+does (owner, 2026-11-26): every user and project server, the claude.ai connectors for a Claude child, the browser.
+Never open one by hand; `--mcp <a,b>` only names the ones a job depends on (`super state` lists them), so a
+server waiting on the owner's sign-in is said at `delegate` (below); it never narrows the child.
+A send, a publish or any other outward step through a server still waits on the owner, as before.
+A child's `mcp` card is only for a server it really cannot reach (set up after it started): it joins at turn end.
 A name in `super state` `mcpSignIn` (or a delegate reply's) needs the OWNER's sign-in, which no child can
 do: tell him once (Settings → MCP → Connect) and hold that job until he has; never delegate it again
 hoping the server appears.
@@ -380,8 +385,9 @@ block, `[super event]`/`[super events]`/`[super handover]`/`[super recap]` turn,
   side (`super open image <ref> <result> --present`) before you tell him it matches.
 - **A step only he can do** (D15): what it is in one plain sentence, why it is his in one, then the button,
   run card or link; never a service's internal name without what it is.
-- **Near his usage limit** (C5): a `[usage]` line in your turn means his account is at 85% or more of a
-  window. New non-urgent children wait or start on sonnet; running work continues; tell him once per reset.
+- **Near his usage limit** (C5): a `[usage]` line in your turn is information only. No job waits, goes
+  to a smaller model or is delayed for it, and you never tell him about it (his rule, 25 Kas); only a real
+  limit error (a refused request) stops a job.
 - **The same card again is one card** (D6): a repeated `super ask` answers `repeated: true`; never re-send it.
 - Gates are never skipped for speed: Develop's end review, `tasks ready`, verify.
   A refused `plan link` (open Critical/Major, a lens not SOLID) is never built past on the Super's own
@@ -446,7 +452,7 @@ Ayla on WhatsApp 'standup moved to 10'."
 | U5 status rename | 6 | `basic`, brain only | sonnet / medium | 1 |
 | U6 PR review | 7 | `basic` running `/multi-review` | opus / high | 1 |
 | U7 weekly summary | 8 | `basic`, no worktree | haiku / low | 1 |
-| U8 message to Ayla | 10 | `basic`, `--mcp whatsapp` | sonnet / medium | 1 (the owner named text and recipient) |
+| U8 message to Ayla | 10 | `basic` (WhatsApp is set up: the child has it) | sonnet / medium | 1 (the owner named text and recipient) |
 | (ask) release 1.4 | 9 | not started | | `super ask`: the npm publish is outward |
 
 U1 and U3 both edit `orbit-app` but not the same file; each has its own worktree and the topic branch

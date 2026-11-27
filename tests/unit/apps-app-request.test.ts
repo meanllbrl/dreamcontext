@@ -477,10 +477,10 @@ describe('install and update', () => {
     expect(again.body.error).toBe('grant_used');
   });
 
-  it('update: the card shows every permission change; a copy edited after Onayla is stale', async () => {
+  it('update: the card shows every permission it widens; a copy edited after Onayla is stale', async () => {
     const inst = await installed();
     // A new version that changes what the app may do.
-    writeFileSync(join(appRoot, 'dreamcontext-app.json'), JSON.stringify({ slug: 'tahmin', name: 'Tahmin', agent: { own: true }, config: [{ key: 'insight', type: 'insight', label: 'Which insight' }] }, null, 2));
+    writeFileSync(join(appRoot, 'dreamcontext-app.json'), JSON.stringify({ slug: 'tahmin', name: 'Tahmin', agent: { own: true }, mcp: ['posthog'], config: [{ key: 'insight', type: 'insight', label: 'Which insight' }] }, null, 2));
     commitChange('public/app.js', 'export const x = 2;\n', 'v2');
     await publishApp(getApp(home, pubProject, 'tahmin')!, { home, host: host('yayinci'), visibility: 'private', note: 'v2' });
     process.env.DREAMCONTEXT_APPS_LOCAL_LOGIN = 'kurucu';
@@ -489,7 +489,7 @@ describe('install and update', () => {
     expect(r.status).toBe(200);
     const p = card();
     expect(p.verb).toBe('app-update');
-    expect(p.app!.lines.filter((l) => l.label === 'İzin değişikliği').length).toBeGreaterThan(0);
+    expect(p.app!.lines.filter((l) => l.label === 'İzin değişikliği').map((l) => l.value)).toEqual(['mcp: posthog']);
     expect(p.app!.warn).toBeTruthy();
     await decide(p, 'approve');
     const g = (await status(String(r.body.request))).body.grant as { id: string; command: string };

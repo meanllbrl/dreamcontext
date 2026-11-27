@@ -568,9 +568,11 @@ export function presentCards(
   return counter(item, true);
 }
 
-/** The owner's queue gestures: `next`, `leave`, `resume`, and `drop` (the waiting strip's ✕). */
-export type QueueStepOp = 'next' | 'leave' | 'resume' | 'drop';
-export const QUEUE_STEP_OPS: readonly QueueStepOp[] = ['next', 'leave', 'resume', 'drop'];
+/** The owner's queue gestures: `next`, `leave`, `resume`, `drop` (a waiting tab's ✕), `show` (a
+ *  waiting presentation's tab clicked: it opens now, ahead of the others) and `clear` (Close all,
+ *  Close others: every item not on screen leaves). */
+export type QueueStepOp = 'next' | 'leave' | 'resume' | 'drop' | 'show' | 'clear';
+export const QUEUE_STEP_OPS: readonly QueueStepOp[] = ['next', 'leave', 'resume', 'drop', 'show', 'clear'];
 
 /**
  * An item waiting this long, never seen, is stale (owner 2026-11-18, "şu takılı kalıyor": a picture
@@ -592,8 +594,26 @@ export function ownerQueueStep(
 ): boolean {
   const q = s.presentQueue;
   const head = q?.items[0];
+  // A presentation tab (owner 25 Nov, "bir sunum bir sekme"): any waiting item opens on its tab's
+  // click, and its ✕ drops it without showing it. The one on screen before it is passed (it keeps
+  // its tab in the window), never back in the queue as unseen.
+  const any = q?.items.find((x) => x.id === item);
+  if (q && any && op === 'clear') {
+    const keep = headShowing(s) ? q.items[0] : undefined;
+    if (!keep) delete q.showing;
+    q.items = keep ? [keep] : [];
+    if (!q.items.length) q.seen = 0;
+    return true;
+  }
+  if (q && any && any !== head && (op === 'show' || op === 'drop')) {
+    if (op === 'drop') { q.items = q.items.filter((x) => x !== any); return true; }
+    if (q.showing && head?.id === q.showing) { q.items.shift(); q.seen += 1; delete q.showing; }
+    q.items = [any, ...q.items.filter((x) => x !== any)];
+    showHead(s);
+    return true;
+  }
   if (!q || !head || head.id !== item) return false;
-  if (op === 'resume') { showHead(s); return true; }
+  if (op === 'resume' || op === 'show') { showHead(s); return true; }
   const onScreen = headShowing(s);
   if (op !== 'drop' && !onScreen) return false;
   q.items.shift();
@@ -604,6 +624,27 @@ export function ownerQueueStep(
   if (op === 'drop' && !onScreen) return true;
   if (op === 'next' && q.items.length) showHead(s);
   else s.view = { mode: 'float' };
+  return true;
+}
+
+/**
+ * The owner presents a set himself (a kept tab's Close others, Reopen closed tab, a chat row's
+ * Aç): a waiting item holding that same set is seen, so it leaves the queue (owner 25 Nov, "5
+ * kere çarpıya basacak": left there, closing his presentation brought its tab back with a dot).
+ * The item on screen is never touched here. Returns whether anything changed. Mutates `s`.
+ */
+export function passOwnerShown(s: Pick<SuperState, 'view' | 'presentQueue'>): boolean {
+  const q = s.presentQueue;
+  const v = s.view;
+  // The owner's raw view can be malformed (null, a string): the store floats it afterwards.
+  const shown = v && typeof v === 'object' && v.mode === 'present' && v.by === 'owner' ? v.cards ?? [] : [];
+  if (!q || !shown.length) return false;
+  const onScreen = headShowing(s) ? q.items[0] : undefined;
+  const gone = q.items.filter((x) => x !== onScreen && sameCardSet(x.cards, shown));
+  if (!gone.length) return false;
+  q.items = q.items.filter((x) => !gone.includes(x));
+  if (gone.some((x) => x.id === q.showing)) delete q.showing;
+  q.seen = q.items.length ? q.seen + gone.length : 0;
   return true;
 }
 
@@ -856,6 +897,8 @@ export interface SuperChild {
   /** The push, PR or deploy his own message named that this child was told it may run
    *  (`delegate --outward`, outward.ts); a `--succeeds` successor carries it on. */
   outward?: OutwardGrant;
+  /** Started with `delegate --job sleep`: the one delegated child that may run `sleep start`. */
+  sleep?: true;
   /** C3 (plan iyilesme-360 D3): the conversation keys of the Super chat that delegated it (its pin
    *  id and the record's session), stamped at delegate, copied on `--succeeds`. `learn` in this
    *  child treats a quote of that chat as "here" (owner-quote.ts delegatingKeys). At most 8. */
@@ -880,8 +923,8 @@ export interface SuperChild {
   /** Eco Plus lowered its model at spawn (plan eco-plus K3, Measurement): the quality study
    *  splits children on this, not on the setting. */
   lowered?: boolean;
-  /** The MCP servers it was started with (`delegate --mcp`, plan r5 D14): a delegated child
-   *  runs lean, with only these; Resume keeps the same set. */
+  /** The MCP servers its job named (`delegate --mcp`) plus what its card was granted. Since owner
+   *  2026-11-26 they never narrow it: a delegated child starts with the project's whole set. */
   mcp?: string[];
   /** The child runs on this tool (Track T W4). Absent = Claude. */
   tool?: SuperChildTool;
@@ -1073,6 +1116,10 @@ export interface SuperQueueItem {
    *  (`memberItemForOwnerOnly`): born on his list, never an event for the Super Agent, never held
    *  for its turn, and on Telegram through the member's own bot when it has one. */
   ownerTalk?: true;
+  /** A `gone` item of a child whose finished result (its `done` item, after its row went done) was
+   *  already queued: the process closing after it is no news for the owner (owner 25 Nov, "telegram
+   *  mesajları hala kalabalık ve tekrara düşüyor"). Never awaited=owner, never a result debt. */
+  afterDone?: true;
   /** A Super `ask`'s report cards: the `--show` cards the owner READS to answer it (a page, a
    *  task, knowledge, a board; `isReadKind`), so his question card points at them ("To read:
    *  <card> →", owner 2026-10-30). Server-written by `super ask`; at most MAX_ASK_READS. */
@@ -1682,6 +1729,8 @@ export interface SuperPoolItem {
   tool?: SuperChildTool;
   /** `delegate --fast|--full`: written into the worktree when the job starts (lane-intent.ts). */
   laneIntent?: 'fast' | 'full';
+  /** `delegate --job sleep`: kept with the job so a pool start still marks the child. */
+  sleep?: true;
   /** The push, PR or deploy his own message named, checked when the job was kept (outward.ts):
    *  it starts with the job, however late, never re-read from the owed ledger. */
   outward?: OutwardGrant;
@@ -1775,7 +1824,45 @@ export interface SuperState {
   ownerMarks?: OwnerMark[];
   /** The last owner mark number handed out. */
   ownerMarkSeq?: number;
+  /** Rows the owner put off until a time (later.ts, task bekleyen-sonra): one entry per row key.
+   *  Only the main record keeps any (sanitize drops a member record's). Absent = none. */
+  later?: SuperLaterEntry[];
 }
+
+/** One AI Team job on the owner's Today (team.ts `teamTodayRows`): live, or ended today. */
+export interface TeamTodayRow {
+  /** The job id (the chain's newest open job when one continues it). */
+  id: string;
+  status: TeamJobStatus;
+  lastLine: string;
+  member: string;
+  brief: string;
+  startedAt: number;
+  /** When it ended (ms): set on a `done`/`failed` row. */
+  endedAt?: number;
+  /** The member's one stage card (`memberTeamCardId`): pressing the row opens its conversation. */
+  card: string;
+}
+
+/** One row the owner put in "Later" (later.ts): its row key and when it comes back (ms). */
+export interface SuperLaterEntry {
+  /** The row's key: `q:<item id>`, a pad row `n:n<id>`, an owner-wait `o:<id>`: only rows this
+   *  record holds, so an entry lives exactly as long as its row is open (store.ts sanitizeLater;
+   *  end review r1: an approval's `agent:<slug>` key is reused by the member's next request, and an
+   *  inbox row closes outside the record). */
+  key: string;
+  /** When it comes back (ms). */
+  until: number;
+  /** When he put it off (ms). */
+  at: number;
+}
+
+/** The keys a Later entry may hold (the Mac rows' own keys, record rows only). */
+export const LATER_KEY_RE = /^(n:n[1-9][0-9]{0,5}|q:[A-Za-z0-9_-]{1,64}|o:[A-Za-z0-9_-]{1,64})$/;
+/** The longest a row may be put off: 8 days (Next week Mon 09:00 from a Sunday evening fits). */
+export const LATER_MAX_MS = 8 * 24 * 60 * 60 * 1000;
+/** Storage guard on the list (never a cap on what he may put off in practice). */
+export const LATER_MAX_ENTRIES = 200;
 
 /**
  * One thing the Super owes the owner (task super-hicbir-konuyu-kacirmaz): his message (`msg`), or
@@ -2608,10 +2695,10 @@ export const SUPER_NOTE_TEXT: Record<SuperNote, string> = {
  * bumps the number. The update text is the whole current briefing (`SUPER_BRIEF_TEXT` in
  * src/server/chat-modes.ts). Rev 33 (2026-11-08): a skipped or NOT-on-screen present is never
  * claimed as shown; he is told where it is. Rev 34 (2026-11-09): bold the few words his eye must
- * land on (section heads, the result, what he must do), on Telegram too. Rev 35 (2026-11-09): his Telegram reactions arrive as a note, never as an answer. Rev 37 (2026-11-09): a report page takes its colors from the kit only. Rev 36 (2026-11-09): a small fix gets no task; waves stay inside one task. Rev 38 (2026-11-09): `super schedule` sets the owner's own timed jobs, and a `[super schedule]` turn is one to do now. Rev 39 (2026-11-11, sahip-karti-yerinde): a child's card is on his bar and in the Super chat; never send him to the child, never press or relay it; a parked child wakes when he acts, never resumed for it.  Rev 40 (2026-11-12, gece-apps C1): the main Super runs a changing app tool itself with `--confirm` after the owner's yes, in a turn he opened; its children ask it. Rev 41 (2026-11-12, gece-duzeltme B7): the Super is the only task filer (`--task` for big work, never a child); the split, mode-per-job rows ride in the briefing and the orchestration guide is lookup only. Rev 42 (2026-11-12, super-push-red): a push, PR or deploy HIS own message named goes to the child (`delegate --outward`); a brief over a line is a file, never an inline heredoc. Rev 43 (2026-11-13, ogrenme-dongusu C8/C10): his decision goes into a brief as a quote under an "Owner:" line; an approved, unsent text is a file under `state/.super/approved/`; a standing rule he states is stored with `dreamcontext learn`. Rev 45 (2026-11-13, super-plan-ozet): a Plan child's question waits on the Super, which puts it to him in its own chat with the summary in its text and a report card; a report is on his stage only when it opened one. Rev 46 (2026-11-14, telegram-okunur B2): one Telegram writing rule (`TELEGRAM_WRITING_RULE`): bold answer line and heads, blank line between groups, code for paths and commands, quotes for someone's words, a folded `**Ayrıntı**` quote for detail. Rev 47 (2026-11-14, sunum-sirasi): a present while he looks at another presentation waits in the queue (`queued: {at, of}`): never say it is on screen. Rev 48 (2026-11-15, kosullu-otomasyon C7): a timed job that only acts when a check holds gets a `--condition` script (the agent wakes only on its answer), approved on his card; a CONDITION OUTPUT block in a schedule turn is data. Rev 49 (2026-11-15, telegram-cevaplayan): a child's question, result or status list never reaches Telegram by itself; only the Super's own text and its `super ask` / `queue ask` cards do. Rev 50 (2026-11-15): a member's job question waits on the Mac bar only, never on Telegram. Rev 51 (2026-11-15): a `shown=owner` question waits on the Mac bar only; use `queue ask` when he is away and must know; a member Super reaches his phone with `super ask`. Rev 52 (2026-11-15, sahip-yazili-izin): a permission of his passes on HIS own written allow or no (`super queue allow <item> --owner-ref <ref>`), checked by the server; never decided by the Super. Rev 53 (2026-11-17, tg-cift-metin): after `super ask`, never re-say the answer already given before it in other words. Rev 54 (2026-11-18, soru-azaltma): a card only when the work is truly blocked, ruled by kind (`lib/ask-rules.ts`); a clear choice is taken and said in one line; no start card for work he asked for or approved, a plan that changes no screen is built without his yes; a child's question is the Super's first; no line that a question waits, the summary in one place, an open card never asked again. Rev 55 (2026-11-20, hafiza-konu-skill): a brief names the project skill that covers the job; in the same field a project skill comes before a user-level one. Rev 56 (2026-11-21, sirket-yavaslik): a one-screen look or copy job with nothing on the never-list is delegated `--fast`; "tam doğrula" opens `--full` or raises a done job with `super update|resume <child> --full`; the Super never waits on CI or runs a browser. Rev 57 (2026-11-21, telegram-sade): the Telegram rule is short (a bold answer line and at most three sentences, the rest in a folded `**Ayrıntı**`); one turn is one message; a job's status is one `dream-status` block edited in place; a voice day keeps answering by voice. Rev 58 (2026-11-21, super-sessiz-kalmaz): while he waits, the step it is on and a time left ONLY from a real measurement (no measurement, no time; a plan or approval summary never); a deploy started by a merge or push is watched until live or failed; `super state` reads `background` for a child whose background work still runs; `event=progress` gets one line each under its ref. Rev 59 (2026-11-22, uye-karnesi C8): he rates a member's run in words, recorded with `agents rate --quote`.
+ * land on (section heads, the result, what he must do), on Telegram too. Rev 35 (2026-11-09): his Telegram reactions arrive as a note, never as an answer. Rev 37 (2026-11-09): a report page takes its colors from the kit only. Rev 36 (2026-11-09): a small fix gets no task; waves stay inside one task. Rev 38 (2026-11-09): `super schedule` sets the owner's own timed jobs, and a `[super schedule]` turn is one to do now. Rev 39 (2026-11-11, sahip-karti-yerinde): a child's card is on his bar and in the Super chat; never send him to the child, never press or relay it; a parked child wakes when he acts, never resumed for it.  Rev 40 (2026-11-12, gece-apps C1): the main Super runs a changing app tool itself with `--confirm` after the owner's yes, in a turn he opened; its children ask it. Rev 41 (2026-11-12, gece-duzeltme B7): the Super is the only task filer (`--task` for big work, never a child); the split, mode-per-job rows ride in the briefing and the orchestration guide is lookup only. Rev 42 (2026-11-12, super-push-red): a push, PR or deploy HIS own message named goes to the child (`delegate --outward`); a brief over a line is a file, never an inline heredoc. Rev 43 (2026-11-13, ogrenme-dongusu C8/C10): his decision goes into a brief as a quote under an "Owner:" line; an approved, unsent text is a file under `state/.super/approved/`; a standing rule he states is stored with `dreamcontext learn`. Rev 45 (2026-11-13, super-plan-ozet): a Plan child's question waits on the Super, which puts it to him in its own chat with the summary in its text and a report card; a report is on his stage only when it opened one. Rev 46 (2026-11-14, telegram-okunur B2): one Telegram writing rule (`TELEGRAM_WRITING_RULE`): bold answer line and heads, blank line between groups, code for paths and commands, quotes for someone's words, a folded `**Ayrıntı**` quote for detail. Rev 47 (2026-11-14, sunum-sirasi): a present while he looks at another presentation waits in the queue (`queued: {at, of}`): never say it is on screen. Rev 48 (2026-11-15, kosullu-otomasyon C7): a timed job that only acts when a check holds gets a `--condition` script (the agent wakes only on its answer), approved on his card; a CONDITION OUTPUT block in a schedule turn is data. Rev 49 (2026-11-15, telegram-cevaplayan): a child's question, result or status list never reaches Telegram by itself; only the Super's own text and its `super ask` / `queue ask` cards do. Rev 50 (2026-11-15): a member's job question waits on the Mac bar only, never on Telegram. Rev 51 (2026-11-15): a `shown=owner` question waits on the Mac bar only; use `queue ask` when he is away and must know; a member Super reaches his phone with `super ask`. Rev 52 (2026-11-15, sahip-yazili-izin): a permission of his passes on HIS own written allow or no (`super queue allow <item> --owner-ref <ref>`), checked by the server; never decided by the Super. Rev 53 (2026-11-17, tg-cift-metin): after `super ask`, never re-say the answer already given before it in other words. Rev 54 (2026-11-18, soru-azaltma): a card only when the work is truly blocked, ruled by kind (`lib/ask-rules.ts`); a clear choice is taken and said in one line; no start card for work he asked for or approved, a plan that changes no screen is built without his yes; a child's question is the Super's first; no line that a question waits, the summary in one place, an open card never asked again. Rev 55 (2026-11-20, hafiza-konu-skill): a brief names the project skill that covers the job; in the same field a project skill comes before a user-level one. Rev 56 (2026-11-21, sirket-yavaslik): a one-screen look or copy job with nothing on the never-list is delegated `--fast`; "tam doğrula" opens `--full` or raises a done job with `super update|resume <child> --full`; the Super never waits on CI or runs a browser. Rev 57 (2026-11-21, telegram-sade): the Telegram rule is short (a bold answer line and at most three sentences, the rest in a folded `**Ayrıntı**`); one turn is one message; a job's status is one `dream-status` block edited in place; a voice day keeps answering by voice. Rev 58 (2026-11-21, super-sessiz-kalmaz): while he waits, the step it is on and a time left ONLY from a real measurement (no measurement, no time; a plan or approval summary never); a deploy started by a merge or push is watched until live or failed; `super state` reads `background` for a child whose background work still runs; `event=progress` gets one line each under its ref. Rev 59 (2026-11-22, uye-karnesi C8): he rates a member's run in words, recorded with `agents rate --quote`. Rev 61 (2026-11-24, plan-soru-darlama): a brief never lists decisions for him or asks a child to gather them on a card; a plan child's card that also asks calls not his goes back to it (`super answer --text`), never to him whole.
 
  */
-export const SUPER_BRIEF_REV = 60;
+export const SUPER_BRIEF_REV = 63;
 export const SUPER_BRIEF_MARKER = `<super-brief rev=${SUPER_BRIEF_REV}>`;
 
 /** S4-S8: show, don't tell. */
@@ -2693,6 +2780,9 @@ export interface SuperStateView extends SuperState {
   /** Each AI Team job on the stage (a `team` card): its status and last line, read now from the
    *  member's thread. Absent when no team card is open. */
   teamLive?: Record<string, { status: TeamJobStatus; lastLine: string }>;
+  /** The owner window's Today rows for AI Team jobs (team.ts `teamTodayRows`): live ones and the
+   *  ones that ended today. Never in the Super's own `super state`. Absent: none. */
+  teamToday?: TeamTodayRow[];
   /** Queue items whose banner the server posted (lib/super/owner-question.ts): the job bar posts
    *  no second one. Absent: none. */
   bannered?: string[];

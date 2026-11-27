@@ -238,9 +238,9 @@ describe('a Codex pane on the server\'s real turn counter', () => {
   });
 });
 
-// Owner 2026-11-22: every tool gets the same rule. A lean Codex child is told the project's
-// servers it may ask for (never a claude.ai connector), and its own `mcp` card grants one.
-describe('a lean Codex child and the MCP it may ask for', () => {
+// Owner 2026-11-22: every tool gets the same rule. Since 2026-11-26 that rule is the project's
+// whole set: a Codex child starts with the stores, as a Claude child does.
+describe('a Codex Super child and its MCP', () => {
   const T1 = '01a0d5eb-f0c0-7481-a417-5e8871805cbe';
   const line = (s: { child: FakeChild }, f: Record<string, unknown>) => s.child.stdout.emit('data', Buffer.from(JSON.stringify(f) + '\n'));
   let home = '';
@@ -268,23 +268,13 @@ describe('a lean Codex child and the MCP it may ask for', () => {
     return m ? readFileSync(m[1]!, 'utf-8') : '';
   };
 
-  it('its briefing names the set-up servers, and its card respawns it at the turn end', async () => {
+  it('a Codex Super child starts with the project\'s servers (the stores, never strict) and is offered nothing more (owner 2026-11-26)', () => {
     const { s } = lean();
-    expect(briefingOf(s)).toMatch(/until it asks: posthog, whatsapp\./);
-    const card = `\`\`\`dream-view\n${JSON.stringify({ type: 'mcp', id: 'need', why: 'send the message', servers: ['whatsapp'] })}\n\`\`\`\n`;
-    line(s, { type: 'system', subtype: 'init', session_id: T1, dc_tool: 'codex' });
-    line(s, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: card }] }, parent_tool_use_id: null });
-    expect(s.child.stdin.end).not.toHaveBeenCalled();
-    line(s, { type: 'result', subtype: 'success', is_error: false, result: '', session_id: T1 });
-    await vi.waitFor(() => expect(s.child.stdin.end).toHaveBeenCalled());
-    const before = spawned.length;
-    s.child.emit('close', 0);
-    expect(spawned.length).toBe(before + 1);
-    const next = scriptOf(spawned[spawned.length - 1]!);
-    const m = /"--mcp-config" "([^"]+)"/.exec(next);
-    expect(m).not.toBeNull();
-    expect(Object.keys(JSON.parse(readFileSync(m![1]!, 'utf-8')).mcpServers)).toEqual(['whatsapp']);
-    expect(next).toContain('"--strict-mcp"');
+    const script = scriptOf(s);
+    expect(script).toContain('"--store-mcp"');
+    expect(script).not.toContain('"--strict-mcp"');
+    expect(script).not.toContain('"--mcp-config"');
+    expect(briefingOf(s)).not.toContain('MCP servers you may ask for');
   });
 });
 

@@ -33,11 +33,13 @@ import { enterSends } from '../../../lib/enterKey';
  * ceiling.
  */
 
-function QueuedRow({
-  index, text, superSid, sendNowTitle, onSendNow, onSave, onRemove,
+export function QueuedRow({
+  index, text, display, superSid, sendNowTitle, onSendNow, onSave, onRemove,
 }: {
   index: number;
   text: string;
+  /** What the row reads, when it is not the raw text (the board's box shows a chip's label). */
+  display?: string;
   /** The Super view's session: a row with several references shows their chips inline. Its
    *  editor still edits the RAW text, so every header survives a save. */
   superSid: string | null;
@@ -138,7 +140,7 @@ function QueuedRow({
           <>
             {about && <span className="chat-queue-about" data-testid="chat-queue-about">{'reply' in about ? <span aria-hidden>↩</span> : <span className="chat-msg-about-dot" aria-hidden />} {about.label}: {about.text} · </span>}
             {/* His words: without an About/Reply head and without the dock's page block. */}
-            {split.text}
+            {display ?? <>{split.text}</>}
           </>
         )}
       </button>

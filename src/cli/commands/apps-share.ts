@@ -179,7 +179,7 @@ export function sayAnswer(id: string, a: RequestAnswer): void {
   else if (state === 'expired') error('The request or its grant ran out. Run the same --ask command again: the owner sees a card and one tap gives a new hour.');
   else if (state === 'stale') error('The app changed after you asked, so nothing was approved. Run the same --ask command again.');
   else if (state === 'replaced') error('A newer request for the same app and action replaced this one: follow that one.');
-  else if (state === 'used' && a.stopped) error(`This grant was used, but only in part: ${a.stopped}. Never run this one again: if a second card opened for that part, follow it; if none did, tell the owner plainly that nothing was installed and why.`);
+  else if (state === 'used' && a.stopped) error(`This grant was used, but only in part: ${a.stopped}. Never run this one again: tell the owner plainly that nothing was installed and why.`);
   else if (state === 'used') error('This grant already ran. It is done: do not run it again.');
   else error('No such request (the app may have restarted). Run the same --ask command again.');
 }
@@ -462,12 +462,6 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
         const spend = async (grant: string) => {
           const out = await appsApi(p, 'POST', '/api/apps/install', { grant, ref: repo }, { timeoutMs: 900_000, headers: requestHeaders() });
           if (opts.json) { console.log(JSON.stringify(out, null, 2)); return; }
-          if (out.needsLook) {
-            // K2: the invitation is accepted; its content holds something on the warn list.
-            info(`The invitation is accepted, but nothing was installed: ${(out.warn as string[] | undefined ?? []).join('; ')}. That needs its own look.`);
-            await sayPending(p, { request: String(out.request ?? ''), state: String(out.state ?? ''), ...(typeof out.proposal === 'string' ? { proposal: out.proposal } : {}) }, opts.json);
-            return;
-          }
           const slug = String(out.slug);
           success(`Installed as ${slug}${out.renamed ? ' (renamed: that name was taken)' : ''}.`);
           info(installedNext(slug));
@@ -496,7 +490,7 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
           // A pending invitation cannot be read before it is accepted (K2): the card does both.
           if (opts.json) { console.log(JSON.stringify({ invitation: { fullName: repo, ...invitation } }, null, 2)); return; }
           info(`${repo} is an invitation from ${invitation.from}${invitation.known ? '' : ` (${UNKNOWN_INVITER_TR})`}, not accepted yet: its content can be read only after he says yes.`);
-          info(`Install it: \`dreamcontext apps install ${repo} --ask\`: one card; his yes accepts the invitation, checks the content and installs (anything risky stops for a second card).`);
+          info(`Install it: \`dreamcontext apps install ${repo} --ask\`: one card; his yes accepts the invitation, checks the content and installs (MCP servers and risky actions ask him again when they are used).`);
           return;
         }
         const pv = await previewInstall({ home: homedir(), projectRoot: p.projectRoot, ref: repo });

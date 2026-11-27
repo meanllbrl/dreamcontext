@@ -103,6 +103,50 @@ describe('the owner\'s steps (AC2, AC4, AC5)', () => {
     expect(s.view).toEqual({ mode: 'float' });
     expect(s.presentQueue).toMatchObject({ items: [], seen: 0 });
   });
+  it('show opens any waiting tab now; the one on screen is passed, the others keep waiting (sunum sekmeleri)', () => {
+    const s = three();
+    const [a, b, c] = s.presentQueue!.items.map((i) => i.id);
+    expect(ownerQueueStep(s, 'show', c)).toBe(true);
+    expect(s.view).toMatchObject({ mode: 'present', cards: ['image-c'] });
+    expect(s.presentQueue!.items.map((i) => i.id)).toEqual([c, b]);
+    expect(s.presentQueue!.showing).toBe(c);
+    expect(s.presentQueue!.items.some((i) => i.id === a)).toBe(false);
+    // The record keeps it that way.
+    const r = store(s);
+    expect(r.view).toMatchObject({ mode: 'present', cards: ['image-c'] });
+    expect(r.presentQueue!.items.map((i) => i.id)).toEqual([c, b]);
+  });
+  it('show on a waiting item while the stage floats opens it; an unknown item changes nothing', () => {
+    const s = three();
+    const [a, , c] = s.presentQueue!.items.map((i) => i.id);
+    ownerQueueStep(s, 'leave', a);
+    expect(ownerQueueStep(s, 'show', 'pq999')).toBe(false);
+    expect(ownerQueueStep(s, 'show', c)).toBe(true);
+    expect(s.view.cards).toEqual(['image-c']);
+    expect(queueCounter(s.presentQueue)).toMatchObject({ showing: true, waiting: 1 });
+  });
+  it('drop takes a waiting tab that is not first off the queue and leaves the screen alone', () => {
+    const s = three();
+    const [, b, c] = s.presentQueue!.items.map((i) => i.id);
+    expect(ownerQueueStep(s, 'drop', c)).toBe(true);
+    expect(s.view.cards).toEqual(['image-a']);
+    expect(s.presentQueue!.items.map((i) => i.id)).not.toContain(c);
+    expect(s.presentQueue!.items.map((i) => i.id)).toContain(b);
+  });
+  it('clear (Close others) drops every waiting item and keeps the one on screen', () => {
+    const s = three();
+    const [a, , c] = s.presentQueue!.items.map((i) => i.id);
+    expect(ownerQueueStep(s, 'clear', c)).toBe(true);
+    expect(s.view.cards).toEqual(['image-a']);
+    expect(s.presentQueue!.items.map((i) => i.id)).toEqual([a]);
+  });
+  it('Close all: the exit and clear in one body float the stage and empty the queue (no next opens)', () => {
+    const s = three();
+    const [a] = s.presentQueue!.items.map((i) => i.id);
+    const r = applyOwnerLayout(s, { exit: { cards: ['image-a'], closing: [] }, queue: { op: 'clear', item: a } });
+    expect(r.view.mode).toBe('float');
+    expect(r.presentQueue?.items ?? []).toEqual([]);
+  });
   it('leave floats the stage with the rest waiting; resume opens the first waiting', () => {
     const s = three();
     ownerQueueStep(s, 'leave', s.presentQueue!.items[0].id);
@@ -138,7 +182,6 @@ describe('the owner\'s steps (AC2, AC4, AC5)', () => {
     presentCards(s, ['image-a'], undefined, 'q1');
     presentCards(s, ['image-b']);
     const [a, b] = s.presentQueue!.items.map((i) => i.id);
-    expect(ownerQueueStep(s, 'drop', b)).toBe(false);
     expect(ownerQueueStep(s, 'drop', a)).toBe(true);
     expect(s.view).toMatchObject({ mode: 'half', card: 'image-c' });
     expect(s.presentQueue!.items.map((i) => i.id)).toEqual([b]);
@@ -323,6 +366,48 @@ describe('the store and a remote screen (AC7)', () => {
     }, { now });
     expect(shown.presentQueue).toMatchObject({ items: [{ id: 'pq1' }], showing: 'pq1' });
     expect(shown.view).toMatchObject({ mode: 'present', cards: ['image-a'] });
+  });
+  it('× on the shown presentation with the next tab picked (exit + show in one body): the next is on screen, the closed one never waits again', () => {
+    const s = stage({ containers: [img('image-a'), img('image-b'), img('image-c')] });
+    presentCards(s, ['image-a']);
+    presentCards(s, ['image-b']);
+    presentCards(s, ['image-c']);
+    const [a, , c] = s.presentQueue!.items.map((x) => x.id);
+    const st = store(applyOwnerLayout(s, { exit: { cards: ['image-a'], closing: [] }, queue: { op: 'show', item: c } }));
+    expect(st.view).toMatchObject({ mode: 'present', cards: ['image-c'] });
+    expect(st.presentQueue?.showing).toBe(c);
+    expect(st.presentQueue?.items.map((x) => x.id)).not.toContain(a);
+    expect(st.presentQueue?.items).toHaveLength(2);
+  });
+  it('Close others on a waiting tab: its item leaves with his view, closing it later brings no dotted tab back', () => {
+    const s = stage({ containers: [img('image-a'), img('image-b')] });
+    presentCards(s, ['image-a']);
+    presentCards(s, ['image-b']);
+    // His "Diğerlerini kapat" on B: B becomes his presentation (no queue step: A was not queued).
+    let st = store(applyOwnerLayout(s, { view: { mode: 'present', cards: ['image-b'] } }));
+    expect(st.presentQueue?.items ?? []).toEqual([]);
+    expect(st.view).toMatchObject({ mode: 'present', cards: ['image-b'], by: 'owner' });
+    st = store(applyOwnerLayout(st, { exit: { cards: ['image-b'], closing: [] } }));
+    expect(st.view.mode).toBe('float');
+    expect(st.presentQueue?.items ?? []).toEqual([]);
+  });
+  it('Reopen closed tab on a set the Super queued again: the waiting item leaves, the one on screen stays', () => {
+    const s = stage({ containers: [img('image-a'), img('image-b'), img('image-c')] });
+    presentCards(s, ['image-a']);
+    presentCards(s, ['image-b']);
+    presentCards(s, ['image-c']);
+    const [a, , c] = s.presentQueue!.items.map((x) => x.id);
+    // ⇧⌘T on B while A is on screen: A is passed by the read, B is seen, C keeps waiting.
+    const st = store(applyOwnerLayout(s, { view: { mode: 'present', cards: ['image-b'] } }));
+    expect(st.presentQueue?.items.map((x) => x.id)).toEqual([c]);
+    expect(st.presentQueue?.showing).toBeUndefined();
+    expect(a).not.toBe(c);
+    // The item on screen is never passed by his own press of its very set.
+    const t = stage({ containers: [img('image-a'), img('image-b')] });
+    presentCards(t, ['image-a']);
+    presentCards(t, ['image-b']);
+    applyOwnerLayout(t, { cards: [{ id: 'image-a', pos: { x: 1, y: 1 } }] });
+    expect(t.presentQueue?.items).toHaveLength(2);
   });
   it('a remote screen\'s step is checked key by key and reaches the same queue', () => {
     expect(checkRemoteLayout({ queue: { op: 'next', item: 'pq4' } }).patch).toEqual({ queue: { op: 'next', item: 'pq4' } });

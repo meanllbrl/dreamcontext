@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
-import { handleShareClose, handleShareCreate, handleShareList, handleShareReveal } from '../../src/server/routes/shares.js';
+import { handleShareAccess, handleShareClose, handleShareCreate, handleShareList, handleShareReveal } from '../../src/server/routes/shares.js';
 import { OWNER_KEY_HEADER, setOwnerKey } from '../../src/server/owner-key.js';
 import { closeAllShares, getShare, openShare } from '../../src/server/shares/registry.js';
 import { ROUTE_POLICY } from '../../src/lib/handsfree/mac/route-policy.js';
@@ -120,6 +120,59 @@ describe('POST /api/shares/:id/reveal', () => {
   });
 });
 
+describe('POST /api/shares/:id/access (wb-paylasim-yetki G1)', () => {
+  it('a board link opens at View by default, and the owner page may open it at Edit', async () => {
+    const r = await call(handleShareCreate, 'POST', OWNER_CLICK, { kind: 'board', vault: 'demo', slug: 'lv' });
+    expect(r.body.access).toBe('view');
+    const e = await call(handleShareCreate, 'POST', OWNER_CLICK, { kind: 'board', vault: 'demo', slug: 'le', access: 'edit' });
+    expect(e.body.access).toBe('edit');
+  });
+
+  it('only the owner page changes the level; an agent or CLI cannot raise it', async () => {
+    const s = await openAndWait(() => openShare({ kind: 'board', vault: 'demo', slug: 'acc' }).share);
+    const without = { ...OWNER_CLICK } as Record<string, string>;
+    delete without[OWNER_KEY_HEADER];
+    for (const h of [CLI, without, { ...OWNER_CLICK, origin: 'http://127.0.0.1:5173' }]) {
+      const r = await call(handleShareAccess, 'POST', h, { access: 'edit' }, { id: s.id });
+      expect(r.status).toBe(403);
+      expect(r.body.error).toBe('owner_page_only');
+      expect(s.access).toBe('view');
+    }
+    const ok = await call(handleShareAccess, 'POST', OWNER_CLICK, { access: 'edit' }, { id: s.id });
+    expect(ok.status).toBe(200);
+    expect(ok.body.access).toBe('edit');
+    expect(carriesSecret(ok.body, s)).toBe(false);
+    const down = await call(handleShareAccess, 'POST', OWNER_CLICK, { access: 'view' }, { id: s.id });
+    expect(down.body.access).toBe('view');
+    expect(s.access).toBe('view');
+  });
+
+  it('a bad level is 400 bad_access; an app link takes only View, at open and later', async () => {
+    const s = await openAndWait(() => openShare({ kind: 'board', vault: 'demo', slug: 'bad' }).share);
+    for (const access of ['admin', '', 7, null, 'EDIT']) {
+      const r = await call(handleShareAccess, 'POST', OWNER_CLICK, { access }, { id: s.id });
+      expect(r.status).toBe(400);
+      expect(r.body.error).toBe('bad_access');
+    }
+    fakeKind('app');
+    const app = await call(handleShareCreate, 'POST', OWNER_CLICK, { kind: 'app', vault: 'demo', slug: 'ap', access: 'edit' });
+    expect(app.status).toBe(400);
+    expect(app.body.error).toBe('bad_access');
+    const a = await openAndWait(() => openShare({ kind: 'app', vault: 'demo', slug: 'ap2' }).share);
+    expect(a.access).toBe('view');
+    for (const access of ['edit', 'comment']) {
+      const r = await call(handleShareAccess, 'POST', OWNER_CLICK, { access }, { id: a.id });
+      expect(r.status).toBe(400);
+      expect(r.body.error).toBe('bad_access');
+    }
+  });
+
+  it('a link that is not open answers 404', async () => {
+    const r = await call(handleShareAccess, 'POST', OWNER_CLICK, { access: 'edit' }, { id: 'nope' });
+    expect(r.status).toBe(404);
+  });
+});
+
 describe('POST /api/shares/:id/close', () => {
   it('lets the CLI close one and all', async () => {
     const a = await openAndWait(() => openShare({ kind: 'board', vault: 'demo', slug: 'c1' }).share);
@@ -135,8 +188,8 @@ describe('POST /api/shares/:id/close', () => {
 });
 
 describe('the other doors', () => {
-  it('the phone\'s route policy denies all four', () => {
-    for (const k of ['GET /api/shares', 'POST /api/shares', 'POST /api/shares/:id/reveal', 'POST /api/shares/:id/close']) {
+  it('the phone\'s route policy denies all five', () => {
+    for (const k of ['GET /api/shares', 'POST /api/shares', 'POST /api/shares/:id/reveal', 'POST /api/shares/:id/close', 'POST /api/shares/:id/access']) {
       expect(ROUTE_POLICY[k]?.allow).toBe(false);
     }
   });

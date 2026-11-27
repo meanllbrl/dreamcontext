@@ -1,66 +1,193 @@
-/* The live-link board viewer (tunel-paylasim C7): one board, read-only, its own page. Self-contained
-   tokens (the dashboard's stylesheet is not loaded here), light and dark from the guest's system. */
+/* The live-link board page (tunel-paylasim C7; wb-paylasim-yetki frames g-view, g-edit, g-name,
+   g-lowered): one board, its own page. Self-contained tokens (the dashboard's stylesheet is not
+   loaded here), light and dark from the guest's system. */
 :root {
   --sv-bg: #ffffff;
   --sv-bg2: #f6f7fa;
-  --sv-bg3: #e9ebf0;
+  --sv-bg3: #eef0f4;
   --sv-text: #292d34;
   --sv-text2: #646464;
-  --sv-text3: #474747;
+  --sv-text3: #8a8a8a;
   --sv-border: #e8e8e8;
+  --sv-border2: #d4d4d4;
+  --sv-accent: #7b68ee;
+  --sv-accent-ink: #5b47d6;
+  --sv-on-accent: #ffffff;
+  --sv-danger: #c92a2a;
+  --sv-avatar: #f59f00;
+  --sv-shadow: 0 12px 40px rgba(20, 20, 40, .18), 0 2px 6px rgba(20, 20, 40, .08);
+  --sv-dim: rgba(20, 20, 30, .38);
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --sv-bg: #1b1c20;
-    --sv-bg2: #24262b;
-    --sv-bg3: #30333a;
-    --sv-text: #ececef;
-    --sv-text2: #a3a6ad;
-    --sv-text3: #c7c9ce;
-    --sv-border: #33363d;
+    --sv-bg: #1c1d22;
+    --sv-bg2: #24252b;
+    --sv-bg3: #2c2d34;
+    --sv-text: #ececf1;
+    --sv-text2: #a1a1aa;
+    --sv-text3: #8b8b95;
+    --sv-border: #2f3037;
+    --sv-border2: #3d3e46;
+    --sv-accent: #a594f9;
+    --sv-accent-ink: #c4b8ff;
+    --sv-on-accent: #16171b;
+    --sv-danger: #ff8787;
+    --sv-shadow: 0 12px 40px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .4);
+    --sv-dim: rgba(0, 0, 0, .55);
   }
+}
+/* The comment layer (CommentsLayer + BoardComments.css, wb-paylasim-yetki W2) reads the dashboard's
+   token names: here they are the page's own colours. On :root, since a phone's sheets are portalled
+   to the body. */
+:root {
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-8: 32px;
+  --radius-sm: 6px; --radius-md: 9px; --radius-lg: 12px; --radius-full: 999px;
+  --font-size-xs: 11.5px; --font-size-sm: 13px; --font-size-md: 14px;
+  --font-weight-medium: 500; --font-weight-semibold: 600;
+  --color-bg-primary: var(--sv-bg); --color-bg-elevated: var(--sv-bg); --color-bg-secondary: var(--sv-bg2); --color-bg-tertiary: var(--sv-bg3);
+  --color-text-primary: var(--sv-text); --color-text-secondary: var(--sv-text2); --color-text-tertiary: var(--sv-text3);
+  --color-border: var(--sv-border); --color-border-focus: var(--sv-accent);
+  --color-accent: var(--sv-accent); --color-accent-strong: var(--sv-accent); --color-accent-ink: var(--sv-accent-ink); --color-accent-text: var(--sv-on-accent);
+  --color-error-ink: var(--sv-danger);
+  --shadow-md: 0 1px 3px rgba(0, 0, 0, .1), 0 1px 2px -1px rgba(0, 0, 0, .1); --shadow-lg: var(--sv-shadow);
+  --ref-slot-1: #f59f00; --ref-slot-2: #0091ff; --ref-slot-3: #e08c0c; --ref-slot-4: #0ea5a5; --ref-slot-5: #22a95b;
+  --wbp-overlay-z: 3;
 }
 html, body, #root { height: 100%; margin: 0; }
 body {
   background: var(--sv-bg);
   color: var(--sv-text);
-  font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 .sv-root { position: relative; height: 100%; width: 100%; overflow: hidden; }
+
+/* top bar: the board's name, the guest's level, then (Edit) the save state and the guest's name */
 .sv-head {
-  position: absolute; top: 12px; left: 12px; right: 12px; z-index: 5;
-  display: flex; gap: 8px; align-items: center; min-width: 0;
-  font-size: 13px; font-weight: 600; pointer-events: none;
+  position: absolute; top: 0; left: 0; right: 0; height: 56px; z-index: 5; box-sizing: border-box;
+  display: flex; gap: 12px; align-items: center; min-width: 0; padding: 0 16px;
+  background: var(--sv-bg); border-bottom: 1px solid var(--sv-border);
 }
-.sv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sv-name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .sv-chip {
-  flex: none; font-size: 12px; font-weight: 500; color: var(--sv-text3); background: var(--sv-bg3);
-  border-radius: 999px; padding: 3px 10px;
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; font-weight: 500; color: var(--sv-text2); background: var(--sv-bg3);
+  border-radius: 999px; padding: 2px 10px; white-space: nowrap;
 }
-.sv-canvas { position: absolute; inset: 0; }
+.sv-spacer { flex: 1; }
+.sv-saved { flex: none; font-size: 12px; color: var(--sv-text3); white-space: nowrap; }
+.sv-me { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
+.sv-av {
+  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 12px; font-weight: 600; background: var(--sv-avatar); color: #ffffff;
+}
+.sv-guest { color: var(--sv-text3); }
+/* Comment and Edit: the open-comments button (frames g-comment, g-edit) and Comment's own tool bar */
+.sv-count {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+  font: inherit; font-size: 13px; color: var(--sv-text); background: var(--sv-bg);
+  border: 1px solid var(--sv-border); border-radius: 8px; cursor: pointer;
+}
+.sv-count:hover { background: var(--sv-bg2); }
+.sv-count:focus-visible { outline: 2px solid var(--sv-accent); outline-offset: 2px; }
+.sv-tools {
+  position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 4;
+  display: flex; align-items: center; gap: 4px; padding: 4px;
+  background: var(--sv-bg); border: 1px solid var(--sv-border); border-radius: 10px; box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+}
+/* Desktop: the comments column right of the board (frame g-comment 1440); the board gives it room. */
+.sv-dock {
+  display: none; position: absolute; top: 56px; right: 0; bottom: 0; width: 360px; z-index: 6; box-sizing: border-box;
+  background: var(--sv-bg); border-left: 1px solid var(--sv-border);
+}
+.sv-dock--on { display: block; }
+.sv-docked .sv-canvas { right: 360px; }
+.sv-docked .sv-brand { right: 376px; }
+.sv-docked .sv-toast { left: calc((100% - 360px) / 2); }
+/* The frames draw every avatar round. */
+html .wbc-avatar { border-radius: 50%; }
+/* The dashboard's global border-box reset is not loaded here: a comment box stays inside its card. */
+html .wbc-input { box-sizing: border-box; }
+/* View and Comment on a phone: Excalidraw's bottom strip holds nothing a guest can use (its menu is
+   hidden), so it neither shows nor covers a pin; only its "back to the drawing" button stays. */
+.sv-root:not(.sv-edit) .excalidraw .App-bottom-bar { pointer-events: none; }
+.sv-root:not(.sv-edit) .excalidraw .App-bottom-bar .Island { background: transparent !important; box-shadow: none !important; border: 0 !important; }
+.sv-root:not(.sv-edit) .excalidraw .App-bottom-bar .App-toolbar-content { display: none !important; }
+.sv-root:not(.sv-edit) .excalidraw .App-bottom-bar .App-toolbar { border: 0 !important; background: transparent !important; }
+.sv-root:not(.sv-edit) .excalidraw .App-bottom-bar .scroll-back-to-content { pointer-events: auto; }
+.sv-tool-slot { display: inline-flex; align-items: center; margin-left: 4px; padding-left: 4px; border-left: 1px solid var(--sv-border); }
+
+.sv-canvas { position: absolute; left: 0; right: 0; top: 56px; bottom: 0; }
 .sv-canvas .excalidraw { height: 100%; width: 100%; background: transparent !important; }
-/* Read-only: no editor chrome but the zoom controls. */
+/* No editor chrome a guest has no use for: the main menu, the library, help, the extra tools
+   (web embed, frames, AI), the tool lock. View keeps only the zoom controls. */
 .sv-canvas .excalidraw .main-menu-trigger,
 .sv-canvas .excalidraw .dropdown-menu-button,
 .sv-canvas .excalidraw .layer-ui__wrapper__top-right,
 .sv-canvas .excalidraw .welcome-screen-center,
 .sv-canvas .excalidraw .help-icon,
+.sv-canvas .excalidraw .App-toolbar__extra-tools-trigger,
+.sv-canvas .excalidraw .ToolIcon__LaserPointer,
+.sv-canvas .excalidraw .ToolIcon__lock,
+.sv-canvas .excalidraw .sidebar-trigger,
+.sv-canvas .excalidraw .default-sidebar-trigger,
 .sv-canvas .excalidraw .layer-ui__wrapper__footer-right { display: none !important; }
 .sv-loading { display: grid; place-items: center; height: 100%; color: var(--sv-text2); font-size: 13px; }
+.sv-brand { position: absolute; right: 16px; bottom: 16px; font-size: 11px; color: var(--sv-text3); z-index: 4; pointer-events: none; }
 
 .sv-card {
   box-sizing: border-box; height: 100%; width: 100%; overflow: hidden;
-  border: 1px solid var(--sv-border); background: var(--sv-bg2); border-radius: 10px;
-  padding: 8px 10px; font-size: 12px; color: var(--sv-text3);
+  border: 1px solid var(--sv-border2); background: var(--sv-bg2); border-radius: 10px;
+  padding: 12px 14px; font-size: 13px; color: var(--sv-text);
 }
-.sv-card b { display: block; font-size: 12.5px; color: var(--sv-text); margin-bottom: 2px; }
-.sv-card-title { display: block; overflow: hidden; text-overflow: ellipsis; }
-.sv-card-text { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.sv-card-list { margin: 6px 0 0; padding-left: 16px; }
-.sv-card-list li.done { text-decoration: line-through; color: var(--sv-text2); }
+.sv-card b { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--sv-text2); margin-bottom: 4px; }
+.sv-card-title { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.sv-card-text { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--sv-text2); }
+.sv-card-list { margin: 6px 0 0; padding-left: 16px; color: var(--sv-text2); }
+.sv-card-list li.done { text-decoration: line-through; }
+
+/* a level change, a save that could not be kept */
+.sv-toast {
+  position: absolute; left: 50%; transform: translateX(-50%); top: 72px; z-index: 20;
+  max-width: 560px; box-sizing: border-box; display: flex; gap: 10px; align-items: flex-start;
+  background: var(--sv-text); color: var(--sv-bg); border-radius: 10px; padding: 10px 16px;
+  font-size: 13px; line-height: 1.45; box-shadow: var(--sv-shadow); cursor: default;
+}
+.sv-toast svg { flex: none; margin-top: 2px; }
+
+/* "Adın ne?": above a phone's comment sheet too (BoardComments.css sheets sit at 40-41) */
+.sv-dim { position: fixed; inset: 0; z-index: 60; background: var(--sv-dim); display: grid; place-items: center; }
+.sv-modal {
+  box-sizing: border-box; width: 400px; max-width: calc(100% - 32px); padding: 24px;
+  background: var(--sv-bg); border: 1px solid var(--sv-border); border-radius: 12px; box-shadow: var(--sv-shadow);
+}
+.sv-modal h2 { margin: 0 0 4px; font-size: 18px; line-height: 1.25; }
+.sv-muted { margin: 0; font-size: 13px; color: var(--sv-text2); }
+.sv-field {
+  box-sizing: border-box; display: block; width: 100%; height: 44px; margin: 12px 0 0; padding: 0 12px;
+  font: inherit; font-size: 15px; color: var(--sv-text); background: var(--sv-bg);
+  border: 2px solid var(--sv-accent); border-radius: 8px; outline: none;
+}
+.sv-field:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--sv-accent) 30%, transparent); }
+.sv-error { margin: 8px 0 0; font-size: 13px; color: var(--sv-danger); }
+.sv-btn-primary {
+  display: block; width: 100%; height: 44px; margin-top: 12px; border: 0; border-radius: 8px; cursor: pointer;
+  font: inherit; font-weight: 600; background: var(--sv-accent); color: var(--sv-on-accent);
+}
+.sv-btn-primary:disabled { opacity: .5; cursor: default; }
+.sv-btn-primary:focus-visible { outline: 2px solid var(--sv-accent-ink); outline-offset: 2px; }
+.sv-en { margin: 12px 0 0; font-size: 12px; color: var(--sv-text3); }
+
+@media (max-width: 600px) {
+  .sv-head { height: 52px; padding: 0 12px; gap: 8px; }
+  .sv-canvas { top: 52px; }
+  .sv-saved, .sv-me-name, .sv-brand { display: none; }
+  .sv-toast { left: 12px; right: 12px; transform: none; top: 64px; max-width: none; }
+  /* Comment on a phone: the one tool sits at the right under the bar (frame g-comment 390). */
+  .sv-tools { left: auto; right: 12px; top: 8px; transform: none; }
+}
 
 .sv-closed {
   box-sizing: border-box; min-height: 100%; max-width: 520px; margin: 0 auto; padding: 48px 24px 64px;

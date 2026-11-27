@@ -5,6 +5,7 @@ import { realPath } from '../real-path.js';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
 import { BOARD_SUFFIX, WHITEBOARDS_DIR, trashWhiteboard } from '../whiteboards/store.js';
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
+import { COMMENTS_SUFFIX, mergeCommentsJson } from '../whiteboards/comments.js';
 import { CREDENTIAL_HELPER_DISABLE_ARGS, GitSyncError, NETWORK_OP_TIMEOUT_MS, PUSH_TIMEOUT_MS } from './git.js';
 import { mergeWhiteboardMd } from './semantic-merge.js';
 import { scrubContent, summarizeScrub, type ScrubHit } from './scrub.js';
@@ -160,6 +161,10 @@ export function decideBoardPath(relPath: string, base: Buffer | null, ours: Buff
     const bytes = Buffer.from(mergeGroupOrderJson(base?.toString('utf-8') ?? '', ours.toString('utf-8'), theirs.toString('utf-8')), 'utf-8');
     return bytes.equals(ours) ? { kind: 'send', bytes } : { kind: 'both', bytes };
   }
+  if (relPath.endsWith(COMMENTS_SUFFIX)) {
+    const bytes = Buffer.from(mergeCommentsJson(base?.toString('utf-8') ?? '', ours.toString('utf-8'), theirs.toString('utf-8')), 'utf-8');
+    return bytes.equals(ours) ? { kind: 'send', bytes } : { kind: 'both', bytes };
+  }
   return { kind: 'wait' };
 }
 
@@ -216,7 +221,7 @@ function writeDisk(abs: string, bytes: Buffer): void {
 
 /** `whiteboards/<slug>/<slug>.excalidraw.md` → its slug (the board's lock), else null. */
 function boardSlugOf(prefix: string, relPath: string): string | null {
-  const m = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${WHITEBOARDS_DIR}/([^/]+)/\\1\\.excalidraw\\.md$`).exec(relPath);
+  const m = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${WHITEBOARDS_DIR}/([^/]+)/\\1\\.(?:excalidraw\\.md|comments\\.json)$`).exec(relPath);
   return m ? m[1]! : null;
 }
 

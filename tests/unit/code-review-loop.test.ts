@@ -185,6 +185,17 @@ describe('the harm rule', () => {
     expect(out).toMatch(/Recorded as Minor, no concrete harm .*r1-reviewer-2 \(style\)/);
     expect(computePlanState(ledger()).open.map((f) => f.cls)).toEqual(['row loss']);
   });
+
+  it('a PASS that ends the loop still hands the lead every owner risk line', async () => {
+    await open();
+    await reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(1), paths: ['a.ts'] });
+    const text = 'PASS\n\nNon-blocking\n- risk: an Edit guest deletes shapes | Edit kept, undo restores them\n- risk: `risk: <what could happen> | <the usable default kept>` is the template\n';
+    const out = await record('reviewer', text);
+    expect(out).toContain('Risks for the owner');
+    expect(out).toContain('- r1 reviewer: risk: an Edit guest deletes shapes | Edit kept, undo restores them');
+    expect(out).not.toContain('<what could happen>');
+    expect(reviewStatus(deps, T, 'end').json.risks).toEqual(['- r1 reviewer: risk: an Edit guest deletes shapes | Edit kept, undo restores them']);
+  });
 });
 
 describe('fix by class, re-review from the CLI', () => {

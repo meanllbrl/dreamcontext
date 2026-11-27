@@ -1,6 +1,7 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import type { TLSSocket } from 'node:tls';
 import { parseJsonBody, sendJson, sendError } from '../middleware.js';
+import { readCappedBody as readCappedBodyShared } from '../capped-body.js';
 import { isSameOriginAsHost } from '../remote-access.js';
 import {
   boardName,
@@ -19,6 +20,7 @@ import {
   trashWhiteboard,
   whiteboardSlugs,
   whiteboardRev,
+  GUEST_SHARE_ID_RE,
 } from '../../lib/whiteboards/store.js';
 import { mergeElements } from '../../lib/whiteboards/merge.js';
 import {
@@ -29,13 +31,19 @@ import { quickEditStatus, readQuickJob, startQuickEdit, stopQuickJob } from '../
 import { QUICK_ATTACH_MAX } from '../../lib/whiteboards/quick-attachments.js';
 import { readQuickPick } from '../../lib/whiteboards/quick-edit-tools.js';
 import type { WhiteboardElement } from '../../lib/whiteboards/widgets.js';
-import { boardFileRelPath, readBoardFile, WHITEBOARD_MAX_FILE_BYTES, writeBoardFile } from '../../lib/whiteboards/files.js';
+import { boardFileRelPath, locateBoardFile, readBoardFile, WHITEBOARD_MAX_FILE_BYTES, writeBoardFile } from '../../lib/whiteboards/files.js';
+import { readSmallCopy, smallCopyFor } from '../../lib/whiteboards/picture-copies.js';
 import { assertPicturesHeld } from '../../lib/whiteboards/ops.js';
 import { searchPages } from '../../lib/whiteboards/pages.js';
 import type { PageKind } from '../../lib/whiteboards/widgets.js';
 import { parseGroupInput, readGroup } from '../../lib/whiteboards/validate.js';
-import { readGroupOrder, writeGroupOrder } from '../../lib/whiteboards/group-order.js';
+import { editEmptyFolders, readGroupsFile, writeGroupOrder } from '../../lib/whiteboards/group-order.js';
 import { closeBoardShares } from '../shares/board-kind.js';
+import { getShare } from '../shares/registry.js';
+import { elementLabel, GUEST_RECORD_KEEP_MS, listGuestRecords, undoGuestRound, writeGuestRecord, type GuestRecord } from '../../lib/whiteboards/guest-journal.js';
+import { addComment, commentsRev, deleteComment, listComments, openCommentCount, replyToComment, setCommentResolved } from '../../lib/whiteboards/comments.js';
+import { resolveActivePerson } from '../../lib/people-resolve.js';
+import { userInfo } from 'node:os';
 import {
   WHITEBOARD_MAX_BODY_BYTES,
   WhiteboardConflictError,
@@ -85,51 +93,13 @@ export function requestSelfOrigin(req: IncomingMessage): string | undefined {
   return `${scheme}://${host}`;
 }
 
-/** How much of an oversized upload is read and discarded after the 413 before the socket is cut. */
-const DRAIN_FACTOR = 4;
-
 /**
- * Stream the body with a per-chunk cap (the `agent-drop.ts` shape): an oversized body is
- * refused before it is buffered, not after. A declared Content-Length over the cap is refused
- * without reading a byte. Resolves null once the 413 has been sent.
- *
- * After the 413 the rest of the upload is drained (discarded, bounded), not cut: a client still
- * writing would otherwise get EPIPE / a network error instead of the 413, and the page treats
- * 413 as a terminal "Not saved: too large" rather than a retryable failure (D11).
+ * The shared capped reader ({@link readCappedBodyShared}) with the whiteboard 413 shape: the page
+ * treats 413 as a terminal "Not saved: too large" rather than a retryable failure (D11).
  */
 function readCappedBody(req: IncomingMessage, res: ServerResponse, cap = WHITEBOARD_MAX_BODY_BYTES): Promise<Buffer | null> {
-  const refuse = (bytes: number) => {
+  return readCappedBodyShared(req, cap, (bytes) => {
     sendWhiteboardError(res, new WhiteboardTooLargeError(`request body is over ${bytes} bytes (max ${cap})`));
-    let drained = 0;
-    req.on('data', (chunk: Buffer) => {
-      drained += chunk.length;
-      if (drained > DRAIN_FACTOR * cap) req.destroy();
-    });
-    req.resume();
-  };
-  const declared = Number(req.headers['content-length']);
-  if (Number.isFinite(declared) && declared > cap) {
-    refuse(declared);
-    return Promise.resolve(null);
-  }
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let done = false;
-    const finish = (v: Buffer | null) => { if (!done) { done = true; resolve(v); } };
-    req.on('data', (chunk: Buffer) => {
-      if (done) return;
-      size += chunk.length;
-      if (size > cap) {
-        chunks.length = 0;
-        refuse(size);
-        finish(null);
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => finish(Buffer.concat(chunks)));
-    req.on('error', () => finish(null));
   });
 }
 
@@ -140,7 +110,13 @@ export async function handleWhiteboardsList(
   _params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
-  sendJson(res, 200, { whiteboards: listWhiteboards(contextRoot) });
+  // Each row carries its open comment count (the explorer's badge); 0 is left out.
+  sendJson(res, 200, {
+    whiteboards: listWhiteboards(contextRoot).map((b) => {
+      const open = openCommentCount(contextRoot, b.slug);
+      return open > 0 ? { ...b, comments: open } : b;
+    }),
+  });
 }
 
 /**
@@ -254,7 +230,7 @@ export async function handleWhiteboardRev(
   contextRoot: string,
 ): Promise<void> {
   try {
-    sendJson(res, 200, { rev: whiteboardRev(contextRoot, params.slug), boards: whiteboardSlugs(contextRoot) });
+    sendJson(res, 200, { rev: whiteboardRev(contextRoot, params.slug), boards: whiteboardSlugs(contextRoot), commentsRev: commentsRev(contextRoot, params.slug) });
   } catch (err) {
     sendWhiteboardError(res, err);
   }
@@ -422,7 +398,9 @@ export async function handleWhiteboardFilePost(
   try {
     // The board must exist: a picture is never stored for a board that is not there.
     whiteboardRev(contextRoot, params.slug);
-    const { id, mimeType } = writeBoardFile(contextRoot, params.slug, params.id, raw);
+    const { id, mimeType, file } = writeBoardFile(contextRoot, params.slug, params.id, raw);
+    // Its small copy is made now, in the background, for the next time the board opens.
+    smallCopyFor({ file, mimeType });
     sendJson(res, 200, { id, mimeType });
   } catch (err) {
     sendWhiteboardError(res, err);
@@ -432,23 +410,53 @@ export async function handleWhiteboardFilePost(
 /**
  * GET /api/whiteboards/:slug/files/:id → the picture's bytes, typed by what they are. Served
  * `nosniff` under a CSP that runs nothing, and cached for good: an id never changes its picture.
+ *
+ * `?size=small` → the picture's small copy (`picture-copies.ts`) with `X-Picture-Copy: small` and
+ * the ORIGINAL's size in `X-Picture-Width`/`X-Picture-Height`; while there is none (not made
+ * yet, never made for this picture or this machine) the original itself, `X-Picture-Copy: full`.
+ * Revalidated on every use (`no-cache` + ETag): the same URL answers with the copy once it exists.
  */
 export async function handleWhiteboardFileGet(
-  _req: IncomingMessage,
+  req: IncomingMessage,
   res: ServerResponse,
   params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
+  const safe = {
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+  };
   try {
-    const { bytes, mimeType } = readBoardFile(contextRoot, params.slug, params.id);
-    res.writeHead(200, {
-      'Content-Type': mimeType,
-      'Content-Length': String(bytes.length),
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      'Cache-Control': 'private, max-age=31536000, immutable',
-    });
-    res.end(bytes);
+    const small = new URL(req.url ?? '/', 'http://localhost').searchParams.get('size') === 'small';
+    if (!small) {
+      const { bytes, mimeType } = readBoardFile(contextRoot, params.slug, params.id);
+      res.writeHead(200, {
+        'Content-Type': mimeType,
+        'Content-Length': String(bytes.length),
+        ...safe,
+        'Cache-Control': 'private, max-age=31536000, immutable',
+      });
+      res.end(bytes);
+      return;
+    }
+    const src = locateBoardFile(contextRoot, params.slug, params.id);
+    const copy = smallCopyFor(src);
+    const bytes = copy.kind === 'small' ? readSmallCopy(copy.file) : null;
+    const etag = `"${copy.tag}-${bytes ? 'small' : 'full'}"`;
+    const head: Record<string, string> = { ...safe, 'Cache-Control': 'private, no-cache', ETag: etag, 'X-Picture-Copy': bytes ? 'small' : 'full' };
+    if (bytes && copy.kind === 'small') {
+      head['X-Picture-Width'] = String(copy.width);
+      head['X-Picture-Height'] = String(copy.height);
+    }
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, head);
+      res.end();
+      return;
+    }
+    const body = bytes ?? readBoardFile(contextRoot, params.slug, params.id).bytes;
+    const mimeType = bytes && copy.kind === 'small' ? copy.mimeType : src.mimeType;
+    res.writeHead(200, { ...head, 'Content-Type': mimeType, 'Content-Length': String(body.length) });
+    res.end(body);
   } catch (err) {
     sendWhiteboardError(res, err);
   }
@@ -477,14 +485,15 @@ export async function handleWhiteboardGroupRename(
   }
 }
 
-/** GET /api/whiteboards/groups/order → `{order}`: the explorer's group order, top first (group-order.ts). */
+/** GET /api/whiteboards/groups/order → `{order, empty}`: the explorer's group order, top first,
+ *  and the empty folders the owner made (group-order.ts). */
 export async function handleWhiteboardGroupOrderGet(
   _req: IncomingMessage,
   res: ServerResponse,
   _params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
-  sendJson(res, 200, { order: readGroupOrder(contextRoot) });
+  sendJson(res, 200, readGroupsFile(contextRoot));
 }
 
 /** PUT /api/whiteboards/groups/order `{order}` → `{order}`. Replaces the whole order. */
@@ -501,6 +510,100 @@ export async function handleWhiteboardGroupOrderPut(
   }
   try {
     sendJson(res, 200, { order: await writeGroupOrder(contextRoot, body.order) });
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/** POST /api/whiteboards/groups/empty `{add}` | `{remove}` → `{empty}`: make an empty folder, or
+ *  forget one and the empty folders inside it (a folder with boards is renamed or deleted
+ *  through /groups/rename, which moves its empty folders too). */
+export async function handleWhiteboardEmptyFolders(
+  req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const body = await parseJsonBody(req);
+  if (!body || (!('add' in body) && !('remove' in body))) {
+    sendError(res, 400, 'invalid', 'Send {add} or {remove}: a folder path.');
+    return;
+  }
+  try {
+    sendJson(res, 200, { empty: await editEmptyFolders(contextRoot, { add: body.add, remove: body.remove }) });
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+// ─── Comments (whiteboard Tur 2, rapor §R2) ─────────────────────────────────
+//
+// Stored beside the board (`<slug>.comments.json`, comments.ts), never in it: a comment does not
+// change the board's rev. The app writes as the owner, named by the people layer.
+
+function ownerName(contextRoot: string): string {
+  const name = resolveActivePerson(contextRoot).name;
+  if (name) return name;
+  try { return userInfo().username || 'Owner'; } catch { return 'Owner'; }
+}
+
+/** GET /api/whiteboards/:slug/comments → `{comments, rev}`, oldest first. */
+export async function handleWhiteboardCommentsList(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    sendJson(res, 200, { comments: listComments(contextRoot, params.slug), rev: commentsRev(contextRoot, params.slug) });
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/** POST /api/whiteboards/:slug/comments `{text, x, y, elementId?, ox?, oy?}` → `{comment}`. */
+export async function handleWhiteboardCommentAdd(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const body = await parseJsonBody(req);
+  if (!body) { sendError(res, 400, 'invalid', 'Send {text, x, y} or {text, elementId}.'); return; }
+  try {
+    const comment = await addComment(contextRoot, params.slug, {
+      text: body.text, x: body.x, y: body.y, elementId: body.elementId, ox: body.ox, oy: body.oy,
+      author: ownerName(contextRoot), by: 'owner',
+    });
+    sendJson(res, 201, { comment });
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/**
+ * POST /api/whiteboards/:slug/comments/:id `{action}`: `reply` (with `text`), `resolve`, `reopen`
+ * → `{comment}`; `delete` → `{ok:true}`.
+ */
+export async function handleWhiteboardCommentAction(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const body = await parseJsonBody(req);
+  const action = body?.action;
+  try {
+    if (action === 'reply') {
+      sendJson(res, 200, { comment: await replyToComment(contextRoot, params.slug, params.id, { text: body!.text, author: ownerName(contextRoot), by: 'owner' }) });
+    } else if (action === 'resolve' || action === 'reopen') {
+      sendJson(res, 200, { comment: await setCommentResolved(contextRoot, params.slug, params.id, action === 'resolve') });
+    } else if (action === 'delete') {
+      await deleteComment(contextRoot, params.slug, params.id);
+      sendJson(res, 200, { ok: true });
+    } else {
+      sendError(res, 400, 'invalid', 'Send {action}: reply, resolve, reopen or delete.');
+    }
   } catch (err) {
     sendWhiteboardError(res, err);
   }
@@ -676,6 +779,86 @@ export async function handleQuickEditUndo(
     const ids = new Set((done?.written ?? []).map((e) => e.id));
     const fresh = readWhiteboard(contextRoot, params.slug).board.elements.filter((e) => ids.has(e.id));
     sendJson(res, 200, { elements: fresh, skipped: done?.skipped ?? [] });
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+// ─── guest changes (wb-paylasim-yetki D5, G8) ─────────────────────────────
+
+/**
+ * `GET /api/whiteboards/:slug/guest-changes`: the board's guest rounds younger than 30 days (share
+ * id, round, guest names, how many elements, when, undone, whether its link is open). Never a
+ * guest's address or session.
+ */
+export async function handleWhiteboardGuestChanges(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    readWhiteboard(contextRoot, params.slug);
+    const now = Date.now();
+    const rounds = listGuestRecords(contextRoot, params.slug)
+      .filter((r) => now - Date.parse(r.at) <= GUEST_RECORD_KEEP_MS && r.added.length + r.changed.length > 0)
+      .map((r) => {
+        const live = getShare(r.share);
+        return {
+          share: r.share, round: r.round, names: r.names, count: r.added.length + r.changed.length,
+          at: r.at, undone: r.undoneAt !== null, open: !!live && (live.state === 'open' || live.state === 'starting'),
+        };
+      });
+    sendJson(res, 200, { rounds });
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/**
+ * `POST /api/whiteboards/:slug/guest-undo {share, round}`: "Undo all" of one guest round, under the
+ * board lock like every guest write; the round is marked undone in the same locked step. Elements
+ * someone changed since are left and named in `skipped`. Never touches `guest-text` (G10).
+ */
+export async function handleWhiteboardGuestUndo(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const body = await parseJsonBody(req);
+  const share = body?.share;
+  const round = body?.round;
+  if (typeof share !== 'string' || !GUEST_SHARE_ID_RE.test(share) || typeof round !== 'number' || !Number.isInteger(round) || round < 1 || round > 1_000_000) {
+    sendError(res, 400, 'bad_round', 'share (a live link id) and round (a positive integer) are required.');
+    return;
+  }
+  const now = Date.now();
+  let refusal: { status: number; error: string; message: string } | null = null;
+  let rec: GuestRecord | null = null;
+  let undo: { written: WhiteboardElement[]; skipped: string[] } | null = null;
+  let labels: string[] = [];
+  const markUndone = (): void => {
+    if (refusal || !rec) return;
+    writeGuestRecord(contextRoot, params.slug, { ...rec, undoneAt: new Date(now).toISOString() }, now);
+  };
+  try {
+    const result = await mutateWhiteboard(contextRoot, params.slug, (board) => {
+      rec = listGuestRecords(contextRoot, params.slug).find((r) => r.share === share && r.round === round) ?? null;
+      if (!rec) { refusal = { status: 404, error: 'not_found', message: 'No such guest round on this board.' }; return; }
+      if (rec.undoneAt !== null) { refusal = { status: 409, error: 'already_undone', message: 'These guest changes were already undone.' }; return; }
+      const byId = new Map(board.elements.map((e) => [e.id, e]));
+      undo = undoGuestRound(board, rec, now);
+      labels = undo.skipped.map((id) => elementLabel(byId.get(id), id));
+    }, {
+      selfOrigin: requestSelfOrigin(req),
+      // Marked once the board is written (or nothing changed): a failed rename leaves the round
+      // offered, and undoing it again only skips what is already back.
+      onCommitted: markUndone,
+    });
+    if (refusal) { const r = refusal as { status: number; error: string; message: string }; sendError(res, r.status, r.error, r.message); return; }
+    const done = undo as { written: WhiteboardElement[]; skipped: string[] } | null;
+    sendJson(res, 200, { rev: result.rev, undone: done?.written.length ?? 0, skipped: done?.skipped ?? [], skippedLabels: labels });
   } catch (err) {
     sendWhiteboardError(res, err);
   }

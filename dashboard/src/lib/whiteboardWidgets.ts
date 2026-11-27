@@ -11,7 +11,7 @@
  * No React, no CSS: root vitest imports this file.
  */
 
-export const WIDGET_KINDS = ['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent'] as const;
+export const WIDGET_KINDS = ['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent', 'board'] as const;
 
 export const WIDGET_LINK_PREFIX = 'dreamcontext://';
 
@@ -133,6 +133,7 @@ export const DEFAULT_WIDGET_SIZES: Readonly<Record<(typeof WIDGET_KINDS)[number]
   wiki: 'l',
   'lab-card': 'xl',
   agent: 'l',
+  board: 'm',
 };
 
 /**

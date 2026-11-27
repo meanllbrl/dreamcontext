@@ -197,3 +197,20 @@ describe('D12: the limit form, anchored (iyilesme-360)', () => {
   });
 });
 
+
+describe('the pin and Later (bekleyen-sonra C10)', () => {
+  it('a line in Later leaves the pin; one quiet 💤 line counts what waits for later; past its time it is back', async () => {
+    const { agendaPinHtml } = await import('../../src/server/telegram/sade.js');
+    const now = Date.now();
+    const pad = [
+      { id: 'n1', section: 'now' as const, text: 'Acme raporu', at: now },
+      { id: 'n2', section: 'waiting' as const, text: 'Acme fiyatını seç', at: now },
+      { id: 'n3', section: 'waiting' as const, text: 'Acme logosu', at: now },
+    ];
+    const later = [{ key: 'n:n3', until: now + 3_600_000, at: now }, { key: 'q:qa', until: now + 7_200_000, at: now }];
+    expect(agendaPinHtml({ pad, later }, now)).toBe('📌 <b>Gündem</b>\n⏳ Acme raporu\n✋ Acme fiyatını seç\n<i>💤 2 iş sonraya bırakıldı</i>');
+    expect(agendaPinHtml({ pad, later }, now + 8_000_000)).toBe('📌 <b>Gündem</b>\n⏳ Acme raporu\n✋ Acme fiyatını seç\n✋ Acme logosu');
+    // A member record never holds Later.
+    expect(agendaPinHtml({ pad, later, member: 'rota' }, now)).toContain('✋ Acme logosu');
+  });
+});

@@ -90,9 +90,9 @@ export function pushFor(change: ChatChange, member: { name: string } | null = nu
   if (e.status === 'asking' && e.pendingQuestion) {
     const q = e.pendingQuestion;
     if (q.isPermission) {
-      return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'permission', title: 'Permission needed', body: clip(`Claude wants to use ${q.toolName}`) } };
+      return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'permission', title: `Permission needed · ${clip(e.vault, 40)}`, body: clip(`Claude wants to use ${q.toolName}`) } };
     }
-    return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'question', title: 'Claude is asking', body: clip(q.text || 'Claude has a question for you.') } };
+    return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'question', title: `Claude is asking · ${clip(e.vault, 40)}`, body: clip(q.text || 'Claude has a question for you.') } };
   }
   if (e.status === 'idle' && (change.from === 'working' || change.from === 'asking') && e.lastTurn && !e.lastTurn.interrupted) {
     if (member) return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(member.name, 80), body: 'Cevap verdi' } };

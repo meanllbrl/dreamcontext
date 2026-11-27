@@ -118,6 +118,13 @@ export async function postSuperPadRemove(api: ApiClient, id: string, superId: Su
   return readSuperStateView(r?.state);
 }
 
+/** `POST /api/super/later {key, until} | {key, clear}` — he puts a Waiting row off until `until`
+ *  (ms), or brings it back now (`null`). Main's record only (task bekleyen-sonra C4). */
+export async function postSuperLater(api: ApiClient, key: string, until: number | null): Promise<SuperStateView | null> {
+  const r = await api.ownerPost<{ state?: unknown }>('/super/later', until === null ? { key, clear: true } : { key, until });
+  return readSuperStateView(r?.state);
+}
+
 /** One day of the agenda (`GET /api/super/agenda-day`, C4): its Done lines and its still-open ones. */
 export interface AgendaDay { date: string; done: SuperPadItem[]; open: SuperPadItem[] }
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;

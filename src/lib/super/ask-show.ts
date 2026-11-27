@@ -65,7 +65,7 @@ function putBack(s: SuperState, e: AskShow): void {
 }
 
 /** Settle every picture question against the record (D2 a-c). Mutates `s`. */
-export function settleAskShows(s: SuperState, head: SuperQueueItem | null, now: number = Date.now()): void {
+export function settleAskShows(s: SuperState, head: SuperQueueItem | null, now: number = Date.now(), later: ReadonlySet<string> = new Set()): void {
   if (!s.askShows?.length) return;
   let entries = [...s.askShows];
   // a. Closed questions.
@@ -73,6 +73,13 @@ export function settleAskShows(s: SuperState, head: SuperQueueItem | null, now: 
     if (isOpen(s.queue.find((q) => q.id === e.item))) continue;
     putBack(s, e);
     entries = entries.filter((x) => x !== e);
+  }
+  // a2. A presented question he put in Later leaves the stage (C12): its entry stays, unpresented,
+  //     so it presents again when it is the head after its time.
+  for (const e of [...entries]) {
+    if (!e.presented || !later.has(`q:${e.item}`)) continue;
+    putBack(s, e);
+    entries = entries.map((x) => (x === e ? (({ presented: _p, ...rest }) => rest)(x) : x));
   }
   // b. The head question, once.
   const e = head ? entries.find((x) => x.item === head.id) : undefined;
@@ -85,7 +92,7 @@ export function settleAskShows(s: SuperState, head: SuperQueueItem | null, now: 
     }
   }
   // c. At most MAX_ASK_SHOWS: the oldest that is not presented goes (never the head's).
-  entries = capAskShows(entries);
+  entries = capAskShows(entries, later);
   if (entries.length) s.askShows = entries; else delete s.askShows;
 }
 
@@ -114,10 +121,12 @@ export function recordAskShow(s: SuperState, item: string, cards: readonly strin
 
 /** At most MAX_ASK_SHOWS entries, the oldest NOT presented dropped first: a presented entry is
  *  the one whose pictures must go back when it closes. */
-export function capAskShows(entries: readonly AskShow[]): AskShow[] {
+export function capAskShows(entries: readonly AskShow[], later: ReadonlySet<string> = new Set()): AskShow[] {
   const out = [...entries];
   while (out.length > MAX_ASK_SHOWS) {
-    const i = out.findIndex((e) => !e.presented);
+    // A question he put in Later keeps its pictures over new picture asks (it comes back).
+    const j = out.findIndex((e) => !e.presented && !later.has(`q:${e.item}`));
+    const i = j >= 0 ? j : out.findIndex((e) => !e.presented);
     out.splice(i >= 0 ? i : 0, 1);
   }
   return out;

@@ -91,7 +91,7 @@ function AgentPageNavBridge({ nav }: { nav: ShellNavigation }) {
     'dreamcontext-agent-open-page',
     (detail) => {
       const page = detail?.page;
-      if (page !== 'tasks' && page !== 'knowledge' && page !== 'core' && page !== 'whiteboards' && page !== 'settings' && page !== 'apps') return;
+      if (page !== 'tasks' && page !== 'knowledge' && page !== 'core' && page !== 'whiteboards' && page !== 'settings' && page !== 'apps' && page !== 'lab') return;
       // A device shell has no Settings (Shell.navigate refuses it too): the agent cannot open them.
       if (page === 'settings' && readDeviceShell()) return;
       nav.navigate(page, typeof detail?.id === 'string' && detail.id ? detail.id : null, 'chat');
@@ -516,7 +516,7 @@ const PageRouter = memo(function PageRouter({
     case 'core':
       return <CorePage focus={focus} />;
     case 'knowledge':
-      return <KnowledgePage focus={focus} />;
+      return <KnowledgePage focus={focus} onNavigate={(page, id) => nav.navigate(page, id ?? null)} />;
     case 'council':
       return <CouncilPage />;
     case 'settings':
@@ -680,7 +680,9 @@ export function ProjectInstance({
                 preparing={isActive ? null : preparing} onPrepared={handlePrepared}>
                 {(nav) => (
                   <>
-                    {newShell ? (
+                    {/* Under the window's first Chat the page is not built until it can be seen
+                        (Shell, useCoveredPageHold.ts); the bridges below stay. */}
+                    {nav.pageHeld ? null : newShell ? (
                       <NewShellPage nav={nav}>
                         <PageRouter
                           nav={nav}

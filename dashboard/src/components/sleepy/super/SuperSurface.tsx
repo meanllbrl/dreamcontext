@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type MutableRefObject, type ComponentProps, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useI18n } from '../../../context/I18nContext';
 import { MAX_CONTAINERS, PRESENT_LAYOUTS, groupPresentCards, presentedGroup, queueCounter, resolveLayout, type PresentLayout, type SuperContainer as Container, type SuperGroup, type SuperStateView, type SuperView } from '../../../lib/superTypes';
@@ -43,7 +43,7 @@ import { AppRequestPopup } from './AppRequestPopup';
 import { emitInstance, useVault, useVaultId } from '../../../context/VaultContext';
 import type { CardFullscreen } from './SuperContainer';
 import type { WebPick } from '../../../lib/webPick';
-import { bandCount, bandHead, freshPending, hasOwnKey, needsOwner, shownChild, toneOfStatus, type AgendaRow, type JobLook } from './superHandover';
+import { bandCount, bandHead, freshPending, hasOwnKey, needsOwner, shownChild, toneOfStatus, waitingNow, type AgendaRow, type JobLook } from './superHandover';
 import { SuperHeadMenu } from './SuperHeadMenu';
 import { SuperAddMenu } from './SuperAddMenu';
 import { MENU_WIDTH } from './superAddMenuModel';
@@ -55,6 +55,20 @@ import { deviceAspect, isWebDevice, useWebDevices } from '../../../lib/webDevice
 import { pageFitKey, pageFitOf, pageFitsVersion, subscribePageFits } from '../../../lib/pageFit';
 import { MemberAgendaTasks, MemberApprovalBand, MemberRefusalLine, MemberStageHead, type MemberStageInfo } from './MemberStage';
 import { TaskStrip } from './TaskStrip';
+import { planPage, type PagePanel } from './superPage';
+import { PagePanelView } from './PagePanelView';
+import { TodayTabActions, agendaDayName, todayTabLabel, type TodayCtl } from './TodayTabActions';
+import { readPanelWant, writePanelWant, type PanelWant } from './panelWidthStore';
+import { pageOf, panelActionsOf } from './panelActions';
+import { localDay } from './agendaGroups';
+import { TodayTerminals, terminalAsks, type TodayJob, type TodayMember } from './TodayJobs';
+import { usePageTabs } from './usePageTabs';
+import { presentName, slideLabel, stepIndex, type PageTab } from './presentTabs';
+import { PresentBar, PresentThumbs, type Slide, type TabMenuItem } from './PresentTabParts';
+import { KIND_GLYPH, fullscreenOf, whiteboardPath as whiteboardPathOf } from './SuperContainer';
+import { openPresentWindow } from '../../../lib/desktop';
+import { agentFileUrl } from '../../../api/client';
+import { inlineMediaKind } from '../chat/chatEntities';
 import './SuperSurface.css';
 import './superTone.css';
 
@@ -126,6 +140,8 @@ export interface SuperSurfaceProps {
   onPadAdd?: (text: string) => Promise<void>;
   /** His own open line taken off (`POST /api/super/pad/remove`). */
   onPadRemove?: (id: string) => Promise<void>;
+  /** Later on a Waiting row (`POST /api/super/later`): main's own page only. Absent: no Later. */
+  onLater?: (key: string, until: number | null) => Promise<void>;
   /** One day of the agenda (`GET /api/super/agenda-day`). Absent: no day browsing. */
   loadAgendaDay?: (date: string) => Promise<AgendaDay | null>;
   /** The days that have a file (the agenda search). Absent: it reads what is loaded. */
@@ -154,6 +170,9 @@ export interface SuperSurfaceProps {
    *  model, Profil), its task strip and approval band above the chat, "Görevleri" in its agenda.
    *  Absent = main's stage, exactly as before. */
   member?: MemberStageInfo & { spawn: { model: string; effort: string } };
+  /** The Super as a page (Yön 2): the chat is the page, Today is a column at its right, and what
+   *  the Super shows opens there as a tab. Off: the floating stage (member stage, remote screens). */
+  page?: boolean;
 }
 
 export interface StageShowChild { show: (sid: string) => void; showCard: (id: string) => void; ready: boolean }
@@ -243,6 +262,8 @@ const ADD_NOTE_MS = 4000;
 /** A queue step's answer must land this soon to scroll the chat (a late push is not his gesture). */
 const QUEUE_JUMP_MS = 5_000;
 const BACK_TO_GROUP_MS = 3000;
+/** A horizontal finger move this long on the phone's presentation steps its picture. */
+const SWIPE_PX = 48;
 
 /**
  * The cards the owner dropped this window session, last on top, per stage (`vault|super`). Kept
@@ -313,7 +334,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   }, [remote, ownerLayout]);
   const narrowPx = remote?.touch ? TOUCH_REMOTE_NARROW_STAGE_PX : undefined;
   const centreMin = remote?.touch ? TOUCH_REMOTE_CENTRE_MIN : undefined;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const rootRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
   const underRef = useRef<HTMLDivElement>(null);
@@ -453,9 +474,48 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // The bar's measured height (JobBar): the stage plans below its ACTUAL bottom (a wrapped card
   // row is taller than one line), so no card or agenda is ever drawn over it.
   const queueHeight = useQueueHeight(state.session);
-  const plan = useMemo(
-    () => planStage(items, view, size, { dragging: pinned, terminals: props.terminals.length, agendaPill, selected, stripStart, railStart, asking: ownerAsk, layoutChoices: layoutChoices.length, groupExit: !!shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, recent: topped, leanRight: props.leanRight, miniRail: props.miniRail, folded: !sheetOpen }),
-    [items, view, size, pinned, props.terminals.length, agendaPill, selected, stripStart, railStart, ownerAsk, layoutChoices.length, shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, topped, props.leanRight, props.miniRail, sheetOpen],
+  // The page's own window state (Yön 2): the panel's tab ('today', a card, or null = follow the
+  // view) and, in the one-column form, which side shows. A new view starts on its own card.
+  const [pageSide, setPageSide] = useState<'chat' | 'panel'>('chat');
+  // The Today tab's row drives the column (C12): the day shown, the search and the add line.
+  const [todayPicked, setTodayPicked] = useState<string | null>(null);
+  const [todaySearch, setTodaySearch] = useState(false);
+  const [todayQuery, setTodayQuery] = useState('');
+  const [todayAdding, setTodayAdding] = useState(false);
+  const todayCtl = useMemo<TodayCtl>(() => ({
+    picked: todayPicked, searchOpen: todaySearch, query: todayQuery, adding: todayAdding,
+    onPick: (d) => { setTodayPicked(d); setTodayAdding(false); },
+    onSearch: (open) => { setTodaySearch(open); if (open) setTodayAdding(false); },
+    onQuery: setTodayQuery,
+    onAdding: setTodayAdding,
+  }), [todayPicked, todaySearch, todayQuery, todayAdding]);
+  // The widths he dragged the panel to (C15): Today's and a card's, per Mac.
+  const [panelWant, setPanelWant] = useState<PanelWant>(() => readPanelWant());
+  useEffect(() => { if (view.mode !== 'float' && view.by === 'owner') setPageSide('panel'); }, [foldKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The page's tabs (owner 25 Nov, "bir sunum bir sekme"): presentTabs.ts + usePageTabs.ts.
+  // A tab in its own window (W3): its name and how to close the window; off the row meanwhile.
+  const [detached, setDetached] = useState<Record<string, { name: string; close: () => void }>>({});
+  const detachedKeys = useMemo(() => new Set(Object.keys(detached)), [detached]);
+  const knownCards = useMemo(() => new Set(state.containers.map((c) => c.id)), [state.containers]);
+  const quickTitle = (id: string) => {
+    const c = state.containers.find((k) => k.id === id);
+    return c ? cardTitle(c, { chat: props.titleFor, team: () => undefined, task: () => undefined }) : id;
+  };
+  const ptabs = usePageTabs({
+    on: !!props.page,
+    storeKey: `dc.super.tabs:${props.vault}:${superSession?.claudeId ?? 'main'}`,
+    view,
+    queue: state.presentQueue,
+    known: knownCards,
+    labelsOf: (cards) => { const titles = cards.map(quickTitle); const name = presentName(titles); return titles.map((x) => slideLabel(x, name)); },
+    inOthers: (id) => state.containers.find((c) => c.id === id)?.place === 'others',
+    onLayout,
+    exitPatch,
+    hidden: detachedKeys,
+  });
+  const plan: StagePlan & { page?: PagePanel } = useMemo(
+    () => props.page ? planPage(items, view, size, { side: pageSide, tabs: ptabs.plan, panelWant }) : planStage(items, view, size, { dragging: pinned, terminals: props.terminals.length, agendaPill, selected, stripStart, railStart, asking: ownerAsk, layoutChoices: layoutChoices.length, groupExit: !!shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, recent: topped, leanRight: props.leanRight, miniRail: props.miniRail, folded: !sheetOpen }),
+    [props.page, ptabs.plan, pageSide, panelWant, items, view, size, pinned, props.terminals.length, agendaPill, selected, stripStart, railStart, ownerAsk, layoutChoices.length, shownGroup, queueBand, queueUp, queueHeight, narrowPx, centreMin, topped, props.leanRight, props.miniRail, sheetOpen],
   );
   cuesPlanRef.current = plan;
   // A narrow stage's tabs (owner 2026-11-17, round 2): a message he sends while a card's tab is
@@ -833,7 +893,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
   }, [plan]);
   const presentKeysRef = useRef({ exit: exitPresentation, plan, full: !!full });
   presentKeysRef.current = { exit: exitPresentation, plan, full: !!full };
-  const presenting = plan.mode === 'present' && props.visible;
+  // The page's presentation keys are its tabs' own (below); the stage's stay off there.
+  const presenting = plan.mode === 'present' && props.visible && !props.page;
   useEffect(() => {
     if (!presenting) return undefined;
     const onKey = (e: KeyboardEvent) => {
@@ -1060,7 +1121,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
   }, [superId, batchKey, titleKey, state.ownerBatches, state.mainBatches, requestTexts, motion]);
   // The agenda and the question band read the same record and the children's live sessions (0 requests).
   // A member waiting on him (a `member` mirror) is named by its title, read from the roster.
-  const agendaRoster = useAgents({ enabled: !member && state.queue.some((q) => q.kind === 'member' && q.state !== 'done') }).data;
+  const agendaRoster = useAgents({ enabled: !member && (state.queue.some((q) => q.kind === 'member' && q.state !== 'done') || (state.teamToday?.length ?? 0) > 0) }).data;
+  // An AI Team member as Today draws them: the roster's photo and name (its slug until it loads).
+  const teamMember = (slug: string): TodayMember => {
+    const a = findAgent(agendaRoster, slug);
+    return { slug, name: a?.title || slug, hasPhoto: !!a?.hasPhoto, face: a?.face ?? null };
+  };
   // A routine waiting on him is named by its own title (K7): routine items live only in main's
   // record, so a member's stage never reads the list. Same query key as the approvals read below,
   // so it costs no second request.
@@ -1090,7 +1156,16 @@ export function SuperSurface(props: SuperSurfaceProps) {
     // An AI Team approval: its row on the Super's own approval card.
     const asked = state.queue.find((q) => q.id === item);
     if (asked?.kind === 'approval' && asked.member && showMemberApproval(asked.member, rootRef.current ?? document)) return;
-    if (showQuestionCard(item, superSession?.container)) return;
+    // On the one-column page the chat comes back first, so the jump has somewhere to land.
+    if (props.page && plan.page?.switch && pageSide === 'panel') flushSync(() => setPageSide('chat'));
+    if (showQuestionCard(item, superSession?.container)) {
+      // The page jumps to it like Slack: a short pink band on the question it landed on.
+      if (props.page) {
+        const card = [...(superSession?.container ?? document).querySelectorAll<HTMLElement>('[data-testid="super-question-card"]')].find((el) => el.dataset.item === item);
+        if (card) { card.setAttribute('data-flash', 'true'); window.setTimeout(() => card.removeAttribute('data-flash'), 1600); }
+      }
+      return;
+    }
     document.querySelector<HTMLElement>('[data-testid="super-queue-head"]')?.scrollIntoView({ block: 'center' });
   };
   // The agenda card (owner 2026-10-22: a card on the stage, not a column; the super's notepad):
@@ -1211,11 +1286,13 @@ export function SuperSurface(props: SuperSurfaceProps) {
     return () => ro.disconnect();
   }, [approvalsTop]);
   const { bus } = useVaultId();
-  const renderAgenda = (size: AgendaSize) => (
+  const renderAgenda = (size: AgendaSize, working?: ComponentProps<typeof SuperAgenda>['working'], ctl?: TodayCtl) => (
     <SuperAgenda
+      ctl={ctl}
       state={state}
       look={jobLook}
       size={size}
+      working={working}
       canShowChild={(sid) => state.containers.some((k) => k.kind === 'chat' && k.ref === sid)}
       onShowChild={showChild}
       onShowQuestion={showQuestion}
@@ -1236,6 +1313,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
       loadDay={props.loadAgendaDay}
       loadDays={props.loadAgendaDays}
       onDropOwed={props.onDropOwed}
+      onLater={member ? undefined : props.onLater}
+      teamMember={teamMember}
+      onOpenTeam={props.page ? openTeam : undefined}
       extra={member && size !== 'small' && size !== 'medium' ? <MemberAgendaTasks slug={member.slug} selected={member.task} onPick={(task) => member.onTask(task)} /> : undefined}
     />
   );
@@ -1250,11 +1330,261 @@ export function SuperSurface(props: SuperSurfaceProps) {
     const tone = st ? toneOfStatus(st) : null;
     return { id, title: titleOf(c), kind: c.kind, status: tone === null ? undefined : tone === 'starting' ? 'idle' : tone };
   };
-  const othersItems: OthersItem[] = plan.others.map(pillItem);
+  // On the page the agenda is the Today column: its card is never one of the Others.
+  const othersIds = props.page && agendaCard ? plan.others.filter((id) => id !== agendaCard.id) : plan.others;
+  const othersItems: OthersItem[] = othersIds.map(pillItem);
+  // The page's Today column: the running jobs (newest first), each with its live chat when the
+  // window has it; a job waiting on the owner says so instead of a step.
+  const todayJobs: TodayJob[] = props.page ? Object.values(state.children)
+    .filter((ch) => childIsLive(state, ch.sessionId, props.sessionFor(ch.sessionId) ? chatStatus(props.sessionFor(ch.sessionId)).kind : null))
+    .map((ch) => ({
+      sid: ch.sessionId,
+      title: (props.nameFor ?? props.titleFor)(ch.sessionId) || props.titleFor(ch.sessionId),
+      startedAt: ch.startedAt,
+      session: props.sessionFor(ch.sessionId),
+      brief: ch.brief,
+      task: ch.task,
+      asking: !!asking.get(ch.sessionId) || state.queue.some((q) => q.sessionId === ch.sessionId && q.state !== 'done' && (q.kind === 'permission' || q.kind === 'question' || q.kind === 'owner')),
+    })) : [];
+  // AI Team jobs the Super gave (C8, frame c1): a running one is a Working row with the member's
+  // photo; one asking the Super says so in gray (his own questions are Waiting rows already).
+  const teamCards = new Map<string, string>();
+  if (props.page && !member) {
+    for (const r of state.teamToday ?? []) {
+      if (r.status !== 'running' && r.status !== 'queued' && r.status !== 'asking') continue;
+      const sid = `team:${r.id}`;
+      teamCards.set(sid, r.card);
+      todayJobs.push({ sid, title: r.brief, startedAt: r.startedAt, brief: r.brief, lastLine: r.lastLine, member: teamMember(r.member), ...(r.status === 'asking' ? { asksSuper: true } : {}) });
+    }
+  }
+  const hasCard = (id: string) => state.containers.some((k) => k.id === id);
+  const chatOf = (sid: string) => state.containers.find((k) => k.kind === 'chat' && k.ref === sid);
+  // "Aç" on a job row: its live chat opens as a tab of its own; the presentation keeps its tab
+  // (before, the job replaced the view and the presentation was gone).
+  const openJob = (sid: string) => {
+    const c = chatOf(sid);
+    if (!c) return;
+    ptabs.openJob(c.id);
+    setPageSide('panel');
+  };
+  // A member row (D12): the member's one stage card, its conversation, as a tab at the right.
+  const openTeam = (card: string) => {
+    if (!hasCard(card)) return;
+    ptabs.openJob(card);
+    setPageSide('panel');
+  };
+  // The active presentation's pictures, as the bar, the strip and the tab read them.
+  const tabName = (tab: PageTab): string => {
+    if (tab.kind !== 'present') { const c = byId.get(tab.cards[0]); return c ? titleOf(c) : tab.cards[0]; }
+    const titles = tab.cards.map((id) => { const c = byId.get(id); return c ? titleOf(c) : id; });
+    return presentName(titles, presentedGroup(tab.cards, state.groups, state.containers)?.name);
+  };
+  const activePresent = props.page && ptabs.active?.kind === 'present' ? ptabs.active : null;
+  const slidesOf = (tab: PageTab): Slide[] => {
+    const name = tabName(tab);
+    return tab.cards.map((id) => {
+      const c = byId.get(id);
+      const title = c ? titleOf(c) : id;
+      const image = !!c && (c.kind === 'image' || (c.kind === 'web' && inlineMediaKind(c.ref) === 'image'));
+      return {
+        id, title, label: slideLabel(title, name),
+        ...(image && c ? { thumb: agentFileUrl(props.vault, c.ref, { raw: true }) } : { glyph: c ? KIND_GLYPH[c.kind as keyof typeof KIND_GLYPH] : undefined }),
+      };
+    });
+  };
+  const fullOfCard = (id: string) => { const c = byId.get(id); return c ? fullscreenOf(c, titleOf(c), null) : null; };
+  // The panel's one header (C13): the shown card's full screen as its frame reports it (a page
+  // from a server has one only once its frame is allowed), and the tab row's actions for it.
+  const panelFullRef = useRef(new Map<string, () => void>());
+  const [panelFull, setPanelFull] = useState<Record<string, true>>({});
+  const onPanelFull = useCallback((id: string, fn: (() => void) | null) => {
+    if (fn) panelFullRef.current.set(id, fn); else panelFullRef.current.delete(id);
+    setPanelFull((m) => (!!m[id] === !!fn ? m : fn ? { ...m, [id]: true } : (() => { const n = { ...m }; delete n[id]; return n; })()));
+  }, []);
+  // A whiteboard edited in the panel went from disk: its tab closes, the note says so (D16).
+  const [boardGone, setBoardGone] = useState<string | null>(null);
+  useEffect(() => {
+    if (!boardGone) return undefined;
+    const timer = window.setTimeout(() => setBoardGone(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [boardGone]);
+  const onBoardRemoved = (id: string, text: string) => {
+    const tab = ptabs.tabs.find((x) => x.cards.includes(id));
+    if (tab) ptabs.close(tab.key, 'one');
+    setBoardGone(text);
+  };
+  const dayName = useCallback((d: string) => agendaDayName(locale, d), [locale]);
+  const todayLabel = todayTabLabel(t('super.today.title'), todayPicked, localDay(Date.now()), dayName);
+  const panelCard = props.page && ptabs.active && ptabs.show[0] ? byId.get(ptabs.show[0]) : undefined;
+  const panelHead = (() => {
+    if (!panelCard) return null;
+    const id = panelCard.id;
+    const team = teamCardOf(panelCard);
+    const acts = panelActionsOf(panelCard, { remote: !!remote, canFull: !!panelFull[id], team: !!team });
+    const menu: TabMenuItem[] = acts.menu.map((key): TabMenuItem => {
+      if (key === 'toOthers') return { key, label: t('super.card.toOthers'), go: () => actions.onToOthers(id) };
+      if (key === 'openPage') {
+        const page = pageOf(panelCard)!;
+        return { key, label: t('super.panel.openPage'), go: () => actions.onOpenPage(page, panelCard.ref) };
+      }
+      if (key === 'endSession') {
+        const busy = panelCard.kind === 'chat' && childBusyOf(props.sessionFor(panelCard.ref));
+        return { key, label: busy ? t('super.close.endWhenDone') : t('super.close.end'), go: () => actions.onEndSession(id, busy) };
+      }
+      return { key, label: t('superStage.team.openStage'), go: () => { if (team) requestOpenAgents({ slug: team.job.member }); } };
+    });
+    return {
+      readOnly: acts.readOnly,
+      ask: () => actions.onAskAbout(id),
+      full: acts.full ? () => panelFullRef.current.get(id)?.() : undefined,
+      menu,
+    };
+  })();
+  const pageKeysRef = useRef({ ptabs, activePresent, full, fullOfCard, setFull });
+  pageKeysRef.current = { ptabs, activePresent, full, fullOfCard, setFull };
+  // A presentation tab taken to its own window (owner 25 Nov: "O tablar window halinde de
+  // olabilmeli"): the window shows its pictures; closing it closes the tab, "Buraya al" brings it back.
+  const closeTabRef = useRef(ptabs.close);
+  closeTabRef.current = ptabs.close;
+  const detachTab = (tab: PageTab) => {
+    if (tab.kind !== 'present' || plan.page?.switch) return;
+    const name = tabName(tab);
+    const slides = tab.cards.map((id) => {
+      const c = byId.get(id);
+      const title = c ? titleOf(c) : id;
+      const label = slideLabel(title, name);
+      if (!c) return { id, title, label };
+      if (c.kind === 'whiteboard') { const path = whiteboardPathOf(c.ref); return path ? { id, title, label, path } : { id, title, label }; }
+      if (/^https?:\/\//i.test(c.ref)) return { id, title, label, href: c.ref };
+      return ['image', 'web', 'pdf', 'board', 'video'].includes(c.kind) ? { id, title, label, path: c.ref } : { id, title, label };
+    });
+    const at = Math.max(0, ptabs.active?.key === tab.key && ptabs.slide ? tab.cards.indexOf(ptabs.slide) : 0);
+    const pair = ptabs.active?.key === tab.key ? ptabs.pair : false;
+    if (ptabs.active?.key === tab.key) {
+      const i = ptabs.tabs.findIndex((x) => x.key === tab.key);
+      const n = ptabs.tabs[i + 1] ?? ptabs.tabs[i - 1];
+      ptabs.pick(n ? n.key : 'today');
+    }
+    void openPresentWindow(props.vault, tab.key, { name, slides, pair, at }, () => {
+      setDetached((d) => { const { [tab.key]: _gone, ...rest } = d; return rest; });
+      closeTabRef.current(tab.key, 'one');
+    }).then((h) => setDetached((d) => ({ ...d, [tab.key]: { name, close: h.close } })))
+      .catch((err) => console.warn('[super] could not open the presentation window:', err));
+  };
+  const bringBack = (key: string) => {
+    const d = detached[key];
+    if (!d) return;
+    d.close();
+    bringRef.current = key;
+    setDetached((x) => { const { [key]: _gone, ...rest } = x; return rest; });
+    setPageSide('panel');
+  };
+  const bringRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = bringRef.current;
+    if (!key || detached[key]) return;
+    bringRef.current = null;
+    pageKeysRef.current.ptabs.pick(key);
+  }, [detached]);
+  // The page gone (another project, the stage folded for good): its windows go with it.
+  const detachedRef = useRef(detached);
+  detachedRef.current = detached;
+  useEffect(() => () => { for (const d of Object.values(detachedRef.current)) d.close(); }, []);
+  // The page's keys (Chrome's): ⌘W closes the tab shown, ⌥⌘W every tab, ⇧⌘T reopens the last
+  // closed presentation; Esc closes the presentation shown (from the composer too); ← → walk its
+  // pictures (in the composer only while it is empty), Space opens the picture full screen, where
+  // ← → keep walking.
+  const pageKeysOn = !!props.page && props.visible;
+  useEffect(() => {
+    if (!pageKeysOn) return undefined;
+    const editableOf = (ae: HTMLElement | null) => !!ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable);
+    const emptyOf = (ae: HTMLElement) => ((ae as HTMLInputElement).value ?? ae.textContent ?? '').trim() === '';
+    const menusOpen = () => !!document.querySelector('.present-tab-menu, .super-add-menu, .agenda-menu, .agenda-pop, .super-size-menu, .super-close-choice');
+    const onCapture = (e: KeyboardEvent) => {
+      const k = pageKeysRef.current;
+      // Full screen of a presentation's picture: ← → move to the next one, still full screen.
+      if (k.full && k.activePresent && k.activePresent.cards.length >= 2 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.altKey) {
+        const cards = k.activePresent.cards;
+        const at = Math.max(0, cards.indexOf(k.full.id));
+        const next = cards[stepIndex(at, e.key === 'ArrowRight' ? 1 : -1, cards.length)];
+        const subject = k.fullOfCard(next);
+        if (!subject) return;
+        e.preventDefault(); e.stopPropagation();
+        k.ptabs.setSlide(next);
+        k.setFull({ id: next, subject });
+        return;
+      }
+      if (!e.metaKey || e.ctrlKey || k.full) return;
+      // The letter he typed; with Option held, the physical key (a Mac's Option turns ⌥W into "∑").
+      const key = e.altKey && (e.code === 'KeyW' || e.code === 'KeyT') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
+      if (key === 'w' && !e.shiftKey && k.ptabs.active) {
+        e.preventDefault(); e.stopPropagation();
+        k.ptabs.close(null, e.altKey ? 'all' : 'one');
+      } else if (key === 'w' && e.altKey && k.ptabs.tabs.length) {
+        e.preventDefault(); e.stopPropagation();
+        k.ptabs.close(null, 'all');
+      } else if (key === 't' && e.shiftKey && !e.altKey && k.ptabs.canReopen) {
+        e.preventDefault(); e.stopPropagation();
+        k.ptabs.reopen();
+      }
+    };
+    const onBubble = (e: KeyboardEvent) => {
+      const k = pageKeysRef.current;
+      const p = k.activePresent;
+      if (!p || e.defaultPrevented || k.full || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector(PRESENT_KEY_OWNERS) || menusOpen()) return;
+      const ae = document.activeElement as HTMLElement | null;
+      if (ae?.tagName === 'IFRAME') return;
+      const editable = editableOf(ae);
+      if (e.key === 'Escape') { e.preventDefault(); k.ptabs.close(p.key, 'one'); return; }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && p.cards.length >= 2 && (!editable || emptyOf(ae!))) {
+        e.preventDefault();
+        k.ptabs.step(e.key === 'ArrowRight' ? 1 : -1);
+        return;
+      }
+      if (e.key === ' ' && !editable && ae?.tagName !== 'BUTTON' && k.ptabs.slide) {
+        const subject = k.fullOfCard(k.ptabs.slide);
+        if (!subject || subject.kind === 'video') return;
+        e.preventDefault();
+        k.setFull({ id: k.ptabs.slide, subject });
+      }
+    };
+    window.addEventListener('keydown', onCapture, true);
+    window.addEventListener('keydown', onBubble);
+    return () => { window.removeEventListener('keydown', onCapture, true); window.removeEventListener('keydown', onBubble); };
+  }, [pageKeysOn]);
+  // The page's terminals: one asking for his answer waits on him, the others are Working.
+  const pageTerms = remote ? [] : props.terminals;
+  const termsAsking = pageTerms.filter(terminalAsks);
+  const termsWorking = pageTerms.filter((term) => !terminalAsks(term));
+  const todayWaiting = state.queue.filter((q) => q.state !== 'done').filter(waitingNow(state)).length + termsAsking.length;
   const toggleOthers = () => setOpenGroup((o) => (o === 'others' ? null : 'others'));
   // The live jobs with no room on the stage: beside a page or a presentation, or beside Others.
   const moreItems: OthersItem[] = (plan.more?.ids ?? []).filter((id) => byId.has(id)).map(pillItem);
 
+  // The phone's full-page presentation walks by a horizontal swipe on the picture (owner's mockup:
+  // "Kaydır: sonraki resim"); the bar and the strip keep their own taps.
+  const swipeAt = useRef<{ x: number; y: number } | null>(null);
+  const swipeArea = plan.page?.full && plan.page.bar && activePresent && activePresent.cards.length >= 2
+    ? { top: plan.page.bar.y + plan.page.bar.height, bottom: plan.page.thumbs?.y ?? plan.height }
+    : null;
+  const swipe = {
+    onTouchStart: (e: ReactTouchEvent<HTMLDivElement>) => {
+      const p = e.touches[0];
+      if (!swipeArea || !p || e.touches.length > 1) { swipeAt.current = null; return; }
+      const y = p.clientY - e.currentTarget.getBoundingClientRect().top;
+      swipeAt.current = y > swipeArea.top && y < swipeArea.bottom ? { x: p.clientX, y: p.clientY } : null;
+    },
+    onTouchEnd: (e: ReactTouchEvent<HTMLDivElement>) => {
+      const from = swipeAt.current;
+      swipeAt.current = null;
+      const p = e.changedTouches[0];
+      if (!from || !p || !swipeArea) return;
+      const dx = p.clientX - from.x;
+      const dy = p.clientY - from.y;
+      if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) ptabs.step(dx < 0 ? 1 : -1);
+    },
+  };
   return (
     <div
       ref={rootRef}
@@ -1266,9 +1596,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
       data-narrow={plan.narrow ? 'true' : undefined}
       data-phone={plan.phone ? 'true' : undefined}
       data-dragging={drag ? 'true' : undefined}
-      data-presenting={plan.mode === 'present' ? 'true' : undefined}
+      data-presenting={plan.mode === 'present' || activePresent ? 'true' : undefined}
       data-layout={plan.layout ?? undefined}
+      data-page={plan.page ? 'true' : undefined}
       onContextMenu={onStageContextMenu}
+      onTouchStart={swipe.onTouchStart}
+      onTouchEnd={swipe.onTouchEnd}
     >
       <div ref={underRef} className="super-stage-under" aria-hidden />
       {plan.mode === 'float' && !plan.narrow && plan.orbit.length > 0 && <OrbitPath plan={plan} />}
@@ -1290,7 +1623,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               who={member ? <MemberStageHead info={member} spawn={member.spawn} /> : undefined}
               agenda={(
                 <>
-                  {!agendaOnStage && <AgendaButton state={state} look={jobLook} onOpen={openAgenda} />}
+                  {!agendaOnStage && !props.page && <AgendaButton state={state} look={jobLook} onOpen={openAgenda} />}
                   {plan.othersInHead && othersItems.length > 0 && (
                     <OthersButton count={othersItems.length} asking={othersItems.some((i) => i.status === 'asking')} open={openGroup === 'others'} buttonRef={stackRef} onToggle={toggleOthers} />
                   )}
@@ -1337,6 +1670,10 @@ export function SuperSurface(props: SuperSurfaceProps) {
                 {/* Its routines' open questions, answered here (the Ekip row counts them). */}
                 {member.routineQuestions}
               </div>
+            )}
+            {props.page && !props.queueElsewhere && (
+              <JobBar state={state} head={head} waiting={bandCount(state)} vault={props.vault} look={jobLook} superSession={superSession}
+                sessionFor={props.sessionFor} titleFor={props.titleFor} onReplyToSuper={props.onReplyToSuper} onShowChild={showChild} remote={!!remote} />
             )}
             <div className="super-slot" data-super-slot="centre" />
           </div>
@@ -1400,6 +1737,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
               // A report in the brain is a document, not a site: scaled down it read at 10 px.
               desktopViewport={(plan.layout === 'spotlight' || plan.layout === 'review' || plan.layout === 'filmstrip') && cp.where === 'present' && !cp.fitted && !c.ref.startsWith('_dream_context/')}
               onSelectThumb={setSelected}
+              onPanelFull={props.page ? onPanelFull : undefined}
+              onBoardRemoved={props.page ? onBoardRemoved : undefined}
               {...actions}
             />
             </CardSelectionScope>
@@ -1439,7 +1778,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
           {isGroupId(target) ? t('super.drop.join').replace('{name}', groupsById.get(target)?.name ?? '') : t('super.drop.group')}
         </div>
       )}
-      {!props.queueElsewhere && <JobBar
+      {!props.queueElsewhere && !props.page && <JobBar
         state={state}
         head={head}
         waiting={bandCount(state)}
@@ -1486,12 +1825,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
             {...(nextTab ? { next: { name: nextTab.name, onNext: () => queueStep('next') } } : {})} />
         );
       })()}
-      {state.containers.length === 0 && props.terminals.length === 0 && (
+      {!props.page && state.containers.length === 0 && props.terminals.length === 0 && (
         <div className="super-empty-hint" data-testid="super-empty-hint" style={{ left: plan.centre.x, top: plan.dock.y, width: plan.centre.width, height: plan.dock.height }}>
           {t('super.stage.empty')}
         </div>
       )}
-      {!remote && <TerminalsRow terminals={props.terminals} rect={plan.dock} onOpen={props.onTerminal} />}
+      {!remote && !props.page && <TerminalsRow terminals={props.terminals} rect={plan.dock} onOpen={props.onTerminal} />}
       {drag && !remote && (
         <div
           className="super-others-zone"
@@ -1509,7 +1848,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
         const moreOpen = openGroup === 'more';
         const system = openGroup === 'others';
         const g = system || moreOpen ? undefined : groupsById.get(openGroup);
-        const ids = system ? plan.others : moreOpen ? moreItems.map((i) => i.id) : (g?.cards ?? []).filter((id) => byId.has(id));
+        const ids = system ? othersIds : moreOpen ? moreItems.map((i) => i.id) : (g?.cards ?? []).filter((id) => byId.has(id));
         const anchor = system ? plan.othersRect : moreOpen ? plan.more?.rect : plan.cards[openGroup]?.rect;
         if (!anchor || !ids.length || (!system && !moreOpen && !g)) return null;
         return (
@@ -1540,6 +1879,39 @@ export function SuperSurface(props: SuperSurfaceProps) {
           />
         );
       })()}
+      {plan.page && <PagePanelView panel={plan.page} jobs={todayJobs} waiting={todayWaiting}
+        tabs={ptabs} nameOf={tabName}
+        onDetach={plan.page.switch ? undefined : detachTab}
+        detached={Object.entries(detached).map(([key, d]) => ({ key, name: d.name }))} onBringBack={bringBack}
+        side={pageSide} onSide={setPageSide}
+        today={renderAgenda('column', {
+          jobs: todayJobs,
+          canOpen: (sid) => (teamCards.has(sid) ? hasCard(teamCards.get(sid)!) : !!chatOf(sid)),
+          onOpen: (sid) => { const card = teamCards.get(sid); if (card) openTeam(card); else openJob(sid); },
+          terms: {
+            working: <TodayTerminals terminals={termsWorking} onOpen={props.onTerminal} />, nWorking: termsWorking.length,
+            waiting: <TodayTerminals terminals={termsAsking} onOpen={props.onTerminal} />, nWaiting: termsAsking.length,
+          },
+        }, todayCtl)}
+        todayLabel={todayLabel}
+        todayActions={<TodayTabActions ctl={todayCtl} canAdd={!!props.onPadAdd && !remote} loadDays={props.loadAgendaDays} fmtDay={dayName} />}
+        head={panelHead}
+        note={boardGone}
+        pageWidth={plan.width}
+        onWant={(slot, w, commit) => {
+          setPanelWant((m) => (w === null ? (() => { const n = { ...m }; delete n[slot]; return n; })() : { ...m, [slot]: w }));
+          if (commit) writePanelWant(slot, w);
+        }} />}
+      {plan.page?.bar && activePresent && (
+        <PresentBar rect={plan.page.bar} count={activePresent.cards.length} pair={ptabs.pair}
+          at={Math.max(0, activePresent.cards.indexOf(ptabs.show[0] ?? ''))}
+          onStep={ptabs.step} onPair={ptabs.setPair}
+          phone={!!plan.page.full} name={tabName(activePresent)}
+          onClose={() => ptabs.close(activePresent.key, 'one')} />
+      )}
+      {plan.page?.thumbs && activePresent && (
+        <PresentThumbs rect={plan.page.thumbs} slides={slidesOf(activePresent)} shown={ptabs.show} onPick={ptabs.setSlide} phone={!!plan.page.full} />
+      )}
       <div ref={layerRef} className="super-stage-layer" aria-hidden />
       {inOthersNote > 0 && <div className="super-add-note" role="status" data-testid="super-add-note" data-note={inOthersNote}>{t('super.add.inOthers')}</div>}
       {addMenu && <SuperAddMenu at={addMenu} stage={{ width: plan.width, height: plan.height }} toggleRef={noToggle} busy={addBusy} onOpen={openCard} onClose={closeAddMenu} />}

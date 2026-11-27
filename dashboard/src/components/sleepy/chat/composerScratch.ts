@@ -33,7 +33,7 @@
 
 import { ABOUT_AGENDA_RE, ABOUT_CARD_RE, MAX_MESSAGE_REFS, REPLY_TO_RE } from '../../../lib/superTypes';
 import { stripSentinelChars } from '../../../lib/chatProtocol';
-import { isChatReply, isMediaRef, isTokenRef, parseRefTokens, refKey, refTokenId, stripTokens, type RefTokenSpan } from './composerRefs';
+import { GLYPH_IMAGE, isChatReply, isMediaRef, isTokenRef, parseRefTokens, refKey, refTokenId, stripTokens, type RefTokenSpan } from './composerRefs';
 
 export interface Attachment {
   id: string;
@@ -220,8 +220,39 @@ export function stageUpload(convId: string, file: File, upload: (f: File) => Pro
   // A chip in the text, where the caret is (the composer puts its token in): a picture with its
   // thumbnail, any other file with its icon.
   addAttachments(convId, [{ id, kind: isImage ? 'image' : 'file', name, url, uploading: true, inline: true, pending: true }]);
-  trackUpload(convId, upload(file).catch(() => null).then((path) => { settleAttachment(convId, id, path); }));
+  // Never an upload that holds the chip (and a send waiting on it) forever: bytes the page could
+  // not read (a dragged screenshot thumbnail) settle as not attached at STAGE_UPLOAD_TIMEOUT_MS,
+  // and a path that still arrives later attaches the chip after all.
+  const job = upload(file).catch(() => null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), STAGE_UPLOAD_TIMEOUT_MS); });
+  void job.then((path) => { if (timer !== undefined) clearTimeout(timer); if (path) settleAttachment(convId, id, path); });
+  trackUpload(convId, Promise.race([job, late]).then((path) => { settleAttachment(convId, id, path); }));
 }
+
+/**
+ * What a send must know about the pictures and files in his text (owner report 2026-11-24): how
+ * many are NOT attached (a token whose chip is gone, or a picture or file chip whose bytes were
+ * refused) and whether one is still on its way. A send with a lost one is refused and says so;
+ * one still uploading waits. Never silently sent without them.
+ */
+export function unattachedInText(draft: string, staged: readonly Attachment[]): { lost: number; waiting: boolean } {
+  const byId = new Map(staged.filter(isMediaRef).map((a) => [refTokenId(a), a] as const));
+  let lost = 0;
+  let waiting = false;
+  for (const t of parseRefTokens(draft)) {
+    if (t.glyph !== GLYPH_IMAGE) continue;
+    const a = byId.get(t.id);
+    if (!a) { lost += 1; continue; }
+    if ((a.kind !== 'image' && a.kind !== 'file') || a.path) continue;
+    if (a.uploading) waiting = true;
+    else lost += 1;
+  }
+  return { lost, waiting };
+}
+
+/** How long a staged upload may take before its chip says it is not attached. */
+export const STAGE_UPLOAD_TIMEOUT_MS = 60_000;
 
 /** A picked path that is a picture: the kinds the drop route recognises by their bytes. */
 const PICKED_PICTURE_RE = /\.(png|jpe?g|gif|webp)$/i;

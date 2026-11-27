@@ -1,0 +1,91 @@
+/* A presentation tab (owner 25 Nov, maketler): its bar, its strip of small pictures, its menu,
+   and the line it leaves when it is in its own window. Tokens only; 4 px grid. */
+
+.present-bar {
+  position: absolute; z-index: 3; display: flex; align-items: center; gap: var(--space-3);
+  padding: 0 var(--space-5); box-sizing: border-box; background: var(--color-bg);
+  font-size: var(--font-size-sm); color: var(--color-text-secondary);
+}
+.present-bar-pos { font-variant-numeric: tabular-nums; font-weight: var(--font-weight-semibold); color: var(--color-text); white-space: nowrap; }
+.present-bar-steps { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.present-bar-step {
+  width: 28px; height: 28px; display: inline-grid; place-items: center; border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm); background: var(--color-bg); color: var(--color-text-secondary); cursor: pointer; padding: 0;
+}
+.present-bar-step:hover { color: var(--color-text); border-color: var(--color-border-hover); }
+.present-bar-hint { margin-left: var(--space-2); color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.present-bar-fill { flex: 1 1 auto; }
+.present-bar-x {
+  width: 36px; height: 36px; flex: none; display: inline-grid; place-items: center; border: 0; border-radius: 50%;
+  background: var(--color-bg-tertiary); color: var(--color-text); cursor: pointer; padding: 0;
+}
+.present-bar-name { font-size: var(--font-size-md, 15px); font-weight: var(--font-weight-semibold); color: var(--color-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.present-bar[data-phone='true'] { padding: 0 var(--space-3); gap: var(--space-2); }
+.present-bar[data-phone='true'] .present-bar-pos { font-weight: var(--font-weight-medium); color: var(--color-text-secondary); }
+
+.present-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius-md); background: var(--color-bg-tertiary); flex: none; }
+.present-seg button {
+  display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm);
+  color: var(--color-text-secondary); padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer;
+}
+.present-seg button[aria-pressed='true'] { background: var(--color-bg); color: var(--color-text); font-weight: var(--font-weight-semibold); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.present-bar[data-phone='true'] .present-seg svg { display: none; }
+
+.present-thumbs {
+  position: absolute; z-index: 3; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: var(--space-2);
+  border-top: 1px solid var(--color-border); background: var(--color-bg);
+}
+.present-thumbs[data-phone='true'] { border-top: 0; }
+.present-thumbs-row { display: flex; gap: var(--space-3); padding: 0 var(--space-4); overflow-x: auto; scrollbar-width: none; justify-content: safe center; }
+.present-thumb { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; cursor: pointer; font: inherit; color: var(--color-text-secondary); }
+.present-thumb-pic {
+  width: 96px; height: 60px; border-radius: var(--radius-md); overflow: hidden; display: grid; place-items: center;
+  background: var(--color-bg-tertiary); box-shadow: inset 0 0 0 1px var(--color-border);
+}
+.present-thumb-pic img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+.present-thumb-glyph { font-size: 20px; color: var(--color-text-tertiary); }
+.present-thumb[aria-selected='true'] .present-thumb-pic { box-shadow: inset 0 0 0 2px var(--color-accent); }
+.present-thumb[aria-current='true'] .present-thumb-label { color: var(--color-text); font-weight: var(--font-weight-semibold); }
+.present-thumb-label { font-size: var(--font-size-sm); max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.present-thumb:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: var(--radius-md); }
+
+.present-dots { display: flex; justify-content: center; gap: 6px; }
+.present-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--color-border-hover); }
+.present-dots span[data-on='true'] { background: var(--color-text); }
+.present-swipe-hint { text-align: center; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+
+/* The tab row's additions: the count, the presentation glyph, the row's end (⧉ ⋯). */
+.super-page-tab-count {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; box-sizing: border-box; display: inline-grid; place-items: center;
+  background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: 11px; font-weight: var(--font-weight-semibold); font-variant-numeric: tabular-nums;
+}
+.super-page-tab-glyph { display: inline-grid; place-items: center; color: var(--color-text-tertiary); }
+.super-page-tab[aria-selected='true'] .super-page-tab-glyph { color: var(--color-text); }
+.super-page-tab-dot--new { background: var(--color-accent); }
+.super-page-tabs-end { margin-left: auto; display: flex; align-items: center; gap: var(--space-1); position: sticky; right: 0; padding-left: var(--space-2); background: var(--color-bg); }
+.super-page-tabs-btn {
+  width: 32px; height: 32px; display: inline-grid; place-items: center; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text-secondary); cursor: pointer; padding: 0;
+}
+.super-page-tabs-btn:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+
+.present-tab-menu {
+  position: fixed; z-index: 10000; min-width: 260px; padding: var(--space-1); border-radius: var(--radius-lg);
+  background: var(--color-bg-elevated, var(--color-bg)); border: 1px solid var(--color-border); box-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+}
+.present-tab-menu button {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); border: 0; background: transparent;
+  font: inherit; font-size: var(--font-size-sm); color: var(--color-text); padding: 8px 12px; border-radius: var(--radius-md); cursor: pointer; text-align: left;
+}
+.present-tab-menu button:is(:hover, :focus-visible):not([disabled]) { background: var(--color-accent-strong); color: var(--color-accent-text, #fff); outline: none; }
+.present-tab-menu button[disabled] { color: var(--color-text-tertiary); cursor: default; }
+.present-tab-menu kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: var(--radius-sm); border: 1px solid currentColor; opacity: 0.7; }
+.present-tab-menu-sep { height: 1px; margin: var(--space-1) var(--space-2); background: var(--color-border); }
+
+.present-detached {
+  display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) var(--space-4) 0; padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg); background: var(--color-bg-tertiary); font-size: var(--font-size-sm); color: var(--color-text-secondary);
+}
+.present-detached-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.present-detached-text b { color: var(--color-text); font-weight: var(--font-weight-semibold); }
+.present-detached-back { border: 0; background: transparent; color: var(--color-accent); font: inherit; font-weight: var(--font-weight-semibold); cursor: pointer; padding: 0; white-space: nowrap; }

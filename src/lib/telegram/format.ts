@@ -120,6 +120,12 @@ export function splitReplySections(text: string): ReplySection[] {
   return sections.filter((s, i) => i > 0 || s.text);
 }
 
+/** Only the sections under a reply mark, each rebuilt with its own mark ('' when none): what a
+ *  recap turn may still send, its owed answers, never its retelling (owner 25 Nov). */
+export function markedOnly(text: string): string {
+  return splitReplySections(text).filter((s) => s.refs.length && s.text).map((s) => `<!-- re:${s.refs.join(' ')} -->\n${s.text}`).join('\n\n');
+}
+
 /** Every reply mark line removed (hands-free streaming sends the whole text, B1). */
 export function stripReplyMarks(text: string): string {
   return splitReplySections(text).map((s) => s.text).filter(Boolean).join('\n\n');
@@ -287,9 +293,12 @@ export function telegramHtmlToPlain(html: string): string {
 
 /** `![alt](src)`, `![alt](<src with spaces>)`, an optional "title". Code spans are matched first
  *  (the first alternative) so a picture written inside backticks stays text. */
-const IMAGE_OR_CODE = /`[^`\n]+`|!\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"\n]*")?\)/g;
+const IMAGE_OR_CODE = /`[^`\n]+`|(!?)\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"\n]*")?\)/g;
 
-export interface MarkdownImage { alt: string; src: string; web: boolean }
+export interface MarkdownImage { alt: string; src: string; web: boolean; /** A plain `[name](path)` link, not `![alt](path)`. */ link?: boolean }
+
+/** A plain link to a local file that reaches the phone as the file: a picture, a video or a PDF. */
+const SENDABLE_LINK = /\.(png|jpe?g|gif|webp|mp4|m4v|mov|webm|pdf)$/i;
 
 const isWebSrc = (src: string): boolean => /^https?:\/\//i.test(src);
 function localSrc(src: string): string {
@@ -322,10 +331,13 @@ export function markdownImages(md: string): MarkdownImage[] {
   mapProseLines(stripReplyMarks(md), (line) => {
     for (const m of line.matchAll(IMAGE_OR_CODE)) {
       if (m[0].startsWith('`')) continue;
-      const raw = (m[2] ?? m[3] ?? '').trim();
+      const raw = (m[3] ?? m[4] ?? '').trim();
       if (!raw) continue;
       const web = isWebSrc(raw);
-      found.push({ alt: m[1].trim(), src: web ? raw : localSrc(raw), web });
+      const link = m[1] !== '!';
+      // A plain link counts only when it points at a local picture, video or PDF.
+      if (link && (web || !SENDABLE_LINK.test(localSrc(raw)))) continue;
+      found.push({ alt: m[2].trim(), src: web ? raw : localSrc(raw), web, ...(link ? { link: true } : {}) });
     }
     return line;
   });
@@ -373,10 +385,17 @@ function picturesOut(md: string, mode: 'mac' | 'hub'): string {
   return mapProseLines(md, (line) => {
     if (mode === 'hub' && DOC_LINE.test(line) && markdownFileLinks(line).length) return null;
     let touched = false;
-    const next = line.replace(IMAGE_OR_CODE, (m: string, alt: string | undefined, a: string | undefined, b: string | undefined) => {
+    const next = line.replace(IMAGE_OR_CODE, (m: string, bang: string | undefined, alt: string | undefined, a: string | undefined, b: string | undefined) => {
       if (m.startsWith('`')) return m;
       const raw = (a ?? b ?? '').trim();
       if (!raw) return m;
+      if (bang !== '!') {
+        // A plain link to a local picture, video or PDF: in 'hub' mode the hub sends the file, the
+        // text keeps its name (never the raw path). Every other link stays as written.
+        if (mode !== 'hub' || isWebSrc(raw) || !SENDABLE_LINK.test(localSrc(raw))) return m;
+        touched = true;
+        return imageName({ alt: alt ?? '', src: localSrc(raw) }).replace(/[[\]]/g, '');
+      }
       touched = true;
       const name = imageName({ alt: alt ?? '', src: isWebSrc(raw) ? raw : localSrc(raw) });
       if (isWebSrc(raw)) return `[${name.replace(/[[\]]/g, '')}](${raw})`;

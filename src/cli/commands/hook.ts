@@ -27,10 +27,10 @@ import { detectDrawIntent, drawDirective, excalidrawHandWriteRefusal } from '../
 import {
   enterHookProject, firstActInSession, firstInSession, fitPromptContext, markShownBlocks, hookContextRoot, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput,
   resetSessionOnce, takeSessionStartPart, writePromptOverflow, writeSessionStartParts, writeStdoutSync, readStdinSync,
-  markSessionRecall, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn, markSessionWork, sessionWork,
+  markSessionRecall, markSessionUnjudged, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn, markSessionWork, sessionWork,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
 } from '../../lib/hook-delivery.js';
-import { judgedRecall, type JudgedHit, type JudgedRecall } from '../../lib/recall-judged.js';
+import { isPattern, isRecallNoise, judgedRecall, type JudgedHit, type JudgedRecall } from '../../lib/recall-judged.js';
 import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
 import { callDir as judgeCallDir, type RunJudgeOpts } from '../../lib/recall-judge.js';
 import type { SleepState, Bookmark, SessionRecord } from './sleep.js';
@@ -69,6 +69,7 @@ import { listStaleRecs } from '../../lib/marketing/snapshot.js';
 import { isMarketingEnvPath } from '../../lib/marketing/path-guards.js';
 import { codexProjectOptedIn } from '../../lib/t3-bridge/codex-user-gate.js';
 import { memberFileRefusal, memberFileWriteTarget, ownerStoreRefusal, ownerStoreWriteTarget, shellWriteTarget } from '../../lib/agents/member-file-guard.js';
+import { shellWipeRefusal } from '../../lib/shell-wipe-guard.js';
 import { cwdInRoots, realProcSys, whoAmI, type ProcSys } from '../../lib/grants/binding.js';
 import { match } from '../../lib/grants/match.js';
 import { realResolver, type Resolver } from '../../lib/grants/eligible.js';
@@ -76,10 +77,11 @@ import { bindingsByConversation, consumeOnce, listGrants } from '../../lib/grant
 import type { Grant } from '../../lib/grants/types.js';
 import { grantRoots } from '../../lib/t3-bridge/policy.js';
 import { chatTabTitleNudge, chatTabTitleStopBlock } from '../../lib/chat-tab-title-nudge.js';
-import { bm25Search, docKey, loadSkillDocs, namedProjectSkills, queryTermCount, RECALL_STRONG_SCORE, strongRecallHit, type RecallHit, type CorpusDoc } from '../../lib/recall.js';
+import { bm25Search, docKey, namedProjectSkills, queryTermCount, RECALL_STRONG_SCORE, strongRecallHit, type RecallHit, type CorpusDoc } from '../../lib/recall.js';
 import { RECALL_QUERY_MIN_CHARS, promptOwnerText, recallQuery, recallTurn, stripSuperTeamBlocks, teamPromptDirectives, teamRouteOf } from '../../lib/agents/team-roster.js';
 import { REMEMBER_INTENT_LINE, detectRememberIntent } from '../../lib/remember-intent.js';
 import { nearLimitLine } from '../../lib/super/usage-line.js';
+import { SUPER_CHILD_SLEEP_LINE, isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
 import {
   actKind, actRefusal, appendToDispatch, deliverForTurn, helperLines, momentLines, newSinceLines, promptSurface, stampSession,
 } from '../../lib/rules-delivery.js';
@@ -90,7 +92,7 @@ import { HOOK_OUTPUT_MAX_CHARS } from '../../lib/snapshot-budget.js';
 import { stripSuperToolsBlocks } from '../../lib/super/tools-block.js';
 import { stripOwnerBlocks } from '../../lib/agents/owner-block.js';
 import { stripSuperModelsBlocks } from '../../lib/super/models-block.js';
-import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
+import { buildCorpusCached, loadSkillDocsCached } from '../../lib/recall-corpus-cache.js';
 import {
   loadPatternsReporting, matchPatterns, selectForInjection, syncPatternShimsIfStale,
 } from '../../lib/patterns.js';
@@ -907,6 +909,45 @@ export function renderJudgedBlock(hits: readonly JudgedHit[], label: string): st
     const at = h.section.heading ? `§ ${capLine(h.section.heading, 80)}: ` : '';
     const text = h.section.text.slice(0, 200);
     if (text) lines.push(`    > ${at}${text}${h.section.text.length > 200 ? '…' : ''}`);
+  }
+  return lines;
+}
+
+/**
+ * The judge outcomes where nothing was judged, so a strong keyword match still prints unjudged (plan
+ * hafiza-en-iyi step I2): it was late, failed this once or answered badly. Never `picked` (a judge that
+ * saw the files and chose none decided; printing them as "not judged" would be false), `nothing_new`
+ * or `no_candidates`.
+ */
+export const UNJUDGED_OUTCOMES: ReadonlySet<JudgedRecall['outcome']> = new Set(['judge_timeout', 'judge_no_time', 'judge_failed', 'judge_unusable']);
+
+/**
+ * The files a turn matches strongly on its words plus what it points at (`strongRecallHit`, the same rule
+ * the model-free gate uses), minus what this context already holds and the brain's bookkeeping
+ * (`isRecallNoise`), patterns (they arrive through their own block) and files an earlier judge already
+ * passed over, the same exclusions the judge's own candidates get. What prints when nothing was judged:
+ * a lexically obvious file is not lost to a late or failed judge.
+ */
+export function unjudgedStrongHits(search: string, corpus: CorpusDoc[], inContext: ReadonlySet<string>, passedOver: ReadonlySet<string> = new Set()): RecallHit[] {
+  const terms = queryTermCount(search);
+  return bm25Search(search, corpus, RECALL_INJECT_TOP_K, { collapseFamilies: true })
+    .filter((h) => strongRecallHit(h, terms) && !inContext.has(docKey(h.doc)) && !passedOver.has(docKey(h.doc)) && !isRecallNoise(h.doc) && !isPattern(h.doc));
+}
+
+/** The files no unjudged line may print again: those a judge delivered and those already printed unjudged. */
+export function heldOrPrinted(seen: SessionRecall): Set<string> {
+  return new Set([...seen.inContext, ...seen.unjudged]);
+}
+
+/** The label the unjudged block's header carries, in the recall header's one shape (`(<label>, top N)`). */
+export const UNJUDGED_LABEL = 'not judged · keyword match only, open one only if it fits this turn';
+
+/** The unjudged block: one line per file, under a header that says nothing judged them. */
+export function renderUnjudgedBlock(hits: readonly RecallHit[]): string[] {
+  const lines: string[] = ['', `— Memory recall (${UNJUDGED_LABEL}, top ${hits.length}) —`];
+  for (const h of hits) {
+    const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.body)})`;
+    lines.push(`  [${h.doc.type}] ${h.doc.relPath}${size}`);
   }
   return lines;
 }
@@ -3276,7 +3317,9 @@ export function registerHookCommand(program: Command): void {
       // A spawned session (builder, automation run, nested `claude -p`) gets no
       // sleep directive: it has no human to tell and cannot run a sleep.
       const selfSpawn = selfSpawnMarker(root, sid || null, state);
-      const directive = getConsolidationDirective(
+      // A Super's delegated child is told once that sleep is not its job, instead of the debt nudge.
+      const superChild = isDelegatedSuperChild(root, [sid || null, process.env.DREAMCONTEXT_TAB_SESSION, process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID]);
+      const directive = superChild ? SUPER_CHILD_SLEEP_LINE : getConsolidationDirective(
         state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), readAutoSleepNagState(root),
         { spawned: selfSpawn !== null || inAppChat() },
       );
@@ -3490,6 +3533,14 @@ export function registerHookCommand(program: Command): void {
           deny('Blocked: this file holds Meta access tokens, or this command touches dreamcontext\'s gate or its own program files. Agents never write them: setup is `mk init`, and rotation is the owner\'s. To verify config, run `dreamcontext mk config check`.');
           return;
         }
+      }
+
+      // Gate 0 (incident 2026-11-25): a shell command that could wipe a home folder, one directly under it or root, or a
+      // heredoc whose body holds its own end line (the rest would run as commands), never runs.
+      // Read on the raw text, every format, before any other gate (shell-wipe-guard.ts).
+      if (toolName === 'Bash') {
+        const wipe = shellWipeRefusal(typeof toolInput.command === 'string' ? toolInput.command : '');
+        if (wipe) { deny(wipe); return; }
       }
 
       // Gate 1: block direct writes/edits to _dream_context/marketing/.env
@@ -3921,7 +3972,9 @@ export function registerHookCommand(program: Command): void {
       // A spawned session gets no sleep line at all (see selfSpawnMarker).
       const promptSessionId = typeof input.session_id === 'string' ? input.session_id : null;
       const selfSpawn = selfSpawnMarker(root, promptSessionId, state);
-      const reminder = userPromptReminder(
+      // A Super's delegated child never gets the per-prompt sleep nudge (sleep is not its job).
+      const superChildPrompt = isDelegatedSuperChild(root, [promptSessionId, process.env.DREAMCONTEXT_TAB_SESSION, process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID]);
+      const reminder = superChildPrompt ? null : userPromptReminder(
         state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), readAutoSleepNagState(root),
         { spawned: selfSpawn !== null || inAppChat() },
       );
@@ -4069,8 +4122,9 @@ export function registerHookCommand(program: Command): void {
           // The owner's words and the subject his turn points at (recallTurn: no Super roster or tools
           // block, no notification, no wrapper line, no paths). Null: a machine turn, no recall at all.
           // An automation's fire prompt is the runner's text, the same on every fire: no recall, no peers.
-          if (turn !== null && !isAutomationFirePrompt(rawPrompt)) {
-            const prompt = turn.search;
+          const recallTurnNow = isAutomationFirePrompt(rawPrompt) ? null : turn;
+          if (recallTurnNow !== null) {
+            const prompt = recallTurnNow.search;
             const recallMode = resolveRecallMode(root);
 
             if (recallMode !== 'off') {
@@ -4081,37 +4135,47 @@ export function registerHookCommand(program: Command): void {
               // The owner's previous turn (the judge reads it), then this turn becomes the previous one.
               // His words only: a subject he pointed at never reaches the judge as his previous turn.
               const prevOwner = promptSessionId ? readPrevOwnerTurn(promptSessionId) : null;
-              if (promptSessionId && turn.words) writePrevOwnerTurn(promptSessionId, turn.words);
+              if (promptSessionId && recallTurnNow.words) writePrevOwnerTurn(promptSessionId, recallTurnNow.words);
 
               const judge = judgeFor(recallMode);
               let judged: JudgedPromptRecall | null = null;
               if (judge !== null) {
-                judged = await judgedPromptRecall(turn.words, prevOwner, root, recallMode, judge, { seen, about: turn.about });
+                judged = await judgedPromptRecall(recallTurnNow.words, prevOwner, root, recallMode, judge, { seen, about: recallTurnNow.about });
                 const r = judged.result;
                 if (process.env.DREAMCONTEXT_RECALL_TIMING === '1') {
                   console.error(JSON.stringify({ judged: r.outcome, channel: r.channel, shown: r.shown.length, picked: r.hits.length, searchMs: r.searchMs, judgeMs: r.judgeMs, usd: r.usd }));
                 }
                 if (process.env.DREAMCONTEXT_DEBUG && r.cause) console.error(`[recall] judge: ${r.outcome} (${r.cause})`);
-                if (r.hits.length > 0) {
-                  emitPromptBlock('recall', renderJudgedBlock(r.hits, judged.label).join('\n'));
-                  hadRecallHits = true;
-                }
-                // Passed over only when the judge decided: a failed or late judge looked at nothing.
-                markSessionRecall(recallSid, r.hits.map((h) => docKey(h.doc)), r.outcome === 'picked' ? r.shown : []);
                 // A judge that was late or answered badly this once: JUDGE_FALLBACK (nothing extra). A judge
                 // that cannot run at all (no claude, signed out, out of quota) makes this a no-model machine:
                 // the model-free rule answers, as it does for every user without a model.
                 const failed = r.outcome === 'judge_failed' || r.outcome === 'judge_timeout' || r.outcome === 'judge_unusable' || r.outcome === 'judge_no_time';
                 const lasting = r.outcome === 'judge_failed' && /not found|not signed in|rate limited|could not start/.test(r.cause ?? '');
-                if (failed && (JUDGE_FALLBACK === 'search' || lasting)) judged = null;
+                // Nothing was judged (the judge was late or failed this once): a file the turn
+                // matches strongly still prints, one line each, marked as not judged (step I2).
+                const unjudged = r.hits.length === 0 && UNJUDGED_OUTCOMES.has(r.outcome) && !lasting
+                  ? unjudgedStrongHits(prompt, buildCorpusCached(root), heldOrPrinted(seen), seen.passedOver) : [];
+                if (r.hits.length > 0) {
+                  emitPromptBlock('recall', renderJudgedBlock(r.hits, judged.label).join('\n'));
+                  hadRecallHits = true;
+                } else if (unjudged.length > 0) {
+                  emitPromptBlock('recall', renderUnjudgedBlock(unjudged).join('\n'));
+                  hadRecallHits = true;
+                }
+                // Passed over only when the judge decided: a failed or late judge looked at nothing. What
+                // printed unjudged is never marked delivered: a later judge still has it as a candidate.
+                markSessionRecall(recallSid, r.hits.map((h) => docKey(h.doc)), r.outcome === 'picked' ? r.shown : []);
+                markSessionUnjudged(recallSid, unjudged.map((h) => docKey(h.doc)));
+                if (unjudged.length === 0 && failed && (JUDGE_FALLBACK === 'search' || lasting)) judged = null;
               }
               if (judged === null) {
                 const picked = await selectPromptRecall(prompt, root, recallMode);
                 const timingLine = recallTimingLine(picked.timing);
                 if (timingLine) console.error(timingLine);
                 const haiku = picked.haiku;
-                // A file this context already holds is not delivered again.
-                const hits = picked.hits.filter((h) => !seen.inContext.has(docKey(h.doc)));
+                // A file this context already holds, or this path already printed, is not delivered again.
+                const held = heldOrPrinted(seen);
+                const hits = picked.hits.filter((h) => !held.has(docKey(h.doc)));
 
                 // Hits are ordered by rankScore (field/recency/synonym signals), but the
                 // gate must test the RAW BM25 score, which may not sit at index 0 after
@@ -4120,7 +4184,8 @@ export function registerHookCommand(program: Command): void {
                   const lines = renderRecallBlock(hits, picked.label);
                   emitPromptBlock('recall', lines.join('\n'));
                   hadRecallHits = true;
-                  markSessionRecall(recallSid, hits.map((h) => docKey(h.doc)), []);
+                  // No judge chose these: a later judge still has them as candidates.
+                  markSessionUnjudged(recallSid, hits.map((h) => docKey(h.doc)));
                   // No knowledge_access bump here (audit MM-13): a hit printed is not a file read, and
                   // counting every printed hit gave pinned files 300+ "accesses" of pure recall noise.
                   // `knowledge touch` still counts.
@@ -4357,7 +4422,8 @@ export function registerHookCommand(program: Command): void {
           const prompt = turn?.search ?? null;
           if (prompt !== null) {
             const skillsRoot = join(process.cwd(), '.claude', 'skills');
-            const docs = loadSkillDocs(skillsRoot);
+            // Each unchanged SKILL.md from the vault's cache: a warm turn re-reads none of them.
+            const docs = loadSkillDocsCached(skillsRoot, join(root, '.recall-cache'));
             if (docs.length > 0 && bm25Search(prompt, docs, 5).some(h => h.score >= SKILL_SCORE_THRESHOLD)) {
               gatedSkills = true;
             }

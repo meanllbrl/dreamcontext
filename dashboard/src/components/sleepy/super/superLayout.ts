@@ -192,6 +192,9 @@ export interface CardPlan {
   /** Presented at its page's own width (StageItem.fit): the page is laid out in the card, never
    *  at the desktop width and scaled down to it. */
   fitted?: boolean;
+  /** Hosted in the page's panel (superPage.ts): its tab is its only header, so the card draws no
+   *  lights, actions or head of its own (C13). */
+  chrome?: 'panel';
 }
 
 /** A filmstrip's strip (owner 2026-10-29: "every time I select one, it swaps places"): every
@@ -1925,7 +1928,7 @@ export interface LayoutPatch extends OwnerViewFields {
 /** A queue gesture: `next` passes the shown item and opens the next, `leave` passes it and floats
  *  the stage with the rest waiting, `resume` opens the first waiting one, `drop` (the waiting
  *  strip's ✕) takes the first waiting one off the queue unseen. */
-export interface QueueStep { op: 'next' | 'leave' | 'resume' | 'drop'; item: string }
+export interface QueueStep { op: 'next' | 'leave' | 'resume' | 'drop' | 'show' | 'clear'; item: string }
 
 /** How often the window reports the owner's look at an open group or a full-screen card, through
  *  `pollMs` and never slower than twice this (Light mode): inside the server's grace either way

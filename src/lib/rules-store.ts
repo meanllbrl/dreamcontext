@@ -94,6 +94,9 @@ export interface RuleEvent {
   /** restore: the status the rule had before it was superseded (never more than that). */
   prior_status?: 'active' | 'proposed' | 'undone';
   prior_dropped?: boolean;
+  /** create / replace: the rule judge could not place it (Doc 2026-11-25): it waits for HIS word.
+   *  A later `same` (a re-run, his words again, the judge's own merge) never puts it in force; only keep. */
+  held?: boolean;
 }
 
 export interface RuleRecord {
@@ -615,6 +618,11 @@ export function eventsOf(rec: RuleRecord): RuleEvent[] {
   return rec.events.filter(isEvent).sort(eventOrder);
 }
 
+/** True when the rule judge held this record for his word (its create carries `held`): only his keep puts it in force. */
+export function judgeHeld(rec: RuleRecord): boolean {
+  return eventsOf(rec).find((e) => e.op === 'create' || e.op === 'replace')?.held === true;
+}
+
 /** By time; events of one instant keep the order they were written in (a stable sort), never a random id order. */
 function eventOrder(a: RuleEvent, b: RuleEvent): number {
   if (a.at !== b.at) return a.at < b.at ? -1 : 1;
@@ -688,7 +696,7 @@ export function deriveRule(rec: RuleRecord, now: Date = new Date()): RuleView {
         break;
       case 'same':
         addSayings(e, false);
-        if (e.status === 'active' && v.status === 'proposed') { v.status = 'active'; v.status_by = e.by; }
+        if (e.status === 'active' && v.status === 'proposed' && !first?.held) { v.status = 'active'; v.status_by = e.by; }
         break;
       case 'supersede':
         if (e.supersedes) apply(e);

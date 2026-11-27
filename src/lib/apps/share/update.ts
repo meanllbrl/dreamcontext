@@ -3,7 +3,8 @@
  *
  * Unsigned (owner decision 4), so the guarantees are: the SAME repo and owner (repoId + ownerId),
  * forward only (the new commit descends from the one installed), the owner's click bound to the
- * sha the card showed, and any manifest change asks the owner again with the change shown.
+ * sha the card showed, and a manifest change that WIDENS what the app may do asks the owner again
+ * with the widening shown ({@link manifestWidenings}); anything else applies on the normal click.
  *
  * The copy is the installer's: the app's own assistant may change its code (r3). A changed copy is
  * never overwritten in silence: the card asks Merge / What would be lost / Make it my own copy /
@@ -11,20 +12,21 @@
  * Every update first saves `refs/dc/before/<stamp>`; Undo goes back to it with local commits kept.
  *
  * Auto-update (owner decision 3): off by default, on per app from the owner's page, never for a
- * public app, applied only when the manifest is unchanged, the copy unedited and the source the same.
+ * public app, applied only when the manifest widens nothing, the copy is unedited and the source the same.
  */
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { appsHome, getApp, updateAppShare, type AppRecord } from '../registry.js';
-import { cleanText, parseManifest } from '../manifest.js';
+import { cleanText, effectOf, parseManifest } from '../manifest.js';
 import { resolveAppHost, type AppHost } from './host.js';
 import { factsOf, installGate, InstallError, manifestSha, runNpmCi, sourceRepo } from './install.js';
 import { installedGit, installedGitAsync, isAncestor, lsTree, readBlob, revParse } from './installed-git.js';
 
 export type UpdateCheck =
   | { state: 'none'; sha: string }
+  // manifestChanged / manifestChanges: what the update WIDENS (manifestWidenings), not every field it touches.
   | { state: 'available'; sha: string; manifestChanged: boolean; manifestChanges: string[]; edited: Edits | null; notes: string[]; wouldLose: string[] }
   | { state: 'problem'; code: 'no_access' | 'moved' | 'not_forward' | 'not_following' | 'gate' | 'fetch_failed'; message: string };
 
@@ -67,15 +69,58 @@ function manifestAt(dir: string, sha: string): string | null {
   return e ? readBlob(dir, e.sha).toString('utf-8') : null;
 }
 
-/** The manifest fields that changed (any change asks the owner again). */
-function manifestChanges(a: string | null, b: string | null): string[] {
+/**
+ * What the update lets the app do that it could not before: only these ask the owner again
+ * (owner decision 4, "izin değişince yeniden sor", read with the review calibration of
+ * 2026-11-25: a removed permission or a renamed title is no reason to stop him). Each entry is
+ * `<field>` or `<field>: <what>` (app text, cleaned). Widening:
+ *  - mcp: a server it did not name;
+ *  - agent: the assistant that drives the app chat changes (`resolveAppAgent`: the member wins,
+ *    then the own one): another member, or the own assistant taking over (its `readTools` run
+ *    with no card, so all of them are listed then), or a new `readTools` name while it drives;
+ *  - schedules: a new schedule, or one whose timing or call changed (it runs on its own);
+ *  - actions: a new action, one whose effect flips (read and change either way: a change that
+ *    becomes read leaves the card), or one that loses `danger`;
+ *  - backend: a backend where there was none, or one that becomes `unguarded`;
+ *  - data: a path newly declared shared with the team, or a `local` carve-out removed while
+ *    something is still shared (the carved-out files would then go to the team).
+ * Name, icon, settings template, watch, share.include, build, a backend command and any other
+ * removal do not widen: the code changes with every update anyway. An unreadable manifest on
+ * either side asks (it cannot be weighed).
+ */
+export function manifestWidenings(a: string | null, b: string | null): string[] {
   const pa = a ? parseManifest(a, null) : null;
   const pb = b ? parseManifest(b, null) : null;
   if (!pa?.ok || !pb?.ok) return a === b ? [] : ['(the manifest)'];
+  const was = pa.manifest;
+  const now = pb.manifest;
   const out: string[] = [];
-  const ma = pa.manifest as unknown as Record<string, unknown>;
-  const mb = pb.manifest as unknown as Record<string, unknown>;
-  for (const k of new Set([...Object.keys(ma), ...Object.keys(mb)])) if (JSON.stringify(ma[k]) !== JSON.stringify(mb[k])) out.push(k);
+  const add = (field: string, what?: string) => out.push(what ? `${field}: ${cleanText(what, 60)}` : field);
+  for (const s of now.mcp) if (!was.mcp.includes(s)) add('mcp', s);
+  const drives = (m: typeof was) => m.agent?.member ? `member:${m.agent.member}` : m.agent?.own ? 'own' : 'none';
+  const before = drives(was);
+  const after = drives(now);
+  if (after !== before && now.agent?.member) add('agent', now.agent.member);
+  if (after === 'own') {
+    if (before !== 'own') add('agent', 'own assistant');
+    const had = before === 'own' ? was.agent?.readTools ?? [] : [];
+    for (const t of now.agent?.readTools ?? []) if (!had.includes(t)) add('agent.readTools', t);
+  }
+  for (const s of now.schedules) {
+    const old = was.schedules.find((x) => x.id === s.id);
+    if (!old || JSON.stringify([old.schedule, old.call]) !== JSON.stringify([s.schedule, s.call])) add('schedules', s.id);
+  }
+  for (const act of now.actions) {
+    const old = was.actions.find((x) => x.id === act.id);
+    if (!old || effectOf(old) !== effectOf(act) || (old.danger && !act.danger)) add('actions', act.id);
+  }
+  if (now.backend && (!was.backend || (now.backend.unguarded && !was.backend.unguarded))) add('backend');
+  const sharedBefore = new Set((was.data?.shared ?? []).map((d) => d.path));
+  for (const d of now.data?.shared ?? []) if (!sharedBefore.has(d.path)) add('data', d.path);
+  if (now.data?.shared.length) {
+    const localNow = new Set((now.data.local ?? []).map((d) => d.path));
+    for (const d of was.data?.local ?? []) if (!localNow.has(d.path)) add('data.local', d.path);
+  }
   return out;
 }
 
@@ -117,7 +162,7 @@ export async function checkUpdate(home: string, rec: AppRecord, host?: AppHost):
   const npmProblem = pm?.ok ? factsOf(files, pm.manifest).npmProblem : null;
   if (npmProblem) gate.blocks.push({ id: 'npm', rule: 'npm', file: 'package.json', label: npmProblem });
   if (!pm?.ok || gate.blocks.length) return { state: 'problem', code: 'gate', message: `The new version holds something an app may not: ${gate.blocks.map((b) => `${b.file} (${b.label})`).slice(0, 5).join('; ') || 'no valid manifest'}.` };
-  const changes = manifestChanges(manifestAt(dir, src.upstreamSha), nextManifest);
+  const changes = manifestWidenings(manifestAt(dir, src.upstreamSha), nextManifest);
   const notes = g(['log', '--format=%s', '-n', '20', `${src.upstreamSha}..${next}`]).split('\n').map((s) => cleanText(s, 200)).filter(Boolean);
   const edited = localEdits(home, rec);
   const theirs = new Set(g(['diff', '--name-only', '-z', src.upstreamSha, next]).split('\0').filter(Boolean));
@@ -127,8 +172,8 @@ export async function checkUpdate(home: string, rec: AppRecord, host?: AppHost):
 }
 
 /**
- * What an update card binds, read from this Mac only (no fetch): the manifest fields the update
- * changes, the copy's own edits, and the files both changed (a merge's risk). Null when `sha` is not
+ * What an update card binds, read from this Mac only (no fetch): what the update's manifest
+ * widens, the copy's own edits, and the files both changed (a merge's risk). Null when `sha` is not
  * the fetched update any more (the card is stale). An agent's request card and its spend both read
  * it, so an edit or a newer update between them refuses the spend (app-onay-karti C2).
  */
@@ -139,7 +184,7 @@ export function localUpdateFacts(home: string, rec0: AppRecord, sha: string): { 
   if (!src.available || src.available.sha !== sha) return null;
   const { dir, g } = gitOf(home, rec);
   if (revParse(dir, 'refs/dc/upstream-next') !== sha) return null;
-  const changes = manifestChanges(manifestAt(dir, src.upstreamSha), manifestAt(dir, sha));
+  const changes = manifestWidenings(manifestAt(dir, src.upstreamSha), manifestAt(dir, sha));
   const edited = localEdits(home, rec);
   const theirs = new Set(g(['diff', '--name-only', '-z', src.upstreamSha, sha]).split('\0').filter(Boolean));
   const wouldLose = edited ? edited.files.filter((f) => theirs.has(f)) : [];
@@ -188,7 +233,7 @@ export async function applyUpdate(home: string, rec0: AppRecord, opts: ApplyOpti
   const { dir, g } = gitOf(home, rec);
   if (revParse(dir, 'refs/dc/upstream-next') !== opts.sha) throw new InstallError('stale_card', 'The update changed since the card was shown; check again.');
   const newManifest = manifestAt(dir, opts.sha);
-  const changes = manifestChanges(manifestAt(dir, src.upstreamSha), newManifest);
+  const changes = manifestWidenings(manifestAt(dir, src.upstreamSha), newManifest);
   if (changes.length && !opts.approveManifest) throw new InstallError('needs_approval', `This update changes what the app may do (${changes.join(', ')}): approve it on the card.`);
   const edited = localEdits(home, rec);
   if (edited && !opts.how) throw new InstallError('edited', `You changed this app (${edited.files.length} file(s)): pick Merge, Keep my changes aside, or Make it my own copy.`);

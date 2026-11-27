@@ -35,6 +35,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AppUpdateOrigin } from '../lib/apps/assistant.js';
 import { ASK_RULES_SHORT } from '../lib/ask-rules.js';
+import { LEARN_CORE, LEARN_CORE_SHORT, LEARN_WHEN } from '../lib/learn-instruction.js';
 
 /**
  * Kept in lockstep with what the transcript actually renders:
@@ -130,6 +131,7 @@ const BRIEFING_REST = `## The rest of the surface
 
 - **Picture, clip, sound** — \`![caption](docs/shot.png)\` draws it inline. Video and audio
   must be a LINK, \`[demo](tmp/demo.mp4)\` — markdown has no video syntax; both play in place.
+  On Telegram a link to a local picture, video or PDF reaches the phone as that file.
 - **Excalidraw board** — \`![board](path/to/x.excalidraw.md)\` draws the actual board on a live
   pan/zoom canvas. Write that instead of saying where the board is.
 - **A path in backticks** is already a chip that opens a preview of that file.
@@ -138,7 +140,7 @@ const BRIEFING_REST = `## The rest of the surface
   Don't re-type it: name the agent, the one thing it changes, and what you're doing about it.
   A fan-out gets the verdict across agents, never each report in turn.
 - **PDF** — \`[the handbook](docs/handbook.pdf)\` opens it IN the app, full window.
-- **Browser** — Playwright MCP runs headless; the user watches it live inside its step.
+- **Browser** — a Playwright browser runs headless; the user watches it live inside its step. Whether this chat has one, and whose logins it holds, is said in a \`<dc-browser>\` note on a message.
 - **Highlighter** — \`==phrase==\` paints a marker stroke; \`==!broken==\` is the red pen,
   \`==+confirmed==\` the green one. Mark the few load-bearing phrases the eye lands on first —
   a handful per answer, never a whole sentence.
@@ -286,7 +288,7 @@ No \`dreamcontext window\` (a card, the Assistant): answer a plan request in pro
  *  citation. In the app's chat the receipt is its card (the `learned` view reads the record). */
 const BRIEFING_LEARN = `## His rules: \`dreamcontext learn\`
 
-He states a rule that outlives this job (always, never, from now on, or a correction of a habit you repeat), "remember" said or not: run \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\` in that turn. An instruction for the job at hand ("you do it", "use X here") is no rule: do it, never record it. Unsure: do not record. \`me\` only for how to work with him in general (every project on this Mac); a word about one product or project is \`project\`; \`member\` a member's own job. When it names a rule it already has, answer by id: \`--same <id>\`, \`--replaces <id>\` or \`--new\`. Never stricter than his words. Then paste its receipt card, the id from its LEARNED line; the card shows his words and his Undo:
+${LEARN_WHEN}: run \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\` in that turn. ${LEARN_CORE} \`me\` only for how to work with him in general (every project on this Mac); a word about one product or project is \`project\`; \`member\` a member's own job. When it refuses a near-twin, answer by id the same way (\`--new\` only for a different rule). Never stricter than his words. Then paste its receipt card, the id from its LEARNED line; the card shows his words and his Undo:
 
 \`\`\`dream-view
 {"type":"learned","id":"k7m2q6xw4b"}
@@ -300,7 +302,7 @@ Never write his rule into Claude's or Codex's own memory files.`;
  *  a `safetyCheck` no rule or Bypass skips). A script written to a file and run asks nothing. */
 const BRIEFING_SHELL = `## Scripts
 
-A script over a line or two goes into a file (Write tool), then Bash runs it; never a heredoc or \`python3 -c\`: text Claude Code cannot parse asks the user even in Bypass.`;
+A script or any text over a line or two (a brief, a note) goes into a file with the Write tool, then Bash runs it if it is a script; never a heredoc (\`cat > f <<EOF\`), \`python3 -c\` or a one-liner built on \`mapfile\`, \`$(cat …)\` or \`\${arr[@]}\`: text Claude Code cannot parse asks the user even in Bypass, and auto mode's review can refuse it.`;
 
 /** A dictated message the agent cannot read (task sesli-giris-bozuk…, owner 2026-10-24): retry
  *  the SAME audio once, then ask. The block is server-written from a bound take (agent-chat.ts). */
@@ -402,7 +404,7 @@ When you do ask: the user reaches your AskUserQuestion card from a notification,
 
 ## Rules, tools, scripts
 
-- He states a rule that outlives this job (always, never, from now on, a correction of a repeated habit): \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\` (\`--same <id>\` or \`--replaces <id>\` for one it has), never stricter than his words, then paste its \`{"type":"learned","id":"k7m2q6xw4b"}\` receipt (the id from its LEARNED line). An instruction for the job at hand is no rule; unsure: do not record. \`me\` only for how to work with him in general. Never write his rules into Claude's or Codex's own memory files.
+- ${LEARN_WHEN}: \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\`, never stricter than his words, then paste its \`{"type":"learned","id":"k7m2q6xw4b"}\` receipt. ${LEARN_CORE_SHORT} \`me\` only for how to work with him in general. Never write his rules into Claude's or Codex's own memory files.
 - Schedules go to \`dreamcontext automations\`, lasting work to \`dreamcontext tasks\`, facts to the brain. \`dreamcontext window\` drives this chat surface only on the user's word.
 ${BRIEFING_SHELL.replace('## Scripts\n\n', '- ')}
 - A \`<voice-take ref=…>\` message that reads as nonsense: \`dreamcontext voice retry <ref>\` once, act only on sensible text, quoting it in one line before anything irreversible. A \`[Picture N: <path>]\` line: open each path, answer each picture by its number.

@@ -33,6 +33,7 @@ import {
 } from '../../lib/auto-sleep.js';
 import { runAutoSleep, cancelAutoSleep } from '../../lib/auto-sleep-runner.js';
 import { dreamcontextVersion } from '../../lib/manifest.js';
+import { isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
 import { acquireFileLock, releaseFileLock } from '../../lib/file-lock.js';
 import { withSleepStateLock } from '../../lib/sleep-state-lock.js';
 import { runBrainSync } from '../../lib/git-sync/sync-engine.js';
@@ -676,7 +677,9 @@ export async function runPostSleepBrainSync(root: string): Promise<void> {
   try {
     const cfg = readSetupConfig(dirname(root));
     if (!cfg?.brainRepo?.autoSync) return;
-    const result = await runBrainSync({ cwd: root, mode: 'auto' });
+    // The background child: nobody is there to run /dream-sync, so a note a teammate also changed
+    // is merged here and one that cannot be is backed out, never left open (owner, 2026-11-25).
+    const result = await runBrainSync({ cwd: root, mode: 'auto', headless: true, autoResolve: true });
     renderBrainSyncResult(result);
     if (result.action === 'awaiting-agent' || result.action === 'already-awaiting-agent') {
       warn('Brain sync paused on a team merge — run /dream-sync to reconcile (it will resume or continue as needed).');
@@ -806,6 +809,15 @@ export function registerSleepCommand(program: Command): void {
     .option('--json', 'Emit as JSON (suppresses the human-readable lines below)')
     .action(async (opts: { deep?: boolean; force?: boolean; json?: boolean }) => {
       const root = ensureContextRoot();
+      // Sleep is the Super's (or the owner's) job: a child the Super delegated is refused, kindly.
+      if (isDelegatedSuperChild(root, [process.env.DREAMCONTEXT_TAB_SESSION, process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID])) {
+        error(
+          'This session is a Super Agent child: sleep is not its job.',
+          'The Super Agent (or the owner) consolidates the brain. Do the brief you were given and report in your last reply; do not run `sleep start`.',
+        );
+        process.exitCode = 1;
+        return;
+      }
       // --json mirrors the `automations tick --json` convention elsewhere in
       // this CLI: suppress the human-readable success/info/warn lines below and
       // emit exactly one JSON object at the end, so a script parsing stdout

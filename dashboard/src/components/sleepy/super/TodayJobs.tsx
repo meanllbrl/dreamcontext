@@ -1,0 +1,262 @@
+import { useEffect, useReducer, useState } from 'react';
+import { useI18n } from '../../../context/I18nContext';
+import type { ChatSession } from '../chatSession';
+import { jobProgress, type JobProgress } from './jobSteps';
+import { pollMs } from '../../../lib/windowActivity';
+import type { AgentFace } from '../../../../../src/lib/agents/figure.js';
+import { AgentAvatar } from '../../agents/AgentAvatar';
+import type { TerminalRowItem } from './TerminalsRow';
+
+/**
+ * Today's running jobs (Yön 2, round 4 frames `yon2-main`, `yon2-agenda`, `yon2-dogus-*`): one
+ * flat row per job, never a card. The life is in the motion, not in a box: a blue ring filling
+ * as the job's own to-do list does (spinning when it has none), a breathing dot in it, and the
+ * step in hand shimmering in grey under the name. A press opens its steps under the row (done
+ * struck, running spinning, next empty: the Claude Code to-do list); "Aç" (or a double press)
+ * opens the job's own live chat in the right panel. A job born in the last moments wears a
+ * fading blue trace and reads "Başlıyor…" until its first step.
+ */
+export interface TodayJob {
+  sid: string;
+  title: string;
+  startedAt: number;
+  /** Its live chat in this window, when it has one (its steps and ring are read from it). */
+  session?: ChatSession;
+  /** The record's one-line brief: the line before the job has said anything. */
+  brief?: string;
+  /** It waits on the owner (a question, a permission): the row says so instead of a step. */
+  asking?: boolean;
+  /** The task it works on: agents on one task are one piece of work. */
+  task?: string;
+  /** An AI Team member's job (C9, frame c1): its photo is the mark and its name leads the line. */
+  member?: TodayMember;
+  /** A member job's latest line (it has no chat in this window). */
+  lastLine?: string;
+  /** A member job asking the Super (not him): the line says so, in gray. */
+  asksSuper?: boolean;
+}
+
+/** Who an AI Team row belongs to, as the roster draws them. */
+export interface TodayMember { slug: string; name: string; hasPhoto: boolean; face?: AgentFace | null }
+
+/** A member's photo with its state dot: green ring running, pink dot asking him, gray dot finished. */
+export function MemberMark({ member, state }: { member: TodayMember; state: 'running' | 'asking' | 'done' }) {
+  return (
+    <span className="today-member-mark" data-state={state} data-testid="today-member-mark">
+      <AgentAvatar of="agent" slug={member.slug} title={member.name} hasPhoto={member.hasPhoto} face={member.face} size={20} />
+      {state !== 'running' && <span className="today-member-dot" aria-hidden />}
+    </span>
+  );
+}
+
+/** "Step 3 of 5" and a thin green bar: shown when the job keeps a to-do list. */
+function StepBar({ step, progress }: { step: { n: number; of: number }; progress: number | null }) {
+  const { t } = useI18n();
+  return (
+    <span className="today-stepbar" data-testid="today-stepbar">
+      <span className="today-stepbar-track" aria-hidden><span className="today-stepbar-fill" style={{ width: `${Math.round((progress ?? 0) * 100)}%` }} /></span>
+      <span className="today-stepbar-n">{t('super.today.stepOf').replace('{n}', String(step.n)).replace('{m}', String(step.of))}</span>
+    </span>
+  );
+}
+
+/** A member's job that ended today (Done today): its photo with a gray dot, its brief, "<name> · finished". */
+export function MemberDoneRow({ member, brief, failed, onOpen }: { member: TodayMember; brief: string; failed?: boolean; onOpen?: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="today-job" data-testid="today-member-done" data-member={member.slug}>
+      <button type="button" className="today-job-btn" onClick={onOpen} disabled={!onOpen}>
+        <span className="today-mark"><MemberMark member={member} state="done" /></span>
+        <span className="today-name">{brief}</span>
+        <span className="today-time" />
+        <span className="today-line">{member.name} · {t(failed ? 'super.today.failed' : 'super.today.finished')}</span>
+      </button>
+    </div>
+  );
+}
+
+/** Born this recently, a row wears its trace. */
+export const BORN_MS = 6000;
+
+/** Re-render on the session's changes (one subscription per row). */
+function useSessionModel(session: ChatSession | undefined): JobProgress | null {
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => (session ? session.subscribe(bump) : undefined), [session]);
+  return session ? jobProgress(session.getModel().items) : null;
+}
+
+/** The ring: filled by `progress` (0..1), or a spinning arc when it is unknown. 16 px. */
+export function JobRing({ progress, born }: { progress: number | null; born?: boolean }) {
+  const r = 6.25;
+  const c = 2 * Math.PI * r;
+  const p = progress === null ? 0.28 : Math.max(0.06, Math.min(1, progress));
+  return (
+    <svg className="today-ring" data-spin={progress === null || born ? 'true' : undefined} data-born={born ? 'true' : undefined} width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+      <circle className="today-ring-track" cx="8" cy="8" r={r} fill="none" strokeWidth="1.75" />
+      {!born && <circle className="today-ring-fill" cx="8" cy="8" r={r} fill="none" strokeWidth="1.75" strokeLinecap="round" strokeDasharray={`${p * c} ${c}`} transform="rotate(-90 8 8)" />}
+      <circle className="today-ring-dot" cx="8" cy="8" r="2.25" />
+    </svg>
+  );
+}
+
+function elapsed(ms: number, t: (k: string) => string): string {
+  const m = Math.floor(ms / 60_000);
+  if (m < 1) return t('super.today.lessThanMinute');
+  if (m < 60) return t('super.today.minutes').replace('{n}', String(m));
+  return t('super.today.hours').replace('{n}', String(Math.floor(m / 60)));
+}
+
+function JobRow({ job, title, now, open, onToggle, onOpen, canOpen }: {
+  job: TodayJob; title?: string; now: number; open: boolean; onToggle: () => void; onOpen?: () => void; canOpen: boolean;
+}) {
+  const { t } = useI18n();
+  const prog = useSessionModel(job.session);
+  const born = now - job.startedAt < BORN_MS && !prog?.now && !job.member;
+  const said = job.asking ? t('super.today.asking') : job.asksSuper ? t('super.today.asksSuper') : born ? t('super.today.starting') : prog?.now || job.lastLine || job.brief || t('super.steps.working');
+  const line = job.member ? `${job.member.name} · ${said}` : said;
+  const steps = prog?.steps ?? [];
+  const name = title ?? job.title;
+  const mark = job.member
+    ? <MemberMark member={job.member} state={job.asking ? 'asking' : 'running'} />
+    : job.asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={prog?.progress ?? null} born={born} />;
+  // A press opens the agent's live chat in the panel (owner 25 Nov); with no chat in this window
+  // it opens the steps instead. The steps have their own small toggle.
+  const press = canOpen && onOpen ? onOpen : steps.length ? onToggle : undefined;
+  return (
+    <div className="today-job" data-testid="today-job" data-sid={job.sid} data-member={job.member?.slug} data-open={open ? 'true' : undefined} data-born={born ? 'true' : undefined} data-asking={job.asking ? 'true' : undefined}>
+      <button type="button" className="today-job-btn" onClick={press}>
+        <span className="today-mark">{mark}</span>
+        <span className="today-name">{name}</span>
+        <span className="today-time">{born ? t('super.today.now') : elapsed(now - job.startedAt, t)}</span>
+        <span className="today-line" data-live={job.asking || job.asksSuper ? undefined : 'true'} data-quiet={job.asksSuper ? 'true' : undefined}>{line}</span>
+        {prog?.step && !job.asking && <StepBar step={prog.step} progress={prog.progress} />}
+      </button>
+      {steps.length > 0 && (
+        <button type="button" className="today-open" data-testid="today-job-steps-toggle" aria-expanded={open} title={t('super.today.stepsTitle')} onClick={onToggle}>
+          {t('super.today.steps')}
+        </button>
+      )}
+      {open && steps.length > 0 && (
+        <ol className="today-steps" data-testid="today-job-steps">
+          {steps.map((s, i) => (
+            <li key={i} className="today-step" data-state={s.state}>
+              <span className="today-step-mark" aria-hidden />
+              <span className="today-step-text" data-live={s.state === 'now' ? 'true' : undefined}>{s.text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+/** One of several agents under a line: its name, live state and time, one indented row. */
+function AgentSubRow({ job, now, onOpen, canOpen }: { job: TodayJob; now: number; onOpen: () => void; canOpen: boolean }) {
+  const { t } = useI18n();
+  const prog = useSessionModel(job.session);
+  const born = now - job.startedAt < BORN_MS && !prog?.now;
+  const line = job.asking ? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.lastLine || job.brief || t('super.steps.working');
+  return (
+    <button type="button" className="today-agent" data-testid="today-agent" data-sid={job.sid} data-asking={job.asking ? 'true' : undefined} onClick={canOpen ? onOpen : undefined}>
+      <span className="today-mark">{job.asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={prog?.progress ?? null} born={born} />}</span>
+      <span className="today-agent-name" title={job.title}>{job.title}</span>
+      <span className="today-agent-line" data-live={job.asking ? undefined : 'true'}>{line}</span>
+      <span className="today-time">{born ? t('super.today.now') : elapsed(now - job.startedAt, t)}</span>
+    </button>
+  );
+}
+
+/**
+ * One piece of work that an agenda line names (Today, option A): the line's words are the title,
+ * its live agents are under it. One agent: its live state is the grey line under the title and a
+ * press opens its chat. Two or more: "2 agents" and each agent on its own indented row.
+ */
+export function WorkRow({ title, jobs, canOpen, onOpen }: {
+  title: string; jobs: readonly TodayJob[]; canOpen: (sid: string) => boolean; onOpen: (sid: string) => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const now = useNow(jobs);
+  if (jobs.length === 0) return null;
+  if (jobs.length === 1) {
+    const j = jobs[0];
+    return <JobRow job={j} title={title} now={now} open={open} onToggle={() => setOpen((o) => !o)} canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} />;
+  }
+  const started = Math.min(...jobs.map((j) => j.startedAt));
+  const asking = jobs.some((j) => j.asking);
+  return (
+    <div className="today-job today-work" data-testid="today-work" data-asking={asking ? 'true' : undefined}>
+      <div className="today-job-btn today-work-head">
+        <span className="today-mark">{asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={null} />}</span>
+        <span className="today-name" title={title}>{title}</span>
+        <span className="today-time">{elapsed(now - started, t)}</span>
+        <span className="today-line">{t('super.today.agents').replace('{n}', String(jobs.length))}</span>
+      </div>
+      {[...jobs].sort((a, b) => b.startedAt - a.startedAt).map((j) => (
+        <AgentSubRow key={j.sid} job={j} now={now} canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} />
+      ))}
+    </div>
+  );
+}
+
+/** The minute clock, and a quicker one while a row is newborn (its trace fades on time). */
+function useNow(jobs: readonly TodayJob[]): number {
+  const [now, setNow] = useState(() => Date.now());
+  const young = jobs.some((j) => Date.now() - j.startedAt < BORN_MS);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const id = window.setInterval(tick, pollMs(young ? 1000 : 30_000));
+    return () => window.clearInterval(id);
+  }, [young]);
+  return Math.max(now, Date.now());
+}
+
+/** The Working rows of jobs no agenda line names, newest first (a new job is born at the top). */
+export function TodayJobs({ jobs, canOpen, onOpen }: {
+  jobs: readonly TodayJob[];
+  canOpen: (sid: string) => boolean;
+  onOpen: (sid: string) => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const now = useNow(jobs);
+  const sorted = [...jobs].sort((a, b) => b.startedAt - a.startedAt);
+  return (
+    <>
+      {sorted.map((j) => (
+        <JobRow key={j.sid} job={j} now={now} open={open === j.sid}
+          onToggle={() => setOpen((o) => (o === j.sid ? null : j.sid))}
+          canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} />
+      ))}
+    </>
+  );
+}
+
+/** A terminal waiting on the owner's answer belongs to "Waiting on you", the rest to "Working". */
+export const terminalAsks = (term: TerminalRowItem) => term.status === 'asking';
+
+/**
+ * The tabs a hand-over cannot adopt (terminals) on the page: on the stage they were the dock's
+ * pills; here they are Working rows, so one waiting on the owner stays in sight and one click
+ * takes him back to it (end review r1).
+ */
+export function TodayTerminals({ terminals, onOpen }: { terminals: readonly TerminalRowItem[]; onOpen: (sid: string) => void }) {
+  const { t } = useI18n();
+  return (
+    <>
+      {terminals.map((term) => {
+        const asking = term.status === 'asking';
+        const working = term.status === 'working';
+        return (
+          <div key={term.id} className="today-job" data-testid="today-terminal" data-asking={asking ? 'true' : undefined}>
+            <button type="button" className="today-job-btn" title={t('super.terminals.open')} onClick={() => onOpen(term.id)}>
+              <span className="today-mark today-term-glyph" aria-hidden>{term.kind === 'shell' ? '>_' : '◇'}</span>
+              <span className="today-name" title={term.title}>{term.title}</span>
+              <span className="today-time" />
+              <span className="today-line">{asking ? t('super.today.asking') : working ? t('super.steps.working') : t('super.terminals.label')}</span>
+            </button>
+          </div>
+        );
+      })}
+    </>
+  );
+}

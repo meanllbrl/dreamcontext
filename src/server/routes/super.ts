@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { scheduleVerb } from '../super-schedule.js';
 import { appendOpenLog } from '../../lib/window-open-log.js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
@@ -12,7 +12,7 @@ import {
 import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
 import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receipts.js';
 import { JOB_RISKS, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
-import { childPolicy, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
+import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
 import { setCutChildResumer } from '../../lib/super/inbox.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
@@ -21,10 +21,10 @@ import { crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
 import {
   CONTAINER_KINDS, CONTAINER_SHAPES, imagesInPreviews, presentCards, groupPresentCards, CONTAINER_SIZES, MAX_ASK_OPTION, MAX_ASK_OPTIONS, MAX_BRIEF, MAX_CONTAINERS, MAX_FLOAT, MAX_OWNER_TEXT,
   MAX_LIVE_CHILDREN, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_PRESENT, MAX_READ_BYTES, SUPER_FRAME_CUE,
-  MAX_TITLE, MIN_GROUP_CARDS, MSG_REF_RE, SUPER_SLUG_RE, OWED_ID_RE, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, MAX_OPEN_REQUESTS, QUEUE_ID_RE, parseWorkOrigin, SESSION_ID_RE, SUPER_VERBS, TASK_SLUG_RE, TEAM_JOB_ID_RE, applyGroupOp, askLine, askSpecFromLegacy, askSummary, cleanAskOptions, cleanAskSpec, cleanGroupName,
+  MAX_TITLE, MIN_GROUP_CARDS, MSG_REF_RE, msgRef, SUPER_SLUG_RE, OWED_ID_RE, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, MAX_OPEN_REQUESTS, QUEUE_ID_RE, parseWorkOrigin, SESSION_ID_RE, SUPER_VERBS, TASK_SLUG_RE, TEAM_JOB_ID_RE, applyGroupOp, askLine, askSpecFromLegacy, askSummary, cleanAskOptions, cleanAskSpec, cleanGroupName,
   AGENDA_REF, MAX_PAD, PAD_ID_RE, PAD_SECTIONS, PAD_STATUSES, cleanPadText, nextPadId, atLeastSize, defaultShape, defaultSizeFor, dissolveGroups, floatCount, isMediaKind, isPageKind, leaveGroups, minSizeFor, viewWithout,
   MAX_ASK_PICTURES, MAX_ASK_READS, MAX_FILMSTRIP, PRESENT_LAYOUTS, isReadKind, applyOwnerViewFields, layoutFits, layoutRule, readOwnerViewFields, sameCardSet, type PresentLayout,
-  PRESENT_ITEM_ID_RE, QUEUE_STEP_OPS, notePresentLayout, ownerQueueStep, withdrawPresent, type QueueStepOp,
+  PRESENT_ITEM_ID_RE, QUEUE_STEP_OPS, notePresentLayout, ownerQueueStep, passOwnerShown, withdrawPresent, type QueueStepOp,
   type AskShow, type ContainerKind, type ContainerShape, type PreviewImage, type ContainerSize, type PadSection, type PadStatus, type PadRef, type SuperAskSpec, type SuperChild, type SuperPadItem, type SuperPoolItem, type SuperQueueItem, type SuperId, type SuperState, type SuperWorkOrigin, type SuperStateView, type SuperTeamJob, type SuperVerb, type TeamJobConclusion,
 } from '../../lib/super/types.js';
 import { armTeamJobWatches, askOwnerToApprove, cancelTeamJob, chainPreamble, chainTurns, closeSettledApprovals, memberRoot, newTeamJobId, waitingFollowUps, noteTeamJobEnd, noteTeamJobPosts, recordTeamFollowUp, recordTeamJob, setTeamFollowUpNote, setTeamJobWatcher, setTeamLiveSource, settleTeamJob, teamJobAnswer, teamJobEnding, teamJobOwed, teamJobStatus, teamJobTrailing, teamJobUnsaid, teamPostsDue, teamProgressRead, type RequestChildFact, type LiveSayJob, type TeamFollowUpNote } from '../../lib/super/team.js';
@@ -49,10 +49,12 @@ import { checkApproval, registerProject } from '../../lib/automations/registry.j
 import { laneIntentAt, raiseLaneIntentToFull, writeLaneIntent } from '../../lib/lane-intent.js';
 import { boardFactLine, opsBlock, readOpsCard } from '../../lib/ops-card.js';
 import { cardKey, REPEATED_NOTE, shellAteField, shellAteMessage } from '../../lib/super/ask-card.js';
+import { LaterError, laterKeyOf, laterKeys, setLater } from '../../lib/super/later.js';
 import { startChildHeadless } from '../headless-child.js';
+import { HEADLESS_START_MS } from '../headless-super.js';
 import {
   agendaMissing, backgroundBusy, containerIdFor, ensureAgendaCard, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
-  superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
+  ownerHead, superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
 } from '../../lib/super/inbox.js';
 import { ownerQuestionReach, settleOwnerReach } from '../../lib/super/owner-question.js';
 import { memberAskReach, pinnedMemberCard, planQuestion, superAnsweredFirst } from '../../lib/super/inbox.js';
@@ -115,7 +117,8 @@ import { DEFAULT_WHITEBOARD, ensureDefaultWhiteboard, listWhiteboards, resolveWh
 import { noteDismissed } from '../../lib/super/proactive.js';
 import { RECORD_FULL_MESSAGE, cardCounts, cardOutcome, makeRoom, noCardWarnings, roomPossible } from '../../lib/super/room.js';
 import { childIsLive, isLiveChatCard } from '../../lib/super/live.js';
-import { activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds } from '../../lib/assistant/chat-registry.js';
+import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds } from '../../lib/assistant/chat-registry.js';
+import { superAllowRefusal } from '../../lib/shell-wipe-guard.js';
 import { permissionResponse, questionResponse, superAnswerPicks, type OpenRequest, type RequestResponse } from '../../lib/super/request-answer.js';
 import { noteSuperSend } from '../../lib/super/owner-wait.js';
 import { wrapUntrusted } from '../../lib/assistant/autonomy.js';
@@ -172,18 +175,44 @@ let delegateAnswerMs = 30_000;
  * How long past that the window may still open the child, and the server still records it when
  * it does (field 2026-11-15: a hidden window on a loaded Mac in Low Power Mode answered too late
  * three times in a row; each start was thrown away and its worktree removed, so the Super
- * delegated the same job again and again). The window refuses the frame after this.
+ * delegated the same job again and again). The window refuses the frame after this. When it
+ * ends with no child, the server starts the child itself, without a window (field 2026-11-25:
+ * load 71 on 8 cores, swap full, seven starts waited five minutes each and fell to the pool);
+ * so it is two minutes, not five: past it the window is too busy to be worth waiting for.
  */
-let delegateLateMs = 5 * 60_000;
+const DELEGATE_LATE_MS = 2 * 60_000;
+let delegateLateMs = DELEGATE_LATE_MS;
 /** `super open <kind> <ref…>` takes at most this many refs at once. */
 const MAX_OPEN_REFS = 12;
 /** How long past the frame's `deadline` the server still waits for the window's answer. */
 let delegateGraceMs = 5_000;
+/**
+ * How long past the end of the late wait's deadline the server still looks for the child before
+ * it starts one itself. The window may accept the frame in its last second and spawn the child a
+ * while later on a loaded Mac (end review r1): that child must be seen first, never twinned.
+ */
+const DELEGATE_LOOKUP_MARGIN_MS = 20_000;
+let delegateMarginMs = DELEGATE_LOOKUP_MARGIN_MS;
+/**
+ * How long a window's answer naming its child waits for that child to be really running (it
+ * registered with the live-chat registry) before `delegate` says `started: true` (field
+ * 2026-11-25: the Super told the owner "started" for seven starts that never opened). Past it
+ * the answer says `started: 'unverified'`, never "started". 0 = no check (the test suite's
+ * default, `DREAMCONTEXT_DELEGATE_LIVE_MS=0`, since its fake windows spawn nothing).
+ */
+let delegateLiveOverride: number | null = null;
+function delegateLiveMs(): number {
+  if (delegateLiveOverride !== null) return delegateLiveOverride;
+  const v = Number(process.env.DREAMCONTEXT_DELEGATE_LIVE_MS);
+  return Number.isInteger(v) && v >= 0 ? v : 8_000;
+}
 /** Test seam: the delegate waits (null = the shipped values). */
-export function _setDelegateWaitsForTests(w: { answerMs: number; graceMs: number; lateMs: number } | null): void {
+export function _setDelegateWaitsForTests(w: { answerMs: number; graceMs: number; lateMs: number; liveMs?: number; marginMs?: number } | null): void {
   delegateAnswerMs = w?.answerMs ?? 30_000;
   delegateGraceMs = w?.graceMs ?? 5_000;
-  delegateLateMs = w?.lateMs ?? 5 * 60_000;
+  delegateLateMs = w?.lateMs ?? DELEGATE_LATE_MS;
+  delegateLiveOverride = w?.liveMs ?? null;
+  delegateMarginMs = w ? w.marginMs ?? 0 : DELEGATE_LOOKUP_MARGIN_MS;
 }
 
 /** A start the window has not answered yet but may still open (`delegate_pending`). */
@@ -807,7 +836,7 @@ function mcpRows(root: string): { mcpServers: string[]; mcpConnectors?: Array<{ 
     mcpServers: names,
     ...(rows.length ? {
       mcpConnectors: rows,
-      mcpConnectorsDo: 'claude.ai connectors of the owner\'s Claude account: give one by its short name (`--mcp notion`); Claude children only (a Codex or Antigravity child cannot have them), and only on an account that has it (`accounts`, when not every account does)',
+      mcpConnectorsDo: 'claude.ai connectors of the owner\'s Claude account: a Claude child has them already; name one a job depends on by its short name (`--mcp notion`); Claude children only (a Codex or Antigravity child cannot have them), and only on an account that has it (`accounts`, when not every account does)',
     } : {}),
     ...(signIn.length ? { mcpSignIn: signIn, mcpSignInDo: 'only the owner can sign these in: tell him once (Settings → MCP → Connect, or claude.ai for a connector), and hold the job until he has' } : {}),
   };
@@ -1045,6 +1074,7 @@ async function keepInPool(root: string, job: Job, extra: { held?: boolean; note?
       ...(job.mcp ? { mcp: job.mcp } : {}),
       ...(job.tool ? { tool: job.tool } : {}),
       ...(job.laneIntent ? { laneIntent: job.laneIntent } : {}),
+      ...(job.sleep ? { sleep: true as const } : {}),
       ...(extra.held ? { held: true } : {}),
       ...(extra.outward ? { outward: extra.outward } : {}),
       ...(extra.workOrigin ? { workOrigin: extra.workOrigin } : {}),
@@ -1137,8 +1167,30 @@ function riskArg(b: Record<string, unknown>): { risk?: JobRisk } | { error: stri
   return typeof b.risk === 'string' && (JOB_RISKS as readonly string[]).includes(b.risk) ? { risk: b.risk as JobRisk } : { error: `--risk is one of ${JOB_RISKS.join(' | ')}` };
 }
 /** C10: his words a job's settings may rest on (S1: only what the server recorded). */
-function jobWords(ctx: JobContext | undefined, extra?: { words: string } | null): string[] {
-  return [ctx?.origin?.words, ...(ctx?.policy?.grants ?? []).map((g) => g.words), extra?.words].filter((w): w is string => !!w);
+function jobWords(ctx: JobContext | undefined, extra?: { words: string } | null, quoted?: { words: string } | null): string[] {
+  return [ctx?.origin?.words, ...(ctx?.policy?.grants ?? []).map((g) => g.words), extra?.words, quoted?.words].filter((w): w is string => !!w);
+}
+const OWNER_WORDS_UNVERIFIED = 'those words are not in his message of this turn, nor in a message of his you still owe an answer, nor typed in this chat: copy them exactly from his message, or drop the effort';
+/**
+ * `--owner-words "<quote>"`: his words, repeated by the Super, as the grant for an effort or model
+ * the plan refuses. They count only when they are his: inside this turn's message, inside a message
+ * of his the Super still owes an answer, or typed in this Super's chat (the owner-words ledger).
+ * Never trusted as given. No flag: `{}`.
+ */
+function ownerWordsArg(c: SuperCaller, b: Record<string, unknown>): { grant?: { ref: string; words: string; at: number }; error?: string } {
+  if (b.ownerWords === undefined || b.ownerWords === null || b.ownerWords === '') return {};
+  if (typeof b.ownerWords !== 'string') return { error: '--owner-words is his exact words, as text' };
+  const quote = b.ownerWords.replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (quote.length < 8) return { error: '--owner-words is his exact words, as text' };
+  // Only a quote that itself asks for the effort (or names Fable) can be the grant; any other piece of his message proves nothing.
+  if (!asksForEffort(quote) && !FABLE_WORD_RE.test(quote.toLowerCase())) return { error: '--owner-words must be the part of his message that asks for the higher effort (or names Fable)' };
+  const sid = c.state.session;
+  const entry = sid ? superOwnerMsgEntry(sid) : null;
+  const debts = (c.state.owed ?? []).filter((d) => d.kind === 'msg').map((d) => d.gist ?? '');
+  const found = (entry && quoteWithin(quote, entry.full)) || debts.some((g) => quoteWithin(quote, g))
+    || quoteTypedHere(quote, { keys: [c.who.sessionId, sid].filter((k): k is string => !!k) });
+  if (!found) return { error: 'owner_words_unverified' };
+  return { grant: { ref: msgRef(quote), words: quote, at: Date.now() } };
 }
 /** C10: his message of this turn (or the `--origin` one) as a possible grant. */
 function turnGrant(c: SuperCaller, ref: string | undefined): { ref: string; words: string; at: number } | null {
@@ -1171,13 +1223,18 @@ export function resolveJobContext(c: Pick<SuperCaller, 'state'>, ref: string | u
   const msgs = (c.state.owed ?? []).filter((d) => d.kind === 'msg');
   const debt = msgs.find((d) => d.ref === ref || (d.parts ?? []).includes(ref));
   let at: number | undefined; let words = ''; let own: string[] = [];
-  if (entry && (entry.ref === ref || entry.parts.includes(ref))) { at = entry.at; words = entry.words; own = entry.pictures; }
+  if (entry && (entry.ref === ref || entry.parts.includes(ref))) {
+    at = entry.at; words = entry.words; own = entry.pictures;
+    // The gist stops at 300 chars; an ask for depth or Fable that comes later in his message still counts.
+    const asked = entry.full.length > words.length ? askedWords(entry.full) : '';
+    if (asked && !quoteWithin(asked, words)) words = `${words} … ${asked}`;
+  }
   else if (debt) { at = debt.at; words = debt.gist; own = debt.pictures ?? []; }
   if (at === undefined) return undefined;
   const from = at - PICTURE_WINDOW_MS;
   const before = msgs.filter((d) => d !== debt && d.at >= from && d.at < at!).sort((x, y) => x.at - y.at).flatMap((d) => d.pictures ?? []);
   const pictures = [...new Set([...own, ...before])].slice(0, 8);
-  return { origin: { ref, at, words: words.slice(0, 300) }, pictures };
+  return { origin: { ref, at, words: words.slice(0, 480) }, pictures };
 }
 
 /** D8: copy his pictures into `tmp/super-prompts/<name>/ref/` (S3 checked again; never through a link). */
@@ -1303,6 +1360,9 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
   if (toolWhy) { refuse(res, 409, 'tool_too_wide', toolWhy); return; }
   /** The delegate's own job reference (its crew ticket names it). */
   const sid0 = newQueueId();
+  /** The child's conversation id, named by the server: the window opens the child under it, so a
+   *  child whose answer was lost is found exactly (`landLate`), never by its prompt. */
+  const childId = randomUUID();
   noteDelegating(dKey, 1);
   // Started in the owner's own turn (not an event turn), or named his message (`--origin`): he
   // waits on its result (`awaited`).
@@ -1343,7 +1403,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     firstPrompt = `${wt ? `${worktreePreamble(wt, outward)}\n\n` : ''}${outward ? `${outwardLine(outward)}\n\n` : ruleGone ? `${RULE_GONE_LINE}\n\n` : ''}${refs ? referenceLines(refs) : ''}${DEV_SERVER_LINE}\n\n${childFacts(root, wt?.path, job.laneIntent)}${job.prompt}`;
     const r = await sendSuperCommand(c.token, 'delegate', {
       prompt: firstPrompt,
-      mode: job.mode, model: job.model ?? '', effort: job.effort ?? '', brief: job.brief, title: job.title, deadline,
+      mode: job.mode, model: job.model ?? '', effort: job.effort ?? '', brief: job.brief, title: job.title, deadline, childId,
       // The child runs LEAN (D14): only these of the user's MCP servers ([] = none).
       mcp: job.mcp ?? [],
       ...(job.tool ? { tool: job.tool } : {}),
@@ -1354,14 +1414,16 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       // The first read (C15a): its one-time ticket in the same field; the window binds it to the
       // child, whose spawn the server then decides (auto, no MCP). `firstRead` only labels it.
       ...(extra.firstRead && c.superId === 'main' ? { crewTicket: mintFirstReadTicket(root, Date.now(), deadline - Date.now() + delegateGraceMs), firstRead: true } : {}),
-    }, { timeoutMs: delegateAnswerMs + delegateGraceMs, ...(lateMs > 0 ? { late: { lateMs: lateMs + delegateGraceMs, onLate: (lr) => { void landLate(lr); } } } : {}) });
+    }, { timeoutMs: delegateAnswerMs + delegateGraceMs, ...(lateMs > 0 ? { late: { lateMs: lateMs + delegateGraceMs + delegateMarginMs, onLate: (lr) => { void landLate(lr); } } } : {}) });
     const sid = sessionIdOf(r);
     appendOpenLog('delegate_answer', { superId: c.superId, ms: Date.now() - sentAt, ok: r.ok, ...(r.ok ? { child: sid ?? null, ...windowTiming(r.result) } : { error: r.error, sent: r.sent }) });
     if (!r.ok && r.error === 'no_window' && r.sent === true && lateMs > 0) {
       // Written and not answered in time: the window is slow, not gone. The start is kept (its
       // worktree too) and recorded by itself when the window opens it (`landLate`); the agent is
       // told so in plain words, never asked to delegate it again.
-      pending = { prompt: job.prompt, ...(fromRow ? { fromRow: fromRow.id } : {}), since: sentAt, until: deadline + delegateGraceMs, ...(job.migration?.length ? { migration: job.migration } : {}) };
+      // Until the late wait ends (deadline + 2 graces + the margin): no gap in which the same job
+      // could be delegated again while this one may still open.
+      pending = { prompt: job.prompt, ...(fromRow ? { fromRow: fromRow.id } : {}), since: sentAt, until: deadline + 2 * delegateGraceMs + delegateMarginMs, ...(job.migration?.length ? { migration: job.migration } : {}) };
       if (job.migration?.length) noteMigrationStarting(root, pending.until);
       startingJobs.set(dKey, [...(startingJobs.get(dKey) ?? []), pending]);
       // From here the start counts against the cap as a pending start (startingCount), and no
@@ -1378,9 +1440,15 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       }
       // What happens if it never opens, said truly: only a job the pool can keep waits there.
       const poolable = !!fromRow || Buffer.byteLength(job.prompt, 'utf-8') <= MAX_POOL_PROMPT;
+      // Field 2026-11-25: "the start is NOT lost" read as "started", and the Super told the owner
+      // so for seven starts that never opened. The answer now says first that it did NOT start.
+      const headlessable = !job.tool && !extra.firstRead;
+      const fallback = headlessable
+        ? `If the window has not opened it by ${clock(pending.until)}, the server starts it itself without a window (its card appears when the window shows) and \`super state\` lists it; only if that start fails too ${poolable ? 'it waits in the pool with the reason (a full pool keeps nothing: then delegate it again)' : 'delegate it again (a prompt over 16 KB is not kept in the pool)'}.`
+        : poolable ? `If it has not opened by ${clock(pending.until)}, it waits in the pool with the reason (a full pool keeps nothing: then delegate it again).` : `If it has not opened by ${clock(pending.until)}, delegate it again (a prompt over 16 KB is not kept in the pool).`;
       ok(res, {
-        pending: true, until: pending.until, ...(wt ? { worktree: wt.path, branch: wt.branch } : {}), ...(fromRow ? { from: fromRow.id } : {}),
-        do: `The Mac is slow to open the chat (the window did not answer in ${Math.round((delegateAnswerMs + delegateGraceMs) / 1000)} s). The start is NOT lost: when the window opens it, by ${clock(pending.until)}, it is recorded by itself and shows in \`dreamcontext super state\`. Do not delegate this job again before then. ${poolable ? 'If it has not opened by then, it waits in the pool with the reason (a full pool keeps nothing: then delegate it again).' : 'If it has not opened by then, delegate it again (a prompt over 16 KB is not kept in the pool).'}`,
+        started: false, pending: true, until: pending.until, ...(wt ? { worktree: wt.path, branch: wt.branch } : {}), ...(fromRow ? { from: fromRow.id } : {}),
+        do: `NOT STARTED YET: the Mac is slow to open the chat (the window did not answer in ${Math.round((delegateAnswerMs + delegateGraceMs) / 1000)} s). Never tell the owner it started: say it is waiting to open. When the window opens it, it is recorded by itself and shows in \`dreamcontext super state\`. Do not delegate this job again before ${clock(pending.until)}. ${fallback}`,
       });
       return;
     }
@@ -1389,9 +1457,9 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // child keeps the work until a window is there.
     // Only a window that is really gone: one reconnecting opens the tab itself (AC14).
     if (!r.ok && r.error === 'no_window' && r.sent === false && !succeeds && windowGone(c.token)) {
-      const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+      const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), ...(extra.firstRead ? { firstRead: true } : {}) });
       appendOpenLog('delegate_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
-      if (h.ok && SESSION_ID_RE.test(h.sessionId)) { ok(res, { ...(await recordStart(h.sessionId)), headless: true }); return; }
+      if (h.ok && SESSION_ID_RE.test(h.sessionId)) { const rec = await recordStart(h.sessionId); ok(res, { ...rec, ...(rec.started === false ? {} : { started: true }), headless: true }); return; }
     }
     if (!r.ok || typeof sid !== 'string' || !SESSION_ID_RE.test(sid)) {
       // Unconfirmed: the window timed out (it may still have opened the child) or answered
@@ -1429,7 +1497,9 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         : 'the window could not open the child chat');
       return;
     }
-    ok(res, await recordStart(sid));
+    // The window named its child: "started" only once that child is really running.
+    const recorded = await recordStart(sid);
+    ok(res, recorded.started === false ? recorded : { ...recorded, ...(await liveCheck(sid)) });
   } catch (err) {
     // A throw before any child was told about the worktree (the send, a store write) leaves it
     // no owner: a fresh one goes back with its branch, like a refusal.
@@ -1462,6 +1532,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         ...(job.tool ? { tool: job.tool } : {}),
         ...(wt ? { worktree: wt.path, branch: wt.branch, repo: wt.repo } : {}),
         ...(job.task ? { task: job.task } : {}),
+        ...(job.sleep ? { sleep: true as const } : {}),
         ...(awaited ? { awaited: true as const } : {}),
         ...(awaited && origin ? { origin } : {}),
         ...(workOrigin ? { workOrigin } : {}),
@@ -1544,12 +1615,35 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       const lsid = sessionIdOf(lr);
       appendOpenLog('delegate_late', { superId: c.superId, ms: Date.now() - (p?.since ?? Date.now()), ok: lr.ok, ...(lr.ok ? { child: lsid ?? null, ...windowTiming(lr.result) } : { error: lr.error }) });
       if (lr.ok && lsid && SESSION_ID_RE.test(lsid)) { await recordStart(lsid); return; }
+      // The window was too slow (no answer by the end of the late wait, or it got the frame past
+      // its deadline and refused it): the server starts the child itself, without a window, and
+      // the window adopts its card when it opens (field 2026-11-25). A child the window DID open
+      // whose answer was lost runs under the id the server named (`childId`): recorded, never a twin.
+      let triedHeadless = false;
+      if (!lr.ok && (lr.error === 'late_timeout' || lr.error === 'expired')) {
+        if (findLiveChat(childId)) {
+          appendOpenLog('delegate_late_found', { superId: c.superId, child: childId, error: lr.error });
+          await recordStart(childId);
+          return;
+        }
+        // Not the first read: its ticket (auto, never bypass) rides only on the window's spawn.
+        if (!job.tool && !extra.firstRead) {
+          // Still "starting" while it comes up: it counts against the cap, and the same job
+          // delegated meanwhile is refused `starting`, never started twice.
+          if (p) p.until = Date.now() + HEADLESS_START_MS + delegateGraceMs;
+          if (p && job.migration?.length) noteMigrationStarting(root, p.until);
+          triedHeadless = true;
+          const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+          appendOpenLog('delegate_late_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
+          if (h.ok && SESSION_ID_RE.test(h.sessionId)) { await recordStart(h.sessionId); return; }
+        }
+      }
       // The window said no (its own error): no child exists. No answer at all, or one without a
       // session id: one may, so a worktree something wrote in is kept and the row stays marked.
       const sure = !lr.ok && lr.error !== 'late_timeout';
       const discarded = wt ? await discardFreshWorktree(wt).then(() => !existsSync(wt!.path)).catch(() => false) : false;
       const keptWt = wt && !discarded ? wt : null;
-      const why = lateWhy(lr);
+      const why = lateWhy(lr, triedHeadless);
       if (extra.noPool) {
         extra.onLateEmpty?.();
       } else if (fromRow) {
@@ -1607,13 +1701,33 @@ async function delegateMigration(c: SuperCaller, b: Record<string, unknown>, res
   const origin = jobOrigin(c, b);
   if (origin.error) { refuse(res, 400, 'invalid_args', origin.error); return; }
   // Marked starting with no await since the busy check: a second call refuses `migration_busy`.
-  noteMigrationStarting(root, Date.now() + delegateAnswerMs + delegateLateMs + 2 * delegateGraceMs);
+  noteMigrationStarting(root, Date.now() + delegateAnswerMs + delegateLateMs + 2 * delegateGraceMs + delegateMarginMs);
   try {
     await delegateJob(c, res, root, job, undefined, undefined, note, origin.ref, undefined, undefined);
   } finally {
     // Still pending in the window (landLate clears it), else the record or the pool covers it now.
     if (!(startingJobs.get(superKey(root, c.superId)) ?? []).some((j) => j.migration?.length && j.until > Date.now())) clearMigrationStarting(root);
   }
+}
+
+/**
+ * Is the child the window named really running? Waits up to {@link delegateLiveMs} for it to
+ * register with the live-chat registry. `started: true` only then; else `started: 'unverified'`
+ * with what to tell the owner (never "started"). No check configured: nothing is added.
+ */
+async function liveCheck(sid: string): Promise<Record<string, unknown>> {
+  const ms = delegateLiveMs();
+  if (ms <= 0) return {};
+  const end = Date.now() + ms;
+  while (!findLiveChat(sid) && Date.now() < end) {
+    await new Promise((r) => { const t = setTimeout(r, 200); t.unref?.(); });
+  }
+  if (findLiveChat(sid)) return { started: true };
+  appendOpenLog('delegate_not_live', { child: sid, ms });
+  return {
+    started: 'unverified',
+    do: `The window opened the tab but the chat was not running after ${Math.round(ms / 1000)} s. Do not tell the owner it started: say it is opening. Check \`dreamcontext super state\` before saying more; never delegate it again.`,
+  };
 }
 
 /** The session id a window's `delegate` answer names, if any. */
@@ -1632,9 +1746,9 @@ function windowTiming(result: unknown): Record<string, unknown> {
 }
 
 /** The pool note of a start that never opened, in plain words. */
-function lateWhy(lr: WindowResult): string {
+function lateWhy(lr: WindowResult, triedHeadless = false): string {
   if (lr.ok) return 'The window answered without naming the chat it opened; check `super state` before starting it again.';
-  if (lr.error === 'late_timeout') return 'The Mac never opened this chat (no answer from the window in over 5 minutes, likely too busy). It may still have opened late: check `super state`, then start it again with --from <id> --force.';
+  if (lr.error === 'late_timeout') return `The Mac never opened this chat (no answer from the window in time, likely too busy)${triedHeadless ? ', and the start without a window did not come up either' : ''}. It may still have opened late: check \`super state\`, then start it again with --from <id> --force.`;
   if (lr.error === 'expired') return 'The window got the start too late and did not open it; start it again with --from.';
   if (lr.error === 'tabs_full') return 'The window has no room for another tab; close one, then start it again with --from.';
   return `The window could not open the chat (${String(lr.error).slice(0, 60)}); start it again with --from.`;
@@ -2348,6 +2462,12 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const text = typeof b.text === 'string' ? b.text.trim() : '';
     if (!id || !QUEUE_ID_RE.test(id)) { refuse(res, 404, 'unknown_item', 'name a member\'s question in your queue (`dreamcontext super state`)'); return; }
     if (!text) { refuse(res, 400, 'invalid_args', 'write the answer'); return; }
+    // Same line as `team ask`: the member's queue keeps MAX_REQUEST_TEXT, so a longer answer is
+    // refused whole, never cut on its way.
+    if (text.length > MAX_REQUEST_TEXT) {
+      refuse(res, 400, 'text_too_long', `the answer is ${text.length} characters; at most ${MAX_REQUEST_TEXT} reach a member, so nothing was sent. Put the long part in a file and answer with its path`);
+      return;
+    }
     // A member's question to the OWNER, mirrored into this queue (owner 2026-11-10): the Super may
     // answer it like a child's, as its own words; what only he decides stays his.
     const mirror = c.state.queue.find((q) => q.id === id && q.kind === 'member');
@@ -2439,7 +2559,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // `teamLive` is the owner window's (member text, unfenced): the agent reads each team job's
     // status and last line from `team` below, fenced (D10).
     // His hand marks are heard only in the fenced block on his next message (owner-marks.ts).
-    const { teamLive: _ownerOnly, ownerMarks: _marks, ownerMarkSeq: _markSeq, ...view } = superStateView(root, settled) as ReturnType<typeof superStateView> & Pick<SuperState, 'ownerMarks' | 'ownerMarkSeq'>;
+    // `teamToday` is the owner window's too (member text). `later` stays (filtered by the clock): a
+    // line he put off is not chased.
+    const { teamLive: _ownerOnly, teamToday: _ownerToday, ownerMarks: _marks, ownerMarkSeq: _markSeq, ...view } = superStateView(root, settled) as ReturnType<typeof superStateView> & Pick<SuperState, 'ownerMarks' | 'ownerMarkSeq'>;
     // A line no job keeps true, unchanged for PAD_STALE_MS (pad.ts): keep it or close it. An
     // earlier day's Done line is gone even before the next write drops it.
     const pad = (view.pad ?? []).filter((p) => !padRolledOff(p, now)).map((p) => (padStale(p, now) ? { ...p, stale: true, staleMin: Math.floor((now - p.at) / 60_000) } : p));
@@ -2535,10 +2657,12 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const rk = riskArg(b);
       if ('error' in rk) { refuse(res, 400, 'invalid_args', rk.error); return; }
       const trusted = fromRow ? !explicit : pred ? (!!pred.context?.policy && pred.context.policy.model === job.model && pred.context.policy.effort === (job.effort ?? pred.context.policy.effort)) || (!pred.context && !str(b.model) && !str(b.effort)) : false;
+      const ow = ownerWordsArg(c, b);
+      if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
       if (!trusted && !(fromRow && !fromRow.context && !explicit)) {
-        const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk ?? pred?.context?.policy?.risk, full: b.full === true || job.laneIntent === 'full' || (!!pred && childLaneFull(pred)), ...(pred ? { prior: childPrior(pred) } : {}) }, jobWords(context));
+        const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk ?? pred?.context?.policy?.risk, full: b.full === true || job.laneIntent === 'full' || (!!pred && childLaneFull(pred)), ownerAsked: !!ow.grant, ...(pred ? { prior: childPrior(pred) } : {}) }, jobWords(context, null, ow.grant));
         if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
-        if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null); }
+        if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, ow.grant ?? (context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null)); }
       }
       await delegateJob(c, res, root, job, fromRow, succeeds, note, origin.ref, childOrigin, outward, { context });
     } finally {
@@ -2930,6 +3054,16 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const item = c.state.queue.find((q) => q.kind === 'permission' && q.sessionId === child && q.requestId === requestId && q.toSuper && q.state !== 'done');
     if (!item) { refuse(res, 409, 'escalated', 'that permission is the owner\'s now (escalated, or past your time to decide): he answers it'); return; }
     const deny = b.deny === true;
+    // Incident 2026-11-25: an allowed heredoc held its own end line and an example `rm` of the
+    // home folder ran. Such a command is never the Super's to allow: deny it or hand it to the owner.
+    // A command cut past the cap is not read whole, so it is not allowed either.
+    const unsafe = deny ? null
+      : (pq.fullText ?? '').length > PERMISSION_FULL_CAP ? 'this command was cut short, so it was not read whole'
+        : superAllowRefusal(pq.fullText ?? pq.text);
+    if (unsafe) {
+      refuse(res, 403, 'unsafe_command', `${unsafe}: never allow it, even into the temp folder. Deny it (\`super allow <child> <request> --deny --why "<reason>"\`) or hand it to the owner (\`super queue ask <item> "<why>"\`)`);
+      return;
+    }
     const why = oneLine(typeof b.why === 'string' ? b.why : '').slice(0, 300);
     const behavior = deny ? 'deny' : 'allow';
     const message = deny ? `Denied by the Super Agent${why ? `: ${why}` : '.'}` : undefined;
@@ -3117,7 +3251,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     await settleOwnerReach(id as string);
     const reach = ownerQuestionReach(state, id as string);
     if (reach.reached) noteSuperEscalation(c.who.sessionId);
-    const head = superQueueHead(state);
+    const head = ownerHead(state);
     ok(res, { item: id, escalated: true, waiting: head?.id !== id, ...reach, show });
   },
 
@@ -3197,9 +3331,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     let context = resolveJobContext(c, origin.ref);
     const rk = riskArg(b);
     if ('error' in rk) { refuse(res, 400, 'invalid_args', rk.error); return; }
-    const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk, full: b.full === true || job.laneIntent === 'full' }, jobWords(context));
+    const ow = ownerWordsArg(c, b);
+    if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
+    const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk, full: b.full === true || job.laneIntent === 'full', ownerAsked: !!ow.grant }, jobWords(context, null, ow.grant));
     if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
-    if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null); }
+    if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, ow.grant ?? (context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null)); }
     const kept = await keepInPool(root, job, { note, ...(named.grant ? { outward: named.grant } : {}), context }, c.superId);
     if ('error' in kept) { refuse(res, 409, 'pool_full', `the pool is full (at most ${MAX_POOL} jobs, ${MAX_POOL_BYTES / 1024} KB); the job was NOT kept`); return; }
     ok(res, { pooled: kept.id, reused: kept.reused });
@@ -3571,8 +3707,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!ch.adopted && (str(b.mode) || str(b.model) || str(b.effort))) {
       const rk = riskArg(b);
       if ('error' in rk) { refuse(res, 400, 'invalid_args', rk.error); return; }
-      const grant = turnGrant(c, originArg.ref);
-      const v = childPolicy({ tool: ch.tool, mode, model, effort, risk: rk.risk ?? ch.context?.policy?.risk, full: childLaneFull(ch), prior: childPrior(ch) }, jobWords(ch.context, grant),
+      const ow = ownerWordsArg(c, b);
+      if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
+      const grant = ow.grant ?? turnGrant(c, originArg.ref);
+      const v = childPolicy({ tool: ch.tool, mode, model, effort, risk: rk.risk ?? ch.context?.policy?.risk, full: childLaneFull(ch), ownerAsked: !!ow.grant, prior: childPrior(ch) }, jobWords(ch.context, grant),
         { lowerOnModeSwitch: !!str(b.mode) && !str(b.effort) && mode !== (ch.mode ?? 'basic'), modelKept: true });
       if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
       if (!v.skipped) { effort = v.effort; policyCtx = withPolicy(ch.context, v, grant); }
@@ -3698,9 +3836,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (originArg.error) { refuse(res, 400, 'invalid_args', originArg.error); return; }
       const rk = riskArg(b);
       if ('error' in rk) { refuse(res, 400, 'invalid_args', rk.error); return; }
-      const grant = turnGrant(c, originArg.ref);
+      const ow = ownerWordsArg(c, b);
+      if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
+      const grant = ow.grant ?? turnGrant(c, originArg.ref);
       const nextMode = mode ?? ch.mode ?? 'basic';
-      const v = childPolicy({ tool: ch.tool, mode: nextMode, model: model ?? ch.model, effort: effort ?? ch.effort, risk: rk.risk ?? ch.context?.policy?.risk, full: b.full === true || childLaneFull(ch), prior: childPrior(ch) },
+      const v = childPolicy({ tool: ch.tool, mode: nextMode, model: model ?? ch.model, effort: effort ?? ch.effort, risk: rk.risk ?? ch.context?.policy?.risk, full: b.full === true || childLaneFull(ch), ownerAsked: !!ow.grant, prior: childPrior(ch) },
         jobWords(ch.context, grant), { lowerOnModeSwitch: !!mode && !effort && nextMode !== (ch.mode ?? 'basic'), modelKept: true });
       if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
       if (!v.skipped) {
@@ -3876,6 +4016,12 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     }
     const text = typeof b.text === 'string' ? b.text : '';
     if (!text.trim()) { refuse(res, 400, 'invalid_args', 'write the job for the member'); return; }
+    // The member's queue keeps at most MAX_REQUEST_TEXT of a request (store.ts `cap`): a longer
+    // job would reach it head-only, without a word. Refused whole instead, with the way through.
+    if (text.length > MAX_REQUEST_TEXT) {
+      refuse(res, 400, 'text_too_long', `the job is ${text.length} characters; at most ${MAX_REQUEST_TEXT} reach a member, so nothing was sent. Write the long part to a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`) and give the member a short job naming that path`);
+      return;
+    }
     const origin = jobOrigin(c, b);
     if (origin.error) { refuse(res, 400, 'invalid_args', origin.error); return; }
     // Refused before anything starts, queues or reaches the thread. `model` / `effort` are this
@@ -4531,7 +4677,11 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   // A member's question asked in HIS own conversation with it (the turn is his message's, not
   // work the Super Agent gave): his alone, never routed through the Super Agent (owner 2026-11-15).
   const ownerTalk = c.superId !== 'main' && !toMain && memberTurnOrigin(session) === 'owner';
-  const openAsk = c.state.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && isMainWork(q.workOrigin) === toMain);
+  // An ask he put in Later holds no new one (C13): two may be open, one of them put off.
+  const laterNow = laterKeys(c.state);
+  const askOpen = (q: SuperState['queue'][number]) => q.kind === 'ask' && q.state !== 'done' && isMainWork(q.workOrigin) === toMain;
+  const openAsk = c.state.queue.find((q) => askOpen(q) && !laterNow.has(laterKeyOf(q)));
+  const putOff = c.state.queue.filter((q) => askOpen(q) && laterNow.has(laterKeyOf(q)));
   // AskUserQuestion's own shape (`super ask --json`, the flags), or the old text + options.
   let spec: SuperAskSpec;
   if (b.ask !== undefined) {
@@ -4555,6 +4705,13 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   // D6 (C4): the same card again is the open card, never a second one, and no second --show prep.
   const key = cardKey(spec);
   const sameOpen = !!openAsk && openAskKey(openAsk) === key;
+  // The same card as one he put off is not a second card: it is that one, put off.
+  const samePutOff = putOff.find((q) => openAskKey(q) === key);
+  if (samePutOff) {
+    const until = c.state.later?.find((e) => e.key === laterKeyOf(samePutOff))?.until ?? Date.now();
+    ok(res, { item: samePutOff.id, id: samePutOff.id, repeated: true, note: `${REPEATED_NOTE} He put this question off until ${new Date(until).toTimeString().slice(0, 5)}: it comes back to him then. Do not ask it again, in other words either.` });
+    return;
+  }
   if (openAsk && (sameOpen && toMain)) { ok(res, { item: openAsk.id, id: openAsk.id, repeated: true, note: REPEATED_NOTE }); return; }
   if (openAsk && !sameOpen) {
     // Owner 2026-11-11: only a tap or a message about the card closes it; name it, and how to
@@ -4586,7 +4743,8 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   const write = () => writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
     // Refused by a question already open: no card is opened, nothing mirrors (D6).
     // One open ask per audience (plan-r10 1): a member's question to main Super never holds his.
-    const open = s.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && !isMainWork(q.workOrigin));
+    const laterW = laterKeys(s);
+    const open = s.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && !isMainWork(q.workOrigin) && !laterW.has(laterKeyOf(q)));
     if (open) { if (openAskKey(open) === key) repeated = open.id; return; }
     if (!prep) { needPrep = true; return; }
     s.queue.push({
@@ -4622,7 +4780,7 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   await settleOwnerReach(id);
   const reach = ownerQuestionReach(state, id);
   if (reach.reached) noteSuperEscalation(session);
-  const head = superQueueHead(state);
+  const head = ownerHead(state);
   // A start/approve question with no report card, or a preview that is a text to read: sent
   // anyway, the Super is told (owner 2026-10-29, 2026-10-30).
   const warning = askWarning(spec, state.queue.find((q) => q.id === id)?.read?.length ?? 0);
@@ -4673,7 +4831,8 @@ async function returnsAsk(c: SuperCaller, b: Record<string, unknown>, res: Serve
   }
   // A question already open with the owner: refused before the page or its card exist (askOwner
   // refuses it too; this keeps a refused ask from leaving a stray report card on the stage).
-  const open = c.state.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && !isMainWork(q.workOrigin));
+  const laterR = laterKeys(c.state);
+  const open = c.state.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && !isMainWork(q.workOrigin) && !laterR.has(laterKeyOf(q)));
   if (open) { refuse(res, 409, 'ask_open', `you already have a question open with the owner (${open.id}): wait for his answer, or close it with \`dreamcontext super queue done ${open.id}\` and ask again`); return; }
   // The report page, then its card: the same open path as `super open web <file>`.
   const rel = `${basename(root)}/tmp/super/returns-${topic}.html`;
@@ -5015,10 +5174,12 @@ export function applyOwnerLayout(s: SuperState, body: Record<string, unknown>): 
   if (ownerView.presentLayout) notePresentLayout(s);
   // His queue gesture, on the item his window showed (D2, AC2, AC5).
   if (step) ownerQueueStep(s, step.op, step.item);
+  // A set he presents himself is seen: its waiting item leaves (never back as a dotted tab).
+  if (view !== undefined) passOwnerShown(s);
   return s;
 }
 
-/** The owner's queue gesture in a layout body: `{ op: next|leave|resume|drop, item: pq… }`. */
+/** The owner's queue gesture in a layout body: `{ op: next|leave|resume|drop|show|clear, item: pq… }`. */
 export function readQueueStep(body: Record<string, unknown>): { op: QueueStepOp; item: string } | null {
   const v = body.queue;
   const r = v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
@@ -5089,7 +5250,7 @@ export async function handleSuperStateGet(req: IncomingMessage, res: ServerRespo
   } catch (err) { storeRefusal(res, err); }
 }
 
-export type SuperOwnerVerb = 'enable' | 'disable' | 'layout' | 'activity' | 'recap' | 'end' | 'fresh' | 'seen' | 'pad' | 'pad-add' | 'pad-remove' | 'open' | 'member' | 'owed';
+export type SuperOwnerVerb = 'enable' | 'disable' | 'layout' | 'activity' | 'recap' | 'end' | 'fresh' | 'seen' | 'pad' | 'pad-add' | 'pad-remove' | 'open' | 'member' | 'owed' | 'later';
 export type SuperOwnerHandler = (req: IncomingMessage, res: ServerResponse, contextRoot: string, body: Record<string, unknown>, superId: SuperId) => Promise<void>;
 
 /** The kinds the owner names himself; a file comes as `{ path }`, a chat or a job is the agent's. */
@@ -5236,6 +5397,22 @@ export const SUPER_OWNER_HANDLERS: Record<SuperOwnerVerb, SuperOwnerHandler> = {
     const { found, state } = await padMove(contextRoot, id, status, superId, { mark: !!req?.headers && hasOwnerKey(req) });
     if (!found || !state) { sendError(res, 404, 'unknown_note', 'This line is closed and saved in its day.'); return; }
     sendJson(res, 200, { state: superStateView(contextRoot, state) });
+  },
+  // Later (task bekleyen-sonra C4): he puts a Waiting on you row off until a time, or brings it
+  // back. Main's page only, with the shell's key; a member's question never goes (D3/D8).
+  later: async (req, res, contextRoot, body, superId) => {
+    if (!fromOwnerPage(req)) { sendJson(res, 403, { ok: false, error: 'owner_page_only', message: ownerRefusalMessage(req, 'Only the app\'s own window can put a row off.') }); return; }
+    if (superId !== 'main') { sendError(res, 400, 'invalid_args', 'Later lives on the main Super only.'); return; }
+    const key = typeof body.key === 'string' ? body.key : '';
+    const clear = body.clear === true;
+    const until = clear ? null : typeof body.until === 'number' ? body.until : NaN;
+    try {
+      const state = await setLater(contextRoot, key, until);
+      sendJson(res, 200, { ok: true, state: superStateView(contextRoot, state) });
+    } catch (err) {
+      if (err instanceof LaterError) { sendError(res, 400, err.code, err.message); return; }
+      storeRefusal(res, err);
+    }
   },
   'pad-add': async (req, res, contextRoot, body, superId) => {
     // His own line (C6): only from the app's own page with the shell's key.
@@ -5417,6 +5594,7 @@ export const handleSuperFresh = ownerRoute('fresh');
 export const handleSuperSeen = ownerRoute('seen');
 export const handleSuperPad = ownerRoute('pad');
 export const handleSuperPadAdd = ownerRoute('pad-add');
+export const handleSuperLater = ownerRoute('later');
 export const handleSuperPadRemove = ownerRoute('pad-remove');
 
 /**

@@ -5,8 +5,12 @@
  * what the Mac card shows, in this order:
  *
  *   ❓ <b>title</b>
+ *   project (the project that asks, italic)
  *   lead (who asks, when a sender has one)
  *   question
+ *
+ *   finding (what the Super said right before it asked, owner 2026-11-25: the question carries
+ *            its context; never a bubble of its own above it)
  *
  *   question description
  *
@@ -30,6 +34,8 @@ export interface AskCardQuestion {
 }
 
 export interface AskCardOpts {
+  /** The project that asks, a plain line right under the title so a phone never mixes two projects. */
+  project?: string;
   /** The card's title, drawn bold. */
   title?: string;
   /** A plain line before the question (who asks: a job's name). */
@@ -40,6 +46,9 @@ export interface AskCardOpts {
   suffix?: string;
   /** Raw HTML after everything (a hint line; already safe). */
   footer?: string;
+  /** Plain text: the Super's own words right before it asked (its finding), drawn under the
+   *  question in the same message (trimmed with the descriptions when the message is long). */
+  finding?: string;
   /** Test seam: the message limit. */
   max?: number;
 }
@@ -47,6 +56,7 @@ export interface AskCardOpts {
 const QUESTION_MAX = 1500;
 const TITLE_MAX = 200;
 const LEAD_MAX = 300;
+const PROJECT_MAX = 60;
 const DESC_MAX = 1000;
 const OPTION_DESC_MAX = 300;
 
@@ -105,6 +115,8 @@ export function formatAskQuestionHtml(q: AskCardQuestion, opts: AskCardOpts = {}
   const head: string[] = [];
   const title = clip(opts.title, TITLE_MAX);
   if (title) head.push(`<b>${escapeHtml(title)}</b>`);
+  const project = clip(opts.project, PROJECT_MAX);
+  if (project) head.push(`<i>${escapeHtml(project)}</i>`);
   const lead = clip(opts.lead, LEAD_MAX);
   if (lead) head.push(escapeHtml(lead));
   head.push(`${escapeHtml(clip(q.question, QUESTION_MAX))}${opts.suffix ? escapeHtml(opts.suffix) : ''}`);
@@ -114,6 +126,8 @@ export function formatAskQuestionHtml(q: AskCardQuestion, opts: AskCardOpts = {}
 
   const build = (descMax: number, optMax: number): string => {
     const parts = [top];
+    const f = descMax > 0 ? clip(opts.finding, descMax) : '';
+    if (f) parts.push(escapeHtml(f));
     const d = descMax > 0 ? clip(q.description, descMax) : '';
     if (d) parts.push(escapeHtml(d));
     // Only a note gets a line: a label alone is already its button (and its picture's caption).
@@ -144,7 +158,8 @@ export function formatAskQuestionHtml(q: AskCardQuestion, opts: AskCardOpts = {}
 export function formatAskCardMessages(questions: readonly AskCardQuestion[], opts: Omit<AskCardOpts, 'suffix'> = {}): string[] {
   const n = questions.length;
   return questions.map((q, i) => formatAskQuestionHtml(q, {
-    ...(i === 0 ? { title: opts.title, lead: opts.lead, prefix: opts.prefix } : { prefix: opts.prefix }),
+    ...(i === 0 ? { title: opts.title, lead: opts.lead, prefix: opts.prefix, finding: opts.finding } : { prefix: opts.prefix }),
+    ...(opts.project ? { project: opts.project } : {}),
     ...(n > 1 ? { suffix: ` (${i + 1}/${n})` } : {}),
     ...(i === n - 1 && opts.footer ? { footer: opts.footer } : {}),
     ...(opts.max ? { max: opts.max } : {}),

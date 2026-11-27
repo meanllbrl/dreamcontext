@@ -35,10 +35,12 @@
  */
 
 import { sentOutwards } from '../super/owed.js';
+import { isCliOwnLine, readLimitSignal } from '../claude-limit-signal.js';
 import { closeCardsById, noteAssistantCards } from '../cards/records.js';
 import { answeredBy, isOwnerCardKind, MAX_OWNER_WAITS, ownerCardsIn, refusalsOfCommand, refusalsSettledByRun, refusalWait, refusalWaitId, runReceiptCommand, supersedesCard, takeSuperSend, type OwnerCardKind, type OwnerWait, type OwnerWaitKind } from '../super/owner-wait.js';
 import { imagesInPreviews, NO_VERDICT_RE, SAFETY_CHECK_RE, stripReplyMark, type PreviewImage, type RefusalFact } from '../super/types.js';
 import { canonicalInput } from '../grants/canonical.js';
+import { heredocOnlyWrite, heredocWriteTurnText, inProjectTmp, sameWrittenFile } from '../heredoc-write.js';
 import type { OpenRequest, RequestResponse } from '../super/request-answer.js';
 import {
   parseTelegramPrefix, telegramSideSource, TG_PENDING_REF_TTL_MS,
@@ -164,6 +166,9 @@ export interface ChatEntry {
    *  closing it (`dropOwnerWait`). Only these close an owner item; a wait the registry merely
    *  does not hold (a respawn, a restart) is re-adopted from the record, never inferred answered. */
   ownerAnswered?: string[];
+  /** Calls a built-in safety check stopped that the agent was told to rewrite (refusal wait ids):
+   *  the same call stopped again falls back to the owner's card instead of looping. */
+  safetyRewritten?: string[];
   /** Refusal waits the owner ALLOWED (`kind:id`): his grant waits for exactly that call, so the
    *  child running something else first never closes it (closing would prune his one-shot grant).
    *  Such a wait closes only when its own call runs, or by the turn-end re-offer. */
@@ -172,6 +177,9 @@ export interface ChatEntry {
    *  Allow turn ends without its call, the child moved on, and the item closes instead of being
    *  offered again (a new card for a call nobody will run is the same ghost). */
   ownerAllowedPassed?: string[];
+  /** Refused heredoc writes into the project's tmp the server already sent to the Write tool
+   *  (wait ids): refused again, the call is his card like any refusal (heredoc-write.ts). */
+  heredocRedirected?: string[];
   /** Set when the Assistant started this chat (a delegation). Rides the entry's own lifetime:
    *  a respawn of the same conversation inherits it via {@link isDelegatedConversation}. */
   origin?: 'assistant';
@@ -318,6 +326,72 @@ function setOwnerWaits(e: ChatEntry, next: OwnerWait[], changed = false): void {
 /** What the child is told when its card is past the cap (K2): the owner already has that many. */
 export const CARD_OVERFLOW_TEXT = (w: Pick<OwnerWait, 'kind' | 'id'>): string =>
   `[server] Your ${w.kind} card "${w.id}" is not tracked: the owner already has ${MAX_OWNER_WAITS} open cards from you. Wait until one of them is done, then post it again.`;
+
+/** A call that could WRITE or reach a hidden path: a redirect to anything but /dev/null or a stream,
+ *  or any dot-file or dot-folder in it (shell startup, git config, .mcp.json, .vscode, .claude ...). */
+const SAFETY_WRITE_RE = /<>|(?:^|[^<>])>>?(?!\s*(?:\/dev\/null(?![\w./-])|&\d(?!\w)))|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
+/** The shell constructs a stop of the syntax kind is about (the field case: `mapfile`, `$(cat …)`,
+ *  `${arr[@]}`). Only such a Bash call is rewritten without the owner. */
+const SAFETY_SYNTAX_RE = /\$\(|`|<\(|<<|\bmapfile\b|\breadarray\b|\$\{[^}]*\[[@*]\]/;
+/** The only command words a rewritten call may hold: read-only ones, no control keywords, no
+ *  git/find/rg/sort, `mapfile` only as `mapfile -t NAME`. A shape this small cannot hide a
+ *  second command; anything else (a quote the check cannot read, a loop, an interpreter, a
+ *  removal ...) keeps the owner's card, so the rule can only err toward asking. */
+const SAFETY_READONLY = new Set(['echo', 'printf', 'cat', 'ls', 'grep', 'wc', 'head', 'tail', 'cut', 'tr', 'jq', 'basename', 'dirname', 'true', 'read', 'mapfile']);
+function onlyReadOnlyCommands(text: string): boolean {
+  // A single quote, a backslash or a backtick makes the reading below unreliable: ask.
+  if (/['\\`]/.test(text)) return false;
+  // Only `${name}` or `${name[@]}`: any operator inside `${...}` can run stored code.
+  for (const m of text.matchAll(/\$\{([^}]*)\}/g)) if (!/^\w+(\[[@*0-9]\])?$/.test(m[1])) return false;
+  if (/\$\{[^}]*\$\{/.test(text)) return false;
+  // Each innermost `$(...)` / `<(...)` is checked on its own and replaced by a placeholder, so a
+  // substitution is never read as part of the outer command; the placeholder is no command word.
+  const parts: string[] = [];
+  let outer = text;
+  for (let guard = 0; guard < 8 && /\$\(|<\(/.test(outer); guard++) {
+    const next = outer.replace(/(\$|<)\(([^()]*)\)/g, (_m, k: string, body: string) => { parts.push(body); return k === '$' ? '__S__' : '__P__'; });
+    if (next === outer) return false;
+    outer = next;
+  }
+  if (/[()]/.test(outer)) return false;
+  for (const code of [outer, ...parts]) {
+    for (const raw of code.split(/;|&&|\|\||\||&|\n/)) {
+      const seg = raw.trim();
+      if (!seg || /^\w+=\S*$/.test(seg)) continue;
+      const word = seg.replace(/^(?:\w+=\S*\s+)+/, '').split(/\s/, 1)[0];
+      if (!SAFETY_READONLY.has(word)) return false;
+      if (word === 'mapfile' && !/^mapfile\s+-t\s+\w+\s*(?:<|$)/.test(seg)) return false;
+      if (/\s(-o\b|--output|-C\b|-c\b|--pre|--compress)/.test(seg)) return false;
+    }
+  }
+  return true;
+}
+function safetyRewritable(tool: string, text: string, pd: Record<string, unknown> | null): boolean {
+  return tool === 'Bash' && !str(pd?.circuit_breaker) && !str(pd?.circuitBreaker) && SAFETY_SYNTAX_RE.test(text)
+    && !SAFETY_WRITE_RE.test(text) && onlyReadOnlyCommands(text);
+}
+
+/** The turn a live agent reads when a built-in safety check stopped its call: no owner involved. */
+export function safetyRewriteText(tool: string, input: string): string {
+  const name = /^[A-Za-z0-9_.:/-]{1,120}$/.test(tool) ? tool : 'tool';
+  return [
+    `[dreamcontext server] Not run: Claude Code's own safety check stopped your ${name} call. Nothing ran, and nobody needs to allow it: rewrite the same work safely and run that.`,
+    'Write anything with command substitution `$(...)`, `mapfile`, array expansion or a heredoc into a script FILE (the Write tool), then run that file; keep a removal on a literal or guarded path (`"${ROOT:?}/x"`).',
+    'Do not hide a removal in a script or another tool to get past the check.',
+    `The call was: ${input.slice(0, 600)}`,
+  ].join('\n');
+}
+
+/** Tell the live agent to rewrite a call a safety check stopped (after the frame that stopped it). */
+function tellSafetyRewrite(sessionId: string, tool: string, input: string, onUnsent: () => void): void {
+  const t = setTimeout(() => {
+    let sent = false;
+    try { sent = crewHandles.get(sessionId)?.sendServerTurn(safetyRewriteText(tool, input)) === true; } catch { sent = false; }
+    // Not heard (a draining or handed-off chat): the owner's card, as before.
+    if (!sent) onUnsent();
+  }, 0);
+  t.unref?.();
+}
 
 /** Tell a crew child its card past the cap is not tracked (after the frame that posted it). */
 function tellCardOverflow(sessionId: string, w: OwnerWait): void {
@@ -946,7 +1020,8 @@ export function registerChat(init: {
             setOwnerWaits(e, [...keep, ...cards], reposted);
           }
           // The whole text, marks included, to whoever routes answers (the Telegram hub, W2).
-          emitAssistantText(e.sessionId, text);
+          const refusal = readLimitSignal(frame);
+          emitAssistantText(e.sessionId, text, { cliOwn: isCliOwnLine(frame), limit: refusal !== null, limitResetsAtMs: refusal?.resetsAtMs ?? null });
           // The Super's reply mark (`<!-- re:<ref> -->`) is for the window, never a last line.
           e.lastAssistantText.push(cap(stripReplyMark(text)));
           if (e.lastAssistantText.length > TEXT_RING) e.lastAssistantText.splice(0, e.lastAssistantText.length - TEXT_RING);
@@ -959,7 +1034,7 @@ export function registerChat(init: {
       if (frame.type === 'result' && topLevel) {
         // The turn's refusals become owner waits once the whole turn is in: a call refused and
         // then run after all was never his to settle.
-        if (e.crew && !isLocalCommandFrame(frame)) settleTurnRefusals(e, refusals, frame);
+        if (e.crew && !isLocalCommandFrame(frame)) settleTurnRefusals(e, refusals, frame, interruptAsked || limitAsked || frame.is_error === true);
         e.pendingQuestion = null;
         delete e.earlierPending;
         openTools.clear();
@@ -1167,17 +1242,22 @@ export function _resetChatRegistry(): void {
 
 // ─── Assistant text, for whoever routes answers (W2) ────────────────────────
 
-const assistantListeners = new Set<(sessionId: string, text: string) => void>();
+/** What the frame itself says about a text, beside its words. `cliOwn`: the CLI wrote it in the
+ *  model's place (`<synthetic>`: a refusal, an API error), never the agent's words; `limit`: it
+ *  is the API's usage-limit refusal (claude-limit-signal.ts), whatever its wording. */
+export interface AssistantTextFacts { cliOwn: boolean; limit: boolean; limitResetsAtMs?: number | null }
+
+const assistantListeners = new Set<(sessionId: string, text: string, facts: AssistantTextFacts) => void>();
 
 /** Be told every top-level assistant text of every chat, whole (reply marks included). */
-export function onChatAssistantText(fn: (sessionId: string, text: string) => void): () => void {
+export function onChatAssistantText(fn: (sessionId: string, text: string, facts: AssistantTextFacts) => void): () => void {
   assistantListeners.add(fn);
   return () => { assistantListeners.delete(fn); };
 }
 
-function emitAssistantText(sessionId: string, text: string): void {
+function emitAssistantText(sessionId: string, text: string, facts: AssistantTextFacts): void {
   for (const fn of [...assistantListeners]) {
-    try { fn(sessionId, text); } catch { /* a listener's failure is its own */ }
+    try { fn(sessionId, text, facts); } catch { /* a listener's failure is its own */ }
   }
 }
 
@@ -1244,14 +1324,17 @@ interface TurnRefusals {
   rejected: Map<string, { seq: number; meta: Record<string, unknown>; text?: string }>;
   /** Refusal-wait ids of calls that RAN this turn, and when. */
   ran: Array<{ id: string; seq: number }>;
+  /** Files a file tool (Write, Edit) wrote this turn, and when: a refused heredoc write of the
+   *  same file was made good another way (heredoc-write.ts). */
+  wrote: Array<{ path: string; seq: number }>;
 }
 const MAX_TURN_FACTS = 256;
 
 function newTurnRefusals(): TurnRefusals {
-  return { seq: 0, calls: new Map(), denied: new Map(), rejected: new Map(), ran: [] };
+  return { seq: 0, calls: new Map(), denied: new Map(), rejected: new Map(), ran: [], wrote: [] };
 }
 function resetTurnRefusals(t: TurnRefusals): void {
-  t.seq = 0; t.calls.clear(); t.denied.clear(); t.rejected.clear(); t.ran.length = 0;
+  t.seq = 0; t.calls.clear(); t.denied.clear(); t.rejected.clear(); t.ran.length = 0; t.wrote.length = 0;
 }
 function boundedSet<V>(m: Map<string, V>, k: string, v: V): void {
   m.delete(k);
@@ -1377,6 +1460,11 @@ function noteRefusalFacts(e: ChatEntry, t: TurnRefusals, frame: Record<string, u
     const wid = refusalWaitId(call.tool, canonOf(call.tool, call.input));
     t.ran.push({ id: wid, seq: ++t.seq });
     if (t.ran.length > MAX_TURN_FACTS) t.ran.shift();
+    const written = FILE_WRITERS.has(call.tool) && isObj(call.input) ? str(call.input.file_path) || str(call.input.notebook_path) : '';
+    if (written) {
+      t.wrote.push({ path: written, seq: t.seq });
+      if (t.wrote.length > MAX_TURN_FACTS) t.wrote.shift();
+    }
     // Waits are born only at a turn's `result` (settleTurnRefusals), so every refusal wait held
     // now is from an earlier turn: this call running means the child is no longer stopped on it.
     // One he ALLOWED waits for its own call (his grant is spent only by it, or re-offered).
@@ -1389,9 +1477,51 @@ function noteRefusalFacts(e: ChatEntry, t: TurnRefusals, frame: Record<string, u
   }
 }
 
+/** Tools whose `file_path` is a file they wrote. */
+const FILE_WRITERS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+/** The heredoc-only write a refused Bash call was (heredoc-write.ts), or null. */
+function heredocOnlyOf(input: unknown): ReturnType<typeof heredocOnlyWrite> {
+  const command = isObj(input) ? str(input.command) : '';
+  return command.includes('<<') ? heredocOnlyWrite(command) : null;
+}
+
+/** Did a file tool write, after it, every file this refused heredoc-only write was for? */
+function madeGoodByWrite(t: TurnRefusals, input: unknown, after: number): boolean {
+  const w = heredocOnlyOf(input);
+  return !!w && w.targets.every((target) => t.wrote.some((x) => x.seq > after && sameWrittenFile(x.path, target)));
+}
+
+/**
+ * A refused heredoc-only write whose files and folders all sit in the project's own
+ * `_dream_context/tmp/`: told to the live session as a server turn (after the frame that ended its
+ * turn), once per call. False when it is not that shape, was redirected before, or no live process
+ * can hear it: then it is his card as before. The caller never asks after a turn he stopped or a
+ * limit ended: a server turn then would start the session against his Stop.
+ */
+function redirectHeredocWrite(e: ChatEntry, input: unknown, wait: OwnerWait): boolean {
+  const wid = wait.id;
+  const w = heredocOnlyOf(input);
+  if (!w || !w.targets.every(inProjectTmp) || !w.dirs.every(inProjectTmp)) return false;
+  const targets = w.targets;
+  if (e.heredocRedirected?.includes(wid)) return false;
+  const h = crewHandles.get(e.sessionId);
+  if (!h) return false;
+  e.heredocRedirected = [...(e.heredocRedirected ?? []), wid].slice(-MAX_ANSWERED);
+  const text = heredocWriteTurnText(targets);
+  const timer = setTimeout(() => {
+    let sent = false;
+    try { sent = h.sendServerTurn(text); } catch { sent = false; }
+    // The process could not hear it (ending, handed off): his card after all, never nothing.
+    if (!sent && e.status !== 'gone' && !(e.ownerWaits ?? []).some((w) => waitKey(w) === waitKey(wait))) setOwnerWaits(e, [...(e.ownerWaits ?? []), wait]);
+  }, 0);
+  timer.unref?.();
+  return true;
+}
+
 /** The turn's `result`: every refusal the owner must settle, and not run later in the turn,
  *  becomes an owner wait (deduped by call, newest kept up to MAX_OWNER_WAITS). */
-function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string, unknown>): void {
+function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string, unknown>, stopped = false): void {
   try {
     const backstop = new Map<string, { tool: string; input: unknown }>();
     if (Array.isArray(result.permission_denials)) {
@@ -1421,11 +1551,37 @@ function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string
       const canon = canonOf(tool, input);
       const wid = refusalWaitId(tool, canon);
       if (t.ran.some((r) => r.id === wid && r.seq > seqOf(id))) continue;
+      // A heredoc file write the turn then made with a file tool: nothing is left for him, and an
+      // Allow would only write the old text over the new.
+      if (tool === 'Bash' && madeGoodByWrite(t, input, seqOf(id))) continue;
       if (fresh.some((w) => w.id === wid)) continue;
       const pd = isObj(rej?.meta.permission_decision) ? rej!.meta.permission_decision as Record<string, unknown> : null;
       const category = str(pd?.classifier_category) || str(ev?.classifier_category);
       const reason = str(ev?.message) || rej?.text || '';
-      fresh.push(refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) }));
+      // A built-in safety check no Allow can lift: the owner's only answer would be "rewrite it",
+      // so there is no card (owner 2026-11-25). The live agent is told to rewrite it and goes on.
+      // The same call stopped again, or no live process to tell: the wait stays, as before.
+      // Only a Bash call stopped for its shell syntax; every edit, removal, protected path or
+      // circuit-breaker stop keeps the owner's card, as does a turn he stopped.
+      // The raw command (a JSON text would hide a second line's first word behind `\n`).
+      const wait = refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) });
+      const text = typeof input === 'string' ? input : isObj(input) && typeof input.command === 'string' ? input.command : JSON.stringify(input ?? '');
+      if (source === 'safety' && !stopped && safetyRewritable(tool, text, pd) && !(e.safetyRewritten ?? []).includes(wid) && crewHandles.has(e.sessionId)) {
+        e.safetyRewritten = [...(e.safetyRewritten ?? []), wid].slice(-MAX_ANSWERED);
+        tellSafetyRewrite(e.sessionId, tool, text, () => {
+          if (entries.get(e.sessionId) !== e) return;
+          // The same bookkeeping as a wait born at the result.
+          const k = new Set([waitKey(wait)]);
+          if (e.ownerAnswered) e.ownerAnswered = e.ownerAnswered.filter((x) => !k.has(x));
+          forgetAllowed(e, k);
+          setOwnerWaits(e, [...(e.ownerWaits ?? []).filter((x) => !k.has(waitKey(x))), wait]);
+        });
+        continue;
+      }
+      // A heredoc write into the project's tmp that auto mode's review refused: the server sends
+      // the session to the Write tool at once, and he is never asked about a scratch file.
+      if (tool === 'Bash' && source === 'classifier' && !stopped && redirectHeredocWrite(e, input, wait)) continue;
+      fresh.push(wait);
     }
     if (!fresh.length) return;
     const ids2 = new Set(fresh.map(waitKey));

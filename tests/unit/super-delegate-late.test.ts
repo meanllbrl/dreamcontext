@@ -4,7 +4,10 @@
  *  - the agent hears `pending` (never asked to delegate again), and the start is kept;
  *  - the same job delegated again while it is pending is refused `starting`;
  *  - the window's late answer records the child exactly as one in time;
- *  - a late refusal, or no answer at all, keeps the job in the pool with the reason;
+ *  - a late refusal keeps the job in the pool with the reason;
+ *  - no answer at all (field 2026-11-25): the child the window did open is found by its first
+ *    prompt, else the server starts it itself without a window; only a failed start pools it;
+ *  - `pending` says NOT started, and an answer in time says `started: true` only once the child runs;
  *  - every step is a line in ~/.dreamcontext/logs/window-open.log.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -32,6 +35,8 @@ import { deliverSuperResult, mintWindowToken, resetWindowControl, sendSuperComma
 import { _setOpenLogHomeForTests } from '../../src/lib/window-open-log.js';
 import { consumeCrewTicket, membersDelegating, mintCrewTicket, noteDelegating } from '../../src/lib/super/delegating.js';
 import { superKey } from '../../src/lib/super/store.js';
+import { _setHeadlessChildStartForTests } from '../../src/server/headless-child.js';
+import { registerLiveChat, unregisterLiveChat, type LiveChatEntry } from '../../src/server/routes/agent-chat-live.js';
 
 const CHILD = 'late-child';
 const until = async (cond: () => Promise<boolean> | boolean, ms = 3_000) => {
@@ -82,13 +87,29 @@ describe('super delegate answered late', () => {
     _resetSuperInbox();
     resetWindowControl();
     resetCapacityForTests();
-    _setDelegateWaitsForTests({ answerMs: 40, graceMs: 10, lateMs: 300 });
+    _setDelegateWaitsForTests({ answerMs: 40, graceMs: 10, lateMs: 300, marginMs: 100 });
     _setOpenLogHomeForTests(dir);
     // The window never answers by itself: each test answers (or not) when it wants.
     token = mintWindowToken({ send: (f) => { frames.push(f); return true; }, vault: 'acme', contextRoot: root, sessionId: 'sup-1', mode: 'super' }).token;
     writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sup-1', enabled: true }));
   });
+  const lives: LiveChatEntry[] = [];
+  const liveChat = (id: string, extra: Partial<LiveChatEntry> = {}): LiveChatEntry => {
+    const e: LiveChatEntry = {
+      conversationId: id, projectRoot: join(dir, 'acme'), busy: true, turnStartedAt: Date.now(), lastTurnEndedAt: null,
+      adopt: () => false, supersede: () => () => {}, holder: () => null, ...extra,
+    };
+    lives.push(e);
+    registerLiveChat(e);
+    return e;
+  };
+  /** The server's own start comes up at once (it registers the child like the real spawn). */
+  const headless: Array<Record<string, unknown>> = [];
+  const startsUp = (_ws: unknown, _root: string, opts: Record<string, unknown>) => { headless.push(opts); liveChat(String(opts.sessionId)); };
   afterEach(() => {
+    _setHeadlessChildStartForTests(null);
+    for (const e of lives.splice(0)) unregisterLiveChat(e);
+    headless.length = 0;
     _setDelegateWaitsForTests(null);
     _setOpenLogHomeForTests(null);
     resetWindowControl();
@@ -114,8 +135,10 @@ describe('super delegate answered late', () => {
   it('says pending, refuses the same job again, and records the child when the window opens it late', async () => {
     const r = await delegate({ prompt: 'Build the export.', brief: 'export' });
     expect(r.status).toBe(200);
-    expect(r.json.result).toMatchObject({ pending: true });
+    expect(r.json.result).toMatchObject({ pending: true, started: false });
+    expect(String((r.json.result as { do: string }).do)).toMatch(/^NOT STARTED YET.*Never tell the owner it started/);
     expect(String((r.json.result as { do: string }).do)).toMatch(/Do not delegate this job again/);
+    expect(String((r.json.result as { do: string }).do)).toMatch(/starts it itself without a window/);
     // The frame tells the window it may still act after the server's answer.
     expect((commands()[0].args as { deadline: number }).deadline).toBeGreaterThan(Date.now() + 100);
 
@@ -143,11 +166,70 @@ describe('super delegate answered late', () => {
     expect(s.pool[0].note).toMatch(/no room for another tab/);
   });
 
-  it('no answer at all by the end of the late wait also lands in the pool, and frees the job', async () => {
+  it('no answer at all by the end of the late wait: the server starts the child itself, the pool stays empty', async () => {
+    _setHeadlessChildStartForTests(startsUp as never);
+    await delegate({ prompt: 'Check the logs.', brief: 'logs', mode: 'develop' });
+    await until(async () => Object.keys((await readSuperState(root)).children).length === 1, 2_000);
+    const s = await readSuperState(root);
+    expect(s.pool).toEqual([]);
+    const [sid] = Object.keys(s.children);
+    expect(s.children[sid]).toMatchObject({ brief: 'logs', mode: 'develop' });
+    expect(headless).toHaveLength(1);
+    expect(String(headless[0].initialPrompt)).toMatch(/Check the logs\./);
+    expect(log()).toMatch(/"event":"delegate_late_headless".*"ok":true/);
+    // Landed: the same job is no longer "starting".
+    expect((await delegate({ prompt: 'Something else.' })).json.error).not.toBe('starting');
+  });
+
+  it('a window refusal past its deadline (`expired`) also starts the child without a window', async () => {
+    _setHeadlessChildStartForTests(startsUp as never);
+    await delegate({ prompt: 'Sort the inbox.', brief: 'inbox' });
+    deliverSuperResult(token, commands()[0].id, { ok: false, error: 'expired' });
+    await until(async () => Object.keys((await readSuperState(root)).children).length === 1);
+    expect(headless).toHaveLength(1);
+    expect((await readSuperState(root)).pool).toEqual([]);
+  });
+
+  it('a child the window did open whose answer was lost runs under the id the server named: recorded, no twin', async () => {
+    _setHeadlessChildStartForTests(startsUp as never);
+    // A first prompt over 8000 characters (the window's copy is cut there): the id still matches.
+    await delegate({ prompt: `Fix the title. ${'x'.repeat(9_000)}`, brief: 'title' });
+    const childId = String((commands()[0].args as { childId: string }).childId);
+    expect(childId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    // The window opened it late, in the margin past its deadline, and its answer never came.
+    setTimeout(() => liveChat(childId), 320);
+    await until(async () => !!(await readSuperState(root)).children[childId], 2_000);
+    expect(headless).toHaveLength(0);
+    expect((await readSuperState(root)).pool).toEqual([]);
+    expect(log()).toMatch(/"event":"delegate_late_found"/);
+  });
+
+  it('the same job stays `starting` until the late wait has really ended (no gap past the deadline)', async () => {
+    _setHeadlessChildStartForTests(startsUp as never);
+    await delegate({ prompt: 'Gap job.', brief: 'gap' });
+    const deadline = (commands()[0].args as { deadline: number }).deadline;
+    await until(() => Date.now() > deadline + 15);
+    expect((await delegate({ prompt: 'Gap job.', brief: 'gap' })).json.error).toBe('starting');
+  });
+
+  it('no answer and the start without a window fails: the job lands in the pool, and is freed', async () => {
+    _setHeadlessChildStartForTests((() => { throw new Error('no spawn'); }) as never);
     await delegate({ prompt: 'Check the logs.', brief: 'logs' });
     await until(async () => (await readSuperState(root)).pool.length === 1, 2_000);
     expect((await readSuperState(root)).pool[0].note).toMatch(/never opened this chat/);
     expect(log()).toMatch(/"event":"delegate_late".*"error":"late_timeout"/);
+    expect(log()).toMatch(/"event":"delegate_late_headless".*"ok":false/);
+  });
+
+  it('an answer in time says started: true only once the child runs; else unverified, never started', async () => {
+    _setDelegateWaitsForTests({ answerMs: 2_000, graceMs: 10, lateMs: 300, liveMs: 300 });
+    const answer = (sid: string) => until(() => commands().length > 0).then(() => deliverSuperResult(token, commands()[0].id, { ok: true, result: { sessionId: sid } }));
+    const [notLive] = await Promise.all([delegate({ prompt: 'Job one.', brief: 'one' }), answer('child-not-live')]);
+    expect(notLive.json.result).toMatchObject({ sessionId: 'child-not-live', started: 'unverified' });
+    expect(String((notLive.json.result as { do: string }).do)).toMatch(/Do not tell the owner it started/);
+    frames.length = 0;
+    const [isLive] = await Promise.all([delegate({ prompt: 'Job two.', brief: 'two' }), answer('child-live').then(() => liveChat('child-live'))]);
+    expect(isLive.json.result).toMatchObject({ sessionId: 'child-live', started: true });
   });
 
   it('a job the pool cannot keep (a prompt over 16 KB) is told to be delegated again if it never opens', async () => {

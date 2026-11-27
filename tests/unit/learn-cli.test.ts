@@ -250,7 +250,7 @@ describe('learn --replaces, undo, sleep after undo, --supersedes (criterion 1)',
     const a = run('Run the linter before every push', { scope: 'project', quote: [LINT_QUOTE] }, ctx(SUPER_ENV, [t1]));
     const t2 = turn('Actually run lint and the unit tests before every push from now on.');
     const b = run('Run lint and unit tests before every push', { scope: 'project', replaces: a.id, quote: ['run lint and the unit tests before every push'] }, ctx(SUPER_ENV, [t1, t2]));
-    expect(b.lines[1]).toContain('eskisi saklandı: "Run the linter before every push"');
+    expect(b.lines[1]).toContain('eskisinin yerine geçti: "Run the linter before every push"');
     expect(projectRule(a.id!).status).toBe('superseded');
     const u = learnUndo(b.id!, ctx(SUPER_ENV, [t1, t2]));
     expect(u.code).toBe(0);

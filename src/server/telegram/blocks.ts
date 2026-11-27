@@ -18,22 +18,23 @@
  *    active rule (learning loop C9); keeping or dropping a proposed one stays on the Mac.
  */
 import { noteUndelivered } from '../../lib/super/undelivered.js';
-import { escapeHtml, fenceTitle, imageName, markdownFileLinks, markdownImages } from '../../lib/telegram/format.js';
+import { escapeHtml, fenceTitle, imageName, markdownFileLinks, markdownImages, redactSecrets, telegramHtmlToPlain, toTelegramMessages } from '../../lib/telegram/format.js';
 import { dreamHtmlPage, fenceBlocks } from '../../lib/telegram/render.js';
 import { agentUrlButton, cleanTitle } from '../../lib/telegram/urls.js';
 import { neutraliseHeaders } from '../../lib/telegram/inbound.js';
-import { caption, pictureTitle, pngFile, sendMedia, sendPictures, type MediaItem, type Snapshotter } from './pictures.js';
+import { caption, fitsTelegram, isTall, messageOfFile, overPhotoDimensions, pictureTitle, pngFile, sendAlbumMessages, sendMedia, sendPictures, sendWhole, type MediaItem, type Snapshotter } from './pictures.js';
 import { NOT_SENT, cardWhy, notSentLine, readProjectFile, type CardContext } from './cards.js';
 import { superMediaRoots } from './media-roots.js';
 import { secretPending } from './present.js';
 import { LINES, type ActiveBinding, type TelegramHub } from './hub.js';
 import { RULE_ID_RE, undoRule } from '../../lib/rules-store.js';
-import { ownerLine } from '../../cli/commands/learn.js';
+import { ownerLine, saidAgain } from '../../cli/commands/learn.js';
 import { locateRule } from '../routes/learned.js';
 import { sendAutomationCard } from './automation-approvals.js';
 
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
 const VIDEO_FILE = /\.(mp4|m4v|mov|webm)$/i;
+const PDF_FILE = /\.pdf$/i;
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : null);
@@ -112,7 +113,8 @@ export function learnedMessage(contextRoot: string, body: string, home?: string)
   if (!found) return { line: 'Bu kural bu projede yok.', id: v.id, undo: false };
   const active = found.view.status === 'active';
   const line = ownerLine(found.view, found.replacedHeadline ?? undefined).replace(/ · yanlışsa "geri al" de$/, '');
-  return { line: found.view.status === 'proposed' ? `${line} · Mac'te tut ya da bırak` : line, id: v.id, undo: active };
+  // A rule he said again (`--same`, or the judge's merge): Undo would take the whole older rule out of force.
+  return { line: found.view.status === 'proposed' ? `${line} · Mac'te tut ya da bırak` : line, id: v.id, undo: active && !saidAgain(found.view) };
 }
 
 /** The "Geri al" tap on a learned rule's Telegram line: his own chat, his tap. */
@@ -149,6 +151,8 @@ export const MAX_TEXT_PICTURES = 10;
 export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text: string, pictures: boolean, deps: Pick<BlocksDeps, 'mediaRoots' | 'isGitIgnored'> = {}, sessionId: string | null = null): Promise<number> {
   const local = markdownImages(text).filter((i) => !i.web);
   const docSeen = new Set<string>();
+  // A PDF link `markdownImages` already returns as a link item goes through that path (one document, never two).
+  for (const i of local) docSeen.add(i.src);
   const docs = markdownFileLinks(text).filter((d) => (docSeen.has(d.src) ? false : (docSeen.add(d.src), true)));
   const root = hub.rootOf(ab);
   if (!local.length && !docs.length) return 0;
@@ -166,18 +170,25 @@ export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text
   const roots = pictures ? await (deps.mediaRoots ?? superMediaRoots)(root) : [];
   for (const img of wanted) {
     const name = cleanTitle(imageName(img), 80);
-    if (!pictures) { lines.push(notSentLine('Resim: ', name, NOT_SENT.secret)); continue; }
+    const head = img.link ? 'Dosya: ' : 'Resim: ';
+    if (!pictures) { lines.push(notSentLine(head, name, NOT_SENT.secret)); continue; }
     const f = readProjectFile({ contextRoot: root, mediaRoots: roots, ...(deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {}) }, img.src);
-    if (!f.ok) { lines.push(notSentLine('Resim: ', name, cardWhy(f.reason))); continue; }
-    const kind = IMAGE_FILE.test(f.file.name) ? 'photo' : VIDEO_FILE.test(f.file.name) ? 'video' : null;
-    if (!kind) { lines.push(notSentLine('Resim: ', name, NOT_SENT.format)); continue; }
-    items.push({ kind, file: f.file, title: pictureTitle(f.file.data, name) });
+    if (!f.ok) { lines.push(notSentLine(head, name, cardWhy(f.reason))); continue; }
+    const kind = IMAGE_FILE.test(f.file.name) ? 'photo' : VIDEO_FILE.test(f.file.name) ? 'video' : PDF_FILE.test(f.file.name) ? 'document' : null;
+    if (!kind) { lines.push(notSentLine(head, name, NOT_SENT.format)); continue; }
+    items.push({ kind, file: f.file, title: kind === 'photo' ? pictureTitle(f.file.data, name) : name });
   }
   let sent = 0;
-  for (let i = 0; i < items.length; i += MAX_TEXT_PICTURES) {
-    const r = await sendPictures(ab, items.slice(i, i + MAX_TEXT_PICTURES), true, i);
+  // A PDF goes as its own document message (an album never carries one).
+  for (const d of items.filter((m) => m.kind === 'document')) {
+    if (await sendWhole(ab, d, escapeHtml(d.title))) sent++;
+    else lines.push(notSentLine('Dosya: ', d.title, NOT_SENT.refused));
+  }
+  const media = items.filter((m) => m.kind !== 'document');
+  for (let i = 0; i < media.length; i += MAX_TEXT_PICTURES) {
+    const r = await sendPictures(ab, media.slice(i, i + MAX_TEXT_PICTURES), true, i);
     sent += r.sent.length;
-    for (const m of r.unsent) lines.push(notSentLine('Resim: ', m.title, NOT_SENT.refused));
+    for (const m of r.unsent) lines.push(notSentLine(m.kind === 'photo' ? 'Resim: ' : 'Dosya: ', m.title, NOT_SENT.refused));
   }
   // A linked PDF goes as the document itself, its label the caption (owner 2026-11-21).
   for (const d of docs) {
@@ -194,6 +205,46 @@ export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text
   // Pictures held back while a secret card waits are not a failure: they go after it (as the card branch).
   if (lines.length && pictures) noteUndelivered(sessionId, 'picture', `${lines.length} of the ${wanted.length} picture(s) in your answer did not reach his phone (${lines.join('; ')}).`);
   return sent;
+}
+
+/** Telegram's limit on a media caption, in visible characters. */
+export const ANSWER_CAPTION_MAX = 1024;
+
+/**
+ * A short answer whose only extras are its own pictures goes as ONE message (owner 2026-11-25
+ * mockup, "sonuç albümün yazısı"): the album, or the one picture, with the answer as its caption.
+ * Only that shape: one message of text within {@link ANSWER_CAPTION_MAX}, 1-10 project pictures
+ * read cleanly as photos an album tile shows whole, none of them already in the chat, no other
+ * block or file link. Anything else is null and the answer takes its usual way (the text, then
+ * its pictures, each failure said). Returns the message his reply to it lands on.
+ */
+export async function sendCaptionedAnswer(hub: TelegramHub, ab: ActiveBinding, md: string, sessionId: string, deps: Pick<BlocksDeps, 'mediaRoots' | 'isGitIgnored'> = {}): Promise<number | null> {
+  if (secretPending(sessionId) || fenceBlocks(md).length || markdownFileLinks(md).length) return null;
+  const imgs = markdownImages(md);
+  if (!imgs.length || imgs.some((i) => i.web)) return null;
+  const srcs = [...new Set(imgs.map((i) => i.src))];
+  if (srcs.length > MAX_TEXT_PICTURES) return null;
+  const htmls = toTelegramMessages(redactSecrets(md), { blocks: 'hub', fold: 'answer' });
+  if (htmls.length !== 1 || !htmls[0].trim() || telegramHtmlToPlain(htmls[0]).length > ANSWER_CAPTION_MAX) return null;
+  const root = hub.rootOf(ab);
+  if (!root) return null;
+  const roots = await (deps.mediaRoots ?? superMediaRoots)(root);
+  const items: MediaItem[] = [];
+  for (const src of srcs) {
+    const f = readProjectFile({ contextRoot: root, mediaRoots: roots, ...(deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {}) }, src);
+    if (!f.ok || !IMAGE_FILE.test(f.file.name)) return null;
+    const it: MediaItem = { kind: 'photo', file: f.file, title: pictureTitle(f.file.data, cleanTitle(imageName(imgs.find((i) => i.src === src)!), 80)) };
+    // A file already in the chat would be left out of the upload, and its caption with it.
+    if (!fitsTelegram(it) || isTall(it) || overPhotoDimensions(it) || messageOfFile(ab, it) !== null) return null;
+    items.push(it);
+  }
+  const html = htmls[0];
+  if (items.length === 1) {
+    const one = await sendMedia(ab, items[0], html).catch(() => null);
+    return one && one.message_id > 0 ? one.message_id : null;
+  }
+  const sent = await sendAlbumMessages(ab, items, (m) => (m === items[0] ? html : '')).catch(() => null);
+  return sent?.[0]?.message_id ? sent[0].message_id : null;
 }
 
 /** The answer's blocks, sent after its text. */

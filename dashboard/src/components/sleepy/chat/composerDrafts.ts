@@ -34,10 +34,13 @@
  * past tabs" off all keep theirs. Nothing here talks to a server.
  *
  * ── What is not kept ───────────────────────────────────────────────────────────────
- * A chip still uploading (no path yet — it is written once it settles), a chip whose upload
- * failed, an image's object-URL preview (it dies with the app run; the chip comes back with a
- * glyph and its path). Content over the caps keeps the LAST version that fit rather than a
- * truncated one: an earlier whole draft is honest, a cut one is not.
+ * An image's object-URL preview (it dies with the app run; the chip comes back with a glyph and
+ * its path). A picture or file whose bytes never reached disk (still uploading, or refused) is
+ * kept as a NOT-ATTACHED chip (`failed`), never left out: left out, its token in the text had no
+ * chip, the composer's reconcile turned it into its glyph and name, and the message carried
+ * "🖼 Screenshot…" as his words with no picture (owner report 2026-11-24). Content over the caps
+ * keeps the LAST version that fit rather than a truncated one: an earlier whole draft is honest,
+ * a cut one is not.
  */
 import { nextAttachmentId, wasSent, type Attachment } from './composerScratch';
 import { isTokenRef, parseRefTokens, refToken, refTokenId } from './composerRefs';
@@ -57,6 +60,8 @@ export interface DraftChip {
   /** A stage card's kind and, for a picture card, its picture's URL (`Attachment.cardKind`/`url`). */
   cardKind?: string;
   url?: string;
+  /** A picture or file that never reached disk: it comes back as a not-attached chip. */
+  failed?: true;
 }
 
 export interface SavedDraft {
@@ -123,7 +128,7 @@ export function subscribeAnyDrafts(fn: () => void): () => void {
 
 /** The chips a draft keeps: what a send would carry. */
 export function keptChips(attachments: readonly Attachment[]): DraftChip[] {
-  return attachments.filter(wasSent).map((a) => ({
+  return attachments.filter((a) => wasSent(a) || unattached(a)).map((a) => ({
     kind: a.kind,
     name: a.name,
     ...(a.path ? { path: a.path } : {}),
@@ -134,7 +139,13 @@ export function keptChips(attachments: readonly Attachment[]): DraftChip[] {
     ...(a.kind === 'card' && a.cardKind ? { cardKind: a.cardKind } : {}),
     ...(a.kind === 'card' && a.url ? { url: a.url } : {}),
     ...(isTokenRef(a) ? { tid: refTokenId(a) } : {}),
+    ...(unattached(a) ? { failed: true as const } : {}),
   }));
+}
+
+/** A picture or file chip with no path: its bytes are still on their way or were refused. */
+function unattached(a: Pick<Attachment, 'kind' | 'path'>): boolean {
+  return (a.kind === 'image' || a.kind === 'file') && !a.path;
 }
 
 /**
@@ -252,6 +263,7 @@ export function coerceDraft(raw: unknown): SavedDraft | null {
         ...(r.kind === 'card' && typeof r.cardKind === 'string' && /^[a-z]{1,16}$/.test(r.cardKind) ? { cardKind: r.cardKind } : {}),
         // Only this app's own file route: the URL is painted as a CSS background.
         ...(r.kind === 'card' && typeof r.url === 'string' && CARD_PICTURE_URL_RE.test(r.url) ? { url: r.url } : {}),
+        ...(r.failed === true && (r.kind === 'image' || r.kind === 'file') ? { failed: true as const } : {}),
       }];
     })
     : [];

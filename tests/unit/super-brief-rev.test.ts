@@ -224,6 +224,12 @@ describe('superBriefState', () => {
       expect(t).toContain('is still his: ONE reworded card with what was missing, never the same card.');
     }
   });
+  it('rev 55 (2026-11-24, izin-takilma): a brief file is written with the Write tool, never a heredoc in Bash', () => {
+    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(55);
+    for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
+      expect(t).toContain('/brief.md`) made with the Write tool, never `cat <<EOF`,');
+    }
+  });
   it('rev 46 (2026-11-14, sunum-sirasi): a present while he looks at another presentation is queued, never claimed as shown', () => {
     expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(46);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {

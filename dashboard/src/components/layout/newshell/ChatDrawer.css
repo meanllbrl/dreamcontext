@@ -895,6 +895,7 @@
   outline: none;
 }
 .ns-sb-search:focus-within { border-color: var(--color-border-focus); }
+.ns-sb-kbd { flex: none; font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
 
 /* The project on screen, and the one a move is landing (`aria-busy`): lit at once. */
 .ns-drawer[data-sidebar] .ns-dr-proj.is-cur { background: var(--color-accent-soft); }

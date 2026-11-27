@@ -55,7 +55,7 @@ import {
   promptHistory, canRecallHistory, stepHistory, NO_HISTORY_NAV, type HistoryNav,
 } from './chatEntities';
 import {
-  addAttachments, armTypedSend, composeOutgoing, countsAsContent, disarmTypedSend, expandCardChips, dropRefs, dropSentAttachments, markInserted, nextAttachmentId, ownWords, pendingUploads,
+  addAttachments, armTypedSend, composeOutgoing, unattachedInText, countsAsContent, disarmTypedSend, expandCardChips, dropRefs, dropSentAttachments, markInserted, nextAttachmentId, ownWords, pendingUploads,
   readScratch, removeAttachment, repend, setQuote, stagePicked, restoreRefs, setAttachmentPreview, settleAttachment, stageRefs, stageUpload, subscribeScratch, trackUpload, wasSent, type Attachment,
 } from './composerScratch';
 import { noteThreadSend, withThreadAbout } from '../super/superThreadFilter';
@@ -449,8 +449,18 @@ export function Composer({
   modelMenu,
   activeAccountId = '', onAccountChange, superView = false, onRefJump,
   contextHandoff, onContextHandoffChange, folded = false, onFieldTap, onQueued,
+  leadSlot, modelSlot, quietRefs = false,
 }: {
   session: ComposerHost;
+  /** A surface's own leading control in place of the mode trigger (the whiteboard's Quick /
+   *  Super pick, owner 2026-11-24: "the chat composer, overridden in one or two places"). */
+  leadSlot?: ReactNode;
+  /** A surface's own model control in place of the model + effort trigger (the whiteboard's
+   *  quick edit runs on its own model pick, any tool). */
+  modelSlot?: ReactNode;
+  /** A ref chip staged from outside (a board element selected on the canvas) and a draft the
+   *  host replaced land without moving the keyboard into the box: the canvas keeps its keys. */
+  quietRefs?: boolean;
   /** Phone: the reader has scrolled up, so an empty composer folds to one row. */
   folded?: boolean;
   /** Phone: a tap on the text field, which takes the transcript to its end. A tap and not focus:
@@ -715,13 +725,14 @@ export function Composer({
   // replacement paths — the `@` menu, the `/`
   // menu, and a prompt recalled with ↑ (whose caret goes to the end, so it also asks the field
   // to scroll there).
-  const pendingCaret = useRef<{ pos: number; scrollToEnd?: boolean } | null>(null);
+  const pendingCaret = useRef<{ pos: number; scrollToEnd?: boolean; quiet?: boolean } | null>(null);
   useLayoutEffect(() => {
     const want = pendingCaret.current;
     const ta = taRef.current;
     if (!want || !ta) return;
     pendingCaret.current = null;
-    ta.focus();
+    // A quiet insert (a board element's chip) places the caret without taking the keyboard.
+    if (!want.quiet || document.activeElement === ta) ta.focus();
     ta.setSelectionRange(want.pos, want.pos);
     if (want.scrollToEnd) ta.scrollTop = ta.scrollHeight;
   }, [draft]);
@@ -792,8 +803,11 @@ export function Composer({
           // he pasted are never mistaken for a damaged chip).
           const staged = readScratch(convId).attachments;
           if (superView || parseRefTokens(adopted).length > 0 || staged.some((a) => isTokenRef(a) && !a.pending)) {
-            const r = reconcileRefs(adopted, staged);
+            const r = reconcileRefs(adopted, staged, adopted.length, { mint: nextAttachmentId });
             if (r.draft !== adopted) { adopted = r.draft; session.syncDraft(adopted); }
+            // A picture whose chip stayed behind (the text came from another conversation) is a
+            // not-attached chip here, never its name as words.
+            if (r.lost.length) addAttachments(convId, r.lost);
             // An attachment whose chip the new draft lacks (a rewind's prefill) is put back, not lost.
             const pics = r.dropped.filter(isMediaRef).map((a) => a.id);
             if (pics.length) repend(convId, pics);
@@ -808,7 +822,7 @@ export function Composer({
       // exists, and ↓ restoring it would throw the new text away.
       setNavBoth(NO_HISTORY_NAV);
       const ta = taRef.current;
-      if (ta) {
+      if (ta && !quietRefs) {
         ta.focus();
         // The caret follows an external append to the end of the text.
         requestAnimationFrame(() => { try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch { /* detached */ } });
@@ -923,7 +937,7 @@ export function Composer({
     session.syncDraft(next);
     setNavBoth(NO_HISTORY_NAV);
     lastCaretRef.current = caret;
-    pendingCaret.current = { pos: caret };
+    pendingCaret.current = { pos: caret, quiet: quietRefs };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reacts to staged refs only; the draft is read live
   }, [attachments, superView]);
 
@@ -1055,8 +1069,9 @@ export function Composer({
       const s0 = ta.selectionStart ?? ta.value.length;
       const s1 = ta.selectionEnd ?? s0;
       const sc = readScratch(convId);
-      const r = sanitizePaste(pasted, { draft: ta.value, selStart: s0, selEnd: s1, staged: sc.attachments, recent: sc.recent ?? [] });
+      const r = sanitizePaste(pasted, { draft: ta.value, selStart: s0, selEnd: s1, staged: sc.attachments, recent: sc.recent ?? [], mint: nextAttachmentId });
       restoreRefs(convId, r.restore);
+      if (r.lost.length) addAttachments(convId, r.lost);
       const joined = ta.value.slice(0, s0) + r.text + ta.value.slice(s1);
       const rec = reconcileRefs(joined, readScratch(convId).attachments, s0 + r.text.length);
       if (rec.dropped.length) dropRefs(convId, rec.dropped.map((a) => a.id));
@@ -2046,7 +2061,28 @@ export function Composer({
     });
   }, [voiceEnabled, startTake, endTake]);
 
+  /**
+   * A picture or file in his text that is not attached would go out as nothing (or, once its chip
+   * was lost, as its name: owner report 2026-11-24). Every send press is refused while one is in
+   * the box, with or without words, and he is told why; his words and the chip stay, so he
+   * removes it or adds it again. 'wait': one is still on its way (the send waits for it).
+   */
+  const unattachedGate = (): 'ok' | 'refused' | 'wait' => {
+    const u = unattachedInText(liveRef.current.draft, readScratch(convId).attachments);
+    if (u.lost) {
+      setPickNotice(t(u.lost === 1 ? 'chat.photo.notSentOne' : 'chat.photo.notSentMany').replace('{n}', String(u.lost)));
+      return 'refused';
+    }
+    // Only an upload the send can wait on: a chip marked uploading with no job behind it never loops.
+    return u.waiting && pendingUploads(convId).length > 0 ? 'wait' : 'ok';
+  };
+
   const commit = (mode: SubmitMode) => {
+    // Read before the spoken take and the dictation are consumed: a refused send keeps them.
+    const gate = unattachedGate();
+    if (gate === 'refused') return;
+    // A picture dropped while the send waited for an earlier upload: wait for it too.
+    if (gate === 'wait') { submitRef.current(mode); return; }
     const { draft: text, busy: isBusy, connected: isConnected, quote: liveQuote } = liveRef.current;
     const spoken = spokenRef.current;
     spokenRef.current = false;
@@ -2225,6 +2261,8 @@ export function Composer({
   const submit = (mode: SubmitMode = 'auto') => {
     // A submit refused while an earlier one waits on its upload leaves that one's spoken take armed.
     if (sendingRef.current) return;
+    // A box holding a picture that is not attached says so on every press, even with no words.
+    if (canCompose && unattachedInText(liveRef.current.draft, readScratch(convId).attachments).lost) { unattachedGate(); return; }
     if (!canCompose || !hasSendableContent) { spokenRef.current = false; return; }
     // Nothing in flight — the common case, and it stays synchronous. Every upload (a paste, a
     // drop, a phone photo, a picked element's picture) is tracked per conversation in
@@ -2305,7 +2343,7 @@ export function Composer({
   // channel has neither: its agents are headless runs, briefed by the delivery path's own
   // prompt. `onModeChange` is the tell, and the peer panel passes an inert one deliberately
   // (see PeerSessionCard) rather than losing the trigger it has always shown.
-  const showMode = !!onModeChange;
+  const showMode = !!onModeChange && !leadSlot;
   // ATTACH — a project to put bytes in. Every attachment reaches the agent as a PATH, and a
   // pasted image's bytes go to `uploadAgentFile(vault, …)` first; with no vault there is
   // nowhere to write them and nothing to name. So this follows the vault, not a flag: every
@@ -2609,7 +2647,9 @@ export function Composer({
                   // A normal chat reads its chips only while one is staged or in the text.
                   : staged.some((a) => isTokenRef(a) && !a.pending) || parseRefTokens(value).length > 0;
                 if (chips) {
-                  const r = reconcileRefs(value, staged, e.target.selectionStart ?? value.length);
+                  const r = reconcileRefs(value, staged, e.target.selectionStart ?? value.length, { mint: nextAttachmentId, recent: readScratch(convId).recent });
+                  restoreRefs(convId, r.restore);
+                  if (r.lost.length) addAttachments(convId, r.lost);
                   let next = r.draft;
                   const at = r.caret;
                   if (r.dropped.length) {
@@ -2765,6 +2805,7 @@ export function Composer({
             briefed to WORK, and what may it do without asking. Everything after it is about
             composing the message; this is about who you are talking to. Absent on a surface
             with no mode and no permission gate to set — see `showMode`. */}
+        {leadSlot}
         {showMode && (
           <ModeTrigger
             mode={mode}
@@ -2864,7 +2905,8 @@ export function Composer({
 
         {/* Model and effort as ONE trigger: they are read together ("Opus, Xhigh") and set
             together, and two adjacent text pills for one decision was half this row's width. */}
-        {showModel && (
+        {modelSlot}
+        {showModel && !modelSlot && (
           <ModelTrigger
             modelLabel={modelLabel}
             // A model with no effort levels (Haiku 4.5) names none.

@@ -15,6 +15,7 @@ import { anchorScroll, filterProjectRows, hiddenGroupMark, nearestRow, ownMember
 import { BrandMark } from '../../brand/BrandMark';
 import type { BoardsEntry } from './boardsFanout';
 import { SidebarBoards } from './SidebarBoards';
+import { KNOWLEDGE_SEARCH_KEY_EVENT, type KnowledgeSearchKey } from '../../../pages/knowledge/knowledgeModel';
 import './ChatDrawer.css';
 import { HiddenGroupToggle } from './HiddenGroupToggle';
 
@@ -530,7 +531,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         data-dragging={drag?.name === row.name ? 'true' : undefined}>
         {/* A drag-reorder started on a project row is a move too (`data-move`): it never cancels a
             prepare. A right-click (menu) is input and does. */}
-        <ProjectRowShell row={row} className={`ns-dr-row ns-dr-proj${row.active || busy ? ' is-cur' : ''}`}
+        <ProjectRowShell row={row} quiet={mode === 'boards'} className={`ns-dr-row ns-dr-proj${row.active || busy ? ' is-cur' : ''}`}
           data-row-key={projectRowKey(row.name)} data-move="true" aria-busy={busy ? true : undefined}
           onPointerDown={(e) => { if (!searching && !inGroup) startDrag(e, row.name); }}
           onClick={(e) => {
@@ -562,7 +563,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
               {count !== null && <span className="ns-sb-count" data-testid="sidebar-board-count">{count}</span>}
               {row.otherWindow && <span className="ns-dr-note">{t('shell.drawer.otherWindow')}</span>}
               {row.asleep && <span className="ns-dr-note">{t('shell.drawer.asleep')}</span>}
-              <ProjectMark row={row} />
+              <ProjectMark row={row} quiet={mode === 'boards'} />
             </button>
             <span className="ns-dr-acts">
               <button type="button" className="ns-dr-act ns-dr-more" aria-label={`${t('shell.drawer.projectMore')}: ${row.name}`} title={t('shell.drawer.projectMore')}
@@ -573,6 +574,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
             </span>
           </>)}
         </ProjectRowShell>
+        {mode === 'knowledge' && row.active && <div className="ns-sb-explorer" ref={sb.setBoardsSlot} data-testid="sidebar-explorer" />}
         {boardsOpen && (row.active
           ? <div className="ns-sb-explorer" ref={sb.setBoardsSlot} data-testid="sidebar-explorer" />
           : <SidebarBoards vault={row.name} entry={entry} query={sb.boardQuery}
@@ -734,6 +736,22 @@ export function ChatDrawer(p: ChatDrawerProps) {
             onKeyDown={(e) => { if (e.key === 'Escape' && sb.boardQuery) { e.preventDefault(); e.stopPropagation(); sb.onBoardQuery(''); } }} />
         </label>
       )}
+      {sb && mode === 'knowledge' && (
+        <label className="ns-sb-search">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2" /><path d="M10.2 10.2l3.3 3.3" /></svg>
+          <input type="search" value={sb.boardQuery} placeholder={t('knowledge.searchPages')} aria-label={t('knowledge.searchPages')}
+            data-testid="sidebar-knowledge-search" onChange={(e) => sb.onBoardQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && sb.boardQuery) { e.preventDefault(); e.stopPropagation(); sb.onBoardQuery(''); return; }
+              // The hit list lives in the page's explorer: ↑ ↓ Enter travel there.
+              if (sb.boardQuery && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter')) {
+                e.preventDefault();
+                window.dispatchEvent(new CustomEvent<KnowledgeSearchKey>(KNOWLEDGE_SEARCH_KEY_EVENT, { detail: { key: e.key, shift: e.shiftKey } }));
+              }
+            }} />
+          {!sb.boardQuery && <kbd className="ns-sb-kbd" aria-hidden="true">⌘K</kbd>}
+        </label>
+      )}
       <div className="ns-dr-scroll" ref={scrollRef} data-scroll-frame="true" data-accordion={accordion ? 'true' : undefined}>
         <div className="ns-sb-spacer" ref={spacerTopRef} aria-hidden="true" />
         {!navMode && (<>
@@ -787,7 +805,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
         {drag && drag.over >= shownRows.length && <div className="ns-dr-drop-end" aria-hidden="true" />}
         {hiddenRows.length > 0 && (
           <div className="ns-dr-hidden" data-open={hiddenOpen ? 'true' : undefined} data-testid="drawer-hidden-group">
-            <HiddenGroupRow rows={hiddenRows} open={hiddenOpen} label={t('shell.drawer.hiddenGroup')} onToggle={() => setHiddenOpen((o) => !o)} />
+            <HiddenGroupRow rows={hiddenRows} open={hiddenOpen} label={t('shell.drawer.hiddenGroup')} onToggle={() => setHiddenOpen((o) => !o)} quiet={mode === 'boards'} />
             {hiddenOpen && hiddenRows.map((row, i) => (navMode ? navRow(row, i, true) : projectRow(row, i, true)))}
           </div>
         )}
@@ -796,7 +814,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
       {p.foot && <div className="ns-dr-foot" data-testid="drawer-foot">{p.foot}</div>}
       {sb && (
         <div className="ns-sb-foot">
-          {mode === 'boards' && <div className="ns-sb-boards-foot" ref={sb.setBoardsFootSlot} />}
+          {(mode === 'boards' || mode === 'knowledge') && <div className="ns-sb-boards-foot" ref={sb.setBoardsFootSlot} />}
           <button type="button" className="ns-dr-row ns-dr-entry" data-testid="sidebar-settings" onClick={() => { sb.onSettings(); if (p.floating) p.onClose(); }}>
             <svg className="ns-dr-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h7M12.5 4.5h1M2.5 11.5h1M6.5 11.5h7" /><circle cx="11" cy="4.5" r="1.5" /><circle cx="5" cy="11.5" r="1.5" /></svg>
             <span className="ns-dr-t">{t('nav.settings')}</span>
@@ -935,35 +953,36 @@ function windowIds(row: DrawerProjectRow): string[] {
   return row.children.flatMap((c) => (c.kind === 'window' ? [c.id] : []));
 }
 
-/** A folded project's mark: what its rows would say, plus its Super Agent's unread replies. */
-function useProjectMark(row: DrawerProjectRow): MarkState {
+/** A folded project's mark: what its rows would say, plus its Super Agent's unread replies.
+ *  `quiet` (the Whiteboards list: boards only) says nothing at all. */
+function useProjectMark(row: DrawerProjectRow, quiet = false): MarkState {
   const superUnread = useSuperUnreadCount(row.name);
-  if (row.expanded) return { asking: 0, working: false, unread: 0 };
+  if (quiet || row.expanded) return { asking: 0, working: false, unread: 0 };
   const m = row.mark ?? { asking: 0, working: false, unread: 0 };
   return { ...m, unread: m.unread + superUnread };
 }
 
 /** The project row's frame: the asking look and the mark's words come from the same mark. */
-function ProjectRowShell({ row, className, children, ...rest }: {
-  row: DrawerProjectRow; className: string; children: (words: string) => ReactNode;
+function ProjectRowShell({ row, className, children, quiet, ...rest }: {
+  row: DrawerProjectRow; className: string; children: (words: string) => ReactNode; quiet?: boolean;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {
   const { t } = useI18n();
-  const mark = useProjectMark(row);
+  const mark = useProjectMark(row, quiet);
   return <div className={className} {...askRow(mark.asking)} {...rest}>{children(markWords(t, mark))}</div>;
 }
 
 /** The Hidden group's row: a chevron, the eye, "Hidden" and how many. Closed, it carries ONE mark
  *  summed from every hidden project (a question in red, work as the spinner, unread replies), so
  *  hiding a project never hides what waits on the owner. */
-function HiddenGroupRow({ rows, open, label, onToggle }: { rows: readonly DrawerProjectRow[]; open: boolean; label: string; onToggle: () => void }) {
+function HiddenGroupRow({ rows, open, label, onToggle, quiet }: { rows: readonly DrawerProjectRow[]; open: boolean; label: string; onToggle: () => void; quiet?: boolean }) {
   const { t } = useI18n();
   const superUnread = useSuperUnreadTotal(rows.map((r) => r.name));
-  const mark: MarkState = (open ? undefined : hiddenGroupMark(rows, superUnread)) ?? { asking: 0, working: false, unread: 0 };
+  const mark: MarkState = (open || quiet ? undefined : hiddenGroupMark(rows, superUnread)) ?? { asking: 0, working: false, unread: 0 };
   const words = markWords(t, mark);
   return (
     <HiddenGroupToggle open={open} label={label} count={rows.length} onToggle={onToggle} data-testid="drawer-hidden-row" {...askRow(mark.asking)}
       aria-label={`${label} (${rows.length}${words ? `, ${words}` : ''})`}
-      end={<span className="ns-dr-end" data-testid="drawer-hidden-mark"><StatusMark {...mark} /></span>} />
+      end={quiet ? undefined : <span className="ns-dr-end" data-testid="drawer-hidden-mark"><StatusMark {...mark} /></span>} />
   );
 }
 
@@ -977,8 +996,9 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-function ProjectMark({ row }: { row: DrawerProjectRow }) {
-  const mark = useProjectMark(row);
+function ProjectMark({ row, quiet }: { row: DrawerProjectRow; quiet?: boolean }) {
+  const mark = useProjectMark(row, quiet);
+  if (quiet) return null;
   return <span className="ns-dr-end" data-testid="drawer-project-mark"><StatusMark {...mark} /></span>;
 }
 

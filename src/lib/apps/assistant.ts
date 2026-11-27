@@ -20,6 +20,7 @@ import { AGENT_CHAT_ENV, DEFAULT_AGENT_AUTONOMY } from '../automations/types.js'
 import { levelPermissionArgs } from '../agents/permission.js';
 import { prepareAgentChat } from '../whiteboards/card-chat.js';
 import { knownMcpServers, removeLeanMcpConfig, writeLeanMcpConfig } from '../super/lean-mcp.js';
+import { mcpPinnedForInstalled } from './mcp-bridge.js';
 import { LISTED_VERBS, type BashGateContext } from './bash-gate.js';
 import { gateFilePath, type AppChatRecord } from './chat-store.js';
 import { MANIFEST_FILE, ROLE_FILE, cleanText, effectOf, readManifest, roleFileProblem, type AppManifest } from './manifest.js';
@@ -107,6 +108,9 @@ export function appCredentialDenies(home: string, own: { projectRoot: string; sl
     ...credentialHomeDirs().filter((d) => d !== '.dreamcontext').map((d) => `Read(/${rulePath(join(home, d))}/**)`),
     ...CREDENTIAL_HOME_FILES.map((f) => `Read(/${rulePath(join(home, f))})`),
     `Read(/${rulePath(join(dc, 'assistant'))}/**)`,
+    // The members' and projects' browser profiles (their logins), named outright: the folder may
+    // be created after this chat starts, when the per-child rules below cannot see it (G6).
+    `Read(/${rulePath(join(dc, 'browsers'))}/**)`,
     `Read(/${rulePath(apps)}/**)`,
     `Read(/${rulePath(join(apps, 'learn'))}/**)`,
     `Read(/${rulePath(join(apps, 'backup'))}/**)`,
@@ -315,7 +319,10 @@ export function prepareAppChat(record: AppChatRecord, opts: { projectRoot: strin
   let mcpConfig: string | null = null;
   try {
     const known = knownMcpServers(projectRoot, home);
-    mcpConfig = writeLeanMcpConfig(m.manifest.mcp.filter((n) => known.has(n)), known);
+    // An installed app's assistant gets only the servers the owner approved for it (the pin, as
+    // its backend: owner 2026-11-26, the approval at use replaces the install card's MCP line).
+    const usable = (n: string) => known.has(n) && (rec.origin !== 'installed' || mcpPinnedForInstalled(home, projectRoot, rec.hash, n));
+    mcpConfig = writeLeanMcpConfig(m.manifest.mcp.filter(usable), known);
   } catch (err) {
     return refuse(`its chat could not be prepared (${(err as NodeJS.ErrnoException).code ?? (err as Error).message})`);
   }

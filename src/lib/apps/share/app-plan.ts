@@ -241,13 +241,17 @@ export function installLines(pv: Awaited<ReturnType<typeof previewInstall>>, con
   return lines;
 }
 
-/** What stops an invitation install after acceptance for a second, sha-bound card (K2). */
-export function inviteWarnList(pv: Awaited<ReturnType<typeof previewInstall>>): string[] {
+/**
+ * What stops an invitation install after acceptance: only what can never install (a gate block;
+ * the preview already adds a package problem to the gate's blocks). MCP servers and risky actions
+ * no longer stop it for a second card (owner, 2026-11-26, superseding K2 of 13 Nov: "Kalksın,
+ * kullanım anındaki onay yeter"): an installed app needs his per-app approval for each MCP server,
+ * whatever its source, before its first use (mcp-bridge mcpNeedsPin), and a risky action asks
+ * each time.
+ */
+export function inviteBlocks(pv: Awaited<ReturnType<typeof previewInstall>>): string[] {
   const out: string[] = [];
   if (!pv.gate.ok) out.push(`kurulamaz: ${pv.gate.blocks.map((b) => b.label).slice(0, 3).join('; ')}`);
-  if (pv.facts.mcp.length) out.push(`MCP sunucuları: ${pv.facts.mcp.slice(0, 5).join(', ')}`);
-  if (pv.facts.dangerActions) out.push(`${pv.facts.dangerActions} dikkat isteyen işlem`);
-  if (pv.facts.npmProblem) out.push(`paket sorunu: ${pv.facts.npmProblem}`);
   return out;
 }
 
@@ -270,7 +274,7 @@ export async function buildInviteInstallPlan(ctx: InviteContext, inv: MarkedInvi
       ? { key: 'invitedBy', label: 'Davet eden', value: v(inv.inviter, 60) }
       : { key: 'invitedByUnknown', label: 'Davet eden', value: `${v(inv.inviter, 60)} (${UNKNOWN_INVITER_TR})`, tone: 'warn' },
     { key: 'where', label: 'Nerede çalışır', value: 'Senin Mac\'inde, senin izinlerinle', valueKey: 'where.mac' },
-    { key: 'checked', label: 'İçerik', value: 'Onaylarsan daveti kabul edip içeriğine bakar. MCP sunucusu, dikkat isteyen işlem ya da paket sorunu çıkarsa kurmadan durur, ayrı bir kartla sorar.', valueKey: 'checked.after' },
+    { key: 'checked', label: 'İçerik', value: 'Onaylarsan daveti kabul edip kurar. MCP sunucuları ve dikkat isteyen işlemler kullanıldıkları anda yine onayını ister; kurulamayacak bir şey (yasak dosya, paket sorunu) çıkarsa kurmadan durur.', valueKey: 'checked.after' },
   ];
   for (const [k, val] of Object.entries(config)) lines.push({ key: 'setting', label: `Ayar: ${v(k, 40)}`, value: val });
   lines.push({ key: 'repo', label: 'Repo', value: v(inv.fullName), detail: true });

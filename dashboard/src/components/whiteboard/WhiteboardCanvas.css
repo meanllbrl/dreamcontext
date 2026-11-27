@@ -204,23 +204,90 @@
   outline-offset: 1px;
 }
 
+.wb-toolbar-add {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--space-1);
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--color-border);
+}
+
+/* "+ Add" at the end of Excalidraw's toolbar: a quiet accent pill, the palette under it. */
 .wb-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   height: var(--space-8);
   white-space: nowrap;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border);
+  padding: 0 var(--space-2);
+  border: 0;
   border-radius: var(--radius-md);
-  background: var(--color-bg-elevated);
-  color: var(--color-text);
+  background: var(--color-accent-subtle, color-mix(in srgb, var(--color-accent) 10%, transparent));
+  color: var(--color-accent-ink, var(--color-accent));
   font: inherit;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
-  box-shadow: var(--shadow-sm);
   cursor: pointer;
 }
 
 .wb-add-btn:hover {
-  border-color: var(--color-border-hover);
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+/* The tools read without their number keys (the keys still work), and the hint line under
+   the toolbar is gone: the board starts quiet (Tur 1). */
+.wb-canvas-wrap .ToolIcon__keybinding,
+.wb-canvas-wrap .HintViewer {
+  display: none;
+}
+
+/* The shape library opens from the Add palette; its corner button is not drawn. */
+.wb-canvas-wrap .default-sidebar-trigger {
+  display: none;
+}
+
+/* Undo/redo and zoom as one capsule, bottom left. */
+.wb-canvas-wrap .layer-ui__wrapper__footer-left {
+  gap: 0;
+}
+.wb-canvas-wrap .layer-ui__wrapper__footer-left > .Stack {
+  gap: 0;
+}
+.wb-canvas-wrap .layer-ui__wrapper__footer-left .undo-redo-buttons {
+  order: -1;
+  margin: 0;
+}
+.wb-canvas-wrap .layer-ui__wrapper__footer-left .zoom-actions {
+  margin: 0;
+}
+
+/* An element chip's mark: a frame and its number in the chip's colour (BoardSuperField). */
+.wb-chip-frame {
+  position: absolute;
+  z-index: var(--wbp-overlay-z, 2);
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 2px solid var(--chip-c);
+  border-radius: var(--radius-md);
+}
+
+.wb-chip-badge {
+  position: absolute;
+  top: -10px;
+  left: -10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--chip-c);
+  color: var(--color-bg-elevated);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
 }
 
 /* The board page's own controls sit in Excalidraw's top-right row, before "+ Add". */
@@ -232,4 +299,75 @@
    instead, 2026-11-11); the `?` shortcut still opens the help. */
 .wb-canvas-wrap .help-icon {
   display: none;
+}
+
+/* The selected card's small bar (whiteboard Tur 2 §R3, rapor d4): lock, comment, copy, delete. */
+.wb-bar-btn {
+  display: grid;
+  place-items: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.wb-bar-btn:hover,
+.wb-bar-btn:focus-visible {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+  outline: none;
+}
+.wb-bar-btn.is-danger { color: var(--color-error, #d92d20); }
+.wb-bar-btn.is-danger:hover { background: color-mix(in srgb, var(--color-error, #d92d20) 12%, transparent); color: var(--color-error, #d92d20); }
+
+/* A pasted web address: Embed | Link card | Text, and where the card will land (rapor d3). */
+.wb-paste {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  pointer-events: none;
+}
+.wb-paste-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 3px;
+  padding-left: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-md);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family);
+  font-size: var(--font-size-sm);
+  pointer-events: auto;
+}
+.wb-paste-opts { display: flex; gap: 2px; margin-left: var(--space-1); padding: 2px; border-radius: var(--radius-sm); background: var(--color-bg-tertiary); }
+.wb-paste-opt {
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.wb-paste-opt:hover { color: var(--color-text); }
+.wb-paste-opt.is-default { background: var(--color-bg-elevated); color: var(--color-text); font-weight: var(--font-weight-semibold); box-shadow: var(--shadow-sm); }
+.wb-paste-ghost {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: var(--space-2);
+  border: 1.5px dashed var(--color-border);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family);
+  font-size: var(--font-size-sm);
 }

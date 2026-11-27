@@ -44,7 +44,7 @@ export function HtmlWidget({ elementId, payload, active, size }: WidgetProps) {
       active={active}
       size={size}
       actions={!editing && (
-        <WidgetButton onClick={() => setDraft(html)}>{tx('whiteboard.widget.edit', 'Edit')}</WidgetButton>
+        <WidgetButton onClick={() => setDraft(html)}>{tx('whiteboard.html.editCode', 'Edit code')}</WidgetButton>
       )}
     >
       {editing ? (

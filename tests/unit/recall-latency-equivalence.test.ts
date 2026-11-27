@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { bm25Search, buildFields, tokenize, type CorpusDoc } from '../../src/lib/recall.js';
+import { bm25Search, buildFields, snippetFor, tokenize, type CorpusDoc } from '../../src/lib/recall.js';
 
 // ── T4 latency work must not change a single result. ──
 //
@@ -96,5 +96,29 @@ describe('bm25Search snippets are filled for returned hits only, and are topK-in
     const [hit] = bm25Search('scheduler configured', docs, 1, { now: NOW });
     expect(hit.score).toBeGreaterThan(0);
     expect(Number.isFinite(hit.rankScore)).toBe(true);
+  });
+});
+
+// ── A snippet is worked out when read (the judge's shortlist asks 450 hits for keys only). ──
+describe('bm25Search snippet is lazy but unchanged', () => {
+  const docs = ['alpha', 'beta', 'gamma'].map((m) => mkDoc(`doc-${m}`, `Doc ${m}`, MULTILINE(m)));
+
+  it('reads the same text snippetFor gives, and is kept on the hit', () => {
+    const hits = bm25Search('beta subsystem configured', docs, 3, { now: NOW });
+    expect(hits.length).toBeGreaterThan(0);
+    for (const h of hits) {
+      expect(h.snippet).toBe(snippetFor(h.doc, 'beta subsystem configured'));
+      expect(Object.keys(h)).toContain('snippet');
+    }
+    expect(hits[0].snippet).toContain('beta subsystem is configured');
+  });
+
+  it('serialises and spreads like a plain field, and can be overwritten', () => {
+    const [hit] = bm25Search('gamma subsystem', docs, 1, { now: NOW });
+    const want = snippetFor(hit.doc, 'gamma subsystem');
+    expect((JSON.parse(JSON.stringify(hit)) as { snippet: string }).snippet).toBe(want);
+    expect({ ...hit }.snippet).toBe(want);
+    hit.snippet = 'set by a caller';
+    expect(hit.snippet).toBe('set by a caller');
   });
 });

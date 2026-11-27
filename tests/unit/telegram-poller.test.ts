@@ -219,3 +219,213 @@ describe('managed_bot updates', () => {
     expect(parseManagedBot({ update_id: 9, message: {} })).toBeNull();
   });
 });
+
+describe('a slow or cut-off link (owner 2026-11-25: a Brazil VPN, 6 messages stuck at the bot)', () => {
+  const dated = (id: number, atMs: number) => ({ update_id: id, message: { text: `m${id}`, date: Math.floor(atMs / 1000) } });
+
+  it('the start drain gets through late: what was sent before the poller began is dropped, what came after is delivered, none lost', async () => {
+    let clock = 1_000_000_000_000;
+    const queue: Record<string, unknown>[] = [dated(1, clock - 60_000), dated(2, clock - 1_000)];
+    let offline = 3;
+    let next = 10;
+    const handled: number[] = [];
+    const waits: number[] = [];
+    const reach: boolean[] = [];
+    const p = new TelegramPoller({
+      transport: { getUpdates: async (q: { offset?: number; timeout?: number }) => {
+        if (offline > 0) { offline--; clock += 30_000; queue.push(dated(next++, clock)); throw new TelegramError('getUpdates', 0, 'fetch failed'); }
+        if (q.timeout !== 0 && handled.length >= 3) p.stop();
+        return queue.filter((u) => (u.update_id as number) >= (q.offset ?? 0));
+      } },
+      token: TOKEN, state: memState(), allowedUpdates: ['message'], home, timeoutS: 50, now: () => clock,
+      sleep: async (ms) => { waits.push(ms); }, onReach: (ok) => reach.push(ok),
+      onUpdate: async (u) => { handled.push(u.update_id as number); return 'accepted'; },
+    });
+    expect(p.unreachableSince()).toBeNull();
+    await expect(p.run()).resolves.toBe('stopped');
+    // 1 and 2 were sent before it began (the Mac was "away"); 10, 11, 12 while Telegram was cut off.
+    expect(handled).toEqual([10, 11, 12]);
+    expect(waits).toEqual([1000, 2000, 4000]);
+    expect(reach).toEqual([false, false, false, true]);
+    expect(p.unreachableSince()).toBeNull();
+  });
+
+  it('the Mac slept (in a backoff wait, or inside a request that then failed or answered): what was sent while asleep is drained, never handled (H10)', async () => {
+    type Where = 'backoff' | 'start-drain-fails' | 'start-drain-answers' | 'long-poll-fails';
+    for (const where of ['backoff', 'start-drain-fails', 'start-drain-answers', 'long-poll-fails'] as Where[]) {
+      for (const startOk of where === 'backoff' ? [false, true] : [where !== 'start-drain-fails' && where !== 'start-drain-answers']) {
+        let clock = 1_000_000_000_000;
+        const mono = 0;
+        let next = 100;
+        const queue: Record<string, unknown>[] = [];
+        let slept = false;
+        // The lid closes: 8 h of wall clock, the monotonic clock stands still, he writes twice.
+        const lid = () => { if (slept) return; slept = true; clock += 8 * 3600_000; queue.push(dated(next++, clock - 3600_000), dated(next++, clock - 60_000)); };
+        let fails = 1;
+        const handled: number[] = [];
+        let polls = 0;
+        const p: TelegramPoller = new TelegramPoller({
+          transport: { getUpdates: async (q: { offset?: number; timeout?: number }) => {
+            const drain = q.timeout === 0;
+            if (!drain) polls++;
+            if (!drain && polls >= 4) { p.stop(); return []; }
+            if (where === 'start-drain-fails' && drain && fails > 0) { fails--; lid(); throw new TelegramError('getUpdates', 0, 'fetch failed'); }
+            if (where === 'start-drain-answers' && drain && !slept) lid();
+            if (where === 'long-poll-fails' && !drain && fails > 0) { fails--; lid(); throw new TelegramError('getUpdates', 0, 'fetch failed'); }
+            if (where === 'backoff' && fails > 0 && (startOk ? !drain : true)) { fails--; throw new TelegramError('getUpdates', 0, 'fetch failed'); }
+            return queue.filter((u) => (u.update_id as number) >= (q.offset ?? 0));
+          } },
+          token: TOKEN, state: memState(), allowedUpdates: ['message'], home, timeoutS: 50,
+          now: () => clock, monotonic: () => mono,
+          sleep: async () => { if (where === 'backoff') lid(); },
+          onUpdate: async (u) => { handled.push(u.update_id as number); return 'accepted'; },
+        });
+        await p.run();
+        expect({ where, startOk, slept, handled }).toEqual({ where, startOk, slept: true, handled: [] });
+      }
+    }
+  });
+
+  it('one cut-off: written after the wake while the link is still down is delivered on reconnect; slept inside onUpdate is drained (owner 2026-11-25)', async () => {
+    // (1) Long poll fails, the lid closes in the backoff (8 h), then 5 more failed passes 30 s apart
+    // while awake, one message each, then the link is back.
+    {
+      let clock = 1_000_000_000_000; let mono = 0; let next = 100; let passes = 0; let slept = false;
+      const queue: Record<string, unknown>[] = [];
+      const handled: number[] = [];
+      const p: TelegramPoller = new TelegramPoller({
+        transport: { getUpdates: async (q: { offset?: number; timeout?: number }) => {
+          if (q.timeout === 0 && !slept) return [];
+          if (q.timeout !== 0) {
+            passes++;
+            if (passes === 1) throw new TelegramError('getUpdates', 0, 'fetch failed');
+            if (passes <= 6) { clock += 30_000; mono += 30_000; queue.push(dated(next++, clock)); throw new TelegramError('getUpdates', 0, 'fetch failed'); }
+            if (passes >= 9) { p.stop(); return []; }
+          }
+          return queue.filter((u) => (u.update_id as number) >= (q.offset ?? 0));
+        } },
+        token: TOKEN, state: memState(), allowedUpdates: ['message'], home, timeoutS: 50,
+        now: () => clock, monotonic: () => mono,
+        sleep: async () => { if (!slept) { slept = true; clock += 8 * 3600_000; queue.push(dated(next++, clock - 60_000)); } },
+        onUpdate: async (u) => { handled.push(u.update_id as number); return 'accepted'; },
+      });
+      await p.run();
+      expect(handled).toEqual([101, 102, 103, 104, 105]);
+    }
+    // (2) The lid closes while onUpdate runs (a send hanging on a dead VPN); 101 is written asleep.
+    {
+      let clock = 1_000_000_000_000; const mono = 0; let polls = 0;
+      const queue: Record<string, unknown>[] = [dated(100, clock + 1000)];
+      const handled: number[] = [];
+      const p: TelegramPoller = new TelegramPoller({
+        transport: { getUpdates: async (q: { offset?: number; timeout?: number }) => {
+          if (q.timeout !== 0 && ++polls >= 4) { p.stop(); return []; }
+          return queue.filter((u) => (u.update_id as number) >= (q.offset ?? 0));
+        } },
+        token: TOKEN, state: memState(), allowedUpdates: ['message'], home, timeoutS: 50,
+        now: () => clock, monotonic: () => mono, sleep: async () => {},
+        onUpdate: async (u) => {
+          handled.push(u.update_id as number);
+          if (u.update_id === 100) { clock += 8 * 3600_000; queue.push(dated(101, clock - 60_000)); }
+          return 'accepted';
+        },
+      });
+      await p.run();
+      expect(handled).toEqual([100]);
+    }
+    // (4) The long poll answers after an 8 h sleep; he writes during the wake drain, which either
+    // takes 3 s and answers, or hangs 15 s and fails: one sleep moves the cut-off once, so 101 is
+    // delivered either way.
+    for (const drainFails of [false, true]) {
+      let clock = 1_000_000_000_000; let mono = 0; let polls = 0; let drains = 0; let wake = 0;
+      const queue: Record<string, unknown>[] = [];
+      const handled: number[] = [];
+      const p: TelegramPoller = new TelegramPoller({
+        transport: { getUpdates: async (q: { offset?: number; timeout?: number }) => {
+          if (q.timeout === 0) {
+            drains++;
+            if (drains === 1) return [];
+            if (drains === 2) {
+              const took = drainFails ? 15_000 : 3_000;
+              clock += took; mono += took;
+              queue.push(dated(101, wake + (drainFails ? 5_000 : 1_000)));
+              if (drainFails) throw new TelegramError('getUpdates', 0, 'fetch failed');
+            }
+          } else {
+            polls++;
+            if (polls === 1) { clock += 8 * 3600_000; wake = clock; queue.push(dated(100, clock - 60_000)); }
+            else if (polls >= 4) { p.stop(); return []; }
+          }
+          return queue.filter((u) => (u.update_id as number) >= (q.offset ?? 0));
+        } },
+        token: TOKEN, state: memState(), allowedUpdates: ['message'], home, timeoutS: 50,
+        now: () => clock, monotonic: () => mono, sleep: async () => {},
+        onUpdate: async (u) => { handled.push(u.update_id as number); return 'accepted'; },
+      });
+      await p.run();
+      expect({ drainFails, handled }).toEqual({ drainFails, handled: [101] });
+    }
+    // (3) An ordinary long wait (wall and monotonic move together) is not a sleep.
+    {
+      let clock = 1_000_000_000_000; let mono = 0; let fails = 1; let polls = 0;
+      const queue: Record<string, unknown>[] = [];
+      const handled: number[] = [];
+      const p: TelegramPoller = new TelegramPoller({
+        transport: { getUpdates: async (q: { offset?: number; timeout?: number }) => {
+          if (q.timeout !== 0 && fails > 0) { fails--; throw new TelegramError('getUpdates', 0, 'fetch failed'); }
+          if (q.timeout !== 0 && ++polls >= 3) { p.stop(); return []; }
+          return queue.filter((u) => (u.update_id as number) >= (q.offset ?? 0));
+        } },
+        token: TOKEN, state: memState(), allowedUpdates: ['message'], home, timeoutS: 50,
+        now: () => clock, monotonic: () => mono,
+        sleep: async () => { clock += 600_000; mono += 600_000; queue.push(dated(100, clock - 1000)); },
+        onUpdate: async (u) => { handled.push(u.update_id as number); return 'accepted'; },
+      });
+      await p.run();
+      expect(handled).toEqual([100]);
+    }
+  });
+
+  it('unreachableSince: one blip is not an outage, two failures in a row are, a success clears it', async () => {
+    let clock = 5_000;
+    let fails = 0;
+    const seen: Array<number | null> = [];
+    const p: TelegramPoller = new TelegramPoller({
+      transport: { getUpdates: async (q: { timeout?: number }) => {
+        if (q.timeout === 0) return [];
+        if (fails < 2) { fails++; clock += 1000; throw new TelegramError('getUpdates', 0, 'fetch failed'); }
+        p.stop(); return [];
+      } },
+      token: TOKEN, state: memState(), allowedUpdates: ['message'], home, timeoutS: 50, now: () => clock,
+      sleep: async () => { seen.push(p.unreachableSince()); },
+      onUpdate: async () => 'accepted',
+    });
+    await p.run();
+    expect(seen).toEqual([null, 6_000]);
+    expect(p.unreachableSince()).toBeNull();
+  });
+
+  it('a 500 ms round trip on every call still delivers through the real transport (the request timeout is seconds, not a quarter second)', async () => {
+    const { TelegramTransport } = await import('../../src/lib/telegram/transport.js');
+    const queue = [{ update_id: 7, message: { text: 'merhaba', date: 2_000_000_000 } }];
+    let calls = 0;
+    const slowFetch = async (url: string, init?: { body?: unknown; signal?: AbortSignal }) => {
+      await new Promise((r) => setTimeout(r, 500));
+      if (init?.signal?.aborted) throw new Error('aborted');
+      calls++;
+      const q = JSON.parse(String(init?.body ?? '{}')) as { offset?: number };
+      const result = url.endsWith('/getUpdates') ? queue.filter((u) => u.update_id >= (q.offset ?? 0)) : true;
+      return { ok: true, status: 200, json: async () => ({ ok: true, result }), arrayBuffer: async () => new ArrayBuffer(0) };
+    };
+    const handled: number[] = [];
+    const p = new TelegramPoller({
+      transport: new TelegramTransport({ token: TOKEN, fetchImpl: slowFetch }),
+      token: TOKEN, state: memState(), allowedUpdates: ['message'], home, timeoutS: 0, now: () => 1_000_000,
+      sleep: async () => {},
+      onUpdate: async (u) => { handled.push(u.update_id as number); p.stop(); return 'accepted'; },
+    });
+    await expect(p.run()).resolves.toBe('stopped');
+    expect(handled).toEqual([7]);
+    expect(calls).toBeGreaterThanOrEqual(2);
+  }, 10_000);
+});

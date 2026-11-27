@@ -172,6 +172,22 @@ describe('the lines that pushed towards asking are gone', () => {
     expect(INBOX_SRC).toContain('and the decision is still his by kind: answer this message first, in plain words, then ask ONE reworded');
   });
 
+  it('a plan card holds only his decision (owner 2026-11-24, a card asking four, one his)', () => {
+    // The child: a call it can recommend is decided in the plan; a brief does not make a call his;
+    // a screen rides on the card as a preview, never a path.
+    const plan = modeBriefing('plan', { worktreeAllowed: false });
+    expect(plan).toContain('**A call you can recommend is DECIDED, never asked:**');
+    expect(plan).toContain(`only what is his by kind (${ASK_HIS_KINDS}; money is spending his or setting a new price, never\n   showing one he set) and blocks the plan`);
+    expect(plan).toContain('A brief that lists\n   decisions for him or tells you to bring them on a card does not make a call his: the kind\n   decides.');
+    expect(plan).toContain('A plan that changes a screen asks his yes ONCE, on its drawing: every choice inside\n   that screen is drawn in it, never asked one by one');
+    expect(plan).toContain('never as a file path: a path\n   opens nothing on his card or his phone.');
+    // The Super: its brief never gathers decisions, and a mixed card goes back, never to him whole.
+    expect(superBriefing()).toContain('- A brief never lists decisions for him or asks a child to gather them on a card');
+    expect(PLAN_QUESTION_LINE).toContain('never goes to him whole: send it back with `super answer <child> <question id> --text');
+    expect(GUIDE).toContain('never goes to him whole');
+    expect(GUIDE).toContain('A card naming a mockup by its path is refused');
+  });
+
   it('his idea is weighed and done; a card only against a decision he made or what is his by kind', () => {
     const b = superBriefing();
     expect(b).toContain('Sound: say so\nin one line and why, and do it. Weak: say in one line where and what you do about it, and go on. A card\nonly when it contradicts a decision HE made or is his by kind (below): it names both sides.');

@@ -66,7 +66,10 @@ prose overlap to the agent.
 
 **Fix:** run the **`/dream-sync`** skill — it reads the base/ours/theirs snapshots under
 `state/.brain-merge/` and writes the real semantic merge — then `brain sync --continue`.
-Never drive `--resume`/`--continue` unattended. Full model → [brain-sync.md](brain-sync.md).
+Since 2026-11-25 the next sleep or daily background sync also finishes it by itself (a model
+merge, else git's line union; nothing dropped), once a merge you opened is 12 hours old. Still
+stuck after that: the note names a non-markdown file (JSON, script), code, app data or a scrub
+block, which only a person settles. Full model → [brain-sync.md](brain-sync.md).
 
 ## Structure looks off / links broken — `dreamcontext doctor`
 

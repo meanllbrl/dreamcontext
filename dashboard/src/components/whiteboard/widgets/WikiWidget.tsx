@@ -429,15 +429,11 @@ export function WikiWidget({ elementId, payload, active, size, height }: WidgetP
   const emptyView = (
     <div className="wb-wiki-empty">
       <p className="wb-wiki-empty-title">{tx('whiteboard.wiki.empty', 'No pages yet.')}</p>
-      {active ? (
-        <WidgetButton onClick={() => setPicker({ section: null })}>
-          <span className="wb-wiki-btn-inner"><PlusIcon />{tx('whiteboard.wiki.addFirstPage', 'Add a page')}</span>
-        </WidgetButton>
-      ) : (
-        <p className="wb-wiki-empty-hint">
-          {tx('whiteboard.wiki.emptyHint', 'Click the card, then add a knowledge page or a project file.')}
-        </p>
-      )}
+      {/* Tur 2 §R3: the way in shows before the card is picked (the first click picks the
+          card, the button then answers), instead of a hint about clicking. */}
+      <WidgetButton onClick={() => setPicker({ section: null })}>
+        <span className="wb-wiki-btn-inner"><PlusIcon />{tx('whiteboard.wiki.addFirstPage', 'Add a page')}</span>
+      </WidgetButton>
     </div>
   );
 

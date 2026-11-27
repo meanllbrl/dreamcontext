@@ -77,9 +77,10 @@ looks like a secret or a local path — fix it and re-run `--continue`.
 ## What you must NEVER do
 
 - **Never call `--resume` or `--continue` unattended / speculatively** — they are the explicit
-  ATTENDED gates for exactly this handoff. `sleep done`'s autoSync, the session-start background
-  pull, and the dashboard all stop at `already-awaiting-agent` and print the instruction to run
-  `/dream-sync` — they never drive these flags themselves.
+  ATTENDED gates for exactly this handoff. The syncs nobody watches (`sleep done`'s background
+  sync, the daily desktop sync) never drive these flags: they merge a markdown note both sides
+  changed on the spot (a model, else git's line union) and only what they cannot write (JSON,
+  scripts, code, a merge you opened in the last 12 hours) is left for you. So a handoff you find is one those syncs could not settle.
 - **Never write the CLI's discarded remote-wins output** for a deferred knowledge/feature file —
   if you see `report.json`'s `deferred` entry for a path, that means the CLI's own attempt was
   thrown away specifically because it would have clobbered one side; only your snapshot-based

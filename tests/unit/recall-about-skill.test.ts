@@ -1,16 +1,18 @@
 /**
  * The owner's topic reaches recall, and a project skill is named on every turn it fits (owner
- * 2026-11-20: "memory'de kötüleşme var", a video turn under an agenda line and a bare phone number
+ * 2026-11-20: memory got worse: a video turn under an agenda line and a bare phone number
  * both recalled nothing). The fixtures name a fictional project ("Orbit").
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildCorpus, loadSkillDocs, namedProjectSkills } from '../../src/lib/recall.js';
+import { bm25Search, buildCorpus, buildFields, loadSkillDocs, namedProjectSkills, SKILL_NAME_MIN_SCORE, type CorpusDoc, type CorpusType } from '../../src/lib/recall.js';
+import { isRecallNoise, judgeShortlist } from '../../src/lib/recall-judged.js';
+import { loadSkillDocsCached } from '../../src/lib/recall-corpus-cache.js';
 import { ABOUT_BLOCK_LEAD, pickPrompt, type JudgeCall, type runJudge } from '../../src/lib/recall-judge.js';
 import { judgedRecall } from '../../src/lib/recall-judged.js';
-import { ownerWords, promptAbout, recallQuery, recallTurn } from '../../src/lib/agents/team-roster.js';
+import { ownerWords, promptAbout, RECALL_QUOTE_HEAD_CHARS, recallQuery, recallTurn, trimQuote } from '../../src/lib/agents/team-roster.js';
 import { CONTEXT_GATE_REMINDER, dreamcontextSkillDirs, skillNameLine } from '../../src/cli/commands/hook.js';
 import { SUPER_BRIEF_TEXT, superBriefing } from '../../src/server/chat-modes.js';
 import { readPrevOwnerTurn } from '../../src/lib/hook-delivery.js';
@@ -129,7 +131,7 @@ describe('a project skill is named on every turn it fits', () => {
   it('a bare phone number names the bridge skill; dreamcontext\'s own skill never', () => {
     const docs = loadSkillDocs(skills());
     const owned = new Set(['dreamcontext']);
-    expect(namedProjectSkills('+90 536 000 00 00 kontrol eder misin', docs, owned)).toEqual([{ name: 'chat-bridge', dir: 'chat-bridge' }]);
+    expect(namedProjectSkills('+44 20 7946 0000 kontrol eder misin', docs, owned)).toEqual([{ name: 'chat-bridge', dir: 'chat-bridge' }]);
     expect(namedProjectSkills('yeni reel yap', docs, owned)).toEqual([{ name: 'reel-maker', dir: 'reel-maker' }]);
   });
 
@@ -211,12 +213,176 @@ describe('through the built CLI (hook user-prompt-submit)', () => {
     hook(tp.proj, tp.home, 'sess-about', '[About agenda line note=n2 section=now]\nline: "Orbit payout formula screen"');
     expect(readPrevOwnerTurn('sess-about', tp.home)).toBe('is this tested, ready, shall we move to the video');
 
-    const first = hook(tp.proj, tp.home, 'sess-skill', '+90 536 000 00 00\nkontrol eder misin');
-    const second = hook(tp.proj, tp.home, 'sess-skill', '+90 537 000 00 00\nkontrol eder misin');
+    const first = hook(tp.proj, tp.home, 'sess-skill', '+44 20 7946 0000\nkontrol eder misin');
+    const second = hook(tp.proj, tp.home, 'sess-skill', '+44 20 7946 0001\nkontrol eder misin');
     for (const out of [first, second]) {
       expect(out).toContain('→ SKILL: chat-bridge (');
       expect(out).not.toContain('→ SKILL: curator');
     }
     expect(second).toContain('⛔ Before acting: read the matching sections, load the skill that fits this turn');
+  });
+});
+
+// ─── W4 I0 on top of the fix (774-turn replay, 2026-11-20): items a-e ────────────────────────────
+
+function skillDir(root: string, list: Array<[string, string, string?]>): string {
+  const sr = join(root, '.claude', 'skills');
+  for (const [name, description, body] of list) {
+    mkdirSync(join(sr, name), { recursive: true });
+    writeFileSync(join(sr, name, 'SKILL.md'), `---\nname: ${name}\ndescription: >-\n  ${description}\n---\n${body ?? ''}\n`);
+  }
+  return sr;
+}
+const ACME_SKILLS: Array<[string, string, string?]> = [
+  ['customer-chat', 'Read and answer the acme shop\'s customer messages on WhatsApp. Also load when a message is only a customer phone number: resolve the contact and read every chat of it.'],
+  ['promo-reel', 'Acme product video production: a short promo video or reel for a product feature, voice-over and render. Triggers: reel yap, tanıtım videosu.'],
+  ['announcements', 'Write the What\'s New page of a release: one release story per release, its screenshots and the short release copy.'],
+  ['paywall', 'Acme paywall screens, prices and trial offers. Triggers: paywall, fiyat.'],
+  ['onboarding', 'Acme first-run onboarding flow and its screens.'],
+  ['dreamcontext', 'Persistent project memory: tasks, features, knowledge, recall, phone number.'],
+  // Neutral skills, as a real project has (the word weights are measured over all of them).
+  ...['stock-count', 'courier-labels', 'tax-reports', 'size-charts', 'coupon-codes', 'newsletter', 'catalogue-photos', 'supplier-orders', 'cookie-banner', 'gift-cards']
+    .map((n): [string, string] => [n, `Acme ${n.replace('-', ' ')} work for the shop team.`]),
+];
+const OWNED = new Set(['dreamcontext']);
+
+describe('(a) a project skill is named only on a strong, specific match', () => {
+  it('one common description word no longer names a skill, though the lexical gate alone passes it', () => {
+    const docs = loadSkillDocs(skillDir(dir, ACME_SKILLS));
+    const q = 'the release build crashes on start, release blocked';
+    // The fix's rule (score over name, description and tags) named it on this bug report.
+    const heads = docs.map((d) => { const f = buildFields({ slug: d.slug, title: d.title, description: d.description, tags: d.tags, body: '' }); return { ...d, body: '', tokens: f.tokens, tokenSet: new Set(f.tokens), termFreq: f.termFreq, fieldFreq: f.fieldFreq, fieldLen: f.fieldLen }; });
+    const top = bm25Search(q, heads, heads.length)[0];
+    expect(top.doc.slug).toBe('announcements');
+    expect(top.score).toBeGreaterThanOrEqual(SKILL_NAME_MIN_SCORE);
+    expect(namedProjectSkills(q, docs, OWNED)).toEqual([]);
+  });
+
+  it('its name or a written trigger still names it', () => {
+    const docs = loadSkillDocs(skillDir(dir, ACME_SKILLS));
+    expect(namedProjectSkills('paywall fiyatını değiştir', docs, OWNED).map((n) => n.name)).toEqual(['paywall']);
+    expect(namedProjectSkills('write the announcements for this version', docs, OWNED).map((n) => n.name)).toEqual(['announcements']);
+  });
+
+  it('a phone number names the messenger skill; a date or a price does not', () => {
+    const docs = loadSkillDocs(skillDir(dir, ACME_SKILLS));
+    expect(namedProjectSkills('+44 20 7946 0000 can you check', docs, OWNED).map((n) => n.name)).toEqual(['customer-chat']);
+    expect(namedProjectSkills('2026-11-20 raporunu kontrol et', docs, OWNED)).toEqual([]);
+    expect(namedProjectSkills('the price went from 1200 to 1450 today', docs, OWNED)).toEqual([]);
+  });
+
+  it('a signed count, a long id or a bare digit run is no phone number (review w4 r1)', () => {
+    const docs = loadSkillDocs(skillDir(dir, ACME_SKILLS));
+    for (const q of ['the page is +150 ms slower now', 'the diff is +1445/-112 lines', 'we got +200 users this week', 'id 5000000000 is stuck', 'parcel 0012345678901 is stuck']) {
+      expect(namedProjectSkills(q, docs, OWNED), q).toEqual([]);
+    }
+    for (const q of ['+44 20 7946 0000 can you check', '020 7946 0000 can you check', '555 000 00 00 kontrol et', ['+90555', '0000000'].join('') + ' kontrol et', ['05550', '000000'].join('') + ' kontrol et']) {
+      expect(namedProjectSkills(q, docs, OWNED).map((n) => n.name), q).toEqual(['customer-chat']);
+    }
+  });
+
+  it('"reel" inside a longer slug word is no video skill (freelance-invoices)', () => {
+    const docs = loadSkillDocs(skillDir(dir, [...ACME_SKILLS, ['freelance-invoices', 'Acme invoices for outside contractors.'], ['xvideos-filter', 'Acme content filter lists.']]));
+    expect(namedProjectSkills('is this tested, shall we move to the video', docs, OWNED).map((n) => n.name)).toEqual(['promo-reel']);
+  });
+
+  it('a skill whose description only says iPhone or headphones is not a messenger skill', () => {
+    const docs = loadSkillDocs(skillDir(dir, [
+      ...ACME_SKILLS,
+      ['device-photos', 'Acme catalogue photos shot on an iPhone, with headphones and smartphone cases in frame.'],
+    ]));
+    expect(namedProjectSkills('+44 20 7946 0000 can you check', docs, OWNED).map((n) => n.name)).toEqual(['customer-chat']);
+  });
+
+  it('a video request names the video-production skill, also when the video is only in the agenda line', () => {
+    const docs = loadSkillDocs(skillDir(dir, ACME_SKILLS));
+    expect(namedProjectSkills('is this tested, shall we move to the video', docs, OWNED).map((n) => n.name)).toEqual(['promo-reel']);
+    const t = recallTurn('[About agenda line note=n9 section=now]\nline: "acme checkout videosu"\n\nhazır mı')!;
+    expect(namedProjectSkills(t.search, docs, OWNED).map((n) => n.name)).toEqual(['promo-reel']);
+  });
+});
+
+describe('(b) an agenda item with no line: the quoted message is its subject', () => {
+  it('reads "Yanıtlanan mesaj:" and `> ` quotes under the header; his words stay his', () => {
+    const p = '[About agenda line item=q7 section=waiting]\n\ntelegramdan attıklarını\n\nYanıtlanan mesaj: "Kerem Çınar sent the acme invoice photos"';
+    expect(promptAbout(p)).toBe('Kerem Çınar sent the acme invoice photos');
+    const t = recallTurn(p)!;
+    expect(t.about).toBe('Kerem Çınar sent the acme invoice photos');
+    expect(t.search.startsWith(t.words)).toBe(true);
+    expect(promptAbout('[About agenda line item=q8 section=waiting]\n> the acme invoice photos\n> from Kerem Çınar\n\nbunlar')).toBe('the acme invoice photos from Kerem Çınar');
+    // An item with nothing quoted under it is still no subject.
+    expect(promptAbout('[About agenda line item=q9 section=waiting]\n\nbunlar ne')).toBeNull();
+  });
+});
+
+describe('(c) a long replied quote is trimmed before it joins the search', () => {
+  const filler = 'the shipping zones, the wholesale partners, the gift wrap papers, the courier pickup hours, the warehouse labels, '.repeat(6);
+  const long = `The refund window is 30 days for unopened items at acme. ${filler}**Return shipping for damaged parcels** and the task \`acme-refund-email\`.`;
+  it('keeps its start and every title it names', () => {
+    const t = trimQuote(long);
+    expect(t.startsWith('The refund window is 30 days for unopened items at acme.')).toBe(true);
+    expect(t.length).toBeLessThanOrEqual(RECALL_QUOTE_HEAD_CHARS + 80);
+    expect(t).toContain('Return shipping for damaged parcels');
+    expect(t).toContain('acme-refund-email');
+    expect(trimQuote('a short quote')).toBe('a short quote');
+  });
+  it('recallTurn: the owner\'s short words lead, the quote follows trimmed', () => {
+    const p = `[Reply to message ref=d4e5f6 from=super]\nquote: ${JSON.stringify(long)}\n\nmake it 45`;
+    const r = recallTurn(p)!;
+    expect(r.words).toBe('make it 45');
+    expect(r.about!.length).toBeLessThan(long.length / 2);
+    expect(r.about).toContain('Return shipping for damaged parcels');
+  });
+});
+
+describe('(d) bookkeeping files are never recall candidates', () => {
+  function doc(relPath: string, type: CorpusType, slug: string, text: string): CorpusDoc {
+    const f = buildFields({ title: slug, description: '', tags: [], body: text });
+    return { type, path: join(dir, relPath), relPath, slug, title: slug, description: '', tags: [], body: text, tokens: f.tokens, tokenSet: new Set(f.tokens), termFreq: f.termFreq, fieldFreq: f.fieldFreq, fieldLen: f.fieldLen, links: f.links, identityTokens: f.identityTokens };
+  }
+  it('the sleep file, the changelog, session digests and automation runs leave the shortlist; knowledge stays', async () => {
+    const text = 'valentine bundle ribbon colour swap pink velvet';
+    const corpus = [
+      doc('knowledge/valentine-bundle.md', 'knowledge', 'valentine-bundle', text),
+      doc('state/.sleep.json', 'memory', 'bookmark#b1', text),
+      doc('core/CHANGELOG.json', 'changelog', 'changelog#2026-01-08-x-0', text),
+      doc('state/.session-digests/abc.md', 'memory', 'digest#abc', text),
+      doc('automations/output/daily/2026-01-08.md', 'automation', 'run#daily-2026-01-08', text),
+      doc('automations/daily.md', 'automation', 'daily', `${text} playbook`),
+    ];
+    for (const d of corpus.slice(1, 5)) expect(isRecallNoise(d), d.relPath).toBe(true);
+    expect(isRecallNoise(corpus[0])).toBe(false);
+    expect(isRecallNoise(corpus[5])).toBe(false);
+    const sl = await judgeShortlist('valentine bundle ribbon colour swap', null, corpus, join(dir, 'ctx'), { home: join(dir, 'home') });
+    expect(sl.keys.length).toBe(2);
+    expect(sl.keys.some((k) => k.includes('valentine-bundle'))).toBe(true);
+    expect(sl.keys.some((k) => /CHANGELOG|sleep|digest|output/.test(k))).toBe(false);
+  });
+});
+
+describe('(e) the skill list is cached per file stat', () => {
+  it('a warm read serves every unchanged SKILL.md from the cache; an edit or a new skill is read again', () => {
+    const sr = skillDir(dir, ACME_SKILLS);
+    const cache = join(dir, 'ctx', '.recall-cache');
+    const cold = loadSkillDocsCached(sr, cache);
+    const plain = loadSkillDocs(sr);
+    expect(cold.map((d) => [d.slug, d.tokens.length, [...d.termFreq]])).toEqual(plain.map((d) => [d.slug, d.tokens.length, [...d.termFreq]]));
+    const file = readdirSync(cache).find((n) => /^skills-[0-9a-f]{12}\.json$/.test(n))!;
+    expect(readFileSync(join(cache, '.gitignore'), 'utf-8')).toBe('*\n');
+    // Mark the cached copy: a warm read that returns the mark never re-read the SKILL.md.
+    const path = join(cache, file);
+    const raw = JSON.parse(readFileSync(path, 'utf-8'));
+    const paywall = raw.skills.find((e: { d: { slug: string } | null }) => e.d?.slug === 'paywall');
+    paywall.d.body = 'FROM-CACHE';
+    writeFileSync(path, JSON.stringify(raw));
+    expect(loadSkillDocsCached(sr, cache).find((d) => d.slug === 'paywall')!.body).toBe('FROM-CACHE');
+    // An edit inside a skill folder (the folder's mtime does not move) is read again.
+    const pw = join(sr, 'paywall', 'SKILL.md');
+    writeFileSync(pw, `${readFileSync(pw, 'utf-8')}\nNew body line.\n`);
+    utimesSync(pw, new Date(), new Date(Date.now() + 5000));
+    expect(loadSkillDocsCached(sr, cache).find((d) => d.slug === 'paywall')!.body).toContain('New body line.');
+    skillDir(dir, [['loyalty-points', 'Acme loyalty points and their codes.']]);
+    expect(loadSkillDocsCached(sr, cache).map((d) => d.slug)).toContain('loyalty-points');
+    expect(loadSkillDocsCached(join(dir, 'none'), cache)).toEqual([]);
   });
 });

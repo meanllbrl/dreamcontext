@@ -69,7 +69,9 @@ import { clearSessionCheckout, enterSessionCheckout, exitSessionCheckout } from 
 import { describeFreshStart, freshSessionOnDefaultBranch } from '../../lib/session-start-branch.js';
 import { createWorktreeWatcher } from '../worktree-frames.js';
 import { createBrowserMirror } from '../browser-mirror.js';
-import { prepareBrowserOverride } from '../../lib/browser-override.js';
+import { browserPlan, prepareBrowserOverride, type BrowserVariant } from '../../lib/browser-override.js';
+import { identityOfMember, type BrowserIdentity } from '../../lib/browser-profiles.js';
+import { heldBrowserVariant, reconcileBrowser, type NotedVariant } from '../chat-browser-note.js';
 import {
   describeCheckoutClaim, describeCheckoutReset, readCheckoutDirective, readEditPaths,
 } from '../checkout-directive.js';
@@ -100,7 +102,7 @@ import { otherAccountSignedIn, readUsageLimits, usageReadingIsCurrent, type Usag
 import {
   SWITCH_THRESHOLD_PERCENT, chooseAccount, provenPastThreshold, shouldProbe, shouldSwitchAway, type AccountReading, type ChooseResult,
 } from '../../lib/claude-account-switch.js';
-import { readLimitSignal, type LimitSignal } from '../../lib/claude-limit-signal.js';
+import { isCliOwnLine, readLimitSignal, type LimitSignal } from '../../lib/claude-limit-signal.js';
 import { clearSignedOut, isAuthFailureFrame, recordSignedOut } from '../../lib/claude-signed-out.js';
 import { dropFromOutbox } from '../../lib/super/outbox.js';
 import { clearAccountRejection, readAccountRejections, recordAccountRejection } from '../../lib/claude-limit-rejections.js';
@@ -154,7 +156,7 @@ import { OWNER_VOICE_TEXT, SUPER_BRIEF_REV, SUPER_FRAME_EVENT, SUPER_NOTE_TEXT, 
 import { noteOwnerWords, waitingCards } from '../../lib/super/owner-consent.js';
 import { childDigestName, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
 import {
-  attachSuperInbox, isOwnerProse, markSuperEventTurn, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superVaultName,
+  attachSuperInbox, isOwnerProse, markSuperEventTurn, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName,
   childHasOpenCard, deliverHeldOwnerReceipts, lookupOwnerCard, noteChildEnding, noteChildParking, ownerCardLiveEdge, ownerItemRecord, retryHeldOwnerCards,
 } from '../../lib/super/inbox.js';
 import { answerOwnerItem } from '../../lib/super/answer.js';
@@ -166,7 +168,7 @@ import { buildLiveContextParts } from '../../lib/assistant/live-context.js';
 import { seedForConversation } from '../../lib/assistant/chat-seed.js';
 import { ensureComputerMcpConfig } from '../../lib/assistant/computer-mcp.js';
 import {
-  childMcpNeedingSignIn, childMcpOfferLine, connectorListSettled, connectorOnAccount, connectorListSettleMs, connectorRulesFor, knownChildMcp, knownMcpServers, leanAllowlist, mcpFileNames, mcpCardServers, mcpDrift, mcpGrantFor, parseMcpNames, projectMcpJson, removeLeanMcpConfig, sweepLeanMcpDir, unloadedConnectors, writeLeanMcpConfig,
+  childMcpNarrowed, childMcpNeedingSignIn, childMcpOfferLine, connectorListSettled, connectorOnAccount, connectorListSettleMs, connectorRulesFor, knownChildMcp, knownMcpServers, leanAllowlist, mcpFileNames, mcpCardServers, mcpDrift, mcpGrantFor, parseMcpNames, projectMcpJson, removeLeanMcpConfig, sweepLeanMcpDir, unloadedConnectors, writeLeanMcpConfig,
 } from '../../lib/super/lean-mcp.js';
 import { openRequest } from '../../lib/super/request-answer.js';
 import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowToken, setWindowControlBase } from '../../lib/window-control.js';
@@ -179,6 +181,7 @@ import { BRIDGE_TOOLS, sanitizeTool, type ToolId } from '../../lib/t3-bridge/reg
 import { codexHistoryFor } from '../../lib/t3-bridge/codex-history-route.js';
 import { bridgeChatCommand, bridgeResumeTarget } from '../../lib/t3-bridge/spawn.js';
 import { HEADLESS_ENVELOPES } from '../../lib/t3-bridge/headless-envelope.js';
+import { HeadlessSocket } from '../headless-super.js';
 import { pruneToolHandoffSeeds } from '../../lib/t3-bridge/tool-handoff.js';
 import { NO_ENV_GATE, codexEnvGateGap } from '../../lib/t3-bridge/env-gate.js';
 import { NO_ANTIGRAVITY_GATE, antigravityGateGap } from '../../lib/antigravity-gate.js';
@@ -1365,11 +1368,13 @@ registerOwnerCardLookup((postingSession, cardRef) => {
   return l ? { handle: l.handle, target: l.target, itemId: l.itemId, itemOpen: l.itemOpen, superSession: l.superSession } : null;
 });
 registerOwnerItemCloser(async (l, by) => {
-  if (by !== 'not_needed' || !l.itemOpen) return false;
+  if (by !== 'not_needed') return 'failed';
+  if (!l.itemOpen) return false;
   const rec = ownerItemRecord(l.itemId);
-  if (!rec) return false;
+  if (!rec) return 'failed';
   const r = await answerOwnerItem(rec.root, { record: rec.record, item: l.itemId, via: 'bar', answer: { kind: 'dismiss' } });
-  return r.ok;
+  // Only a real "answered already" is the already-handled line; any other refusal is a failure.
+  return r.ok ? true : r.error === 'already_answered' ? false : 'failed';
 });
 
 let deviceRevocationArmed = false;
@@ -2590,6 +2595,10 @@ export function startChatSession(
   // scoped card (no MCP at all).
   // A lean child's own MCP subset (D14): written per spawn, removed when it exits. A name the
   // user no longer has (the config changed since the upgrade) is dropped: narrower, never wider.
+  // Only the project's first read is narrowed now (owner 2026-11-26, `childMcpNarrowed`): every other
+  // Super child starts with the project's whole MCP set, as an ordinary chat does. `opts.leanMcp`
+  // still marks a Super child for everything else (its briefing, crew, envelope, record).
+  const narrowMcp = childMcpNarrowed(opts);
   let leanMcpPath: string | null = null;
   // Every lean path rides the double-quoted login-shell script: only a shell-safe one may
   // (security review r1). The project's `.mcp.json` under an odd project folder name is left
@@ -2598,7 +2607,7 @@ export function startChatSession(
   const noteLeanChildFailed = (why: string): void => {
     if (opts.leanMcp && pinId) void noteChildStartFailed(contextRoot, pinId, why).catch((err) => { console.warn(`[super] child ${pinId}: its start failure was not recorded: ${(err as Error).message}`); });
   };
-  const leanProjectMcp = opts.leanMcp && !opts.firstRead ? projectMcpJson(projectRoot) : null;
+  const leanProjectMcp = narrowMcp && !opts.firstRead ? projectMcpJson(projectRoot) : null;
   const leanProjectMcpSafe = leanProjectMcp && tmpPathOk(leanProjectMcp) ? leanProjectMcp : null;
   /** The claude.ai connectors a lean Claude child was given (`--mcp notion`), each with the URL its
    *  allowlist entry needs (lean-mcp.ts `connectorRulesFor`). Never for a Codex or Antigravity child:
@@ -2606,20 +2615,20 @@ export function startChatSession(
   let leanConnectorRules: Array<{ alias: string; name: string; url: string }> = [];
   /** The servers a lean child may still ask for, for its briefing (`childMcpOfferLine`). */
   let leanMcpOffer = '';
-  if (opts.leanMcp && !scopedCard) {
+  if (narrowMcp && !scopedCard) {
     try {
       const childMcp = knownChildMcp(projectRoot);
       if (!app) {
         try {
           leanMcpOffer = childMcpOfferLine({
-            have: opts.leanMcp, local: childMcp.local, connectors: childMcp.connectors, bridge: !!bridgeTool,
+            have: narrowMcp, local: childMcp.local, connectors: childMcp.connectors, bridge: !!bridgeTool,
             accountId: activeAccountId || (listClaudeAccounts().length ? '' : 'default'), read: childMcp.read,
           });
         } catch { leanMcpOffer = ''; }
       }
       const known = childMcp.local;
-      leanMcpPath = writeLeanMcpConfig(opts.leanMcp.filter((n) => known.has(n)), known);
-      if (!bridgeTool && !app) leanConnectorRules = connectorRulesFor(opts.leanMcp.filter((n) => !known.has(n)), childMcp.connectors, activeAccountId || (listClaudeAccounts().length ? '' : 'default'), childMcp.read);
+      leanMcpPath = writeLeanMcpConfig(narrowMcp.filter((n) => known.has(n)), known);
+      if (!bridgeTool && !app) leanConnectorRules = connectorRulesFor(narrowMcp.filter((n) => !known.has(n)), childMcp.connectors, activeAccountId || (listClaudeAccounts().length ? '' : 'default'), childMcp.read);
       if (leanMcpPath && !tmpPathOk(leanMcpPath)) {
         removeLeanMcpConfig(leanMcpPath);
         leanMcpPath = null;
@@ -2633,9 +2642,35 @@ export function startChatSession(
       return;
     }
   }
-  const browserOverride = scopedCard || app?.own || opts.firstRead ? null : prepareBrowserOverride(projectRoot);
+  // Whose browser this session drives (plan uye-kendi-tarayicisi D2, G6), decided HERE from what
+  // the server already bound it to, never from a request field: a member's chat or Super (the
+  // validated `agentChat` member), a child whose crew mark names exactly one member, else the
+  // project. A scoped card, a card, a first read, the Assistant, a bridge chat and every app chat
+  // (own or member-bound) get no identity and keep exactly what they had before.
+  const browserIdentity: BrowserIdentity | null = scopedCard || card || app || opts.firstRead || isAssistant || bridgeTool ? null
+    : agentChat && opts.agent ? identityOfMember(opts.agent, projectRoot)
+      : opts.memberCrew && opts.memberCrew !== AMBIGUOUS_CREW ? identityOfMember(opts.memberCrew, projectRoot)
+        : { kind: 'project' };
+  /** What this spawn carries (D4) and is told (D9); the reconcile compares against it (C4). */
+  let browserSpawned: ReturnType<typeof browserPlan> | null = null;
+  if (browserIdentity) { try { browserSpawned = browserPlan(browserIdentity, projectRoot); } catch { browserSpawned = null; } }
+  const browserOverride = scopedCard || app?.own || opts.firstRead ? null : prepareBrowserOverride(projectRoot, undefined, undefined, { identity: browserIdentity });
+  /**
+   * The variant this spawn really carries: no override written is no browser of ours (only `off`
+   * says so), and a G1 refusal or the owner's own profile is no `has` (the project's server on
+   * today's folder profile is `temp`).
+   */
+  const browserVariant: BrowserVariant = !browserSpawned ? 'none'
+    : browserSpawned.variant === 'off' ? 'off'
+      : !browserOverride ? 'none'
+        : browserSpawned.variant === 'has' && browserOverride.mode !== 'profile' ? (browserSpawned.resolution === 'found' ? 'temp' : 'none')
+          : browserSpawned.variant;
+  /** The browser note the conversation last held (its transcript, then what this process wrote). */
+  let browserHeld: NotedVariant | null = null;
+  /** A written `/clear` (the owner's, or a hand-off rotation's) empties the context: the note is owed again. */
+  const browserNoteCleared = (text: string, wrote: boolean): void => { if (wrote && text.trim() === '/clear') browserHeld = null; };
   // The MCP stores every account shares (task mcp-management), by env reference.
-  const storeMcp = chatStoreMcp({ scopedCard: scopedCard || !!app?.own, lean: !!opts.leanMcp, projectRoot });
+  const storeMcp = chatStoreMcp({ scopedCard: scopedCard || !!app?.own, lean: !!narrowMcp, projectRoot });
   // A set-up server this chat was started without, asked for on its own `mcp` card, joins it on
   // an in-place respawn at the turn's end (lean-mcp.ts `mcpGrantFor`; owner 2026-11-12, a Super
   // child blind to a configured Slack). Ordinary Claude chats and lean children only: a scoped
@@ -2652,7 +2687,7 @@ export function startChatSession(
   const mcpSpawnedAt = Date.now();
   /** The user servers this process carries: the lean subset, else the stores as spawned. */
   const spawnedMcp: string[] = !mcpGrantable && !mcpFollows ? []
-    : opts.leanMcp ? [...opts.leanMcp]
+    : narrowMcp ? [...narrowMcp]
       : (() => { try { return [...storeServers(projectRoot).keys()]; } catch { return []; } })();
   /** Granted since this spawn, for the successor (a lean child's subset grows by these). */
   const mcpGranted: string[] = [];
@@ -2909,6 +2944,8 @@ export function startChatSession(
       if (isSuper && !opts.agent && transcript) Object.assign(superTeam, superTeamState(jsonl));
       // The model table it holds (eco-plus K6): its birth prompt, then the last block delivered.
       if (isSuper && !opts.agent && transcript) Object.assign(superModels, superModelsState(jsonl));
+      // The browser note it holds (D9): read once per spawn, then tracked in memory.
+      if (browserIdentity && transcript) browserHeld = heldBrowserVariant(jsonl);
       const state = transcript ? heldModeFromTranscript(jsonl) : null;
       const sources = modeNoteSources(state, mode);
       if (state && sources.length) {
@@ -3051,10 +3088,10 @@ export function startChatSession(
     // No MCP for a scoped card (its allowlist names no MCP tool; out of scope by decision).
     // The browser override rides LAST: between two `--mcp-config` files the later one wins,
     // and the stores may carry the owner's headed `playwright` too.
-    // A LEAN child (D14) instead: strict, and only its subset, the project's own `.mcp.json`
-    // (strict would drop it) and the browser override, LAST as above. Never a store.
+    // A Super child takes these same stores (owner 2026-11-26). Only a NARROWED child (the first
+    // read, `childMcpNarrowed`): strict, and only its subset and the browser override, LAST as above.
     // An app's own assistant: strict, and only the manifest's servers.
-    ...(scopedCard ? [] : leanChildMcpArgs(app?.own ? { leanMcpPath: app.mcpConfig, projectMcp: null, browser: null } : opts.leanMcp ? { leanMcpPath, projectMcp: leanProjectMcpSafe, browser: browserOverride?.configPath ?? null, allowlisted: leanAllowlisted && !scopedCard } : null, [...storeMcp.refs, computerMcpPath, browserOverride?.configPath ?? null])),
+    ...(scopedCard ? [] : leanChildMcpArgs(app?.own ? { leanMcpPath: app.mcpConfig, projectMcp: null, browser: null } : narrowMcp ? { leanMcpPath, projectMcp: leanProjectMcpSafe, browser: browserOverride?.configPath ?? null, allowlisted: leanAllowlisted && !scopedCard } : null, [...storeMcp.refs, computerMcpPath, browserOverride?.configPath ?? null])),
   ];
   // Quoted for the login-shell script string exactly like the terminal/title/capture
   // spawns: every element here is either a fixed flag literal or a whitelist-sanitized
@@ -3090,7 +3127,7 @@ export function startChatSession(
   }
   const bridgeMode = assistantConfig ? 'default' : crewBridge ?? (opts.leanMcp ? HEADLESS_ENVELOPES['super-child'].codex ?? 'default' : permissionModeFor(bypass));
   const bridgeCommand = bridgeTool && bridgeNodePath && !noEnvGate && !codexMissing
-    ? bridgeChatCommand({ tool: bridgeTool, model: spawnModel, effort: spawnEffort, mode: bridgeMode, pane: pinId, resume: resumeTarget, briefingArg, node: bridgeNodePath, extraRoots: linkedWritableRoots(projectRoot), ...(carryThread ? { carry: carryThread } : {}), ...(leanMcpPath ? { mcpConfig: leanMcpPath } : {}), ...(opts.leanMcp ? { strictMcp: true, unattended: true } : {}), ...(!assistantConfig && !opts.leanMcp && !scopedCard ? { storeMcp: true } : {}), ...(toolAccountId ? { account: toolAccountId } : {}) })
+    ? bridgeChatCommand({ tool: bridgeTool, model: spawnModel, effort: spawnEffort, mode: bridgeMode, pane: pinId, resume: resumeTarget, briefingArg, node: bridgeNodePath, extraRoots: linkedWritableRoots(projectRoot), ...(carryThread ? { carry: carryThread } : {}), ...(leanMcpPath ? { mcpConfig: leanMcpPath } : {}), ...(narrowMcp ? { strictMcp: true } : {}), ...(opts.leanMcp ? { unattended: true } : {}), ...(!assistantConfig && !narrowMcp && !scopedCard ? { storeMcp: true } : {}), ...(toolAccountId ? { account: toolAccountId } : {}) })
     : null;
   const bridgeScript = bridgeCommand ? `exec ${[bridgeCommand.file, ...bridgeCommand.args].map((a) => `"${a}"`).join(' ')}` : null;
   if (bridgeTool && !bridgeScript) {
@@ -3621,6 +3658,10 @@ export function startChatSession(
     closeMirrors: () => { mirrors?.closeAll(MIRROR_CLOSE_ENDED, isSuper ? 'super taken back' : 'child taken back'); },
     // Read at call time only (the timer is made further down this function).
     resumeArmed: () => resumeAtReset.armed(),
+    // After every decision already queued on the gate (a refusal's own is queued in the frame
+    // that carried it): a move owed, or one the server is performing.
+    // A detached pane that cannot move yet (background work runs) is not moving: he is told.
+    limitMoving: () => switchGate.then(() => serverMove !== null || (switchPending && (!detached || serverMovesSoon())), () => false),
   } : null;
   if (live) registerLiveChat(live);
   /** A phone joins this Super Agent beside its holder. It reads the turn state like a reattach
@@ -3715,6 +3756,20 @@ export function startChatSession(
   /** The CLI's running background roster (`system:background_tasks_changed`): shells and agents
    *  a park would kill. */
   let backgroundTasks = 0;
+  /**
+   * An owed account switch the SERVER performs, because no window is here to restart the pane
+   * (a closed window, a Super the server started for Telegram): the account it moves to and the
+   * owner texts held for it are read when the successor starts. Null while none runs.
+   *
+   * Until 2026-11-25 only a window performed the restart; a detached pane announced the switch to
+   * nobody, its stall clock never ran (it waits for a socket), and every event turn and Telegram
+   * message went on into the account that refused: ten minutes of "You've hit your weekly limit"
+   * on the owner's phone while the second account sat idle.
+   */
+  let serverMove: { accountId: string } | null = null;
+  /** This pane is one the server can move on its own: a pinned Claude chat (not an app's, not a
+   *  bridge tool's, whose accounts move by their own path, not the Assistant's). */
+  const serverMoves = !!live && !app && !bridgeTool && !isAssistant;
   /** The window's last `focus` frame: the owner looked at or typed in this tab. */
   let focusedAt = 0;
   let parkAsk: { id: string; settle: (o: ParkOutcome) => void; promise: Promise<ParkOutcome> } | null = null;
@@ -3784,7 +3839,7 @@ export function startChatSession(
   let lastMainContext = 0;
   /** The main agent's words this turn, read for cards the chat skipped (card-feedback.ts). */
   // A Super chat's turn end also reads what the phone held of its text (owner-text-gate.ts).
-  const cardFeedback = new CardFeedbackTracker(isSuper ? { lang: () => superKnownLanguage(chatRegistryId), isOwnerProse, undelivered: () => takeUndelivered(chatRegistryId) } : null);
+  const cardFeedback = new CardFeedbackTracker(isSuper ? { lang: () => superKnownLanguage(chatRegistryId), isOwnerProse, undelivered: () => takeUndelivered(chatRegistryId), quiet: () => superTurnQuiet(chatRegistryId), recap: () => !!superTurnMark(chatRegistryId).recap } : null);
   // What of its answers did not reach him (undelivered.ts) is said at the turn's end above; a
   // failure noted while the Super is idle (a voice fails seconds after the turn ended) is said at
   // once, as the same hidden turn. Busy or about to hand over: the next turn's end says it.
@@ -3929,9 +3984,9 @@ export function startChatSession(
   /** `apiKeySource` from this child's `system:init` (`none` on a claude.ai sign-in): an API key
    *  takes precedence over the sign-in and no claude.ai connector loads (CLI 2.1.323). */
   let chatApiKeySource = '';
-  /** A chat that carries the account's claude.ai connectors: not a lean child (it names its own
-   *  set), an app's own assistant, a scoped card or a bridge tool. */
-  const mcpCarriesConnectors = !opts.leanMcp && !app?.own && !scopedCard && !bridgeTool;
+  /** A chat that carries the account's claude.ai connectors: not a narrowed child (the first
+   *  read), an app's own assistant, a scoped card or a bridge tool. A Super child does. */
+  const mcpCarriesConnectors = !narrowMcp && !app?.own && !scopedCard && !bridgeTool;
   /**
    * The tab's health file, the hook's only source. Beyond the rows: the account's connectors this
    * chat does not carry (owner 2026-11-13, claude.ai's outage), so the hook says why, never a bare
@@ -3961,9 +4016,9 @@ export function startChatSession(
     sendMeta({ subtype: 'mcp_status', servers, at: mcpLastAt });
     if (mcpDriftDue) followMcpDrift(servers);
     mcpWriteHealth(servers);
-    // A lean child sees only its subset: not the account's truth, so it writes no cell. Nor does a
+    // A narrowed child sees only its subset: not the account's truth, so it writes no cell. Nor does a
     // Codex or Antigravity chat: the cache is Claude's account's.
-    if (mcpAccount && !opts.leanMcp && !app?.own && !bridgeTool) {
+    if (mcpAccount && !narrowMcp && !app?.own && !bridgeTool) {
       try { writeStatusCache(mcpAccount, servers, redactContextFor(projectRoot)); } catch { /* shown anyway */ }
     }
   };
@@ -3974,7 +4029,7 @@ export function startChatSession(
       const servers = redactStatus(raw, redactContextFor(projectRoot));
       // Where each claude.ai connector lives, for a lean child's allowlist (mcp-connectors.ts):
       // only a chat that carries the account's whole connector list, as the status cache.
-      if (mcpAccount && !opts.leanMcp && !app?.own && !bridgeTool && !scopedCard) {
+      if (mcpAccount && !narrowMcp && !app?.own && !bridgeTool && !scopedCard) {
         try { recordConnectorUrls(mcpAccount, raw); } catch { /* the last list stays */ }
       }
       if (alive) mcpPublish(servers);
@@ -4153,7 +4208,12 @@ export function startChatSession(
       ownerReceiptTurns.delete(receiptKey);
       r.resolve(false);
     };
-    switchGate = switchGate.then(() => (o.fromMirror && detached ? Promise.resolve(false)
+    // A phone's or Telegram's words with no window attached bypass the gate only where nobody
+    // could perform a switch's restart soon; a pane the server moves itself (`moveOnServer`),
+    // nothing of its own running, holds them for the move instead (owner 2026-11-25: his "Hey"
+    // went to the refused account). With background work running the move waits for it, so
+    // they go out here as before (and he reads the limit line), never held without a bound.
+    switchGate = switchGate.then(() => (o.fromMirror && detached && !serverMovesSoon() ? Promise.resolve(false)
       // A receipt while a restart is already owed: refused below, never joined to it.
       : isReceipt() ? (switchPending ? Promise.resolve(true) : maybeSwitchAccount(text, { resubmit: false }))
         : maybeSwitchAccount(text))
@@ -4177,6 +4237,9 @@ export function startChatSession(
           return;
         }
         if (!alive) return;
+        // The browser switch moved while this process idled (C4, D4): this frame is the first turn
+        // of a successor that carries the browser (a `browser login` card's report included).
+        armBrowserRespawn();
         // Autonomy changed while this message waited in the gate: it belongs to the successor
         // (a receipt goes back to the inbox, which delivers it to the successor marked).
         if (respawnTo !== null || handedOff) {
@@ -4383,6 +4446,11 @@ export function startChatSession(
     if (isSuper && brief) superModels.delivered = null;
     const modelsTurn = superModelsBlockFor(text);
     if (modelsTurn.block) content.push({ type: 'text', text: modelsTurn.block });
+    // Which browser this session has (D9), when the conversation holds another note or none: once.
+    const browserTurn = browserIdentity && !text.startsWith('/')
+      ? reconcileBrowser({ identity: browserIdentity, projectRoot, spawned: browserSpawned ?? { resolution: 'none', on: false }, now: null, variant: browserVariant, held: browserHeld }).note
+      : null;
+    if (browserTurn) content.push({ type: 'text', text: browserTurn });
     // A spoken message to the Super Agent (K1): its answer is read aloud. The window reads
     // only what streams between `voice_turn` and `voice_turn_end`; an event turn never arms it.
     const voice = isSuper && spokenTexts.delete(text);
@@ -4445,7 +4513,9 @@ export function startChatSession(
     if (toolsTurn && wrote) superTools.delivered = toolsTurn.delivered;
     if (ownerTurn && wrote) ownerHold.held = ownerTurn.held;
     if (ownerRef && wrote && text.trim() === '/clear') ownerHold.inPrompt = ownerHold.held = spawnOwnerFp;
+    browserNoteCleared(text, wrote);
     if (wrote) modelsTurn.commit();
+    if (browserTurn && wrote && browserVariant !== 'none') browserHeld = browserVariant;
     // Fresh for the next message: `codex --version` and Claude's model list, off this turn's path.
     if (isSuper) void refreshSuperTools();
     if (isSuper && wrote && text.trim() === '/clear') superTeamCleared();
@@ -4496,8 +4566,8 @@ export function startChatSession(
   // The Super Agent's stage reads every non-super chat's output for a dev-server pin or a
   // live browser (jarvis S1, S2); a chat that is not a super child returns on the first check.
   const superSignals = isSuper ? null : createSuperSignalObserver(chatRegistryId, browserOverride?.server ?? null);
-  const browserMirror = browserOverride
-    ? createBrowserMirror({ port: browserOverride.port, server: browserOverride.server, send: (frame) => sendMeta(frame) })
+  const browserMirror = browserOverride?.port && browserOverride.marker
+    ? createBrowserMirror({ port: browserOverride.port, server: browserOverride.server, marker: browserOverride.marker, send: (frame) => sendMeta(frame) })
     : null;
 
   // Hand the client this project's known slash commands right away, so `/` autocompletes on
@@ -4696,6 +4766,9 @@ export function startChatSession(
    *  for lack of a socket, up to `detachBusyCapMs()` (4 h) of one busy run (from its socket going, or its last idle). */
   function armDetachReap(): void {
     if (!detached || !alive) return;
+    // An owed account move with no window to perform it: the server performs it once quiet.
+    moveOnServer();
+    if (handedOff) return;
     // Its background work runs on after the turn: busy, bounded by the same 4 h cap.
     if (!quiet()) {
       if (detachIdleTimer) { clearTimeout(detachIdleTimer); detachIdleTimer = null; }
@@ -4711,6 +4784,60 @@ export function startChatSession(
     if (!detachIdleTimer) {
       detachIdleTimer = setTimeout(() => { detachIdleTimer = null; if (quiet()) serverDrain('detached-idle'); else armDetachReap(); }, detachIdleMs());
     }
+  }
+
+  /**
+   * Perform the owed switch here, with no window: end this child once nothing of its own runs
+   * (no turn, no background work a restart would kill) and start the same conversation on the
+   * account the switch chose, its held texts as its first turns (`spawnSuccessor`). Called
+   * wherever the pane may have become movable: the switch said, the socket gone, a turn's end,
+   * background work ending. Once, by `handedOff`.
+   */
+  /**
+   * The ONE answer to "will the server move this pane soon?", read by everything that holds a
+   * text for the move or keeps quiet about a limit (the gate's detached bypass, `limitMoving`)
+   * and by the move itself. Only background work (a shell, a Monitor, a background agent) keeps a
+   * pane from moving: the refused turn itself ends on its own `result`, which may come after the
+   * decision (review r2), so a turn in flight never answers "no".
+   */
+  function serverMovesSoon(): boolean {
+    return serverMoves && backgroundTasks === 0;
+  }
+  /** The pane can be moved now: detached, a switch owed, its turn over, nothing else running. */
+  function movableOnServer(): boolean {
+    return serverMovesSoon() && turnsInFlight === 0 && switchPending && !!pendingSwitchFrame && alive && detached && !stdinEnding() && respawnTo === null;
+  }
+  function moveOnServer(): void {
+    if (serverMove || !movableOnServer()) return;
+    const accountId = typeof pendingSwitchFrame?.accountId === 'string' ? pendingSwitchFrame.accountId : '';
+    if (!accountId || accountId === activeAccountId) return;
+    serverMove = { accountId };
+    // Every message already queued on the gate is decided first (it is held for the move, never
+    // lost under an ended stdin): the same wait `scheduleRespawn` makes.
+    const gate = switchGate;
+    void gate.then(() => {
+      if (gate !== switchGate) { serverMove = null; moveOnServer(); return; }
+      // A window came back meanwhile (it restarts the pane itself), or the pane got busy.
+      if (!movableOnServer()) { serverMove = null; return; }
+      endForServerMove(accountId);
+    });
+  }
+  function endForServerMove(accountId: string): void {
+    if (switchStallTimer) { clearTimeout(switchStallTimer); switchStallTimer = null; }
+    clearDetachTimers();
+    appendOpenLog('chat_account_move', { session: chatRegistryId.slice(0, 8), from: activeAccountId, to: accountId, held: heldTexts.length });
+    // From here no owner text reaches this process (the injector answers `closed`, the inbox is
+    // blocked): what is held is read when the successor starts.
+    handedOff = true;
+    mirrors?.closeAll(MIRROR_CLOSE_ENDED, 'super restarting');
+    // An idle stream-json child exits on its own at stdin EOF; the kill is the backstop. Its
+    // `close` starts the successor.
+    try { child.stdin.end(); } catch { /* already torn down */ }
+    lingerKillTimer = setTimeout(() => {
+      lingerKillTimer = null;
+      if (!alive) return;
+      try { reapChild(child); } catch { /* already gone */ }
+    }, CLOSE_KILL_GRACE_MS);
   }
 
   /** The pong listener of the socket being pinged, removed with the timer so repeated starts
@@ -4920,6 +5047,8 @@ export function startChatSession(
       // A member's own chat keeps only its birth prompt's owner block after a compaction.
       if (ownerRef && obj.type === 'system' && obj.subtype === 'compact_boundary') ownerHold.held = ownerHold.inPrompt;
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary') superModels.delivered = superModels.inPrompt;
+      // ...and the browser note a message carried: it rides again on the next owner message.
+      if (browserIdentity && obj.type === 'system' && obj.subtype === 'compact_boundary') browserHeld = null;
       if (obj.type === 'system' && obj.subtype === 'background_tasks_changed') {
         backgroundTasks = Array.isArray(obj.tasks) ? obj.tasks.length : 0;
         // An MCP grant waited for the chat's background work (a dev server, a sub-agent) to end.
@@ -5037,18 +5166,20 @@ export function startChatSession(
       const turnStartedBefore = turnsInFlight > 0 ? turnStartedAt : 0;
       if (handoffRun) setHandoffRun(advanceHandoffRun(handoffRun, obj, turnsInFlight));
       cardFeedback.noteFrame(obj);
+      // The API REFUSED this turn. Read ONCE, here, before anything reads the frame as the
+      // model's words and before the result block: the rotation below must see a refusal that
+      // arrives on this very `result` frame (the dispatch further down uses the same read).
+      const limit = readLimitSignal(obj);
       // The Super's own text: its line-start `<!-- re:<ref> -->` sections close what it owed him.
-      if (isSuper && obj.type === 'assistant' && !obj.parent_tool_use_id) void superSaid(chatRegistryId, assistantText(obj));
+      // The CLI's own line (a limit refusal, an API error: `<synthetic>`) is no word of the Super's
+      // and closes nothing (owner 2026-11-25: the limit line was counted as his answer).
+      if (isSuper && obj.type === 'assistant' && !obj.parent_tool_use_id && !limit && !isCliOwnLine(obj)) void superSaid(chatRegistryId, assistantText(obj));
       if (mcpGrantable && obj.type === 'assistant' && !obj.parent_tool_use_id && !handedOff) grantAskedMcp(assistantText(obj));
       if (obj.type === 'assistant' && !obj.parent_tool_use_id) {
         const used = contextTokensFromUsage((obj.message as { usage?: Record<string, unknown> } | undefined)?.usage);
         if (used > 0) lastMainContext = used;
       }
 
-      // The API REFUSED this turn. Read ONCE, here, before the result block: the rotation below
-      // must see a refusal that arrives on this very `result` frame (the dispatch further down
-      // uses the same read).
-      const limit = readLimitSignal(obj);
       /** The ONE main-result predicate this frame uses (rotation, and the latch reset below). */
       const mainResult = obj.type === 'result' && obj.parent_tool_use_id === undefined;
       // C4a: the transcript this result belongs to is derived (queued, debounced), before any rotation.
@@ -5070,6 +5201,8 @@ export function startChatSession(
         if (respawnTo !== null && turnsInFlight === 0) setImmediate(scheduleRespawn);
         // A pending MCP grant arms at this boundary (when no background work runs).
         if (mcpGrantPending && turnsInFlight === 0) setImmediate(armMcpGrant);
+        // The browser switch moved during the turn: the respawn is owed at this idle end (C4).
+        if (browserIdentity && turnsInFlight === 0) setImmediate(() => { armBrowserRespawn(); });
 
         // The rotated Super Agent's fresh session finished its first turn: it has read its
         // handoff, so the inbox may deliver again (handoff-rotation.ts).
@@ -5102,6 +5235,7 @@ export function startChatSession(
               // spawn's team block, whatever an earlier message delivered.
               if (isSuper && text === '/clear' && wroteTurn) superTeamCleared();
               if (ownerRef && text === '/clear' && wroteTurn) ownerHold.inPrompt = ownerHold.held = spawnOwnerFp;
+              browserNoteCleared(text, wroteTurn);
             },
             // Its own frame, not the branch notice's one-liner: the chat draws the run as it
             // happens (handoff-progress.ts), so "it is happening" is on screen from now on.
@@ -5322,6 +5456,7 @@ export function startChatSession(
       ...(isSuper && heldTexts.some((t) => spokenTexts.has(t)) ? { pendingSpoken: heldTexts.filter((t) => spokenTexts.has(t)) } : {}),
     });
     armSwitchStall();
+    moveOnServer();
   };
 
   /** Start the stall clock — only at a turn boundary, only while a socket is attached (a
@@ -6004,7 +6139,9 @@ export function startChatSession(
       deliver: (text, event, cancelled) => new Promise<boolean>((resolve) => {
         // `cancelled`: the inbox gave up waiting (a slow account switch); the items are still
         // pending there, so this turn must never be written late.
-        const blocked = () => !alive || superEventTurnOpen || turnsInFlight > 0 || stdinEnding() || respawnTo !== null || handedOff || !!cancelled?.();
+        // A move owed to another account: the event waits for the moved pane, never runs into
+        // the account that refused (owner 2026-11-25: every event turn earned the limit line).
+        const blocked = () => !alive || superEventTurnOpen || turnsInFlight > 0 || stdinEnding() || respawnTo !== null || handedOff || switchPending || serverMove !== null || !!cancelled?.();
         if (blocked()) return resolve(false);
         switchGate = switchGate.then(() => maybeSwitchAccount(text, { resubmit: false })
           .catch(() => false)
@@ -6126,12 +6263,12 @@ export function startChatSession(
     try {
       // A lean Claude child may be granted a claude.ai connector too (`notion`); an ordinary chat
       // already carries the account's connectors, so only the project's servers are news to it.
-      const known = opts.leanMcp && !bridgeTool ? knownChildMcp(projectRoot).all : knownMcpServers(projectRoot);
-      grant = mcpGrantFor({ asked, have: [...spawnedMcp, ...mcpGranted], known, lean: !!opts.leanMcp });
+      const known = narrowMcp && !bridgeTool ? knownChildMcp(projectRoot).all : knownMcpServers(projectRoot);
+      grant = mcpGrantFor({ asked, have: [...spawnedMcp, ...mcpGranted], known, lean: !!narrowMcp });
     } catch { return; }
     if (!grant.length) return;
     mcpGranted.push(...grant);
-    if (opts.leanMcp) void noteChildMcpGrant(chatRegistryId, grant).catch((err) => { console.warn(`[super] child ${chatRegistryId}: its MCP grant was not recorded: ${(err as Error).message}`); });
+    if (narrowMcp) void noteChildMcpGrant(chatRegistryId, grant).catch((err) => { console.warn(`[super] child ${chatRegistryId}: its MCP grant was not recorded: ${(err as Error).message}`); });
     // The card's receipt only when it is wholly true: every name it asked for is in the successor
     // and none waits on the owner's sign-in. Otherwise the card stays his (owner-wait.ts closes a
     // wait on a receipt), and the successor's live status shows what is still missing.
@@ -6200,6 +6337,32 @@ export function startChatSession(
     scheduleRespawn();
   }
 
+  /**
+   * The browser switch, or the project's Playwright server, moved under this process (plan
+   * uye-kendi-tarayicisi C4): the `playwright` server it carries no longer matches what a spawn
+   * would give it now. Checked at the two moments a frame enters an idle process (an owner frame,
+   * an idle turn end); never mid-turn and never with background work (a respawn would end it).
+   * It takes the MCP grant's in-place respawn: same conversation, same socket, the frame that
+   * asked held for the successor, which carries the browser and tells the model so (D9).
+   */
+  function armBrowserRespawn(): boolean {
+    if (!browserIdentity || !browserSpawned || !alive || handedOff) return false;
+    if (mcpGrantPending || respawnTo !== null || turnsInFlight > 0 || backgroundTasks > 0) return false;
+    // Only while a window holds the socket, as the Super's MCP follow: a detached process (a
+    // phone's or Telegram's words, a server-run Super) is never held or drained for it; its next
+    // open spawns with the browser anyway.
+    if (detached || ws.readyState !== ws.OPEN) return false;
+    // Never under a hand-off rotation or a sign-in running through this process (as `followMcpDrift`).
+    if (mcpConnecting || isRotating(chatRegistryId) || hasFreshLatch(chatRegistryId)) return false;
+    let now: ReturnType<typeof browserPlan>;
+    try { now = browserPlan(browserIdentity, projectRoot); } catch { return false; }
+    if (!reconcileBrowser({ identity: browserIdentity, projectRoot, spawned: browserSpawned, now, variant: browserVariant, held: browserHeld }).respawn) return false;
+    console.info(`[chat] ${chatRegistryId.slice(0, 8)}: restarting in place, its browser changed (${browserSpawned.resolution}/${browserSpawned.on ? 'on' : 'off'} -> ${now.resolution}/${now.on ? 'on' : 'off'})`);
+    mcpGrantPending = true;
+    armMcpGrant();
+    return mcpGrantArmed;
+  }
+
   /** Respawn once every message already queued on `switchGate` has been decided: a message
    *  still inside `maybeSwitchAccount` is not yet counted in `turnsInFlight`, and ending stdin
    *  under it would lose it. (Once `respawnTo` is set, the gate's tail holds, never writes.) */
@@ -6253,6 +6416,7 @@ export function startChatSession(
   function spawnSuccessor(): void {
     if (successorStarted) return;
     successorStarted = true;
+    if (serverMove) { spawnMovedSuccessor(serverMove.accountId); return; }
     ws.off('message', holdFrame);
     ws.off('close', holdClose);
     ws.off('error', holdClose);
@@ -6273,6 +6437,39 @@ export function startChatSession(
     // Replayed through the successor's own handler, in arrival order.
     for (const raw of heldForSuccessor.splice(0)) ws.emit('message', raw);
     if (closedDuringHandoff) ws.emit('close');
+  }
+
+  /** The successor of a server-performed account switch (`moveOnServer`): the same conversation
+   *  on the chosen account, on a socket nobody holds (as the server starts a Super for Telegram),
+   *  detached as soon as its held texts are in. A window adopts it later like any detached pane.
+   *  The texts arrive as the window's resubmit would, unmarked, so each takes the source it was
+   *  held with (`takeHeldOwnerMark`): a Telegram message stays his Telegram message. Everything
+   *  held reaches it in arrival order: an MCP grant's receipt, the texts held for the switch,
+   *  then the frames held for a successor. */
+  function spawnMovedSuccessor(accountId: string): void {
+    const conversation = pinId || observedConversation;
+    const sock = new HeadlessSocket();
+    try {
+      startChatSession(sock as unknown as import('ws').WebSocket, projectRoot, {
+        ...opts,
+        ...(opts.leanMcp && mcpGranted.length ? { leanMcp: [...new Set([...opts.leanMcp, ...mcpGranted])] } : {}),
+        ...(mcpFollowedNow.length ? { mcpFollowed: [...new Set([...(opts.mcpFollowed ?? []), ...mcpFollowedNow])] } : {}),
+        account: accountId,
+        serverStarted: true,
+        sessionId: conversation ? '' : opts.sessionId,
+        resumeId: conversation,
+        initialPrompt: '',
+        deferPrompt: false,
+      });
+    } catch (err) {
+      appendOpenLog('chat_account_move_failed', { session: chatRegistryId.slice(0, 8), error: String((err as Error)?.message ?? err).slice(0, 120) });
+      return;
+    }
+    if (mcpGrantReceipt) sock.emit('message', mcpGrantReceipt);
+    for (const text of heldTexts.splice(0)) sock.emit('message', JSON.stringify({ type: 'user', text }));
+    for (const raw of heldForSuccessor.splice(0)) sock.emit('message', raw);
+    const t = setTimeout(() => sock.close(), 0);
+    t.unref?.();
   }
 
   // ── ws → claude stdin (client control frames) ──────────────────────────────────────

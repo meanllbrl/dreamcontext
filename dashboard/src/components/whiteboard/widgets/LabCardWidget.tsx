@@ -3,6 +3,7 @@ import { useBoard } from '../../../hooks/useBoards';
 import { splitLabCardRef } from '../../../lib/whiteboardWidgets';
 import { useWbText } from '../whiteboardHost';
 import { LabCardView } from './LabCardView';
+import { MissingRefCard } from './MissingRefCard';
 import { WidgetButton, WidgetFrame, WidgetNotice } from './WidgetFrame';
 import { WidgetWindowChip } from './WidgetWindowChip';
 import type { WidgetProps } from './types';
@@ -16,7 +17,7 @@ import type { WidgetProps } from './types';
  * in Lab shows here on its next poll); the whiteboard stores only the ref. A board or card that
  * is gone says so, never a blank.
  */
-export function LabCardWidget({ payload, active, size }: WidgetProps) {
+export function LabCardWidget({ elementId, payload, active, size }: WidgetProps) {
   const tx = useWbText();
   const parts = splitLabCardRef(payload.ref);
   const shown = useBoard(parts?.board ?? null);
@@ -30,17 +31,17 @@ export function LabCardWidget({ payload, active, size }: WidgetProps) {
     body = <WidgetNotice tone="missing">{tx('whiteboard.widget.badRef', 'This widget has no valid reference.')}</WidgetNotice>;
   } else if (shown.isError) {
     body = (
-      <WidgetNotice tone="missing">
+      <MissingRefCard elementId={elementId} kind="lab-card">
         {tx('whiteboard.labCard.noBoard', 'Lab board not found:')}&nbsp;<code>{parts.board}</code>
-      </WidgetNotice>
+      </MissingRefCard>
     );
   } else if (!shown.data) {
     body = <WidgetNotice tone="loading">{tx('whiteboard.widget.loading', 'Loading…')}</WidgetNotice>;
   } else if (!card) {
     body = (
-      <WidgetNotice tone="missing">
+      <MissingRefCard elementId={elementId} kind="lab-card">
         {tx('whiteboard.labCard.noCard', 'No such card on this board:')}&nbsp;<code>{payload.ref}</code>
-      </WidgetNotice>
+      </MissingRefCard>
     );
   } else {
     body = (

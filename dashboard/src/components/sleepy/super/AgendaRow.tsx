@@ -1,8 +1,11 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import type { PadStatus } from '../../../lib/superTypes';
-import type { AgendaEntry, HoverAction, RowActions } from './agendaGroups';
+import { askVerb, type AgendaEntry, type HoverAction, type RowActions } from './agendaGroups';
 import { highlightParts } from './agendaSearch';
+
+/** How long a touch holds the status circle before its five statuses open. */
+export const LONG_PRESS_MS = 500;
 
 /** A line's status as a 16px circle (owner 14 Nov: five statuses, the Günlük app's marks). */
 export function StatusGlyph({ status }: { status: PadStatus }) {
@@ -65,7 +68,8 @@ export function AskIcon() {
   );
 }
 
-export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full';
+/** `column`: the Super page's Today column (Yön 2): flat rows, a second line, the time on the right. */
+export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full' | 'column';
 
 /**
  * One agenda row at any size. Everything it may do comes from `actions` (rowActions, C8): it
@@ -73,8 +77,10 @@ export type AgendaSize = 'small' | 'medium' | 'large' | 'wide' | 'full';
  * nested buttons. Hover shows Ask over the time (small, medium: a round icon button with a
  * tooltip; large up: labelled); Done and the rest live in the row's detail (owner 2026-11-17).
  */
-export function AgendaRowView({ entry, actions, size, label, mark, line, chips, time, selected, threadOn, onPress, onMenu, onHover, testId }: {
+export function AgendaRowView({ entry, actions, size, label, mark, line, chips, time, selected, threadOn, onPress, onMenu, onMarkMenu, onHover, testId, lead }: {
   entry: AgendaEntry;
+  /** Drawn in the mark's place when the row has no status circle (an AI Team member's photo). */
+  lead?: ReactNode;
   actions: RowActions;
   size: AgendaSize;
   /** The row's words. */
@@ -93,11 +99,20 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
   onPress?: () => void;
   /** The status circle (only when `actions.menu`). */
   onMenu?: (anchor: HTMLElement) => void;
-  /** One hover action; absent handler = that action is not drawn. */
-  onHover: Partial<Record<HoverAction, () => void>>;
+  /** The circle's right click, or a long press on a touch screen (the Today column: a click ticks
+   *  it Done, the five statuses stay here). */
+  onMarkMenu?: (anchor: HTMLElement) => void;
+  /** One hover action; absent handler = that action is not drawn. It gets its own button (Later's
+   *  menu opens under it). */
+  onHover: Partial<Record<HoverAction, (anchor: HTMLElement) => void>>;
   testId?: string;
 }) {
   const { t } = useI18n();
+  // A touch screen has no right click: holding the circle LONG_PRESS_MS opens the same five
+  // statuses, and the click that follows the hold does not tick it Done.
+  const press = useRef<{ timer: number | null; fired: boolean }>({ timer: null, fired: false });
+  const clearPress = () => { if (press.current.timer !== null) { window.clearTimeout(press.current.timer); press.current.timer = null; } };
+  useEffect(() => () => clearPress(), []);
   const r = entry.row;
   const status = r?.status;
   const hover = actions.hover.filter((a) => !!onHover[a]);
@@ -113,8 +128,10 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
       {line && size !== 'small' && size !== 'medium' && <span className="super-agenda-line">{line}</span>}
     </>
   );
-  const word = (a: HoverAction) => (a === 'ask' ? t('super.agenda.ask') : t('super.agenda.owed.drop'));
-  const title = (a: HoverAction) => (a === 'ask' ? t('super.agenda.askTitle') : t('super.agenda.owed.dropTitle'));
+  const verb = askVerb(entry);
+  const word = (a: HoverAction) => (a === 'ask' ? t(`super.agenda.${verb}`) : a === 'later' ? t('super.today.later') : a === 'bringBack' ? t('super.today.bringBack') : t('super.agenda.owed.drop'));
+  const title = (a: HoverAction) => (a === 'ask' ? t(`super.agenda.${verb}Title`) : a === 'later' ? t('super.today.laterTitle') : a === 'bringBack' ? t('super.today.bringBack') : t('super.agenda.owed.dropTitle'));
+  const testIdOf = (a: HoverAction) => (a === 'ask' ? 'super-agenda-about' : a === 'later' ? 'today-later' : a === 'bringBack' ? 'today-bring-back' : 'super-agenda-owed-drop');
   return (
     <div
       className="super-agenda-row"
@@ -131,6 +148,7 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
       data-selected={selected ? 'true' : undefined}
       data-thread={threadOn ? 'on' : undefined}
       data-hover={hover.length ? hover.join(' ') : undefined}
+      data-member={lead ? entry.row?.member : undefined}
     >
       {actions.mark === 'status' && status && actions.menu && onMenu
         ? (
@@ -142,14 +160,29 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
             aria-haspopup="menu"
             aria-label={`${t('super.agenda.statusTitle')}: ${t(`super.agenda.status.${status}`)}`}
             title={t(`super.agenda.status.${status}`)}
-            onClick={(e) => onMenu(e.currentTarget)}
+            onClick={(e) => {
+              if (press.current.fired) { press.current.fired = false; return; }
+              onMenu(e.currentTarget);
+            }}
+            onContextMenu={onMarkMenu ? (e) => { e.preventDefault(); if (press.current.timer !== null) press.current.fired = true; clearPress(); onMarkMenu(e.currentTarget); } : undefined}
+            onPointerDown={onMarkMenu ? (e) => {
+              press.current.fired = false;
+              if (e.pointerType === 'mouse') return;
+              const el = e.currentTarget;
+              clearPress();
+              press.current.fired = false;
+              press.current.timer = window.setTimeout(() => { press.current.timer = null; press.current.fired = true; onMarkMenu(el); }, LONG_PRESS_MS);
+            } : undefined}
+            onPointerUp={onMarkMenu ? clearPress : undefined}
+            onPointerLeave={onMarkMenu ? clearPress : undefined}
+            onPointerCancel={onMarkMenu ? clearPress : undefined}
           >
             <StatusGlyph status={status} />
           </button>
         )
         : (
           <span className="agenda-mark" data-static="true" title={status && actions.mark === 'status' ? t(`super.agenda.status.${status}`) : undefined}>
-            {actions.mark === 'status' && status ? <StatusGlyph status={status} /> : <KindGlyph entry={entry} />}
+            {actions.mark === 'status' && status ? <StatusGlyph status={status} /> : lead ?? <KindGlyph entry={entry} />}
           </span>
         )}
       {onPress
@@ -163,13 +196,14 @@ export function AgendaRowView({ entry, actions, size, label, mark, line, chips, 
               type="button"
               className="agenda-hover-btn"
               data-action={a}
-              data-testid={a === 'ask' ? 'super-agenda-about' : 'super-agenda-owed-drop'}
+              data-testid={testIdOf(a)}
               title={title(a)}
               aria-label={title(a)}
-              onClick={onHover[a]}
+              aria-haspopup={a === 'later' ? 'menu' : undefined}
+              onClick={(ev) => onHover[a]?.(ev.currentTarget)}
             >
               {a === 'ask' && <AskIcon />}
-              {(!compact || a === 'notNeeded') && <span>{word(a)}</span>}
+              {(!compact || a !== 'ask') && <span>{word(a)}</span>}
             </button>
           ))}
         </span>

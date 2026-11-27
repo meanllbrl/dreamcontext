@@ -103,6 +103,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/shares': deny(LIVE_LINK),
   'POST /api/shares': deny(LIVE_LINK),
   'POST /api/shares/:id/reveal': deny(SECRET),
+  'POST /api/shares/:id/access': deny(LIVE_LINK),
   'POST /api/shares/:id/close': deny(LIVE_LINK),
 
   // Tasks
@@ -167,6 +168,14 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/knowledge-assets/*slug': allow(READ),
   'GET /api/knowledge/*slug': allow(READ),
   'PATCH /api/knowledge/*slug': allow(PROJECT_WRITE),
+  // The Knowledge notebook (C7): writes are project writes; the trash list and backlinks read.
+  'POST /api/knowledge': allow(PROJECT_WRITE),
+  'GET /api/knowledge/trash': allow(READ),
+  'POST /api/knowledge/trash/:id/restore': allow(PROJECT_WRITE),
+  'GET /api/knowledge/*slug/backlinks': allow(READ),
+  'PUT /api/knowledge/*slug/body': allow(PROJECT_WRITE),
+  'POST /api/knowledge/*slug/move': allow(PROJECT_WRITE),
+  'DELETE /api/knowledge/*slug': allow(PROJECT_WRITE),
 
   // Recall
   'GET /api/recall/haiku': allow('a recall query over this project; side-effect free'),
@@ -311,6 +320,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/super/first-read': deny(SUPER),
   'POST /api/super/pad/add': deny(SUPER),
   'POST /api/super/pad/remove': deny(SUPER),
+  // Later (bekleyen-sonra C4): the Mac's own Today only; never the phone list (out of scope).
+  'POST /api/super/later': deny(SUPER),
   // The Super never reads past days through it: it has `super state`.
   'GET /api/super/agenda-day': deny(SUPER),
   'GET /api/super/agenda-days': deny(SUPER),
@@ -654,7 +665,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/whiteboards/groups/rename': allow(PROJECT_WRITE),
   'GET /api/whiteboards/groups/order': allow(READ),
   'PUT /api/whiteboards/groups/order': allow(PROJECT_WRITE),
+  'POST /api/whiteboards/groups/empty': allow(PROJECT_WRITE),
   'GET /api/whiteboards/:slug/rev': allow(READ),
+  'GET /api/whiteboards/:slug/comments': allow(READ),
+  'POST /api/whiteboards/:slug/comments': allow(PROJECT_WRITE),
+  'POST /api/whiteboards/:slug/comments/:id': allow(PROJECT_WRITE),
   // The quick edit (plan tahta-hizli-duzenle D14): the signed-in phone already runs bypass chats
   // on this Mac, so starting one adds no capability; an app is refused by deniedForEveryone.
   'GET /api/whiteboards/quick-edit/status': allow(READ),
@@ -663,6 +678,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/whiteboards/:slug/quick-edit/:job': allow(READ),
   'POST /api/whiteboards/:slug/quick-edit/:job/stop': allow(QUICK_EDIT),
   'POST /api/whiteboards/:slug/quick-edit/:edit/undo': allow(QUICK_EDIT),
+  'GET /api/whiteboards/:slug/guest-changes': allow(READ),
+  'POST /api/whiteboards/:slug/guest-undo': allow(PROJECT_WRITE),
   'POST /api/whiteboards/:slug/files/:id': allow(PROJECT_WRITE),
   'GET /api/whiteboards/:slug/files/:id': allow('read: a board file, always sent with the sandbox CSP; side-effect free', 'sandboxed'),
   'GET /api/whiteboards/:slug': allow(READ),

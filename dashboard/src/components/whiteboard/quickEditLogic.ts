@@ -189,7 +189,7 @@ const FAIL_CODES = new Set(['spawn', 'timeout', 'limit', 'unreadable', 'too_big'
 export const failKey = (code: string | undefined): string => (code && FAIL_CODES.has(code) ? `whiteboard.quick.err.${code}` : 'whiteboard.quick.failed');
 
 const WIDGET_WHYS = new Set(['not_found', 'web', 'too_long', 'bad']);
-const WIDGET_KIND_KEYS = new Set(['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent']);
+const WIDGET_KIND_KEYS = new Set(['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent', 'board']);
 
 const FILE_WHYS = new Set(['type', 'too_big', 'gone']);
 

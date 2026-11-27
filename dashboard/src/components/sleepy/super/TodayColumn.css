@@ -1,0 +1,273 @@
+/* The Super page's Today column (Yön 2, round 4 frames yon2-*.png): one hairline at its left,
+   flat rows (Apple Reminders / Slack sidebar), no card anywhere. Pink means it waits on the
+   owner, blue means a job is working; nothing else is coloured. */
+/* The two colours live on the whole surface: the tab row and the phone switch draw a ring too. */
+.super-surface, .today-col {
+  --today-blue: var(--color-electric-blue, #0091ff);
+  --today-pink: var(--mood-waiting, #ff5fc4);
+}
+.today-col {
+  --today-rowbg: var(--color-bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--color-bg);
+}
+/* No head row (owner 27 Nov): the agenda starts right under the panel's tab row, whose right side
+   carries search, the day and "+" (TodayTabActions). "+" opens this line at the top of the list. */
+.today-addline { flex: none; padding: var(--space-3) var(--space-4) 0; }
+.today-addline .agenda-fab-form { width: 100%; }
+.today-addline-hint { margin: var(--space-1) 0 0 var(--space-7); font-size: var(--font-size-2xs); color: var(--color-text-tertiary); }
+
+/* All · Waiting on you · Working: a segmented control (Things / iOS). */
+.today-seg { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; margin: var(--space-3) var(--space-4) var(--space-3) var(--space-4); background: var(--color-bg-tertiary); border-radius: var(--radius-md); }
+.today-seg-btn { border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); padding: 4px 10px; border-radius: var(--radius-sm); white-space: nowrap; cursor: pointer; }
+.today-seg-btn[data-on='true'] { background: var(--color-bg); color: var(--color-text); font-weight: var(--font-weight-semibold); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.today-seg-btn em { font-style: normal; margin-left: 4px; color: var(--color-text-tertiary); font-weight: var(--font-weight-medium); }
+.today-seg-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+.today-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 var(--space-3) var(--space-4); display: flex; flex-direction: column; }
+
+/* A section: a disclosure head, quiet grey (Slack sidebar sections). */
+.today-sec { display: flex; flex-direction: column; margin-top: var(--space-2); }
+.today-sec:first-child { margin-top: 0; }
+.today-sec-h { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 var(--space-2); border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text-tertiary); cursor: pointer; text-align: left; border-radius: var(--radius-sm); }
+.today-sec-h:hover { color: var(--color-text-secondary); }
+.today-sec-h .super-agenda-n { font-weight: var(--font-weight-medium); }
+.today-chev { width: 10px; height: 10px; display: inline-block; position: relative; flex: none; }
+.today-chev::before { content: ''; position: absolute; left: 2px; top: 1px; width: 5px; height: 5px; border-right: 1.25px solid currentColor; border-bottom: 1.25px solid currentColor; transform: rotate(45deg); transition: transform 120ms ease; }
+.today-sec[data-closed='true'] .today-chev::before { transform: rotate(-45deg); left: 1px; top: 2px; }
+
+/* Agenda lines in the column: name 14, a grey second line, the time on the right. */
+.today-col .super-agenda-row { grid-template-columns: 24px minmax(0, 1fr); border-radius: var(--radius-md); min-height: 32px; }
+.today-col .super-agenda-row .super-agenda-name { font-size: var(--font-size-sm); line-height: 18px; }
+.today-col .super-agenda-row .super-agenda-line { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); }
+.today-col .super-agenda-row .agenda-time { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+.today-col .agenda-glyph:is([data-kind='question'], [data-kind='approval']),
+.today-col .agenda-glyph[data-status='waiting'] { color: var(--today-pink); }
+.today-col .agenda-mark { -webkit-touch-callout: none; user-select: none; touch-action: manipulation; }
+.today-col .super-agenda-row[data-flash='true'] { background: color-mix(in srgb, var(--today-pink) 10%, transparent); }
+.today-detail { margin: 0 0 var(--space-2) 32px; padding: var(--space-2) 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); }
+
+/* A running job: ring, name, time; under it the step in hand, shimmering (Claude's thinking line). */
+.today-job { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-radius: var(--radius-md); }
+.today-job:hover, .today-job[data-open='true'] { background: var(--color-bg-secondary); --today-rowbg: var(--color-bg-secondary); }
+.today-job-btn { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 1px; align-items: center; width: 100%; min-height: 40px; padding: 6px var(--space-2); border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: inherit; }
+.today-job-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.today-mark { grid-row: 1; display: grid; place-items: center; align-self: start; height: 18px; }
+.today-name { font-size: var(--font-size-sm); line-height: 18px; color: var(--color-text); overflow-wrap: anywhere; }
+.today-time { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+.today-line { grid-column: 2 / 4; font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.today-line[data-quiet='true'] { color: var(--color-text-tertiary); }
+.today-job[data-asking='true'] .today-line { color: var(--today-pink); }
+/* The step in hand breathes (Claude's thinking line); the endless motion follows the app's motion
+   contract (global.css): transform/opacity only, named and paused through its variables. */
+.today-line[data-live='true'], .today-step-text[data-live='true'] {
+  color: var(--color-text-secondary);
+  animation: var(--dc-motion-status-name, today-glint) 2.4s ease-in-out infinite;
+  animation-play-state: var(--dc-motion-play, running);
+}
+@keyframes today-glint { 50% { opacity: 0.55; } }
+
+/* Several agents on one line: the line is the title, each agent one indented row (Today, option A). */
+.today-work { display: block; }
+.today-work-head { cursor: default; }
+.today-agent { display: grid; grid-template-columns: 16px fit-content(45%) minmax(0, 1fr) auto; column-gap: 10px; align-items: center; width: 100%; min-height: 32px; padding: 4px var(--space-2) 4px 34px; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-md); }
+.today-agent:hover { background: var(--color-bg-secondary); }
+.today-agent:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.today-agent-name { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text); overflow-wrap: anywhere; min-width: 0; }
+.today-agent-line { font-size: var(--font-size-xs); line-height: 16px; color: var(--color-text-tertiary); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.today-agent[data-asking='true'] .today-agent-line { color: var(--today-pink); }
+.today-agent .today-ring { transform: scale(0.8); }
+.today-ask-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--today-pink); display: block; }
+
+/* "Aç": shown on hover or focus, where the time sits (opens the job's live chat at the right). */
+.today-open { position: absolute; right: var(--space-2); top: 6px; height: 22px; padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); font: inherit; font-size: var(--font-size-2xs); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); cursor: pointer; opacity: 0; transition: opacity 120ms ease; }
+.today-job:is(:hover, :focus-within) .today-open { opacity: 1; }
+.today-job:is(:hover, :focus-within) .today-time { visibility: hidden; }
+.today-open:hover { color: var(--color-text); }
+
+/* The ring: blue fill by the job's to-do list, a breathing dot in it; spins when unknown. */
+.today-ring { display: block; overflow: visible; }
+.today-ring-track { stroke: color-mix(in srgb, var(--today-blue) 24%, transparent); }
+.today-ring-fill { stroke: var(--today-blue); transition: stroke-dasharray 400ms ease; }
+.today-ring-dot { fill: var(--today-blue); animation: var(--dc-motion-status-name, today-breathe) 1.6s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
+.today-ring[data-spin='true'] { animation: var(--dc-motion-status-name, today-spin) 1.1s linear infinite; animation-play-state: var(--dc-motion-play, running); }
+.today-ring[data-spin='true'] .today-ring-track { stroke: var(--today-blue); stroke-dasharray: 10 30; }
+.today-ring[data-born='true'] .today-ring-track { stroke: var(--today-blue); stroke-dasharray: 2.5 2.5; }
+.today-ring[data-born='true'] { animation: none; }
+@keyframes today-breathe { 50% { opacity: 0.45; } }
+@keyframes today-spin { to { transform: rotate(360deg); } }
+
+/* Born: a fading blue trace with an edge bar (yon2-dogus-1..3). */
+.today-job[data-born='true'] { background: color-mix(in srgb, var(--today-blue) 11%, transparent); animation: today-born 6s ease-out forwards; }
+.today-job[data-born='true']::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--today-blue); animation: today-born-bar 6s ease-out forwards; }
+@keyframes today-born { from { background: color-mix(in srgb, var(--today-blue) 11%, transparent); } to { background: transparent; } }
+@keyframes today-born-bar { 70% { opacity: 1; } to { opacity: 0; } }
+
+/* Its steps, under the row (Claude Code's to-do list). */
+.today-steps { grid-column: 1 / -1; list-style: none; margin: 0 0 var(--space-2); padding: 0 var(--space-2) 0 34px; display: flex; flex-direction: column; gap: 4px; }
+.today-step { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.today-step-mark { width: 12px; height: 12px; flex: 0 0 12px; border-radius: 3px; border: 1.25px solid var(--color-text-tertiary); box-sizing: border-box; }
+.today-step[data-state='done'] { color: var(--color-text-tertiary); text-decoration: line-through; }
+.today-step[data-state='done'] .today-step-mark { border-color: transparent; background: var(--color-text-tertiary); }
+.today-step[data-state='now'] .today-step-mark { border-radius: 50%; border-color: var(--today-blue); border-right-color: transparent; animation: var(--dc-motion-status-name, today-spin) 0.9s linear infinite; animation-play-state: var(--dc-motion-play, running); }
+.today-step[data-state='now'] { color: var(--color-text); }
+
+/* Done + Undo (Reminders): one quiet line where the row was. */
+.today-undo { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.today-undo span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-undo button { border: 0; background: transparent; font: inherit; font-weight: var(--font-weight-semibold); color: var(--color-accent); cursor: pointer; padding: 0; }
+
+/* The right panel's tab row (Claude Artifacts): Today first, then what the Super shows. */
+.super-page-panel { position: absolute; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--color-border); background: var(--color-bg); z-index: 2; }
+.super-page-panel[data-phone='true'] { border-left: 0; }
+.super-page-tabs { height: 48px; flex: 0 0 48px; display: flex; align-items: stretch; gap: var(--space-5); padding: 0 var(--space-4) 0 var(--space-5); border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
+.super-page-tab { position: relative; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); cursor: pointer; white-space: nowrap; max-width: 220px; padding: 0; }
+.super-page-tab > .super-page-tab-name { overflow: hidden; text-overflow: ellipsis; }
+.super-page-tab[aria-selected='true'] { color: var(--color-text); font-weight: var(--font-weight-semibold); }
+.super-page-tab[aria-selected='true']::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--color-text); }
+.super-page-tabwrap { display: flex; align-items: stretch; gap: 2px; flex: none; }
+/* A browser tab's ×, by Jakob's law (owner 26 Nov, "çarpı daha efektif olmalı"): a 24px round
+   target, always shown on the active tab, on the others when the pointer is over the tab (always
+   on a touch screen); a round fill under the pointer. Middle click and ⌘W close too. */
+.super-page-tab-x {
+  flex: none; align-self: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
+  display: inline-grid; place-items: center; background: transparent; color: var(--color-text-secondary);
+  cursor: pointer; opacity: 0; transition: opacity 120ms ease, background-color 120ms ease;
+}
+.super-page-tabwrap:hover .super-page-tab-x,
+.super-page-tabwrap[data-active='true'] .super-page-tab-x,
+.super-page-tab-x:focus-visible { opacity: 1; }
+.super-page-tab-x:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.super-page-tab-x:active { background: var(--color-border-hover); }
+@media (hover: none) { .super-page-tab-x { opacity: 1; } }
+.super-page-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mood-waiting, #ff5fc4); flex: none; }
+.super-page-body { flex: 1 1 auto; min-height: 0; position: relative; }
+
+/* Phone: Chat · Today, one switch at the top (iOS segmented control). */
+.super-page-switch { position: absolute; z-index: 3; display: flex; gap: 2px; padding: 3px; background: var(--color-bg-tertiary); border-radius: var(--radius-md); }
+.super-page-switch button { flex: 1; border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); padding: 6px 10px; border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.super-page-switch button[aria-pressed='true'] { background: var(--color-bg); color: var(--color-text); font-weight: var(--font-weight-semibold); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+
+/* The page has no card anywhere (owner 25 Nov: "kartlar yoruyor"): the chat is the page itself,
+   and a card shown in the panel is the panel's content, so neither wears a frame. */
+.super-surface[data-page] .super-centre-bg { border: 0; border-radius: 0; box-shadow: none; background: var(--color-bg); }
+.super-surface[data-page] .super-centre-clip { border-radius: 0; }
+.super-surface[data-page] .super-card-frame[data-where='present'] { border-radius: 0; box-shadow: none; border: 0; }
+
+/* The question the Waiting row jumped to: a short pink band (Slack's jump highlight). */
+[data-flash='true'].super-question-card, .super-chat [data-flash='true'] { animation: today-flash 1.6s ease-out; }
+@keyframes today-flash { 0%, 40% { background: color-mix(in srgb, var(--mood-waiting, #ff5fc4) 10%, transparent); } to { background: transparent; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .today-line[data-live='true'], .today-step-text[data-live='true'] { animation: none; }
+  .today-ring, .today-ring-dot, .today-step[data-state='now'] .today-step-mark, .today-job[data-born='true'], .today-job[data-born='true']::before { animation: none; }
+  .today-ring-fill { transition: none; }
+}
+
+/* The page is the page: no card gutter around it (the shell's chat frame) and no status glow on
+   the chat's edge (the glow was the floating centre's; on the page the Today rows carry it). */
+.project-instance[data-shell="new"][data-instance] .agent-surface.expanded:has(.super-surface[data-page][data-page]) { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
+.super-surface[data-page] :is(.super-centre, .super-card-frame)::before,
+.super-surface[data-page] :is(.super-centre, .super-card-frame)::after { display: none; }
+/* A card open in the panel is named by its tab: its own window lights are not drawn there. */
+.super-surface[data-page] .super-card-frame[data-where='present'] .super-card-lights { display: none; }
+.today-term-glyph { font: 600 10px var(--font-mono, ui-monospace, monospace); color: var(--color-text-tertiary); width: 16px; text-align: center; }
+
+/* The Super page's question: flat in the chat, never a boxed card (approved r4 frame
+   yon2-decision-1440-dark). Scoped to the page's own chat, so every other chat, the member stage
+   and the phone keep the card. */
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard {
+  max-width: none; padding: 0; gap: 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-context {
+  display: flex; align-items: center; gap: var(--space-2); padding: 0; border: 0; border-radius: 0; background: transparent;
+  color: var(--color-text-tertiary); font-size: var(--font-size-sm); line-height: 20px;
+}
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-context::before {
+  content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--today-pink);
+}
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-context::after { content: var(--super-q-lead, ''); }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-context-label { display: none; }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-title { font-family: inherit; font-size: var(--font-size-lg, 18px); line-height: 24px; font-weight: var(--font-weight-semibold); }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-desc { font-size: var(--font-size-sm); line-height: 20px; margin: 0 0 var(--space-2); }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-options { gap: 0; }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt {
+  align-items: center; padding: var(--space-3); margin: 0 calc(-1 * var(--space-3)); border: 0; border-top: 1px solid var(--color-border);
+  border-radius: 0; background: transparent;
+}
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt:last-child { border-bottom: 1px solid var(--color-border); }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt:is(:hover, .on) { background: var(--color-bg-tertiary); border-radius: var(--radius-md); border-color: transparent; }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt:is(:hover, .on) + .chat-surveycard-opt { border-top-color: transparent; }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt.on { background: var(--color-accent-soft); }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt-mark { display: none; }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt-title { font-size: var(--font-size-sm); }
+.super-surface[data-page] [data-super-slot='centre'] [data-testid='super-question-card'] .chat-surveycard-opt-desc { font-size: var(--font-size-sm); }
+
+/* Step n of m (frame d1): a thin green bar under the line, only when the job keeps a to-do list. */
+.today-stepbar { grid-column: 2 / 4; display: flex; align-items: center; gap: var(--space-2); margin-top: 4px; }
+.today-stepbar-track { flex: 0 0 64px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--today-run, var(--color-success)) 20%, transparent); overflow: hidden; }
+.today-stepbar-fill { display: block; height: 100%; border-radius: inherit; background: var(--today-run, var(--color-success)); transition: width 400ms ease; }
+.today-stepbar-n { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+
+/* An AI Team member's row (frame c1): its photo is the mark; green ring running, pink dot asking,
+   gray dot finished. */
+.today-member-mark { position: relative; display: block; width: 20px; height: 20px; margin-top: -1px; }
+.today-member-mark .agent-av { display: block; }
+.today-member-mark[data-state='running'] .agent-av { box-shadow: 0 0 0 1.5px var(--today-rowbg), 0 0 0 3px var(--today-run, var(--color-success)); }
+.today-member-dot { position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--today-rowbg); background: var(--color-text-tertiary); }
+.today-member-mark[data-state='asking'] .today-member-dot { background: var(--today-pink); }
+.today-job:has(.today-member-mark) .today-job-btn { grid-template-columns: 20px minmax(0, 1fr) auto; }
+.today-job-btn:disabled { cursor: default; }
+
+/* Later (frames a1-a3): the row says when it comes back; a job waiting on it says so in pink. */
+.today-later-when { color: var(--color-text-tertiary); }
+.today-job-waits { color: var(--today-pink); }
+.today-sec-note { font-size: var(--font-size-2xs); font-weight: var(--font-weight-regular, 400); color: var(--color-text-tertiary); }
+.agenda-later-h { padding: var(--space-1) var(--space-2); font-size: var(--font-size-2xs); color: var(--color-text-tertiary); }
+.agenda-later-list { display: flex; flex-direction: column; }
+.agenda-later-item { justify-content: space-between; gap: var(--space-4); }
+.agenda-later-at { color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+.today-undo[data-kind='later'] span { color: var(--color-text-secondary); }
+
+/* The Today tab's actions in the panel's tab row (C12): search, the day menu, "+". The search field
+   takes the icons' place in the same row; Esc or emptying it closes it. */
+.today-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.today-acts .super-page-tabs-btn[data-on='true'] { background: var(--color-bg-tertiary); color: var(--color-text); }
+.today-acts .super-page-tabs-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.today-acts--find { flex: 0 1 240px; min-width: 140px; }
+.today-acts-field { flex: 1 1 auto; min-width: 0; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; border-radius: var(--radius-full); background: var(--color-bg-secondary); color: var(--color-text-tertiary); box-shadow: 0 0 0 1px var(--color-border-focus); }
+.today-acts-input, .today-acts-input:focus, .today-acts-input:focus-visible { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; box-shadow: none; background: none; font: inherit; font-size: var(--font-size-sm); color: var(--color-text); -webkit-appearance: none; appearance: none; }
+.today-acts-input::placeholder { color: var(--color-text-tertiary); }
+.today-acts-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.today-acts-clear { flex: none; width: 16px; height: 16px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-full); background: color-mix(in srgb, var(--color-text) 28%, transparent); color: var(--color-bg-elevated); cursor: pointer; }
+.today-acts-clear:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+
+/* The tab row is the panel's one header (task super-sag-panel, C13): the actions at its right
+   never shrink, tab names truncate instead (D2). */
+.super-page-tabs-end { flex: none; }
+.super-panel-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.super-panel-acts .super-page-tabs-btn:focus-visible, .super-page-tabs-end > .super-page-tabs-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.super-page-tabwrap { min-width: 82px; flex: 0 1 auto; }
+/* In a narrow panel a card tab keeps a few letters and its ellipsis (never 0 px); past that the row scrolls. */
+.super-page-tabwrap > .super-page-tab { min-width: 56px; }
+.super-page-tab-note { flex: none; font-size: 11px; font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); padding: 1px 6px; border-radius: var(--radius-full); background: var(--color-bg-tertiary); }
+.super-page-note { position: absolute; left: var(--space-4); right: var(--space-4); bottom: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-sm); z-index: 3; }
+
+/* The line between the chat and the panel (C15, D17): a 9 px hit area over the panel's left
+   border, lit with the focus colour on hover, while dragging and when focused. */
+.super-panel-divider { position: absolute; width: 9px; z-index: 4; cursor: col-resize; touch-action: none; outline: none; }
+.super-panel-divider::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 1px; background: transparent; transition: background-color 120ms ease-out; }
+.super-panel-divider:is(:hover, :focus-visible, [data-dragging='true'])::after { background: var(--color-border-focus); }
+.super-panel-divider-label { position: absolute; top: 50%; transform: translateY(-50%); left: 12px; padding: 2px 8px; border-radius: var(--radius-full); background: var(--color-bg-elevated); border: 1px solid var(--color-border); font-size: 11px; font-variant-numeric: tabular-nums; color: var(--color-text-secondary); white-space: nowrap; pointer-events: none; }
+/* While dragging, frames (a page, a board) never take the pointer and nothing gets selected. */
+.super-panel-shield { position: fixed; inset: 0; z-index: 3; cursor: col-resize; user-select: none; }
+
+/* A card hosted in the panel draws no frame of its own: no border, radius or shadow (D15). */
+.super-card-frame[data-chrome='panel'] { border-radius: 0; }
+.super-card-frame[data-chrome='panel'] > .super-card-clip { border: 0; border-radius: 0; box-shadow: none; background: var(--color-bg); }
+.super-card-frame[data-chrome='panel'] .super-web-one-line > .wb-widget.wb-widget--web > .wb-widget-head { display: none; }
+.super-card-view--editor { position: relative; display: flex; flex-direction: column; min-height: 0; }
+.super-card-view--editor > .wbp-editor { flex: 1 1 auto; min-height: 0; }

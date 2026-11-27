@@ -1,3 +1,4 @@
+import { shownQuestion } from '../../lib/super/question-text.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { noteMacOwnerInput } from '../mac-owner.js';
 import { requireLocalDesktop } from './agent-spawn-shared.js';
@@ -933,7 +934,7 @@ function superGlanceRows(clip: (s: string) => string): Array<Record<string, unkn
       rows.push({
         sessionId: item.sessionId, vault, activity: 'asking', since: new Date(item.createdAt).toISOString(), super: true,
         title: c?.title ? wrapUntrusted(vault, clip(c.title)) : '',
-        ask: { id: item.requestId ?? item.id, kind: 'question', tool: 'AskUserQuestion', text: wrapUntrusted(vault, clip(item.ownerText ?? '')) },
+        ask: { id: item.requestId ?? item.id, kind: 'question', tool: 'AskUserQuestion', text: wrapUntrusted(vault, clip(shownQuestion(item.ownerText))) },
       });
     }
   }

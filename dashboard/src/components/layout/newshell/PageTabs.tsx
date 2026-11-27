@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { useVault } from '../../../context/VaultContext';
 import { openAgentSurface } from '../../../lib/agentSettings';
@@ -10,7 +10,7 @@ import type { useNavBadges } from '../useNavBadges';
 import type { Page } from '../Sidebar';
 import { useChrome } from '../WindowChrome';
 import { MoreMenu } from './MoreMenu';
-import { litTab, tabsModel } from './railModel';
+import { litTab, tabShortcutHint, tabShortcutTarget, tabsModel } from './railModel';
 
 /** The width at and below which Insights and Apps move into More (tek-kenar C7, a fixed breakpoint). */
 export const TABS_NARROW_PX = 900;
@@ -45,6 +45,33 @@ export function PageTabs({ activePage, onNavigate, badges }: PageTabsProps) {
   const moreRef = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
 
+  const visible = tabs.filter((e) => e !== 'chat' || showChat);
+  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const hintOf = (entry: 'chat' | Page): string | undefined => tabShortcutHint(visible.indexOf(entry), mac) ?? undefined;
+  const titled = (name: string, entry: 'chat' | Page): string => { const h = hintOf(entry); return h ? `${name} ${h}` : name; };
+
+  // ⌘1-9 / Ctrl+1-9 open the Nth tab, from anywhere in the window, the composer too (as a browser
+  // does). Left alone: a chord a menu or dialog is using, one already handled, and the terminal
+  // and the whiteboard's text editor, which keep the keys they own. Only the ACTIVE project's
+  // tabs are mounted, so a backgrounded project never answers.
+  const pickRef = useRef<(entry: 'chat' | Page) => void>(() => {});
+  pickRef.current = (entry) => { dismissDrawer(); if (entry === 'chat') openAgentSurface(bus); else onNavigate(entry); };
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      const target = tabShortcutTarget(e, visibleRef.current);
+      if (!target) return;
+      const el = e.target instanceof Element ? e.target : null;
+      if (el?.closest('.xterm, [role="menu"], [role="listbox"], [aria-modal="true"], .cmd-modal, .excalidraw textarea, .excalidraw [contenteditable="true"]')) return;
+      e.preventDefault();
+      pickRef.current(target);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const label = (page: Page) => (learningOff && page === 'hypotheses' ? `${t(PAGE_LABEL_KEY[page])} (${t('maturity.off')})` : t(PAGE_LABEL_KEY[page]));
   const dot = (page: Page) => (page === 'apps' && appsWaiting > 0) || (page === 'automations' && agentUnread > 0);
   const moreDot = more.some(dot);
@@ -56,7 +83,7 @@ export function PageTabs({ activePage, onNavigate, badges }: PageTabsProps) {
       const name = unread ? `${t('nav.chat')} (${unread})` : chatRollup.live > 0 ? `${t('nav.chat')} (${chatRollup.live})` : t('nav.chat');
       return (
         <button key="chat" type="button" className="ns-tab" data-no-drag data-on={on ? 'true' : undefined}
-          aria-current={on ? 'page' : undefined} aria-label={name} data-testid="ns-tab-chat"
+          aria-current={on ? 'page' : undefined} aria-label={name} title={titled(name, 'chat')} data-testid="ns-tab-chat"
           onClick={() => { dismissDrawer(); openAgentSurface(bus); }}>
           {t('nav.chat')}
           {(chatRollup.waiting > 0 || superUnread > 0) && <span className="ns-tab-dot" aria-hidden="true" />}
@@ -66,7 +93,7 @@ export function PageTabs({ activePage, onNavigate, badges }: PageTabsProps) {
     return (
       <button key={entry} type="button" className="ns-tab" data-no-drag data-on={on ? 'true' : undefined}
         data-off={learningOff && entry === 'hypotheses' ? 'true' : undefined}
-        aria-current={on ? 'page' : undefined} data-testid={`ns-tab-${entry}`}
+        aria-current={on ? 'page' : undefined} title={titled(label(entry), entry)} data-testid={`ns-tab-${entry}`}
         onClick={() => { dismissDrawer(); onNavigate(entry); }}>
         {label(entry)}
         {dot(entry) && <span className="ns-tab-dot" aria-hidden="true" />}
@@ -76,7 +103,7 @@ export function PageTabs({ activePage, onNavigate, badges }: PageTabsProps) {
 
   return (
     <nav className="ns-tabs" aria-label="Primary" data-testid="ns-tabs" data-narrow={narrow ? 'true' : undefined}>
-      {tabs.filter((e) => e !== 'chat' || showChat).map(tab)}
+      {visible.map(tab)}
       <button ref={moreRef} type="button" className="ns-tab ns-tab-more" data-no-drag
         data-on={moreOpen || lit === 'more' ? 'true' : undefined} aria-haspopup="menu" aria-expanded={moreOpen}
         data-testid="ns-tab-more" onClick={() => setMoreOpen((o) => !o)}>

@@ -278,8 +278,23 @@ async function main() {
     const bQuiet = await p.evaluate(() => performance.now());
     const bCpu = cpuMs(srv.pid) - cpu1;
     const bLong = Math.round((await p.evaluate(() => window.__long)) - blong0);
-    report.boards.push({ round, serverCpu: bCpu, pageLong: bLong, list: list ? Math.round(list - t0) : null, board: board ? Math.round(board - t0) : null, quiet: Math.round(bQuiet - t0), requests: reqs.length - n1, kb: reqs.slice(n1).reduce((s, r) => s + r.kb, 0), top: top(reqs, t0, bQuiet, 15) });
+    report.boards.push({ round, serverCpu: bCpu, pageLong: bLong, list: list ? Math.round(list - t0) : null, board: board ? Math.round(board - t0) : null, quiet: Math.round(bQuiet - t0), requests: reqs.length - n1, kb: reqs.slice(n1).reduce((s, r) => s + r.kb, 0), top: top(reqs, t0, bQuiet, 15), waterfall: reqs.slice(n1).map((r) => [Math.round(r.start - t0), r.ms, r.kb, r.path]) });
     if (flag('shots') && round === ROUNDS - 1) await p.screenshot({ path: join(OUT, `${TAG}-board-${WIDTH}.png`) });
+    // --zoom-at x,y: zoom in on that point of the board (a picture), let it sharpen, and shoot
+    // it, for comparing a picture's sharpness close up between two builds.
+    const zoomAt = arg('zoom-at', '');
+    if (zoomAt && round === ROUNDS - 1) {
+      const [zx, zy] = zoomAt.split(',').map(Number);
+      const nz = reqs.length;
+      await p.mouse.move(zx, zy);
+      await p.keyboard.down('Control');
+      for (let i = 0; i < 12; i += 1) { await p.mouse.wheel(0, -100); await p.waitForTimeout(60); }
+      await p.keyboard.up('Control');
+      await p.waitForTimeout(4000);
+      await quiet(p, reqs, 800);
+      await p.screenshot({ path: join(OUT, `${TAG}-board-zoom-${WIDTH}.png`) });
+      report.zoom = { requests: reqs.length - nz, kb: reqs.slice(nz).reduce((a, r) => a + r.kb, 0), full: reqs.slice(nz).filter((r) => /\/files\/[^?]+$/.test(r.path)).length };
+    }
 
     // The heavy board (--board), opened from the list (--heavy-click): the click to its drawn canvas.
     // Without it the board step above already opens --board (the remembered board).

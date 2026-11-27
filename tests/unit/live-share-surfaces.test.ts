@@ -20,6 +20,10 @@ vi.mock('../../dashboard/src/lib/sharesApi.js', () => ({
   closeLiveShare: async () => ({}),
   closeAllLiveShares: async () => ({}),
   revealLiveShare: async () => ({ link: '' }),
+  setShareAccess: async () => ({}),
+  fetchGuestChanges: async () => [],
+  undoGuestRound: async () => ({ undone: 0, skipped: [], skippedLabels: [] }),
+  guestChangesKey: (vault: string, slug: string) => ['guest-changes', vault, slug],
 }));
 vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
   useI18n: () => ({ t: (k: string) => k, locale: 'en', setLocale: () => {} }),
@@ -36,10 +40,11 @@ vi.mock('../../dashboard/src/components/apps/Sheet.js', async () => {
 
 const { LiveSharesPill } = await import('../../dashboard/src/components/shares/LiveSharesPill.js');
 const { ShareSheet } = await import('../../dashboard/src/components/shares/ShareSheet.js');
+const { GuestChangesButton } = await import('../../dashboard/src/components/whiteboard/GuestChangesButton.js');
 
 const row = (over: Record<string, unknown> = {}) => ({
   id: 's1', kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', state: 'open', stage: null, error: null,
-  password: true, ai: true, people: 0, openedAt: Date.now(), ...over,
+  password: true, ai: true, people: 0, guests: [], access: 'view', openedAt: Date.now(), ...over,
 });
 
 function withQuery(el: unknown, seed: (qc: QueryClient) => void = () => {}): string {
@@ -116,5 +121,83 @@ describe('a share form opened again keeps the owner\'s choices', () => {
     expect(html).toMatch(/<button[^>]*class="app-card__launch"[^>]*>liveShare\.open<\/button>/);
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>liveShare\.open<\/button>/);
     expect(html).not.toContain('liveShare.ai');
+  });
+});
+
+// wb-paylasim-yetki W1 L3 (frames s1, s2, o-menu; K1, K7, K8).
+describe('a board link\'s level, its guests and their changes on the owner\'s screens', () => {
+  const board = (over: Record<string, unknown> = {}) => row({ id: 'b1', kind: 'board', slug: 'launch', name: 'Launch plan', password: false, ai: false, ...over });
+  const radios = (html: string) => [...html.matchAll(/<input[^>]*type="radio"[^>]*>/g)].map((m) => m[0]);
+
+  it('K1: the board form shows Guests can with View selected, then Comment, then Edit; Edit adds its note', () => {
+    rows.data = [];
+    const html = withQuery(createElement(ShareSheet, { kind: 'board', vault: 'acme', slug: 'launch', name: 'Launch plan', onClose: () => {} }));
+    expect(html).toContain('liveShare.guestsCan');
+    const r = radios(html);
+    expect(r.map((x) => /value="(\w+)"/.exec(x)?.[1])).toEqual(['view', 'comment', 'edit']);
+    expect(/checked/.test(r[0])).toBe(true);
+    expect(/checked/.test(r[1])).toBe(false);
+    expect(/checked/.test(r[2])).toBe(false);
+    expect(html).toContain('liveShare.level.hint.view');
+    expect(html).not.toContain('liveShare.level.editNote');
+    expect(html).toContain('liveShare.awake');
+    // A link opened again keeps its level.
+    const again = withQuery(createElement(ShareSheet, { kind: 'board', vault: 'acme', slug: 'launch', name: 'Launch plan', onClose: () => {}, prior: { ai: false, password: false, access: 'edit' } }));
+    expect(/checked/.test(radios(again)[2])).toBe(true);
+    expect(again).toContain('liveShare.level.hint.edit');
+    expect(again).toContain('liveShare.level.editNote');
+  });
+
+  it('K1: an app\'s form has no level picker', () => {
+    rows.data = [];
+    const html = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: null, settingsLine: null, stopped: false }));
+    expect(radios(html)).toHaveLength(0);
+    expect(html).not.toContain('liveShare.guestsCan');
+  });
+
+  it('K7 + K8: the open board link shows its level, the open round with Undo all and the guests by name with the guest label', () => {
+    rows.data = [board({ access: 'edit', people: 2, guests: ['Ayşe', 'Can'] })];
+    const html = withQuery(createElement(ShareSheet, { kind: 'board', vault: 'acme', slug: 'launch', name: 'Launch plan', onClose: () => {} }), (qc) => {
+      qc.setQueryData(['guest-changes', 'acme', 'launch'], [
+        { share: 'b1', round: 1, names: ['Ayşe'], count: 5, at: '2026-11-25T11:00:00.000Z', undone: true, open: true },
+        { share: 'b1', round: 2, names: ['Ayşe', 'Can'], count: 14, at: '2026-11-25T11:20:00.000Z', undone: false, open: true },
+      ]);
+    });
+    expect(/checked/.test(radios(html)[2])).toBe(true);
+    expect(html).toContain('liveShare.level.live');
+    expect(html).toContain('data-testid="live-share-changes"');
+    expect(html).toContain('liveShare.changes.title.other');
+    expect(html).toContain('liveShare.changes.undo');
+    expect(html).toContain('liveShare.people.nowNames');
+  });
+
+  it('no guest change yet: no changes box', () => {
+    rows.data = [board({ access: 'edit' })];
+    const html = withQuery(createElement(ShareSheet, { kind: 'board', vault: 'acme', slug: 'launch', name: 'Launch plan', onClose: () => {} }), (qc) => {
+      qc.setQueryData(['guest-changes', 'acme', 'launch'], []);
+    });
+    expect(html).not.toContain('live-share-changes');
+    expect(html).toContain('liveShare.people.none');
+  });
+
+  it('the board top row offers Undo guest changes only for a closed link\'s round not undone', () => {
+    const render = (rounds: unknown[]) => withQuery(createElement(GuestChangesButton, { vault: 'acme', slug: 'launch' }), (qc) => {
+      qc.setQueryData(['guest-changes', 'acme', 'launch'], rounds);
+    });
+    const base = { share: 'b1', round: 1, names: ['Ayşe'], count: 3, at: '2026-11-25T11:00:00.000Z' };
+    expect(render([{ ...base, undone: false, open: true }])).toBe('');
+    expect(render([{ ...base, undone: true, open: false }])).toBe('');
+    const html = render([{ ...base, undone: false, open: false }]);
+    expect(html).toContain('data-testid="wb-guest-undo"');
+    expect(html).toContain('whiteboard.guestUndo.button');
+  });
+
+  it('K8: every owner surface that lists guest names labels each one (sheet, pill, the top row\'s rounds); no bare join', async () => {
+    const { readFileSync } = await import('node:fs');
+    for (const f of ['components/shares/ShareSheet.tsx', 'components/shares/LiveSharesPill.tsx', 'components/whiteboard/GuestChangesButton.tsx']) {
+      const src = readFileSync(new URL(`../../dashboard/src/${f}`, import.meta.url), 'utf8');
+      expect(src, f).toContain("'liveShare.guestLabel'");
+      expect(src, f).not.toMatch(/(names|guests)\.join\(/);
+    }
   });
 });

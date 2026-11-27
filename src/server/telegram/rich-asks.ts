@@ -9,9 +9,11 @@
  *  - **Not ekle** per question: the owner's next text is that question's note;
  *  - last **Gönder** (single use), **Belirsiz, tekrar sor** and **Zaten cevapladım**;
  *  - the `--show` / plan-approval cards first, as their own group, when pictures are allowed
- *    (a live Telegram turn or streaming, no secret pending; N3); then each question's option
- *    previews (markup), drawn by the server, each its OWN message right above its question,
- *    captioned "A · label" as the question's line names it (never in an album with anything).
+ *    (a live Telegram turn or streaming, no secret pending; N3); then the ask's option previews
+ *    (markup), drawn by the server, as ONE album right above its message (owner 2026-11-25
+ *    mockup: "üç çizim tek albüm"), each captioned "A · label" as the question's line names it;
+ *    a drawing an album tile would crop goes on its own, seen whole. A drawing is known by what
+ *    it was drawn from, so a retry after a failed send never sends it again (phone ledger).
  * The answer goes the way each kind already goes: the Super's own ask → `superAnswerText` (or
  * `superUnclearText`) as an owner turn under a fresh Telegram ref; a child's escalated question
  * → `answerChildQuestion` (`cleanPhoneAnswer` inside); the Super chat's own AskUserQuestion →
@@ -36,11 +38,10 @@ import { loneMedia } from '../../lib/telegram/preview-media.js';
 import { REFUSAL_WHY } from '../../lib/telegram/files.js';
 import { answerMemberPick } from './member-picks.js';
 import type { PreviewShooter } from './page-shot.js';
-import { caption as pictureCaption, fitsTelegram, pngFile, sendMedia, sendPictures, sendWhole, type MediaItem, type Snapshotter } from './pictures.js';
+import { caption as pictureCaption, fitsTelegram, isTall, justSent, overPhotoDimensions, pngFile, sendAlbum, sendMedia, sendPictures, sendWhole, type MediaItem, type Snapshotter } from './pictures.js';
 import { cleanOwnerText } from '../../lib/telegram/inbound.js';
 import type { NextTextCapture } from './capture.js';
 import { secretPending } from './present.js';
-import { cardItemKey, claimThisTurn, release, turnOf } from './sent-once.js';
 import { superMediaRoots } from './media-roots.js';
 import { LINES, type ActiveBinding, type EditFailure, type TelegramHub } from './hub.js';
 
@@ -122,11 +123,11 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
 
   /** The whole ask as one message: each question its own block, " (1/2)" on each when there are
    *  several, as its buttons are numbered "1·". */
-  async function sendAsk(ab: ActiveBinding, a: RichAsk, head: { title?: string; lead?: string }, drawn: ReadonlySet<string>): Promise<void> {
+  async function sendAsk(ab: ActiveBinding, a: RichAsk, head: { title?: string; lead?: string; finding?: string }, drawn: ReadonlySet<string>): Promise<void> {
     const n = a.questions.length;
     const max = Math.floor(3800 / n);
     const html = a.questions.map((q, qi) => formatAskQuestionHtml(withDrawingNotes(q, qi, drawn), {
-      ...(qi === 0 ? head : {}), max, suffix: n > 1 ? ` (${qi + 1}/${n})` : undefined,
+      ...(qi === 0 ? { ...head, project: ab.projectName } : {}), max, suffix: n > 1 ? ` (${qi + 1}/${n})` : undefined,
       footer: q.multiSelect ? '<i>Birden fazla seçebilirsin.</i>' : undefined,
     })).join('\n\n');
     const rec = await hub.sendButtons(ab, html, layout(a).rows, { kind: 'confirm', singleUse: false }, { rich: a.id });
@@ -159,46 +160,37 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     const s = await readSuperState(ab.contextRoot).catch(() => null);
     const show = s?.askShows?.find((x) => x.item === itemId);
     const items: MediaItem[] = [];
-    const keys = new Map<MediaItem, string>();
-    const keyOf = (m: MediaItem) => keys.get(m)!;
-    const turn = turnOf(sessionId);
     let roots: string[] | undefined;
-    // Pictures claimed but not yet sent are given back if a card fails midway.
-    try {
     for (const id of show?.cards ?? []) {
       const c = s!.containers.find((k) => k.id === id);
       if (!c || items.length >= 10) continue;
       const out = await cardOut({ contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
       if (out.kind === 'media') {
-        out.items.forEach((m, i) => keys.set(m, cardItemKey(c.id, c.ref, m, i)));
-        // A file this turn already sent (the same card on the stage, another ask) goes once
-        // (sent-once.ts): claimed now, before any upload; a failed or skipped one is given back.
-        const fresh = claimThisTurn(ab.key, sessionId, out.items, keyOf, turn);
-        const pics = fresh.filter((m) => m.kind !== 'document');
-        const take = pics.slice(0, 10 - items.length);
-        items.push(...take);
-        release(ab.key, sessionId, pics.slice(take.length), keyOf, turn);
+        // A file that just reached the chat (the same card on the stage, a retry of this ask) is
+        // left out; the transport never uploads a file the chat has (phone ledger).
+        const fresh = out.items.filter((m) => !justSent(ab, m));
+        items.push(...fresh.filter((m) => m.kind !== 'document').slice(0, 10 - items.length));
         // A page printed to PDF (or a PDF card) goes as its document; a refused send is its line.
         for (const d of fresh.filter((m) => m.kind === 'document')) {
           if (await sendMedia(ab, d, pictureCaption(d.title))) continue;
-          release(ab.key, sessionId, [d], keyOf, turn);
           await hub.reply(ab, notSentLine('', cleanTitle(d.title, 80), NOT_SENT.refused));
         }
       } else await hub.reply(ab, out.line);
     }
-    } catch (err) { release(ab.key, sessionId, items, keyOf, turn); throw err; }
     if (!items.length) return;
-    const { unsent } = await sendPictures(ab, items, true).catch((err) => { release(ab.key, sessionId, items, keyOf, turn); throw err; });
-    release(ab.key, sessionId, unsent, keyOf, turn);
+    const { unsent } = await sendPictures(ab, items, true);
     if (unsent.length) await hub.notice(ab, 'file', `Bu önizlemeler Telegram'a gitmedi, Mac'te: ${unsent.map((m) => cleanTitle(m.title, 40)).join('; ')}`);
   }
 
-  /** One question's option drawings, right above its message, in option order: each its own
-   *  message, seen whole (pictures.ts sendWhole), captioned "A · label" as the question's line
-   *  names it (owner 2026-11-11: two drawings in one album with stage pictures, no way to tell
-   *  which option is which). Adds the `qi:oi` keys (ask-format.ts drawingKey) that reached
-   *  Telegram to `drawn`; `budget` caps the drawings of the whole ask (10, as one album held). */
-  async function sendDrawings(ab: ActiveBinding, sessionId: string, q: RichQuestion, qi: number, drawn: Set<string>, budget: { left: number }, misses: string[], tries: { headless: boolean }, files: PreviewFiles): Promise<void> {
+  /** One drawing to send: its question and option, the picture, its caption. */
+  interface Drawing { key: string; it: MediaItem; cap: string }
+
+  /** One question's option drawings, made ready in option order (owner 2026-11-09: "çizim
+   *  gözükmüyor"). Each is known by what it was drawn from (`source`), so the same drawing is the
+   *  same file for the phone ledger even when a new render differs by a pixel. `budget` caps the
+   *  drawings of the whole ask (10, one album). */
+  async function drawingsOf(sessionId: string, q: RichQuestion, qi: number, budget: { left: number }, misses: string[], tries: { headless: boolean }, files: PreviewFiles): Promise<Drawing[]> {
+    const out: Drawing[] = [];
     for (const [oi, o] of q.options.entries()) {
       if (!o.preview?.trim()) continue;
       const key = drawingKey(qi, oi);
@@ -216,13 +208,29 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
         const png = await drawPreview(sessionId, await files.inline(o.preview), tries);
         if (!png) { misses.push(`${o.label}: not drawn`); continue; }
         budget.left--;
-        it = { kind: 'photo', file: pngFile(`${drawingTag(oi)}-${o.label}`, png), title: o.label };
+        it = { kind: 'photo', file: pngFile(`${drawingTag(oi)}-${o.label}`, png), title: o.label, source: `drawing\0${o.label}\0${o.preview}` };
       }
       if (!fitsTelegram(it)) { misses.push(`${o.label}: too large for Telegram, not sent`); continue; }
-      const cap = pictureCaption(drawingCaption(oi, o.label));
-      const ok = it.kind === 'photo' ? await sendWhole(ab, it, cap) : !!(await sendMedia(ab, it, cap));
-      if (ok) drawn.add(key);
-      else misses.push(`${o.label}: Telegram refused the picture`);
+      out.push({ key, it, cap: pictureCaption(drawingCaption(oi, o.label)) });
+    }
+    return out;
+  }
+
+  /** The ask's drawings as ONE album right above its message, each "A · label"; one an album
+   *  tile would crop (taller than 1:2, beyond Telegram's photo shape) or a clip goes alone, seen
+   *  whole. Adds the keys that reached Telegram to `drawn`. */
+  async function sendDrawings(ab: ActiveBinding, list: readonly Drawing[], drawn: Set<string>, misses: string[]): Promise<void> {
+    const grid = list.length >= 2 ? list.filter((d) => d.it.kind === 'photo' && !isTall(d.it) && !overPhotoDimensions(d.it)) : [];
+    const apart = list.filter((d) => !grid.includes(d));
+    const caps = new Map(grid.map((d) => [d.it, d.cap]));
+    if (grid.length >= 2) {
+      if (await sendAlbum(ab, grid.map((d) => d.it), (m) => caps.get(m) ?? '')) for (const d of grid) drawn.add(d.key);
+      else for (const d of grid) misses.push(`${d.it.title}: Telegram refused the album`);
+    } else apart.unshift(...grid);
+    for (const d of apart) {
+      const ok = d.it.kind === 'photo' ? await sendWhole(ab, d.it, d.cap) : !!(await sendMedia(ab, d.it, d.cap));
+      if (ok) drawn.add(d.key);
+      else misses.push(`${d.it.title}: Telegram refused the picture`);
     }
   }
 
@@ -268,13 +276,12 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
 
   /** Sends a rich ask: its one message (id + HTML), or false when it does not fit
    *  (the caller says "Mac'te seni bekliyor"). Throws when the message did not go. */
-  async function send(ab: ActiveBinding, target: RichTarget, questions: RichQuestion[], opts: { title?: string; lead?: string; sessionId: string; itemId?: string; again?: boolean }): Promise<false | SentRichAsk> {
+  async function send(ab: ActiveBinding, target: RichTarget, questions: RichQuestion[], opts: { title?: string; lead?: string; finding?: string; sessionId: string; itemId?: string }): Promise<false | SentRichAsk> {
     if (!richAskFits(questions)) return false;
     // The ask's --show cards only in a live Telegram turn or streaming (N3); its option drawings
-    // always (they are part of the question), never while a secret is pending. A card sent again
-    // below (`again`, asks.ts) carries none: they went once, with its first copy.
+    // always (they are part of the question), never while a secret is pending.
     const secret = secretPending(opts.sessionId);
-    const cards = !opts.again && !!(hub.telegramTurnOf(opts.sessionId) || hub.deps.handsfree?.streamsTo(ab.scope, ab.target)) && !secret;
+    const cards = !!(hub.telegramTurnOf(opts.sessionId) || hub.deps.handsfree?.streamsTo(ab.scope, ab.target)) && !secret;
     const misses: string[] = [];
     const fail = (err: unknown) => { misses.push(`pictures failed: ${redactSecrets(String((err as Error)?.message ?? err)).slice(0, 120)}`); };
     if (cards && opts.itemId) await sendShowCards(ab, opts.sessionId, opts.itemId).catch(fail);
@@ -290,14 +297,18 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     };
     asks.set(a.id, a);
     if (asks.size > 200) asks.delete(asks.keys().next().value as string);
-    const head = { title: opts.title ? cleanTitle(opts.title, 120) : undefined, lead: opts.lead };
+    const head = { title: opts.title ? cleanTitle(opts.title, 120) : undefined, lead: opts.lead, finding: opts.finding };
     const budget = { left: 10 };
     const tries = { headless: true };
     const files = previewFiles(ab);
     try {
-      // The drawings always (they are part of the question), never while a secret is pending,
-      // all of them right above the ask's one message, in question order.
-      if (!secret && !opts.again) for (let i = 0; i < questions.length; i++) await sendDrawings(ab, opts.sessionId, questions[i], i, drawn, budget, misses, tries, files).catch(fail);
+      // The drawings always (they are part of the question), never while a secret is pending:
+      // one album right above the ask's one message, in question order.
+      if (!secret) {
+        const list: Drawing[] = [];
+        for (let i = 0; i < questions.length; i++) list.push(...await drawingsOf(opts.sessionId, questions[i], i, budget, misses, tries, files).catch((err) => { fail(err); return [] as Drawing[]; }));
+        await sendDrawings(ab, list, drawn, misses).catch(fail);
+      }
       await sendAsk(ab, a, head, drawn);
     } finally {
       logPictures(logId, questions, drawn, secret ? ['a secret is pending: no picture leaves'] : misses, opts.sessionId, secret);

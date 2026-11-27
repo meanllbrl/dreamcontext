@@ -312,6 +312,32 @@ export function turnTiles(turn: TurnCards, now: StageNow | null): TurnTile[] {
   return tiles;
 }
 
+/**
+ * The pictures of a turn that presented two or more of them on their own (no group, all still on
+ * the record): ONE presentation, one chat row "<name> · n resim · Aç" (owner 25 Nov, "bir sunum
+ * bir sekme"). Null for anything else (a group has its own tile, a page beside a picture stays two).
+ */
+export function presentRowCards(tiles: readonly TurnTile[]): KnownCard[] | null {
+  if (tiles.length < 2) return null;
+  const cards: KnownCard[] = [];
+  for (const t of tiles) {
+    if (t.kind !== 'card' || t.card.kind !== 'image') return null;
+    cards.push(t.card);
+  }
+  return cards;
+}
+
+/**
+ * A tile that is a presentation of two or more pictures (a group the Super presented, the same
+ * group after he closed it): like the loose row above, it says "<name> · n resim · Aç" and opens
+ * as a presentation on every surface with a stage, the phone too, never one picture full screen
+ * (owner 25-26 Nov, "bir sunum bir sekme", "önce sonra tek bir tab olmalı").
+ */
+export function isPresentationTile(tile: TurnTile): boolean {
+  if (tile.kind === 'card') return false;
+  return tile.cards.length >= 2 && tile.cards.every((c) => c.kind === 'image');
+}
+
 /** What the owner's own open (`POST /api/super/open`) takes to bring a closed card back: a kind
  *  and a ref, or a project file by its path. Null for a card he cannot open himself (a chat, a
  *  browser, a member): those never come back from a tile. */

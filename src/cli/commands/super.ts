@@ -131,7 +131,10 @@ function print(r: CallResult): void {
   }
   // `super end` that ended nothing, or not all: said on stderr, a refusal inside an ok answer is easy to miss.
   if (result && typeof result.warning === 'string' && result.notEnded === true) process.stderr.write(`END REFUSED: ${result.warning}\n`);
-  if (result && result.started === false) process.stderr.write(`CHILD DID NOT START: ${String(result.startError)}\n`);
+  // A start still waiting for the window is NOT started, and not failed either: said as such.
+  if (result && result.started === false && result.pending === true) process.stderr.write(`CHILD NOT STARTED YET: waiting for the window to open it (by ${typeof result.until === 'number' ? new Date(result.until).toLocaleTimeString() : 'its deadline'}); never tell the owner it started\n`);
+  else if (result && result.started === false) process.stderr.write(`CHILD DID NOT START: ${String(result.startError)}\n`);
+  else if (result && result.started === 'unverified') process.stderr.write(`CHILD NOT CONFIRMED RUNNING: ${String(result.do ?? 'check `super state`')}\n`);
 }
 
 /** `state --brief`: the same reply cut to the children and the open queue (lib/super/state-brief.ts);
@@ -237,32 +240,35 @@ export function registerSuperCommand(program: Command): void {
       : run('state', {})));
 
   const RISK_HELP = 'What makes a higher effort earn it: security | money | migration | contract (develop `high`, a critical plan `xhigh`); without it, `--full` or his own words, an effort above the mode\'s default is refused (`effort_refused`)';
+  const OWNER_WORDS_HELP = 'His exact words that ask for the effort (or Fable) you name, when the plan refuses it (`effort_refused`): checked against his message of this turn, a message of his you still owe an answer, or what he typed in this chat; an unchecked quote is refused (`owner_words_unverified`)';
   const job = (c: Command): Command => c
     .option('--brief <line>', 'The one-line reminder its row and card show')
     .option('--mode <mode>', 'basic | plan | develop', 'basic')
     .option('--model <id>', 'Model id or alias')
     .option('--effort <level>', 'low | medium | high | xhigh | max')
     .option('--risk <kind>', RISK_HELP)
+    .option('--owner-words <quote>', OWNER_WORDS_HELP)
     .option('--worktree <repo>', 'Give it its own worktree of this linked repo, on branch super/<slug>')
     .option('--slug <slug>', 'The worktree and branch name (a-z, 0-9, -)')
     .option('--base <ref>', 'The commit the worktree starts from (default: the repo\'s HEAD)')
     .option('--task <slug>', 'Link its row to this task (state/<slug>.md)')
-    .option('--mcp <names>', 'The MCP servers it starts with, comma-separated (`super state` lists them); its briefing names the others, which it asks for on its own mcp card')
+    .option('--mcp <names>', 'The MCP servers the job depends on, comma-separated (`super state` lists them), checked to exist and to be signed in; every child starts with the project\'s whole MCP set anyway')
     .option('--tool <tool>', 'The tool the child runs on: claude (default), codex or antigravity')
+    .option('--job <kind>', 'sleep: the brain-sleep child; the only delegated child that may run `sleep start`')
     .option('--fast', 'With --worktree: a one-screen look or copy job with nothing on the never-list (price, shown amount, payment, paywall, trial, A/B, redirect, analytics, auth, data, endpoint, store): one short read and one screenshot. The diff still decides; money never takes it')
     .option('--full', 'With --worktree: the owner asked for full verification (tam doğrula); the whole chain whatever the diff');
-  type JobOpts = { prompt?: string; brief?: string; mode: string; model?: string; effort?: string; risk?: string; worktree?: string; slug?: string; base?: string; task?: string; mcp?: string; tool?: string; fast?: boolean; full?: boolean };
+  type JobOpts = { prompt?: string; brief?: string; mode: string; model?: string; effort?: string; risk?: string; ownerWords?: string; worktree?: string; slug?: string; base?: string; task?: string; mcp?: string; tool?: string; job?: string; fast?: boolean; full?: boolean };
   /** The lane flags, checked here: both together, or either without a worktree, is a usage error. */
   const laneOf = (o: JobOpts): { laneIntent?: 'fast' | 'full' } | { error: string } => {
     if (o.fast && o.full) return { error: '--fast and --full together: pick one' };
     if ((o.fast || o.full) && !o.worktree) return { error: '--fast and --full need --worktree: the lane lives in the worktree' };
     return o.fast ? { laneIntent: 'fast' } : o.full ? { laneIntent: 'full' } : {};
   };
-  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool, ...('laneIntent' in lane ? lane : {}) }; };
+  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool, ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
 
   job(s.command('delegate')
     .description(`Start a child chat in THIS project and open its card; returns its session id. At the cap (${MAX_LIVE_CHILDREN} live children, the only limit), the job is kept in the pool (\`held\`). With --worktree/--slug, refused (\`worktree_busy\`, naming the child) while a live child already works in that worktree`)
-    .option('--prompt <text>', 'The child\'s first message, complete and self-contained')
+    .option('--prompt <text>', 'The child\'s first message, complete and self-contained; a longer brief is a file you write with the Write tool, named here in one line')
     .option('--from <pool id>', 'Start a job the pool kept (`super pool list`), exactly as it was kept')
     .option('--force', 'With --from: start a job whose earlier start went unconfirmed')
     .option('--succeeds <child>', 'It takes this child\'s work over (a context handoff): the card, brief and task pass to it, and the old child is ended (told to stop first if busy)')
@@ -284,7 +290,7 @@ export function registerSuperCommand(program: Command): void {
       }
       const forWho = o.for !== undefined ? { for: o.for } : {};
       const outward = { ...(o.outward !== undefined ? { outward: o.outward } : {}), ...(o.rule !== undefined ? { rule: o.rule } : {}) };
-      if (o.from) return run('delegate', { from: o.from, force: o.force === true, succeeds: o.succeeds, ...note, ...origin, ...outward, ...forWho, ...(o.risk !== undefined ? { risk: o.risk } : {}) });
+      if (o.from) return run('delegate', { from: o.from, force: o.force === true, succeeds: o.succeeds, ...note, ...origin, ...outward, ...forWho, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}) });
       if (!o.prompt) return usage('give --prompt, or --from <pool id>');
       const lane = laneOf(o);
       if ('error' in lane) return usage(lane.error);
@@ -378,7 +384,7 @@ export function registerSuperCommand(program: Command): void {
       run('answer', { child, requestId, choices: choice, text: o.text }));
 
   s.command('allow <child> <requestId>')
-    .description('Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> "<why>"` hands it to the owner. A child not in Bypass: the owner\'s alone')
+    .description('Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> "<why>"` hands it to the owner. A child not in Bypass: the owner\'s alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner')
     .option('--deny', 'Deny the request instead of allowing it')
     .option('--why <text>', 'With --deny: one line the child reads as the reason')
     .action((child: string, requestId: string, o: { deny?: boolean; why?: string }) =>
@@ -400,11 +406,12 @@ export function registerSuperCommand(program: Command): void {
     .option('--model <id>', 'Model id or alias')
     .option('--effort <level>', 'low | medium | high | xhigh | max')
     .option('--risk <kind>', RISK_HELP)
+    .option('--owner-words <quote>', OWNER_WORDS_HELP)
     .option('--force', 'ONLY when the owner asked: reopen his own (adopted) chat')
     .option('--origin <ref>', ORIGIN_HELP)
     .option('--full', 'The owner said "tam doğrula" on a finished fast job: its worktree\'s lane becomes full (never back) and it is told to take the same diff through the whole chain')
-    .action((child: string, o: { mode?: string; model?: string; effort?: string; risk?: string; force?: boolean; origin?: string; full?: boolean }) =>
-      run('resume', { child, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), force: o.force === true, ...(o.full ? { full: true } : {}), ...(o.origin !== undefined ? { origin: o.origin } : {}) }));
+    .action((child: string, o: { mode?: string; model?: string; effort?: string; risk?: string; ownerWords?: string; force?: boolean; origin?: string; full?: boolean }) =>
+      run('resume', { child, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), force: o.force === true, ...(o.full ? { full: true } : {}), ...(o.origin !== undefined ? { origin: o.origin } : {}) }));
 
   s.command('update <child>')
     .description('Change a RUNNING child\'s mode, model or effort (the window\'s own switches; a mode change restarts it on the same conversation once its turn ends); recorded for `super resume`')
@@ -412,13 +419,14 @@ export function registerSuperCommand(program: Command): void {
     .option('--model <id>', 'Model id or alias (from its next turn)')
     .option('--effort <level>', 'low | medium | high | xhigh | max')
     .option('--risk <kind>', RISK_HELP)
+    .option('--owner-words <quote>', OWNER_WORDS_HELP)
     .option('--origin <ref>', ORIGIN_HELP)
     .option('--force', 'ONLY when the owner asked: change his own (adopted) chat')
     .option('--full', 'The owner said "tam doğrula" on a running fast job: its worktree\'s lane becomes full (never back) and it is told to take the same diff through the whole chain. On its own')
-    .action((child: string, o: { mode?: string; model?: string; effort?: string; risk?: string; origin?: string; force?: boolean; full?: boolean }) => {
+    .action((child: string, o: { mode?: string; model?: string; effort?: string; risk?: string; ownerWords?: string; origin?: string; force?: boolean; full?: boolean }) => {
       if (o.full) return (o.mode || o.model || o.effort) ? usage('run --full on its own, then --mode, --model or --effort in a second call') : run('update', { child, full: true, force: o.force === true });
       if (!o.mode && !o.model && !o.effort) return usage('name what changes: --mode, --model, --effort or --full');
-      return run('update', { child, mode: o.mode, model: o.model, effort: o.effort, force: o.force === true, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.origin !== undefined ? { origin: o.origin } : {}) });
+      return run('update', { child, mode: o.mode, model: o.model, effort: o.effort, force: o.force === true, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), ...(o.origin !== undefined ? { origin: o.origin } : {}) });
     });
 
   s.command('adopt <chat>')

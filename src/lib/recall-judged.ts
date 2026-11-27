@@ -78,8 +78,21 @@ function denseSims(index: DenseIndex | null, qv: Float32Array | null): Map<strin
 }
 
 /** Patterns arrive through their own block; never a recall candidate. */
-function isPattern(doc: CorpusDoc): boolean {
+export function isPattern(doc: CorpusDoc): boolean {
   return doc.relPath.replace(/\\/g, '/').startsWith('knowledge/patterns/');
+}
+
+/**
+ * Bookkeeping, never a recall candidate: the sleep bookmark file, the changelog, the session digests and
+ * an automation's run records. On a 774-turn replay they filled the judge's list on most turns
+ * (changelog 69 of 78, digests 55 of 57) and were never the file a turn needed. `memory recall` and
+ * `memory search` still find them; only the turn's candidate list leaves them out.
+ */
+export function isRecallNoise(doc: CorpusDoc): boolean {
+  const p = doc.relPath.replace(/\\/g, '/');
+  return p === 'state/.sleep.json' || p === 'core/CHANGELOG.json' || doc.type === 'changelog'
+    || p.startsWith('state/.session-digests/') || doc.slug.startsWith('digest#')
+    || p.startsWith('automations/output/') || doc.slug.startsWith('run#');
 }
 
 /**
@@ -89,7 +102,7 @@ function isPattern(doc: CorpusDoc): boolean {
 export async function judgeShortlist(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<Shortlist> {
   const t0 = Date.now();
   const byKey = new Map(corpus.map((d) => [docKey(d), d]));
-  const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && !isPattern(d) && !(o.exclude?.(d) ?? false);
+  const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && !isPattern(d) && !isRecallNoise(d) && !(o.exclude?.(d) ?? false);
   const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
   const now = o.now ?? new Date();
 

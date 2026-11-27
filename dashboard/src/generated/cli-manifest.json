@@ -1216,6 +1216,48 @@
       ]
     },
     {
+      "path": "browser",
+      "desc": "Each AI Team member's, and the project's, own logged-in browser on this Mac: list, on, off, login",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "browser list",
+      "desc": "Every browser on this Mac: whose, its project, on or off, its size and the Chrome holding it",
+      "args": []
+    },
+    {
+      "path": "browser login",
+      "desc": "Open a Chrome window on a member's (or --project) browser for you to log in; returns when you close it",
+      "args": [
+        "[who]",
+        "[url]"
+      ],
+      "valueFlags": [
+        "--project-root"
+      ]
+    },
+    {
+      "path": "browser off",
+      "desc": "Remove a browser with every login in it (refused while Chrome has it open)",
+      "args": [
+        "[who]"
+      ],
+      "valueFlags": [
+        "--project-root"
+      ]
+    },
+    {
+      "path": "browser on",
+      "desc": "Give a member (or --project) a browser where the project has no Playwright server of its own",
+      "args": [
+        "[who]"
+      ],
+      "valueFlags": [
+        "--project-root"
+      ]
+    },
+    {
       "path": "builder",
       "desc": "Headless builder sessions: start, fork, resume and wait for them; machine load, the heavy-check lock, and whether a builder reported",
       "args": [],
@@ -3952,7 +3994,7 @@
     },
     {
       "path": "shares list",
-      "desc": "List live links: what is shared, state, people connected, password yes/no (never the link)",
+      "desc": "List live links: what is shared, the guests' level, state, people connected (named guests labelled), password yes/no (never the link)",
       "args": []
     },
     {
@@ -4233,7 +4275,7 @@
     },
     {
       "path": "super allow",
-      "desc": "Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> \"<why>\"` hands it to the owner. A child not in Bypass: the owner's alone",
+      "desc": "Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> \"<why>\"` hands it to the owner. A child not in Bypass: the owner's alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner",
       "args": [
         "<child>",
         "<requestId>"
@@ -4315,12 +4357,14 @@
         "--model",
         "--effort",
         "--risk",
+        "--owner-words",
         "--worktree",
         "--slug",
         "--base",
         "--task",
         "--mcp",
-        "--tool"
+        "--tool",
+        "--job"
       ]
     },
     {
@@ -4479,12 +4523,14 @@
         "--model",
         "--effort",
         "--risk",
+        "--owner-words",
         "--worktree",
         "--slug",
         "--base",
         "--task",
         "--mcp",
-        "--tool"
+        "--tool",
+        "--job"
       ]
     },
     {
@@ -4569,6 +4615,7 @@
         "--model",
         "--effort",
         "--risk",
+        "--owner-words",
         "--origin"
       ]
     },
@@ -4781,6 +4828,7 @@
         "--model",
         "--effort",
         "--risk",
+        "--owner-words",
         "--origin"
       ]
     },
@@ -5657,7 +5705,7 @@
     },
     {
       "path": "whiteboard add",
-      "desc": "Add a widget: insight | knowledge | task | todo | note | html | web | wiki | lab-card | agent; or a picture: image --file <png|jpg|gif|webp>",
+      "desc": "Add a widget: insight | knowledge | task | todo | note | html | web | wiki | lab-card | agent | board; or a picture: image --file <png|jpg|gif|webp>",
       "args": [
         "<slug>",
         "<kind>"
@@ -5676,6 +5724,65 @@
         "--size",
         "--tag",
         "--color"
+      ]
+    },
+    {
+      "path": "whiteboard comments",
+      "desc": "The comments on a board (pins with a thread, open or resolved), stored beside it in <slug>.comments.json",
+      "args": [],
+      "group": true,
+      "aliases": [
+        "comment"
+      ]
+    },
+    {
+      "path": "whiteboard comments add",
+      "desc": "Leave a comment on an element (--element) or at a place on the board (--x and --y)",
+      "args": [
+        "<slug>",
+        "<text>"
+      ],
+      "valueFlags": [
+        "-e",
+        "--element",
+        "--x",
+        "--y",
+        "--as"
+      ]
+    },
+    {
+      "path": "whiteboard comments delete",
+      "desc": "Delete a comment and its thread",
+      "args": [
+        "<slug>",
+        "<comment>"
+      ]
+    },
+    {
+      "path": "whiteboard comments list",
+      "desc": "List a board's comments, numbered like their pins (open ones; --all adds the resolved)",
+      "args": [
+        "<slug>"
+      ]
+    },
+    {
+      "path": "whiteboard comments reply",
+      "desc": "Reply in a comment's thread (the comment by id or pin number)",
+      "args": [
+        "<slug>",
+        "<comment>",
+        "<text>"
+      ],
+      "valueFlags": [
+        "--as"
+      ]
+    },
+    {
+      "path": "whiteboard comments resolve",
+      "desc": "Mark a comment resolved (--reopen brings it back)",
+      "args": [
+        "<slug>",
+        "<comment>"
       ]
     },
     {
@@ -5723,7 +5830,7 @@
     },
     {
       "path": "whiteboard group",
-      "desc": "The folders boards sit in (frontmatter `group`), two levels deep: \"Folder\" or \"Folder/Sub-folder\". `folder` is the same command. A board the owner placed is refused without --force.",
+      "desc": "The folders boards sit in (frontmatter `group`), a path as deep as you like: \"Folder\", \"Folder/Sub-folder\", … `folder` is the same command. A board the owner placed is refused without --force.",
       "args": [],
       "group": true,
       "aliases": [
@@ -5759,7 +5866,7 @@
     },
     {
       "path": "whiteboard group set",
-      "desc": "Put a board in a folder, \"Folder\" or \"Folder/Sub-folder\" (an existing folder with the same letters keeps its spelling)",
+      "desc": "Put a board in a folder, \"Folder\", \"Folder/Sub-folder\" or deeper (an existing folder with the same letters keeps its spelling)",
       "args": [
         "<slug>",
         "<name>"
@@ -5772,7 +5879,7 @@
     },
     {
       "path": "whiteboard list",
-      "desc": "List whiteboards, by folder (two levels: \"Folder\" and \"Folder/Sub-folder\")",
+      "desc": "List whiteboards, by folder (\"Folder\", \"Folder/Sub-folder\", as deep as folders go)",
       "args": [],
       "valueFlags": [
         "-f",
@@ -5781,7 +5888,7 @@
     },
     {
       "path": "whiteboard move",
-      "desc": "Move a board into a folder (\"Folder\" or \"Folder/Sub-folder\"), or out of every folder with --out. A board the owner placed is refused without --force.",
+      "desc": "Move a board into a folder (\"Folder\", \"Folder/Sub-folder\" or deeper), or out of every folder with --out. A board the owner placed is refused without --force.",
       "args": [
         "<slug>"
       ],

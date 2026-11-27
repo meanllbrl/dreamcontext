@@ -1,4 +1,5 @@
 import { appendActionText } from './chat/appendActionText';
+import { shownQuestion } from '../../lib/questionText';
 import { useEmbed } from '../embed/embedMode';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { GoalLivePanel } from './GoalLivePanel';
@@ -89,7 +90,7 @@ import type { SuperId, SuperQueueItem } from '../../lib/superTypes';
 import { parseSuperAnswer, placeQuestionCards, type AskRef } from './super/superQuestions';
 import { MemberWaitCard, SuperAnswerReceipt, SuperQuestionCard, SuperQuestionTail } from './super/SuperQuestionCard';
 import { OwnerCardSlot } from './super/OwnerCardSlot';
-import { anchorOwnerCards, NOTHING_TIMED, ownerCardItemsOf, placedByTime, placeOwnerCards, tailHolds } from './super/cardPlacement';
+import { anchorOwnerCards, NOTHING_TIMED, ownerCardItemsOf, placedByTime, placeOwnerCards, tailHolds, unplacedWaitingCards } from './super/cardPlacement';
 import { SuperEventLine } from './super/SuperEventLine';
 import { SuperRecapCard } from './super/SuperRecapCard';
 import { SuperLiveLine, SuperStepsLine } from './super/SuperStepsLine';
@@ -2735,7 +2736,7 @@ export function ChatPane({
         <OwnerCardSlot
           key={`owner-card-${q.id}`}
           item={q}
-          title={superQuestionView?.titleFor?.(q.sessionId) || q.member || q.ownerText || ''}
+          title={superQuestionView?.titleFor?.(q.sessionId) || q.member || shownQuestion(q.ownerText)}
           paused={tailHolds(q) && !!superQuestionView?.pausedFor?.(q.sessionId)}
           place="history"
         />
@@ -2945,6 +2946,25 @@ export function ChatPane({
     ...noticeNodes(liveSegments.length),
     ...inlineNodesOf(inlineTail),
   ];
+  // A card still waiting on the owner that has NO anchor in what is drawn (it was posted before the
+  // first drawn message: behind "Show earlier messages", or in a chat whose window moved on) is
+  // older than everything on screen, so it is drawn FIRST, in time order, and his later messages
+  // come below it. It used to fall to the chat's tail, so a stack of old waiting cards sat under
+  // every message he wrote (owner 2026-11-24).
+  const headCards: React.ReactNode[] = unplacedWaitingCards({ items: timedItems, questions: timedQuestions, members: timedMembers }, placedCards)
+    .filter((q) => threadShows({ item: q.id, sessionId: q.sessionId }))
+    .map((q) => {
+      placedCards.add(q.id);
+      return (
+        <OwnerCardSlot
+          key={`owner-card-${q.id}`}
+          item={q}
+          title={superQuestionView?.titleFor?.(q.sessionId) || q.member || shownQuestion(q.ownerText)}
+          paused={!!superQuestionView?.pausedFor?.(q.sessionId)}
+          place="history"
+        />
+      );
+    });
   // Only a party still AT WORK trails the transcript: one whose first call is older than the
   // window, or that no call here placed. A running team must never vanish with the call that
   // sent it. A FINISHED party never trails (owner 09-27: a cleared build card docked under the
@@ -3425,6 +3445,7 @@ export function ChatPane({
               </button>
             )}
             {feed && feedNodes}
+            {headCards}
             {showsHistory && (
               <>
                 {historyNodes}

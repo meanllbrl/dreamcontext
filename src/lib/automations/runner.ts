@@ -61,6 +61,8 @@ import type { ThreadEntry } from './types.js';
 import { buildRecentHistoryBlock, HISTORY_MAX_BYTES } from './history.js';
 import { workRoot, writeRunTrace } from '../agents/work-trace.js';
 import { renderPastWork, selectViaServer, workServerPort } from '../agents/work-index.js';
+import { prepareBrowserOverride, type BrowserOverride } from '../browser-override.js';
+import { identityOfMember, type BrowserIdentity } from '../browser-profiles.js';
 import { appRunBrief, type AppRunBrief } from '../apps/brief.js';
 import { fireSlotLabel, formatLocalFire, formatSchedule } from './schedule.js';
 import {
@@ -544,7 +546,10 @@ export function sanitizeAutomationPrompt(s: string): string {
   const stripped = s.replace(/\u0000/g, '');
   const buf = Buffer.from(stripped, 'utf-8');
   if (buf.length <= MAX_PROMPT_BYTES) return stripped;
-  return buf.subarray(0, MAX_PROMPT_BYTES).toString('utf-8');
+  // Over the ceiling the end is lost, so the run is TOLD, in its own prompt: never a silent cut.
+  const note = `\n\n[dreamcontext: this prompt was ${buf.length} bytes and is cut here at ${MAX_PROMPT_BYTES}; its end did not reach you. Say so in your result.]`;
+  const head = buf.subarray(0, MAX_PROMPT_BYTES - Buffer.byteLength(note, 'utf-8')).toString('utf-8').replace(/�+$/u, '');
+  return head + note;
 }
 
 /**
@@ -1773,6 +1778,12 @@ export interface ClaudeExecOptions {
    * agent, whose allowlist names no MCP tool (same rule as chat).
    */
   sharedMcpHome?: string;
+  /**
+   * The run's own browser (plan uye-kendi-tarayicisi D8): a `--mcp-config` file that re-declares
+   * `playwright` headless on the run's identity's profile, with no debugging port. It rides LAST,
+   * after the store files, so a store server named `playwright` never wins over it.
+   */
+  browserMcpFile?: string;
   /** HOME whose hands-free state is checked. Tests only; production reads the real one. */
   home?: string;
   /** Run this instead of `claude`, under the same spawn, kill and parse matrix: a headless Codex
@@ -1829,7 +1840,8 @@ export async function executeClaudeDetached(args: string[], opts: ClaudeExecOpti
   };
   // `--mcp-config` is variadic: it must stay the LAST argv element or it swallows what follows.
   // Positional argv (no shell re-parse), so the paths ride as themselves.
-  const mcpFiles = opts.sharedMcpHome ? mcpStoreFiles({ home: opts.sharedMcpHome, projectRoot: opts.cwd }).files : [];
+  const storeFiles = opts.sharedMcpHome ? mcpStoreFiles({ home: opts.sharedMcpHome, projectRoot: opts.cwd }).files : [];
+  const mcpFiles = opts.browserMcpFile && !opts.command ? [...storeFiles, opts.browserMcpFile] : storeFiles;
   const argv = mcpFiles.length ? [...args, '--mcp-config', ...mcpFiles] : args;
   const claudeBin = opts.command ? null : findClaudeBin();
   // Windows has no login shell to fall back to: with no resolved binary the bare name is tried and
@@ -2804,6 +2816,8 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
   let sigtermHandler: (() => void) | null = null;
   /** A home-board agent's writable folders; the scratch one is removed in the finally. */
   let scopePaths: ScopePaths | null = null;
+  /** The run's own browser files (D8); removed in the finally. */
+  let runBrowser: BrowserOverride | null = null;
 
   try {
     // Step 6 — governing .gitignore (best-effort; a hand-synced manifest may
@@ -3112,6 +3126,15 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     // a manifest's own Opus left by a pick) keeps its sub-agents and builders on it too.
     const keepEnv = onCodex ? ecoPlusKeepEnv(null, false) : ecoPlusKeepEnv(spawnModel(manifest, opts.override).model, ecoPlusDefault());
     let firstSpawn = true;
+    // The run's browser (plan uye-kendi-tarayicisi D8): a Claude run that gets MCP at all drives
+    // its identity's profile headless, with NO debugging port (nothing watches a runner, and the
+    // owned-port guard lives only in the server). A member's run is the member's, a memberless one
+    // the project's; an app's run and a Codex or Antigravity run are unchanged.
+    const runGetsMcp = !onCodex && !(scopeArgs && !opts.override?.light);
+    if (runGetsMcp && !runAppSlug && !runBrowser) {
+      const identity: BrowserIdentity | null = runMember ? identityOfMember(runMember, projectRoot, accountsHome) : { kind: 'project' };
+      try { runBrowser = identity ? prepareBrowserOverride(projectRoot, accountsHome, undefined, { identity, port: false }) : null; } catch { runBrowser = null; }
+    }
     const runOn = (acct: AutomationAccount, args: string[], budgetMs: number): Promise<ClaudeExecution> => executeClaudeDetached(args, {
       cwd: taskStep ? taskStep.cwd : projectRoot,
       // The two thread vars are HINTS, not capabilities. `automations post`
@@ -3140,6 +3163,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       timeoutMs: budgetMs,
       // A light job's envelope names its MCP tools, on a home board too.
       sharedMcpHome: onCodex || (scopeArgs && !opts.override?.light) ? undefined : accountsHome,
+      ...(runBrowser ? { browserMcpFile: runBrowser.configPath } : {}),
       ...(onCodex && codexNode ? { command: { file: codexNode, prefix: [codexCli] } } : {}),
       spawnImpl: spawnFn,
       killImpl: killFn,
@@ -3623,6 +3647,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       if (sigtermHandler) process.off('SIGTERM', sigtermHandler);
     }
     scopePaths?.dispose();
+    runBrowser?.dispose();
     releaseFileLock(lockPath);
     // Clear the sidecar ONLY when it is this exact invocation's own record.
     // A spawn-failure return above never wrote one (runnerPid never matches),

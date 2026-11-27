@@ -36,7 +36,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import {
   chatInjector, getChat, onChatAssistantText, onChatChange, onChatInjector, onChatTurnHint, onChatUserSent, telegramRefs,
-  type ChatEntry, type PendingQuestion,
+  type AssistantTextFacts, type ChatEntry, type PendingQuestion,
 } from '../../lib/assistant/chat-registry.js';
 import { appLinkForContextRoot } from '../../lib/app-link.js';
 import { listVaults } from '../../lib/vaults.js';
@@ -69,7 +69,7 @@ import { identityFor } from './identity.js';
 import { TelegramTransport, type FetchLike, type UploadFile } from '../../lib/telegram/transport.js';
 import { TelegramPoller, type PollStateIO, type UpdateDisposition } from '../../lib/telegram/poller.js';
 import { hasHiddenChars, showHiddenChars } from '../../lib/hidden-chars.js';
-import { escapeHtml, redactSecrets, showsAsWritten, splitReplySections, stripReplyMarks, toTelegramMessages } from '../../lib/telegram/format.js';
+import { escapeHtml, markedOnly, redactSecrets, showsAsWritten, splitReplySections, stripReplyMarks, toTelegramMessages } from '../../lib/telegram/format.js';
 import { SILENT, cardAbout, closedCardHtml, jobStatusHtml, noticeHtml, permissionHtml, voiceEchoHtml, type NoticeKind } from '../../lib/telegram/system-lines.js';
 import {
   API_DOWN_LINE, HELD_CAP_MS, limitLine, limitTextReset, nextOccurrence, resetClock, NOTICE_ONCE_MS, OWNER_ACTIVE_MS, TEXT_GRACE_MS, agendaPinHtml, asksForText, dayOf, isApiErrorText, isNight,
@@ -84,6 +84,7 @@ import { cleanOwnerText, inboundTurnText, pickInboundMedia, saveInbound } from '
 import { parseReaction, shortQuote, telegramReactionNotes } from '../../lib/telegram/reactions.js';
 import { displayNameFor, syncBotIdentity, type IdentityIssue, type JpegConverter } from './identity.js';
 import { TextLedger, turnOf } from './sent-once.js';
+import { PhoneLedger } from '../../lib/telegram/phone-ledger.js';
 
 /** What a `room-voice` or `room-file` send carries (`sendRoom`). */
 export type RoomPayload = { kind: 'voice'; file: UploadFile; seconds: number } | { kind: 'file'; file: UploadFile; photo: boolean };
@@ -102,6 +103,13 @@ const lostText = (refs: readonly string[]): string => {
  *  answer before it says "ended silent": the correction turn may never be written (a turn that did
  *  not end cleanly, the answer to a feedback turn), and then he must still hear something. */
 export const HELD_RETELL_GRACE_MS = 120_000;
+/** "HH:MM" of an epoch ms on this machine's clock. */
+const clockOf = (ms: number): string => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+/** How long a limit refusal waits for its pane's switch decision (an account probe takes seconds). */
+const LIMIT_MOVING_WAIT_MS = 20_000;
 
 /**
  * What the owner himself typed or said in one Telegram message (learning loop C3): the cleaned
@@ -122,6 +130,10 @@ const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.is
 
 /** The pairing target the manager uses on the wire (W3 route proposal): never a member slug. */
 export const MANAGER_PAIRING_TARGET = '@manager';
+/** Telegram out of reach this long raises one Mac banner (a blip does not). */
+export const REACH_BANNER_MS = 2 * 60_000;
+export const REACH_LOST_BANNER = "Telegram'a ulaşılamıyor: bağlantı yavaş ya da kapalı (VPN?). Yeniden deneniyor; bu arada yazılanlar bağlanınca gelir.";
+export const REACH_BACK_BANNER = 'Telegram bağlantısı geri geldi; bekleyen mesajlar işleniyor.';
 /** How long a reopened Super has to register its injector (A3). */
 export const INJECTOR_WAIT_MS = 45_000;
 /** An owner message that cannot reach a closed Super waits this long for it, never dropped at the
@@ -315,6 +327,31 @@ interface TgTurn {
 
 /** One Super turn as Telegram saw it: when it began, and the newest message the bot had posted in
  *  its chat by then (-1 until read, in line with the sends before it). */
+/** An event line shorter than this may update a job's status message (`foldEvent`). */
+export const EVENT_LINE_MAX = 200;
+/** A status message touched within this long takes an event line. */
+export const EVENT_FOLD_MS = 12 * 60 * 60 * 1000;
+
+/** The event lines a status message shows under its block fit in this many characters (the
+ *  newest first in, an older one leaves when they no longer fit). */
+export const EVENT_NOTES_MAX_CHARS = 1200;
+
+/** What a job's status message shows: its block, then the event lines folded into it, oldest
+ *  first. A line the block itself now says is not repeated under it. */
+function statusWant(e: { lines: readonly string[]; done: boolean; notes: string[] }): string {
+  const html = jobStatusHtml(e.lines, e.done);
+  const said = new Set(e.lines.map((l) => l.replace(/\s+/g, ' ').trim().toLowerCase()));
+  const shown: string[] = [];
+  let room = EVENT_NOTES_MAX_CHARS;
+  for (const n of [...e.notes].reverse()) {
+    if (said.has(n.toLowerCase())) continue;
+    if (n.length > room) break;
+    room -= n.length;
+    shown.unshift(n);
+  }
+  return shown.length ? `${html}\n${shown.map((n) => `<i>${escapeHtml(n)}</i>`).join('\n')}` : html;
+}
+
 export interface SuperTurnSpan { startedAt: number; before: number }
 
 /**
@@ -370,7 +407,10 @@ export class TelegramHub implements TelegramHubApi {
    *  one message). `interim` = a tool call came after it. Memory only. */
   private held = new Map<string, { text: string; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark: SuperTurnMark; turn: number; cards: number; ask: { landed: boolean; inTurn?: boolean } | undefined; interim: boolean; timer: ReturnType<typeof setTimeout> | null }>();
   /** `${binding}:${job id}` → that job's one status message (telegram-sade). Memory only. */
-  private statusMsgs = new Map<string, { messageId?: number; shown: string; want: string; at: number }>();
+  /** Per `${binding}:${job id}`: a job's ONE status message. `lines`/`done` are its block, `notes`
+   *  the event lines folded into it (`foldEvent`), kept in its phone-ledger unit too (`keepStatus`):
+   *  a restart does not forget them. Never pinned (owner 2026-11-26: only a question is pinned). */
+  private statusMsgs = new Map<string, { messageId?: number; shown: string; want: string; at: number; lines: string[]; done: boolean; notes: string[] }>();
   /** Per status message: its draws, one at a time (`drawStatus`). */
   private statusChains = new Map<string, Promise<boolean>>();
   /** Per bot: the agenda pin's look in progress (`refreshPin` runs one at a time). */
@@ -378,13 +418,9 @@ export class TelegramHub implements TelegramHubApi {
   /** D12: `${binding}|limit|${reset}` keys whose Turkish limit line went (in memory: a restart
    *  inside the same reset may say it once more). */
   private readonly limitSeen = new Set<string>();
-  /** `${binding}|${sentence}` → when that notice last went (`noticeOnce`). */
-  private noticeSeen = new Map<string, number>();
   /** Per binding: the day he asked for voice there (`dayOf`), until he asks for text. */
   private voiceDays = new Map<BindingKey, string>();
   private sadeTimer: ReturnType<typeof setInterval> | null = null;
-  /** Prompts already sent (requestId), so a re-emitted `asking` does not send twice. */
-  private sentPrompts = new Set<string>();
   private unsubs: Array<() => void> = [];
   /** Loops being stopped whose lock the next `activate` must wait for. */
   private waitTokens: Promise<unknown>[] = [];
@@ -401,7 +437,7 @@ export class TelegramHub implements TelegramHubApi {
     if (this.started) return;
     this.started = true;
     this.unsubs.push(
-      onChatAssistantText((sid, text) => this.queueAssistantText(sid, text)),
+      onChatAssistantText((sid, text, facts) => this.queueAssistantText(sid, text, facts)),
       onChatChange((c) => this.onChatChange(c.entry, c.from)),
       onChatUserSent((sid, _text, source) => this.noteUserSent(sid, source)),
       onChatTurnHint((sid, hint) => this.onTurnHint(sid, hint)),
@@ -423,6 +459,9 @@ export class TelegramHub implements TelegramHubApi {
 
   /** Last identity issue per binding (name or photo not set), for the status row. */
   private identityIssues = new Map<BindingKey, IdentityIssue>();
+  /** One "Telegram'a ulaşılamıyor" banner per outage, for every poller of this hub (they share
+   *  the network): set when it is shown, cleared with a "geri geldi" banner once all answer. */
+  private reachBannered = false;
   private identityChains = new Map<BindingKey, Promise<void>>();
 
   /** Bots whose command menu this process has already set, by bot id and menu kind: once per
@@ -520,6 +559,8 @@ export class TelegramHub implements TelegramHubApi {
       key, scope, target, binding, transport: this.transportFor(binding.token), poller: null, done: Promise.resolve(), chain: Promise.resolve(),
       contextRoot: project?.contextRoot ?? null, projectName: project?.name ?? '',
     };
+    // The bot's phone ledger: what it put in the chat, kept across restarts (phone-ledger.ts).
+    ab.transport.ledger = PhoneLedger.forDir(bindingDir(scope, target, this.home), this.home, this.now);
     this.active.set(key, ab);
     this.rateHook?.activated(ab);
     this.recoverJournal(ab);
@@ -531,6 +572,7 @@ export class TelegramHub implements TelegramHubApi {
       allowedUpdates: TG_ALLOWED_UPDATES,
       onUpdate: (u) => this.onUpdate(key, u),
       onStop: (why) => { reported = true; if (why !== 'stopped') void this.loseBinding(key, why === 'conflict' ? 'conflict' : 'unauthorized'); },
+      onReach: () => this.noteReach(),
       home: this.home,
       now: this.now,
       sleep: this.deps.sleep,
@@ -567,6 +609,9 @@ export class TelegramHub implements TelegramHubApi {
   halt(ab: ActiveBinding): void {
     ab.halted = true;
     ab.poller?.stop();
+    // The failing loop is gone: the next outage gets its banner again (no "back" banner here,
+    // nothing came back).
+    if (this.unreachableSince() === null) this.reachBannered = false;
   }
 
   /** Shutdown: stop every loop and drop the token locks synchronously (the run's own finally
@@ -577,16 +622,39 @@ export class TelegramHub implements TelegramHubApi {
     this.manager?.releaseNow();
   }
 
+  /** Since when the longest-failing poller of this hub (bindings and the manager) has not
+   *  reached Telegram; null while every one answers. */
+  private unreachableSince(): number | null {
+    const all = [...[...this.active.values()].map((ab) => (ab.disabled || ab.halted ? null : ab.poller?.unreachableSince() ?? null)), this.manager?.unreachableSince() ?? null];
+    const out = all.filter((v): v is number => v !== null);
+    return out.length ? Math.min(...out) : null;
+  }
+
+  /** A poller's reach changed: one banner when Telegram has been out of reach for
+   *  `REACH_BANNER_MS`, one when it answers again (never silent, owner 2026-11-25). */
+  noteReach(): void {
+    const since = this.unreachableSince();
+    if (since !== null && !this.reachBannered && this.now() - since >= REACH_BANNER_MS) {
+      this.reachBannered = true;
+      this.deps.banner?.('Telegram', REACH_LOST_BANNER);
+    } else if (since === null && this.reachBannered) {
+      this.reachBannered = false;
+      this.deps.banner?.('Telegram', REACH_BACK_BANNER);
+    }
+  }
+
   status(): TelegramStatusRow[] {
     const rows: TelegramStatusRow[] = [];
     for (const ab of this.active.values()) {
       const asks = this.liveGroupAsks(ab).map((a) => ({ id: a.id, title: a.title }));
+      const out = ab.disabled || ab.halted ? null : ab.poller?.unreachableSince() ?? null;
       rows.push({
         scope: ab.scope, target: ab.target, state: ab.disabled ? 'disabled' : 'active', botUsername: ab.binding.botUsername,
         ...(ab.binding.managed ? { managed: true } : {}), ...(ab.disabled ? { disabledReason: ab.disabled } : {}),
         ...(this.identityIssues.has(ab.key) ? { identityIssue: this.identityIssues.get(ab.key) } : {}),
         ...(ab.binding.groups?.length ? { groups: ab.binding.groups.map((g) => ({ chatId: g.chatId, title: g.title, boundAt: g.boundAt })) } : {}),
         ...(asks.length ? { groupAsks: asks } : {}),
+        ...(out !== null ? { unreachableSince: new Date(out).toISOString() } : {}),
       });
     }
     for (const p of this.pairings.values()) {
@@ -824,16 +892,20 @@ export class TelegramHub implements TelegramHubApi {
   /** `notice`, but the same sentence on the same bot goes at most once a day (Doc 2026-11-21:
    *  the same hands-free, battery and error lines came up to 20 times). True when it went now. */
   async noticeOnce(ab: ActiveBinding, kind: NoticeKind, sentence: string, loud = false): Promise<boolean> {
-    const key = `${ab.key}|${sentence}`;
-    const last = this.noticeSeen.get(key);
-    if (last !== undefined && this.now() - last < NOTICE_ONCE_MS) return false;
-    // Claimed while it is on its way (a second call does not send it twice), kept only once it
+    // The phone ledger keeps the day, so a restart does not say it again (phone-ledger.ts `once`).
+    const l = this.ledgerOf(ab);
+    const key = `notice|${sentence}`;
+    // Taken while it is on its way (a second call does not send it twice), kept only once it
     // LANDED: a failed send must not hide the warning for a day (review r1).
-    this.noticeSeen.set(key, this.now());
-    if (this.noticeSeen.size > 500) this.noticeSeen.delete(this.noticeSeen.keys().next().value as string);
+    if (!l.once(ab.binding.chatId, key, NOTICE_ONCE_MS)) return false;
     const landed = await this.send(ab, noticeHtml(kind, sentence), loud ? {} : SILENT).then(() => true, () => false);
-    if (!landed && this.noticeSeen.get(key) !== undefined) this.noticeSeen.delete(key);
+    if (!landed) l.unOnce(ab.binding.chatId, key);
     return landed;
+  }
+
+  /** The binding's phone ledger (one in memory for a binding made without `activate`: tests). */
+  ledgerOf(ab: ActiveBinding): PhoneLedger {
+    return ab.transport.ledger ?? (ab.transport.ledger = PhoneLedger.memory(this.now));
   }
 
   // ── Inbound ──
@@ -1477,11 +1549,18 @@ export class TelegramHub implements TelegramHubApi {
       if (spoken) { voice = spoken.voice; text = `**${spoken.line.replace(/\*/g, '')}**${picturesOnly(text)}`; }
     }
     let landed = false;
-    if (text.trim()) {
+    // The result and its pictures as one message (owner 2026-11-25, "sonuç albümün yazısı"): only
+    // an answer to his latest message (a reply-quote rides on a text message alone).
+    const album = text.trim() && blocks === 'hub' && this.answerAlbum && !this.replyParamsFor(ab, reply?.answers)
+      ? await this.answerAlbum(ab, text, sessionId ?? '').catch(() => null) : null;
+    if (album !== null) {
+      if (reply) this.noteReply(ab, album, { ref: reply.ref, quote: reply.quote === md ? text : reply.quote ?? text, from: 'super' });
+      landed = true;
+    } else if (text.trim()) {
       await this.sendMarkdown(ab, text, reply ? { ...reply, quote: reply.quote === md ? text : reply.quote } : undefined, blocks, 'answer');
       landed = true;
     }
-    if (text.trim()) await this.answerExtras?.(ab, text, sessionId ?? '').catch(() => {});
+    if (text.trim() && album === null) await this.answerExtras?.(ab, text, sessionId ?? '').catch(() => {});
     if (voice) {
       const spoke = await sendVoiceSummary(this, ab, voice, {
         replyTo: this.ownerMessageOf(ab, replyRefs),
@@ -1511,6 +1590,9 @@ export class TelegramHub implements TelegramHubApi {
   commandHook: ((ab: ActiveBinding, update: Obj) => Promise<boolean>) | null = null;
   turnPrefix: ((ab: ActiveBinding, msg: Obj) => string) | null = null;
   answerExtras: ((ab: ActiveBinding, text: string, sessionId: string) => Promise<void>) | null = null;
+  /** A short answer whose only extras are its pictures, sent as ONE album with the answer as its
+   *  caption (blocks.ts `sendCaptionedAnswer`): the message id, or null = send it the usual way. */
+  answerAlbum: ((ab: ActiveBinding, text: string, sessionId: string) => Promise<number | null>) | null = null;
   /** A text that answers the hub itself (a rich ask's "Not ekle", W5): never a turn. */
   interceptText: ((ab: ActiveBinding, msg: Obj) => Promise<boolean>) | null = null;
   /** A prompt richer than one single-select question (multi-select, several questions, M3). */
@@ -1973,6 +2055,36 @@ export class TelegramHub implements TelegramHubApi {
     return m;
   }
 
+  /**
+   * The Super's own card is about to go and the running turn held a short line just before it
+   * (`tails`): that line is the card's finding (owner 2026-11-25: "sorunun bilgisi yukarıda
+   * kalıyor"), so it goes INSIDE the card's one message, never as a bubble above it. Null = no
+   * such line, or one the owner-text gate holds (then it takes its usual way, `flushTail`).
+   */
+  async takeTail(sessionId: string): Promise<string | null> {
+    const tail = this.tails.get(sessionId);
+    if (!tail) return null;
+    const text = stripReplyMarks(tail.text).replace(/\*\*|__|`/g, '').replace(/\s*\n\s*/g, ' ').trim();
+    const lang = (this.deps.ownerLanguage ?? superKnownLanguage)(sessionId);
+    if (!text || telegramHold(text, { lang })) { await this.flushTail(sessionId); return null; }
+    this.tails.delete(sessionId);
+    return text;
+  }
+
+  /** A question's message pinned (owner 2026-11-25, "sabit çubuk"): the bar above the chat shows
+   *  the question that waits on him and one tap goes to it; the question itself never moves.
+   *  Silent. True when Telegram pinned it. */
+  async pinQuestion(ab: ActiveBinding, messageId: number): Promise<boolean> {
+    if (!Number.isSafeInteger(messageId) || messageId <= 0) return false;
+    return ab.transport.call('pinChatMessage', { chat_id: ab.binding.chatId, message_id: messageId, disable_notification: true }).then(() => true, () => false);
+  }
+
+  /** The answered question leaves the bar (the agenda pin, if any, is the bar again). */
+  async unpinQuestion(ab: ActiveBinding, messageId: number): Promise<boolean> {
+    if (!Number.isSafeInteger(messageId) || messageId <= 0) return false;
+    return ab.transport.call('unpinChatMessage', { chat_id: ab.binding.chatId, message_id: messageId }).then(() => true, () => false);
+  }
+
   /** The Super's own card is about to go (asks.ts `offerItem`, in line with its texts): a short
    *  line it held before the card (`tails`) was its word to him, not a step between tools, so it
    *  goes first and the phone reads line, then card (owner 2026-11-18, kitUP). */
@@ -1983,8 +2095,18 @@ export class TelegramHub implements TelegramHubApi {
     await this.onAssistantText(sessionId, tail.text, { turns: tail.turns, inputs: tail.inputs, mark: tail.mark, turn: tail.turn, cards: tail.cards, tail: true }).catch(() => false);
   }
 
+  /** A limit refusal this pane answers by moving to another account (the switch is owed and
+   *  will be performed): read once the pane decided, at most `LIMIT_MOVING_WAIT_MS`. */
+  private async limitMoving(sessionId: string): Promise<boolean> {
+    const ask = findLiveChat(sessionId)?.limitMoving;
+    if (!ask) return false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const late = new Promise<boolean>((done) => { timer = setTimeout(() => done(false), LIMIT_MOVING_WAIT_MS); timer.unref?.(); });
+    try { return await Promise.race([ask().catch(() => false), late]); } finally { if (timer) clearTimeout(timer); }
+  }
+
   /** One Super text: its turn's inputs read now, as it is written, never after a send. */
-  private queueAssistantText(sessionId: string, raw: string): void {
+  private queueAssistantText(sessionId: string, raw: string, facts?: AssistantTextFacts): void {
     const inputs = this.turnInputs.get(sessionId);
     const mark = superTurnMark(sessionId);
     const ask = this.askInTurn.get(sessionId);
@@ -1992,11 +2114,20 @@ export class TelegramHub implements TelegramHubApi {
     const cards = this.textsSent.cardsOf(sessionId, turn);
     // D12: the usage-limit text, as the whole text, reaches him as one Turkish line, once per
     // (binding, reset); no model turn. A report that quotes it inside other words goes as written.
-    const limit = limitTextReset(raw);
+    // The refusal frame itself (`facts.limit`) is one whatever its wording, its reset read off the
+    // frame (this machine's clock, the bot's zone).
+    const limit = limitTextReset(raw) ?? (facts?.limit ? { reset: facts.limitResetsAtMs ? clockOf(facts.limitResetsAtMs) : '', zone: '' } : null);
     if (limit) {
-      this.queueSend(sessionId, async () => {
+      this.queueSend(sessionId, async (turns) => {
         const ab = this.bindingOfSession(sessionId);
         if (!ab || ab.disabled || !(this.onTelegram(ab) || this.telegramTurnOf(sessionId))) return false;
+        // The pane moves to an account with room and runs the refused turn there (owner
+        // 2026-11-25: "bizim kullanım sınırımız yok"): he hears nothing, and the turn's end says
+        // no "ended silent" either: its answer comes from the resent turn.
+        if (await this.limitMoving(sessionId)) {
+          for (const t of turns) t.answered = true;
+          return false;
+        }
         const clock = resetClock(limit.reset);
         const key = `${ab.key}|limit|${clock ? nextOccurrence(clock, this.now()) : limit.reset}|${limit.zone}`;
         if (this.limitSeen.has(key)) return false;
@@ -2009,6 +2140,10 @@ export class TelegramHub implements TelegramHubApi {
       });
       return;
     }
+    // Any other line the CLI wrote in the model's place ("No response requested.", an error in a
+    // form `isApiErrorText` does not know) is never words for him either; the turn's end tells him
+    // when it left him with nothing.
+    if (facts?.cliOwn && !isApiErrorText(raw)) return;
     // A raw model or network error is never words for him: one plain sentence, once a day.
     if (isApiErrorText(raw)) {
       this.queueSend(sessionId, async () => {
@@ -2083,17 +2218,67 @@ export class TelegramHub implements TelegramHubApi {
    *  edited in place on every later block of the same id; a new one only when the old one cannot
    *  be edited any more. Sent at first only while he is on Telegram or in a Telegram turn. */
   private async jobStatus(sessionId: string, b: StatusBlock): Promise<boolean> {
-    const ab = this.bindingOfSession(sessionId);
+    let ab = this.bindingOfSession(sessionId);
+    // Just after a start the Super's session may not be read yet (as `onAssistantText`).
+    if (!ab) { await this.refreshSuperSessions(); ab = this.bindingOfSession(sessionId); }
     if (!ab || !this.serving(ab)) return false;
     const key = `${ab.key}:${b.id}`;
-    const html = jobStatusHtml(b.lines, b.done);
     const had = this.statusMsgs.get(key);
-    if (had) { had.want = html; had.at = this.now(); }
+    if (had) { had.lines = b.lines; had.done = b.done; had.want = statusWant(had); had.at = this.now(); }
     else {
-      if (!(this.onTelegram(ab) || this.telegramTurnOf(sessionId) || this.deps.handsfree?.streamsTo(ab.scope, ab.target))) return false;
-      this.statusMsgs.set(key, { shown: '', want: html, at: this.now() });
+      // Its message from before a restart (phone ledger): edited, never a second one.
+      const kept = this.ledgerOf(ab).unit(ab.binding.chatId, `status:${b.id}`)?.messageIds.at(-1);
+      if (kept === undefined && !(this.onTelegram(ab) || this.telegramTurnOf(sessionId) || this.deps.handsfree?.streamsTo(ab.scope, ab.target))) return false;
+      const st = kept !== undefined ? this.ledgerOf(ab).unitState(ab.binding.chatId, `status:${b.id}`) : null;
+      const e = { shown: '', want: '', at: this.now(), lines: b.lines, done: b.done, notes: st?.notes ?? [], ...(kept !== undefined ? { messageId: kept } : {}) };
+      e.want = statusWant(e);
+      this.statusMsgs.set(key, e);
     }
-    for (const [k, v] of this.statusMsgs) if (this.now() - v.at > NOTICE_ONCE_MS) this.statusMsgs.delete(k);
+    for (const [k, v] of [...this.statusMsgs]) if (k.startsWith(`${ab.key}:`) && this.now() - v.at > NOTICE_ONCE_MS) this.statusMsgs.delete(k);
+    return this.drawStatus(ab, key);
+  }
+
+  /** A status message's notes written to its phone-ledger unit (after a restart the next block
+   *  draws the same lines). */
+  private keepStatus(ab: ActiveBinding, key: string): void {
+    const e = this.statusMsgs.get(key);
+    if (!e) return;
+    this.ledgerOf(ab).setUnitState(ab.binding.chatId, `status:${key.slice(ab.key.length + 1)}`, { notes: e.notes });
+  }
+
+  /**
+   * An event the Super tells about a job that has a status message (owner 2026-11-25: "başladı,
+   * C yeniden, B hazır, B kapandı" came as eight bubbles): a short line of a server event turn,
+   * with no Telegram message of his in flight, updates that status message in place (its last
+   * line) instead of a new bubble. Never a result: a long text, a picture, a block or a question
+   * goes as a message. Called only with the turn's last word that passed the same checks as a
+   * message (the language gate, never an interim line between tool calls), redacted like one.
+   * Its job: the one running job of this bot, or with several the one the line names (its id or
+   * its first line); a line tied to no job goes as a message. Every folded line stays on the
+   * status message, its later blocks too. True when it was folded (the status message shows it).
+   */
+  private async foldEvent(ab: ActiveBinding, text: string, turns: readonly TgTurn[], mark: SuperTurnMark, held: (part: string) => boolean): Promise<boolean> {
+    if (turns.length || !mark.event) return false;
+    const line = redactSecrets(stripReplyMarks(text)).replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
+    if (!line || line.length >= EVENT_LINE_MAX || /!\[|```|~~~|\]\(/.test(text) || held(line)) return false;
+    const running = [...this.statusMsgs].filter(([k, v]) => k.startsWith(`${ab.key}:`) && !v.done && v.messageId !== undefined && this.now() - v.at <= EVENT_FOLD_MS);
+    const low = line.toLowerCase();
+    const named = (k: string, v: { lines: string[] }): boolean => {
+      const id = k.slice(ab.key.length + 1).toLowerCase();
+      const title = (v.lines[0] ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+      return (id.length >= 2 && low.includes(id)) || (title.length >= 3 && low.includes(title));
+    };
+    const tied = running.length === 1 ? running : running.filter(([k, v]) => named(k, v));
+    if (tied.length !== 1) return false;
+    const [key, e] = tied[0];
+    e.notes.push(line);
+    // Only the lines it can show are kept (characters, never a count).
+    let room = EVENT_NOTES_MAX_CHARS;
+    let from = e.notes.length;
+    while (from > 0 && e.notes[from - 1].length <= room) { room -= e.notes[from - 1].length; from--; }
+    e.notes = e.notes.slice(from);
+    e.want = statusWant(e);
+    this.keepStatus(ab, key);
     return this.drawStatus(ab, key);
   }
 
@@ -2126,6 +2311,9 @@ export class TelegramHub implements TelegramHubApi {
         const now = this.statusMsgs.get(key);
         if (!now) return false;
         now.messageId = sent.message_id; now.shown = target;
+        // Its message is the job's unit in the phone ledger: after a restart the next block edits it.
+        this.ledgerOf(ab).noteUnit(ab.binding.chatId, `status:${key.slice(ab.key.length + 1)}`, 'status', [sent.message_id]);
+        if (now.notes.length) this.keepStatus(ab, key);
       }
       return false;
     };
@@ -2186,7 +2374,7 @@ export class TelegramHub implements TelegramHubApi {
     const s = await readSuperState(ab.contextRoot).catch(() => null);
     if (!s?.enabled || !this.serving(ab)) return;
     file = readSade(dir, this.home);
-    const html = agendaPinHtml(s.pad, this.now()) ?? (file.pin ? '📌 <b>Gündem</b>\n<i>Şu an süren iş yok.</i>' : null);
+    const html = agendaPinHtml(s, this.now()) ?? (file.pin ? '📌 <b>Gündem</b>\n<i>Şu an süren iş yok.</i>' : null);
     if (!html || file.pin?.html === html) return;
     if (file.pin) {
       const edit = await editInPlace(ab, file.pin.messageId, html);
@@ -2232,7 +2420,7 @@ export class TelegramHub implements TelegramHubApi {
   }
 
   /** True when a message of this text landed on Telegram. */
-  async onAssistantText(sessionId: string, text: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean }): Promise<boolean> {
+  async onAssistantText(sessionId: string, whole: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean }): Promise<boolean> {
     // A new text: the short one held before it was a step between tools, never his answer.
     if (!at?.tail) this.tails.delete(sessionId);
     const turns = at?.turns ?? this.turnsOf(sessionId);
@@ -2247,6 +2435,12 @@ export class TelegramHub implements TelegramHubApi {
     // folds by; a result he waits on, a job waiting on him, an owed answer are owner batches.
     // A reply written for him (`isOwnerProse`) goes out whatever the turn: the Mac draws it too.
     const mark = at?.mark ?? superTurnMark(sessionId);
+    // A recap retells, for the Mac he just came back to, what his phone was already sent (owner
+    // 25 Nov, "telegram mesajları hala kalabalık ve tekrara düşüyor"): none of it goes again, by
+    // any path below (sections, hands-free, the held tail). A section under a `re:` mark is an
+    // owed answer, not a retelling: only those go.
+    const text = mark.recap ? markedOnly(whole) : whole;
+    if (mark.recap && !text) return false;
     if (!isOwnerProse(text)) {
       const st = await this.readBound(ab);
       if (st && superTurnFolds(mark, st.ownerBatches)) return false;
@@ -2265,7 +2459,7 @@ export class TelegramHub implements TelegramHubApi {
       if (!all.trim() || hold(all)) return false;
       const refs = splitReplySections(text).flatMap((s) => s.refs);
       try {
-        return await this.onceThisTurn(ab, sessionId, all, refs, turn, cards, () => this.answerFor(turns, ab!, all, sessionId, { ref: msgRef(text), quote: all, answers: turns[0]?.ref }, this.extrasMode(), [...refs, ...turns.map((t) => t.ref)]));
+        return await this.onceThisTurn(ab, sessionId, all, refs, turn, cards, () => this.answerFor(turns, ab!, all, sessionId, { ref: msgRef(whole), quote: all, answers: turns[0]?.ref }, this.extrasMode(), [...refs, ...turns.map((t) => t.ref)]));
       } catch (e) {
         noteUndelivered(sessionId, 'text', lostText(refs));
         throw e;
@@ -2279,6 +2473,8 @@ export class TelegramHub implements TelegramHubApi {
       if (text.trim()) this.tails.set(sessionId, { text, turns, inputs, mark, turn, cards });
       return false;
     }
+    // A short event line about a running job updates its status message, never a new bubble.
+    if (await this.foldEvent(ab, text, turns, mark, hold)) return true;
     // On Telegram, every owner-facing section goes, whatever ref it opens with (a job's result
     // under a Mac ref, an owed answer), and they go TOGETHER as one message (Doc 2026-11-21: 913
     // bubbles came within 3 s of the one before), a reply to the first message they answer.
@@ -2295,7 +2491,7 @@ export class TelegramHub implements TelegramHubApi {
       const hit = sending.find((g) => g.hit)?.hit;
       const refs = sending.flatMap(({ s }) => s.refs);
       try {
-        return await this.onceThisTurn(ab, sessionId, body, refs, turn, cards, () => this.answerFor(turns, ab!, body, sessionId, { ref: msgRef(text), quote: body, answers: hit ?? turns[0]?.ref }, this.extrasMode(),
+        return await this.onceThisTurn(ab, sessionId, body, refs, turn, cards, () => this.answerFor(turns, ab!, body, sessionId, { ref: msgRef(whole), quote: body, answers: hit ?? turns[0]?.ref }, this.extrasMode(),
           [hit, ...refs, ...turns.map((t) => t.ref)]));
       } catch { noteUndelivered(sessionId, 'text', lostText(refs)); return false; }
     }
@@ -2304,7 +2500,7 @@ export class TelegramHub implements TelegramHubApi {
     // No `re:` section: the whole text, only when the turn held Telegram text alone.
     if (!turns.length || inputs?.mac || !text.trim() || hold(text)) return false;
     try {
-      return await this.onceThisTurn(ab, sessionId, text, [], turn, cards, () => this.answerFor(turns, ab!, text, sessionId, { ref: msgRef(text), answers: turns[0]?.ref }, this.extrasMode(), turns.map((t) => t.ref)));
+      return await this.onceThisTurn(ab, sessionId, text, [], turn, cards, () => this.answerFor(turns, ab!, text, sessionId, { ref: msgRef(whole), answers: turns[0]?.ref }, this.extrasMode(), turns.map((t) => t.ref)));
     } catch (e) {
       noteUndelivered(sessionId, 'text', LOST_TEXT);
       throw e;
@@ -2533,9 +2729,9 @@ export class TelegramHub implements TelegramHubApi {
     // closes it, asks.ts): its bot never sends that prompt a second time.
     if (this.superOf(ab)?.id !== 'main') return;
     // At the Mac: the Mac card only, and nothing marked sent (`flushAway` sends it if he turns away).
-    if (!this.ownerAway() || this.sentPrompts.has(q.requestId)) return;
-    this.sentPrompts.add(q.requestId);
-    if (this.sentPrompts.size > 500) this.sentPrompts.delete(this.sentPrompts.values().next().value as string);
+    // Taken on the phone ledger (in memory: a prompt's buttons die with the process, so after a
+    // restart it goes again).
+    if (!this.ownerAway() || !this.ledgerOf(ab).claim(ab.binding.chatId, `prompt|${q.requestId}`)) return;
     await this.sendPendingQuestion(ab, sessionId, q);
   }
 
@@ -2554,7 +2750,7 @@ export class TelegramHub implements TelegramHubApi {
     const previews = !!this.richQuestion && qs.some((x) => x.options.some((o) => typeof o.preview === 'string' && o.preview.trim()));
     if (qs.length === 1 && !qs[0].multiSelect && qs[0].options.length > 0 && qs[0].options.length <= 8 && !previews) {
       const labels = qs[0].options.map((o) => o.label);
-      await this.sendButtons(ab, formatAskQuestionHtml(withDrawingNotes(qs[0], 0, NOTHING_DRAWN), { title: q.title, prefix }), labels.map((l) => [l.slice(0, 60)]), { kind: 'question', requestId: q.requestId, sessionId, singleUse: true }, { question: qs[0].question, labels });
+      await this.sendButtons(ab, formatAskQuestionHtml(withDrawingNotes(qs[0], 0, NOTHING_DRAWN), { title: q.title, project: ab.projectName, prefix }), labels.map((l) => [l.slice(0, 60)]), { kind: 'question', requestId: q.requestId, sessionId, singleUse: true }, { question: qs[0].question, labels });
       return;
     }
     if (this.richQuestion && await this.richQuestion(ab, sessionId, q).catch(() => false)) return;
@@ -2565,7 +2761,7 @@ export class TelegramHub implements TelegramHubApi {
       const wanted = qs.reduce((n, x) => n + x.options.filter((o) => o.preview?.trim()).length, 0);
       if (drawn) appendAskLog(this.home, `${q.requestId} question sent as text: the picture card did not go whole`);
       else if (wanted) appendAskLog(this.home, `${q.requestId} pictures 0/${wanted} NOT ALL SENT (sent as text: this card has no picture path)`);
-      for (const html of formatAskCardMessages(qs.map((x, i) => withDrawingNotes(x, i, drawn ?? NOTHING_DRAWN)), { title: q.title, prefix, footer: escapeHtml(LINES.waitingOnMac) })) await this.send(ab, html).catch(() => {});
+      for (const html of formatAskCardMessages(qs.map((x, i) => withDrawingNotes(x, i, drawn ?? NOTHING_DRAWN)), { title: q.title, project: ab.projectName, prefix, footer: escapeHtml(LINES.waitingOnMac) })) await this.send(ab, html).catch(() => {});
       return;
     }
     await this.reply(ab, `${prefix ? `${prefix} ` : ''}❓ ${redactSecrets(q.text).slice(0, 300)}\n${LINES.waitingOnMac}`);

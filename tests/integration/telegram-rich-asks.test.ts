@@ -89,6 +89,13 @@ async function superChat() {
   return { h, sent };
 }
 
+
+/** The captions of an album's items, in order (its `media` goes as a multipart JSON field). */
+function albumCaptions(c: { params: Record<string, unknown> }): string[] {
+  const media = typeof c.params.media === 'string' ? JSON.parse(c.params.media) as { caption?: string }[] : (c.params.media as { caption?: string }[]);
+  return media.map((m) => m.caption ?? '');
+}
+
 describe('the Super\'s own rich ask', () => {
   const ask = {
     title: 'Paywall testi',
@@ -195,11 +202,12 @@ describe('the Super\'s own rich ask', () => {
     await writeState({ queue: [item] });
     announceOwnerHead(() => vault, await readSuperState(root), item as never);
     await vi.waitFor(() => expect(tg.calls.some((c) => JSON.stringify(c.params.reply_markup ?? {}).includes('Belirsiz'))).toBe(true));
-    // Never an album: a drawing in a collage tile is cropped and nameless (owner 2026-11-11).
-    expect(tg.calls.some((c) => c.method === 'sendMediaGroup')).toBe(false);
-    const photos = tg.calls.filter((c) => c.method === 'sendPhoto');
-    expect(photos.map((c) => c.params.caption)).toEqual(['A · A', 'B · B']);
-    const lastPhotoAt = tg.calls.lastIndexOf(photos.at(-1)!);
+    // ONE album, each drawing under its letter (owner 2026-11-25 mockup: "üç çizim tek albüm").
+    const albums = tg.calls.filter((c) => c.method === 'sendMediaGroup');
+    expect(albums).toHaveLength(1);
+    expect(tg.calls.some((c) => c.method === 'sendPhoto')).toBe(false);
+    expect(albumCaptions(albums[0])).toEqual(['A · A', 'B · B']);
+    const lastPhotoAt = tg.calls.indexOf(albums[0]);
     const askAt = tg.calls.findIndex((c) => JSON.stringify(c.params.reply_markup ?? {}).includes('Belirsiz'));
     expect(lastPhotoAt).toBeLessThan(askAt);
     const q = String(tg.calls[askAt].params.text);
@@ -227,19 +235,14 @@ describe('the Super\'s own rich ask', () => {
     await writeState({ queue: [item], containers, askShows: [{ item: 'ask-4', cards: ['c1', 'c2'], opened: [], via: 'recent' }] });
     announceOwnerHead(() => vault, await readSuperState(root), item as never);
     await vi.waitFor(() => expect(tg.calls.some((c) => JSON.stringify(c.params.reply_markup ?? {}).includes('Belirsiz'))).toBe(true));
+    // The stage pictures' album, then the drawings' album: never one album of both.
     const albums = tg.calls.filter((c) => c.method === 'sendMediaGroup');
-    expect(albums).toHaveLength(1);
-    const albumCaps = JSON.stringify(albums[0].params.media);
-    expect(albumCaps).toContain('1 · Çubukta kart');
-    expect(albumCaps).toContain('2 · Telefon: bekleyen satırı');
-    expect(albumCaps).not.toContain('Sade');
-    const photos = tg.calls.filter((c) => c.method === 'sendPhoto');
-    expect(photos.map((c) => c.params.caption)).toEqual(['A · Sade hâline geçsin', 'B · Şu anki gibi kalsın']);
-    const albumAt = tg.calls.indexOf(albums[0]);
-    const firstPhotoAt = tg.calls.indexOf(photos[0]);
+    expect(albums).toHaveLength(2);
+    expect(albumCaptions(albums[0])).toEqual(['1 · Çubukta kart', '2 · Telefon: bekleyen satırı']);
+    expect(albumCaptions(albums[1])).toEqual(['A · Sade hâline geçsin', 'B · Şu anki gibi kalsın']);
     const askAt = tg.calls.findIndex((c) => JSON.stringify(c.params.reply_markup ?? {}).includes('Belirsiz'));
-    expect(albumAt).toBeLessThan(firstPhotoAt);
-    expect(tg.calls.indexOf(photos[1])).toBeLessThan(askAt);
+    expect(tg.calls.indexOf(albums[0])).toBeLessThan(tg.calls.indexOf(albums[1]));
+    expect(tg.calls.indexOf(albums[1])).toBeLessThan(askAt);
     const q = String(tg.calls[askAt].params.text);
     expect(q).toContain('• <b>A · Sade hâline geçsin</b>: Tek başlık');
     expect(q).not.toContain('Şu anki gibi kalsın');
@@ -266,10 +269,10 @@ describe('the Super\'s own rich ask', () => {
     await writeState({ queue: [item] });
     announceOwnerHead(() => vault, await readSuperState(root), item as never);
     await vi.waitFor(() => expect(tg.calls.some((c) => JSON.stringify(c.params.reply_markup ?? {}).includes('Belirsiz'))).toBe(true));
-    const photos = tg.calls.filter((c) => c.method === 'sendPhoto');
-    expect(photos.map((c) => c.params.caption)).toEqual(['A · A ile yap', 'B · B ile yap']);
+    const album = tg.calls.find((c) => c.method === 'sendMediaGroup')!;
+    expect(albumCaptions(album)).toEqual(['A · A ile yap', 'B · B ile yap']);
     // A: the file itself, byte for byte, never drawn.
-    const ups = tg.uploads.filter((u) => u.method === 'sendPhoto');
+    const ups = tg.uploads.filter((u) => u.method === 'sendMediaGroup');
     expect(ups[0].name).toBe('header-a.png');
     expect(ups[0].bytes.equals(a)).toBe(true);
     // B: drawn once, by the Mac window here, with its picture written in as data (the sealed page loads nothing).
@@ -307,7 +310,7 @@ describe('an option preview that names project pictures (kitUP, owner 2026-11-18
     announceOwnerHead(() => vault, await readSuperState(root), item as never);
     await vi.waitFor(() => expect(tg.calls.some((c) => JSON.stringify(c.params.reply_markup ?? {}).includes('Belirsiz'))).toBe(true));
     // A and B reach the phone; C names a file that is not there: no picture, never a blank box.
-    expect(tg.calls.filter((c) => c.method === 'sendPhoto').map((c) => c.params.caption)).toEqual(['A · B: küçük rakam', 'B · A: büyük rakam']);
+    expect(albumCaptions(tg.calls.find((c) => c.method === 'sendMediaGroup')!)).toEqual(['A · B: küçük rakam', 'B · A: büyük rakam']);
     // Only B was drawn (A is the file itself), and its picture rode IN the page, never as a path
     // the sandbox (img-src data:) cannot load.
     const shots = frames.filter((f) => f.verb === 'html_snapshot').map((f) => String((f.args as { html: string }).html));

@@ -1177,6 +1177,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const navMode = newShell && !deviceShell && sidebarModeNow !== 'chat';
   const boardsMode = newShell && !deviceShell && sidebarModeNow === 'boards';
   const [boardQuery, setBoardQuery] = useState('');
+  // One query box serves Whiteboards and Knowledge: a mode change starts it empty.
+  useEffect(() => { setBoardQuery(''); }, [sidebarModeNow]);
   useEffect(() => {
     if (!arrivingVault) return undefined;
     if (drawerFacts[arrivingVault]?.chatOpen) { setArrivingVault(null); return undefined; }
@@ -1929,9 +1931,25 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   // button. `ProjectSwitcher` is not mounted in the new shell, so ⌘P has one owner.
   useEffect(() => {
     if (!newShell) return undefined;
+    const inTerminalEarly = (e: KeyboardEvent) => e.target instanceof Element && !!e.target.closest('.xterm');
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod || e.altKey || e.shiftKey) return;
+      if (!mod || e.shiftKey) return;
+      // The local shell's ⌘1-9 are the title bar's tabs (PageTabs), so a project jump is ⌥⌘1-9 there,
+      // matched on the physical digit key (⌥ rewrites `event.key` on a Mac). A device shell has no
+      // tabs and keeps plain ⌘1-9.
+      const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
+      if (digit && e.altKey && !deviceShell) {
+        // Not AltGr (Ctrl+Alt on Windows): that types # $ [ ] on a Turkish layout.
+        if (e.getModifierState('AltGraph') || inTerminalEarly(e)) return;
+        const target = projectOrderRef.current.filter((n) => !drawerHiddenRef.current.includes(n))[Number(digit) - 1];
+        if (!target) return;
+        e.preventDefault();
+        switchToRef.current(target);
+        return;
+      }
+      if (e.altKey) return;
+      if (digit && !deviceShell) return;
       const el = e.target instanceof Element ? e.target : null;
       const inTerminal = !!el?.closest('.xterm');
       const editable = !!el?.closest('input, textarea, select, [contenteditable="true"], .xterm');

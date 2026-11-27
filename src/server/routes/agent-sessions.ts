@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { needsOwnerItem } from '../../lib/super/owner-needs.js';
+import { laterKeys } from '../../lib/super/later.js';
 import { join, dirname } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -158,7 +159,7 @@ const EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max
  *  client's caps, never trusted. */
 export interface SavedDraft {
   text: string;
-  chips: Array<{ kind: 'image' | 'file' | 'folder' | 'ref' | 'element' | 'about' | 'card'; name: string; path?: string; text?: string; inline?: true; chip?: string; tid?: string; cardKind?: string; url?: string }>;
+  chips: Array<{ kind: 'image' | 'file' | 'folder' | 'ref' | 'element' | 'about' | 'card'; name: string; path?: string; text?: string; inline?: true; chip?: string; tid?: string; cardKind?: string; url?: string; failed?: true }>;
   quote: string | null;
   savedAt: number;
 }
@@ -199,6 +200,8 @@ export function coerceDraft(raw: unknown): SavedDraft | null {
         ...(typeof r.tid === 'string' && /^\d{1,12}$/.test(r.tid) ? { tid: r.tid } : {}),
         ...(r.kind === 'card' && typeof r.cardKind === 'string' && /^[a-z]{1,16}$/.test(r.cardKind) ? { cardKind: r.cardKind } : {}),
         ...(r.kind === 'card' && typeof r.url === 'string' && CARD_PICTURE_URL_RE.test(r.url) ? { url: r.url } : {}),
+        // A picture or file that never reached disk comes back as a not-attached chip.
+        ...(r.failed === true && (r.kind === 'image' || r.kind === 'file') ? { failed: true as const } : {}),
       });
     }
   }
@@ -845,7 +848,7 @@ function childRunsNow(sid: string): boolean {
   return act !== 'gone' && (act !== 'idle' || backgroundBusy(e));
 }
 
-export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>, superState: Pick<SuperState, 'enabled' | 'session'> & Partial<Pick<SuperState, 'children' | 'formerChildren' | 'queue' | 'released' | 'presentQueue'>>, runsNow: (sid: string) => boolean = childRunsNow, memberSessions: ReadonlySet<string> = new Set()): RosterSummary {
+export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>, superState: Pick<SuperState, 'enabled' | 'session'> & Partial<Pick<SuperState, 'children' | 'formerChildren' | 'queue' | 'released' | 'presentQueue' | 'later' | 'member'>>, runsNow: (sid: string) => boolean = childRunsNow, memberSessions: ReadonlySet<string> = new Set()): RosterSummary {
   const settled = withWindows({ sessions: saved.sessions }, saved.windows);
   // The drawer's count of a project: the owner's chats, never the Super Agent's sessions (they
   // stay in the roster; only this count leaves them out).
@@ -855,7 +858,9 @@ export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>,
   const own = settled.sessions.filter((m) => !m.sessionId || !isSupers(m.sessionId));
   const perWindow = settled.windows.map((w) => ({ id: w.id, name: w.name, tabs: own.filter((m) => m.window === w.id).length }));
   // The window's `needsOwner`, the agenda's own rule (owner-needs.ts, pinned by its mirror test).
-  const superAsking = (superState.queue ?? []).some(needsOwnerItem);
+  // A row he put in Later waits on him only when it comes back (later.ts, the server clock).
+  const later = laterKeys(superState);
+  const superAsking = (superState.queue ?? []).some((q) => needsOwnerItem(q, later));
   // Off, nothing works for the Super Agent (the window's `superRowMarks` says the same).
   const superWorking = !superState.enabled ? 0 : Object.entries(superState.children ?? {}).filter(([sid, c]) => c.endedAt === undefined && c.row === 'working' && runsNow(sid)).length;
   const superWaiting = queueCounter(superState.presentQueue).waiting;

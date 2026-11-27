@@ -65,11 +65,11 @@ export function railPageOf(page: Page): Page {
 export type TabEntry = 'chat' | Page | 'more';
 
 /** The tabs in the bar, in order, before More. */
-export const TAB_PAGES: readonly ('chat' | Page)[] = ['chat', 'tasks', 'lab', 'whiteboards', 'apps'];
+export const TAB_PAGES: readonly ('chat' | Page)[] = ['chat', 'tasks', 'lab', 'whiteboards', 'apps', 'knowledge'];
 
-/** More's rows: Roadmap, Hypotheses, Knowledge and Map first (D8c), then the rail's own More. Settings
+/** More's rows: Roadmap, Hypotheses and Map first (D8c; Knowledge became a tab, knowledge-jakob), then the rail's own More. Settings
  *  is the sidebar's foot, so it is in neither list. */
-export const TAB_MORE: readonly Page[] = ['roadmap', 'hypotheses', 'knowledge', 'brain', ...MORE_PAGES];
+export const TAB_MORE: readonly Page[] = ['roadmap', 'hypotheses', 'brain', ...MORE_PAGES];
 
 /** The tabs that move into More at a narrow window (≤900, a fixed breakpoint). */
 export const TAB_NARROW_TO_MORE: readonly Page[] = ['lab', 'apps'];
@@ -90,4 +90,21 @@ export function litTab(page: Page, chatOpen: boolean, narrow: boolean): TabEntry
   if (chatOpen) return 'chat';
   const { tabs } = tabsModel(narrow);
   return (tabs as string[]).includes(page) ? page : 'more';
+}
+
+/** ⌘1 … ⌘9 (Ctrl on Windows/Linux) open the Nth tab of the bar, More excluded. Matched on the
+ *  PHYSICAL digit key (`event.code`), so a Turkish layout, where ⌥ rewrites `event.key`, still works.
+ *  Null when the chord is not a tab chord or the bar has no Nth tab. */
+export function tabShortcutTarget(
+  e: { code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean },
+  visible: readonly ('chat' | Page)[],
+): 'chat' | Page | null {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return null;
+  const m = /^Digit([1-9])$/.exec(e.code);
+  return m ? visible[Number(m[1]) - 1] ?? null : null;
+}
+
+/** The hint a tab's tooltip carries: `⌘2` on a Mac, `Ctrl+2` elsewhere. Null past the ninth tab. */
+export function tabShortcutHint(index: number, mac: boolean): string | null {
+  return index >= 0 && index < 9 ? (mac ? `⌘${index + 1}` : `Ctrl+${index + 1}`) : null;
 }

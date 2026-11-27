@@ -46,9 +46,11 @@ describe('the board a reload lands back on (navigation B)', () => {
   });
 
   it('the window\'s first project reads it only through loadBoardHash, and a write forgets it', () => {
-    const page = readFileSync(join(__dirname, '../../dashboard/src/pages/WhiteboardsPage.tsx'), 'utf8');
+    // The editor (its hash hook) moved to the shared WhiteboardEditor (task super-sag-panel C14).
+    const page = readFileSync(join(__dirname, '../../dashboard/src/pages/WhiteboardsPage.tsx'), 'utf8')
+      + readFileSync(join(__dirname, '../../dashboard/src/components/whiteboard/WhiteboardEditor.tsx'), 'utf8');
     expect(page).toContain("instanceId === 'inst-1' ? loadBoardHash() : null");
     expect(page).not.toContain('parseBoardHash(window.location.hash)');
-    expect(page).toMatch(/if \(!isActive\) return;\s*forgetLoadBoardHash\(\);\s*writeHash\(formatBoardHash\(slug, window\.location\.hash\)\);/);
+    expect(page).toMatch(/if \(!isActive \|\| slug === null\) return;\s*forgetLoadBoardHash\(\);\s*writeHash\(formatBoardHash\(slug, window\.location\.hash\)\);/);
   });
 });

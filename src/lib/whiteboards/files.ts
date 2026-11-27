@@ -150,14 +150,20 @@ function findBoardFile(dir: string, id: string): { file: string; mimeType: Image
   return null;
 }
 
-/** Read a board's picture. Throws not-found for a bad id, a missing file or one outside the board. */
-export function readBoardFile(root: string, slug: string, id: string): { bytes: Buffer; mimeType: ImageMime; file: string } {
+/** Where a board's picture is stored, unread. Throws not-found for a bad id, a missing file or one outside the board. */
+export function locateBoardFile(root: string, slug: string, id: string): { mimeType: ImageMime; file: string } {
   if (!isValidFileId(id)) throw new WhiteboardNotFoundError(`no picture '${String(id).slice(0, 80)}'`);
   const { boardDir, dir } = filesDirOf(root, slug);
   const found = findBoardFile(dir, id);
   if (!found) throw new WhiteboardNotFoundError(`no picture '${id}' on board '${slug}'`);
   const real = realPath(found.file);
   if (!real.startsWith(realPath(boardDir) + sep)) throw new WhiteboardNotFoundError(`no picture '${id}' on board '${slug}'`);
+  return { mimeType: found.mimeType, file: found.file };
+}
+
+/** Read a board's picture. Throws not-found for a bad id, a missing file or one outside the board. */
+export function readBoardFile(root: string, slug: string, id: string): { bytes: Buffer; mimeType: ImageMime; file: string } {
+  const found = locateBoardFile(root, slug, id);
   return { bytes: readFileSync(found.file), mimeType: found.mimeType, file: found.file };
 }
 

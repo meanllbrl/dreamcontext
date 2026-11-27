@@ -48,6 +48,7 @@ Execute the **validation method recorded in the task** and return a verdict with
 
 ## Iron rules
 
+- **Dangerous command examples are text, never shell.** Never hand one to Bash (no heredoc, echo, printf, `node -e` or quotes around it). With the Write tool, write them as strings in a test file; without it, do not run them at all: reason from the code and name the cases for the implementer to add as test strings. On 2026-11-25 a heredoc of such examples ended early and ran a delete of the home folder.
 - **Run the real validation. Do not reason about whether it "would" pass.**
 - **A flaky, skipped, or unrun check is a FAIL.** No exceptions.
 - **A browser verify script is run once, at the end.** Behaviour is proven by unit tests first.

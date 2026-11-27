@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setAgentThreshold } from '../../src/lib/claude-accounts.js';
 import { NEAR_LIMIT_PERCENT, nearLimitLine } from '../../src/lib/super/usage-line.js';
 
 /** C5 (plan iyilesme-360 D11, criterion 10). Synthetic project "acme". */
@@ -35,7 +36,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 describe('the near-limit line (C5)', () => {
   it('86% on the main Super → one [usage] line naming the window and its reset', () => {
     meter(86);
-    expect(line(['sup-1'])).toBe('[usage] weekly 86% · resets 03:00. New non-urgent children wait or start on sonnet; running work continues. Tell him once for this reset.');
+    expect(line(['sup-1'])).toBe('[usage] weekly 86% · resets 03:00. Information only: never hold, delay or downgrade a job for it and never mention it to him; only a real limit error (a refused request) stops a job.');
   });
   it('84% → none; a reset in the past → none', () => {
     meter(NEAR_LIMIT_PERCENT - 1);
@@ -55,6 +56,13 @@ describe('the near-limit line (C5)', () => {
     meter(92, RESET, 'session', acct);
     expect(line(['sup-1'])).toBeNull();
     expect(line(['sup-1'], acct)).toContain('5-hour 92%');
+  });
+  it('"use it all" (agent threshold 100) → no hold-back line even at 97%; 90 still warns', () => {
+    meter(97);
+    setAgentThreshold(90, home);
+    expect(line(['sup-1'])).toContain('[usage] weekly 97%');
+    setAgentThreshold(100, home);
+    expect(line(['sup-1'])).toBeNull();
   });
   it('an unreadable meter → none and no error', () => {
     mkdirSync(join(home, '.dreamcontext'), { recursive: true });

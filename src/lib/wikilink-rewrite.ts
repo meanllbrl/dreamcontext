@@ -1,12 +1,15 @@
 import {
+  closeSync,
+  constants,
   existsSync,
+  lstatSync,
+  openSync,
   readFileSync,
-  writeFileSync,
   renameSync,
-  mkdirSync,
   unlinkSync,
+  writeSync,
 } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import fg from './glob.js';
 
 // Wikilink pattern — mirrors recall.ts:202 (do NOT refactor recall.ts).
@@ -34,9 +37,48 @@ export interface WikilinkRemap {
  *
  * Slug format: path-relative per knowledge-index.ts:63 (e.g. 'data-structures/default').
  */
+/**
+ * A writer for one rewritten file: given the file and a transform over its full text, write the
+ * result and return true when the file changed. The dashboard passes the knowledge page-write
+ * gate here, so a move's rewrite never loses a concurrent save.
+ */
+export type WikilinkFileWriter = (file: string, transform: (content: string) => string) => boolean;
+
+/** Default writer: lstat skip (never a symlink), temp opened O_EXCL|O_NOFOLLOW, rename. */
+export const defaultWikilinkWriter: WikilinkFileWriter = (file, transform) => {
+  try {
+    if (!lstatSync(file).isFile()) return false;
+  } catch {
+    return false;
+  }
+  let content: string;
+  try {
+    content = readFileSync(file, 'utf-8');
+  } catch {
+    return false;
+  }
+  const rewritten = transform(content);
+  if (rewritten === content) return false;
+  const tmp = `${file}.wl-${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    const fd = openSync(tmp, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), 0o644);
+    try { writeSync(fd, rewritten); } finally { closeSync(fd); }
+    renameSync(tmp, file);
+    return true;
+  } catch {
+    // Delete the orphaned tmp file if the write/rename failed (the original
+    // file is left untouched and is simply omitted from `changed`).
+    try {
+      if (existsSync(tmp)) unlinkSync(tmp);
+    } catch { /* ignore */ }
+    return false;
+  }
+};
+
 export function rewriteWikilinks(
   contextRoot: string,
   remaps: WikilinkRemap[],
+  writer: WikilinkFileWriter = defaultWikilinkWriter,
 ): string[] {
   if (remaps.length === 0) return [];
 
@@ -56,29 +98,16 @@ export function rewriteWikilinks(
   const changed: string[] = [];
 
   for (const file of files) {
-    let content: string;
+    // Symlinked files are never read or rewritten (the walk lstats each one).
     try {
-      content = readFileSync(file, 'utf-8');
+      if (!lstatSync(file).isFile()) continue;
     } catch {
       continue;
     }
-
-    const rewritten = rewriteFileContent(content, remapMap);
-    if (rewritten === content) continue;
-
-    // Atomic write: write to tmp, then rename
-    const tmp = file + '.wl-tmp';
     try {
-      mkdirSync(dirname(tmp), { recursive: true });
-      writeFileSync(tmp, rewritten, 'utf-8');
-      renameSync(tmp, file);
-      changed.push(file);
+      if (writer(file, (content) => rewriteFileContent(content, remapMap))) changed.push(file);
     } catch {
-      // Delete the orphaned tmp file if the write/rename failed (the original
-      // file is left untouched and is simply omitted from `changed`).
-      try {
-        if (existsSync(tmp)) unlinkSync(tmp);
-      } catch { /* ignore */ }
+      /* a file that cannot be rewritten is left as it was */
     }
   }
 

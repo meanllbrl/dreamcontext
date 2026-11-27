@@ -17,6 +17,7 @@ import { useWbText } from '../whiteboardHost';
 import { FunnelMini } from './FunnelMini';
 import { lanesTab } from './funnelWidgetModel';
 import { LabCardView } from './LabCardView';
+import { MissingRefCard } from './MissingRefCard';
 import { WidgetButton, WidgetFrame, WidgetNotice } from './WidgetFrame';
 import { WidgetWindowChip } from './WidgetWindowChip';
 import type { WidgetProps } from './types';
@@ -50,7 +51,7 @@ const SERIES_RENDERS = new Set(['number', 'line']);
  * Every size prints the window the data is for and, once the widget is active, lets it change
  * (`WidgetWindowChip`: the insight's range tweak, then a re-sync).
  */
-export function InsightWidget({ payload, active, size }: WidgetProps) {
+export function InsightWidget({ elementId, payload, active, size }: WidgetProps) {
   const tx = useWbText();
   const ref = isValidWidgetRef(payload.ref) ? payload.ref : null;
   // Same query key as InsightView's own, so this costs no second request. It is here to turn a
@@ -67,9 +68,9 @@ export function InsightWidget({ payload, active, size }: WidgetProps) {
     body = <WidgetNotice tone="missing">{tx('whiteboard.widget.badRef', 'This widget has no valid reference.')}</WidgetNotice>;
   } else if (isError || (!isLoading && !data)) {
     body = (
-      <WidgetNotice tone="missing">
+      <MissingRefCard elementId={elementId} kind="insight">
         {tx('whiteboard.insight.notFound', 'Insight not found:')}&nbsp;<code>{ref}</code>
-      </WidgetNotice>
+      </MissingRefCard>
     );
   } else if (!data) {
     body = <WidgetNotice tone="loading">{tx('whiteboard.widget.loading', 'Loading…')}</WidgetNotice>;

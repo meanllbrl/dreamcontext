@@ -14,6 +14,7 @@ import {
   healStaleBrainConfig,
 } from '../../lib/git-sync/brain-repo.js';
 import { scrubStagedFiles, summarizeScrub } from '../../lib/git-sync/scrub.js';
+import { strictWarns } from '../../lib/agents/agent-sync.js';
 import { classifySyncError } from '../../lib/git-sync/failure.js';
 import { isPerProjectToken } from '../../lib/git-sync/token-fallback.js';
 import * as git from '../../lib/git-sync/git.js';
@@ -124,7 +125,7 @@ export function registerBrainCommand(program: Command): void {
     .option('--strict', 'Treat WARN-tier scrub hits as blocking too')
     .option('--continue', 'Commit an in-progress agent-resolved merge')
     .option('--resume', 'Attended redo of a pull-only-deferred handoff')
-    .option('--headless', 'Nobody watches: a team merge that needs /dream-sync is backed out to a clean tree and waits for --resume')
+    .option('--headless', 'Nobody watches: a note a teammate also changed is merged here (nothing dropped); one that cannot be is backed out to a clean tree and waits for /dream-sync')
     .option('--json', 'One JSON line instead of text: {"action","note"} (the desktop server\'s background sync reads it)')
     .action(async (opts: { pullOnly?: boolean; pushOnly?: boolean; strict?: boolean; continue?: boolean; resume?: boolean; json?: boolean; headless?: boolean }) => {
       if (opts.continue && opts.resume) {
@@ -149,8 +150,9 @@ export function registerBrainCommand(program: Command): void {
           continue: opts.continue,
           resume: opts.resume,
           headless: opts.headless,
+          autoResolve: opts.headless,
         });
-        if (opts.json) console.log(JSON.stringify({ action: result.action, note: result.note ?? null }));
+        if (opts.json) console.log(JSON.stringify({ action: result.action, note: jsonNote(result) }));
         else renderBrainSyncResult(result);
         if (result.action === 'invalid-flag' || result.action === 'blocked-scrub' || result.action === 'app-data-held' || result.action === 'session-files-held') process.exitCode = 1;
       } catch (err) {
@@ -179,6 +181,22 @@ export function registerBrainCommand(program: Command): void {
     });
 }
 
+/**
+ * Where a scrub stop sits: the first hit that stopped it, as `file:line (rule)`, never the text.
+ * The background sync keeps it, so a stop that repeats is told with its place (2026-11-25).
+ */
+export function scrubStopPlace(scrub: SyncResult['scrub']): string | null {
+  const hit = scrub.blocks[0] ?? strictWarns(scrub.warns)[0];
+  return hit ? `${hit.file}:${hit.line} (${hit.rule})` : null;
+}
+
+/** The `--json` note: the sync's own, and for a scrub stop its place too. */
+function jsonNote(result: SyncResult): string | null {
+  if (result.action !== 'blocked-scrub') return result.note ?? null;
+  const place = scrubStopPlace(result.scrub);
+  return [result.note, place ? `Stopped at ${place}.` : null].filter(Boolean).join(' ') || null;
+}
+
 /** Shared renderer — also used by `sleep done`'s brain-sync integration. */
 export function renderBrainSyncResult(result: SyncResult): void {
   switch (result.action) {
@@ -205,7 +223,7 @@ export function renderBrainSyncResult(result: SyncResult): void {
       break;
     case 'blocked-scrub':
       error('Brain sync BLOCKED: staged/dirty content contains something that looks like a secret.');
-      for (const b of result.scrub.blocks) warn(`  ${b.excerpt}`);
+      for (const b of [...result.scrub.blocks, ...strictWarns(result.scrub.warns)]) warn(`  ${b.file}:${b.line} ${b.excerpt}`);
       if (result.note) warn(result.note);
       break;
     case 'awaiting-agent':

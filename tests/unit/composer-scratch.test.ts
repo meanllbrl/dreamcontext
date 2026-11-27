@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import {
   __resetScratchForTests, addAttachments, countsAsContent, dropScratch, dropSentAttachments, foldAttachments, nextAttachmentId,
-  pendingUploads, readScratch, removeAttachment, setAbout, settleAttachment, setQuote, stageUpload, subscribeScratch, wasSent,
+  pendingUploads, readScratch, removeAttachment, setAbout, settleAttachment, setQuote, stageUpload, subscribeScratch, wasSent, STAGE_UPLOAD_TIMEOUT_MS,
   type Attachment,
 } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 
@@ -318,5 +318,26 @@ describe('stageUpload — one door for a paste and a drop', () => {
     stageUpload('conv-f', new File(['%PDF'], 'brief.pdf', { type: 'application/pdf' }), () => Promise.reject(new Error('x')));
     await Promise.allSettled(pendingUploads('conv-f'));
     expect(readScratch('conv-f').attachments[0]).toMatchObject({ kind: 'file', name: 'brief.pdf', failed: true });
+  });
+
+  // resim-ulasmadi: a dragged screenshot whose bytes the page cannot read must not hold the
+  // chip (and a send waiting on it) forever; it says "not attached", and a late path still lands.
+  it('an upload that never answers settles as not attached at the timeout; a late path attaches it', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolve!: (p: string | null) => void;
+      stageUpload('conv-t', new File(['x'], 'Screenshot 2026-11-24 at 00.25.13.png', { type: 'image/png' }), () => new Promise((r) => { resolve = r; }));
+      const jobs = pendingUploads('conv-t');
+      expect(jobs).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(STAGE_UPLOAD_TIMEOUT_MS);
+      await Promise.allSettled(jobs);
+      expect(readScratch('conv-t').attachments[0]).toMatchObject({ uploading: false, failed: true });
+      expect(pendingUploads('conv-t')).toHaveLength(0);
+      resolve('/v/_dream_context/tmp/agent-drops/1-shot.png');
+      await vi.runAllTimersAsync();
+      expect(readScratch('conv-t').attachments[0]).toMatchObject({ path: '/v/_dream_context/tmp/agent-drops/1-shot.png', failed: false });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

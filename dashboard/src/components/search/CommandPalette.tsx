@@ -13,6 +13,8 @@ import { recallNavTarget } from '../../lib/recallNav';
 import { useOverlayId } from '../../lib/useOverlayId';
 import { CommandModal, useListKeyboardNav } from './CommandModal';
 import type { Page } from '../layout/Sidebar';
+import { useCreateKnowledge, useKnowledgeList } from '../../hooks/useKnowledge';
+import { searchKnowledge } from '../../pages/knowledge/knowledgeSearch';
 import './CommandPalette.css';
 
 /**
@@ -82,7 +84,8 @@ interface CommandPaletteProps {
 }
 
 /** One row of the list: the open project's hit (`vault: null`) or another project's. */
-interface PaletteRow { hit: RecallHit; vault: string | null }
+/** `page`: a Knowledge page matched on this device (title, tag, text), drawn first under its own label. */
+interface PaletteRow { hit: RecallHit; vault: string | null; page?: boolean }
 
 export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProps) {
   const api = useApi();
@@ -162,10 +165,35 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
     }, RECALL_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [fanOn, trimmed, minLevel, othersKey]);
+  // Knowledge pages match at once on this device (C12: title before tags before text, a typo forgiven),
+  // above the brain's ranked hits; a page found both ways shows once.
+  const knowledge = useKnowledgeList();
+  const pageRows = useMemo<PaletteRow[]>(() => {
+    if (!open || intelligent || !trimmed || !knowledge.data) return [];
+    return searchKnowledge(knowledge.data, trimmed).map(({ page, snippet }) => ({
+      vault: null,
+      page: true,
+      hit: {
+        type: 'knowledge', slug: page.slug, title: page.name || page.slug, path: `knowledge/${page.slug}.md`,
+        description: page.description, tags: page.tags, snippet: snippet ? `${snippet.before}${snippet.mark}${snippet.after}` : '',
+        body: '', level: 1, score: 0, rankScore: 0,
+      },
+    }));
+  }, [open, intelligent, trimmed, knowledge.data]);
   const rows = useMemo<PaletteRow[]>(() => [
-    ...hits.map((hit) => ({ hit, vault: null })),
+    ...pageRows,
+    ...hits.filter((hit) => !(hit.type === 'knowledge' && pageRows.some((r) => r.hit.slug === hit.slug))).map((hit) => ({ hit, vault: null })),
     ...(intelligent ? [] : groups.flatMap((g) => g.hits.map((hit) => ({ hit, vault: g.vault })))),
-  ], [hits, groups, intelligent]);
+  ], [pageRows, hits, groups, intelligent]);
+
+  // ⌘N in the box: a new Knowledge page named by what was typed, opened at once.
+  const createPage = useCreateKnowledge();
+  const newPage = useCallback(() => {
+    if (createPage.isPending) return;
+    createPage.mutate({ folder: '', name: trimmed || t('knowledge.untitled') }, {
+      onSuccess: (res) => { onNavigate('knowledge', res.entry.slug); onClose(); },
+    });
+  }, [createPage, trimmed, t, onNavigate, onClose]);
 
   const go = useCallback((row: PaletteRow) => {
     const target = recallNavTarget(row.hit);
@@ -254,7 +282,7 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
   const showEmpty =
     !!trimmed &&
     ((!intelligent && !isFetching && bmHits.length === 0 && debouncedQ === trimmed) ||
-      (intelligent && intelliReady && intelliHits.length === 0)) && groups.length === 0;
+      (intelligent && intelliReady && intelliHits.length === 0)) && groups.length === 0 && pageRows.length === 0;
   const showIdleHint = !trimmed;
 
   return (
@@ -281,7 +309,11 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
               setFocused(0);
               if (intelligent) setIntelliState('idle');
             }}
-            onKeyDown={onKeyDown}
+            onKeyDown={(e) => {
+              // ⌘N here is the palette's, never the window's new chat.
+              if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); e.stopPropagation(); newPage(); return; }
+              onKeyDown(e);
+            }}
           />
           {!intelligent && isFetching && !!trimmed && <span className="cmdk-spin" aria-hidden="true" />}
           {/* Importance dial — narrows the corpus to what the brain already marks
@@ -349,8 +381,9 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
             <div className="cmdk-empty">No matches for “{trimmed}”.</div>
           )}
 
-          {rows.map(({ hit, vault }, i) => (
+          {rows.map((row, i) => { const { hit, vault } = row; return (
             <Fragment key={`${vault ?? ''}/${hit.type}/${hit.slug}/${i}`}>
+            {row.page && i === 0 && <div className="cmdk-group" aria-hidden="true">{t('knowledge.groupTitle')}</div>}
             {vault !== null && rows[i - 1]?.vault !== vault && (
               <div className="cmdk-group" aria-hidden="true"><span className="cmdk-vault-badge">{vault.slice(0, 1).toUpperCase()}</span>{vault}</div>
             )}
@@ -372,7 +405,14 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
               <span className="cmdk-row-type">{hit.type}</span>
             </button>
             </Fragment>
-          ))}
+          ); })}
+          {!!trimmed && !intelligent && (
+            <button type="button" className="cmdk-row cmdk-row--new" data-testid="cmdk-new-page" onClick={newPage} disabled={createPage.isPending}>
+              <span className="cmdk-row-icon" aria-hidden="true">+</span>
+              <span className="cmdk-row-main"><span className="cmdk-row-title">{t('knowledge.newPageNamed').replace('{name}', () => trimmed)}</span></span>
+              <kbd className="cmdk-kbd">⌘N</kbd>
+            </button>
+          )}
         </div>
 
         {focusedHit && (

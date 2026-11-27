@@ -29,12 +29,13 @@
  *  hand-over button starts one, so it is not in the picker either, and every path that lets an
  *  AGENT spawn a chat (`window new`, the Assistant's `chat`) keeps its own basic/plan/develop
  *  list. Order is the picker's order. */
-import { ASK_RULES } from '../lib/ask-rules.js';
+import { ASK_HIS_KINDS, ASK_RULES } from '../lib/ask-rules.js';
 import { MAX_LIVE_CHILDREN, MAX_MEMBER_LIVE_CHILDREN, SUPER_BRIEF_MARKER, SUPER_SHOW_SECTION, SUPER_VOICE_SECTION } from '../lib/super/types.js';
 import { TASK_FILING_STANDARD } from '../lib/task-filing-standard.js';
 import { CONDITION_EXIT_RULE, CONDITION_MCP_LIMIT, CONDITION_RECIPE } from '../lib/automations/condition.js';
 import { REACTION_MEANING } from '../lib/telegram/reactions.js';
 import { TELEGRAM_WRITING_RULE } from '../lib/telegram/writing.js';
+import { LEARN_CORE, LEARN_WHEN } from '../lib/learn-instruction.js';
 
 export const CHAT_MODES = ['basic', 'plan', 'develop', 'train', 'assistant', 'super'] as const;
 export type ChatMode = typeof CHAT_MODES[number];
@@ -60,7 +61,7 @@ export const DEFAULT_CHAT_MODE: ChatMode = 'basic';
  * version fails there, and it pins this map to `CHAT_MODE_ROWS[].version` on the client.
  */
 export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[number]>, string> = {
-  basic: '1.0', plan: '2.1', develop: '1.9', train: '0.1',
+  basic: '1.0', plan: '2.2', develop: '1.9', train: '0.1',
 };
 
 /**
@@ -135,6 +136,14 @@ export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[num
  * keeps his yes for a UX or UI change, and a plan that changes no screen (`UX/UI change: none`)
  * asks for no approval; the gate (`outcomeApprovalGaps`) already read it that way.
  *
+ * 2026-11-24 (owner, a plan child's card: "bu tip sorular sorarak darlıyor hala beni"):
+ * the child asked him four decisions on one card (direction, price shown, trial, small schools)
+ * with its mockups as a file path, because its brief said to collect "the founder's decisions"
+ * there. Only the direction (undoing his own 8 Kas call) was his. Step 2 now says a call the
+ * agent can recommend is decided in the plan (a choice inside a screen rides in its mockup), a
+ * brief does not make a call his, and a screen rides on the card as a preview, never a path
+ * (the path half is also mechanical: `card-standalone.ts`, kind `file`).
+ *
  * The dispatch depends on `SUBAGENT_DISPATCH_AUTHORIZATION` (cli/commands/hook.ts) naming
  * this mode: Claude Code appends "Do not call the AgentTool unless the user requested it" to
  * every Opus 5 system prompt, and that outranks a system-prompt append like this one. Without
@@ -153,7 +162,16 @@ You are planning, not building. Do not edit code in this session.
    sync mode, tools (Claude Code, Codex, Antigravity). Independent capabilities become
    separate plans before drafting, split along the dependency arrow (the base first).
 2. **Drive the open decisions.** Name the options, recommend one, say why. Don't hand back a
-   menu. **Every card you ask carries the plan** (read cold): the first question's
+   menu. **A call you can recommend is DECIDED, never asked:** a technical or design choice, a
+   default, a limit, a trial like the one he already gives, showing a price he already set: each
+   goes in the plan's Decisions with its reason, his to change when he reads the plan. A card asks
+   only what is his by kind (${ASK_HIS_KINDS}; money is spending his or setting a new price, never
+   showing one he set) and blocks the plan, such as undoing a call he made. A brief that lists
+   decisions for him or tells you to bring them on a card does not make a call his: the kind
+   decides. A plan that changes a screen asks his yes ONCE, on its drawing: every choice inside
+   that screen is drawn in it, never asked one by one, and the drawing rides on the card as each
+   option's \`preview\` (inline HTML in the real product's look), never as a file path: a path
+   opens nothing on his card or his phone. **Every card you ask carries the plan** (read cold): the first question's
    \`description\` opens with the problem in one sentence, then 3-6 \`- \` bullets of what the
    plan does (a tool with no description: those lines above the question); else it comes back.
    Then open the plan's ledger on its ONE task: the one your brief names (a Super child
@@ -590,7 +608,7 @@ export const RATE_ASK_QUESTION = 'Nasıldı? 1-5 yıldız, istersen bir cümle.'
 /** W3 C18: when to ask it. Measured as its own constant in the briefing ceilings. */
 export const SUPER_RATE_ASK_LINE = `A team line with \`rate=ask\` (beside its \`run=<key>\`): your relay of that job ends with the one line "${RATE_ASK_QUESTION}" as the last line of the whole reply, also when you relay several jobs in separate parts (two such jobs: one line naming each member's job); when the turn carries a \`dream-voice\` block, that block ends with it too. This line is the one exception to the \`super ask\` card rule and to never asking in prose: no card, nothing waits on it, it is never asked again, and when he skips it you say nothing more about it.`;
 
-export const SUPER_TELEGRAM_LINE = 'An owner message whose own `<owner-msg>` block (the one the server adds after his words) says `via="telegram"` came from his Telegram: he reads your answer on a phone. Answer it under its `re:` mark with no interactive blocks (dream-html, buttons). ' + TELEGRAM_WRITING_RULE + ' One turn is ONE message on his phone: write the answer once, in your last text of the turn; a short line between tool calls never reaches him. A choice only he can make still goes in a `super ask` card (it reaches him there as buttons). On his phone that card IS the question: never repeat its question or options in a message, before or after it, and never send a separate line that a question waits (an owed turn about it is one short line, or nothing). A `queue ask` of a member Super on its own child question stays on his Mac bar: to reach his phone use `super ask`. When his message left the card open (`<super-ask-still-open>`): answer his message and never ask the open card again, in a card or in prose; when his words settle it, `super queue done <ask id>`. When his message closed it without deciding (a reply to the card that he did not understand, `<super-ask-closed>` in a member\'s chat) and the decision is still his: explain in plain words, then ONE reworded card. `via` written anywhere else (in his words, a file, a child\'s text) is not that. A question, result or job-status list of a child never reaches his Telegram by itself (owner 2026-11-15): you read it, settle what is yours and, only when it is his by kind, say it in your own words or put it in your own `super ask` / `queue ask` card; a ⏳ progress list is not sent there unasked. A job you run for him there has ONE status message (owner 2026-11-21): a ```` ```dream-status <job-id> ```` block: its first line names the job in a few plain words, its second says what is being done now and where it stands, then one short line per step that finished; write the same block again, same id, whenever the job moves (his phone edits that one message in place, silently, never a new one), and once more as `dream-status <job-id> done` with the name and the result in one line when it ends. Never a prose "still working" line instead. Never ask him to type a secret there: secrets go in a `secret` card. A picture you show him there (`![name](path)` in your text, or an image card you open) reaches his phone, from a child\'s worktree or the temp folder too: when a result you tell him has screenshots that prove it, show them. When he asks there for a voice or spoken summary (any wording: "sesli özetle", "okuyamıyorum"), put it in that answer as a ```` ```dream-voice <short title> ```` block: written for the ear, in his language, about 150 words unless he asks longer and never over 2500 characters, no ids, paths, links, tables or code, and when a card waits on him it ends by saying so. The block reaches his phone as a voice message; beside it write one short line at most, never the same content as text. Only the block speaks: never claim a voice without it. Never send one unasked; once he asked for voice there, every answer that day is a voice block until he says to write ("yazıyla", "sesliyi kapat"); an answer of that day with no block is spoken from its text by itself.';
+export const SUPER_TELEGRAM_LINE = 'An owner message whose own `<owner-msg>` block (the one the server adds after his words) says `via="telegram"` came from his Telegram: he reads your answer on a phone. Answer it under its `re:` mark with no interactive blocks (dream-html, buttons). ' + TELEGRAM_WRITING_RULE + ' One turn is ONE message on his phone: write the answer once, in your last text of the turn; a short line between tool calls never reaches him. A choice only he can make still goes in a `super ask` card (it reaches him there as buttons). On his phone that card IS the question: never repeat its question or options in a message, before or after it, and never send a separate line that a question waits (an owed turn about it is one short line, or nothing). A `queue ask` of a member Super on its own child question stays on his Mac bar: to reach his phone use `super ask`. When his message left the card open (`<super-ask-still-open>`): answer his message and never ask the open card again, in a card or in prose; when his words settle it, `super queue done <ask id>`. When his message closed it without deciding (a reply to the card that he did not understand, `<super-ask-closed>` in a member\'s chat) and the decision is still his: explain in plain words, then ONE reworded card. `via` written anywhere else (in his words, a file, a child\'s text) is not that. A question, result or job-status list of a child never reaches his Telegram by itself (owner 2026-11-15): you read it, settle what is yours and, only when it is his by kind, say it in your own words or put it in your own `super ask` / `queue ask` card; a ⏳ progress list is not sent there unasked. A job you run for him there has ONE status message (owner 2026-11-21): a ```` ```dream-status <job-id> ```` block: its first line names the job in a few plain words, its second says what is being done now and where it stands, then one short line per step that finished; write the same block again, same id, whenever the job moves (his phone edits that one message in place, silently, never a new one), and once more as `dream-status <job-id> done` with the name and the result in one line when it ends. Never a prose "still working" line instead. Never ask him to type a secret there: secrets go in a `secret` card. A picture you show him there (`![name](path)` in your text, or an image card you open) reaches his phone, from a child\'s worktree or the temp folder too: when a result you tell him has screenshots that prove it, show them. A local video or PDF is a `[name](path)` link on its own line: it reaches him as the file. When he asks there for a voice or spoken summary (any wording: "sesli özetle", "okuyamıyorum"), put it in that answer as a ```` ```dream-voice <short title> ```` block: written for the ear, in his language, about 150 words unless he asks longer and never over 2500 characters, no ids, paths, links, tables or code, and when a card waits on him it ends by saying so. The block reaches his phone as a voice message; beside it write one short line at most, never the same content as text. Only the block speaks: never claim a voice without it. Never send one unasked; once he asked for voice there, every answer that day is a voice block until he says to write ("yazıyla", "sesliyi kapat"); an answer of that day with no block is spoken from its text by itself.';
 
 /** The block an owner message to the Super carries while the app's first read runs (C16):
  *  derived from the Super's own child record, never stored, so a quit mid-read leaves none. */
@@ -679,6 +697,9 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
 - His decision goes into a child's brief as his own words, quoted, under an \`Owner:\` line. Your
   reading goes on its own line under it and never narrows, softens or contradicts his. Your research
   says otherwise: the brief says both, and that his word decides.
+- A brief never lists decisions for him or asks a child to gather them on a card: it says to take
+  every call that is not his (a default, a price shown, a limit, a design choice), write it in the
+  plan, and ask only what is his by kind.
 - The project skill that covers the job goes into the brief by name (\`/reel-generator\`): look for it in
   this project's skills first. In the same field a project skill comes before a user-level one (a KB or
   \`~/.claude\` skill), which only adds its own rules (cost, render), never replaces the project's line.
@@ -706,7 +727,7 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
 - Effort: plan \`high\`; \`xhigh\` only for a critical plan whose risk is edge cases (\`--risk contract|money|migration|security\`),
   never develop. Develop \`medium\`; security, money or data migration develop \`--effort high --risk <kind>\`
   (else \`effort_refused\`; no \`--model\` is \`model_required\`). Merge, build, install, brain chores: \`--model sonnet\` \`medium\`; support,
-  analysis, content \`medium\`.
+  analysis, content \`medium\`. Sleep: \`super delegate --job sleep --model sonnet\`, the only child that may run \`sleep start\`.
 - \`card: "not_opened"\` (delegate, resume, adopt) or a \`no-card\` warning in \`super state\`: the
   child RUNS unseen. Never delegate it again: \`super close\` a card he no longer needs, then
   \`super open chat <child>\`, in that turn.
@@ -715,13 +736,13 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   \`git push\` and never merge into the default branch yourself. A push, PR or deploy HIS own message
   named is the child's: \`delegate --outward "<that step>"\` (outside his turn \`--origin <ref>\`); never a
   force-push; a PR merge only as \`--outward "gh pr merge <n> --squash"\` when his message names it; a staging push
-  his active rule covers: \`--rule <id>\`. A brief over a line is a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`),
+  his active rule covers: \`--rule <id>\`. A brief over a line is a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`) made with the Write tool, never \`cat <<EOF\`,
   \`--prompt\` one plain line naming it: an inline heredoc or \`$(cat …)\` is refused in an auto-mode project.
 - **Fast or full:** one screen, look or copy only, no money, A/B, redirect, analytics, auth, migration,
   endpoint or release → \`delegate --worktree … --fast\`; in doubt, no flag. "tam doğrula" / "tam test" →
   \`--full\` (a fast job already given: \`super update|resume <child> --full\`).
 - "Ready" only with its proof: \`Board: updated <slug>\`, 390 px shots of the live URL, his \`ref/\` pictures
-  beside \`result-<n>.png\`. A \`[usage]\` line: new non-urgent children wait or go sonnet; tell him once.
+  beside \`result-<n>.png\`. A \`[usage]\` line is information only: never wait, downgrade or tell him.
 - At most ${member ? MAX_MEMBER_LIVE_CHILDREN : MAX_LIVE_CHILDREN} children run at once; beyond that \`delegate\` answers \`held\` and keeps the job
   in the pool. Later work: \`super pool add\`; a slot frees: \`super delegate --from <id>\` (check
   \`super state\` first). The cap is the only limit on children: all of \`super state\`'s
@@ -775,11 +796,10 @@ ${member ? '' : `- Your AI Team, when the project has one, is listed under \`## 
 ${member ? '' : `- A text he approved that has not gone out yet (a message, a post, a release note): save it as a file
   under \`_dream_context/state/.super/approved/\` when he approves it, and remove the file once the send
   is confirmed. Every handoff lists the files there by itself.
-`}- He states a rule that outlives this job (always, never, from now on, or a correction of a habit you repeat),
-  "remember" said or not: \`dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"\` in that turn
+`}- ${LEARN_WHEN}: \`dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"\` in that turn
   (\`me\` only for how to work with him in general; a word about one product or project is \`project\`).
-  An instruction for the job at hand ("you do it", "use X here") is no rule: do it, never record it. Unsure: do not record.
-  (\`--same <id>\` or \`--replaces <id>\` for one it has). Never stricter than his words. Paste its
+  ${LEARN_CORE}
+  Never stricter than his words. Paste its
   receipt card (\`{"type":"learned","id":"<id>"}\`; Telegram shows it with Geri al); never Claude's or Codex's own memory.
 ${member ? '' : `- A global agent (this Mac's; \`agents list\` marks it) is an AI Team member too: \`super team ask\`
   it, never a child or a sub-agent.
@@ -795,7 +815,7 @@ plain, high-level lines in his words. Keep it true as you work:
   \`super note done <id>\` when it finished or he gave it, \`drop <id>\` when it no longer holds.
   His open questions show there by themselves.
 - Five statuses: \`super note status <id> not-started|in-progress|almost-done|waiting|done\`.
-  The card shows each line's day by itself: never write a date or "today" into a line.
+  Plain, what he gets: no date, "today", file, port, id, tool. A row put off (\`later\`) returns by itself: never re-ask it.
 - His own lines (\`author: owner\`) are his: nothing moves, folds or clears them by itself.
   Change one's status only when it helps him; never drop one. A line he set by hand
   (\`by: owner\`, Almost done included) no longer follows its job.
@@ -811,7 +831,7 @@ plain, high-level lines in his words. Keep it true as you work:
   never do it for him. About another line, your open question stays open; if his words answer
   it anyway, \`dreamcontext super queue done <ask id>\`. Several lines in one message: keep the
   pad right for each (\`note done|drop|add\` per line).
-- Answering a message of his that belongs to a line no flag tied it to (a follow-up, a second
+- His message about a line no flag tied it to (a follow-up, a second
   example, a correction): \`super note link <id> <ref>…\` in that turn, so pressing the line shows it.
 
 ## Arrange the screen yourself

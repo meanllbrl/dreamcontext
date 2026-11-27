@@ -41,7 +41,7 @@ import { parkedSince } from './chat-park.js';
 import { armSuperOutbox } from '../lib/super/outbox.js';
 import { handleWindowCommand } from './routes/window-control.js';
 import { setWindowControlBase } from '../lib/window-control.js';
-import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
+import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperLater, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
 import { serveStatic } from './static.js';
 import { handleHealthGet } from './routes/health.js';
 import { handleTasksList, handleTasksCreate, handleTasksGet, handleTasksReadiness, handleTasksObjection, handleTasksFilingApproval, handleTasksUpdate, handleTasksChangelog, handleTasksAssignAgent, handleTasksAgentAction, handleTasksInsert, handleTasksSyncStatus, handleTasksSync, handleTasksSyncJobStart, handleTasksSyncJobStatus, handleTasksSyncTest, handleTasksDelete, handleTasksMembers, handleTasksContainers, handleTasksProvision, handleTasksTokenStatus, handleTasksSetToken, handleTaskOverrides, handleTaskOverrideDocGet, handleTaskOverrideDocSave, handleTaskOverrideAddField, handleTaskOverrideRemoveField, handleTaskOverrideAddStatus, handleTaskOverrideRemoveStatus } from './routes/tasks.js';
@@ -57,7 +57,11 @@ import {
   handlePersonGet,
   handlePersonUpdate,
 } from './routes/core.js';
-import { handleKnowledgeList, handleKnowledgeGet, handleKnowledgeUpdate, handleKnowledgeAssets } from './routes/knowledge.js';
+import {
+  handleKnowledgeList, handleKnowledgeGet, handleKnowledgeUpdate, handleKnowledgeAssets, handleKnowledgeCreate,
+  handleKnowledgeTrashList, handleKnowledgeTrashRestore, handleKnowledgeBacklinks, handleKnowledgeBodyPut,
+  handleKnowledgeMove, handleKnowledgeDelete,
+} from './routes/knowledge.js';
 import { handleChangelogGet, handleReleasesGet, handleUnreleasedGet, handleReleaseGet, handleReleasesCreate, handleReleasesUpdate, handleReleasesDelete, handleActiveVersionGet, handleActiveVersionSet } from './routes/changelog.js';
 import { handleGraphGet, handleGraphContentGet } from './routes/graph.js';
 import { handleCouncilList, handleCouncilGet, handleCouncilResearchGet } from './routes/council.js';
@@ -231,8 +235,13 @@ import {
   handleWhiteboardPut, handleWhiteboardDelete, handleWhiteboardDefault, handleWhiteboardRename,
   handleWhiteboardPages, handleWhiteboardTrashList, handleWhiteboardRestore,
   handleWhiteboardFilePost, handleWhiteboardFileGet, handleWhiteboardGroupRename,
-  handleWhiteboardGroupOrderGet, handleWhiteboardGroupOrderPut,
+  handleWhiteboardGroupOrderGet, handleWhiteboardGroupOrderPut, handleWhiteboardEmptyFolders,
   handleQuickEditStatus, handleQuickEditStart, handleQuickEditLast, handleQuickEditJob, handleQuickEditStop, handleQuickEditUndo,
+  handleWhiteboardCommentsList,
+  handleWhiteboardCommentAdd,
+  handleWhiteboardCommentAction,
+  handleWhiteboardGuestChanges,
+  handleWhiteboardGuestUndo,
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
 import {
@@ -496,8 +505,18 @@ export function buildRouter(): Router {
   // catch-all `*slug` GET so it isn't shadowed (distinct `knowledge-assets`
   // prefix, but keep it explicit).
   router.get('/api/knowledge-assets/*slug', handleKnowledgeAssets);
+  // Notebook writes (C3-C6, C10). The trash and backlinks routes are registered BEFORE the
+  // catch-all `*slug` routes: first match wins (a root page named `trash` is reserved, and a
+  // slug ending in `/backlinks` is shadowed by the backlinks route).
+  router.post('/api/knowledge', handleKnowledgeCreate);
+  router.get('/api/knowledge/trash', handleKnowledgeTrashList);
+  router.post('/api/knowledge/trash/:id/restore', handleKnowledgeTrashRestore);
+  router.get('/api/knowledge/*slug/backlinks', handleKnowledgeBacklinks);
+  router.put('/api/knowledge/*slug/body', handleKnowledgeBodyPut);
+  router.post('/api/knowledge/*slug/move', handleKnowledgeMove);
   router.get('/api/knowledge/*slug', handleKnowledgeGet);
   router.patch('/api/knowledge/*slug', handleKnowledgeUpdate);
+  router.delete('/api/knowledge/*slug', handleKnowledgeDelete);
 
   // Recall — local BM25 search across the brain (powers the Sleepy view).
   // The /haiku variant adds intent-aware, LLM-filtered recall for Ask mode.
@@ -708,6 +727,7 @@ export function buildRouter(): Router {
   router.post('/api/super/owed/drop', handleSuperOwedDrop);
   router.post('/api/super/pad', handleSuperPad);
   router.post('/api/super/pad/add', handleSuperPadAdd);
+  router.post('/api/super/later', handleSuperLater);
   router.post('/api/super/pad/remove', handleSuperPadRemove);
   router.get('/api/super/agenda-day', handleSuperAgendaDay);
   router.get('/api/super/agenda-days', handleSuperAgendaDays);
@@ -1208,12 +1228,18 @@ export function buildRouter(): Router {
   router.post('/api/whiteboards/groups/rename', handleWhiteboardGroupRename);
   router.get('/api/whiteboards/groups/order', handleWhiteboardGroupOrderGet);
   router.put('/api/whiteboards/groups/order', handleWhiteboardGroupOrderPut);
+  router.post('/api/whiteboards/groups/empty', handleWhiteboardEmptyFolders);
   router.get('/api/whiteboards/:slug/rev', handleWhiteboardRev);
+  router.get('/api/whiteboards/:slug/comments', handleWhiteboardCommentsList);
+  router.post('/api/whiteboards/:slug/comments', handleWhiteboardCommentAdd);
+  router.post('/api/whiteboards/:slug/comments/:id', handleWhiteboardCommentAction);
   router.post('/api/whiteboards/:slug/quick-edit', handleQuickEditStart);
   router.get('/api/whiteboards/:slug/quick-edit/last', handleQuickEditLast);
   router.get('/api/whiteboards/:slug/quick-edit/:job', handleQuickEditJob);
   router.post('/api/whiteboards/:slug/quick-edit/:job/stop', handleQuickEditStop);
   router.post('/api/whiteboards/:slug/quick-edit/:edit/undo', handleQuickEditUndo);
+  router.get('/api/whiteboards/:slug/guest-changes', handleWhiteboardGuestChanges);
+  router.post('/api/whiteboards/:slug/guest-undo', handleWhiteboardGuestUndo);
   router.post('/api/whiteboards/:slug/files/:id', handleWhiteboardFilePost);
   router.get('/api/whiteboards/:slug/files/:id', handleWhiteboardFileGet);
   router.get('/api/whiteboards/:slug', handleWhiteboardGet);

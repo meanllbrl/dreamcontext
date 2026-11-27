@@ -235,6 +235,9 @@ export interface RoomFile {
   /** The room agent's own conversation (`--resume`), the one each run returns. */
   sessionId: string | null;
   requests: RoomRequest[];
+  /** The group was told once that the owner's own answers here are seen by everyone in it
+   *  (inceleme kalibrasyonu 2026-11-25: one notice, never a lock on his tools). */
+  ownNoticed?: true;
 }
 
 export const ROOM_REQUEST_ID_RE = /^[a-z0-9]{10}$/;
@@ -257,6 +260,7 @@ function isRoomFile(v: unknown, chatId: number): v is RoomFile {
   if (!v || typeof v !== 'object') return false;
   const r = v as Record<string, unknown>;
   return r.v === 1 && r.chatId === chatId && (r.sessionId === null || typeof r.sessionId === 'string') && Array.isArray(r.requests)
+    && (r.ownNoticed === undefined || r.ownNoticed === true)
     && (r.requests as unknown[]).every((q) => {
       const x = q as Record<string, unknown> | null;
       return !!x && typeof x.id === 'string' && ROOM_REQUEST_ID_RE.test(x.id)

@@ -378,6 +378,36 @@ describe('answers: blocks, late results (M1, M5, N7, S1, T3)', () => {
     expect(tg.calls.filter((c) => c.method === 'sendPhoto').length).toBe(photos);
   });
 
+  it('owner 2026-11-25 ("sonuç albümün yazısı"): a short result with its two pictures is ONE album, the result its caption; a long one is its text, then the album', async () => {
+    writeFileSync(join(project, 'once.png'), Buffer.concat([PNG, Buffer.from('once')]));
+    writeFileSync(join(project, 'sonra.png'), Buffer.concat([PNG, Buffer.from('sonra')]));
+    const { h, sent } = chat();
+    superWindow();
+    tg.push(TOKEN, textUpdate(OWNER, 'sonuç?'));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const { ref } = parseTelegramPrefix(sent[0]);
+    const n = tg.texts().length;
+    assistant(h, `<!-- re:${ref} -->\n**Today tasarımları hazır.** Üçü de çizildi.\n\n![Önce](once.png)\n![Sonra](sonra.png)`);
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'sendMediaGroup')).toBe(true));
+    await drained(80);
+    const album = tg.calls.find((c) => c.method === 'sendMediaGroup')!;
+    const media = JSON.parse(String(album.params.media)) as { caption?: string }[];
+    expect(media).toHaveLength(2);
+    expect(media[0].caption).toContain('<b>Today tasarımları hazır.</b>');
+    expect(media[1].caption).toBeUndefined();
+    expect(tg.texts().slice(n).some((t) => t.includes('Today tasarımları'))).toBe(false);
+    tg.dump('sonuc');
+    // A result longer than a caption: its text, then the album under it.
+    writeFileSync(join(project, 'uc.png'), Buffer.concat([PNG, Buffer.from('uc')]));
+    writeFileSync(join(project, 'dort.png'), Buffer.concat([PNG, Buffer.from('dort')]));
+    const long = `**Rapor bitti.** ${'Üç bölüm yazıldı, her biri kaynaklarıyla birlikte ve sayılar tek tek kontrol edildi. '.repeat(14)}`;
+    assistant(h, `<!-- re:${ref} -->\n${long}\n\n![Üç](uc.png)\n![Dört](dort.png)`);
+    await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'sendMediaGroup')).toHaveLength(2));
+    const textAt = tg.calls.findIndex((c) => c.method === 'sendMessage' && String(c.params.text).includes('Rapor bitti.'));
+    expect(textAt).toBeGreaterThan(-1);
+    expect(textAt).toBeLessThan(tg.calls.lastIndexOf(tg.calls.filter((c) => c.method === 'sendMediaGroup')[1]));
+  });
+
   it('dream-actions arrive as buttons, never JSON; an ask needs a confirm tap before it is sent', async () => {
     const { h, sent } = chat();
     tg.push(TOKEN, textUpdate(OWNER, 'ne yapayım'));
@@ -547,7 +577,7 @@ describe('commands (M4, N5, N6, P4)', () => {
     expect(e.params.message_id).toBe(m.result!.message_id);
     expect(String(e.params.text)).toContain('<b>Pano Gönder ve al</b>\niki kopyayla dene, sonra sonraki sürüme geç, sonra da ekran görüntülerine bak');
     expect(String(e.params.text)).toContain("Ocak'tan beri seni bekliyor");
-    expect(keyboard(e).map((r) => r.map((b) => b.text))).toEqual([['✓ Bitti', '✎ Yaz'], ['‹ Gündeme dön']]);
+    expect(keyboard(e).map((r) => r.map((b) => b.text))).toEqual([['✓ Bitti', '✎ Yaz'], ['‹ Gündeme dön'], ['💤 Yarın 09:00']]);
     tapEdit(2);
     await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'editMessageText')).toHaveLength(2));
     e = lastEdit();
@@ -576,6 +606,41 @@ describe('commands (M4, N5, N6, P4)', () => {
     e = lastEdit();
     expect(String(e.params.text)).toBe('<b>Seni bekleyen iş yok.</b>\n<i>✓ Pano Gönder ve al: iki kopyayla dene, s… bitti</i>');
     expect(e.params.reply_markup).toBeUndefined();
+  });
+
+  it('💤 Yarın 09:00 (bekleyen-sonra C10): the line goes to Later until tomorrow 09:00, the list drops it and counts it', async () => {
+    chat();
+    await writeState({ pad: agendaPad, padSeq: 4 });
+    tg.push(TOKEN, textUpdate(OWNER, '/gundem'));
+    await vi.waitFor(() => expect(buttonMsg('Raporu yaz')).toBeTruthy());
+    tap(buttonMsg('Raporu yaz'), 1);
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'editMessageText')).toBe(true));
+    tapEdit(3);
+    await vi.waitFor(async () => { resetSuperIndex(); expect((await readSuperState(root)).later?.map((e) => e.key)).toEqual(['n:n3']); });
+    const until = (await readSuperState(root)).later![0].until;
+    const d = new Date(until);
+    expect([d.getHours(), d.getMinutes()]).toEqual([9, 0]);
+    expect(until - Date.now()).toBeGreaterThan(0);
+    expect(until - Date.now()).toBeLessThanOrEqual(33 * 60 * 60 * 1000);
+    await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'editMessageText')).toHaveLength(2));
+    const e = lastEdit();
+    expect(String(e.params.text)).toBe('<b>Seni bekleyen 1 iş</b>\n<i>1 iş sürüyor</i>\n<i>💤 1 iş sonraya bırakıldı</i>');
+    expect(keyboard(e).map((r) => r[0].text)).toEqual(['Pano Gönder ve al: iki kopyayla dene, s…']);
+  });
+
+  it('an old item message whose line left Waiting answers stale on 💤', async () => {
+    chat();
+    await writeState({ pad: agendaPad, padSeq: 4 });
+    tg.push(TOKEN, textUpdate(OWNER, '/gundem'));
+    await vi.waitFor(() => expect(buttonMsg('Raporu yaz')).toBeTruthy());
+    tap(buttonMsg('Raporu yaz'), 1);
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'editMessageText')).toBe(true));
+    await writeState({ pad: agendaPad.map((p) => (p.id === 'n3' ? { ...p, section: 'done' } : p)), padSeq: 4 });
+    resetSuperIndex();
+    tapEdit(3);
+    await new Promise((r) => setTimeout(r, 300));
+    resetSuperIndex();
+    expect((await readSuperState(root)).later).toBeUndefined();
   });
 
   it('Yaz makes the next text carry the agenda block', async () => {

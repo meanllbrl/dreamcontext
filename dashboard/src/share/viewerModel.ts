@@ -73,6 +73,7 @@ export function kindLabel(kind: unknown): string {
     case 'knowledge': return 'Sayfa';
     case 'lab-card': return 'Lab kartı';
     case 'agent': return 'Ajan kartı';
+    case 'board': return 'Board bağlantısı';
     case 'note': return 'Not';
     case 'todo': return 'Yapılacaklar';
     case 'html': return 'HTML kartı';
@@ -80,4 +81,99 @@ export function kindLabel(kind: unknown): string {
     case 'wiki': return 'Wiki kartı';
     default: return 'Kart';
   }
+}
+
+// ─── levels (wb-paylasim-yetki D6, G4 path c) ─────────────────────────────────────────────
+
+/** A guest's level on the link, as the server says it on every `/__share/rev` and board answer. */
+export type GuestAccess = 'view' | 'comment' | 'edit';
+
+/** The level in an answer body, or null when it carries none (an older server, an edge page). */
+export function accessOf(body: unknown): GuestAccess | null {
+  const a = body && typeof body === 'object' ? (body as { access?: unknown }).access : null;
+  return a === 'view' || a === 'comment' || a === 'edit' ? a : null;
+}
+
+/**
+ * The level a poll answer moves the page to: `changed` when the server's level differs from the
+ * one the page runs at (the page then replaces its whole scene with the server's, G4 path c).
+ * No level in the answer changes nothing.
+ */
+export function onAccess(current: GuestAccess, answer: PollAnswer): { access: GuestAccess; changed: boolean } {
+  if (answer.status !== 200) return { access: current, changed: false };
+  const next = accessOf(answer.body);
+  if (!next || next === current) return { access: current, changed: false };
+  return { access: next, changed: true };
+}
+
+/** The chip in the guest's top bar for a level. */
+export function accessChip(access: GuestAccess): string {
+  switch (access) {
+    case 'edit': return 'Düzenleyebilirsin';
+    case 'comment': return 'Yorum yapabilirsin';
+    default: return 'Yalnız görüntüleme';
+  }
+}
+
+/**
+ * The toast a level change shows (frame g-lowered): who changed it (the owner's first name from
+ * the board answer, or none), what the guest may do now, and, when the page held unsaved drawing
+ * that the change threw away, that it was not saved.
+ */
+export function accessToast(to: GuestAccess, owner: string | null, droppedUnsaved: boolean): { lead: string; rest: string } {
+  const lead = owner ? `${owner} yetkini değiştirdi:` : 'Yetkin değişti:';
+  const now = to === 'edit' ? 'artık düzenleyebilirsin.' : to === 'comment' ? 'artık yalnız yorum yapabilirsin.' : 'artık yalnız görüntüleyebilirsin.';
+  return { lead, rest: droppedUnsaved ? `${now} Henüz kaydedilmemiş son çizimin kaydedilmedi.` : now };
+}
+
+/** What the page does with a save's answer (PUT /__share/board). */
+export type SaveOutcome =
+  | 'saved'       // 200: apply the answer (paths a and b)
+  | 'name'        // 409 name_required: ask the name, then save again
+  | 'level'       // 403 read_only / access_changed: the level moved, reload the whole scene (path c)
+  | 'refused'     // 400 / 413: this scene cannot be saved; reload the whole scene (path c) and say so
+  | 'closed'      // 410 / 401: the link closed (or the session ended with it)
+  | 'retry';      // the network, 429, 503, an edge page: keep the edits, try again later
+
+export function saveOutcome(status: number, body: unknown): SaveOutcome {
+  const code = body && typeof body === 'object' ? (body as { error?: unknown }).error : null;
+  if (status === 200) return 'saved';
+  if (status === 410 || status === 401) return 'closed';
+  if (status === 409 && code === 'name_required') return 'name';
+  if (status === 403 && (code === 'read_only' || code === 'access_changed')) return 'level';
+  if (status === 400 || status === 413) return 'refused';
+  return 'retry';
+}
+
+/**
+ * A comment write's answer (POST /__share/comments, 201 for a new one): as a save's otherwise,
+ * except that a 404 from the server (`not_found`: the comment was deleted; `board_gone`) is a
+ * refusal the guest is told about, never a retry.
+ */
+export function commentWriteOutcome(status: number, body: unknown): SaveOutcome {
+  if (status === 201) return 'saved';
+  const code = body && typeof body === 'object' ? (body as { error?: unknown }).error : null;
+  if (status === 404 && (code === 'not_found' || code === 'board_gone')) return 'refused';
+  return saveOutcome(status, body);
+}
+
+/** The server's cap on a guest comment or reply (guest-comments.ts GUEST_COMMENT_TEXT_MAX): the box stops there. */
+export const GUEST_COMMENT_TEXT_MAX = 2000;
+
+/** The comments file's rev a `/__share/rev` answer carries (Comment and Edit only), else null. */
+export function commentsRevOf(answer: PollAnswer): string | null {
+  if (answer.status !== 200) return null;
+  const c = answer.body && typeof answer.body === 'object' ? (answer.body as { comments?: unknown }).comments : null;
+  return typeof c === 'string' ? c : null;
+}
+
+/** The open threads' count for the top bar's comment button. */
+export function openCount(comments: readonly { resolvedAt?: string }[]): number {
+  return comments.filter((c) => !c.resolvedAt).length;
+}
+
+/** One initial letter for the guest's avatar (a grapheme, upper-cased the Turkish way). */
+export function initialOf(name: string): string {
+  const first = [...name.trim()][0] ?? '?';
+  return first.toLocaleUpperCase('tr-TR');
 }

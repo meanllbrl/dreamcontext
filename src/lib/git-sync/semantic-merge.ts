@@ -18,6 +18,8 @@ import { DEFAULT_STATUSES, pickMergedStatus, type StatusDef } from '../task-stat
 import { parseWhiteboard, serializeWhiteboard, type Whiteboard } from '../whiteboards/format.js';
 import { mergeElements, stripTombstones } from '../whiteboards/merge.js';
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
+import { mergeCommentsJson } from '../whiteboards/comments.js';
+import { GUEST_TEXT_KEY, readGuestMarks } from '../whiteboards/recall-text.js';
 import { parkConflictCopy } from '../agents/agent-sync.js';
 import { WhiteboardCorruptError } from '../whiteboards/errors.js';
 import {
@@ -63,6 +65,8 @@ export type MergeClass =
   | 'whiteboard-md'
   /** `whiteboards/.groups.json`: the explorer's group order, ours first (mergeGroupOrderJson). */
   | 'whiteboard-group-order'
+  /** `whiteboards/<slug>/<slug>.comments.json`: record by record (mergeCommentsJson). */
+  | 'whiteboard-comments'
   /** `lab/boards/*.md`: union of cards by id (mergeLabBoard). `lab/blocks/*.md` stays on the prose path. */
   | 'lab-board'
   /** `agents/*.md`, `automations/*.md` (AI Team v2 B1-8): never blended. Same id: the owner's copy
@@ -113,6 +117,7 @@ export function classifyPath(relPath: string): MergeClass {
   if (/^knowledge\//.test(norm)) return 'knowledge-md';
   if (/^whiteboards\/([^/]+)\/\1\.excalidraw\.md$/.test(norm)) return 'whiteboard-md';
   if (norm === 'whiteboards/.groups.json') return 'whiteboard-group-order';
+  if (/^whiteboards\/([^/]+)\/\1\.comments\.json$/.test(norm)) return 'whiteboard-comments';
   if (/^lab\/boards\/[^/]+\.md$/.test(norm)) return 'lab-board';
   if (/^agents\/\.active\/[a-z0-9][a-z0-9-]*\.json$/.test(norm)) return 'agent-active';
   if (/^(?:agents|automations)\/[a-z0-9][a-z0-9-]*\.md$/.test(norm)) return 'agent-manifest';
@@ -579,6 +584,12 @@ export function mergeWhiteboardMd(base: string, ours: string, theirs: string): {
     const v = sameValue(ov, tv) ? ov : sameValue(ov, bv) ? tv : ov;
     if (v !== undefined) frontmatter[key] = v;
   }
+  // Guest-text marks are add-only (wb-paylasim-yetki G10): the union of both sides, never the
+  // 3-way rule, so a mark made on either copy survives. A mark coming back through a merge is
+  // expected, not a bug.
+  if (o.frontmatter[GUEST_TEXT_KEY] !== undefined || t.frontmatter[GUEST_TEXT_KEY] !== undefined) {
+    frontmatter[GUEST_TEXT_KEY] = [...new Set([...readGuestMarks(o.frontmatter[GUEST_TEXT_KEY]), ...readGuestMarks(t.frontmatter[GUEST_TEXT_KEY])])].sort();
+  }
   const merged: Whiteboard = {
     frontmatter,
     elements: stripTombstones(mergeElements(o.elements, t.elements).elements),
@@ -586,7 +597,13 @@ export function mergeWhiteboardMd(base: string, ours: string, theirs: string): {
     files: { ...t.files, ...o.files },
     embeddedFiles: o.embeddedFiles ?? t.embeddedFiles,
   };
-  return { merged: serializeWhiteboard(merged), needsAgent: false };
+  try {
+    return { merged: serializeWhiteboard(merged), needsAgent: false };
+  } catch (err) {
+    // G11: the merged bytes would read back as another board: the agent merges it by hand.
+    if (err instanceof WhiteboardCorruptError) return { merged: null, needsAgent: true };
+    throw err;
+  }
 }
 
 // ─── lab/boards/*.md — cards unioned by id, strictly validated ──────────────
@@ -939,6 +956,9 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         break;
       case 'whiteboard-group-order':
         mergedContent = mergeGroupOrderJson(base, ours, theirs);
+        break;
+      case 'whiteboard-comments':
+        mergedContent = mergeCommentsJson(base, ours, theirs);
         break;
       case 'task-md': {
         const taskResult = mergeTaskMd(base, ours, theirs, { statuses: statusSet() });

@@ -727,11 +727,13 @@ export function drawerChatsPollMs(o: { tunnel: boolean; desktop: boolean; drawer
 
 /** What the sidebar's body shows: today's chat rows while the active project's Chat is open (or a
  *  chat-row landing is arriving), projects with their boards on Whiteboards, projects otherwise. */
-export type SidebarMode = 'chat' | 'boards' | 'projects';
+export type SidebarMode = 'chat' | 'boards' | 'knowledge' | 'projects';
 
+/** Knowledge (knowledge-jakob S1): the open project's pages under its row, like Whiteboards. */
 export function sidebarMode(o: { onChat: boolean; page: string | null | undefined }): SidebarMode {
   if (o.onChat) return 'chat';
-  return o.page === 'whiteboards' ? 'boards' : 'projects';
+  if (o.page === 'whiteboards') return 'boards';
+  return o.page === 'knowledge' ? 'knowledge' : 'projects';
 }
 
 /** A board row's key for the sidebar's anchor layer: `board:<vault>/<slug>`; a project's is

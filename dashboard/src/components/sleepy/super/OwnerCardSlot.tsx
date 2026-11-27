@@ -71,7 +71,7 @@ const LAZY_CARDS: SlotCards = {
  * result went (`item.delivery`). A result kept from before a restart is drawn read-only, as plain
  * text, beside the card's own action; a card the transcript no longer holds offers only Not needed.
  */
-export function OwnerCardSlot({ item, title, paused, place = 'tail', cards = LAZY_CARDS, cardState }: {
+export function OwnerCardSlot({ item: queued, title, paused, place = 'tail', cards = LAZY_CARDS, cardState }: {
   item: SuperQueueItem;
   title: string;
   paused: boolean;
@@ -87,6 +87,10 @@ export function OwnerCardSlot({ item, title, paused, place = 'tail', cards = LAZ
   const { t, locale } = useI18n();
   const api = useApi();
   const { vault } = useVaultId();
+  // The server said the card was already dealt with (Not needed on a card whose item it closed
+  // earlier): this window's copy of the record is behind, so the card settles here at once.
+  const [dealt, setDealt] = useState(false);
+  const item = useMemo<SuperQueueItem>(() => (dealt && queued.state !== 'done' ? { ...queued, state: 'done' } : queued), [dealt, queued]);
   const handle = item.card;
   const open = item.state !== 'done';
   const fetched = useCardState(vault ?? null, cardState === undefined ? handle : undefined, `${item.state}\u0001${item.delivery ?? ''}`);
@@ -126,6 +130,7 @@ export function OwnerCardSlot({ item, title, paused, place = 'tail', cards = LAZ
       setBusy(false);
       if (r.ok) return;
       releaseOwnerItem(item.id);
+      if (r.error === 'already_answered') { setDealt(true); return; }
       setNote(r.message || t('owner.answer.failed'));
     });
   };

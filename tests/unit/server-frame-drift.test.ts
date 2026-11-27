@@ -78,10 +78,11 @@ describe('server texts continue (D3 rule 3)', () => {
  * entry names what that site writes and its class.
  */
 const SITES: Array<{ file: string; re: RegExp; count: number; writes: string }> = [
-  { file: 'src/server/routes/agent-chat.ts', re: /type: 'user'/g, count: 13, writes:
+  { file: 'src/server/routes/agent-chat.ts', re: /type: 'user'/g, count: 14, writes:
     'telegram injector (his words: ask) · crew server turn (sendServerTurn texts above: continuation) · owner receipt (card receipts: continuation) · '
     + 'undelivered card feedback (continuation) · spawn opening prompt (first: ask) · socket turn (his words: ask; a server-written one per its text) · '
     + 'handoff writeUserTurn (/clear: none; continue prompt: the new transcript\'s first: ask) · turn-end card feedback (continuation) · '
+    + 'held texts replayed when the socket opens (ilk-mesaj-kesilme: his words, held, then sent: ask) · '
     + 'account-switch resend (resubmit of the last ask: continuation) · window send (ask) · MCP grant receipt (continuation) · /effort (none by outcome)' },
   { file: 'src/lib/t3-bridge/stdio.ts', re: /handle\(\{ type: 'user'/g, count: 2, writes: 'the bridge\'s queued turn (the text it was given) · Stop hook feedback (continuation)' },
   { file: 'src/server/routes/handoff-rotation.ts', re: /input\.writeUserTurn\(/g, count: 2, writes: '/clear (none) · the handoff continue prompt (first entry of the new transcript: ask)' },
@@ -90,7 +91,7 @@ const SITES: Array<{ file: string; re: RegExp; count: number; writes: string }> 
 
 const SERVER_TURN_CALLERS: Array<{ file: string; count: number; writes: string }> = [
   { file: 'src/server/routes/super.ts', count: 1, writes: 'a Super request or reply to a live member (its batch text: ask or continuation)' },
-  { file: 'src/lib/assistant/chat-registry.ts', count: 1, writes: 'CARD_OVERFLOW_TEXT (continuation)' },
+  { file: 'src/lib/assistant/chat-registry.ts', count: 3, writes: 'CARD_OVERFLOW_TEXT (continuation) · safetyRewriteText, a built-in safety stop told to rewrite (continuation: "[dreamcontext server]") · heredocWriteTurnText, a refused heredoc write told to use the Write tool (continuation: "[dreamcontext server]")' },
   { file: 'src/lib/super/inbox.ts', count: 2, writes: 'the Super\'s notes (owed, answer: continuation) · the Allow turn (continuation)' },
   { file: 'src/lib/super/answer.ts', count: 1, writes: 'SUPER_ANSWER_PREFIX (continuation)' },
 ];

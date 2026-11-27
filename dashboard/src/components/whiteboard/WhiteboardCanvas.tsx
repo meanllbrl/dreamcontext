@@ -1,6 +1,9 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { BoardComments } from './BoardComments';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import {
-  CaptureUpdateAction, Excalidraw, getCommonBounds, getSceneVersion, newElementWith,
+  CaptureUpdateAction, Excalidraw, convertToExcalidrawElements, getCommonBounds, getSceneVersion, newElementWith,
   reconcileElements, restoreElements,
 } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
@@ -12,7 +15,7 @@ import type {
 import { emitInstance, useVault } from '../../context/VaultContext';
 import { requestOpenAgents } from '../../lib/openAgents';
 import { openExternalUrl } from '../../lib/desktop';
-import { DEFAULT_WIDGET_BOXES, DEFAULT_WIDGET_SIZES, isCardColor, nearestWidgetSize, type CardColor, type WidgetPayload, type WidgetSize } from '../../lib/whiteboardWidgets';
+import { DEFAULT_WIDGET_BOXES, DEFAULT_WIDGET_SIZES, WIDGET_SIZES, isCardColor, nearestWidgetSize, type CardColor, type WidgetPayload, type WidgetSize } from '../../lib/whiteboardWidgets';
 import { handleLinkOpen, installHyperlinkGuard } from './linkRouting';
 import { usePagePopup } from './PagePopup';
 import { reconcileRemoteScene, sceneSignature } from './sceneSync';
@@ -20,12 +23,15 @@ import { isPictureOf, openViewCentre, type BoardPictures } from './boardPictures
 import { readViewport } from './boardPlace';
 import { installPictureLod } from './pictureLod';
 import { useBoardPictureLoader } from './useBoardPictureLoader';
+import { usePicturesLeaveWhole } from './usePicturesLeaveWhole';
 import { WidgetPalette } from './WidgetPalette';
+import { LinkPaste, type PasteAs, type PasteState } from './LinkPaste';
+import { BOARD_DRAG_TYPE, linkPayload, looksLikeUrl } from './paletteLogic';
 import {
-  WIDGET_STROKE, hasWidgetStroke, isWidgetLink, newElementId, readWidgetPayload, selectionIsOnlyWidgets,
+  WIDGET_STROKE, hasWidgetStroke, isValidRefFor, isWidgetLink, newElementId, newTodoItemId, readWidgetPayload, selectionIsOnlyWidgets,
   widgetLink,
 } from './widgetModel';
-import { placeNewWidget, widgetSizeOf } from './widgetSize';
+import { freeSpot, placeNewWidget, widgetSizeOf } from './widgetSize';
 import { WidgetSizePicker } from './WidgetSizePicker';
 import {
   linkOpenerId, samePicker, setWidgetColor, setWidgetSize, sizePickerFor, subscribeWidgetActivation,
@@ -40,6 +46,7 @@ import { WidgetFrame, WidgetNotice } from './widgets/WidgetFrame';
 import { sameWidgetSlot, widgetSlotProps, type WidgetSlotProps } from './widgetSlot';
 import { installImageThemeShim } from '../../lib/excalidrawImageTheme';
 import { selectionRef, type DropElement, type SelectionRef } from './agentDrop';
+import { sendIds } from './boardComposerLogic';
 import { RegionOutline, useRegionCapture } from './RegionOutline';
 import { quickEditScope, type QuickScope, type Region, type ScopeElement } from './quickEditLogic';
 import './WhiteboardCanvas.css';
@@ -71,13 +78,17 @@ export interface WhiteboardCanvasApi {
   getElements: () => readonly OrderedExcalidrawElement[];
   /** {@link sceneSignature} of that list: equal means a save would write nothing new. */
   getSceneVersion: () => number;
-  /** The quick edit's scope (C3): the live selection grown by bound text and group members,
-   *  with this page's identities; null with nothing selected. */
-  quickScope: () => QuickScope | null;
+  /** What a send is about (the one place it is built): the chipped elements plus the FULL live
+   *  selection (uncapped), as the quick edit's scope (C3: grown by bound text and group members,
+   *  with this page's identities) and as the Super's selection (its wire tail capped by
+   *  `selectionRef` itself). Null parts with nothing to send about. */
+  sendTargets: (chipped: readonly string[]) => { scope: QuickScope | null; sel: SelectionRef | null };
   /** Every element id the scene holds now, tombstones included. */
   sceneIds: () => Set<string>;
   /** Select exactly these ids (an added drawing becomes the selection, Decision 8). */
   selectIds: (ids: readonly string[]) => void;
+  /** Put an empty note in the middle of the view (the empty board's "Add a note"). */
+  addNote: () => void;
 }
 
 export interface WhiteboardCanvasProps {
@@ -109,7 +120,29 @@ export interface WhiteboardCanvasProps {
   onRegion?: (region: Region | null) => void;
   /** The area a quick edit is drawing in (the region or the selection's box): it glows. */
   quickBox?: Region | null;
+  /** The board composer's element chips (whiteboard Tur 3): each selected element framed and
+   *  numbered in its chip's colour (`--ref-slot-<slot>`). */
+  chipMarks?: readonly ChipMark[];
+  /** The board holds nothing (every element deleted, or none yet): the page invites a start. */
+  onEmpty?: (empty: boolean) => void;
+  /** A board link card was opened: show that board (the page's own board switch). */
+  onOpenBoard?: (slug: string) => void;
 }
+
+/** One element chip's mark on the canvas: its frame and number in the chip's colour. */
+export interface ChipMark { id: string; slot: number; n: number }
+type MarkBox = { id: string; slot: number; n: number; box: [number, number, number, number] };
+
+/** The scene box of each marked element (a shape with its bound text), skipping deleted ones. */
+function markBoxesOf(elements: readonly unknown[], marks: readonly ChipMark[]): MarkBox[] {
+  const out: MarkBox[] = [];
+  for (const m of marks) {
+    const ref = selectionRef(elements as readonly DropElement[], [m.id]);
+    if (ref) out.push({ ...m, box: ref.box });
+  }
+  return out;
+}
+const sameMarkBoxes = (a: MarkBox[], b: MarkBox[]): boolean => a.length === b.length && a.every((x, i) => x.id === b[i].id && x.slot === b[i].slot && x.n === b[i].n && x.box.every((v, k) => v === b[i].box[k]));
 
 /** The page's top-right controls, handed into Excalidraw's own top-right row. */
 const TopRightContext = createContext<ReactNode>(null);
@@ -141,12 +174,14 @@ const UI_OPTIONS = {
  * Lazy-loaded through `LazyWhiteboardCanvas`, which points Excalidraw at the self-hosted fonts
  * before this module (and the Excalidraw bundle) is imported.
  */
-export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, region, onRegion, quickBox }: WhiteboardCanvasProps) {
+export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, region, onRegion, quickBox, chipMarks, onEmpty, onOpenBoard }: WhiteboardCanvasProps) {
   const tx = useWbText();
   const theme = useDataTheme();
+  const phone = useIsMobile();
   const { bus, vault } = useVault();
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const addWidgetRef = useRef<((payload: WidgetPayload, at: { x: number; y: number }) => void) | null>(null);
   // The loaded scene's version: the first settle of an untouched board reports nothing. One that
   // Excalidraw's restore changed (a repaired or re-indexed element bumps its version) does.
   const lastVersion = useRef<number>(-1);
@@ -162,7 +197,20 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const selectionKey = useRef('');
   // The viewport, kept only while an area is outlined (a pan or zoom then moves the outline).
   // The Super's work box, the empty region and the quick edit's box all follow the viewport.
-  const outlined = !!(workBox || region || quickBox);
+  const onEmptyRef = useRef(onEmpty);
+  onEmptyRef.current = onEmpty;
+  const emptyRef = useRef<boolean | null>(null);
+  const marks = chipMarks ?? [];
+  const outlined = !!(workBox || region || quickBox || marks.length);
+  const marksRef = useRef(marks);
+  marksRef.current = marks;
+  const [markBoxes, setMarkBoxes] = useState<MarkBox[]>([]);
+  const marksKey = marks.map((m) => `${m.id}:${m.slot}:${m.n}`).join(',');
+  useEffect(() => {
+    const api = apiRef.current;
+    const next = api && marksRef.current.length ? markBoxesOf(api.getSceneElements(), marksRef.current) : [];
+    setMarkBoxes((prev) => (sameMarkBoxes(prev, next) ? prev : next));
+  }, [marksKey]);
   const workBoxRef = useRef(outlined);
   workBoxRef.current = outlined;
   const regionRef = useRef(region ?? null);
@@ -174,11 +222,13 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     if (!outlined) { setView(null); return; }
     const s = apiRef.current?.getAppState();
     if (s) setView({ scrollX: s.scrollX, scrollY: s.scrollY, zoom: s.zoom.value });
-  }, [outlined, workBox, region, quickBox]);
+  }, [outlined, workBox, region, quickBox, marksKey]);
   const [readyApi, setReadyApi] = useState<ExcalidrawImperativeAPI | null>(null);
   useRegionCapture(apiRef, readyApi, onRegion, !!region);
   const onInternalLinkRef = useRef(onInternalLink);
   onInternalLinkRef.current = onInternalLink;
+  const onOpenBoardRef = useRef(onOpenBoard);
+  onOpenBoardRef.current = onOpenBoard;
   // The board page's page popup (PagePopup.tsx), when this canvas sits under one.
   const pagePopup = usePagePopup();
   const pagePopupRef = useRef(pagePopup);
@@ -188,6 +238,8 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const picturesRef = useRef(pictures);
   picturesRef.current = pictures;
   const loadPictures = useBoardPictureLoader(apiRef, picturesRef);
+  // A picture drawn from its small copy leaves the board whole (export, copy): usePicturesLeaveWhole.ts.
+  const leaveWhole = usePicturesLeaveWhole(apiRef, picturesRef, wrapRef);
 
   // The panel keeps the card that opened it in view (PagePopup.tsx): it reads and pans this
   // board's viewport, never its zoom.
@@ -253,8 +305,12 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       const cur = all.find((el) => el.id === elementId);
       const payload = readWidgetPayload(cur);
       if (!cur || cur.isDeleted || !payload) return;
+      const dc = update(payload);
+      // A new ref (Pick another) moves the element's own link with it, as the CLI does.
+      const link = dc.ref && dc.ref !== payload.ref ? widgetLink(dc.kind, dc.ref) : cur.link;
       const next = newElementWith(cur, {
-        customData: { ...(cur.customData ?? {}), dc: update(payload) },
+        customData: { ...(cur.customData ?? {}), dc },
+        link,
       });
       // ONE call: the new element AND it staying the active embeddable. Excalidraw compares
       // `activeEmbeddable.element` by reference, so without this the second tick needs a
@@ -266,6 +322,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       });
     },
     boardSlug,
+    openBoard: (slug) => onOpenBoardRef.current?.(slug),
   }), [toast, boardSlug]);
 
   // ── the page's handle ─────────────────────────────────────────────────────────────────────
@@ -309,10 +366,14 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       },
       getElements: () => api.getSceneElementsIncludingDeleted(),
       getSceneVersion: () => sceneSignature(api.getSceneElementsIncludingDeleted()),
-      quickScope: () => {
-        const sel = api.getAppState().selectedElementIds;
-        const ids = Object.keys(sel).filter((id) => sel[id]);
-        return quickEditScope(api.getSceneElementsIncludingDeleted() as unknown as readonly ScopeElement[], ids);
+      sendTargets: (chipped) => {
+        const live = api.getAppState().selectedElementIds;
+        const ids = sendIds(chipped, Object.keys(live).filter((id) => live[id]));
+        const els = api.getSceneElementsIncludingDeleted();
+        return {
+          scope: quickEditScope(els as unknown as readonly ScopeElement[], ids),
+          sel: ids.length ? selectionRef(els as unknown as readonly DropElement[], ids) : null,
+        };
       },
       sceneIds: () => new Set(api.getSceneElementsIncludingDeleted().map((e) => e.id)),
       selectIds: (ids) => {
@@ -320,12 +381,26 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
         const selectedElementIds = Object.fromEntries(ids.filter((id) => live.has(id)).map((id) => [id, true as const]));
         api.updateScene({ appState: { selectedElementIds } as Pick<AppState, 'selectedElementIds'>, captureUpdate: CaptureUpdateAction.NEVER });
       },
+      addNote: () => {
+        const st = api.getAppState();
+        const at = { x: -st.scrollX + st.width / 2 / st.zoom.value, y: -st.scrollY + st.height / 2 / st.zoom.value };
+        addWidgetRef.current?.({ v: 1, kind: 'note', title: txRef.current('whiteboard.kind.note', 'Note'), markdown: '' }, at);
+      },
     });
-    // Ordered from where the board will open (the saved view, else the fitted content), not from
-    // the canvas's view: it is still Excalidraw's default until its scene is set up.
+    // The dev server only: the browser checks (scripts/verify) select elements through it.
+    if (import.meta.env.DEV) (window as unknown as { __dcBoardApi?: ExcalidrawImperativeAPI }).__dcBoardApi = api;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The board's pictures, once its Excalidraw is on the page: the exit guard goes on first, so a
+  // small copy is asked for only when nothing can take it off the board (usePicturesLeaveWhole.ts).
+  // Ordered from where the board will open (the saved view, else the fitted content), not from
+  // the canvas's view: it is still Excalidraw's default until its scene is set up.
+  useEffect(() => {
+    if (!readyApi) return undefined;
+    const off = leaveWhole.guard();
     const saved = vault ? readViewport(vault, boardSlug) : null;
     loadPictures(initial.data.elements, openViewCentre(initial.data.elements, saved, window.innerWidth, window.innerHeight));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    return off;
+  }, [readyApi]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => {
     unsubscribers.current.forEach((off) => off());
     unsubscribers.current = [];
@@ -334,6 +409,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
 
   // ── saves: content changes only ───────────────────────────────────────────────────────────
   const handleChange = useCallback((elements: readonly OrderedExcalidrawElement[], appState: AppState) => {
+    leaveWhole.onAppState(elements, appState);
     // Before the version check: selection, scroll and zoom move the control without a content change.
     const nextPicker = sizePickerFor(elements, appState);
     setSizePicker((prev) => (samePicker(prev, nextPicker) ? prev : nextPicker));
@@ -349,6 +425,12 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       }
       // Selecting shapes ends the empty region (Decision 12).
       if (ids.length && regionRef.current) onRegionRef.current?.(null);
+    }
+    const empty = !elements.some((el) => !el.isDeleted);
+    if (empty !== emptyRef.current) { emptyRef.current = empty; onEmptyRef.current?.(empty); }
+    if (marksRef.current.length) {
+      const nextMarks = markBoxesOf(elements.filter((el) => !el.isDeleted), marksRef.current);
+      setMarkBoxes((prev) => (sameMarkBoxes(prev, nextMarks) ? prev : nextMarks));
     }
     if (workBoxRef.current) {
       const next = { scrollX: appState.scrollX, scrollY: appState.scrollY, zoom: appState.zoom.value };
@@ -387,7 +469,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     // save loop drops a change whose signature is the loaded one's, so opening or switching to
     // a board never writes it back. One that the restore repaired still saves.
     onSceneChangeRef.current?.(elements);
-  }, [vault, boardSlug, loadPictures]);
+  }, [vault, boardSlug, loadPictures, leaveWhole.onAppState]);
 
   // ── adding a widget ───────────────────────────────────────────────────────────────────────
   const addWidget = useCallback((payload: WidgetPayload, at: { x: number; y: number }) => {
@@ -397,7 +479,12 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     // A kind with its own default box (the tall agent card) comes in at that box, free-form.
     const own = payload.size ? undefined : DEFAULT_WIDGET_BOXES[payload.kind];
     const size = payload.size ?? (own ? nearestWidgetSize(own[0], own[1]) : DEFAULT_WIDGET_SIZES[payload.kind]);
-    const box = placeNewWidget(at, own ? { width: own[0], height: own[1] } : size);
+    const live = api.getSceneElements().filter((e) => !e.isDeleted);
+    const st = api.getAppState();
+    // The visible board in scene units, clear of the top strip (72 px) and the writing box (150 px).
+    const z = st.zoom.value;
+    const view = { x: -st.scrollX + 16 / z, y: -st.scrollY + 72 / z, width: (st.width - 32) / z, height: (st.height - 72 - 150) / z };
+    const box = freeSpot(placeNewWidget(at, own ? { width: own[0], height: own[1] } : size), live, view);
     // `convertToExcalidrawElements` passes an embeddable skeleton through untouched (it needs a
     // complete element), so `restoreElements` is what fills the schema defaults here.
     const [el] = restoreElements([{
@@ -431,8 +518,158 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     if (apiRef.current) setWidgetColor(apiRef.current, elementId, color);
   }, []);
 
+  // ── the selected card's small bar (whiteboard Tur 2 §R3): lock, comment, copy, delete ──────
+  const [commentAsk, setCommentAsk] = useState<{ n: number; elementId?: string } | null>(null);
+  const lockWidget = useCallback((elementId: string) => {
+    const api = apiRef.current;
+    if (!api) return;
+    api.updateScene({
+      elements: api.getSceneElementsIncludingDeleted().map((el) => (el.id === elementId ? newElementWith(el, { locked: true }) : el)),
+      appState: { selectedElementIds: {} } as Pick<AppState, 'selectedElementIds'>,
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    toast(txRef.current('whiteboard.card.locked', 'Locked. Right-click the card to unlock it.'));
+  }, [toast]);
+  const deleteWidget = useCallback((elementId: string) => {
+    const api = apiRef.current;
+    if (!api) return;
+    api.updateScene({
+      elements: api.getSceneElementsIncludingDeleted().map((el) => (el.id === elementId ? newElementWith(el, { isDeleted: true }) : el)),
+      appState: { selectedElementIds: {} } as Pick<AppState, 'selectedElementIds'>,
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+  }, []);
+  const copyWidget = useCallback((elementId: string) => {
+    const api = apiRef.current;
+    const cur = api?.getSceneElements().find((el) => el.id === elementId);
+    const payload = readWidgetPayload(cur);
+    if (!api || !cur || !payload) return;
+    const id = newElementId();
+    // A checklist's copy gets its own item ids (a tick on one never ticks the other).
+    const dc = payload.items ? { ...payload, items: payload.items.map((it) => ({ ...it, id: newTodoItemId() })) } : { ...payload };
+    const [el] = restoreElements([{
+      ...cur,
+      id,
+      x: cur.x + 24,
+      y: cur.y + 24,
+      locked: false,
+      groupIds: [],
+      boundElements: null,
+      seed: Math.floor(Math.random() * 2 ** 31),
+      versionNonce: Math.floor(Math.random() * 2 ** 31),
+      version: 1,
+      index: null,
+      link: widgetLink(payload.kind, payload.ref ?? id),
+      customData: { ...(cur.customData ?? {}), dc },
+    } as unknown as ExcalidrawElement], null);
+    if (!el) return;
+    api.updateScene({
+      elements: [...api.getSceneElementsIncludingDeleted(), el],
+      appState: { selectedElementIds: { [el.id]: true } } as Pick<AppState, 'selectedElementIds'>,
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+  }, []);
+
   // ── right-click: empty canvas → our palette, an element → Excalidraw's menu (D8) ──────────
-  const { palette, setPalette, openCanvasMenu, openPaletteFromButton } = useCanvasPalette(wrapRef, apiRef);
+  const { palette, setPalette, openCanvasMenu, openPaletteFromButton, pointer, sceneAt } = useCanvasPalette(wrapRef, apiRef);
+
+  // ── a web address pasted on the board: Embed | Link card | Text (rapor d3) ─────────────────
+  const [paste, setPaste] = useState<PasteState | null>(null);
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const wrap = wrapRef.current;
+      const api = apiRef.current;
+      if (!wrap || !api || wrap.getBoundingClientRect().width === 0) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      if (el && el !== document.body && !wrap.contains(el)) return;
+      if (api.getAppState().editingTextElement) return;
+      const data = e.clipboardData;
+      if (!data || data.files.length) return;
+      const url = looksLikeUrl(data.getData('text/plain'));
+      if (!url) return;
+      // Before Excalidraw's own paste (a document listener), which would write the address as text.
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const rect = wrap.getBoundingClientRect();
+      const at = pointer() ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const scene = sceneAt(at.x, at.y);
+      if (!scene) return;
+      setPalette(null);
+      setPaste({ url, left: at.x - rect.left, top: at.y - rect.top, scene });
+    };
+    window.addEventListener('paste', onPaste, true);
+    return () => window.removeEventListener('paste', onPaste, true);
+  }, [pointer, sceneAt, setPalette]);
+  const choosePaste = useCallback((as: PasteAs) => {
+    const p = paste;
+    const api = apiRef.current;
+    setPaste(null);
+    if (!p || !api) return;
+    if (as !== 'text') { addWidgetRef.current?.(linkPayload(p.url, as, window.location.origin), p.scene); return; }
+    // Text: the address as a text element that is also its own link.
+    const els = convertToExcalidrawElements([{ type: 'text', x: p.scene.x, y: p.scene.y, text: p.url, link: p.url } as never]);
+    api.updateScene({
+      elements: [...api.getSceneElementsIncludingDeleted(), ...els],
+      appState: { selectedElementIds: Object.fromEntries(els.map((e) => [e.id, true])) } as Pick<AppState, 'selectedElementIds'>,
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+  }, [paste]);
+  const cancelPaste = useCallback(() => setPaste(null), []);
+
+  // ── a board dragged in from the left list: a Board link card where it lands (rapor §R3) ───
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return undefined;
+    const ours = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes(BOARD_DRAG_TYPE);
+    const onOver = (e: DragEvent) => {
+      if (!ours(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!ours(e)) return;
+      // Before Excalidraw's own drop, which would write the board's name as text.
+      e.preventDefault();
+      e.stopPropagation();
+      const slug = e.dataTransfer?.getData(BOARD_DRAG_TYPE) ?? '';
+      if (!slug || slug === boardSlug || !isValidRefFor('board', slug)) return;
+      const scene = sceneAt(e.clientX, e.clientY);
+      if (scene) addWidgetRef.current?.({ v: 1, kind: 'board', ref: slug }, scene);
+    };
+    wrap.addEventListener('dragover', onOver, true);
+    wrap.addEventListener('drop', onDrop, true);
+    return () => {
+      wrap.removeEventListener('dragover', onOver, true);
+      wrap.removeEventListener('drop', onDrop, true);
+    };
+  }, [boardSlug, sceneAt]);
+  addWidgetRef.current = addWidget;
+  // "+ Add" stands at the end of Excalidraw's own toolbar (its island has no slot for one): a
+  // node of ours appended to the toolbar's content row, found again whenever Excalidraw redraws it.
+  const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
+  // The Comment tool (W3) stands just before "+ Add", in a node of its own.
+  const [commentSlot, setCommentSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return undefined;
+    const slot = document.createElement('span');
+    slot.className = 'wb-toolbar-add';
+    const cslot = document.createElement('span');
+    cslot.className = 'wb-toolbar-comment';
+    const place = () => {
+      const row = wrap.querySelector('.App-toolbar-content') ?? wrap.querySelector('.App-toolbar .Stack_horizontal');
+      if (row && slot.parentElement !== row) { row.appendChild(cslot); row.appendChild(slot); setToolbarSlot(slot); setCommentSlot(cslot); }
+      // Excalidraw's undo/redo and zoom groups read as one capsule (bottom left).
+      const foot = wrap.querySelector('.layer-ui__wrapper__footer-left');
+      if (foot && !foot.hasAttribute('data-testid')) foot.setAttribute('data-testid', 'wb-zoom-capsule');
+    };
+    place();
+    const mo = new MutationObserver(place);
+    mo.observe(wrap, { childList: true, subtree: true });
+    return () => { mo.disconnect(); slot.remove(); cslot.remove(); };
+  }, []);
 
   useCanvasWrapEffects(wrapRef, apiRef);
 
@@ -442,6 +679,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       ownOrigin: window.location.origin,
       openExternal: (url) => { void openExternalUrl(url); },
       openInternal: (kind, id) => {
+        if (kind === 'board') { onOpenBoardRef.current?.(id); return; }
         if (onInternalLinkRef.current) { onInternalLinkRef.current(kind, id); return; }
         if (kind === 'task' || kind === 'knowledge') {
           // Read over the board in the popup; the board itself stays put.
@@ -470,14 +708,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     return <WidgetSlot {...widgetSlotProps(element, active)} />;
   }, []);
 
-  const renderTopRightUI = useCallback(() => (
-    <>
-      <TopRightExtra />
-      <button type="button" className="wb-add-btn" onClick={openPaletteFromButton}>
-        + {txRef.current('whiteboard.add', 'Add')}
-      </button>
-    </>
-  ), [openPaletteFromButton]);
+  const renderTopRightUI = useCallback(() => <TopRightExtra />, []);
 
   return (
     <WhiteboardHostContext.Provider value={host}>
@@ -495,6 +726,16 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           UIOptions={UI_OPTIONS}
         />
         {workBox && view && <WorkOutline box={workBox} view={view} label={tx('whiteboard.field.outline', 'Super is working on this…')} />}
+        {toolbarSlot && createPortal(
+          <button type="button" className="wb-add-btn" data-testid="wb-add" onClick={openPaletteFromButton}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden><path d="M8 3v10M3 8h10" /></svg>
+            {txRef.current('whiteboard.add', 'Add')}
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m4 6 4 4 4-4" /></svg>
+          </button>,
+          toolbarSlot,
+        )}
+        {view && markBoxes.map((m) => <ChipFrame key={m.id} mark={m} view={view} />)}
+        <BoardComments slug={boardSlug} api={readyApi} wrapRef={wrapRef} toolSlot={commentSlot} phone={phone} ask={commentAsk} />
         {view && (quickBox || region) && (
           <RegionOutline
             box={(quickBox ?? region) as Region}
@@ -513,6 +754,10 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
             color={sizePicker.color}
             onPick={(size) => setSize(sizePicker.id, size)}
             onColor={(color) => setColor(sizePicker.id, color)}
+            onLock={() => lockWidget(sizePicker.id)}
+            onComment={() => setCommentAsk((a) => ({ n: (a?.n ?? 0) + 1, elementId: sizePicker.id }))}
+            onCopy={() => copyWidget(sizePicker.id)}
+            onDelete={() => deleteWidget(sizePicker.id)}
           />
         )}
         {palette && (
@@ -525,11 +770,43 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
             // A new agent is an identity, made on its own page (the Agents page's create flow),
             // with this board preset as its home, so it lands as this board's agent in one step.
             onNewAgent={() => { setPalette(null); requestOpenAgents({ create: true, whiteboard: boardSlug }); }}
+            onLibrary={() => apiRef.current?.toggleSidebar({ name: 'default', tab: 'library', force: true })}
+            phone={phone}
+            boardSlug={boardSlug}
+            // Excalidraw's own picture tool (its button opens the file picker).
+            onImage={() => wrapRef.current?.querySelector<HTMLElement>('[data-testid="toolbar-image"]')?.click()}
+            onComment={() => setCommentAsk((a) => ({ n: (a?.n ?? 0) + 1 }))}
+          />
+        )}
+        {paste && (
+          <LinkPaste
+            state={paste}
+            box={{ width: WIDGET_SIZES.l[0] * (apiRef.current?.getAppState().zoom.value ?? 1), height: WIDGET_SIZES.l[1] * (apiRef.current?.getAppState().zoom.value ?? 1) }}
+            onChoose={choosePaste}
+            onCancel={cancelPaste}
           />
         )}
       </div>
       </TopRightContext.Provider>
     </WhiteboardHostContext.Provider>
+  );
+}
+
+/** A chip's element on the canvas: a frame and its number badge in the chip's colour. */
+function ChipFrame({ mark, view }: { mark: MarkBox; view: { scrollX: number; scrollY: number; zoom: number } }) {
+  const pad = 6;
+  const [x, y, w, h] = mark.box;
+  const style = {
+    left: (x + view.scrollX) * view.zoom - pad,
+    top: (y + view.scrollY) * view.zoom - pad,
+    width: w * view.zoom + 2 * pad,
+    height: h * view.zoom + 2 * pad,
+    ['--chip-c' as string]: `var(--ref-slot-${mark.slot})`,
+  };
+  return (
+    <div className="wb-chip-frame" style={style} data-testid="board-chip-frame" data-slot={mark.slot} aria-hidden>
+      <span className="wb-chip-badge">{mark.n}</span>
+    </div>
   );
 }
 

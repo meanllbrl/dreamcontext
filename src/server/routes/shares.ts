@@ -6,6 +6,8 @@
  *    `{id, state}`; the start runs in the background (D9 reserves synchronously).
  *  - `GET /api/shares`: this Mac's desktop app; never the link, token or password, for anyone.
  *  - `POST /api/shares/:id/reveal`: the owner's own page only: `{link, password?}` of an open share.
+ *  - `POST /api/shares/:id/access` `{access}`: the owner's own page only: a board link's level
+ *    (view | comment | edit, wb-paylasim-yetki D1, G1); raising it widens an outward surface.
  *  - `POST /api/shares/:id/close`: this Mac (an agent's or the CLI's call too): closing only
  *    narrows exposure.
  *
@@ -18,7 +20,7 @@ import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { requireLocalDesktop } from './agent-spawn-shared.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import type { Router } from '../router.js';
-import { closeAllShares, closeShare, getShare, listShares, openShare, publicShare, revealShare, ShareError } from '../shares/registry.js';
+import { closeAllShares, closeShare, getShare, listShares, openShare, publicShare, revealShare, setShareAccess, ShareError } from '../shares/registry.js';
 import '../shares/listener.js';
 import { listVaults } from '../../lib/vaults.js';
 import { resolveActivePerson } from '../../lib/people-resolve.js';
@@ -55,7 +57,7 @@ export async function handleShareCreate(req: IncomingMessage, res: ServerRespons
     const { share, existing } = openShare({
       kind: String(b.kind ?? ''), vault, slug: typeof b.slug === 'string' ? b.slug : '',
       password: typeof b.password === 'string' ? b.password : null, ai: b.ai === true,
-      ownerName: ownerFirstName(vault),
+      ownerName: ownerFirstName(vault), access: b.access,
     });
     sendJson(res, existing ? 200 : 201, { ...publicShare(share), existing });
   } catch (e) {
@@ -79,6 +81,19 @@ export async function handleShareReveal(req: IncomingMessage, res: ServerRespons
   sendJson(res, 200, out);
 }
 
+export async function handleShareAccess(req: IncomingMessage, res: ServerResponse, params: Record<string, string>): Promise<void> {
+  noStore(res);
+  if (!ownerOnly(req, res)) { req.resume(); return; }
+  const b = await parseJsonBody(req);
+  if (!b) { sendError(res, 400, 'bad_body', 'A JSON body is required.'); return; }
+  try {
+    sendJson(res, 200, publicShare(setShareAccess(params.id ?? '', b.access)));
+  } catch (e) {
+    if (e instanceof ShareError) { sendError(res, e.status, e.code, e.message); return; }
+    throw e;
+  }
+}
+
 export async function handleShareClose(req: IncomingMessage, res: ServerResponse, params: Record<string, string>): Promise<void> {
   noStore(res);
   if (!requireLocalDesktop(req, res)) { req.resume(); return; }
@@ -100,5 +115,6 @@ export function registerShareRoutes(router: Router): void {
   router.get('/api/shares', handleShareList);
   router.post('/api/shares', handleShareCreate);
   router.post('/api/shares/:id/reveal', handleShareReveal);
+  router.post('/api/shares/:id/access', handleShareAccess);
   router.post('/api/shares/:id/close', handleShareClose);
 }

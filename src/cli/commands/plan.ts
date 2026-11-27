@@ -13,6 +13,7 @@ import {
   changesLines, classResolver, computePlanState, FIXED_SECOND_LENSES, nextSeq, normClass, ownerOf, parseReview, planGateGaps, planSection,
   pragmatistAllowed, renderNextAction, renderStopCard, PLAN_BUDGET_BASE, PLAN_LEDGER_VERSION, PLAN_LENSES, CODE_LENSES, isCodeLedger, loopCommand,
   type FindingLevel, type Ledger, type LedgerEvent, type LedgerRound, type PlanState,
+  ownerRisks,
 } from '../../lib/plan-ledger.js';
 import { lintWaveMap } from '../../lib/plan-lint.js';
 import { PLAN_REVIEW_RULES } from '../../lib/plan-review-rules.js';
@@ -336,6 +337,7 @@ export async function recordIn(store: LoopStore, deps: Pick<PlanDeps, 'now'>, le
       closed: parsed.closed,
       ...(parsed.proposals.length > 0 ? { proposals: parsed.proposals } : {}),
       ...(parsed.downgraded.length > 0 ? { downgraded: parsed.downgraded } : {}),
+      ...(parsed.risks.length > 0 ? { risks: parsed.risks } : {}),
       ...(parsed.errors.length > 0 ? { note: parsed.errors.join('; ') } : {}),
       recordedAt: now,
       seq: nextSeq(ledger),
@@ -352,7 +354,10 @@ export async function recordIn(store: LoopStore, deps: Pick<PlanDeps, 'now'>, le
       ].join('\n');
     }
     const counts = parsed.findings.length > 0 ? `, ${parsed.findings.length} blocking (${parsed.findings.map((f) => `${f.id} ${f.level}`).join(', ')})` : '';
-    return `Recorded ${lens} ${parsed.verdict} for round ${round.n}${counts}.${minors}\n${renderNextAction(ledger, after)}`;
+    // The gate's risk lines ride the record output too: a loop that ends PASS never sends the
+    // lead to `status`, and the owner must still hear each kept capability's risk.
+    const risks = ownerRisks(ledger);
+    return `Recorded ${lens} ${parsed.verdict} for round ${round.n}${counts}.${minors}\n${renderNextAction(ledger, after)}${risks.length > 0 ? `\n${risks.join('\n')}` : ''}`;
   });
 }
 
@@ -389,6 +394,7 @@ export function planStatus(deps: PlanDeps, plan: string): PlanStatusResult {
     ...(s.accepted.length > 0 ? [`Owner-accepted: ${s.accepted.join(', ')}`] : []),
     ...flags.map((f) => `! ${f}`),
     ...(proposals.length > 0 ? ['Pragmatist proposals (for the owner, with your next summary):', ...proposals.map((p) => `- ${p}`)] : []),
+    ...ownerRisks(ledger),
     '',
     renderNextAction(ledger, s),
   ];

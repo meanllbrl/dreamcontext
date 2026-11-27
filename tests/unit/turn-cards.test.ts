@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bringPatch, cardName, cardsOfCall, isProjectFileCard, reopenBody, jsonObjectsIn, sameTurnCards, turnCardsByAnswer, turnTiles,
+  bringPatch, cardName, cardsOfCall, isPresentationTile, isProjectFileCard, presentRowCards, reopenBody, jsonObjectsIn, sameTurnCards, turnCardsByAnswer, turnTiles,
   type StageNow, type TurnItem,
 } from '../../dashboard/src/lib/turnCards.js';
 
@@ -178,6 +178,28 @@ describe('turnTiles: the turn against the stage as it is now', () => {
     expect(tiles.map((t) => t.kind)).toEqual(['reopen', 'reopen', 'card']);
     expect(tiles[0]).toMatchObject({ kind: 'reopen', cards: [{ id: 'web-a1', kind: 'web', ref: 'reports/plan.html', title: 'Routing plan' }] });
     expect(tiles[1]).toMatchObject({ kind: 'reopen', cards: [{ id: 'image-b1', ref: 'shots/one.png' }] });
+  });
+
+  it('two pictures on their own are ONE presentation row; a group, a page or a closed card are not', () => {
+    const pics = stage({ groups: [], containers: stage().containers.filter((k) => k.kind === 'image') });
+    // The page's tile left out: a turn of two pictures only.
+    const two = turnTiles(turn, pics).filter((t) => t.kind === 'card');
+    expect(presentRowCards(two)?.map((c) => c.id)).toEqual(['image-b1', 'image-b2']);
+    expect(presentRowCards(turnTiles(turn, stage()))).toBeNull();
+    expect(presentRowCards(turnTiles(turn, stage({ groups: [] })))).toBeNull();
+    expect(presentRowCards(two.slice(0, 1))).toBeNull();
+    const closed = turnTiles(turn, stage({ groups: [], containers: [stage().containers[1]] })).filter((t) => t.kind !== 'card' || t.card.kind === 'image');
+    expect(presentRowCards(closed)).toBeNull();
+  });
+
+  it('a presented group of pictures, open or closed, is a presentation tile (the phone presents it, never one picture)', () => {
+    const open = turnTiles(turn, stage());
+    expect(open.map(isPresentationTile)).toEqual([false, true]);
+    const closed = turnTiles(turn, stage({ containers: [], groups: [] }));
+    expect(closed.map(isPresentationTile)).toEqual([false, true]);
+    // One picture left of the group is not a presentation.
+    const one = turnTiles(turn, stage({ containers: [stage().containers[2]], groups: [] }));
+    expect(one.filter(isPresentationTile)).toHaveLength(0);
   });
 
   it('a closed group comes back as ONE reopen tile holding all its cards', () => {

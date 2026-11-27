@@ -10,7 +10,9 @@ import { listConnections } from './connections.js';
 import { currentVaultTarget } from './federation-recall.js';
 import { resolveVaultContextRoot, VaultError } from './vaults.js';
 import {
+  bodyOverCap,
   composeMessage,
+  MAX_BODY_CHARS,
   updateMessage,
   writeMessage,
   type ComposeInput,
@@ -390,6 +392,12 @@ export async function sendToPeer(
   opts: SendOptions = {},
 ): Promise<SendResult> {
   const selfName = selfVaultName(contextRoot, opts.home);
+  // Refused whole, before anything is written: a peer that reads the head of a message and
+  // answers it is the silent loss this line exists to prevent.
+  const over = bodyOverCap(input.body);
+  if (over) {
+    throw new VaultError(`The message is ${over} characters; at most ${MAX_BODY_CHARS} reach "${peer.name}". Nothing was sent: shorten it, or put the long part in a file and name its path.`);
+  }
   const msg = composeMessage({
     ...input,
     from: selfName,
@@ -432,12 +440,18 @@ export async function sendToPeer(
 
   // 4. The peer answered: record it on both ends, on the same thread. A reply is
   //    always `note` kind — it asks nothing of the recipient — and lands in our
-  //    mailbox as `pending`, because it IS new mail for us.
+  //    mailbox as `pending`, because it IS new mail for us. A reply over the body
+  //    ceiling is stored with its head and an OPEN note naming where the rest is,
+  //    never cut without a word (the peer already answered; refusing it loses it all).
+  const replyOver = bodyOverCap(run.reply);
+  const replyBody = replyOver
+    ? `${run.reply.slice(0, MAX_BODY_CHARS - 300)} [dreamcontext: this reply was ${replyOver} characters and is cut here; the whole answer is in ${peer.name}'s session ${run.sessionId ?? '(unknown)'}]`
+    : run.reply;
   const reply = composeMessage({
     from: peer.name,
     to: selfName,
     kind: 'note',
-    body: run.reply,
+    body: replyBody,
     thread: msg.thread,
     replyTo: msg.id,
     delivery: 'deferred',

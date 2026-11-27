@@ -21,15 +21,39 @@ import WebSocket from 'ws';
  * that most recently appeared or navigated, which is what an agent opening or using a tab does.
  *
  * ── What it refuses ──────────────────────────────────────────────────────────────────────
- * The port was free when it was picked, not necessarily when Chrome came up. Whatever answers
- * there must look like Chrome's DevTools endpoint on that same loopback port, or the mirror
- * stays dark (`unrecognized-shape-returns-null`).
+ * The port was free when it was picked, not necessarily when Chrome came up, and a browser that
+ * closed after its idle time leaves the port to whoever binds it next. Whatever answers there
+ * must look like Chrome's DevTools endpoint on that same loopback port, AND, on every attach (the
+ * first and each one after a close), `SystemInfo.getInfo` must return a command line carrying this
+ * spawn's own `--dc-spawn=<marker>` (plan uye-kendi-tarayicisi G3 d, measured T17: the launch line
+ * is readable there). Anything else and the mirror stays dark, so another identity's browser,
+ * logged in somewhere, is never shown in this chat. It stays a watch-only client.
  */
+
+/** Where a mirror's frames come from: a chat's own Playwright browser, or the Super panel's (C4). */
+export type MirrorSource = 'chat' | 'panel';
+
+/** Chrome's screencast metadata, for mapping a click on the picture back to page CSS pixels. */
+export interface FrameMetadata { deviceWidth: number; deviceHeight: number; offsetTop: number; pageScaleFactor: number }
 
 /** What the pane receives. `data` is a base64 JPEG. */
 export type BrowserMetaFrame =
-  | { subtype: 'browser_frame'; data: string; width: number; height: number; url: string; title: string; at: number }
-  | { subtype: 'browser_state'; state: 'closed' };
+  | { subtype: 'browser_frame'; data: string; width: number; height: number; url: string; title: string; at: number; source?: MirrorSource; metadata?: FrameMetadata }
+  | { subtype: 'browser_state'; state: 'closed'; source?: MirrorSource };
+
+/**
+ * The only CDP methods `command` sends (G6): input, navigation, the viewport, the screencast and
+ * the download behaviour. Discovery (`Target.*`, `SystemInfo.getInfo`) stays internal.
+ */
+export const MIRROR_COMMANDS: ReadonlySet<string> = new Set([
+  'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText',
+  'Page.navigate', 'Page.reload', 'Page.navigateToHistoryEntry', 'Page.getNavigationHistory',
+  'Emulation.setDeviceMetricsOverride',
+  'Page.startScreencast', 'Page.stopScreencast', 'Page.screencastFrameAck',
+  'Browser.setDownloadBehavior',
+]);
+/** Browser-level methods: sent without a page session. */
+const BROWSER_LEVEL: ReadonlySet<string> = new Set(['Browser.setDownloadBehavior']);
 
 export interface BrowserMirror {
   /** Every parsed stdout object goes through here. Cheap for the frames that are not ours. */
@@ -37,12 +61,26 @@ export interface BrowserMirror {
   /** The latest frame again, for a socket that just adopted this session. */
   replay: () => void;
   dispose: () => void;
+  /** Attach now, without waiting for a tool call (the panel browser, C4). True once watching. */
+  attachNow: () => Promise<boolean>;
+  /** One allowlisted CDP call on the shown page (browser-level ones without a session); null when refused or unanswered. */
+  command: (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
+  /** While the owner drives, frames go out every 66 ms instead of 160. */
+  setFast: (on: boolean) => void;
+  /** Paused: no screencast runs (nobody watches); resumed: it starts again on the shown page. */
+  setPaused: (on: boolean) => void;
+  /** The shown page's address and title, or null. */
+  shownPage: () => { url: string; title: string } | null;
 }
 
 export interface BrowserMirrorOptions {
+  /** Stamped on every frame and state (C4). */
+  source?: MirrorSource;
   port: number;
   /** The MCP server's name, so `mcp__<server>__` identifies its tool calls. */
   server: string;
+  /** This spawn's `--dc-spawn` value (browser-override.ts). A browser without it stays dark. */
+  marker: string;
   send: (frame: BrowserMetaFrame) => void;
   /** Injected for tests. */
   fetchJson?: (url: string) => Promise<unknown>;
@@ -60,8 +98,11 @@ export interface CdpSocket {
 /** Chrome is launched by the first browser call; give it this long to answer. */
 const ATTACH_WINDOW_MS = 30_000;
 const POLL_MS = 400;
+/** How long the marker check waits for `SystemInfo.getInfo` before it leaves the browser dark (G3 d). */
+const INFO_TIMEOUT_MS = 5000;
 /** At most this often to the pane (~6 fps). Frames in between are replaced, never queued. */
 const MIN_FRAME_GAP_MS = 160;
+const FAST_FRAME_GAP_MS = 66;
 /** How often the shown page's title and address are asked for while it paints. */
 const INFO_GAP_MS = 600;
 /** A shown page that navigated and painted nothing for this long gets its screencast restarted. */
@@ -89,6 +130,12 @@ export function devtoolsUrlFrom(body: unknown, port: number): string | null {
   if (typeof url !== 'string') return null;
   const ok = new RegExp(`^ws://(127\\.0\\.0\\.1|localhost):${port}/devtools/browser/[A-Za-z0-9-]+$`).test(url);
   return ok ? url : null;
+}
+
+/** True when a Chrome command line carries exactly this spawn's marker switch. */
+export function carriesMarker(commandLine: unknown, marker: string): boolean {
+  if (typeof commandLine !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(marker)) return false;
+  return commandLine.split(/\s+/).some((part) => part === `--dc-spawn=${marker}` || part === `"--dc-spawn=${marker}"`);
 }
 
 async function defaultFetchJson(url: string): Promise<unknown> {
@@ -138,6 +185,9 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   let infoVersion = 0;
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   let lastFrameAt = 0;
+  let frameGap = MIN_FRAME_GAP_MS;
+  let paused = false;
+  const source = opts.source;
 
   const call = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown> | null> => {
     if (!socket) return Promise.resolve(null);
@@ -159,7 +209,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   const queueFrame = (): void => {
     unsent = true;
     if (flushTimer) return;
-    const wait = Math.max(0, MIN_FRAME_GAP_MS - (now() - lastSentAt));
+    const wait = Math.max(0, frameGap - (now() - lastSentAt));
     if (wait === 0) flush();
     else flushTimer = setTimeout(flush, wait);
   };
@@ -175,7 +225,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     // A newer page may have taken the slot while we waited for the attach.
     if (order[order.length - 1] !== targetId) return;
     shown = { targetId, sessionId };
-    await call('Page.startScreencast', { ...SCREENCAST }, sessionId);
+    if (!paused) await call('Page.startScreencast', { ...SCREENCAST }, sessionId);
   };
 
   /** A page's address or title changed: the shown frame is re-sent under its new name, since a
@@ -258,7 +308,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
     latest = null;
     unsent = false;
-    if (announce && had && !disposed) opts.send({ subtype: 'browser_state', state: 'closed' });
+    if (announce && had && !disposed) opts.send({ subtype: 'browser_state', state: 'closed', ...(source ? { source } : {}) });
   };
 
   const onMessage = (raw: unknown): void => {
@@ -302,8 +352,9 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
         if (typeof params.sessionId === 'number') void call('Page.screencastFrameAck', { sessionId: params.sessionId }, sessionId);
         if (!shown || shown.sessionId !== sessionId || typeof params.data !== 'string') return;
         lastFrameAt = now();
-        const meta = (params.metadata ?? {}) as { deviceWidth?: unknown; deviceHeight?: unknown };
+        const meta = (params.metadata ?? {}) as { deviceWidth?: unknown; deviceHeight?: unknown; offsetTop?: unknown; pageScaleFactor?: unknown };
         const page = pages.get(shown.targetId);
+        const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
         latest = {
           subtype: 'browser_frame',
           data: params.data,
@@ -312,6 +363,8 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
           url: page?.url ?? '',
           title: page?.title ?? '',
           at: now(),
+          ...(source ? { source } : {}),
+          metadata: { deviceWidth: num(meta.deviceWidth, 0), deviceHeight: num(meta.deviceHeight, 0), offsetTop: num(meta.offsetTop, 0), pageScaleFactor: num(meta.pageScaleFactor, 1) },
         };
         queueFrame();
         scheduleInfoRefresh();
@@ -344,6 +397,23 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       sock.on('message', onMessage);
       sock.on('close', () => { if (socket === sock) reset(true); });
       sock.on('error', () => { if (socket === sock) { sock.close(); reset(true); } });
+      // Is this OUR browser? Asked before anything is watched, on every attach (G3 d).
+      // A Chrome that never answers stays dark and frees the attach, so the next call retries.
+      let infoTimeout: ReturnType<typeof setTimeout> | undefined;
+      const info = await Promise.race([
+        call('SystemInfo.getInfo'),
+        new Promise<null>((r) => { infoTimeout = setTimeout(() => r(null), INFO_TIMEOUT_MS); infoTimeout.unref?.(); }),
+      ]);
+      clearTimeout(infoTimeout);
+      if (socket !== sock) return;
+      if (!carriesMarker(info?.commandLine, opts.marker)) {
+        // Dark, silently: never a frame, never a "closed" (nothing was shown).
+        socket = null;
+        for (const resolve of pending.values()) resolve(null);
+        pending.clear();
+        sock.close();
+        return;
+      }
       await call('Target.setDiscoverTargets', { discover: true });
     } finally {
       attaching = false;
@@ -364,6 +434,29 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       const sock = socket;
       reset(false);
       sock?.close();
+    },
+    attachNow: async () => {
+      if (disposed) return false;
+      if (!socket) await attach();
+      return socket !== null;
+    },
+    command: async (method, params = {}) => {
+      if (!socket || !MIRROR_COMMANDS.has(method)) return null;
+      if (BROWSER_LEVEL.has(method)) return call(method, params);
+      if (!shown) return null;
+      return call(method, params, shown.sessionId);
+    },
+    setFast: (on) => { frameGap = on ? FAST_FRAME_GAP_MS : MIN_FRAME_GAP_MS; },
+    setPaused: (on) => {
+      if (paused === on) return;
+      paused = on;
+      if (!shown || !socket) return;
+      const { sessionId } = shown;
+      void call(on ? 'Page.stopScreencast' : 'Page.startScreencast', on ? {} : { ...SCREENCAST }, sessionId);
+    },
+    shownPage: () => {
+      const p = shown ? pages.get(shown.targetId) : undefined;
+      return p ? { url: p.url, title: p.title } : null;
     },
   };
 }

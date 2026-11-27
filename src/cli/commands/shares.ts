@@ -14,7 +14,12 @@ import { serverHint } from './handsfree-mac.js';
 export interface ShareRow {
   id: string; kind: 'app' | 'board'; vault: string; slug: string; name: string;
   state: string; stage: string | null; error?: string; people: number; password: boolean; ai: boolean; openedAt: string;
+  access?: 'view' | 'comment' | 'edit'; guests?: string[];
 }
+
+const ACCESS: Record<string, string> = { view: 'view only', comment: 'comment', edit: 'edit' };
+/** A guest name as plain, labelled text (a guest typing the owner's name cannot pass as the owner). */
+const guestLabel = (n: string): string => `${[...n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')].slice(0, 40).join('')} (misafir / guest)`;
 
 export class SharesCliError extends Error {
   constructor(readonly code: string, message: string) { super(message); }
@@ -53,7 +58,9 @@ export function formatShareRow(s: ShareRow): string {
   const what = `${s.kind === 'app' ? 'app' : 'board'} ${s.name} (${s.vault}/${s.slug})`;
   const state = s.state === 'starting' && s.stage ? `starting: ${s.stage}` : (STATE[s.state] ?? s.state);
   const extra = [
+    s.kind === 'board' && s.access ? ACCESS[s.access] ?? s.access : null,
     s.state === 'open' ? `${s.people} connected` : null,
+    s.state === 'open' && s.guests?.length ? s.guests.map(guestLabel).join(', ') : null,
     s.password ? 'password' : 'no password',
     s.ai ? 'AI on' : null,
     s.error ? `error: ${s.error}` : null,
@@ -68,7 +75,7 @@ export function registerSharesCommand(program: Command): void {
 
   shares
     .command('list')
-    .description('List live links: what is shared, state, people connected, password yes/no (never the link)')
+    .description('List live links: what is shared, the guests\' level, state, people connected (named guests labelled), password yes/no (never the link)')
     .option('--json', 'JSON output')
     .action(async (opts: { json?: boolean }) => {
       try {

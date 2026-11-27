@@ -64,8 +64,7 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'pages/CouncilPage.css::.council-hall-status--synth .council-hall-status-dot': 'dot',
   'pages/CouncilPage.css::.council-status--synth .council-status-dot': 'dot',
   'components/lab/funnel/FunnelBars.css::.funnel-bars-fill': 'bar',
-  'components/whiteboard/BoardSuperField.css::.bsf-mark-dot': 'status dot',
-  'components/whiteboard/BoardSuperField.css::.bsf-working-dots i': 'dot',
+  'components/whiteboard/BoardComments.css::.wbc-switch input:checked': 'switch track',
   'components/whiteboard/BoardSuperField.css::.wb-work-outline': 'a 6% tint behind the outlined area, no text',
   'components/lab/funnel/FunnelCompareView.css::.funnel-cmp-barfill': 'bar',
   'components/lab/funnel/FunnelLane.css::.funnel-node-volume-fill': 'bar',
@@ -123,6 +122,8 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/tasks/TaskDetailPanel.css::.dmedia-progress > span': 'upload progress bar',
   'pages/onboarding/Onboarding.css::.ob-step--current .ob-step-dot': 'step dot',
   'pages/onboarding/ReadinessChecklist.css::.ob-rail-fill': 'progress bar (2px rail)',
+  'components/sleepy/super/PresentTabs.css::.super-page-tab-dot--new': 'status dot',
+  'pages/knowledge/KnowledgeEditor.css::.kne-host .cm-kdrop': 'drop line (2px)',
 };
 
 /** Inline style objects that are non-text fills, matched by file and a distinctive snippet. */

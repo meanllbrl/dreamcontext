@@ -17,7 +17,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Share } from './registry.js';
+import type { GuestSession, Share } from './registry.js';
 import { shareDeps } from './registry.js';
 
 export const SESSION_COOKIE = '__Host-dcs';
@@ -26,6 +26,10 @@ export const TICKET_TTL_MS = 5 * 60_000;
 export const SESSION_CAP = 200;
 export const TICKET_CAP = 200;
 export const LOGIN_PER_MINUTE = 5;
+/** New sessions (and door tickets) one address may mint per minute at `/k/` (G2). */
+export const MINT_PER_IP_MINUTE = 30;
+/** New sessions a whole share mints per minute, whatever the addresses. */
+export const MINT_PER_SHARE_MINUTE = 60;
 const LOGIN_BODY_MAX = 4096;
 
 export const DOOR_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'";
@@ -44,27 +48,41 @@ export function cookieOf(req: IncomingMessage, name: string): string | null {
   return null;
 }
 
-/** True (and the session touched) when the request carries a live guest session of `share`. */
-export function hasSession(share: Share, req: IncomingMessage, now: number = shareDeps().now()): boolean {
-  if (share.state !== 'open') return false;
+/**
+ * The live guest session a request carries (touched: `seen` = now, moved to the LRU end), or null.
+ * `key` is the server's own map key, never the cookie string the request sent.
+ */
+export function sessionOf(share: Share, req: IncomingMessage, now: number = shareDeps().now()): { key: string; session: GuestSession } | null {
+  if (share.state !== 'open') return null;
   const v = cookieOf(req, SESSION_COOKIE);
-  if (!v || !/^[A-Za-z0-9_-]{43}$/.test(v)) return false;
-  for (const s of share.sessions.keys()) {
+  if (!v || !/^[A-Za-z0-9_-]{43}$/.test(v)) return null;
+  for (const [s, rec] of share.sessions) {
     if (eqStr(v, s)) {
       // LRU: the touched session moves to the end.
       share.sessions.delete(s);
-      share.sessions.set(s, now);
-      return true;
+      rec.seen = now;
+      share.sessions.set(s, rec);
+      return { key: s, session: rec };
     }
   }
-  return false;
+  return null;
+}
+
+/** True (and the session touched) when the request carries a live guest session of `share`. */
+export function hasSession(share: Share, req: IncomingMessage, now: number = shareDeps().now()): boolean {
+  return sessionOf(share, req, now) !== null;
 }
 
 function mintSession(share: Share, now: number): string {
   const v = randomBytes(32).toString('base64url');
-  share.sessions.set(v, now);
-  // Over the cap the least recently used (idle first) goes: link-preview bots cannot grow memory.
-  while (share.sessions.size > SESSION_CAP) share.sessions.delete(share.sessions.keys().next().value as string);
+  share.sessions.set(v, { seen: now, name: null });
+  // Over the cap the least recently used goes, an unnamed one first: link-preview bots cannot
+  // grow memory, and many fresh visits cannot push out a guest who is drawing.
+  while (share.sessions.size > SESSION_CAP) {
+    let drop: string | null = null;
+    for (const [k, rec] of share.sessions) if (rec.name === null) { drop = k; break; }
+    share.sessions.delete(drop ?? (share.sessions.keys().next().value as string));
+  }
   return v;
 }
 
@@ -117,11 +135,17 @@ export class LoginLimiter {
   }
 }
 
-interface ShareLimiters { perIp: LoginLimiter; perShare: LoginLimiter }
+interface ShareLimiters { perIp: LoginLimiter; perShare: LoginLimiter; mintIp: LoginLimiter; mintShare: LoginLimiter }
 const limiters = new WeakMap<Share, ShareLimiters>();
 function limitersOf(share: Share): ShareLimiters {
   let l = limiters.get(share);
-  if (!l) { l = { perIp: new LoginLimiter(), perShare: new LoginLimiter(SHARE_LOGIN_PER_MINUTE) }; limiters.set(share, l); }
+  if (!l) {
+    l = {
+      perIp: new LoginLimiter(), perShare: new LoginLimiter(SHARE_LOGIN_PER_MINUTE),
+      mintIp: new LoginLimiter(MINT_PER_IP_MINUTE), mintShare: new LoginLimiter(MINT_PER_SHARE_MINUTE),
+    };
+    limiters.set(share, l);
+  }
   return l;
 }
 
@@ -222,6 +246,18 @@ export function sendUnavailable(req: IncomingMessage, res: ServerResponse, statu
   res.end(body);
 }
 
+const BUSY_TITLE = 'Çok fazla deneme';
+const BUSY_BODY = `<h1>${BUSY_TITLE}</h1><p class="sub">Bu linke kısa sürede çok fazla açılış geldi. Bir dakika sonra yeniden dene.</p>`
+  + '<p class="en" lang="en">Too many visits to this link in a short time. Try again in a minute.</p>';
+
+/** 429 for a `/k/` visit past the mint limits (G2). */
+function sendBusy(req: IncomingMessage, res: ServerResponse): void {
+  if (res.headersSent) { res.destroy(); return; }
+  const html = page(BUSY_TITLE, BUSY_BODY);
+  res.writeHead(429, doorHeaders({ 'Content-Length': String(Buffer.byteLength(html)), 'Retry-After': '60' }));
+  res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : html);
+}
+
 function passwordPage(share: Share, error: string | null): string {
   // Active voice takes the object case ("Mehmet bu app'i paylaştı"), the passive the subject
   // case ("Bu app paylaşıldı").
@@ -282,6 +318,18 @@ export async function handleDoor(share: Share, req: IncomingMessage, res: Server
     if (method !== 'GET' && method !== 'HEAD') { sendUnavailable(req, res); return true; }
     const candidate = path.slice(3);
     if (share.state !== 'open' || !eqStr(candidate, share.token)) { sendUnavailable(req, res); return true; }
+    // Every visit that mints (a session or a door ticket) needs Cloudflare's client address and a
+    // slot of the per-address and per-share mint limits: no session minted, none evicted, past them.
+    const ip = clientIp(req);
+    if (!ip) { sendUnavailable(req, res); return true; }
+    const { mintIp, mintShare } = limitersOf(share);
+    const ipKey = limiterKey(ip);
+    const ipSlot = mintIp.admit(ipKey, now);
+    if (ipSlot === null || mintShare.admit('*', now) === null) {
+      if (ipSlot !== null) mintIp.refund(ipKey, ipSlot);
+      sendBusy(req, res);
+      return true;
+    }
     if (share.passwordDigest) {
       const ticket = mintTicket(share, now);
       sendPasswordPage(res, share, 200, null, `${TICKET_COOKIE}=${ticket}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${TICKET_TTL_MS / 1000}`);

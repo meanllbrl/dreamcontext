@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiClient } from '../../api/client';
 import { useApi } from '../../context/VaultContext';
 import { Sheet, useShareT } from '../apps/Sheet';
 import { Toggle } from '../settings/SettingRow';
 import { copyPreservingUnicode } from '../../lib/clipboard';
-import { closeLiveShare, openLiveShare, revealLiveShare, useLiveShares, useRefreshShares, type ShareKind } from '../../lib/sharesApi';
-import { errorKey, passwordOk, sheetPhase, shareFor, stageStep, suggestPassword, PASSWORD_MIN } from './shareSheetModel';
+import {
+  closeLiveShare, fetchGuestChanges, guestChangesKey, openLiveShare, revealLiveShare, setShareAccess, undoGuestRound, useLiveShares, useRefreshShares,
+  type ShareAccess, type ShareKind,
+} from '../../lib/sharesApi';
+import {
+  clock, connectedNames, errorKey, levelOf, openRound, passwordOk, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
+} from './shareSheetModel';
 import './ShareSheet.css';
 
 /**
@@ -28,7 +33,7 @@ export interface ShareSheetProps {
   /** app: stopped by the owner (no link until it runs again). */
   stopped?: boolean;
   /** A link being opened again (the pill's Yeniden aç): its AI and password choices seed the form. */
-  prior?: { ai: boolean; password: boolean };
+  prior?: { ai: boolean; password: boolean; access?: ShareAccess };
 }
 
 interface AppFacts { agent: string | null; settingsLine: string | null; stopped: boolean; loading: boolean }
@@ -79,6 +84,14 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
   const [aiPick, setAi] = useState<boolean | null>(null);
   const ai = aiPick ?? !!(prior?.ai ?? (share?.state === 'broken' ? share.ai : false));
   const [pwOn, setPwOn] = useState(!!prior?.password);
+  // board: what guests may do. Starts at View (or the link being opened again); the open link's
+  // level is the server's, and a change there applies at once to everyone connected (D6).
+  const [levelPick, setLevel] = useState<ShareAccess | null>(null);
+  const level: ShareAccess = levelPick ?? levelOf(prior ?? (share?.state === 'broken' ? share : null));
+  const [levelBusy, setLevelBusy] = useState<ShareAccess | null>(null);
+  const vapi = useMemo(() => new ApiClient(vault), [vault]);
+  const qc = useQueryClient();
+  const isBoard = kind === 'board';
   const [pw, setPw] = useState(() => suggestPassword());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -103,9 +116,39 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     if (pwOn && !passwordOk(pw)) { setErr(t('liveShare.password.short', { n: String(PASSWORD_MIN) })); return; }
     setBusy(true); setErr(null);
     try {
-      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && ai });
+      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && ai, ...(isBoard ? { access: level } : {}) });
       refresh();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  /** The open link's level, changed on the spot; the chosen one shows while the server takes it. */
+  const changeLevel = async (next: ShareAccess) => {
+    if (!share || levelBusy || next === levelOf(share)) return;
+    setLevelBusy(next); setErr(null);
+    try { await setShareAccess(api, share.id, next); refresh(); } catch (e) { setErr((e as Error).message); } finally { setLevelBusy(null); }
+  };
+
+  // board, open: the round guests are making now, and its "Undo all" (D5).
+  const rounds = useQuery({
+    queryKey: guestChangesKey(vault, slug),
+    queryFn: () => fetchGuestChanges(vapi, slug),
+    enabled: isBoard && phase === 'open',
+    refetchInterval: 4_000,
+    staleTime: 1_000,
+  });
+  const round = isBoard && share ? openRound(rounds.data, share.id) : null;
+  const [undoNote, setUndoNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const undoAll = async () => {
+    if (!round || busy) return;
+    setBusy(true); setErr(null); setUndoNote(null);
+    try {
+      const r = await undoGuestRound(vapi, slug, round.share, round.round);
+      setUndoNote({ text: r.skipped.length
+        ? t('liveShare.changes.skipped', { n: String(r.undone), m: String(r.skipped.length), names: r.skippedLabels.join(', ') })
+        : t('liveShare.changes.done', { n: String(r.undone) }) });
+    } catch (e) { setUndoNote({ text: (e as Error).message, bad: true }); } finally {
+      setBusy(false);
+      void qc.invalidateQueries({ queryKey: guestChangesKey(vault, slug) });
+    }
   };
   const close = async (then?: () => void) => {
     if (!share || busy) return;
@@ -121,7 +164,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     try {
       await closeLiveShare(api, share.id);
       if (hadPassword && !pwOn) { setPwOn(true); refresh(); return; }
-      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && ai });
+      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && ai, ...(isBoard ? { access: level } : {}) });
       refresh();
     } catch (e) { setErr((e as Error).message); refresh(); } finally { setBusy(false); }
   };
@@ -142,6 +185,13 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     body = (
       <>
         <p className="live-share__sub">{t(kind === 'app' ? 'liveShare.sub.app' : 'liveShare.sub.board')}</p>
+        {isBoard && (
+          <>
+            <LevelPicker value={level} onChange={(l) => { setLevel(l); setErr(null); }} />
+            <p className="live-share__hint live-share__hint--level">{t(`liveShare.level.hint.${level}`)}</p>
+            {level === 'edit' && <p className="live-share__note" role="note">{t('liveShare.level.editNote')}</p>}
+          </>
+        )}
         {kind === 'app' && (
           <>
             <div className="live-share__lbl">{t('liveShare.can')}</div>
@@ -152,11 +202,15 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
             </ul>
           </>
         )}
-        <div className="live-share__lbl">{t('liveShare.never')}</div>
-        <ul className="live-share__list live-share__list--no">
-          <li>{t('liveShare.never.brain')}</li>
-          <li>{t('liveShare.never.files')}</li>
-        </ul>
+        {kind === 'app' && (
+          <>
+            <div className="live-share__lbl">{t('liveShare.never')}</div>
+            <ul className="live-share__list live-share__list--no">
+              <li>{t('liveShare.never.brain')}</li>
+              <li>{t('liveShare.never.files')}</li>
+            </ul>
+          </>
+        )}
         {kind === 'app' && agent && (
           <div className="live-share__switch">
             <span>
@@ -185,10 +239,16 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
         {errLine}
       </>
     );
-    foot = (
+    const openBtn = <button type="button" className="app-card__launch" disabled={busy || !!stopped || facts.loading} onClick={() => void start()}>{t('liveShare.open')}</button>;
+    foot = isBoard ? (
+      <>
+        <span className="live-share__hint live-share__foot-note">{t('liveShare.awake')}</span>
+        {openBtn}
+      </>
+    ) : (
       <>
         <button type="button" className="app-card__stop" onClick={onClose}>{t('liveShare.cancel')}</button>
-        <button type="button" className="app-card__launch" disabled={busy || !!stopped || facts.loading} onClick={() => void start()}>{t('liveShare.open')}</button>
+        {openBtn}
       </>
     );
   } else if (phase === 'starting') {
@@ -223,13 +283,29 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
             </div>
           </>
         )}
-        <p className="live-share__hint">{t('liveShare.lid')}</p>
+        {isBoard ? (
+          <>
+            <LevelPicker value={levelBusy ?? levelOf(share)} onChange={(l) => void changeLevel(l)} busy={levelBusy !== null} />
+            <p className="live-share__hint live-share__hint--level">{t('liveShare.level.live')}</p>
+            {round && (
+              <div className="live-share__changes" data-testid="live-share-changes">
+                <span className="live-share__changes-t">
+                  <b>{t(round.count === 1 ? 'liveShare.changes.title.one' : 'liveShare.changes.title.other', { n: String(round.count) })}</b>
+                  <span>{t('liveShare.changes.since', { time: clock(round.at) })}</span>
+                </span>
+                <button type="button" className="app-card__stop" disabled={busy} onClick={() => void undoAll()}>{t('liveShare.changes.undo')}</button>
+              </div>
+            )}
+            {undoNote && <p className={undoNote.bad ? 'live-share__err' : 'live-share__hint'} role="status">{undoNote.text}</p>}
+          </>
+        ) : <p className="live-share__hint">{t('liveShare.lid')}</p>}
         {errLine}
       </>
     );
+    const names = connectedNames(share!, (n) => t('liveShare.guestLabel', { name: n }));
     foot = (
       <>
-        <span className="live-share__live"><span className="live-share__dot" aria-hidden="true" />{share!.people === 0 ? t('liveShare.people.none') : t('liveShare.people.now', { n: String(share!.people) })}</span>
+        <span className="live-share__live"><span className="live-share__dot" aria-hidden="true" />{share!.people === 0 ? t('liveShare.people.none') : names ? t('liveShare.people.nowNames', { n: String(share!.people), names }) : t('liveShare.people.now', { n: String(share!.people) })}</span>
         <span className="live-share__grow" />
         <button type="button" className="app-card__stop" disabled={busy} onClick={() => void close()}>{t('liveShare.closeLink')}</button>
       </>
@@ -256,8 +332,34 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
   );
 }
 
+const LEVEL_ICON: Record<ShareAccess, ReactNode> = {
+  view: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
+  comment: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />,
+  edit: <><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></>,
+};
+
+/** "Guests can: View | Comment | Edit" (frames s1, s2): native radios, so arrows and the screen reader work. */
+function LevelPicker({ value, onChange, busy = false }: { value: ShareAccess; onChange: (l: ShareAccess) => void; busy?: boolean }) {
+  const t = useShareT();
+  const name = useId();
+  return (
+    <fieldset className="live-seg" aria-busy={busy || undefined} data-testid="live-share-level">
+      <legend className="live-share__lbl">{t('liveShare.guestsCan')}</legend>
+      <div className="live-seg__row">
+        {shownLevels().map((l) => (
+          <label key={l} className="live-seg__opt" data-on={l === value ? 'true' : undefined}>
+            <input type="radio" name={name} value={l} checked={l === value} disabled={busy} onChange={() => onChange(l)} />
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{LEVEL_ICON[l]}</svg>
+            <span>{t(`liveShare.level.${l}`)}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 /** "Canlı link" beside an app's Open/Stop/Share or on a board's top row; "● Canlı link açık" while one is live. */
-export function LiveShareButton(props: Omit<ShareSheetProps, 'onClose'> & { className?: string }) {
+export function LiveShareButton(props: Omit<ShareSheetProps, 'onClose'> & { className?: string; label?: string }) {
   const t = useShareT();
   const rows = useLiveShares();
   const [open, setOpen] = useState(false);
@@ -267,7 +369,7 @@ export function LiveShareButton(props: Omit<ShareSheetProps, 'onClose'> & { clas
     <>
       <button type="button" className={`${props.className ?? 'app-card__stop'} live-share-btn`} data-live={live ? 'true' : undefined} onClick={() => setOpen(true)} data-testid={`live-share-${props.kind}`}>
         {live && <span className="live-share__dot" aria-hidden="true" />}
-        {t(live ? 'liveShare.buttonOn' : 'liveShare.button')}
+        {live || !props.label ? t(live ? 'liveShare.buttonOn' : 'liveShare.button') : props.label}
       </button>
       {open && <ShareSheet {...props} onClose={() => setOpen(false)} />}
     </>

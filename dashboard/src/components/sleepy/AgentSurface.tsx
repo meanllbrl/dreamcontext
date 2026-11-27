@@ -2,6 +2,7 @@ import {
   useEffect, useMemo, useRef, useState, useReducer, useCallback, useLayoutEffect,
   type CSSProperties, type ReactNode,
 } from 'react';
+import { shownQuestion } from '../../lib/questionText';
 import { createPortal, flushSync } from 'react-dom';
 import { BrandMark } from '../brand/BrandMark';
 import type { EmptyHero } from './chat/Banners';
@@ -80,7 +81,7 @@ import { ReadinessChecklist } from '../../pages/onboarding/ReadinessChecklist';
 import { clearPins } from '../../lib/pinStore';
 import { allDrafts, clearDraft, seedAllDrafts, subscribeAnyDrafts, type SavedDraft } from './chat/composerDrafts';
 import { traceRespawn, traceOrphan, clearOrphan, installRespawnTraceGlobal } from '../../lib/respawnTrace';
-import { addAttachments, dropScratch, nextAttachmentId, insertRef, setPageContext, settleAttachment, stageUpload, trackUpload } from './chat/composerScratch';
+import { STAGE_UPLOAD_TIMEOUT_MS, addAttachments, dropScratch, nextAttachmentId, insertRef, setPageContext, settleAttachment, stageUpload, trackUpload } from './chat/composerScratch';
 import { dataUrlBlob, pickBlock, pickChipName, type WebPick } from '../../lib/webPick';
 import { deliverToChat, postToSession } from './chat/postToSession';
 import { parseChatActions } from './chat/chatActions';
@@ -169,8 +170,6 @@ export function sessionGrantViews(
 /** Open items each member has in main's record (its mirrors and its routines), for the side
  *  menu's count. Rides the drawer's surface event beside the documented fields. */
 export type DrawerSurfaceWithWaits = DrawerSurfaceState & { memberWaits?: Record<string, number> };
-/** The new shell opens its first project on Chat once per window (6b), not on every switch. */
-let openedOnRestoreThisWindow = false;
 /** The window was opened to land a link (`&open=`, `openVaultWindow`): its page wins over Chat.
  *  Read from `lib/windowLaunch`, because `App.tsx` takes `&open=` off the URL at load. */
 const openedForLink = wasOpenedForLink;
@@ -182,6 +181,7 @@ function holdSidebarCollapsed(instanceId: string, on: boolean): void {
 }
 import type { PendingQuestion } from './chatSession';
 import { superAllow } from './super/superAllow';
+import { chatRestoreDone, markChatRestoreDone } from '../../lib/chatRestoreOpen';
 import { HandoverButton } from './super/HandoverButton';
 import { SuperCentreHead, SuperSurface, jobLookOf, prefersReducedMotion, runFlights, type FlightRun, type StageShowChild } from './super/SuperSurface';
 import { SuperDock } from './super/SuperDock';
@@ -207,7 +207,7 @@ import {
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
 import { isVisibleRect, planFlights, relativeTo, type FlightInput, type FlightRole, type FlightStep, type Rect } from './super/handoverMotion';
-import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
+import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperLater, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
 import { fetchRemoteStage, postRemoteLayout, remoteLayoutPatch, remoteStageState } from './super/remoteStage';
 import { useRemoteStage } from './super/useRemoteStage';
 import { usePhoneChatNav } from './usePhoneChatNav';
@@ -1458,6 +1458,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // Gated on `settingsReady` so the restore-past-tabs preference is the real server value:
   // if the user turned "Reopen past tabs" OFF, we mark hydrated and skip the restore
   // entirely (a clean start), while still enabling the persist effect below.
+  // A machine where Chat cannot restore at all (no claude CLI, Terminal chosen without node-pty):
+  // the restore below never runs, so the page held under the window's first Chat
+  // (useCoveredPageHold.ts) is told at once that no Chat comes.
+  useEffect(() => {
+    if (!isActive) return;
+    if (capsError) { markChatRestoreDone(false); return; }
+    if (caps === null || !settingsReady) return;
+    if (!(caps.embeddedTerminal || (caps.claudeCli && agentSettings.chatView))) markChatRestoreDone(false);
+  }, [isActive, caps, capsError, settingsReady, agentSettings.chatView]);
+
   useEffect(() => {
     // Chat needs only the claude CLI, not node-pty (agent-terminal.ts's `embeddedTerminal`
     // gate) — a saved chat tab must still restore on a node-pty-broken machine, so this gate
@@ -4254,7 +4264,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
         : { group: { id: `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, cards: ids }, view: { mode: 'present', cards: shown } });
       return true;
     };
-    publishSuperStage(superQuestionSid, { now, bring, reopen }, superStageKey);
+    const present = (ids: readonly string[]) => {
+      const shown = ids.filter((id) => containers.some((k) => k.id === id)).slice(0, MAX_FILMSTRIP);
+      if (!shown.length) return;
+      const float = shown.filter((id) => containers.find((k) => k.id === id)?.place === 'others').map((id) => ({ id, place: 'float' as const }));
+      editLayoutRef.current({ ...(float.length ? { cards: float } : {}), view: { mode: 'present', cards: shown } });
+    };
+    publishSuperStage(superQuestionSid, { now, bring, reopen, present }, superStageKey);
   }, [superQuestionSid, superStageKey, superContainers, superGroups]);
   useEffect(() => () => {
     if (publishedStageSid.current) publishSuperStage(publishedStageSid.current, null);
@@ -4314,7 +4330,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       source: vault,
       detail: item.kind === 'permission' || (item.kind === 'member' && item.of === 'permission') ? t('super.queue.permissionAlarm')
         : item.kind === 'approval' ? t('super.queue.approval').replace('{name}', item.member ?? '')
-          : (item.ownerText ?? t('super.queue.escalatedAlarm')),
+          : (shownQuestion(item.ownerText) || t('super.queue.escalatedAlarm')),
       sessionId: mainChatSession?.claudeId ?? null,
     });
     if (mainChatSession && !mainChatSession.attention && fresh.some((q) => q.kind !== 'permission')) {
@@ -4669,7 +4685,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       if (delegateExpired(args)) return { ok: false, error: 'expired' };
       // Follows the vault's permission switch like any chat (decision 13): no explicit bypass.
       if (!admitTab()) return { ok: false, error: 'tabs_full' };
-      const childId = newClaudeId();
+      // The id the server named: if this answer is lost, the server still finds the child by it
+      // and never starts a twin without a window (field 2026-11-25).
+      const childId = d.childId && !chatByClaudeId(d.childId) ? d.childId : newClaudeId();
       leanOpeningRef.current.set(childId, d.mcp);
       if (d.tool) bindChatTool(childId, d.tool);
       // A member Super's child: the server's crew ticket rides on its connection (main's frames
@@ -4885,6 +4903,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const setAgendaStatus = useCallback(async (id: string, status: PadStatus) => {
     const sid = activeSuperIdRef.current;
     applySuperAnswer(sid, await postSuperPadStatus(scopedApi, id, status, sid));
+  }, [scopedApi, applySuperAnswer]);
+  // Later (task bekleyen-sonra C4): main's record only; the answer is the filtered view.
+  const setAgendaLater = useCallback(async (key: string, until: number | null) => {
+    applySuperAnswer(MAIN_SUPER, await postSuperLater(scopedApi, key, until));
   }, [scopedApi, applySuperAnswer]);
   const addAgendaLine = useCallback(async (text: string) => {
     const sid = activeSuperIdRef.current;
@@ -6492,12 +6514,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // its last-focused tab, once its tabs are restored. Once per window, never on a later switch.
   const openOnRestoreRef = useRef<() => void>(() => {});
   openOnRestoreRef.current = () => {
-    if (openedOnRestoreThisWindow || readShellModeFrozen() !== 'new') return;
+    // Once per window (lib/chatRestoreOpen.ts), not on every switch.
+    if (chatRestoreDone() || readShellModeFrozen() !== 'new') return;
     // A page the owner (or a link this window was opened for) already went to wins: the chat
     // must not cover it once the restore lands.
-    if (navigatedRef.current || openedForLink()) { openedOnRestoreThisWindow = true; return; }
-    if (!isActive || isMobile || !caps?.desktop || !agentSettings.enabled) return;
-    openedOnRestoreThisWindow = true;
+    if (navigatedRef.current || openedForLink()) { markChatRestoreDone(false); return; }
+    if (!isActive) return;
+    // This runs once, after the restore: a Chat that cannot open now never opens, so the page
+    // held under it (Shell, useCoveredPageHold.ts) is let go at once rather than after its cap.
+    if (isMobile || !caps?.desktop || !agentSettings.enabled) { markChatRestoreDone(false); return; }
+    markChatRestoreDone(true);
     setExpanded(true);
   };
 
@@ -6606,7 +6632,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
         for (const file of files) {
           stageUpload(convId, file, (f) => {
             const job = chain.then(() => uploadAgentFile(vault, f, f.name));
-            chain = job.catch(() => null);
+            // One file whose bytes never come (a screenshot thumbnail the page cannot read) must not
+            // hold the files after it: the next one starts once this one is answered or timed out.
+            chain = Promise.race([job.catch(() => null), new Promise((r) => { setTimeout(r, STAGE_UPLOAD_TIMEOUT_MS); })]);
             return job;
           });
         }
@@ -7551,6 +7579,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             key={activeSuperId}
             state={stageView}
             member={stageMemberInfo}
+            // Yön 2 (owner 25 Nov): the main Super is a page with Today at its right; a member's
+            // stage and the phone's remote screen keep the stage for now.
+            page={!stageMember && !remoteDesktop}
             focusCard={cardFocus}
             onFocusCardDone={() => setCardFocus(null)}
             initialWidth={superWidth || hostRef.current?.clientWidth || 0}
@@ -7589,6 +7620,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
             onPadStatus={isMacPhoneSurface() ? undefined : setAgendaStatus}
             // His own lines need the shell's key: a browser dashboard has none, so no add box there.
             onPadAdd={isMacPhoneSurface() || !isDesktop() ? undefined : addAgendaLine}
+            // Later is his alone, on main's own page (D3, D7): never a member's stage, never the phone.
+            onLater={isMacPhoneSurface() || !isDesktop() || stageMember || activeSuperId !== MAIN_SUPER ? undefined : setAgendaLater}
             onPadRemove={isMacPhoneSurface() || !isDesktop() ? undefined : removeAgendaLine}
             loadAgendaDay={isMacPhoneSurface() ? undefined : loadAgendaDay}
             loadAgendaDays={isMacPhoneSurface() ? undefined : loadAgendaDays}

@@ -25,7 +25,7 @@ export interface SuperHandoffContext {
 /** One record read synchronously through the store's guards (no link, a file, not oversize). */
 /** The record, or null when absent, not a plain file, oversize, unparsable, or another Mac's or
  *  another folder's (record-binding.ts): that one is not this vault's Super. */
-function readRecord(contextRoot: string, path: string): { session?: unknown; enabled?: unknown; children?: Record<string, { endedAt?: unknown; task?: unknown; worktree?: unknown; branch?: unknown }> } | null {
+function readRecord(contextRoot: string, path: string): { session?: unknown; enabled?: unknown; children?: Record<string, { endedAt?: unknown; task?: unknown; worktree?: unknown; branch?: unknown; adopted?: unknown; sleep?: unknown }> } | null {
   try {
     const st = lstatSync(path);
     if (!st.isFile() || st.size > MAX_FILE_BYTES) return null;
@@ -123,6 +123,33 @@ export function superChildContext(contextRoot: string, ids: ReadonlyArray<string
   }
   return null;
 }
+
+/**
+ * Is one of `ids` a live child the Super DELEGATED (not an owner chat the Super adopted)? Sleep is
+ * the Super's or the owner's job, never such a child's: its hooks stay silent about it and
+ * `sleep start` refuses it, except the one it opened for sleep (`delegate --job sleep`). The Super's own session is never a child. Fail-open: any doubt reads
+ * as "not a child".
+ */
+export function isDelegatedSuperChild(contextRoot: string, ids: ReadonlyArray<string | null | undefined>): boolean {
+  try {
+    if (!ids.some((id) => !!id)) return false;
+    if (superHandoffContext(contextRoot, ids)) return false;
+    for (const { raw } of superRecords(contextRoot)) {
+      const children = raw.children ?? {};
+      for (const id of ids) {
+        if (!id || !Object.prototype.hasOwnProperty.call(children, id)) continue;
+        const ch = children[id];
+        if (!ch || ch.endedAt !== undefined || ch.adopted === true) continue;
+        if (ch.sleep === true) continue; // the Super opened it for sleep (`delegate --job sleep`)
+        return true;
+      }
+    }
+  } catch { /* fail open */ }
+  return false;
+}
+
+/** The one line a delegated Super child gets instead of any sleep nudge. */
+export const SUPER_CHILD_SLEEP_LINE = 'Sleep is the Super Agent\'s job, not yours: do not run `dreamcontext sleep start`; do the brief you were given.';
 
 function taskExists(contextRoot: string, slug: string): boolean {
   try { return lstatSync(join(contextRoot, 'state', `${slug}.md`)).isFile(); } catch { return false; }
