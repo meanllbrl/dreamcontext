@@ -81,7 +81,7 @@ async function oneTurn(page, width, message, { theme = 'dark', orb = false } = {
   if (orb) {
     // AC2 (task: yükleniyor animasyonu orb): a turn of its own for the live line's orb under the
     // motion clock, so the sampled turns keep their timing and their screenshots.
-    ok(`${tag} the live line shows the breathing orb`, await until(page, async () => (await s.locator('.dc-orb-strip--breathing').count()) > 0, 20000));
+    ok(`${tag} the live line shows the breathing orb`, await until(page, async () => (await s.locator('.dc-orb-strip').count()) > 0, 20000));
     await page.waitForTimeout(400); // the clock's rehold (50 ms + a frame)
     await checkOrbWalk(page, ok, `${tag} live line`);
     await checkOrbHidden(page, ok, `${tag} live line`);
@@ -105,7 +105,7 @@ async function oneTurn(page, width, message, { theme = 'dark', orb = false } = {
       const live = [...root.querySelectorAll('.chat-working'), ...(line ? [line] : [])].map((el) => el.getBoundingClientRect().bottom);
       const bottom = live.length ? Math.round(Math.max(...live)) : null;
       const answer = [...root.querySelectorAll('.chat-msg-assistant-row')].some((r) => r.textContent?.includes('Banner onaylı'));
-      return { pill, preStep: !!root.querySelector('[data-testid="super-live-line"] .dc-orb-strip--breathing'), orb:!!line?.querySelector('.dc-orb-strip--breathing'), lineText: line ? line.textContent.replace(/[▸▾]/g, '').trim() : null, top: box ? Math.round(box.top) : null, h: box ? Math.round(box.height) : null, bottom, answer };
+      return { pill, preStep: !!root.querySelector('[data-testid="super-live-line"] .dc-orb-strip'), orb:!!line?.querySelector('.dc-orb-strip'), lineText: line ? line.textContent.replace(/[▸▾]/g, '').trim() : null, top: box ? Math.round(box.top) : null, h: box ? Math.round(box.height) : null, bottom, answer };
     });
     samples.push(snap);
     if (snap.answer) break;

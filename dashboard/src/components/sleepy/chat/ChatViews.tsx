@@ -186,7 +186,7 @@ function ChatViewItem({ view, conversationId, report, session, placeKey }: {
 function PendingViewPill() {
   return (
     <div className="chat-view-pending" role="status" aria-live="polite">
-      <Orb state="searching" className="chat-view-pending-orb" />
+      <Orb className="chat-view-pending-orb" />
       <span>Building a view…</span>
     </div>
   );

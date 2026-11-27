@@ -103,7 +103,7 @@ async function main() {
     const n = await col.locator('[data-testid="today-job"]').count();
     console.log('  working rows:', n);
     ok('13 working rows', n === 13);
-    const marks = await col.locator('[data-testid="today-job"] .today-mark').evaluateAll((els) => els.map((e) => (e.querySelector('.dc-orb-strip--breathing') ? 'orb' : e.querySelector('.today-ring') ? 'ring' : 'other')));
+    const marks = await col.locator('[data-testid="today-job"] .today-mark').evaluateAll((els) => els.map((e) => (e.querySelector('.dc-orb-strip') ? 'orb' : e.querySelector('.today-ring') ? 'ring' : 'other')));
     console.log('  marks:', marks.join(','));
     if (process.env.PHASE === 'after') ok('every working row wears the orb', marks.every((m) => m === 'orb'), marks.join(','));
     const ws = await col.locator('.today-job-btn').first().boundingBox();

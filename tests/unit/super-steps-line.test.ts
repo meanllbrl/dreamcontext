@@ -80,8 +80,8 @@ describe('the quiet steps line', () => {
   // breathe with the orb; waiting on the owner keeps the still warning ring.
   it('breathes with the orb while live, and keeps the still warning ring while it waits on the owner', () => {
     const line = src('dashboard/src/components/sleepy/super/SuperStepsLine.tsx');
-    expect(line.match(/<Orb state="breathing"/g)).toHaveLength(2);
-    expect(line).toContain('{waiting ? <span className="super-steps-ring" aria-hidden /> : <Orb state="breathing"');
+    expect(line.match(/<Orb/g)).toHaveLength(2);
+    expect(line).toContain('{waiting ? <span className="super-steps-ring" aria-hidden /> : <Orb');
     const css = src('dashboard/src/components/sleepy/super/SuperSurface.css');
     const ring = /\.super-steps-ring \{([^}]*)\}/.exec(css)![1];
     expect(ring).not.toContain('animation');

@@ -103,7 +103,7 @@ export function jobMarkKind(job: { asking?: boolean; member?: unknown }): JobMar
 
 /** The live mark: the orb (baked frame strip, one CSS transform; no timer, no per-row cost). */
 export function JobRing({ small }: { small?: boolean }) {
-  return <Orb state="breathing" className={small ? 'today-orb today-orb--sm' : 'today-orb'} />;
+  return <Orb className={small ? 'today-orb today-orb--sm' : 'today-orb'} />;
 }
 
 function elapsed(ms: number, t: (k: string) => string): string {

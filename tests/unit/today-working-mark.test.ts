@@ -20,7 +20,7 @@ describe('Today row mark', () => {
   it('the live mark is the orb strip, never a static ring', () => {
     for (const small of [false, true]) {
       const html = renderToStaticMarkup(createElement(JobRing, { small }));
-      expect(html).toContain('dc-orb-strip--breathing');
+      expect(html).toContain('dc-orb-strip');
       expect(html).not.toContain('today-ring');
     }
   });

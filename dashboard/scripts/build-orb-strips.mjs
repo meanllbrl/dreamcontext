@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 /**
- * Draws the orb strips the app walks while an agent works (components/core/Orb.tsx).
+ * Draws the orb strip the app walks while an agent works (components/core/Orb.tsx).
  *
- * Run by hand, like an icon export, after a thinking-orbs bump or an ink token change:
+ * Run by hand, like an icon export, after a status ink token change:
  *
  *   node dashboard/scripts/build-orb-strips.mjs
  *
- * Writes, beside Orb.css: orb-<state>-<ink>.png (2x: N frames of 40x40 device px side by side) and
- * orbStrips.gen.ts (N, loop time, step ms, inks, library version, each PNG's sha256 and size).
- * Both are committed; tests/unit/orb-strip.test.ts fails when they drift from tokens.css, Orb.css
- * or the pinned library.
+ * The orb is a comet ring: 16 fixed dots on a ring, a bright head with a fading tail turning once
+ * every 1.2 s (18 frames at 15 a second). It is painted in the app's WORKING green, read from
+ * tokens.css (light: --color-success-ink, dark: --color-success of the dark palette), because the
+ * strip is a picture and a state token cannot reach into it: the root cause of the old violet orb
+ * on a green status. tests/unit/orb-strip.test.ts fails when the inks drift from the tokens.
  *
- * The geometry is the library's (thinking-orbs: resolvePreset + MODE_FRAMES, pure math), computed
- * here in Node; the painting is ours (one arc per dot, one line per line, depth by opacity so one
- * ink reads on both canvases), done in Playwright's Chromium because Node has no canvas. The app
- * bundle carries no orb code: only Orb.css and these PNGs.
+ * Writes, beside Orb.css: orb-comet-<ink>.png (2x: 18 frames of 40x40 device px side by side) and
+ * orbStrips.gen.ts. Both are committed. Painted in Playwright's Chromium (Node has no canvas); the
+ * app bundle carries no orb code, only Orb.css and these PNGs. (A CSS mask over one ink-less strip
+ * measured 2 to 2.5 times dearer to composite, so it is not used.)
  */
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -25,82 +26,79 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DASH = join(HERE, '..');
 const OUT = join(DASH, 'src/components/core');
-const requireDash = createRequire(join(DASH, 'package.json'));
-const requireRoot = createRequire(join(DASH, '..', 'package.json'));
-
-const { resolvePreset, MODE_FRAMES, scaleRadii } = await import(requireDash.resolve('thinking-orbs'));
-const VERSION = JSON.parse(readFileSync(requireDash.resolve('thinking-orbs/package.json'), 'utf8')).version;
+// PLAYWRIGHT_DIR: a folder whose node_modules holds playwright, when the checkout has none.
+const requireRoot = createRequire(join(process.env.PLAYWRIGHT_DIR ?? join(DASH, '..'), 'package.json'));
 const { chromium } = requireRoot('playwright');
 
 const FPS = 15;
-const SIZE = 20; // CSS px, the library's own 20 px preset
+const SIZE = 20; // CSS px
 const DPR = 2;
-/** One seamless loop per state, in the geometry's own time. The globe turns once (spin 0.5 rad a
- *  unit) while its scan meridian turns exactly 10 times relative to it (scanMul 10/2.4); the
- *  face-on ring's two waves (1.7 and 1.1 rad a unit) meet again after 20 pi. */
-const LOOPS = {
-  searching: { T: 4 * Math.PI, extra: { scanMul: 10 / 2.4 } },
-  breathing: { T: 20 * Math.PI, extra: {} },
-};
-/** Ink per theme: tokens.css --color-accent-ink (light) and --color-accent under the dark scopes.
- *  Dots a little larger than the library's so 20 px reads; the dark ink keeps more of its depth
- *  (a lower fade) because a light violet on navy reads dimmer than a deep one on white. */
+const N = 18; // frames: one turn in 1.2 s
+const DOTS = 16;
+const RADIUS = 7.1;
+const TAIL = 0.62; // fraction of the turn the tail covers
+
+/** hsl(142 71% 26%) -> #137136 (the same maths tests/unit/orb-strip.test.ts uses). */
+function hslToHex(h, s, l) {
+  s /= 100; l /= 100;
+  const k = (n) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const c = (n) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+  return '#' + [c(0), c(8), c(4)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+const tokens = readFileSync(join(DASH, 'src/styles/tokens.css'), 'utf8');
+function tokenHex(selector, prop) {
+  const at = tokens.indexOf(`${selector} {`);
+  if (at < 0) throw new Error(`tokens.css: no ${selector} block`);
+  const block = tokens.slice(at, tokens.indexOf('\n}', at));
+  const m = new RegExp(`${prop}:\\s*hsl\\((\\d+)\\s+(\\d+)%\\s+(\\d+)%\\)`).exec(block);
+  if (!m) throw new Error(`tokens.css: ${selector} ${prop} is not a plain hsl()`);
+  return hslToHex(Number(m[1]), Number(m[2]), Number(m[3]));
+}
+/** Per theme: the green, the dot size multiplier and the tail ghost (the ring stays whole). */
 const INKS = {
-  light: { hex: '#6647f0', dot: 1.25, fade: 0.82 },
-  dark: { hex: '#9d8cff', dot: 1.4, fade: 0.7 },
+  light: { hex: tokenHex(':root', '--color-success-ink'), token: '--color-success-ink', dot: 1.25, ghost: 0.2 },
+  dark: { hex: tokenHex('.surface-night', '--color-success'), token: '--color-success', dot: 1.4, ghost: 0.26 },
 };
 
-function frames(state, dot) {
-  const loop = LOOPS[state];
-  const { mode, speed, opts: o0 } = resolvePreset(state, SIZE);
-  const opts = { ...scaleRadii(o0, dot), ...loop.extra };
-  const fn = MODE_FRAMES[mode];
-  const n = Math.round((loop.T / speed) * FPS);
+function frames(ink) {
   const out = [];
-  for (let i = 0; i < n; i++) {
-    const f = fn(SIZE, (i / n) * loop.T, opts);
-    out.push({
-      dots: f.dots.map((d) => [d.x, d.y, d.r, Math.min(1, Math.max(0, d.white)), d.a ?? 1]),
-      lines: (f.lines ?? []).map((l) => [l.x1, l.y1, l.x2, l.y2, l.w, Math.min(1, Math.max(0, l.white)), l.a ?? 1]),
-    });
+  for (let i = 0; i < N; i++) {
+    const head = (i / N) * 2 * Math.PI;
+    const dots = [];
+    for (let j = 0; j < DOTS; j++) {
+      const a = (j / DOTS) * 2 * Math.PI;
+      let d = (head - a) / (2 * Math.PI);
+      d -= Math.floor(d); // 0 at the head, grows behind it
+      const k = d < TAIL ? 1 - d / TAIL : 0;
+      const alpha = ink.ghost + (1 - ink.ghost) * k * k;
+      dots.push([10 + RADIUS * Math.sin(a), 10 - RADIUS * Math.cos(a), (0.7 + 0.5 * k) * ink.dot, alpha]);
+    }
+    out.push(dots);
   }
-  // The seam: frame n (= frame 0 of the next loop) against frame 0, nearest dot, CSS px.
-  const a = fn(SIZE, 0, opts).dots;
-  const b = fn(SIZE, loop.T, opts).dots;
-  let seam = 0;
-  for (const p of b) {
-    let best = Infinity;
-    for (const q of a) best = Math.min(best, Math.hypot(p.x - q.x, p.y - q.y));
-    seam = Math.max(seam, best);
-  }
-  if (!(seam <= 0.5)) throw new Error(`${state}: loop seam ${seam.toFixed(3)} px, over 0.5`);
-  return { n, T: loop.T, speed, frames: out, seam };
+  return out;
 }
 
 /** Runs in the page: paints every frame side by side and returns the PNG data URL. */
-function paintStrip({ frames: list, size, dpr, hex, fade }) {
+function paintStrip({ list, size, dpr, hex }) {
   const n = parseInt(hex.slice(1), 16);
   const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  const ink = (w, a) => `rgba(${r},${g},${b},${(a * (1 - fade * w)).toFixed(3)})`;
   const px = size * dpr;
   const c = document.createElement('canvas');
   c.width = px * list.length;
   c.height = px;
   const ctx = c.getContext('2d');
-  list.forEach((f, i) => {
+  list.forEach((dots, i) => {
     ctx.setTransform(dpr, 0, 0, dpr, px * i, 0);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, size, size);
-    ctx.clip(); // a dot on the edge never bleeds into the next frame
-    for (const [x1, y1, x2, y2, w, white, a] of f.lines) {
-      ctx.strokeStyle = ink(white, a);
-      ctx.lineWidth = w;
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    }
-    for (const [x, y, rad, white, a] of f.dots) {
-      ctx.fillStyle = ink(white, a);
-      ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+    ctx.clip();
+    for (const [x, y, rad, a] of dots) {
+      ctx.fillStyle = `rgba(${r},${g},${b},${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   });
@@ -109,48 +107,38 @@ function paintStrip({ frames: list, size, dpr, hex, fade }) {
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
-const states = {};
 const pngs = {};
 try {
-  for (const state of Object.keys(LOOPS)) {
-    for (const [inkName, ink] of Object.entries(INKS)) {
-      const g = frames(state, ink.dot);
-      const url = await page.evaluate(paintStrip, { frames: g.frames, size: SIZE, dpr: DPR, hex: ink.hex, fade: ink.fade });
-      const buf = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
-      const file = `orb-${state}-${inkName}.png`;
-      writeFileSync(join(OUT, file), buf);
-      pngs[file] = { sha256: createHash('sha256').update(buf).digest('hex'), bytes: buf.length, width: SIZE * DPR * g.n, height: SIZE * DPR };
-      states[state] = { n: g.n, T: g.T, speed: g.speed, seconds: g.n / FPS, stepMs: 1000 / FPS, seam: Number(g.seam.toFixed(4)) };
-      console.log(`${file}: ${g.n} frames, ${buf.length} bytes, seam ${g.seam.toFixed(3)} px`);
-    }
+  for (const [name, ink] of Object.entries(INKS)) {
+    const url = await page.evaluate(paintStrip, { list: frames(ink), size: SIZE, dpr: DPR, hex: ink.hex });
+    const buf = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
+    const file = `orb-comet-${name}.png`;
+    writeFileSync(join(OUT, file), buf);
+    pngs[file] = { sha256: createHash('sha256').update(buf).digest('hex'), bytes: buf.length, width: SIZE * DPR * N, height: SIZE * DPR };
+    console.log(`${file}: ${N} frames, ${buf.length} bytes, ${ink.hex} (${ink.token})`);
   }
 } finally {
   await browser.close();
 }
 
-const total = Object.values(pngs).reduce((s, p) => s + p.bytes, 0);
-// ~0.96 MB in all (2026-11-26). Lossless WebP saved only 11 %, so the strips stay PNG: the format
-// every WebKit the app runs on decodes. They load once, from the bundle, never over a network.
-
 const gen = `// GENERATED by dashboard/scripts/build-orb-strips.mjs. Do not edit; run it again.
-// tests/unit/orb-strip.test.ts ties these to Orb.css, tokens.css, the PNGs and the pinned library.
+// tests/unit/orb-strip.test.ts ties these to Orb.css, tokens.css and the PNGs.
 
-export const ORB_LIBRARY_VERSION = ${JSON.stringify(VERSION)};
 export const ORB_FPS = ${FPS};
 export const ORB_SIZE_PX = ${SIZE};
 export const ORB_DPR = ${DPR};
+/** Frames in one turn of the comet; N / ORB_FPS seconds. */
+export const ORB_FRAMES = ${N};
+export const ORB_SECONDS = ${N / FPS};
 
-/** Per state: frames in one loop, the loop in geometry time (and the extra opts that close it),
- *  seconds per loop, ms per frame, and the measured seam (nearest dot, CSS px). */
-export const ORB_STATES = ${JSON.stringify(
-  Object.fromEntries(Object.entries(states).map(([k, v]) => [k, { ...v, extra: LOOPS[k].extra }])),
+/** The working green per theme, and the tokens.css custom property it was read from. */
+export const ORB_INKS = ${JSON.stringify(
+  Object.fromEntries(Object.entries(INKS).map(([k, v]) => [k, { hex: v.hex, token: v.token, dot: v.dot, ghost: v.ghost }])),
   null,
   2,
 )} as const;
 
-export const ORB_INKS = ${JSON.stringify(INKS, null, 2)} as const;
-
 export const ORB_PNGS = ${JSON.stringify(pngs, null, 2)} as const;
 `;
 writeFileSync(join(OUT, 'orbStrips.gen.ts'), gen);
-console.log(`orbStrips.gen.ts written; ${total} bytes of PNG in all`);
+console.log('orbStrips.gen.ts written');

@@ -1,13 +1,14 @@
 /**
- * The orb strips (components/core/Orb.tsx, task: yükleniyor animasyonu orb): the pre-drawn frames,
- * the CSS that walks them and the generated numbers stay one thing.
+ * The orb strip (components/core/Orb.tsx): the pre-drawn frames, the CSS that walks them and the
+ * generated numbers stay one thing, and the picture stays the app's WORKING green.
  *
- *   - each loop closes: frame N (= frame 0 of the next loop) lands within 0.5 CSS px of frame 0,
- *     nearest dot, in the library's own geometry;
- *   - Orb.css's N, per-step ms and strip width equal orbStrips.gen.ts;
+ *   - Orb.css's N, per-step ms, strip width and animation name equal orbStrips.gen.ts;
  *   - each PNG's sha256, size and dimensions equal it (2x, N x 40 by 40, under the layer limit);
- *   - the inks equal tokens.css, and the dark ink is chosen under exactly tokens.css's dark scopes;
- *   - the library version equals the exact pin, and no app code imports the library.
+ *   - the inks equal the status tokens in tokens.css (the strip is a picture, so a token change
+ *     reaches it only through the generator; this fails until it is run again), and the Today
+ *     surface's own working colour (--today-run) is still that status token;
+ *   - the dark strip is chosen under exactly the scopes where tokens.css switches palette;
+ *   - no app code imports the old orb library, and no CSS mask is used (it measured 2 to 2.5x dearer).
  */
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
@@ -15,22 +16,21 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import postcss, { type Rule } from 'postcss';
-import { MODE_FRAMES, resolvePreset } from 'thinking-orbs/engine';
 import {
   ORB_DPR,
   ORB_FPS,
+  ORB_FRAMES,
   ORB_INKS,
-  ORB_LIBRARY_VERSION,
   ORB_PNGS,
+  ORB_SECONDS,
   ORB_SIZE_PX,
-  ORB_STATES,
 } from '../../dashboard/src/components/core/orbStrips.gen';
 
 const DASH = fileURLToPath(new URL('../../dashboard', import.meta.url));
 const CORE = join(DASH, 'src/components/core');
 const orbCss = postcss.parse(readFileSync(join(CORE, 'Orb.css'), 'utf8'));
 const tokens = postcss.parse(readFileSync(join(DASH, 'src/styles/tokens.css'), 'utf8'));
-const STATES = Object.keys(ORB_STATES) as Array<keyof typeof ORB_STATES>;
+const todayCss = postcss.parse(readFileSync(join(DASH, 'src/components/sleepy/super/TodayColumn.css'), 'utf8'));
 
 function ruleOf(root: postcss.Root, selector: string): Rule {
   let hit: Rule | null = null;
@@ -43,95 +43,76 @@ function declOf(rule: Rule, prop: string): string | null {
   rule.walkDecls(prop, (d) => { v = d.value; });
   return v;
 }
-/** A token's value in a rule, var() resolved within the same rule, then :root. */
-function token(rule: Rule, prop: string, root: Rule): string {
-  let v = declOf(rule, prop) ?? declOf(root, prop);
-  for (let i = 0; v && i < 5; i++) {
-    const m = /^var\(\s*(--[\w-]+)\s*\)$/.exec(v.trim());
-    if (!m) break;
-    v = declOf(rule, m[1]) ?? declOf(root, m[1]);
-  }
-  if (!v) throw new Error(`${prop} unresolved`);
-  return v.trim().toLowerCase();
+function hslToHex(value: string): string {
+  const m = /^hsl\(\s*(\d+)\s+(\d+)%\s+(\d+)%\s*\)$/.exec(value.trim());
+  if (!m) throw new Error(`not a plain hsl(): ${value}`);
+  const h = Number(m[1]);
+  const s = Number(m[2]) / 100;
+  const l = Number(m[3]) / 100;
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const c = (n: number) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+  return '#' + [c(0), c(8), c(4)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 function pngSize(buf: Buffer): { width: number; height: number } {
   expect(buf.subarray(1, 4).toString('latin1')).toBe('PNG');
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
-describe('orb strips', () => {
-  it.each(STATES)('%s: the loop closes within 0.5 CSS px (nearest dot), in the library geometry', (state) => {
-    const s = ORB_STATES[state];
-    const { mode, opts } = resolvePreset(state, ORB_SIZE_PX);
-    const o = { ...opts, ...s.extra };
-    const fn = MODE_FRAMES[mode];
-    const a = fn(ORB_SIZE_PX, 0, o).dots;
-    const b = fn(ORB_SIZE_PX, s.T, o).dots;
-    expect(b.length).toBe(a.length);
-    let worst = 0;
-    for (const p of b) worst = Math.max(worst, Math.min(...a.map((q) => Math.hypot(p.x - q.x, p.y - q.y))));
-    expect(worst).toBeLessThanOrEqual(0.5);
-    // one frame a tick at 15 fps: N frames in N/15 s
-    expect(s.n).toBe(Math.round((s.T / s.speed) * ORB_FPS));
-    expect(s.stepMs).toBeCloseTo(1000 / ORB_FPS, 6);
-  });
-
-  it.each(STATES)('%s: Orb.css walks exactly the generated strip (N, step ms, width, name)', (state) => {
-    const s = ORB_STATES[state];
-    const rule = ruleOf(orbCss, `.dc-orb-strip--${state}`);
+describe('orb strip', () => {
+  it('Orb.css walks exactly the generated strip (N, step ms, width, name)', () => {
+    const rule = ruleOf(orbCss, '.dc-orb-strip');
     const anim = declOf(rule, 'animation')!;
-    const m = /^var\(--dc-motion-status-name,\s*(dc-orb-walk-[\w-]+)\)\s+([\d.]+)s\s+steps\((\d+)\)\s+infinite$/.exec(anim.trim());
+    const m = /^var\(--dc-motion-status-name,\s*(dc-orb-walk)\)\s+([\d.]+)s\s+steps\((\d+)\)\s+infinite$/.exec(anim.trim());
     expect(m, anim).not.toBeNull();
-    expect(m![1]).toBe(`dc-orb-walk-${state}`);
-    const n = Number(m![3]);
-    expect(n).toBe(s.n);
-    expect(Math.abs((Number(m![2]) * 1000) / n - s.stepMs)).toBeLessThan(0.01);
-    expect(declOf(rule, 'width')).toBe(`${s.n * ORB_SIZE_PX}px`);
+    expect(Number(m![3])).toBe(ORB_FRAMES);
+    expect(Number(m![2])).toBeCloseTo(ORB_SECONDS, 6);
+    // one frame a tick at 15 fps: N frames in N/15 s
+    expect(ORB_SECONDS).toBeCloseTo(ORB_FRAMES / ORB_FPS, 6);
+    expect(declOf(rule, 'width')).toBe(`${ORB_FRAMES * ORB_SIZE_PX}px`);
     expect(declOf(rule, 'animation-play-state')).toBe('var(--dc-motion-play, running)');
-    expect(declOf(rule, '--dc-orb-light')).toBe(`url('./orb-${state}-light.png')`);
-    expect(declOf(rule, '--dc-orb-dark')).toBe(`url('./orb-${state}-dark.png')`);
+    expect(declOf(ruleOf(orbCss, '.dc-orb-strip'), 'background')).toContain("url('./orb-comet-light.png')");
+    expect(String(orbCss)).toContain("url('./orb-comet-dark.png')");
   });
 
   it('each PNG matches its generated sha256, size and 2x dimensions', () => {
-    const files = Object.keys(ORB_PNGS);
-    expect(files.sort()).toEqual(STATES.flatMap((s) => [`orb-${s}-dark.png`, `orb-${s}-light.png`]).sort());
+    expect(Object.keys(ORB_PNGS).sort()).toEqual(['orb-comet-dark.png', 'orb-comet-light.png']);
     for (const [file, meta] of Object.entries(ORB_PNGS)) {
       const buf = readFileSync(join(CORE, file));
       expect(createHash('sha256').update(buf).digest('hex'), file).toBe(meta.sha256);
       expect(buf.length).toBe(meta.bytes);
-      const state = file.split('-')[1] as keyof typeof ORB_STATES;
       const size = pngSize(buf);
       expect(size).toEqual({ width: meta.width, height: meta.height });
-      expect(size.width).toBe(ORB_STATES[state].n * ORB_SIZE_PX * ORB_DPR);
+      expect(size.width).toBe(ORB_FRAMES * ORB_SIZE_PX * ORB_DPR);
       expect(size.height).toBe(ORB_SIZE_PX * ORB_DPR);
       expect(size.width).toBeLessThanOrEqual(9960); // under WebKit's 16 384 px layer limit
     }
   });
 
-  it('the inks are the tokens: light --color-accent-ink, dark --color-accent of the dark palette', () => {
+  it('the inks are the working green: light --color-success-ink, dark --color-success of the dark palette', () => {
     const root = ruleOf(tokens, ':root');
     const dark = ruleOf(tokens, '.surface-night');
-    expect(ORB_INKS.light.hex).toBe(token(root, '--color-accent-ink', root));
-    expect(ORB_INKS.dark.hex).toBe(token(dark, '--color-accent', root));
-    // the dark palette's accent-ink is the accent itself (tokens.css), so it is the same ink
-    expect(token(dark, '--color-accent-ink', root)).toBe(ORB_INKS.dark.hex);
+    expect(ORB_INKS.light.token).toBe('--color-success-ink');
+    expect(ORB_INKS.dark.token).toBe('--color-success');
+    expect(ORB_INKS.light.hex).toBe(hslToHex(declOf(root, '--color-success-ink')!));
+    expect(ORB_INKS.dark.hex).toBe(hslToHex(declOf(dark, '--color-success')!));
+  });
+
+  it('the Today surface still paints "working" with the status token the orb is drawn from', () => {
+    expect(declOf(ruleOf(todayCss, '.super-surface'), '--today-run')).toBe('var(--color-success)');
   });
 
   it('the dark strip is chosen under exactly the scopes where tokens.css switches palette', () => {
     const darkScopes = ruleOf(tokens, '.surface-night').selectors;
     expect(darkScopes).toContain("[data-theme='dark']");
     let darkRule: Rule | null = null;
-    orbCss.walkDecls('background-image', (d) => { if (d.value.trim() === 'var(--dc-orb-dark)') darkRule = d.parent as Rule; });
+    orbCss.walkDecls('background-image', (d) => { darkRule = d.parent as Rule; });
     expect(darkRule).not.toBeNull();
     expect([...darkRule!.selectors].sort()).toEqual(darkScopes.map((s) => `${s} .dc-orb-strip`).sort());
   });
 
-  it('the library is pinned exactly, matches the strips, and only the generator uses it', () => {
-    const pkg = JSON.parse(readFileSync(join(DASH, 'package.json'), 'utf8'));
-    expect(pkg.devDependencies?.['thinking-orbs']).toBe(ORB_LIBRARY_VERSION);
-    expect(pkg.dependencies?.['thinking-orbs']).toBeUndefined();
-    const installed = JSON.parse(readFileSync(join(DASH, 'node_modules/thinking-orbs/package.json'), 'utf8'));
-    expect(installed.version).toBe(ORB_LIBRARY_VERSION);
+  it('no app code imports the old orb library, and the orb is never a CSS mask', () => {
+    expect(String(orbCss)).not.toMatch(/mask/i);
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {

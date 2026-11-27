@@ -57,7 +57,7 @@ function SuperLiveLineInner({ label, startedAt }: { label?: string; startedAt?: 
   return (
     <div className="super-steps" data-testid="super-live-line" data-live role="status" aria-live="polite" aria-label={text}>
       <span className="super-steps-line super-steps-line--static">
-        <Orb state="breathing" className="super-steps-orb" />
+        <Orb className="super-steps-orb" />
         <span className="super-steps-now">{text}</span>
         <span className="super-steps-time" aria-hidden>· {turnClock(elapsed, t)}</span>
       </span>
@@ -121,7 +121,7 @@ function SuperStepsLineInner({
         {live ? (
           <>
             {/* Waiting on the owner keeps the still warning ring: the orb says work is moving. */}
-            {waiting ? <span className="super-steps-ring" aria-hidden /> : <Orb state="breathing" className="super-steps-orb" />}
+            {waiting ? <span className="super-steps-ring" aria-hidden /> : <Orb className="super-steps-orb" />}
             <span className="super-steps-now">{label}</span>
             <span className="super-steps-count">· {steps.length}</span>
             {stillAccruing && <span className="super-steps-time" aria-hidden>· {turnClock(elapsed, t)}</span>}
