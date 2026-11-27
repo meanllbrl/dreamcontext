@@ -28,7 +28,7 @@ export function PresentRow({ row, session }: { row: Row; session: string }) {
     <div className="chat-present-row" data-testid="chat-present-row" data-id={row.id}>
       <span className="chat-present-thumb" aria-hidden="true">
         {firstImage
-          ? <img src={agentFileUrl(vault ?? null, firstImage, { session })} alt="" loading="lazy" />
+          ? <img src={agentFileUrl(vault ?? null, firstImage, { raw: true, session })} alt="" loading="lazy" />
           : <span className="chat-present-glyph">{glyphOf(row.kinds[0])}</span>}
       </span>
       <span className="chat-present-name" title={row.title}>{row.title}</span>

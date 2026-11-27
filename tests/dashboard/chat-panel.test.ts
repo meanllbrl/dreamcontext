@@ -36,6 +36,8 @@ describe('the present row', () => {
     expect(row).toEqual({ kind: 'browser', url: 'https://www.youtube.com/results' });
     expect(hostOf('https://www.youtube.com/results?q=1')).toBe('youtube.com');
     expect(hostOf('not a url')).toBe('not a url');
+    expect(hostOf('data:text/html,%3Ctitle%3E')).toBe('');
+    expect(hostOf('about:blank')).toBe('');
   });
 
   it('draws nothing for a refusal, a running step, present close, or another command', () => {

@@ -57,12 +57,12 @@ export function useChatPanelBus(): ChatPanelBus | null {
 const presentationKey = (id: string) => `c:${id}`;
 
 /** The presentation's pictures as the bar, the strip and the viewers read them. */
-function slidesOf(p: ChatPanelPresentation, vault: string | null): Slide[] {
+function slidesOf(p: ChatPanelPresentation, vault: string | null, session: string): Slide[] {
   return p.cards.map((c) => ({
     id: c.path,
     label: c.title,
     title: c.title,
-    ...(c.kind === 'image' ? { thumb: agentFileUrl(vault, c.path) } : { glyph: c.kind === 'pdf' ? 'PDF' : c.kind === 'video' ? '▶' : c.kind === 'board' ? '◇' : '▤' }),
+    ...(c.kind === 'image' ? { thumb: agentFileUrl(vault, c.path, { raw: true, session }) } : { glyph: c.kind === 'pdf' ? 'PDF' : c.kind === 'video' ? '▶' : c.kind === 'board' ? '◇' : '▤' }),
   }));
 }
 
@@ -90,11 +90,12 @@ function useHasFrame(key: string): { has: boolean; url: string; title: string } 
 }
 
 /** The body of one presentation tab: its bar and strip for 2+ files, the files themselves. */
-function PresentationBody({ p, width, height, vault, slide, pair, onSlide, onPair, phone, onClose }: {
+function PresentationBody({ p, width, height, vault, session, slide, pair, onSlide, onPair, phone, onClose }: {
   p: ChatPanelPresentation;
   width: number;
   height: number;
   vault: string | null;
+  session: string;
   slide: string;
   pair: boolean;
   onSlide: (id: string) => void;
@@ -102,7 +103,7 @@ function PresentationBody({ p, width, height, vault, slide, pair, onSlide, onPai
   phone?: boolean;
   onClose?: () => void;
 }) {
-  const slides = useMemo(() => slidesOf(p, vault), [p, vault]);
+  const slides = useMemo(() => slidesOf(p, vault, session), [p, vault, session]);
   const n = slides.length;
   const at = Math.max(0, slides.findIndex((s) => s.id === slide));
   const multi = n >= 2;
@@ -125,7 +126,7 @@ function PresentationBody({ p, width, height, vault, slide, pair, onSlide, onPai
           const c = p.cards.find((x) => x.path === id);
           return c ? (
             <section key={id} className="chat-panel-slide" aria-label={c.title} data-testid="chat-panel-slide" data-path={c.path}>
-              <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill />
+              <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions />
             </section>
           ) : null;
         })}
@@ -159,12 +160,12 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const [selected, setSelected] = useState<string | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserOn, setBrowserOn] = useState(false);
-  const [browserUnseen, setBrowserUnseen] = useState(false);
   const [focusKey, setFocusKey] = useState(0);
   const [slides, setSlides] = useState<Record<string, string>>({});
   const [pairs, setPairs] = useState<Record<string, boolean>>({});
   const [want, setWant] = useState<number | undefined>(() => readPanelWant().chat);
-  const [sheetGone, setSheetGone] = useState(false);
+  // The phone and a narrow pane show one presentation as a full page: only one that just arrived, or one he asked for with Show (never an old one when the chat opens).
+  const [sheetId, setSheetId] = useState<string | null>(null);
   const lastBrowserInput = useRef(0);
   const seen = useRef<Set<string> | null>(null);
   const seenBrowserAt = useRef<number | null>(null);
@@ -203,7 +204,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
       const newest = fresh[fresh.length - 1];
       if (newest) {
         setClosed((c) => { if (!c.has(newest.id)) return c; const n = new Set(c); n.delete(newest.id); return n; });
-        if (!usingBrowser()) { setSelected(newest.id); setBrowserOn(false); setSheetGone(false); }
+        if (!usingBrowser()) { setSelected(newest.id); setBrowserOn(false); setSheetId(newest.id); }
       }
     }
     // The agent asked for the Browser tab (a web ref): it opens and comes forward.
@@ -216,12 +217,12 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage]);
 
-  // D4: the agent's first browser call opens the Browser tab by itself; its browser closing takes it away.
+  // D4: the agent's first browser call opens the Browser tab and brings it forward (what it does is
+  // the news); its browser closing takes it away.
   useEffect(() => {
     if (frame.has && !hadFrame.current) {
       setBrowserOpen(true);
-      if (!selected || !tabsList.some((p) => p.id === selected)) setBrowserOn(true);
-      else setBrowserUnseen(true);
+      setBrowserOn(true);
     }
     if (!frame.has && hadFrame.current) { setBrowserOpen(false); setBrowserOn(false); }
     hadFrame.current = frame.has;
@@ -240,12 +241,13 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const closeTab = useCallback((id: string) => {
     setClosed((c) => new Set(c).add(id));
     setSelected((s) => (s === id ? null : s));
+    setSheetId((s) => (s === id ? null : s));
   }, []);
   const show = useCallback((id: string) => {
     setClosed((c) => { if (!c.has(id)) return c; const n = new Set(c); n.delete(id); return n; });
     setSelected(id);
     setBrowserOn(false);
-    setSheetGone(false);
+    setSheetId(id);
   }, []);
   const call = useCallback(async (body: Record<string, unknown>) => {
     if (body.op === 'input' || body.op === 'navigate' || body.op === 'nav') lastBrowserInput.current = Date.now();
@@ -254,7 +256,6 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const showBrowser = useCallback(() => {
     setBrowserOpen(true);
     setBrowserOn(true);
-    setBrowserUnseen(false);
     setFocusKey((k) => k + 1);
   }, []);
   const closeBrowser = useCallback(() => {
@@ -263,6 +264,8 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     // Its Chrome closes too, after the agent's call when it is mid-call (D7).
     void call({ op: 'close' });
   }, [call]);
+
+  const sheetP = enabled && sheet && sheetId ? tabsList.find((p) => p.id === sheetId) ?? null : null;
 
   // ⇧⌘B opens this chat's browser; Esc closes one layer (the sheet, or the panel's shown tab).
   useEffect(() => {
@@ -277,14 +280,14 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
         const inPanel = (document.activeElement as HTMLElement | null)?.closest?.('.super-page-panel, .chat-panel-sheet');
         if (!inPanel) return;
         e.preventDefault();
-        if (sheet && active && !sheetGone) { closeTab(active.id); return; }
+        if (sheetP) { closeTab(sheetP.id); return; }
         if (browserOn) { setBrowserOn(false); return; }
         if (active) closeTab(active.id);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [enabled, sideOk, sheet, active, sheetGone, browserOn, showBrowser, closeTab]);
+  }, [enabled, sideOk, sheet, active, sheetP, browserOn, showBrowser, closeTab]);
 
   const bus = useMemo<ChatPanelBus>(() => ({ hostsBrowser: sideOk, show, showBrowser }), [sideOk, show, showBrowser]);
 
@@ -355,7 +358,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const browserTab: PanelBrowserTab | undefined = sideOk ? {
     open: showBrowserTab,
     selected: browserOn && showBrowserTab,
-    unseen: browserUnseen,
+    unseen: false,
     name: frame.has ? tabName({ url: frame.url, title: frame.title }, tr(t, 'super.browser.newTab', 'New tab')) : tr(t, 'super.browser.newTab', 'New tab'),
     onPick: showBrowser,
     onClose: closeBrowser,
@@ -367,7 +370,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   } : undefined;
 
   const cardBody = active && !browserOn ? (
-    <PresentationBody p={active} width={panelW} height={bodyH} vault={vault}
+    <PresentationBody p={active} width={panelW} height={bodyH} vault={vault} session={key}
       slide={slides[active.id] ?? active.cards[0].path} pair={!!pairs[active.id] || (active.layout === 'compare' && pairs[active.id] === undefined)}
       onSlide={(id) => setSlides((s) => ({ ...s, [active.id]: id }))}
       onPair={(on) => setPairs((s) => ({ ...s, [active.id]: on }))} />
@@ -379,7 +382,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   };
 
   // The phone and a narrow pane (D5, D9): the shown presentation as a full page with one ✕.
-  const sheetP = enabled && sheet && !sheetGone && active ? active : null;
+  // (sheetP is computed above, before the keys.)
 
   return (
     <ChatPanelContext.Provider value={enabled ? bus : null}>
@@ -404,14 +407,14 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
             )}
             <div className="chat-panel-sheet-body">
               {sheetP.cards.length >= 2 ? (
-                <PresentationBody p={sheetP} width={size.width} height={size.height} vault={vault} phone
+                <PresentationBody p={sheetP} width={size.width} height={size.height} vault={vault} session={key} phone
                   slide={slides[sheetP.id] ?? sheetP.cards[0].path} pair={!!pairs[sheetP.id]}
                   onSlide={(id) => setSlides((s) => ({ ...s, [sheetP.id]: id }))}
                   onPair={(on) => setPairs((s) => ({ ...s, [sheetP.id]: on }))}
                   onClose={() => closeTab(sheetP.id)} />
               ) : (
                 <section className="chat-panel-slide" data-testid="chat-panel-slide" data-path={sheetP.cards[0].path}>
-                  <DocumentReader path={sheetP.cards[0].path} onOpen={() => undefined} onClose={() => undefined} embedded fill />
+                  <DocumentReader path={sheetP.cards[0].path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions />
                 </section>
               )}
             </div>

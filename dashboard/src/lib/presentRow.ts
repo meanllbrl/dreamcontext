@@ -50,7 +50,11 @@ export function presentRowOf(item: { kind: string; name?: string; input?: unknow
   return null;
 }
 
-/** A web address's host, for the row's quiet part ("· youtube.com"). */
+/** A web address's host, for the row's quiet part ("· youtube.com"); nothing for a page with no
+ *  host to name (about:blank, a data: page), never its whole address. */
 export function hostOf(url: string): string {
-  try { return new URL(url).host.replace(/^www\./, '') || url; } catch { return url; }
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.host.replace(/^www\./, '') : '';
+  } catch { return url; }
 }
