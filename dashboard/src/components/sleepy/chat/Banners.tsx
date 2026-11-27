@@ -1,4 +1,5 @@
 import { useEmbed } from '../../embed/embedMode';
+import { Orb } from '../../core/Orb';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -80,9 +81,7 @@ export function WorkingIndicator({ label, startedAt }: { label: string; startedA
 
   return (
     <div className="chat-working" role="status" aria-live="polite">
-      <span className="chat-working-dots" aria-hidden>
-        <span /><span /><span />
-      </span>
+      <Orb state="searching" className="chat-working-orb" />
       <span className="chat-working-label">{label}</span>
       {seconds > 0 && <span className="chat-working-elapsed">{seconds}s</span>}
     </div>

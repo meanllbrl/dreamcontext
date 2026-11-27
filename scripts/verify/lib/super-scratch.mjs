@@ -88,7 +88,11 @@ export async function applyTheme(page, theme) {
 export function watchPage(page, name, { expected = [] } = {}) {
   const errors = [];
   const failed = [];
-  const allowed = (s) => expected.some((re) => re.test(s));
+  // The Super stage's first-read offer probe is owner-key only (routes/super.ts
+  // requireFirstReadOwner): a plain browser has no key, so it answers 403 on every stage. Its
+  // console twin carries no URL; the response line below still flags any OTHER 403.
+  const always = [/^403 GET \/api\/super\/first-read$/, /status of 403 \(Forbidden\)/];
+  const allowed = (s) => always.some((re) => re.test(s)) || expected.some((re) => re.test(s));
   page.on('console', (m) => { if (m.type() === 'error' && !allowed(m.text())) errors.push(`${name} console: ${m.text().slice(0, 300)}`); });
   page.on('pageerror', (e) => errors.push(`${name} crash: ${String(e).slice(0, 300)}`));
   page.on('requestfailed', (r) => {

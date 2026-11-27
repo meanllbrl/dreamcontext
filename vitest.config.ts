@@ -21,6 +21,9 @@ export default defineConfig({
       // depend on it — so point the bare specifier at the dashboard's own copy rather than
       // hoisting the package up a level just to make a test resolve.
       marked: fileURLToPath(new URL('./dashboard/node_modules/marked/', import.meta.url)),
+      // tests/unit/orb-strip.test.ts checks the orb strips' loop seams against the library
+      // geometry: a dashboard devDependency, pointed at its `./engine` export target.
+      'thinking-orbs/engine': fileURLToPath(new URL('./dashboard/node_modules/thinking-orbs/dist/engine.es.js', import.meta.url)),
     },
   },
   test: {
