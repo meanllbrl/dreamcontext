@@ -244,6 +244,23 @@ export function needsOwner(item: SuperQueueItem): boolean {
     || item.own === true || item.state === 'escalated' || directChildQuestion(item);
 }
 
+/**
+ * A member's item from the owner's OWN conversation with that member (`ownerTalk`, stamped by the
+ * server's `memberItemForOwnerOnly`): his and the member's alone (owner 2026-11-27, Dwight: "bana
+ * sorusunu saçma sapan bir super üzerinden soruyor"). The member's own chat asks it, the Team row
+ * counts it, the notch and the agenda list it and open the member; the Super Agent's chat, its top
+ * band, its row and its tab never carry it. Work the Super Agent gave the member keeps its path.
+ */
+export function memberOwnTalk(item: Pick<SuperQueueItem, 'kind' | 'ownerTalk'>): boolean {
+  return item.kind === 'member' && item.ownerTalk === true;
+}
+
+/** What waits on the owner THROUGH the Super Agent: its chat's, band's and row's view of
+ *  `needsOwner`, without a member's question from his own talk with it ({@link memberOwnTalk}). */
+export function superCarries(item: SuperQueueItem): boolean {
+  return needsOwner(item) && !memberOwnTalk(item);
+}
+
 /** What an owner item (or the mirror of one) waits on, when it is a refusal or a stalled member.
  *  A mirror that carries an offer and no wait is a refusal: an offer rides only a permission or
  *  a refusal (store.ts `cleanGrantOffer`). */
@@ -292,9 +309,18 @@ export function queueHead(state: (Pick<SuperState, 'queue'> & Partial<Pick<Super
   return items.sort(byAge)[0];
 }
 
-/** How many items wait on the owner (the strip's "n more", the header button's dot). */
+/** The head of what waits on him THROUGH the Super Agent ({@link superCarries}): the folded dock's
+ *  Super chip opens the Super stage, so it never names a member's question from his own talk with
+ *  it (the stage has no card for it). The notch and the agenda keep {@link queueHead}. */
+export function superQueueHead(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): SuperQueueItem | null {
+  return queueHead(state ? { queue: state.queue.filter((it) => !memberOwnTalk(it)), later: state.later } : state);
+}
+
+/** How many items wait on the owner through the Super (the strip's "n more", the header button's dot,
+ *  the Super row): a member's question from his own talk with it is not one ({@link superCarries}). */
 export function ownerQueueCount(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): number {
-  return (state?.queue ?? []).filter(waitingNow(state)).length;
+  const now = waitingNow(state);
+  return (state?.queue ?? []).filter((it) => now(it) && superCarries(it)).length;
 }
 
 /** A question is asked in the chat, as its card, never in the top band (owner 2026-11-13: "şu tip
@@ -302,8 +328,9 @@ export function ownerQueueCount(state: (Pick<SuperState, 'queue'> & Partial<Pick
  *  `queueHead`. */
 /** Nor an owner-only CARD (a run, a secret, a checklist, an MCP connect; owner 2026-11-14: "şu
  *  üstteki kart kalksın"): its card is drawn in the Super chat where it was posted and it is
- *  listed in Waiting on you, so the top row only said it twice. */
-const bandItem = (it: SuperQueueItem) => it.kind !== 'ask' && it.kind !== 'question' && !isOwnerCardItem(it);
+ *  listed in Waiting on you, so the top row only said it twice. Nor a member's question from his own
+ *  talk with it ({@link memberOwnTalk}): the member's chat asks it, never the Super's band. */
+const bandItem = (it: SuperQueueItem) => it.kind !== 'ask' && it.kind !== 'question' && !isOwnerCardItem(it) && !memberOwnTalk(it);
 export function bandHead(state: (Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>) | null | undefined): SuperQueueItem | null {
   return queueHead(state ? { queue: state.queue.filter(bandItem), later: state.later } : state);
 }

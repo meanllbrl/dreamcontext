@@ -44,7 +44,7 @@ import { AppRequestPopup } from './AppRequestPopup';
 import { emitInstance, useVault, useVaultId } from '../../../context/VaultContext';
 import type { CardFullscreen } from './SuperContainer';
 import type { WebPick } from '../../../lib/webPick';
-import { bandCount, bandHead, bandHeadFor, freshPending, hasOwnKey, needsOwner, shownChild, toneOfStatus, waitingNow, type AgendaRow, type JobLook } from './superHandover';
+import { bandCount, bandHead, bandHeadFor, freshPending, hasOwnKey, needsOwner, shownChild, superCarries, toneOfStatus, waitingNow, type AgendaRow, type JobLook } from './superHandover';
 import { SuperHeadMenu } from './SuperHeadMenu';
 import { SuperAddMenu } from './SuperAddMenu';
 import { MENU_WIDTH } from './superAddMenuModel';
@@ -459,7 +459,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // an AI Team approval) is ITS question while it waits, like an AskUserQuestion is a chat's: the
   // centre asks, not spins (owner, 2026-10-22). A child's permission stays on the child's card.
   // A chat folded to its bar is drawn as the mini meanwhile, so the question shows (D7).
-  const ownerAsk = state.queue.some((q) => needsOwner(q) && q.kind !== 'permission');
+  // A member's question from his own talk with it is the member's, never the Super's (superCarries).
+  const ownerAsk = state.queue.some((q) => superCarries(q) && q.kind !== 'permission');
   // The layouts the switcher offers: those the presented cards can take (R3(f)).
   const presented = useMemo(() => (view.mode === 'present' ? (view.cards ?? []).filter((id) => state.containers.some((c) => c.id === id)) : []), [view, state.containers]);
   // A selection belongs to one presentation: another card set starts on its first card.

@@ -479,6 +479,9 @@ export interface SuperQueueItem {
   workOrigin?: SuperWorkOrigin;
   /** A `member` item: the kind of the member's item it mirrors. */
   of?: typeof MEMBER_OFS[number];
+  /** A member's item from the owner's OWN conversation with that member (MIRROR of
+   *  src/lib/super/types.ts `SuperQueueItem.ownerTalk`): never the Super Agent's to carry. */
+  ownerTalk?: true;
   /** An OWN item: the record's own session asks (answered through its own window). */
   own?: true;
   /** A `routine` item's routine slug, its fact on disk, and that it already rang once. */

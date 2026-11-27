@@ -202,7 +202,7 @@ import type { Page } from '../layout/Sidebar';
 import type { TerminalRowItem } from './super/TerminalsRow';
 import {
   actionGeneration, adoptionBody, cardReference, headAlarmOnce, childMarks, DELEGATE_MARK_GRACE_MS, delegateArgs, delegateExpired, delegateMarkUntil, endedChildIds, hasOwnKey,
-  bandCount, bandHead, homedSessions, isSuperSession, markedChildren, withAboutTask, needsOwner, ownerQueueCount, placeDelegatedChild, queueHead, shouldRecap, shownChild, ownerAnswerPicks, superAnswerPicks, superWindowRefusal, terminalTabs,
+  bandCount, bandHead, homedSessions, isSuperSession, markedChildren, withAboutTask, memberOwnTalk, needsOwner, ownerQueueCount, superQueueHead, placeDelegatedChild, queueHead, shouldRecap, shownChild, ownerAnswerPicks, superAnswerPicks, superWindowRefusal, terminalTabs,
   SUPER_CHILD_VERBS, windowTabsFor, type HandoverTab, type SuperCaller, type SuperSendTarget,
   linkOpensSuperStage, superStageOfLink, presenceChatId, leanMcpFor, agendaAboutBlock, agendaRefName, type AgendaRow,
   boardPillLift, freshPending, superDockLift, superDockOn, superDockPill, superSlotFor,
@@ -4347,7 +4347,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
           : (shownQuestion(item.ownerText) || t('super.queue.escalatedAlarm')),
       sessionId: mainChatSession?.claudeId ?? null,
     });
-    if (mainChatSession && !mainChatSession.attention && fresh.some((q) => q.kind !== 'permission')) {
+    // A member's question from his own talk with it marks the member, never the Super's tab (memberOwnTalk).
+    if (mainChatSession && !mainChatSession.attention && fresh.some((q) => q.kind !== 'permission' && !memberOwnTalk(q))) {
       mainChatSession.attention = true;
       bumpStatus();
     }
@@ -7018,7 +7019,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   const rollup: ProjectRollup = rollupProject(dockRows, { superQueueHead: superHead ? { asker: superHead.sessionId } : false });
   // …and in the folded dock: the Super Agent is no tab, so its question gets a chip of its own
   // (a child's question already has the child's chip). Opening it opens the stage.
-  const superAskRow: SessionRow | null = superHead && !dockRows.some((r) => r.claudeId === superHead.sessionId)
+  // Its head is what waits THROUGH the Super (superQueueHead): a member's question from his own
+  // talk with it opens the member, never a stage with no card for it.
+  const superChipHead = superState?.enabled ? superQueueHead(superState) : null;
+  const superAskRow: SessionRow | null = superChipHead && !dockRows.some((r) => r.claudeId === superChipHead.sessionId)
     ? { id: SUPER_ASK_ROW, title: t('super.centre.name'), kind: 'chat', info: { kind: 'asking', label: 'needs you', mood: 'asking' }, attention: false, mode: 'super', pinned: true }
     : null;
   const dockShown = superAskRow ? [superAskRow, ...dockRows] : dockRows;

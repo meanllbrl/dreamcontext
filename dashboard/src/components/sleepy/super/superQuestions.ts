@@ -6,7 +6,7 @@ import type { ChatItem, ChatSession, ChatToolItem, PendingQuestion } from '../ch
 import { ALREADY_ANSWERED_MESSAGE } from '../chat/surveyAnswers';
 import { splitShellSegments, tokenizeShell } from '../chat/dreamCommand';
 import { toolResultText } from '../chat/chatEntities';
-import { OPEN_LATCH, latchClick, latchSeen, type AnswerLatch } from './superHandover';
+import { OPEN_LATCH, latchClick, latchSeen, memberOwnTalk, type AnswerLatch } from './superHandover';
 
 /**
  * The Super Agent's question to the owner, asked EXACTLY the way any agent asks (owner
@@ -164,10 +164,11 @@ export function openOwnerQuestions(queue: readonly SuperQueueItem[]): SuperQueue
 }
 
 /** An AI Team member's items waiting on the owner, as main's record mirrors them (`member`, the
- *  server's syncMemberMirrors): the Super chat draws each as a card that opens that member. */
+ *  server's syncMemberMirrors): the Super chat draws each as a card that opens that member. Not a
+ *  question from his own talk with the member (`memberOwnTalk`): the member's own chat asks it. */
 export function openMemberMirrors(queue: readonly SuperQueueItem[]): SuperQueueItem[] {
   return queue
-    .filter((q) => q.kind === 'member' && q.state !== 'done' && !!q.member)
+    .filter((q) => q.kind === 'member' && q.state !== 'done' && !!q.member && !memberOwnTalk(q))
     .sort((a, b) => a.createdAt - b.createdAt);
 }
 
