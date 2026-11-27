@@ -55,6 +55,7 @@ import {
   type Build, type Case, type Clone, type Delivered, type InstalledBuild, type KindName, type ShimRecord, type TreeBuild, type TurnClone,
 } from './schema.js';
 import { surfaceProfile } from './surface-env.js';
+import { vaultIdOf } from '../../../src/lib/when-lines.js';
 
 export const SHIM = join(REPO, 'scripts', 'memory-eval', 'bench', 'shim', 'claude.mjs');
 export const SHIM_CONFIG_ENV = 'MEMORY_BENCH_SHIM_CONFIG';
@@ -295,6 +296,43 @@ export function liveCloudConsent(vault: string, home: string = homedir()): LiveC
   const c = key ? cfg!.vaults![key]! : null;
   if (!c || typeof c.tier !== 'string') return null;
   return { tier: c.tier, rerankModel: typeof c.rerankModel === 'string' ? c.rerankModel : null };
+}
+
+/** The live `_dream_context` of a registered vault (by name or folder name), real path; null when not registered. */
+export function liveContextRoot(vault: string, home: string = homedir()): string | null {
+  let reg: { vaults?: Array<{ name?: unknown; path?: unknown }> } | null = null;
+  try { reg = JSON.parse(readFileSync(join(home, '.dreamcontext', 'vaults.json'), 'utf-8')); } catch { return null; }
+  const entry = (reg?.vaults ?? []).find((v) => typeof v.path === 'string' && (v.name === vault || basename(v.path) === vault));
+  if (!entry || typeof entry.path !== 'string') return null;
+  try { return realpathSync(join(entry.path, '_dream_context')); } catch { return null; }
+}
+
+/** One read of each vault's live store per process, so every row of a run meets the same lines. */
+const whenLinesMemo = new Map<string, string | null>();
+
+/**
+ * The vault's "needed when" lines (`~/.dreamcontext/when-lines/<vault-id>.jsonl`, sleep's Haiku writer),
+ * carried into the scratch HOME under the CLONE's vault id. Live, the judge reads them beside every
+ * candidate (and the question field searches them); a replay home without them judged blind (fidelity,
+ * 27 Nov). Read once per process from the real home, never written there; the copy is 0600 in the run
+ * folder. False when the vault has no store.
+ */
+export function carryWhenLines(vault: string, cloneBrain: string, scratchHome: string, o: { home?: string } = {}): boolean {
+  const home = o.home ?? realHome();
+  let text = whenLinesMemo.get(`${home}\u0000${vault}`);
+  if (text === undefined) {
+    text = null;
+    const live = liveContextRoot(vault, home);
+    if (live) {
+      const src = join(home, '.dreamcontext', 'when-lines', `${vaultIdOf(live)}.jsonl`);
+      try { if (!lstatSync(src).isSymbolicLink()) text = readFileSync(src, 'utf-8'); } catch { /* no store */ }
+    }
+    whenLinesMemo.set(`${home}\u0000${vault}`, text);
+  }
+  if (!text) return false;
+  mkdir0700(join(scratchHome, '.dreamcontext', 'when-lines'));
+  write0600(join(scratchHome, '.dreamcontext', 'when-lines', `${vaultIdOf(cloneBrain)}.jsonl`), text);
+  return true;
 }
 
 export type GrantFn = (build: Build, brainRoot: string, home: string, consent: LiveConsent) => Promise<void>;
@@ -582,6 +620,10 @@ export interface ReplayOptions {
    * was off live this way). A `long-session` case books its priors either way.
    */
   bookPriors?: boolean;
+  /** Carry the vault's "needed when" lines into the scratch HOME (default true; false = the judge reads none). */
+  whenLines?: boolean;
+  /** The home whose when-lines store is carried (default the real home; tests). */
+  whenLinesHome?: string;
 }
 
 const safe = (s: string): string => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80);
@@ -651,6 +693,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     assertRunnable({ cwd, brain, peers: peers.map((p) => p.dir) }, { store, ...(o.live ? { live: o.live } : {}) });
 
     const home = makeScratchHome(join(runDir, 'home'), { models: o.models === undefined ? sharedModels(store) : o.models, peers, at: c.at, ...(o.meRules !== undefined ? { meRules: o.meRules } : {}) });
+    if (o.whenLines !== false) carryWhenLines(c.vault, brain, home, o.whenLinesHome ? { home: o.whenLinesHome } : {});
     const consent = (o.cloudConsent ?? liveCloudConsent)(c.vault);
     if (consent) await (o.grant ?? defaultGrant)(build, brain, home, consent);
     const keyEnv = consent ? (o.keyEnv ?? recallKeyEnv)() : {};

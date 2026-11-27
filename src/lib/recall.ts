@@ -1611,6 +1611,47 @@ export interface Bm25Options {
    *  default: only a surface that prints the folded count asks for it (the prompt hook, `memory
    *  recall`), so no other list ever loses a matching file without a trace. */
   collapseFamilies?: boolean;
+  /**
+   * The question field (doc2query): per doc, the questions it answers (sleep's Haiku "needed when"
+   * lines), scored as a field of its own and added to `rankScore` only, times its weight. A doc that
+   * matches only there is a hit with raw `score` 0, so no threshold on `.score` ever moves. Absent = off.
+   */
+  questions?: QuestionField;
+}
+
+/** One doc's question field, tokenized. */
+export interface QuestionTerms { tf: Map<string, number>; len: number }
+
+/** The question field of a search: each doc's tokenized questions (null = none) and the field's weight. */
+export interface QuestionField { of: (doc: CorpusDoc) => QuestionTerms | null; weight: number }
+
+/** The question field's default weight against the body's raw BM25 (`DREAMCONTEXT_RECALL_QUESTIONS_WEIGHT` overrides it in the hook). */
+export const QUESTION_WEIGHT = 1;
+
+/**
+ * A question field over a lookup of each doc's questions, tokenized once per doc (the same tokenizer
+ * and stemmer as the body, so a question's words meet the query's).
+ */
+export function questionField(lookup: (doc: CorpusDoc) => readonly string[] | null, weight: number = QUESTION_WEIGHT): QuestionField {
+  const memo = new Map<CorpusDoc, QuestionTerms | null>();
+  return {
+    weight,
+    of: (doc) => {
+      if (memo.has(doc)) return memo.get(doc)!;
+      const qs = lookup(doc);
+      let v: QuestionTerms | null = null;
+      if (qs && qs.length) {
+        const toks = tokenize(qs.join('\n'));
+        if (toks.length) {
+          const tf = new Map<string, number>();
+          for (const t of toks) tf.set(t, (tf.get(t) ?? 0) + 1);
+          v = { tf, len: toks.length };
+        }
+      }
+      memo.set(doc, v);
+      return v;
+    },
+  };
 }
 
 /** Raw BM25 score a printed hit must reach for the prompt hook's block to be injected (threshold
@@ -1660,6 +1701,39 @@ export function bm25Search(
     const den = tf + K1 * (1 - B + B * (dl / avgFieldLen));
     return idfOf(term) * (num / den);
   };
+
+  // The question field (doc2query), when asked for: its own document frequency and length, so a
+  // question word every file's questions share weighs little, and a long list does not win by length.
+  const qField = opts.questions && opts.questions.weight > 0 ? opts.questions : null;
+  let questionScore: ((doc: CorpusDoc) => number) | null = null;
+  if (qField) {
+    const qdf = new Map<string, number>();
+    let qLenSum = 0;
+    let qDocs = 0;
+    for (const d of corpus) {
+      const q = qField.of(d);
+      if (!q) continue;
+      qDocs++;
+      qLenSum += q.len;
+      for (const term of queryTerms) if (q.tf.has(term)) qdf.set(term, (qdf.get(term) ?? 0) + 1);
+    }
+    if (qDocs > 0 && qdf.size > 0) {
+      const avgQLen = qLenSum / qDocs;
+      questionScore = (doc) => {
+        const q = qField.of(doc);
+        if (!q) return 0;
+        let s = 0;
+        for (const term of queryTerms) {
+          const tf = q.tf.get(term) ?? 0;
+          if (tf === 0) continue;
+          const dfT = qdf.get(term) ?? 0;
+          const idf = Math.log(1 + (N - dfT + 0.5) / (dfT + 0.5));
+          s += idf * ((tf * (K1 + 1)) / (tf + K1 * (1 - B + B * (q.len / avgQLen))));
+        }
+        return qField.weight * s;
+      };
+    }
+  }
 
   // The query's whole IDF mass: a hit's `coverage` is the share of it the hit matched.
   let queryIdf = 0;
@@ -1727,7 +1801,10 @@ export function bm25Search(
     // (topical guard) yet enough partial credit to help paraphrase.
     const identityBoost = IDENTITY_BOOST * qCoverage * qCoverage * Math.max(rawScore, 1);
 
-    const rankBase = rawScore + fieldBonus + synonymContrib + identityBoost;
+    // The question field (rankScore only; 0 when off).
+    const questionContrib = questionScore ? questionScore(doc) : 0;
+
+    const rankBase = rawScore + fieldBonus + synonymContrib + identityBoost + questionContrib;
 
     // A doc that matched nothing on either channel is not a hit.
     if (rankBase <= 0) continue;

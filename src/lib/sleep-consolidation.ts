@@ -174,6 +174,11 @@ export interface SleepState {
   compaction_log: CompactionRecord[];
   recall_mode: 'haiku' | 'raw' | 'hybrid' | 'off';
   /**
+   * The question field (doc2query): judged recall's keyword search also matches each file's "needed
+   * when" lines. Absent or false = off (the default until measured); `dreamcontext recall questions on|off`.
+   */
+  recall_questions?: boolean;
+  /**
    * Depth pinned for the in-progress consolidation cycle. Computed + persisted
    * by `sleep start` (always, even with no --deep flag, so it never holds a
    * stale prior value), reset to null by `sleep done`. Null when no cycle is in

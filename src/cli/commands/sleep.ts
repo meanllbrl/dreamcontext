@@ -1962,6 +1962,31 @@ export function resolveRecallMode(root: string): RecallMode {
   return readSleepState(root).recall_mode ?? 'haiku';
 }
 
+/** Whether the question field is on when a vault sets nothing (off until the exam shows a gain). */
+export const RECALL_QUESTIONS_DEFAULT = false;
+
+/**
+ * Whether judged recall's keyword search also matches each file's "needed when" lines (the question
+ * field). `DREAMCONTEXT_RECALL_QUESTIONS=1|0` wins, else the vault's `.sleep.json` `recall_questions`,
+ * else {@link RECALL_QUESTIONS_DEFAULT}.
+ */
+export function recallQuestionsOn(root: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = env.DREAMCONTEXT_RECALL_QUESTIONS;
+  if (v === '1' || v === 'on') return true;
+  if (v === '0' || v === 'off') return false;
+  try {
+    const s = readSleepState(root).recall_questions;
+    if (typeof s === 'boolean') return s;
+  } catch { /* unreadable state: the default */ }
+  return RECALL_QUESTIONS_DEFAULT;
+}
+
+/** The question field's weight: `DREAMCONTEXT_RECALL_QUESTIONS_WEIGHT` when a number in (0, 10], else QUESTION_WEIGHT. */
+export function recallQuestionsWeight(env: NodeJS.ProcessEnv = process.env, fallback: number): number {
+  const n = Number(env.DREAMCONTEXT_RECALL_QUESTIONS_WEIGHT);
+  return Number.isFinite(n) && n > 0 && n <= 10 ? n : fallback;
+}
+
 export function registerRecallCommand(program: Command): void {
   const recall = program
     .command('recall')
@@ -2032,6 +2057,33 @@ export function registerRecallCommand(program: Command): void {
       state.recall_mode = 'hybrid';
       writeSleepState(root, state);
       success('Recall mode set to hybrid — BM25 + dense RRF fusion (experimental; falls back to BM25 if the embedding model is unavailable)');
+    });
+
+  recall
+    .command('questions [action]')
+    .description('The question field: judged recall also searches each file\'s "needed when" lines (on | off | fill | status; default status)')
+    .action(async (action?: string) => {
+      const root = ensureContextRoot();
+      const a = action ?? 'status';
+      if (a === 'on' || a === 'off') {
+        const state = readSleepState(root);
+        state.recall_questions = a === 'on';
+        writeSleepState(root, state);
+        success(`Recall question field ${a}`);
+        return;
+      }
+      const { readWhenLines, vaultIdOf, pendingDocs, runWhenLinesWriter } = await import('../../lib/when-lines.js');
+      const { buildCorpusCached } = await import('../../lib/recall-corpus-cache.js');
+      if (a === 'fill') {
+        const r = await runWhenLinesWriter(root, { log: (l) => info(l) });
+        if (r.stopped === 'locked') warn('Another writer is running for this vault.');
+        if (r.stopped === 'daily_cap') warn('Stopped at the daily spend ceiling; run it again tomorrow.');
+        return;
+      }
+      if (a !== 'status') { warn(`Unknown action: ${a} (on | off | fill | status)`); process.exitCode = 1; return; }
+      const pending = pendingDocs(buildCorpusCached(root), readWhenLines(vaultIdOf(root))).length;
+      console.log(header('Recall question field'));
+      console.log(`  ${recallQuestionsOn(root) ? chalk.green('on') : chalk.dim('off')}; ${pending} file(s) without lines for their current version (\`dreamcontext recall questions fill\`)`);
     });
 
   registerRecallCloudCommands(recall, {

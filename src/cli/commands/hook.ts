@@ -34,7 +34,7 @@ import { isPattern, isRecallNoise, judgedRecall, type JudgedHit, type JudgedReca
 import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
 import { callDir as judgeCallDir, type RunJudgeOpts } from '../../lib/recall-judge.js';
 import type { SleepState, Bookmark, SessionRecord } from './sleep.js';
-import { readSleepState, writeSleepState, resolveRecallMode, type RecallMode } from './sleep.js';
+import { readSleepState, writeSleepState, resolveRecallMode, recallQuestionsOn, recallQuestionsWeight, type RecallMode } from './sleep.js';
 import {
   upsertSessionOnStop,
   appendCompactionRecord,
@@ -77,7 +77,7 @@ import { bindingsByConversation, consumeOnce, listGrants } from '../../lib/grant
 import type { Grant } from '../../lib/grants/types.js';
 import { grantRoots } from '../../lib/t3-bridge/policy.js';
 import { chatTabTitleNudge, chatTabTitleStopBlock } from '../../lib/chat-tab-title-nudge.js';
-import { bm25Search, docKey, namedProjectSkills, queryTermCount, RECALL_STRONG_SCORE, strongRecallHit, type RecallHit, type CorpusDoc } from '../../lib/recall.js';
+import { bm25Search, docKey, namedProjectSkills, queryTermCount, questionField, QUESTION_WEIGHT, RECALL_STRONG_SCORE, strongRecallHit, type RecallHit, type CorpusDoc } from '../../lib/recall.js';
 import { RECALL_QUERY_MIN_CHARS, promptOwnerText, recallQuery, recallTurn, stripSuperTeamBlocks, teamPromptDirectives, teamRouteOf } from '../../lib/agents/team-roster.js';
 import { REMEMBER_INTENT_LINE, detectRememberIntent } from '../../lib/remember-intent.js';
 import { nearLimitLine } from '../../lib/super/usage-line.js';
@@ -881,9 +881,13 @@ export async function judgedPromptRecall(
       cwd,
     };
   }
-  const { whenLinesLookup } = await import('../../lib/when-lines.js');
+  const { whenLinesLookup, whenLinesForContent } = await import('../../lib/when-lines.js');
+  // The question field (doc2query): the keyword search also matches each file's "needed when" lines.
+  const questions = recallQuestionsOn(root, env)
+    ? questionField(whenLinesForContent(root, o.home), recallQuestionsWeight(env, QUESTION_WEIGHT))
+    : undefined;
   const result = await judgedRecall(prompt, prev, corpus, root, {
-    tier, home: o.home,
+    tier, home: o.home, ...(questions ? { questions } : {}),
     inContext: o.seen?.inContext, passedOver: o.seen?.passedOver,
     whenLines: whenLinesLookup(root, o.home),
     judge: judgeOpts,

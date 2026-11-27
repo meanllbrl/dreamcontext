@@ -102,6 +102,20 @@ export function whenLinesLookup(root: string, home?: string): (docKey: string) =
   return (key) => idx.get(key)?.newest ?? null;
 }
 
+/**
+ * This vault's lines for a doc's CURRENT content only (docKey + content hash), for the search index's
+ * question field: a line written for an older version of the file is not searched, so an edit never
+ * leaves the index matching words the file no longer holds. Null when no line fits this version.
+ */
+export function whenLinesForContent(root: string, home?: string): (doc: CorpusDoc) => string[] | null {
+  const byKeyHash = new Map<string, string[]>();
+  for (const r of readWhenLines(vaultIdOf(root), home ?? homedir())) {
+    byKeyHash.set(`${r.docKey}\u0000${r.hash}`, r.lines.filter((x): x is string => typeof x === 'string'));
+  }
+  if (byKeyHash.size === 0) return () => null;
+  return (doc) => byKeyHash.get(`${docKey(doc)}\u0000${docHash(doc)}`) ?? null;
+}
+
 /** The files the writer covers: this vault's curated docs (never patterns, digests, changelog, automations, agents, apps, boards). */
 export function curatedDocs(corpus: readonly CorpusDoc[]): CorpusDoc[] {
   return corpus.filter((d) => {
