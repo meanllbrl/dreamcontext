@@ -44,6 +44,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { goPage } from './lib/shell-nav.mjs';
 import { withNewMember } from './lib/automations.mjs';
+import { SkipRun, runMain } from './lib/skip.mjs';
 import {
   chromeText, contrast, dashLines, dispatcherState, distIndex, effectiveBg, faceWidths, fillContrast, linePitch, lineTops,
   minGradientContrast, mockDispatcher, movingUnder, overlapArea, rawKeys, rect, resolveColor, scratchDir, setTheme, shotsDir,
@@ -284,6 +285,11 @@ function threadEntries(slug) {
 }
 
 async function main() {
+  // The Automations channel (a feed of `.agent-msg` rows, an unread badge on a sidebar row, `.agent-thread-bar`)
+  // was removed from the product: `?page=automations` now opens the AI Team's member management. Everything below
+  // drives that removed screen, so the whole check is skipped; the AI Team conversation is checked by ai-team*.mjs.
+  throw new SkipRun('the Automations channel screen (.agent-msg feed with its sidebar unread badge) no longer exists in the product; its successor, the AI Team conversation, is checked by ai-team*.mjs and agents-members.mjs.');
+  // eslint-disable-next-line no-unreachable
   console.log('· fixture (isolated HOME, real manifests, real runner, stand-in claude)…');
   seed();
 
@@ -1685,4 +1691,4 @@ async function main() {
   process.exit(report.fail === 0 ? 0 : 1);
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+runMain(main);

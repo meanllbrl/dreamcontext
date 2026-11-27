@@ -493,6 +493,13 @@ const report = {
 
 let server = null;
 try {
+  // The Automations page with its card grid, the Agents switch and a per-card Train button was removed from the
+  // product (`?page=automations` is now the AI Team's member management). This check drives that removed screen,
+  // so it is skipped, not red; Train Me on a member is checked with the AI Team scripts.
+  if (process.env.TRAIN_ME_FORCE !== '1') {
+    console.log('\nSKIPPED: the Automations card grid with its Train button no longer exists in the product; Train Me now lives on the AI Team member, checked by ai-team*.mjs and agents-members.mjs.');
+    process.exit(0);
+  }
   const { chromium } = await import('@playwright/test');
   console.log('· setting up scratch vault + two automations + scripted claude…');
   await setupScratch(chromium);
