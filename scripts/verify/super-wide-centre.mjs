@@ -385,4 +385,5 @@ try {
   rmSync(SCRATCH, { recursive: true, force: true });
 }
 console.log(`\n${pass} passed, ${fails.length} failed${fails.length ? `\n  - ${fails.join('\n  - ')}` : ''}`);
-process.exit(fails.length && STRICT ? 1 : 0);
+// Hidden green fixed: a failed check used to exit 0 unless STRICT was set. Only TAG=before (it records, never judges) stays 0.
+process.exit(fails.length && (STRICT || TAG !== 'before') ? 1 : 0);
