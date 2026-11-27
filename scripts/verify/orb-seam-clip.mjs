@@ -16,10 +16,12 @@
  *
  * PASS, per clip:
  *   clock    the walk stayed held by the clock, crossed the seam, every frame change +1;
- *   picture  measured on the clip's own pixels (the orb's crop, frame to frame): no run of 3 or
- *            more unchanged clip frames (the clip is 25 fps and the walk 15, so a held frame
- *            shows 1 or 2 clip frames: 3 is a frame the screen missed), and the change across
- *            each seam no larger than the largest change inside the loop;
+ *   picture  measured on the clip's own pixels (the orb's crop, frame to frame), counting only
+ *            clip frames where a control bar stepped every animation frame moved (the recorder
+ *            drops frames on a busy machine): no run of 4 or more unchanged clip frames (the clip
+ *            is 25 fps and the walk 15, so a step shows 1 or 2 clip frames, 3 is one late tick),
+ *            none of 3 within 0.2 s of a seam, and the change across each seam no larger than
+ *            the largest change inside the loop;
  *   files    ffmpeg wrote the 2x clip and the sheet.
  */
 import { spawnSync } from 'node:child_process';
@@ -34,9 +36,15 @@ const CLIP_MS = 20_000;
 const ZOOM = Number(process.env.ORB_SEAM_ZOOM ?? 1);
 const DPR = 2;
 const VIEW = { width: 120, height: 80 };
-const VIDEO = { width: VIEW.width * DPR, height: VIEW.height * DPR };
-const ORB_PX = 20 * ZOOM * DPR; // the orb's side in clip pixels
+// Playwright's screencast draws the page at its CSS size whatever the device scale (a bigger
+// video size only pads it with grey), so the clip is CSS px and the orb's crop is 20 * zoom px.
+const VIDEO = { ...VIEW };
+const ORB_PX = 20 * ZOOM; // the orb's side in clip pixels
 const CROP = { w: ORB_PX, h: ORB_PX, x: (VIDEO.width - ORB_PX) / 2, y: (VIDEO.height - ORB_PX) / 2 };
+// A control in the top-left corner moves on EVERY animation frame (a bar stepped by
+// requestAnimationFrame). A clip frame where it did not move is a frame the recorder (or a busy
+// machine) did not deliver; only an orb that stands still while the control moves is the orb's.
+const CTRL = { w: 20, h: 20, x: 6, y: 6 };
 const STILL = 0.25; // mean absolute grey change below this = an unchanged clip frame
 
 const app = await openApp({ suite: 'orb-seam-clip', build: true });
@@ -46,22 +54,25 @@ const ok = (label, cond, detail) => {
   else { fails.push(label); console.log(`  ✗ ${label}${detail ? `\n      ${detail}` : ''}`); }
 };
 
-/** Frame-to-frame mean absolute grey change of the orb's crop, one value per clip frame (from the 2nd). */
-function pixelChanges(webm) {
+/** Frame-to-frame mean absolute grey change of a crop (the orb's by default), one value per clip frame (from the 2nd). */
+function pixelChanges(webm, CROP = ORB_CROP) {
   const r = spawnSync('ffmpeg', ['-loglevel', 'error', '-i', webm, '-vf', `crop=${CROP.w}:${CROP.h}:${CROP.x}:${CROP.y},format=gray`, '-f', 'rawvideo', '-'],
     { maxBuffer: 1 << 28 });
   if (r.status !== 0) return { error: String(r.stderr).slice(0, 300) };
   const size = CROP.w * CROP.h;
   const n = Math.floor(r.stdout.length / size);
+  // The crop must hold the orb: a frame has ink on a background, not one flat colour.
+  const contrast = (i) => { let lo = 255; let hi = 0; for (let p = 0; p < size; p++) { const v = r.stdout[i * size + p]; if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo; };
   const diffs = [];
   for (let i = 1; i < n; i++) {
     let s = 0;
     for (let p = 0; p < size; p++) s += Math.abs(r.stdout[i * size + p] - r.stdout[(i - 1) * size + p]);
     diffs.push(s / size);
   }
-  return { frames: n, diffs };
+  return { frames: n, diffs, contrast };
 }
 
+const ORB_CROP = CROP;
 const browser = await chromium.launch();
 try {
   for (const theme of ['light', 'dark']) {
@@ -82,6 +93,15 @@ try {
         holder.style.cssText = `zoom:${zoom};display:inline-flex`;
         holder.innerHTML = `<span class="dc-orb" aria-hidden="true"><span class="dc-orb-strip dc-orb-strip--${st}"></span></span>`;
         stage.appendChild(holder);
+        const ctrl = document.createElement('div');
+        ctrl.style.cssText = 'position:fixed;left:6px;top:6px;width:20px;height:20px;overflow:hidden;background:#fff';
+        const bar = document.createElement('div');
+        bar.style.cssText = 'width:5px;height:20px;background:#000';
+        ctrl.appendChild(bar);
+        stage.appendChild(ctrl);
+        let k = 0;
+        const step = () => { k = (k + 1) % 4; bar.style.transform = `translateX(${k * 5}px)`; requestAnimationFrame(step); };
+        requestAnimationFrame(step);
         document.body.appendChild(stage);
       }, [state, ZOOM, theme]);
       await page.waitForTimeout(400); // the clock holds a new walk after its rehold (50 ms + a frame)
@@ -132,9 +152,14 @@ try {
       // The sampling ran over the clip's last CLIP_MS (load and mount come first): page t -> clip s.
       const toClip = (t) => dur - (CLIP_MS - t) / 1000;
       const from = Math.ceil((dur - CLIP_MS / 1000 + 0.2) * fps); // only clip frames while the orb was up and held
+      const c0 = px.contrast(Math.min(from + 1, px.frames - 1));
+      ok(`${tag}: the clip's crop holds the orb (contrast ${c0})`, c0 >= 40);
       const runs = [];
       let run = 0;
+      const ctrl = pixelChanges(webm, CTRL);
+      const lost = ctrl.diffs ? ctrl.diffs.filter((v, i) => i >= from && v < STILL).length : -1;
       for (let i = from; i < px.diffs.length; i++) {
+        if (ctrl.diffs?.[i] < STILL) continue; // no new frame on screen: neither a step nor a stall
         if (px.diffs[i] < STILL) run += 1;
         else { if (run >= 2) runs.push({ at: +((i - run) / fps).toFixed(2), frames: run + 1 }); run = 0; }
       }
@@ -149,8 +174,14 @@ try {
       const maxIn = Math.max(...inLoop);
       const maxSeam = atSeam.length ? Math.max(...atSeam) : 0;
       const sorted = [...inLoop].sort((a, b) => a - b);
-      ok(`${tag}: the picture never stands still for 3 or more clip frames (${fps.toFixed(1)} fps)`, runs.length === 0,
+      // At 25 fps against a 15 fps walk a step shows 1 or 2 clip frames; 3 is one late clock tick (the
+      // tick AC2 tolerates), 4 or more is a step the screen missed. Near a seam (0.2 s) even 3 fails.
+      const seamAt = seams.map(toClip);
+      const bad = runs.filter((x) => x.frames >= 4 || seamAt.some((t) => Math.abs(x.at - t) <= 0.2));
+      console.log(`    ${tag}: 3-frame holds (one late tick) away from the seams: ${runs.length - bad.length}`);
+      ok(`${tag}: the orb never stalls (4+ clip frames still while the screen updates, or 3 at a seam) (${fps.toFixed(1)} fps)`, bad.length === 0 && lost >= 0,
         `runs of unchanged frames: ${JSON.stringify(runs.slice(0, 10))}`);
+      console.log(`    ${tag}: clip frames the recorder did not deliver (control still): ${lost}`);
       ok(`${tag}: the change across each seam is no larger than inside the loop`, atSeam.length > 0 && maxSeam <= maxIn,
         `seam max ${maxSeam.toFixed(2)}, loop max ${maxIn.toFixed(2)}, loop median ${sorted[Math.floor(sorted.length / 2)].toFixed(2)}`);
       console.log(`    ${tag}: clock ${plus}/${changes.length} +1, seams at clip ${seamClip.map((s) => s.toFixed(2)).join(', ')} s; picture: ${px.frames} frames, seam change max ${maxSeam.toFixed(2)} vs loop max ${maxIn.toFixed(2)}`);

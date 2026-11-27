@@ -298,6 +298,8 @@ async function shotPill(chromium, base, report, { theme, width, height, notch = 
     // /api/super/first-read is owner-key only (routes/super.ts requireFirstReadOwner): a plain
     // browser has no key, so the Super stage's offer probe answers 403. Not the orb's.
     page.on('response', (r) => { if (r.status() >= 400 && !(r.status() === 403 && r.url().endsWith('/api/super/first-read'))) errors.push(`${r.status()} ${r.request().method()} ${r.url().replace(base, '')}`); });
+    // A strip PNG that never answers has no response: the console line above is dropped, so catch it here.
+    page.on('requestfailed', (r) => { if (!/\/api\/.*\/ws\b/.test(r.url())) errors.push(`failed ${r.method()} ${r.url().replace(base, '')}: ${r.failure()?.errorText ?? ''}`); });
     const vis = (sel) => page.locator(`${sel}:visible`);
     const until = async (fn, ms = 20000) => {
       const end = Date.now() + ms;
