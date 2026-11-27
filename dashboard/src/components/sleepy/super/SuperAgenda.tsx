@@ -671,6 +671,27 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     />
   );
 
+  // Esc closes an inline detail (the Today column's row detail), the familiar pattern, and nothing
+  // behind it: a menu, the find box or the add line over it stop the key first (it never reaches
+  // this bubble listener), and AgentSurface leaves Esc alone while a detail is open.
+  const hasInlineDetail = inlineDetail && selected !== null;
+  useEffect(() => {
+    if (!hasInlineDetail) return;
+    const esc = (e: KeyboardEvent) => {
+      // The chat's thread filter (the pressed row) and its detail are one unit: if that handler ran
+      // first and ended the filter, the detail still closes with it. Any other owner of Esc (a menu,
+      // the add line, the find box) stops the key before it gets here.
+      if (e.key !== 'Escape') return;
+      // A field the owner is typing in (the chat's box, a find box) keeps its own Esc.
+      if ((document.activeElement as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"], .agent-composer')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSelected(null);
+    };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [hasInlineDetail]);
+
   // ── The detail: inside the card when wide or full, beside it otherwise ───────────
   const detailBody = (e: AgendaEntry) => {
     const a = actionsOf(e);

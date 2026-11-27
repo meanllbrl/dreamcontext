@@ -28,6 +28,7 @@ import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { isFirstRead403 } from './lib/measure.mjs';
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > -1 ? process.argv[i + 1] : d; };
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -144,7 +145,7 @@ async function openStage(browser, dark) {
   const p = await ctx.newPage();
   p.setDefaultTimeout(6000);
   // The Super stage's first-read offer is owner-key only: a plain browser gets a 403 (lib/super-scratch watchPage allows it too).
-  p.on('console', (m) => { if (m.type() === 'error' && !/WebSocket|favicon|Failed to load resource/.test(m.text())) consoleErrors.push(m.text().slice(0, 200)); });
+  p.on('console', (m) => { if (m.type() === 'error' && !/WebSocket|favicon/.test(m.text()) && !isFirstRead403(m)) consoleErrors.push(m.text().slice(0, 200)); });
   p.on('pageerror', (e) => consoleErrors.push(String(e).slice(0, 200)));
   await p.route('**/api/onboarding/readiness**', async (r) => { try { const res = await r.fetch(); const j = await res.json(); await r.fulfill({ json: { ...j, ready: true } }); } catch { /* page closed */ } });
   await p.goto(`http://127.0.0.1:${PORT}/?vault=acme`);

@@ -27,6 +27,7 @@ import { chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isFirstRead403 } from './lib/measure.mjs';
 import { createRequire } from 'node:module';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -235,7 +236,7 @@ async function main() {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === 'error' && !isFirstRead403(m)) errors.push(`console: ${m.text()}`); });
   try {
     // ── the hand-over: the Super writes its notepad in every status
     await page.goto(`${base}/?vault=orbit`, { waitUntil: 'domcontentloaded' });
@@ -332,9 +333,20 @@ async function main() {
     ok('…inside the column and the window', await detail.evaluate((d) => { const r = d.getBoundingClientRect(); const c = d.closest('.today-col').getBoundingClientRect(); return r.left >= c.left - 1 && r.right <= c.right + 1 && r.right <= innerWidth && r.bottom <= innerHeight + 400; }));
     ok('…with Ask and Done', (await detail.getByTestId('super-agenda-detail-ask').count()) === 1 && (await detail.getByTestId('super-agenda-detail-done').count()) === 1);
     await shot(page, '04-detail-light.png');
-    // The inline detail has no Escape of its own (the floating one had): its ✕ closes it.
+    // ✕ closes the inline detail, and so does Esc (the old floating one closed on Esc): one Esc, one layer.
     await detail.getByTestId('super-agenda-detail-close').click();
     ok('…its ✕ closes it', await until(page, async () => (await detail.count()) === 0, 3000), 'still open');
+    await page.mouse.move(5, 5);
+    // The ✕ left the row pressed (its filter stays): a press clears it, the next one opens the detail again.
+    const again = rowWith(page, 'Telegram botları').locator('.super-agenda-row-btn');
+    await again.click();
+    if (!(await until(page, async () => detail.isVisible(), 1500))) { await page.mouse.move(5, 5); await again.click(); }
+    ok('the detail opens again', await until(page, async () => detail.isVisible(), 4000));
+    await page.mouse.move(5, 5);
+    await page.keyboard.press('Escape');
+    ok('…Esc closes it', await until(page, async () => (await detail.count()) === 0, 3000), 'still open');
+    await shot(page, '04b-after-esc-light.png');
+    ok('…and only it: the Today column and the stage stay', (await agendaCard(page).count()) === 1 && await agendaCard(page).isVisible() && (await page.getByTestId('super-centre').count()) >= 1);
 
     // Another day: the calendar button in the tab row lists Today, Yesterday and earlier days that have an agenda.
     const openDays = async () => { await page.getByTestId('super-today-day').click(); await until(page, async () => (await page.getByTestId('super-today-day-menu').count()) === 1, 3000); };
@@ -421,7 +433,7 @@ async function main() {
     await page.screenshot({ path: join(OUT, 'zz-failure.png') }).catch(() => {});
   } finally {
     // The 404/409 are the refusals this script forces on purpose (page.route), once each.
-    const real = errors.filter((e) => !/favicon|ResizeObserver loop|WebSocket|ERR_CONNECTION_REFUSED|status of (404|409|403)/.test(e));
+    const real = errors.filter((e) => !/favicon|ResizeObserver loop|WebSocket|ERR_CONNECTION_REFUSED|status of (404|409)/.test(e));
     // ERR_CONNECTION_REFUSED: only while the script restarts the server on purpose.
     ok('zero page errors', real.length === 0, real.slice(0, 5).join(' | '));
     await browser.close();

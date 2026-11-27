@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { markAnnouncementsSeen, isFirstRead403 } from './lib/measure.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-verify-super-ajanda-filtre-${process.pid}`);
@@ -396,7 +396,7 @@ async function flow(pw, base) {
   await markAnnouncementsSeen(context, base).catch(() => {});
   const page = await context.newPage();
   // The Super stage's first-read offer is owner-key only: a plain browser gets 403 (lib/super-scratch watchPage allows it too).
-  page.on('console', (m) => { if (m.type() === 'error' && !/status of 403 \(Forbidden\)/.test(m.text())) errors.push(`[desk] ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === 'error' && !isFirstRead403(m)) errors.push(`[desk] ${m.text()}`); });
   page.on('pageerror', (e) => errors.push(`[desk] ${e}`));
   await openChat(page, base);
   ok('a chat opens', await until(page, async () => (await page.locator('.chat-cmp-input:visible').count()) > 0));
