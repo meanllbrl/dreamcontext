@@ -8,7 +8,7 @@ import {
   BOARD_CHAT_MAX_BYTES, QUICK_THREAD_CHARS, addTurn, cardScope, cardThread, cardTitle, chatId, closeCard, closeDone, drainNext, dropCardItems,
   focusCard, itemBlocked, itemCard, markSuperAsked, nextTurn, openCard, placeCard, readCards, removeTurn, reviveOnLoad, settleTurn, spotOf,
   storedCard, toScreen, type BoardChat, type HeldLink, type Turn, type TurnEvent, type TurnState,
-  askLabel, bottomStrip, stackPills, topStrip,
+  askLabel, bottomStrip, clearOfCard, stackPills, topStrip,
 } from '../../dashboard/src/components/whiteboard/boardChatsLogic.js';
 import { readCard as serverReadCard } from '../../src/lib/whiteboards/board-chats.js';
 
@@ -337,5 +337,33 @@ describe('the top strip', () => {
     expect(placeCard({ x: 120, y: 60 }, { width: 340, height: 900 }, area).top).toBe(101);
     expect(placeCard({ x: 120, y: 300 }, { width: 340, height: 200 }, area).top).toBe(288);
     expect(placeCard({ x: 120, y: 60 }, { width: 340, height: 260 }, { width: 390, height: 560 }).top).toBe(48);
+  });
+});
+
+describe('pills clear of the open card', () => {
+  const card = { left: 20, top: 150, right: 360, bottom: 450 };
+  const pill = (id: string, left: number) => ({ id, left, width: 220 });
+
+  it('a pill the card covers moves just below it', () => {
+    const tops = clearOfCard([pill('a', 30)], new Map([['a', 160]]), card, 32, { floor: 600, ceiling: 100 });
+    expect(tops.get('a')).toBe(456);
+  });
+
+  it('no room below: it goes just above the card, under no ceiling', () => {
+    const tops = clearOfCard([pill('a', 30)], new Map([['a', 160]]), card, 32, { floor: 470, ceiling: 100 });
+    expect(tops.get('a')).toBe(112);
+  });
+
+  it('two covered pills never overlap each other nor the card; a pill clear of it keeps its place', () => {
+    const tops = clearOfCard([pill('a', 30), pill('b', 40), pill('c', 600)], new Map([['a', 160], ['b', 200], ['c', 170]]), card, 32, { floor: 700, ceiling: 100 });
+    const a = tops.get('a') as number; const b = tops.get('b') as number;
+    expect(a).toBeGreaterThanOrEqual(456);
+    expect(Math.abs(a - b)).toBeGreaterThanOrEqual(38);
+    expect(tops.get('c')).toBe(170);
+  });
+
+  it('no open card: the tops are unchanged', () => {
+    const tops = clearOfCard([pill('a', 30)], new Map([['a', 160]]), null, 32, { floor: 600, ceiling: 100 });
+    expect(tops.get('a')).toBe(160);
   });
 });

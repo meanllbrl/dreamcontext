@@ -259,6 +259,43 @@ export function stackPills(pills: ReadonlyArray<{ id: string; left: number; top:
   return out;
 }
 
+/**
+ * Pills clear of the open card (a pill under it could not be seen or clicked: the second request
+ * after an add opens at the same spot, since the canvas selects what the add drew). Each pill the
+ * card's box meets moves just below the card, else just above it, then steps on past the pills
+ * already placed; none goes under `ceiling` or past `floor`. `tops` are the stacked tops.
+ */
+export function clearOfCard(
+  pills: ReadonlyArray<{ id: string; left: number; width: number }>,
+  tops: ReadonlyMap<string, number>,
+  card: StripRect | null,
+  h: number,
+  o: { floor: number; ceiling: number; gap?: number },
+): Map<string, number> {
+  const gap = o.gap ?? 6;
+  const out = new Map(tops);
+  if (!card) return out;
+  const across = (p: { left: number; width: number }) => p.left < card.right && card.left < p.left + p.width;
+  const meetsCard = (p: { left: number; width: number }, top: number) => across(p) && top < card.bottom + gap && card.top < top + h + gap;
+  const placed: Array<{ left: number; width: number; top: number }> = [];
+  const free = (p: { left: number; width: number }, top: number) => !meetsCard(p, top)
+    && !placed.some((q) => p.left < q.left + q.width && q.left < p.left + p.width && top < q.top + h + gap && q.top < top + h + gap);
+  const ordered = [...pills].sort((a, b) => (tops.get(a.id) ?? 0) - (tops.get(b.id) ?? 0) || a.left - b.left);
+  // Pills the card does not meet keep their place; the others are fitted around them.
+  const moving = ordered.filter((p) => meetsCard(p, tops.get(p.id) ?? 0));
+  for (const p of ordered) if (!moving.includes(p)) placed.push({ left: p.left, width: p.width, top: tops.get(p.id) ?? 0 });
+  for (const p of moving) {
+    let top: number | null = null;
+    for (let y = card.bottom + gap; y + h <= o.floor; y += 2) if (free(p, y)) { top = y; break; }
+    if (top === null) for (let y = card.top - gap - h; y >= o.ceiling; y -= 2) if (free(p, y)) { top = y; break; }
+    // No room above or below (a card filling the view): it stays at the floor, the card's lower edge.
+    if (top === null) top = Math.max(o.ceiling, o.floor - h);
+    placed.push({ left: p.left, width: p.width, top });
+    out.set(p.id, Math.round(top));
+  }
+  return out;
+}
+
 /** Pills on nearby spots step down so none covers another (each `h` tall). */
 export function nudgePills(pills: ReadonlyArray<{ id: string; left: number; top: number; width: number }>, h: number, gap = 6): Map<string, number> {
   const placed: Array<{ left: number; top: number; width: number }> = [];

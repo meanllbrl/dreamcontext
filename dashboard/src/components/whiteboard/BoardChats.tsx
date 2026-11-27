@@ -5,9 +5,9 @@
  * others are pills on their own spots. A Quick message waiting for the slot shows a Waiting pill
  * at its spot. With more than one card, a bar says how many and closes the finished ones.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react';
 import { useFieldBox } from '../../lib/superPageBridge';
-import { askLabel, bottomStrip, focusCard, isLive, liveTurn, modelLabel, placeCard, stackPills, toScreen, topStrip, type BoardChat, type Turn, type View } from './boardChatsLogic';
+import { askLabel, bottomStrip, clearOfCard, focusCard, isLive, liveTurn, modelLabel, placeCard, stackPills, toScreen, topStrip, type BoardChat, type StripRect, type Turn, type View } from './boardChatsLogic';
 import { storeMutate } from './boardChatsStore';
 import type { BoardChatRunner } from './useBoardChatRunner';
 import './BoardChats.css';
@@ -97,14 +97,19 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
     const p = h.box ? toScreen({ x: h.box[0] + h.box[2], y: h.box[1] }, view) : { x: size.width / 2, y: size.height / 3 };
     return { id: `w${h.id}`, left: p.x + 8, top: p.y - PILL_H / 2, width: PILL_W, text: h.text, itemId: h.id };
   });
-  const tops = stackPills([...pills, ...waiting], PILL_H, floor);
+  // The open card's box (layer coordinates), reported by the card after it is placed: pills keep
+  // clear of it, so none hides under the card (one owner: clearOfCard).
+  const [openBox, setOpenBox] = useState<StripRect | null>(null);
+  const openId = cards.find((c) => c.open)?.id ?? null;
+  const stacked = stackPills([...pills, ...waiting], PILL_H, floor);
+  const tops = clearOfCard([...pills, ...waiting], new Map([...stacked].map(([id, top]) => [id, Math.max(ceiling, top)])), openId ? openBox : null, PILL_H, { floor, ceiling });
   const pillTop = (id: string, top: number) => Math.max(ceiling, tops.get(id) ?? Math.min(top, floor - PILL_H));
   const done = cards.filter((c) => !liveTurn(c)).length;
 
   return (
     <div ref={layerRef} className="wbc-layer" data-testid="board-chats" style={barLift ? { ['--wbc-bar-lift' as string]: `${barLift}px` } : undefined}>
       {cards.filter((c) => c.open).map((c) => (
-        <ChatCard key={c.id} card={c} spot={spotOfCard(c)} size={area} now={now} runner={runner} vault={vault} t={t} superOn={superOn} />
+        <ChatCard key={c.id} card={c} spot={spotOfCard(c)} size={area} now={now} runner={runner} vault={vault} t={t} superOn={superOn} onBox={setOpenBox} />
       ))}
       {pills.map((p) => {
         const c = cards.find((x) => x.id === p.id) as BoardChat;
@@ -137,7 +142,9 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   );
 }
 
-function ChatCard({ card, spot, size, now, runner, vault, t, superOn }: {
+function ChatCard({ card, spot, size, now, runner, vault, t, superOn, onBox }: {
+  /** Its placed box (layer coordinates), so the layer keeps the pills clear of it. */
+  onBox: Dispatch<SetStateAction<StripRect | null>>;
   card: BoardChat;
   spot: { x: number; y: number };
   size: { width: number; height: number; top: number };
@@ -158,6 +165,13 @@ function ChatCard({ card, spot, size, now, runner, vault, t, superOn }: {
   }, []);
   const width = Math.min(CARD_W, Math.max(240, size.width - 24));
   const pos = placeCard(spot, { width, height: h }, size);
+  // The box it occupies, for the layer's pills: re-reported only when it changes.
+  const shown = Math.min(h, Math.max(160, Math.min(520, size.height - size.top - 24)));
+  useLayoutEffect(() => {
+    onBox((cur) => (cur && cur.left === pos.left && cur.top === pos.top && cur.right === pos.left + width && cur.bottom === pos.top + shown
+      ? cur : { left: pos.left, top: pos.top, right: pos.left + width, bottom: pos.top + shown }));
+  }, [pos.left, pos.top, width, shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const live = liveTurn(card);
   const says = runner.says[card.id] ?? null;
   const notSaved = card.saved === 'failed' || says === 'notSaved';
