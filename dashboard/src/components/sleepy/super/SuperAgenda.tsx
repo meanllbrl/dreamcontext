@@ -6,14 +6,14 @@ import { useAgendaCardActions } from './agendaCardActions';
 import { nextOwedReveal, type PadStatus, type SuperChild, type SuperState } from '../../../lib/superTypes';
 import type { OwnerInboxRow } from '../../../hooks/useAgents';
 import { tr } from '../../../lib/assignToAgent';
-import { superNotepad, superUnanswered, type AgendaRow, type JobLook, type ThreadKey } from './superHandover';
+import { bandHeadFor, superNotepad, superUnanswered, type AgendaRow, type JobLook, type ThreadKey } from './superHandover';
 import { showApprovalRow, superApprovalSentence, type SuperApproval } from './superApprovals';
 import { requestOpenAgents } from '../../../lib/openAgents';
 import { ownerSlotMounted, showOwnerSlot } from './superJobsStore';
 import { indexStopLine } from '../../../lib/indexStop';
 import type { SuperQueueItem } from '../../../lib/superTypes';
 import {
-  TODAY_GROUPS, agendaProgress, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
+  TODAY_GROUPS, agendaProgress, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, jobAskRows, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
   type AgendaEntry, type AgendaFilter, type AgendaGroup, type DayGroup, type RowActions,
 } from './agendaGroups';
 import { AgendaRowView, type AgendaSize } from './AgendaRow';
@@ -357,10 +357,15 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       return;
     }
     if (r.member) { if (canOpenMember) requestOpenAgents({ slug: r.member }); return; }
-    if (showsChild(r)) { if (r.sid && canShowChild(r.sid)) onShowChild(r.sid); return; }
+    if (showsChild(r) && r.sid && canShowChild(r.sid)) { onShowChild(r.sid); return; }
+    // A child the page cannot show: its item comes to the band, where it is answered in place
+    // (field 2026-11-26: the press did nothing). Only a band item: never another item's answer.
+    if (showsChild(r) && !inBand(r.item)) return;
     onShowQuestion(r.item);
   };
-  const fallbackActs = (r: AgendaRow) => (r.member || r.routine ? canOpenMember : showsChild(r) ? !!r.sid && canShowChild(r.sid) : true);
+  /** The band can show this very item (a refused command, a permission, a stopped member). */
+  const inBand = (item: string) => bandHeadFor({ queue: state.queue as SuperQueueItem[] }, item)?.id === item;
+  const fallbackActs = (r: AgendaRow) => (r.member || r.routine ? canOpenMember : showsChild(r) ? (!!r.sid && canShowChild(r.sid)) || (!!r.item && inBand(r.item)) : true);
   const questionClickable = (r: AgendaRow) => !!r.item && ((cardItem(r) && ownerSlotMounted(r.item)) || fallbackActs(r));
 
   const fmtTime = useCallback((ms: number) => {
@@ -393,6 +398,18 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     if (on && focusItem) requestAnimationFrame(() => requestAnimationFrame(() => pressQuestion(r)));
     return on;
   };
+
+  /** A question row's press: its thread (then its answer), or its answer, or nothing. */
+  const questionPress = (e: AgendaEntry): (() => void) | undefined => {
+    const r = e.row;
+    if (!r) return undefined;
+    return actionsOf(e).press === 'thread' && onThread ? () => { pressThread(e, r, r.item); } : questionClickable(r) ? () => pressQuestion(r) : undefined;
+  };
+  /** What a refused command waits on, in plain words (the command itself is on the card): the
+   *  safety check only when it was the safety check (no Allow lifts it), else just "stopped". */
+  const refusalLine = (r: AgendaRow) => r.safety
+    ? tr(t, 'super.today.askRefusal', 'The safety check stopped a command: your answer is needed')
+    : tr(t, 'super.today.askStopped', 'A command was stopped: your answer is needed');
 
   // ── One row, by kind ──────────────────────────────────────────────────────────
   const rowOf = (e: AgendaEntry) => {
@@ -466,13 +483,14 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         ? <span data-testid="super-agenda-allowed">{t('owner.answer.allowedWaiting')}</span>
         : remote && r.chip === 'refusal'
           ? <span data-testid="super-agenda-phone-refusal">{t('owner.answer.phoneRefusal')}</span>
+          : r.chip === 'refusal' ? refusalLine(r)
           : own ? undefined : r.line || undefined;
       return (
         <AgendaRowView
           key={e.key} mark={markQ} entry={e} actions={a} size={size} label={own ? r.line as string : r.text} line={line}
           chips={r.chip ? <span className="super-agenda-chip" data-kind={r.chip}>{t(`super.jobs.chip.${r.chip}`)}</span> : undefined}
           time={e.at !== null ? fmtTime(e.at) : ''}
-          onPress={a.press === 'thread' && onThread ? () => pressThread(e, r, r.item) : questionClickable(r) ? () => pressQuestion(r) : undefined}
+          onPress={questionPress(e)}
           threadOn={threadRowKey === e.key}
           onHover={{ ask: onWriteAbout ? () => onWriteAbout(r) : undefined }}
         />
@@ -779,26 +797,39 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     // Working section; Up next and Done today start closed; "Add to agenda" is the last row.
     // One row per piece of work (owner 25 Nov, option A): a line that names a running job is the
     // title and the job's agents sit under it, in the section of its most urgent state.
-    const jobs = working?.jobs ?? [];
+    // One row per job (field 2026-11-26): a job waiting on him is drawn once, by its line when a
+    // line names it, else by its question row; its row's press answers it, and says what waits.
+    const askRows = jobAskRows(groups.waiting, working?.jobs ?? []);
+    const jobs = (working?.jobs ?? []).map((j) => {
+      const q = askRows.get(j.sid);
+      return q?.row?.chip === 'refusal' ? { ...j, askLine: refusalLine(q.row) } : j;
+    });
     const { agents, bound } = bindJobs(groups, jobs);
     const jobBy = new Map(jobs.map((j) => [j.sid, j]));
+    // Only a row that can reach its answer stands in for the job's own press (its chat, its steps).
+    const askOpen = (sid: string) => { const q = askRows.get(sid); return q?.row && questionClickable(q.row) ? questionPress(q) : undefined; };
     const agentsOf = (e: AgendaEntry) => (agents.get(e.key) ?? []).map((sid) => jobBy.get(sid)!).filter(Boolean);
     const allEntries = TODAY_GROUPS.flatMap((g) => groups[g]);
     const boundAll = allEntries.filter((e) => agents.has(e.key));
     const boundAsking = boundAll.filter((e) => agentsOf(e).some((j) => j.asking));
     const boundWorking = boundAll.filter((e) => !boundAsking.includes(e));
     const isBound = (e: AgendaEntry) => agents.has(e.key);
-    const loose = jobs.filter((j) => !bound.has(j.sid));
+    // A loose job waiting on him is its question row in Waiting, never a second row in Working.
+    const loose = jobs.filter((j) => !bound.has(j.sid) && !askRows.has(j.sid));
     const free = { earlier: groups.earlier.filter((e) => !isBound(e)), mine: groups.mine.filter((e) => !isBound(e)), done: groups.done.filter((e) => !isBound(e)) };
     const terms = working?.terms;
-    const waitingRows = groups.waiting.filter((e) => e.kind !== 'owed' && !isBound(e));
+    // A bound job's question rows: its line stands for them (one row per job).
+    const drawnByLine = (e: AgendaEntry) => e.kind === 'question' && !!e.row?.sid && bound.has(e.row.sid) && askRows.has(e.row.sid);
+    const waitingRows = groups.waiting.filter((e) => e.kind !== 'owed' && !isBound(e) && !drawnByLine(e));
     // His own messages the Super still owes an answer to are the Super's next work, never
     // "waiting on you". A Super line hides only when another line already holds its job;
     // a line he moved by hand never claims one, so it always keeps its own row (end review r2).
     const upNext = [...groups.waiting.filter((e) => e.kind === 'owed'), ...groups.super.filter((e) => !isBound(e) && !(claimsJob(e) && bound.has(e.row!.for!)))];
     const counts = { waiting: waitingRows.length + boundAsking.length + (terms?.nWaiting ?? 0), working: boundWorking.length + loose.length + (terms?.nWorking ?? 0) };
     const workRows = (rows: AgendaEntry[]) => rows.map((e) => (
-      <WorkRow key={e.key} title={e.row?.text ?? ''} jobs={agentsOf(e)} canOpen={working!.canOpen} onOpen={working!.onOpen} />
+      <WorkRow key={e.key} title={e.row?.text ?? ''} jobs={agentsOf(e)}
+        canOpen={(sid) => !!askOpen(sid) || working!.canOpen(sid)}
+        onOpen={(sid) => { const answer = askOpen(sid); if (answer) answer(); else working!.onOpen(sid); }} />
     ));
     const shows = (f: 'waiting' | 'working' | 'rest') => colFilter === 'all' || colFilter === f;
     const withDetail = (rows: AgendaEntry[]) => order(rows).map((e) => (

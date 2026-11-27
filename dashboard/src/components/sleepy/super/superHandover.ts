@@ -17,7 +17,7 @@
  */
 import { superAnswerPicks, type QuestionLike } from '../../../../../src/lib/super/request-answer.js';
 import {
-  ABOUT_AGENDA_RE, ABOUT_CARD_RE, ABOUT_TASK_RE, MAX_ABOUT_LINE, MAX_REPLY_QUOTE, MAX_SELECTION_QUOTE, PAD_STALE_MS, REPLY_TO_RE, SUPER_EVENT_PREFIXES, aboutHeads, msgRef, owedVisible, type ChildRow, type PadRef, type PadStatus, type QueueKind, type SuperChild, type SuperPadItem, type SuperEventKind, type SuperOwed, type SuperQueueItem, type SuperState,
+  ABOUT_AGENDA_RE, ABOUT_CARD_RE, ABOUT_TASK_RE, MAX_ABOUT_LINE, MAX_REPLY_QUOTE, MAX_SELECTION_QUOTE, PAD_STALE_MS, REPLY_TO_RE, SUPER_EVENT_PREFIXES, aboutHeads, isSafetyRefusal, msgRef, owedVisible, type ChildRow, type PadRef, type PadStatus, type QueueKind, type SuperChild, type SuperPadItem, type SuperEventKind, type SuperOwed, type SuperQueueItem, type SuperState,
 } from '../../../lib/superTypes';
 import { cardMentionText } from '../../../lib/cardMention';
 import { isOwnerCardItem } from './superJobsStore';
@@ -271,6 +271,15 @@ export function ownerQueueCount(state: Pick<SuperState, 'queue'> | null | undefi
 const bandItem = (it: SuperQueueItem) => it.kind !== 'ask' && it.kind !== 'question' && !isOwnerCardItem(it);
 export function bandHead(state: Pick<SuperState, 'queue'> | null | undefined): SuperQueueItem | null {
   return queueHead(state ? { queue: state.queue.filter(bandItem) } : state);
+}
+/**
+ * The band's head with the item he asked for first (a press on its Today row, field 2026-11-26:
+ * the band showed only its own head, so a row for any other item had nowhere to be answered),
+ * while that item is still a band item waiting on him; else the band's own head.
+ */
+export function bandHeadFor(state: Pick<SuperState, 'queue'> | null | undefined, focus: string | null | undefined): SuperQueueItem | null {
+  const f = focus ? state?.queue.find((q) => q.id === focus) : undefined;
+  return f && needsOwner(f) && bandItem(f) ? f : bandHead(state);
 }
 export function bandCount(state: Pick<SuperState, 'queue'> | null | undefined): number {
   return (state?.queue ?? []).filter((it) => needsOwner(it) && bandItem(it)).length;
@@ -619,6 +628,9 @@ export interface AgendaRow {
   text: string;
   /** An open question's own words (its second line). */
   line?: string;
+  /** A refused command Claude Code's built-in safety check stopped (no Allow lifts it): the row
+   *  says so; any other refusal says only that a command was stopped. */
+  safety?: true;
   /** An open question to the owner: its queue item, its child (none for the super's own), its kind. */
   item?: string;
   sid?: string;
@@ -869,6 +881,7 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       text, ...(thread ? { thread } : {}),
       // A permission row shows only the child's own request (the bar draws it); never the super's words.
       line: q.kind === 'permission' ? '' : (q.ownerText ?? ''), ...(q.allowed ? { allowed: true as const } : {}),
+      ...(isSafetyRefusal(q.wait?.refusal) ? { safety: true as const } : {}),
       chip: ownerWaitOf(q) ?? chipOf(q.kind), at: q.createdAt, ...(directChildQuestion(q) ? { direct: true } : {}),
     });
   }

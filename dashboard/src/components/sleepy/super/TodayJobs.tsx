@@ -24,6 +24,9 @@ export interface TodayJob {
   brief?: string;
   /** It waits on the owner (a question, a permission): the row says so instead of a step. */
   asking?: boolean;
+  /** What it waits on, in plain words, when the row can say more than "waiting on your answer"
+   *  (a command the safety check stopped). */
+  askLine?: string;
   /** The task it works on: agents on one task are one piece of work. */
   task?: string;
 }
@@ -65,7 +68,7 @@ function JobRow({ job, title, now, open, onToggle, onOpen, canOpen }: {
   const { t } = useI18n();
   const prog = useSessionModel(job.session);
   const born = now - job.startedAt < BORN_MS && !prog?.now;
-  const line = job.asking ? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.brief || t('super.steps.working');
+  const line = job.asking ? job.askLine ?? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.brief || t('super.steps.working');
   const steps = prog?.steps ?? [];
   const name = title ?? job.title;
   // A press opens the agent's live chat in the panel (owner 25 Nov); with no chat in this window
@@ -103,7 +106,7 @@ function AgentSubRow({ job, now, onOpen, canOpen }: { job: TodayJob; now: number
   const { t } = useI18n();
   const prog = useSessionModel(job.session);
   const born = now - job.startedAt < BORN_MS && !prog?.now;
-  const line = job.asking ? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.brief || t('super.steps.working');
+  const line = job.asking ? job.askLine ?? t('super.today.asking') : born ? t('super.today.starting') : prog?.now || job.brief || t('super.steps.working');
   return (
     <button type="button" className="today-agent" data-testid="today-agent" data-sid={job.sid} data-asking={job.asking ? 'true' : undefined} onClick={canOpen ? onOpen : undefined}>
       <span className="today-mark">{job.asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing progress={prog?.progress ?? null} born={born} />}</span>

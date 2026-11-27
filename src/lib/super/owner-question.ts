@@ -1,5 +1,5 @@
 import { buildAppLink } from '../app-link.js';
-import type { SuperQueueItem, SuperState } from './types.js';
+import { isSafetyRefusal, type SuperQueueItem, type SuperState } from './types.js';
 import { getChat, pendingRequest } from '../assistant/chat-registry.js';
 
 /**
@@ -186,7 +186,14 @@ function bodyOf(item: SuperQueueItem): string {
   // A refused call: the tool's NAME only, like a permission (the push rule), never its command.
   if (item.kind === 'owner' && item.wait?.kind === 'refusal') {
     const tool = item.wait.refusal?.tool ?? item.wait.key ?? '';
-    return clip(`A job was refused ${/^[A-Za-z0-9_.:-]{1,80}$/.test(tool) ? tool : 'a tool'} and waits for you. Allow it once or say it is not needed.`);
+    // The answers the card really offers (field 2026-11-26), read from the refusal fact the record
+    // keeps (a sanitized record drops an empty offer): a safety check no Allow lifts asks for a
+    // rewrite; a cut command or one a settings rule forbids has no Allow (allowRefusal refuses it).
+    const r = item.wait.refusal;
+    const ask = isSafetyRefusal(r) || item.offer?.rewrite ? 'Ask it to rewrite it safely or say it is not needed.'
+      : !r || !r.whole || r.source === 'rule' ? 'Open it, or say it is not needed.'
+      : 'Allow it once or say it is not needed.';
+    return clip(`A job was refused ${/^[A-Za-z0-9_.:-]{1,80}$/.test(tool) ? tool : 'a tool'} and waits for you. ${ask}`);
   }
   if (item.kind === 'owner' && item.wait?.kind === 'stalled') return clip(`A member stopped without finishing or asking: ${item.ownerText ?? ''}`);
   if (item.kind === 'owner') return clip(`A job needs you: ${item.ownerText ?? 'something only you can do'}`);

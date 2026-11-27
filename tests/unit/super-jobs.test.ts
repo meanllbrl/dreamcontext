@@ -231,7 +231,9 @@ describe('the bar asks no question at all (owner 2026-11-13: "şu tip soru bile 
     expect(bar).not.toMatch(/askAnswerText|super-ask-option|super-job-option|QuestionHead|super-queue-answer/);
     expect(read(`${SUPER}/JobBar.css`)).not.toMatch(/super-job-option/);
     // The band's head and count skip questions; the stage and the dock band both read them.
-    expect(read(`${SUPER}/SuperSurface.tsx`)).toMatch(/const head = bandHead\(state\);/);
+    // The item he pressed on its Today row comes first, only while it is a band item (bandHeadFor).
+    expect(read(`${SUPER}/SuperSurface.tsx`)).toMatch(/const head = bandHeadFor\(state, bandFocus\);/);
+    expect(read(`${SUPER}/superHandover.ts`)).toMatch(/return f && needsOwner\(f\) && bandItem\(f\) \? f : bandHead\(state\);/);
     expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/head=\{bandHead\(superState\)\}\n\s*waiting=\{bandCount\(superState\)\}/);
   });
 });

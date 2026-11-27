@@ -434,3 +434,59 @@ describe('Today: one row per piece of work (owner 25 Nov, option A)', () => {
     expect(G.claimsJob(g.super[0]!)).toBe(false);
   });
 });
+
+describe('Today: a job waiting on him is ONE row he can answer (field 2026-11-26, hayalet soru)', () => {
+  const CMD = 'cd /Users/sam/acme && git fetch origin 2>&1 | tail -2; git log --oneline -3';
+  const t0 = Date.now();
+  const refusal = { id: 'r1', sessionId: 'c1', kind: 'owner', state: 'escalated', createdAt: t0 - 5000, ownerText: `Bash: ${CMD}`,
+    wait: { kind: 'refusal', id: 'w1', refusal: { tool: 'Bash', input: CMD, whole: true, source: 'safety' } }, offer: { sizes: [], rewrite: true } };
+  const lineFor = { id: 'n1', section: 'now', text: 'Staging: mail only + password gate', at: t0 - 60_000, bornAt: t0 - 60_000, for: 'c1' };
+  const job = (asking: boolean) => ({ sid: 'c1', title: 'Staging checks', startedAt: t0 - 60_000, brief: 'b', asking });
+  const draw = (state: Record<string, unknown>, asking = true) => renderToStaticMarkup(createElement(SuperAgenda as never, {
+    state: { owed: [], children: {}, ...state }, look, size: 'column', canShowChild: () => false, onShowChild: () => {}, onShowQuestion: () => {},
+    working: { jobs: [job(asking)], canOpen: () => false, onOpen: () => {} },
+  } as never));
+
+  it('jobAskRows: an asking job answers through its first Waiting question row; a job not asking has none', () => {
+    const w = [{ key: 'q:r1', kind: 'question', group: 'waiting', at: 1, live: false, row: { key: 'q:r1', sid: 'c1', item: 'r1', section: 'waiting', text: 'x' } },
+      { key: 'q:r2', kind: 'question', group: 'waiting', at: 2, live: false, row: { key: 'q:r2', sid: 'c1', item: 'r2', section: 'waiting', text: 'x' } }] as never;
+    expect(G.jobAskRows(w, [{ sid: 'c1', asking: true }]).get('c1')?.key).toBe('q:r1');
+    expect(G.jobAskRows(w, [{ sid: 'c1', asking: false }]).size).toBe(0);
+  });
+  it('a job its line names: one Waiting row (the line), its words plain, never the raw command', () => {
+    const html = draw({ queue: [refusal], pad: [lineFor] });
+    expect(html).toMatch(/data-testid="super-agenda-count-waiting">1</);
+    expect(html).toContain('Staging: mail only + password gate');
+    expect(html).toContain('The safety check stopped a command');
+    expect(html).not.toContain('git fetch origin');
+    expect(html).not.toContain('super-agenda-count-working');
+  });
+  it('a job no line names: its question row alone, in plain words; no second row under Working', () => {
+    const html = draw({ queue: [refusal], pad: [] });
+    expect(html).toMatch(/data-testid="super-agenda-count-waiting">1</);
+    expect(html).toContain('The safety check stopped a command');
+    expect(html).not.toContain('git fetch origin');
+    expect(html).not.toContain('super-agenda-count-working');
+  });
+  it('a refusal the safety check did NOT make reads only "stopped": an Allow may lift it (end review r1)', () => {
+    const classifier = { ...refusal, wait: { ...refusal.wait, refusal: { ...refusal.wait.refusal, source: 'classifier' } }, offer: { sizes: ['once'] } };
+    for (const pad of [[lineFor], []]) {
+      const html = draw({ queue: [classifier], pad });
+      expect(html).toContain('A command was stopped: your answer is needed');
+      expect(html).not.toContain('safety check');
+      expect(html).not.toContain('git fetch origin');
+    }
+  });
+  it('jobAskRows never picks a queued row (a question still with the Super)', () => {
+    const w = [{ key: 'q:z', kind: 'question', group: 'waiting', at: 3, live: false, row: { key: 'q:z', sid: 'c1', item: 'z', section: 'waiting', text: 'x', chip: 'queued' } }] as never;
+    expect(G.jobAskRows(w, [{ sid: 'c1', asking: true }]).size).toBe(0);
+  });
+  it('the band shows the item pressed on its Today row while it waits on him, else its own head', async () => {
+    const { bandHeadFor } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
+    const perm = { id: 'p1', sessionId: 'c2', kind: 'permission', state: 'pending', createdAt: t0 - 9000 };
+    const state = { queue: [perm, refusal] } as never;
+    expect(bandHeadFor(state, null)?.id).toBe('p1');
+    expect(bandHeadFor(state, 'r1')?.id).toBe('r1');
+    expect(bandHeadFor({ queue: [perm, { ...refusal, state: 'done' }] } as never, 'r1')?.id).toBe('p1');
+  });
+});

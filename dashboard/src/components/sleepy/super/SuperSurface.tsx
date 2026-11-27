@@ -43,7 +43,7 @@ import { AppRequestPopup } from './AppRequestPopup';
 import { emitInstance, useVault, useVaultId } from '../../../context/VaultContext';
 import type { CardFullscreen } from './SuperContainer';
 import type { WebPick } from '../../../lib/webPick';
-import { bandCount, bandHead, freshPending, hasOwnKey, needsOwner, shownChild, toneOfStatus, type AgendaRow, type JobLook } from './superHandover';
+import { bandCount, bandHead, bandHeadFor, freshPending, hasOwnKey, needsOwner, shownChild, toneOfStatus, type AgendaRow, type JobLook } from './superHandover';
 import { SuperHeadMenu } from './SuperHeadMenu';
 import { SuperAddMenu } from './SuperAddMenu';
 import { MENU_WIDTH } from './superAddMenuModel';
@@ -473,6 +473,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // The page's own window state (Yön 2): the panel's tab ('today', a card, or null = follow the
   // view) and, in the one-column form, which side shows. A new view starts on its own card.
   const [pageSide, setPageSide] = useState<'chat' | 'panel'>('chat');
+  /** The band item he pressed on its Today row: the band shows it until it is answered. */
+  const [bandFocus, setBandFocus] = useState<string | null>(null);
   useEffect(() => { if (view.mode !== 'float' && view.by === 'owner') setPageSide('panel'); }, [foldKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // The page's tabs (owner 25 Nov, "bir sunum bir sekme"): presentTabs.ts + usePageTabs.ts.
   // A tab in its own window (W3): its name and how to close the window; off the row meanwhile.
@@ -1081,7 +1083,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   useLiveSession(superSession, () => { const s = chatStatus(superSession); return `${s.kind}|${s.mood}`; });
   const status = superCentreStatus(superSession, ownerAsk);
 
-  const head = bandHead(state);
+  const head = bandHeadFor(state, bandFocus);
   // What each child's card says it waits on the owner for: a question it asks, or something only he can do.
   const asking = useMemo(() => {
     const m = new Map<string, AsksOwner>();
@@ -1159,7 +1161,17 @@ export function SuperSurface(props: SuperSurfaceProps) {
       }
       return;
     }
-    document.querySelector<HTMLElement>('[data-testid="super-queue-head"]')?.scrollIntoView({ block: 'center' });
+    // A band item (a refused command, a permission, a stopped member): the band shows THAT item,
+    // answerable in place, and flashes so his eye lands on it.
+    const inBand = !!asked && bandHeadFor(state, item)?.id === item;
+    if (inBand) flushSync(() => setBandFocus(item));
+    const band = (rootRef.current ?? document).querySelector<HTMLElement>('[data-testid="super-queue-head"]');
+    // Brought into view and marked only when it shows THAT item: never another item's answer.
+    if (band && inBand) {
+      band.scrollIntoView({ block: 'center' });
+      band.setAttribute('data-flash', 'true');
+      window.setTimeout(() => band.removeAttribute('data-flash'), 1600);
+    }
   };
   // The agenda card (owner 2026-10-22: a card on the stage, not a column; the super's notepad):
   // drawn by SuperAgenda inside the card's own chrome. Off the stage (closed, in Others, hidden
@@ -1333,7 +1345,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
       session: props.sessionFor(ch.sessionId),
       brief: ch.brief,
       task: ch.task,
-      asking: !!asking.get(ch.sessionId) || state.queue.some((q) => q.sessionId === ch.sessionId && q.state !== 'done' && (q.kind === 'permission' || q.kind === 'question' || q.kind === 'owner')),
+      // Only what is HIS to answer (needsOwner, the very items Waiting on you lists): a question
+      // still with the Super is no "waiting on your answer" he could act on (field 2026-11-26).
+      asking: asking.has(ch.sessionId),
     })) : [];
   const chatOf = (sid: string) => state.containers.find((k) => k.kind === 'chat' && k.ref === sid);
   // "Aç" on a job row: its live chat opens as a tab of its own; the presentation keeps its tab
