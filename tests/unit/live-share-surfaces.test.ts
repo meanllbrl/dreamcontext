@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from '../../dashboard/node_modules/react-dom/ser
 import { QueryClient, QueryClientProvider } from '../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js';
 
 const rows = vi.hoisted(() => ({ data: [] as unknown[] }));
+const edge = vi.hoisted(() => ({ data: undefined as unknown }));
 
 vi.mock('../../dashboard/src/lib/sharesApi.js', () => ({
   useLiveShares: () => ({ data: rows.data }),
@@ -24,6 +25,10 @@ vi.mock('../../dashboard/src/lib/sharesApi.js', () => ({
   fetchGuestChanges: async () => [],
   undoGuestRound: async () => ({ undone: 0, skipped: [], skippedLabels: [] }),
   guestChangesKey: (vault: string, slug: string) => ['guest-changes', vault, slug],
+  useEdgeStatus: () => ({ data: edge.data }),
+  EDGE_STATUS_KEY: ['shares-edge'],
+  connectEdge: async () => edge.data,
+  disconnectEdge: async () => edge.data,
 }));
 vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
   useI18n: () => ({ t: (k: string) => k, locale: 'en', setLocale: () => {} }),
@@ -146,6 +151,23 @@ describe('a board link\'s level, its guests and their changes on the owner\'s sc
     expect(/checked/.test(radios(again)[2])).toBe(true);
     expect(again).toContain('liveShare.level.hint.edit');
     expect(again).toContain('liveShare.level.editNote');
+  });
+
+  it('the board form offers the Cloudflare copy: Bağlan when not connected, the switch and account once connected; an app form has neither', () => {
+    rows.data = [];
+    edge.data = { connected: false, protected: true, usage: { writes: 0, day: '2026-11-27' }, pendingRevokes: [] };
+    const off = withQuery(createElement(ShareSheet, { kind: 'board', vault: 'acme', slug: 'launch', name: 'Launch plan', onClose: () => {} }));
+    expect(off).toContain('liveShare.edge.offHint');
+    expect(off).toContain('data-testid="edge-connect-open"');
+    expect(off).not.toContain('liveShare.edge.disconnect');
+    edge.data = { connected: true, protected: true, account: { name: 'Mehmet' }, address: 'https://dreamcontext-share.dc-ab12cd.workers.dev', usage: { writes: 3, day: '2026-11-27' }, pendingRevokes: [] };
+    const on = withQuery(createElement(ShareSheet, { kind: 'board', vault: 'acme', slug: 'launch', name: 'Launch plan', onClose: () => {} }));
+    expect(on).toContain('liveShare.edge.onHint');
+    expect(on).toContain('liveShare.edge.disconnect');
+    expect(on).not.toContain('liveShare.edge.offHint');
+    const app = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: null, settingsLine: null, stopped: false }));
+    expect(app).not.toContain('liveShare.edge.');
+    edge.data = undefined;
   });
 
   it('K1: an app\'s form has no level picker', () => {

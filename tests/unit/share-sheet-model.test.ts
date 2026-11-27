@@ -3,10 +3,10 @@
 // line, the password rule and suggestion, the age and the pill.
 import { describe, it, expect } from 'vitest';
 import {
-  clock, closedRounds, connectedNames, dayOf, errorKey, levelOf, minutesOpen, openRound, passwordOk, pillState, sheetPhase, shareFor,
-  shownLevels, stageStep, suggestPassword, PASSWORD_MIN,
+  clock, clockMs, closedRounds, connectedNames, copyLine, copyWanted, dayOf, edgeErrorKey, edgeHost, errorKey, levelOf, minutesOpen,
+  openRound, passwordOk, pendingFor, pillState, sheetPhase, shareFor, shownLevels, stageStep, suggestPassword, EDGE_TOKEN_PAGE, PASSWORD_MIN,
 } from '../../dashboard/src/components/shares/shareSheetModel.js';
-import type { GuestRound, LiveShare } from '../../dashboard/src/lib/sharesApi.js';
+import type { EdgeStatus, GuestRound, LiveShare } from '../../dashboard/src/lib/sharesApi.js';
 
 const row = (patch: Partial<LiveShare>): LiveShare => ({
   id: 'a', kind: 'app', vault: 'northwind', slug: 'funnel', name: 'Funnel Masası', state: 'open', stage: null,
@@ -129,5 +129,61 @@ describe('board link levels and guest rounds', () => {
     expect(dayOf(new Date(2026, 10, 24, 23, 59).toISOString(), now)).toBe('yesterday');
     expect(dayOf(new Date(2026, 10, 23, 12, 0).toISOString(), now)).toBe('earlier');
     expect(dayOf('nope', now)).toBe('earlier');
+  });
+});
+
+const edge = (patch: Partial<EdgeStatus>): EdgeStatus => ({
+  connected: true, protected: true, usage: { writes: 0, day: '2026-11-27' }, pendingRevokes: [], ...patch,
+});
+
+describe('share sheet model: the Cloudflare copy', () => {
+  it('the copy is asked for only when connected, switched on and the daily limit not spent', () => {
+    expect(copyWanted(edge({}), true)).toBe(true);
+    expect(copyWanted(edge({}), false)).toBe(false);
+    expect(copyWanted(edge({ connected: false }), true)).toBe(false);
+    expect(copyWanted(undefined, true)).toBe(false);
+    expect(copyWanted(edge({ lastError: 'edge_exhausted' }), true)).toBe(false);
+    expect(copyWanted(edge({ lastError: 'cloudflare_unreachable' }), true)).toBe(true);
+  });
+
+  it('every connect refusal has its own line; an unknown one reads as unreachable', () => {
+    expect(edgeErrorKey('token_format')).toBe('liveShare.edge.err.format');
+    expect(edgeErrorKey('token_scope')).toBe('liveShare.edge.err.scope');
+    expect(edgeErrorKey('token_multi_account')).toBe('liveShare.edge.err.multi');
+    expect(edgeErrorKey('foreign_worker')).toBe('liveShare.edge.err.foreign');
+    expect(edgeErrorKey('not_protected')).toBe('liveShare.edge.err.protect');
+    expect(edgeErrorKey('open_copies')).toBe('liveShare.edge.err.openCopies');
+    expect(edgeErrorKey('cloudflare_unreachable')).toBe('liveShare.edge.err.unreachable');
+    expect(edgeErrorKey(undefined)).toBe('liveShare.edge.err.unreachable');
+  });
+
+  it('the address shows without its scheme; the token page names the three permissions', () => {
+    expect(edgeHost('https://dreamcontext-share.dc-ab12cd.workers.dev/')).toBe('dreamcontext-share.dc-ab12cd.workers.dev');
+    expect(edgeHost(undefined)).toBe('');
+    const perms = JSON.parse(new URL(EDGE_TOKEN_PAGE).searchParams.get('permissionGroupKeys')!);
+    expect(perms.map((p: { key: string }) => p.key).sort()).toEqual(['account_settings', 'workers_kv_storage', 'workers_scripts']);
+  });
+
+  it('the copy line: none when off, pushing before the first save, the time after, failures marked', () => {
+    const at = new Date(2026, 10, 27, 14, 2).getTime();
+    expect(clockMs(at)).toBe('14:02');
+    expect(clockMs(undefined)).toBe('');
+    expect(copyLine(undefined)).toBeNull();
+    expect(copyLine({ on: false, state: 'off' })).toBeNull();
+    expect(copyLine({ on: true, state: 'starting' })).toEqual({ key: 'liveShare.copy.pushing', time: '', bad: false });
+    expect(copyLine({ on: true, state: 'ok' })).toEqual({ key: 'liveShare.copy.pushing', time: '', bad: false });
+    expect(copyLine({ on: true, state: 'ok', savedAt: at })).toEqual({ key: 'liveShare.copy.ok', time: '14:02', bad: false });
+    expect(copyLine({ on: true, state: 'budget', savedAt: at })).toEqual({ key: 'liveShare.copy.budget', time: '14:02', bad: false });
+    expect(copyLine({ on: true, state: 'error', savedAt: at })).toEqual({ key: 'liveShare.copy.error', time: '14:02', bad: true });
+    expect(copyLine({ on: true, state: 'error' })).toEqual({ key: 'liveShare.copy.errorNone', time: '', bad: true });
+    expect(copyLine({ on: true, state: 'fallback', error: 'edge_exhausted' })!.key).toBe('liveShare.copy.fallbackLimit');
+    expect(copyLine({ on: true, state: 'fallback', error: 'budget' })).toEqual({ key: 'liveShare.copy.fallback', time: '', bad: true });
+  });
+
+  it('the pending-revoke line lists only this board', () => {
+    const s = edge({ pendingRevokes: [{ board: 'plan', since: 1 }, { board: 'other', since: 2 }] });
+    expect(pendingFor(s, 'plan')).toEqual([{ board: 'plan', since: 1 }]);
+    expect(pendingFor(s, 'none')).toEqual([]);
+    expect(pendingFor(undefined, 'plan')).toEqual([]);
   });
 });

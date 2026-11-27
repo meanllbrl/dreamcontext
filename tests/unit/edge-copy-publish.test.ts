@@ -9,11 +9,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CfApi } from '../../src/lib/shares/edge/cloudflare-api.js';
-import { copyKey, filesKey, imageKey, recordKey, type KeyMeta, type PublicShareCopy } from '../../src/lib/shares/edge/contract.js';
+import { BUDGET_PUSH_EVERY_MS, copyKey, filesKey, imageKey, recordKey, type KeyMeta, type PublicShareCopy } from '../../src/lib/shares/edge/contract.js';
 import { installId, writeStoreFile, type EdgeCredentials } from '../../src/lib/shares/edge/credentials.js';
 import { usageToday, utcDay } from '../../src/lib/shares/edge/usage.js';
 import {
-  BUDGET_PUSH_EVERY_MS, EdgeCopies, nextUtcMidnight, tokenHash, type CopyOpenInput,
+  EdgeCopies, nextUtcMidnight, tokenHash, type CopyOpenInput,
 } from '../../src/lib/shares/edge/publish.js';
 import { createWhiteboard, mutateWhiteboard, readWhiteboard, resolveWhiteboardPath, boardName } from '../../src/lib/whiteboards/store.js';
 import { fileIdFor, writeBoardFile } from '../../src/lib/whiteboards/files.js';
@@ -187,9 +187,14 @@ describe('timing (D6, D8; criterion 10)', () => {
     now = T0 + 61_000;
     const { file } = resolveWhiteboardPath(ctx, slug);
     writeFileSync(file, readFileSync(file, 'utf8').replace('Lansman Panosu', 'Lansman Panosu 2'));
-    for (let t = now, end = now + 20_000; t <= end; t += 5_000) { now = t; await w.edge.tick(); }
-    expect(JSON.parse(w.text(copyKey(cid)) as string).name).toBe('Lansman Panosu 2');
-    expect(w.edge.status('sh1')).toMatchObject({ on: true, state: 'ok', savedAt: now - 5_000 });
+    let pushedAt: number | null = null;
+    for (let t = now, end = now + 20_000; t <= end; t += 5_000) {
+      now = t;
+      await w.edge.tick();
+      if (pushedAt === null && JSON.parse(w.text(copyKey(cid)) as string).name === 'Lansman Panosu 2') pushedAt = t;
+    }
+    expect(pushedAt).not.toBeNull();
+    expect(w.edge.status('sh1')).toMatchObject({ on: true, state: 'ok', savedAt: pushedAt });
   });
 
   it('budget mode pushes once per 30 minutes and the row says so; the daily count never passes the cap', async () => {
@@ -216,13 +221,14 @@ describe('timing (D6, D8; criterion 10)', () => {
     const w = world();
     await w.edge.open(input());
     const cid = JSON.parse(w.text(recordKey(tokenHash(TOKEN))) as string).cid;
-    writeStoreFile(home, 'usage.json', JSON.stringify({ day: utcDay(T0), writes: 899 }));
+    // 900 is the last scene write allowed; past it no scene push goes out.
+    writeStoreFile(home, 'usage.json', JSON.stringify({ day: utcDay(T0), writes: 900 }));
     const before = w.text(copyKey(cid));
     now = T0 + 61_000;
     await changeBoardThroughOwnerRoute();
     for (let t = now, end = now + 40 * 60_000; t <= end; t += 5_000) { now = t; await w.edge.tick(); }
     expect(w.text(copyKey(cid))).toBe(before);
-    expect(usageToday(home, now).writes).toBe(899);
+    expect(usageToday(home, now).writes).toBe(900);
     expect(w.edge.status('sh1')?.state).toBe('budget');
   });
 

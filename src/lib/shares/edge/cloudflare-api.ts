@@ -65,9 +65,12 @@ export class CfApi {
     const codes = (json?.errors ?? []).map((e) => Number(e?.code)).filter((n) => Number.isFinite(n));
     if (res.ok && (json?.success !== false)) return { result: (json?.result ?? null) as T, info: json?.result_info };
     if (codes.includes(1027) || /error code: 1027/.test(text)) throw new CfError('edge_exhausted', res.status, codes);
-    if (res.status === 401 || res.status === 403 || codes.some((c) => AUTH_CODES.has(c))) throw new CfError('token_scope', res.status, codes);
-    if (res.status === 404 || codes.some((c) => NOT_FOUND_CODES.has(c))) throw new CfError('not_found', res.status, codes);
+    if (res.status === 401 || res.status === 403) throw new CfError('token_scope', res.status, codes);
+    // A 5xx is Cloudflare's own trouble whatever code its body carries (an outage can answer with a
+    // "not found" code): never read it as a wrong key or a missing namespace.
     if (res.status >= 500 || res.status === 0) throw new CfError('cloudflare_unreachable', res.status, codes);
+    if (codes.some((c) => AUTH_CODES.has(c))) throw new CfError('token_scope', res.status, codes);
+    if (res.status === 404 || codes.some((c) => NOT_FOUND_CODES.has(c))) throw new CfError('not_found', res.status, codes);
     throw new CfError('cf_error', res.status, codes);
   }
 
