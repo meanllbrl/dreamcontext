@@ -211,6 +211,21 @@ describe('quick edit: apply (C3)', () => {
     expect(again.added).toHaveLength(1);
   });
 
+  // Review r1 (edge-cases): two Quick jobs run side by side and both place "right of the content"
+  // they read; the second must not land on the first one's drawing.
+  it('an add landing on a drawing made since its job read the board moves to the free side; on a seen one it stays', async () => {
+    const ans: QuickEditAnswer = { reply: '', notBoard: false, add: [{ at: [200, 0], spec: { elements: [{ type: 'ellipse', width: 80, height: 80 }] } }] };
+    // B was drawn by a parallel job after this one read the board (it saw only A).
+    const els = [rect('A', 0, 0), rect('B', 200, 0)];
+    const o = applyQuickEdit({ elements: els }, ans, { scope: [], identities: {}, area: null, built: await buildAdds(ans), seen: new Set(['A']) });
+    const mine = els.find((e) => e.id === o.added[0])!;
+    expect(mine.x).toBeGreaterThanOrEqual(300);
+    // The same board, B seen by the model (it chose to draw there): kept where it was put.
+    const els2 = [rect('A', 0, 0), rect('B', 200, 0)];
+    const o2 = applyQuickEdit({ elements: els2 }, ans, { scope: [], identities: {}, area: null, built: await buildAdds(ans), seen: new Set(['A', 'B']) });
+    expect(els2.find((e) => e.id === o2.added[0])!.x).toBeLessThan(300);
+  });
+
   it('fitInto never scales text below the kit minimum: a small area is outgrown and it says so', () => {
     const txt = (id: string, y: number) => ({ ...rect(id, 0, y, { width: 300, height: 40 }), type: 'text', text: 'abc', fontSize: 10 });
     const els = [txt('a', 0), txt('b', 600)];

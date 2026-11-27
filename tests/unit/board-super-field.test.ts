@@ -587,7 +587,9 @@ describe('the quick edit\'s lines (criteria 5, 6, 10, 11)', () => {
 
   it('the result lands at once, without the poll, and its additions are selected', () => {
     const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/useBoardChatRunner.ts', import.meta.url)), 'utf-8');
-    expect(src).toMatch(/api\.applyRemoteElements\(written\);\s*if \(before\) \{\s*const added = addedIds\(written, before\);\s*if \(added\.length\) api\.selectIds\(added\);/);
+    // Selected only while the owner's selection is still the one he sent with (review r1: jobs run
+    // side by side, he may be composing the next request when one lands).
+    expect(src).toMatch(/api\.applyRemoteElements\(written\);\s*if \(before && selAtSend !== null && selectionKey\(\) === selAtSend\) \{\s*const added = addedIds\(written, before\);\s*if \(added\.length\) api\.selectIds\(added\);/);
     // The save settles before a follow-up's scope is read from the canvas.
     const startQ = src.indexOf('const startQuick');
     expect(src.indexOf('await settleSave(() => saveRef.current, h$.current.flush);', startQ)).toBeGreaterThan(startQ);

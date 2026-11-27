@@ -237,6 +237,29 @@ describe('quick edit routes', () => {
     expect(readWhiteboard(roots.a, slug).board.elements[0].x).toBe(5);
   });
 
+  // Review r1 (edge-cases): a job that fails synchronously as it starts (a refused attachment)
+  // settles inside the start pass; the pass must never start the next job a second time.
+  it('a job failing as it starts never makes the next one start twice', async () => {
+    const slug = await boardWith([rect('A', 0)]);
+    const post = (body: Record<string, unknown>) => call('POST', `/api/whiteboards/${slug}/quick-edit`, body);
+    const state = async (job: string) => (await call('GET', `/api/whiteboards/${slug}/quick-edit/${job}`)).body;
+    const onA = () => ({ ids: ['A'], identities: identitiesOf(slug, ['A']) });
+    const first = await post({ text: 'R ilk', scope: onA() });
+    const bad = await post({ text: 'J1 dosyalı', scope: onA(), attachments: ['not-a-drop.pdf'] });
+    const next = await post({ text: 'J2 metni', scope: onA() });
+    expect(await state(bad.body.job)).toMatchObject({ state: 'queued', waiting: 'same' });
+    await call('POST', `/api/whiteboards/${slug}/quick-edit/${first.body.job}/stop`);
+    expect((await state(bad.body.job)).state).toBe('failed');
+    const j2 = await state(next.body.job);
+    expect(j2.state).toBe('running');
+    expect(j2.waiting).toBeUndefined();
+    const ranJ2 = () => spawned.filter((s) => `${s.turn ?? ''}${s.stdin ?? ''}${s.args.join(' ')}`.includes('J2 metni')).length;
+    for (let i = 0; i < 50 && ranJ2() === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ranJ2()).toBe(1);
+    await call('POST', `/api/whiteboards/${slug}/quick-edit/${next.body.job}/stop`);
+  });
+
   // Intent changed (owner 27 Nov, "yeni bir session değil mi her mesaj?"): each Quick request is
   // its own job; only one that touches the same shapes or an overlapping area waits, and says so.
   it('jobs on different shapes run side by side; the same shapes or area wait and say why; the Mac\'s most waits', async () => {

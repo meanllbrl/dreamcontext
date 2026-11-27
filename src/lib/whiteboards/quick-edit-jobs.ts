@@ -109,6 +109,9 @@ interface Job {
   seq: number;
   /** What it touches, read at its start: the scope's ids (grown) and the boxes of them and its area. */
   foot: Footprint;
+  /** The ids on the board when it started (what its model was shown), for the apply's
+   *  placement against what parallel jobs drew since. */
+  seen?: Set<string>;
 }
 
 /** What a job touches: element ids, and boxes on the board (its area, its scope's elements). */
@@ -270,14 +273,30 @@ function waitReason(job: Job): 'same' | 'capacity' | null {
   return runningCount() >= QUICK_MAX_RUNNING ? 'capacity' : null;
 }
 
-/** Start every queued job that may start, oldest first; the rest say why they wait. */
+let scanning = false;
+let rescan = false;
+
+/** Start every queued job that may start, oldest first; the rest say why they wait. Never
+ *  re-entered: a job that ends synchronously inside `run` (a refused attachment) settles and asks
+ *  for another pass, which runs after this one, on fresh states (review r1: a stale list started
+ *  one job twice). */
 function startReady(): void {
-  const queued = [...jobs.values()].filter((j) => j.view.state === 'queued').sort((a, b) => a.seq - b.seq);
-  for (const j of queued) {
-    const why = waitReason(j);
-    if (why) { if (j.view.waiting !== why) j.view = { ...j.view, waiting: why }; continue; }
-    // `run` marks it running before its first await, so the next job's count sees it.
-    void run(j);
+  if (scanning) { rescan = true; return; }
+  scanning = true;
+  try {
+    do {
+      rescan = false;
+      const queued = [...jobs.values()].filter((j) => j.view.state === 'queued').sort((a, b) => a.seq - b.seq);
+      for (const j of queued) {
+        if (j.view.state !== 'queued' || jobs.get(j.key) !== j) continue;
+        const why = waitReason(j);
+        if (why) { if (j.view.waiting !== why) j.view = { ...j.view, waiting: why }; continue; }
+        // `run` marks it running before its first await, so the next job's count sees it.
+        void run(j);
+      }
+    } while (rescan);
+  } finally {
+    scanning = false;
   }
 }
 
@@ -293,7 +312,17 @@ function runningCount(): number {
 
 function expireLater(job: Job, ms = QUICK_JOB_TTL_MS): void {
   if (job.timer) clearTimeout(job.timer);
-  job.timer = setTimeout(() => jobs.delete(job.key), ms);
+  job.timer = setTimeout(() => {
+    jobs.delete(job.key);
+    // A job the safety net drops unsettled leaves its board's lane too, and frees what it held.
+    const lane = lanes.get(job.boardKey);
+    const i = lane ? lane.indexOf(job.key) : -1;
+    if (lane && i >= 0) {
+      lane.splice(i, 1);
+      if (lane.length === 0) lanes.delete(job.boardKey);
+      startReady();
+    }
+  }, ms);
   job.timer.unref?.();
 }
 
@@ -350,13 +379,18 @@ export function untouchedIdentity(given: string, disk: string, id: string, recor
 }
 
 async function run(job: Job): Promise<void> {
+  // A job starts once, from the queue only.
+  if (job.view.state !== 'queued') return;
   const t0 = (deps.now ?? Date.now)();
   const { waiting: _waited, ...was } = job.view;
   job.view = { ...was, state: 'running', startedAt: new Date(t0).toISOString() };
+  // Its wait in the queue has no bound now: the safety net counts from its start.
+  expireLater(job, QUICK_JOB_TTL_MS + QUICK_TOOL_TIMEOUT_MS);
   let cwd: string | null = null;
   try {
     // The board as it is now, and the scope grown from it (C3).
     const { board } = readWhiteboard(job.root, job.slug);
+    job.seen = new Set(board.elements.map((e) => e.id));
     const pageIds = job.req.scope?.ids ?? [];
     const scope = expandScope(board.elements, pageIds);
     const identities: Record<string, string> = {};
@@ -500,7 +534,7 @@ async function apply(
   let outcome: ReturnType<typeof applyQuickEdit> | null = null;
   const recordId = randomBytes(16).toString('base64url');
   await mutateWhiteboard(job.root, job.slug, (board) => {
-    outcome = applyQuickEdit(board, answer, { scope, identities, area: job.req.area, built, widgets, pictures, textLimit });
+    outcome = applyQuickEdit(board, answer, { scope, identities, area: job.req.area, built, widgets, pictures, textLimit, seen: job.seen });
   }, {
     selfOrigin: job.req.selfOrigin,
     onCommitted: (res) => {

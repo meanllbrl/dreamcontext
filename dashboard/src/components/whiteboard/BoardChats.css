@@ -7,6 +7,7 @@
   --wbc-island-quiet: #9aa0b3;
   --wbc-island-line: rgba(255, 255, 255, 0.1);
   --wbc-island-bubble: #2b2a4a;
+  --wbc-island-accent: #9d8cff;
   position: absolute;
   inset: 0;
   z-index: var(--wbp-overlay-z, 2);
@@ -133,11 +134,11 @@
 }
 .wbc-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
 .wbc-btn:disabled { opacity: 0.5; cursor: default; }
-.wbc-gem { color: #9d8cff; font-size: 10px; }
+.wbc-gem { color: var(--wbc-island-accent); font-size: 10px; }
 .wbc-stop-glyph { width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
 
 .wbc-dots { display: inline-flex; gap: 3px; }
-.wbc-dots i { width: 5px; height: 5px; border-radius: var(--radius-full); background: #9d8cff; animation: var(--dc-motion-status-name, wbc-dot) 1s infinite ease-in-out; animation-play-state: var(--dc-motion-play, running); }
+.wbc-dots i { width: 5px; height: 5px; border-radius: var(--radius-full); background: var(--wbc-island-accent); animation: var(--dc-motion-status-name, wbc-dot) 1s infinite ease-in-out; animation-play-state: var(--dc-motion-play, running); }
 .wbc-dots i:nth-child(2) { animation-delay: 0.15s; }
 .wbc-dots i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes wbc-dot { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
@@ -149,6 +150,14 @@
   flex: none;
   margin: 0 var(--space-2) var(--space-2);
   min-width: 0;
+}
+/* The global .chat-pane rule fills its positioned parent (absolute, inset 0, its own background):
+   in the card the field stays in the card's flow under the turns (review r1). */
+.wbc-field.chat-pane {
+  position: relative;
+  inset: auto;
+  min-height: 0;
+  background: transparent;
 }
 .wbc-field .chat-cmp { margin: 0; }
 
@@ -168,11 +177,11 @@
   color: var(--wbc-island-text);
   font: inherit;
   font-size: var(--font-size-xs);
-  box-shadow: 0 6px 16px -6px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
 }
-.wbc-pointer:hover { border-color: color-mix(in srgb, #9d8cff 60%, transparent); }
-.wbc-pointer-arrow { flex: none; display: inline-block; color: #9d8cff; font-weight: 600; line-height: 1; }
+.wbc-pointer:hover { border-color: color-mix(in srgb, var(--wbc-island-accent) 60%, transparent); }
+.wbc-pointer-arrow { flex: none; display: inline-block; color: var(--wbc-island-accent); font-weight: 600; line-height: 1; }
 
 /* A card folded to its spot, and a Quick message waiting for the slot. */
 .wbc-pill {
@@ -212,7 +221,7 @@
   height: 12px;
   border-radius: var(--radius-full);
   border: 2px solid rgba(157, 140, 255, 0.3);
-  border-top-color: #9d8cff;
+  border-top-color: var(--wbc-island-accent);
   animation: var(--dc-motion-status-name, wbc-spin) 0.9s linear infinite;
   animation-play-state: var(--dc-motion-play, running);
 }

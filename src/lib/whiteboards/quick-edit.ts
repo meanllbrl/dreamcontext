@@ -691,6 +691,10 @@ export interface QuickEditContext {
   pictures?: readonly Placeable[];
   /** The board size an edit may not grow past (default {@link QUICK_SAVABLE_BYTES}; tests lower it). */
   savableBytes?: number;
+  /** The live element ids the model was shown (the board as the job read it). Quick jobs run side
+   *  by side: a drawing that lands on an element drawn SINCE that read (another job's add) is moved
+   *  to the free side, so two parallel adds never stack. Absent: every element counts as seen. */
+  seen?: ReadonlySet<string>;
 }
 
 /**
@@ -895,6 +899,17 @@ export function applyQuickEdit(board: { elements: WhiteboardElement[] }, answer:
         const dx = all.x + all.w + 40 - mine.x;
         const dy = ctx.area.y - mine.y;
         for (const el of placed) { el.x = num(el.x) + dx; el.y = num(el.y) + dy; }
+      }
+    } else if (ctx.seen && placed.length) {
+      // The model placed it against the board it read. Something drawn since (a parallel job's
+      // add) may sit there now: then it goes right of everything, level with where it was put.
+      const mine = unionBBox(placed.map(elementBBox))!;
+      const meets = (b: { x: number; y: number; w: number; h: number }) => mine.x < b.x + b.w && b.x < mine.x + mine.w && mine.y < b.y + b.h && b.y < mine.y + mine.h;
+      const fresh = elements.filter((e) => !e.isDeleted && !ctx.seen!.has(e.id)).map(elementBBox);
+      const all = unionBBox([...elements, ...added].filter((e) => !e.isDeleted).map(elementBBox));
+      if (all && fresh.some(meets)) {
+        const dx = all.x + all.w + 40 - mine.x;
+        for (const el of placed) el.x = num(el.x) + dx;
       }
     }
     added.push(...placed);

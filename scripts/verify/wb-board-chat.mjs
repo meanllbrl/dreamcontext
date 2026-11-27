@@ -457,27 +457,29 @@ async function flow(page, w) {
   await press(cards(page).locator('[data-testid="board-chat-tick"]'), `${tag}: the tick on a running card is clickable`);
   ok(`${tag}: the tick on a running turn closes the card at once (criterion 5)`, await until(async () => (await cards(page).count()) + (await pills(page).count()) === n0 - 1, 4000));
 
-  // ── (i) criterion 9: a second Quick send while one runs waits, then starts ──
+  // ── (i) criterion 9 (owner 27 Nov, "yeni bir session değil mi her mesaj?"): a second Quick send
+  // on another spot while one runs starts at once, side by side; nothing waits in the queue row ──
   await regionThenAsk(page, w, 'Buraya yavaş bir elma çiz');
   await until(async () => (await cards(page).locator('[data-testid="board-chat-running"]').count()) === 1, 5000);
   await regionThenAsk(page, w, 'Buraya bir elma ekle');
-  const queued = await until(async () => (await page.locator('[data-testid="board-queue"]').count()) === 1 && (await page.locator('[data-testid="board-chat-waiting"]').count()) === 1, 4000);
-  ok(`${tag}: a second Quick send while one runs waits: a queue row and a Waiting pill at its spot (criterion 9)`, queued);
-  await shotPair(page, w, 'i-queued');
+  const runningNow = async () => (await cards(page).locator('[data-testid="board-chat-running"]').count()) + (await page.locator('[data-testid="board-chat-pill"][data-state="running"]').count());
+  const sideBySide = await until(async () => (await runningNow()) === 2 && (await page.locator('[data-testid="board-queue"]').count()) === 0 && (await page.locator('[data-testid="board-chat-waiting"]').count()) === 0, 4000);
+  ok(`${tag}: a second Quick send while one runs starts at once, side by side; no queue row, no Waiting pill (criterion 9)`, sideBySide,
+    `${await runningNow()} running, ${await page.locator('[data-testid="board-queue"]').count()} queue rows`);
+  await shotPair(page, w, 'i-side-by-side');
   if (phone) {
-    // ── (j) criterion 11: a card open, the Super window open and the waiting pill, at 390 ──
-    // Room for the region folded the open card: open the running one back from its pill.
+    // ── (j) criterion 11: a card open, the Super window open and the other running pill, at 390 ──
     if ((await cards(page).count()) === 0) await page.locator('[data-testid="board-chat-pill"][data-state="running"] .wbc-pill-open, [data-testid="board-chat-pill"] .wbc-pill-open').first().click().catch(() => {});
     await dockPill(page).click().catch(() => {});
     const both = await until(async () => (await dockWin(page).count()) === 1, 6000);
-    ok(`${tag}: a card, the Super window and the Waiting pill at once (criterion 11)`, both && (await cards(page).count()) === 1 && (await page.locator('[data-testid="board-chat-waiting"]').count()) === 1,
-      `${await cards(page).count()} cards, ${await dockWin(page).count()} windows, ${await page.locator('[data-testid="board-chat-waiting"]').count()} waiting`);
-    await shotPair(page, w, 'j-card-window-waiting');
+    ok(`${tag}: a card, the Super window and the other job's pill at once (criterion 11)`, both && (await cards(page).count()) === 1 && (await pills(page).count()) >= 1,
+      `${await cards(page).count()} cards, ${await dockWin(page).count()} windows, ${await pills(page).count()} pills`);
+    await shotPair(page, w, 'j-card-window-pill');
     await page.locator('[data-testid="super-dock-minimize"]').first().click().catch(() => {});
   }
-  const started = await until(async () => (await page.locator('[data-testid="board-chat-waiting"]').count()) === 0 && (await page.locator('[data-testid="board-queue"]').count()) === 0, 35_000);
+  const bothDone = await until(async () => (await runningNow()) === 0, 35_000);
   await allSettled(page);
-  ok(`${tag}: …and it starts once the first ends, and finishes`, started && (await cards(page).locator('[data-testid="board-chat-done"][data-note="done"]').count()) === 1);
+  ok(`${tag}: …and both finish`, bothDone && (await cards(page).locator('[data-testid="board-chat-done"][data-note="done"]').count()) === 1);
   await sleep(1500);
   ok(`${tag}: the ticked running turn never drew (2 apples for 2 finished adds, not 3)`, apples(await sceneOf(page)) === applesNow + 2, `${applesNow} → ${apples(await sceneOf(page))} apples`);
 

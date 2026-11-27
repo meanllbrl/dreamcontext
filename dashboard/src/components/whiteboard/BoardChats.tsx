@@ -25,6 +25,8 @@ import './BoardChats.css';
 
 const CARD_W = 340;
 const CARD_H_GUESS = 300;
+/** The open card's height ceiling in the visible strip (its CSS maxHeight). */
+const cardMaxHeight = (a: { height: number; top: number }) => Math.max(160, Math.min(520, a.height - a.top - 24));
 const PILL_H = 32;
 const PILL_W = 220;
 /** An edge pointer's box. */
@@ -64,7 +66,7 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   const barRef = useRef<HTMLDivElement | null>(null);
   const badRef = useRef<HTMLDivElement | null>(null);
   const fieldBox = useFieldBox(bus);
-  const [strip, setStrip] = useState<{ floor: number; barLift: number; ceiling: number; wall: number }>({ floor: size.height, barLift: 0, ceiling: 0, wall: 0 });
+  const [strip, setStrip] = useState<{ floor: number; barLift: number; ceiling: number; wall: number; measured: boolean }>({ floor: size.height, barLift: 0, ceiling: 0, wall: 0, measured: false });
   const liftRef = useRef(0);
   liftRef.current = strip.barLift;
   const fieldRef = useRef(fieldBox);
@@ -97,7 +99,7 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
     // The left wall, in the same pass: the properties panel's right edge, when it is drawn.
     const panel = document.querySelector(LEFT_WALL)?.getBoundingClientRect() ?? null;
     const wall = panel && panel.width > 0 && panel.height > 0 ? Math.max(0, Math.round(panel.right - layer.left + BOX_GAP)) : 0;
-    setStrip((cur) => (cur.floor === next.floor && cur.barLift === next.barLift && cur.ceiling === ceiling && cur.wall === wall ? cur : { ...next, ceiling, wall }));
+    setStrip((cur) => (cur.measured && cur.floor === next.floor && cur.barLift === next.barLift && cur.ceiling === ceiling && cur.wall === wall ? cur : { ...next, ceiling, wall, measured: true }));
   }, []);
   useLayoutEffect(measure);
   useEffect(() => {
@@ -145,11 +147,21 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   const openCards = cards.filter((c) => c.open);
   for (const id of [...offsets.current.keys()]) if (!openCards.some((c) => c.id === id)) offsets.current.delete(id);
   const cardWidth = Math.min(CARD_W, Math.max(240, size.width - 24));
+  // Placed for the height it can grow to (its maxHeight), against the measured strip only (the
+  // first render after a board switch has no bars yet), so its growth never crosses the bottom box
+  // or its head the top bars while the board has not moved (review r1).
+  const cardMaxH = cardMaxHeight(area);
+  // The open card's box (layer coordinates), reported by the card after it is placed: pills keep
+  // clear of it, so none hides under the card (one owner: clearOfCard).
+  const [openBox, setOpenBox] = useState<StripRect | null>(null);
   const shownCards = openCards.flatMap((c) => {
     const spot = spotOfCard(c);
     let off = offsets.current.get(c.id);
-    if (!off && pointInView(spot, vp)) { off = cardOffset(spot, { width: cardWidth, height: CARD_H_GUESS }, vp); offsets.current.set(c.id, off); }
-    const box = off ? { left: spot.x + off.dx, top: spot.y + off.dy, right: spot.x + off.dx + cardWidth, bottom: spot.y + off.dy + CARD_H_GUESS } : null;
+    if (!off && strip.measured && pointInView(spot, vp)) { off = cardOffset(spot, { width: cardWidth, height: cardMaxH }, vp); offsets.current.set(c.id, off); }
+    if (!off && !strip.measured) return [];
+    // Out of view is judged on the height it really has (one card is open; it reports its box).
+    const h = openBox ? openBox.bottom - openBox.top : CARD_H_GUESS;
+    const box = off ? { left: spot.x + off.dx, top: spot.y + off.dy, right: spot.x + off.dx + cardWidth, bottom: spot.y + off.dy + h } : null;
     if (!off || !box || !boxInView(box, vp)) {
       pointer(c.id, spot, c.title || t('whiteboard.chat.untitled'), !!liveTurn(c), boardSpotOf(c));
       return [];
@@ -157,9 +169,6 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
     return [{ card: c, spot, pos: { left: Math.round(box.left), top: Math.round(box.top) } }];
   });
   const shownPointers = spreadPointers(pointers, { width: PTR_W, height: PTR_H }, vp);
-  // The open card's box (layer coordinates), reported by the card after it is placed: pills keep
-  // clear of it, so none hides under the card (one owner: clearOfCard).
-  const [openBox, setOpenBox] = useState<StripRect | null>(null);
   const openId = cards.find((c) => c.open)?.id ?? null;
   const stacked = stackPills([...pills, ...waiting], PILL_H, floor);
   const tops = clearOfCard([...pills, ...waiting], new Map([...stacked].map(([id, top]) => [id, Math.max(ceiling, top)])), openId ? openBox : null, PILL_H, { floor, ceiling });
@@ -244,7 +253,7 @@ function ChatCard({ card, spot, pos, width, size, now, runner, vault, t, superOn
     return () => ro.disconnect();
   }, []);
   // The box it occupies, for the layer's pills: re-reported only when it changes.
-  const shown = Math.min(h, Math.max(160, Math.min(520, size.height - size.top - 24)));
+  const shown = Math.min(h, cardMaxHeight(size));
   useLayoutEffect(() => {
     onBox((cur) => (cur && cur.left === pos.left && cur.top === pos.top && cur.right === pos.left + width && cur.bottom === pos.top + shown
       ? cur : { left: pos.left, top: pos.top, right: pos.left + width, bottom: pos.top + shown }));
@@ -263,7 +272,7 @@ function ChatCard({ card, spot, pos, width, size, now, runner, vault, t, superOn
       ref={ref}
       className="wbc-card"
       data-theme="dark"
-      style={{ left: pos.left, top: pos.top, width, maxHeight: Math.max(160, Math.min(520, size.height - size.top - 24)) }}
+      style={{ left: pos.left, top: pos.top, width, maxHeight: cardMaxHeight(size) }}
       data-testid="board-chat-card"
       data-state={live ? 'running' : newest.state}
       onKeyDown={(e) => e.stopPropagation()}
@@ -338,9 +347,13 @@ function CardComposer({ card, live, runner, vault, t }: {
     });
     return true;
   };
+  const toolRef = useRef(card.model.tool);
+  toolRef.current = card.model.tool;
   const host = useMemo<ComposerHost>(() => ({
     claudeId: '',
     scratchId: scratch,
+    // The card's tool names who is working in the busy line (Codex, Antigravity; '' = Claude).
+    get tool() { return toolRef.current === 'claude' ? '' : toolRef.current; },
     get busy() { return !!liveRef.current; },
     getModel: (): ComposerHostModel => ({ draft: draftRef.current, draftEpoch: epochRef.current, history: [], items: [], context: null }),
     syncDraft: (text) => { draftRef.current = text; runner.setDraft(card.id, text); },
@@ -349,7 +362,8 @@ function CardComposer({ card, live, runner, vault, t }: {
     // A running card takes no steer: the message waits under the turn (the runner's queue).
     steer: () => false,
     enqueue: (text) => { sendRef.current(text); },
-    interrupt: () => { const l = liveRef.current; if (l?.state === 'running') runner.stop(l.id); },
+    // Its Stop acts on any live turn (starting too), like the turn's own Stop and the tick.
+    interrupt: () => { const l = liveRef.current; if (l) runner.stop(l.id); },
   }), [scratch]); // eslint-disable-line react-hooks/exhaustive-deps
   const model = card.model;
   const pickModel = (tool: QuickTool, m: string) => storeMutate(vault, (cs) => cs.map((c) => (c.id === card.id ? { ...c, model: { tool, model: m } } : c)));
@@ -406,7 +420,7 @@ function TurnView({ turn, newest, card, runner, t, superOn, waitWord }: {
       {live && (
         <div className="wbc-line" data-testid="board-chat-running">
           <span className="wbc-dots" aria-hidden><i /><i /><i /></span>
-          <span data-testid={waitWord ? 'board-chat-waiting-same' : undefined}>{waitWord ?? t('whiteboard.chat.isDrawing').replace('{model}', modelLabel(card.model))}</span>
+          <span data-testid={waitWord ? 'board-chat-waiting-word' : undefined}>{waitWord ?? t('whiteboard.chat.isDrawing').replace('{model}', modelLabel(card.model))}</span>
           {turn.state === 'running' && <button type="button" className="wbc-btn" onClick={() => runner.stop(turn.id)} data-testid="board-chat-stop"><span className="wbc-stop-glyph" aria-hidden />{t('whiteboard.quick.stop')}</button>}
         </div>
       )}

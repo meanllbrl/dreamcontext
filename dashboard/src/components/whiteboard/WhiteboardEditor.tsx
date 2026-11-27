@@ -133,7 +133,8 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   const [toggleEl, setToggleEl] = useState<HTMLElement | null>(null);
   const controlsAside = useTopRowFit(toggleEl, canvasBox, locale);
   const canvasRef = useRef<WhiteboardCanvasApi | null>(null);
-  const clearRegion = useCallback(() => setRegion(null), []);
+  // Only the area a request was sent with: one the owner drew since stays (review r1).
+  const clearRegion = useCallback((only: Region) => setRegion((cur) => (cur && cur.every((v, i) => v === only[i]) ? null : cur)), []);
   // The board's one-message slot, queue and chat cards (C7): lives as long as this editor.
   const runner = useBoardChatRunner(slug, { vault: vault ?? '', bus, flush, saveKind: saveState.kind, clearRegion, setQuickBox, setWork, t });
   const attachRunner = runner.attach;

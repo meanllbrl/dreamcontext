@@ -46,7 +46,8 @@ export interface RunnerHandles {
   bus: EventTarget;
   flush: () => void;
   saveKind: SaveKind;
-  clearRegion: () => void;
+  /** Clear the board's area if it is still this one (the area a request was sent with). */
+  clearRegion: (only: Region) => void;
   setQuickBox: (box: Region | null) => void;
   setWork: (work: FieldWork | null) => void;
   t: (key: string) => string;
@@ -89,18 +90,26 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   const [attached, setAttached] = useState(false);
   /** Turn ids this runner follows to land (its own runs and those found on attach): never twice. */
   const counted = useRef(new Set<string>());
-  const quickBoxes = useRef(0);
-  const land = (view: QuickJobView | null, before: Set<string> | null) => {
+  /** The running Quick turns' areas, oldest first: the Drawing mark shows the oldest still running
+   *  (jobs run side by side; a finished one's area is never marked). */
+  const quickBoxes = useRef(new Map<string, Region | null>());
+  const showQuickBox = () => { const first = quickBoxes.current.values().next(); h$.current.setQuickBox(first.done ? null : first.value); };
+  /** The canvas selection, as a key: a landing selects its drawing only when the owner has not
+   *  selected something else since its send (he may be composing the next request). */
+  const selectionKey = () => {
+    const ids = canvasRef.current?.excalidraw.getAppState().selectedElementIds ?? {};
+    return Object.keys(ids).filter((k) => ids[k]).sort().join(',');
+  };
+  const land = (view: QuickJobView | null, before: Set<string> | null, selAtSend: string | null) => {
     const api = canvasRef.current;
     const written = view?.elements ?? [];
     if (!view || view.state !== 'done' || written.length === 0 || !api) return;
     // Applying an element already in the loaded scene is a no-op (reconcileElements).
     api.applyRemoteElements(written);
-    if (before) {
+    if (before && selAtSend !== null && selectionKey() === selAtSend) {
       const added = addedIds(written, before);
       if (added.length) api.selectIds(added);
     }
-    h$.current.clearRegion();
   };
   const attach = useCallback((api: WhiteboardCanvasApi | null) => {
     canvasRef.current = api;
@@ -111,7 +120,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       for (const turn of c.turns) {
         if (!isLive(turn.state) || counted.current.has(turn.id)) continue;
         counted.current.add(turn.id);
-        void settled(vault, turn.id).then((view) => land(view, null));
+        void settled(vault, turn.id).then((view) => land(view, null, null));
       }
     }
   }, [board, vault]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -220,6 +229,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
       if (scope !== h.scope) storeMutate(vault, (cs) => settleTurn(cs, turnId, { scope }));
       const thread = card ? cardThread({ ...card, turns: card.turns.filter((x) => x.id !== turnId) }) : [];
       const before = canvasRef.current?.sceneIds() ?? null;
+      const selAtSend = selectionKey();
       const r = await startTurn(vault, board, turnId, {
         text: h.text, scope, area: areaOf(h.area), attachments: quickAttachmentPaths(h.atts), tool: h.model.tool, model: h.model.model,
         ...(thread.length ? { thread } : {}),
@@ -232,12 +242,13 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
         return;
       }
       begun = true;
-      quickBoxes.current += 1;
-      h$.current.setQuickBox(h.box);
-      const view = await settled(vault, turnId);
-      quickBoxes.current -= 1;
-      if (quickBoxes.current === 0) h$.current.setQuickBox(null);
-      land(view, before);
+      // The job took its area: the board's area is free for the next request at once.
+      if (h.area) h$.current.clearRegion(h.area);
+      quickBoxes.current.set(turnId, h.box);
+      showQuickBox();
+      let view: QuickJobView | null;
+      try { view = await settled(vault, turnId); } finally { quickBoxes.current.delete(turnId); showQuickBox(); }
+      land(view, before, selAtSend);
     } catch (err) {
       refuseTurn(vault, turnId);
       // Words come back only when nothing started: after the job took them, a resend would do it twice.
@@ -249,7 +260,6 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   /** Start one message. A Super message holds the slot until its work track ends (or the send
    *  is refused); a quick edit holds nothing: its card follows its own job. */
   const run = (h: Held) => {
-    setNote(null);
     if (h.mode === 'super') {
       inFlightRef.current += 1;
       setStarting((n) => n + 1);
@@ -276,6 +286,8 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
    *  still runs; a Super message while the Super's slot is taken). */
   const submit = (item: Omit<Held, 'id'>): boolean => {
     const h: Held = { ...item, id: ++heldSeq.current };
+    // The owner's new message replaces the box's last note; a queued start never wipes one.
+    setNote(null);
     const wait = !canvasRef.current || itemBlocked(h, cardsRef.current) || (h.mode === 'super' && !superFree());
     if (wait) { setHeld((cur) => [...cur, h]); return true; }
     run(h);
@@ -297,6 +309,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     const h = held.find((x) => x.id === id);
     if (!h || itemBlocked(h, cardsRef.current) || !canvasRef.current) return;
     setHeld((cur) => cur.filter((x) => x.id !== id));
+    setNote(null);
     run(h);
   };
   const editHeld = (id: number, text: string) => setHeld((cur) => (text.trim() ? cur.map((x) => (x.id === id ? { ...x, text } : x)) : cur.filter((x) => x.id !== id)));
