@@ -261,35 +261,6 @@
   margin: 0;
 }
 
-/* An element chip's mark: a frame and its number in the chip's colour (BoardSuperField). */
-.wb-chip-frame {
-  position: absolute;
-  z-index: var(--wbp-overlay-z, 2);
-  pointer-events: none;
-  box-sizing: border-box;
-  border: 2px solid var(--chip-c);
-  border-radius: var(--radius-md);
-}
-
-.wb-chip-badge {
-  position: absolute;
-  top: -10px;
-  left: -10px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-  box-sizing: border-box;
-  border-radius: 10px;
-  background: var(--chip-c);
-  color: var(--color-bg-elevated);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  line-height: 1;
-}
-
 /* The board page's own controls sit in Excalidraw's top-right row, before "+ Add". */
 .wb-canvas-wrap .layer-ui__wrapper__top-right {
   align-items: center;

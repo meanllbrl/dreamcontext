@@ -1,18 +1,22 @@
 /**
  * The board's composer (whiteboard Tur 3, owner 2026-11-24): the Chat composer itself, and every
  * element the owner selects on the canvas drops a chip into its text ("her element seçtiğimde o
- * chip düşmeli"). The pure half: what a chip carries, which chip is which element, and which
- * selection changes add a chip (a chip stays until the owner takes it off).
+ * chip düşmeli"). The pure half: what a chip carries, which chip is which element, which
+ * selection changes are the owner's own picks, and which chip a new pick replaces.
  *
- * A chip is an About ref (composerScratch): it wears the Chat's slot colour by its order, the same
- * target twice flashes the chip already there (`insertRef`), and the message carries its block
- * before the words written after it (`composeOutgoing`).
+ * Owner 27 Nov (screen recording): only what HE selects drops a chip ("sadece seçtiklerim
+ * composer'a düşmeli"): a shape Excalidraw selects by itself after he draws, types, pastes or
+ * duplicates it, or a drawing the agent adds, is no pick (`resolvePick`); what a send is about is
+ * what the box shows plus his picks, never a selection he did not make (`sendIds`). A chip is never drawn on the
+ * canvas as a second "selected" mark. A chip with no words after it is replaced by the next pick
+ * ("yorum yazmazsam sonraki seçtiğim replace edilmeli"); a chip he wrote about stays.
+ *
+ * A chip is an About ref (composerScratch): it wears the Chat's slot colour by its order, a lone
+ * element picked again flashes its chip already there (`insertRef`), and the message carries its
+ * block before the words written after it (`composeOutgoing`).
  */
 import { BOARD_ELEMENT_RE, BOARD_GROUP_RE, boardGroupItems, parseRefTokens, refTokenId } from '../sleepy/chat/composerRefs';
 import type { Attachment } from '../sleepy/chat/composerScratch';
-
-/** How many colour slots the Chat's chips have (`--ref-slot-1` … `--ref-slot-5`). */
-export const REF_SLOTS = 5;
 
 /** One selected unit, as its chip names it. */
 export interface ElementChip {
@@ -134,11 +138,6 @@ export function chipOrder(draft: string, staged: readonly Attachment[], board: s
   return [...placed, ...waiting];
 }
 
-/** The 1-based colour slot of the k-th chip (k from 0). */
-export function slotOf(k: number): number {
-  return (k % REF_SLOTS) + 1;
-}
-
 /** The elements chipped in the box for this board, in staged order, once each. */
 export function chippedIds(staged: readonly Pick<Attachment, 'kind' | 'text'>[], board: string): string[] {
   const out: string[] = [];
@@ -148,9 +147,10 @@ export function chippedIds(staged: readonly Pick<Attachment, 'kind' | 'text'>[],
   return out;
 }
 
-/** What a send is about: the chipped elements, then every id of the canvas's FULL live selection
- *  (never a capped list). A chip outlives the selection, so the selection alone would leave a
- *  chipped element out of the quick edit's scope and the Super's selection tail. The canvas
+/** What a send is about: the chipped elements, then every element the owner picked and still has
+ *  selected (uncapped). A chip outlives the selection, so the picks alone would leave a chipped
+ *  element out of the quick edit's scope and the Super's selection tail; a selection he did not
+ *  make (a shape he just drew, the agent's drawing) is not his target (review r1). The canvas
  *  applies this (`sendTargets`), the one place both are built. */
 export function sendIds(chipped: readonly string[], selected: readonly string[]): string[] {
   const out = [...new Set(chipped)];
@@ -158,11 +158,54 @@ export function sendIds(chipped: readonly string[], selected: readonly string[])
   return out;
 }
 
-/** The elements a selection change drops a chip for: the newly selected ones, in the new
- *  selection's order. Nothing here takes a chip off (owner 26 Nov video, "ikinci görseli seçtim
- *  birinci gitti"): clicking a second element replaces the canvas selection, yet the first chip is
- *  part of what he wrote; only its ✕ or Backspace in the words removes it. */
+/** The elements a selection change newly selects, in the new selection's order. A deselection
+ *  takes no chip off: only its ✕ or Backspace in the words does (owner 26 Nov). */
 export function newlySelected(prev: readonly string[], next: readonly string[]): string[] {
   const p = new Set(prev);
   return next.filter((id) => !p.has(id));
+}
+
+/** Excalidraw's tools a pick is made with: a click, a shift-click or a box drag on what is there. */
+export const PICK_TOOLS: ReadonlySet<string> = new Set(['selection']);
+
+/** How a pick gesture of the owner ended: a plain click or box, one with shift held, or
+ *  select-all. Only these make picks; a selection Excalidraw makes by itself never does. */
+export type PickKind = 'click' | 'shift' | 'box' | 'all';
+
+/** What the owner has picked once his gesture ended, read from the selection it left (owner 27
+ *  Nov: "neden bu çizimler otomatik seçili sayılıyor"):
+ *  - a click, a box or select-all picks what it left selected that already existed when he
+ *    pressed (a shape a drawing tool, a paste or a duplicate made in that gesture is none of his),
+ *    so clicking a shape Excalidraw had selected by itself picks it;
+ *  - with shift held (a click or a box), only what the gesture newly selected joins what he had
+ *    picked, so a shape still selected by Excalidraw alone never rides along. */
+export function resolvePick(kind: PickKind, selected: readonly string[], picked: readonly string[], existed: ReadonlySet<string>, before: readonly string[]): string[] {
+  if (kind === 'shift') return selected.filter((id) => picked.includes(id) || (!before.includes(id) && existed.has(id)));
+  return selected.filter((id) => existed.has(id));
+}
+
+/** How far (screen px) a press may travel and still be a click: a trackpad press jitters a pixel
+ *  or two, and Excalidraw counts any move over a selected shape as a drag (review r2). */
+export const CLICK_SLOP_PX = 6;
+
+/** A press that travelled further than a click: a move, not a pick. */
+export function travelled(from: { x: number; y: number }, to: { x: number; y: number }): boolean {
+  return Math.hypot(to.x - from.x, to.y - from.y) > CLICK_SLOP_PX;
+}
+
+/** The chip a new pick REPLACES: the draft's last chip, when it names elements of this board and
+ *  no words follow it (words after a chip are its comment, `composeOutgoing`). Null: the new pick
+ *  is a chip of its own. */
+export function uncommentedLastChip(draft: string, staged: readonly Attachment[], board: string): Attachment | null {
+  const tokens = parseRefTokens(draft);
+  const last = tokens[tokens.length - 1];
+  if (!last || draft.slice(last.end).trim()) return null;
+  const att = staged.find((a) => a.kind === 'about' && !a.pending && refTokenId(a) === last.id);
+  return att && elementIdsOf(att, board).length ? att : null;
+}
+
+/** The draft with one chip's token swapped for another in place (null: the chip has no token). */
+export function swapToken(draft: string, oldTokenId: string, token: string): string | null {
+  const span = parseRefTokens(draft).find((t) => t.id === oldTokenId);
+  return span ? draft.slice(0, span.start) + token + draft.slice(span.end) : null;
 }

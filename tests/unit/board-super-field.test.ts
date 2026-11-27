@@ -318,12 +318,13 @@ describe('where the field sits (review r1/r2: one rule decides the painted box)'
 
   it('what goes is read at send time (selection, area, files); the track knows a steered turn', () => {
     expect(src).toMatch(/const staged = readScratch\(conv\)\.attachments;[\s\S]*atts: fieldAttachments\(staged\),/);
-    // The scope and the Super's selection are every chipped element plus the FULL live selection,
-    // built by the canvas in one place (never the field's 12-id SelectionRef.ids).
-    expect(src).toMatch(/const targets = canvasApi\(\)\?\.sendTargets\(chippedIds\(staged, board\)\) \?\? null;/);
+    // The scope and the Super's selection are every chipped element plus the owner's picks still
+    // selected (never a selection he did not make), built by the canvas in one place (never the
+    // field's 12-id SelectionRef.ids).
+    expect(src).toMatch(/const targets = canvasApi\(\)\?\.sendTargets\(chippedIds\(staged, board\), pickedSel\.current\) \?\? null;/);
     expect(src).toMatch(/scope: mode === 'quick' \? targets\?\.scope \?\? null : null,/);
     expect(src).not.toMatch(/sendIds\(/);
-    expect(canvasSrc).toMatch(/const ids = sendIds\(chipped, Object\.keys\(live\)\.filter\(\(id\) => live\[id\]\)\);/);
+    expect(canvasSrc).toMatch(/const ids = sendIds\(chipped, picked\);/);
     // The Super's track moved with the slot into the board's runner (C7).
     expect(readFileSync(fileURLToPath(new URL('../../dashboard/src/components/whiteboard/useBoardChatRunner.ts', import.meta.url)), 'utf-8')).toMatch(/startTrack\(msgRef\(text\), presenceRef\.current/);
   });

@@ -3,9 +3,8 @@
  * composer'ı kullanmalısın, sadece override edip bir iki şeyi düzenle ... ben her element
  * seçtiğimde o chip düşmeli"). The Chat's own `<Composer>` floats at the bottom of a ready board,
  * overridden in two places: its leading trigger picks Quick or Super, and in Quick its model
- * trigger is the quick edit's own model pick. Every element selected on the canvas drops a chip
- * into the words (an About ref, coloured by its order); the canvas frames and numbers it in the
- * same colour.
+ * trigger is the quick edit's own model pick. What the owner picks on the canvas drops a chip into
+ * the words (an About ref, coloured by its order); the canvas draws no mark of its own for it.
  *
  * Two deliveries (task tahtada-ajanla-calisma): Quick opens a small chat card at the spot it was
  * sent (BoardChats.tsx), pinned there until its tick; Super hands the message to this project's
@@ -16,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { publishFieldBox, useSuperPresence } from '../../lib/superPageBridge';
-import type { SelectionRef } from './agentDrop';
+import { selectionUnitIds, type DropElement, type SelectionRef } from './agentDrop';
 import { composeFieldMessage, fieldLayout, selectionSendable, type CanvasBox } from './superFieldLogic';
 import {
   effectiveMode, quickReady, readFieldMode, readQuickModel, writeFieldMode,
@@ -24,14 +23,15 @@ import {
 } from './quickEditLogic';
 import { ModelChip } from '../settings/window/ModelChip';
 import { useAgentTools } from '../../hooks/useAgentCapabilities';
-import type { WhiteboardCanvasApi, ChipMark } from './WhiteboardCanvas';
-import { insertRef, nextAttachmentId, readScratch, subscribeScratch } from '../sleepy/chat/composerScratch';
+import type { WhiteboardCanvasApi } from './WhiteboardCanvas';
+import { dropRefs, insertRef, nextAttachmentId, readScratch, restoreRefs, subscribeScratch, type Attachment } from '../sleepy/chat/composerScratch';
+import { refToken, refTokenId } from '../sleepy/chat/composerRefs';
 import type { ComposerHost, ComposerHostModel } from '../sleepy/chat/composerHost';
 import { Composer } from '../sleepy/chat/Composer';
 import { QueuedRow } from '../sleepy/chat/QueuedMessages';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { boardAttachConv, fieldAttachments } from './boardAttachments';
-import { chipFor, chipOrder, chippedIds, elementRefText, foldInnerText, groupRefText, newlySelected, slotOf, type ChipElement } from './boardComposerLogic';
+import { PICK_TOOLS, chipFor, chipOrder, chippedIds, elementIdOf, elementRefText, foldInnerText, groupRefText, newlySelected, resolvePick, swapToken, travelled, uncommentedLastChip, type ChipElement, type PickKind } from './boardComposerLogic';
 import { askLabel, itemBlocked } from './boardChatsLogic';
 import type { BoardChatRunner } from './useBoardChatRunner';
 import '../sleepy/chat/composer.css';
@@ -55,7 +55,7 @@ const storage = (): Storage | null => { try { return window.localStorage; } catc
 /** Shown in a queued row: each element block as its label, the words as written. */
 const heldDisplay = askLabel;
 
-export function BoardSuperField({ bus, board, selection, canvas, region, canvasApi, onChipMarks, seed, runner }: {
+export function BoardSuperField({ bus, board, selection, canvas, region, canvasApi, seed, runner }: {
   bus: EventTarget;
   /** The canvas's measured box (the page measures it once for its controls and this field). */
   canvas: CanvasBox | null;
@@ -66,8 +66,6 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
   region: Region | null;
   /** The canvas's handle: the quick edit's scope, applying its result, selecting what it added. */
   canvasApi: () => WhiteboardCanvasApi | null;
-  /** The element chips in the box, for the canvas to frame and number in their colours. */
-  onChipMarks: (marks: ChipMark[]) => void;
   /** Words and a mode the page puts in the box (the empty board's "Draw a flow", "Ask Super"). */
   seed?: FieldSeed | null;
   /** The board's runner: its slot, queue, Super track and cards (C7). */
@@ -76,8 +74,6 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
   const { t } = useI18n();
   const presence = useSuperPresence(bus);
   const note = runner.note;
-  const onChipMarksRef = useRef(onChipMarks);
-  onChipMarksRef.current = onChipMarks;
   const conv = boardAttachConv(board);
 
   // ── the Chat composer's host: a draft of its own, every send through `deliver` ──
@@ -87,8 +83,6 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
   const focusRef = useRef<HTMLElement | null>(null);
   const deliverRef = useRef<(message: string) => boolean>(() => false);
   const giveBackRef = useRef<(text: string) => void>(() => undefined);
-  /** The chips' order follows the draft: re-read whenever the composer hands its text back. */
-  const reorderRef = useRef<() => void>(() => undefined);
   /** Replace the draft wholesale: the composer adopts it (and reads its chips back). */
   const setDraftExternal = useCallback((text: string) => {
     draftRef.current = text;
@@ -99,7 +93,7 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
     claudeId: '',
     scratchId: conv,
     getModel: (): ComposerHostModel => ({ draft: draftRef.current, draftEpoch: epochRef.current, history: [], items: [], context: null }),
-    syncDraft: (text) => { draftRef.current = text; reorderRef.current(); },
+    syncDraft: (text) => { draftRef.current = text; },
     setFocusTarget: (el) => { focusRef.current = el; },
     send: (text) => deliverRef.current(text),
     steer: () => false,
@@ -167,7 +161,6 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
     return () => { ro?.disconnect(); window.removeEventListener('resize', read); };
   }, [bus, layout.left, layout.bottom, layout.width, layout.covered]);
   useEffect(() => () => publishFieldBox(bus, null), [bus]);
-  useEffect(() => () => onChipMarksRef.current([]), []);
 
   /** A send refused after the box let go: the words come back, never lost. Deferred, so the
    *  composer's own clear after a send lands first; words the owner typed meanwhile stay, the
@@ -180,11 +173,18 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
   };
   giveBackRef.current = restore;
 
-  // ── element chips: every element selected drops a chip, and the chip STAYS when the canvas
-  //    selection moves on (owner 26 Nov video: "ikinci görseli seçtim birinci gitti"). Clicking a
-  //    second picture replaces Excalidraw's selection, but the first chip is words he already wrote
-  //    about: only its ✕ or Backspace in the text takes it off. ──
+  // ── element chips: what the owner PICKS drops a chip (owner 27 Nov: "sadece seçtiklerim
+  //    composer'a düşmeli"), never what Excalidraw selects by itself after a draw, a paste or the
+  //    agent's drawing (`resolvePick`): a pick is read when his gesture ENDS (a click, a box,
+  //    select-all), never from a selection change. A chip he wrote words after stays when the selection moves on
+  //    (owner 26 Nov: "ikinci görseli seçtim birinci gitti"); the last chip with no words after it
+  //    is REPLACED by the next pick, so the box never fills up (owner 27 Nov). ──
   const prevSel = useRef<string[]>([]);
+  /** The selected elements the owner picked (a subset of `prevSel`). */
+  const pickedSel = useRef<string[]>([]);
+  /** His press: made with a pick tool, where, the elements the scene held and the selection then
+   *  (`resolvePick`). */
+  const press = useRef<{ ok: boolean; ids: ReadonlySet<string>; sel: string[]; x: number; y: number }>({ ok: false, ids: new Set(), sel: [], x: 0, y: 0 });
   const quietUntil = useRef(0);
   // A box drag grows the selection step by step while the pointer is still down: the elements it
   // adds wait here until the selection holds still and the pointer is up, then drop as ONE chip
@@ -196,9 +196,16 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
   flushPending.current = () => {
     settleTimer.current = null;
     if (pointerIsDown.current) { settleTimer.current = window.setTimeout(() => flushPending.current(), SELECTION_SETTLE_MS); return; }
-    const live = new Set(prevSel.current);
-    const ids = pendingAdded.current.filter((id) => live.has(id));
+    const live = new Set(pickedSel.current);
+    const added = pendingAdded.current.filter((id) => live.has(id));
     pendingAdded.current = [];
+    if (!added.length) return;
+    const staged = readScratch(conv).attachments;
+    // The last chip with no words after it gives way: the new chip names his whole live pick
+    // (a shift-click grows it), less what a chip he wrote about already names.
+    const old = uncommentedLastChip(draftRef.current, staged, board);
+    const kept = chippedIds(staged.filter((a) => a !== old), board);
+    const ids = (old ? pickedSel.current : added).filter((id) => !kept.includes(id));
     if (!ids.length) return;
     const els = (canvasApi()?.getElements() ?? []) as unknown as readonly ChipElement[];
     // A drawn step is its shape plus the words lying inside it: one thing to look at.
@@ -209,63 +216,134 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
       // drawn step is named by its words, several by their count.
       const lone = shownIds.length === 1 ? chips.find((c) => c.id === shownIds[0]) : undefined;
       const name = lone ? lone.label : t('whiteboard.field.groupChip').replace('{n}', String(shownIds.length));
-      insertRef(conv, { id: nextAttachmentId(), kind: 'about', name, text: groupRefText(board, chips, name) });
+      placeChip({ id: nextAttachmentId(), kind: 'about', name, text: groupRefText(board, chips, name) }, old);
     } else if (chips.length === 1) {
-      insertRef(conv, { id: nextAttachmentId(), kind: 'about', name: chips[0].label, text: elementRefText(board, chips[0]) });
+      placeChip({ id: nextAttachmentId(), kind: 'about', name: chips[0].label, text: elementRefText(board, chips[0]) }, old);
     }
   };
+  /** A new chip: in the replaced chip's place (staged first, so its elements never read as taken
+   *  off the box and unselected), else at the caret. */
+  const placeChip = (att: Attachment, old: Attachment | null) => {
+    const swapped = old ? swapToken(draftRef.current, refTokenId(old), refToken(att)) : null;
+    if (!old || swapped === null) { insertRef(conv, att); return; }
+    restoreRefs(conv, [att]);
+    setDraftExternal(swapped);
+    dropRefs(conv, [old.id]);
+  };
+  /** His gesture ended: what it picked, read from the selection it left. A click on a lone element
+   *  he had already chipped flashes that chip. */
+  const endPick = (kind: PickKind, hitId: string | null, existed: ReadonlySet<string>, before: string[]) => {
+    const api = canvasApi();
+    if (!api) return;
+    const selected = api.selectedUnits();
+    const hit = hitId ? selectionUnitIds(api.getElements() as unknown as readonly DropElement[], [hitId])[0] ?? null : null;
+    const next = resolvePick(kind, selected, pickedSel.current, existed, before);
+    const added = newlySelected(pickedSel.current, next);
+    pickedSel.current = next;
+    if (!added.length) {
+      const chip = kind === 'click' && hit && next.includes(hit) ? readScratch(conv).attachments.find((a) => elementIdOf(a, board) === hit) : undefined;
+      if (chip) insertRef(conv, { ...chip, id: nextAttachmentId() });
+      return;
+    }
+    for (const id of added) if (!pendingAdded.current.includes(id)) pendingAdded.current.push(id);
+    if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
+    settleTimer.current = window.setTimeout(() => flushPending.current(), SELECTION_SETTLE_MS);
+  };
+  const endPickRef = useRef(endPick);
+  endPickRef.current = endPick;
   useEffect(() => {
     prevSel.current = [];
+    pickedSel.current = [];
     pendingAdded.current = [];
-    const down = () => { pointerIsDown.current = true; };
+    press.current = { ok: false, ids: new Set(), sel: [], x: 0, y: 0 };
+    // The reads scheduled after a release: cleared with the box (a board change), never run on
+    // the next board's picks.
+    const timers = new Set<number>();
+    const later = (fn: () => void) => { const id = window.setTimeout(() => { timers.delete(id); fn(); }, 0); timers.add(id); };
+    // Excalidraw's own pointer-up, which knows what the press hit, whether it dragged, resized or
+    // drew a box. Subscribed on the first press (the canvas may mount after this box).
+    let hooked: unknown = null;
+    let unhook: (() => void) | null = null;
+    const hook = () => {
+      const ex = canvasApi()?.excalidraw;
+      if (!ex || ex === hooked) return;
+      unhook?.();
+      hooked = ex;
+      unhook = ex.onPointerUp((_tool, st, event) => {
+        if (!press.current.ok || event.button !== 0 || st.resize.handleType) return;
+        const box = st.boxSelection.hasOccurred;
+        // Moving a shape is not picking it; a click's jitter is still a click (review r2).
+        if (!box && travelled(press.current, { x: event.clientX, y: event.clientY })) return;
+        const kind: PickKind = event.shiftKey ? 'shift' : 'click';
+        const hitId = st.hit.element?.id ?? null;
+        const { ids: existed, sel: before } = press.current;
+        // Read once Excalidraw has applied the selection this release leaves.
+        later(() => endPickRef.current(kind, hitId, existed, before));
+      });
+    };
+    // Captured on the window, so they run before Excalidraw's own handlers: the tool and the
+    // scene as they were when he pressed, before a drawing tool makes its new shape.
+    const down = (e: PointerEvent) => {
+      pointerIsDown.current = true;
+      hook();
+      const api = canvasApi();
+      const tool = api?.excalidraw.getAppState().activeTool.type ?? '';
+      press.current = PICK_TOOLS.has(tool) && api
+        ? { ok: true, ids: api.sceneIds(), sel: api.selectedUnits(), x: e.clientX, y: e.clientY }
+        : { ok: false, ids: new Set(), sel: [], x: 0, y: 0 };
+    };
     const up = () => { pointerIsDown.current = false; };
+    const key = (e: KeyboardEvent) => {
+      // Select-all on the canvas is a pick: only with the canvas focused, never in a text field or
+      // a text being edited.
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'a') return;
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest?.('.excalidraw') || target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      const api = canvasApi();
+      if (!api || api.excalidraw.getAppState().editingTextElement) return;
+      const existed = api.sceneIds();
+      later(() => endPickRef.current('all', null, existed, []));
+    };
     window.addEventListener('pointerdown', down, true);
     window.addEventListener('pointerup', up, true);
     window.addEventListener('pointercancel', up, true);
+    window.addEventListener('keydown', key, true);
     return () => {
+      unhook?.();
+      timers.forEach((id) => window.clearTimeout(id));
+      window.removeEventListener('keydown', key, true);
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointerup', up, true);
       window.removeEventListener('pointercancel', up, true);
       if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
       settleTimer.current = null;
     };
-  }, [conv]);
+  }, [conv]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    // The whole selection, never the wire's capped list: a box drag of 40 shapes is 40 here.
+    // The whole selection, never the wire's capped list. A selection change itself picks nothing
+    // (`endPick` does); what he picked and no longer has selected stops being picked.
     const next = canvasApi()?.selectedUnits() ?? selection?.ids ?? [];
-    const added = newlySelected(prevSel.current, next);
     prevSel.current = next;
-    if (!added.length) return;
-    for (const id of added) if (!pendingAdded.current.includes(id)) pendingAdded.current.push(id);
-    if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
-    settleTimer.current = window.setTimeout(() => flushPending.current(), SELECTION_SETTLE_MS);
+    pickedSel.current = pickedSel.current.filter((id) => next.includes(id));
   }, [selection, conv, board]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The chips in the box, in order: the canvas marks each element in its chip's colour; a chip
-  // the owner took off (its ✕, or deleted in the text) unselects its element.
-  // Each chip as its elements joined with `+` (a group chip names several): one mark per chip.
-  const [chipIds, setChipIds] = useState<string[]>([]);
+  // A chip the owner took off (its ✕, or deleted in the text) unselects its elements. The canvas
+  // draws no mark of its own for a chip: Excalidraw's selection is the only "selected" look.
   useEffect(() => {
-    const read = () => chipOrder(draftRef.current, readScratch(conv).attachments, board).map((x) => x.ids.join('+'));
-    const flat = (l: string[]) => l.flatMap((k) => k.split('+'));
+    const read = () => chipOrder(draftRef.current, readScratch(conv).attachments, board).flatMap((x) => x.ids);
     let last = read();
-    setChipIds(last);
-    reorderRef.current = () => { const now = read(); setChipIds((cur) => (cur.join() === now.join() ? cur : now)); };
     return subscribeScratch(conv, () => {
       const now = read();
-      const gone = flat(last).filter((id) => !flat(now).includes(id));
+      const gone = last.filter((id) => !now.includes(id));
       last = now;
-      setChipIds((cur) => (cur.join() === now.join() ? cur : now));
       if (!gone.length || Date.now() < quietUntil.current) return;
       const sel = prevSel.current.filter((id) => !gone.includes(id));
       if (sel.length === prevSel.current.length) return;
       prevSel.current = sel;
+      pickedSel.current = pickedSel.current.filter((id) => !gone.includes(id));
       canvasApi()?.selectIds(sel);
     });
   }, [conv, board]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    onChipMarksRef.current(chipIds.map((key, k) => { const ids = key.split('+'); return { id: ids[0], slot: slotOf(k), n: k + 1, ...(ids.length > 1 ? { ids } : {}) }; }));
-  }, [chipIds]);
 
     // ── the deliveries: the board's runner (useBoardChatRunner) holds the slot, the queue, the
   //    Super's track and the cards' turns; this box builds the message and hands it over ──
@@ -273,10 +351,10 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
   deliverRef.current = (message: string): boolean => {
     const usable = mode === 'quick' ? quickOk : superOn;
     if (!usable) { runner.setNote({ text: t(mode === 'quick' ? 'whiteboard.quick.noClaude' : 'whiteboard.quick.superOff'), bad: true }); return false; }
-    // What the send is about: every chipped element (a chip outlives the selection) and the full
-    // live selection, built in one place by the canvas (`sendTargets`).
+    // What the send is about: every chipped element (a chip outlives the selection) and his picks
+    // still selected, built in one place by the canvas (`sendTargets`).
     const staged = readScratch(conv).attachments;
-    const targets = canvasApi()?.sendTargets(chippedIds(staged, board)) ?? null;
+    const targets = canvasApi()?.sendTargets(chippedIds(staged, board), pickedSel.current) ?? null;
     const sel = targets ? targets.sel : selection;
     const area = region;
     const box: Region | null = area ?? (sel && (mode === 'quick' || selectionSendable(sel)) ? sel.box : null);

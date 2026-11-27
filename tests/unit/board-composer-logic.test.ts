@@ -1,13 +1,13 @@
 /**
  * The board's composer (whiteboard Tur 3): every element selected on the canvas drops a chip into
- * the Chat composer's words. The pure half: what a chip reads and carries, its order and colour
- * slot, and which selection changes add a chip (none takes one off).
+ * the Chat composer's words. The pure half: what a chip reads and carries, its order, which
+ * selection changes are the owner's picks, and which chip a new pick replaces.
  */
 import { describe, it, expect } from 'vitest';
 import {
-  chipFor, chipOrder, chippedIds, elementIdOf, elementIdsOf, foldInnerText, elementRefText, groupRefText, newlySelected, sendIds, slotOf, type ChipElement,
+  chipFor, chipOrder, chippedIds, elementIdOf, elementIdsOf, foldInnerText, elementRefText, groupRefText, newlySelected, resolvePick, sendIds, travelled, swapToken, uncommentedLastChip, type ChipElement,
 } from '../../dashboard/src/components/whiteboard/boardComposerLogic.js';
-import { boardGroupItems, refKey, refToken } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
+import { boardGroupItems, refKey, refToken, refTokenId } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
 import type { Attachment } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 
 const box = (id: string, type: string, x: number, y: number, w: number, h: number, extra: Partial<ChipElement> = {}): ChipElement =>
@@ -58,7 +58,7 @@ describe('the chip block and its key', () => {
   });
 });
 
-describe('order and colour', () => {
+describe('order', () => {
   const att = (id: string, el: string, pending = false): Attachment =>
     ({ id, kind: 'about', name: el, text: elementRefText('b', { id: el, kind: 'Rectangle', label: el }), pending });
   it('placed chips by their place in the words, then the ones not in the words yet', () => {
@@ -67,9 +67,6 @@ describe('order and colour', () => {
     const c = att('att-3', 'z');
     const draft = `${refToken(b)} then ${refToken(a)} words`;
     expect(chipOrder(draft, [a, b, c], 'b').map((x) => x.id)).toEqual(['y', 'x', 'z']);
-  });
-  it('slots cycle through the five chip colours', () => {
-    expect([0, 1, 4, 5, 6].map(slotOf)).toEqual([1, 2, 5, 1, 2]);
   });
 });
 
@@ -136,5 +133,55 @@ describe('a drawn step is one shape, not a shape and its words', () => {
   it('drops a free text lying inside a picked shape; keeps a lone text and a bound one', () => {
     expect(foldInnerText(['r1', 't1', 't2', 't3'], els)).toEqual(['r1', 't2', 't3']);
     expect(foldInnerText(['t1', 't2'], els)).toEqual(['t1', 't2']);
+  });
+});
+
+describe('only what the owner picks is a chip (owner 27 Nov)', () => {
+  const existed = new Set(['a', 'b', 'auto']);
+  it('a click or a box picks what it left selected that existed when he pressed', () => {
+    // The rectangle tool's own shape, made in the gesture, is none of his.
+    expect(resolvePick('click', ['a', 'new1'], [], existed, [])).toEqual(['a']);
+    // Clicking a shape Excalidraw had selected by itself picks it (review r1).
+    expect(resolvePick('click', ['auto'], [], existed, ['auto'])).toEqual(['auto']);
+    expect(resolvePick('all', ['a', 'b', 'auto'], [], existed, [])).toEqual(['a', 'b', 'auto']);
+  });
+  it('with shift, only what the gesture newly selected joins; an auto-selected shape never rides along', () => {
+    expect(resolvePick('shift', ['auto', 'a', 'b'], ['a'], existed, ['auto', 'a'])).toEqual(['a', 'b']);
+    expect(resolvePick('shift', ['auto', 'b'], [], existed, ['auto'])).toEqual(['b']);
+    // A shift-click that takes a shape off leaves his other picks.
+    expect(resolvePick('shift', ['b'], ['a', 'b'], existed, ['a', 'b'])).toEqual(['b']);
+  });
+  it('a click that jitters a pixel or two is still a click; a real move is not', () => {
+    expect(travelled({ x: 10, y: 10 }, { x: 12, y: 11 })).toBe(false);
+    expect(travelled({ x: 10, y: 10 }, { x: 40, y: 10 })).toBe(true);
+  });
+  it('a send is about the chips plus his picks, never a selection he did not make', () => {
+    expect(sendIds(['c1'], resolvePick('click', ['new1'], [], existed, []))).toEqual(['c1']);
+  });
+});
+
+describe('a chip with no words after it is replaced by the next pick (owner 27 Nov)', () => {
+  const att = (id: string, el: string, board = 'b'): Attachment =>
+    ({ id, kind: 'about', name: el, text: elementRefText(board, { id: el, kind: 'Rectangle', label: el }) });
+  const a = att('att-1', 'x');
+  const b = att('att-2', 'y');
+  it('the last chip, words after it only blank', () => {
+    expect(uncommentedLastChip(`${refToken(a)} `, [a], 'b')).toBe(a);
+    expect(uncommentedLastChip(`${refToken(a)} make it red ${refToken(b)}\n `, [a, b], 'b')).toBe(b);
+  });
+  it('a chip he wrote after stays', () => {
+    expect(uncommentedLastChip(`${refToken(a)} make it red`, [a], 'b')).toBeNull();
+    expect(uncommentedLastChip('', [], 'b')).toBeNull();
+  });
+  it('never another board\'s chip, nor a chip still waiting for its place', () => {
+    const other = att('att-3', 'z', 'other');
+    expect(uncommentedLastChip(`${refToken(other)}`, [other], 'b')).toBeNull();
+    const waiting = { ...a, pending: true };
+    expect(uncommentedLastChip(`${refToken(a)}`, [waiting], 'b')).toBeNull();
+  });
+  it('the new chip takes the old one\'s place in the words', () => {
+    const draft = `look ${refToken(a)} `;
+    expect(swapToken(draft, refTokenId(a), refToken(b))).toBe(`look ${refToken(b)} `);
+    expect(swapToken(draft, refTokenId({ id: 'att-9' }), refToken(b))).toBeNull();
   });
 });

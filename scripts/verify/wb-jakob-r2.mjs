@@ -169,7 +169,23 @@ try {
       });
       check(`C ${theme}: the board api is there`, Array.isArray(ids), JSON.stringify(ids));
       if (!Array.isArray(ids)) { await context.close(); continue; }
-      const select = (list) => page.evaluate((l) => window.__dcBoardApi.updateScene({ appState: { selectedElementIds: Object.fromEntries(l.map((id) => [id, true])) } }), list);
+      // A pick is the owner's own gesture (owner 27 Nov): real clicks at each element's centre, the
+      // first plain, the rest with shift; an empty list is Escape (the canvas drops its selection).
+      const select = async (list) => {
+        if (!list.length) { await page.locator('.wbp-canvas canvas').last().focus().catch(() => {}); await page.keyboard.press('Escape'); return; }
+        for (const [k, id] of list.entries()) {
+          const at = await page.evaluate((i) => {
+            const api = window.__dcBoardApi;
+            const e = api.getSceneElements().find((x) => x.id === i);
+            const st = api.getAppState();
+            return { x: st.offsetLeft + (e.x + e.width / 2 + st.scrollX) * st.zoom.value, y: st.offsetTop + (e.y + e.height / 2 + st.scrollY) * st.zoom.value };
+          }, id);
+          if (k > 0) await page.keyboard.down('Shift');
+          await page.mouse.click(at.x, at.y);
+          if (k > 0) await page.keyboard.up('Shift');
+          await page.waitForTimeout(150);
+        }
+      };
       const read = () => page.evaluate(() => ({
         chips: [...document.querySelectorAll('[data-testid="board-composer"] .chat-cmp-hl-ref')].map((c) => c.textContent?.trim()),
         frames: [...document.querySelectorAll('[data-testid="board-chip-frame"]')].map((f) => Number(f.getAttribute('data-slot'))),
@@ -179,7 +195,7 @@ try {
       await select([ids[0]]); await page.waitForTimeout(600);
       let r = await read();
       check(`C ${theme}: one selection drops one chip`, r.chips.length === 1 && /Paid\splan/.test(r.chips[0] ?? ''), JSON.stringify(r));
-      check(`C ${theme}: one frame in slot 1`, r.frames.join() === '1', JSON.stringify(r));
+      check(`C ${theme}: no chip frame on the canvas`, r.frames.length === 0, JSON.stringify(r));
       await shot(page, `result-C-1-${t}.png`);
       // The owner's video (26 Nov): a chip, words about it, then a click on a SECOND element
       // (the canvas selection is replaced, not extended). The first chip and its words stay.
@@ -190,17 +206,18 @@ try {
       await select([ids[1]]); await page.waitForTimeout(600);
       r = await read();
       check(`C ${theme}: a second element clicked keeps the first chip (two chips)`, r.chips.length === 2 && /Paid\splan/.test(r.chips[0] ?? '') && /First\sreceipt/.test(r.chips[1] ?? ''), JSON.stringify(r));
-      check(`C ${theme}: both elements keep their frame, slots 1 2`, r.frames.slice().sort().join() === '1,2', JSON.stringify(r));
+      check(`C ${theme}: still no chip frame`, r.frames.length === 0, JSON.stringify(r));
       check(`C ${theme}: the words about the first stay`, /my note on the first one/.test(await draft()), await draft());
       await shot(page, `result-C-2-${t}.png`);
       await select([ids[1], ids[2]]); await page.waitForTimeout(600);
       r = await read();
-      check(`C ${theme}: a third element added, three chips`, r.chips.length === 3, JSON.stringify(r));
-      check(`C ${theme}: frames in slots 1 2 3`, r.frames.slice().sort().join() === '1,2,3', JSON.stringify(r));
+      // The second chip has no words after it: the grown pick replaces it (owner 27 Nov).
+      check(`C ${theme}: a third element added grows the uncommented chip, two chips`, r.chips.length === 2 && /Paid\splan/.test(r.chips[0] ?? '') && /2/.test(r.chips[1] ?? ''), JSON.stringify(r));
+      check(`C ${theme}: no chip frame`, r.frames.length === 0, JSON.stringify(r));
       await shot(page, `result-C-3-${t}.png`);
       await select([]); await page.waitForTimeout(600);
       r = await read();
-      check(`C ${theme}: a click on empty canvas takes no chip off`, r.chips.length === 3 && r.frames.length === 3, JSON.stringify(r));
+      check(`C ${theme}: a click on empty canvas takes no chip off`, r.chips.length === 2 && r.frames.length === 0, JSON.stringify(r));
       // Taking the chips off is the owner's: the words cleared, no chip, no frame.
       await page.locator('[data-testid="board-composer"] textarea').first().click();
       await page.keyboard.press('ControlOrMeta+a');

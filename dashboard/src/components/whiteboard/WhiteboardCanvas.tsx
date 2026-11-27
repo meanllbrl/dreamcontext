@@ -78,11 +78,11 @@ export interface WhiteboardCanvasApi {
   getElements: () => readonly OrderedExcalidrawElement[];
   /** {@link sceneSignature} of that list: equal means a save would write nothing new. */
   getSceneVersion: () => number;
-  /** What a send is about (the one place it is built): the chipped elements plus the FULL live
-   *  selection (uncapped), as the quick edit's scope (C3: grown by bound text and group members,
+  /** What a send is about (the one place it is built): the chipped elements plus the owner's
+   *  picks still selected (uncapped), as the quick edit's scope (C3: grown by bound text and group members,
    *  with this page's identities) and as the Super's selection (its wire tail capped by
    *  `selectionRef` itself). Null parts with nothing to send about. */
-  sendTargets: (chipped: readonly string[]) => { scope: QuickScope | null; sel: SelectionRef | null };
+  sendTargets: (chipped: readonly string[], picked: readonly string[]) => { scope: QuickScope | null; sel: SelectionRef | null };
   /** Every element id the scene holds now, tombstones included. */
   sceneIds: () => Set<string>;
   /** Every selected unit now, topmost first, uncapped (the composer chips all of them). */
@@ -122,9 +122,6 @@ export interface WhiteboardCanvasProps {
   onRegion?: (region: Region | null) => void;
   /** The area a quick edit is drawing in (the region or the selection's box): it glows. */
   quickBox?: Region | null;
-  /** The board composer's element chips (whiteboard Tur 3): each selected element framed and
-   *  numbered in its chip's colour (`--ref-slot-<slot>`). */
-  chipMarks?: readonly ChipMark[];
   /** The board holds nothing (every element deleted, or none yet): the page invites a start. */
   onEmpty?: (empty: boolean) => void;
   /** A board link card was opened: show that board (the page's own board switch). */
@@ -136,26 +133,6 @@ export interface WhiteboardCanvasProps {
   trackView?: boolean;
 }
 
-/** One element chip's mark on the canvas: its frame and number in the chip's colour. */
-export interface ChipMark {
-  id: string;
-  slot: number;
-  n: number;
-  /** A group chip frames all its elements as one box under one number (`id` is its first). */
-  ids?: readonly string[];
-}
-type MarkBox = { id: string; slot: number; n: number; box: [number, number, number, number] };
-
-/** The scene box of each marked element (a shape with its bound text), skipping deleted ones. */
-function markBoxesOf(elements: readonly unknown[], marks: readonly ChipMark[]): MarkBox[] {
-  const out: MarkBox[] = [];
-  for (const m of marks) {
-    const ref = selectionRef(elements as readonly DropElement[], m.ids ?? [m.id]);
-    if (ref) out.push({ ...m, box: ref.box });
-  }
-  return out;
-}
-const sameMarkBoxes = (a: MarkBox[], b: MarkBox[]): boolean => a.length === b.length && a.every((x, i) => x.id === b[i].id && x.slot === b[i].slot && x.n === b[i].n && x.box.every((v, k) => v === b[i].box[k]));
 
 /** The page's top-right controls, handed into Excalidraw's own top-right row. */
 const TopRightContext = createContext<ReactNode>(null);
@@ -187,7 +164,7 @@ const UI_OPTIONS = {
  * Lazy-loaded through `LazyWhiteboardCanvas`, which points Excalidraw at the self-hosted fonts
  * before this module (and the Excalidraw bundle) is imported.
  */
-export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, region, onRegion, quickBox, chipMarks, onEmpty, onOpenBoard, overlay, trackView }: WhiteboardCanvasProps) {
+export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView }: WhiteboardCanvasProps) {
   const tx = useWbText();
   const theme = useDataTheme();
   const phone = useIsMobile();
@@ -213,17 +190,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const onEmptyRef = useRef(onEmpty);
   onEmptyRef.current = onEmpty;
   const emptyRef = useRef<boolean | null>(null);
-  const marks = chipMarks ?? [];
-  const outlined = !!(workBox || region || quickBox || marks.length || trackView);
-  const marksRef = useRef(marks);
-  marksRef.current = marks;
-  const [markBoxes, setMarkBoxes] = useState<MarkBox[]>([]);
-  const marksKey = marks.map((m) => `${m.ids ? m.ids.join('+') : m.id}:${m.slot}:${m.n}`).join(',');
-  useEffect(() => {
-    const api = apiRef.current;
-    const next = api && marksRef.current.length ? markBoxesOf(api.getSceneElements(), marksRef.current) : [];
-    setMarkBoxes((prev) => (sameMarkBoxes(prev, next) ? prev : next));
-  }, [marksKey]);
+  const outlined = !!(workBox || region || quickBox || trackView);
   const workBoxRef = useRef(outlined);
   workBoxRef.current = outlined;
   const regionRef = useRef(region ?? null);
@@ -235,7 +202,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     if (!outlined) { setView(null); return; }
     const s = apiRef.current?.getAppState();
     if (s) setView({ scrollX: s.scrollX, scrollY: s.scrollY, zoom: s.zoom.value });
-  }, [outlined, workBox, region, quickBox, marksKey, trackView]);
+  }, [outlined, workBox, region, quickBox, trackView]);
   const [readyApi, setReadyApi] = useState<ExcalidrawImperativeAPI | null>(null);
   useRegionCapture(apiRef, readyApi, onRegion, !!region);
   const onInternalLinkRef = useRef(onInternalLink);
@@ -379,9 +346,8 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       },
       getElements: () => api.getSceneElementsIncludingDeleted(),
       getSceneVersion: () => sceneSignature(api.getSceneElementsIncludingDeleted()),
-      sendTargets: (chipped) => {
-        const live = api.getAppState().selectedElementIds;
-        const ids = sendIds(chipped, Object.keys(live).filter((id) => live[id]));
+      sendTargets: (chipped, picked) => {
+        const ids = sendIds(chipped, picked);
         const els = api.getSceneElementsIncludingDeleted();
         return {
           scope: quickEditScope(els as unknown as readonly ScopeElement[], ids),
@@ -445,10 +411,6 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     }
     const empty = !elements.some((el) => !el.isDeleted);
     if (empty !== emptyRef.current) { emptyRef.current = empty; onEmptyRef.current?.(empty); }
-    if (marksRef.current.length) {
-      const nextMarks = markBoxesOf(elements.filter((el) => !el.isDeleted), marksRef.current);
-      setMarkBoxes((prev) => (sameMarkBoxes(prev, nextMarks) ? prev : nextMarks));
-    }
     if (workBoxRef.current) {
       const next = { scrollX: appState.scrollX, scrollY: appState.scrollY, zoom: appState.zoom.value };
       setView((prev) => (prev && prev.scrollX === next.scrollX && prev.scrollY === next.scrollY && prev.zoom === next.zoom ? prev : next));
@@ -751,7 +713,6 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           </button>,
           toolbarSlot,
         )}
-        {view && markBoxes.map((m) => <ChipFrame key={`${m.id}:${m.n}`} mark={m} view={view} />)}
         <BoardComments slug={boardSlug} api={readyApi} wrapRef={wrapRef} toolSlot={commentSlot} phone={phone} ask={commentAsk} />
         {view && (quickBox || region) && (
           <RegionOutline
@@ -807,24 +768,6 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       </div>
       </TopRightContext.Provider>
     </WhiteboardHostContext.Provider>
-  );
-}
-
-/** A chip's element on the canvas: a frame and its number badge in the chip's colour. */
-function ChipFrame({ mark, view }: { mark: MarkBox; view: { scrollX: number; scrollY: number; zoom: number } }) {
-  const pad = 6;
-  const [x, y, w, h] = mark.box;
-  const style = {
-    left: (x + view.scrollX) * view.zoom - pad,
-    top: (y + view.scrollY) * view.zoom - pad,
-    width: w * view.zoom + 2 * pad,
-    height: h * view.zoom + 2 * pad,
-    ['--chip-c' as string]: `var(--ref-slot-${mark.slot})`,
-  };
-  return (
-    <div className="wb-chip-frame" style={style} data-testid="board-chip-frame" data-slot={mark.slot} aria-hidden>
-      <span className="wb-chip-badge">{mark.n}</span>
-    </div>
   );
 }
 

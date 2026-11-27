@@ -196,8 +196,10 @@ async function main() {
   const win = dock.locator('[data-testid="super-dock-window"]');
   const field = page.locator('[data-testid="board-composer"]');
   const input = field.locator('textarea').first();
-  // Every selected element drops a chip into the words; the canvas frames each in its colour.
+  // What the owner picks drops a chip into the words; the canvas draws no frame of its own for it
+  // (owner 27 Nov: "seçtiklerim bu şekilde gözükmemeli").
   const chipFrames = page.locator('[data-testid="board-chip-frame"]');
+  const fieldChips = field.locator('mark[data-ref-id]');
   const outline = page.locator('[data-testid="board-work-outline"]');
   const dot = page.locator('[data-testid="board-super-dot"]');
   // The new shell (the default, and what the owner sees): its rail buttons are `ns-rail-<page>`.
@@ -347,7 +349,7 @@ async function main() {
     const c = await centreOf(one.id);
     await page.mouse.click(c.x, c.y);
     ok('a click selects one element', await until(page, async () => (await sceneOf(page)).selected.length >= 1, 4000));
-    ok('…and it drops one element chip into the words, framed on the canvas (criterion 6)', await until(page, async () => (await chipFrames.count()) === 1, 4000), `${await chipFrames.count()} frames`);
+    ok('…and it drops one element chip into the words, with no frame on the canvas (criterion 6)', await until(page, async () => (await fieldChips.count()) === 1, 4000) && (await chipFrames.count()) === 0, `${await fieldChips.count()} chips, ${await chipFrames.count()} frames`);
     await input.click();
     await input.fill('Make this one simpler');
     await page.keyboard.press('r');
@@ -358,7 +360,7 @@ async function main() {
     console.log('── 3 several selected');
     await page.mouse.click((await emptySpot()).x, (await emptySpot()).y);
     await page.keyboard.press('ControlOrMeta+a');
-    ok('select all: every unit gets its chip and frame', await until(page, async () => (await chipFrames.count()) >= units.length, 4000), `${await chipFrames.count()} frames for ${units.length} units`);
+    ok('select all: the units are chipped, no frame on the canvas', await until(page, async () => (await fieldChips.count()) >= 1, 4000) && (await chipFrames.count()) === 0, `${await fieldChips.count()} chips, ${await chipFrames.count()} frames`);
     await input.click();
     await input.press('End');
     await input.pressSequentially(' BOARD-WORK turn these into 3 slides');

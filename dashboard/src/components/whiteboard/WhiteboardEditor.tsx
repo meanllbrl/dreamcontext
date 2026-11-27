@@ -15,7 +15,6 @@ import { BoardSuperField, type FieldSeed, type FieldWork } from './BoardSuperFie
 import { useBoardChatRunner } from './useBoardChatRunner';
 import { BoardChatsLayer } from './BoardChats';
 import { useSuperPresence } from '../../lib/superPageBridge';
-import type { ChipMark } from './WhiteboardCanvas';
 import type { Region } from './quickEditLogic';
 import { useCanvasBox } from '../../pages/whiteboards/useCanvasBox';
 import { useTopRowFit } from '../../pages/whiteboards/useTopRowFit';
@@ -118,8 +117,6 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   const [region, setRegion] = useState<Region | null>(null);
   const [quickBox, setQuickBox] = useState<Region | null>(null);
   useEffect(() => { setRegion(null); setQuickBox(null); }, [slug]);
-  // The composer's element chips, framed on the canvas in their colours (Tur 3).
-  const [chipMarks, setChipMarks] = useState<ChipMark[]>([]);
   // An empty board invites a start; its two composer buttons seed the box.
   const [empty, setEmpty] = useState(false);
   const [seed, setSeed] = useState<FieldSeed | null>(null);
@@ -247,7 +244,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
         <PagePopupProvider>
           <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} chipMarks={chipMarks} onEmpty={setEmpty} onOpenBoard={onOpen}
+              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen}
                 trackView={runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
                 overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} bus={bus} view={view} size={size} t={t} superOn={!!presence?.on} />}
               />
@@ -280,7 +277,6 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
                 canvas={canvasBox}
                 region={region}
                 canvasApi={getCanvasApi}
-                onChipMarks={setChipMarks}
                 seed={seed}
                 runner={runner}
               />
