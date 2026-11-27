@@ -206,7 +206,7 @@ async function run(chromium, base, report, { theme = 'dark', orb = false } = {})
 
   if (orb) {
     // AC2 (task: yükleniyor animasyonu orb): the pill's orb under the motion clock, during the turn.
-    ok('the working pill shows the orb', await until(async () => (await page.locator('.chat-working .dc-orb-strip--searching').count()) > 0, 20000));
+    ok('the working pill shows the orb', await until(async () => (await page.locator('.chat-working .dc-orb-strip').count()) > 0, 20000));
     await page.waitForTimeout(400); // the clock's rehold (50 ms + a frame)
     await checkOrbWalk(page, ok, 'pill');
     await checkOrbHidden(page, ok, 'pill');
@@ -331,7 +331,7 @@ async function shotPill(chromium, base, report, { theme, width, height, notch = 
     await vis('.chat-cmp-input').first().click();
     await vis('.chat-cmp-input').first().fill(P.say);
     await page.keyboard.press('Enter');
-    ok(`${P.name} shows the searching orb`, await until(async () => (await page.locator(`${P.sel} .dc-orb-strip--searching:visible`).count()) > 0, 20000));
+    ok(`${P.name} shows the searching orb`, await until(async () => (await page.locator(`${P.sel} .dc-orb-strip:visible`).count()) > 0, 20000));
     await page.waitForTimeout(1500);
     const m = await page.evaluate((sel) => {
       const pill = [...document.querySelectorAll(sel)].find((e) => e.getBoundingClientRect().height > 0);

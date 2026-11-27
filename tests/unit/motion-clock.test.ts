@@ -559,7 +559,7 @@ describe('motion clock', () => {
 function orbWalk(currentTime = 0, opts: { n?: number; duration?: number; easing?: string; name?: string } = {}): FakeAnim {
   const n = opts.n ?? 71;
   const duration = opts.duration ?? (n * 1000) / 15;
-  const a = anim(Infinity, currentTime, { target: {}, name: opts.name ?? 'dc-orb-walk-searching' });
+  const a = anim(Infinity, currentTime, { target: {}, name: opts.name ?? 'dc-orb-walk' });
   Object.assign(a.effect, {
     getTiming: () => ({ duration, easing: 'linear' }),
     getKeyframes: () => [{ offset: 0, easing: opts.easing ?? `steps(${n})` }, { offset: 1, easing: 'linear' }],

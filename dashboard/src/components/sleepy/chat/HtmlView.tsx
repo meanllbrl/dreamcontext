@@ -483,7 +483,7 @@ export function HtmlPending({ partial }: { partial: string }) {
   return (
     <div className="chat-htmlview chat-htmlpending" style={{ minHeight: HTML_PENDING_HEIGHT }}>
       <p className="chat-htmlpending-head">
-        <Orb state="searching" className="chat-htmlpending-orb" />
+        <Orb className="chat-htmlpending-orb" />
         {/* The one thing announced, once. The outline below is aria-hidden: it changes every
             few hundred milliseconds, and a live region that re-reads a growing list of
             headings is worse than silence — the finished block announces itself. */}

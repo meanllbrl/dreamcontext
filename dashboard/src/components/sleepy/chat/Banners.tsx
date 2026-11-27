@@ -81,7 +81,7 @@ export function WorkingIndicator({ label, startedAt }: { label: string; startedA
 
   return (
     <div className="chat-working" role="status" aria-live="polite">
-      <Orb state="searching" className="chat-working-orb" />
+      <Orb className="chat-working-orb" />
       <span className="chat-working-label">{label}</span>
       {seconds > 0 && <span className="chat-working-elapsed">{seconds}s</span>}
     </div>

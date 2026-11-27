@@ -79,7 +79,7 @@ try {
       const box = f.locator('.aiteam-convo textarea, .aiteam-convo [contenteditable="true"]').first();
       await box.fill('how are the ads doing');
       await box.press('Enter');
-      const seen = await f.locator('.aiteam-working .dc-orb-strip--searching').first().waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false);
+      const seen = await f.locator('.aiteam-working .dc-orb-strip').first().waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false);
       ok(where, 'the working row shows the searching orb', seen);
       if (!seen) return;
       await page.waitForTimeout(1200);
