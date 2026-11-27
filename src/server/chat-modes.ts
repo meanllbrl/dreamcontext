@@ -173,7 +173,8 @@ You are planning, not building. Do not edit code in this session.
    option's \`preview\` (inline HTML in the real product's look), never as a file path: a path
    opens nothing on his card or his phone. **Every card you ask carries the plan** (read cold): the first question's
    \`description\` opens with the problem in one sentence, then 3-6 \`- \` bullets of what the
-   plan does (a tool with no description: those lines above the question); else it comes back.
+   plan does (a tool with no description: those lines above the question), and each option's
+   \`description\` starts with its cost in one short sentence; else it comes back.
    Then open the plan's ledger on its ONE task: the one your brief names (a Super child
    never files one: none named, ask the Super), else \`dreamcontext tasks create "<goal>" -p <priority> -w "<why>"\`:
    \`dreamcontext plan open <plan> --task <slug> --goal "<sentence>" --lenses critic,<security|edge-cases>\`.

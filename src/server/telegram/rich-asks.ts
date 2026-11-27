@@ -6,10 +6,16 @@
  *  - option buttons, labelled "1· Mor" when there are several questions; a multiSelect toggles (✓)
  *    and the message's whole keyboard is re-drawn by the hub (the record is re-issued per tap,
  *    same binding); a single-select marks its pick the same way;
- *  - **Not ekle** per question: the owner's next text is that question's note;
- *  - last **Gönder** (single use), **Belirsiz, tekrar sor** and **Zaten cevapladım**;
- *  - the `--show` / plan-approval cards first, as their own group, when pictures are allowed
- *    (a live Telegram turn or streaming, no secret pending; N3); then the ask's option previews
+ *  - one single-select question (owner 2026-11-27, "eşşek yüküyle yazı"): its options, then
+ *    `[✍️ Not ekle] [⋯]`; a tap on an option answers at once (with any saved note);
+ *  - several questions or a multiSelect: options toggle (✓), `N· ✍️ Not ekle` per question when
+ *    there are several (else one in the last row), last `[Gönder] [⋯]`;
+ *  - `⋯` swaps the keyboard in place to `[Belirsiz, tekrar sor] [Zaten cevapladım] [‹ Geri]`
+ *    (the ask's `view`; a tap from the other view sends nothing);
+ *  - the ask's `--show` report cards first, whenever the ask goes (never while a secret is
+ *    pending): a page report as its PDF with a first-screen thumbnail; when one reached the
+ *    phone the message leaves the detail to it (ask-format `report`); the stage's recent
+ *    pictures only in a live Telegram turn or streaming (N3); then the ask's option previews
  *    (markup), drawn by the server, as ONE album right above its message (owner 2026-11-25
  *    mockup: "üç çizim tek albüm"), each captioned "A · label" as the question's line names it;
  *    a drawing an album tile would crop goes on its own, seen whole. A drawing is known by what
@@ -25,9 +31,9 @@ import { randomBytes } from 'node:crypto';
 import { getChat } from '../../lib/assistant/chat-registry.js';
 import { answerChildQuestion, superAnswerText, superLateAnswerText, superUnclearText, superAlreadyText, unclearMessage, ALREADY_ANSWERED_MESSAGE } from '../../lib/super/answer.js';
 import { readSuperState } from '../../lib/super/store.js';
-import type { SuperQueueItem } from '../../lib/super/types.js';
+import { isReadKind, type SuperQueueItem } from '../../lib/super/types.js';
 import { buildQuestionPicks, type AnswerPending } from '../../lib/telegram/contract.js';
-import { drawingCaption, drawingKey, drawingTag, formatAskQuestionHtml, withDrawingNotes } from '../../lib/telegram/ask-format.js';
+import { drawingCaption, drawingKey, drawingTag, formatAskQuestion, withDrawingNotes, type AskCardOpts } from '../../lib/telegram/ask-format.js';
 import { appendAskLog } from './ask-log.js';
 import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import { dreamHtmlPage, fitDrawing } from '../../lib/telegram/render.js';
@@ -37,7 +43,8 @@ import { NOT_SENT, cardOut, fileMedia, notSentLine, pageWithOwnAssets, readProje
 import { loneMedia } from '../../lib/telegram/preview-media.js';
 import { REFUSAL_WHY } from '../../lib/telegram/files.js';
 import { answerMemberPick } from './member-picks.js';
-import type { PreviewShooter } from './page-shot.js';
+import type { PageThumber, PreviewShooter } from './page-shot.js';
+import type { PagePdfRenderer } from './page-pdf.js';
 import { caption as pictureCaption, fitsTelegram, isTall, justSent, overPhotoDimensions, pngFile, sendAlbum, sendMedia, sendPictures, sendWhole, type MediaItem, type Snapshotter } from './pictures.js';
 import { cleanOwnerText } from '../../lib/telegram/inbound.js';
 import type { NextTextCapture } from './capture.js';
@@ -66,10 +73,18 @@ interface RichAsk {
   notes: string[];
   /** The ask's one message: its id and HTML text. */
   messages: { messageId: number; html: string }[];
+  /** Which keyboard the message shows: the answers, or `⋯`'s Belirsiz / Zaten cevapladım. */
+  view: RichView;
   done: boolean;
   /** Gönder (or Belirsiz / Zaten cevapladım) is on its way: a tap now never sends again. */
   sending?: boolean;
 }
+
+type RichView = 'main' | 'more';
+/** A tap from a keyboard the message no longer shows (`⋯` / Geri swapped it): nothing is sent. */
+export const VIEW_CHANGED_LINE = LINES.redrawn;
+/** The rich ask's message budget: under Telegram's 4,096 with room for the hub's own marks. */
+export const RICH_BUDGET = 3800;
 
 /** What a tap says while the ask's answer is still on its way (never a second send). */
 export const SENDING_LINE = '⏳ Gönderiliyor, bekle.';
@@ -99,7 +114,14 @@ export interface RichAsksDeps {
   shoot?: PreviewShooter;
   /** The bot's one next-text capture (shared with /gundem's Yaz, capture.ts). */
   capture: NextTextCapture;
+  /** A report page's first-screen thumbnail (`page-shot.ts` `pageThumbJpeg`); none = no thumbnail. */
+  thumb?: PageThumber;
+  /** A report page printed to PDF (cards.ts `reportPdf`); none = headless Chromium. Tests pass a fake. */
+  renderPdf?: PagePdfRenderer;
 }
+
+/** The head an ask's first question carries. */
+interface RichHead { title?: string; job?: string; asker?: string; finding?: string }
 
 /** How an ask's previews reach the project's files (`previewFiles`). */
 interface PreviewFiles {
@@ -118,32 +140,55 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
   const sentAsks = new Map<string, string>();
 
   /** What each button of the ask's one keyboard does, in the order Telegram numbers them. */
-  type Act = { kind: 'option'; qi: number; oi: number } | { kind: 'note'; qi: number } | { kind: 'answer' | 'unclear' | 'already' };
-  function layout(a: RichAsk): { rows: string[][]; acts: Act[] } {
+  type Act = { kind: 'option'; qi: number; oi: number } | { kind: 'note'; qi: number } | { kind: 'answer' | 'unclear' | 'already' | 'more' | 'back' };
+  /** One single-select question: a tap on an option IS the answer (no Gönder). */
+  const tapAnswers = (qs: readonly RichQuestion[]): boolean => qs.length === 1 && !qs[0].multiSelect;
+  function layout(a: RichAsk, view: RichView = a.view): { rows: string[][]; acts: Act[] } {
+    if (view === 'more') {
+      return { rows: [['Belirsiz, tekrar sor', 'Zaten cevapladım'], ['‹ Geri']], acts: [{ kind: 'unclear' }, { kind: 'already' }, { kind: 'back' }] };
+    }
     const many = a.questions.length > 1;
     const rows: string[][] = [];
     const acts: Act[] = [];
+    const note = (qi: number): string => (a.notes[qi] ? '✎ Notu değiştir' : '✍️ Not ekle');
     a.questions.forEach((q, qi) => {
       const num = many ? `${qi + 1}· ` : '';
       q.options.forEach((o, oi) => { rows.push([`${num}${a.picks[qi].has(o.label) ? '✓ ' : ''}${o.label}`.slice(0, 60)]); acts.push({ kind: 'option', qi, oi }); });
-      rows.push([`${num}${a.notes[qi] ? '✎ Notu değiştir' : 'Not ekle'}`]);
-      acts.push({ kind: 'note', qi });
+      if (many) { rows.push([`${num}${note(qi)}`]); acts.push({ kind: 'note', qi }); }
     });
-    rows.push(['Gönder', 'Belirsiz, tekrar sor'], ['Zaten cevapladım']);
-    acts.push({ kind: 'answer' }, { kind: 'unclear' }, { kind: 'already' });
+    if (tapAnswers(a.questions)) { rows.push([note(0), '⋯']); acts.push({ kind: 'note', qi: 0 }, { kind: 'more' }); }
+    else if (!many) { rows.push([note(0), 'Gönder', '⋯']); acts.push({ kind: 'note', qi: 0 }, { kind: 'answer' }, { kind: 'more' }); }
+    else { rows.push(['Gönder', '⋯']); acts.push({ kind: 'answer' }, { kind: 'more' }); }
     return { rows, acts };
+  }
+
+  /** What each question is formatted with (the head on the first, " (1/2)" when several). */
+  function questionOpts(ab: ActiveBinding, qs: readonly RichQuestion[], qi: number, head: RichHead): AskCardOpts {
+    const n = qs.length;
+    return {
+      ...(qi === 0 ? { ...head, project: ab.projectName } : {}),
+      suffix: n > 1 ? ` (${qi + 1}/${n})` : undefined,
+      footer: qs[qi].multiSelect ? '<i>Birden fazla seçebilirsin.</i>' : undefined,
+    };
+  }
+
+  /** The rich budget split by need (D10): each question's floor first, the rest evenly; null when
+   *  even the floors are over the budget (the caller takes the per-question text path). */
+  function budgets(ab: ActiveBinding, qs: readonly RichQuestion[], head: RichHead): number[] | null {
+    const floors = qs.map((q, qi) => formatAskQuestion(q, { ...questionOpts(ab, qs, qi, head), max: 0 }).html.length);
+    const used = floors.reduce((s, f) => s + f, 0) + 2 * (qs.length - 1);
+    if (used > RICH_BUDGET) return null;
+    const share = Math.floor((RICH_BUDGET - used) / qs.length);
+    return floors.map((f) => f + share);
   }
 
   /** The whole ask as one message: each question its own block, " (1/2)" on each when there are
    *  several, as its buttons are numbered "1·". */
-  async function sendAsk(ab: ActiveBinding, a: RichAsk, head: { title?: string; lead?: string; finding?: string }, drawn: ReadonlySet<string>): Promise<void> {
-    const n = a.questions.length;
-    const max = Math.floor(3800 / n);
-    const html = a.questions.map((q, qi) => formatAskQuestionHtml(withDrawingNotes(q, qi, drawn), {
-      ...(qi === 0 ? { ...head, project: ab.projectName } : {}), max, suffix: n > 1 ? ` (${qi + 1}/${n})` : undefined,
-      footer: q.multiSelect ? '<i>Birden fazla seçebilirsin.</i>' : undefined,
-    })).join('\n\n');
-    const rec = await hub.sendButtons(ab, html, layout(a).rows, { kind: 'confirm', singleUse: false }, { rich: a.id });
+  async function sendAsk(ab: ActiveBinding, a: RichAsk, head: RichHead, drawn: ReadonlySet<string>, maxes: readonly number[], report: { reached: boolean; missed: boolean }): Promise<void> {
+    const html = a.questions.map((q, qi) => formatAskQuestion(withDrawingNotes(q, qi, drawn), {
+      ...questionOpts(ab, a.questions, qi, head), max: maxes[qi], report: report.reached, reportMissed: report.missed,
+    }).html).join('\n\n');
+    const rec = await hub.sendButtons(ab, html, layout(a).rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: 'main' });
     a.messages = [{ messageId: hub.buttonMessageId(rec) ?? 0, html }];
   }
 
@@ -165,34 +210,65 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     return pngs?.[0] ?? null;
   }
 
-  /** The ask's `--show` cards (when pictures are allowed), BEFORE its drawings and never in one
-   *  album with them: their own group, each picture with its own "N · name" caption and a
-   *  numbered list (pictures.ts sendPictures). */
-  async function sendShowCards(ab: ActiveBinding, sessionId: string, itemId: string): Promise<void> {
-    if (!ab.contextRoot) return;
+  /**
+   * The ask's shown cards, BEFORE its drawings and never in one album with them: their own
+   * group, each picture with its own "N · name" caption and a numbered list (pictures.ts
+   * sendPictures), a page report as its PDF with its first screen as the thumbnail (D8b). Which
+   * go: a `--show` set whenever the ask goes; the stage's recent pictures (`via: 'recent'`) only
+   * when `live` (N3); option previews (`via: 'preview'`) never here (the drawings carry them).
+   * Counts for the message (D8): a `--show` READ card whose file reached the chat (sent now, or
+   * already there) is a reached report; a `--show` card whose picture or document did not reach
+   * it (refused, or past the 10-picture cap) is missed; a card that is only a text line is neither.
+   */
+  async function sendShowCards(ab: ActiveBinding, sessionId: string, itemId: string, live: boolean): Promise<{ reportReached: number; reportMissed: number }> {
+    const counts = { reportReached: 0, reportMissed: 0 };
+    if (!ab.contextRoot) return counts;
     const s = await readSuperState(ab.contextRoot).catch(() => null);
     const show = s?.askShows?.find((x) => x.item === itemId);
+    if (!show || show.via === 'preview' || (show.via === 'recent' && !live)) return counts;
+    const report = show.via === 'show';
     const items: MediaItem[] = [];
+    /** Each shown card's photos, to count it once the album went. */
+    const photosOf: { read: boolean; photos: MediaItem[]; failed: boolean }[] = [];
     let roots: string[] | undefined;
-    for (const id of show?.cards ?? []) {
+    for (const id of show.cards ?? []) {
       const c = s!.containers.find((k) => k.id === id);
-      if (!c || items.length >= 10) continue;
-      const out = await cardOut({ contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
-      if (out.kind === 'media') {
-        // A file that just reached the chat (the same card on the stage, a retry of this ask) is
-        // left out; the transport never uploads a file the chat has (phone ledger).
-        const fresh = out.items.filter((m) => !justSent(ab, m));
-        items.push(...fresh.filter((m) => m.kind !== 'document').slice(0, 10 - items.length));
-        // A page printed to PDF (or a PDF card) goes as its document; a refused send is its line.
-        for (const d of fresh.filter((m) => m.kind === 'document')) {
-          if (await sendMedia(ab, d, pictureCaption(d.title))) continue;
-          await hub.reply(ab, notSentLine('', cleanTitle(d.title, 80), NOT_SENT.refused));
-        }
-      } else await hub.reply(ab, out.line);
+      if (!c) continue;
+      if (items.length >= 10) { if (report) counts.reportMissed++; continue; }
+      const t0 = Date.now();
+      const out = await cardOut({ contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}), mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
+      const made = Date.now() - t0;
+      if (out.kind !== 'media') { await hub.reply(ab, out.line); continue; }
+      // A file that just reached the chat (the same card on the stage, a retry of this ask) is
+      // left out; the transport never uploads a file the chat has (phone ledger).
+      const fresh = out.items.filter((m) => !justSent(ab, m));
+      const photos = fresh.filter((m) => m.kind !== 'document');
+      const room = photos.slice(0, 10 - items.length);
+      items.push(...room);
+      const entry = { read: isReadKind(c.kind), photos: room, failed: room.length < photos.length };
+      photosOf.push(entry);
+      // A page printed to PDF (or a PDF card) goes as its document; a refused send is its line.
+      for (const d of fresh.filter((m) => m.kind === 'document')) {
+        const t1 = Date.now();
+        const thumb = d.source && deps.thumb ? await deps.thumb(d.source).catch(() => null) : null;
+        const shot = Date.now() - t1;
+        const cap = pictureCaption(d.title);
+        let ok = !!(await sendMedia(ab, d, cap, undefined, thumb));
+        // Refused with its thumbnail: once more as the plain PDF.
+        if (!ok && thumb) ok = !!(await sendMedia(ab, d, cap));
+        appendAskLog(hub.home, `${itemId} report ${cleanTitle(d.title, 60)}: print ${made} ms, thumbnail ${thumb ? `${shot} ms` : 'none'}, ${ok ? 'sent' : 'NOT SENT'}`);
+        if (!ok) { entry.failed = true; await hub.reply(ab, notSentLine('', cleanTitle(d.title, 80), NOT_SENT.refused)); }
+      }
     }
-    if (!items.length) return;
-    const { unsent } = await sendPictures(ab, items, true);
-    if (unsent.length) await hub.notice(ab, 'file', `Bu önizlemeler Telegram'a gitmedi, Mac'te: ${unsent.map((m) => cleanTitle(m.title, 40)).join('; ')}`);
+    if (items.length) {
+      const { unsent } = await sendPictures(ab, items, true);
+      if (unsent.length) {
+        for (const e of photosOf) if (e.photos.some((m) => unsent.includes(m))) e.failed = true;
+        await hub.notice(ab, 'file', `Bu önizlemeler Telegram'a gitmedi, Mac'te: ${unsent.map((m) => cleanTitle(m.title, 40)).join('; ')}`);
+      }
+    }
+    if (report) for (const e of photosOf) { if (e.failed) counts.reportMissed++; else if (e.read) counts.reportReached++; }
+    return counts;
   }
 
   /** One drawing to send: its question and option, the picture, its caption. */
@@ -289,15 +365,22 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
 
   /** Sends a rich ask: its one message (id + HTML), or false when it does not fit
    *  (the caller says "Mac'te seni bekliyor"). Throws when the message did not go. */
-  async function send(ab: ActiveBinding, target: RichTarget, questions: RichQuestion[], opts: { title?: string; lead?: string; finding?: string; sessionId: string; itemId?: string }): Promise<false | SentRichAsk> {
+  async function send(ab: ActiveBinding, target: RichTarget, questions: RichQuestion[], opts: RichHead & { sessionId: string; itemId?: string }): Promise<false | SentRichAsk> {
     if (!richAskFits(questions)) return false;
-    // The ask's --show cards only in a live Telegram turn or streaming (N3); its option drawings
-    // always (they are part of the question), never while a secret is pending.
+    // The rich path clips titles at 200 like every other sender (ask-format D2).
+    const head: RichHead = { title: opts.title ? cleanTitle(opts.title, 200) : undefined, job: opts.job, asker: opts.asker, finding: opts.finding };
+    // Over the budget even at its floors: nothing goes, the per-question text path runs (D10).
+    const maxes = budgets(ab, questions, head);
+    if (!maxes) return false;
+    // The ask's --show report always (it is what he reads to answer), the stage's recent
+    // pictures only in a live Telegram turn or streaming (N3); its option drawings always (they
+    // are part of the question); nothing while a secret is pending.
     const secret = secretPending(opts.sessionId);
-    const cards = !!(hub.telegramTurnOf(opts.sessionId) || hub.deps.handsfree?.streamsTo(ab.scope, ab.target)) && !secret;
+    const live = !!(hub.telegramTurnOf(opts.sessionId) || hub.deps.handsfree?.streamsTo(ab.scope, ab.target)) && !secret;
     const misses: string[] = [];
     const fail = (err: unknown) => { misses.push(`pictures failed: ${redactSecrets(String((err as Error)?.message ?? err)).slice(0, 120)}`); };
-    if (cards && opts.itemId) await sendShowCards(ab, opts.sessionId, opts.itemId).catch(fail);
+    let shown = { reportReached: 0, reportMissed: 0 };
+    if (!secret && opts.itemId) shown = await sendShowCards(ab, opts.sessionId, opts.itemId, live).catch((err) => { fail(err); return shown; });
     const logId = opts.itemId ?? (target.kind === 'super-ask' ? target.item.id : target.kind === 'member' ? target.mirror : target.requestId);
     // Kept live: a text fallback after a question that did not go names what already went.
     const drawn = new Set<string>();
@@ -306,11 +389,10 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     if (drawnById.size > 200) drawnById.delete(drawnById.keys().next().value as string);
     const a: RichAsk = {
       id: randomBytes(6).toString('hex'), key: ab.key, target, questions,
-      picks: questions.map(() => new Set<string>()), notes: questions.map(() => ''), messages: [], done: false,
+      picks: questions.map(() => new Set<string>()), notes: questions.map(() => ''), messages: [], view: 'main', done: false,
     };
     asks.set(a.id, a);
     if (asks.size > 200) asks.delete(asks.keys().next().value as string);
-    const head = { title: opts.title ? cleanTitle(opts.title, 120) : undefined, lead: opts.lead, finding: opts.finding };
     const budget = { left: 10 };
     const tries = { headless: true };
     const files = previewFiles(ab);
@@ -322,7 +404,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
         for (let i = 0; i < questions.length; i++) list.push(...await drawingsOf(opts.sessionId, questions[i], i, budget, misses, tries, files).catch((err) => { fail(err); return [] as Drawing[]; }));
         await sendDrawings(ab, list, drawn, misses).catch(fail);
       }
-      await sendAsk(ab, a, head, drawn);
+      await sendAsk(ab, a, head, drawn, maxes, { reached: shown.reportReached > 0, missed: shown.reportMissed > 0 });
     } finally {
       logPictures(logId, questions, drawn, secret ? ['a secret is pending: no picture leaves'] : misses, opts.sessionId, secret);
     }
@@ -339,11 +421,11 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     if (!sane || !richAskFits(questions) || messages.length !== 1 || !(messages[0].messageId > 0)) return { gone: true };
     const a: RichAsk = {
       id: randomBytes(6).toString('hex'), key: ab.key, target, questions,
-      picks: questions.map(() => new Set<string>()), notes: questions.map(() => ''), messages: [{ messageId: messages[0].messageId, html: messages[0].html }], done: false,
+      picks: questions.map(() => new Set<string>()), notes: questions.map(() => ''), messages: [{ messageId: messages[0].messageId, html: messages[0].html }], view: 'main', done: false,
     };
     asks.set(a.id, a);
     if (asks.size > 200) asks.delete(asks.keys().next().value as string);
-    const r = await hub.rebindButtons(ab, a.messages[0].messageId, a.messages[0].html, layout(a).rows, { kind: 'confirm', singleUse: false }, { rich: a.id });
+    const r = await hub.rebindButtons(ab, a.messages[0].messageId, a.messages[0].html, layout(a).rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: 'main' });
     if (r === true) return a.id;
     asks.delete(a.id);
     return r;
@@ -425,28 +507,42 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     if (a.key !== ab.key) return LINES.stale;
     if (a.sending) return SENDING_LINE;
     if (a.done) return LINES.stale;
-    const act = Number.isInteger(idx) ? layout(a).acts[idx] : undefined;
+    // A tap is read against ITS keyboard; one the message no longer shows sends nothing (D9).
+    const view: RichView = data.view === 'more' ? 'more' : 'main';
+    if (view !== a.view) return VIEW_CHANGED_LINE;
+    const act = Number.isInteger(idx) ? layout(a, view).acts[idx] : undefined;
     if (!act) return LINES.stale;
+    if (act.kind === 'more' || act.kind === 'back') {
+      const next: RichView = act.kind === 'more' ? 'more' : 'main';
+      const id = await hub.reissueButtons(ab, messageId, layout(a, next).rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: next });
+      if (id) a.view = next;
+      return next === 'more' ? '⋯' : '‹ Geri';
+    }
+    let mode: 'answer' | 'unclear' | 'already';
     if (act.kind === 'option') {
       const q = a.questions[act.qi];
       const label = q.options[act.oi].label;
       const set = a.picks[act.qi];
-      if (!q.multiSelect && set.has(label) && set.size === 1) return `✓ ${cleanTitle(label, 40)}`; // nothing to redraw
       if (q.multiSelect) { if (set.has(label)) set.delete(label); else set.add(label); } else { set.clear(); set.add(label); }
-      await redraw(ab, a, messageId);
-      return `✓ ${cleanTitle(label, 40)}`;
-    }
-    if (act.kind === 'note') {
+      // Several questions or a multiSelect: the pick is marked, Gönder answers.
+      if (!tapAnswers(a.questions)) {
+        await redraw(ab, a, messageId);
+        return `✓ ${cleanTitle(label, 40)}`;
+      }
+      // One single-select question: this tap IS the answer, every time (a tap after a send that
+      // did not go sends again).
+      mode = 'answer';
+    } else if (act.kind === 'note') {
       deps.capture.set(ab.key, { kind: 'note', askId: a.id, qi: act.qi, at: hub.now() });
       const which = a.questions.length > 1 ? ` (${act.qi + 1}. soru)` : '';
       await hub.notice(ab, 'wait', `Notunu yaz (5 dk): sonraki mesajın bu sorunun notu olacak${which}.`);
       return 'Not ekle';
-    }
+    } else mode = act.kind;
     a.done = true;
     a.sending = true;
     let out: string;
     try {
-      out = (await submit(ab, a, act.kind).catch(() => null)) ?? 'Gönderilemedi, tekrar dene.';
+      out = (await submit(ab, a, mode).catch(() => null)) ?? 'Gönderilemedi, tekrar dene.';
     } finally {
       a.sending = false;
     }
@@ -466,7 +562,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
 
   /** Re-draws the ask's whole keyboard after a toggle: a fresh record on the same message (P4). */
   async function redraw(ab: ActiveBinding, a: RichAsk, messageId: number): Promise<void> {
-    await hub.reissueButtons(ab, messageId, layout(a).rows, { kind: 'confirm', singleUse: false }, { rich: a.id });
+    if (await hub.reissueButtons(ab, messageId, layout(a, 'main').rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: 'main' })) a.view = 'main';
   }
 
   /** Is the request behind this ask still open where it lives? */
@@ -497,7 +593,8 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     // A capture on an ask answered elsewhere: the ask is gone, the text is a turn.
     if (!(await stillOpen(ab, a))) { asks.delete(a.id); return false; }
     a.notes[c.qi] = noteText(text);
-    await hub.reply(ab, `✓ Not kaydedildi: «${cleanTitle(a.notes[c.qi], 80)}». Göndermek için Gönder.`);
+    const then = tapAnswers(a.questions) ? 'Seçeneğe dokununca notla birlikte gider.' : 'Göndermek için Gönder.';
+    await hub.reply(ab, `✓ Not kaydedildi: «${cleanTitle(a.notes[c.qi], 80)}». ${then}`);
     return true;
   }
 

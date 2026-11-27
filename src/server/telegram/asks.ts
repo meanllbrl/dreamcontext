@@ -48,7 +48,7 @@ import { readSuperState, superIdOfMember, updateSuperState } from '../../lib/sup
 import { answerChildQuestion, answerOwnerItem, memberMirrorTarget, superAnswerText, shownKeyOf } from '../../lib/super/answer.js';
 import { answerMemberPick, pickLine, sizeLine } from './member-picks.js';
 import { memberTitle, itemCall } from '../../lib/super/inbox.js';
-import { askSpecFromLegacy, OWNER_CARD_TELEGRAM_LINE, OWNER_CARD_TELEGRAM_RUN_MAC_LINE, type GrantOffer, type GrantSize, type RefusalFact, type SuperAskSpec, type SuperQueueItem } from '../../lib/super/types.js';
+import { askSpecFromLegacy, isReadKind, OWNER_CARD_TELEGRAM_LINE, OWNER_CARD_TELEGRAM_RUN_MAC_LINE, type GrantOffer, type GrantSize, type RefusalFact, type SuperAskSpec, type SuperQueueItem } from '../../lib/super/types.js';
 import {
   buildQuestionPicks, OWNER_CARD_NOT_NEEDED_DONE, OWNER_CARD_NOT_NEEDED_LABEL, OWNER_CARD_REMIND_DONE, OWNER_CARD_REMIND_LABEL, OWNER_CARD_RUN_LABEL,
   OWNER_CARD_REMIND_TITLE, type ButtonRecord,
@@ -121,13 +121,24 @@ const findings = new Map<string, string>();
 
 type SendOutcome = { ok: true } | { ok: false; why: string; retryAfterS?: number } | { skipped: true };
 
-/** The one card a W2 message can carry as buttons: one question, single-select, 1-8 options. */
-function simpleCard(spec: SuperAskSpec | null | undefined): { question: string; labels: string[]; card: AskCardQuestion } | null {
+/** The one card a W2 message can carry as buttons: one question, single-select, 1-8 options.
+ *  A card with a `--show` report (`hasShowReport`) takes the rich path, the one place that sends
+ *  reports (ask-format D8). */
+function simpleCard(spec: SuperAskSpec | null | undefined, o: { hasShowReport?: boolean } = {}): { question: string; labels: string[]; card: AskCardQuestion } | null {
   const qs = spec?.questions ?? [];
   if (qs.length !== 1 || qs[0].multiSelect || !qs[0].options?.length || qs[0].options.length > 8) return null;
+  if (rich && o.hasShowReport) return null;
   // Option previews are pictures (W5 M3): the rich path sends them before the buttons.
   if (rich && qs[0].options.some((o) => typeof (o as { preview?: unknown }).preview === 'string' && (o as { preview: string }).preview.trim())) return null;
   return { question: qs[0].question, labels: qs[0].options.map((o) => o.label), card: qs[0] };
+}
+
+/** Does this item's question carry a `--show` report (a READ-kind card named with `--show`)? */
+async function hasShowReport(ab: ActiveBinding, itemId: string): Promise<boolean> {
+  if (!ab.contextRoot) return false;
+  const s = await readSuperState(ab.contextRoot).catch(() => null);
+  const show = s?.askShows?.find((x) => x.item === itemId);
+  return show?.via === 'show' && show.cards.some((id) => s!.containers.some((c) => c.id === id && isReadKind(c.kind)));
 }
 
 /** One line per send to `~/.dreamcontext/logs/telegram-asks.log` (the server's stdout is
@@ -531,7 +542,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
   if (kindOf.size > COPIES_CAP) kindOf.delete(kindOf.keys().next().value as string);
   if (item.kind === 'ask') {
     const spec = item.ask ?? askSpecFromLegacy(item.ownerText ?? '', item.options ?? []);
-    const card = simpleCard(spec);
+    const card = simpleCard(spec, { hasShowReport: await hasShowReport(ab, item.id) });
     if (card) {
       const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: spec.title, project: ab.projectName, finding }), card.labels,
         { kind: 'question', requestId: item.id, sessionId: superSession, singleUse: true },
@@ -558,12 +569,12 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     if (!qs.length || !item.requestId) return { skipped: true };
     // Who asks: the job's name, once (never `ownerText`, which already joins every question).
     const s = ab.contextRoot ? await readSuperState(ab.contextRoot).catch(() => null) : null;
-    const job = s?.children?.[item.sessionId]?.brief?.trim();
-    const lead = job ? `${job.slice(0, 80)} soruyor` : undefined;
+    // The job's name (ask-format jobLabel drops its model/effort group; shown only without a title).
+    const job = s?.children?.[item.sessionId]?.brief?.trim() || undefined;
     const base = { ab, sessionId: item.sessionId, requestId: item.requestId };
-    const card = simpleCard({ questions: qs as SuperAskSpec['questions'] });
+    const card = simpleCard({ questions: qs as SuperAskSpec['questions'] }, { hasShowReport: await hasShowReport(ab, item.id) });
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: pq?.title, lead, project: ab.projectName }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: pq?.title, job, project: ab.projectName }), card.labels,
         { kind: 'question', requestId: item.requestId, sessionId: item.sessionId, singleUse: true },
         { queue: true, item: item.id, itemKind: 'question', question: card.question, labels: card.labels, questions: qs });
       remember(item.id, { ...base, messages: [{ ...m, question: card.question }] });
@@ -571,12 +582,12 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     }
     const target: RichTarget = { kind: 'child-question', item: item.id, requestId: item.requestId };
     const rqs = richQuestionsOf(qs);
-    const r = rich ? await rich.send(ab, target, rqs, { title: pq?.title, lead, sessionId: superSession, itemId: item.id }) : false;
+    const r = rich ? await rich.send(ab, target, rqs, { title: pq?.title, job, sessionId: superSession, itemId: item.id }) : false;
     if (r) {
       remember(item.id, { ...base, askId: r.askId, rich: richOf(target, rqs), messages: r.messages.map((m, i) => ({ ...m, question: qs[i]?.question })) });
       return { ok: true };
     }
-    const htmls = formatAskCardMessages(macDrawn(hub, item.id, qs), { title: pq?.title, lead, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) });
+    const htmls = formatAskCardMessages(macDrawn(hub, item.id, qs), { title: pq?.title, job, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) });
     remember(item.id, { ...base, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: qs[i]?.question })) });
     return { ok: true };
   }
@@ -606,7 +617,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
  */
 async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession: string, item: SuperQueueItem): Promise<SendOutcome> {
   const who = ab.contextRoot ? memberTitle(ab.contextRoot, item.member ?? '') : item.member ?? '';
-  const lead = `${who.slice(0, 80) || 'Bir ekip üyesi'} soruyor`;
+  const asker = who.slice(0, 80) || 'Bir ekip üyesi';
   const data = { queue: true, item: item.id, itemKind: 'member' };
   if (item.of === 'permission') {
     const pq = pendingRequest(getChat(item.sessionId), item.requestId);
@@ -641,7 +652,7 @@ async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession:
   if (questions.length) {
     const card = simpleCard({ questions });
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(card.card, { title, lead, project: ab.projectName }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(card.card, { title, asker, project: ab.projectName }), card.labels,
         { kind: 'question', requestId: item.id, sessionId: item.sessionId, singleUse: true },
         { ...data, question: card.question, labels: card.labels, questions });
       remember(item.id, { ab, messages: [{ ...m, question: card.question }] }, item);
@@ -649,12 +660,12 @@ async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession:
     }
     const target: RichTarget = { kind: 'member', mirror: item.id };
     const rqs = richQuestionsOf(questions);
-    const r = rich ? await rich.send(ab, target, rqs, { title, lead, sessionId: superSession, itemId: item.id }) : false;
+    const r = rich ? await rich.send(ab, target, rqs, { title, asker, sessionId: superSession, itemId: item.id }) : false;
     if (r) {
       remember(item.id, { ab, askId: r.askId, rich: richOf(target, rqs), messages: r.messages.map((m, i) => ({ ...m, question: questions[i]?.question })) }, item);
       return { ok: true };
     }
-    const htmls = formatAskCardMessages(questions, { title, lead, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) });
+    const htmls = formatAskCardMessages(questions, { title, asker, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) });
     remember(item.id, { ab, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: questions[i]?.question })) }, item);
     return { ok: true };
   }
