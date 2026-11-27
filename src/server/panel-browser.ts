@@ -38,10 +38,13 @@ import { claimOwnedPort, ownedLoopbackPorts } from './owned-ports.js';
  * again after each attach (the spike found no getter, so it is re-set).
  *
  * The owner closing the Browser tab (op `close`, owner 2026-11-27: "kapandığında kapansın") ends
- * Chrome at once, unless the Super called its browser in the last SUPER_BUSY_MS: then the close
- * waits until the Super has been quiet that long, so a job mid-flow is never cut. A close is a
- * SIGTERM to Chrome's group first (Chrome's orderly shutdown writes its cookie store, so a login
- * survives in the profile), SIGKILL only if it still runs KILL_GRACE_MS later.
+ * Chrome at once, unless the Super is using it: a browser call in the last SUPER_BUSY_MS, or a
+ * turn that called the browser and has not ended (capped at PANEL_IDLE_MS after its last call, a
+ * turn that never reports its end). Then the close waits, so a job mid-flow is never cut.
+ * Every close asks Chrome to shut down itself (CDP `Browser.close`): measured 2026-11-27, only
+ * that writes a fresh cookie to the profile (SIGTERM to headless Chrome lost it 6 of 6 times), so
+ * a login survives. A SIGKILL to its group follows only if it still runs KILL_GRACE_MS later, or
+ * at once when there is no CDP socket to ask through.
  */
 
 /** C17 mode, fixed by the C16 spike of 2026-11-27 (step 6 true). */
@@ -51,7 +54,7 @@ export const PANEL_IDLE_MS = 10 * 60 * 1000;
 export const UNWATCH_GRACE_MS = 30_000;
 /** A Super browser call this recent holds the owner's close back (the job may still need the page). */
 export const SUPER_BUSY_MS = 60_000;
-/** How long Chrome gets after SIGTERM before SIGKILL. */
+/** How long Chrome gets after `Browser.close` before SIGKILL. */
 export const KILL_GRACE_MS = 3000;
 const START_TIMEOUT_MS = 15_000;
 const ACTING_MS = 4000;
@@ -91,6 +94,8 @@ interface Inst {
   viewport: { width: number; height: number } | null;
   lastUse: number;
   acting: { verb: string; at: number } | null;
+  /** A Super turn called the browser and has not ended yet. */
+  superTurn: boolean;
   idleTimer: ReturnType<typeof setInterval> | null;
   /** The Browser tab is shown. The panel's, never one socket's: a main Super restarted in place
    *  subscribes again while the tab stays shown, and its new socket gets frames at once. */
@@ -158,7 +163,7 @@ function inst(root: string): Inst {
   const key = keyOf(root);
   let i = insts.get(key);
   if (!i) {
-    i = { root: key, state: 'idle', proc: null, pgid: 0, port: 0, release: () => { /* none */ }, mirror: null, starting: null, subs: new Set(), viewport: null, lastUse: deps.now(), acting: null, idleTimer: null, watching: false, unwatchTimer: null, epoch: 0, closeWanted: false, closeTimer: null };
+    i = { root: key, state: 'idle', proc: null, pgid: 0, port: 0, release: () => { /* none */ }, mirror: null, starting: null, subs: new Set(), viewport: null, lastUse: deps.now(), acting: null, superTurn: false, idleTimer: null, watching: false, unwatchTimer: null, epoch: 0, closeWanted: false, closeTimer: null };
     insts.set(key, i);
   }
   return i;
@@ -419,19 +424,22 @@ async function start(i: Inst): Promise<OpenResult> {
 function stopProcess(i: Inst): void {
   const mirror = i.mirror;
   i.mirror = null;
-  mirror?.dispose();
   if (i.pgid > 1) {
-    // SIGTERM first: Chrome's orderly shutdown flushes the profile (cookies, a fresh login).
+    // Chrome's own shutdown first: only it writes the cookie store (a fresh login survives).
+    // `call` writes to the socket at once, so the request is out before `dispose` closes it.
     const pgid = i.pgid;
     const proc = i.proc;
     let exited = !!proc && (proc.exitCode != null || proc.signalCode != null);
     proc?.once?.('exit', () => { exited = true; });
-    deps.killGroup(pgid, 'SIGTERM');
-    if (!exited) {
+    const asked = !!mirror && i.state === 'live' && !exited;
+    if (asked) void mirror!.command('Browser.close', {});
+    if (!asked) { if (!exited) deps.killGroup(pgid, 'SIGKILL'); }
+    else {
       const t = setTimeout(() => { if (!exited) deps.killGroup(pgid, 'SIGKILL'); }, KILL_GRACE_MS);
       t.unref?.();
     }
   }
+  mirror?.dispose();
   i.proc = null;
   i.pgid = 0;
   i.release();
@@ -490,10 +498,21 @@ function dropCloseWanted(i: Inst): void {
   if (i.closeTimer) { clearInterval(i.closeTimer); i.closeTimer = null; }
 }
 
-/** True while the Super called its browser in the last SUPER_BUSY_MS. */
+/**
+ * True while the Super is using its browser: a call in the last SUPER_BUSY_MS, or its turn that
+ * called the browser still runs (bounded by PANEL_IDLE_MS after the last call).
+ */
 export function superBusy(root: string, now: number): boolean {
   const i = insts.get(keyOf(root));
-  return !!i?.acting && now - i.acting.at < SUPER_BUSY_MS;
+  if (!i?.acting) return false;
+  const since = now - i.acting.at;
+  return since < SUPER_BUSY_MS || (i.superTurn && since < PANEL_IDLE_MS);
+}
+
+/** The main Super's turn ended (its `result`) or its process went: its browser job is over. */
+export function noteSuperTurnEnd(root: string): void {
+  const i = insts.get(keyOf(root));
+  if (i) i.superTurn = false;
 }
 
 /**
@@ -634,6 +653,7 @@ export function noteSuperBrowserCall(root: string, verb: string): void {
   const clean = verb.replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, '').slice(0, 60);
   i.lastUse = deps.now();
   i.acting = { verb: clean, at: deps.now() };
+  i.superTurn = true;
   tell(i);
 }
 

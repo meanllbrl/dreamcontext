@@ -70,7 +70,7 @@ import { describeFreshStart, freshSessionOnDefaultBranch } from '../../lib/sessi
 import { createWorktreeWatcher } from '../worktree-frames.js';
 import { createBrowserMirror } from '../browser-mirror.js';
 import { browserPlan, prepareBrowserOverride, preparePanelAttach, type BrowserVariant } from '../../lib/browser-override.js';
-import { mintPanelToken, noteSuperBrowserCall, panelAttachWanted, panelEndpointUp, subscribePanel, superBrowserVerb } from '../panel-browser.js';
+import { mintPanelToken, noteSuperBrowserCall, noteSuperTurnEnd, panelAttachWanted, panelEndpointUp, subscribePanel, superBrowserVerb } from '../panel-browser.js';
 import { identityOfMember, type BrowserIdentity } from '../../lib/browser-profiles.js';
 import { heldBrowserVariant, reconcileBrowser, type NotedVariant } from '../chat-browser-note.js';
 import {
@@ -5053,7 +5053,12 @@ export function startChatSession(
 
       registry?.observe(obj);
       browserMirror?.observe(obj);
-      if (panelAttach) { const verb = superBrowserVerb(obj, panelAttach.server); if (verb) noteSuperBrowserCall(projectRoot, verb); }
+      if (panelAttach) {
+        const verb = superBrowserVerb(obj, panelAttach.server);
+        if (verb) noteSuperBrowserCall(projectRoot, verb);
+        // The turn's end lets an owner's close of the Browser tab go through (it waits for the job).
+        else if (obj.type === 'result' && !obj.parent_tool_use_id) noteSuperTurnEnd(projectRoot);
+      }
       superSignals?.observe(obj);
       // A compaction drops the message that carried the briefing update (never the system prompt).
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary' && !superBrief.inPrompt) superBrief.due = true;
@@ -5395,6 +5400,7 @@ export function startChatSession(
   });
 
   child.on('close', (code, signal) => {
+    if (panelAttach) noteSuperTurnEnd(projectRoot);
     // How it ended, with what still ran: a signal nobody here sent (macOS under memory pressure)
     // reads apart from the server's own end (`chat_end`).
     if (registry) appendOpenLog('chat_exit', { session: chatRegistryId.slice(0, 8), code, signal: signal ?? null, turns: turnsInFlight, background: backgroundTasks });

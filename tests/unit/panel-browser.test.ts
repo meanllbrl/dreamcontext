@@ -9,7 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   KILL_GRACE_MS, PANEL_IDLE_MS, SUPER_BUSY_MS, cdpOf, checkInput, closePanelBrowser, handleLazyHit, idleDue, mintPanelToken,
   openPanelBrowser, panelBrowserOp, panelChromeArgv, panelHref, panelState, resetPanelForTests,
-  noteSuperBrowserCall, setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
+  noteSuperBrowserCall, noteSuperTurnEnd, setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
 } from '../../src/server/panel-browser.js';
 
 const ROOT = '/tmp/dc-panel-browser-test-root';
@@ -142,7 +142,9 @@ describe('start, idle close and state (C2, C7, C17)', () => {
 
     closePanelBrowser(ROOT, 'idle');
     expect(panelState(ROOT)).toBe('closed');
-    expect(killed).toEqual([4242]);
+    // Chrome is asked to close itself (its cookie store is written); a kill only if it outlives the grace.
+    expect(commands.some((c) => c.method === 'Browser.close')).toBe(true);
+    expect(killed).toEqual([]);
     expect(sent.at(-1)).toMatchObject({ state: 'closed' });
   });
 
@@ -283,9 +285,11 @@ describe('the lazy CDP door (C3, G4)', () => {
   });
 });
 
+
 describe('the owner closing the Browser tab (owner 2026-11-27: a closed browser frees its RAM)', () => {
-  function closeStandIns(now: { t: number }) {
+  function closeStandIns(now: { t: number }, opts: { mirror?: boolean } = {}) {
     const kills: Array<[number, string]> = [];
+    const commands: string[] = [];
     const proc = Object.assign(new EventEmitter(), { pid: 5151, unref: () => {}, exitCode: null, signalCode: null });
     setPanelDepsForTests({
       chromePath: () => '/fake/chrome',
@@ -295,30 +299,32 @@ describe('the owner closing the Browser tab (owner 2026-11-27: a closed browser 
       killGroup: (pgid, signal) => { kills.push([pgid, signal]); },
       now: () => now.t,
       createMirror: (() => ({
-        attachNow: async () => true, command: async () => ({}),
+        attachNow: async () => opts.mirror !== false,
+        command: async (method: string) => { commands.push(method); return {}; },
         shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
         setPaused: () => {}, setFast: () => {}, replay: () => {}, dispose: () => {},
       })) as never,
     });
-    return { kills, proc };
+    return { kills, commands, proc };
   }
 
-  it('closes Chrome at once with SIGTERM (the profile is flushed), SIGKILL only if it outlives the grace', async () => {
+  it('asks Chrome to close itself at once (only that writes a fresh login to the profile); SIGKILL only if it outlives the grace', async () => {
     const now = { t: 3_000_000 };
-    const { kills } = closeStandIns(now);
+    const { kills, commands } = closeStandIns(now);
     expect((await openPanelBrowser(ROOT)).ok).toBe(true);
     vi.useFakeTimers();
     try {
       const r = await panelBrowserOp(ROOT, { op: 'close' });
       expect(r.body).toEqual({ ok: true, state: 'closed' });
       expect(panelState(ROOT)).toBe('closed');
-      expect(kills).toEqual([[5151, 'SIGTERM']]);
+      expect(commands).toContain('Browser.close');
+      expect(kills).toEqual([]);
       vi.advanceTimersByTime(KILL_GRACE_MS);
-      expect(kills).toEqual([[5151, 'SIGTERM'], [5151, 'SIGKILL']]);
+      expect(kills).toEqual([[5151, 'SIGKILL']]);
     } finally { vi.useRealTimers(); }
   });
 
-  it('no SIGKILL when Chrome exits on the SIGTERM', async () => {
+  it('no kill at all when Chrome exits on its own close', async () => {
     const now = { t: 3_100_000 };
     const { kills, proc } = closeStandIns(now);
     expect((await openPanelBrowser(ROOT)).ok).toBe(true);
@@ -327,30 +333,54 @@ describe('the owner closing the Browser tab (owner 2026-11-27: a closed browser 
       await panelBrowserOp(ROOT, { op: 'close' });
       proc.emit('exit', 0, null);
       vi.advanceTimersByTime(KILL_GRACE_MS * 2);
-      expect(kills).toEqual([[5151, 'SIGTERM']]);
+      expect(kills).toEqual([]);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('a start that never attached (no CDP to ask through) is killed at once', async () => {
+    const now = { t: 3_200_000 };
+    const { kills } = closeStandIns(now, { mirror: false });
+    expect((await openPanelBrowser(ROOT)).ok).toBe(false);
+    expect(kills).toEqual([[5151, 'SIGKILL']]);
   });
 
   it('while the Super is using the browser the close waits until it has been quiet, never cutting its job', async () => {
     const now = { t: 4_000_000 };
-    const { kills } = closeStandIns(now);
+    const { commands } = closeStandIns(now);
     expect((await openPanelBrowser(ROOT)).ok).toBe(true);
     noteSuperBrowserCall(ROOT, 'browser_click');
     vi.useFakeTimers();
     try {
       const r = await panelBrowserOp(ROOT, { op: 'close' });
       expect(r.body).toEqual({ ok: true, state: 'live', closing: 'after_super' });
-      expect(kills).toEqual([]);
-      // The Super goes on: still busy, still open.
+      expect(commands).not.toContain('Browser.close');
       now.t += SUPER_BUSY_MS - 1000;
       noteSuperBrowserCall(ROOT, 'browser_type');
       vi.advanceTimersByTime(10_000);
       expect(panelState(ROOT)).toBe('live');
-      // Quiet for SUPER_BUSY_MS: it closes.
-      now.t += SUPER_BUSY_MS;
+      // Its turn still runs (a long step with no browser call): still open, past SUPER_BUSY_MS.
+      now.t += SUPER_BUSY_MS * 3;
+      vi.advanceTimersByTime(10_000);
+      expect(panelState(ROOT)).toBe('live');
+      // The turn ends: it closes.
+      noteSuperTurnEnd(ROOT);
       vi.advanceTimersByTime(5000);
       expect(panelState(ROOT)).toBe('closed');
-      expect(kills[0]).toEqual([5151, 'SIGTERM']);
+      expect(commands).toContain('Browser.close');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a turn that never reports its end holds the close at most PANEL_IDLE_MS after its last call', async () => {
+    const now = { t: 4_500_000 };
+    closeStandIns(now);
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    noteSuperBrowserCall(ROOT, 'browser_click');
+    vi.useFakeTimers();
+    try {
+      await panelBrowserOp(ROOT, { op: 'close' });
+      now.t += PANEL_IDLE_MS;
+      vi.advanceTimersByTime(5000);
+      expect(panelState(ROOT)).toBe('closed');
     } finally { vi.useRealTimers(); }
   });
 
@@ -363,6 +393,7 @@ describe('the owner closing the Browser tab (owner 2026-11-27: a closed browser 
     try {
       await panelBrowserOp(ROOT, { op: 'close' });
       await panelBrowserOp(ROOT, { op: 'watch', on: true });
+      noteSuperTurnEnd(ROOT);
       now.t += SUPER_BUSY_MS * 3;
       vi.advanceTimersByTime(30_000);
       expect(panelState(ROOT)).toBe('live');
