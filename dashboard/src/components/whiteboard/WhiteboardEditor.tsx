@@ -1,6 +1,8 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { useVault, useVaultId } from '../../context/VaultContext';
+import { useApi, useVault, useVaultId } from '../../context/VaultContext';
+import { hydrateBoardChats, isBoardChatsRead, setBoardChatWords } from './boardChatsStore';
+import { hydrateWhiteboardPrefs, isWhiteboardPrefsHydrated } from './whiteboardPrefs';
 import { useRenameWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../../hooks/useWhiteboards';
 import type { SaveState } from '../../hooks/whiteboardSaveLoop';
 import type { ExportNote } from '../../lib/exportDownload';
@@ -44,6 +46,25 @@ export function WhiteboardEditor(props: EditorProps) {
   // Keyed by project too: a window holds several live projects and every one has its own boards.
   const { vault } = useVaultId();
   const edits = useBoardClaim(boardClaimKey(vault, props.slug), !props.compact);
+  // The page reads the board chats and the page prefs in its own gate; the panel mounts this
+  // editor without that page, so it reads them here (a quick edit needs the store's api).
+  const api = useApi();
+  const key = vault ?? '';
+  const [readFor, setReadFor] = useState<string | null>(() => (isWhiteboardPrefsHydrated(key) && isBoardChatsRead(key) ? key : null));
+  setBoardChatWords(key, t);
+  useEffect(() => {
+    if (readFor === key) return;
+    let live = true;
+    void Promise.all([
+      hydrateWhiteboardPrefs(key, {
+        load: () => api.get<{ settings: unknown }>('/whiteboard-prefs').then((r) => r.settings),
+        save: (values) => api.put('/whiteboard-prefs', { settings: values }),
+      }),
+      hydrateBoardChats(key, api),
+    ]).then(() => { if (live) setReadFor(key); });
+    return () => { live = false; };
+  }, [api, key, readFor]);
+  if (edits && readFor !== key) return <div className="wbp-editor" />;
   if (!edits) {
     return (
       <div className="wbp-editor" data-testid="wb-editor-held">

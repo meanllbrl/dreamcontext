@@ -2041,7 +2041,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
           },
         }, todayCtl)}
         todayLabel={member ? memberName.split(/\s+/)[0] : todayLabel}
-        todayActions={<TodayTabActions ctl={todayCtl} canAdd={!!props.onPadAdd && !remote} loadDays={props.loadAgendaDays} fmtDay={dayName} />}
+        todayActions={memberPage ? undefined : <TodayTabActions ctl={todayCtl} canAdd={!!props.onPadAdd && !remote} loadDays={props.loadAgendaDays} fmtDay={dayName} />}
         head={panelHead}
         note={boardGone}
         browser={browserOk && !plan.page.switch ? {
