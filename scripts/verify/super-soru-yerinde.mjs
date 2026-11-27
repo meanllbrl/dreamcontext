@@ -311,6 +311,7 @@ async function main() {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     // A real product defect today (reported to the owner): at 390 the new top strip (tabs, search, More) is wider than the screen, so this stays red.
     ok('390 px: no horizontal overflow', overflow <= 1, `scrollWidth over by ${overflow}`);
+    ok('390 px: the chat content itself stays inside the screen', await page.evaluate(() => [...document.querySelectorAll('[data-super-slot="centre"] *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1)));
     await page.setViewportSize({ width: W, height: H });
     await page.waitForTimeout(1500);
 

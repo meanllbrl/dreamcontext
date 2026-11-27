@@ -479,7 +479,8 @@ async function main() {
     // proved the CLI and the vault route; what is left drives the removed screen, so it is skipped.
     if (!(await until(async () => (await page.locator('.agent-msg').count()) >= 2, 12000))) {
       // A skip never hides a red: checks that failed before the planned stop keep the run red.
-      if (report.fail > 0) { console.log(`\n${report.fail} check(s) failed before the planned skip`); process.exit(1); }
+      check('no uncaught page errors up to the planned skip', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
+      if (report.fail > 0) throw new Error(`${report.fail} check(s) failed before the planned skip`);
       throw new SkipRun('the Automations channel screen (.agent-msg feed) no longer exists in the product; its successor, the AI Team conversation, is checked by ai-team*.mjs and member-*.mjs. Sections 0-1 (CLI and vault route) passed above.');
     }
     check('the channel opens', true);

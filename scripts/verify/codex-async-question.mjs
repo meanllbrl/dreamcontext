@@ -142,7 +142,8 @@ async function main() {
     if (!(await codexTab.count())) {
       const why = `the model picker offers no Codex tool in this scratch HOME (its rail: ${JSON.stringify(await picker().locator('.mp-tool').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))}): the registry hides Codex without a real sign-in, so the async-question flow cannot be driven here. tool-codex-chat covers a real-sign-in Codex chat.`;
       // The skip is only honest for the placeholder sign-in; with a real one a missing Codex tab is a product bug.
-      if (!REAL) throw new SkipRun(why);
+      ok('no page errors up to the planned skip', errors.length === 0, errors.join(' | '));
+      if (!REAL && !errors.length) throw new SkipRun(why);
       throw new Error(why);
     }
     await codexTab.click();
