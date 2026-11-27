@@ -23,7 +23,7 @@ const SUPER: Asker = { kind: 'super', name: 'Super', logo: true, logoStamp: 7 };
 const ask = (kind: 'permission' | 'question', o: { text?: string; tool?: string; asker?: Asker; title?: string; vault?: string } = {}): PeekItem => ({
   kind,
   chat: {
-    sessionId: 's1', vault: o.vault ?? 'tilki', since: 1000, title: o.title ?? '',
+    sessionId: 's1', vault: o.vault ?? 'zeta', since: 1000, title: o.title ?? '',
     ask: { id: 'a1', kind, tool: o.tool ?? (kind === 'permission' ? 'Bash' : 'AskUserQuestion'), text: o.text ?? 'npm test' },
     ...(o.asker ? { asker: o.asker } : {}),
   },
@@ -34,7 +34,7 @@ describe('peekShape: cards, a few one-row bands, the hover list', () => {
     expect(peekShape(ask('permission'))).toBe('card');
     expect(peekShape(ask('question'))).toBe('card');
     expect(peekShape(post({}))).toBe('card');
-    expect(peekShape({ kind: 'notice', notice: { id: 'n', kind: 'finished', at: 0, vault: 'tilki', sessionId: 's', mode: '', title: 'x', lastText: '' } })).toBe('card');
+    expect(peekShape({ kind: 'notice', notice: { id: 'n', kind: 'finished', at: 0, vault: 'zeta', sessionId: 's', mode: '', title: 'x', lastText: '' } })).toBe('card');
     expect(peekShape({ kind: 'progress', text: 'x', name: 'A', avatar: null })).toBe('band');
     expect(peekShape({ kind: 'notice', notice: { id: 'n', kind: 'app', at: 0, vault: 'v', slug: 'a', name: 'App', body: '' } })).toBe('band');
     expect(peekShape({ kind: 'summary', chats: [], handoffs: [] })).toBe('list');
@@ -55,9 +55,9 @@ describe('cardSpec: every row of Decision 4', () => {
 
   it('a member Super shows that member\'s photo and name; a plain chat "Claude"; no asker draws as a plain chat', () => {
     const m = cardSpec(ask('question', { asker: { kind: 'member', name: 'Doc', slug: 'darwin', hasPhoto: true } }))!;
-    expect(m.who).toMatchObject({ name: 'Doc', face: { kind: 'member', slug: 'darwin', hasPhoto: true, vault: 'tilki' } });
+    expect(m.who).toMatchObject({ name: 'Doc', face: { kind: 'member', slug: 'darwin', hasPhoto: true, vault: 'zeta' } });
     expect(cardSpec(ask('question', { asker: { kind: 'chat', name: 'Claude', logo: false } }))!.who).toMatchObject({ name: 'Claude', face: { kind: 'project', logo: false } });
-    expect(cardSpec(ask('question'))!.who).toMatchObject({ name: 'Claude', face: { kind: 'project', vault: 'tilki', logo: false } });
+    expect(cardSpec(ask('question'))!.who).toMatchObject({ name: 'Claude', face: { kind: 'project', vault: 'zeta', logo: false } });
   });
 
   it('an empty question falls back to the chat title, else "soru soruyor": never an empty WHAT', () => {
@@ -74,7 +74,7 @@ describe('cardSpec: every row of Decision 4', () => {
     const s = cardSpec(ask('permission', { text: 'npm run test -- tests/unit/notch-band.test.ts' }))!;
     expect(s).toMatchObject({
       tone: 'ask', tool: 'Bash', mono: true, whatLines: 2, action: 'allow-deny',
-      what: { text: 'npm run test -- tests/unit/notch-band.test.ts' }, where: { vault: 'tilki', verbKey: 'notch.card.wantsRun' },
+      what: { text: 'npm run test -- tests/unit/notch-band.test.ts' }, where: { vault: 'zeta', verbKey: 'notch.card.wantsRun' },
     });
     expect(cardSpec(ask('permission', { tool: 'mcp__claude_ai_Notion__notion-create-pages', text: '{}' }))!.where.verbKey).toBe('notch.card.wantsPermission');
     // A tool with no command is the WHAT itself: its name is never said twice.
@@ -84,18 +84,18 @@ describe('cardSpec: every row of Decision 4', () => {
   });
 
   it('a finished chat: ✓ on the project face, "Claude" / Aç, its title on one line, project · bitti · time', () => {
-    const s = cardSpec({ kind: 'notice', notice: { id: 'n', kind: 'finished', at: 5, vault: 'tilki', sessionId: 's', mode: '', title: 'Sepet ekranları yapıldı', lastText: 'a long reply' } }, new Map([['tilki', { logo: true }]]))!;
+    const s = cardSpec({ kind: 'notice', notice: { id: 'n', kind: 'finished', at: 5, vault: 'zeta', sessionId: 's', mode: '', title: 'Sepet ekranları yapıldı', lastText: 'a long reply' } }, new Map([['zeta', { logo: true }]]))!;
     expect(s).toMatchObject({
       tone: 'ok', action: 'open', whatLines: 1, what: { text: 'Sepet ekranları yapıldı' },
-      who: { name: 'Claude', badge: 'ok', face: { kind: 'project', vault: 'tilki', logo: true } },
-      where: { vault: 'tilki', verbKey: 'notch.card.done', since: 5 },
+      who: { name: 'Claude', badge: 'ok', face: { kind: 'project', vault: 'zeta', logo: true } },
+      where: { vault: 'zeta', verbKey: 'notch.card.done', since: 5 },
     });
   });
 
   it('a finished hand-off reads the same; a closed one says closed; a vault no ask row names still tries its logo, a known logo-less one gets the disc', () => {
-    const h = { sessionId: 's', vault: 'tilki', activity: 'idle', startedAt: 0, endedAt: null, brief: '', lastText: '', ask: null } as Handoff;
-    expect(cardSpec({ kind: 'finished', handoff: h })).toMatchObject({ tone: 'ok', action: 'open', who: { badge: 'ok', face: { logo: true } }, what: { key: 'notch.band.finished', name: 'tilki' } });
-    expect(cardSpec({ kind: 'finished', handoff: h }, new Map([['tilki', { logo: false }]]))!.who.face).toMatchObject({ logo: false });
+    const h = { sessionId: 's', vault: 'zeta', activity: 'idle', startedAt: 0, endedAt: null, brief: '', lastText: '', ask: null } as Handoff;
+    expect(cardSpec({ kind: 'finished', handoff: h })).toMatchObject({ tone: 'ok', action: 'open', who: { badge: 'ok', face: { logo: true } }, what: { key: 'notch.band.finished', name: 'zeta' } });
+    expect(cardSpec({ kind: 'finished', handoff: h }, new Map([['zeta', { logo: false }]]))!.who.face).toMatchObject({ logo: false });
     expect(cardSpec({ kind: 'finished', handoff: { ...h, activity: 'gone', endedAt: 9 } })!.where.verbKey).toBe('notch.card.closed');
   });
 

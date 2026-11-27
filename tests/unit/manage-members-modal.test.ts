@@ -27,7 +27,7 @@ describe('the Team window as list + chat (plan ekip-penceresi-v2, C2)', () => {
   it('the window frame lets presses through to the chat; the list is a 264 px card at its left', () => {
     expect(css).toMatch(/\.tw-window\.tw-dock \{[^}]*grid-template-columns: 264px minmax\(0, 1fr\);[^}]*pointer-events: none;/);
     expect(css).toMatch(/\.tw-dock > \* \{ pointer-events: auto; \}/);
-    expect(css).toMatch(/\.tw-dock \.tw-tl \{[^}]*border-radius: 14px 0 0 14px;/);
+    expect(css).toMatch(/\.tw-dock \.tw-tl \{[^}]*border-radius: var\(--radius-xl\) 0 0 var\(--radius-xl\);/);
     // On a member's page (the Super page drops its card gutter at 0,8,0) the chat still starts
     // where the list ends: the list never lays over the chat.
     expect(css).toContain('.project-instance[data-shell="new"][data-instance] .agent-surface.expanded[data-team-list]:has(.super-surface[data-page][data-page]) { left: var(--team-list-inset); }');

@@ -130,13 +130,13 @@ const Q200 = 'Ajandanın yeni düzeni maketteki gibi kodlansın mı, yoksa önce
 const MCP = 'mcp__claude_ai_Notion__notion-query-multiple-data-sources';
 const OWNER_Q = ASK('acme-storefront-knowledge-base', 'question', Q90, SUPER);
 const POST = { key: 'dreamcontext::darwin-gece::r1', vault: 'dreamcontext', slug: 'darwin-gece', title: 'darwin-gece', hasPhoto: false, runId: 'r1', at: new Date().toISOString(), status: 'timeout', textFrom: 'error', text: 'TIMEOUT: automation exceeded its 60-minute timeout', needsYou: false, asked: false, newestId: 'e1' };
-const FINISHED = { id: 'n-tilki', kind: 'finished', at: Date.now(), sessionId: 's-tilki', vault: 'tilki', mode: '', title: 'ajanda düzeni', lastText: '3 dosya değişti, testler geçti.' };
+const FINISHED = { id: 'n-zeta', kind: 'finished', at: Date.now(), sessionId: 's-zeta', vault: 'zeta', mode: '', title: 'ajanda düzeni', lastText: '3 dosya değişti, testler geçti.' };
 const QUIET = { working: 1 };
 
 const CARD_SCENES = [
   { n: 1, name: 'owner case: Super asks in acme-storefront-knowledge-base', after: { ...QUIET, chats: [OWNER_Q] },
     expect: { who: 'Super', right: ['Answer'], maxLines: 2, clamped: false, where: 'acme-storefront-knowledge-base' }, withQuiet: true },
-  { n: 2, name: '200-char question', after: { ...QUIET, chats: [ASK('tilki', 'question', Q200, { kind: 'chat', name: 'Claude' })] },
+  { n: 2, name: '200-char question', after: { ...QUIET, chats: [ASK('zeta', 'question', Q200, { kind: 'chat', name: 'Claude' })] },
     expect: { who: 'Claude', right: ['Answer'], lines: 2, clamped: true } },
   { n: 3, name: 'permission: unbreakable MCP tool, long meta', after: { ...QUIET, chats: [ASK('acme-storefront-knowledge-base-very-long-project-name', 'permission', `${MCP} {"data_source_urls":["collection://a","collection://b"],"query":"weekly"}`, { kind: 'chat', name: 'Claude' }, MCP)] },
     expect: { who: 'Claude', tool: MCP, foot: ['Deny', 'Allow'] } },

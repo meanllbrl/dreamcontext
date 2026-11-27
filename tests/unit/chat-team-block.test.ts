@@ -502,8 +502,9 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  Its card is already on his screen and in Waiting on you: say so in one line; never approve it.',
       // rev 38 (2026-11-09, super-rutin): his timed jobs through `super schedule`.
       expect.stringContaining('- His timed jobs ("every day at 9, do X"), ONLY on his own message'),
-      expect.stringContaining('report asked: `super schedule add --job'),
-      expect.stringContaining('`--headless` when it must run while you are off.'),
+      expect.stringContaining('ask: `super schedule add --job'),
+      // 2026-11-27 (limit-sonrasi-devam): a check the Super promises is `--in 30`, never only words.
+      expect.stringContaining('A check YOU promise ("again in 30 min") is `--in 30` in that turn, never only words.'),
       // 2026-11-22 (tek-seferlik-zamanlama): a one-off or n runs ends itself, never a daily job.
       expect.stringContaining('or `--on <date>`, n runs `--times n`; it ends itself, never a daily job or a member.'),
       expect.stringContaining('He sees each job word for word: no approval card.'),

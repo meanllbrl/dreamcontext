@@ -97,7 +97,10 @@ describe.skipIf(!!SKIP)('panel browser: the main Super attaches to the owner\'s 
   const live: Mcp[] = [];
   const page = (n: string) => `http://127.0.0.1:${pagePort}/${n}`;
 
+  const hadOff = process.env.DREAMCONTEXT_PANEL_CHROME;
   beforeAll(async () => {
+    // The suite's setup turns the panel Chrome off (tests/setup/isolate-spawn-env.ts, item 8); this test is the one that needs the real one.
+    delete process.env.DREAMCONTEXT_PANEL_CHROME;
     scratch = mkdtempSync(join(tmpdir(), 'panel-attach-'));
     root = join(scratch, 'project');
     const profile = join(scratch, 'profile');
@@ -112,6 +115,7 @@ describe.skipIf(!!SKIP)('panel browser: the main Super attaches to the owner\'s 
   }, 30_000);
 
   afterAll(async () => {
+    if (hadOff !== undefined) process.env.DREAMCONTEXT_PANEL_CHROME = hadOff;
     for (const m of live) m.kill();
     resetPanelForTests();
     setPanelDepsForTests(null);

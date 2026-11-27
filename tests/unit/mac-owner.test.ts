@@ -193,7 +193,7 @@ describe('every owner input on the Mac passes the one call; nothing released lat
     expect(read('src/server/routes/automations.ts').match(/noteOwnerAtMac\(/g)).toBeNull();
     const index = read('src/server/index.ts');
     expect(index).toMatch(/router\.post\('\/api\/mac-owner\/input', handleMacOwnerInput\);/);
-    expect(index).toMatch(/'\/api\/mac-owner'\]/);
+    expect(index).toMatch(/'\/api\/mac-owner'(, '\/api\/global-team')?\]/); // the Global team prefix joined the list (ekip-penceresi-v2)
   });
 
   // Owner 2026-11-09: Allow / Deny on a permission card on the Mac counts too.

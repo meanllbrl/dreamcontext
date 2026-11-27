@@ -250,7 +250,7 @@ describe('super types — server record <-> window mirror', () => {
     };
     const onServer = fields('src/lib/super/types.ts');
     expect(fields('dashboard/src/lib/superTypes.ts')).toEqual(onServer);
-    expect(onServer).toEqual(['approval', 'asking', 'enabled', 'global', 'lastAt', 'ownerWorking', 'pending', 'slug', 'superOnly', 'unread']);
+    expect(onServer).toEqual(['approval', 'asking', 'enabled', 'global', 'lastAt', 'lastLine', 'ownerWorking', 'pending', 'slug', 'superOnly', 'unread']);
     // Type-level: an entry of one side is an entry of the other.
     const entry: server.SuperMemberSummary = { slug: 'rota', global: false, enabled: true, ownerWorking: 0, asking: false, approval: false, unread: 0, superOnly: true, lastAt: 1, pending: 2 };
     const mirrored: client.SuperMemberSummary = entry;

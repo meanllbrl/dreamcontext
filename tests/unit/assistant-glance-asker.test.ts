@@ -8,7 +8,7 @@ import { CHAT_ASKER, readAsker, readGlance } from '../../dashboard/src/component
 
 const deps = (o: Partial<AskerDeps> = {}): AskerDeps => ({
   logoOf: (root) => (root === '/p/acme/_dream_context' ? { mtimeMs: 1234.4 } : null),
-  rootOfVault: (v) => (v === 'acme' ? '/p/acme/_dream_context' : v === 'tilki' ? '/p/tilki/_dream_context' : null),
+  rootOfVault: (v) => (v === 'acme' ? '/p/acme/_dream_context' : v === 'zeta' ? '/p/zeta/_dream_context' : null),
   member: (_root, slug) => (slug === 'darwin' ? { title: 'Doc', hasPhoto: true } : null),
   superOf: () => null,
   ...o,
@@ -37,7 +37,7 @@ describe('askerFor (server)', () => {
 
   it('a plain chat: "Claude" + its project\'s logo from the registry; an unknown project has none', () => {
     expect(askerFor({ vault: 'acme', sessionId: 'c' }, deps())).toEqual({ kind: 'chat', name: 'Claude', logo: true, logoStamp: 1234 });
-    expect(askerFor({ vault: 'tilki', sessionId: 'c' }, deps())).toEqual({ kind: 'chat', name: 'Claude', logo: false, logoStamp: null });
+    expect(askerFor({ vault: 'zeta', sessionId: 'c' }, deps())).toEqual({ kind: 'chat', name: 'Claude', logo: false, logoStamp: null });
     expect(askerFor({ vault: 'nowhere', sessionId: 'c' }, deps())).toEqual({ kind: 'chat', name: 'Claude', logo: false, logoStamp: null });
   });
 });

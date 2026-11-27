@@ -11,7 +11,7 @@ import { peekItem } from '../../dashboard/src/components/assistant/NotchPeek.js'
 
 type Row = { sessionId: string; vault: string; ask: { id: string; kind: 'permission' | 'question'; tool: string; text: string } | null; asker?: { kind: 'super' | 'member' | 'chat'; name: string } };
 const q = (id: string, name = 'Super'): Row => ({ sessionId: id, vault: 'acme', ask: { id: `a-${id}`, kind: 'question', tool: '', text: 'soru?' }, asker: { kind: 'super', name } });
-const p = (id: string, name = 'Claude'): Row => ({ sessionId: id, vault: 'tilki', ask: { id: `a-${id}`, kind: 'permission', tool: 'Bash', text: 'npm test' }, asker: { kind: 'chat', name } });
+const p = (id: string, name = 'Claude'): Row => ({ sessionId: id, vault: 'zeta', ask: { id: `a-${id}`, kind: 'permission', tool: 'Bash', text: 'npm test' }, asker: { kind: 'chat', name } });
 const ROLL = (asking: number, proposals = 0) => ({ asking, proposals });
 
 describe('foldedLook', () => {
