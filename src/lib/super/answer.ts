@@ -66,6 +66,27 @@ export function superAnswerText(
 }
 
 /**
+ * The owner's answer to a question that had closed by the time it came (the asker moved on, it
+ * was answered elsewhere, the item closed): handed to the Super so it is never lost. A child's
+ * question carries only the picks (its question words are child text, as `superAnswerText`).
+ * `item` null = the Super chat's own AskUserQuestion, which has no queue item.
+ */
+export function superLateAnswerText(
+  item: Pick<SuperQueueItem, 'id' | 'kind'> | null,
+  questions: readonly AnswerQuestionSpec[],
+  picked: Record<string, string>,
+  notes?: Record<string, string>,
+): string {
+  const child = item?.kind === 'question';
+  const parts = questions.map((q, i) => {
+    const a = picked[q.question]?.trim() || '(no answer)';
+    const note = notes?.[q.question]?.trim();
+    return `${JSON.stringify(child ? `answer ${i + 1}` : q.question)}=${JSON.stringify(a)}${note ? ` notes: ${JSON.stringify(note)}` : ''}`;
+  });
+  return `${SUPER_ANSWER_PREFIX}${item ? ` item=${item.id}` : ''} late\nThe owner answered a question that was no longer open when his answer arrived (closed, answered elsewhere, or the asker moved on), so nobody else received it: ${parts.join(', ')}. If it still matters, act on it (a job that still needs it gets it with \`dreamcontext super send\`); if it came too late, tell him so in one line.`;
+}
+
+/**
  * "Unclear, ask again" (plan M3, P5): server MIRRORS of the window's `unclearMessage`
  * (`dashboard/src/components/sleepy/chat/surveyAnswers.ts`) and `superUnclearText`
  * (`superQuestions.ts`), pinned by `tests/unit/telegram-asks.test.ts`. `typed` = what the owner
@@ -174,7 +195,7 @@ export function phoneAnswerOpen(item: SuperQueueItem, requestId: string): boolea
 
 export type ChildAnswerResult =
   | { ok: true }
-  | { ok: false; error: 'unavailable' | 'not_handed_over' | 'stale_request' | 'invalid_args' | 'no_window' | string };
+  | { ok: false; error: 'unavailable' | 'not_handed_over' | 'stale_request' | 'invalid_args' | 'no_window' | string; sent?: boolean };
 
 async function readState(contextRoot: string, superId: SuperId): Promise<SuperState | null> {
   try { return await readSuperState(contextRoot, superId, superSanitizeOpts()); } catch { return null; }
@@ -203,7 +224,8 @@ export async function answerChildQuestion(
     ? { child: item.sessionId, requestId: input.requestId, unclear }
     : { child: item.sessionId, requestId: input.requestId, picked, ...(notes && Object.keys(notes).length ? { notes } : {}) };
   const r = await sendSuperCommand(token, 'answer', args);
-  if (!r.ok) return { ok: false, error: r.error };
+  // `sent`: the window got the answer and did not confirm in time; it may have passed it on.
+  if (!r.ok) return { ok: false, error: r.error, ...(r.sent ? { sent: true } : {}) };
   try {
     await writeSuper(contextRoot, superId, (s) => {
       for (const q of s.queue) if (q.kind === 'question' && q.sessionId === item.sessionId && q.requestId === input.requestId) q.state = 'done';

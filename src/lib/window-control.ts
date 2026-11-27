@@ -228,11 +228,12 @@ export function pushFrame(token: string, frame: Record<string, unknown>): boolea
   return channel ? channel.send(frame) : false;
 }
 
-/** The server's own `no_window`. A `super_command` also says whether its frame was written
- *  (`super delegate` keeps a worktree a window may already have handed to a child); a
+/** The server's own `no_window`. A `super_command` and a `hub_command` also say whether the frame
+ *  was written (`super delegate` keeps a worktree a window may already have handed to a child; a
+ *  Telegram answer the window may already have taken is never sent twice, owner 2026-11-26); a
  *  `window_command` answers exactly as it always did. */
 function noWindow(subtype: CommandSubtype, sent: boolean): WindowResult {
-  return subtype === 'super_command' ? { ok: false, error: 'no_window', sent } : { ok: false, error: 'no_window' };
+  return subtype === 'window_command' ? { ok: false, error: 'no_window' } : { ok: false, error: 'no_window', sent };
 }
 
 function sendCommand(
