@@ -90,6 +90,8 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
   const [levelPick, setLevel] = useState<ShareAccess | null>(null);
   const again = prior ?? (share?.state === 'broken' ? share : null);
   const level: ShareAccess = levelPick ?? (again ? levelOf(again) : newLevel(kind));
+  /** The AI switch counts only at Kullanabilir: at Yalnız görüntüleme the server ignores it and the form hides it. */
+  const aiOn = ai && level === 'edit';
   const [levelBusy, setLevelBusy] = useState<ShareAccess | null>(null);
   const vapi = useMemo(() => new ApiClient(vault), [vault]);
   const qc = useQueryClient();
@@ -118,7 +120,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     if (pwOn && !passwordOk(pw)) { setErr(t('liveShare.password.short', { n: String(PASSWORD_MIN) })); return; }
     setBusy(true); setErr(null);
     try {
-      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && ai, access: level });
+      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && aiOn, access: level });
       refresh();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -166,7 +168,7 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
     try {
       await closeLiveShare(api, share.id);
       if (hadPassword && !pwOn) { setPwOn(true); refresh(); return; }
-      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && ai, access: level });
+      await openLiveShare(api, { kind, vault, slug, password: pwOn ? pw : null, ai: kind === 'app' && !!agent && aiOn, access: level });
       refresh();
     } catch (e) { setErr((e as Error).message); refresh(); } finally { setBusy(false); }
   };
@@ -190,11 +192,13 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
         <LevelPicker kind={kind} value={level} onChange={(l) => { setLevel(l); setErr(null); }} />
         <p className="live-share__hint live-share__hint--level" data-testid="live-share-level-hint">{t(levelKey(kind, level, 'hint'))}</p>
         {isBoard && level === 'edit' && <p className="live-share__note" role="note">{t('liveShare.level.editNote')}</p>}
-        {kind === 'app' && settingsLine && (
+        {kind === 'app' && (
           <>
             <div className="live-share__lbl">{t('liveShare.can')}</div>
             <ul className="live-share__list live-share__list--yes">
-              <li>{t('liveShare.can.keys', { what: settingsLine })}</li>
+              {settingsLine && <li>{t('liveShare.can.keys', { what: settingsLine })}</li>}
+              {level === 'edit' && !aiOn && <li>{t('liveShare.can.tasks')}</li>}
+              <li>{t('liveShare.can.reads')}</li>
             </ul>
           </>
         )}
@@ -202,17 +206,18 @@ export function ShareSheet({ kind, vault, slug, name, onClose, prior, ...given }
           <>
             <div className="live-share__lbl">{t('liveShare.never')}</div>
             <ul className="live-share__list live-share__list--no">
+              {/* The app may show brain notes it reads, and at Kullanabilir its own tools add and change tasks; the brain's files are not "never", other apps and projects are. */}
               <li>{t('liveShare.never.brain')}</li>
               <li>{t('liveShare.never.files')}</li>
             </ul>
           </>
         )}
-        {kind === 'app' && agent && (
+        {kind === 'app' && agent && level === 'edit' && (
           <div className="live-share__switch">
             <span>
               {t('liveShare.ai')}
               <span className="live-share__hint">{t('liveShare.ai.hint')}</span>
-              {ai && <span className="live-share__warn" role="note">{t(level === 'view' ? 'liveShare.ai.warnView' : 'liveShare.ai.warn', { agent })}</span>}
+              {ai && <span className="live-share__warn" role="note">{t('liveShare.ai.warn', { agent })}</span>}
             </span>
             <Toggle checked={ai} onChange={setAi} label={t('liveShare.ai')} />
           </div>

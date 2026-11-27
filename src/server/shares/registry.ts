@@ -498,6 +498,15 @@ export function liveShare(key: string): Share | null {
   return liveFor(key);
 }
 
+/**
+ * Is the share's AI switch in force? Only at Kullanabilir (`edit`): at Yalnız görüntüleme the link
+ * promises "nothing changes", and an agent run or a backend write would break that, so there the
+ * switch counts as off whatever was stored (app-link-metin).
+ */
+export function aiLifted(share: Pick<Share, 'ai' | 'access'> | null): boolean {
+  return share !== null && share.ai && share.access === 'edit';
+}
+
 export function peopleOf(share: Share, now: number = deps.now()): number {
   let n = 0;
   for (const s of share.sessions.values()) if (now - s.seen < PEOPLE_WINDOW_MS) n++;

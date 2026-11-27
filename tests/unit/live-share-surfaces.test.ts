@@ -90,7 +90,7 @@ describe('a share form opened again keeps the owner\'s choices', () => {
 
   it('from the pill (no app props): the AI switch, the keys line, AI on and the password on come back', () => {
     rows.data = [];
-    const html = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, prior: { ai: true, password: true } }), seedApp);
+    const html = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, prior: { ai: true, password: true, access: 'edit' } }), seedApp);
     expect(html).toContain('liveShare.can.keys');
     expect(html).toContain('liveShare.ai.warn');
     const toggles = [...html.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0]);
@@ -100,12 +100,12 @@ describe('a share form opened again keeps the owner\'s choices', () => {
   });
 
   it('a broken row\'s AI choice seeds the form\'s retry, never silently off', () => {
-    rows.data = [row({ state: 'broken', error: 'tunnel_exited', ai: true, password: false })];
+    rows.data = [row({ state: 'broken', error: 'tunnel_exited', ai: true, password: false, access: 'edit' })];
     const html = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {} }), seedApp);
     expect(html).toContain('liveShare.retry');
     rows.data = [];
     // The same sheet after the broken row is gone (closed), reopened from the pill with its prior.
-    const again = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, prior: { ai: true, password: false } }), seedApp);
+    const again = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, prior: { ai: true, password: false, access: 'edit' } }), seedApp);
     expect(again).toContain('liveShare.ai.warn');
   });
 
@@ -126,17 +126,28 @@ describe('a share form opened again keeps the owner\'s choices', () => {
     expect(form).toContain('liveShare.app.level.view');
     expect(form).toContain('liveShare.app.level.edit');
     expect(hint(form)).toBe('liveShare.app.level.hint.edit');
-    // No keys line, no "can" list left with nothing in it.
-    expect(form).not.toContain('liveShare.can<');
+    // Kullanabilir: tasks are what the app's own tools may write, so the "never" line stops naming them.
+    expect(form).toContain('liveShare.can.tasks');
+    expect(form).toContain('liveShare.can.reads');
+    expect(form).toContain('liveShare.never.brain<');
+    expect(form).not.toContain('liveShare.can.keys');
 
-    // Opened again from the pill at Yalnız görüntüleme: that level comes back, and AI on reads the view warning.
+    // Opened again from the pill at Yalnız görüntüleme: that level comes back. Same never/can-read lines,
+    // no task-writing line, and no AI switch or warning at all (the level means "nothing changes").
     const again = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: 'atlas', settingsLine: null, stopped: false, prior: { ai: true, password: false, access: 'view' } }));
     expect(radios(again).map((x) => /checked/.test(x)).slice(0, 2)).toEqual([false, true]);
     expect(hint(again)).toBe('liveShare.app.level.hint.view');
-    expect(again).toContain('liveShare.ai.warnView');
+    expect(again).toContain('liveShare.never.brain<');
+    expect(again).toContain('liveShare.can.reads');
+    expect(again).not.toContain('liveShare.can.tasks');
+    expect(again).not.toContain('liveShare.ai.warn');
+    expect(again).not.toContain('liveShare.ai<');
     const againEdit = withQuery(createElement(ShareSheet, { kind: 'app', vault: 'acme', slug: 'crm', name: 'CRM', onClose: () => {}, agent: 'atlas', settingsLine: null, stopped: false, prior: { ai: true, password: false, access: 'edit' } }));
     expect(againEdit).toContain('liveShare.ai.warn');
-    expect(againEdit).not.toContain('liveShare.ai.warnView');
+    // With AI on the backend may delete tasks too: no "can add and change tasks (never delete)" line.
+    expect(againEdit).not.toContain('liveShare.can.tasks');
+    expect(againEdit).toContain('liveShare.can.reads');
+    expect(againEdit).toContain('liveShare.never.brain<');
 
     // The open link shows its own level, changeable in place.
     rows.data = [row({ state: 'open', access: 'view' })];

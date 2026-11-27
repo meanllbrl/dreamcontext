@@ -53,7 +53,7 @@ import { containedPath } from '../../lib/apps/data-conflicts.js';
 import { SDK_FILE_MAX_BYTES } from '../../lib/apps/data-share.js';
 import { addTombstone, clearTombstones } from '../../lib/apps/data-deletes.js';
 import { appDataStatus, sharedMember, trackedAppFiles } from '../../lib/apps/others.js';
-import { appShareKey, liveShare, sharedLive } from '../shares/registry.js';
+import { aiLifted, appShareKey, liveShare, sharedLive } from '../shares/registry.js';
 
 const NOTIFY_PER_MINUTE = 30;
 
@@ -72,7 +72,7 @@ export function configureGatewayW3(opts: { home?: string; loginPath?: () => Prom
 function sharedGate(gw: AppGateway, req: IncomingMessage, res: ServerResponse, opts: { liftedByAi: boolean }): boolean {
   const key = appShareKey(gw.runtime.hash);
   if (!sharedLive(key)) return false;
-  if (opts.liftedByAi && liveShare(key)?.ai) return false;
+  if (opts.liftedByAi && aiLifted(liveShare(key))) return false;
   req.resume();
   send(res, 409, { error: 'shared_live', message: 'This app is shared over a live link right now: its AI features are off until the link is closed.' });
   return true;
