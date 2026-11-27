@@ -78,13 +78,13 @@ describe('the wiring', () => {
   it('the centre counts every question the Super Agent put to the owner, never a child\'s permission', () => {
     const src = read('super/SuperSurface.tsx');
     // Computed before the plan since presentation layouts (a question draws a folded chat as its mini).
-    expect(src).toMatch(/const ownerAsk = state\.queue\.some\(\(q\) => needsOwner\(q\) && q\.kind !== 'permission'\);/);
+    expect(src).toMatch(/const ownerAsk = state\.queue\.some\(\(q\) => superCarries\(q\) && q\.kind !== 'permission'\);/);
     expect(src).toMatch(/const status = superCentreStatus\(superSession, ownerAsk\);/);
   });
 
   it('the folded dock draws the Super Agent\'s question as its own chip, opening the stage, never closable', () => {
     const src = read('AgentSurface.tsx');
-    expect(src).toMatch(/const superAskRow: SessionRow \| null = superHead && !dockRows\.some\(\(r\) => r\.claudeId === superHead\.sessionId\)/);
+    expect(src).toMatch(/const superAskRow: SessionRow \| null = superChipHead && !dockRows\.some\(\(r\) => r\.claudeId === superChipHead\.sessionId\)/);
     expect(src).toMatch(/rows=\{dockShown\}/);
     expect(src).toMatch(/if \(id === SUPER_ASK_ROW\) \{ setSuperView\('super'\); setExpanded\(true\); return; \}/);
     expect(src).toMatch(/onClose=\{\(id\) => \{ if \(id !== SUPER_ASK_ROW\) closeSessionById\(id\); \}\}/);
