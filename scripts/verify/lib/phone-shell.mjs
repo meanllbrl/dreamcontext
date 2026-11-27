@@ -89,9 +89,9 @@ export async function newChat(p, vault) {
   await p.getByTestId('drawer-new-window').click();
 }
 
-/** The project's Super Agent row on a device shell. It is its own row kind now (`drawer-super-row`,
- *  beside the chat rows), no longer a chat row titled "Super Agent". */
-export const superRow = (p, vault = 'proj') => projRow(p, vault).locator('[data-testid="drawer-super-row"]');
+/** The project's Super Agent row on a device shell. A phone or tablet lists it as a chat row
+ *  titled "Super Agent" (drawerModel deviceChildren); the desktop sidebar has `drawer-super-row`. */
+export const superRow = (p, vault = 'proj') => projRow(p, vault).locator('[data-testid="drawer-super-row"], [data-testid="drawer-chat-row"][data-chat-id^="super:"]');
 
 /** How many Super rows the drawer lists for `vault` (opening and expanding it first). */
 export async function superRows(p, vault = 'proj') {
