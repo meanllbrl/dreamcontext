@@ -71,6 +71,7 @@ import { bindChatAgent, chatAgentFor } from '../../lib/chatAgentBinding';
 import { bindChatTool, chatToolFor, OPEN_TOOL_CHAT_EVENT, type ChatTool, type OpenToolChatDetail } from '../../lib/chatToolBinding';
 import { TALK_TO_AGENT_EVENT, type TalkToAgentDetail } from '../../lib/talkToAgent';
 import { useAgents, findAgent } from '../../hooks/useAgents';
+import { useWhiteboardList } from '../../hooks/useWhiteboards';
 import { preparePrompt, promptFitsInline, developKickoffPrompt, trainKickoffPrompt, initializerKickoffPrompt } from '../../lib/agentPrompt';
 import { agentCanSpawn } from '../../lib/agentReady';
 import {
@@ -4195,7 +4196,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   // side by side, from Others too (the card's own "side by side"). Through a ref: the layout
   // editor is declared further down.
   const superContainers = superState?.containers;
-  const readTitle = (c: Parameters<typeof cardTitle>[0]) => cardTitle(c, { chat: () => '', team: () => undefined, task: () => undefined });
+  const { data: readBoards } = useWhiteboardList();
+  const readTitle = (c: Parameters<typeof cardTitle>[0]) => cardTitle(c, { chat: () => '', team: () => undefined, task: () => undefined, whiteboard: (slug) => readBoards?.find((b) => b.slug === slug)?.name });
   const editLayoutRef = useRef<(patch: LayoutPatch) => void>(() => undefined);
   const readsOf = useCallback((q: SuperQueueItem): SurveyRead[] => (q.read ?? []).flatMap((id) => {
     const c = superContainers?.find((k) => k.id === id);
@@ -4205,7 +4207,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       ? { cards: [{ id, place: 'float' }], view: { mode: 'half', card: id } }
       : { view: { mode: 'half', card: id } });
     return [{ id, title, onOpen }];
-  }), [superContainers]);
+  }), [superContainers, readBoards]);
   const superQuestionKey = openSuperQuestions
     .map((q) => [q.id, q.state, q.requestId ?? '', q.ownerText ?? '', (q.options ?? []).join('\u0002'), q.kind === 'question' ? chatByClaudeId(q.sessionId)?.id ?? '' : '',
       (q.read ?? []).map((id) => { const c = superContainers?.find((k) => k.id === id); return c ? `${id}=${c.place}=${readTitle(c)}` : ''; }).join('\u0002')].join('\u0003'))
