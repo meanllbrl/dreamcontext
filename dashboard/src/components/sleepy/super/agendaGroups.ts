@@ -110,7 +110,7 @@ export function holdOrder(entries: readonly AgendaEntry[], held: readonly string
 
 export interface TodayInput {
   /** The notepad's rows (superNotepad): questions and today's live lines. */
-  notepad: { waiting: AgendaRow[]; now: AgendaRow[]; done: AgendaRow[] };
+  notepad: { waiting: AgendaRow[]; now: AgendaRow[]; done: AgendaRow[]; unconfirmed?: AgendaRow[] };
   unanswered: AgendaRow[];
   pad: readonly SuperPadItem[];
   /** The route's Done lines for today (agenda-day), once fetched. */
@@ -144,8 +144,15 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
   for (const r of [...input.notepad.waiting, ...input.notepad.now]) {
     if (!r.note) { out.waiting.push({ key: r.key, kind: 'question', group: 'waiting', at: Number.isFinite(r.at) ? r.at : null, row: r, live: false }); continue; }
     const born = localDay(r.bornAt ?? r.at);
+    // An open line keeps its own group across midnight (`fromDay` says which day it was born). A Super
+    // Waiting line here is confirmed today (superNotepad keeps the unconfirmed apart), so it waits on him.
     const group: AgendaGroup = r.author === 'owner' ? 'mine' : r.section === 'waiting' ? 'waiting' : 'super';
     out[group].push({ key: r.key, kind: 'line', group, at: time(r), row: r, live: true, ...(born < today ? { fromDay: born } : {}) });
+  }
+  // The Super's Waiting lines from an earlier day not confirmed today wait on nobody (owner 26
+  // Nov: "neden waiting on you 13 tane şey var"): listed under earlier days, never in Waiting on you.
+  for (const r of input.notepad.unconfirmed ?? []) {
+    out.earlier.push({ key: r.key, kind: 'line', group: 'earlier', at: time(r), row: r, live: true, fromDay: localDay(r.bornAt ?? r.at) });
   }
   for (const a of input.approvals ?? []) out.waiting.push({ key: a.key, kind: 'approval', group: 'waiting', at: null, approval: a, live: false });
   for (const r of input.recallRows ?? []) out.waiting.push({ key: r.id, kind: 'recall', group: 'waiting', at: inboxAt(r), inbox: r, live: false });

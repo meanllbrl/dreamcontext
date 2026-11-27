@@ -142,7 +142,7 @@ describe('the phone agenda is the desktop notepad', () => {
     expect(phone.done.map((r) => r.note)).toEqual(['n4', 'n2']);
   });
 
-  it('a new day reads the same on the phone: yesterday\'s Done lines, his too, roll off into their day, a linked Waiting line is not stale', () => {
+  it('a new day reads the same on the phone: yesterday\'s Done lines, his too, roll off into their day; a Super Waiting line from yesterday, linked or not, is unconfirmed (owner 26 Nov)', () => {
     const TODAY = new Date(2026, 9, 28, 10, 0).getTime();
     const YESTERDAY = new Date(2026, 9, 27, 15, 0).getTime();
     const rec = record({ pad: [
@@ -156,7 +156,8 @@ describe('the phone agenda is the desktop notepad', () => {
     const desk = superNotepad(rec as never, { live: () => null, titleFor: (c) => rec.containers.find((k) => k.ref === c)?.title ?? rec.children[c]?.brief ?? c, superTitle: 'Claude' }, TODAY);
     expect(phone).toEqual(desk);
     expect(phone.done.map((r) => r.note)).toEqual([]);
-    expect(phone.waiting.filter((r) => r.note).map((r) => [r.note, !!r.stale])).toEqual([['n3', false], ['n4', true]]);
+    expect(phone.waiting.filter((r) => r.note)).toEqual([]);
+    expect(phone.unconfirmed.map((r) => [r.note, !!r.stale])).toEqual([['n3', true], ['n4', true]]);
   });
 
   it('the chip counts what waits on the owner with the pink mark, else what is going on; no digest, no chip', () => {

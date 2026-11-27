@@ -4432,7 +4432,7 @@
     },
     {
       "path": "super note add",
-      "desc": "Write one line: now (what you are doing) | waiting (what you need from the owner) | done (what finished); returns its id (n1, n2, ...)",
+      "desc": "Write one line: now (what you are doing) | waiting (only what the owner must do now and what blocks work; never a try-it-later note) | done (what finished); returns its id (n1, n2, ...)",
       "args": [
         "<section>",
         "<text...>"

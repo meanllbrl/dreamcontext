@@ -586,8 +586,8 @@ export function registerSuperCommand(program: Command): void {
 
   const n = s.command('note').description('The owner\'s agenda: your notepad of what you do now, what you wait on him for, and what is done (plain words, high level)');
   n.command('add <section> <text...>')
-    .description('Write one line: now (what you are doing) | waiting (what you need from the owner) | done (what finished); returns its id (n1, n2, ...)')
-    .option('--for <child>', 'A Now line about one job: it moves to Done by itself when that child is done, ended or gone (and back while it works again)')
+    .description('Write one line: now (what you are doing) | waiting (only what the owner must do now and what blocks work; never a try-it-later note) | done (what finished); returns its id (n1, n2, ...)')
+    .option('--for <child>', 'A line about one running job. now: it moves to Done by itself when that child is done, ended or gone (and back while it works again). waiting: what the owner does once that job ends; it sits with the job (never waiting on him) until it ends, then moves to Waiting by itself')
     .option('--origin <ref>', 'The owner message this line is about (never linked by itself, even in his turn; a --for line takes its job\'s message): pressing the line shows its messages')
     .action((section: string, text: string[], o: { for?: string; origin?: string }) => run('note-add', { section, text: text.join(' '), ...(o.for ? { for: o.for } : {}), ...(o.origin ? { origin: o.origin } : {}) }));
   n.command('done <id>')
