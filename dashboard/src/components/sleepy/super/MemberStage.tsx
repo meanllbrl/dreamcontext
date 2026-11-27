@@ -110,7 +110,7 @@ export function MemberStageHead({ info, onName }: { info: MemberStageInfo; /** A
       {onName
         ? <button type="button" className="super-member-name super-member-name-btn" data-testid="super-member-name" title={name} onClick={onName}>{name}</button>
         : <span className="super-member-name" data-testid="super-member-name" title={name}>{name}</span>}
-      {general && <span className="super-member-global" data-testid="super-member-noproject">{t('aiteam.window.noProject')}</span>}
+      {general && <span className="super-member-global super-member-noproject" data-testid="super-member-noproject">{t('aiteam.window.noProject')}</span>}
       {!general && global && (
         <span className="super-member-global" data-testid="super-member-global" title={t('superStage.member.globalHint')}>
           <TeamIcon name="globe" size={12} />{t('superStage.member.global')}

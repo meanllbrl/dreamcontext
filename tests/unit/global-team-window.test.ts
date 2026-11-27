@@ -89,7 +89,7 @@ describe('the Global team window', () => {
   it('the chat head reads "Global team ›" and "No project"; the composer\'s chip too', () => {
     const head = code(read('components/sleepy/super/MemberStage.tsx'));
     expect(head).toContain("const general = info.place === 'global';");
-    expect(head).toContain("<span className=\"super-member-global\" data-testid=\"super-member-noproject\">{t('aiteam.window.noProject')}</span>");
+    expect(head).toContain("<span className=\"super-member-global super-member-noproject\" data-testid=\"super-member-noproject\">{t('aiteam.window.noProject')}</span>");
     expect(head).toMatch(/\{!general && global && info\.vault && \(/);
     const shelf = code(read('components/sleepy/chat/PinShelf.tsx'));
     expect(shelf).toMatch(/if \(vault === GLOBAL_TEAM_VAULT\) \{\s*return <span className="pin-inline" data-testid="composer-noproject">/);

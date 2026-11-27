@@ -129,7 +129,7 @@
   .super-member-head .super-member-model { display: none; }
 }
 @container super-centre (max-width: 559px) {
-  .super-member-head .super-member-global { display: none; }
+  .super-member-head .super-member-global:not(.super-member-noproject) { display: none; }
   .super-centre-head:has(.super-member-head) .super-fresh-btn { padding: 0 var(--space-1); }
   .super-centre-head:has(.super-member-head) .super-fresh-btn-label { display: none; }
 }
@@ -178,6 +178,9 @@
   border-radius: var(--radius-full);
   white-space: nowrap;
 }
+/* "No project" is the Global chat's only project cue, not an extra chip: it never hides by width,
+   it shrinks with an ellipsis once the name has taken its share. */
+.super-member-head > .super-member-noproject { display: inline-block; flex: 0 1 auto; min-width: 4.5em; overflow: hidden; text-overflow: ellipsis; }
 .super-member-model {
   font-size: var(--font-size-2xs);
   color: var(--color-text-tertiary);

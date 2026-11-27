@@ -346,7 +346,9 @@ describe('observed run fixes (super-members.mjs)', () => {
     expect(css).toMatch(/\.super-centre-head:has\(\.super-member-head\) \.super-head-more,\s*\.super-centre-head:has\(\.super-member-head\) \.super-agenda-open \{ flex: none; \}/);
     // The model chip gives way first (719), then the Global chip (559); the project name never.
     expect(css).toMatch(/@container super-centre \(max-width: 719px\) \{[^}]*\.super-member-note,\s*\.super-member-head \.super-member-model \{ display: none; \}/);
-    expect(css).toMatch(/@container super-centre \(max-width: 559px\) \{[^}]*\.super-member-global \{ display: none; \}/);
+    expect(css).toMatch(/@container super-centre \(max-width: 559px\) \{[^}]*\.super-member-global:not\(\.super-member-noproject\) \{ display: none; \}/);
+    // "No project" (the Global chat's only project cue) never hides by width: it shrinks.
+    expect(css).toMatch(/\.super-member-head > \.super-member-noproject \{[^}]*display: inline-block;[^}]*text-overflow: ellipsis;/);
     // The project name never hides (owner 2026-11-17): capped and cut, never display:none.
     expect(css).toMatch(/\.super-member-head > \.super-member-project \{ flex: 0 1 auto; max-width: 35%;/);
     expect(css).not.toMatch(/\.super-member-project[^{]*\{[^}]*display: none/);
