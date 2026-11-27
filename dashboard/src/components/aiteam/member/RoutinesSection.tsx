@@ -47,10 +47,13 @@ function rowsOf(values: DraftFields): SlotRow[] {
 }
 
 /** The member's routines (Decision 9): a row per routine, opened in place; "+ New routine". */
-export function RoutinesSection({ slug, name, routines, own, readOnly, onToast }: {
+export function RoutinesSection({ slug, name, routines, readFailed = false, onRetry, own, readOnly, onToast }: {
   slug: string;
   name: string;
-  routines: TeamAutomation[];
+  /** null = the routine list is not read (loading, or the read failed): never drawn as "none". */
+  routines: TeamAutomation[] | null;
+  readFailed?: boolean;
+  onRetry?(): void;
   /** The member's own scheduled manifest: a row with no Delete routine (its delete is the member's). */
   own: TeamAutomation | null;
   readOnly: boolean;
@@ -58,13 +61,13 @@ export function RoutinesSection({ slug, name, routines, own, readOnly, onToast }
 }) {
   const { t } = useI18n();
   const edit = useEdit();
-  const rows = own ? [own, ...routines.filter((r) => r.slug !== own.slug)] : routines;
+  const rows = routines === null ? [] : own ? [own, ...routines.filter((r) => r.slug !== own.slug)] : routines;
   const newOpen = !!edit.editing && edit.editing.target.slug === slug && edit.editing.target.section === 'routines' && edit.editing.target.routine === 'new';
   return (
     <section className="tw-sect" data-section="routines" data-testid="tw-routines" aria-label={t('aiteam.window.sectionName.routines')}>
       <div className="tw-sh">
         <h3 className="tw-h">{t('aiteam.window.sectionName.routines')}</h3>
-        <span className="tw-n">{rows.length}</span>
+        {routines !== null && <span className="tw-n">{rows.length}</span>}
         {!readOnly && !newOpen && (
           <button type="button" className="tw-a" data-testid="tw-routine-new" onClick={() => edit.startEdit({ slug, section: 'routines', routine: 'new' }, null)}>
             {t('aiteam.window.newRoutine')}
@@ -73,7 +76,14 @@ export function RoutinesSection({ slug, name, routines, own, readOnly, onToast }
       </div>
       <div className="tw-rts">
         {newOpen && <RoutineInline slug={slug} name={name} routine={null} own={false} readOnly={false} onToast={onToast} />}
-        {rows.length === 0 && !newOpen && <p className="tw-empty">{t('aiteam.routines.empty').replace('{name}', name)}</p>}
+        {routines === null && readFailed && (
+          <p className="tw-error" role="alert" data-routines-failed>
+            {t('aiteam.window.routinesFailed')}
+            {onRetry && <>{' '}<button type="button" className="tw-textbtn" onClick={onRetry}>{t('aiteam.window.retry')}</button></>}
+          </p>
+        )}
+        {routines === null && !readFailed && <p className="tw-note">{t('agents.page.loading')}</p>}
+        {routines !== null && rows.length === 0 && !newOpen && <p className="tw-empty">{t('aiteam.routines.empty').replace('{name}', name)}</p>}
         {rows.map((r) => (
           <RoutineInline key={r.slug} slug={slug} name={name} routine={r} own={!!own && r.slug === own.slug} readOnly={readOnly} onToast={onToast} />
         ))}

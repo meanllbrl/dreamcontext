@@ -4,10 +4,12 @@
  * gate and the leave guard, the section patch, the delete dialog's lines, the selection after a
  * delete, the closer, Esc ownership and the new-member draft.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { slotRowFromSlot, slotFromRow, withCadence, newSlotRow, rowsWords } from '../../dashboard/src/lib/agentDraft.js';
 import {
   windowGroups, filterGroups, pageSections, planRequest, landingView, startStep, leaveAsks, unsavedSlug, draftDirty,
   sectionFields, changedSince, keptUnwritable, deleteLines, nextAfterDelete, intentCloses, placeKey, escBelongsToLayer, agoWords,
+  hasModalOpen, newMemberScope, keptDraftText,
   type WindowMember, type DeletePlan,
 } from '../../dashboard/src/components/aiteam/teamWindowModel.js';
 import { readManageMembersDetail } from '../../dashboard/src/lib/openAgents.js';
@@ -190,7 +192,7 @@ describe('the closer and Esc (C10, Decision 5a)', () => {
     expect(placeKey({ page: 'tasks', chatOpen: false, item: 'x' })).not.toBe(a);
   });
   it('Esc inside a picker, a menu, an expanded trigger or an own-Esc field is that layer\'s', () => {
-    const none = { inPopover: false, expandedTrigger: false, ownEscField: false, defaultPrevented: false };
+    const none = { inPopover: false, expandedTrigger: false, ownEscField: false, defaultPrevented: false, modalAbove: false };
     expect(escBelongsToLayer(none)).toBe(false);
     for (const k of Object.keys(none) as (keyof typeof none)[]) expect(escBelongsToLayer({ ...none, [k]: true })).toBe(true);
   });
@@ -246,5 +248,60 @@ describe('review r1: one rule for a kept draft whose target can no longer be wri
     expect(keptUnwritable(k('ada', 'instructions'), 'philip', null)).toBeNull();
     expect(keptUnwritable(k('new', 'identity'), 'new', null)).toBeNull();
     expect(keptUnwritable(null, 'philip', null)).toBeNull();
+  });
+});
+
+describe('the remaining gaps: each state says what it is', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('a modal over the window owns Esc: any aria-modal dialog in the document', () => {
+    const m = (o: { hidden?: boolean; holds?: unknown } = {}) => ({ closest: () => (o.hidden ? {} : null), contains: (n: unknown) => n === o.holds });
+    const doc = (...ms: unknown[]) => ({ querySelectorAll: (sel: string) => (sel === '[aria-modal="true"]' ? ms : []) }) as never;
+    const root = {} as Node;
+    expect(hasModalOpen(doc(), root)).toBe(false);
+    expect(hasModalOpen(doc(m()), root)).toBe(true);
+    // One in a hidden or inert project, or the sheet the window was opened from, is not over it.
+    expect(hasModalOpen(doc(m({ hidden: true })), root)).toBe(false);
+    expect(hasModalOpen(doc(m({ holds: root })), root)).toBe(false);
+    expect(hasModalOpen(doc(m({ holds: root }), m()), root)).toBe(true);
+    expect(escBelongsToLayer({ inPopover: false, expandedTrigger: false, ownEscField: false, defaultPrevented: false, modalAbove: true })).toBe(true);
+  });
+
+  it('a kept "every project" draft where that choice is missing goes to this project and says so', () => {
+    expect(newMemberScope('global', true)).toEqual({ scope: 'global', narrowed: false });
+    expect(newMemberScope('global', false)).toEqual({ scope: 'project', narrowed: true });
+    expect(newMemberScope('project', false)).toEqual({ scope: 'project', narrowed: false });
+    expect(newMemberScope(undefined, true)).toEqual({ scope: 'project', narrowed: false });
+  });
+
+  it('a kept routine draft reads as words: its name, job and times, never row data', () => {
+    const rows = [newSlotRow(new Date(2026, 10, 27), { cadence: 'weeks', days: ['fri'], at: '10:00', everyWeeks: 2, anchor: '2026-11-06' })];
+    const text = keptDraftText({ title: 'Ad budget check', job: 'Check budgets.', rows: JSON.stringify(rows), review: true });
+    expect(text).toBe('Ad budget check\n\nCheck budgets.\n\nevery 2 weeks fri 10:00 from 2026-11-06');
+    expect(text).not.toMatch(/[[{"]/);
+    expect(keptDraftText({ title: 'X', scope: 'global', start: 'blank', whiteboard: '', prompt: 'Do it.' })).toBe('X\n\nDo it.');
+    expect(keptDraftText({ title: 'X', rows: 'not json' })).toBe('X');
+    expect(rowsWords([newSlotRow(new Date(), { cadence: 'weekly', days: ['mon', 'tue', 'wed', 'thu', 'fri'], at: '09:00' })])).toBe('mon–fri 09:00');
+  });
+
+  it('reading a routine never invents a first-week date: the same routine reads the same on any day', () => {
+    const bi = { kind: 'weekly', days: ['fri'], at: '10:00', everyWeeks: 2, anchor: '2026-11-06' } as const;
+    expect(slotRowFromSlot(bi as never, new Date(2026, 10, 27)).anchor).toBe('2026-11-06');
+    expect(slotRowFromSlot({ ...bi, anchor: undefined } as never, new Date(2026, 10, 27)).anchor).toBe('');
+    expect(slotRowFromSlot({ kind: 'weekly', days: ['mon'], at: '09:00' } as never, new Date(2026, 10, 27)).anchor).toBe('');
+    const m = { title: 'R', job: 'J', review: 'on', schedule: { slots: [{ ...bi, anchor: undefined }] } };
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 20, 9));
+    const opened = routineFields(m as never, true);
+    vi.setSystemTime(new Date(2026, 10, 27, 9));
+    expect(routineChanged(opened, routineFields(m as never, true))).toBe(false);
+  });
+
+  it('a row switched to "every N weeks" starts from the day it was switched; an empty date is asked for', () => {
+    const read = slotRowFromSlot({ kind: 'weekly', days: ['mon'], at: '09:00' } as never, new Date(2026, 10, 1));
+    expect(withCadence(read, 'weeks', new Date(2026, 10, 27)).anchor).toBe('2026-11-27');
+    expect(withCadence({ ...read, anchor: '2026-11-06' }, 'weeks', new Date(2026, 10, 27)).anchor).toBe('2026-11-06');
+    expect(withCadence(read, 'monthdays', new Date(2026, 10, 27)).anchor).toBe('');
+    expect(slotFromRow({ ...read, cadence: 'weeks', anchor: '' })).toEqual({ error: 'Pick the date of the first week it fires.' });
   });
 });

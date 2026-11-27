@@ -83,6 +83,12 @@ describe('focus and Esc (Decision 5a)', () => {
     expect(modal).toMatch(/if \(escBelongsToLayer\(\{/);
     expect(modal).toMatch(/expandedTrigger: !!root\?\.querySelector\('\[aria-expanded="true"\]\[aria-haspopup\]'\)/);
     expect(modal).toMatch(/window\.addEventListener\('keydown', onKey, true\)/);
+    // A modal over the window (the delete dialog, an in-app confirm) owns Esc: one rule, no per-dialog flag.
+    expect(modal).toMatch(/modalAbove: hasModalOpen\(document, root\),/);
+    expect(modal).not.toMatch(/e\.key !== 'Escape' \|\| deleteFor/);
+    // Every modal over the window keeps Tab inside it.
+    expect(code(read('components/aiteam/member/DeleteDialog.tsx'))).toMatch(/if \(e\.key === 'Tab'\) \{ trapTab\(e, boxRef\.current\); return; \}/);
+    expect(code(read('lib/confirmDialog.ts'))).toMatch(/else if \(e\.key === 'Tab'\) trapTab\(e, card\);/);
     const list = code(read('components/layout/newshell/TeamList.tsx'));
     expect(list).toMatch(/if \(e\.key !== 'Escape' \|\| e\.defaultPrevented\) return;\s*e\.preventDefault\(\);\s*e\.stopImmediatePropagation\(\);/);
   });
@@ -97,6 +103,14 @@ describe('focus and Esc (Decision 5a)', () => {
     let prevented = 0;
     const ev = (shiftKey: boolean) => ({ shiftKey, preventDefault: () => { prevented += 1; } });
     trapTab(ev(false), root, c);
+    // No control to reach (all disabled while it works): Tab stays on the modal itself.
+    let boxFocused = 0;
+    const box = { querySelectorAll: () => [], contains: () => true, focus: () => { boxFocused += 1; } };
+    const before = prevented;
+    trapTab(ev(false), box, null);
+    expect(prevented).toBe(before + 1);
+    expect(boxFocused).toBe(1);
+    prevented = before;
     trapTab(ev(true), root, a);
     trapTab(ev(false), root, b);
     trapTab(ev(false), root, { id: 'outside' } as unknown as Element);

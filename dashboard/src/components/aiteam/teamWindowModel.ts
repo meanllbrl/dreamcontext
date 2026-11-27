@@ -7,6 +7,7 @@
  * No React, no CSS imports.
  */
 
+import { rowsWords, type SlotRow } from '../../lib/agentDraft';
 import type { DrawerIntent } from '../../lib/drawerIntents';
 import type { ManageMembersDetail } from '../../lib/openAgents';
 import type { BeginAnswer, DraftEntry, DraftFields, DraftSection, DraftTarget } from './teamDrafts';
@@ -328,9 +329,48 @@ export function sectionWord(target: DraftTarget, t: (k: string) => string): stri
 }
 
 /** Esc inside an open picker, a menu, an expanded trigger or a field with its own Esc is
- *  that layer's, never the window's (Decision 5a). Pure over the target's facts. */
-export function escBelongsToLayer(facts: { inPopover: boolean; expandedTrigger: boolean; ownEscField: boolean; defaultPrevented: boolean }): boolean {
-  return facts.defaultPrevented || facts.inPopover || facts.expandedTrigger || facts.ownEscField;
+ *  that layer's, never the window's (Decision 5a); so is every Esc while a modal dialog stands
+ *  over the window (the delete dialog, an in-app confirm): the dialog on top owns the keyboard.
+ *  Pure over the target's facts. */
+export function escBelongsToLayer(facts: { inPopover: boolean; expandedTrigger: boolean; ownEscField: boolean; defaultPrevented: boolean; modalAbove?: boolean }): boolean {
+  return facts.defaultPrevented || facts.inPopover || facts.expandedTrigger || facts.ownEscField || facts.modalAbove === true;
+}
+
+/** Is a modal dialog (aria-modal) standing over `root`? One in a hidden or inert project, or one
+ *  the window itself sits inside (opened from a sheet), is not over it. */
+export function hasModalOpen(
+  doc: { querySelectorAll(sel: string): ArrayLike<Pick<Element, 'closest' | 'contains'>> },
+  root: Node | null = null,
+): boolean {
+  return Array.from(doc.querySelectorAll('[aria-modal="true"]'))
+    .some((m) => !m.closest('[hidden], [inert]') && !(root && m.contains(root)));
+}
+
+/** Where a new member goes: a kept "Every project" draft opened where that choice is not offered
+ *  goes to this project, and says so (`narrowed`), never silently. */
+export function newMemberScope(draftScope: unknown, canChoose: boolean): { scope: 'project' | 'global'; narrowed: boolean } {
+  if (draftScope !== 'global') return { scope: 'project', narrowed: false };
+  return canChoose ? { scope: 'global', narrowed: false } : { scope: 'project', narrowed: true };
+}
+
+/** Fields of a kept draft that are the form's bookkeeping, never his text. */
+const KEPT_INTERNAL = new Set(['scope', 'start', 'whiteboard']);
+
+/** A kept draft as text he can read and copy: his words, and a routine's times in words (never
+ *  the editor's row data). */
+export function keptDraftText(draft: DraftFields): string {
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(draft)) {
+    if (KEPT_INTERNAL.has(k)) continue;
+    if (k === 'rows') {
+      let rows: SlotRow[] = [];
+      try { const parsed = JSON.parse(String(v ?? '[]')); if (Array.isArray(parsed)) rows = parsed as SlotRow[]; } catch { /* unreadable rows: no line */ }
+      if (rows.length) out.push(rowsWords(rows));
+      continue;
+    }
+    if (typeof v === 'string' && v.trim()) out.push(v);
+  }
+  return out.join('\n\n');
 }
 
 /** Why the kept draft's target can no longer be written (Decision 5, review r1): the member went,

@@ -14,10 +14,11 @@ import {
   type DraftFields, type DraftTarget,
 } from './teamDrafts';
 import {
-  escBelongsToLayer, filterGroups, keptUnwritable, leaveAsks, nextAfterDelete, planRequest, sectionWord, startStep, unsavedSlug, windowGroups,
+  escBelongsToLayer, filterGroups, hasModalOpen, keptDraftText, keptUnwritable, newMemberScope, leaveAsks, nextAfterDelete, planRequest, sectionWord, startStep, unsavedSlug, windowGroups,
   type WindowView,
 } from './teamWindowModel';
 import { useProjectEkip } from './useProjectEkip';
+import { useCanMakeGlobal } from './canMakeGlobal';
 import { memberRoutines, ownAutomation } from '../sleepy/super/MemberCardBody';
 import { BrainFileViewer } from '../agents/BrainFileViewer';
 import { useApi, useVault } from '../../context/VaultContext';
@@ -52,6 +53,7 @@ export function ManageMembersModal({ focus, onClose }: {
   const automationsQ = useAutomations();
   const { data: feed } = useAgentFeed();
   const ekip = useProjectEkip();
+  const canMakeGlobal = useCanMakeGlobal();
   const agents: TeamAgent[] = useMemo(() => agentsQ.data ?? [], [agentsQ.data]);
   const automations = useMemo(() => automationsQ.data ?? [], [automationsQ.data]);
   const rows = useMemo(() => buildRoster(agents, automations, feed), [agents, automations, feed]);
@@ -215,11 +217,11 @@ export function ManageMembersModal({ focus, onClose }: {
   }, []);
 
   // Esc: the innermost layer first. A menu, a picker, an expanded trigger or a field with its own
-  // Esc keeps it; the delete dialog takes its own; a file closes; else the window closes (the
-  // draft stays: closing never asks and never loses).
+  // Esc keeps it; a modal dialog over the window (the delete dialog, an in-app confirm) takes its
+  // own; a file closes; else the window closes (the draft stays: closing never asks and never loses).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || deleteFor) return;
+      if (e.key !== 'Escape') return;
       const target = e.target instanceof Element ? e.target : null;
       const root = rootRef.current;
       if (escBelongsToLayer({
@@ -227,6 +229,7 @@ export function ManageMembersModal({ focus, onClose }: {
         inPopover: !!target?.closest('[role="menu"], [role="listbox"], [data-popover]'),
         expandedTrigger: !!root?.querySelector('[aria-expanded="true"][aria-haspopup]'),
         ownEscField: !!target?.closest('[data-own-esc]'),
+        modalAbove: hasModalOpen(document, root),
       })) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -235,7 +238,7 @@ export function ManageMembersModal({ focus, onClose }: {
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [deleteFor, openFile, onClose]);
+  }, [openFile, onClose]);
 
   const openChat = useCallback((slug: string) => {
     void leave({ kind: 'empty' }, () => { onClose(); requestOpenAgents({ slug }); });
@@ -248,7 +251,7 @@ export function ManageMembersModal({ focus, onClose }: {
   const agent = current ? (agentsQ.data ?? []).find((a) => a.slug === current.slug) ?? null : null;
   const messages = useMemo(() => (current ? messagesOf(current.slug, automations, feed?.messages ?? []) : []), [current, automations, feed]);
   const pending = useMemo(() => (agent && current ? pendingApprovals(agent, current.routines) : []), [agent, current]);
-  const draftNew = kept?.target.slug === 'new' ? (kept.draft.scope === 'global' ? 'global' : 'project') : null;
+  const draftNew = kept?.target.slug === 'new' ? newMemberScope(kept.draft.scope, canMakeGlobal).scope : null;
 
   let page: ReactNode = null;
   if (!view || !hydrated) {
@@ -260,14 +263,17 @@ export function ManageMembersModal({ focus, onClose }: {
       <div className="tw-tr" data-testid="tw-removed" data-block={keptBlock}>
         <div className="tw-tbody"><div className="tw-col">
           <p className="tw-error" role="alert">{t(line).replace('{name}', current?.title ?? view.slug)}</p>
-          <textarea className="tw-inp tw-inp--area" readOnly rows={12} value={Object.values(kept.draft).filter((v) => typeof v === 'string').join('\n\n')} />
+          <textarea className="tw-inp tw-inp--area" readOnly rows={12} value={keptDraftText(kept.draft)} data-kept-text />
           <div className="tw-btns"><span className="tw-sp" /><button type="button" className="tw-btn" onClick={() => { clearDraft(vault); setEditing(null); if (keptBlock === 'removed') setView({ kind: 'empty' }); }}>{t('aiteam.window.discard')}</button></div>
         </div></div>
       </div>
     );
   } else if (view.kind === 'member' && current && agent) {
     page = (
-      <MemberPage key={agent.slug} agent={agent} automations={automations} pending={pending} messages={messages}
+      <MemberPage key={agent.slug} agent={agent} automations={automations}
+        routinesRead={automationsQ.data ? 'ok' : automationsQ.error ? 'failed' : 'loading'}
+        onRetryRoutines={() => { void automationsQ.refetch(); }}
+        pending={pending} messages={messages}
         onOpenChat={() => openChat(agent.slug)}
         onDelete={() => { void leave({ kind: 'empty' }, () => setDeleteFor(agent.slug)); }}
         onClose={onClose}

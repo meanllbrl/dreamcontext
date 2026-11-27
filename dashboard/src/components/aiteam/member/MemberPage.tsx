@@ -27,9 +27,12 @@ const FILES_SHOWN = 5;
  * then the sections in `SECTION_ORDER`. Edit is offered only once the page's fresh read landed
  * (`useAgent(slug, { fresh: true })`), never from the roster's preview.
  */
-export function MemberPage({ agent, automations, pending, messages, onOpenChat, onDelete, onClose, onSelect, onAllWork, onOpenFile, onToast }: {
+export function MemberPage({ agent, automations, routinesRead = 'ok', onRetryRoutines, pending, messages, onOpenChat, onDelete, onClose, onSelect, onAllWork, onOpenFile, onToast }: {
   agent: AgentSummary;
   automations: readonly TeamAutomation[];
+  /** Whether the routine list was read: an unread list is never "no routines". */
+  routinesRead?: 'ok' | 'loading' | 'failed';
+  onRetryRoutines?(): void;
   pending: PendingApproval[];
   messages: readonly FeedMessage[];
   onOpenChat(): void;
@@ -104,7 +107,7 @@ export function MemberPage({ agent, automations, pending, messages, onOpenChat, 
                     )} />
                 );
               case 'routines':
-                return <RoutinesSection key={s} slug={slug} name={name} routines={routines} own={own} readOnly={readOnly} onToast={onToast} />;
+                return <RoutinesSection key={s} slug={slug} name={name} routines={routinesRead === 'ok' ? routines : null} readFailed={routinesRead === 'failed'} onRetry={onRetryRoutines} own={own} readOnly={readOnly} onToast={onToast} />;
               case 'learned':
                 return (
                   <section key={s} className="tw-sect" data-section="learned" aria-label={t('aiteam.window.sectionName.learned')}>

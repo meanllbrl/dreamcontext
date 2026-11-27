@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../../context/I18nContext';
 import { useApi } from '../../../context/VaultContext';
 import { setMemberEnabled } from '../teamModel';
+import { trapTab } from '../focusTrap';
 import { deleteLines, type DeletePlan, type DeleteLines } from '../teamWindowModel';
 import '../ManageMembersModal.css';
 
@@ -40,9 +41,11 @@ export function DeleteDialog({ slug, floating, onClose, onDeleted, onToast }: {
 
   useEffect(() => { boxRef.current?.querySelector<HTMLElement>('button')?.focus(); }, [lines, error]);
 
-  // Esc closes the dialog, never the window under it.
+  // The dialog owns the keyboard while it stands: Tab stays inside it (the window under it is not
+  // reachable), and Esc closes the dialog, never the window under it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') { trapTab(e, boxRef.current); return; }
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -78,7 +81,7 @@ export function DeleteDialog({ slug, floating, onClose, onDeleted, onToast }: {
 
   return (
     <div className={`tw-scrim2${floating ? ' tw-scrim2--float' : ''}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={boxRef} className="tw-dlg" role="alertdialog" aria-modal="true" aria-label={lines?.title ?? t('aiteam.window.delete.button')} data-testid="tw-delete-dialog">
+      <div ref={boxRef} tabIndex={-1} className="tw-dlg" role="alertdialog" aria-modal="true" aria-label={lines?.title ?? t('aiteam.window.delete.button')} data-testid="tw-delete-dialog">
         <h2 className="tw-dlg-ti">{lines?.title ?? t('agents.page.loading')}</h2>
         {lines?.blocker && <p className="tw-dlg-line" data-delete-blocker>{lines.blocker}</p>}
         {lines && !lines.blocker && (
