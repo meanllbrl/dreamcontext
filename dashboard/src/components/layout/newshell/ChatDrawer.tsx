@@ -8,6 +8,8 @@ import { AgentAvatar } from '../../agents/AgentAvatar';
 import type { EkipMember } from '../../aiteam/teamModel';
 import { TeamList, TeamRowButton } from './TeamList';
 import { TeamSection } from './TeamSection';
+import { GlobalTeamRow } from './GlobalTeamRow';
+import type { ManageMembersDetail } from '../../../lib/openAgents';
 import { DRAWER_WIDTH_MAX, DRAWER_WIDTH_MIN } from '../../../lib/launcherPrefs';
 import type { DrawerIntent } from '../../../lib/drawerIntents';
 import { armPointerDrag } from '../../sleepy/tabDrag';
@@ -72,7 +74,7 @@ export interface ChatDrawerProps {
   onSwitchMember?(vault: string, slug: string, enabled: boolean): Promise<unknown>;
   /** "Üyeleri yönet" from a list (desktop only): the modal in `vault` (null: the project in view);
    *  `create` opens it on New member, `global` with "All projects" picked. */
-  onManage?(vault: string | null, opts?: { create?: boolean; global?: boolean }): void;
+  onManage?(vault: string | null, opts?: ManageMembersDetail): void;
   /** The local new shell's ONE sidebar (tek-kenar C3): docked on every page, its body following
    *  the page on screen. Absent: today's chat drawer (device shells). */
   sidebar?: SidebarProps;
@@ -591,18 +593,13 @@ export function ChatDrawer(p: ChatDrawerProps) {
     if (p.floating) p.onClose();
   };
 
-  /** A project's Ekip row (r8-05). On the desktop it opens IN PLACE (plan r4 D1), and with no
-   *  member yet it reads "Ekip · Ekip kur" and opens team setup (owner 2026-11-03, option A);
-   *  a phone keeps its bottom sheet. */
+  /** A project's Ekip row (r8-05). On the desktop it opens the Team window (plan
+   *  ai-team-alt-ekranlar, Decision 1); with no member yet it reads "Ekip · Ekip kur" and the
+   *  window opens on its empty state. A phone keeps its bottom sheet. */
   const teamRow = (c: Extract<DrawerChild, { kind: 'team' }>) => (phone && c.members.length === 0 ? null : !phone ? (
     <TeamSection key="team" members={c.members} vault={c.vault} label={t('drawer.team.row')}
       openSlug={c.openSlug ?? null} className="ns-dr-child" testid="drawer-team-row"
-      onOpen={(m) => openMember(c.vault, m)}
-      {...(p.onManage ? {
-        onManage: () => p.onManage?.(c.vault),
-        onNewMember: () => p.onManage?.(c.vault, { create: true }),
-        onNewGlobalMember: () => p.onManage?.(c.vault, { create: true, global: true }),
-      } : {})} />
+      onOpenTeam={() => p.onManage?.(c.vault)} />
   ) : (
     <TeamRowButton key="team" members={c.members} count={c.count} asking={c.asking} label={t('drawer.team.row')}
       selected={c.selected} className="ns-dr-child" testid={p.device ? 'phone-team-row' : 'drawer-team-row'} vault={c.vault}
@@ -779,6 +776,10 @@ export function ChatDrawer(p: ChatDrawerProps) {
           <svg className="ns-dr-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="4" r="1.8" /><circle cx="12" cy="4" r="1.8" /><circle cx="8" cy="12" r="1.8" /><path d="M5.6 4h4.8M5 5.4l2.2 5M11 5.4l-2.2 5" /></svg>
           <span className="ns-dr-t">{t('shell.drawer.relations')}</span>
         </button>
+        )}
+        {!p.device && p.onManage && (
+          <GlobalTeamRow count={ownMembersOf(p.rows.find((r) => r.active) ?? { children: [] }).filter((m) => m.global).length}
+            onOpen={() => p.onManage?.(null, { section: 'global' })} />
         )}
         </>)}
 

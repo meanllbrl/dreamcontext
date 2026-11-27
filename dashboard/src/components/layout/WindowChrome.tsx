@@ -63,7 +63,7 @@ import { useBoardsFanout } from './newshell/boardsFanout';
 import { useDrawerProjects } from '../../hooks/useDrawerProjects';
 import { ApiClient } from '../../api/client';
 import { setMemberEnabled } from '../aiteam/teamModel';
-import { requestManageMembers } from '../../lib/openAgents';
+import { readManageMembersDetail, requestManageMembers, type ManageMembersDetail } from '../../lib/openAgents';
 import { useDrawerChats } from '../../hooks/useDrawerChats';
 import { recentlyClosed } from '../sleepy/phoneClosed';
 import type { HomeRow } from '../sleepy/phoneHome';
@@ -1471,7 +1471,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   ), [notify]);
   /** "Üyeleri yönet" for a project not on screen: queued per project (like a drawer intent) and
    *  taken by that project's instance once it is mounted and active, never by a timer. */
-  const [pendingManage, setPendingManage] = useState<Record<string, { nonce: number; create?: boolean; global?: boolean }>>({});
+  const [pendingManage, setPendingManage] = useState<Record<string, ManageMembersDetail & { nonce: number }>>({});
   const manageSeqRef = useRef(0);
   const consumeManage = useCallback((vault: string, nonce: number) => {
     setPendingManage((prev) => {
@@ -1482,16 +1482,16 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   }, []);
   /** "Üyeleri yönet": the modal opens in that project, which comes forward first; `create` opens
    *  it on New member (the drawer Team row's "⋯"). */
-  const manageMembers = useCallback((vault: string | null, opts?: { create?: boolean; global?: boolean }) => {
+  const manageMembers = useCallback((vault: string | null, opts?: ManageMembersDetail) => {
     const target = vault ?? activeRef.current;
     if (!target) return;
     setFloatingOpen(false);
-    // "Tüm projelerde çalışan üye": the create step with "All projects" picked.
-    const ask = opts?.create ? { create: true, ...(opts.global ? { global: true } : {}) } : null;
-    if (target === activeRef.current) { requestManageMembers(ask ?? undefined); return; }
+    // Only the keys the window reads travel (C1 of plan ai-team-alt-ekranlar).
+    const ask = readManageMembersDetail(opts ?? {});
+    if (target === activeRef.current) { requestManageMembers(ask); return; }
     manageSeqRef.current += 1;
     const nonce = manageSeqRef.current;
-    setPendingManage((prev) => ({ ...prev, [target]: { nonce, ...(ask ?? {}) } }));
+    setPendingManage((prev) => ({ ...prev, [target]: { nonce, ...ask } }));
     if (openRef.current.some((p) => p.vault === target)) { activate(target); return; }
     void addTab(target).then((result) => {
       const tab = openRef.current.find((p) => p.vault === target);

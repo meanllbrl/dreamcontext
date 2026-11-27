@@ -35,7 +35,7 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 // stars are what these tests read.
 vi.mock('../../dashboard/src/components/aiteam/RunDocumentTile.js', () => ({ RunDocumentTile: () => null }));
 
-const { ScorecardCard, RunStars, runDay, parseAmount } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
+const { ScorecardCard, RunStars, runDay, parseAmount, toRate, workRuns, rowLessons, WORK_FILTERS } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
 const { RunFoot } = await import('../../dashboard/src/components/aiteam/RunFoot.js');
 const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
 const { QueryClient, QueryClientProvider } = await import('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js');
@@ -238,15 +238,15 @@ describe('the full scorecard', () => {
     expect(html).toContain('Never raises a budget without asking');
     expect(html).toContain('Çok fazla bütçe, test edilmemiş kitleye');
     expect(html).toContain('New audiences start small.');
-    expect(html).toContain('From your 2★ on');
+    expect(html).toMatch(/data-run="conor::r3"[^]*?Your note:[^]*?New audiences start small.[^]*?sc-lesson-undo/);
     expect(html).toContain('data-testid="sc-lesson-undo"');
-    expect(html).toContain('1 of 1 checks met');
+    expect(html).toMatch(/sc-wrow-checks is-good" data-testid="sc-wrow-checks">1\/1</);
     expect(html).toContain('data-testid="sc-check-failed"');
     expect(html).toContain('Try again');
     // No unrated run is pushed at him (r6); the low-rated one is tinted.
     expect(html).not.toContain('is-lead');
     expect(html).toMatch(/data-testid="sc-run" data-run="conor::r2"/);
-    expect(html).toMatch(/sc-run is-low" data-testid="sc-run" data-run="conor::r3"/);
+    expect(html).toMatch(/sc-run sc-wrow-item is-low" data-testid="sc-run" data-run="conor::r3"/);
   });
 
   it('a held lesson names its flag and offers Use it', () => {
@@ -295,11 +295,11 @@ describe('the full scorecard', () => {
     expect(html).not.toContain('Try again');
     expect(html).toContain('data-testid="sc-lesson-undo"');
     expect(html).toContain('data-testid="sc-star-1"');
-    // Order: rating, runs, criteria, learned.
+    // Order: the rating head, the filters, the runs (criteria and the goal live in the head).
     const at = (id: string) => html.indexOf(`data-testid="${id}"`);
     expect(at('sc-trend')).toBeLessThan(at('sc-runs'));
-    expect(at('sc-runs')).toBeLessThan(at('sc-criteria'));
-    expect(at('sc-criteria')).toBeLessThan(at('sc-learned'));
+    expect(at('sc-filters')).toBeLessThan(at('sc-runs'));
+    expect(at('sc-trend')).toBeLessThan(at('sc-filters'));
   });
 });
 
@@ -425,5 +425,61 @@ describe('a stage record that predates the scorecard', () => {
   it('the off or unborn member placeholder carries it too', () => {
     const st = memberPlaceholderState('v', null)!;
     expect(st.containers.map((c: { ref: string }) => c.ref).sort()).toEqual(['instructions', 'routines', 'scorecard', 'settings']);
+  });
+});
+
+describe('All work: filter chips and the row lessons (plan ai-team-alt-ekranlar, Decision 10)', () => {
+  const runs = [
+    run('conor::a', 'Asked job, open', 0, { ask: 'open' }),
+    run('conor::b', 'Asked job, rated', 1, { ask: 'rated', rating: rating(4) as never }),
+    run('daily-brief::c', 'Routine run, open', 2, { ask: 'open' }),
+    run('weekly::d', 'Routine run, no ask', 3, { ask: 'none' }),
+    run('conor::e', 'Still running', 0, { status: 'running', ask: 'open' }),
+    run('conor::f', 'Handed by the Super', 4, { viaSuper: true, ask: 'open' } as Partial<ScoreRun>),
+  ];
+
+  it('To rate = unrated with its ask open; running jobs are never listed', () => {
+    expect(WORK_FILTERS).toEqual(['all', 'rate', 'routine', 'you']);
+    expect(toRate({ rating: null, ask: 'open' })).toBe(true);
+    expect(toRate({ rating: null, ask: 'none' })).toBe(false);
+    expect(toRate({ rating: rating(3) as never, ask: 'open' })).toBe(false);
+    expect(workRuns(runs, SLUG, 'all').map((r) => r.key)).toEqual(['conor::a', 'conor::b', 'daily-brief::c', 'weekly::d', 'conor::f']);
+    expect(workRuns(runs, SLUG, 'rate').map((r) => r.key)).toEqual(['conor::a', 'daily-brief::c', 'conor::f']);
+  });
+
+  it('Routine and For you split by where the job came from; the Super\'s job is in neither', () => {
+    expect(workRuns(runs, SLUG, 'routine').map((r) => r.key)).toEqual(['daily-brief::c', 'weekly::d']);
+    expect(workRuns(runs, SLUG, 'you').map((r) => r.key)).toEqual(['conor::a', 'conor::b']);
+  });
+
+  it('an empty view is empty (the card then says "No work in this view.")', () => {
+    expect(workRuns([runs[1]], SLUG, 'rate')).toEqual([]);
+    expect(workRuns([runs[0]], SLUG, 'routine')).toEqual([]);
+    const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/super/ScorecardCard.tsx', import.meta.url)), 'utf8');
+    expect(src).toMatch(/done\.length > 0 && shown\.length === 0 && <p[^>]*data-testid="sc-work-none"/);
+  });
+
+  it('the chips carry their counts on the rendered card', () => {
+    const d = rated();
+    d.runs = runs;
+    const html = card(d, 'full');
+    expect(html).toContain('data-testid="sc-filter-all"');
+    expect(html).toMatch(/data-testid="sc-filter-all"[^>]*>All 5</);
+    expect(html).toMatch(/data-testid="sc-filter-rate"[^>]*>To rate 3</);
+    expect(html).toMatch(/data-testid="sc-filter-all"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-testid="sc-filter-all"/);
+  });
+
+  it('a lesson sits under its own row once, with Undo; a retired one is not shown', () => {
+    const active = { id: 'L1', text: 'Start small.', run: 'conor::b', noteFold: 'x', at: iso(1), status: 'active' as const };
+    const retired = { id: 'L9', text: 'Old.', run: 'conor::b', noteFold: 'z', at: iso(5), status: 'undone' as never };
+    const r = { ...runs[1], lessons: [active] };
+    const data = { card: { criteria: [], ratings: {}, checks: {}, lessons: [active, retired] }, prefix: undefined } as never;
+    expect(rowLessons(r, data).map((l: { id: string }) => l.id)).toEqual(['L1']);
+    const d = rated();
+    d.runs = [{ ...runs[1], lessons: [active] }];
+    d.card.lessons = [active];
+    const html = card(d, 'full');
+    expect(html).toMatch(/data-run="conor::b"[^]*?Start small\.[^]*?data-testid="sc-lesson-undo"/);
+    expect(count(html, 'Start small.')).toBe(1);
   });
 });

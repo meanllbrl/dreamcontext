@@ -113,7 +113,7 @@ describe('the stage head', () => {
 
 describe('an old member that cannot hold a level', () => {
   it('its Edit dialog still shows the autonomy field, read-only on Balanced, and says why', () => {
-    const dialog = read('dashboard/src/components/agents/AgentIdentityDialog.tsx');
+    const dialog = read('dashboard/src/components/agents/AgentIdentityDialog.tsx') + read('dashboard/src/components/agents/identityFields.tsx');
     expect(dialog).not.toMatch(/editing && !detail\.data\?\.agent\.implicit &&/);
     expect(dialog).toMatch(/disabled=\{!ready \|\| !!detail\.data\?\.agent\.implicit\}/);
     expect(dialog).toMatch(/autonomy: memberLevel\(agent\.autonomy\)/);

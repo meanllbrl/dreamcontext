@@ -80,13 +80,16 @@ describe('teammates in all projects', () => {
 
   it('the form offers the choice in the new shell only, where the launcher route is open, without remounting', () => {
     const form = code(read('components/aiteam/NewTeammate.tsx'));
-    expect(form).toMatch(/useIsNewShell\(\) && phoneAllows\('POST', '\/api\/launcher\/global-agents'\)/);
+    expect(form).toMatch(/canChoose = useCanMakeGlobal\(\)/);
+    expect(code(read('components/aiteam/canMakeGlobal.ts'))).toMatch(/newShell && phoneAllows\('POST', '\/api\/launcher\/global-agents'\)/);
     expect(form).toMatch(/scope=\{everywhere && canChoose \? 'global' : undefined\}/);
     expect(form).toContain('key={starter}');
   });
 
-  it('no word of the interface says Global, in either language', () => {
-    const words = read('context/I18nContext.tsx').split('\n').filter((l) => /^\s*'(aiteam|agents\.identity|launcher\.)/.test(l));
+  // The Team window names the Global team as a place (plan ai-team-alt-ekranlar, Decision 6c,
+  // owner 26 Nov): its `aiteam.window.*` copy is the one exception to the tek-ekip AC2 rule.
+  it('no word of the interface says Global, in either language, outside the Team window', () => {
+    const words = read('context/I18nContext.tsx').split('\n').filter((l) => /^\s*'(aiteam|agents\.identity|launcher\.)/.test(l) && !/^\s*'aiteam\.window\./.test(l));
     expect(words.length).toBeGreaterThan(100);
     expect(words.filter((l) => /\bglobal\b/i.test(l.split(/':\s/).slice(1).join(' ')))).toEqual([]);
   });

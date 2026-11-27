@@ -197,3 +197,36 @@ button.sc-chip { cursor: pointer; }
 .sc-run-chip { display: inline-block; align-self: flex-start; margin-left: 0; padding: 0 var(--space-1); border-radius: var(--radius-sm); font-size: var(--font-size-xs); color: var(--color-accent-ink); background: color-mix(in srgb, var(--color-accent) 12%, var(--color-bg)); white-space: nowrap; }
 .sc-judged-row, .sc-correction { margin: 0; padding: var(--space-1) var(--space-2); border: 1px dashed color-mix(in srgb, var(--color-accent) 55%, var(--color-bg)); border-radius: var(--radius-sm); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
 .sc-run-notrated { font-size: var(--font-size-xs); }
+
+/* All work (plan ai-team-alt-ekranlar, Decision 10; drawing kareler/isler.png): the rating head,
+   filter chips and one row per run, laid out by the card's own width. */
+.sc-whead { flex-direction: row; align-items: flex-end; flex-wrap: wrap; gap: var(--space-4); padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border); }
+.sc-whead-sub { font-size: var(--font-size-sm); }
+.sc-whead-sp { flex: 1; }
+.sc-whead-good { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; max-width: 50%; font-size: var(--font-size-sm); text-align: right; overflow-wrap: anywhere; }
+.sc-good-text { color: var(--color-text-secondary); }
+.sc-whead-goal { color: var(--color-accent-ink, var(--color-accent)); }
+.sc-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.sc-filter { padding: 2px var(--space-3); border: 1px solid var(--color-border); border-radius: 999px; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
+.sc-filter:hover { color: var(--color-text); }
+.sc-filter[aria-pressed="true"] { background: var(--color-bg-tertiary); color: var(--color-text); border-color: var(--color-border-hover, var(--color-border)); }
+.sc-filter:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.sc-work .sc-runs { gap: 0; }
+.sc-wrow { display: grid; grid-template-columns: minmax(0, 1fr) 120px 64px auto; align-items: center; gap: var(--space-3); }
+.sc-wrow--hd { padding: var(--space-1) 0; border-bottom: 1px solid var(--color-border); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-secondary); }
+.sc-run.sc-wrow-item { gap: var(--space-1); padding: var(--space-3) 0; border: 0; border-bottom: 1px solid var(--color-border); border-radius: 0; background: transparent; }
+.sc-run.sc-wrow-item.is-low { background: transparent; }
+.sc-wrow-work { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; font-size: var(--font-size-sm); }
+.sc-wrow-title { overflow-wrap: anywhere; }
+.sc-wrow-origin { font-size: var(--font-size-xs); }
+.sc-wrow-checks { font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.sc-wrow-checks.is-good { color: var(--color-success-ink, var(--color-success)); }
+.sc-wrow-when { font-size: var(--font-size-sm); text-align: right; }
+.sc-wrow-more { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); }
+.sc-wrow-more:empty { display: none; }
+@container (max-width: 620px) {
+  .sc-wrow { grid-template-columns: auto auto 1fr; }
+  .sc-wrow-work { grid-column: 1 / -1; }
+  .sc-wrow > .sc-stars { justify-self: end; }
+  .sc-whead-good { max-width: none; align-items: flex-start; text-align: left; }
+}

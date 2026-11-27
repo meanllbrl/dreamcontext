@@ -153,8 +153,10 @@ async function desk(browser, base) {
   await full.screenshot({ path: join(OUT, '02b-empty-full-card-1440.png') }).catch(() => {});
   const f0 = await look(full);
   ok('(a) empty full card: no "0.0", no filled bars', !/\b0\.0\b/.test(f0.text) && f0.bars === 0, JSON.stringify({ bars: f0.bars, text: f0.text.slice(0, 300) }));
-  const lead = full.locator('[data-testid="sc-run"].is-lead').first();
-  ok('(a) the first Recent runs row asks for a rating', (await lead.count()) === 1 && /Rate this run/.test(await lead.innerText()), (await lead.innerText().catch(() => '')).slice(0, 200));
+  // r6: no row is pushed at him; the first unrated row of All work is rated in place.
+  const lead = full.locator('[data-testid="sc-run"][data-rated="false"]').first();
+  ok('(a) All work lists an unrated row with its stars', (await lead.count()) === 1 && (await lead.getByTestId('sc-star-4').count()) === 1, (await lead.innerText().catch(() => '')).slice(0, 200));
+  ok('(a) no row is pushed at him (no is-lead)', (await full.locator('[data-testid="sc-run"].is-lead').count()) === 0);
   ok('(a) "Learned from your ratings" shows its empty line', /Learned from your ratings/i.test(f0.text), f0.text.slice(0, 400));
   ok('(a) no sideways overflow', !f0.overflow);
 
@@ -162,7 +164,9 @@ async function desk(browser, base) {
   await lead.getByTestId('sc-star-4').click();
   ok('(b) 4 stars stored', await until(page, async () => Object.values((await scorecard(page))?.card?.ratings ?? {}).some((r) => r.stars === 4), 8000));
   const lead2 = full.locator('[data-testid="sc-run"][data-rated="true"]').first();
-  ok('(b) the rated row offers "add a note" without a reload', await until(page, async () => (await lead2.getByTestId('sc-add-note').count()) === 1, 8000));
+  // The row's note and clear controls show once the row is opened from its title.
+  await lead2.getByTestId('sc-run-open').click();
+  ok('(b) the opened rated row offers "add a note" without a reload', await until(page, async () => (await lead2.getByTestId('sc-add-note').count()) === 1, 8000));
   await shot(page, '02c-rated-one-1440');
   await lead2.getByTestId('sc-add-note').click();
   await lead2.getByTestId('sc-note-input').fill(NOTE);

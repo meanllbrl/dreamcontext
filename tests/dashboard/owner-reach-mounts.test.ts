@@ -67,7 +67,8 @@ describe('the side menu counts what main holds for a member', () => {
   });
 
   it('the classic rail reads main record and feeds buildEkip', () => {
-    const rail = src('components/layout/SidebarTeam.tsx');
+    expect(src('components/layout/SidebarTeam.tsx')).toContain('useProjectEkip()');
+    const rail = src('components/aiteam/useProjectEkip.ts');
     expect(rail).toContain('fetchSuperState(api)');
     expect(rail).toContain('memberWaitCounts(st.enabled ? st.queue : [])');
     expect(rail).toMatch(/buildEkip\(summaries, identitiesOf\(agentsQ\.data \?\? \[\]\), \[\], waits\)/);

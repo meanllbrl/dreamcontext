@@ -524,6 +524,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'PUT /api/lab-prefs': allow(PROJECT_WRITE),
   'GET /api/whiteboard-prefs': allow(READ),
   'PUT /api/whiteboard-prefs': allow(PROJECT_WRITE),
+  'GET /api/team-draft': allow(READ),
+  'PUT /api/team-draft': allow(PROJECT_WRITE),
 
   // Roadmap
   'GET /api/roadmap': allow(READ),

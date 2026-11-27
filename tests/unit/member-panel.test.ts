@@ -384,9 +384,9 @@ describe('the member page wiring', () => {
     expect(surface).toContain('onProfile={member ? () => requestManageMembers({ slug: member.slug }) : undefined}');
     expect(surface).toContain('{todayLabel || t(\'super.today.title\')}');
   });
-  it('the edit dialogs live in the Chat surface for the page\'s life (own routine keeps noDelete); leaving lets go of the drafts', () => {
-    expect(chat).toContain('{stageMember && <MemberEditHost edit={memberEdit} onClose={() => setMemberEdit(null)} />}');
-    expect(src(`${SUPER}MemberCardBody.tsx`)).toMatch(/<AutomationDialog key=\{own\.slug\} automation=\{own\} noDelete/);
+  it('the page\'s edit buttons open the Team window (plan ai-team-alt-ekranlar, Decision 11); leaving lets go of the drafts', () => {
+    expect(chat).toContain('onEdit={(edit) => requestManageMembers(memberEditRequest(edit))}');
+    expect(chat).not.toContain('MemberEditHost');
     expect(chat).toContain('if (prev && prev !== leftMemberRef.current) memberDrafts.leave(prev);');
   });
 });

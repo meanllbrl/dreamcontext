@@ -1,0 +1,352 @@
+/**
+ * The Team window's rules, pure (plan ai-team-alt-ekranlar, Decisions 3-11, C4, C10). The
+ * React files draw; every decision they act on is made here, so the root vitest (no DOM) can
+ * prove it: the list's groups and search, the section order, where an open request lands, the
+ * edit gate, the leave guard, the delete dialog's lines, what approving grants and the closer.
+ *
+ * No React, no CSS imports.
+ */
+
+import type { DrawerIntent } from '../../lib/drawerIntents';
+import type { ManageMembersDetail } from '../../lib/openAgents';
+import type { BeginAnswer, DraftEntry, DraftFields, DraftSection, DraftTarget } from './teamDrafts';
+import type { EkipMember, TeamRow } from './teamModel';
+
+/** Search folding: Turkish İ, I and ı all read as i, whatever language the app is in (an English
+ *  lower-casing turns İ into i plus a combining dot, a Turkish one turns I into ı). */
+export function foldName(s: string): string {
+  return s.replace(/[İIı]/g, 'i').toLowerCase();
+}
+
+/** A name filter that keeps Turkish names findable in every UI language. `locale` is kept for callers. */
+export function filterMembers<T extends { title: string; slug: string }>(members: readonly T[], query: string, _locale = 'tr'): T[] {
+  const q = foldName(query.trim());
+  if (!q) return [...members];
+  return members.filter((m) => foldName(m.title).includes(q) || foldName(m.slug).includes(q));
+}
+
+/** One row of the window's left column. `ekip` is the drawer's own data (the row's mark). */
+export interface WindowMember {
+  slug: string;
+  title: string;
+  role: string;
+  hasPhoto: boolean;
+  global: boolean;
+  readOnly: boolean;
+  ekip: EkipMember | null;
+}
+
+export interface WindowGroups {
+  project: WindowMember[];
+  global: WindowMember[];
+}
+
+/**
+ * The two groups (Decision 3): the project's members, then the Global team. Order is
+ * `buildEkip`'s (the drawer's, so the list's marks add up to the Team row's mark); a member the
+ * summary does not know yet (just made) follows in the roster's order.
+ */
+export function windowGroups(ekip: readonly EkipMember[] | null | undefined, roster: readonly TeamRow[]): WindowGroups {
+  const bySlug = new Map(roster.map((r) => [r.slug, r] as const));
+  const seen = new Set<string>();
+  const out: WindowMember[] = [];
+  const add = (slug: string, e: EkipMember | null) => {
+    const r = bySlug.get(slug);
+    if (!r || seen.has(slug)) return;
+    seen.add(slug);
+    out.push({ slug, title: r.title, role: r.role, hasPhoto: r.hasPhoto, global: r.global, readOnly: r.readOnly, ekip: e });
+  };
+  for (const e of ekip ?? []) add(e.slug, e);
+  for (const r of roster) add(r.slug, null);
+  return { project: out.filter((m) => !m.global), global: out.filter((m) => m.global) };
+}
+
+export function filterGroups(groups: WindowGroups, query: string, locale = 'tr'): WindowGroups {
+  return { project: filterMembers(groups.project, query, locale), global: filterMembers(groups.global, query, locale) };
+}
+
+/** The member page's sections, in order (Decision 4). `approval` only when something waits. */
+export const SECTION_ORDER = [
+  'approval', 'instructions', 'soul', 'model', 'routines', 'learned', 'place', 'telegram', 'permissions', 'learning', 'files', 'delete',
+] as const;
+export type PageSection = typeof SECTION_ORDER[number];
+
+/** The sections a member page draws: no approval card without a pending item; a global member
+ *  has no place to edit (it reports to the owner everywhere); a read-only member has no delete
+ *  and no Telegram of its own here. */
+export function pageSections(o: { pending: number; global: boolean; readOnly: boolean }): PageSection[] {
+  return SECTION_ORDER.filter((s) => {
+    if (s === 'approval') return o.pending > 0 && !o.readOnly;
+    if (s === 'place') return !o.global && !o.readOnly;
+    if (s === 'telegram') return !o.readOnly;
+    if (s === 'delete') return !o.readOnly;
+    return true;
+  });
+}
+
+/** The right column's view. */
+export type WindowView =
+  | { kind: 'member'; slug: string }
+  | { kind: 'new'; global: boolean; whiteboard?: string }
+  | { kind: 'global' }
+  | { kind: 'work'; slug: string }
+  | { kind: 'org' }
+  | { kind: 'unknown'; slug: string }
+  | { kind: 'empty' };
+
+/** What an open request asks for, before the gate: a view to show and an edit to start, if any. */
+export interface RequestPlan {
+  view: WindowView;
+  edit: DraftTarget | null;
+}
+
+/**
+ * Where an open request lands (Decisions 5c, 11). An editing section (`instructions`,
+ * `routines`, `model`) also starts that edit; `global` and `work` are views; a slug with no
+ * section only selects. An unknown slug never falls back to another member's edit. `members`
+ * is null while the roster has not loaded: the request waits.
+ */
+export function planRequest(detail: ManageMembersDetail, members: readonly WindowMember[] | null, kept: DraftEntry | null): RequestPlan | null {
+  if (detail.create) return { view: { kind: 'new', global: detail.global === true, ...(detail.whiteboard ? { whiteboard: detail.whiteboard } : {}) }, edit: { slug: 'new', section: 'new' } };
+  if (detail.section === 'global') return { view: { kind: 'global' }, edit: null };
+  if (members === null) return null;
+  if (detail.slug) {
+    const known = members.some((m) => m.slug === detail.slug);
+    if (!known) return { view: { kind: 'unknown', slug: detail.slug }, edit: null };
+    const slug = detail.slug;
+    if (detail.section === 'work') return { view: { kind: 'work', slug }, edit: null };
+    const member = members.find((m) => m.slug === slug)!;
+    if (member.readOnly) return { view: { kind: 'member', slug }, edit: null };
+    if (detail.section === 'instructions') return { view: { kind: 'member', slug }, edit: { slug, section: 'instructions' } };
+    if (detail.section === 'model') return { view: { kind: 'member', slug }, edit: { slug, section: 'model' } };
+    if (detail.section === 'routines') {
+      const routine = detail.routine ?? (detail.newRoutine ? 'new' : undefined);
+      return { view: { kind: 'member', slug }, edit: routine ? { slug, section: 'routines', routine } : null };
+    }
+    return { view: { kind: 'member', slug }, edit: null };
+  }
+  // A bare open: the kept draft's member, else the first project member, else the empty state.
+  return { view: landingView(members, kept), edit: null };
+}
+
+export function landingView(members: readonly WindowMember[], kept: DraftEntry | null): WindowView {
+  if (kept) {
+    if (kept.target.slug === 'new') return { kind: 'new', global: kept.draft.scope === 'global' };
+    return { kind: 'member', slug: kept.target.slug };
+  }
+  const first = members.find((m) => !m.global) ?? members[0];
+  return first ? { kind: 'member', slug: first.slug } : { kind: 'empty' };
+}
+
+/** The kept entry differs from what it started from: there is something to lose. */
+export function draftDirty(entry: DraftEntry | null): boolean {
+  if (!entry) return false;
+  const keys = new Set([...Object.keys(entry.draft), ...Object.keys(entry.original)]);
+  for (const k of keys) {
+    const a = entry.draft[k];
+    const b = entry.original[k];
+    if ((typeof a === 'string' ? a.trim() : a) !== (typeof b === 'string' ? b.trim() : b)) return true;
+  }
+  return entry.whenTouched === true;
+}
+
+/**
+ * The edit gate's next step (Decision 5c), from the store's answer: start fresh, bring the kept
+ * form back, or land on the kept draft and ask before anything replaces it.
+ */
+export type StartStep = { do: 'start' } | { do: 'resume' } | { do: 'ask'; kept: DraftTarget };
+
+export function startStep(answer: BeginAnswer, kept: DraftEntry | null): StartStep {
+  if (answer === 'free') return { do: 'start' };
+  if (answer === 'same') return { do: 'resume' };
+  // A kept entry with nothing typed yet is no draft to keep: it gives way (Discard is implied).
+  if (!draftDirty(kept)) return { do: 'start' };
+  return { do: 'ask', kept: kept!.target };
+}
+
+/** An in-window move while a section holds unsaved text asks first (Decision 5a). */
+export function leaveAsks(kept: DraftEntry | null, next: WindowView, editing: DraftTarget | null): boolean {
+  if (!kept || !draftDirty(kept)) return false;
+  // Staying on the very form that holds the draft is no move.
+  if (editing && next.kind === 'member' && next.slug === kept.target.slug && sameEdit(editing, kept.target)) return false;
+  return true;
+}
+
+function sameEdit(a: DraftTarget, b: DraftTarget): boolean {
+  return a.slug === b.slug && a.section === b.section && (a.routine ?? '') === (b.routine ?? '');
+}
+
+/** A kept draft's member keeps an "Unsaved" mark in the list. */
+export function unsavedSlug(kept: DraftEntry | null): string | null {
+  return kept && draftDirty(kept) && kept.target.slug !== 'new' ? kept.target.slug : null;
+}
+
+/** The fields of an identity form each section edits (Save patches only these). */
+export const SECTION_FIELDS: Record<Exclude<DraftSection, 'routines' | 'new'>, readonly string[]> = {
+  head: ['title'],
+  instructions: ['prompt'],
+  soul: ['soul'],
+  model: ['tool', 'model', 'effort', 'account', 'autonomy'],
+  permissions: ['whiteboard', 'boardOnly'],
+};
+
+/** Only the section's fields, out of a whole form. */
+export function sectionFields(section: keyof typeof SECTION_FIELDS, form: Record<string, unknown>): DraftFields {
+  const out: DraftFields = {};
+  for (const k of SECTION_FIELDS[section]) {
+    const v = form[k];
+    if (typeof v === 'string' || typeof v === 'boolean') out[k] = v;
+  }
+  return out;
+}
+
+/** "Changed since you opened it": the fresh read at Save differs from the kept original. */
+export function changedSince(original: DraftFields, fresh: DraftFields): boolean {
+  for (const k of Object.keys(original)) {
+    const a = original[k];
+    const b = fresh[k];
+    if ((typeof a === 'string' ? a.trim() : a) !== (typeof b === 'string' ? (b as string).trim() : b)) return true;
+  }
+  return false;
+}
+
+/** The server's delete dry-run (`POST /agents/:slug/delete {withRoutines, dryRun}`). */
+export interface DeletePlan {
+  slug: string;
+  title: string;
+  global: boolean;
+  routines: Array<{ project: string; slug: string; title: string }>;
+  blockers: string[];
+}
+
+export interface DeleteLines {
+  title: string;
+  /** The blocker line with its way out: the dialog's only line, and no Delete button. */
+  blocker: string | null;
+  goes: string[];
+  stays: string[];
+  instead: string;
+  confirm: string;
+}
+
+/** The dialog's words from the server's plan (Decision 8). */
+export function deleteLines(plan: DeletePlan, t: (k: string) => string): DeleteLines {
+  const name = plan.title;
+  const fill = (k: string) => t(k).replace('{name}', name);
+  const title = fill('aiteam.window.delete.title');
+  if (plan.blockers.length) {
+    const key = plan.blockers.includes('read_only') ? 'aiteam.window.delete.blockedReadOnly' : 'aiteam.window.delete.blockedWorking';
+    return { title, blocker: fill(key), goes: [], stays: [], instead: '', confirm: '' };
+  }
+  const goes = [fill('aiteam.window.delete.goesSelf')];
+  if (plan.routines.length) {
+    const names = plan.global ? plan.routines.map((r) => `${r.title} (${r.project})`).join(', ') : plan.routines.map((r) => r.title).join(', ');
+    goes.push(t('aiteam.window.delete.goesRoutines').replace('{n}', String(plan.routines.length)).replace('{names}', () => names));
+  }
+  goes.push(t('aiteam.window.delete.goesApprovals'));
+  if (plan.global) goes.push(t('aiteam.window.delete.goesEveryProject'));
+  return {
+    title,
+    blocker: null,
+    goes,
+    stays: [t('aiteam.window.delete.stays')],
+    instead: fill('aiteam.window.delete.instead'),
+    confirm: fill('aiteam.window.delete.confirm'),
+  };
+}
+
+/** Who is selected after a delete: the next member in its group, else the one before, else none. */
+export function nextAfterDelete(group: readonly { slug: string }[], deleted: string): string | null {
+  const at = group.findIndex((m) => m.slug === deleted);
+  if (at < 0) return group[0]?.slug ?? null;
+  return group[at + 1]?.slug ?? group[at - 1]?.slug ?? null;
+}
+
+/** One line of "what approving grants" (Decision 7). `added` marks a widening grant. */
+export interface GrantLine { key: string; value: string; added?: boolean }
+
+/**
+ * What approving grants, from the SAME fresh read Approve sends: the review's `field: value`
+ * lines, in the owner's words. Unknown fields are left to "Show everything it gets".
+ */
+export function grantLines(fields: ReadonlyMap<string, string>, changed: readonly string[] | null, t: (k: string) => string): GrantLine[] {
+  const out: GrantLine[] = [];
+  const said = (k: string, fallback: string) => { const v = t(k); return v === k ? fallback : v; };
+  const pick: Array<[string, string]> = [
+    ['scope', 'aiteam.window.grant.scope'],
+    ['tool', 'aiteam.window.grant.tool'],
+    ['model', 'aiteam.window.grant.model'],
+    ['autonomy', 'aiteam.window.grant.autonomy'],
+    ['boardOnly', 'aiteam.window.grant.boardOnly'],
+    ['schedule', 'aiteam.window.grant.schedule'],
+    ['slots', 'aiteam.window.grant.schedule'],
+  ];
+  const seen = new Set<string>();
+  for (const [field, key] of pick) {
+    const v = fields.get(field);
+    if (v === undefined || v === '' || v === '(none)' || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key: said(key, field), value: v.split('\n')[0], ...(changed?.includes(field) ? { added: true } : {}) });
+  }
+  return out;
+}
+
+/** The instructions an approval quotes: the review's prompt (or job) field, whole. */
+export function grantInstructions(fields: ReadonlyMap<string, string>): string {
+  return fields.get('prompt') ?? fields.get('job') ?? '';
+}
+
+/** The shown place `Shell` reports (C10): page, chat open, the item on the page. */
+export interface ShownPlace { page: string; chatOpen: boolean; item: string | null }
+
+export function placeKey(p: ShownPlace): string {
+  return `${p.page}|${p.chatOpen ? 1 : 0}|${p.item ?? ''}`;
+}
+
+/** Does this bus event close the window (C10, input 2)? A landing drawer intent does; a
+ *  rename, a close or a move of a chat window does not. Page intents and History picks travel
+ *  on their own events, which always close it. */
+export function intentCloses(intent: DrawerIntent | null | undefined): boolean {
+  if (!intent) return false;
+  return intent.kind !== 'rename-window' && intent.kind !== 'close-window' && intent.kind !== 'move-window' && intent.kind !== 'close-chat';
+}
+
+/** "5 min ago" for the kept line. */
+export function agoWords(at: number, now: number, t: (k: string) => string): string {
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  if (s < 60) return t('aiteam.window.ago.now');
+  const m = Math.round(s / 60);
+  if (m < 60) return t('aiteam.window.ago.min').replace('{n}', String(m));
+  const h = Math.round(m / 60);
+  if (h < 24) return t('aiteam.window.ago.hour').replace('{n}', String(h));
+  return t('aiteam.window.ago.day').replace('{n}', String(Math.round(h / 24)));
+}
+
+/** The section names the leave question and the kept line use. */
+export function sectionWord(target: DraftTarget, t: (k: string) => string): string {
+  return t(`aiteam.window.sectionName.${target.section}`);
+}
+
+/** Esc inside an open picker, a menu, an expanded trigger or a field with its own Esc is
+ *  that layer's, never the window's (Decision 5a). Pure over the target's facts. */
+export function escBelongsToLayer(facts: { inPopover: boolean; expandedTrigger: boolean; ownEscField: boolean; defaultPrevented: boolean }): boolean {
+  return facts.defaultPrevented || facts.inPopover || facts.expandedTrigger || facts.ownEscField;
+}
+
+/** Why the kept draft's target can no longer be written (Decision 5, review r1): the member went,
+ *  became read-only, or the routine it edits went. Each gets the same treatment: the text stays
+ *  readable and copyable, Discard stays, Save is gone. Null = writable (or not this member's draft).
+ *  `routines: null` = the routine list has not loaded: never call a routine gone on an unread list. */
+export type KeptBlock = 'removed' | 'readOnly' | 'routineGone';
+export function keptUnwritable(
+  kept: Pick<DraftEntry, 'target'> | null,
+  slug: string,
+  member: { readOnly: boolean; routines: readonly string[] | null } | null,
+): KeptBlock | null {
+  if (!kept || kept.target.slug !== slug || slug === 'new') return null;
+  if (!member) return 'removed';
+  if (member.readOnly) return 'readOnly';
+  const r = kept.target.routine;
+  if (kept.target.section === 'routines' && r && r !== 'new' && member.routines && !member.routines.includes(r)) return 'routineGone';
+  return null;
+}

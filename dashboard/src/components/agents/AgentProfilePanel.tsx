@@ -492,7 +492,7 @@ export function scrollParentOf(el: HTMLElement): HTMLElement | null {
 }
 
 /** Free text as paragraphs and bulleted lists (`textBlocks`). */
-function TextBlocks({ text }: { text: string }) {
+export function TextBlocks({ text }: { text: string }) {
   return (
     <>
       {textBlocks(text).map((b, i) => (b.kind === 'ul'

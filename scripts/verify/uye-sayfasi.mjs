@@ -377,7 +377,7 @@ async function desk(browser, base) {
   await prof.click();
   const mm = page.locator('[data-testid="manage-members-modal"]:visible');
   ok('(13) Profile opens Üyeleri yönet', await until(page, async () => (await mm.count()) === 1, 8000));
-  const sel = await mm.locator('.mm-member.is-sel').getAttribute('data-slug').catch(() => null);
+  const sel = await mm.locator('[data-testid="manage-members-member"].is-cur').getAttribute('data-slug').catch(() => null);
   ok('(13) …with Philip selected', sel === SLUG, `selected ${sel}`);
   await calm(page); await shot(page, '08-profile-manage-members-1440-dark');
   await page.keyboard.press('Escape'); await page.waitForTimeout(500);

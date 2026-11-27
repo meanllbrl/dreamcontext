@@ -9,8 +9,8 @@ import { nextFireWords } from '../../../lib/agentDraft';
 import { confirmAction } from '../../../lib/desktop';
 import { RoutineCard } from '../../aiteam/TeamPanel';
 import { routineOf, setMemberEnabled, type TeamAutomation } from '../../aiteam/teamModel';
-import { AutomationDialog } from '../../agents/AutomationDialog';
-import { AgentIdentityDialog } from '../../agents/AgentIdentityDialog';
+import { DeleteDialog } from '../../aiteam/member/DeleteDialog';
+import type { ManageMembersDetail } from '../../../lib/openAgents';
 import type { MemberCardRef } from '../../../lib/superTypes';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { ScorecardCard } from './ScorecardCard';
@@ -57,8 +57,6 @@ export interface MemberCardBodyProps {
    *  `title` (owner 2026-11-05). False = no Super chat can take it: the form opens as before. */
   onNewRoutine?: (title: string) => boolean;
 }
-
-interface DeletePlan { slug: string; title: string; global: boolean; routines: Array<{ project: string; slug: string; title: string }>; blockers: string[] }
 
 type CardProps = MemberCardBodyProps & { onToast: (msg: string) => void };
 
@@ -388,24 +386,7 @@ function SettingsCard(p: CardProps) {
       (err: unknown) => { setBusy(false); setOn(!next); p.onToast((err as Error).message); },
     );
   };
-  const del = async () => {
-    setBusy(true);
-    let plan: DeletePlan;
-    try {
-      plan = (await api.post<{ plan: DeletePlan }>(`/agents/${encodeURIComponent(p.slug)}/delete`, { withRoutines: true, dryRun: true })).plan;
-    } catch (err) { setBusy(false); p.onToast((err as Error).message); return; }
-    if (plan.blockers.length) { setBusy(false); p.onToast(t(plan.blockers.includes('read_only') ? 'superStage.member.cards.deleteReadOnly' : 'superStage.member.cards.deleteWorking')); return; }
-    const yes = await confirmAction(deleteDialog(plan, t));
-    if (!yes) { setBusy(false); return; }
-    try {
-      await api.post(`/agents/${encodeURIComponent(p.slug)}/delete`, { withRoutines: true });
-    } catch (err) { setBusy(false); p.onToast((err as Error).message); return; }
-    setBusy(false);
-    void qc.invalidateQueries({ queryKey: ['agents'] });
-    void qc.invalidateQueries({ queryKey: ['automations'] });
-    p.onToast(t('superStage.member.cards.deleted').replace('{name}', plan.title));
-    p.onDeleted();
-  };
+  const [deleting, setDeleting] = useState(false);
   const switchEl = (
     <button type="button" role="switch" aria-checked={on} disabled={busy || !mac || readOnly}
       aria-label={t('superStage.member.cards.toggle')} data-testid="member-card-switch"
@@ -444,75 +425,27 @@ function SettingsCard(p: CardProps) {
       {!mac && <p className="mcb-muted">{t('superStage.member.cards.macOnly')}</p>}
       {mac && !readOnly && (
         <button type="button" className="mcb-danger" data-testid="member-delete" disabled={busy || p.working}
-          title={p.working ? t('superStage.member.cards.deleteWorking') : undefined} onClick={() => void del()}>
+          title={p.working ? t('superStage.member.cards.deleteWorking') : undefined} onClick={() => setDeleting(true)}>
           {t('superStage.member.cards.delete')}
         </button>
       )}
       {mac && p.working && <p className="mcb-muted" data-testid="member-delete-working">{t('superStage.member.cards.deleteWorking')}</p>}
+      {deleting && (
+        <WindowLayer>
+          <DeleteDialog floating slug={p.slug} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); p.onDeleted(); }} onToast={p.onToast} />
+        </WindowLayer>
+      )}
     </div>
   );
 }
 
 /**
- * The member page's edit dialogs (plan uye-ekrani-jakob D8), mounted by the Chat surface for the
- * page's whole life: Instructions (the identity edit and its approval path), an unsplit member's
- * own scheduled manifest (no Sil: it is the member), and a new routine preset to the member when
- * no Super chat can take the chip. Drawn at the window's level; its last word stays a moment.
+ * Where an edit button of the member page lands (plan ai-team-alt-ekranlar, Decision 11): the
+ * Team window, on that member. Instructions opens in edit; "+ New" (no Super chat took the chip)
+ * opens Routines with an empty routine for it; Edit on its own routine opens that row in place.
  */
-export function MemberEditHost({ edit, onClose }: { edit: MemberEdit | null; onClose: () => void }) {
-  const autos = useAutomations({ enabled: edit?.kind === 'own-routine' });
-  const [note, setNote] = useState<string | null>(null);
-  useEffect(() => {
-    if (!note) return undefined;
-    const t = window.setTimeout(() => setNote(null), 6000);
-    return () => window.clearTimeout(t);
-  }, [note]);
-  const own = edit?.kind === 'own-routine' ? ((autos.data ?? []) as AutomationSummary[]).find((a) => a.slug === edit.automation) ?? null : null;
-  return (
-    <>
-      {edit?.kind === 'instructions' && (
-        <WindowLayer>
-          <AgentIdentityDialog slug={edit.slug} onClose={onClose}
-            onSaved={(_slug, message) => { onClose(); setNote(message); }} />
-        </WindowLayer>
-      )}
-      {edit?.kind === 'own-routine' && own && (
-        <WindowLayer>
-          {/* Keyed by slug: the form state never carries over from one automation to another. */}
-          <AutomationDialog key={own.slug} automation={own} noDelete onToast={setNote} onClose={onClose} />
-        </WindowLayer>
-      )}
-      {edit?.kind === 'routine' && (
-        <WindowLayer>
-          <AutomationDialog automation={null} onToast={setNote} onClose={onClose}
-            initial={{ title: '', description: '', mode: 'sched', agent: edit.slug }} />
-        </WindowLayer>
-      )}
-      {note && createPortal(<p className="mcb-note mcb-note--float" role="status" data-testid="member-edit-note">{note}</p>, document.body)}
-    </>
-  );
-}
-
-/** The in-app dialog's words, from the server's plan (plan r4 R4, F4, F5): what goes, by project
- *  for a global member, what stays, no undo, a trash copy. */
-export function deleteDialog(plan: DeletePlan, t: (k: string) => string): { title: string; body: string; confirmLabel: string; cancelLabel: string; destructive: true } {
-  const lines = [t('superStage.member.cards.deleteGoes'), `• ${t('superStage.member.cards.deleteSelf')}`];
-  if (plan.routines.length) {
-    const names = plan.global
-      ? plan.routines.map((r) => `${r.title} (${r.project})`).join(', ')
-      : plan.routines.map((r) => r.title).join(', ');
-    lines.push(`• ${t('superStage.member.cards.deleteRoutines').replace('{n}', String(plan.routines.length)).replace('{names}', () => names)}`);
-  }
-  lines.push(`• ${t('superStage.member.cards.deleteApprovals')}`);
-  if (plan.global) lines.push(`• ${t('superStage.member.cards.deleteEveryProject')}`);
-  lines.push('', t('superStage.member.cards.deleteStays'));
-  return {
-    title: t('superStage.member.cards.deleteTitle').replace('{name}', plan.title),
-    body: lines.join('\n'),
-    confirmLabel: plan.routines.length
-      ? t('superStage.member.cards.deleteConfirmRoutines').replace('{n}', String(plan.routines.length))
-      : t('superStage.member.cards.deleteConfirm'),
-    cancelLabel: t('superStage.member.cards.cancel'),
-    destructive: true,
-  };
+export function memberEditRequest(edit: MemberEdit): ManageMembersDetail {
+  if (edit.kind === 'instructions') return { slug: edit.slug, section: 'instructions' };
+  if (edit.kind === 'own-routine') return { slug: edit.slug, section: 'routines', routine: edit.automation };
+  return { slug: edit.slug, section: 'routines', newRoutine: true };
 }
