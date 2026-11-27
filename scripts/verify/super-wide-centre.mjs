@@ -343,9 +343,14 @@ try {
     const preferred = Math.min(1120, Math.max(560, 0.56 * m.stage.w));
     const beside = a ? m.stage.w - 24 - (a.x + a.w + 24) : m.stage.w - 48;
     // Under ~1400 px of stage the agenda is its 1x1 counts, as before (its own rule, owner 2026-10-29).
-    check(`${name}: the agenda is on the stage${m.stage.w >= 1400 ? ' at its size (large, 344 px)' : ''}`, a && a.where === 'float' && (m.stage.w < 1400 || a.w >= 340), JSON.stringify(a));
+    // The agenda is no longer a card on the stage: the Super page's Today panel is a column beside the chat, so a
+    // build without the card has no agenda box to size or to dodge. The size rule is checked only where the card
+    // still draws; the centre rules below hold either way (the chat then owns the whole stage, edge to edge).
+    if (a) check(`${name}: the agenda is on the stage${m.stage.w >= 1400 ? ' at its size (large, 344 px)' : ''}`, a.where === 'float' && (m.stage.w < 1400 || a.w >= 340), JSON.stringify(a));
+    else console.log(`  · ${name}: no agenda card on the stage (the Today panel is its own column); the card-size rule does not apply`);
+    const edge = a ? 23 : 0;
     check(`${name}: the centre takes min(its preferred ${Math.round(preferred)}, the room beside the agenda ${beside}) px`, m.centre.w >= Math.min(preferred, beside) - 2, JSON.stringify(m.centre));
-    check(`${name}: nothing overlaps the centre, nothing off the stage`, !(a && hit(a, m.centre)) && m.centre.x >= 23 && m.centre.x + m.centre.w <= m.stage.w - 23, JSON.stringify({ a, c: m.centre }));
+    check(`${name}: nothing overlaps the centre, nothing off the stage`, !(a && hit(a, m.centre)) && m.centre.x >= edge && m.centre.x + m.centre.w <= m.stage.w - edge, JSON.stringify({ a, c: m.centre }));
     check(`${name}: a message line stays readable (<= 962 px, the chat's own measure)`, m.msgW > 0 && m.msgW <= 962, `${m.msgW}`);
     await page.screenshot({ path: join(OUT, `${TAG}-${w}.png`) });
   }

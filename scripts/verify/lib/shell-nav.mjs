@@ -55,7 +55,8 @@ export async function goPage(page, id, legacyLabel, timeout = 30000) {
     }
     await page.waitForTimeout(300);
   }
-  throw new Error(`goPage(${id}): no rail, sidebar or More entry showed within ${timeout}ms`);
+  const seen = await page.evaluate(() => ({ w: innerWidth, tabs: [...document.querySelectorAll('[data-testid^="ns-tab-"],[data-testid^="ns-rail-"]')].map((e) => e.getAttribute('data-testid') + (e.offsetParent ? '' : '(hidden)')), url: location.href })).catch(() => ({}));
+  throw new Error(`goPage(${id}): no rail, sidebar or More entry showed within ${timeout}ms; saw ${JSON.stringify(seen)}`);
 }
 
 /**
@@ -76,4 +77,31 @@ export async function openAgendaSections(page) {
     await closed.click().catch(() => {});
     await page.waitForTimeout(150);
   }
+}
+
+/**
+ * Opening the Super Agent no longer takes the owner's chats with it (new shell: every session has one
+ * home and there is no take-back), so the hand-over adopts nothing. A check that needs a live child
+ * under the Super adopts it the way the hand-over button did, through the same route with the same body:
+ * every open chat tab of the project, read from the roster the surface mirrors to disk.
+ *
+ *   adoptOpenChats({ base, vault, projectRoot })  ->  the pin ids adopted (empty when no chat is open)
+ */
+export async function adoptOpenChats({ base, vault, projectRoot }) {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  let roster;
+  try {
+    roster = JSON.parse(readFileSync(join(projectRoot, '_dream_context', 'state', '.agent-sessions.json'), 'utf-8'));
+  } catch { return []; }
+  const adopt = []; const titles = {};
+  for (const m of roster.sessions ?? []) {
+    if (m?.kind !== 'chat' || typeof m.sessionId !== 'string' || m.mode === 'assistant' || m.mode === 'super') continue;
+    if (/super agent/i.test(String(m.title ?? ''))) continue;
+    adopt.push(m.sessionId); titles[m.sessionId] = String(m.title ?? '').slice(0, 120);
+  }
+  if (!adopt.length) return [];
+  const res = await fetch(`${base}/api/super/enable`, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Dreamcontext-Vault': vault }, body: JSON.stringify({ adopt, titles }) });
+  if (!res.ok) throw new Error(`adoptOpenChats: /api/super/enable answered ${res.status}`);
+  return adopt;
 }

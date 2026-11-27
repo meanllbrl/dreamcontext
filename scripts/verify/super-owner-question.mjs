@@ -25,7 +25,7 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { openSuper } from './lib/shell-nav.mjs';
+import { adoptOpenChats, openSuper } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
 import { appendFileSync, chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -207,6 +207,8 @@ async function main() {
     await say(page, 'hello');
     await until(page, async () => frames().some((f) => f.role === 'child'), 30000);
     await page.waitForTimeout(1500);
+    // The new shell's Super door adopts no chat; hand the open one over the way the hand-over button did.
+    await adoptOpenChats({ base, vault: 'acme-app', projectRoot: PROJ });
     await openSuper(page);
     ok('the Super stage shows', await until(page, async () => (await page.locator('[data-testid="super-surface"]:visible').count()) > 0));
     ok('the super agent took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
