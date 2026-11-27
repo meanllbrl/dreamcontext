@@ -27,6 +27,7 @@
  *
  * Run: npm run build && npm run verify:super-ask-show. Output: tmp/super-ask-show/.
  */
+import { finishSkipped } from './lib/skip.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { handOver, openSuper, superEntryShows } from './lib/shell-nav.mjs';
 import { openSuper as openSuper2, superRows } from './lib/phone-shell.mjs';
@@ -656,6 +657,7 @@ try {
   spawnSync('pkill', ['-f', join(HOME, '.local', 'bin', 'claude')]);
 }
 writeFileSync(join(OUT, 'summary.json'), JSON.stringify(results, null, 2));
-if (skippedRest && !results.fails.length) console.log(`SKIPPED (partial): ${skippedRest}`);
+let skipExit = 0;
+if (skippedRest) skipExit = finishSkipped(`(partial) ${skippedRest}`, { errors: [], fails: results.fails.length });
 console.log(`\n${results.fails.length ? 'FAIL' : 'PASS'}: ${results.pass} passed, ${results.fails.length} failed${results.fails.length ? `\n  - ${results.fails.join('\n  - ')}` : ''}`);
-process.exit(results.fails.length ? 1 : 0);
+process.exit(results.fails.length || skipExit ? 1 : 0);

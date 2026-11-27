@@ -50,6 +50,7 @@
  * Collect, don't fail fast: every check prints ✓/✗ and the run continues. Exit 0 iff all pass.
  */
 
+import { finishSkipped } from './lib/skip.mjs';
 import { knownFirstRead403 } from './lib/measure.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { adoptOpenChats } from './lib/shell-nav.mjs';
@@ -1830,7 +1831,7 @@ try {
 } finally {
   if (server) server.kill();
 }
-if (STAGE_GONE && report.fails.length === 0) { console.log('\nSKIPPED: the floating stage (cards around a centre, orbit, drag/drop, Others, motion) was replaced by the two-pane Super with Today and card tabs; hand-over, delegate, open and note checks passed above.'); process.exit(0); }
+if (STAGE_GONE) process.exit(finishSkipped('the floating stage (cards around a centre, orbit, drag/drop, Others, motion) was replaced by the two-pane Super with Today and card tabs; hand-over, delegate, open and note checks passed above.', { errors: [], fails: report.fails.length }));
 console.log(`\n${report.fails.length === 0 ? '✅' : '❌'} ${report.pass} passed, ${report.fails.length} failed`);
 report.fails.forEach((f) => console.log('   ✗', f));
 console.log(`artifacts: ${OUT}`);

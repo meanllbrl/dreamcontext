@@ -29,6 +29,7 @@
  * FAILURE POLICY — collect, don't fail fast; exit 0 iff every check in every theme passed.
  */
 
+import { finishSkipped } from './lib/skip.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { goPage } from './lib/shell-nav.mjs';
 import { withNewMember } from './lib/automations.mjs';
@@ -497,8 +498,7 @@ try {
   // product (`?page=automations` is now the AI Team's member management). This check drives that removed screen,
   // so it is skipped, not red; Train Me on a member is checked with the AI Team scripts.
   if (process.env.TRAIN_ME_FORCE !== '1') {
-    console.log('\nSKIPPED: the Automations card grid with its Train button no longer exists in the product; Train Me now lives on the AI Team member, checked by ai-team*.mjs and agents-members.mjs.');
-    process.exit(0);
+    process.exit(finishSkipped('the Automations card grid with its Train button no longer exists in the product; Train Me now lives on the AI Team member, checked by ai-team*.mjs and agents-members.mjs.', { errors: [] }));
   }
   const { chromium } = await import('@playwright/test');
   console.log('· setting up scratch vault + two automations + scripted claude…');

@@ -288,7 +288,7 @@ async function main() {
   // The Automations channel (a feed of `.agent-msg` rows, an unread badge on a sidebar row, `.agent-thread-bar`)
   // was removed from the product: `?page=automations` now opens the AI Team's member management. Everything below
   // drives that removed screen, so the whole check is skipped; the AI Team conversation is checked by ai-team*.mjs.
-  throw new SkipRun('the Automations channel screen (.agent-msg feed with its sidebar unread badge) no longer exists in the product; its successor, the AI Team conversation, is checked by ai-team*.mjs and agents-members.mjs.');
+  throw new SkipRun('the Automations channel screen (.agent-msg feed with its sidebar unread badge) no longer exists in the product; its successor, the AI Team conversation, is checked by ai-team*.mjs and agents-members.mjs.', { errors: [] });
   // eslint-disable-next-line no-unreachable
   console.log('· fixture (isolated HOME, real manifests, real runner, stand-in claude)…');
   seed();

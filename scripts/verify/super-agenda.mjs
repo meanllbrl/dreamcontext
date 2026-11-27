@@ -461,7 +461,7 @@ async function main() {
   // a pill, "Others" and the centre's Agenda button. That card was removed: the Super page's Today panel is the
   // agenda, one size, its lines opening their detail inline. Its lines and filters are checked by
   // super-ajanda-filtre / -mesaj-bagi / -gorunum; what is left here has no screen to drive, so it is skipped.
-  throw new SkipRun('the agenda is no longer a card on the Super stage (card chrome, sizes, minimise pill, Others); the Today panel replaced it and super-ajanda-*.mjs check its lines.');
+  throw new SkipRun('the agenda is no longer a card on the Super stage (card chrome, sizes, minimise pill, Others); the Today panel replaced it and super-ajanda-*.mjs check its lines.', { errors: [] });
   // eslint-disable-next-line no-unreachable
   setupScratch();
   const port = await freePort();

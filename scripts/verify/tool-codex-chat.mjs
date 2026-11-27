@@ -178,7 +178,7 @@ function realCodexSignIn() {
 
 async function main() {
   if (!realCodexSignIn()) {
-    throw new SkipRun('no real Codex sign-in on this Mac (~/.codex/auth.json holds no tokens): the bridge needs the account plan type, so this check cannot run here. Sign in with `codex login` to run it.');
+    throw new SkipRun('no real Codex sign-in on this Mac (~/.codex/auth.json holds no tokens): the bridge needs the account plan type, so this check cannot run here. Sign in with `codex login` to run it.', { errors: [] });
   }
   const { chromium } = await import('@playwright/test');
   setupScratch();

@@ -18,6 +18,7 @@
  *
  * Run: npm run build && node scripts/verify/super-bilgi-akisi.mjs. Output: tmp/super-bilgi-akisi/.
  */
+import { finishSkipped } from './lib/skip.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -742,5 +743,6 @@ try {
 }
 writeFileSync(join(OUT, 'summary.json'), JSON.stringify(results, null, 2));
 console.log(`\n${results.fails.length ? 'FAIL' : 'PASS'}: ${results.pass} passed, ${results.fails.length} failed${results.fails.length ? `\n  - ${results.fails.join('\n  - ')}` : ''}`);
-if (skippedRest && !results.fails.length) console.log(`SKIPPED (partial): ${skippedRest}`);
-process.exit(results.fails.length ? 1 : 0);
+let skipExit = 0;
+if (skippedRest) skipExit = finishSkipped(`(partial) ${skippedRest}`, { errors: [], fails: results.fails.length });
+process.exit(results.fails.length || skipExit ? 1 : 0);

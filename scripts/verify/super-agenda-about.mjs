@@ -21,6 +21,7 @@
  *
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
+import { finishSkipped } from './lib/skip.mjs';
 import { knownFirstRead403 } from './lib/measure.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { openSuper } from './lib/shell-nav.mjs';
@@ -702,7 +703,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 800));
     if (!process.env.KEEP_SCRATCH) rmSync(SCRATCH, { recursive: true, force: true });
   }
-  if (skippedRest && failures === 0) { log(`\nSKIPPED (partial): ${skippedRest}`); process.exit(0); }
+  if (skippedRest) process.exit(finishSkipped(`(partial) ${skippedRest}`, { errors: [], fails: failures }));
   log(`\n${failures === 0 ? 'ALL PASS' : `${failures} FAILED`} — screenshots in ${OUT}`);
   process.exit(failures === 0 ? 0 : 1);
 }

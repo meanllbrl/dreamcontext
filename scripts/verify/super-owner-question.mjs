@@ -305,7 +305,7 @@ async function main() {
     await phoneCtx.close();
     const real = errors.filter((e) => !/favicon|ERR_CONNECTION|WebSocket|Failed to load resource/i.test(e));
     ok('no console errors', real.length === 0, real.join('\n'));
-    if (skipReason && !fails.length) throw new SkipRun(skipReason);
+    if (skipReason) throw new SkipRun(skipReason, { errors: real, fails: fails.length });
   } finally {
     await context.close();
     await browser.close();

@@ -481,7 +481,7 @@ async function main() {
       // A skip never hides a red: checks that failed before the planned stop keep the run red.
       check('no uncaught page errors up to the planned skip', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
       if (report.fail > 0) throw new Error(`${report.fail} check(s) failed before the planned skip`);
-      throw new SkipRun('the Automations channel screen (.agent-msg feed) no longer exists in the product; its successor, the AI Team conversation, is checked by ai-team*.mjs and member-*.mjs. Sections 0-1 (CLI and vault route) passed above.');
+      throw new SkipRun('the Automations channel screen (.agent-msg feed) no longer exists in the product; its successor, the AI Team conversation, is checked by ai-team*.mjs and member-*.mjs. Sections 0-1 (CLI and vault route) passed above.', { errors: pageErrors, fails: report.fail });
     }
     check('the channel opens', true);
 
