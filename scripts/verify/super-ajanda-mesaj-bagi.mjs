@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { markAnnouncementsSeen } from './lib/measure.mjs';
+import { knownFirstRead403, markAnnouncementsSeen } from './lib/measure.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-verify-super-ajanda-mesaj-bagi-${process.pid}`);
@@ -383,7 +383,10 @@ async function flow(pw, base) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
   await markAnnouncementsSeen(context, base).catch(() => {});
   const page = await context.newPage();
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[desk] ${m.text()}`); });
+  const known403 = knownFirstRead403();
+  page.on('console', (m) => { if (m.type() === 'error' && !known403.console(m.text())) errors.push(`[desk] ${m.text()}`); });
+  page.on('response', (r) => { if (!known403.response(r) && r.status() === 403) errors.push(`[403] ${r.request().method()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`); });
+
   page.on('pageerror', (e) => errors.push(`[desk] ${e}`));
   await openChat(page, base);
   ok('a chat opens', await until(page, async () => (await page.locator('.chat-cmp-input:visible').count()) > 0));

@@ -25,6 +25,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SkipRun, runMain } from './lib/skip.mjs';
+import { knownFirstRead403 } from './lib/measure.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(tmpdir(), 'dreamcontext-verify-tool-codex');
@@ -139,7 +140,10 @@ async function openPage(browser, base, { width = 1440, height = 960, theme = 'da
   const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme });
   const errors = [];
   page.on('pageerror', (e) => errors.push(`[pageerror] ${String(e).slice(0, 200)}`));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[console] ${m.text().slice(0, 200)}`); });
+  const known403 = knownFirstRead403();
+  page.on('console', (m) => { if (m.type() === 'error' && !known403.console(m.text())) errors.push(`[console] ${m.text().slice(0, 200)}`); });
+  page.on('response', (r) => { if (!known403.response(r) && r.status() === 403) errors.push(`[403] ${r.request().method()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`); });
+
   page.on('requestfailed', (r) => { if (!/favicon/.test(r.url())) errors.push(`[requestfailed] ${r.url()} ${r.failure()?.errorText ?? ''}`); });
   await page.goto(`${base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(3500);

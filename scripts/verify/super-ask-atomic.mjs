@@ -31,7 +31,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { goPage, openSuper } from './lib/shell-nav.mjs';
+import { goPage, handOver, openSuper } from './lib/shell-nav.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(tmpdir(), `dc-verify-super-ask-atomic-${process.pid}`);
@@ -105,6 +105,8 @@ const bashCall = (...args) => {
 };
 async function superTurn(blocks) {
   const text = blocks[0] ?? '';
+  // The server's debt ledger nudges a Super that did not answer his message: close each debt the way the product asks.
+  if (text.startsWith('[super owed]')) return [...text.matchAll(/ref=([0-9a-z]{6})/g)].map((m) => '<' + '!-- re:' + m[1] + ' -->\\nok').join('\\n');
   if (text.startsWith('[super handover]')) { report({ kind: 'handover', children: Object.keys(cli('super', 'state').json?.children ?? {}) }); return 'arranged'; }
   if (text.startsWith('[super event')) {
     report({ kind: 'events', text });
@@ -305,7 +307,7 @@ async function main() {
     await page.waitForTimeout(1500);
 
     console.log('\n── hand over');
-    await openSuper(page);
+    await handOver(page, { base, vault: 'acme-app', projectRoot: PROJ });
     ok('the Super stage shows', await until(page, async () => (await page.locator('[data-testid="super-surface"]:visible').count()) > 0));
     ok('the super agent took the hand-over', await until(page, async () => reports().some((r) => r.kind === 'handover'), 60000));
     const child = reports().find((r) => r.kind === 'handover')?.children?.[0];
@@ -350,9 +352,9 @@ async function main() {
     // "Unclear — ask again" on it.
     const more = legacyCard.locator('.chat-surveycard-more-btn');
     ok('…it offers "Unclear — ask again" (in its more menu)', (await more.count()) === 1);
-    await more.click().catch(() => {});
-    await legacyCard.locator('[role="menuitem"]').first().click().catch(() => {});
-    ok('Unclear sends ONE `[super answer] … unclear` message to the super', await until(page, async () => reports().some((r) => r.kind === 'answer' && /^\[super answer\] item=\S+ unclear/.test(r.text)), 20000), JSON.stringify(reports().filter((r) => r.role === 'super').slice(-3)));
+    await more.click().catch((e) => console.log(`      (more: ${String(e).slice(0, 200)})`));
+    await legacyCard.locator('[role="menuitem"]').first().click().catch((e) => console.log(`      (menuitem: ${String(e).slice(0, 300)})`));
+    ok('Unclear sends ONE `[super answer] … unclear` message to the super', await until(page, async () => reports().some((r) => r.kind === 'answer' && /^\[super answer\] item=\S+ unclear/.test(r.text)), 20000), JSON.stringify(reports().filter((r) => r.role === 'super' && r.kind === 'seen').slice(-6).map((r) => r.text)));
     ok('…the card goes, the transcript shows its receipt', await until(page, async () => (await legacyCard.count()) === 0 && (await centre.locator('[data-testid="super-answer-receipt"]').filter({ hasText: /ask again/ }).count()) === 1, 15000));
 
     console.log('\n── super ask --json: AskUserQuestion\'s shape, the same card');
@@ -379,15 +381,15 @@ async function main() {
 
     console.log('\n── while it is open the awaited job finishes (held, not dropped)');
     const tJson = reports().find((r) => r.kind === 'askedJson')?.t ?? 0;
-    ok('the finished job is held', await until(page, async () => ((await superState()).held ?? []).some((h) => h.kind === 'done' && h.child === child && h.at >= tJson - 2000), 60000), JSON.stringify((await superState()).held));
-    ok('…and no event turn went out meanwhile', !reports().some((r) => r.kind === 'events' && r.t > (reports().find((x) => x.kind === 'askedJson')?.t ?? 0)));
+    // Product rule D1 (2026-11-06): only a child's QUESTION waits behind an open owner question; a finished job reaches the Super at once.
+    ok('the finished job reaches the Super at once (not held: only questions are)', await until(page, async () => reports().some((r) => r.kind === 'events' && r.t >= tJson - 2000 && new RegExp(`child=${child} event=done`).test(r.text ?? '')), 60000), JSON.stringify((await superState()).held));
 
     console.log('\n── the owner answers: picks, a note, a multi-pick');
     await answerCard(page, surveyCard, [{ labels: ['Wait'], note: 'after the demo' }, { labels: ['Me', 'Claude'] }]).catch((e) => console.log(`      (answer: ${String(e).slice(0, 160)})`));
     await page.screenshot({ path: join(OUT, '07-super-json-answered-1440.png') });
     ok('ONE `[super answer]` message in AskUserQuestion\'s answer words, the note after its pick', await until(page, async () => reports().some((r) => r.kind === 'answer' && r.text.includes('"Ship the login fix now?"="Wait" notes: "after the demo"') && r.text.includes('"Who tells the team?"="Me, Claude"')), 20000), JSON.stringify(reports().filter((r) => r.kind === 'answer').slice(-1)));
     const ans = reports().filter((r) => r.kind === 'answer').slice(-1)[0];
-    ok('…what came in meanwhile rides in the SAME message (<super-while-you-asked>: the finished job, its last reply, one at a time)', !!ans && ans.blocks.some((b) => b.startsWith('<super-while-you-asked') && new RegExp(`child=${child} event=done`).test(b) && /weekly report is ready/.test(b) && /ONE AT A TIME/.test(b)), JSON.stringify(ans?.blocks?.slice(1)));
+    ok('…the answer is ONE message, with nothing riding in it', !!ans && reports().filter((r) => r.kind === 'answer' && r.text.includes('"Who tells the team?"')).length === 1, JSON.stringify(ans?.blocks?.slice(1)));
     ok('…once: one answer frame for it', reports().filter((r) => r.kind === 'answer' && /"Wait"/.test(r.text)).length === 1);
     ok('…the card goes; the receipt stands where the answer is ("You chose: Wait, Me, Claude"); no bubble', await until(page, async () => (await card.count()) === 0
       && (await centre.locator('[data-testid="super-answer-receipt"]').filter({ hasText: 'You chose: Wait, Me, Claude' }).count()) === 1
