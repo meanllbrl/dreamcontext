@@ -276,9 +276,13 @@ button.chat-msg-about--reply:focus-visible { outline: 2px solid var(--color-acce
 .chat-reply-line {
   position: absolute;
   left: 0;
-  width: 2px;
+  width: 1px;
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  /* Owner 2026-11-27 (look B): a hairline over the whole answer that only fades a little toward
+     its end, so the last lines still show which answer this is. */
+  background: linear-gradient(to bottom,
+    color-mix(in srgb, var(--color-accent) 45%, var(--color-border)) 0,
+    color-mix(in srgb, var(--color-accent) 18%, var(--color-border)) 100%);
 }
 /* The message a strip just scrolled to. */
 /* ── Reference chips (owner 2026-10-24: several references in one message) ───────────
