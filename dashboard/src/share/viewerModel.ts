@@ -20,8 +20,10 @@
 export const POLL_MS = 3_000;
 export const GONE_AFTER_MS = 5_000;
 export const GONE_POLL_MS = 15_000;
-/** A poll that has not answered by then is aborted and counts as a miss (D17). */
+/** A poll whose answer has not started by then is aborted; a copy-backed page counts it as a miss (D17). */
 export const POLL_TIMEOUT_MS = 5_000;
+/** The edge's health asked before a live page moves to the copy. */
+export const EDGE_HEALTH_TIMEOUT_MS = 3_000;
 
 export type ViewerPhase = 'loading' | 'open' | 'closed' | 'gone';
 
@@ -50,8 +52,18 @@ const revOf = (body: unknown): string | null => {
   return typeof r === 'string' && r ? r : null;
 };
 
+/**
+ * How a page reads its misses (review r1):
+ *  - `timeoutIsMiss`: only a copy-backed live page counts a timed-out poll as a miss (it has
+ *    somewhere to go, and checks the edge before it goes); every other link keeps today's rule,
+ *    where the guest's own network stalling is nothing.
+ *  - `neverGone`: the copy page itself never turns gone (there is no Mac to wait for: a failed
+ *    read keeps its frame and the alive poll tries again). Only 401/410 close it.
+ */
+export interface PollOpts { timeoutIsMiss?: boolean; neverGone?: boolean }
+
 /** The next state after a poll answer at `now`. Only a closed viewer never reopens. */
-export function onPoll(prev: ViewerState, answer: PollAnswer, now: number): PollStep {
+export function onPoll(prev: ViewerState, answer: PollAnswer, now: number, opts: PollOpts = {}): PollStep {
   if (prev.phase === 'closed') return { state: prev, refetch: false };
   if (answer.status === 410 || answer.status === 401) return { state: { ...prev, phase: 'closed', missSince: null }, refetch: false };
   const rev = answer.status === 200 ? revOf(answer.body) : null;
@@ -60,7 +72,7 @@ export function onPoll(prev: ViewerState, answer: PollAnswer, now: number): Poll
     if (prev.phase === 'gone') return { state: { phase: 'loading', rev: null, missSince: null }, refetch: true };
     return { state: { phase: prev.phase === 'loading' ? 'loading' : 'open', rev: prev.rev, missSince: null }, refetch: rev !== prev.rev };
   }
-  if ((answer.status === 0 && !answer.timedOut) || prev.phase === 'gone') return { state: prev, refetch: false };
+  if ((answer.status === 0 && !(answer.timedOut && opts.timeoutIsMiss)) || prev.phase === 'gone' || opts.neverGone) return { state: prev, refetch: false };
   if (prev.missSince === null) return { state: { ...prev, missSince: now }, refetch: false };
   if (now - prev.missSince >= GONE_AFTER_MS) return { state: { ...prev, phase: 'gone' }, refetch: false };
   return { state: prev, refetch: false };
@@ -79,6 +91,15 @@ export function fallbackOf(body: unknown): string | null {
 /** Where a gone page moves (D17): the copy's door when the link has one; null keeps today's gone. */
 export function moveTarget(state: ViewerState, fallback: string | null): string | null {
   return state.phase === 'gone' && fallback ? fallback : null;
+}
+
+/**
+ * The check before a gone live page moves (D17, review r1): it moves only when the edge answered
+ * its health AND the Mac's own rev, asked again at the same moment, still did not answer. An edge
+ * that does not answer means the guest's own network: the page stays on its last frame.
+ */
+export function shouldMove(edgeAnswered: boolean, live: PollAnswer): boolean {
+  return edgeAnswered && live.status !== 200;
 }
 
 /** The board arrived (its rev is now the shown one). A closed or gone viewer ignores it. */

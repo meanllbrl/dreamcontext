@@ -158,6 +158,18 @@ export interface PublicShareCopy { on: boolean; state: CopyState; savedAt?: numb
 
 /** The viewer's CSP (src/server/shares/board-kind.ts serves the live viewer with it too). */
 export const VIEWER_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'";
+/** The Worker's origin on a workers.dev subdomain, the one extra address a live viewer may ask. */
+export const EDGE_ORIGIN_RE = /^https:\/\/dreamcontext-share\.[a-z0-9-]{1,63}\.workers\.dev$/;
+/**
+ * The live viewer's CSP on a copy-backed share: {@link VIEWER_CSP} plus the Worker's origin in
+ * `connect-src`, so the page can ask `/__edge/health` before it moves to the copy (D17: a guest
+ * whose own network stalled is never sent to an address it cannot reach). Anything else: as is.
+ */
+export function liveViewerCsp(fallback: string | null): string {
+  let origin: string | null = null;
+  try { origin = fallback ? new URL(fallback).origin : null; } catch { origin = null; }
+  return origin && EDGE_ORIGIN_RE.test(origin) ? VIEWER_CSP.replace("connect-src 'self'", `connect-src 'self' ${origin}`) : VIEWER_CSP;
+}
 /** The door pages' CSP (src/server/shares/door.ts). */
 export const DOOR_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'";
 /** The Worker's `run_worker_first` patterns: every door, copy and HTML path runs the Worker. */

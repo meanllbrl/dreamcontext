@@ -331,6 +331,63 @@ describe('boot reconcile and ownership (D5)', () => {
     expect(rec.probeNonce).toBe('m'.repeat(32));
     expect(usageToday(home, now).writes).toBe(before + 1);
   });
+
+  it('an origin change while a record put is in flight is written next, never lost', async () => {
+    const w = world();
+    await w.edge.open(input());
+    const recPath = `/values/${encodeURIComponent(recordKey(tokenHash(TOKEN)))}`;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    let held = false;
+    w.edge.configure({
+      credentials: () => w.creds,
+      api: (t) => new CfApi(t, {
+        base: 'https://api.cloudflare.com/client/v4',
+        fetchImpl: (async (u: string, init: RequestInit) => {
+          if (!held && init.method === 'PUT' && u.includes(recPath)) { held = true; await gate; }
+          return w.cf.fetch(u, init);
+        }) as typeof fetch,
+      }),
+    });
+    const first = w.edge.setOrigin('sh1', 'https://origin-a.trycloudflare.com', 'a'.repeat(32));
+    await waitFor(() => held);
+    await w.edge.setOrigin('sh1', 'https://origin-b.trycloudflare.com', 'b'.repeat(32));
+    release();
+    await first;
+    expect(JSON.parse(w.text(recordKey(tokenHash(TOKEN))) as string).origin).toBe('https://origin-a.trycloudflare.com');
+    now += 5_000;
+    await w.edge.tick();
+    const rec = JSON.parse(w.text(recordKey(tokenHash(TOKEN))) as string);
+    expect(rec.origin).toBe('https://origin-b.trycloudflare.com');
+    expect(rec.probeNonce).toBe('b'.repeat(32));
+  });
+
+  it('an outage counts no writes, its retries back off, and the copy catches up after it', async () => {
+    const w = world();
+    await w.edge.open(input());
+    const cid = JSON.parse(w.text(recordKey(tokenHash(TOKEN))) as string).cid;
+    const afterOpen = usageToday(home, now).writes;
+    w.cf.state.down = 'network';
+    await w.edge.setOrigin('sh1', 'https://origin-c.trycloudflare.com', 'c'.repeat(32));
+    await mutateWhiteboard(ctx, slug, (b) => { b.elements.push(el('during-outage', {})); });
+    w.cf.state.calls.length = 0;
+    for (let t = now, end = now + 30 * 60_000; t <= end; t += 5_000) { now = t; await w.edge.tick(); }
+    // 360 ticks in 30 minutes; the doubling backoff (5 s up to 5 min) keeps the tries to a handful.
+    expect(w.cf.state.calls.length).toBeLessThan(20);
+    expect(usageToday(home, now).writes).toBe(afterOpen);
+    expect(w.edge.status('sh1')).toMatchObject({ state: 'error', error: 'cloudflare_unreachable' });
+    w.cf.state.down = undefined;
+    for (let t = now, end = now + 6 * 60_000; t <= end; t += 5_000) { now = t; await w.edge.tick(); }
+    expect(JSON.parse(w.text(recordKey(tokenHash(TOKEN))) as string).origin).toBe('https://origin-c.trycloudflare.com');
+    expect(JSON.parse(w.text(copyKey(cid)) as string).elements.some((e: { id: string }) => e.id === 'during-outage')).toBe(true);
+    expect(w.edge.status('sh1')).toMatchObject({ state: 'ok' });
+  });
+
+  it('a failed first publish hands its writes back', async () => {
+    const w = world({ down: 503 });
+    await w.edge.open(input());
+    expect(usageToday(home, now).writes).toBe(0);
+  });
 });
 
 // ─── the registry with a fake keeper ────────────────────────────────────────

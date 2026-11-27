@@ -36,7 +36,7 @@ import { commentsRev, listComments } from '../../lib/whiteboards/comments.js';
 import { guestCommentView, guestViewContext } from '../../lib/whiteboards/guest-comments.js';
 import { handleGuestBoardPut, handleGuestCommentAction, handleGuestCommentAdd, handleGuestName } from './guest-writes.js';
 import { sessionOf } from './door.js';
-import { VIEWER_CSP } from '../../lib/shares/edge/contract.js';
+import { liveViewerCsp, VIEWER_CSP } from '../../lib/shares/edge/contract.js';
 import { accessAllows, closeShare, closeSharesFor, copyFallbackLink, registerShareKind, shareDeps, ShareError, type Share } from './registry.js';
 
 export { VIEWER_CSP };
@@ -202,7 +202,7 @@ export async function serveBoardGuest(share: Share, req: IncomingMessage, res: S
     const dir = shareViewerDir();
     let html: Buffer;
     try { if (!dir) throw new Error('no viewer'); html = readFileSync(join(dir, 'share.html')); } catch { sendJson(res, 503, { error: 'viewer_missing' }, head); return; }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(html.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': VIEWER_CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(html.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': liveViewerCsp(copyFallbackLink(share)), 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
     res.end(head ? undefined : html);
     return;
   }

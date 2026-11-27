@@ -4,21 +4,36 @@
 // its id and token from its own address and goes live only while it holds the token.
 import { describe, it, expect } from 'vitest';
 import {
-  copyChip, copyIdOf, copyNote, fallbackOf, GONE_AFTER_MS, moveTarget, onAlive, onPoll, POLL_MS, POLL_TIMEOUT_MS, tokenOfHash, type ViewerState,
+  copyChip, copyIdOf, copyNote, fallbackOf, GONE_AFTER_MS, moveTarget, onAlive, onPoll, POLL_MS, POLL_TIMEOUT_MS, shouldMove, tokenOfHash, type ViewerState,
 } from '../../dashboard/src/share/viewerModel.js';
+import { EDGE_ORIGIN_RE, liveViewerCsp, VIEWER_CSP } from '../../src/lib/shares/edge/contract.js';
 
 const OPEN: ViewerState = { phase: 'open', rev: 'r1', missSince: null };
-const FALLBACK = 'https://dreamcontext-share.mehmet.workers.dev/k/abcdefghijklmnopqrstuvwxyz012345';
+const FALLBACK = 'https://dreamcontext-share.ornek-hesap.workers.dev/k/abcdefghijklmnopqrstuvwxyz012345';
 const CID = '0123456789abcdef0123456789abcdef';
+const COPY_BACKED = { timeoutIsMiss: true };
 
-describe('a sleeping Mac is a miss (D17)', () => {
+describe('a sleeping Mac is a miss on a copy-backed page (D17)', () => {
   it('two timed-out polls 5 s apart read as gone; the guest\'s own network error never counts', () => {
-    const t1 = onPoll(OPEN, { status: 0, body: null, timedOut: true }, 1_000).state;
+    const t1 = onPoll(OPEN, { status: 0, body: null, timedOut: true }, 1_000, COPY_BACKED).state;
     expect(t1).toMatchObject({ phase: 'open', missSince: 1_000 });
-    const t2 = onPoll(t1, { status: 0, body: null, timedOut: true }, 1_000 + GONE_AFTER_MS).state;
+    const t2 = onPoll(t1, { status: 0, body: null, timedOut: true }, 1_000 + GONE_AFTER_MS, COPY_BACKED).state;
     expect(t2.phase).toBe('gone');
-    const net = onPoll(OPEN, { status: 0, body: null }, 1_000).state;
+    const net = onPoll(OPEN, { status: 0, body: null }, 1_000, COPY_BACKED).state;
     expect(net).toEqual(OPEN);
+  });
+
+  it('a link without a copy keeps today\'s rule: a timeout is the guest\'s network, nothing', () => {
+    let s = OPEN;
+    for (let at = 0; at < 60_000; at += POLL_MS + POLL_TIMEOUT_MS) s = onPoll(s, { status: 0, body: null, timedOut: true }, at).state;
+    expect(s).toEqual(OPEN);
+  });
+
+  it('the copy page itself never turns gone: a failed read keeps its frame; only 401/410 close it', () => {
+    let s = OPEN;
+    for (let at = 0; at < 60_000; at += 5_000) s = onPoll(s, { status: 503, body: null }, at, { neverGone: true }).state;
+    expect(s.phase).toBe('open');
+    expect(onPoll(s, { status: 401, body: null }, 61_000, { neverGone: true }).state.phase).toBe('closed');
   });
 
   it('the bound: the listener gone at t=0 is gone within 20 s (3 s poll, 5 s abort)', () => {
@@ -26,10 +41,26 @@ describe('a sleeping Mac is a miss (D17)', () => {
     let at = 0;
     while (s.phase !== 'gone' && at < 60_000) {
       at += POLL_MS + POLL_TIMEOUT_MS;
-      s = onPoll(s, { status: 0, body: null, timedOut: true }, at).state;
+      s = onPoll(s, { status: 0, body: null, timedOut: true }, at, COPY_BACKED).state;
     }
     expect(s.phase).toBe('gone');
     expect(at).toBeLessThanOrEqual(20_000);
+  });
+
+  it('moves only when the edge answers and the Mac still does not (a stalled guest network stays)', () => {
+    expect(shouldMove(true, { status: 0, body: null, timedOut: true })).toBe(true);
+    expect(shouldMove(true, { status: 530, body: null })).toBe(true);
+    expect(shouldMove(false, { status: 0, body: null, timedOut: true })).toBe(false);
+    expect(shouldMove(true, { status: 200, body: { rev: 'r2' } })).toBe(false);
+  });
+
+  it('the live viewer may ask only the edge\'s own origin, and only on a copy-backed share', () => {
+    const csp = liveViewerCsp(FALLBACK);
+    expect(csp).toContain("connect-src 'self' https://dreamcontext-share.ornek-hesap.workers.dev;");
+    expect(liveViewerCsp(null)).toBe(VIEWER_CSP);
+    expect(liveViewerCsp('https://evil.example/k/abc')).toBe(VIEWER_CSP);
+    expect(liveViewerCsp('not a url')).toBe(VIEWER_CSP);
+    expect(EDGE_ORIGIN_RE.test('https://dreamcontext-share.a.workers.dev.evil.example')).toBe(false);
   });
 });
 

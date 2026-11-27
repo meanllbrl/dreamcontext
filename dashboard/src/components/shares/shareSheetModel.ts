@@ -125,8 +125,13 @@ export const EDGE_TOKEN_PAGE = `https://dash.cloudflare.com/profile/api-tokens?p
   { key: 'account_settings', type: 'read' },
 ]))}&name=dreamcontext-share`;
 
-/** The i18n key of a connect refusal (C1-WIRE); an unknown code reads as Cloudflare unreachable. */
-export function edgeErrorKey(code: string | undefined): string {
+/**
+ * The i18n key of a connect or disconnect refusal (C1-WIRE). Only a real `cloudflare_unreachable`
+ * or no code at all (the request never got an answer) reads as unreachable; any other code (the
+ * server's `owner_page_only`, a body too large) has no line of its own: null, and the sheet shows
+ * the request's own message instead (`ownerPost`'s reopen line, review r1).
+ */
+export function edgeErrorKey(code: string | undefined): string | null {
   switch (code) {
     case 'token_format': return 'liveShare.edge.err.format';
     case 'token_scope': return 'liveShare.edge.err.scope';
@@ -134,7 +139,8 @@ export function edgeErrorKey(code: string | undefined): string {
     case 'foreign_worker': return 'liveShare.edge.err.foreign';
     case 'not_protected': return 'liveShare.edge.err.protect';
     case 'open_copies': return 'liveShare.edge.err.openCopies';
-    default: return 'liveShare.edge.err.unreachable';
+    case 'cloudflare_unreachable': case '': case undefined: return 'liveShare.edge.err.unreachable';
+    default: return null;
   }
 }
 

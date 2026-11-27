@@ -5,8 +5,8 @@
  *
  * The token goes into the Authorization header and nowhere else: no error message, no log line
  * and no thrown value carries it or a response body (a body could echo a request). The API base is
- * Cloudflare's; tests and the verify script point it at a fake on loopback with
- * DREAMCONTEXT_CF_API_BASE, and only a loopback http base is ever taken from there.
+ * always Cloudflare's: no env var or setting can point the shipped server elsewhere (the stored
+ * token would follow it). Tests and the verify script pass their fake as `fetchImpl` in code.
  */
 import { createHash } from 'node:crypto';
 import type { EdgeError, KeyMeta } from './contract.js';
@@ -14,13 +14,6 @@ import type { EdgeError, KeyMeta } from './contract.js';
 export const CF_API_BASE = 'https://api.cloudflare.com/client/v4';
 const CALL_TIMEOUT_MS = 20_000;
 const BULK_DELETE_MAX = 10_000;
-
-/** The API base: Cloudflare's, or a loopback fake from the env (tests, verify). */
-export function cfApiBase(env: NodeJS.ProcessEnv = process.env): string {
-  const v = env.DREAMCONTEXT_CF_API_BASE;
-  if (v && /^http:\/\/127\.0\.0\.1:\d{2,5}(\/[A-Za-z0-9/_-]*)?$/.test(v)) return v.replace(/\/$/, '');
-  return CF_API_BASE;
-}
 
 export class CfError extends Error {
   constructor(readonly code: EdgeError | 'cf_error' | 'not_found', readonly status: number, readonly cfCodes: number[] = []) {
@@ -44,7 +37,7 @@ export class CfApi {
   private readonly base: string;
   private readonly fetchImpl: Fetch;
   constructor(private readonly token: string, opts: { base?: string; fetchImpl?: Fetch } = {}) {
-    this.base = opts.base ?? cfApiBase();
+    this.base = opts.base ?? CF_API_BASE;
     this.fetchImpl = opts.fetchImpl ?? fetch;
   }
 

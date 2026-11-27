@@ -155,6 +155,10 @@ describe('share sheet model: the Cloudflare copy', () => {
     expect(edgeErrorKey('open_copies')).toBe('liveShare.edge.err.openCopies');
     expect(edgeErrorKey('cloudflare_unreachable')).toBe('liveShare.edge.err.unreachable');
     expect(edgeErrorKey(undefined)).toBe('liveShare.edge.err.unreachable');
+    expect(edgeErrorKey('')).toBe('liveShare.edge.err.unreachable');
+    // A refusal with no line of its own (a stale owner key) shows the request's message, never "unreachable".
+    expect(edgeErrorKey('owner_page_only')).toBeNull();
+    expect(edgeErrorKey('body_too_large')).toBeNull();
   });
 
   it('the address shows without its scheme; the token page names the three permissions', () => {

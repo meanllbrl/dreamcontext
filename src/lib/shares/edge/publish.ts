@@ -32,7 +32,7 @@ import {
 } from './contract.js';
 import { edgeAddress, installId, readCredentials, type EdgeCredentials } from './credentials.js';
 import { edgeErrorOf, ensureWorkerCurrent, pidAlive } from './deploy.js';
-import { inBudgetMode, takeWrites, usageToday, type WriteKind } from './usage.js';
+import { giveBackWrites, inBudgetMode, takeWrites, usageToday, type WriteKind } from './usage.js';
 
 export const REV_TICK_MS = 5_000;
 export const DEBOUNCE_MS = 10_000;
@@ -42,7 +42,13 @@ export const MAX_DIRTY_MS = 60_000;
 export const REFRESH_EVERY_MS = 24 * 3600_000;
 export const REVOKE_BACKOFF_START_MS = 5_000;
 export const REVOKE_BACKOFF_MAX_MS = 60_000;
+/** A failed push waits before the tick tries it again (doubling up to 5 min); a new origin resets it. */
+export const PUSH_BACKOFF_START_MS = 5_000;
+export const PUSH_BACKOFF_MAX_MS = 5 * 60_000;
 export const SHUTDOWN_DELETE_MS = 1_000;
+
+/** Writes counted by {@link takeWrites} for one call; those that never landed are handed back. */
+interface Taken { ok: boolean; budget: boolean; day: string; n: number }
 
 /** Where a copy's board lives (board-kind.ts resolves it). */
 export interface CopySource { root: string; slug: string }
@@ -130,8 +136,13 @@ interface Copy {
   dirtySince: number | null;
   lastPushAt: number;
   refreshedAt: number;
-  /** The record must be written again (an origin change whose put failed). */
+  /** The record must be written again (an origin change not yet written). */
   recordDirty: boolean;
+  /** Bumped by every origin change: a put clears `recordDirty` only when it wrote the newest. */
+  recordGen: number;
+  /** A failed push is not tried by the tick before this time. */
+  retryAt: number;
+  backoff: number;
   indexJson: string;
   /** Picture sha256 -> when it was last put. */
   images: Map<string, number>;
@@ -288,9 +299,17 @@ export class EdgeCopies {
     return { rev, savedAt: now, index: b.index, images: b.images, body: JSON.stringify(b.copy) };
   }
 
-  private take(n: number, kind: WriteKind): { ok: boolean; budget: boolean } {
+  /** Counts `n` writes before a call; {@link settle} hands back those that did not land. */
+  private take(n: number, kind: WriteKind): Taken {
     const r = takeWrites(n, kind, this.deps.home, this.deps.now());
-    return { ok: r.ok, budget: inBudgetMode(r.usage) };
+    return { ok: r.ok, budget: inBudgetMode(r.usage), day: r.usage.day, n };
+  }
+
+  /** The count keeps only what Cloudflare accepted: the writes of a failed call go back. */
+  private settle(t: Taken | null, landed: number): void {
+    if (!t || !t.ok || landed >= t.n) return;
+    try { giveBackWrites(t.n - landed, t.day, this.deps.home, this.deps.now()); }
+    catch (e) { this.deps.log(`[edge] usage give back: ${(e as Error).message}`); }
   }
 
   /** D7: the first copy. On a failure nothing is left that a link could reach. */
@@ -304,23 +323,31 @@ export class EdgeCopies {
     this.opening.set(input.shareId, slot);
     const api = this.deps.api(creds.token);
     let wroteBody = false;
+    let taken: Taken | null = null;
+    let landed = 0;
     try {
       if (!this.worker) this.worker = this.deps.ensureWorker(creds).catch((e) => { this.worker = null; throw e; });
       await this.worker;
       const snap = this.snapshot(input.source);
       const now = this.deps.now();
       const imgs = [...snap.images.entries()];
-      if (!this.take(3 + imgs.length, 'scene').ok) return this.failOpen(input.shareId, 'budget', false, creds);
+      const t = this.take(3 + imgs.length, 'scene');
+      if (!t.ok) return this.failOpen(input.shareId, 'budget', false, creds);
+      taken = t;
       for (const [sha, img] of imgs) {
         await api.kvPut(creds.accountId, creds.namespaceId, imageKey(sha), img.bytes, { ttlS: IMAGE_TTL_S, metadata: this.meta({ mime: img.mime }) });
+        landed++;
       }
       const indexJson = JSON.stringify(snap.index);
       wroteBody = true;
       await api.kvPut(creds.accountId, creds.namespaceId, filesKey(cid), indexJson, { ttlS: RECORD_TTL_S, metadata: this.meta({ savedAt: snap.savedAt }) });
+      landed++;
       await api.kvPut(creds.accountId, creds.namespaceId, copyKey(cid), snap.body, { ttlS: RECORD_TTL_S, metadata: this.meta({ savedAt: snap.savedAt }) });
+      landed++;
       const pw = input.password !== null ? passwordVerifier(input.password) : undefined;
       if (slot.cancelled) return this.failOpen(input.shareId, 'not_connected', true, creds);
       await this.putRecord(api, creds, { th, cid, origin: input.origin, nonce: input.nonce, name: input.name, pw });
+      landed++;
       if (slot.cancelled) return this.failOpen(input.shareId, 'not_connected', true, creds);
       this.opening.delete(input.shareId);
       this.copies.set(input.shareId, {
@@ -328,13 +355,16 @@ export class EdgeCopies {
         origin: input.origin, nonce: input.nonce, ...(pw ? { pw } : {}), onGone: input.onGone,
         state: 'ok', savedAt: snap.savedAt, busy: false,
         pushedRev: snap.rev, seenRev: snap.rev, changedAt: now, dirtySince: null, lastPushAt: now, refreshedAt: now,
-        recordDirty: false, indexJson, images: new Map(imgs.map(([sha]) => [sha, now])), gone: false,
+        recordDirty: false, recordGen: 0, retryAt: 0, backoff: PUSH_BACKOFF_START_MS,
+        indexJson, images: new Map(imgs.map(([sha]) => [sha, now])), gone: false,
       });
       this.ensureTimer();
       return { ok: true };
     } catch (e) {
       if (e instanceof WhiteboardNotFoundError) return this.failOpen(input.shareId, 'cloudflare_unreachable', wroteBody, creds);
       return this.failOpen(input.shareId, this.noteError(e), wroteBody, creds);
+    } finally {
+      this.settle(taken, landed);
     }
   }
 
@@ -364,8 +394,10 @@ export class EdgeCopies {
   async tick(): Promise<void> {
     const now = this.deps.now();
     const work: Promise<void>[] = [];
+    // Cloudflare's daily limit is spent: every push would be refused until 00:00 UTC.
+    const exhausted = this.exhausted();
     for (const c of [...this.copies.values()]) {
-      if (c.busy || c.gone) continue;
+      if (c.busy || c.gone || exhausted || now < c.retryAt) continue;
       let rev: string;
       try { rev = whiteboardRev(c.source.root, c.source.slug); }
       catch (e) {
@@ -389,17 +421,29 @@ export class EdgeCopies {
     if (!creds) return;
     c.busy = true;
     const api = this.deps.api(creds.token);
+    const now = this.deps.now();
+    let recordT: Taken | null = null;
+    let recordLanded = 0;
+    let sceneT: Taken | null = null;
+    let sceneLanded = 0;
+    // Any push that does not end well waits its backoff before the tick tries it again.
+    let failed = true;
     try {
       if (what.record) {
-        if (!this.take(1, 'record').ok) { c.state = 'budget'; return; }
+        const t = this.take(1, 'record');
+        if (!t.ok) { c.state = 'budget'; return; }
+        recordT = t;
+        // The record written is the one current NOW; an origin change during the put bumps
+        // `recordGen`, so this put does not mark the newer origin as written (lost update).
+        const gen = c.recordGen;
         await this.putRecord(api, creds, { th: c.th, cid: c.cid, origin: c.origin, nonce: c.nonce, name: c.name, pw: c.pw });
+        recordLanded = 1;
         if (!this.copies.has(c.shareId)) return;
-        c.recordDirty = false;
+        if (c.recordGen === gen) c.recordDirty = false;
       }
-      if (!what.scene) return;
+      if (!what.scene) { failed = false; return; }
       c.state = 'pushing';
       const snap = this.snapshot(c.source);
-      const now = this.deps.now();
       const fresh = [...snap.images.entries()].filter(([sha]) => {
         const at = c.images.get(sha);
         return at === undefined || now - at > IMAGE_REPUT_AFTER_MS;
@@ -409,13 +453,25 @@ export class EdgeCopies {
       const n = 1 + (indexChanged ? 1 : 0) + fresh.length;
       const t = this.take(n, 'scene');
       c.lastPushAt = now;
-      if (!t.ok) { c.state = 'budget'; return; }
+      if (!t.ok) {
+        c.state = 'budget';
+        // The refresh's record part is done; the scene waits for tomorrow's refresh (7-day TTL),
+        // never a record rewrite every tick.
+        if (what.refresh) c.refreshedAt = now;
+        return;
+      }
+      sceneT = t;
       for (const [sha, img] of fresh) {
         await api.kvPut(creds.accountId, creds.namespaceId, imageKey(sha), img.bytes, { ttlS: IMAGE_TTL_S, metadata: this.meta({ mime: img.mime }) });
+        sceneLanded++;
         c.images.set(sha, now);
       }
-      if (indexChanged) await api.kvPut(creds.accountId, creds.namespaceId, filesKey(c.cid), indexJson, { ttlS: RECORD_TTL_S, metadata: this.meta({ savedAt: snap.savedAt }) });
+      if (indexChanged) {
+        await api.kvPut(creds.accountId, creds.namespaceId, filesKey(c.cid), indexJson, { ttlS: RECORD_TTL_S, metadata: this.meta({ savedAt: snap.savedAt }) });
+        sceneLanded++;
+      }
       await api.kvPut(creds.accountId, creds.namespaceId, copyKey(c.cid), snap.body, { ttlS: RECORD_TTL_S, metadata: this.meta({ savedAt: snap.savedAt }) });
+      sceneLanded++;
       if (!this.copies.has(c.shareId)) return;
       c.indexJson = indexJson;
       c.pushedRev = snap.rev;
@@ -424,13 +480,22 @@ export class EdgeCopies {
       if (what.refresh) c.refreshedAt = now;
       c.state = t.budget ? 'budget' : 'ok';
       delete c.error;
+      failed = false;
     } catch (e) {
       if (e instanceof WhiteboardNotFoundError) { this.gone(c); return; }
       c.state = 'error';
       c.error = this.noteError(e);
-      if (what.record) c.recordDirty = true;
     } finally {
       c.busy = false;
+      this.settle(recordT, recordLanded);
+      this.settle(sceneT, sceneLanded);
+      if (failed) {
+        c.retryAt = now + c.backoff;
+        c.backoff = Math.min(PUSH_BACKOFF_MAX_MS, c.backoff * 2);
+      } else {
+        c.retryAt = 0;
+        c.backoff = PUSH_BACKOFF_START_MS;
+      }
     }
   }
 
@@ -441,6 +506,10 @@ export class EdgeCopies {
     c.origin = origin;
     c.nonce = nonce;
     c.recordDirty = true;
+    c.recordGen++;
+    // A new origin is worth a try at once, whatever an earlier failure's backoff said.
+    c.retryAt = 0;
+    c.backoff = PUSH_BACKOFF_START_MS;
     if (!c.busy) await this.push(c, { refresh: false, record: true, scene: false });
   }
 

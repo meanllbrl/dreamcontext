@@ -54,5 +54,20 @@ export function takeWrites(n: number, kind: WriteKind, home: string = homedir(),
   }, { waitMs: 2_000 });
 }
 
+/**
+ * Hands back `n` writes taken by {@link takeWrites} that never reached KV (the call failed), so
+ * the count holds only what Cloudflare accepted. `day` is the UTC day the writes were taken on:
+ * once the day rolled over, nothing is handed back (today's count never pays for yesterday's).
+ */
+export function giveBackWrites(n: number, day: string, home: string = homedir(), now: number = Date.now()): void {
+  if (n <= 0) return;
+  ensureShareEdgeDir(home);
+  withFileLockSync(join(shareEdgeDir(home), '.usage.lock'), () => {
+    const u = readUsage(home, now);
+    if (u.day !== day || u.writes === 0) return;
+    writeStoreFile(home, USAGE, JSON.stringify({ day: u.day, writes: Math.max(0, u.writes - n) }));
+  }, { waitMs: 2_000 });
+}
+
 /** Budget mode (D8): from {@link KV_BUDGET_AT} writes on, scene pushes come once per 30 minutes. */
 export const inBudgetMode = (u: Usage): boolean => u.writes >= KV_BUDGET_AT;

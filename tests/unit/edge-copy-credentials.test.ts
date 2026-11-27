@@ -3,7 +3,7 @@
  * folder, a symlinked folder or file refused, the install id kept, the public view without the
  * token, and the write budget counted per UTC day (D8).
  */
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -57,6 +57,31 @@ describe('the store', () => {
   it('a file off its shape reads as no connection', () => {
     writeCredentials(creds, home);
     writeFileSync(join(shareEdgeDir(home), 'credentials.json'), '{"v":1,"token":""}', { mode: 0o600 });
+    expect(readCredentials(home)).toBeNull();
+  });
+
+  it('the token is never on disk as text: a wide read of the folder finds only ciphertext', () => {
+    writeCredentials(creds, home);
+    installId(home);
+    takeWrites(1, 'record', home, 0);
+    for (const name of readdirSync(shareEdgeDir(home))) {
+      const bytes = readFileSync(join(shareEdgeDir(home), name));
+      expect(bytes.includes(Buffer.from(creds.token))).toBe(false);
+      expect(bytes.toString('latin1')).not.toContain(creds.token);
+    }
+    expect(statSync(join(shareEdgeDir(home), 'seal.key')).mode & 0o777).toBe(0o600);
+    // Two writes seal with fresh ivs, and each still reads back.
+    const first = readFileSync(join(shareEdgeDir(home), 'credentials.json'), 'utf8');
+    writeCredentials(creds, home);
+    expect(readFileSync(join(shareEdgeDir(home), 'credentials.json'), 'utf8')).not.toBe(first);
+    expect(readCredentials(home)).toEqual(creds);
+  });
+
+  it('a lost or wrong seal key reads as no connection', () => {
+    writeCredentials(creds, home);
+    writeFileSync(join(shareEdgeDir(home), 'seal.key'), Buffer.alloc(32, 7), { mode: 0o600 });
+    expect(readCredentials(home)).toBeNull();
+    unlinkSync(join(shareEdgeDir(home), 'seal.key'));
     expect(readCredentials(home)).toBeNull();
   });
 

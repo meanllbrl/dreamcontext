@@ -14,8 +14,11 @@ import { copyLine, edgeErrorKey, edgeHost, EDGE_TOKEN_PAGE, pendingFor } from '.
  * only (D10, the owner's own page) and never comes back to any screen.
  */
 
-function errCode(e: unknown): string {
-  return typeof (e as { code?: unknown })?.code === 'string' ? (e as { code: string }).code : '';
+/** A refusal's code and the request's own message (shown when the code has no line of its own). */
+function errOf(e: unknown): { code: string; message: string } {
+  const code = typeof (e as { code?: unknown })?.code === 'string' ? (e as { code: string }).code : '';
+  const message = e instanceof Error ? e.message : '';
+  return { code, message };
 }
 
 /** Before the link opens (frames 1 and 2). */
@@ -26,15 +29,18 @@ export function EdgeFormRow({ status, on, onChange, board }: { status: EdgeStatu
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState<'connect' | 'disconnect' | null>(null);
-  const [err, setErr] = useState<{ code: string } | null>(null);
+  const [err, setErr] = useState<{ code: string; message: string } | null>(null);
   // An older server (no edge route) or a failed read: the sheet is today's.
   if (!status) return null;
 
   const pending = pendingFor(status, board);
   const pendingLines = pending.map((p) => <p key={`${p.board}-${p.since}`} className="live-share__note" role="status" data-testid="edge-pending">{t('liveShare.edge.pending')}</p>);
+  const errKey = err ? edgeErrorKey(err.code) : null;
   const errLine = err && (
     <p className="live-share__err" role="alert" data-testid="edge-error">
-      {t(edgeErrorKey(err.code), { names: status.unprotected?.length ? ` (${status.unprotected.join(', ')})` : '' })}
+      {errKey
+        ? t(errKey, { names: status.unprotected?.length ? ` (${status.unprotected.join(', ')})` : '' })
+        : err.message || t('liveShare.edge.err.unreachable')}
     </p>
   );
 
@@ -48,7 +54,7 @@ export function EdgeFormRow({ status, on, onChange, board }: { status: EdgeStatu
       setKey(''); setOpen(false); onChange(true);
     } catch (e) {
       // not_protected: the projects whose settings could not be read come with the status read.
-      setErr({ code: errCode(e) || 'cloudflare_unreachable' });
+      setErr(errOf(e));
       void qc.invalidateQueries({ queryKey: EDGE_STATUS_KEY });
     } finally { setBusy(null); }
   };
@@ -58,7 +64,7 @@ export function EdgeFormRow({ status, on, onChange, board }: { status: EdgeStatu
     try {
       const next = await disconnectEdge(api);
       qc.setQueryData(EDGE_STATUS_KEY, next);
-    } catch (e) { setErr({ code: errCode(e) || 'cloudflare_unreachable' }); } finally { setBusy(null); }
+    } catch (e) { setErr(errOf(e)); } finally { setBusy(null); }
   };
 
   if (status.connected) {

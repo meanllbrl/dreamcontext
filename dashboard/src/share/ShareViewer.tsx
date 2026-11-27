@@ -5,7 +5,7 @@ import './ShareViewer.css';
 import {
   accessChip, accessOf, accessToast, ALIVE_HIDDEN_MS, ALIVE_MS, commentsRevOf, copyChip, copyIdOf, copyNote, fallbackOf, GUEST_COMMENT_TEXT_MAX, initialOf, initialViewer,
   kindLabel, moveTarget, nextPollMs, OFFLINE_LOST_TOAST, onAccess, onAlive, onBoard, onPoll, openCount, POLL_MS, POLL_TIMEOUT_MS, saveOutcome, tokenOfHash,
-  type GuestAccess, type PollAnswer, type ViewerState,
+  EDGE_HEALTH_TIMEOUT_MS, shouldMove, type GuestAccess, type PollAnswer, type PollOpts, type ViewerState,
 } from './viewerModel';
 import {
   applyGuestLocks, applyRemote, applySaveAnswer, guestWriteInit, readSaveAnswer, replaceScene, SAVE_DEBOUNCE_MS, SavedSigs,
@@ -85,14 +85,16 @@ const FNS: ReconcileFns<SceneEl, unknown> = {
 const TOAST_MS = 9_000;
 const RETRY_MS = 3_000;
 
-/** A read with a {@link POLL_TIMEOUT_MS} abort: no answer by then is `timedOut` (a miss, D17);
- *  any other failure is the guest's own network (status 0, never counted). */
+/** A read whose answer must START within {@link POLL_TIMEOUT_MS} (`timedOut` otherwise); once the
+ *  headers are in, the body downloads as long as it takes (a big board on a slow phone, review r1).
+ *  Any other failure is the guest's own network (status 0). */
 async function ask(path: string): Promise<PollAnswer> {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
   let timedOut = false;
   const timer = ctl ? window.setTimeout(() => { timedOut = true; ctl.abort(); }, POLL_TIMEOUT_MS) : 0;
   try {
     const r = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...(ctl ? { signal: ctl.signal } : {}) });
+    window.clearTimeout(timer);
     let body: unknown = null;
     try { body = await r.json(); } catch { /* an edge error page */ }
     return { status: r.status, body };
@@ -102,6 +104,23 @@ async function ask(path: string): Promise<PollAnswer> {
     window.clearTimeout(timer);
   }
 }
+
+/** True when the edge of `to` answers its health within {@link EDGE_HEALTH_TIMEOUT_MS}. */
+async function edgeAnswers(to: string): Promise<boolean> {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctl ? window.setTimeout(() => ctl.abort(), EDGE_HEALTH_TIMEOUT_MS) : 0;
+  try {
+    const r = await fetch(`${new URL(to).origin}/__edge/health`, { cache: 'no-store', mode: 'cors', credentials: 'omit', ...(ctl ? { signal: ctl.signal } : {}) });
+    return r.ok;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** How this page reads its misses (viewerModel {@link PollOpts}). */
+const pollOpts = (fallback: string | null): PollOpts => ({ timeoutIsMiss: fallback !== null, neverGone: COPY_ID !== null });
 
 async function write(path: string, method: 'PUT' | 'POST', payload: unknown): Promise<PollAnswer> {
   try {
@@ -231,12 +250,25 @@ export default function ShareViewer(): ReactNode {
   }, []);
 
   /**
-   * The Mac went away under a copy-backed link (D17): the page goes to the copy's door. An Edit
-   * guest's unsaved change is named first (D16) and the move waits for the toast to be read.
+   * Gone under a copy-backed link (D17): the page goes to the copy's door only when the edge
+   * answers and the Mac, asked again at that moment, still does not (`shouldMove`). Otherwise
+   * it is the guest's own network: the page keeps its last frame (and a pending Edit save) and
+   * the polls carry on; a good answer from the Mac takes it back to open. An Edit guest's
+   * unsaved change is named before a real move (D16), which waits for the toast to be read.
+   * True when the page is leaving.
    */
-  const moveToCopy = useCallback((to: string) => {
-    if (movingRef.current) return;
+  const moveOrStay = useCallback(async (to: string): Promise<boolean> => {
+    if (movingRef.current) return true;
     movingRef.current = true;
+    const [edge, live] = await Promise.all([edgeAnswers(to), ask('/__share/rev')]);
+    if (!shouldMove(edge, live)) {
+      movingRef.current = false;
+      if (live.status === 200 || live.status === 401 || live.status === 410) {
+        const next = onPoll(stateRef.current, live, Date.now(), pollOpts(fallbackRef.current)).state;
+        if (next.phase !== 'gone') { stateRef.current = next; setState(next); }
+      }
+      return false;
+    }
     window.clearTimeout(saveTimer.current);
     const api = apiRef.current;
     const unsaved = accessRef.current === 'edit' && api ? saved.current.changed(api.getSceneElementsIncludingDeleted()).length > 0 : false;
@@ -244,17 +276,18 @@ export default function ShareViewer(): ReactNode {
       showToast(OFFLINE_LOST_TOAST);
       window.setTimeout(() => location.replace(to), MOVE_AFTER_TOAST_MS);
     } else location.replace(to);
+    return true;
   }, [showToast]);
 
-  /** A miss (or a final answer): gone on a copy-backed link moves to the copy instead of showing. */
+  /** A miss (or a final answer): gone on a copy-backed link checks for the move instead of showing. */
   const settlePoll = useCallback((a: PollAnswer): ViewerState => {
-    const next = onPoll(stateRef.current, a, Date.now()).state;
+    const next = onPoll(stateRef.current, a, Date.now(), pollOpts(fallbackRef.current)).state;
     const to = moveTarget(next, fallbackRef.current);
-    if (to) { moveToCopy(to); return stateRef.current; }
+    if (to) { void moveOrStay(to); return stateRef.current; }
     stateRef.current = next;
     setState(next);
     return next;
-  }, [moveToCopy]);
+  }, [moveOrStay]);
 
   const settleName = useCallback((ok: boolean) => {
     const w = nameWaiter.current;
@@ -473,9 +506,13 @@ export default function ShareViewer(): ReactNode {
       if (stateRef.current.phase === 'closed') return;
       const a = await ask('/__share/rev');
       if (stop) return;
-      const step = onPoll(stateRef.current, a, Date.now());
+      const step = onPoll(stateRef.current, a, Date.now(), pollOpts(fallbackRef.current));
       const to = moveTarget(step.state, fallbackRef.current);
-      if (to) { moveToCopy(to); return; }
+      if (to) {
+        if (await moveOrStay(to)) return;
+        if (!stop) t = window.setTimeout(tick, POLL_MS);
+        return;
+      }
       setState(step.state);
       if (step.state.phase === 'closed') return;
       const lvl = onAccess(accessRef.current, a);
@@ -488,7 +525,7 @@ export default function ShareViewer(): ReactNode {
     };
     t = window.setTimeout(tick, POLL_MS);
     return () => { stop = true; window.clearTimeout(t); };
-  }, [changeLevel, fetchBoard, moveToCopy, noteCommentsRev]);
+  }, [changeLevel, fetchBoard, moveOrStay, noteCommentsRev]);
 
   // The copy (D17): every 30 s (45 s hidden) ask whether the Mac is up; then back through the
   // link's door, which sends the guest live. A newer copy (the Mac up, its tunnel down) is shown.
