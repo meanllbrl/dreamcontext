@@ -424,7 +424,7 @@ async function main() {
         }
         if (size === 'wide') {
           await shot(page, `13a-wide-${theme}-1800.png`);
-          await rows(page).filter({ hasText: 'Telegram botları' }).first().locator('.super-agenda-row-btn').click();
+          { const tr = rows(page).filter({ hasText: 'Telegram botları' }).first(); await tr.hover(); await tr.getByTestId('super-agenda-row-more').click(); } // ⋯ opens the detail (owner 27 Nov: one press, one job)
           ok(`${theme} wide: the detail opens inside the card`, await until(page, async () => agendaCard(page).getByTestId('super-agenda-detail-inline').isVisible(), 4000));
           await cardShot(page, `13-wide-${theme}-detail.png`);
           await page.keyboard.press('Escape');

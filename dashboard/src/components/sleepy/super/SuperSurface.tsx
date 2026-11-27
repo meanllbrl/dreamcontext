@@ -137,6 +137,8 @@ export interface SuperSurfaceProps {
   onCommentCardText?: (id: string, text: string) => void;
   /** "Write about this" on an agenda line: the line becomes the About chip in the centre's composer. */
   onWriteAbout?: (row: AgendaRow) => void;
+  /** ↩ on a running job no agenda row names (C4): its card's About chip at the caret. */
+  onWriteAboutCard?: (id: string, title: string) => void;
   /** An agenda row's press filters the Super chat to its thread (ajanda-filtre D1). */
   onThread?: (press: ThreadPress) => boolean;
   /** The owner ended a child from its card (`whenDone`: once its turn ends). */
@@ -1320,6 +1322,14 @@ export function SuperSurface(props: SuperSurfaceProps) {
       onWriteAbout(row);
     }
     : undefined;
+  // ↩ on a job's card (C4): gated exactly like writeAbout (D6).
+  const onWriteAboutCardProp = props.onWriteAboutCard;
+  const writeAboutCard = onWriteAboutCardProp && superSession && superSession.status !== 'closed'
+    ? (id: string, title: string) => {
+      if (plan.tabs && !plan.tabs.folded) setSheetOpen(false);
+      onWriteAboutCardProp(id, title);
+    }
+    : undefined;
   // An agenda row's press (ajanda-filtre C5): a chat folded to its bar unfolds first, so the
   // filtered thread is on screen; a stage too narrow to float cards goes back to floating.
   const onThreadProp = props.onThread;
@@ -1424,6 +1434,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       onShowChild={showChild}
       onShowQuestion={showQuestion}
       onWriteAbout={writeAbout}
+      onWriteAboutCard={writeAboutCard}
       onThread={pressThreadRow}
       threadRowKey={threadRowKey}
       taskRows={taskRows}
@@ -1494,6 +1505,13 @@ export function SuperSurface(props: SuperSurfaceProps) {
   }
   const hasCard = (id: string) => state.containers.some((k) => k.id === id);
   const chatOf = (sid: string) => state.containers.find((k) => k.kind === 'chat' && k.ref === sid);
+  // The card each job's ↩ names when no agenda row does (C3), filled here only: a member's team
+  // card while it is on the stage, else the job's own chat card.
+  for (const j of todayJobs) {
+    const team = teamCards.get(j.sid);
+    const card = team !== undefined ? (hasCard(team) ? team : undefined) : chatOf(j.sid)?.id;
+    if (card) j.cardId = card;
+  }
   // "Aç" on a job row: its live chat opens as a tab of its own; the presentation keeps its tab
   // (before, the job replaced the view and the presentation was gone).
   const openJob = (sid: string) => {
