@@ -191,7 +191,7 @@ describe('the Super\'s two-question card, one clean message per question', () =>
     expect(msgs[0]).not.toContain('Bu taslak olur');
     expect(tg.calls.find((c) => c.method === 'sendPhoto')!.params.caption).toBe('A · Bu taslak olur');
     expect(msgs[1]).not.toContain('App onay kartı');
-    expect(msgs[1]).toContain("ne zaman gitsin? (2/2)");
+    expect(msgs[1]).toContain("ne zaman gitsin?</b> (2/2)");
     const photoAt = tg.calls.findIndex((c) => c.method === 'sendPhoto');
     expect(photoAt).toBeGreaterThanOrEqual(0);
     expect(photoAt).toBeLessThan(tg.calls.findIndex((c) => String(c.params.text ?? '').startsWith('❓')));
@@ -209,7 +209,7 @@ describe('the Super\'s two-question card, one clean message per question', () =>
     await afterWrite();
     await vi.waitFor(() => expect(withButton('Gönder').length).toBe(1));
     expect(tg.calls.some((c) => c.method === 'sendPhoto')).toBe(false);
-    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain("• <b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi).");
+    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain("<b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi).");
   });
 });
 
@@ -226,7 +226,7 @@ describe('a drawing that did not go is never silent (owner 2026-11-10)', () => {
     await vi.waitFor(() => expect(withButton('Gönder').length).toBe(1));
     expect(tg.calls.some((c) => c.method === 'sendPhoto')).toBe(false);
     const first = tg.texts().find((t) => t.startsWith('❓'))!;
-    expect(first).toContain("• <b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi). Çubukta");
+    expect(first).toContain("<b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi).\nÇubukta");
     await vi.waitFor(() => expect(askLog()).toMatch(/q-super pictures 0\/1 NOT ALL SENT \(Bu taslak olur: not drawn\)/));
     await vi.waitFor(() => expect(askLog()).toMatch(/q-super ask sent/));
   });
@@ -236,7 +236,7 @@ describe('a drawing that did not go is never silent (owner 2026-11-10)', () => {
     await afterWrite();
     await vi.waitFor(() => expect(withButton('Gönder').length).toBe(1));
     expect(tg.calls.some((c) => c.method === 'sendPhoto')).toBe(true);
-    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain('• <b>A · Bu taslak olur</b>: Çubukta');
+    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain('<b>A · Bu taslak olur</b>\nÇubukta');
     await vi.waitFor(() => expect(askLog()).toMatch(/q-super pictures 1\/1(?! NOT)/));
   });
 
@@ -245,7 +245,7 @@ describe('a drawing that did not go is never silent (owner 2026-11-10)', () => {
     await writeState({ queue: [superCard()] });
     await afterWrite();
     await vi.waitFor(() => expect(withButton('Gönder').length).toBe(1));
-    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain("• <b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi).");
+    expect(tg.texts().find((t) => t.startsWith('❓'))).toContain("<b>Bu taslak olur</b>: Çizimi Mac'te (Telegram'a çizilemedi).");
     await vi.waitFor(() => expect(askLog()).toMatch(/q-super pictures 0\/1 NOT ALL SENT \(Bu taslak olur: Telegram refused the picture\)/));
   });
 });
@@ -582,12 +582,13 @@ describe('a server restart sends no open card again: its copy is kept on disk an
       options: [{ label: 'Klasör aç büyük', preview: '<div class="dc-card">A</div>' }, { label: 'Son klasörler listesi', preview: '<div class="dc-card">B</div>' }] }] };
     await writeState({ queue: [{ id: 'ask-e2', kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 1, ownerText: 'Ekran 2 hangisi olsun?', ask }] });
     await afterWrite();
-    await vi.waitFor(() => expect(withButton('Gönder').filter((c) => c.result)).toHaveLength(1), { timeout: 5000 });
-    const msg = withButton('Gönder')[0].result!.message_id;
+    // One question, one tap answers it (D9): its keyboard ends [✍️ Not ekle][⋯], no Gönder.
+    await vi.waitFor(() => expect(withButton('⋯').filter((c) => c.result)).toHaveLength(1), { timeout: 5000 });
+    const msg = withButton('⋯')[0].result!.message_id;
     await restart();
     await afterWrite();
     hub.flushAway();
-    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => c.params.message_id === msg && JSON.stringify(c.params.reply_markup ?? {}).includes('Gönder'))).toBe(true), { timeout: 3000 });
+    await vi.waitFor(() => expect(tg.sent('editMessageText').some((c) => c.params.message_id === msg && JSON.stringify(c.params.reply_markup ?? {}).includes('⋯'))).toBe(true), { timeout: 3000 });
     await quiet();
     expect(tg.calls.filter((c) => c.method === 'sendPhoto' || c.method === 'sendDocument' || c.method === 'sendMediaGroup')).toHaveLength(0);
     expect(tg.texts().filter((t) => t.includes('Ekran 2 hangisi olsun?'))).toHaveLength(0);

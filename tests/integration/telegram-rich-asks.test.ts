@@ -474,19 +474,41 @@ const golden = () => withDrawingNotes(GOLDEN_QUESTION, 0, new Set(['0:0', '0:1']
 const rows = (c: { params: Record<string, unknown> }): string[][] => (c.params.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.map((r) => r.map((b) => b.text));
 const lastEditRows = (): string[][] => rows(tg.calls.filter((c) => c.method === 'editMessageReplyMarkup').at(-1)!);
 const answerBody = (pick: string, notes = ''): string =>
-  `[super answer] item=%ID%\nUser has answered your questions: "${GOLDEN_QUESTION.question}"="${pick}"${notes ? ` notes: "${notes}"` : ''}. You can now continue with the user's answers in mind.`;
+  `[super answer] item=%ID%\nUser has answered your questions: "${SHORT_GOLDEN.question}"="${pick}"${notes ? ` notes: "${notes}"` : ''}. You can now continue with the user's answers in mind.`;
 const MAIN_ROWS = [['Yön A: her satırda ↩ (Önerilen)'], ['Yön B: seç, sonra toplu sor'], ['✍️ Not ekle', '⋯']];
 
-/** The golden ask (two drawn options), with the cards it shows. Away: no Telegram turn. */
-async function goldenAsk(id: string, o: { containers?: Record<string, unknown>[]; shows?: { cards: string[]; via: string } | null; questions?: unknown[] } = {}) {
+const CHILD = '99999999-2222-4333-8444-555555555555';
+/** The child's question, asked on the Mac (its AskUserQuestion) and escalated by the Super. */
+let childH: ReturnType<typeof reg.registerChat> | null = null;
+function childAsked(requestId: string, questions: unknown[]) {
+  if (!childH || !reg.getChat(CHILD)) childH = reg.registerChat({ sessionId: CHILD, conversationId: null, vault, mode: 'basic' });
+  childH.observe({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { title: GOLDEN_TITLE, questions } } });
+}
+const childItemOf = (id: string, requestId: string) => ({ id, kind: 'question', sessionId: CHILD, requestId, state: 'escalated', createdAt: 1, superAsked: true });
+const CHILDREN = { [CHILD]: { sessionId: CHILD, brief: 'Today satırları planı', adopted: false, startedAt: 1 } };
+/** The Super's own ask caps a description at 600 (cleanAskSpec): its golden keeps the first paragraph. */
+const SHORT_GOLDEN = { ...GOLDEN_QUESTION, description: GOLDEN_QUESTION.description.split('\n')[0] };
+
+/**
+ * The golden ask (two drawn options), with the cards it shows. Away: no Telegram turn. The 27 Nov
+ * case was a plan child's question the Super escalated (`via: 'child'`, its long description
+ * whole); `via: 'super'` is the Super's own ask, answered as a `[super answer]` turn.
+ */
+async function goldenAsk(id: string, o: { containers?: Record<string, unknown>[]; shows?: { cards: string[]; via: string } | null; questions?: unknown[]; via?: 'child' | 'super' } = {}) {
   const { h, sent } = await superChat();
   execFileSync('git', ['init', '-q'], { cwd: project });
   writeFileSync(join(project, 'rapor.html'), REPORT_HTML);
   writeFileSync(join(project, 'rapor-2.html'), REPORT_HTML.replace('Plan raporu', 'İkinci rapor'));
   const containers = o.containers ?? [{ id: 'r1', kind: 'web', ref: 'rapor.html', title: GOLDEN_REPORT_TITLE, place: 'stage', createdAt: 1 }];
   const shows = o.shows === undefined ? { cards: ['r1'], via: 'show' } : o.shows;
-  const item = { id, kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 1, ask: { title: GOLDEN_TITLE, questions: o.questions ?? [GOLDEN_QUESTION] } };
-  await writeState({ queue: [item], containers, askShows: shows ? [{ item: id, cards: shows.cards, opened: [], via: shows.via }] : [] });
+  let item: Record<string, unknown>;
+  if (o.via === 'super') {
+    item = { id, kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 1, ask: { title: GOLDEN_TITLE, questions: o.questions ?? [SHORT_GOLDEN] } };
+  } else {
+    childAsked(`req-${id}`, o.questions ?? [GOLDEN_QUESTION]);
+    item = childItemOf(id, `req-${id}`);
+  }
+  await writeState({ queue: [item], children: CHILDREN, containers, askShows: shows ? [{ item: id, cards: shows.cards, opened: [], via: shows.via }] : [] });
   announceOwnerHead(() => vault, await readSuperState(root), item as never);
   await vi.waitFor(() => expect(tg.calls.some((c) => JSON.stringify(c.params.reply_markup ?? {}).includes('⋯'))).toBe(true)).catch((e) => {
     let log = ''; try { log = readFileSync(join(home, '.dreamcontext', 'logs', 'telegram-asks.log'), 'utf8'); } catch { /* none */ }
@@ -593,9 +615,10 @@ describe('the question message reads like the Mac card (telegram-soru-okunur)', 
   it('a report already in the chat counts as reached and is not sent again', async () => {
     await goldenAsk('ask-g7');
     expect(tg.calls.filter((c) => c.method === 'sendDocument')).toHaveLength(1);
-    const item = { id: 'ask-g8', kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 1, ask: { title: GOLDEN_TITLE, questions: [GOLDEN_QUESTION] } };
+    childAsked('req-ask-g8', [GOLDEN_QUESTION]);
+    const item = childItemOf('ask-g8', 'req-ask-g8');
     const s = await readSuperState(root);
-    await writeState({ queue: [...s.queue, item], containers: s.containers, askShows: [...(s.askShows ?? []), { item: 'ask-g8', cards: ['r1'], opened: [], via: 'show' }] });
+    await writeState({ queue: [...s.queue, item], children: CHILDREN, containers: s.containers, askShows: [...(s.askShows ?? []), { item: 'ask-g8', cards: ['r1'], opened: [], via: 'show' }] });
     const before = tg.sent().filter((c) => JSON.stringify(c.params.reply_markup ?? {}).includes('⋯')).length;
     announceOwnerHead(() => vault, await readSuperState(root), item as never);
     await vi.waitFor(() => expect(tg.sent().filter((c) => JSON.stringify(c.params.reply_markup ?? {}).includes('⋯')).length).toBe(before + 1));
@@ -646,7 +669,7 @@ describe('the question message reads like the Mac card (telegram-soru-okunur)', 
 
 describe('one tap answers a single-select rich ask (D9, C7)', () => {
   it('a tap on an option is the answer, the payload as before; a second tap says it already went', async () => {
-    const { sent, msg } = await goldenAsk('ask-t1', { shows: null });
+    const { sent, msg } = await goldenAsk('ask-t1', { shows: null, via: 'super' });
     tap(msg.result!.message_id, plain(msg), 'Yön B: seç, sonra toplu sor');
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(parseTelegramPrefix(sent[0]).body).toBe(answerBody('Yön B: seç, sonra toplu sor').replace('%ID%', 'ask-t1'));
@@ -656,7 +679,7 @@ describe('one tap answers a single-select rich ask (D9, C7)', () => {
   });
 
   it('Not ekle: his note line says the option sends it, and the tap carries it', async () => {
-    const { sent, msg } = await goldenAsk('ask-t2', { shows: null });
+    const { sent, msg } = await goldenAsk('ask-t2', { shows: null, via: 'super' });
     tap(msg.result!.message_id, plain(msg), '✍️ Not ekle');
     await vi.waitFor(() => expect(tg.texts().some((t) => t.startsWith('⏳ <i>Notunu yaz'))).toBe(true));
     tg.push(TOKEN, textUpdate(OWNER, 'öğleden sonra'));
@@ -668,7 +691,7 @@ describe('one tap answers a single-select rich ask (D9, C7)', () => {
   });
 
   it('a tap whose send did not go can be tapped again, and then it goes', async () => {
-    const { sent, msg } = await goldenAsk('ask-t3', { shows: null });
+    const { sent, msg } = await goldenAsk('ask-t3', { shows: null, via: 'super' });
     // The Super's window is gone for the first tap.
     const injector = reg.chatInjector(SID)!;
     const off = reg.registerChatInjector(SID, injector);
@@ -683,7 +706,7 @@ describe('one tap answers a single-select rich ask (D9, C7)', () => {
   });
 
   it('⋯ swaps the keyboard in place and Geri swaps it back, neither sends anything; Zaten cevapladım behind it', async () => {
-    const { sent, msg } = await goldenAsk('ask-t4', { shows: null });
+    const { sent, msg } = await goldenAsk('ask-t4', { shows: null, via: 'super' });
     const id = msg.result!.message_id;
     tap(id, plain(msg), '⋯');
     await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'editMessageReplyMarkup')).toHaveLength(1));
@@ -701,7 +724,7 @@ describe('one tap answers a single-select rich ask (D9, C7)', () => {
   });
 
   it('a tap read against a keyboard the message no longer shows sends nothing', async () => {
-    const { sent, msg } = await goldenAsk('ask-t5', { shows: null });
+    const { sent, msg } = await goldenAsk('ask-t5', { shows: null, via: 'super' });
     tap(msg.result!.message_id, plain(msg), '⋯');
     await vi.waitFor(() => expect(tg.calls.filter((c) => c.method === 'editMessageReplyMarkup')).toHaveLength(1));
     // His phone still showed the first keyboard: a tap on its option sends nothing.
@@ -733,8 +756,9 @@ describe('the rich budget (D10)', () => {
       question: `${'Çok uzun bir soru metni burada. '.repeat(46)}${qi}?`,
       options: [{ label: 'A', preview: '<div class="dc-card">A</div>' }, { label: 'B' }],
     }));
-    const item = { id: 'ask-b2', kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 1, ask: { questions } };
-    await writeState({ queue: [item] });
+    childAsked('req-ask-b2', questions);
+    const item = childItemOf('ask-b2', 'req-ask-b2');
+    await writeState({ queue: [item], children: CHILDREN });
     announceOwnerHead(() => vault, await readSuperState(root), item as never);
     await vi.waitFor(() => expect(tg.texts().filter((t) => t.includes("Mac'te seni bekliyor"))).toHaveLength(1));
     expect(tg.calls.filter((c) => ['sendMediaGroup', 'sendPhoto', 'sendDocument'].includes(c.method))).toHaveLength(0);

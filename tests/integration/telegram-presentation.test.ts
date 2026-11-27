@@ -472,14 +472,15 @@ describe('a rich ask outlives an expired note capture (capture.ts)', () => {
     ] } };
     await writeState({ queue: [item] });
     announceOwnerHead(() => vault, await readSuperState(root), item as never);
-    await vi.waitFor(() => expect(buttonMsg('Belirsiz, tekrar sor')).toBeTruthy());
-    const q2 = buttonMsg('Belirsiz, tekrar sor');
+    // Belirsiz sits behind ⋯ now (telegram-soru-okunur): the card's keyboard ends [Gönder][⋯].
+    await vi.waitFor(() => expect(buttonMsg('⋯')).toBeTruthy());
+    const q2 = buttonMsg('⋯');
     const q2Text = String(q2.params.text).replace(/<[^>]+>/g, '');
     const press = (label: string) => {
       const edit = [...tg.calls].reverse().find((c) => c.method === 'editMessageReplyMarkup' && c.params.message_id === q2.result!.message_id);
       const kb = ((edit ?? q2).params.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard.flat();
       // One message holds both questions (telegram-sade): the second question's buttons are "2· …".
-      const btn = kb.find((b) => [label, `2· ${label}`, `2· ✓ ${label}`].includes(b.text))!;
+      const btn = kb.find((b) => [label, `2· ${label}`, `2· ✓ ${label}`, `2· ✍️ ${label}`].includes(b.text))!;
       tg.push(TOKEN, { callback_query: { id: `cb${Math.random()}`, data: btn.callback_data, from: { id: OWNER }, message: { message_id: q2.result!.message_id, chat: { id: OWNER, type: 'private' }, text: q2Text, ...(edit ? { edit_date: 9 } : {}) } } });
     };
     press('Not ekle');
