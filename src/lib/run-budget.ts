@@ -593,9 +593,12 @@ export const scopeKey = (s: BudgetScope, target: string): string => `${s.branch}
  * Why this run may not start, or null. A light change has two refusals of its own: a browser
  * with nothing visible changed, and running a verify script the change wrote for itself.
  */
+/** Said after every fast-lane browser refusal: the way out is the Super's `--full`, never a card to the owner. */
+export const FAST_REFUSED_NEXT = 'This is the fast lane\'s limit, not the owner\'s to fix: do NOT send him a run card or a question card for it. Stop and end your turn with one line (your last reply reaches your Super): "fast lane refused <the step>; please run `super update <you> --full`". The Super switches this job to the full lane, and then the step runs.';
+
 export function refusal(file: BudgetFile, scope: BudgetScope, kind: BudgetKind, target: string, nowMs: number, lane?: LanePick): string | null {
   const fast = kind === 'browser' && lane?.lane === 'fast';
-  if (fast && !lane.visible) return `this is a fast change (${lane.reason}) and nothing visible changed, so it takes no browser run`;
+  if (fast && !lane.visible) return `this is a fast change (${lane.reason}) and nothing visible changed, so it takes no browser run. ${FAST_REFUSED_NEXT}`;
   if (kind === 'browser' && lane?.lane === 'light') {
     if (!lane.visible) return `this is a light change (${lane.reason}) and nothing visible changed, so it takes no browser run; if a criterion is about what the owner sees, say so with --because`;
     if (lane.customScripts.includes(target)) return `a light change (${lane.reason}) writes no verify script of its own (${target}); use the shared one: node scripts/verify/look.mjs`;
@@ -603,7 +606,7 @@ export function refusal(file: BudgetFile, scope: BudgetScope, kind: BudgetKind, 
   const bucket = fresh(file.buckets[scopeKey(scope, target)], nowMs);
   const allowed = allowedRuns(kind, bucket, fast ? FAST_BROWSER_LIMIT : undefined);
   if ((bucket?.runs ?? 0) < allowed) return null;
-  if (fast) return `this is a fast change and it already took its ${bucket!.runs} browser run(s) (limit ${allowed}${bucket!.reds > 0 ? ', the extra run after a red included' : ''}): one screenshot proves a look change${bucket!.log ? `; its last red log: ${bucket!.log}` : ''}`;
+  if (fast) return `this is a fast change and it already took its ${bucket!.runs} browser run(s) (limit ${allowed}${bucket!.reds > 0 ? ', the extra run after a red included' : ''}): one screenshot proves a look change${bucket!.log ? `; its last red log: ${bucket!.log}` : ''}. ${FAST_REFUSED_NEXT}`;
   const where = scope.tree ? `on this exact code (${treeTag(scope.tree)})` : `in phase "${scope.phase}"`;
   return `${bucket!.runs} run(s) of ${target} already ${where} of ${scope.branch} (limit ${allowed}${bucket!.reds > 0 ? ', the extra run after a red included' : ''})${bucket!.log ? `; its last red log: ${bucket!.log}` : ''}`;
 }

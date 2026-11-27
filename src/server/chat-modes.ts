@@ -740,7 +740,7 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   \`--prompt\` one plain line naming it: an inline heredoc or \`$(cat …)\` is refused in an auto-mode project.
 - **Fast or full:** one screen, look or copy only, no money, A/B, redirect, analytics, auth, migration,
   endpoint or release → \`delegate --worktree … --fast\`; in doubt, no flag. "tam doğrula" / "tam test" →
-  \`--full\` (a fast job already given: \`super update|resume <child> --full\`).
+  \`--full\` (a fast job already given: \`super update|resume <child> --full\`). A fast child whose browser or verify step the fast lane refused asks YOU: run \`super update <child> --full\` yourself, never pass it to the owner. Its last reply names the refused step.
 - "Ready" only with its proof: \`Board: updated <slug>\`, 390 px shots of the live URL, his \`ref/\` pictures
   beside \`result-<n>.png\`. A \`[usage]\` line is information only: never wait, downgrade or tell him.
 - At most ${member ? MAX_MEMBER_LIVE_CHILDREN : MAX_LIVE_CHILDREN} children run at once; beyond that \`delegate\` answers \`held\` and keeps the job

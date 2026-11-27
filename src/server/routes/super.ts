@@ -696,7 +696,7 @@ function childTestMinutes(now: number): (worktree: string, branch?: string) => T
 }
 
 /** What a child hears when the owner asks for full verification of a fast job. */
-export const FULL_VERIFY_MESSAGE = 'The owner asked for full verification (tam doğrula). Your worktree\'s lane is full now: take the same diff through the whole chain (dreamcontext builder lane, then the review it names and the project\'s own QA), fix what it finds, and report.';
+export const FULL_VERIFY_MESSAGE = 'Your worktree\'s lane was raised to full (the owner asked for full verification, tam doğrula, or you asked your Super after the fast lane refused a step). Your worktree\'s lane is full now: take the same diff through the whole chain (dreamcontext builder lane, then the review it names and the project\'s own QA), fix what it finds, and report.';
 
 /**
  * Make a child's worktree lane full (`update --full`, `resume --full`, plan sirket-yavaslik D4b):
@@ -733,7 +733,7 @@ export function childFacts(root: string, worktree: string | undefined, lane: 'fa
     boardLine = boardFactLine(card);
   } catch { block = null; }
   const laneLine = lane === 'fast'
-    ? 'Lane: fast (a look or copy change; `dreamcontext builder lane` confirms it from the diff, money never takes it).'
+    ? 'Lane: fast (a look or copy change; `dreamcontext builder lane` confirms it from the diff, money never takes it). If it refuses a browser or verify step, ask your Super for the full lane (it runs `super update <you> --full`); never send the owner a run card for it.'
     : lane === 'full' ? 'Lane: full (the owner asked for full verification).' : null;
   const parts = [block, boardLine, laneLine].filter((x): x is string => !!x);
   return parts.length ? `${parts.join('\n\n')}\n\n` : '';
