@@ -43,6 +43,8 @@ import { writeShot, SHOT_MAX_BYTES } from '../../lib/apps/shots.js';
 import { realPath } from '../../lib/real-path.js';
 import { guestRoute } from './guest-routes.js';
 import { appShareKey, closeSharesFor, liveShare, type Share } from '../shares/registry.js';
+import { issueShareNonce } from './link-nonces.js';
+import { buildAppLink } from '../../lib/app-link.js';
 
 const ENTER_TTL_MS = 60_000;
 const SNAPSHOT_WAIT_MS = 10_000;
@@ -412,11 +414,22 @@ export class AppGateway {
         theme: env.theme(),
         state: rt.rec.stoppedByOwner ? 'stopped' : syncing ? 'starting' : rt.state,
         ...(syncing ? { paused: 'sync' } : {}),
+        // The window's Paylaş button turns into "Canlı link açık" while this app's link is open.
+        live: liveShare(appShareKey(rt.hash))?.state === 'open',
       };
       for (const [id, w] of this.snapshots) {
         if (!w.sent) { w.sent = true; out.command = { id, type: 'snapshot' }; break; }
       }
       send(res, 200, out);
+      return;
+    }
+    // The window's own Paylaş button (app-icinden-paylas): a one-time link that opens this app's
+    // live-link form in the main window. Runner token only, so the app's page never gets one.
+    if (path === '/__dc/runner/share') {
+      if ((req.method ?? 'GET').toUpperCase() !== 'POST') { send(res, 405, { error: 'method' }); return; }
+      let link: string;
+      try { link = buildAppLink({ kind: 'app', vault: rt.rec.vault, slug: rt.rec.slug, nonce: issueShareNonce(rt.hash) }); } catch { send(res, 409, { error: 'no_link' }); return; }
+      send(res, 200, { link });
       return;
     }
     if (path === '/__dc/runner/stop') {

@@ -65,7 +65,7 @@ import { sendPhotoFile } from './automations.js';
 import { configureGatewayW3 } from '../apps/gateway-w3.js';
 import { registerAppShareKind } from '../shares/app-kind.js';
 import { appShareKey, closeSharesFor } from '../shares/registry.js';
-import { spendLinkNonce } from '../apps/link-nonces.js';
+import { SHARE_LINK_PLACE, spendLinkNonce } from '../apps/link-nonces.js';
 import { getRunTarget } from '../../lib/automations/store.js';
 import { approvedTarget, checkApproval } from '../../lib/automations/registry.js';
 import { resolveEmbedToken, type EmbedGrant } from '../apps/embed-token.js';
@@ -950,6 +950,8 @@ export async function handleAppLaunch(req: IncomingMessage, res: ServerResponse,
   let rec = rec0;
   // A link: a bare one, or a spent one, never spawns anything. See link-nonces.ts.
   const linkPath = body.link === true ? spendLinkNonce(rec.hash, body.nonce) : null;
+  // The app window's Paylaş button: the main window opens this app's live-link form; no window moves.
+  if (linkPath === SHARE_LINK_PLACE) { sendJson(res, 200, { ok: true, landed: 'share' }); return; }
   if (body.link === true && linkPath === null && (existingRuntime(rec.hash)?.liveWindows() ?? 0) === 0) {
     sendJson(res, 200, { ok: true, landed: 'card' });
     return;

@@ -67,6 +67,9 @@ export function usePublishOpenItem(bus: EventTarget, page: Page, id: string | nu
   }, [bus, page, id, label]);
 }
 
+/** Apps' focus id that opens an app's page with its live-link form (the app window's Paylaş). */
+export const APP_SHARE_FOCUS_PREFIX = 'share:';
+
 /** An app slug as a focus id carries it (the app-link charset). */
 export const APP_SLUG_FOCUS_RE = /^[a-z][a-z0-9-]{0,63}$/;
 

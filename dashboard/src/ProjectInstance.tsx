@@ -26,6 +26,7 @@ import { InstallFollower } from './components/apps/InstallFollower';
 import { dropBoardAgentScratch } from './components/whiteboard/boardAgentScratch';
 import type { Page } from './components/layout/Sidebar';
 import { parseAppLink } from './lib/appLink';
+import { APP_SHARE_FOCUS_PREFIX } from './lib/openItem';
 import {
   MANAGE_MEMBERS_EVENT, OPEN_AGENTS_EVENT, readManageMembersDetail, readOpenAgentsDetail, routeOpenAgents,
   type AgentsFocus, type ManageMembersDetail, type OpenAgentsDetail,
@@ -259,18 +260,22 @@ function TalkToAgentBridge() {
   return null;
 }
 
-/** True when the link did not open a window and belongs on the Apps page. */
-async function followAppLink(vault: string, slug: string, nonce: string | null): Promise<boolean> {
+/**
+ * Where an app link landed: `window` (its window came forward), `card` (it belongs on the Apps
+ * page) or `share` (the app window's own Paylaş button: its live-link form opens here).
+ */
+async function followAppLink(vault: string, slug: string, nonce: string | null): Promise<'window' | 'card' | 'share'> {
   try {
     const r = await fetch(`/api/apps/${encodeURIComponent(slug)}/launch`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-dreamcontext-vault': vault },
       body: JSON.stringify({ link: true, ...(nonce ? { nonce } : {}) }),
     });
-    if (!r.ok) return true;
-    return (await r.json() as { landed?: string }).landed === 'card';
+    if (!r.ok) return 'card';
+    const landed = (await r.json() as { landed?: string }).landed;
+    return landed === 'card' || landed === 'share' ? landed : 'window';
   } catch {
-    return true;
+    return 'card';
   }
 }
 
@@ -412,8 +417,9 @@ function AppLinkBridge({
     } else if (parsed.kind === 'app') {
       // A running app comes forward. A stopped one opens only on a live nonce; otherwise the
       // link lands on the Apps card and the owner presses Launch.
-      void followAppLink(vault, parsed.slug, parsed.nonce).then((onCard) => {
-        if (onCard) nav.navigate('apps', null);
+      void followAppLink(vault, parsed.slug, parsed.nonce).then((landed) => {
+        if (landed === 'card') nav.navigate('apps', null);
+        else if (landed === 'share') nav.navigate('apps', `${APP_SHARE_FOCUS_PREFIX}${parsed.slug}`);
       });
     } else if (parsed.kind === 'session') {
       // ACKed like every bus bridge into the surface: on a window built for this link the surface
