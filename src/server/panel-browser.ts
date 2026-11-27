@@ -148,7 +148,9 @@ async function osFreePort(): Promise<number | null> {
 }
 
 const defaultDeps: PanelDeps = {
-  chromePath: () => systemChrome(process.env, process.platform, homedir()),
+  // DREAMCONTEXT_PANEL_CHROME=off: no Chrome for the panel (the test suite sets it, so an agent's
+  // `open web` there falls back to a card instead of launching a real headless Chrome per test).
+  chromePath: () => process.env.DREAMCONTEXT_PANEL_CHROME === 'off' ? null : systemChrome(process.env, process.platform, homedir()),
   profileDir: (root) => ensureProfile({ kind: 'super' }, root),
   freePort: osFreePort,
   spawnChrome: (path, argv) => spawn(path, argv, { stdio: 'ignore', detached: true }),
