@@ -42,18 +42,18 @@ export type BrowserMetaFrame =
   | { subtype: 'browser_state'; state: 'closed'; source?: MirrorSource };
 
 /**
- * The only CDP methods `command` sends (G6): input, navigation, the viewport, the screencast and
- * the download behaviour. Discovery (`Target.*`, `SystemInfo.getInfo`) stays internal.
+ * The only CDP methods `command` sends (G6): input, navigation, the viewport, the screencast,
+ * the download behaviour and the panel's own orderly close (`Browser.close`). Discovery (`Target.*`, `SystemInfo.getInfo`) stays internal.
  */
 export const MIRROR_COMMANDS: ReadonlySet<string> = new Set([
   'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText',
   'Page.navigate', 'Page.reload', 'Page.navigateToHistoryEntry', 'Page.getNavigationHistory',
   'Emulation.setDeviceMetricsOverride',
   'Page.startScreencast', 'Page.stopScreencast', 'Page.screencastFrameAck',
-  'Browser.setDownloadBehavior',
+  'Browser.setDownloadBehavior', 'Browser.close',
 ]);
 /** Browser-level methods: sent without a page session. */
-const BROWSER_LEVEL: ReadonlySet<string> = new Set(['Browser.setDownloadBehavior']);
+const BROWSER_LEVEL: ReadonlySet<string> = new Set(['Browser.setDownloadBehavior', 'Browser.close']);
 
 export interface BrowserMirror {
   /** Every parsed stdout object goes through here. Cheap for the frames that are not ours. */
