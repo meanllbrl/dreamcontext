@@ -7,9 +7,9 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
-  KILL_GRACE_MS, PANEL_IDLE_MS, SUPER_BUSY_MS, cdpOf, checkInput, closePanelBrowser, handleLazyHit, idleDue, mintPanelToken,
+  KILL_GRACE_MS, OPENED_MS, PANEL_IDLE_MS, SUPER_BUSY_MS, cdpOf, checkInput, closePanelBrowser, handleLazyHit, idleDue, mintPanelToken,
   openPanelBrowser, panelBrowserOp, panelChromeArgv, panelHref, panelState, resetPanelForTests,
-  noteSuperBrowserCall, noteSuperTurnEnd, setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
+  noteSuperBrowserCall, noteSuperTurnEnd, openAgentTab, setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
 } from '../../src/server/panel-browser.js';
 
 const ROOT = '/tmp/dc-panel-browser-test-root';
@@ -112,7 +112,7 @@ function standIns(now: { t: number }) {
       },
       shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
       setPaused: () => {},
-      setFast: () => {},
+      setFast: () => {}, setFluid: () => {}, tabs: () => [], shownTab: () => null, selectTab: () => false, newTab: async () => null, closeTab: async () => false,
       replay: () => {},
       dispose: () => {},
     })) as never,
@@ -162,7 +162,7 @@ describe('start, idle close and state (C2, C7, C17)', () => {
         return {
           attachNow: async () => true, command: async () => ({}),
           shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
-          setPaused: (on: boolean) => { paused.push(on); }, setFast: () => {}, replay: () => {}, dispose: () => {},
+          setPaused: (on: boolean) => { paused.push(on); }, setFast: () => {}, setFluid: () => {}, tabs: () => [], shownTab: () => null, selectTab: () => false, newTab: async () => null, closeTab: async () => false, replay: () => {}, dispose: () => {},
         };
       }) as never,
     });
@@ -302,7 +302,7 @@ describe('the owner closing the Browser tab (owner 2026-11-27: a closed browser 
         attachNow: async () => opts.mirror !== false,
         command: async (method: string) => { commands.push(method); return {}; },
         shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
-        setPaused: () => {}, setFast: () => {}, replay: () => {}, dispose: () => {},
+        setPaused: () => {}, setFast: () => {}, setFluid: () => {}, tabs: () => [], shownTab: () => null, selectTab: () => false, newTab: async () => null, closeTab: async () => false, replay: () => {}, dispose: () => {},
       })) as never,
     });
     return { kills, commands, proc };
@@ -403,5 +403,161 @@ describe('the owner closing the Browser tab (owner 2026-11-27: a closed browser 
   it('a close with no Chrome running is a no-op answer', async () => {
     const r = await panelBrowserOp(ROOT, { op: 'close' });
     expect(r.body).toMatchObject({ ok: true });
+  });
+});
+
+/** A panel Chrome whose mirror keeps tabs, as the real one does (follow: owner). */
+function tabStandIns(now: { t: number }) {
+  const pace: Array<{ paused?: boolean; fast?: boolean; fluid?: boolean }> = [];
+  const commands: Array<{ method: string; params: unknown }> = [];
+  const killed: number[] = [];
+  let tabs = [{ id: 'T1', url: 'about:blank', title: '' }];
+  let shown: string | null = 'T1';
+  let seq = 1;
+  let onTabs: (() => void) | undefined;
+  const mirror = {
+    attachNow: async () => true,
+    command: async (method: string, params: unknown) => {
+      commands.push({ method, params });
+      if (method === 'Page.navigate') tabs = tabs.map((t) => (t.id === shown ? { ...t, url: (params as { url: string }).url } : t));
+      return {};
+    },
+    shownPage: () => { const t = tabs.find((x) => x.id === shown); return t ? { url: t.url, title: t.title } : null; },
+    setPaused: (on: boolean) => { pace.push({ paused: on }); },
+    setFast: (on: boolean) => { pace.push({ fast: on }); },
+    setFluid: (on: boolean) => { pace.push({ fluid: on }); },
+    tabs: () => tabs,
+    shownTab: () => shown,
+    selectTab: (id: string) => { if (!tabs.some((t) => t.id === id)) return false; shown = id; onTabs?.(); return true; },
+    newTab: async (url: string) => { seq += 1; const id = `T${seq}`; tabs = [...tabs, { id, url, title: '' }]; shown = id; onTabs?.(); return id; },
+    closeTab: async (id: string) => { tabs = tabs.filter((t) => t.id !== id); if (shown === id) shown = tabs[0]?.id ?? null; onTabs?.(); return true; },
+    replay: () => {}, dispose: () => {},
+  };
+  setPanelDepsForTests({
+    chromePath: () => '/fake/chrome', profileDir: () => '/tmp/fake-profile', freePort: async () => 47130,
+    spawnChrome: () => Object.assign(new EventEmitter(), { pid: 6161, unref: () => {} }) as never,
+    killGroup: (pgid) => { killed.push(pgid); }, now: () => now.t,
+    createMirror: ((o: { follow?: string; onTabs?: () => void }) => { expect(o.follow).toBe('owner'); onTabs = o.onTabs; return mirror; }) as never,
+  });
+  return { pace, commands, killed, tabsNow: () => tabs, shownNow: () => shown };
+}
+
+describe('tabs, fluid mode and agent-opened addresses (owner 2026-11-27)', () => {
+  it('fluid is the owner\'s switch and runs only while the tab is watched; nothing is painted unwatched', async () => {
+    const now = { t: 7_000_000 };
+    const { pace } = tabStandIns(now);
+    subscribePanel(ROOT, () => {});
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    expect((await panelBrowserOp(ROOT, { op: 'fluid', on: true })).body).toMatchObject({ ok: true });
+    // Not watched: paused, and fluid stays off at the mirror even though he chose it.
+    expect(pace.filter((p) => 'fluid' in p).at(-1)).toEqual({ fluid: false });
+    expect(pace.filter((p) => 'paused' in p).at(-1)).toEqual({ paused: true });
+    watchPanel(ROOT, true);
+    expect(pace.filter((p) => 'fluid' in p).at(-1)).toEqual({ fluid: true });
+    expect(pace.filter((p) => 'paused' in p).at(-1)).toEqual({ paused: false });
+    watchPanel(ROOT, false);
+    expect(pace.filter((p) => 'fluid' in p).at(-1)).toEqual({ fluid: false });
+    expect(pace.filter((p) => 'paused' in p).at(-1)).toEqual({ paused: true });
+    expect((await panelBrowserOp(ROOT, { op: 'fluid', on: 'yes' })).status).toBe(400);
+  });
+
+  it('the state names every tab, the shown one and the fluid choice', async () => {
+    const now = { t: 7_100_000 };
+    tabStandIns(now);
+    const sent: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => sent.push(f));
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    await panelBrowserOp(ROOT, { op: 'tab', do: 'new', url: 'example.com' });
+    expect(sent.at(-1)).toMatchObject({ tabs: [{ id: 'T1' }, { id: 'T2', url: 'https://example.com/' }], tab: 'T2', fluid: false });
+    await panelBrowserOp(ROOT, { op: 'tab', do: 'select', id: 'T1' });
+    expect(sent.at(-1)).toMatchObject({ tab: 'T1' });
+  });
+
+  it('closing a tab closes its page; the last tab closes the browser itself', async () => {
+    const now = { t: 7_200_000 };
+    const { commands, tabsNow } = tabStandIns(now);
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    await panelBrowserOp(ROOT, { op: 'tab', do: 'new' });
+    expect(tabsNow()).toHaveLength(2);
+    expect((await panelBrowserOp(ROOT, { op: 'tab', do: 'close', id: 'T2' })).body).toMatchObject({ ok: true, state: 'live' });
+    expect(tabsNow().map((t) => t.id)).toEqual(['T1']);
+    const last = await panelBrowserOp(ROOT, { op: 'tab', do: 'close', id: 'T1' });
+    expect(last.body).toMatchObject({ ok: true, state: 'closed' });
+    expect(commands.some((c) => c.method === 'Browser.close')).toBe(true);
+  });
+
+  it('refuses a bad tab op, a bad id and a refused address, naming the field', async () => {
+    const now = { t: 7_300_000 };
+    tabStandIns(now);
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    expect((await panelBrowserOp(ROOT, { op: 'tab', do: 'nuke' })).body).toMatchObject({ error: 'invalid_args', field: 'do' });
+    expect((await panelBrowserOp(ROOT, { op: 'tab', do: 'select', id: '../x' })).body).toMatchObject({ error: 'invalid_args', field: 'id' });
+    expect((await panelBrowserOp(ROOT, { op: 'tab', do: 'new', url: 'javascript:alert(1)' })).body).toMatchObject({ error: 'invalid_url' });
+    expect((await panelBrowserOp(ROOT, { op: 'tab', do: 'select', id: 'T9' })).body).toMatchObject({ ok: false, reason: 'unknown_tab' });
+  });
+
+  it('an agent\'s address reuses the first blank tab, then opens new tabs, and shows a twin instead of opening it again', async () => {
+    const now = { t: 7_400_000 };
+    const { tabsNow, shownNow } = tabStandIns(now);
+    const sent: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => sent.push(f));
+    expect(await openAgentTab(ROOT, 'https://funnel.example.com/a')).toEqual({ ok: true });
+    expect(tabsNow()).toEqual([{ id: 'T1', url: 'https://funnel.example.com/a', title: '' }]);
+    expect(sent.at(-1)).toMatchObject({ opened: { show: true } });
+    expect(await openAgentTab(ROOT, 'http://localhost:5173', { show: false })).toEqual({ ok: true });
+    expect(tabsNow()).toHaveLength(2);
+    expect(sent.at(-1)).toMatchObject({ opened: { show: false } });
+    expect(await openAgentTab(ROOT, 'https://funnel.example.com/a#top')).toEqual({ ok: true });
+    expect(tabsNow()).toHaveLength(2);
+    expect(shownNow()).toBe('T1');
+    expect((await openAgentTab(ROOT, 'file:///etc/passwd')).ok).toBe(false);
+  });
+
+  it('an agent\'s `opened` is an event: a window subscribing later never acts on it, and a close clears it', async () => {
+    const now = { t: 7_500_000 };
+    tabStandIns(now);
+    expect(await openAgentTab(ROOT, 'https://funnel.example.com/a')).toEqual({ ok: true });
+    const fresh: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => fresh.push(f));
+    expect(fresh.at(-1)).toMatchObject({ opened: { show: true } });
+    now.t += OPENED_MS;
+    const late: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => late.push(f));
+    expect(late.at(-1)).toBeDefined();
+    expect(late.at(-1)).not.toHaveProperty('opened');
+    expect(await openAgentTab(ROOT, 'https://funnel.example.com/b')).toEqual({ ok: true });
+    closePanelBrowser(ROOT, 'test');
+    const afterClose: Array<Record<string, unknown>> = [];
+    subscribePanel(ROOT, (f) => afterClose.push(f));
+    expect(afterClose.at(-1)).not.toHaveProperty('opened');
+  });
+
+  it('two agent addresses at once each get their own tab', async () => {
+    const now = { t: 7_600_000 };
+    const { tabsNow } = tabStandIns(now);
+    const [a, b] = await Promise.all([openAgentTab(ROOT, 'https://a.example.com/'), openAgentTab(ROOT, 'https://b.example.com/')]);
+    expect([a, b]).toEqual([{ ok: true }, { ok: true }]);
+    expect(tabsNow().map((t) => t.url)).toEqual(['https://a.example.com/', 'https://b.example.com/']);
+  });
+
+  it('an agent\'s address cancels the owner\'s close still waiting for the Super', async () => {
+    const now = { t: 7_700_000 };
+    tabStandIns(now);
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    noteSuperBrowserCall(ROOT, 'browser_navigate');
+    vi.useFakeTimers();
+    try {
+      await panelBrowserOp(ROOT, { op: 'close' });
+      expect(await openAgentTab(ROOT, 'https://funnel.example.com/a')).toEqual({ ok: true });
+      noteSuperTurnEnd(ROOT);
+      now.t += SUPER_BUSY_MS * 3;
+      vi.advanceTimersByTime(30_000);
+      expect(panelState(ROOT)).toBe('live');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('an agent\'s address with no Chrome on this Mac is refused, so the caller opens a card instead', async () => {
+    setPanelDepsForTests({ chromePath: () => null });
+    expect(await openAgentTab(ROOT, 'https://example.com/')).toEqual({ ok: false, reason: 'no_chrome' });
   });
 });

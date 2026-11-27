@@ -4,7 +4,8 @@ import { tr } from '../../../lib/assignToAgent';
 import type { BrowserFrame, PanelBrowserState } from '../../../lib/chatProtocol';
 import { readBrowserLive, subscribeBrowserLive } from '../chat/browserLiveStore';
 import { panelLiveKey, readPanelBrowser, subscribePanelBrowser } from './panelBrowserStore';
-import { useVaultId } from '../../../context/VaultContext';
+import { useVault, useVaultId } from '../../../context/VaultContext';
+import { useWindowActivity } from '../../../lib/windowActivity';
 import type { PanelBrowserAnswer } from './superApi';
 import './PanelBrowser.css';
 
@@ -64,6 +65,22 @@ function usePanelFrame(vault: string): BrowserFrame | null {
   return f;
 }
 
+/** The owner's fluid mode, kept on this Mac (his switch only; default off). */
+const FLUID_KEY = 'dc.panelBrowser.fluid';
+export function readFluidPref(): boolean {
+  try { return localStorage.getItem(FLUID_KEY) === '1'; } catch { return false; }
+}
+function writeFluidPref(on: boolean): void {
+  try { if (on) localStorage.setItem(FLUID_KEY, '1'); else localStorage.removeItem(FLUID_KEY); } catch { /* private mode */ }
+}
+
+/** A tab's name: its title, else its host, else "New tab". */
+export function tabName(t: { url: string; title: string }, blank: string): string {
+  if (t.title && t.title !== t.url) return t.title;
+  if (!t.url || t.url === 'about:blank') return blank;
+  try { return new URL(t.url).host || t.url; } catch { return t.url; }
+}
+
 const ACTING_MS = 4000;
 /** The browser tools the acting line names in his language; any other shows as the tool calls it. */
 const ACTING_VERBS = new Set(['navigate', 'click', 'type', 'snapshot', 'take screenshot', 'press key', 'fill form', 'hover']);
@@ -80,6 +97,12 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
 }) {
   const { t } = useI18n();
   const vaultKey = useVaultId().vault ?? '';
+  // Seen = this project is the one on screen and the window is not hidden: only then do frames
+  // flow (an unseen browser makes none, fluid or not).
+  const { isActive } = useVault();
+  const activity = useWindowActivity();
+  const seen = isActive && activity.visible;
+  const [fluid, setFluid] = useState(readFluidPref);
   const state = usePanelState(vaultKey);
   const frame = usePanelFrame(vaultKey);
   const [address, setAddress] = useState('');
@@ -102,12 +125,27 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
   useEffect(() => { if (!editing) setAddress(url === 'about:blank' ? '' : url); }, [url, editing]);
   useEffect(() => { addressRef.current?.focus(); }, [focusKey]);
 
-  // Frames only while this tab is shown (C11: selecting it watches).
+  // Frames only while this tab is shown and seen (C11: selecting it watches).
   useEffect(() => {
     if (!call || remote) return;
-    void call({ op: 'watch', on: true });
+    void call({ op: 'watch', on: seen });
     return () => { void call({ op: 'watch', on: false }); };
+  }, [call, remote, seen]);
+  // The server learns his fluid choice when the tab opens; it never turns it on by itself.
+  useEffect(() => {
+    if (!call || remote) return;
+    void call({ op: 'fluid', on: readFluidPref() });
   }, [call, remote]);
+  const toggleFluid = () => {
+    const next = !fluid;
+    setFluid(next);
+    writeFluidPref(next);
+    if (call) void call({ op: 'fluid', on: next });
+  };
+  const tabs = live ? state?.tabs ?? [] : [];
+  const shownTab = state?.tab ?? null;
+  const tabOp = (body: Record<string, unknown>) => { if (call) void call({ op: 'tab', ...body }); };
+  const newTab = () => { tabOp({ do: 'new' }); setAddress(''); setEditing(true); addressRef.current?.focus(); };
 
   // D10: the page's CSS viewport follows the tab body.
   useEffect(() => {
@@ -216,7 +254,29 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
   const s = state?.state ?? 'idle';
   const showPicture = live && !!frame;
   return (
-    <div className="panel-browser" data-testid="panel-browser" data-state={s}>
+    <div className="panel-browser" data-testid="panel-browser" data-state={s} data-fluid={fluid ? 'on' : 'off'}>
+      {tabs.length > 0 && (
+        <div className="panel-browser-tabs" role="tablist" aria-label={tr(t, 'super.browser.tabs', 'Tabs')} data-testid="panel-browser-tabs">
+          {tabs.map((tab) => {
+            const name = tabName(tab, tr(t, 'super.browser.newTab', 'New tab'));
+            const on = tab.id === shownTab;
+            return (
+              <div key={tab.id} className={`panel-browser-tab${on ? ' is-on' : ''}`} data-testid="panel-browser-tab" data-on={on ? 'true' : 'false'}>
+                <button type="button" role="tab" aria-selected={on} className="panel-browser-tab-pick" title={tab.url || name}
+                  onClick={() => { if (!on) tabOp({ do: 'select', id: tab.id }); }}
+                  onAuxClick={(e) => { if (e.button === 1) tabOp({ do: 'close', id: tab.id }); }}>
+                  <span className="panel-browser-tab-name">{name}</span>
+                </button>
+                <button type="button" className="panel-browser-tab-close" data-testid="panel-browser-tab-close"
+                  aria-label={`${tr(t, 'super.browser.closeTab', 'Close tab')}: ${name}`} title={tr(t, 'super.browser.closeTab', 'Close tab')}
+                  onClick={() => tabOp({ do: 'close', id: tab.id })}>×</button>
+              </div>
+            );
+          })}
+          <button type="button" className="panel-browser-tab-add" data-testid="panel-browser-tab-add"
+            aria-label={tr(t, 'super.browser.addTab', 'New tab')} title={tr(t, 'super.browser.addTab', 'New tab')} onClick={newTab}>+</button>
+        </div>
+      )}
       <form className="panel-browser-bar" onSubmit={(e) => { e.preventDefault(); void go(address); }}>
         <button type="button" className="panel-browser-btn" aria-label={tr(t, 'super.browser.back', 'Back')} title={tr(t, 'super.browser.back', 'Back')} disabled={!live} onClick={() => nav('back')}>‹</button>
         <button type="button" className="panel-browser-btn" aria-label={tr(t, 'super.browser.forward', 'Forward')} title={tr(t, 'super.browser.forward', 'Forward')} disabled={!live} onClick={() => nav('forward')}>›</button>
@@ -227,6 +287,12 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
           value={address} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)}
           onChange={(e) => { setAddress(e.target.value); setRefused(null); }}
           onKeyDown={(e) => { if (e.key === 'Escape') { setAddress(url); (e.target as HTMLInputElement).blur(); } }} />
+        <button type="button" role="switch" aria-checked={fluid} className={`panel-browser-fluid${fluid ? ' is-on' : ''}`} data-testid="panel-browser-fluid"
+          title={tr(t, 'super.browser.fluidHint', 'Smooth video: more frames while you watch, uses more of the Mac. Off when the browser is out of sight.')}
+          onClick={toggleFluid}>
+          <span className="panel-browser-fluid-label">{tr(t, 'super.browser.fluid', 'Smooth')}</span>
+          <span className="panel-browser-fluid-track" aria-hidden><span className="panel-browser-fluid-knob" /></span>
+        </button>
       </form>
       {refused && <div className="panel-browser-refused" role="status" data-testid="panel-browser-refused">{refused}</div>}
       <div ref={viewRef} className="panel-browser-view" data-testid="panel-browser-view" tabIndex={0}

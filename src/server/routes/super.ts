@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
-import { panelBrowserOp } from '../panel-browser.js';
+import { openAgentTab, panelBrowserOp } from '../panel-browser.js';
 import { isCrossSiteRequest, isLoopback, isSameOriginStrict, requireLocalDesktop } from './agent-spawn-shared.js';
 import {
   WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, type WindowIdentity, type WindowResult,
@@ -1986,6 +1986,27 @@ function putOwnerLine(s: SuperState, text: string, now: number): SuperPadItem | 
 }
 
 /**
+ * Every ref an http(s) address (never a project file): each opens as a tab of the owner's panel
+ * browser. Null when any is not an address or the browser could not take one (then the caller
+ * opens cards, as before).
+ */
+async function openWebAsTabs(contextRoot: string, rawRefs: unknown[]): Promise<string[] | null> {
+  const hrefs: string[] = [];
+  for (const raw of rawRefs) {
+    const w = validateSuperWebUrl(typeof raw === 'string' ? raw.trim() : '', ownedLoopbackPorts());
+    if (!w.ok || w.kind !== 'url') return null;
+    if (!hrefs.includes(w.href)) hrefs.push(w.href);
+  }
+  const root = dirname(contextRoot);
+  for (const [n, href] of hrefs.entries()) {
+    const r = await openAgentTab(root, href);
+    // The first one failing leaves nothing half done; a later one is reported as what opened.
+    if (!r.ok) return n === 0 ? null : hrefs.slice(0, n);
+  }
+  return hrefs;
+}
+
+/**
  * What opens a card, whoever asks (`SUPER_VERB_HANDLERS.open`, `SUPER_OWNER_HANDLERS.open`): one
  * body, so the same ask makes the same record from either door. The door decides only how the
  * answer is spoken.
@@ -2005,6 +2026,14 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   const { shape: shapeArg, size: sizeArg } = look;
   let rawRefs: unknown[] = Array.isArray(b.refs) ? b.refs : [b.ref];
   if (!rawRefs.length || rawRefs.length > MAX_OPEN_REFS) { refuse(res, 400, 'invalid_args', `name 1 to ${MAX_OPEN_REFS} refs of one kind`); return; }
+  if (b.card !== undefined && typeof b.card !== 'boolean') { refuse(res, 400, 'invalid_args', 'card is true or false'); return; }
+  // An address an agent opens for the owner goes into his browser panel as a tab (owner
+  // 2026-11-27: "neden bizim browser'da açmadı bir tab olarak"). Project files stay cards; `--card`
+  // asks for the old web card; a browser that cannot start falls back to the card.
+  if (kind === 'web' && door === AGENT_DOOR && b.card !== true && callerSuper(c) === 'main') {
+    const tabbed = await openWebAsTabs(c.who.contextRoot, rawRefs);
+    if (tabbed) { ok(res, { browserTabs: tabbed, note: 'opened in the owner\'s browser panel, one tab per address (pass --card for a separate web card)' }); return; }
+  }
   // A whiteboard named through `board` (its slug, folder or file) opens as the whiteboard it
   // is (board-ref.ts, 2026-10-29: a `board <slug>` card read "not in this project yet" forever).
   let note: string | undefined;

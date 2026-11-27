@@ -4,6 +4,8 @@ import { keyOfRef, readSuperState, superOfChild } from '../lib/super/store.js';
 import { noteChildBrowserCall, superSanitizeOpts, writeSuper } from '../lib/super/inbox.js';
 import { validateSuperWebUrl } from '../lib/super/web-url.js';
 import { ownedLoopbackPorts } from './owned-ports.js';
+import { openAgentTab } from './panel-browser.js';
+import { dirname } from 'node:path';
 
 /**
  * The server's eye on a chat's output for the Super Agent's stage (jarvis plan r9, §3 S1-S2).
@@ -25,6 +27,27 @@ export interface SuperSignalObserver {
 export function createSuperSignalObserver(chatRegistryId: string, browserServer: string | null): SuperSignalObserver {
   let lastBrowserLook = 0;
   let chain: Promise<void> = Promise.resolve();
+  /** Addresses this child already opened as a tab: a pin repeated in a later message (or one the
+   *  owner closed) never opens it again. */
+  const tabbed = new Set<string>();
+  /**
+   * The main Super's child pinned a dev server: it opens as a tab of the owner's panel browser,
+   * not a web card (owner 2026-11-27). Same gate as a card: the Super holds the screen and this
+   * chat is its child. A browser that cannot start falls back to the card.
+   */
+  const openTab = (contextRoot: string, url: string): void => {
+    if (tabbed.has(url)) return;
+    tabbed.add(url);
+    chain = chain.then(async () => {
+      const cur = await readSuperState(contextRoot, superSanitizeOpts());
+      if (!cur.enabled || !Object.prototype.hasOwnProperty.call(cur.children, chatRegistryId)) { tabbed.delete(url); return; }
+      const r = await openAgentTab(dirname(contextRoot), url, { show: false });
+      if (!r.ok) {
+        tabbed.delete(url);
+        await writeSuper(contextRoot, (s) => { applySignal(s, chatRegistryId, { kind: 'devserver', url }, Date.now()); });
+      }
+    }).catch(() => { tabbed.delete(url); });
+  };
   const apply = (root: string, signals: SuperSignal[]): void => {
     chain = chain.then(async () => {
       const cur = await readSuperState(root, superSanitizeOpts());
@@ -36,8 +59,9 @@ export function createSuperSignalObserver(chatRegistryId: string, browserServer:
   };
   return {
     observe(frame) {
-      const root = keyOfRef(superOfChild(chatRegistryId));
-      if (!root) return;
+      const ref = superOfChild(chatRegistryId);
+      const root = keyOfRef(ref);
+      if (!root || !ref) return;
       const raw = signalsOf(frame, browserServer);
       if (!raw.length) return;
       const signals: SuperSignal[] = [];
@@ -51,7 +75,10 @@ export function createSuperSignalObserver(chatRegistryId: string, browserServer:
         } else if (sig.kind === 'devserver') {
           // The super `web` rule, with this process's own ports refused at this moment.
           const w = validateSuperWebUrl(sig.url, ownedLoopbackPorts());
-          if (w.ok && w.kind === 'url') signals.push({ kind: 'devserver', url: w.href });
+          if (w.ok && w.kind === 'url') {
+            if (ref.superId === 'main') openTab(ref.root, w.href);
+            else signals.push({ kind: 'devserver', url: w.href });
+          }
         } else {
           signals.push(sig);
         }

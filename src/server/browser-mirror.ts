@@ -67,11 +67,30 @@ export interface BrowserMirror {
   command: (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
   /** While the owner drives, frames go out every 66 ms instead of 160. */
   setFast: (on: boolean) => void;
+  /**
+   * Fluid mode (the owner's switch, never the agent's): frames every 33 ms and each one acked at
+   * once, so a playing video moves smoothly. Off, a frame is acked only when it goes out, so
+   * Chrome encodes no picture that would be dropped.
+   */
+  setFluid: (on: boolean) => void;
   /** Paused: no screencast runs (nobody watches); resumed: it starts again on the shown page. */
   setPaused: (on: boolean) => void;
   /** The shown page's address and title, or null. */
   shownPage: () => { url: string; title: string } | null;
+  /** Every page (tab), in the order it was opened. */
+  tabs: () => MirrorTab[];
+  /** The shown tab's id, or null. */
+  shownTab: () => string | null;
+  /** Show this tab (its screencast runs; every other tab paints nothing to us). False when unknown. */
+  selectTab: (id: string) => boolean;
+  /** A new tab on `url` (already checked by the caller); it is shown once Chrome announces it. Its id, or null. */
+  newTab: (url: string) => Promise<string | null>;
+  /** Closes the tab's page in Chrome (not only our view of it). */
+  closeTab: (id: string) => Promise<boolean>;
 }
+
+/** One page of the browser, as a tab. */
+export interface MirrorTab { id: string; url: string; title: string }
 
 export interface BrowserMirrorOptions {
   /** Stamped on every frame and state (C4). */
@@ -82,6 +101,14 @@ export interface BrowserMirrorOptions {
   /** This spawn's `--dc-spawn` value (browser-override.ts). A browser without it stays dark. */
   marker: string;
   send: (frame: BrowserMetaFrame) => void;
+  /**
+   * Which page is shown. `activity` (a chat's browser, the default): the page that most recently
+   * appeared or navigated, which is where the agent works. `owner` (the panel's tabs): a new page
+   * is shown when it opens, and otherwise the tab the owner picked stays shown.
+   */
+  follow?: 'activity' | 'owner';
+  /** The tab list or a tab's name changed. */
+  onTabs?: () => void;
   /** Injected for tests. */
   fetchJson?: (url: string) => Promise<unknown>;
   connect?: (url: string) => CdpSocket;
@@ -103,6 +130,12 @@ const INFO_TIMEOUT_MS = 5000;
 /** At most this often to the pane (~6 fps). Frames in between are replaced, never queued. */
 const MIN_FRAME_GAP_MS = 160;
 const FAST_FRAME_GAP_MS = 66;
+/** Fluid mode: about 30 frames a second, a video's own rate; 60 cost the window twice the pictures to decode for little gain (scripts/verify/panel-browser-fps.mjs). */
+const FLUID_FRAME_GAP_MS = 33;
+/** After the tab list changed, every tab's title is asked for once, this much later. */
+const TABS_REFRESH_MS = 1200;
+/** At most this many tabs are named to the pane. */
+const MAX_TABS = 40;
 /** How often the shown page's title and address are asked for while it paints. */
 const INFO_GAP_MS = 600;
 /** A shown page that navigated and painted nothing for this long gets its screencast restarted. */
@@ -185,9 +218,18 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   let infoVersion = 0;
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   let lastFrameAt = 0;
-  let frameGap = MIN_FRAME_GAP_MS;
+  let fast = false;
+  let fluid = false;
+  const frameGap = (): number => (fluid ? FLUID_FRAME_GAP_MS : fast ? FAST_FRAME_GAP_MS : MIN_FRAME_GAP_MS);
   let paused = false;
   const source = opts.source;
+  const follow = opts.follow ?? 'activity';
+  /** Frames of the shown page not acked yet: acked when a frame goes out (fluid off). */
+  let unacked: Array<{ sessionId: string; ack: number }> = [];
+  /** Every page id in the order it appeared (the tab strip's order). */
+  let opened: string[] = [];
+  let tabsTimer: ReturnType<typeof setTimeout> | null = null;
+  const tabsChanged = (): void => { if (!disposed) opts.onTabs?.(); };
 
   const call = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown> | null> => {
     if (!socket) return Promise.resolve(null);
@@ -198,8 +240,16 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     });
   };
 
+  /** Chrome paints the next frame for us only once the last ones are acked. */
+  const ackAll = (): void => {
+    const due = unacked;
+    unacked = [];
+    for (const a of due) void call('Page.screencastFrameAck', { sessionId: a.ack }, a.sessionId);
+  };
+
   const flush = (): void => {
     flushTimer = null;
+    ackAll();
     if (!latest || !unsent || disposed) return;
     unsent = false;
     lastSentAt = now();
@@ -209,7 +259,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   const queueFrame = (): void => {
     unsent = true;
     if (flushTimer) return;
-    const wait = Math.max(0, frameGap - (now() - lastSentAt));
+    const wait = Math.max(0, frameGap() - (now() - lastSentAt));
     if (wait === 0) flush();
     else flushTimer = setTimeout(flush, wait);
   };
@@ -218,14 +268,48 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     if (!socket || shown?.targetId === targetId) return;
     const previous = shown;
     shown = null;
+    ackAll();
     if (previous) void call('Page.stopScreencast', {}, previous.sessionId);
     const attached = await call('Target.attachToTarget', { targetId, flatten: true });
     const sessionId = typeof attached?.sessionId === 'string' ? attached.sessionId : null;
     if (!sessionId || !socket) return;
     // A newer page may have taken the slot while we waited for the attach.
     if (order[order.length - 1] !== targetId) return;
+    // A tab the owner picks again was in the background: Chrome paints a hidden page no frames,
+    // so the view kept the last tab's picture under the new address. It comes to the front
+    // BEFORE the tab is announced, so the size the panel sets on it (onTabs) lands on a visible
+    // page and the first frame has the panel's size, not the window's.
+    if (follow === 'owner') {
+      await call('Page.bringToFront', {}, sessionId);
+      if (!socket || order[order.length - 1] !== targetId) return;
+    }
     shown = { targetId, sessionId };
+    tabsChanged();
+    scheduleTabsRefresh();
     if (!paused) await call('Page.startScreencast', { ...SCREENCAST }, sessionId);
+  };
+
+  /** Chrome names a non-shown tab only on navigation; its document title is asked for here. */
+  const refreshTabs = async (): Promise<void> => {
+    tabsTimer = null;
+    if (!socket) return;
+    const asked = infoVersion;
+    const r = await call('Target.getTargets', {});
+    if (asked !== infoVersion || !Array.isArray(r?.targetInfos)) return;
+    let changed = false;
+    for (const t of r.targetInfos as Array<{ targetId?: unknown; type?: unknown; url?: unknown; title?: unknown }>) {
+      if (t.type !== 'page' || typeof t.targetId !== 'string' || typeof t.url !== 'string' || typeof t.title !== 'string') continue;
+      const before = pages.get(t.targetId);
+      if (!before || (before.url === t.url && before.title === t.title)) continue;
+      pages.set(t.targetId, { targetId: t.targetId, url: t.url, title: t.title });
+      changed = true;
+    }
+    if (changed) tabsChanged();
+  };
+  const scheduleTabsRefresh = (): void => {
+    if (tabsTimer || !opts.onTabs) return;
+    tabsTimer = setTimeout(() => { void refreshTabs(); }, TABS_REFRESH_MS);
+    tabsTimer.unref?.();
   };
 
   /** A page's address or title changed: the shown frame is re-sent under its new name, since a
@@ -234,6 +318,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     const before = pages.get(targetId);
     if (!before || (before.url === url && before.title === title)) return;
     pages.set(targetId, { targetId, url, title });
+    tabsChanged();
     if (shown?.targetId === targetId && latest) {
       latest = { ...latest, url, title };
       queueFrame();
@@ -276,6 +361,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       stallTimer = null;
       if (!socket || shown?.targetId !== targetId || lastFrameAt >= navigatedAt) return;
       const { sessionId } = shown;
+      ackAll();
       void call('Page.stopScreencast', {}, sessionId).then(() => call('Page.startScreencast', { ...SCREENCAST }, sessionId));
     }, STALL_MS);
   };
@@ -286,13 +372,19 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   };
 
   const forget = (targetId: string): void => {
-    pages.delete(targetId);
+    if (!pages.delete(targetId)) return;
+    const at = opened.indexOf(targetId);
+    opened = opened.filter((id) => id !== targetId);
     order = order.filter((id) => id !== targetId);
     if (shown?.targetId === targetId) {
       shown = null;
-      const next = order[order.length - 1];
-      if (next) void showPage(next);
+      ackAll();
+      // A closed tab hands the view to its right-hand neighbour, else its left (a browser's way);
+      // a chat's browser goes back to where the agent worked last.
+      const next = follow === 'owner' ? opened[Math.min(at, opened.length - 1)] : order[order.length - 1];
+      if (next) promote(next);
     }
+    tabsChanged();
   };
 
   const reset = (announce: boolean): void => {
@@ -301,6 +393,9 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     shown = null;
     pages.clear();
     order = [];
+    opened = [];
+    unacked = [];
+    if (tabsTimer) { clearTimeout(tabsTimer); tabsTimer = null; }
     for (const resolve of pending.values()) resolve(null);
     pending.clear();
     if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
@@ -334,9 +429,13 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
         const before = pages.get(info.targetId);
         if (!before || before.url !== url) {
           pages.set(info.targetId, { targetId: info.targetId, url, title });
-          // A new page, or a page that went somewhere, is where the agent is working now.
-          promote(info.targetId);
+          if (!before) opened.push(info.targetId);
+          // A new page, or a page that went somewhere, is where the agent is working now. The
+          // panel's tabs follow the owner instead: only a new tab takes the view.
+          if (follow === 'activity' || !before) promote(info.targetId);
           if (before && shown?.targetId === info.targetId) watchForStall(info.targetId);
+          tabsChanged();
+          scheduleTabsRefresh();
         } else {
           rename(info.targetId, url, title);
         }
@@ -349,8 +448,14 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       case 'Page.screencastFrame': {
         const sessionId = typeof msg.sessionId === 'string' ? msg.sessionId : null;
         if (!sessionId) return;
-        if (typeof params.sessionId === 'number') void call('Page.screencastFrameAck', { sessionId: params.sessionId }, sessionId);
-        if (!shown || shown.sessionId !== sessionId || typeof params.data !== 'string') return;
+        const mine = !!shown && shown.sessionId === sessionId;
+        // A frame we will not show is acked at once; the shown page's waits for its turn to go
+        // out, unless fluid mode wants every frame (Chrome paints the next only after an ack).
+        if (typeof params.sessionId === 'number') {
+          if (mine && !fluid && !paused && typeof params.data === 'string') unacked.push({ sessionId, ack: params.sessionId });
+          else void call('Page.screencastFrameAck', { sessionId: params.sessionId }, sessionId);
+        }
+        if (!shown || !mine || typeof params.data !== 'string') return;
         lastFrameAt = now();
         const meta = (params.metadata ?? {}) as { deviceWidth?: unknown; deviceHeight?: unknown; offsetTop?: unknown; pageScaleFactor?: unknown };
         const page = pages.get(shown.targetId);
@@ -446,10 +551,17 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       if (!shown) return null;
       return call(method, params, shown.sessionId);
     },
-    setFast: (on) => { frameGap = on ? FAST_FRAME_GAP_MS : MIN_FRAME_GAP_MS; },
+    setFast: (on) => { fast = on; },
+    setFluid: (on) => {
+      if (fluid === on) return;
+      fluid = on;
+      // Frames held for their turn go now: fluid wants the next one at once.
+      if (on) ackAll();
+    },
     setPaused: (on) => {
       if (paused === on) return;
       paused = on;
+      ackAll();
       if (!shown || !socket) return;
       const { sessionId } = shown;
       void call(on ? 'Page.stopScreencast' : 'Page.startScreencast', on ? {} : { ...SCREENCAST }, sessionId);
@@ -457,6 +569,26 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     shownPage: () => {
       const p = shown ? pages.get(shown.targetId) : undefined;
       return p ? { url: p.url, title: p.title } : null;
+    },
+    tabs: () => opened.slice(0, MAX_TABS).map((id) => {
+      const p = pages.get(id)!;
+      return { id, url: p.url, title: p.title };
+    }),
+    shownTab: () => shown?.targetId ?? null,
+    selectTab: (id) => {
+      if (!socket || !pages.has(id)) return false;
+      promote(id);
+      return true;
+    },
+    newTab: async (url) => {
+      if (!socket) return null;
+      const r = await call('Target.createTarget', { url });
+      return typeof r?.targetId === 'string' ? r.targetId : null;
+    },
+    closeTab: async (id) => {
+      if (!socket || !pages.has(id)) return false;
+      const r = await call('Target.closeTarget', { targetId: id });
+      return r?.success === true || r !== null;
     },
   };
 }

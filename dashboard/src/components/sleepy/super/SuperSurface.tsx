@@ -575,9 +575,20 @@ export function SuperSurface(props: SuperSurfaceProps) {
     setBrowserTitle(readPanelBrowser(key)?.title ?? '');
     let lastAct = readPanelBrowser(key)?.superActing?.at ?? 0;
     let lastUrl = readPanelBrowser(key)?.url ?? '';
+    let lastOpened = readPanelBrowser(key)?.opened?.at ?? 0;
     return subscribePanelBrowser(key, (s) => {
       setBrowserTitle(s?.title ?? '');
       if (!s) return;
+      // An agent opened an address for him as a tab: shown (an explicit open) or dotted (a pin).
+      // Never the address focus: his typing stays where it was.
+      if (s.opened && s.opened.at !== lastOpened) {
+        lastOpened = s.opened.at;
+        lastAct = s.superActing?.at ?? lastAct;
+        lastUrl = s.url ?? lastUrl;
+        const show = s.opened.show;
+        setBrowserTab((b) => (show ? { ...b, open: true, selected: true, unseen: false } : b.open && b.selected ? b : { ...b, open: true, unseen: true }));
+        return;
+      }
       const acted = !!s.superActing && s.superActing.at !== lastAct;
       const moved = !!s.url && s.url !== lastUrl;
       lastAct = s.superActing?.at ?? lastAct;
@@ -596,6 +607,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
     ptabs.pick('today');
     void onPanelBrowser?.({ op: 'close' });
   }, [ptabs, onPanelBrowser]);
+  // ⌘W closes the shown browser tab; the last one closes the browser itself.
+  const closeShownTab = useCallback(() => {
+    const s = readPanelBrowser(vault ?? '');
+    if (s?.state === 'live' && s.tab && (s.tabs?.length ?? 0) > 1) void onPanelBrowser?.({ op: 'tab', do: 'close', id: s.tab });
+    else closeBrowser();
+  }, [vault, onPanelBrowser, closeBrowser]);
   // A tab the Super opens (a new presentation, a job) is shown: the Browser tab steps back.
   const activeTabKey = ptabs.active?.key ?? null;
   const lastActiveTab = useRef(activeTabKey);
@@ -1583,8 +1600,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
       menu,
     };
   })();
-  const pageKeysRef = useRef({ ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, pickBrowser, closeBrowser });
-  pageKeysRef.current = { ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, pickBrowser, closeBrowser };
+  const pageKeysRef = useRef({ ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, pickBrowser, closeBrowser, closeShownTab });
+  pageKeysRef.current = { ptabs, activePresent, full, fullOfCard, setFull, browserOk, browserSelected, pickBrowser, closeBrowser, closeShownTab };
   // A presentation tab taken to its own window (owner 25 Nov: "O tablar window halinde de
   // olabilmeli"): the window shows its pictures; closing it closes the tab, "Buraya al" brings it back.
   const closeTabRef = useRef(ptabs.close);
@@ -1660,7 +1677,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
       if (!e.metaKey || e.ctrlKey || k.full) return;
       // The letter he typed; with Option held, the physical key (a Mac's Option turns ⌥W into "∑").
       const key = e.altKey && (e.code === 'KeyW' || e.code === 'KeyT') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
-      // ⇧⌘B opens the Browser tab with its address focused; ⌘W on it closes it (UX 6).
+      // ⇧⌘B opens the Browser tab with its address focused; ⌘W on it closes its shown tab, the
+      // last one closing the browser (UX 6).
       if (k.browserOk && e.shiftKey && !e.altKey && e.code === 'KeyB') {
         e.preventDefault(); e.stopPropagation();
         k.pickBrowser();
@@ -1668,7 +1686,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       }
       if (k.browserSelected && key === 'w' && !e.shiftKey && !e.altKey) {
         e.preventDefault(); e.stopPropagation();
-        k.closeBrowser();
+        k.closeShownTab();
         return;
       }
       if (key === 'w' && !e.shiftKey && k.ptabs.active) {

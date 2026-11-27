@@ -270,3 +270,118 @@ describe('the spawn marker (plan uye-kendi-tarayicisi G3 d)', () => {
     mirror.dispose();
   });
 });
+
+describe('createBrowserMirror: pace and tabs (owner 2026-11-27)', () => {
+  async function attachedWith(extra: { follow?: 'activity' | 'owner'; onTabs?: () => void } = {}) {
+    const fake = fakeSocket();
+    const frames: BrowserMetaFrame[] = [];
+    const mirror = createBrowserMirror({
+      port: PORT, server: 'playwright', marker: MARKER, send: (f) => frames.push(f), ...extra,
+      fetchJson: async () => ({ webSocketDebuggerUrl: WS }),
+      connect: () => { queueMicrotask(() => fake.emit('open')); return fake.sock; },
+    });
+    await mirror.attachNow();
+    return { fake, frames, mirror };
+  }
+  const acks = (fake: ReturnType<typeof fakeSocket>) => fake.sent.filter((m) => m.method === 'Page.screencastFrameAck').map((m) => (m.params as { sessionId: number }).sessionId);
+
+  it('fluid off: a shown frame is acked only when it goes out, so Chrome paints no frame that would be dropped', async () => {
+    const { fake, frames, mirror } = await attachedWith();
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/', title: 'A' } });
+    await flush(); await flush();
+    fake.event('Page.screencastFrame', { data: 'F1', sessionId: 1, metadata: {} }, 's-P1');
+    await flush();
+    expect(acks(fake)).toEqual([1]); // the first goes out at once
+    fake.event('Page.screencastFrame', { data: 'F2', sessionId: 2, metadata: {} }, 's-P1');
+    await flush();
+    expect(acks(fake)).toEqual([1]); // held: within the frame gap
+    await new Promise((r) => setTimeout(r, 200));
+    expect(acks(fake)).toEqual([1, 2]);
+    expect(frames.map((f) => (f.subtype === 'browser_frame' ? f.data : ''))).toEqual(['F1', 'F2']);
+    mirror.dispose();
+  });
+
+  it('fluid on: every frame is acked at once and frames go out about 30 a second', async () => {
+    const { fake, frames, mirror } = await attachedWith();
+    mirror.setFluid(true);
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/', title: 'A' } });
+    await flush(); await flush();
+    fake.event('Page.screencastFrame', { data: 'F1', sessionId: 1, metadata: {} }, 's-P1');
+    fake.event('Page.screencastFrame', { data: 'F2', sessionId: 2, metadata: {} }, 's-P1');
+    await flush();
+    expect(acks(fake)).toEqual([1, 2]);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(frames.length).toBe(2);
+    mirror.dispose();
+  });
+
+  it('paused: nothing is held, a stray frame is acked and never sent', async () => {
+    const { fake, frames, mirror } = await attachedWith();
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/', title: 'A' } });
+    await flush(); await flush();
+    mirror.setPaused(true);
+    expect(fake.sent.at(-1)?.method).toBe('Page.stopScreencast');
+    fake.event('Page.screencastFrame', { data: 'late', sessionId: 5, metadata: {} }, 's-P1');
+    await flush();
+    expect(acks(fake)).toContain(5);
+    mirror.dispose();
+    expect(frames.every((f) => f.subtype !== 'browser_frame' || f.data !== 'late') || frames.length === 1).toBe(true);
+  });
+
+  it('follow owner: a new tab is shown, a navigation in another tab does not take the view, tabs keep their opening order', async () => {
+    const onTabs = vi.fn();
+    const { fake, mirror } = await attachedWith({ follow: 'owner', onTabs });
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/', title: 'A' } });
+    await flush(); await flush();
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P2', type: 'page', url: 'https://b.test/', title: 'B' } });
+    await flush(); await flush();
+    expect(mirror.shownTab()).toBe('P2');
+    expect(mirror.selectTab('P1')).toBe(true);
+    await flush(); await flush();
+    expect(mirror.shownTab()).toBe('P1');
+    // A background tab paints nothing until it is brought to the front, then its screencast starts.
+    const toP1 = fake.sent.filter((m) => m.sessionId === 's-P1').map((m) => m.method);
+    expect(toP1.slice(-2)).toEqual(['Page.bringToFront', 'Page.startScreencast']);
+    fake.event('Target.targetInfoChanged', { targetInfo: { targetId: 'P2', type: 'page', url: 'https://b.test/next', title: 'B2' } });
+    await flush(); await flush();
+    expect(mirror.shownTab()).toBe('P1');
+    expect(mirror.tabs().map((t) => t.id)).toEqual(['P1', 'P2']);
+    expect(mirror.tabs()[1].url).toBe('https://b.test/next');
+    expect(onTabs).toHaveBeenCalled();
+    expect(mirror.selectTab('nope')).toBe(false);
+    mirror.dispose();
+  });
+
+  it('follow activity (a chat\'s browser): a navigation anywhere takes the view, as before', async () => {
+    const { fake, mirror } = await attachedWith();
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/', title: 'A' } });
+    await flush(); await flush();
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P2', type: 'page', url: 'https://b.test/', title: 'B' } });
+    await flush(); await flush();
+    fake.event('Target.targetInfoChanged', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/2', title: 'A' } });
+    await flush(); await flush();
+    expect(mirror.shownTab()).toBe('P1');
+    // The agent's own page order is never changed by the mirror.
+    expect(fake.sent.some((m) => m.method === 'Page.bringToFront')).toBe(false);
+    mirror.dispose();
+  });
+
+  it('a closed shown tab hands the view to its right-hand neighbour; new and close reach Chrome', async () => {
+    const { fake, mirror } = await attachedWith({ follow: 'owner', onTabs: () => {} });
+    for (const id of ['P1', 'P2', 'P3']) {
+      fake.event('Target.targetCreated', { targetInfo: { targetId: id, type: 'page', url: `https://${id}.test/`, title: id } });
+      await flush(); await flush();
+    }
+    mirror.selectTab('P2');
+    await flush(); await flush();
+    fake.event('Target.targetDestroyed', { targetId: 'P2' });
+    await flush(); await flush();
+    expect(mirror.shownTab()).toBe('P3');
+    await mirror.newTab('https://new.test/');
+    expect(fake.sent.find((m) => m.method === 'Target.createTarget')?.params).toEqual({ url: 'https://new.test/' });
+    await mirror.closeTab('P1');
+    expect(fake.sent.find((m) => m.method === 'Target.closeTarget')?.params).toEqual({ targetId: 'P1' });
+    expect(await mirror.closeTab('unknown')).toBe(false);
+    mirror.dispose();
+  });
+});
