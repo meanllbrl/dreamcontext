@@ -211,6 +211,11 @@ describe('the component wiring', () => {
     expect(src).toMatch(/useEffect\(\(\) => \(\) => publishFieldBox\(bus, null\), \[bus\]\);/);
     expect(src).not.toMatch(/publishFieldMounted/);
   });
+
+  it('a box stepped aside (covered, display none) publishes no box, never a zero rect at the top', () => {
+    // At 390 with the Super window open a "top 0" box made every board card an edge pointer.
+    expect(src).toMatch(/if \(layout\.covered \|\| \(r\.width === 0 && r\.height === 0\)\) \{ publishFieldBox\(bus, null\); return; \}/);
+  });
 });
 
 describe('where the field sits (review r1/r2: one rule decides the painted box)', () => {
