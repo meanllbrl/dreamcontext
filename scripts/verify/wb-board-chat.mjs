@@ -475,7 +475,8 @@ async function flow(page, w) {
   // same area, which rightly waits (criterion 9). Pan to fresh room first.
   await setView(page, { dx: -Math.round(w.width * 0.6), dy: 0 });
   await page.waitForTimeout(400);
-  await regionThenAsk(page, w, 'Buraya bir elma ekle');
+  // Slow too, so the shot shows both running at once.
+  await regionThenAsk(page, w, 'Buraya yavaş bir elma çiz');
   const runningNow = async () => (await cards(page).locator('[data-testid="board-chat-running"]').count()) + (await page.locator('[data-testid="board-chat-pill"][data-state="running"], [data-testid="board-chat-pointer"][data-state="running"]').count());
   const sideBySide = await until(async () => (await runningNow()) === 2 && (await page.locator('[data-testid="board-queue"]').count()) === 0 && (await page.locator('[data-testid="board-chat-waiting"]').count()) === 0, 4000);
   ok(`${tag}: a second Quick send while one runs starts at once, side by side; no queue row, no Waiting pill (criterion 9)`, sideBySide,

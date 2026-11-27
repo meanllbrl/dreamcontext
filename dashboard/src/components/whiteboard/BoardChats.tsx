@@ -116,6 +116,10 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   // properties panel. A card, pill or Waiting pill whose spot leaves it waits on the board and
   // is shown by an edge pointer instead (owner 27 Nov: "olduğu yerde beni beklesin").
   const vp: StripRect = { left: strip.wall, top: ceiling, right: size.width, bottom: floor };
+  // A spot still on the canvas but under its bars (the toolbar wraps under the title at 1280, the
+  // box, the properties panel) is in reach: its card or pill opens, kept inside `vp` by its
+  // placement. Only a spot off the canvas gets an edge pointer.
+  const reach: StripRect = { left: 0, top: 0, right: size.width, bottom: size.height };
   const boardSpotOf = (c: BoardChat) => c.anchor ?? null;
   const spotOfCard = (c: BoardChat) => (c.anchor ? toScreen(c.anchor, view) : { x: size.width / 2, y: size.height / 3 });
   const pointers: Array<{ id: string; left: number; top: number; angle: number; title: string; running: boolean; go: () => void }> = [];
@@ -132,13 +136,13 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   };
   const pills = cards.filter((c) => !c.open).flatMap((c) => {
     const p = spotOfCard(c);
-    if (!pointInView(p, vp)) { pointer(c.id, p, c.title || t('whiteboard.chat.untitled'), !!liveTurn(c), boardSpotOf(c)); return []; }
+    if (!pointInView(p, reach)) { pointer(c.id, p, c.title || t('whiteboard.chat.untitled'), !!liveTurn(c), boardSpotOf(c)); return []; }
     return [{ id: c.id, left: pastWall(p.x + 8, PILL_W, strip.wall, size.width), top: p.y - PILL_H / 2, width: PILL_W }];
   });
   const waiting = runner.held.filter((h) => h.mode === 'quick' && !h.cardId).flatMap((h) => {
     const at = h.box ? { x: h.box[0] + h.box[2], y: h.box[1] } : null;
     const p = at ? toScreen(at, view) : { x: size.width / 2, y: size.height / 3 };
-    if (!pointInView(p, vp)) { pointer(`w${h.id}`, p, `${t('whiteboard.chat.waiting')} · ${askLabel(h.text)}`, true, at); return []; }
+    if (!pointInView(p, reach)) { pointer(`w${h.id}`, p, `${t('whiteboard.chat.waiting')} · ${askLabel(h.text)}`, true, at); return []; }
     return [{ id: `w${h.id}`, left: pastWall(p.x + 8, PILL_W, strip.wall, size.width), top: p.y - PILL_H / 2, width: PILL_W, text: h.text, itemId: h.id }];
   });
   // The open card's place, chosen once when it opens with its spot in view, then kept as an
@@ -157,7 +161,7 @@ export function BoardChatsLayer({ runner, vault, bus, view, size, t, superOn }: 
   const shownCards = openCards.flatMap((c) => {
     const spot = spotOfCard(c);
     let off = offsets.current.get(c.id);
-    if (!off && strip.measured && pointInView(spot, vp)) { off = cardOffset(spot, { width: cardWidth, height: cardMaxH }, vp); offsets.current.set(c.id, off); }
+    if (!off && strip.measured && pointInView(spot, reach)) { off = cardOffset(spot, { width: cardWidth, height: cardMaxH }, vp); offsets.current.set(c.id, off); }
     if (!off && !strip.measured) return [];
     // Out of view is judged on the height it really has (one card is open; it reports its box).
     const h = openBox ? openBox.bottom - openBox.top : CARD_H_GUESS;
