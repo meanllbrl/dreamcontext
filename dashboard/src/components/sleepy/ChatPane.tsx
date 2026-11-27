@@ -46,7 +46,7 @@ import { SubAgentCard, SubAgentRail } from './chat/SubAgentCard';
 import { TeamBoard, teamBoardState } from './chat/TeamBoard';
 import { BackgroundShellsTray } from './chat/BackgroundShellsTray';
 import { QueuedMessages } from './chat/QueuedMessages';
-import { BrowserHostProvider, lastBrowserToolId } from './chat/browserHost';
+import { BrowserHostProvider, BrowserSlot, lastBrowserToolId } from './chat/browserHost';
 import { PeerSessionHolder } from './chat/PeerSessionCard';
 import { usePeerMentions } from '../../hooks/usePeerMentions';
 import type { PeerMention } from '../../lib/agentComposer';
@@ -2369,11 +2369,16 @@ export function ChatPane({
 
   /** Parties drawn by this pass, so the ones it never reached can trail (see below). */
   const renderedParties = new Set<string>();
+  /** The transcript ids of the Agent calls whose sub-agent drove the browser (`browses`), by call. */
+  const browsingCallIds = new Map<string, string>();
+  for (const it of conv.items) if (it.kind === 'tool' && it.browses) browsingCallIds.set(it.toolUseId, it.id);
   const partyCard = (p: Party): React.ReactNode => {
     renderedParties.add(p.id);
-    return (
+    // A sub-agent of this party drove the chat's browser: the live view sits under its card
+    // (only when it is the newest browser step, `BrowserSlot` decides).
+    const browsing = browsingCallIds.size ? p.runs.map((r) => (r.toolUseId ? browsingCallIds.get(r.toolUseId) : undefined)).filter((id): id is string => !!id) : [];
+    const card = (
       <SubAgentCard
-        key={`subagents-${p.id}`}
         // Live runs only: the card cannot drill into a call rebuilt from the transcript.
         runs={liveRunsOf(p)}
         party={p}
@@ -2389,6 +2394,9 @@ export function ChatPane({
         conversationId={session.claudeId}
       />
     );
+    // One wrapper whether or not it browses: the card keeps its element and state (its fold, its
+    // reports) the moment its sub-agent first touches the browser.
+    return <Fragment key={`subagents-${p.id}`}>{card}{browsing.length ? <BrowserSlot ids={browsing} /> : null}</Fragment>;
   };
 
   type Stretch = { stretch: 'lead' | 'follow'; running: boolean } | undefined;

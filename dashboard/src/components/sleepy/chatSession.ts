@@ -25,7 +25,7 @@ import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
 import { typedOwnFor } from './chat/composerScratch';
-import { dropBrowserLive, pushBrowserFrame } from './chat/browserLiveStore';
+import { dropBrowserLive, isBrowserTool, pushBrowserFrame } from './chat/browserLiveStore';
 import { clearPanelBrowser, panelLiveKey, setPanelBrowser } from './super/panelBrowserStore';
 import { createNotifyCoalescer } from './chat/notifyCoalescer';
 import { leanMcpParam, superEventText } from './super/superHandover';
@@ -160,6 +160,8 @@ export interface ChatToolItem {
   startedAt: number;
   endedAt?: number;
   result?: unknown;
+  /** An Agent call whose sub-agent drove this chat's browser: its card hosts the live view. */
+  browses?: boolean;
 }
 /** One ordered item in the transcript: a user message, an assistant text/thinking block
  *  (streamed in place as deltas arrive), or a tool call card (opened by block-start/
@@ -1815,7 +1817,19 @@ export function createChatSession(
         // and its step-by-step is what drilling in shows. Rendering them here put three
         // parallel agents' Reads and Bashes into the main transcript with nothing marking
         // whose they were — the isolation the user dispatched them for, undone in the UI.
-        if (ev.parentToolUseId) return;
+        if (ev.parentToolUseId) {
+          // ...except that a sub-agent's BROWSER call drives this chat's own browser (one MCP
+          // server per process), which the owner must be able to watch: its Agent call is
+          // marked, and that card hosts the live view (`lastBrowserToolId`).
+          const parentPos = isBrowserTool(ev.name) ? toolCardPos.get(ev.parentToolUseId) : undefined;
+          const parent = parentPos !== undefined ? conv.items[parentPos] : undefined;
+          if (parentPos !== undefined && parent && parent.kind === 'tool' && !parent.browses) {
+            const items = conv.items.slice();
+            items[parentPos] = { ...parent, browses: true };
+            conv = { ...conv, items };
+          }
+          return;
+        }
         const existingPos = toolCardPos.get(ev.toolUseId);
         if (existingPos !== undefined) {
           const items = conv.items.slice();

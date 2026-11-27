@@ -18,8 +18,8 @@ import { inAgentSession } from '../../lib/session-id.js';
  * (plan uye-kendi-tarayicisi C3, D4, D5, D10).
  *
  *  - `list`: every profile on this Mac, with its project, on/off, size and the Chrome holding it.
- *  - `on <who>`: the identity gets a browser where its project has no Playwright server.
- *  - `off <who>`: removes the profile, its logins and the switch (the owner's, real data).
+ *  - `on <who>`: undoes an `off`. Every identity browses on its own kept profile by default (owner 2026-11-28).
+ *  - `off <who>`: removes the profile and its logins (the owner's, real data) and leaves it off.
  *  - `login <who> [url]`: opens a REAL Chrome window on that profile for the owner to log in, and
  *    returns when he closes it. It turns the browser on as well.
  *
@@ -191,7 +191,13 @@ export function runOff(who: string | undefined, opts: WhoOpts, deps: BrowserCliD
   if (refuseInAgent('off', id, root, undefined, deps)) return 1;
   const r = removeProfile(id, root, deps.home);
   if (!r.ok) { deps.printErr(`Not removed: ${r.reason}. Close it and try again.`); return 1; }
-  deps.print(r.existed ? `${whoArg(id)}: browser removed, with its logins.` : `${whoArg(id)}: had no browser.`);
+  // A member that no longer exists is cleaned up for good: no switch is left behind for it.
+  const gone = id.kind === 'member' && !identityOfMember(id.slug, root, deps.home);
+  if (gone) { deps.print(r.existed ? `${whoArg(id)}: browser removed, with its logins.` : `${whoArg(id)}: had no browser.`); return 0; }
+  // The browser is ON by default (owner 2026-11-28): an empty profile keeps his "off", so the next
+  // session does not make a fresh one. The Super's panel browser has no switch.
+  if (id.kind !== 'super' && !setOn(id, root, false, deps.home)) { deps.printErr('The logins were removed, but the off switch could not be written.'); return 1; }
+  deps.print(r.existed ? `${whoArg(id)}: browser removed, with its logins; it stays off until \`browser on\`.` : `${whoArg(id)}: had no browser; it stays off until \`browser on\`.`);
   return 0;
 }
 

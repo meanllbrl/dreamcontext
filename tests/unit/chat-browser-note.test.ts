@@ -40,10 +40,25 @@ describe('heldBrowserVariant', () => {
 describe('browserNote', () => {
   it('has, temp, off, and none for no identity', () => {
     expect(browserNote('has', AYSE, ROOT)).toMatch(/^<dc-browser variant=has>/);
+    // A kept, logged-in browser carries the panel's confirm-before-acting rule (review r1).
+    expect(browserNote('has', AYSE, ROOT)).toContain('never buy, send, post or delete on a site without asking him first');
     expect(browserNote('temp', AYSE, ROOT)).toMatch(/^<dc-browser variant=temp>/);
     expect(browserNote('off', PROJECT, ROOT)).toMatch(/^<dc-browser variant=off>/);
     expect(browserNote('none', AYSE, ROOT)).toBeNull();
     expect(browserNote('has', null, ROOT)).toBeNull();
+  });
+
+  it('every note that gives a browser says to use it, never a script of its own (owner 2026-11-28)', () => {
+    for (const v of ['has', 'temp', 'panel'] as const) {
+      const note = browserNote(v, AYSE, ROOT)!;
+      expect(note).toContain('use THESE tools: he watches them');
+      expect(note).toContain('Never a browser of your own');
+      // Parallel sub-agents would fight over one selected tab (owner 2026-11-28, multi-tab ask).
+      expect(note).toContain('give browser work to one sub-agent at a time');
+      // Owner 2026-11-28: "playwright özellikle istenmedikçe kendi browser'unu kullansın".
+      expect(note).toContain('unless the owner explicitly asks for that by name');
+    }
+    expect(browserNote('off', AYSE, ROOT)).not.toContain('use THESE tools');
   });
 
   it('names the project by its root and the address quoted, so the card reaches this browser from any folder', () => {

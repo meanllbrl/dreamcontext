@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync, type ChildProcess } from 'node:child_process';
@@ -13,7 +13,7 @@ import {
   LOGIN_FLAGS, isHeadlessChromeOf, loginArgv, parseLoginUrl, runCardFor, runList, runLogin, runOff, runOn, systemChrome,
   type BrowserCliDeps,
 } from '../../src/cli/commands/browser.js';
-import { ensureProfile, isOn, profileDir, setOn, type BrowserIdentity } from '../../src/lib/browser-profiles.js';
+import { ensureProfile, isOn, OFF_MARKER, profileDir, setOn, type BrowserIdentity } from '../../src/lib/browser-profiles.js';
 import { runCardEnv } from '../../src/server/runs/registry.js';
 
 let home: string;
@@ -194,13 +194,18 @@ describe('on, off and list (AC5, G2)', () => {
     expect(err.join('\n')).toContain(`pid ${process.pid}`);
     rmSync(join(dir, 'SingletonLock'));
     expect(runOff('ayse', opts(), deps())).toBe(0);
-    expect(existsSync(dir)).toBe(false);
+    // The logins are gone; only the owner's off marker is left, so the next session makes no new profile.
+    expect(readdirSync(dir).sort()).toEqual(['Default', OFF_MARKER].sort());
+    expect(readdirSync(join(dir, 'Default'))).toEqual(['Preferences']);
     expect(isOn(AYSE, project, home)).toBe(false);
+    expect(runOn('ayse', opts(), deps())).toBe(0);
+    expect(isOn(AYSE, project, home)).toBe(true);
   });
 
   it('off still removes the browser of a member that no longer exists', () => {
     setOn({ kind: 'member', slug: 'gone', scope: 'project' }, project, true, home);
     expect(runOff('gone', opts(), deps())).toBe(0);
+    // Gone for good: no off switch is left behind for a member that no longer exists.
     expect(existsSync(profileDir({ kind: 'member', slug: 'gone', scope: 'project' }, project, home))).toBe(false);
   });
 
@@ -208,8 +213,8 @@ describe('on, off and list (AC5, G2)', () => {
     expect(runList(deps())).toBe(0);
     expect(out[0]).toContain('No browsers yet');
     out = [];
-    ensureProfile(AYSE, project, home);
-    setOn({ kind: 'project' }, project, true, home);
+    setOn(AYSE, project, false, home);
+    ensureProfile({ kind: 'project' }, project, home);
     symlinkSync(`h-${process.pid}`, join(profileDir(AYSE, project, home), 'SingletonLock'));
     runList(deps());
     const ayse = out.find((l) => l.startsWith('ayse'))!;

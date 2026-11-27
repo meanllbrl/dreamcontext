@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  ON_MARKER, browsersRoot, dirBytes, ensureProfile, heldBy, identityOfMember, isOn, listProfiles, lockPid, mergedPrefs,
+  ON_MARKER, OFF_MARKER, browsersRoot, dirBytes, ensureProfile, heldBy, identityOfMember, isOn, listProfiles, lockPid, mergedPrefs,
   prefsLocked, profileDir, removeProfile, setOn, type BrowserIdentity,
 } from '../../src/lib/browser-profiles.js';
 import { projectKey } from '../../src/lib/local-store.js';
@@ -147,14 +147,21 @@ describe('mergedPrefs', () => {
 });
 
 describe('the switch (D4)', () => {
-  it('a lazily created, never-browsed profile is OFF; on and off move only the marker', () => {
+  it('ON by default (owner 2026-11-28: logins kept unless he says off); off and on move only the markers', () => {
+    // No profile yet, or a lazily made one: ON.
+    expect(isOn(AYSE, project, home)).toBe(true);
+    expect(isOn(PROJECT, project, home)).toBe(true);
     ensureProfile(AYSE, project, home);
+    expect(isOn(AYSE, project, home)).toBe(true);
+    // Off makes the profile if needed and keeps the owner's "no" in it.
+    expect(setOn(PROJECT, project, false, home)).toBe(true);
+    expect(isOn(PROJECT, project, home)).toBe(false);
+    expect(existsSync(join(profileDir(PROJECT, project, home), OFF_MARKER))).toBe(true);
+    expect(setOn(AYSE, project, false, home)).toBe(true);
     expect(isOn(AYSE, project, home)).toBe(false);
     expect(setOn(AYSE, project, true, home)).toBe(true);
     expect(isOn(AYSE, project, home)).toBe(true);
-    expect(isOn(PROJECT, project, home)).toBe(false);
-    expect(setOn(AYSE, project, false, home)).toBe(true);
-    expect(isOn(AYSE, project, home)).toBe(false);
+    expect(existsSync(join(profileDir(AYSE, project, home), OFF_MARKER))).toBe(false);
     expect(existsSync(profileDir(AYSE, project, home))).toBe(true);
   });
 });
@@ -176,6 +183,7 @@ describe('heldBy', () => {
 describe('listProfiles and removeProfile (AC5, G2)', () => {
   it('names every profile with its project, switch, size and holder', () => {
     const a = ensureProfile(AYSE, project, home)!;
+    setOn(AYSE, project, false, home);
     setOn(PROJECT, project, true, home);
     ensureProfile(GLOBAL_BOB, project, home);
     writeFileSync(join(a, 'Cookies'), 'x'.repeat(5000));
@@ -209,7 +217,8 @@ describe('listProfiles and removeProfile (AC5, G2)', () => {
     expect(r.ok === false && r.reason).toContain(String(process.pid));
     rmSync(join(dir, 'SingletonLock'));
     expect(removeProfile(AYSE, project, home)).toEqual({ ok: true, existed: true });
-    expect(isOn(AYSE, project, home)).toBe(false);
+    // Removed is no profile, which is ON by default: `browser off` writes the off marker after it.
+    expect(existsSync(dir)).toBe(false);
     expect(removeProfile(AYSE, project, home)).toEqual({ ok: true, existed: false });
     expect(lstatSync(browsersRoot(home)).isDirectory()).toBe(true);
   });
