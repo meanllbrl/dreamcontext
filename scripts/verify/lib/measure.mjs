@@ -403,3 +403,13 @@ export async function animationsSettled(page, timeout = 5000) {
     return iterations === Infinity;
   }), null, { timeout }).then(() => true, () => false);
 }
+
+/**
+ * The one 403 a verify script may ignore: the Super stage's first-read offer is owner-key only, so
+ * a plain browser gets a 403 on exactly /api/super/first-read (lib/super-scratch watchPage allows
+ * it too). Matched on the failing request's URL, never on the message: every other 403 is a failure.
+ */
+export function isFirstRead403(msg) {
+  if (!/status of 403/.test(msg.text())) return false;
+  try { return new URL(msg.location().url).pathname === '/api/super/first-read'; } catch { return false; }
+}

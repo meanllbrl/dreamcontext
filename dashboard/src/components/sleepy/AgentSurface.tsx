@@ -6025,6 +6025,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       if (document.querySelector('.super-group-panel')) return;
       // A card's size menu owns Esc the same way: it closes the menu (SuperContainer), never the stage.
       if (document.querySelector('.super-size-menu')) return;
+      // A Today row's detail open in its column owns Esc: it closes that detail alone (SuperAgenda).
+      if (document.querySelector('[data-testid="super-agenda-detail"]')) return;
       // The stage's add menu owns Esc too: it closes the menu, never the stage or a presentation.
       if (document.querySelector('.super-add-menu')) return;
       // A presentation on that stage owns Esc: it goes back to the floating stage (SuperSurface),

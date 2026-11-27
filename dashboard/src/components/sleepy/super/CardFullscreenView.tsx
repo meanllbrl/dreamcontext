@@ -47,7 +47,7 @@ function AgendaFullscreen({ title, onClose, children }: { title: string; onClose
     const onKey = (e: KeyboardEvent) => {
       // A menu or detail open inside the agenda takes its own Esc first.
       if (e.key !== 'Escape' || e.defaultPrevented) return;
-      if (document.querySelector('.agenda-menu, .agenda-pop')) return;
+      if (document.querySelector('.agenda-menu, .agenda-pop, [data-testid="super-agenda-detail"]')) return;
       e.preventDefault();
       onClose();
     };
