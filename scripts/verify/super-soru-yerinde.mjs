@@ -19,7 +19,7 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { openSuper } from './lib/shell-nav.mjs';
+import { handOver, openSuper } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
 import { chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

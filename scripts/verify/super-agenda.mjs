@@ -27,7 +27,7 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { openSuper } from './lib/shell-nav.mjs';
+import { handOver, openSuper } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
 import { appendFileSync, chmodSync, createWriteStream, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';

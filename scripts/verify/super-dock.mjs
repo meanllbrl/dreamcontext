@@ -30,7 +30,7 @@
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { goPage, openSuper } from './lib/shell-nav.mjs';
+import { goPage, handOver, openSuper } from './lib/shell-nav.mjs';
 import { createServer } from 'node:net';
 import { appendFileSync, chmodSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
