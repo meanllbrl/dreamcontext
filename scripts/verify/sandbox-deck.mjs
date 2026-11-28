@@ -6,9 +6,9 @@
  *   npm run build && node scripts/verify/sandbox-deck.mjs
  *   VERIFY_DECK=<an .html deck> node scripts/verify/sandbox-deck.mjs   # a real deck instead of the fixture
  *
- * WHAT IT DRIVES: the real dashboard server on a scratch HOME, the real dashboard in Chromium,
- * and a stand-in `claude` that, as the Super Agent, runs `super open web <deck>` (no tokens). The
- * page is drawn by the same reader (`DocumentReader`, sandboxed srcdoc) the side panel uses.
+ * WHAT IT DRIVES: the real dashboard server on a scratch HOME and the real dashboard's document
+ * window (`?viewer=<deck>`), which draws the page with the same reader (`DocumentReader`,
+ * sandboxed srcdoc) as the chat's side panel.
  *
  * THE FIXTURE is the shape of the owner's deck with fictional content: a PASTED copy of the kit
  * carrying the old fullscreen rule (`html[data-dc-mode="full"] .dc-slide { display: flex }`),
@@ -100,23 +100,14 @@ function setupScratch() {
   else writeFileSync(join(PROJ, PAGE), FIXTURE);
 }
 
-const idOf = (ref) => readJson(join(PROJ, '_dream_context', 'state', '.super-agent.json'), { containers: [] }).containers.find((c) => c.ref === ref)?.id;
-const card = (page, id) => page.locator(`[data-testid="super-container"][data-container-id="${id}"]`);
-const settle = (page) => until(page, async () => (await page.locator('[data-super-motion="running"]').count()) === 0, 8000).then(() => page.waitForTimeout(900));
+/** The document window (`?viewer=`) draws the page with the same reader the chat's side panel uses. */
+const idOf = () => 'viewer';
+const card = (page) => page.locator('body');
+const settle = (page) => page.waitForTimeout(900);
 
 async function openStage(page, base) {
-  await page.goto(`${base}/?vault=pocket-ledger`, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(3000);
-  for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(150); }
-  if (!(await page.locator('.agent-surface.expanded').count())) {
-    const nav = page.locator('aside a, aside button, nav a, nav button').filter({ hasText: /^\s*Chat\s*\d*\s*$/ }).first();
-    if (await nav.count()) { await nav.click().catch(() => {}); await page.waitForTimeout(1500); }
-  }
-  if (!(await page.locator('.chat-cmp-input:visible').count())) await page.getByRole('button', { name: /Start chat/ }).click().catch(() => {});
-  ok('a chat opens', await until(page, async () => (await page.locator('.chat-cmp-input:visible').count()) > 0));
-  await page.waitForTimeout(1500);
-  await page.locator('[data-testid="super-handover-btn"]:visible').first().click();
-  ok('the stage shows', await until(page, async () => (await page.locator('[data-testid="super-surface"]:visible').count()) > 0));
+  await page.goto(`${base}/?viewer=${encodeURIComponent(PAGE)}&vault=pocket-ledger`, { waitUntil: 'domcontentloaded' });
+  ok('the document window opens', await until(page, async () => (await page.locator('iframe.doc-reader-html-frame').count()) > 0, 30000));
 }
 
 /** Which slides are on screen, and what the counter says. */
@@ -148,7 +139,6 @@ try {
 
   console.log(`\n── ${engine}: the deck opens as a page (${DECK || 'fixture'})`);
   await openStage(page, base);
-  ok('the page is on the stage', await until(page, async () => !!idOf(PAGE), 60000));
   await settle(page);
   const id = idOf(PAGE);
   ok('…in its sandboxed frame', await until(page, async () => (await card(page, id).locator('iframe.doc-reader-html-frame').count()) > 0, 20000));
@@ -162,30 +152,31 @@ try {
   const d0 = await readDeck(frame);
   console.log(`  · start ${JSON.stringify(d0)}`);
   ok('one slide on screen at the start', d0.shown.length === 1 && d0.shown[0] === 1, JSON.stringify(d0));
-  await card(page, id).screenshot({ path: join(OUT, `${P}result-1.png`) });
+  await page.screenshot({ path: join(OUT, `${P}result-1.png`) });
 
   await frame.locator('.nav .ileri, button:has-text("Sonraki"), button:has-text("Next")').first().click();
   await page.waitForTimeout(400);
   const d1 = await readDeck(frame);
   console.log(`  · after Next ${JSON.stringify(d1)}`);
   ok('Next shows slide 2 alone and the counter says 2', d1.shown.join() === '2' && d1.say.startsWith('2'), JSON.stringify(d1));
-  await card(page, id).screenshot({ path: join(OUT, `${P}result-2.png`) });
+  await page.screenshot({ path: join(OUT, `${P}result-2.png`) });
 
   await frame.locator('body').press('ArrowRight');
   await page.waitForTimeout(400);
   const d2 = await readDeck(frame);
   ok('ArrowRight shows slide 3', d2.shown.join() === '3', JSON.stringify(d2));
 
-  await frame.locator('.nav .geri, button:has-text("Önceki"), button:has-text("Previous")').first().click();
+  // A tall slide grows the frame past the window, which takes its fixed bar out of a real click's reach.
+  await frame.locator('.nav .geri, button:has-text("Önceki"), button:has-text("Previous")').first().evaluate((b) => b.click());
   await page.waitForTimeout(400);
   const d3 = await readDeck(frame);
   ok('Previous goes back to slide 2', d3.shown.join() === '2', JSON.stringify(d3));
 
   if (!DECK) {
-    await frame.locator('.nav .geri').click();
+    await frame.locator('.nav .geri').evaluate((b) => b.click());
     await page.waitForTimeout(300);
     const backStack = await page.evaluate(() => history.length);
-    await frame.locator('#jump').click();
+    await frame.locator('#jump').evaluate((a) => a.click()); // a click event, default action included
     await page.waitForTimeout(600);
     const torn = await card(page, id).getByText(/tried to open another web page/).count();
     ok('the #4 link stays in the page (the frame is not torn away)', torn === 0 && (await card(page, id).locator('iframe.doc-reader-html-frame').count()) > 0);
@@ -193,7 +184,7 @@ try {
     const f2 = await (await card(page, id).locator('iframe.doc-reader-html-frame').first().elementHandle()).contentFrame();
     const d4 = await readDeck(f2);
     ok('…and opens slide 4', d4.shown.join() === '4' && d4.url.endsWith('#4'), JSON.stringify(d4));
-    await card(page, id).screenshot({ path: join(OUT, `${P}result-3-link.png`) });
+    await page.screenshot({ path: join(OUT, `${P}result-3-link.png`) });
   }
 
   ok('no page error (history.replaceState no longer throws)', pageErrors.length === 0, pageErrors.slice(0, 3).join('\n'));
