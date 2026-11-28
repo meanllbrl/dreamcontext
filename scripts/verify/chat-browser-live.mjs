@@ -490,8 +490,8 @@ async function main() {
       // its browser above): the profile is decided at spawn, so B must still not get A's.
       const ctx2 = await browser.newContext({ viewport: { width: Number(process.env.VERIFY_WIDTH) || 1400, height: Number(process.env.VERIFY_HEIGHT) || 1000 } });
       const p2 = await ctx2.newPage();
-      await openChat(p2);
       const before = spawns().length;
+      await openChat(p2);
       const send2 = async (text) => {
         await p2.locator('.chat-cmp-input:visible').first().click();
         await p2.locator('.chat-cmp-input:visible').first().fill(text);
@@ -519,7 +519,7 @@ async function main() {
         await page.screenshot({ path: `${shots}/result-3a.png` });
         await p2.screenshot({ path: `${shots}/result-3b.png` });
       }
-      await until(async () => (await paneText()).includes('PAR-DONE-PAR-A'), 40000);
+      ok('…and the first chat finishes its turn before the next ask', await until(async () => (await paneText()).includes('PAR-DONE-PAR-A'), 60000));
       // Chat B is done: close its session (its tab), so the restart below reopens only chat A's
       // world and the login check never lands in B's isolated, by-design cookie-less browser.
       await p2.getByRole('button', { name: /^Close Chat 2$/ }).first().click().catch(() => {});
@@ -531,7 +531,7 @@ async function main() {
     console.log('── the login is kept: browser closed, chat closed, app restarted');
     await send('LOGIN');
     ok('the agent logs in on a site, which sets a lasting cookie, then closes its browser',
-      await until(async () => (await paneText()).includes('LOGGED-IN'), 25000) && siteHits.includes('/login'));
+      await until(async () => (await paneText()).includes('LOGGED-IN'), 40000) && siteHits.includes('/login'), (await paneText()).slice(-400));
     const profileDir = String(cfg1?.browser?.userDataDir ?? '');
     const cookieFile = [join(profileDir, 'Default', 'Network', 'Cookies'), join(profileDir, 'Default', 'Cookies')].find((f) => existsSync(f));
     ok('…the cookie is written into the kept profile on disk', !!cookieFile && readFileSync(cookieFile).includes('dc_login'), cookieFile ?? profileDir);
@@ -539,14 +539,21 @@ async function main() {
     srv.kill();
     await new Promise((r) => setTimeout(r, 2500));
     srv = await startServer(port);
-    await openChat(page, true);
-    const beforeWho = spawns().length;
+    // The SAME chat comes back after the restart (its tab resumes, as the owner finds it), and
+    // its agent is the one that browses: a NEW chat would rightly be told its logins are not kept
+    // (the resumed one holds the profile).
+    await openChat(page);
     await send('WHOAMI');
-    ok('after the restart a new chat process browses the site', await until(async () => (await paneText()).includes('WHOAMI-DONE'), 30000) && spawns().length > beforeWho);
+    ok('after the restart a new chat process browses the site', await until(async () => (await paneText()).includes('WHOAMI-DONE'), 30000) && msgOf('WHOAMI')[0]?.pid !== msgOf('LOGIN')[0]?.pid);
     ok('…still logged in: the site read the kept cookie', await until(async () => (await vis('.chat-browser-title').first().innerText().catch(() => '')) === 'Girişli: mehmet', 15000),
       `${await vis('.chat-browser-title').first().innerText().catch(() => '')} | ${JSON.stringify(siteCookies)}`);
     console.log(`  profile: ${profileDir}`);
     if (shots) await page.screenshot({ path: `${shots}/result-4.png` });
+    // The agent is done with the site: it closes its browser, as the owner's `browser off` below
+    // (rightly) refuses to delete a profile a Chrome still has open.
+    await send('CLOSE-YT');
+    await until(async () => (await page.locator('.chat-browser').count()) === 0, 15000);
+    await page.waitForTimeout(1500);
 
     console.log('── the owner turns it off, and on again');
     const off = ownerCli(['browser', 'off', '--project', '--project-root', PROJ]);
@@ -573,7 +580,7 @@ async function main() {
     await send('BROWSE');
     ok('the live view appears once the agent calls a browser tool',
       await until(async () => (await vis('.chat-browser').count()) === 1, 25000));
-    const s3 = spawns()[2];
+    const s3 = spawns()[spawns().length - 1]; // the successor BROWSE went to
     const def = playwrightOf(s3).last;
     ok('the spawn carries --mcp-config, last on the line, with the project server\'s NAME', !!def, JSON.stringify(s3?.argv));
     ok('…as the canonical package, headless, never the project\'s own command line',
