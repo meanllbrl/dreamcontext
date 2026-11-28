@@ -211,7 +211,6 @@ pub fn run() {
                 if one_app::claim(&id, notch_only_launch() || app_background_launch()) {
                     return Ok(());
                 }
-                one_app::forget_strays(id);
             }
             // Windows: tell the CLI the desktop app owns the dashboard (src/win.rs).
             #[cfg(windows)]
@@ -235,6 +234,9 @@ pub fn run() {
             if let Some(home) = node_runtime::home_dir() {
                 app_manifest::record_launch(&home);
             }
+            // After app.json names this launch, so "am I the installed copy" reads it fresh.
+            #[cfg(target_os = "macos")]
+            one_app::forget_strays(app.config().identifier.clone());
             updater::start(&handle);
             // The opening screen plays while the server boots. A Login Item launch that
             // only seats the notch opens no Launcher, so it gets no splash either.

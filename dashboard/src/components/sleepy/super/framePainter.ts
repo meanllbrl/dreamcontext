@@ -96,7 +96,7 @@ export function createFramePainter(deps: FramePainterDeps = {}): FramePainter {
       disposed = true;
       pending = null;
       // The <img> may outlive this painter (a chat or project switch): it must not keep showing
-      // this browser's picture, nor map clicks onto it, until the next painter's first frame.
+      // this browser's picture until the next painter's first frame (hidden while it has no src).
       if (img && shown && img.src === shown) img.removeAttribute('src');
       img = null;
       if (shown) revokeUrl(shown);

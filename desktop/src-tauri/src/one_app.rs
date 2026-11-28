@@ -36,9 +36,11 @@ pub(crate) enum Role {
     TakeOver(Vec<PathBuf>),
 }
 
-/// Decide from this bundle's path, the paths of the OTHER running copies, and the installed one.
-pub(crate) fn decide(me: &Path, others: &[PathBuf], installed: Option<&Path>) -> Role {
-    let others: Vec<PathBuf> = others.iter().filter(|p| p.as_path() != me).cloned().collect();
+/// Decide from this bundle's path, the OTHER running copies (path, finished launching), and the
+/// installed one.
+pub(crate) fn decide(me: &Path, running: &[(PathBuf, bool)], installed: Option<&Path>) -> Role {
+    let running: Vec<&(PathBuf, bool)> = running.iter().filter(|(p, _)| p.as_path() != me).collect();
+    let others: Vec<PathBuf> = running.iter().map(|(p, _)| p.clone()).collect();
     if others.is_empty() {
         return Role::Primary;
     }
@@ -50,8 +52,13 @@ pub(crate) fn decide(me: &Path, others: &[PathBuf], installed: Option<&Path>) ->
             return Role::DeferTo(winner.clone());
         }
     }
-    // Neither is the installed copy: the first path wins, a rule both sides agree on, so two
-    // copies launched at the same moment never both step aside.
+    // Neither is the installed copy. One that has finished launching owns the Mac: a newcomer
+    // never boots beside it.
+    if let Some((up, _)) = running.iter().find(|(_, finished)| *finished) {
+        return Role::DeferTo(up.clone());
+    }
+    // Only copies starting at this same moment: the first path wins, a rule both sides agree
+    // on, so they never both step aside.
     let first = others.iter().min().expect("others is not empty");
     if me < first.as_path() {
         Role::Primary
@@ -123,7 +130,7 @@ mod mac {
         let Some(me) = crate::app_manifest::bundle_of(&exe) else { return false }; // `tauri dev`
         let Some(home) = crate::node_runtime::home_dir() else { return false };
         let others = running_others(bundle_id);
-        let paths: Vec<PathBuf> = others.iter().map(|(_, p)| p.clone()).collect();
+        let paths: Vec<(PathBuf, bool)> = others.iter().map(|(a, p)| (p.clone(), a.isFinishedLaunching())).collect();
         match decide(&me, &paths, installed_bundle(&home, &me).as_deref()) {
             Role::Primary => false,
             Role::TakeOver(stray) => {
@@ -244,34 +251,41 @@ mod tests {
     fn alone_or_restarting_boots() {
         assert_eq!(decide(&p("/Applications/d.app"), &[], None), Role::Primary);
         // An update restart: the old process of the SAME bundle is still exiting.
-        assert_eq!(decide(&p("/Applications/d.app"), &[p("/Applications/d.app")], Some(&p("/Applications/d.app"))), Role::Primary);
+        assert_eq!(decide(&p("/Applications/d.app"), &[(p("/Applications/d.app"), true)], Some(&p("/Applications/d.app"))), Role::Primary);
     }
 
     #[test]
     fn a_backup_steps_aside_for_the_installed_copy() {
         let installed = p("/Applications/d.app");
-        let role = decide(&p("/Users/x/yedek/d.app"), &[installed.clone()], Some(&installed));
+        let role = decide(&p("/Users/x/yedek/d.app"), &[(installed.clone(), true)], Some(&installed));
         assert_eq!(role, Role::DeferTo(installed));
     }
 
     #[test]
     fn the_installed_copy_takes_over_from_a_running_backup() {
         let installed = p("/Applications/d.app");
-        let role = decide(&installed, &[p("/Users/x/yedek/d.app")], Some(&installed));
+        let role = decide(&installed, &[(p("/Users/x/yedek/d.app"), true)], Some(&installed));
         assert_eq!(role, Role::TakeOver(vec![p("/Users/x/yedek/d.app")]));
     }
 
     #[test]
     fn with_no_installed_copy_the_first_path_wins_on_both_sides() {
-        // Two copies started together: each sees the other; exactly one steps aside.
-        assert_eq!(decide(&p("/b/d.app"), &[p("/a/d.app")], None), Role::DeferTo(p("/a/d.app")));
-        assert_eq!(decide(&p("/a/d.app"), &[p("/b/d.app")], None), Role::Primary);
+        // Two copies started together (neither finished launching): exactly one steps aside.
+        assert_eq!(decide(&p("/b/d.app"), &[(p("/a/d.app"), false)], None), Role::DeferTo(p("/a/d.app")));
+        assert_eq!(decide(&p("/a/d.app"), &[(p("/b/d.app"), false)], None), Role::Primary);
+    }
+
+    #[test]
+    fn a_newcomer_never_boots_beside_a_copy_already_up() {
+        // A /Users build opened while a /Volumes DMG copy runs: the build sorts first, still defers.
+        let dmg = p("/Volumes/d/d.app");
+        assert_eq!(decide(&p("/Users/w/d.app"), &[(dmg.clone(), true)], None), Role::DeferTo(dmg));
     }
 
     #[test]
     fn the_installed_copy_is_preferred_among_several() {
         let installed = p("/Applications/d.app");
-        let role = decide(&p("/c/d.app"), &[p("/a/d.app"), installed.clone()], Some(&installed));
+        let role = decide(&p("/c/d.app"), &[(p("/a/d.app"), true), (installed.clone(), true)], Some(&installed));
         assert_eq!(role, Role::DeferTo(installed));
     }
 
