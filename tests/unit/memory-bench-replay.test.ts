@@ -18,11 +18,12 @@ import { RefusedPath } from '../../scripts/memory-eval/bench/paths.js';
 import { buildIdentity, sealCase, validatePublicReceipt, writeCases, type Case, type Clone, type TreeBuild } from '../../scripts/memory-eval/bench/schema.js';
 import {
   BuildRefused, InstalledChanged, ReplayLocked, assertInstalledUnchanged, buildOf, entryShaOf, gateHash, installedBuild, lockPath,
-  JournalBuildChanged, NoPinnedBuild, buildFromArg, pinPackage, pinnedBuild, relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
+  JournalBuildChanged, NoPinnedBuild, buildFromArg, carryWhenLines, pinPackage, pinnedBuild, relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
 } from '../../scripts/memory-eval/bench/replay.js';
 import { SURFACE_PROFILES, UnknownProfile, surfaceProfile, validateProfiles } from '../../scripts/memory-eval/bench/surface-env.js';
 import { freezeGateSlice, runGate } from '../../scripts/memory-eval/bench/gate.js';
 import { writeBaseline } from '../../scripts/memory-eval/bench/compare.js';
+import { vaultIdOf } from '../../src/lib/when-lines.js';
 
 const SECRET = 'sk-or-v1-acme-test-0000SECRET';
 const AT = '2026-11-18T09:30:00.000Z';
@@ -85,7 +86,7 @@ const guard = (): SpendGuard => {
 };
 
 const opts = (g: SpendGuard, extra: Partial<ReplayOptions> = {}): ReplayOptions => ({
-  guard: g, store, live: [], cloudConsent: () => null, models: null, meRules: null, realClaude: fakeClaude, freeBytes: () => 1e12, ...extra,
+  guard: g, store, live: [], cloudConsent: () => null, models: null, meRules: null, whenLines: false, realClaude: fakeClaude, freeBytes: () => 1e12, ...extra,
 });
 
 const clone = (): Clone => ({ dir: cloneDir, repoDir: null, label: 'exact' });
@@ -495,5 +496,25 @@ describe('rulesStoreAsOf', () => {
   it('is null for a store it does not know or a bad time', () => {
     expect(rulesStoreAsOf({ nope: 1 }, '2026-01-05T00:00:00Z')).toBeNull();
     expect(rulesStoreAsOf(store, 'not a time')).toBeNull();
+  });
+});
+
+describe('carryWhenLines', () => {
+  it("copies the live vault's needed-when store into the scratch home under the clone's vault id", () => {
+    const home = join(root, 'livehome');
+    const live = join(root, 'projects', 'acme-shop');
+    mkdirSync(join(live, '_dream_context'), { recursive: true });
+    mkdirSync(join(home, '.dreamcontext', 'when-lines'), { recursive: true });
+    writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'acme-shop', path: live }] }));
+    const line = `${JSON.stringify({ docKey: 'knowledge/cart', hash: 'abc', lines: ['How does the cart total work?'], at: AT })}\n`;
+    writeFileSync(join(home, '.dreamcontext', 'when-lines', `${vaultIdOf(join(live, '_dream_context'))}.jsonl`), line);
+    const brain = join(root, 'copy', '_dream_context');
+    mkdirSync(brain, { recursive: true });
+    const scratch = join(root, 'scratch-home');
+    expect(carryWhenLines('acme-shop', brain, scratch, { home })).toBe(true);
+    const dst = join(scratch, '.dreamcontext', 'when-lines', `${vaultIdOf(brain)}.jsonl`);
+    expect(readFileSync(dst, 'utf-8')).toBe(line);
+    expect(statSync(dst).mode & 0o777).toBe(0o600);
+    expect(carryWhenLines('not-registered', brain, join(root, 'scratch-2'), { home })).toBe(false);
   });
 });

@@ -18,7 +18,7 @@
  * confidence prompt, deliver >= 1): 34-35/57 owner must files, 79-81% precision, silent 7-8/9.
  */
 import type { RecallTier } from './recall-cloud-config.js';
-import { bm25Search, docKey, type CorpusDoc } from './recall.js';
+import { bm25Search, docKey, type CorpusDoc, type QuestionField } from './recall.js';
 import { chunkDoc, type Chunk } from './embeddings/chunker.js';
 import { pickBestChunkLexical } from './embeddings/egress-rules.js';
 import { embedQuery } from './embeddings/embedder.js';
@@ -50,6 +50,8 @@ export interface ShortlistOpts {
   now?: Date;
   /** Leaves a file out of the candidates (the eval's turn-time rule; the hook passes none). */
   exclude?: (doc: CorpusDoc) => boolean;
+  /** The keyword channel's question field (doc2query, behind `recall_questions`); absent = off. */
+  questions?: QuestionField;
 }
 
 export interface Shortlist {
@@ -106,7 +108,7 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
   const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
   const now = o.now ?? new Date();
 
-  const words = (q: string): string[] => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true })
+  const words = (q: string): string[] => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, ...(o.questions ? { questions: o.questions } : {}) })
     .filter((h) => ok(h.doc)).map((h) => docKey(h.doc));
   const bm25 = words(query);
   const bm25p = q2 ? words(q2) : [];
