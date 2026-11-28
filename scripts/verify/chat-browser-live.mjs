@@ -489,7 +489,7 @@ async function main() {
     {
       // Chat B is opened and answers once while nobody's Chrome holds the kept profile (A closed
       // its browser above): the profile is decided at spawn, so B must still not get A's.
-      const ctx2 = await browser.newContext({ viewport: { width: Number(process.env.VERIFY_WIDTH) || 1400, height: Number(process.env.VERIFY_HEIGHT) || 1000 } });
+      const ctx2 = await browser.newContext({ viewport: { width: Number(process.env.VERIFY_WIDTH) || 980, height: Number(process.env.VERIFY_HEIGHT) || 1000 } });
       const p2 = await ctx2.newPage();
       const before = spawns().length;
       await openChat(p2);
