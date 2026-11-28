@@ -16,6 +16,8 @@ import { stepIndex, type PageTab } from '../super/presentTabs';
 import { readPanelWant, writePanelWant, type PanelSlot } from '../super/panelWidthStore';
 import { readBrowserLive, subscribeBrowserLive } from './browserLiveStore';
 import { addAttachments, nextAttachmentId } from './composerScratch';
+import { stageElementChip } from './elementChip';
+import type { WebPick } from '../../../lib/webPick';
 import {
   dropChatPanel, fetchChatPanel, postChatBrowser, presentationForRow, readChatPanel, readClosed, subscribeChatPanel,
   subscribeChatPanelResync, writeClosed, type ChatPanelPresentation, type ChatPanelStage, type RowFiles,
@@ -472,6 +474,13 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     addAttachments(convId, [{ id: nextAttachmentId(), kind: 'file', name: c.title, path: c.path, inline: true, pending: true }]);
     requestAnimationFrame(() => session.focus());
   };
+  // Inspect in this chat's Browser tab: the element's chip at this chat's caret (the web card's path).
+  const pickFromBrowser = (pick: WebPick) => {
+    const convId = session.scratchId || session.claudeId;
+    if (!convId) return;
+    stageElementChip(vault, convId, pick, 'browser', pick.href);
+    requestAnimationFrame(() => session.focus());
+  };
   const detach = (p: ChatPanelPresentation) => {
     if (!vault) return;
     const at = Math.max(0, p.cards.findIndex((c) => c.path === (slides[p.id] ?? '')));
@@ -502,7 +511,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     menu: [
       { key: 'reload', label: tr(t, 'super.browser.reload', 'Reload'), go: () => { void call({ op: 'nav', to: 'reload' }); } },
     ],
-    body: <PanelBrowser call={call} superRunning focusKey={focusKey} chat={{ frameKey, state: browserState }} />,
+    body: <PanelBrowser call={call} superRunning focusKey={focusKey} chat={{ frameKey, state: browserState }} onPick={pickFromBrowser} />,
   } : undefined;
 
   const pairOf = (p: ChatPanelPresentation) => pairs[p.id] ?? p.layout === 'compare';

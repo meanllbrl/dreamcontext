@@ -166,6 +166,8 @@ export interface SuperSurfaceProps {
    * (`POST /api/chat-panel/browser`). Absent: the main Super's panel Chrome.
    */
   panelBrowserChat?: string;
+  /** Inspect in the panel's Browser tab picked an element: a chip in the Super's composer. */
+  onPickBrowserElement?: (pick: WebPick) => void;
   /** The main Super's chat holds a socket here (the browser's picture comes over it). */
   superRunning?: boolean;
   /** His "Gerek yok" on an unanswered agenda line. Absent: read only. */
@@ -2143,7 +2145,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               { key: 'reload', label: t('super.browser.reload'), disabled: s?.state !== 'live', go: () => { void props.onPanelBrowser?.({ op: 'nav', to: 'reload' }); } },
             ];
           })(),
-          body: <PanelBrowser call={props.onPanelBrowser} superRunning={!!props.superRunning} remote={!!remote} focusKey={browserTab.focus}
+          body: <PanelBrowser call={props.onPanelBrowser} superRunning={!!props.superRunning} remote={!!remote} focusKey={browserTab.focus} onPick={props.onPickBrowserElement}
             chat={chatBrowserKey ? { frameKey: chatBrowserKey, state: chatFrame.has ? { state: 'live', url: chatFrame.url, title: chatFrame.title } : null } : undefined} />,
         } : undefined}
         pageWidth={plan.width}

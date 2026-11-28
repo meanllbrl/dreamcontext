@@ -82,8 +82,9 @@ import { ReadinessChecklist } from '../../pages/onboarding/ReadinessChecklist';
 import { clearPins } from '../../lib/pinStore';
 import { allDrafts, clearDraft, seedAllDrafts, subscribeAnyDrafts, type SavedDraft } from './chat/composerDrafts';
 import { traceRespawn, traceOrphan, clearOrphan, installRespawnTraceGlobal } from '../../lib/respawnTrace';
-import { STAGE_UPLOAD_TIMEOUT_MS, addAttachments, dropScratch, nextAttachmentId, insertRef, setPageContext, settleAttachment, stageUpload, trackUpload } from './chat/composerScratch';
-import { dataUrlBlob, pickBlock, pickChipName, type WebPick } from '../../lib/webPick';
+import { STAGE_UPLOAD_TIMEOUT_MS, addAttachments, dropScratch, nextAttachmentId, insertRef, setPageContext, stageUpload } from './chat/composerScratch';
+import { stageElementChip } from './chat/elementChip';
+import type { WebPick } from '../../lib/webPick';
 import { deliverToChat, postToSession } from './chat/postToSession';
 import { parseChatActions } from './chat/chatActions';
 import { Glyph, Notice } from './chat/Notice';
@@ -5109,20 +5110,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const convId = cs.scratchId || cs.claudeId;
     if (!convId) return;
     const card = superStateRef.current?.containers.find((c) => c.id === id);
-    const att = nextAttachmentId();
-    const blob = pick.crop ? dataUrlBlob(pick.crop) : null;
-    addAttachments(convId, [{
-      id: att, kind: 'element', name: pickChipName(pick), text: pickBlock(pick, { id, title: card?.title || card?.ref || id }, page),
-      ...(pick.crop ? { url: pick.crop } : {}), ...(blob ? { uploading: true } : {}),
-      // A chip IN the text at the caret, its picture in the chip (owner 2026-10-30: never a
-      // tag above the text), so his words about this element follow it.
-      inline: true, pending: true,
-    }]);
-    if (blob) {
-      const job = uploadAgentFile(vault, blob, `element-${pick.tag}.${blob.type === 'image/jpeg' ? 'jpg' : 'png'}`).then((path) => settleAttachment(convId, att, path));
-      // A send right after the pick waits for the picture (the composer awaits it).
-      trackUpload(convId, job);
-    }
+    stageElementChip(vault, convId, pick, { id, title: card?.title || card?.ref || id }, page);
+  }, [vault]);
+
+  /** Inspect picked an element in the Super panel's Browser tab: the same chip, in the Super's composer. */
+  const pickElementFromBrowser = useCallback((pick: WebPick) => {
+    const cs = superChatRef.current;
+    if (!cs || cs.status === 'closed') return;
+    const convId = cs.scratchId || cs.claudeId;
+    if (!convId) return;
+    stageElementChip(vault, convId, pick, 'browser', pick.href);
+    requestAnimationFrame(() => cs.focus());
   }, [vault]);
 
   /** Comment on words selected on a card (owner 2026-10-31): a chip at the caret, like ↩'s. */
@@ -7791,6 +7789,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
               : stageMember ? (memberBrowserCall ?? undefined)
                 : activeSuperId !== MAIN_SUPER ? undefined : panelBrowserCall}
             panelBrowserChat={stageMember && memberBrowserCall && superChatSession ? superChatSession.id : undefined}
+            onPickBrowserElement={stageMember ? undefined : pickElementFromBrowser}
             superRunning={!!superChatSession}
             onDropOwed={isMacPhoneSurface() ? undefined : dropOwedLine}
             onOpenCard={isMacPhoneSurface() ? undefined : openCardOnStage}
