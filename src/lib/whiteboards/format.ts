@@ -1,6 +1,7 @@
 import matter from 'gray-matter';
 import { WhiteboardCorruptError } from './errors.js';
 import { widgetPayloadOf, type WhiteboardElement } from './widgets.js';
+import type { PurgeLedger } from './merge.js';
 
 /**
  * The on-disk whiteboard format (D2): an Obsidian Excalidraw board, the same shape the
@@ -35,6 +36,25 @@ export interface Whiteboard {
   files: Record<string, unknown>;
   /** Raw `## Embedded Files` section (header line included), or null. */
   embeddedFiles: string | null;
+  /** The purge ledger (merge.ts): ids of purged tombstones, so a stale copy stays refused.
+   *  Stored in the scene as `dreamcontextPurged`; absent when empty. */
+  purged?: PurgeLedger;
+}
+
+/** The scene key holding the purge ledger (Obsidian and Excalidraw ignore unknown keys). */
+export const PURGED_SCENE_KEY = 'dreamcontextPurged';
+
+/** A ledger read back from the scene: every well-formed entry, a malformed one skipped (never corrupt). */
+function readLedger(raw: unknown): PurgeLedger | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: PurgeLedger = {};
+  let n = 0;
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (id === '__proto__' || !Array.isArray(v) || v.length !== 2 || !v.every((x) => typeof x === 'number' && Number.isFinite(x))) continue;
+    out[id] = [v[0] as number, v[1] as number];
+    n += 1;
+  }
+  return n ? out : undefined;
 }
 
 const PLUGIN_SOURCE = 'https://github.com/zsviczian/obsidian-excalidraw-plugin';
@@ -104,12 +124,14 @@ export function parseWhiteboard(md: string): Whiteboard {
     ? (s.files as Record<string, unknown>)
     : {};
 
+  const purged = readLedger(s[PURGED_SCENE_KEY]);
   return {
     frontmatter: data,
     elements: s.elements as WhiteboardElement[],
     appState,
     files,
     embeddedFiles: findEmbeddedFiles(content, match.index),
+    ...(purged ? { purged } : {}),
   };
 }
 
@@ -218,6 +240,7 @@ export function serializeWhiteboard(board: Whiteboard): string {
     elements,
     appState: board.appState ?? DEFAULT_APP_STATE,
     files: board.files ?? {},
+    ...(board.purged && Object.keys(board.purged).length ? { [PURGED_SCENE_KEY]: board.purged } : {}),
   });
 
   const lines: string[] = [];

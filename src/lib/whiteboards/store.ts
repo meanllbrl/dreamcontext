@@ -8,7 +8,7 @@ import { slugify } from '../id.js';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
 import { safeChildPath } from '../../server/safe-path.js';
 import { emptyWhiteboard, parseWhiteboard, serializeWhiteboard, sortElements, type Whiteboard } from './format.js';
-import { stripTombstones } from './merge.js';
+import { expireLedger, hasPrunable, pruneTombstones, stripTombstones, unionLedgers } from './merge.js';
 import { FOLDER_SEP, GROUP_PATH_MAX, foldGroup, folderParts, groupLength, isValidWhiteboardSlug, parentFolder, parseGroupInput, readGroup, validateElement } from './validate.js';
 import {
   WhiteboardConflictError,
@@ -424,6 +424,8 @@ export interface MutateOptions {
    * here first, so a board change without its undo record never lands).
    */
   beforeRename?: (next: Whiteboard, out: string) => void;
+  /** The clock tombstones are aged by (tests). */
+  now?: number;
 }
 
 export interface MutateResult {
@@ -433,11 +435,74 @@ export interface MutateResult {
   before: string;
   /** False when the serialized result equalled the bytes on disk and nothing was written. */
   changed: boolean;
+  /** How many old tombstones this write dropped from the file (merge.ts `pruneTombstones`). */
+  purged: number;
 }
 
 /** An element's identity, `version:versionNonce`: the one test of "touched" (merge, quick edit, undo). */
 export function identityKey(el: WhiteboardElement): string {
   return `${el.version}:${typeof el.versionNonce === 'number' ? el.versionNonce : 0}`;
+}
+
+/**
+ * Tombstones do not pile up forever (the Tilki FTE board was 8796 of 9650 elements): every write
+ * drops the day-old ones it did not itself touch ({@link pruneTombstones}) and records each id and
+ * version in the board's purge ledger, so a stale copy of one is refused by the merge instead of
+ * coming back; ledger entries leave after a week. A deletion an Undo can still take back (a quick
+ * edit or a guest round not undone) keeps its tombstone: the undo restores over it.
+ * Returns how many tombstones left.
+ */
+function purgeOldTombstones(root: string, slug: string, board: Whiteboard, now: number, before: ReadonlyMap<string, string>): number {
+  let dropped = 0;
+  let ledger = board.purged ?? {};
+  if (hasPrunable(board.elements, { now, before })) {
+    const pruned = pruneTombstones(board.elements, { now, before, keep: undoPins(root, slug) });
+    if (pruned.dropped) {
+      board.elements = pruned.elements;
+      ledger = unionLedgers(ledger, pruned.purged);
+      dropped = pruned.dropped;
+    }
+  }
+  ledger = expireLedger(ledger, now);
+  if (Object.keys(ledger).length) board.purged = ledger;
+  else delete board.purged;
+  return dropped;
+}
+
+/**
+ * Every element an Undo still on offer would put back (`changed` of a quick edit or guest round
+ * not undone). Read raw here, not through quick-edit.ts or guest-journal.ts (they import this
+ * file); an unreadable record pins nothing, and a superset only keeps a tombstone longer.
+ */
+function undoPins(root: string, slug: string): Set<string> {
+  const pins = new Set<string>();
+  const add = (rec: unknown, open: (r: Record<string, unknown>) => boolean) => {
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return;
+    const r = rec as Record<string, unknown>;
+    if (!open(r) || !Array.isArray(r.changed)) return;
+    for (const id of r.changed) if (typeof id === 'string') pins.add(id);
+  };
+  try {
+    const file = quickJournalPath(root, slug);
+    if (existsSync(file)) {
+      for (const line of readFileSync(file, 'utf-8').split('\n')) {
+        if (!line.trim()) continue;
+        try { add(JSON.parse(line), (r) => r.undone !== true); } catch { /* skipped */ }
+      }
+    }
+  } catch { /* a refused journal path pins nothing */ }
+  try {
+    const dir = guestJournalDir(root);
+    if (existsSync(dir)) {
+      for (const name of readdirSync(dir)) {
+        if (!name.startsWith(`${slug}.`) || !name.endsWith('.json')) continue;
+        const m = /^([A-Za-z0-9]{12})\.(\d{1,7})$/.exec(name.slice(slug.length + 1, -'.json'.length));
+        if (!m) continue;
+        try { add(JSON.parse(readFileSync(guestRecordPath(root, slug, m[1], Number(m[2])), 'utf-8')), (r) => r.undoneAt === null || r.undoneAt === undefined); } catch { /* skipped */ }
+      }
+    }
+  } catch { /* a refused records folder pins nothing */ }
+  return pins;
 }
 
 /**
@@ -474,13 +539,14 @@ export async function mutateWhiteboard(
       if (before.get(el.id) !== identityKey(el)) validateElement(el, { selfOrigin: opts.selfOrigin });
     }
     next.elements = stripTombstones(next.elements);
+    const purged = purgeOldTombstones(root, slug, next, opts.now ?? Date.now(), before);
 
     // serializeWhiteboard proves by round trip that the bytes read back as exactly this board
     // (G11: a label holding its own `## Drawing` + json fence is refused there, for every writer).
     const out = serializeWhiteboard(next);
     const beforeRev = sha1(raw);
     if (out === raw) {
-      const same: MutateResult = { board: current, rev: beforeRev, before: beforeRev, changed: false };
+      const same: MutateResult = { board: current, rev: beforeRev, before: beforeRev, changed: false, purged: 0 };
       opts.onCommitted?.(same);
       return same;
     }
@@ -499,7 +565,7 @@ export async function mutateWhiteboard(
       rmSync(tmp, { force: true });
       throw err;
     }
-    const done: MutateResult = { board: parseWhiteboard(out), rev: sha1(out), before: beforeRev, changed: true };
+    const done: MutateResult = { board: parseWhiteboard(out), rev: sha1(out), before: beforeRev, changed: true, purged };
     opts.onCommitted?.(done);
     return done;
   } finally {

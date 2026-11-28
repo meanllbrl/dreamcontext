@@ -27,15 +27,22 @@ export interface ReconcileFns<E, A> {
  * which then beats the user's unsaved drag in `reconcileElements`. Excalidraw's own collab path
  * passes `null` for the same reason. The reconcile then keeps whichever copy has the higher
  * version (lower `versionNonce` on a tie), so an unsaved local edit survives a poll.
+ * `gone`: ids disk held before and dropped since (`DiskIdentities.takeGone`); they leave the scene.
  */
-export function reconcileRemoteScene<E, A>(
+export function reconcileRemoteScene<E extends { id: string }, A>(
   fns: ReconcileFns<E, A>,
   local: readonly E[],
   remote: readonly unknown[],
   appState: A,
+  gone: ReadonlySet<string> = new Set(),
 ): readonly E[] {
   const restored = fns.restoreElements(remote, null);
-  return fns.reconcileElements(local, restored, appState);
+  const reconciled = fns.reconcileElements(local, restored, appState);
+  if (gone.size === 0) return reconciled;
+  // `remote` is the whole file: an id disk dropped (a purged tombstone) leaves the scene too, or
+  // the reconcile would keep the local copy and the next save would send it back.
+  const held = new Set(restored.map((el) => el.id));
+  return reconciled.filter((el) => held.has(el.id) || !gone.has(el.id));
 }
 
 /** The element fields a scene's signature reads. */

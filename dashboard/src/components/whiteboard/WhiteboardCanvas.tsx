@@ -71,7 +71,7 @@ export interface WhiteboardCanvasApi {
   /** Fold a polled (or PUT-merged) remote element list into the live scene:
    *  `restoreElements(remote, null)` + `reconcileElements`, applied with `CaptureUpdateAction.NEVER`.
    *  Does NOT fire `onSceneChange`: nothing the user did changed. */
-  applyRemoteElements: (remote: readonly unknown[]) => void;
+  applyRemoteElements: (remote: readonly unknown[], gone?: ReadonlySet<string>) => void;
   /** Take pictures the board refused for good off the scene, and say why. */
   dropPictures: (fileIds: readonly string[], reason: string) => void;
   /** Every element, tombstones included: the list a save sends. */
@@ -319,7 +319,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     ];
     onApiRef.current?.({
       excalidraw: api,
-      applyRemoteElements: (remote) => {
+      applyRemoteElements: (remote, gone) => {
         const reconciled = reconcileRemoteScene(
           {
             restoreElements: (els, local) => restoreElements(els as readonly ExcalidrawElement[], local),
@@ -329,6 +329,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           api.getSceneElementsIncludingDeleted(),
           remote,
           api.getAppState(),
+          gone,
         );
         lastVersion.current = getSceneVersion(reconciled);
         api.updateScene({ elements: reconciled, captureUpdate: CaptureUpdateAction.NEVER });
