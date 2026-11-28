@@ -1,17 +1,32 @@
-/* The open question's line, docked on the composer's top edge (SuperQuestionLine.tsx). Outside
-   the scroller, like the queued messages row it sits beside, so scrolling never moves it. */
+/* The open question's floating pill (SuperQuestionLine.tsx): a zero-height anchor sitting on the
+   composer's top edge, so the pill floats over the chat's bottom without pushing the layout. */
 .super-qline {
-  flex: 0 0 auto;
+  position: relative;
+  flex: 0 0 0;
+  height: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.super-qline-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 52px; /* clears the jump-to-latest round button (ChatPane.css .chat-jump) */
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 0;
-  padding: 6px var(--space-4);
-  border-top: 1px solid var(--color-border);
-  background: var(--color-accent-soft, color-mix(in srgb, var(--color-accent) 8%, transparent));
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(440px, calc(100% - 32px));
+  padding: 6px 12px 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-bg-tertiary, var(--color-bg-secondary));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
   color: var(--color-text);
   font-size: 12px;
   line-height: 1.4;
+  pointer-events: auto;
 }
 .super-qline-mark {
   flex: 0 0 auto;
@@ -44,7 +59,7 @@
   background: none;
   padding: 2px 4px;
   margin: -2px -4px -2px 0;
-  border-radius: 6px;
+  border-radius: 999px;
   color: var(--color-accent-ink, var(--color-accent));
   font: inherit;
   font-weight: 600;

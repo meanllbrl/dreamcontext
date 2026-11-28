@@ -35,12 +35,14 @@ export function SuperQuestionLine({ sessionId, scrollRef, hidden }: {
   const more = away.length - 1;
   return (
     <div className="super-qline" data-testid="super-question-line" data-item={item.id}>
-      <span className="super-qline-mark" aria-hidden>?</span>
-      <span className="super-qline-text" title={text}>{text}</span>
-      {more > 0 && <span className="super-qline-more" data-testid="super-question-line-more">+{more}</span>}
-      <button type="button" className="super-qline-go" data-testid="super-question-line-go" onClick={go}>
-        <span aria-hidden>↑ </span>{t('super.questionLine.go')}
-      </button>
+      <div className="super-qline-pill">
+        <span className="super-qline-mark" aria-hidden>?</span>
+        <span className="super-qline-text" title={text}>{text}</span>
+        {more > 0 && <span className="super-qline-more" data-testid="super-question-line-more">+{more}</span>}
+        <button type="button" className="super-qline-go" data-testid="super-question-line-go" onClick={go}>
+          <span aria-hidden>↑ </span>{t('super.questionLine.go')}
+        </button>
+      </div>
     </div>
   );
 }
