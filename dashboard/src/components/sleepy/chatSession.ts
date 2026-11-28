@@ -26,6 +26,7 @@ import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type 
 import * as queue from './chat/chatQueue';
 import { typedOwnFor } from './chat/composerScratch';
 import { dropBrowserLive, isBrowserTool, pushBrowserFrame } from './chat/browserLiveStore';
+import { applyChatPanel, noteChatPanelReattach } from './chat/chatPanelStore';
 import { clearPanelBrowser, panelLiveKey, setPanelBrowser } from './super/panelBrowserStore';
 import { createNotifyCoalescer } from './chat/notifyCoalescer';
 import { leanMcpParam, superEventText } from './super/superHandover';
@@ -2616,10 +2617,23 @@ export function createChatSession(
         if (f.type === '_meta' && f.subtype === 'cards' && applyCardsFrame(f.session, f.cards)) return;
       } catch { /* not ours */ }
     }
+    // This chat's right panel (task normal-sohbet-super-in-sag-panelini-paylasir, C5): what its
+    // agent presented. Kept out of the conversation model, like the browser's frames.
+    if (raw.includes('"subtype":"chat_panel"')) {
+      try {
+        const f = JSON.parse(raw) as { type?: unknown; subtype?: unknown; stage?: unknown };
+        if (f.type === '_meta' && f.subtype === 'chat_panel' && applyChatPanel(session.claudeId, f.stage)) return;
+      } catch { /* not ours */ }
+    }
     // The server's answer to a reattach — not a protocol event, so it never reaches the parser.
     if (raw.includes('"reattached"') || raw.includes('"turn_state"')) {
       const frame = readReattachedFrame(raw);
-      if (frame) { applyReattached(frame.busy, frame.watchOnly); return; }
+      if (frame) {
+        applyReattached(frame.busy, frame.watchOnly);
+        // Panel pushes sent while this socket was down are lost: its panel reads the stage again.
+        if (frame.adopted && raw.includes('"reattached"')) noteChatPanelReattach(session.claudeId);
+        return;
+      }
     }
     // A refusal before any spawn (an unknown account, a conversation held elsewhere) arrives as
     // `dc_meta`, which the parser does not read — but it, too, makes the close an end.

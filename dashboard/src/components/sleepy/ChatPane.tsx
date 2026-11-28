@@ -47,6 +47,8 @@ import { TeamBoard, teamBoardState } from './chat/TeamBoard';
 import { BackgroundShellsTray } from './chat/BackgroundShellsTray';
 import { QueuedMessages } from './chat/QueuedMessages';
 import { BrowserHostProvider, BrowserSlot, lastBrowserToolId } from './chat/browserHost';
+import { PresentRow } from './chat/PresentRow';
+import { presentRowOf } from '../../lib/presentRow';
 import { PeerSessionHolder } from './chat/PeerSessionCard';
 import { usePeerMentions } from '../../hooks/usePeerMentions';
 import type { PeerMention } from '../../lib/agentComposer';
@@ -2460,6 +2462,11 @@ export function ChatPane({
       return <SuperAnswerReceipt key={item.id} text={item.text} itemId={item.id} />;
     }
     if (item.kind === 'text' && doneRepeats.has(item.id)) return null;
+    // `dreamcontext present` in a normal chat: one quiet row, the files themselves on the right.
+    if (!superView && item.kind === 'tool') {
+      const presented = presentRowOf(item);
+      if (presented) return <PresentRow key={item.id} row={presented} session={session.claudeId} />;
+    }
     const shape = shapeOf(item);
     switch (shape.draw) {
       case 'nothing': return null;

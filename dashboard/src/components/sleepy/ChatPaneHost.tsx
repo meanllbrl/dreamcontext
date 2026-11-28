@@ -12,6 +12,7 @@ import { codexModelConfig, useAgentTools } from '../../hooks/useAgentCapabilitie
 import type { ChatFeed } from './chat/chatFeed';
 import { chatAgentFor } from '../../lib/chatAgentBinding';
 import { useMemberRunFeed } from './super/useMemberRunFeed';
+import { ChatSidePanel } from './chat/ChatSidePanel';
 
 /**
  * The MEMO BOUNDARY between AgentSurface and a chat transcript.
@@ -196,7 +197,10 @@ function ChatPaneHostInner({
   // A member's Super chat (mode super, bound to its member): that member's routine runs, live and
   // past, drawn in its conversation (useMemberRunFeed). Every other chat is exactly as before.
   const runMember = !feed && mode === 'super' ? chatAgentFor(session.claudeId) : '';
-  return runMember ? <MemberRunFeedPane member={runMember} {...paneProps} /> : <ChatPane {...paneProps} />;
+  const pane = runMember ? <MemberRunFeedPane member={runMember} {...paneProps} /> : <ChatPane {...paneProps} />;
+  // A normal chat's right panel (what its agent presented, its live browser). Always the same
+  // wrapper, so turning it on or off never remounts the pane.
+  return <ChatSidePanel session={session} enabled={mode !== 'super' && !bare && !readOnly}>{pane}</ChatSidePanel>;
 }
 
 /** The pane with its member's routine runs as its feed. A session's member never changes, so

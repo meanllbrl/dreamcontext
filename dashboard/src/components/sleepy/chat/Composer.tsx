@@ -83,6 +83,8 @@ import { useMicPermission } from '../../../lib/voice/micPermission';
 import { REPLY_TO_RE } from '../../../lib/superTypes';
 import { useStageCards } from '../super/stageCards';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
+import { useChatPanelBus } from './ChatSidePanel';
+import { GlobeGlyph } from '../super/PagePanelView';
 
 /**
  * The redesigned Agent Chat (beta) composer (task T6, plan rev.3) — replaced the inline
@@ -437,6 +439,19 @@ const UsageRingButton = memo(function UsageRingButton({ ctx, nudgeAt, hardAt, ed
 
 /** Instance-bus event: `{text}` seeds an empty, visible composer (see the listener below). */
 export const COMPOSER_PREFILL_EVENT = 'dc-composer-prefill';
+
+/** The globe (plan D4): opens this chat's Browser tab on the right. Only where the panel can host it (a desktop pane wide enough). */
+function ChatBrowserButton() {
+  const { t } = useI18n();
+  const bus = useChatPanelBus();
+  if (!bus?.hostsBrowser) return null;
+  const label = t('super.browser.open');
+  return (
+    <button type="button" className="chat-cmp-iconbtn" data-testid="chat-cmp-browser" onClick={bus.showBrowser} title={`${label} (⇧⌘B)`} aria-label={label}>
+      <GlobeGlyph />
+    </button>
+  );
+}
 
 export function Composer({
   session, model, effort, modelConfig, onModelChange, onEffortChange, busy, connected,
@@ -2833,6 +2848,7 @@ export function Composer({
             shelf row it stood on alone above the composer is gone. Supplied by the pane. */}
         {checkoutChip}
         {pageChip && <PageChip page={pageChip} convId={convId} />}
+        <ChatBrowserButton />
 
         <div className="chat-cmp-spacer" />
 

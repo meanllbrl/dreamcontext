@@ -40,6 +40,7 @@ import { registerUpgradeCommand } from './commands/upgrade.js';
 import { registerAppCommand } from './commands/app.js';
 import { registerAssistantCommand } from './commands/assistant.js';
 import { registerWindowCommand } from './commands/window.js';
+import { registerPresentCommand } from './commands/present.js';
 import { registerVoiceCommand } from './commands/voice.js';
 import { registerSuperCommand } from './commands/super.js';
 import { registerTaxonomyCommand } from './commands/taxonomy.js';
@@ -102,6 +103,7 @@ export function createProgram(): Command {
   registerAppCommand(program);
   registerAssistantCommand(program);
   registerWindowCommand(program);
+  registerPresentCommand(program);
   registerVoiceCommand(program);
   registerSuperCommand(program);
   registerSnapshotCommand(program);

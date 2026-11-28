@@ -1,17 +1,19 @@
 import { panelBounds } from './superPage';
 
 /**
- * The panel width he dragged (C15, D17), per Mac, in two slots: Today's column and a card (or the
- * browser). Written only when a drag ends or a key steps it, never on a window resize (the plan
+ * The panel width he dragged (C15, D17), per Mac, in three slots: Today's column, a card (or the
+ * browser), and a normal chat's panel. Written only when a drag ends or a key steps it, never on a window resize (the plan
  * re-clamps the stored width to the window instead, so a shrink never forgets it). Integers only;
  * anything else reads as "no width", the default. Tests: tests/dashboard/panel-divider.test.ts.
  */
-export type PanelSlot = 'today' | 'card';
-export interface PanelWant { today?: number; card?: number }
+export type PanelSlot = 'today' | 'card' | 'chat';
+export interface PanelWant { today?: number; card?: number; chat?: number }
 
 export const PANEL_KEYS: Record<PanelSlot, string> = {
   today: 'dc.super.panelW.today',
   card: 'dc.super.panelW.card',
+  // A normal chat's panel (task normal-sohbet-super-in-sag-panelini-paylasir, plan D5): its own slot.
+  chat: 'dc.chat.panelW',
 };
 
 /** One ←/→ step on the focused divider. */
@@ -35,7 +37,8 @@ function readOne(s: Store | null, key: string): number | undefined {
 export function readPanelWant(s: Store | null = store()): PanelWant {
   const today = readOne(s, PANEL_KEYS.today);
   const card = readOne(s, PANEL_KEYS.card);
-  return { ...(today ? { today } : {}), ...(card ? { card } : {}) };
+  const chat = readOne(s, PANEL_KEYS.chat);
+  return { ...(today ? { today } : {}), ...(card ? { card } : {}), ...(chat ? { chat } : {}) };
 }
 
 export function writePanelWant(slot: PanelSlot, width: number | null, s: Store | null = store()): void {

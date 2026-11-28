@@ -59,9 +59,9 @@ function usePanelState(vault: string): PanelBrowserState | null {
   return s;
 }
 
-function usePanelFrame(vault: string): BrowserFrame | null {
-  const [f, setF] = useState<BrowserFrame | null>(() => readBrowserLive(panelLiveKey(vault))?.frame ?? null);
-  useEffect(() => { setF(readBrowserLive(panelLiveKey(vault))?.frame ?? null); return subscribeBrowserLive(panelLiveKey(vault), (s) => setF(s?.frame ?? null)); }, [vault]);
+function usePanelFrame(key: string): BrowserFrame | null {
+  const [f, setF] = useState<BrowserFrame | null>(() => readBrowserLive(key)?.frame ?? null);
+  useEffect(() => { setF(readBrowserLive(key)?.frame ?? null); return subscribeBrowserLive(key, (s) => setF(s?.frame ?? null)); }, [key]);
   return f;
 }
 
@@ -85,7 +85,7 @@ const ACTING_MS = 4000;
 /** The browser tools the acting line names in his language; any other shows as the tool calls it. */
 const ACTING_VERBS = new Set(['navigate', 'click', 'type', 'snapshot', 'take screenshot', 'press key', 'fill form', 'hover']);
 
-export function PanelBrowser({ call, superRunning, remote, focusKey }: {
+export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
   /** The owner route; absent on a surface that may not drive it (the phone, a browser dashboard). */
   call?: (body: Record<string, unknown>) => Promise<PanelBrowserAnswer | null>;
   /** The main Super's chat holds a socket here: without it no picture can arrive (UX 6). */
@@ -94,6 +94,12 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
   remote?: boolean;
   /** Bumped when the globe or ⇧⌘B opens the tab: the address takes focus. */
   focusKey?: number;
+  /**
+   * A normal chat's own browser (task normal-sohbet-super-in-sag-panelini-paylasir, plan D4): its
+   * frames come under the chat session's key and its state from those frames, not the Super
+   * panel's store; the lines name Claude, not the Super Agent.
+   */
+  chat?: { frameKey: string; state: PanelBrowserState | null };
 }) {
   const { t } = useI18n();
   const vaultKey = useVaultId().vault ?? '';
@@ -103,8 +109,9 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
   const activity = useWindowActivity();
   const seen = isActive && activity.visible;
   const [fluid, setFluid] = useState(readFluidPref);
-  const state = usePanelState(vaultKey);
-  const frame = usePanelFrame(vaultKey);
+  const panelState = usePanelState(vaultKey);
+  const state = chat ? chat.state : panelState;
+  const frame = usePanelFrame(chat ? chat.frameKey : panelLiveKey(vaultKey));
   const [address, setAddress] = useState('');
   const [editing, setEditing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -238,6 +245,8 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
     setEditing(false);
     const r = await call({ op: 'navigate', url: raw.trim() });
     if (r && !r.ok && r.error === 'invalid_url') setRefused(tr(t, 'super.browser.refused', 'This address cannot be opened here.'));
+    // A chat's browser starts with the agent's first browser call; until then he is told so.
+    else if (chat && r && !r.ok && r.error === 'no_browser') setRefused(tr(t, 'chat.panel.noBrowser', 'This chat\'s browser is not running yet: ask Claude to open the page.'));
   };
   const nav = (to: 'back' | 'forward' | 'reload') => { if (call && live) void call({ op: 'nav', to }); };
 
@@ -247,7 +256,7 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
   if (!superRunning || !call) {
     return (
       <div className="panel-browser panel-browser--note" data-testid="panel-browser" data-state="no-super">
-        <p>{tr(t, 'super.browser.startSuper', 'Start the Super Agent to use the browser.')}</p>
+        <p>{chat ? tr(t, 'chat.panel.browserIdle', 'Claude opens its browser here when it needs one. Ask it to open a page.') : tr(t, 'super.browser.startSuper', 'Start the Super Agent to use the browser.')}</p>
       </div>
     );
   }
@@ -316,13 +325,13 @@ export function PanelBrowser({ call, superRunning, remote, focusKey }: {
                     </button>
                   </>
                 )
-                : <p>{tr(t, 'super.browser.signIn', 'Sites you sign into here, the Super Agent can use too.')}</p>}
+                : <p>{chat ? tr(t, 'chat.panel.browserIdle', 'Claude opens its browser here when it needs one. Ask it to open a page.') : tr(t, 'super.browser.signIn', 'Sites you sign into here, the Super Agent can use too.')}</p>}
           </div>
         )}
       </div>
       {acting && (
         <div className="panel-browser-acting" role="status" data-testid="panel-browser-acting">
-          {tr(t, 'super.browser.acting', 'The Super Agent: {verb}').replace('{verb}', ACTING_VERBS.has(acting.verb) ? tr(t, `super.browser.verb.${acting.verb.replace(/ /g, '_')}`, acting.verb) : acting.verb)}
+          {tr(t, chat ? 'chat.panel.acting' : 'super.browser.acting', chat ? 'Claude: {verb}' : 'The Super Agent: {verb}').replace('{verb}', ACTING_VERBS.has(acting.verb) ? tr(t, `super.browser.verb.${acting.verb.replace(/ /g, '_')}`, acting.verb) : acting.verb)}
         </div>
       )}
     </div>
