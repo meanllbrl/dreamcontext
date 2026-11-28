@@ -769,7 +769,7 @@ function RatedDetail({ ctx, run, w, onClear, lessons, full = true }: { ctx: Ctx;
       ))}
       {draft?.state === 'running' && <p className="mcb-muted" data-testid="sc-draft-running">{t('scorecard.drafting')}</p>}
       {draft?.state === 'failed' && (
-        <p className="sc-failed" data-testid="sc-draft-failed">
+        <p className="sc-failed" data-testid="sc-draft-failed" title={draft.lastError}>
           {draftFailedLine(t, draft.lastError)}
           {ctx.can('draft') && <> · <button type="button" className="mcb-link" disabled={w.busy} onClick={() => w.send({ kind: 'draft', run: run.runKey })}>{t('scorecard.tryAgain')}</button></>}
         </p>
@@ -790,6 +790,8 @@ function draftFailedLine(t: (k: string) => string, lastError: string | undefined
     : lastError === 'timed out' ? 'timeout'
     : lastError === 'stopped before it finished' ? 'stopped'
     : lastError === 'unusable answer' ? 'unreadable'
+    : lastError === 'claude not signed in' ? 'signin'
+    : lastError === 'rate limited' ? 'limited'
     : 'failed';
   return why ? `${t('scorecard.draftFailed')}: ${t(`scorecard.draftWhy.${why}`)}` : t('scorecard.draftFailed');
 }
@@ -814,7 +816,7 @@ function CorrectionRow({ ctx, run, c, rating, w }: { ctx: Ctx; run: ScoreRun; c:
       <span className="mcb-muted"> · {ratedLine(t, rating, 'kept')}</span>
       {d?.state === 'running' && <span className="mcb-muted" data-testid="sc-correction-running"> · {t('scorecard.drafting')}</span>}
       {d?.state === 'failed' && (
-        <span className="sc-failed" data-testid="sc-correction-failed">
+        <span className="sc-failed" data-testid="sc-correction-failed" title={d.lastError}>
           {' · '}{draftFailedLine(t, d.lastError)}
           {ctx.can('draft') && <> · <button type="button" className="mcb-link" disabled={w.busy} onClick={() => w.send({ kind: 'draft', run: run.runKey, slot: `c:${c.id}` })}>{t('scorecard.tryAgain')}</button></>}
         </span>
@@ -1252,7 +1254,7 @@ function HeldRow({ ctx, member, held }: { ctx: Ctx; member: string; held: HeldRu
       {r?.note && <span className="member-rate-note">“{r.note}”</span>}
       {draft?.state === 'running' && <p className="mcb-muted" data-testid="sc-draft-running">{t('scorecard.drafting')}</p>}
       {draft?.state === 'failed' && (
-        <p className="sc-failed" data-testid="sc-draft-failed">
+        <p className="sc-failed" data-testid="sc-draft-failed" title={draft.lastError}>
           {draftFailedLine(t, draft.lastError)}
           {ctx.can('draft') && <> · <button type="button" className="mcb-link" disabled={w.busy} onClick={() => w.send({ kind: 'draft', run: held.runKey })}>{t('scorecard.tryAgain')}</button></>}
         </p>

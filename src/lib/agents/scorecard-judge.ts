@@ -231,7 +231,9 @@ export function lessonAdditions(note: string, lesson: string): string[] {
     const opens = i === 0 || /[.!?:]["')\]]*$/.test(words[i - 1]);
     if (opens) continue;
     if (lower.includes(w.toLocaleLowerCase('tr'))) continue;
-    const core = squash(w.split(/['’]/)[0]);
+    // Only a lower-case ending after a stem of 2+ letters is a case ending ("Meta'da"), never "O'Brien".
+    const m = /^(\p{L}{2,})['’]\p{Ll}+$/u.exec(w);
+    const core = squash(m ? m[1] : w);
     if (core && noteWords.some((n) => n.includes(core))) continue;
     added.push(w);
   }

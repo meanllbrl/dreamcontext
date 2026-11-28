@@ -202,6 +202,7 @@ describe('draftLesson', () => {
     expect(lessonAddsNothing('meta kampanyası kötü', 'Kampanyayı Meta\'da düzenli izle.')).toBe(true);
     expect(lessonAddsNothing('tiktok reklamı kötü', 'Reklamı TikTok’ta düzelt.')).toBe(true);
     expect(lessonAdditions(note, 'Sonucu Ahmet ile A/B testinden paylaş.')).toEqual(['Ahmet']);
+    expect(lessonAdditions('ahmet çok yavaş', 'Raporu O\'Brien ile paylaş.')).toEqual(["O'Brien"]);
   });
 
   it('a retry is told which words were not his, and the fixed answer is stored', async () => {
