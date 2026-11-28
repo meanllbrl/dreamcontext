@@ -50,11 +50,23 @@ pub(crate) fn decide(me: &Path, others: &[PathBuf], installed: Option<&Path>) ->
             return Role::DeferTo(winner.clone());
         }
     }
-    Role::DeferTo(others[0].clone())
+    // Neither is the installed copy: the first path wins, a rule both sides agree on, so two
+    // copies launched at the same moment never both step aside.
+    let first = others.iter().min().expect("others is not empty");
+    if me < first.as_path() {
+        Role::Primary
+    } else {
+        Role::DeferTo(first.clone())
+    }
 }
 
-/// The bundles LaunchServices should forget: every registered copy except this one.
-pub(crate) fn strays(me: &Path, registered: &[PathBuf]) -> Vec<PathBuf> {
+/// The bundles LaunchServices should forget: every registered copy except this one, and only
+/// when this one IS the installed copy. A build, DMG or backup copy that runs while the installed
+/// one is closed forgets nothing: it must never take the links away from the installed app.
+pub(crate) fn strays(me: &Path, registered: &[PathBuf], installed: Option<&Path>) -> Vec<PathBuf> {
+    if installed != Some(me) {
+        return Vec::new();
+    }
     let mut out: Vec<PathBuf> = registered.iter().filter(|p| p.as_path() != me).cloned().collect();
     out.sort();
     out.dedup();
@@ -132,17 +144,21 @@ mod mac {
                     me.display()
                 ));
                 let _ = FORWARD_TO.set(winner.clone());
+                let not_installed = installed_bundle(&home, &me).as_deref() != Some(me.as_path());
                 // Bring the running copy forward (its Reopen shows its Launcher), unless this
                 // launch was a background one that nobody is looking at.
                 if !background {
                     let _ = std::process::Command::new("/usr/bin/open").arg("-a").arg(&winner).status();
                 }
+                // A copy that is not the installed one also takes itself out of LaunchServices
+                // (launching it registered it), so the next link cannot pick it again.
+                if not_installed {
+                    unregister(&me);
+                }
                 // Links macOS hands this launch arrive as RunEvent::Opened just after setup;
-                // give them a moment to be forwarded, then leave.
-                std::thread::spawn(|| {
-                    std::thread::sleep(std::time::Duration::from_millis(1500));
-                    std::process::exit(0);
-                });
+                // `forward` leaves right after passing them on. This is the fallback for a launch
+                // that brought no link (a slow cold launch still has 4 s).
+                exit_soon(4000);
                 true
             }
         }
@@ -154,7 +170,32 @@ mod mac {
         for u in urls {
             let _ = std::process::Command::new("/usr/bin/open").arg("-a").arg(target).arg(u.as_str()).status();
         }
+        exit_soon(300);
         true
+    }
+
+    fn exit_soon(ms: u64) {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            std::process::exit(0);
+        });
+    }
+
+    fn unregister(p: &Path) -> bool {
+        let ok = std::process::Command::new(LSREGISTER)
+            .arg("-u")
+            .arg(p)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        crate::applog::log(&format!(
+            "[one-app] {} {} from LaunchServices",
+            if ok { "unregistered" } else { "could not unregister" },
+            p.display()
+        ));
+        ok
     }
 
     /// Guard 2. Off the main thread, after boot: LaunchServices forgets every other copy.
@@ -162,29 +203,20 @@ mod mac {
         std::thread::spawn(move || {
             let Ok(exe) = std::env::current_exe() else { return };
             let Some(me) = crate::app_manifest::bundle_of(&exe) else { return };
+            let Some(home) = crate::node_runtime::home_dir() else { return };
+            let installed = installed_bundle(&home, &me);
+            if installed.as_deref() != Some(me.as_path()) {
+                return; // only the installed copy decides which copies LaunchServices knows
+            }
             let registered: Vec<PathBuf> = NSWorkspace::sharedWorkspace()
                 .URLsForApplicationsWithBundleIdentifier(&NSString::from_str(&bundle_id))
                 .iter()
                 .filter_map(|u| u.path().map(|p| PathBuf::from(p.to_string())))
                 .collect();
-            let running: Vec<PathBuf> = running_others(&bundle_id).into_iter().map(|(_, p)| p).collect();
-            for p in strays(&me, &registered) {
-                if running.contains(&p) {
-                    continue; // quitting; it unregisters on the next launch
-                }
-                let ok = std::process::Command::new(LSREGISTER)
-                    .arg("-u")
-                    .arg(&p)
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                crate::applog::log(&format!(
-                    "[one-app] {} {} from LaunchServices",
-                    if ok { "unregistered" } else { "could not unregister" },
-                    p.display()
-                ));
+            // A stray that is still quitting (TakeOver) is unregistered too: being registered is
+            // what lets the next link launch it again, running or not.
+            for p in strays(&me, &registered, installed.as_deref()) {
+                unregister(&p);
             }
             // And this copy is registered, so links resolve to it.
             let _ = std::process::Command::new(LSREGISTER)
@@ -230,9 +262,10 @@ mod tests {
     }
 
     #[test]
-    fn with_no_installed_copy_the_first_one_wins() {
-        let role = decide(&p("/b/d.app"), &[p("/a/d.app")], None);
-        assert_eq!(role, Role::DeferTo(p("/a/d.app")));
+    fn with_no_installed_copy_the_first_path_wins_on_both_sides() {
+        // Two copies started together: each sees the other; exactly one steps aside.
+        assert_eq!(decide(&p("/b/d.app"), &[p("/a/d.app")], None), Role::DeferTo(p("/a/d.app")));
+        assert_eq!(decide(&p("/a/d.app"), &[p("/b/d.app")], None), Role::Primary);
     }
 
     #[test]
@@ -243,10 +276,19 @@ mod tests {
     }
 
     #[test]
-    fn every_other_registered_copy_is_a_stray() {
+    fn every_other_registered_copy_is_a_stray_for_the_installed_copy() {
         let me = p("/Applications/d.app");
         let reg = vec![p("/x/d.app"), me.clone(), p("/a/d.app"), p("/x/d.app")];
-        assert_eq!(strays(&me, &reg), vec![p("/a/d.app"), p("/x/d.app")]);
+        assert_eq!(strays(&me, &reg, Some(&me)), vec![p("/a/d.app"), p("/x/d.app")]);
+    }
+
+    #[test]
+    fn a_copy_that_is_not_installed_forgets_nothing() {
+        // A worktree build run while the installed app is closed must not unregister it.
+        let installed = p("/Applications/d.app");
+        let build = p("/w/target/release/bundle/macos/d.app");
+        assert!(strays(&build, &[installed.clone(), build.clone()], Some(&installed)).is_empty());
+        assert!(strays(&build, &[installed, build.clone()], None).is_empty());
     }
 
     #[test]

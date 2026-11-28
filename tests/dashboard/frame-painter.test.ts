@@ -16,7 +16,7 @@ function harness() {
     revokeUrl: (u) => { live.delete(u); },
     decode: (url) => new Promise<void>((resolve, reject) => { decodes.push({ url, done: resolve, fail: () => reject(new Error('bad')) }); }),
   });
-  const img = { src: '' } as HTMLImageElement;
+  const img = { src: '', removeAttribute(name: string) { if (name === 'src') this.src = ''; } } as unknown as HTMLImageElement;
   const tick = () => new Promise((r) => setTimeout(r, 0));
   return { painter, img, decodes, live, tick };
 }
@@ -76,6 +76,8 @@ describe('framePainter', () => {
     expect(h.img.src).toMatch(/^blob:a#/);
     h.painter.dispose();
     expect(h.live.size).toBe(0);
+    // The img no longer shows (nor maps clicks onto) the disposed browser's picture.
+    expect(h.img.src).toBe('');
     h.painter.paint('b');
     await h.tick();
     expect(h.decodes).toHaveLength(1);

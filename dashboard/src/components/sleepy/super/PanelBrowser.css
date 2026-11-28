@@ -16,6 +16,8 @@
 .panel-browser-view { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; outline: none; }
 .panel-browser-view:focus-visible { box-shadow: inset 0 0 0 2px var(--color-border-focus); }
 .panel-browser-picture { display: block; width: 100%; height: auto; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; cursor: default; }
+/* No picture until the painter has decoded one (framePainter.ts): never the alt text or a broken box. */
+.panel-browser-picture:not([src]) { visibility: hidden; }
 
 .panel-browser-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-5); text-align: center; font-size: var(--font-size-sm); color: var(--color-text-tertiary); }
 .panel-browser-empty p { margin: 0; max-width: 320px; }

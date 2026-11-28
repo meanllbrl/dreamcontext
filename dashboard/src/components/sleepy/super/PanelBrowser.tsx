@@ -337,7 +337,7 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
       <div ref={viewRef} className="panel-browser-view" data-testid="panel-browser-view" tabIndex={0}
         onKeyDown={onKey('down')} onKeyUp={onKey('up')} onPaste={onPaste}>
         {showPicture && (
-          <img ref={setPicture} className="panel-browser-picture" alt={frame.title || frame.url} draggable={false}
+          <img ref={setPicture} className="panel-browser-picture" alt={frame.title || frame.url} draggable={false} decoding="async"
             onPointerDown={onPointer('down')} onPointerUp={onPointer('up')} onPointerMove={onPointer('move')}
             onContextMenu={(e) => e.preventDefault()} />
         )}
