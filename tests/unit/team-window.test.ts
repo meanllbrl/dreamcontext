@@ -8,6 +8,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { slotRowFromSlot, slotFromRow, withCadence, newSlotRow, rowsWords } from '../../dashboard/src/lib/agentDraft.js';
 import {
   windowGroups, filterGroups, pageSections, landTeamRequest, landingSlug, rowLine, teamListFits, lastTeamKey, TEAM_LIST_W,
+  TEAM_LIST_COMPACT_W, TEAM_LIST_MAX, TEAM_LIST_MIN, teamListDragWidth, teamListLayout, teamListStep, teamListWidthOf,
   startStep, unsavedSlug, draftDirty,
   sectionFields, changedSince, keptUnwritable, deleteLines, nextAfterDelete, intentCloses, placeKey, escBelongsToLayer, agoWords,
   hasModalOpen, newMemberScope, keptDraftText,
@@ -147,6 +148,31 @@ describe('the list beside the chat (Decisions 6-8)', () => {
     expect(teamListFits(264 + 720)).toBe(true);
     expect(teamListFits(264 + 719)).toBe(false);
     expect(teamListFits(1280 - 32)).toBe(true);
+  });
+  it('the list width is his: dragged in [220, 420], folded to photos under 160, kept narrow enough for the stage', () => {
+    expect(teamListWidthOf(null)).toBe(TEAM_LIST_W);
+    expect(teamListWidthOf(Number.NaN)).toBe(TEAM_LIST_W);
+    expect(teamListWidthOf(72)).toBe(TEAM_LIST_COMPACT_W);
+    expect(teamListWidthOf(300)).toBe(300);
+    expect(teamListWidthOf(9999)).toBe(TEAM_LIST_MAX);
+    // A drag: under the snap folds, between the snap and the minimum holds at the minimum.
+    expect(teamListDragWidth(-40)).toBe(TEAM_LIST_COMPACT_W);
+    expect(teamListDragWidth(159)).toBe(TEAM_LIST_COMPACT_W);
+    expect(teamListDragWidth(160)).toBe(TEAM_LIST_MIN);
+    expect(teamListDragWidth(333.6)).toBe(334);
+    expect(teamListDragWidth(900)).toBe(TEAM_LIST_MAX);
+    // Arrow keys: a step under the minimum folds; a step out of the fold opens at the minimum.
+    expect(teamListStep(TEAM_LIST_MIN, -1)).toBe(TEAM_LIST_COMPACT_W);
+    expect(teamListStep(TEAM_LIST_COMPACT_W, -1)).toBe(TEAM_LIST_COMPACT_W);
+    expect(teamListStep(TEAM_LIST_COMPACT_W, 1)).toBe(TEAM_LIST_MIN);
+    expect(teamListStep(264, 1)).toBe(280);
+    expect(teamListStep(TEAM_LIST_MAX, 1)).toBe(TEAM_LIST_MAX);
+    // Layout: a wide chosen width narrows for the stage, never under the minimum; photos stay photos.
+    expect(teamListLayout(1408, 400)).toEqual({ width: 400, compact: false, fits: true });
+    expect(teamListLayout(1000, 400)).toEqual({ width: 280, compact: false, fits: true });
+    expect(teamListLayout(900, 400)).toEqual({ width: TEAM_LIST_MIN, compact: false, fits: false });
+    expect(teamListLayout(900, 72)).toEqual({ width: 72, compact: true, fits: true });
+    expect(teamListLayout(358, 72).fits).toBe(false);
   });
   it('the inset is one value per project; 0 removes it', () => {
     setTeamListInset('a', 264);

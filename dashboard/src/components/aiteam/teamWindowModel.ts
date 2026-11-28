@@ -140,12 +140,54 @@ export function foldText(text: string, at = FOLD_LINES): { shown: string; lines:
 
 // ── The Team window as list + chat (plan ekip-penceresi-v2, C1/C2) ──────────────────────────────
 
-/** The list column's width (Decision 6). */
+/** The list column's width nobody has dragged (Decision 6). */
 export const TEAM_LIST_W = 264;
+/** The dragged width's range while names show (uye-listesi-daralt). */
+export const TEAM_LIST_MIN = 220;
+export const TEAM_LIST_MAX = 420;
+/** Photos only (Telegram's folded chat list): the faces column. The server stores any width in
+ *  [TEAM_LIST_COMPACT_W, TEAM_LIST_MAX] (`teamListWidth`, launcher-ui.json). */
+export const TEAM_LIST_COMPACT_W = 72;
+/** A drag released left of this folds the list to photos; between it and the minimum the list
+ *  holds at the minimum. */
+export const TEAM_LIST_SNAP = 160;
+/** One arrow press on the focused edge. */
+export const TEAM_LIST_STEP = 16;
 
-/** Does the list fit beside the stage (Decision 6)? Else the list and the chat take turns. */
-export function teamListFits(contentWidth: number): boolean {
-  return Math.round(contentWidth) - TEAM_LIST_W >= PAGE.SWITCH_PX;
+/** Does a list this wide fit beside the stage (Decision 6)? Else the list and the chat take turns. */
+export function teamListFits(contentWidth: number, listWidth = TEAM_LIST_W): boolean {
+  return Math.round(contentWidth) - listWidth >= PAGE.SWITCH_PX;
+}
+
+/** The stored width as the list draws it: unset = the default, under the snap = photos only,
+ *  else held in [min, max]. */
+export function teamListWidthOf(stored: number | null | undefined): number {
+  if (typeof stored !== 'number' || !Number.isFinite(stored)) return TEAM_LIST_W;
+  if (stored < TEAM_LIST_SNAP) return TEAM_LIST_COMPACT_W;
+  return Math.round(Math.min(TEAM_LIST_MAX, Math.max(TEAM_LIST_MIN, stored)));
+}
+
+/** Where a drag (or a key press) puts the edge: `x` px from the list's left. */
+export function teamListDragWidth(x: number): number {
+  return teamListWidthOf(Math.max(0, x));
+}
+
+/** One arrow press from `width` (dir -1 = narrower): stepping under the minimum folds the list,
+ *  stepping out of the fold opens it at the minimum. */
+export function teamListStep(width: number, dir: -1 | 1): number {
+  if (width <= TEAM_LIST_COMPACT_W) return dir > 0 ? TEAM_LIST_MIN : TEAM_LIST_COMPACT_W;
+  const next = width + dir * TEAM_LIST_STEP;
+  return next < TEAM_LIST_MIN ? TEAM_LIST_COMPACT_W : Math.min(TEAM_LIST_MAX, next);
+}
+
+/** The list as it lays out in `contentWidth`: the chosen width, narrowed (never under the
+ *  minimum) so the stage keeps its two-column width; photos only stay photos. `fits` false =
+ *  the list and the chat take turns (the phone's drawer), whatever the chosen width. */
+export function teamListLayout(contentWidth: number, stored: number | null | undefined): { width: number; compact: boolean; fits: boolean } {
+  const chosen = teamListWidthOf(stored);
+  const compact = chosen === TEAM_LIST_COMPACT_W;
+  const width = compact ? chosen : Math.max(TEAM_LIST_MIN, Math.min(chosen, Math.round(contentWidth) - PAGE.SWITCH_PX));
+  return { width, compact, fits: teamListFits(contentWidth, width) };
 }
 
 /** What the window's right side holds (C2): the member's real stage by default, else a page. */
