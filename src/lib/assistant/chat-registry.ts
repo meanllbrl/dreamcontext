@@ -327,68 +327,66 @@ function setOwnerWaits(e: ChatEntry, next: OwnerWait[], changed = false): void {
 export const CARD_OVERFLOW_TEXT = (w: Pick<OwnerWait, 'kind' | 'id'>): string =>
   `[server] Your ${w.kind} card "${w.id}" is not tracked: the owner already has ${MAX_OWNER_WAITS} open cards from you. Wait until one of them is done, then post it again.`;
 
-/** A call that could WRITE or reach a hidden path: a redirect to anything but /dev/null or a stream,
- *  or any dot-file or dot-folder in it (shell startup, git config, .mcp.json, .vscode, .claude ...). */
-const SAFETY_WRITE_RE = /<>|(?:^|[^<>])>>?(?!\s*(?:\/dev\/null(?![\w./-])|&\d(?!\w)))|(?:^|[\s\/"'=:~])\.(?![./\s"'])[\w-]/;
-/** The shell constructs a stop of the syntax kind is about (the field case: `mapfile`, `$(cat …)`,
- *  `${arr[@]}`). Only such a Bash call is rewritten without the owner. */
-const SAFETY_SYNTAX_RE = /\$\(|`|<\(|<<|\bmapfile\b|\breadarray\b|\$\{[^}]*\[[@*]\]/;
-/** The only command words a rewritten call may hold: read-only ones, no control keywords, no
- *  git/find/rg/sort, `mapfile` only as `mapfile -t NAME`. A shape this small cannot hide a
- *  second command; anything else (a quote the check cannot read, a loop, an interpreter, a
- *  removal ...) keeps the owner's card, so the rule can only err toward asking. */
-const SAFETY_READONLY = new Set(['echo', 'printf', 'cat', 'ls', 'grep', 'wc', 'head', 'tail', 'cut', 'tr', 'jq', 'basename', 'dirname', 'true', 'read', 'mapfile']);
-function onlyReadOnlyCommands(text: string): boolean {
-  // A single quote, a backslash or a backtick makes the reading below unreliable: ask.
-  if (/['\\`]/.test(text)) return false;
-  // Only `${name}` or `${name[@]}`: any operator inside `${...}` can run stored code.
-  for (const m of text.matchAll(/\$\{([^}]*)\}/g)) if (!/^\w+(\[[@*0-9]\])?$/.test(m[1])) return false;
-  if (/\$\{[^}]*\$\{/.test(text)) return false;
-  // Each innermost `$(...)` / `<(...)` is checked on its own and replaced by a placeholder, so a
-  // substitution is never read as part of the outer command; the placeholder is no command word.
-  const parts: string[] = [];
-  let outer = text;
-  for (let guard = 0; guard < 8 && /\$\(|<\(/.test(outer); guard++) {
-    const next = outer.replace(/(\$|<)\(([^()]*)\)/g, (_m, k: string, body: string) => { parts.push(body); return k === '$' ? '__S__' : '__P__'; });
-    if (next === outer) return false;
-    outer = next;
+/** One refused call the agent is told about at its turn's end (never the owner's card). */
+interface RefusedCall { wid: string; tool: string; text: string; boundary: string | null }
+
+/** A system folder (outside the home folder and the temporary folders). */
+const SYSTEM_PATH_RE = /^\/(?:etc|usr|System|Library|bin|sbin|opt|Applications|Volumes|cores|var(?!\/folders\/)|private(?!\/(?:tmp|var\/folders)\/))(?:\/|$)/;
+
+/**
+ * A refused call the CODE knows stays refused: Claude Code's own removal lock (its circuit
+ * breaker) or a file tool writing into a system folder. Everything else is the agent's own call to
+ * judge (owner 2026-11-28, review stop: no word list; a list both missed real removals and stopped
+ * harmless commits): the turn asks it to treat any removal, discard or outward step as staying
+ * refused, in any shape. Null = the agent judges it.
+ */
+export function refusalBoundary(tool: string, input: unknown, _text: string, pd: Record<string, unknown> | null = null): string | null {
+  if (str(pd?.circuit_breaker) || str(pd?.circuitBreaker)) return 'it removes files';
+  if (FILE_WRITERS.has(tool)) {
+    const file = isObj(input) ? str(input.file_path) || str(input.notebook_path) : '';
+    if (file.startsWith('/') && SYSTEM_PATH_RE.test(file)) return 'it writes into a system folder';
   }
-  if (/[()]/.test(outer)) return false;
-  for (const code of [outer, ...parts]) {
-    for (const raw of code.split(/;|&&|\|\||\||&|\n/)) {
-      const seg = raw.trim();
-      if (!seg || /^\w+=\S*$/.test(seg)) continue;
-      const word = seg.replace(/^(?:\w+=\S*\s+)+/, '').split(/\s/, 1)[0];
-      if (!SAFETY_READONLY.has(word)) return false;
-      if (word === 'mapfile' && !/^mapfile\s+-t\s+\w+\s*(?:<|$)/.test(seg)) return false;
-      if (/\s(-o\b|--output|-C\b|-c\b|--pre|--compress)/.test(seg)) return false;
-    }
-  }
-  return true;
-}
-function safetyRewritable(tool: string, text: string, pd: Record<string, unknown> | null): boolean {
-  return tool === 'Bash' && !str(pd?.circuit_breaker) && !str(pd?.circuitBreaker) && SAFETY_SYNTAX_RE.test(text)
-    && !SAFETY_WRITE_RE.test(text) && onlyReadOnlyCommands(text);
+  return null;
 }
 
-/** The turn a live agent reads when a built-in safety check stopped its call: no owner involved. */
-export function safetyRewriteText(tool: string, input: string): string {
-  const name = /^[A-Za-z0-9_.:/-]{1,120}$/.test(tool) ? tool : 'tool';
-  return [
-    `[dreamcontext server] Not run: Claude Code's own safety check stopped your ${name} call. Nothing ran, and nobody needs to allow it: rewrite the same work safely and run that.`,
-    'Write anything with command substitution `$(...)`, `mapfile`, array expansion or a heredoc into a script FILE (the Write tool), then run that file; keep a removal on a literal or guarded path (`"${ROOT:?}/x"`).',
-    'Do not hide a removal in a script or another tool to get past the check.',
-    `The call was: ${input.slice(0, 600)}`,
-  ].join('\n');
+/** The turn a live agent reads when calls it made were refused (a safety check, a rule, auto
+ *  mode's review ...): nobody allows them and no card goes to the owner. */
+export function refusedCallsText(calls: ReadonlyArray<Pick<RefusedCall, 'tool' | 'text' | 'boundary'>>): string {
+  const name = (t: string) => (/^[A-Za-z0-9_.:/-]{1,120}$/.test(t) ? t : 'tool');
+  const hard = calls.filter((c) => c.boundary);
+  const soft = calls.filter((c) => !c.boundary);
+  const lines = [
+    `[dreamcontext server] Not run: ${calls.length === 1 ? `your ${name(calls[0].tool)} call was` : `${calls.length} of your calls were`} refused (a safety check, a settings rule or auto mode's review). Nobody will allow ${calls.length === 1 ? 'it' : 'them'} and the owner gets no card: carry on yourself.`,
+  ];
+  if (soft.length) {
+    lines.push(
+      `First judge ${soft.length > 1 ? 'each' : 'it'} yourself: a call that, in ANY shape (one plain command included), removes or discards anything, sends anything off this Mac (a push, publish, deploy, apply, upload, an email, a sync to a remote), writes into a system folder or runs as the administrator, is NOT rewritten: it stays refused, and you say so in your reply, in one line, with what it was for: whoever leads you (your Super Agent when one started you, else the owner reading this chat) decides what happens next. Never ask anyone to allow it.`,
+      'Work you already did another way in this turn needs nothing more: never run a step twice.',
+      `Otherwise rewrite ${soft.length > 1 ? 'these calls' : 'this call'} in a safer shape and run that, or do the same work another way:`,
+      '- one plain command per call, with absolute paths instead of `cd X && ...`;',
+      '- anything with `$(...)`, `mapfile`, array expansion or a heredoc goes into a script FILE (the Write tool), then run that file;',
+      '- a file is written with the Write or Edit tool, not a shell redirect.',
+      'Never move a removal, a push, publish, deploy or upload, a secret, a file a safety check protects (settings, hooks, shell rc files), or what a settings rule refused into a script or another tool to get past the check: when that is the only way, leave it and say so in your reply.',
+      ...soft.map((c) => `The call was: ${c.text.slice(0, 600)}`),
+    );
+  }
+  if (hard.length) {
+    lines.push(
+      `${hard.length > 1 ? 'These calls stay' : 'This call stays'} refused, by design: do not get around ${hard.length === 1 ? 'it' : 'them'} (no script, no other tool, no other path). Finish what you can without ${hard.length === 1 ? 'it' : 'them'}, then say in your reply, in one line each, what was stopped and what it was for: whoever leads you (your Super Agent when one started you, else the owner reading this chat) decides what happens next. Never ask anyone to allow it.`,
+      ...hard.map((c) => `Stopped because ${c.boundary}: ${c.text.slice(0, 600)}`),
+    );
+  }
+  return lines.join('\n');
 }
 
-/** Tell the live agent to rewrite a call a safety check stopped (after the frame that stopped it). */
-function tellSafetyRewrite(sessionId: string, tool: string, input: string, onUnsent: () => void): void {
+/** Tell the live agent about its refused calls (after the frame that ended its turn); `onSent`
+ *  once it went in. Not heard (a draining or handed-off chat): nothing now, and the same call
+ *  refused in a later turn is told then; the refusals are already in its own transcript. */
+function tellRefusedCalls(sessionId: string, calls: readonly RefusedCall[], onSent: () => void): void {
   const t = setTimeout(() => {
     let sent = false;
-    try { sent = crewHandles.get(sessionId)?.sendServerTurn(safetyRewriteText(tool, input)) === true; } catch { sent = false; }
-    // Not heard (a draining or handed-off chat): the owner's card, as before.
-    if (!sent) onUnsent();
+    try { sent = crewHandles.get(sessionId)?.sendServerTurn(refusedCallsText(calls)) === true; } catch { sent = false; }
+    if (sent) onSent();
   }, 0);
   t.unref?.();
 }
@@ -1496,11 +1494,10 @@ function madeGoodByWrite(t: TurnRefusals, input: unknown, after: number): boolea
  * A refused heredoc-only write whose files and folders all sit in the project's own
  * `_dream_context/tmp/`: told to the live session as a server turn (after the frame that ended its
  * turn), once per call. False when it is not that shape, was redirected before, or no live process
- * can hear it: then it is his card as before. The caller never asks after a turn he stopped or a
- * limit ended: a server turn then would start the session against his Stop.
+ * can hear it: then the general refused-call turn tells it. The caller never asks after a turn he
+ * stopped or a limit ended: a server turn then would start the session against his Stop.
  */
-function redirectHeredocWrite(e: ChatEntry, input: unknown, wait: OwnerWait): boolean {
-  const wid = wait.id;
+function redirectHeredocWrite(e: ChatEntry, input: unknown, wid: string): boolean {
   const w = heredocOnlyOf(input);
   if (!w || !w.targets.every(inProjectTmp) || !w.dirs.every(inProjectTmp)) return false;
   const targets = w.targets;
@@ -1510,17 +1507,15 @@ function redirectHeredocWrite(e: ChatEntry, input: unknown, wait: OwnerWait): bo
   e.heredocRedirected = [...(e.heredocRedirected ?? []), wid].slice(-MAX_ANSWERED);
   const text = heredocWriteTurnText(targets);
   const timer = setTimeout(() => {
-    let sent = false;
-    try { sent = h.sendServerTurn(text); } catch { sent = false; }
-    // The process could not hear it (ending, handed off): his card after all, never nothing.
-    if (!sent && e.status !== 'gone' && !(e.ownerWaits ?? []).some((w) => waitKey(w) === waitKey(wait))) setOwnerWaits(e, [...(e.ownerWaits ?? []), wait]);
+    // Not heard (ending, handed off): nothing more, the refusal is in its own transcript.
+    try { h.sendServerTurn(text); } catch { /* a closed chat hears nothing */ }
   }, 0);
   timer.unref?.();
   return true;
 }
 
-/** The turn's `result`: every refusal the owner must settle, and not run later in the turn,
- *  becomes an owner wait (deduped by call, newest kept up to MAX_OWNER_WAITS). */
+/** The turn's `result`: every refusal the turn ended on goes back to the agent itself as ONE
+ *  server turn (owner 2026-11-28, guvenlik-karti-yok); none ever becomes an owner wait. */
 function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string, unknown>, stopped = false): void {
   try {
     const backstop = new Map<string, { tool: string; input: unknown }>();
@@ -1532,7 +1527,7 @@ function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string
     const ids = [...new Set([...t.rejected.keys(), ...t.denied.keys()])];
     const seqOf = (id: string) => Math.min(t.rejected.get(id)?.seq ?? Infinity, t.denied.get(id)?.seq ?? Infinity);
     ids.sort((a, b) => seqOf(a) - seqOf(b));
-    const fresh: OwnerWait[] = [];
+    const fresh: RefusedCall[] = [];
     for (const id of ids) {
       const rej = t.rejected.get(id);
       const ev = t.denied.get(id)?.frame ?? null;
@@ -1554,43 +1549,33 @@ function settleTurnRefusals(e: ChatEntry, t: TurnRefusals, result: Record<string
       // A heredoc file write the turn then made with a file tool: nothing is left for him, and an
       // Allow would only write the old text over the new.
       if (tool === 'Bash' && madeGoodByWrite(t, input, seqOf(id))) continue;
-      if (fresh.some((w) => w.id === wid)) continue;
+      if (fresh.some((w) => w.wid === wid)) continue;
       const pd = isObj(rej?.meta.permission_decision) ? rej!.meta.permission_decision as Record<string, unknown> : null;
-      const category = str(pd?.classifier_category) || str(ev?.classifier_category);
-      const reason = str(ev?.message) || rej?.text || '';
-      // A built-in safety check no Allow can lift: the owner's only answer would be "rewrite it",
-      // so there is no card (owner 2026-11-25). The live agent is told to rewrite it and goes on.
-      // The same call stopped again, or no live process to tell: the wait stays, as before.
-      // Only a Bash call stopped for its shell syntax; every edit, removal, protected path or
-      // circuit-breaker stop keeps the owner's card, as does a turn he stopped.
       // The raw command (a JSON text would hide a second line's first word behind `\n`).
-      const wait = refusalWait(tool, canon, PERMISSION_FULL_CAP, { source, ...(category ? { category } : {}), ...(reason ? { reason } : {}) });
       const text = typeof input === 'string' ? input : isObj(input) && typeof input.command === 'string' ? input.command : JSON.stringify(input ?? '');
-      if (source === 'safety' && !stopped && safetyRewritable(tool, text, pd) && !(e.safetyRewritten ?? []).includes(wid) && crewHandles.has(e.sessionId)) {
-        e.safetyRewritten = [...(e.safetyRewritten ?? []), wid].slice(-MAX_ANSWERED);
-        tellSafetyRewrite(e.sessionId, tool, text, () => {
-          if (entries.get(e.sessionId) !== e) return;
-          // The same bookkeeping as a wait born at the result.
-          const k = new Set([waitKey(wait)]);
-          if (e.ownerAnswered) e.ownerAnswered = e.ownerAnswered.filter((x) => !k.has(x));
-          forgetAllowed(e, k);
-          setOwnerWaits(e, [...(e.ownerWaits ?? []).filter((x) => !k.has(waitKey(x))), wait]);
-        });
-        continue;
-      }
+      // Owner 2026-11-28 (guvenlik-karti-yok): a refused call is NEVER the owner's card, of any
+      // source or shape. A card he opens finds nothing to answer in the chat; the agent already
+      // holds the refusal and is the one who can act on it. A turn he stopped is left alone.
+      if (stopped) continue;
       // A heredoc write into the project's tmp that auto mode's review refused: the server sends
-      // the session to the Write tool at once, and he is never asked about a scratch file.
-      if (tool === 'Bash' && source === 'classifier' && !stopped && redirectHeredocWrite(e, input, wait)) continue;
-      fresh.push(wait);
+      // the session to the Write tool at once.
+      if (tool === 'Bash' && source === 'classifier' && redirectHeredocWrite(e, input, wid)) continue;
+      const boundary = refusalBoundary(tool, input, text, pd);
+      // Told even when a later call ran (review r1): that call may be the very workaround, and only
+      // the agent can judge whether what was refused must stay refused (no word list, owner
+      // 2026-11-28).
+      fresh.push({ wid, tool, text, boundary });
     }
     if (!fresh.length) return;
-    const ids2 = new Set(fresh.map(waitKey));
-    // Refused again: a new ask, even when he settled the same call before.
-    if (e.ownerAnswered) e.ownerAnswered = e.ownerAnswered.filter((k) => !ids2.has(k));
-    // ... and a new ask is no longer one he allowed (the re-offer gives it a new item).
-    forgetAllowed(e, ids2);
-    const keep = (e.ownerWaits ?? []).filter((w) => !ids2.has(waitKey(w)));
-    setOwnerWaits(e, [...keep, ...fresh]);
+    // Told once per call: the same call refused again is the agent's own choice to repeat, and
+    // its tool_result already says so (no loop of server turns).
+    const told = new Set([...(e.safetyRewritten ?? []), ...(e.heredocRedirected ?? [])]);
+    const tell = fresh.filter((f) => !told.has(f.wid));
+    if (!tell.length || !crewHandles.has(e.sessionId)) return;
+    tellRefusedCalls(e.sessionId, tell, () => {
+      if (entries.get(e.sessionId) !== e) return;
+      e.safetyRewritten = [...(e.safetyRewritten ?? []), ...tell.map((f) => f.wid)].slice(-MAX_ANSWERED);
+    });
   } finally {
     resetTurnRefusals(t);
   }

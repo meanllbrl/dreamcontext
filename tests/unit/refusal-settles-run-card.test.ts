@@ -87,28 +87,6 @@ describe('the run card settles when he answers the refusal of the same command',
     const cut = { ...refusalItem(), wait: { ...refusalItem().wait!, refusal: { ...refusalItem().wait!.refusal!, whole: false } } } as SuperQueueItem;
     expect(runCardsSettledByRefusal({ queue }, cut)).toEqual([]);
   });
-
-  it('Not needed on the refusal: the run card is done with its line, its wait answered; the other card stays', async () => {
-    registerChat({ sessionId: CHILD, conversationId: null, vault: 'acme', mode: 'super', crew: true, permissionMode: 'auto' }).userSent('go');
-    const r = await answerOwnerItem(root, { record: 'main', item: 'q-refusal', via: 'bar', answer: { kind: 'refusal', action: 'not_needed' } });
-    expect(r).toEqual({ ok: true, outcome: 'dismissed' });
-    expect(await itemOf('q-run')).toMatchObject({ state: 'done', delivery: 'not_needed' });
-    expect(ownerWaitAnswered(CHILD, 'run', 'verify')).toBe(true);
-    expect((await itemOf('q-other'))?.state).toBe('escalated');
-  });
-
-  it('Allow on the refusal: the run card is done with "allowed"; the other card stays', async () => {
-    registerChat({ sessionId: CHILD, conversationId: null, vault: 'acme', mode: 'super', crew: true, permissionMode: 'auto' }).userSent('go');
-    const q = (await readSuperState(root)).queue.find((x) => x.id === 'q-refusal')!;
-    const r = await answerOwnerItem(root, {
-      record: 'main', item: 'q-refusal', via: 'bar', shown: { tool: 'Bash', input: q.wait!.refusal!.input },
-      answer: { kind: 'refusal', action: 'allow', size: 'once' },
-    });
-    expect(r.ok, JSON.stringify(r)).toBe(true);
-    expect(await itemOf('q-run')).toMatchObject({ state: 'done', delivery: 'allowed' });
-    expect(ownerWaitAnswered(CHILD, 'run', 'verify')).toBe(true);
-    expect((await itemOf('q-other'))?.state).toBe('escalated');
-  });
 });
 
 describe('the other direction: his run of the card closes the refusal of the same command', () => {

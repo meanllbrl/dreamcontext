@@ -469,6 +469,15 @@ describe('uye-bildirim W4: own items, refusals, stalls and routine items survive
     expect(s.queue[1].wait).toEqual({ kind: 'stalled', id: 'st-req-1' });
   });
 
+  it('a refusal item an older build left open closes on read, with its member mirror (guvenlik-karti-yok)', () => {
+    const s = sanitizeSuperState(raw({ queue: [
+      item({ id: 'q1', kind: 'owner', state: 'pending', wait: { kind: 'refusal', id: 'rf-0123456789abcdef', key: 'Bash', refusal: fact } }),
+      item({ id: 'q2', kind: 'member', member: 'rota', of: 'owner', answers: 'q1', state: 'escalated', wait: { kind: 'refusal', id: 'rf-0123456789abcdef', refusal: fact } }),
+      item({ id: 'q3', kind: 'owner', state: 'pending', wait: { kind: 'run', id: 'gh-login' } }),
+    ] }));
+    expect(s.queue.map((q) => [q.id, q.state])).toEqual([['q1', 'done'], ['q2', 'done'], ['q3', 'pending']]);
+  });
+
   it('a refusal fact is capped: an over-long input is cut and never whole; an unknown source reads unknown; a bad sha drops', () => {
     const long = 'x'.repeat(16_010);
     const s = sanitizeSuperState(raw({ queue: [

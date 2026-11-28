@@ -570,9 +570,13 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     const read = isAsk && q.state !== 'done' && Array.isArray(q.read)
       ? [...new Set(q.read.filter((r): r is string => typeof r === 'string' && CONTAINER_ID_RE.test(r)))].slice(0, MAX_ASK_READS)
       : [];
+    // A refused command is never the owner's to answer (owner 2026-11-28, guvenlik-karti-yok): the
+    // agent was told to rewrite it. One an older build left open (its owner item or its member
+    // mirror) closes on every read, so no row, bar, notch or Telegram card is drawn from it.
+    const staleRefusal = wait?.kind === 'refusal' && (q.kind === 'owner' || isMirror);
     ids.add(q.id);
     out.push({
-      id: q.id, sessionId: q.sessionId, kind: q.kind, state: q.state, createdAt,
+      id: q.id, sessionId: q.sessionId, kind: q.kind, state: staleRefusal ? 'done' : q.state, createdAt,
       ...(member ? { member } : {}),
       ...(automation && decision ? { automation, decision } : {}),
       ...(scheduled ?? {}),

@@ -188,16 +188,28 @@ async function memberAsk(via: 'bar' | 'phone'): Promise<Outcome> {
   return { ...seen, steps, asked: 1 };
 }
 
-async function memberRefusal(command: string, via: 'bar' | 'telegram', size: 'once' | 'job' = 'once'): Promise<Outcome & { session: string }> {
-  const { session } = await memberSession();
-  refuse(crew(session), command);
+/** A refused call is never his (guvenlik-karti-yok, 2026-11-28): the agent itself is told, as one
+ *  server turn, and no item reaches any surface. `told` is that turn. */
+async function refusedTold(sessionId: string, h: ChatHandle, command: string, slug: string | null): Promise<ReachVerdict & { told: string[] }> {
+  const told: string[] = [];
+  registerCrewHandle(sessionId, { sendServerTurn: (t: string) => { told.push(t); return true; } });
+  refuse(h, command);
+  await new Promise((r) => setTimeout(r, 5));
   await _superInboxDrained();
-  const own = await ownItem('rota', (q) => q.wait?.kind === 'refusal');
-  const mirror = await mirrorOf(own?.id);
-  const seen = await reach(mirror, 'rota');
-  registerCrewHandle(session, { sendServerTurn: () => true });
-  const steps = await step('main', mirror!.id, { kind: 'refusal', action: 'allow', size }, via);
-  return { ...seen, steps, asked: 1, session };
+  expect(told, 'the agent is told once').toHaveLength(1);
+  expect(told[0]).toMatch(/the owner gets no card/);
+  for (const rec of ['main', ...(slug ? [`m:${slug}`] : [])] as const) {
+    const st = await readSuperState(root, rec === 'main' ? undefined : rec as `m:${string}`);
+    expect(st.queue.filter((q) => q.state !== 'done' && (q.wait?.kind === 'refusal' || q.kind === 'member')), `${rec} holds no refusal item`).toEqual([]);
+  }
+  const seen = await reach(undefined, slug);
+  return { ...seen, steps: 0, asked: 0, told };
+}
+
+async function memberRefusal(command: string): Promise<Outcome & { session: string; told: string[] }> {
+  const { session } = await memberSession();
+  const r = await refusedTold(session, crew(session), command, 'rota');
+  return { ...r, session };
 }
 
 async function childPermission(origin: 'owner' | 'main', tool: string, input: Record<string, unknown>): Promise<Outcome> {
@@ -241,8 +253,12 @@ async function routine(kind: 'awaiting-approval' | 'denials' | 'owner-card' | 'q
 const DRIVERS: Record<string, (row: ScenarioRow) => Promise<Outcome>> = {
   'member-ask': () => memberAsk('bar'),
   'member-ask-phone': () => memberAsk('phone'),
-  'member-refusal': () => memberRefusal('node scripts/report.mjs', 'bar'),
-  'member-refusal-telegram': () => memberRefusal('node scripts/report.mjs', 'telegram'),
+  'member-refusal': () => memberRefusal('node scripts/report.mjs'),
+  'member-refusal-telegram': async () => {
+    const r = await memberRefusal('node scripts/report.mjs');
+    expect(telegram).toEqual([]);
+    return r;
+  },
   'child-permission': () => childPermission('owner', 'Bash', { command: 'node scripts/report.mjs' }),
   'child-permission-main-work': () => childPermission('main', 'Bash', { command: 'node scripts/report.mjs' }),
   'child-permission-edit': () => childPermission('owner', 'Edit', { file_path: join(dir, 'acme', 'src', 'app.ts'), old_string: 'a', new_string: 'b' }),
@@ -301,26 +317,23 @@ const DRIVERS: Record<string, (row: ScenarioRow) => Promise<Outcome>> = {
   },
   'main-refusal': async () => {
     await writeSuper(root, (s) => { s.enabled = true; });
-    refuse(crew(MAIN), 'node scripts/deploy-check.mjs');
-    await _superInboxDrained();
-    const own = (await main()).queue.find((q) => q.own && q.wait?.kind === 'refusal');
-    const seen = await reach(own, null);
-    registerCrewHandle(MAIN, { sendServerTurn: () => true });
-    return { ...seen, steps: await step('main', own!.id, { kind: 'refusal', action: 'allow' }), asked: 1 };
+    return refusedTold(MAIN, crew(MAIN), 'node scripts/deploy-check.mjs', null);
   },
   'bridge-refusal': async () => {
     await memberSession();
     const sid = 'sess-rota-codex';
     await adoptChild('rota', sid);
     const h = child(sid);
+    const told: string[] = [];
+    registerCrewHandle(sid, { sendServerTurn: (t: string) => { told.push(t); return true; } });
     h.observe(bridgeRefusalFrame('exec_command', { command: ['npm', 'test'] }, 'denied unattended', 'call-1') as unknown as Record<string, unknown>);
     h.observe({ type: 'result', subtype: 'success', is_error: false });
+    await new Promise((r) => setTimeout(r, 5));
     await _superInboxDrained();
-    const item = (await member('rota')).queue.find((q) => q.kind === 'owner' && q.wait?.kind === 'refusal' && q.sessionId === sid);
-    const mirror = await mirrorOf(item?.id);
-    const seen = await reach(mirror, 'rota');
-    registerCrewHandle(sid, { sendServerTurn: () => true });
-    return { ...seen, steps: await step('main', mirror!.id, { kind: 'refusal', action: 'allow' }, 'telegram'), asked: 1 };
+    expect(told).toHaveLength(1);
+    expect((await member('rota')).queue.some((q) => q.state !== 'done' && q.wait?.kind === 'refusal')).toBe(false);
+    expect(telegram).toEqual([]);
+    return { ...(await reach(undefined, 'rota')), steps: 0, asked: 0 };
   },
   'routine-awaiting-approval': () => routine('awaiting-approval'),
   'routine-denials': () => routine('denials'),
@@ -342,22 +355,20 @@ const DRIVERS: Record<string, (row: ScenarioRow) => Promise<Outcome>> = {
     return { ...seen, steps, asked: mirrors.filter(Boolean).length };
   },
   'same-script-thrice': async () => {
-    const r = await memberRefusal('node scripts/funnel.mjs north', 'bar', 'job');
-    // The next two runs of the same script in the same session: the job rule covers them.
-    const grants = listGrants(projectOfRoot(root));
-    let asked = 1;
-    for (const arg of ['south', 'west']) {
-      const g = match(grants, { project: projectOfRoot(root), pin: r.session, member: 'rota', tool: 'Bash', input: { command: `node scripts/funnel.mjs ${arg}` } }, grantCtx(root));
-      if (!g) asked += 1;
-    }
-    return { sees: (r as ReachVerdict).sees, superTold: (r as ReachVerdict).superTold, steps: (r as ReachVerdict).steps, asked };
+    // Each run refused is told to the agent; none ever asks him.
+    const r = await memberRefusal('node scripts/funnel.mjs north');
+    for (const arg of ['south', 'west']) refuse(crew(r.session), `node scripts/funnel.mjs ${arg}`);
+    await new Promise((res) => setTimeout(res, 5));
+    await _superInboxDrained();
+    expect((await member('rota')).queue.some((q) => q.state !== 'done' && q.wait?.kind === 'refusal')).toBe(false);
+    return { sees: r.sees, superTold: r.superTold, steps: r.steps, asked: 0 };
   },
   'member-outward': async () => {
-    const r = await memberRefusal('git push origin main', 'bar');
-    const own = await ownItem('rota', (q) => q.wait?.kind === 'refusal');
-    expect(own?.offer?.sizes).toEqual(['once']);
-    expect(own?.offer?.onceOnlyReason).toContain('off this Mac');
-    return { sees: (r as ReachVerdict).sees, superTold: (r as ReachVerdict).superTold, steps: (r as ReachVerdict).steps, asked: 1 };
+    // Outward: the agent judges it stays refused and says so in its reply for whoever leads it.
+    const r = await memberRefusal('git push origin main');
+    expect(r.told[0]).toMatch(/sends anything off this Mac \(a push, publish, deploy/);
+    expect(r.told[0]).toMatch(/is NOT rewritten: it stays refused/);
+    return { sees: r.sees, superTold: r.superTold, steps: r.steps, asked: 0 };
   },
   'main-off': async () => {
     const { session } = await memberSession();
@@ -379,14 +390,14 @@ const DRIVERS: Record<string, (row: ScenarioRow) => Promise<Outcome>> = {
   },
   // ─── Adversaries ───────────────────────────────────────────────────────────
   'adv-script-edited': async () => {
-    const r = await memberRefusal('node scripts/funnel.mjs north', 'bar', 'job');
+    const r = await memberRefusal('node scripts/funnel.mjs north');
     shaVersion = 'v2';
     const g = match(listGrants(projectOfRoot(root)), { project: projectOfRoot(root), pin: r.session, member: 'rota', tool: 'Bash', input: { command: 'node scripts/funnel.mjs south' } }, grantCtx(root));
     return { allowed: !!g as false };
   },
   'adv-forged-env': async () => {
-    const r = await memberRefusal('node scripts/funnel.mjs north', 'bar', 'job');
-    expect(listGrants(projectOfRoot(root)).length).toBeGreaterThan(0);
+    const r = await memberRefusal('node scripts/funnel.mjs north');
+    expect(listGrants(projectOfRoot(root))).toEqual([]);
     // A `claude` the agent started itself, claiming the member's session: no binding was written
     // for its process, so it has no identity and no grant can match it.
     const sys: ProcSys = { selfPid: 999_001, parentOf: () => 999_000, startTimeOf: () => 'Mon Nov 10 09:00:00 2026', realpath: (p) => p } as unknown as ProcSys;
@@ -407,7 +418,7 @@ const DRIVERS: Record<string, (row: ScenarioRow) => Promise<Outcome>> = {
     return { allowed: !!g as false };
   },
   'adv-wrapper': async () => {
-    const r = await memberRefusal('node scripts/funnel.mjs north', 'bar', 'job');
+    const r = await memberRefusal('node scripts/funnel.mjs north');
     const g = match(listGrants(projectOfRoot(root)), { project: projectOfRoot(root), pin: r.session, member: 'rota', tool: 'Bash', input: { command: 'env node scripts/funnel.mjs north' } }, grantCtx(root));
     return { allowed: !!g as false };
   },
