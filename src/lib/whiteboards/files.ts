@@ -26,8 +26,11 @@ export { FILE_ID_RE, isValidFileId } from './validate.js';
 
 export const FILES_DIR = 'files';
 
+/** GitHub refuses any one file over 100 MiB on a push (GH001). Mirrored in the dashboard's
+ *  `boardSize.ts`; `whiteboard-size-notice.test.ts` holds the two together. */
+export const GITHUB_FILE_LIMIT_BYTES = 100 * 1024 * 1024;
 /** The largest picture a board takes: GitHub's own per-file limit, so a picture that saves here can always be sent. */
-export const WHITEBOARD_MAX_FILE_BYTES = 100 * 1024 * 1024;
+export const WHITEBOARD_MAX_FILE_BYTES = GITHUB_FILE_LIMIT_BYTES;
 
 
 export const IMAGE_TYPES = {

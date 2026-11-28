@@ -232,6 +232,14 @@
   gap: var(--space-3);
 }
 
+/* The board near GitHub's file limit (boardSize.ts): a caution, not an error. `--bad` is over
+   it and keeps the base banner's error ink. */
+.wbp-banner--warn {
+  border-bottom-color: var(--color-warning);
+  background: var(--color-warning-subtle);
+  color: var(--color-warning-ink);
+}
+
 .wbp-banner--quiet {
   border-bottom-color: var(--color-border);
   background: var(--color-bg-secondary);

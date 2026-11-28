@@ -152,6 +152,11 @@ export function whiteboardRev(root: string, slug: string): string {
   return rev;
 }
 
+/** The board file's size in bytes (what a git push carries; GitHub's file limit applies to it). */
+export function whiteboardBytes(root: string, slug: string): number {
+  return statSync(resolveWhiteboardPath(root, slug).file).size;
+}
+
 // ─── fractional indices ───────────────────────────────────────────────────
 
 /**

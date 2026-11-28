@@ -19,6 +19,7 @@ import {
   TRASH_DIR,
   trashWhiteboard,
   whiteboardSlugs,
+  whiteboardBytes,
   whiteboardRev,
   GUEST_SHARE_ID_RE,
 } from '../../lib/whiteboards/store.js';
@@ -189,7 +190,7 @@ export async function handleWhiteboardGet(
     const { slug, board, rev } = readWhiteboard(contextRoot, params.slug);
     const description = typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '';
     // Tombstones included: the client needs them so a stale local copy cannot resurrect a delete.
-    sendJson(res, 200, { slug, name: boardName(board, slug), description, elements: board.elements, rev });
+    sendJson(res, 200, { slug, name: boardName(board, slug), description, elements: board.elements, rev, bytes: whiteboardBytes(contextRoot, slug) });
   } catch (err) {
     sendWhiteboardError(res, err);
   }
@@ -241,7 +242,7 @@ export async function handleWhiteboardRev(
   contextRoot: string,
 ): Promise<void> {
   try {
-    sendJson(res, 200, { rev: whiteboardRev(contextRoot, params.slug), boards: whiteboardSlugs(contextRoot), commentsRev: commentsRev(contextRoot, params.slug) });
+    sendJson(res, 200, { rev: whiteboardRev(contextRoot, params.slug), bytes: whiteboardBytes(contextRoot, params.slug), boards: whiteboardSlugs(contextRoot), commentsRev: commentsRev(contextRoot, params.slug) });
   } catch (err) {
     sendWhiteboardError(res, err);
   }
