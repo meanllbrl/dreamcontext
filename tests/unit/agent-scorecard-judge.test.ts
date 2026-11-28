@@ -17,7 +17,7 @@ import { newThreadEntryId, threadSlugDir } from '../../src/lib/automations/threa
 import { THREAD_ENTRY_MARKER, type ThreadEntry } from '../../src/lib/automations/types.js';
 import { readScorecard, withScorecard } from '../../src/lib/agents/scorecard.js';
 import { addCriterion, rateRun, setVerdict } from '../../src/lib/agents/scorecard-ops.js';
-import { checkRun, draftLesson, lessonAddsNothing, readRunText, type JudgeFn } from '../../src/lib/agents/scorecard-judge.js';
+import { checkRun, draftLesson, lessonAdditions, lessonAddsNothing, readRunText, type JudgeFn } from '../../src/lib/agents/scorecard-judge.js';
 import { startScorecardCheck } from '../../src/lib/automations/runner.js';
 
 let projectRoot: string;
@@ -195,13 +195,38 @@ describe('draftLesson', () => {
     for (const [note, lesson, ok] of cases) expect([note, lessonAddsNothing(note, lesson)]).toEqual([note, ok]);
   });
 
+  it('the standard spelling or a case ending of a word he typed is his word, a new name is not', () => {
+    // The owner's real note (Tilki, 2026-11-28): every draft wrote "A/B" for his "ab testi" and failed.
+    const note = 'yeni creative üretmiyorsun kampanyalara düzenli bakıp aksiyon allmıyorsun ab testi açmıştık açıklamanda onun sonucuna dair bir durum yok';
+    expect(lessonAddsNothing(note, 'Yeni creative üret ve açtığın A/B testinin sonucunu açıklamaya yaz.')).toBe(true);
+    expect(lessonAddsNothing('meta kampanyası kötü', 'Kampanyayı Meta\'da düzenli izle.')).toBe(true);
+    expect(lessonAddsNothing('tiktok reklamı kötü', 'Reklamı TikTok’ta düzelt.')).toBe(true);
+    expect(lessonAdditions(note, 'Sonucu Ahmet ile A/B testinden paylaş.')).toEqual(['Ahmet']);
+  });
+
+  it('a retry is told which words were not his, and the fixed answer is stored', async () => {
+    const key = run('2026-11-19T09:00:00.000Z', 'Text.');
+    rateRun(projectRoot, 'herodot', { run: key, stars: 1, note: 'ab testinin sonucunu yazmadın', by: 'owner', home, now: NOW });
+    const prompts: string[] = [];
+    const judge: JudgeFn = async (p) => {
+      prompts.push(p);
+      const text = prompts.length === 1 ? '{"lesson":"Sonucu Ahmet ile paylaş."}' : '{"lesson":"A/B testinin sonucunu yaz."}';
+      return { outcome: 'answered', text, usd: 0, ms: 1 };
+    };
+    expect(await draftLesson(projectRoot, 'herodot', key, { ...opts(), judge })).toBe('lesson');
+    expect(prompts[0]).not.toMatch(/Your last answer used/);
+    expect(prompts[1]).toContain('Your last answer used "Ahmet"');
+    const card = readScorecard(projectRoot, 'herodot', home).card;
+    expect(card.lessons.map((l) => l.text)).toEqual(['A/B testinin sonucunu yaz.']);
+  });
+
   it('a lesson that adds a number is asked again and, when it keeps adding one, fails', async () => {
     const key = run('2026-11-19T09:00:00.000Z', 'Text.');
     rateRun(projectRoot, 'herodot', { run: key, stars: 2, note: 'Too much budget', by: 'owner', home, now: NOW });
     expect(await draftLesson(projectRoot, 'herodot', key, { ...opts(), judge: answered('{"lesson":"Spend at most 20 a day."}') })).toBe('failed');
     const card = readScorecard(projectRoot, 'herodot', home).card;
     expect(card.lessons).toHaveLength(0);
-    expect(card.ratings[key].draft).toMatchObject({ state: 'failed', attempts: 1 });
+    expect(card.ratings[key].draft).toMatchObject({ state: 'failed', attempts: 1, lastError: 'added words' });
     // A changed note starts again from attempt 0.
     rateRun(projectRoot, 'herodot', { run: key, stars: 2, note: 'Much too much budget', by: 'owner', home, now: NOW });
     expect(readScorecard(projectRoot, 'herodot', home).card.ratings[key].draft).toMatchObject({ attempts: 0 });

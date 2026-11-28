@@ -229,6 +229,10 @@ describe('Overview\'s scorecard parts (owner 26 Nov, direction A: Recent jobs, W
     const failed = render(withDraft('failed'), 'section');
     expect(failed).toContain('data-testid="sc-draft-failed"');
     expect(failed).toContain('Try again');
+    // The failed line says why, from the job's lastError.
+    const why = structuredClone(base);
+    why.runs[2] = { ...why.runs[2], rating: rating(2, { note: 'n', draft: { state: 'failed', lastError: 'added words' } }) as never };
+    expect(render(why, 'section')).toContain('The lesson could not be drafted: its wording kept adding words your note does not have');
     const d = structuredClone(base);
     const lesson = { id: 'L9', text: 'Split iOS and Android', run: 'philip::r2', noteFold: 'z', at: iso(0), status: 'active' as const };
     d.card.lessons.push(lesson);
