@@ -2,8 +2,7 @@
 /**
  * verify:super-question-line — the open question's line above the Super chat's composer (owner
  * 2026-11-17, option C). A real dashboard server (this worktree's dist/), a stand-in claude and a
- * scratch HOME: the super asks, a long reply pushes the card out of view, the line shows on the
- * composer's top edge, the chat never moves by itself, "Go to question" brings the card into view
+ * scratch HOME: the super asks, a long reply pushes the card out of view, the pill floats above the composer, the chat never moves by itself, "Go" brings the card into view
  * and the line leaves; again in light; a 390 px phone; once answered, no line.
  *
  * Run: npm run build && node scripts/verify/super-question-line.mjs. Output: tmp/super-question-line/.
@@ -307,7 +306,7 @@ async function inOthersPile(page, groupId, ids) {
 }
 
 // ─── the flow ───────────────────────────────────────────────────────────────────────────
-const line = (page) => centre(page).locator('[data-testid="super-question-line"]');
+const line = (page) => centre(page).locator('[data-testid="super-question-line"] .super-qline-pill');
 const cardShown = (page) => page.evaluate(() => {
   const sc = document.querySelector('[data-super-slot="centre"] .chat-scroll');
   const card = document.querySelector('[data-super-slot="centre"] [data-testid="super-question-card"]');
@@ -362,8 +361,12 @@ async function flow(pw, base) {
     ok(`${scheme}: card scrolled out of view`, ((await cardShown(page)) ?? 999) < 40, String(await cardShown(page)));
     ok(`${scheme}: the line shows above the composer`, await until(page, async () => (await line(page).count()) === 1, 5000));
     const lb = await line(page).boundingBox(); const cb = await centre(page).locator('.chat-cmp').first().boundingBox();
-    ok(`${scheme}: line sits on the composer's top edge`, !!lb && !!cb && Math.abs(lb.y + lb.height - cb.y) <= 2, `${JSON.stringify(lb)} ${JSON.stringify(cb)}`);
+    ok(`${scheme}: pill floats just above the composer, centred in its column`, !!lb && !!cb && cb.y - (lb.y + lb.height) >= 44 && cb.y - (lb.y + lb.height) <= 70 && Math.abs((lb.x + lb.width / 2) - (cb.x + cb.width / 2)) <= 2 && lb.width <= 441, `${JSON.stringify(lb)} ${JSON.stringify(cb)}`);
     ok(`${scheme}: line carries the title`, (await line(page).innerText()).includes('Cancel flow'), await line(page).innerText());
+    {
+      const last = await page.evaluate(() => { const sc = document.querySelector('[data-super-slot="centre"] .chat-scroll'); const ps = [...(sc?.querySelectorAll('p') ?? [])]; const r = ps[ps.length - 1]?.getBoundingClientRect(); const atEnd = !!sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 4; return { bottom: r?.bottom ?? 0, atEnd }; });
+      if (last.atEnd) ok(`${scheme}: at the end, the last text line ends above the pill`, !!lb && last.bottom <= lb.y + 1, `${last.bottom} vs ${lb?.y}`);
+    }
     const before = await scrollTopOf(page);
     await page.waitForTimeout(1500);
     ok(`${scheme}: the chat did not move by itself`, (await scrollTopOf(page)) === before);
@@ -379,7 +382,7 @@ async function flow(pw, base) {
   await page.waitForTimeout(1500);
   await page.locator('[data-testid="super-dock-pill"]').filter({ visible: true }).first().click({ timeout: 3000 }).catch(() => {});
   await page.waitForTimeout(1200);
-  const pline = () => page.locator('[data-testid="super-question-line"]').filter({ visible: true });
+  const pline = () => page.locator('[data-testid="super-question-line"] .super-qline-pill').filter({ visible: true });
   await page.mouse.move(195, 400);
   for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, 600); await page.waitForTimeout(60); }
   await page.waitForTimeout(800);

@@ -3561,6 +3561,11 @@ export function ChatPane({
           onClick={goToLatest}
           onGone={refocusComposer}
         />
+        {/* The open question whose card is out of view: a floating pill over the transcript's
+            bottom, above the jump button, its press goes to the card (SuperQuestionLine.tsx).
+            Inside the transcript so it moves with the jump button and never pushes the composer
+            or its queued tray. It never scrolls by itself. */}
+        {superView && <SuperQuestionLine sessionId={session.claudeId} scrollRef={scrollRef} {...(threadHidesCard ? { hidden: threadHidesCard } : {})} />}
       </div>
       </SelectionScope>
       </BrowserHostProvider>
@@ -3634,9 +3639,6 @@ export function ChatPane({
         {/* A remote screen keeps its composer on a tab the Mac's window holds (hands-free
             sekmeler W2, D3): the first send takes the chat (Composer), the banner says so. */}
         {session.takenOver && <TakenOverBanner onPhone writeTakes onTakeBack={() => void session.takeBack()} />}
-        {/* The open question whose card is out of view: one line on the composer's top edge,
-            its press goes to the card (SuperQuestionLine.tsx). It never scrolls by itself. */}
-        {superView && <SuperQuestionLine sessionId={session.claudeId} scrollRef={scrollRef} {...(threadHidesCard ? { hidden: threadHidesCard } : {})} />}
         <Composer
           session={session}
           folded={isPhone && composerFolded}

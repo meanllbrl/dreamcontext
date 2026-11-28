@@ -9,7 +9,7 @@ import './SuperQuestionLine.css';
 /**
  * The open question's line above the Super chat's composer (owner 2026-11-17, option C): while a
  * question card waits in the transcript but is not on screen, one thin line names it and
- * "Soruya git" takes the chat to the card, through the same door the agenda's Waiting row uses
+ * "Git" takes the chat to the card, through the same door the agenda's Waiting row uses
  * (`showQuestionCard`). It has no options of its own: the question is asked only on its card
  * (owner 2026-10-22). It never moves the chat by itself (owner 2026-11-13, 2026-11-15): only his
  * press does. It leaves once the card is in view, or the question closes.
@@ -35,12 +35,14 @@ export function SuperQuestionLine({ sessionId, scrollRef, hidden }: {
   const more = away.length - 1;
   return (
     <div className="super-qline" data-testid="super-question-line" data-item={item.id}>
-      <span className="super-qline-mark" aria-hidden>?</span>
-      <span className="super-qline-text" title={text}>{text}</span>
-      {more > 0 && <span className="super-qline-more" data-testid="super-question-line-more">+{more}</span>}
-      <button type="button" className="super-qline-go" data-testid="super-question-line-go" onClick={go}>
-        <span aria-hidden>↑ </span>{t('super.questionLine.go')}
-      </button>
+      <div className="super-qline-pill">
+        <span className="super-qline-mark" aria-hidden>?</span>
+        <span className="super-qline-text" title={text}>{text}</span>
+        {more > 0 && <span className="super-qline-more" data-testid="super-question-line-more">+{more}</span>}
+        <button type="button" className="super-qline-go" data-testid="super-question-line-go" onClick={go}>
+          <span aria-hidden>↑ </span>{t('super.questionLine.go')}
+        </button>
+      </div>
     </div>
   );
 }
