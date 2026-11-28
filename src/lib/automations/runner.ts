@@ -1560,17 +1560,20 @@ function attachOutputCollectors(child: ChildProcess) {
  * shutdown, foreground Ctrl-C, operator `kill`) is an immediate group SIGKILL,
  * implemented at its own call site, not here.
  */
-function waitForExit(
+export function waitForExit(
   child: ChildProcess,
   timeoutMs: number,
   killFn: KillImpl,
   log: (line: string) => void,
-): Promise<{ timedOut: boolean; code: number | null; awakeMs: number }> {
+  clock: { tickMs?: number; now?: () => number } = {},
+): Promise<{ timedOut: boolean; code: number | null; awakeMs: number; sleptMs: number }> {
   return new Promise((resolveWait) => {
     let settled = false;
     let timedOut = false;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
     const pid = child.pid as number;
+    // The sleep the timer did not count: the run's duration and its retry budget leave it out too.
+    let sleptMs = 0;
 
     // Awake time only: a Mac asleep mid-run must not spend the run's budget
     // (2026-11-28: killed 11 s after waking from a 170-minute hibernate).
@@ -1589,14 +1592,21 @@ function waitForExit(
           /* ESRCH — already gone */
         }
       }, KILL_GRACE_MS);
-    }, timeoutMs);
+    }, timeoutMs, {
+      ...(clock.tickMs ? { tickMs: clock.tickMs } : {}),
+      ...(clock.now ? { now: clock.now } : {}),
+      onSleep: (ms) => {
+        sleptMs += ms;
+        log(`the machine was asleep for ${Math.round(ms / 1000)} s during this run; the timeout does not count it`);
+      },
+    });
 
     const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
       awakeTimeout.cancel();
       if (killTimer) clearTimeout(killTimer);
-      resolveWait({ timedOut, code, awakeMs: awakeTimeout.elapsed() });
+      resolveWait({ timedOut, code, awakeMs: awakeTimeout.elapsed(), sleptMs });
     };
 
     child.on('close', (code) => finish(code));
@@ -1811,6 +1821,8 @@ export interface ClaudeExecution {
   finishedAt: Date;
   /** Awake time the child ran (a Mac sleep excluded); absent from a fake execution. */
   awakeMs?: number;
+  /** Time the machine slept while the child ran: not counted against its timeout. */
+  sleptMs?: number;
   /** Parsed only when the child both spawned and exited on its own — a
    *  force-killed child has no coherent document to parse. */
   result: ClaudeResult | null;
@@ -1899,7 +1911,7 @@ export async function executeClaudeDetached(args: string[], opts: ClaudeExecOpti
     child.stdin.on('error', () => { /* the exit code says what happened */ });
     child.stdin.end(opts.stdin);
   }
-  const { timedOut, code, awakeMs } = await waitForExit(child, opts.timeoutMs, killFn, logFn);
+  const { timedOut, code, awakeMs, sleptMs } = await waitForExit(child, opts.timeoutMs, killFn, logFn);
   const finishedAt = nowFn();
   const stdout = collectors.getStdout();
 
@@ -1912,6 +1924,7 @@ export async function executeClaudeDetached(args: string[], opts: ClaudeExecOpti
     startedAt,
     finishedAt,
     awakeMs,
+    sleptMs,
     result: timedOut ? null : parseClaudeJson(stdout),
   };
 }
@@ -3250,6 +3263,8 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     // switch must not use up the budget the next account gets.
     const spentOf = (e: ClaudeExecution): number => e.awakeMs ?? (e.finishedAt.getTime() - e.startedAt.getTime());
     let spentMs = spentOf(execution);
+    // The machine's sleep across every attempt: the duration counts only the time the run could work.
+    let sleptMs = execution.sleptMs ?? 0;
 
     // The same move for a Codex run: its refusal goes in Codex's own store, a pinned run ends on
     // its account. Every Codex account shares `~/.codex`, so a thread resumes on any of them.
@@ -3273,6 +3288,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       const thread = runTool === 'codex' && (execution.result.numTurns ?? 0) > 1 ? execution.result.sessionId : null;
       execution = await runOn(account, thread ? codexArgs(codexAccount, thread, CONTINUE_AFTER_SWITCH_PROMPT) : codexArgs(codexAccount, null, sanitizeAutomationPrompt(prompt)), budgetMs);
       spentMs += spentOf(execution);
+      sleptMs += execution.sleptMs ?? 0;
     }
 
     // THE ACCOUNT SWITCH. A run the API refused on its limit is moved to the next account with
@@ -3328,6 +3344,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         : claudeArgs;
       execution = await runOn(next, args, budgetMs);
       spentMs += spentOf(execution);
+      sleptMs += execution.sleptMs ?? 0;
     }
     const { finishedAt } = execution;
 
@@ -3352,7 +3369,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       });
     }
 
-    const measuredMs = finishedAt.getTime() - startedAt.getTime();
+    const measuredMs = Math.max(0, finishedAt.getTime() - startedAt.getTime() - sleptMs);
 
     let status: RunStatus;
     let error: string | null = null;
@@ -3585,7 +3602,8 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
             logFn(`automation "${slug}": output write failed: ${(err as Error).message}`);
           }
         }
-        if (typeof claudeResult.durationMs === 'number') durationMs = claudeResult.durationMs;
+        // Claude's own wall time (the last attempt's) includes that attempt's sleep, not the run's work.
+        if (typeof claudeResult.durationMs === 'number') durationMs = Math.max(0, claudeResult.durationMs - (execution.sleptMs ?? 0));
       }
     }
 

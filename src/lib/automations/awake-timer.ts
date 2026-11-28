@@ -23,6 +23,8 @@ export interface AwakeClockOptions {
   /** The caller's read interval; a gap over 4x this is a sleep. */
   tickMs?: number;
   now?: () => number;
+  /** Told each wall-clock gap the timer did not count (a sleep), in ms. */
+  onSleep?: (sleptMs: number) => void;
 }
 
 export interface AwakeStopwatch {
@@ -41,7 +43,9 @@ export function awakeStopwatch(opts: AwakeClockOptions = {}): AwakeStopwatch {
     const t = now();
     const gap = t - last;
     last = t;
-    const add = gap <= 0 ? 0 : gap > tickMs * SLEEP_GAP_TICKS ? tickMs : gap;
+    const slept = gap > tickMs * SLEEP_GAP_TICKS;
+    const add = gap <= 0 ? 0 : slept ? tickMs : gap;
+    if (slept) opts.onSleep?.(gap - tickMs);
     total += add;
     return add;
   };
@@ -57,7 +61,7 @@ export interface AwakeTimeout {
 /** Call `fn` once `ms` of awake time has passed. */
 export function setAwakeTimeout(fn: () => void, ms: number, opts: AwakeClockOptions = {}): AwakeTimeout {
   const tickMs = Math.max(1, opts.tickMs ?? AWAKE_TICK_MS);
-  const watch = awakeStopwatch({ tickMs, now: opts.now });
+  const watch = awakeStopwatch({ tickMs, now: opts.now, onSleep: opts.onSleep });
   let awake = 0;
   let handle: ReturnType<typeof setTimeout> | null = null;
   let done = false;
