@@ -68,6 +68,7 @@
 .super-qline-go:hover { background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
 .super-qline-go:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 
-/* While the pill floats over the transcript's bottom, the scroller keeps room under its last row
-   (52px lift + ~30px pill + a gap), so the newest reply's last lines stay readable at the end. */
-.chat-scroll:has(~ .super-qline) { padding-bottom: 92px; }
+/* The Super transcript always keeps room under its last row for the pill (52px lift + ~30px pill +
+   a gap), pill or no pill: a size that came and went with the pill would move the chat and flip
+   the jump button by itself. */
+.chat-transcript--super > .chat-scroll { padding-bottom: 92px; }
