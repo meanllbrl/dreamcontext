@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HOOK_SPECS } from '../../src/cli/commands/install-skill.js';
-import { directHeavy, heavyRefusalLead, heavySuggestion } from '../../src/lib/run-budget.js';
+import { chatBrowserRefusal, directHeavy, heavyRefusalLead, heavySuggestion } from '../../src/lib/run-budget.js';
 
 describe('the heavy-step gate', () => {
   it('is installed on Bash', () => {
@@ -119,6 +119,21 @@ describe('the heavy-step gate', () => {
     });
     it('names the part of the reported kind', () => {
       expect(lead('npx tsc --noEmit && npm run build')).toContain('`npm run build` (build)');
+    });
+  });
+
+  describe('a browser script refused in a chat (uye-kendi-tarayicisi)', () => {
+    const cmd = '(node baslat.js > /tmp/migros.log 2>&1 &) ; node giris.js durum';
+    const reason = chatBrowserRefusal(cmd, heavySuggestion(cmd));
+    it('says nothing ran and sends the agent to its own playwright tools before the lock', () => {
+      expect(reason).toMatch(/^NOT RUN/);
+      expect(reason).toContain('use your own `playwright` browser tools');
+      expect(reason).toContain('do NOT run it, not through `builder heavy` either');
+      expect(reason.indexOf('`playwright` browser tools')).toBeLessThan(reason.indexOf('dreamcontext builder heavy --'));
+    });
+    it('names the lock only for a test or verify script, or a project tool named for that job', () => {
+      expect(reason).toContain('or a project tool your instructions name for exactly this job (its basket or payment step), runs through the lock: dreamcontext builder heavy --');
+      expect(reason).not.toContain('Run it as:');
     });
   });
 });

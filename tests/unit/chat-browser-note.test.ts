@@ -56,7 +56,8 @@ describe('browserNote', () => {
       // Parallel sub-agents would fight over one selected tab (owner 2026-11-28, multi-tab ask).
       expect(note).toContain('give browser work to one sub-agent at a time');
       // Owner 2026-11-28: "playwright özellikle istenmedikçe kendi browser'unu kullansın".
-      expect(note).toContain('unless the owner explicitly asks for that by name');
+      expect(note).toContain('unless the owner, or your own instructions, name that tool for that exact job');
+      expect(note).toContain("the project's own browser script or Chrome debugging port");
     }
     expect(browserNote('off', AYSE, ROOT)).not.toContain('use THESE tools');
   });

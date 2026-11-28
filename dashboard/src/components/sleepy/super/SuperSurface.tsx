@@ -64,6 +64,7 @@ import { planPage, type PagePanel } from './superPage';
 import { PagePanelView } from './PagePanelView';
 import { PanelBrowser } from './PanelBrowser';
 import { readPanelBrowser, subscribePanelBrowser } from './panelBrowserStore';
+import { useHasFrame } from '../chat/ChatSidePanel';
 import type { PanelBrowserAnswer } from './superApi';
 import { TodayTabActions, agendaDayName, todayTabLabel, type TodayCtl } from './TodayTabActions';
 import { readPanelWant, writePanelWant, type PanelWant } from './panelWidthStore';
@@ -158,6 +159,13 @@ export interface SuperSurfaceProps {
   loadAgendaDays?: () => Promise<string[]>;
   /** The panel browser's owner route (`POST /api/super/browser`): the main Super's desktop page only. Absent: no Browser tab. */
   onPanelBrowser?: (body: Record<string, unknown>) => Promise<PanelBrowserAnswer | null>;
+  /**
+   * A member's page (task uye-kendi-tarayicisi, owner 28 Nov: "team member aslında bir super agent
+   * olmalı"): the same Browser tab and globe show the member's OWN browser, its chat session's
+   * (frames under this session id), and `onPanelBrowser` is that chat's route
+   * (`POST /api/chat-panel/browser`). Absent: the main Super's panel Chrome.
+   */
+  panelBrowserChat?: string;
   /** The main Super's chat holds a socket here (the browser's picture comes over it). */
   superRunning?: boolean;
   /** His "Gerek yok" on an unanswered agenda line. Absent: read only. */
@@ -572,8 +580,19 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const [browserTab, setBrowserTab] = useState<{ open: boolean; selected: boolean; unseen: boolean; focus: number }>({ open: false, selected: false, unseen: false, focus: 0 });
   const [browserTitle, setBrowserTitle] = useState<string>(() => readPanelBrowser(vault ?? '')?.title ?? '');
   const browserSelected = browserOk && browserTab.open && browserTab.selected;
+  // A member's own browser (its chat session's frames): going live opens and shows the tab, as a
+  // normal chat's panel does (plan D4); closing takes it away.
+  const chatBrowserKey = browserOk ? props.panelBrowserChat ?? null : null;
+  const chatFrame = useHasFrame(chatBrowserKey ?? '');
+  const hadChatFrame = useRef(false);
   useEffect(() => {
-    if (!browserOk) return undefined;
+    if (!chatBrowserKey) { hadChatFrame.current = false; return; }
+    if (chatFrame.has && !hadChatFrame.current) setBrowserTab((b) => ({ ...b, open: true, selected: true, unseen: false }));
+    if (!chatFrame.has && hadChatFrame.current) setBrowserTab((b) => ({ ...b, open: false, selected: false, unseen: false }));
+    hadChatFrame.current = chatFrame.has;
+  }, [chatBrowserKey, chatFrame.has]);
+  useEffect(() => {
+    if (!browserOk || chatBrowserKey) return undefined;
     const key = vault ?? '';
     setBrowserTitle(readPanelBrowser(key)?.title ?? '');
     let lastAct = readPanelBrowser(key)?.superActing?.at ?? 0;
@@ -599,7 +618,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       if (acted) setBrowserTab((b) => (b.selected && b.open ? b : { ...b, open: true, selected: b.open && b.selected, unseen: true }));
       else if (moved) setBrowserTab((b) => (b.open && !b.selected ? { ...b, unseen: true } : b));
     });
-  }, [browserOk, vault]);
+  }, [browserOk, chatBrowserKey, vault]);
   const pickBrowser = useCallback(() => setBrowserTab((b) => ({ open: true, selected: true, unseen: false, focus: b.focus + 1 })), []);
   const leaveBrowser = useCallback(() => setBrowserTab((b) => (b.selected ? { ...b, selected: false } : b)), []);
   // Closing the tab closes the panel's Chrome too (owner 2026-11-27: a closed browser must not
@@ -612,10 +631,11 @@ export function SuperSurface(props: SuperSurfaceProps) {
   }, [ptabs, onPanelBrowser]);
   // ⌘W closes the shown browser tab; the last one closes the browser itself.
   const closeShownTab = useCallback(() => {
+    if (chatBrowserKey) { closeBrowser(); return; }
     const s = readPanelBrowser(vault ?? '');
     if (s?.state === 'live' && s.tab && (s.tabs?.length ?? 0) > 1) void onPanelBrowser?.({ op: 'tab', do: 'close', id: s.tab });
     else closeBrowser();
-  }, [vault, onPanelBrowser, closeBrowser]);
+  }, [vault, onPanelBrowser, closeBrowser, chatBrowserKey]);
   // A tab the Super opens (a new presentation, a job) is shown: the Browser tab steps back.
   const activeTabKey = ptabs.active?.key ?? null;
   const lastActiveTab = useRef(activeTabKey);
@@ -2110,12 +2130,12 @@ export function SuperSurface(props: SuperSurfaceProps) {
           open: browserTab.open,
           selected: browserTab.selected,
           unseen: browserTab.unseen,
-          name: browserTitle || t('super.browser.newTab'),
+          name: (chatBrowserKey ? chatFrame.title || chatFrame.url : browserTitle) || t('super.browser.newTab'),
           onPick: pickBrowser,
           onClose: closeBrowser,
           onLeave: leaveBrowser,
           menu: (() => {
-            const s = readPanelBrowser(vault ?? '');
+            const s = chatBrowserKey ? (chatFrame.has ? { state: 'live' as const, url: chatFrame.url } : null) : readPanelBrowser(vault ?? '');
             const url = s?.state === 'live' && s.url && /^https?:\/\//i.test(s.url) ? s.url : null;
             return [
               { key: 'chrome', label: t('super.browser.openInChrome'), disabled: !url, go: () => { if (url) void openExternalUrl(url); } },
@@ -2123,7 +2143,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
               { key: 'reload', label: t('super.browser.reload'), disabled: s?.state !== 'live', go: () => { void props.onPanelBrowser?.({ op: 'nav', to: 'reload' }); } },
             ];
           })(),
-          body: <PanelBrowser call={props.onPanelBrowser} superRunning={!!props.superRunning} remote={!!remote} focusKey={browserTab.focus} />,
+          body: <PanelBrowser call={props.onPanelBrowser} superRunning={!!props.superRunning} remote={!!remote} focusKey={browserTab.focus}
+            chat={chatBrowserKey ? { frameKey: chatBrowserKey, state: chatFrame.has ? { state: 'live', url: chatFrame.url, title: chatFrame.title } : null } : undefined} />,
         } : undefined}
         pageWidth={plan.width}
         onWant={(slot, w, commit) => {

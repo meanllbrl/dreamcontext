@@ -4697,9 +4697,11 @@ export function startChatSession(
   const browserMirror = browserOverride?.port && browserOverride.marker
     ? createBrowserMirror({ port: browserOverride.port, server: browserOverride.server, marker: browserOverride.marker, send: (frame) => sendMeta(frame) })
     : null;
-  // A normal chat's own panel drives this browser too (its Browser tab, plan D4); a Super's
-  // panel has its own Chrome. Unregistered at teardown.
-  const unregisterChatBrowser = browserMirror && !isSuper ? registerChatBrowser(chatRegistryId, browserMirror, () => turnsInFlight > 0) : () => { /* no chat panel browser */ };
+  // A normal chat's own panel drives this browser too (its Browser tab, plan D4), and so does a
+  // member's Super page (owner 28 Nov: a team member is a Super Agent, its globe shows ITS own
+  // browser). Only the main Super's panel has its own Chrome. Unregistered at teardown.
+  const panelDrivesChatBrowser = !isSuper || (!!agentChat && !panelAttach);
+  const unregisterChatBrowser = browserMirror && panelDrivesChatBrowser ? registerChatBrowser(chatRegistryId, browserMirror, () => turnsInFlight > 0) : () => { /* no chat panel browser */ };
   // The panel browser's state and frames reach the main Super's window socket only: never a
   // phone's socket, never the mirrors or Telegram (G7). One subscription for this process's life.
   const unsubscribePanel = mainSuperPanel
@@ -5189,7 +5191,7 @@ export function startChatSession(
       registry?.observe(obj);
       browserMirror?.observe(obj);
       // After this frame's own handling has closed the turn (turnsInFlight back to 0).
-      if (!isSuper && obj.type === 'result' && !obj.parent_tool_use_id) setImmediate(() => noteChatTurnEnd(chatRegistryId, browserMirror));
+      if (panelDrivesChatBrowser && obj.type === 'result' && !obj.parent_tool_use_id) setImmediate(() => noteChatTurnEnd(chatRegistryId, browserMirror));
       if (panelAttach) {
         const verb = superBrowserVerb(obj, panelAttach.server);
         if (verb) noteSuperBrowserCall(projectRoot, verb);

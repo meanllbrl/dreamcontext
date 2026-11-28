@@ -86,7 +86,8 @@ function useStage(key: string): ChatPanelStage | null {
   return s;
 }
 
-function useHasFrame(key: string): { has: boolean; url: string; title: string } {
+/** This chat session's live browser frame, if any (the Super page's member browser reads it too). */
+export function useHasFrame(key: string): { has: boolean; url: string; title: string } {
   const read = () => {
     const f = readBrowserLive(key)?.frame;
     return { has: !!f, url: f?.url ?? '', title: f?.title ?? '' };

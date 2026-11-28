@@ -215,6 +215,7 @@ import { StageCardsContext, type StageCardInfo, type StageCards } from './super/
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
 import { isVisibleRect, planFlights, relativeTo, type FlightInput, type FlightRole, type FlightStep, type Rect } from './super/handoverMotion';
 import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperLater, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, postPanelBrowser, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
+import { postChatBrowser } from './chat/chatPanelStore';
 import { fetchRemoteStage, postRemoteLayout, remoteLayoutPatch, remoteStageState } from './super/remoteStage';
 import { useRemoteStage } from './super/useRemoteStage';
 import { usePhoneChatNav } from './usePhoneChatNav';
@@ -4095,6 +4096,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     ?? (activeSuperId === MAIN_SUPER ? sessionList.find((m) => m.mode === 'super' && !m.agent && !chatAgentFor(m.claudeId)) : undefined);
   const superSid = superMeta?.id ?? null;
   const superChatSession = superSid ? sessions.current.get(superSid) as ChatSession | undefined : undefined;
+  // A member's stage drives its own chat browser from the panel's Browser tab (task uye-kendi-tarayicisi).
+  const memberPinId = memberOf(activeSuperId) ? superChatSession?.claudeId ?? null : null;
+  const memberBrowserCall = useMemo(
+    () => (memberPinId ? (b: Record<string, unknown>) => postChatBrowser(scopedApi, memberPinId, b) : null),
+    [scopedApi, memberPinId],
+  );
   // The record's children plus the ones this window just opened for a `delegate` (D16).
   const marked = childMarks(allSupersView, superDelegated, Date.now()).marked;
   // A member's stage with no record here yet (its birth refused: its approval card, off; or still on
@@ -7777,8 +7784,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             onPadRemove={isMacPhoneSurface() || !isDesktop() ? undefined : removeAgendaLine}
             loadAgendaDay={isMacPhoneSurface() ? undefined : loadAgendaDay}
             loadAgendaDays={isMacPhoneSurface() ? undefined : loadAgendaDays}
-            // The panel browser is the Mac's and main's (D12): never the phone, a browser dashboard or a member's stage.
-            onPanelBrowser={isMacPhoneSurface() || !isDesktop() || stageMember || activeSuperId !== MAIN_SUPER ? undefined : panelBrowserCall}
+            // The panel browser is the Mac's and main's (D12): never the phone or a browser dashboard.
+            // A member's stage shows the member's OWN browser in the same tab (owner 28 Nov: a team
+            // member is a Super Agent): its chat session's, through that chat's route.
+            onPanelBrowser={isMacPhoneSurface() || !isDesktop() ? undefined
+              : stageMember ? (memberBrowserCall ?? undefined)
+                : activeSuperId !== MAIN_SUPER ? undefined : panelBrowserCall}
+            panelBrowserChat={stageMember && memberBrowserCall && superChatSession ? superChatSession.id : undefined}
             superRunning={!!superChatSession}
             onDropOwed={isMacPhoneSurface() ? undefined : dropOwedLine}
             onOpenCard={isMacPhoneSurface() ? undefined : openCardOnStage}
