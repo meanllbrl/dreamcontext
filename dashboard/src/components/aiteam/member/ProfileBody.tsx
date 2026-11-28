@@ -106,7 +106,7 @@ export function ProfileBody({ agent, place, pending, messages, onSelect, onDelet
         <div className="mpg-grp">
           <Row k={t('aiteam.window.sectionName.instructions')} v={form ? (heads > 0 ? t('memberProfile.sectionsN').replace('{n}', String(heads)) : t('memberProfile.oneText')) : ''}
             onOpen={() => setSub('instructions')} id="instructions" />
-          <Row k={t('aiteam.window.sectionName.soul')} v={agent.soulExcerpt ? firstLine(agent.soulExcerpt) : t('memberProfile.none')} onOpen={() => setSub('soul')} id="soul" />
+          <Row k={t('memberProfile.personality')} v={agent.soulExcerpt ? firstLine(agent.soulExcerpt) : t('memberProfile.none')} onOpen={() => setSub('soul')} id="soul" />
           <Row k={t('memberProfile.autonomy')} v={t(agent.autonomy === 'free' ? 'aiteam.window.autonomy.free' : 'aiteam.window.autonomy.balanced')} onOpen={() => setSub('autonomy')} id="autonomy" />
           <Row k={t('memberProfile.learns')} v={detail.data ? t(detail.data.learning ? 'memberProfile.on' : 'memberProfile.off') : ''} onOpen={() => setSub('learning')} id="learning" />
         </div>
@@ -232,7 +232,7 @@ type Common = { slug: string; form: IdentityForm | null; readOnly: boolean; refe
 
 const SUB_TITLE: Record<ProfileSub, string> = {
   instructions: 'aiteam.window.sectionName.instructions',
-  soul: 'aiteam.window.sectionName.soul',
+  soul: 'memberProfile.personality',
   autonomy: 'memberProfile.autonomy',
   learning: 'memberProfile.learns',
   place: 'aiteam.window.sectionName.place',
@@ -296,7 +296,7 @@ function SubPage({ sub, agent, name, common, detail, messages, onBack, onSelect,
             : <p className="tw-empty">{common.form ? t('agents.profile.soulEmpty') : t('agents.page.loading')}</p>}
           editor={(v, set, locked, ctl) => (
             <MarkdownEditor value={String(v.soul ?? '')} onChange={(soul) => set({ soul })} disabled={locked} ctl={ctl} rows={10}
-              label={t('aiteam.window.sectionName.soul')} section="soul" />
+              label={t('memberProfile.personality')} section="soul" />
           )} />
       );
       break;

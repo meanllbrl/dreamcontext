@@ -43,7 +43,7 @@ export function memberNameParts(title: string | undefined | null, slug: string):
 export function nextRunWord(iso: string, locale: string, now: Date = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const time = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  const time = d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
   if (d.toDateString() === now.toDateString()) return time;
   if (d.getTime() - now.getTime() < 6 * 86_400_000) return `${d.toLocaleDateString(locale, { weekday: 'short' })} ${time}`;
   return d.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
@@ -77,22 +77,22 @@ export function MemberPanelHead({ info }: { info: MemberStageInfo; spawn?: { mod
         <div className="member-panel-who">
           <span className="member-panel-name" data-testid="member-panel-name" title={agent?.title || name}>{name}</span>
           {role && <span className="member-panel-role" data-testid="member-panel-role" title={role}>{role}</span>}
-          <span className="member-panel-chips" data-testid="member-panel-chips">
-            {working > 0 ? (
-              <span className="member-chip" data-testid="member-chip-working">
-                <span className="member-chip-spin" aria-hidden />
-                {t('superStage.member.panel.workingN').replace('{n}', String(working))}
-              </span>
-            ) : next ? (
-              <span className="member-chip" data-testid="member-chip-next">{t('superStage.member.panel.nextRun').replace('{time}', next)}</span>
-            ) : null}
-            {info.card?.('scorecard', 'headline')}
-            {global && <span className="member-chip" data-testid="member-chip-global"><TeamIcon name="globe" size={12} />{t('superStage.member.global')}</span>}
-          </span>
           {tool && <span className="member-panel-note" data-testid="super-member-claude-only">{t('superStage.member.claudeOnly').replace('{tool}', toolName)}</span>}
         </div>
         {info.card?.('settings', 'headline')}
       </div>
+      <span className="member-panel-chips" data-testid="member-panel-chips">
+        {working > 0 ? (
+          <span className="member-chip" data-testid="member-chip-working">
+            <span className="member-chip-spin" aria-hidden />
+            {t('superStage.member.panel.workingN').replace('{n}', String(working))}
+          </span>
+        ) : next ? (
+          <span className="member-chip" data-testid="member-chip-next" title={t('superStage.member.panel.nextRun').replace('{time}', next)}><TeamIcon name="clock" size={12} /><span className="member-chip-sr">{t('superStage.member.panel.nextRun').replace('{time}', '')}</span>{next}</span>
+        ) : null}
+        {info.card?.('scorecard', 'headline')}
+        {global && <span className="member-chip" data-testid="member-chip-global"><TeamIcon name="globe" size={12} />{t('superStage.member.global')}</span>}
+      </span>
       {summary && <p className="member-panel-summary" data-testid="member-panel-summary">{summary}</p>}
     </div>
   );

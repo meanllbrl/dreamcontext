@@ -6,7 +6,7 @@ import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { ctxOf, LessonActions, NoteUndo, Stars, useSend, WriteError, runDay } from '../../sleepy/super/ScorecardCard';
 import { memberNameParts } from '../../sleepy/super/MemberPanel';
 import { amendmentDiff, amendmentFieldKey } from '../teamModel';
-import { amendmentSource, filterLearned, LEARNED_FILTERS, liveLearned, useLearned, type LearnedFilter, type LearnedItem } from './learnedModel';
+import { amendmentSource, amendmentText, filterLearned, LEARNED_FILTERS, liveLearned, useLearned, type LearnedFilter, type LearnedItem } from './learnedModel';
 import './MemberLearned.css';
 
 /** Rows drawn before "Show K older". */
@@ -139,10 +139,12 @@ function AmendmentRow({ a, slug, name, head, phone }: { a: AgentAmendment; slug:
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const undone = !!a.revertedAt;
+  const { what, why } = amendmentText(a, amendmentDiff);
   return (
     <div className={`ml-row${undone ? ' is-undone' : ''}`} data-testid="ml-row" data-kind="amendment" data-id={a.id}>
       {head(amendmentSource(a, name, t), undone ? <span className="ml-tag" data-testid="ml-undone">{t('aiteam.amend.reverted')}</span> : undefined)}
-      <p className="ml-rule">{a.why}</p>
+      {what && <p className="ml-rule">{what}</p>}
+      {why && <p className="ml-why">{t('superStage.member.learned.why').replace('{why}', why)}</p>}
       {a.quote && <p className="ml-why">{t('superStage.member.learned.youSaid')} <q>{a.quote}</q></p>}
       {(open || (!undone && !a.created && !phone) || a.changes.length > 0) && (
         <div className="ml-acts">

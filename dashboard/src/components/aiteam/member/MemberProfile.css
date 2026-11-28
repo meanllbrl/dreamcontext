@@ -17,10 +17,10 @@
 .mpg-sec { display: flex; flex-direction: column; min-width: 0; }
 .mpg-sh { display: flex; align-items: baseline; justify-content: space-between; }
 .mpg-h { margin: 0 0 var(--space-2); font-size: 15px; font-weight: 600; color: var(--color-text); }
-.mpg-a { font: inherit; font-size: 13px; color: var(--color-accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.mpg-a { font: inherit; font-size: 13px; color: var(--color-accent-ink); background: none; border: 0; padding: 0; cursor: pointer; }
 .mpg-hint { margin: 6px 0 0; font-size: 12px; color: var(--color-text-tertiary); }
 .mpg-about { margin: 0; font-size: 14px; line-height: 1.55; color: var(--color-text-secondary); }
-.mpg-add { align-self: flex-start; font: inherit; font-size: 14px; color: var(--color-accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.mpg-add { align-self: flex-start; font: inherit; font-size: 14px; color: var(--color-accent-ink); background: none; border: 0; padding: 0; cursor: pointer; }
 .mpg .mpg-chip { align-self: flex-start; }
 .mpg-grp { display: flex; flex-direction: column; background: var(--color-bg-secondary); border: 1px solid var(--color-border); border-radius: 12px; overflow: hidden; }
 .mpg-li {
@@ -38,7 +38,7 @@
 /* A row's own page: "‹ Profile", the title, Edit. */
 .mp-sub { display: flex; flex-direction: column; min-width: 0; }
 .mp-subhead { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--space-2); margin: 0 -20px; padding: var(--space-3) 20px; border-bottom: 1px solid var(--color-border); }
-.mp-back { justify-self: start; font: inherit; font-size: 14px; color: var(--color-accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.mp-back { justify-self: start; font: inherit; font-size: 14px; color: var(--color-accent-ink); background: none; border: 0; padding: 0; cursor: pointer; }
 .mp-subtitle { margin: 0; font-size: 15px; font-weight: 600; color: var(--color-text); }
 .mp-editbtn { justify-self: end; font: inherit; font-size: 13px; color: var(--color-text); background: none; border: 1px solid var(--color-border-hover); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
 .mp-editbtn:disabled { opacity: .5; cursor: default; }
@@ -85,3 +85,10 @@
 .mpe-btn { font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; border-radius: 8px; padding: 6px 14px; color: var(--color-text-secondary); background: none; border: 1px solid var(--color-border-hover); cursor: pointer; }
 .mpe-btn--pri { font-weight: 600; color: var(--color-accent-text); background: var(--color-accent-strong); border-color: transparent; }
 .mpe-btn:disabled { opacity: .5; cursor: default; }
+
+/* In the member panel its body lines up with Overview and Learned (the panel already insets 12 px). */
+.member-tabpanel .mp-profile { padding-left: var(--space-2); padding-right: var(--space-2); }
+.member-tabpanel .mp-subhead { margin: 0 calc(-1 * var(--space-2)); padding-left: var(--space-2); padding-right: var(--space-2); }
+/* The panel is narrow: a table wraps its cells to the box (the mockup), never scrolls sideways. */
+.mp-md .markdown-body table { table-layout: fixed; width: 100%; }
+.mp-md .markdown-body th, .mp-md .markdown-body td, .mp-md .markdown-body th[data-fit], .mp-md .markdown-body td[data-fit] { white-space: normal; overflow-wrap: break-word; padding: 5px 7px; }

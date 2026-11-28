@@ -1,11 +1,11 @@
 /* The member's Learned tab (plan uye-profil A, item 3): a lede, filter chips, then one row per
    thing it follows (source, time, the rule, his words or the reason, the actions). */
-.ml { display: flex; flex-direction: column; padding: var(--space-4) var(--space-5) var(--space-6); min-width: 0; }
+.ml { display: flex; flex-direction: column; padding: var(--space-4) var(--space-2) var(--space-6); min-width: 0; }
 .ml-lede { margin: 0 0 var(--space-3); font-size: 12px; line-height: 1.45; color: var(--color-text-tertiary); }
-.ml-seg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--space-3); }
+.ml-seg { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: var(--space-3); }
 .ml-segb {
   font: inherit; font-size: 12px; line-height: 1.4; color: var(--color-text-secondary); background: none; cursor: pointer;
-  border: 1px solid var(--color-border-hover); border-radius: 999px; padding: 3px 10px;
+  border: 1px solid var(--color-border-hover); border-radius: 999px; padding: 3px 7px;
 }
 .ml-segb .ml-n { color: var(--color-text-tertiary); }
 .ml-segb.is-on { background: var(--color-bg-tertiary); border-color: var(--color-bg-tertiary); color: var(--color-text); font-weight: 600; }

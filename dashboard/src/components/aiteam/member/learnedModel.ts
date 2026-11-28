@@ -75,6 +75,27 @@ export function useLearnedCount(slug: string): number | null {
   return l.pending ? null : liveLearned(l.items).length;
 }
 
+/** A why the CLI or the store writes for itself (a trace, never a reason he gave). */
+const TRACE_WHY = /^(edited (with `|by the owner)|created (this member|the routine))/;
+
+/**
+ * What a change says on its row: its first added line (what the member follows now, list and
+ * heading marks dropped) and the reason, without the quote the store glues on (the row shows his
+ * words on their own line) and without a trace the CLI wrote for itself.
+ */
+export function amendmentText(a: Pick<AgentAmendment, 'why' | 'changes' | 'quote'>, diff: (before: string, after: string) => Array<{ added: boolean; text: string }>): { what: string; why: string | null } {
+  let what = '';
+  for (const c of a.changes) {
+    const line = diff(c.before, c.after).find((l) => l.added && l.text.trim());
+    if (line) { what = line.text.trim().replace(/^(#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)/, ''); break; }
+  }
+  const glued = a.quote ? ` · “${a.quote}”` : '';
+  let why = (a.why ?? '').trim();
+  if (glued && why.endsWith(glued)) why = why.slice(0, -glued.length).trim();
+  const reason = why && !TRACE_WHY.test(why) ? why : null;
+  return what ? { what, why: reason } : { what: reason ?? '', why: null };
+}
+
 /** Who changed it, in his words: him, the Super Agent (or an in-app session), or the member itself. */
 export function amendmentSource(a: Pick<AgentAmendment, 'by' | 'changes' | 'created'>, name: string, t: (k: string) => string): string {
   const routine = a.changes.some((c) => c.field === 'job');

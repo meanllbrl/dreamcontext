@@ -12,8 +12,9 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
   useVault: () => ({ id: 'v' }),
 }));
 
-const { learnedItems, liveLearned, filterLearned, NOTE_ASK_STARS, amendmentSource } = await import('../../dashboard/src/components/aiteam/member/learnedModel.js');
+const { learnedItems, liveLearned, filterLearned, NOTE_ASK_STARS, amendmentSource, amendmentText } = await import('../../dashboard/src/components/aiteam/member/learnedModel.js');
 const { mdHeadings, firstLine, applyMdTool } = await import('../../dashboard/src/components/aiteam/member/profileModel.js');
+const { amendmentDiff } = await import('../../dashboard/src/components/aiteam/teamModel.js');
 
 const at = (h: number) => new Date(Date.UTC(2026, 10, 28, h)).toISOString();
 const project = { key: 'pk', vault: 'v', name: 'Sample' };
@@ -98,5 +99,20 @@ describe('the Profile\'s helpers', () => {
     expect(applyMdTool('ab', 1, 1, 'i').text).toBe('a_text_b');
     expect(applyMdTool('one\ntwo', 0, 7, 'list').text).toBe('- one\n- two');
     expect(applyMdTool('one\ntwo', 5, 5, 'h').text).toBe('one\n### two');
+  });
+});
+
+describe('a change\'s row text', () => {
+  const ch = (before: string, after: string) => [{ field: 'prompt' as const, before, after }];
+  it('says the line it added, never the CLI\'s own trace or the glued quote', () => {
+    const a = { why: 'edited with `dreamcontext agents edit` from its own Super chat · “haber ver”', quote: 'haber ver', changes: ch('one', 'one\n- Report a drop the same day.') };
+    expect(amendmentText(a, amendmentDiff)).toEqual({ what: 'Report a drop the same day.', why: null });
+  });
+  it('keeps a real reason as the why, without the quote glued to it', () => {
+    const a = { why: 'you asked that a drop be reported · “haber ver”', quote: 'haber ver', changes: ch('a', 'a\n### Drops') };
+    expect(amendmentText(a, amendmentDiff)).toEqual({ what: 'Drops', why: 'you asked that a drop be reported' });
+  });
+  it('a change that only removed lines says its reason', () => {
+    expect(amendmentText({ why: 'shorter', changes: ch('a\nb', 'a') }, amendmentDiff)).toEqual({ what: 'shorter', why: null });
   });
 });
