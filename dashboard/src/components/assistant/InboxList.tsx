@@ -45,25 +45,7 @@ async function post(path: string, body: unknown): Promise<boolean> {
 export const dismissNotice = (id: string) => post('/api/assistant/inbox/dismiss', { id });
 export const markPostSeen = (p: Pick<AutomationPost, 'vault' | 'slug' | 'newestId'>) =>
   post('/api/assistant/inbox/seen', { vault: p.vault, slug: p.slug, upToId: p.newestId });
-/**
- * Run a stopped automation again (the notch band's Retry): the same "run now" the automation's
- * page starts, in that automation's own project. True once the route queued (or adopted) a job:
- * that is not proof it ran, the runner still checks approval and the sleep lock, so the caller
- * never treats true as done. False only when the route itself refused (gone, not the owner's).
- */
-export async function retryAutomation(p: Pick<AutomationPost, 'vault' | 'slug'>): Promise<boolean> {
-  try {
-    const res = await fetch(`/api/automations/${encodeURIComponent(p.slug)}/run`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-dreamcontext-vault': p.vault },
-      body: '{}',
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-export const muteAutomation =(vault: string, slug: string, muted: boolean) =>
+export const muteAutomation = (vault: string, slug: string, muted: boolean) =>
   post('/api/assistant/inbox/mute', { vault, slug, muted });
 
 /** An automation's photo, or its initial when it has none (the route 404s). */

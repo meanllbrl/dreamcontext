@@ -75,67 +75,6 @@ export function quietEarWidth(s: QuietSignal): number {
   return s ? QUIET_EAR_W : 0;
 }
 
-/**
- * The compact's ear (owner chose A, 2026-11-27): the asker's face with its ring left of the
- * camera, the pink "?" (or the waiting number) right of it. Wider than the quiet ear so the
- * face reads; never changes `QUIET_EAR_W`.
- */
-export const COMPACT_EAR_W = 44;
-
-/**
- * THE ONE SELECTOR of what an ask shows (C3): a permission before a question, first of each.
- * The timed ask peek, the folded compact's face and the card a hover opens all draw this.
- */
-export function askFocus<T extends { ask: { kind: 'permission' | 'question' } | null }>(chats: T[]): { kind: 'permission' | 'question'; chat: T } | null {
-  const permission = chats.find((c) => c.ask?.kind === 'permission');
-  if (permission) return { kind: 'permission', chat: permission };
-  const question = chats.find((c) => c.ask?.kind === 'question');
-  return question ? { kind: 'question', chat: question } : null;
-}
-
-/**
- * The folded notch while something waits (C3), a pure function of state, never of a timer or
- * the seen set: peek closed with an off-screen ask → the COMPACT (that ask's face, the number
- * only when 2+, else "?"); the rollup asking with no off-screen ask (proposals only, or the ask
- * is in the chat he is focused on) → today's asking ears; else today's pill. The number is the
- * rollup's `asking + proposals`, the same as today's ear (it may count the focused chat's ask).
- */
-export type FoldedLook<T> =
-  | { kind: 'compact'; focus: { kind: 'permission' | 'question'; chat: T }; count: string }
-  | { kind: 'ears' }
-  | { kind: 'pill' };
-
-export function foldedLook<T extends { ask: { kind: 'permission' | 'question' } | null }>(
-  peekOpen: boolean,
-  peekAsks: T[],
-  rollup: Pick<Rollup, 'asking' | 'proposals'>,
-): FoldedLook<T> {
-  const focus = askFocus(peekAsks);
-  const waits = rollup.asking + rollup.proposals;
-  if (!peekOpen && focus) return { kind: 'compact', focus, count: waits >= 2 ? beadCount(waits) : '?' };
-  if (waits > 0) return { kind: 'ears' };
-  return { kind: 'pill' };
-}
-
-/**
- * Does a peek of this reason tick (sound + trackpad tap)? Only one that dropped BY ITSELF: a
- * prompt, a finished hand-off, an inbox event. A hover is the owner's own doing and a progress
- * line is the Assistant thinking out loud: both stay silent.
- */
-export function peekIsLoud(reason: 'hover' | 'ask' | 'finished' | 'event' | 'progress' | null): boolean {
-  return reason === 'ask' || reason === 'finished' || reason === 'event';
-}
-
-/** The card's time: "şimdi" under a minute, then minutes, then hours (`t` gives the words). */
-export function relTime(since: number | undefined, now: number, t: (key: string) => string): string | null {
-  if (!since || !Number.isFinite(since)) return null;
-  const s = Math.max(0, now - since) / 1000;
-  if (s < 60) return t('notch.card.now');
-  const m = Math.floor(s / 60);
-  if (m < 60) return t('notch.card.min').replace('{n}', String(m));
-  return t('notch.card.hour').replace('{n}', String(Math.floor(m / 60)));
-}
-
 /** A count in a 16px bead: "9+" past nine, so the bead never outgrows its ear. */
 export function beadCount(n: number): string {
   return n > 9 ? '9+' : String(n);
@@ -167,48 +106,6 @@ export interface GlanceChat {
   jobs?: number;
   /** The Super itself has a turn in flight too (it may sit idle while its children run). */
   selfBusy?: true;
-  /** When the row last moved (ms), for the card's "3 dk"; absent from an older server. */
-  since?: number;
-  /** WHO asks (server `notch-asker.ts`): set on every row with an `ask`; an older server's row
-   *  or a bad one reads as a plain chat. */
-  asker?: Asker;
-}
-
-/** Who asks, as the notch's question card draws it (face + short name). */
-export interface Asker {
-  kind: 'super' | 'member' | 'chat';
-  name: string;
-  slug?: string;
-  hasPhoto?: boolean;
-  logo?: boolean;
-  logoStamp?: number;
-}
-
-const ASKER_KINDS = new Set(['super', 'member', 'chat']);
-/** The plain chat: what an unresolved or older-server asker draws as. */
-export const CHAT_ASKER: Asker = { kind: 'chat', name: 'Claude' };
-
-/**
- * The row's asker, validated (C1 c): a kind outside the set, a non-string name or a member
- * without a safe slug reads as a plain chat; a bad `logoStamp` drops only the stamp.
- */
-export function readAsker(raw: unknown): Asker {
-  if (!raw || typeof raw !== 'object') return CHAT_ASKER;
-  const o = raw as Record<string, unknown>;
-  if (!ASKER_KINDS.has(String(o.kind)) || typeof o.name !== 'string') return CHAT_ASKER;
-  const name = unwrapUntrusted(o.name);
-  const kind = o.kind as Asker['kind'];
-  if (kind === 'member') {
-    if (typeof o.slug !== 'string' || !SLUG_RE.test(o.slug)) return CHAT_ASKER;
-    return { kind, name: name || o.slug, slug: o.slug, hasPhoto: o.hasPhoto === true };
-  }
-  const stamp = typeof o.logoStamp === 'number' && Number.isFinite(o.logoStamp) && o.logoStamp > 0 ? Math.round(o.logoStamp) : undefined;
-  return {
-    kind,
-    name: name || (kind === 'super' ? 'Super' : 'Claude'),
-    logo: o.logo === true,
-    ...(stamp !== undefined ? { logoStamp: stamp } : {}),
-  };
 }
 
 const GLANCE_ACTIVITIES = new Set(['asking', 'working', 'starting', 'stale']);
@@ -234,8 +131,6 @@ export function readGlance(raw: unknown): GlanceChat[] {
     const o = r as Record<string, unknown>;
     if (typeof o.sessionId !== 'string' || typeof o.vault !== 'string' || !GLANCE_ACTIVITIES.has(String(o.activity))) continue;
     const a = o.ask && typeof o.ask === 'object' ? o.ask as Record<string, unknown> : null;
-    const since = typeof o.since === 'string' ? Date.parse(o.since) : typeof o.since === 'number' ? o.since : NaN;
-    const hasAsk = !!(a && typeof a.id === 'string');
     out.push({
       sessionId: o.sessionId,
       vault: o.vault,
@@ -247,8 +142,6 @@ export function readGlance(raw: unknown): GlanceChat[] {
       ...(o.super === true ? { super: true as const } : {}),
       ...(typeof o.jobs === 'number' && Number.isFinite(o.jobs) && o.jobs > 0 ? { jobs: Math.floor(o.jobs) } : {}),
       ...(o.selfBusy === true ? { selfBusy: true as const } : {}),
-      ...(Number.isFinite(since) && since > 0 ? { since } : {}),
-      ...(hasAsk ? { asker: readAsker(o.asker) } : {}),
     });
   }
   return out;
@@ -445,8 +338,6 @@ export interface AutomationPost {
   textFrom: string;
   text: string;
   needsYou: boolean;
-  /** The run answers a message the owner wrote to it: a retry would not re-send his message. */
-  asked: boolean;
   newestId: string;
 }
 
@@ -527,7 +418,7 @@ export function readInbox(raw: unknown): Inbox {
     posts.push({
       key: p.key, vault: p.vault, slug: str(p.slug), title: unwrapUntrusted(p.title) || str(p.slug), hasPhoto: p.hasPhoto === true,
       runId: str(p.runId), at: str(p.at), status: str(p.status), textFrom: str(p.textFrom), text: unwrapUntrusted(p.text),
-      needsYou: p.needsYou === true, asked: p.asked === true, newestId: p.newestId,
+      needsYou: p.needsYou === true, newestId: p.newestId,
     });
   }
   const running: RunningAutomation[] = [];
