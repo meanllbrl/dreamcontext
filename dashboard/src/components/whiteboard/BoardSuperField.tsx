@@ -55,7 +55,7 @@ const storage = (): Storage | null => { try { return window.localStorage; } catc
 /** Shown in a queued row: each element block as its label, the words as written. */
 const heldDisplay = askLabel;
 
-export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, region, canvasApi, seed, runner }: {
+export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, region, canvasApi, seed, runner, chatConv }: {
   bus: EventTarget;
   /** The canvas's measured box (the page measures it once for its controls and this field). */
   canvas: CanvasBox | null;
@@ -72,11 +72,16 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
   seed?: FieldSeed | null;
   /** The board's runner: its slot, queue, Super track and cards (C7). */
   runner: BoardChatRunner;
+  /** Set in a chat's right panel (task tahta-sag-panel): no box is drawn, the chat's own composer
+   *  sits beside the board, and a pick drops its chip in that composer (its scratch id; null: no
+   *  chat to drop it in). Left out on the Whiteboard page. */
+  chatConv?: string | null;
 }) {
   const { t } = useI18n();
   const presence = useSuperPresence(bus);
   const note = runner.note;
-  const conv = boardAttachConv(board);
+  const inChat = chatConv !== undefined;
+  const conv = inChat ? chatConv ?? '' : boardAttachConv(board);
 
   // ── the Chat composer's host: a draft of its own, every send through `deliver` ──
   const draftRef = useRef('');
@@ -162,7 +167,9 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
     window.addEventListener('resize', read);
     return () => { ro?.disconnect(); window.removeEventListener('resize', read); };
   }, [bus, layout.left, layout.bottom, layout.width, layout.covered]);
-  useEffect(() => () => publishFieldBox(bus, null), [bus]);
+  // In a chat's panel the box is not drawn, so it never published a place to take back (the
+  // page's box, open in the same window, keeps its own).
+  useEffect(() => () => { if (!inChat) publishFieldBox(bus, null); }, [bus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** A send refused after the box let go: the words come back, never lost. Deferred, so the
    *  composer's own clear after a send lands first; words the owner typed meanwhile stay, the
@@ -236,7 +243,7 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
    *  he had already chipped flashes that chip. */
   const endPick = (kind: PickKind, hitId: string | null, existed: ReadonlySet<string>, before: string[]) => {
     const api = canvasApi();
-    if (!api) return;
+    if (!api || !conv) return;
     const selected = api.selectedUnits();
     const hit = hitId ? selectionUnitIds(api.getElements() as unknown as readonly DropElement[], [hitId])[0] ?? null : null;
     const next = resolvePick(kind, selected, pickedSel.current, existed, before);
@@ -411,6 +418,7 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
     />
   ) : null;
 
+  if (inChat) return null;
   return (
     <div
       ref={wrapRef}

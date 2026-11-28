@@ -157,6 +157,9 @@ export interface SuperCardActions {
   onSize: (id: string, size: ContainerSize) => void;
   /** Inspect picked an element in a web card's page: it goes to the Super Agent's composer. */
   onPickElement?: (id: string, pick: WebPick, page: string) => void;
+  /** The Super Agent's composer (its scratch id): a selection on a board in the panel drops its
+   *  chip there (task tahta-sag-panel). Empty: no Super chat to drop it in. */
+  chatConv?: string;
   /** Open what the card shows full screen. */
   onFullscreen: (id: string, subject: CardFullscreen) => void;
 }
@@ -995,7 +998,7 @@ function viewFor(p: BodyProps): ReactNode {
           <div className="super-card-view super-card-view--board super-card-view--editor" data-testid="super-panel-board-editor">
             <Suspense fallback={null}>
               <WhiteboardEditor key={slug} slug={slug} compact
-                onOpenPage={() => p.onOpenPage('whiteboards', slug)}
+                chatConv={p.chatConv || null}
                 onRemoved={(text) => p.onBoardRemoved?.(c.id, text)}
                 onPlaced={fitBoard} />
             </Suspense>

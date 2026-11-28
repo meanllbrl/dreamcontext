@@ -11,6 +11,7 @@ import { agentCardsOf } from '../components/whiteboard/agentCards';
 import { sceneSignature } from '../components/whiteboard/sceneSync';
 import { boardIsGone, listIsStale } from './whiteboardListSync';
 import { noteCommentsRev } from './useBoardComments';
+import { announceBoardWrite, boardWriteKey, followBoardWrites } from './boardWriteSignal';
 import {
   POLL_INTERVAL_MS, WhiteboardSaveLoop, fitWhenReady, reasonOf, type SaveState, type SceneResponse,
 } from './whiteboardSaveLoop';
@@ -366,7 +367,9 @@ export type WhiteboardLoad =
  * mounted. The loop itself lives in `whiteboardSaveLoop.ts`; this wires it to the API, the
  * canvas handle and the page's lifecycle (visibility, pagehide, unmount).
  */
-export function useWhiteboardEditor(slug: string) {
+/** `keepView`: false for a second view of the board (a chat's panel), whose fitted view is never
+ *  kept as where the owner left the board (the page reopens where HE left it). */
+export function useWhiteboardEditor(slug: string, keepView = true) {
   const api = useApi();
   const qc = useQueryClient();
   const { isActive, vault } = useVault();
@@ -397,11 +400,11 @@ export function useWhiteboardEditor(slug: string) {
   const saveViewport = useCallback(() => {
     const v = vaultRef.current;
     const canvas = canvasRef.current;
-    if (!v || !canvas || !placedRef.current) return;
+    if (!keepView || !v || !canvas || !placedRef.current) return;
     const st = canvas.excalidraw.getAppState();
     if (!(st.width > 0 && st.height > 0)) return;
     writeViewport(v, slug, { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value });
-  }, [slug]);
+  }, [slug, keepView]);
 
   useEffect(() => {
     let cancelled = false;
@@ -441,6 +444,10 @@ export function useWhiteboardEditor(slug: string) {
   useEffect(() => {
     if (!ready) return;
     const url = boardUrl(slug);
+    // The same board open elsewhere in this window (the page and a chat's panel): each write
+    // here makes the others poll now, and theirs make this one poll (boardWriteSignal.ts).
+    const writeKey = boardWriteKey(vault, slug);
+    const follow = followBoardWrites(writeKey, () => { if (visible()) void loop.poll(); });
     const loop = new WhiteboardSaveLoop<unknown>({
       snapshot: () => {
         const canvas = canvasRef.current;
@@ -458,7 +465,9 @@ export function useWhiteboardEditor(slug: string) {
           out = elements.filter((el) => !isPictureOf(el, ids));
           canvasRef.current?.dropPictures(refused, pictures.refusal(refused[0]!) ?? '');
         }
-        return api.put<{ rev: string; elements?: unknown[] }>(url, { elements: out });
+        const res = await api.put<{ rev: string; elements?: unknown[] }>(url, { elements: out });
+        announceBoardWrite(writeKey, follow.id);
+        return res;
       },
       getRev: async () => {
         const res = await api.get<{ rev: string; boards?: string[]; commentsRev?: string }>(`${url}/rev`);
@@ -499,10 +508,11 @@ export function useWhiteboardEditor(slug: string) {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
+      follow.stop();
       loop.dispose();
       if (loopRef.current === loop) loopRef.current = null;
     };
-  }, [api, qc, slug, ready, saveViewport, pictures]);
+  }, [api, qc, slug, vault, ready, saveViewport, pictures]);
 
   // The open board itself is gone (deleted elsewhere, or never there): the list drops it too.
   const gone = boardIsGone(load, saveState);
