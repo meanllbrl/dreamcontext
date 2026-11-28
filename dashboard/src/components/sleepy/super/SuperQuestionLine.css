@@ -1,17 +1,16 @@
-/* The open question's floating pill (SuperQuestionLine.tsx): a zero-height anchor sitting on the
-   composer's top edge, so the pill floats over the chat's bottom without pushing the layout. */
+/* The open question's floating pill (SuperQuestionLine.tsx), drawn inside the transcript box like
+   the jump-to-latest button: it floats over the chat's bottom and takes no room. */
 .super-qline {
-  position: relative;
-  flex: 0 0 0;
-  height: 0;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 52px; /* clears the jump-to-latest round button (ChatPane.css .chat-jump) */
+  display: flex;
+  justify-content: center;
   z-index: 5;
   pointer-events: none;
 }
 .super-qline-pill {
-  position: absolute;
-  left: 50%;
-  bottom: 52px; /* clears the jump-to-latest round button (ChatPane.css .chat-jump) */
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: var(--space-2);
