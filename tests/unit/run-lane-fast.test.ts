@@ -48,6 +48,20 @@ describe('fast: look and copy changes take it', () => {
   });
 });
 
+describe('fast: a plain cancel button is no money (2026-11-28 false alarm)', () => {
+  it('a question pill with a cancel button and handler, look-only', () => {
+    const whole = 'const onCancel = () => close();\nreturn <button className="pill wide" onClick={onCancel}>Cancel</button>;';
+    expect(lane([tsx('src/dashboard/SuperQuestionLine.tsx', ['return <button className="pill wide" onClick={onCancel}>Cancel</button>;'.replace(' onClick={onCancel}', '')], { whole, minus: ['return <button className="pill">Cancel</button>;'] })]).lane).toBe('fast');
+  });
+  it('a Turkish iptal button', () => {
+    expect(lane([tsx('src/screens/Dialog.tsx', ['<button className="ghost">İptal</button>'], { minus: ['<button>İptal</button>'] })]).lane).toBe('fast');
+  });
+  it('a real payment change in the same file still refuses', () => {
+    const r = lane([tsx('src/screens/Pay.tsx', ['<button onClick={cancel}>Cancel</button><p>{price}</p>'])]);
+    expect(r.lane).toBe('full');
+  });
+});
+
 describe('fast: money never takes it (C1)', () => {
   const cases: Array<[string, ChangedFile]> = [
     ['a weekly price under a paywall key', json('src/locales/tr/plans.json', { paywall: { weekly: '₺99,99/hafta' } }, { paywall: { weekly: '₺149,99/hafta' } })],
@@ -59,7 +73,23 @@ describe('fast: money never takes it (C1)', () => {
     ['renewal terms hidden on a subscription path', tsx('src/subscription/terms.css', ['.renewal-terms{display:none}'])],
     ['an entitlement read', tsx('src/screens/Home.tsx', ['{entitlements.active.pro && <Badge />}'])],
     ['a deleted subscription line, no other money word', tsx('src/screens/Footer.tsx', [], { minus: ['<p>Abonelik otomatik yenilenir.</p>'], whole: '<footer />' })],
-    ['a hidden cancel note', tsx('src/screens/Footer.css', ['.cancel-note{display:none}'])],
+    ['a hidden cancel-subscription note', tsx('src/screens/Footer.css', ['.cancel-subscription-note{display:none}'])],
+    ['Turkish aboneligini iptal', tsx('src/screens/Footer.tsx', ['<p>Aboneliğini iptal et</p>'])],
+    ['Turkish istedigin zaman iptal', tsx('src/screens/Footer.tsx', ['<p>İstediğin zaman iptal et</p>'])],
+    ['Cancel anytime', tsx('src/screens/Footer.tsx', ['<p>No commitment. Cancel anytime.</p>'])],
+    ['Cancel Premium', tsx('src/screens/Footer.tsx', ['<p>Cancel Premium</p>'])],
+    ['Cancel before you are charged', tsx('src/screens/Footer.tsx', ['<p>Cancel before you are charged</p>'])],
+    ['wrapped Cancel anytime', tsx('src/screens/Footer.tsx', ['<p>', '  Cancel', '  anytime', '</p>'])],
+    ['formal istediginiz zaman', tsx('src/screens/Footer.tsx', ['<p>İstediğiniz zaman iptal edin</p>'])],
+    ['Premium iptal', tsx('src/screens/Footer.tsx', ["<p>Premium'u iptal et</p>"])],
+    ['bold Cancel anytime', tsx('src/screens/Footer.tsx', ['<p><strong>Cancel</strong> anytime. No commitment.</p>'])],
+    ['Cancel then span anytime', tsx('src/screens/Footer.tsx', ['<p>Cancel <span>anytime</span></p>'])],
+    ['bold Iptal etmek', tsx('src/screens/Footer.tsx', ['<p><b>İptal</b> etmek istediğin zaman</p>'])],
+    ['quoted Cancel in running text', tsx('src/screens/Footer.tsx', ['<p>Tap "Cancel" in Settings to stop</p>'])],
+    ['Cancel your plan', tsx('src/screens/Footer.tsx', ['<p>Cancel your membership</p>'])],
+    ['cancelPendingOrder', tsx('src/screens/Footer.tsx', ['<p className="x">{cancelPendingOrder}</p>'])],
+    ['a hidden plan-cancel note', tsx('src/screens/Footer.css', ['.plan-cancel{display:none}'])],
+    ['an iptal-uyelik link', tsx('src/screens/Footer.tsx', ['<a className="link">Üyeliği iptal et</a>'], )],
     ['a shown dollar amount', tsx('src/screens/Footer.tsx', ['<p>Only $9.99</p>'])],
     ['an A/B assignment', tsx('src/screens/Hero.tsx', ['const v = getVariant("hero");'])],
   ];

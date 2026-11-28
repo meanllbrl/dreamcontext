@@ -17,9 +17,10 @@ describe('a fast child never hands a refused browser step to the owner', () => {
     expect(msg).toMatch(/do NOT send him a run card/);
   });
 
-  it('the second-run refusal says the same', () => {
+  it('the third-run refusal says the same', () => {
     const budget = join(mkdtempSync(join(tmpdir(), 'ff-')), 'b.json');
     const scope = fastBrowserScope('/w/x', 'a'.repeat(40));
+    recordStart(budget, scope, 'browser', FAST_BROWSER_TARGET, Date.now());
     recordStart(budget, scope, 'browser', FAST_BROWSER_TARGET, Date.now());
     expect(refusal(readBudget(budget), scope, 'browser', FAST_BROWSER_TARGET, Date.now(), lane(true))).toContain(FAST_REFUSED_NEXT);
   });

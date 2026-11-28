@@ -560,11 +560,11 @@ export function allowedRuns(kind: BudgetKind, bucket: BudgetBucket | undefined, 
 }
 
 /**
- * A fast change takes ONE browser run per run, whatever it aims at (plan sirket-yavaslik D4c): the
+ * A fast change takes TWO browser runs per run (the before and the after screenshot of a look job), whatever it aims at (plan sirket-yavaslik D4c): the
  * bucket is the worktree and its recorded base, never the target, the URL or the code tree, so a
  * review fix does not open a new one. A red still earns one more, and `--because` its one way out.
  */
-export const FAST_BROWSER_LIMIT = 1;
+export const FAST_BROWSER_LIMIT = 2;
 export const FAST_BROWSER_TARGET = 'browser';
 
 /** The budget scope of a worktree with a recorded intent: its own, with no `builder open` needed. */
@@ -606,7 +606,7 @@ export function refusal(file: BudgetFile, scope: BudgetScope, kind: BudgetKind, 
   const bucket = fresh(file.buckets[scopeKey(scope, target)], nowMs);
   const allowed = allowedRuns(kind, bucket, fast ? FAST_BROWSER_LIMIT : undefined);
   if ((bucket?.runs ?? 0) < allowed) return null;
-  if (fast) return `this is a fast change and it already took its ${bucket!.runs} browser run(s) (limit ${allowed}${bucket!.reds > 0 ? ', the extra run after a red included' : ''}): one screenshot proves a look change${bucket!.log ? `; its last red log: ${bucket!.log}` : ''}. ${FAST_REFUSED_NEXT}`;
+  if (fast) return `this is a fast change and it already took its ${bucket!.runs} browser run(s) (limit ${allowed}${bucket!.reds > 0 ? ', the extra run after a red included' : ''}): a before and an after screenshot prove a look change${bucket!.log ? `; its last red log: ${bucket!.log}` : ''}. ${FAST_REFUSED_NEXT}`;
   const where = scope.tree ? `on this exact code (${treeTag(scope.tree)})` : `in phase "${scope.phase}"`;
   return `${bucket!.runs} run(s) of ${target} already ${where} of ${scope.branch} (limit ${allowed}${bucket!.reds > 0 ? ', the extra run after a red included' : ''})${bucket!.log ? `; its last red log: ${bucket!.log}` : ''}`;
 }

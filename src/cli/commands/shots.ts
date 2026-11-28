@@ -21,7 +21,7 @@ import {
  * browser minutes a day, 519 of them repeats. This is the shared one; a project whose flow needs
  * steps keeps ONE script in its repo and names it on the ops card (`ops set shots_script`).
  *
- * Before any slot it asks the budget (fast: one browser run per run, none when nothing visible
+ * Before any slot it asks the budget (fast: two browser runs per run (before and after), none when nothing visible
  * changed). A basic-auth login goes only to the card's staging/preview origin, over https or to
  * this machine, through Playwright's `httpCredentials` with that origin; its values are never
  * printed, logged or put in a file name.
