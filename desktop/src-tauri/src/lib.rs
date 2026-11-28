@@ -43,6 +43,7 @@ mod mic;
 mod mic_permission;
 mod node_runtime;
 mod node_setup;
+mod one_app;
 #[cfg(target_os = "macos")]
 mod open_panel_guard;
 mod owner_key;
@@ -201,6 +202,17 @@ pub fn run() {
             if html_snapshot::spike_if_asked(&handle) {
                 return Ok(());
             }
+            // macOS: one app only. A copy at another path that finds one running hands its links
+            // over and exits before any server, window or notch; the running one makes
+            // LaunchServices forget every other copy (src/one_app.rs).
+            #[cfg(target_os = "macos")]
+            {
+                let id = app.config().identifier.clone();
+                if one_app::claim(&id, notch_only_launch() || app_background_launch()) {
+                    return Ok(());
+                }
+                one_app::forget_strays(id);
+            }
             // Windows: tell the CLI the desktop app owns the dashboard (src/win.rs).
             #[cfg(windows)]
             if let Some(home) = node_runtime::home_dir() {
@@ -312,6 +324,10 @@ pub fn run() {
         }
         #[cfg(target_os = "macos")]
         if let RunEvent::Opened { urls } = &event {
+            // A launch that stepped aside passes its links to the running copy.
+            if one_app::forward(urls) {
+                return;
+            }
             app_link::handle_opened(app_handle, urls);
         }
     });

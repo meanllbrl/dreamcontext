@@ -7,6 +7,7 @@ import { panelLiveKey, readPanelBrowser, subscribePanelBrowser } from './panelBr
 import { useVault, useVaultId } from '../../../context/VaultContext';
 import { useWindowActivity } from '../../../lib/windowActivity';
 import type { PanelBrowserAnswer } from './superApi';
+import { createFramePainter, type FramePainter } from './framePainter';
 import './PanelBrowser.css';
 
 /**
@@ -59,10 +60,38 @@ function usePanelState(vault: string): PanelBrowserState | null {
   return s;
 }
 
-function usePanelFrame(key: string): BrowserFrame | null {
-  const [f, setF] = useState<BrowserFrame | null>(() => readBrowserLive(key)?.frame ?? null);
-  useEffect(() => { setF(readBrowserLive(key)?.frame ?? null); return subscribeBrowserLive(key, (s) => setF(s?.frame ?? null)); }, [key]);
-  return f;
+/** What the panel shows around the picture. A frame that changes none of it re-renders nothing. */
+interface FrameMeta { url: string; title: string }
+function metaOf(f: BrowserFrame | null): FrameMeta | null {
+  return f ? { url: f.url, title: f.title } : null;
+}
+
+/**
+ * The live picture, painted outside React (framePainter.ts): each frame updates a ref and the
+ * painter; React state moves only when the page's address or title does, or the picture comes
+ * or goes. `imgRef` is a callback ref for the `<img>`, which gets the last picture on mount.
+ */
+function usePanelFrame(key: string): { frameRef: { current: BrowserFrame | null }; meta: FrameMeta | null; imgRef: (el: HTMLImageElement | null) => void; img: { current: HTMLImageElement | null } } {
+  const frameRef = useRef<BrowserFrame | null>(readBrowserLive(key)?.frame ?? null);
+  const img = useRef<HTMLImageElement | null>(null);
+  const [meta, setMeta] = useState<FrameMeta | null>(() => metaOf(frameRef.current));
+  const painter = useRef<FramePainter | null>(null);
+  useEffect(() => {
+    const p = createFramePainter();
+    painter.current = p;
+    const take = (f: BrowserFrame | null): void => {
+      frameRef.current = f;
+      const next = metaOf(f);
+      setMeta((prev) => (prev && next && prev.url === next.url && prev.title === next.title) || (!prev && !next) ? prev : next);
+      if (f) p.paint(f.data);
+    };
+    p.attach(img.current);
+    take(readBrowserLive(key)?.frame ?? null);
+    const off = subscribeBrowserLive(key, (s) => take(s?.frame ?? null));
+    return () => { off(); p.dispose(); if (painter.current === p) painter.current = null; };
+  }, [key]);
+  const imgRef = useCallback((el: HTMLImageElement | null) => { img.current = el; painter.current?.attach(el); }, []);
+  return { frameRef, meta, imgRef, img };
 }
 
 /** The owner's fluid mode, kept on this Mac (his switch only; default off). */
@@ -111,14 +140,13 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
   const [fluid, setFluid] = useState(readFluidPref);
   const panelState = usePanelState(vaultKey);
   const state = chat ? chat.state : panelState;
-  const frame = usePanelFrame(chat ? chat.frameKey : panelLiveKey(vaultKey));
+  const { frameRef, meta: frame, imgRef: setPicture, img: imgRef } = usePanelFrame(chat ? chat.frameKey : panelLiveKey(vaultKey));
   const [address, setAddress] = useState('');
   const [editing, setEditing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const addressRef = useRef<HTMLInputElement | null>(null);
   const viewRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const queue = useRef<PanelInputEvent[]>([]);
   const raf = useRef<number | null>(null);
   const sending = useRef<Promise<unknown>>(Promise.resolve());
@@ -198,8 +226,9 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
 
   const point = (e: { clientX: number; clientY: number }) => {
     const img = imgRef.current;
-    if (!img || !frame) return null;
-    return mapPoint(e.clientX, e.clientY, img.getBoundingClientRect(), frame);
+    const f = frameRef.current;
+    if (!img || !f) return null;
+    return mapPoint(e.clientX, e.clientY, img.getBoundingClientRect(), f);
   };
   const onPointer = (kind: 'down' | 'up' | 'move') => (e: ReactPointerEvent<HTMLImageElement>) => {
     if (!live) return;
@@ -215,8 +244,9 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
     const img = imgRef.current;
     if (!img) return;
     const onWheel = (e: WheelEvent) => {
-      if (!live || !frame) return;
-      const p = mapPoint(e.clientX, e.clientY, img.getBoundingClientRect(), frame);
+      const f = frameRef.current;
+      if (!live || !f) return;
+      const p = mapPoint(e.clientX, e.clientY, img.getBoundingClientRect(), f);
       if (!p) return;
       e.preventDefault();
       push({ t: 'wheel', x: p.x, y: p.y, dx: Math.max(-10000, Math.min(10000, e.deltaX)), dy: Math.max(-10000, Math.min(10000, e.deltaY)), mods: modsOf(e) });
@@ -307,8 +337,7 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
       <div ref={viewRef} className="panel-browser-view" data-testid="panel-browser-view" tabIndex={0}
         onKeyDown={onKey('down')} onKeyUp={onKey('up')} onPaste={onPaste}>
         {showPicture && (
-          <img ref={imgRef} className="panel-browser-picture" alt={frame.title || frame.url} draggable={false}
-            src={`data:image/jpeg;base64,${frame.data}`}
+          <img ref={setPicture} className="panel-browser-picture" alt={frame.title || frame.url} draggable={false}
             onPointerDown={onPointer('down')} onPointerUp={onPointer('up')} onPointerMove={onPointer('move')}
             onContextMenu={(e) => e.preventDefault()} />
         )}
