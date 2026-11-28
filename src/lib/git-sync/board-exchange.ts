@@ -320,7 +320,7 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
   // GitHub refuses the whole push for one file over its limit: say which, before any push.
   const tooBig = [...out].find(([, bytes]) => bytes.length > (io.fileLimitBytes ?? GITHUB_FILE_LIMIT_BYTES));
   if (tooBig) {
-    const mb = Math.round(tooBig[1].length / (1024 * 1024));
+    const mb = Math.ceil(tooBig[1].length / (1024 * 1024));
     const name = boardSlugOf(prefix, tooBig[0]) ?? tooBig[0].split('/').pop();
     return done({ sent: 0, received, waiting, stopped: 'too-large', note: `The board "${name}" is ${mb} MB, over GitHub's 100 MB file limit, so no board was sent. It is saved on this Mac; make it smaller to send it.` }, tip);
   }

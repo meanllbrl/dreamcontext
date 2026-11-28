@@ -17,8 +17,10 @@ export interface BoardSizeNotice {
 /** The one line a board of `bytes` shows, or null under the warning size. */
 export function boardSizeNotice(bytes: number | null | undefined): BoardSizeNotice | null {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < BOARD_SIZE_WARN_BYTES) return null;
-  const mb = Math.round(bytes / (1024 * 1024));
-  return bytes > GITHUB_FILE_LIMIT_BYTES
+  // Over the limit rounds up, so a 100.2 MB board never reads "100 MB, over the 100 MB limit".
+  const over = bytes > GITHUB_FILE_LIMIT_BYTES;
+  const mb = over ? Math.ceil(bytes / (1024 * 1024)) : Math.round(bytes / (1024 * 1024));
+  return over
     ? { tone: 'bad', key: 'whiteboard.size.over', vars: { mb } }
     : { tone: 'warn', key: 'whiteboard.size.near', vars: { mb } };
 }

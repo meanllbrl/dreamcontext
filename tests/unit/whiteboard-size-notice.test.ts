@@ -12,6 +12,7 @@ import { BOARD_SIZE_WARN_BYTES, GITHUB_FILE_LIMIT_BYTES, boardSizeNotice } from 
 import { GITHUB_FILE_LIMIT_BYTES as SERVER_LIMIT } from '../../src/lib/whiteboards/files.js';
 import { classifySyncError } from '../../src/lib/git-sync/failure.js';
 import { exchangeBoards } from '../../src/lib/git-sync/board-exchange.js';
+import { hostFileSizeNote } from '../../src/lib/git-sync/sync-engine.js';
 import { syncOutcome } from '../../dashboard/src/pages/whiteboards/syncOutcome.js';
 import type { BrainSyncResult } from '../../dashboard/src/hooks/useBrainStatus.js';
 
@@ -63,6 +64,15 @@ describe('Sync says why a too-big board did not travel', () => {
     expect(f.message).toContain('ana.excalidraw.md is 120.50 MB');
     expect(f.message).toContain("GitHub's 100 MB file limit");
     expect(f.message).not.toContain('—');
+  });
+
+  it('the sync engine\'s own note (the real push path) is the same kind, its way out kept word for word', () => {
+    const note = hostFileSizeNote('_dream_context/whiteboards/ana/ana.excalidraw.md', 'origin/main');
+    const f = classifySyncError(note);
+    expect(f.kind).toBe('too-large');
+    expect(f.message).toBe(note);
+    expect(f.message).toContain('git reset --soft origin/main');
+    expect(classifySyncError(hostFileSizeNote('')).kind).toBe('too-large');
   });
 
   it('the Sync button says the reason alone, not "Sync failed"', () => {
