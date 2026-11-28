@@ -161,61 +161,9 @@ describe('a member Super\'s own requests are items of its own record, mirrored i
     expect(own).toMatchObject({ direct: true, state: 'escalated', requestId: 'req-own-q' });
     expect((await mirrors()).find((x) => x.answers === own?.id)?.of).toBe('question');
   });
-
-  it('its own owner card and its own refused call: own owner items, mirrored as `owner`', async () => {
-    const session = await rotaSession();
-    const h = crew(session);
-    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: '```dream-view\n{"type":"run","id":"gh-login","command":"gh auth login","why":"sign in to GitHub"}\n```' }] } });
-    refuse(h, 'node scripts/report.mjs');
-    await _superInboxDrained();
-    const items = (await rota()).queue.filter((q) => q.own && q.kind === 'owner');
-    expect(items.map((q) => q.wait?.kind).sort()).toEqual(['refusal', 'run']);
-    const refusal = items.find((q) => q.wait?.kind === 'refusal');
-    expect(refusal?.state).toBe('escalated');
-    expect(refusal?.wait?.refusal).toMatchObject({ tool: 'Bash', input: 'node scripts/report.mjs', whole: true, source: 'classifier' });
-    // The pinned script's sha is read when the refusal is born (a once grant pins what he saw).
-    expect(refusal?.wait?.refusal?.scriptSha).toBeTruthy();
-    // A classifier category nobody measured is Allow once only (SAFE_CATEGORIES is empty) when
-    // given; with none, the script form takes every size.
-    expect(refusal?.offer?.sizes[0]).toBe('once');
-    const ofs = (await mirrors()).filter((m) => items.some((q) => q.id === m.answers)).map((m) => m.of);
-    expect(ofs).toEqual(['owner', 'owner']);
-    // The refusal's mirror carries its wait, refused call included, and its offer.
-    const rm = (await mirrors()).find((m) => m.answers === refusal?.id);
-    expect(rm?.wait).toMatchObject({ kind: 'refusal', id: refusal?.wait?.id, refusal: { tool: 'Bash', input: 'node scripts/report.mjs', whole: true, source: 'classifier' } });
-    expect(rm?.offer).toEqual(refusal?.offer);
-    // The card's mirror carries its wait too (it is drawn as Open, never as an Allow).
-    expect((await mirrors()).find((m) => m.answers === items.find((q) => q.wait?.kind === 'run')?.id)?.wait?.kind).toBe('run');
-    expect(ownerItems(await rota()).map((q) => q.id)).toEqual(expect.arrayContaining(items.map((q) => q.id)));
-  });
-
-  it('a replaced session closes every own item of the old one', async () => {
-    const session = await rotaSession();
-    const h = crew(session);
-    refuse(h, 'node scripts/report.mjs');
-    await _superInboxDrained();
-    expect((await rota()).queue.some((q) => q.own && q.state !== 'done')).toBe(true);
-    await writeSuper(root, 'm:rota', (s) => { s.session = 'sess-rota-next'; });
-    await writeSuper(root, 'm:rota', (s) => { syncOwnDraft(s, 'm:rota', 'sess-rota-next', null, Date.now()); });
-    await _superInboxDrained();
-    expect((await rota()).queue.filter((q) => q.own).every((q) => q.state === 'done')).toBe(true);
-  });
 });
 
 describe('main\'s own session', () => {
-  it('a refused call of main itself: an own item born escalated, no event to main', async () => {
-    await writeSuper(root, (s) => { s.enabled = true; });
-    const h = crew(MAIN);
-    refuse(h, 'node scripts/deploy-check.mjs', 'toolu_m1');
-    await _superInboxDrained();
-    const s = await main();
-    const own = s.queue.find((q) => q.own && q.kind === 'owner');
-    expect(own).toMatchObject({ state: 'escalated', sessionId: MAIN, wait: { kind: 'refusal' } });
-    // Main's own crew has no member: never a member size.
-    expect(own?.offer?.sizes).not.toContain('member');
-    expect(nextBatch(s).items.map((q) => q.id)).not.toContain(own?.id);
-    expect(ownerItems(s).map((q) => q.id)).toContain(own?.id);
-  });
 
   it('main\'s own question and permission prompts stay as they were: no item', async () => {
     await writeSuper(root, (s) => { s.enabled = true; });

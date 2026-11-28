@@ -207,24 +207,6 @@ describe('pressing ▶ Run clears the owner wait at the start, not the exit (run
     return (await readSuperState(root)).queue.find((q) => q.kind === 'owner' && q.card) as SuperQueueItem;
   }
 
-  it('the press also closes the refusal of the SAME command (one command, two waits); another refusal stays', async () => {
-    const { h } = await boot();
-    const open = await posted(h);
-    const same = refusalWait('Bash', RUN.command, 4000, { source: 'classifier' } as never);
-    const other = refusalWait('Bash', 'npm whoami', 4000, { source: 'classifier' } as never);
-    await writeSuper(root, (s) => {
-      for (const [i, w] of [same, other].entries()) {
-        s.queue.push({ id: `rf-item-${i}`, sessionId: C1, kind: 'owner', state: 'escalated', createdAt: Date.now() + 1_000, wait: { kind: 'refusal', id: w.id, key: w.key, refusal: w.refusal }, ownerText: w.line } as SuperQueueItem);
-      }
-    });
-    await drain();
-    startRun(C1, open.card!.cardRef, 'mac');
-    await drain();
-    expect((await item('rf-item-0')).state).toBe('done');
-    expect((await item('rf-item-1')).state).not.toBe('done');
-    expect(await item(open.id)).toMatchObject({ state: 'done', delivery: 'running' });
-  });
-
   it('a child with no live chat (parked, restarted) stops saying "needs you" at the press too', async () => {
     const { h } = await boot();
     const open = await posted(h);

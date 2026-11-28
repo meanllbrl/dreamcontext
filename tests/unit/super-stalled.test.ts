@@ -176,24 +176,6 @@ describe('the nudge, then the owner', () => {
     expect((await rota()).queue.filter((q) => q.kind === 'nudge')).toHaveLength(1);
   });
 
-  it('a turn that ends with a refusal: the refusal item, and no nudge', async () => {
-    const { session, h } = await rotaOnTheJob();
-    h.userSent('go on');
-    h.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_s1', name: 'Bash', input: { command: 'node scripts/report.mjs' } }] } });
-    h.observe({
-      type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_s1', is_error: true, content: 'blocked' }] },
-      tool_result_meta: [{ id: 'toolu_s1', permission_decision: { decision: 'reject', source: 'classifier', reason_type: 'classifier' } }],
-    });
-    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'The safety check refused it.' }] } });
-    h.observe({ type: 'result', subtype: 'success', is_error: false });
-    superTurnEnded(session);
-    await new Promise((r) => setTimeout(r, 5));
-    await _superInboxDrained();
-    const s = await rota();
-    expect(s.queue.some((q) => q.own && q.wait?.kind === 'refusal')).toBe(true);
-    expect(s.queue.some((q) => q.kind === 'nudge')).toBe(false);
-  });
-
   it('a nudge undeliverable for two minutes hands the stall to the owner', async () => {
     const { session, h } = await rotaOnTheJob();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

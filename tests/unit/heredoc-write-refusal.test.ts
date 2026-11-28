@@ -6,7 +6,7 @@
  *  - the heredoc's target files are read from the command (heredoc-write.ts);
  *  - a refusal the turn made good with a Write of the same file is no card;
  *  - a refused heredoc write into the project's own tmp is sent to the Write tool by the server
- *    at once (a server turn), never to him; refused again, it is his card like any refusal.
+ *    at once (a server turn), never to him; refused again, the agent is not told twice, and it is never his card (guvenlik-karti-yok).
  * Driven through the REAL `registerChat().observe()`.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -159,7 +159,7 @@ describe('a refused heredoc write is no card that sits', () => {
     expect(sent[0]).toContain('Write tool');
   });
 
-  it('the same call refused again after its server turn: his card, like any refusal (no loop)', async () => {
+  it('the same call refused again after its server turn: no second turn and no card (no loop)', async () => {
     const { sid, observe } = open();
     const sent = liveHandle(sid);
     for (const f of [bash('b1', BRIEF), ...classifierRefused('b1'), result]) observe(f);
@@ -168,29 +168,30 @@ describe('a refused heredoc write is no card that sits', () => {
     for (const f of [bash('b2', BRIEF), ...classifierRefused('b2'), result]) observe(f);
     await tick();
     expect(sent).toHaveLength(1);
-    expect(waitsOf(sid)).toHaveLength(1);
-    expect(waitsOf(sid)[0].refusal).toMatchObject({ tool: 'Bash', source: 'classifier' });
+    expect(waitsOf(sid)).toEqual([]);
   });
 
-  it('a command that ALSO does something else stays his card, even made good by a Write (review, Major 1)', async () => {
-    for (const extra of [`${BRIEF}\nrm -rf build`, `${BRIEF} && git push --force`, BRIEF.replace('<<\'EOF\'', '<<\'EOF\' & rm -rf x')]) {
+  it('a command that ALSO removes or pushes gets no Write redirect, and is told to judge it even after a later Write ran (review, Major 1)', async () => {
+    for (const extra of [`${BRIEF}\nrm -rf build`, `${BRIEF}\ngit push --force`, BRIEF.replace('<<\'EOF\'', '<<\'EOF\' & rm -rf x')]) {
       const { sid, observe } = open();
       const sent = liveHandle(sid);
       for (const f of [bash('b1', extra), ...classifierRefused('b1'), write('w1', '/p/_dream_context/tmp/super-prompts/lina-upsell-deney/brief.md'), ran('w1'), result]) observe(f);
       await tick();
-      expect(waitsOf(sid)).toHaveLength(1);
-      expect(sent).toEqual([]);
+      expect(waitsOf(sid)).toEqual([]);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).not.toContain(HEREDOC_WRITE_TURN_HEAD);
+      expect(sent[0]).toMatch(/is NOT rewritten: it stays refused/);
     }
   });
 
-  it('a turn he stopped, or a limit ended, never gets the server turn: his card (review, Major 2)', async () => {
+  it('a turn he stopped, or a limit ended, never gets a server turn, and no card (review, Major 2)', async () => {
     const { sid, h, observe } = open();
     const sent = liveHandle(sid);
     h.interrupted();
     for (const f of [bash('b1', BRIEF), ...classifierRefused('b1'), { ...result, subtype: 'error_during_execution', is_error: true }]) observe(f);
     await tick();
     expect(sent).toEqual([]);
-    expect(waitsOf(sid)).toHaveLength(1);
+    expect(waitsOf(sid)).toEqual([]);
 
     const limited = open();
     const sentL = liveHandle(limited.sid);
@@ -198,36 +199,38 @@ describe('a refused heredoc write is no card that sits', () => {
     for (const f of [bash('b1', BRIEF), ...classifierRefused('b1'), result]) limited.observe(f);
     await tick();
     expect(sentL).toEqual([]);
-    expect(waitsOf(limited.sid)).toHaveLength(1);
+    expect(waitsOf(limited.sid)).toEqual([]);
   });
 
-  it('a live process that cannot hear the server turn: the card after all, never nothing', async () => {
+  it('a live process that cannot hear the server turn: still no card (the refusal is in its transcript)', async () => {
     const { sid, observe } = open();
     registerCrewHandle(sid, { sendServerTurn: () => false });
     for (const f of [bash('b1', BRIEF), ...classifierRefused('b1'), result]) observe(f);
-    expect(waitsOf(sid)).toEqual([]);
     await tick();
-    expect(waitsOf(sid)).toHaveLength(1);
+    expect(waitsOf(sid)).toEqual([]);
   });
 
-  it('stays his card: a file outside the project tmp, a settings rule, or no live process to tell', async () => {
+  it('a file outside the project tmp or a settings rule: the general rewrite turn, never a card', async () => {
     const outside = `cat > ~/.zshrc <<'EOF'\nalias x=y\nEOF`;
     const a = open();
     const sentA = liveHandle(a.sid);
     for (const f of [bash('b1', outside), ...classifierRefused('b1'), result]) a.observe(f);
     await tick();
-    expect(waitsOf(a.sid)).toHaveLength(1);
-    expect(sentA).toEqual([]);
+    expect(waitsOf(a.sid)).toEqual([]);
+    expect(sentA).toHaveLength(1);
+    expect(sentA[0]).not.toContain(HEREDOC_WRITE_TURN_HEAD);
+    expect(sentA[0]).toMatch(/Not run: your Bash call was refused/);
 
     const b = open();
     const sentB = liveHandle(b.sid);
     for (const f of [bash('b1', BRIEF), ruleRefused('b1'), result]) b.observe(f);
     await tick();
-    expect(waitsOf(b.sid)).toHaveLength(1);
-    expect(sentB).toEqual([]);
+    expect(waitsOf(b.sid)).toEqual([]);
+    expect(sentB).toHaveLength(1);
 
     const c = open();
     for (const f of [bash('b1', BRIEF), ...classifierRefused('b1'), result]) c.observe(f);
-    expect(waitsOf(c.sid)).toHaveLength(1);
+    await tick();
+    expect(waitsOf(c.sid)).toEqual([]);
   });
 });
