@@ -317,7 +317,8 @@ export function useRemoveAgentIdentityPhoto() {
   return useMutation({
     mutationFn: (slug: string) =>
       api.post<{ agent: AgentSummary }>(`/agents/${encodeURIComponent(slug)}/photo/remove`, {}).then((r) => r.agent),
-    onSuccess: (_agent, slug) => { bumpPhotoEpoch(); invalidateAgent(queryClient, slug); },
+    // No epoch bump: the face stops asking for the file as soon as `hasPhoto` reads false.
+    onSuccess: (_agent, slug) => { invalidateAgent(queryClient, slug); },
   });
 }
 
