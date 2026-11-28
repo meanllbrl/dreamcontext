@@ -210,11 +210,11 @@ const URL_VALUE = /^\s*(?:(?:https?:)?\/\/|[a-z][a-z0-9+.-]*:(?!\s))/i;
 
 /**
  * `cancel` / `iptal` is money (cancel a subscription, a trial, an order) unless it is plainly a UI
- * cancel button: a bare label, a handler (`onCancel`, `handleCancel`) or a button class. Those
+ * cancel button: a label inside a button element or prop, a handler (`onCancel`, `handleCancel`) or a button class. Those
  * shapes are blanked before the money words are searched; anything else with the word still hits
  * (a false hit costs the light lane, a miss costs a paywall shipped on a short read).
  */
-const UI_CANCEL = /[>"'`]\s*(?:cancel|iptal|vazgec)\s*[<"'`]|\b(?:on|handle)cancel(?:click|button|btn)?\b|\bcancel[-_]?(?:button|btn)\b|\b(?:button|btn)[-_]?cancel\b|\.cancel(?=\s*[{,])/gi;
+const UI_CANCEL = /[>]\s*(?:cancel|iptal|vazgec)\s*<\/\w*button\b|\b(?:label|title|text|aria-label)\s*=\s*["'{`]*\s*(?:cancel|iptal|vazgec)\s*["'}`]|["'`](?:cancel|iptal|vazgec)["'`]\s*:|:\s*["'`](?:cancel|iptal|vazgec)["'`]|\bt\(\s*["'`](?:cancel|iptal)["'`]\s*\)|\b(?:on|handle)cancel(?:click|button|btn)?\b|\bcancel[-_]?(?:button|btn)\b|\b(?:button|btn)[-_]?cancel\b|\.cancel(?=\s*[{,])/gi;
 
 function moneyIn(text: string): string | null {
   const folded = foldAscii(text).replace(UI_CANCEL, ' ');
