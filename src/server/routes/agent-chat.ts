@@ -2746,7 +2746,7 @@ export function startChatSession(
   /** What this spawn carries (D4) and is told (D9); the reconcile compares against it (C4). */
   let browserSpawned: (ReturnType<typeof browserPlan> & { panel?: boolean }) | null = null;
   if (browserIdentity) { try { browserSpawned = browserPlan(browserIdentity, projectRoot); } catch { browserSpawned = null; } }
-  // The main Super drives the panel's browser where he opened it once (super-sag-panel C8, D7):
+  // The main Super always drives the panel browser (super-sag-panel C8; owner 2026-11-28):
   // its Playwright attaches through this spawn's own token on the lazy door, retired on dispose.
   const mainSuperPanel = isSuper && !agentChat && !scopedCard && !card && !app && !opts.firstRead && !bridgeTool && !!browserIdentity;
   const panelDoor = mainSuperPanel && panelAttachWanted(projectRoot) ? mintPanelToken(projectRoot) : null;
@@ -2762,7 +2762,9 @@ export function startChatSession(
   const browserVariant: BrowserVariant = panelAttach ? 'panel' : !browserSpawned ? 'none'
     : browserSpawned.variant === 'off' ? 'off'
       : !browserOverride ? 'none'
-        : browserSpawned.variant === 'has' && browserOverride.mode !== 'profile' ? (browserSpawned.resolution === 'found' ? 'temp' : 'none')
+        // Not on the identity's profile (the owner's own definition chose none, or another
+        // session's Chrome holds it right now): a real browser whose logins are not kept.
+        : browserSpawned.variant === 'has' && browserOverride.mode !== 'profile' ? 'temp'
           : browserSpawned.variant;
   /** The browser note the conversation last held (its transcript, then what this process wrote). */
   let browserHeld: NotedVariant | null = null;
@@ -3183,6 +3185,7 @@ export function startChatSession(
     try { ws.close(); } catch { /* already closed */ }
     releaseHeld();
     cleanupBriefing(); cleanupAgents(); cleanupModeNote(); cleanupDeferred();
+    browserOverride?.dispose(); panelDoor?.retire();
     return;
   }
   const bridgeMode = assistantConfig ? 'default' : crewBridge ?? (opts.leanMcp ? HEADLESS_ENVELOPES['super-child'].codex ?? 'default' : permissionModeFor(bypass));
@@ -3198,6 +3201,7 @@ export function startChatSession(
     try { ws.close(); } catch { /* already closed */ }
     releaseHeld();
     cleanupBriefing(); cleanupAgents(); cleanupModeNote(); cleanupDeferred();
+    browserOverride?.dispose(); panelDoor?.retire();
     return;
   }
   // Kind flag (plan D12), every chat, scoped cards included. The chat's own settings are a flag
@@ -3213,6 +3217,7 @@ export function startChatSession(
       try { ws.close(); } catch { /* already closed */ }
       releaseHeld();
       cleanupBriefing(); cleanupAgents(); cleanupModeNote(); cleanupDeferred();
+      browserOverride?.dispose(); panelDoor?.retire();
       app?.dispose();
       return;
     }

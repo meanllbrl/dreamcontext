@@ -8,6 +8,7 @@
  *   npm run verify:browser-profiles
  *
  * WHAT IT PROVES
+ *   ON   with no switch set, every identity is on its own kept profile (owner 2026-11-28).
  *   AC1  a login survives: identity A sets a lasting cookie and localStorage; a NEW process on A
  *        sees both; identity B and the project see neither; a project login is seen by the next
  *        project process.
@@ -45,7 +46,7 @@ if (!process.env.DC_VERIFY_UNDER_VITE_NODE) {
 }
 
 const { prepareBrowserOverride, freeLoopbackPort, BROWSER_IDLE_MS } = await import(join(REPO, 'src', 'lib', 'browser-override.ts'));
-const { browsersRoot, heldBy, isOn, prefsLocked, profileDir, setOn } = await import(join(REPO, 'src', 'lib', 'browser-profiles.ts'));
+const { browsersRoot, heldBy, isOn, prefsLocked, profileDir } = await import(join(REPO, 'src', 'lib', 'browser-profiles.ts'));
 const { systemChrome } = await import(join(REPO, 'src', 'cli', 'commands', 'browser.ts'));
 const WebSocket = createRequire(join(REPO, 'package.json'))('ws');
 
@@ -249,8 +250,9 @@ async function main() {
   const A = { kind: 'member', slug: 'ayse', scope: 'project' };
   const B = { kind: 'member', slug: 'bob', scope: 'project' };
   const P = { kind: 'project' };
-  // No Playwright server in this project: each identity gets the built-in once its switch is ON.
-  for (const id of [A, B, P]) setOn(id, PROJ, true, HOME);
+  // No Playwright server in this project, and no switch ever set: every identity browses on its
+  // own kept profile by DEFAULT (owner 2026-11-28, "cookie'leri de hatırlasın").
+  ok('every identity is ON by default, before any profile exists', [A, B, P].every((id) => isOn(id, PROJ, HOME)) && !existsSync(browsersRoot(HOME)));
 
   console.log('── AC6: a server that never browses starts no Chrome');
   {

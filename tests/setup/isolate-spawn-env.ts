@@ -4,6 +4,7 @@ import {
 } from '../../src/lib/automations/types.js';
 import { setCapacityFactsForTests } from '../../src/lib/super/capacity.js';
 import { setMcpHomeRedirectForTests } from '../../src/lib/mcp-store.js';
+import { setBrowsersHomeRedirectForTests } from '../../src/lib/browser-profiles.js';
 import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,6 +56,9 @@ setCapacityFactsForTests({
 //    retired mirror: writes aimed at the real home land in a throwaway dir. Tests that fake HOME
 //    (or pass one) are untouched.
 setMcpHomeRedirectForTests(homedir(), mkdtempSync(join(tmpdir(), 'dc-test-mcp-home-')));
+//    Likewise every chat spawn makes its identity's kept browser profile (owner 2026-11-28): one
+//    aimed at the real home lands in a throwaway dir, never in the developer's ~/.dreamcontext/browsers.
+setBrowsersHomeRedirectForTests(homedir(), mkdtempSync(join(tmpdir(), 'dc-test-browsers-home-')));
 
 // 5. The prompt hook prints its long blocks in full once per session, keyed by session id under
 //    HOME (hook-delivery.ts firstInSession). Hook processes spawned with the real HOME and a reused

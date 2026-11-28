@@ -199,7 +199,10 @@ describe('the spawn', () => {
   // project, exactly as an ordinary chat of this project does. `--mcp` names no longer narrow it.
   const mcpPart = (child: FakeChild): { files: string[]; env: string[]; strict: boolean } => {
     const a = argvOf(child);
-    return { files: mcpFiles(a), env: Object.keys(child.env).filter((k) => k.startsWith('DREAMCONTEXT_MCP_CFG')).sort(), strict: a.includes('--strict-mcp-config') };
+    // Every chat browses on its own kept profile by default (owner 2026-11-28): the browser's config
+    // is a fresh per-spawn file, so it is compared by kind, not by its random folder.
+    const files = mcpFiles(a).map((f) => (f.startsWith(join(tmpdir(), 'dreamcontext-browser')) ? '<browser>' : f));
+    return { files, env: Object.keys(child.env).filter((k) => k.startsWith('DREAMCONTEXT_MCP_CFG')).sort(), strict: a.includes('--strict-mcp-config') };
   };
 
   it('a Super child starts with the project\'s whole MCP set, the same stores as an ordinary chat, no strict flag, no lean file', () => {

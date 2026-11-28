@@ -6,8 +6,11 @@
  *
  * WHAT IT PROVES, in the real app:
  *
- *   AC11. A chat started with no Playwright server and its browser OFF is told it has none;
- *      the owner's `dreamcontext browser on` reaches it without a second ask: the next message
+ *   AC11. A chat started with no Playwright server and its browser OFF still has a browser
+ *      (owner 2026-11-28): the built-in server, headless, on an isolated profile, told so by the
+ *      `temp` note; the owner's "youtube'u aç browser'da" is driven there, live in the chat, and a
+ *      sub-agent's browser calls show live under its own card. The owner's
+ *      `dreamcontext browser on` reaches it without a second ask: the next message
  *      is the first turn of a successor that carries the built-in server, with the `has` note
  *      in that turn, never written to the old process; the note rides once, and a resumed
  *      transcript that already holds it is not told again.
@@ -38,6 +41,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -96,6 +100,14 @@ const inbox = [];
 const page1 = 'data:text/html,' + encodeURIComponent('<title>Verify page one</title><body style="margin:0;background:#3a6;color:#fff;font:80px sans-serif">PAGE ONE</body>');
 const page2 = 'data:text/html,' + encodeURIComponent('<title>Verify page two</title><body style="margin:0;background:#a36;color:#fff;font:80px sans-serif">PAGE TWO</body>');
 
+// As @playwright/mcp launches it: the spawn's profile (or none: isolated), its port and marker.
+async function launchCtx(c, viewport) {
+  const args = ['--remote-debugging-port=' + c.port, ...(c.marker ? ['--dc-spawn=' + c.marker] : [])];
+  const o = { channel: 'chrome', headless: true, args, ...(viewport ? { viewport } : {}) };
+  return c.userDataDir ? pw().launchPersistentContext(c.userDataDir, o) : (await pw().launch(o)).newContext(viewport ? { viewport } : {});
+}
+const SITE = () => 'http://127.0.0.1:' + readFileSync(${JSON.stringify(join(SCRATCH, 'site-port'))}, 'utf-8').trim();
+
 async function tool(name, input, run) {
   const id = 'toolu_' + (++seq);
   out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
@@ -121,6 +133,70 @@ async function runTurn(prompt) {
       return 'navigated';
     });
     out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ON-PAGE-ONE' }] } });
+  } else if (/youtube/i.test(prompt)) {
+    // The owner's own words from his screenshot (2026-11-28): the agent's playwright tools.
+    const q = 'https://www.youtube.com/results?search_query=' + encodeURIComponent('müge anlı');
+    await tool('mcp__playwright__browser_navigate', { url: q }, async () => {
+      ctx = await launchCtx(browserConfig(), { width: 1280, height: 720 });
+      page = ctx.pages()[0] || await ctx.newPage();
+      await page.goto(q).catch(() => {});
+      await sleep(6000);
+      return 'navigated';
+    });
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ON-YOUTUBE' }] } });
+  } else if (prompt === 'CLOSE-YT') {
+    await tool('mcp__playwright__browser_close', {}, async () => { await ctx.close(); ctx = null; await sleep(800); return 'closed'; });
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'YT-CLOSED' }] } });
+  } else if (prompt === 'SUBBROWSE') {
+    // A sub-agent (Agent tool) drives the same chat's browser: its calls carry parent_tool_use_id.
+    const agentId = 'toolu_agent_' + (++seq);
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: agentId, name: 'Agent', input: { description: 'Browse page one', prompt: 'Open page one.', subagent_type: 'general-purpose' } }] } });
+    out({ type: 'system', subtype: 'task_started', task_id: 'sub-browse', tool_use_id: agentId, task_type: 'local_agent', subagent_type: 'general-purpose', description: 'Browse page one', prompt: 'Open page one.' });
+    const subId = 'toolu_' + (++seq);
+    out({ type: 'assistant', parent_tool_use_id: agentId, message: { role: 'assistant', content: [{ type: 'tool_use', id: subId, name: 'mcp__playwright__browser_navigate', input: { url: 'page one' } }] } });
+    ctx = await launchCtx(browserConfig());
+    page = ctx.pages()[0] || await ctx.newPage();
+    await page.goto(page1);
+    await sleep(5000);
+    out({ type: 'user', parent_tool_use_id: agentId, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: subId, content: [{ type: 'text', text: 'navigated' }] }] } });
+    out({ type: 'system', subtype: 'task_notification', task_id: 'sub-browse', tool_use_id: agentId, status: 'completed', summary: 'Browse page one' });
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: agentId, content: [{ type: 'text', text: 'Page one is open.' }] }] } });
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'SUB-BROWSED' }] } });
+  } else if (prompt === 'PAR-A' || prompt === 'PAR-B') {
+    // Two chats at once (owner 2026-11-28: agent A on one tab, agent B on another): each spawn
+    // drives the Chrome on its OWN port, held open long enough for both to be seen together.
+    const target = prompt === 'PAR-A' ? page1 : page2;
+    await tool('mcp__playwright__browser_navigate', { url: prompt }, async () => {
+      const c = browserConfig();
+      ctx = await launchCtx(c);
+      page = ctx.pages()[0] || await ctx.newPage();
+      await page.goto(target);
+      appendFileSync(${JSON.stringify(join(SCRATCH, 'par-ports.jsonl'))}, JSON.stringify({ pid: process.pid, port: c.port, prompt, profile: c.userDataDir }) + '\\n');
+      await sleep(25000);
+      await ctx.close(); ctx = null;
+      return 'navigated';
+    });
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'PAR-DONE-' + prompt }] } });
+  } else if (prompt === 'LOGIN') {
+    // A site login: the site sets a lasting cookie; then the agent closes its browser.
+    await tool('mcp__playwright__browser_navigate', { url: 'login' }, async () => {
+      ctx = await launchCtx(browserConfig(), { width: 1280, height: 720 });
+      page = ctx.pages()[0] || await ctx.newPage();
+      await page.goto(SITE() + '/login');
+      await sleep(4000);
+      return 'logged in';
+    });
+    await tool('mcp__playwright__browser_close', {}, async () => { await ctx.close(); ctx = null; await sleep(800); return 'closed'; });
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'LOGGED-IN' }] } });
+  } else if (prompt === 'WHOAMI') {
+    await tool('mcp__playwright__browser_navigate', { url: 'home' }, async () => {
+      ctx = await launchCtx(browserConfig(), { width: 1280, height: 720 });
+      page = ctx.pages()[0] || await ctx.newPage();
+      await page.goto(SITE() + '/');
+      await sleep(5000);
+      return 'home';
+    });
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'WHOAMI-DONE' }] } });
   } else if (prompt === 'NEXT') {
     await tool('mcp__playwright__browser_navigate', { url: 'page two' }, async () => { await page.goto(page2); await sleep(2000); return 'navigated'; });
     out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ON-PAGE-TWO' }] } });
@@ -260,6 +336,34 @@ async function startServer(port) {
   throw new Error('dashboard server did not come up');
 }
 
+/** The playwright config a server definition names. */
+const configOfDef = (def) => { try { return def ? JSON.parse(readFileSync(def.args[def.args.indexOf('--config') + 1], 'utf-8')) : null; } catch { return null; } };
+const noteText = (m) => (m?.texts ?? []).slice(1).find((t) => t.startsWith('<dc-browser')) ?? '';
+const PROFILE_RE = /\/\.dreamcontext\/browsers\/projects\/[0-9a-f]+\/project$/;
+
+// A tiny site the agent logs into: /login sets a lasting cookie, / greets by it in its title.
+const siteHits = [];
+let siteCookies = [];
+function startSite() {
+  return new Promise((resolve) => {
+    const srv = createHttpServer((req, res) => {
+      siteHits.push(req.url);
+      const cookie = String(req.headers.cookie ?? '');
+      siteCookies.push(cookie);
+      if (req.url === '/login') {
+        res.writeHead(302, { 'Set-Cookie': 'dc_login=mehmet; Max-Age=86400; Path=/; SameSite=Lax', Location: '/' });
+        res.end();
+        return;
+      }
+      const who = /dc_login=([^;]+)/.exec(cookie)?.[1];
+      const title = who ? `Girişli: ${who}` : 'Giriş yok';
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<title>${title}</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:${who ? '#1f7a4d' : '#7a1f2b'};color:#fff;font:64px sans-serif">${title}</body>`);
+    });
+    srv.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+}
+
 const results = [];
 const ok = (label, cond, detail) => {
   results.push(!!cond);
@@ -270,10 +374,12 @@ async function main() {
   if (!existsSync(join(REPO, 'dist', 'index.js'))) throw new Error('run `npm run build` first');
   setupScratch();
   const port = await freePort();
-  const srv = await startServer(port);
+  let srv = await startServer(port);
+  const site = await startSite();
+  writeFileSync(join(SCRATCH, 'site-port'), String(site.address().port));
   const { chromium } = await import(join(REPO, 'node_modules', 'playwright', 'index.mjs'));
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: Number(process.env.VERIFY_WIDTH) || 1400, height: Number(process.env.VERIFY_WIDTH) < 600 ? 844 : 1000 } });
+  const page = await browser.newPage({ viewport: { width: Number(process.env.VERIFY_WIDTH) || 1400, height: Number(process.env.VERIFY_HEIGHT) || (Number(process.env.VERIFY_WIDTH) < 600 ? 844 : 1000) } });
   page.on('pageerror', (e) => console.log(`  [page error] ${String(e).slice(0, 160)}`));
   page.on('console', (m) => { if (m.type() === 'error') console.log(`  [console error] ${m.text().slice(0, 160)}`); });
   page.on('response', (r) => { if (r.status() >= 400) console.log(`  [failed request] ${r.status()} ${r.url().slice(0, 160)}`); });
@@ -292,6 +398,31 @@ async function main() {
     await page.keyboard.press('Enter');
   };
 
+  /** Opens the project's chat in `pg`; `fresh` starts a NEW chat (a second window, or after a restart). */
+  const openChat = async (pg, fresh = false) => {
+    await pg.goto(`http://127.0.0.1:${port}/?vault=proj`, { waitUntil: 'domcontentloaded' });
+    await pg.waitForTimeout(4000);
+    for (let i = 0; i < 3; i++) { await pg.keyboard.press('Escape'); await pg.waitForTimeout(300); }
+    // The chat lives in the agent surface: open it the way the first window did.
+    if (!(await pg.locator('.agent-surface.expanded').count())) {
+      for (const sel of ['.agent-fab', '.agent-overlay-head', '.agent-surface']) {
+        const el = pg.locator(sel).first();
+        if (await el.count()) { await el.click({ force: true }).catch(() => {}); await pg.waitForTimeout(1500); }
+        if (await pg.locator('.agent-surface.expanded').count()) break;
+      }
+    }
+    if (pg !== page || fresh) {
+      // A second window first shows the open chat ("open on your phone"): start a NEW one.
+      const nb = pg.locator('.agent-add-btn:visible').first();
+      await nb.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+      if (await nb.count()) { await nb.click().catch(() => {}); await pg.waitForTimeout(2000); }
+    }
+    if (!(await pg.locator('.chat-cmp-input:visible').count())) await pg.getByRole('button', { name: /Start chat/ }).click().catch(() => {});
+    try { await pg.locator('.chat-cmp-input:visible').first().waitFor({ timeout: 20000 }); } catch (err) {
+      if (shots) await pg.screenshot({ path: `${shots}/debug-openchat.png` }).catch(() => {});
+      throw err;
+    }
+  };
   try {
     await page.goto(`http://127.0.0.1:${port}/?vault=proj`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(4000);
@@ -306,37 +437,133 @@ async function main() {
     if (!(await vis('.chat-cmp-input').count())) await page.getByRole('button', { name: /Start chat/ }).click();
     ok('a chat session opens against the real WS route', await until(async () => (await vis('.chat-cmp-input').count()) > 0));
 
-    console.log('── AC11: the switch reaches a live chat');
+    console.log('── AC11: every chat has a browser, on its own kept profile by default');
     await send('HELLO');
-    ok('the stand-in answered', await until(async () => (await paneText()).includes('ANSWER:HELLO')));
+    const answered = await until(async () => (await paneText()).includes('ANSWER:HELLO'));
+    if (!answered && shots) await page.screenshot({ path: `${shots}/debug-hello.png` });
+    ok('the stand-in answered', answered);
     const s1 = spawns()[0];
-    ok('a project with no Playwright server and its browser OFF: the spawn carries no playwright server',
-      spawns().length === 1 && !playwrightOf(s1).any, JSON.stringify(spawns().map((s) => s.argv)));
-    ok('…and its first message tells it it has no browser (the off note)', noteOf(msgOf('HELLO')[0]) === 'off', JSON.stringify(msgOf('HELLO')));
-    const on = ownerCli(['browser', 'on', '--project', '--project-root', PROJ]);
-    ok('the owner turns the project browser ON from the CLI', on.status === 0, `${on.stdout}\n${on.stderr}`);
+    const pw1 = playwrightOf(s1).last;
+    const cfg1 = configOfDef(pw1);
+    ok('a project with no Playwright server: the spawn still carries the built-in, headless',
+      spawns().length === 1 && pw1 && pw1.command === 'npx' && pw1.args[1] === '@playwright/mcp@latest' && pw1.args.includes('--headless'),
+      JSON.stringify(spawns().map((s) => s.argv)));
+    ok("…on the project's own kept profile, by default (no `browser on` needed), with a loopback CDP door",
+      PROFILE_RE.test(String(cfg1?.browser?.userDataDir ?? '')) && !cfg1?.browser?.isolated && /^--remote-debugging-port=\d+$/.test(cfg1?.browser?.launchOptions?.args?.[0] ?? ''),
+      JSON.stringify(cfg1));
+    const helloNote = noteText(msgOf('HELLO')[0]);
+    ok('…and its first message says it has a kept browser the owner watches, to use unless he asks for a script by name (the has note)',
+      noteOf(msgOf('HELLO')[0]) === 'has' && helloNote.includes('use THESE tools') && helloNote.includes('unless the owner explicitly asks for that by name'), helloNote);
+
+    console.log("── the owner's ask from his screenshot, live in the chat");
+    const YT = "youtube'u aç browser'da ve müge anlıyı arat";
+    await send(YT);
+    ok('the live view opens in the browser step', await until(async () => (await vis('.chat-browser').count()) === 1, 25000));
+    ok('…showing YouTube', await until(async () => /youtube/i.test(await vis('.chat-browser-window').first().innerText()), 15000),
+      await vis('.chat-browser-window').first().innerText().catch(() => ''));
+    await until(async () => (await paneText()).includes('ON-YOUTUBE'), 15000);
+    await page.waitForTimeout(1500);
+    if (shots) await page.screenshot({ path: `${shots}/result-1.png` });
+    await send('CLOSE-YT');
+    ok('…and it goes once the agent closes the browser', await until(async () => (await page.locator('.chat-browser').count()) === 0, 15000));
+    await until(async () => (await paneText()).includes('YT-CLOSED'), 10000);
+
+    console.log("── a sub-agent's browser, live under its card");
+    await send('SUBBROWSE');
+    ok("a sub-agent's browser call shows the live view", await until(async () => (await vis('.chat-browser').count()) === 1, 25000));
+    const subHost = await page.evaluate(() => {
+      const v = document.querySelector('.chat-browser');
+      const prev = v?.closest('.chat-browser-slot')?.previousElementSibling;
+      return { inToolcard: !!v?.closest('.chat-toolcard'), afterCard: prev ? prev.className : null };
+    });
+    ok('…right under its sub-agent card, never in a tool row', !subHost.inToolcard && /chat-subagents/.test(subHost.afterCard ?? ''), JSON.stringify(subHost));
+    ok('…showing the page the sub-agent opened', await until(async () => (await vis('.chat-browser-title').innerText()) === 'Verify page one', 10000));
+    if (shots) await page.screenshot({ path: `${shots}/result-2.png` });
+    await until(async () => (await paneText()).includes('SUB-BROWSED'), 15000);
+    await send('CLOSE-YT');
+    await until(async () => (await page.locator('.chat-browser').count()) === 0, 15000);
+    await until(async () => (await paneText()).split('YT-CLOSED').length > 2, 10000);
+
+    console.log('── two agents at once, each in its own browser (both spawned BEFORE either browses)');
+    {
+      // Chat B is opened and answers once while nobody's Chrome holds the kept profile (A closed
+      // its browser above): the profile is decided at spawn, so B must still not get A's.
+      const ctx2 = await browser.newContext({ viewport: { width: Number(process.env.VERIFY_WIDTH) || 1400, height: Number(process.env.VERIFY_HEIGHT) || 1000 } });
+      const p2 = await ctx2.newPage();
+      await openChat(p2);
+      const before = spawns().length;
+      const send2 = async (text) => {
+        await p2.locator('.chat-cmp-input:visible').first().click();
+        await p2.locator('.chat-cmp-input:visible').first().fill(text);
+        await p2.keyboard.press('Enter');
+      };
+      await send2('HELLO-B');
+      const pane2 = async () => (await p2.locator('.chat-pane:visible').first().innerText()).replace(/\s+/g, ' ');
+      ok('chat B is spawned and answers while no Chrome holds the profile', await until(async () => (await pane2()).includes('ANSWER:HELLO-B'), 30000) && spawns().length === before + 1);
+      ok("…and B is told its logins are not kept (the temp note): A's live session has the kept profile", noteOf(msgOf('HELLO-B')[0]) === 'temp', JSON.stringify(msgOf('HELLO-B')));
+      // Now both browse at once.
+      await send('PAR-A');
+      await send2('PAR-B');
+      const titleOf = (pg) => pg.locator('.chat-browser-title:visible').first().innerText().catch(() => '');
+      const both = await until(async () => (await titleOf(page)) === 'Verify page one' && (await titleOf(p2)) === 'Verify page two', 30000);
+      const par = readJsonl(join(SCRATCH, 'par-ports.jsonl'));
+      const parA = par.find((e) => e.prompt === 'PAR-A');
+      const parB = par.find((e) => e.prompt === 'PAR-B');
+      ok('two chats browse AT THE SAME TIME, each live in its own window: A on page one, B on page two', both,
+        JSON.stringify({ a: await titleOf(page), b: await titleOf(p2), par }));
+      ok('…from two processes on two different browsers: A on the kept profile, B isolated (neither takes the other\'s tab)',
+        par.length === 2 && parA && parB && parA.pid !== parB.pid && parA.port !== parB.port && PROFILE_RE.test(String(parA.profile ?? '')) && !parB.profile && spawns().length === before + 1,
+        JSON.stringify(par));
+      ok('…and no call failed with "already in use"', !(await pane2()).includes('already in use') && !(await paneText()).includes('already in use'));
+      if (shots) {
+        await page.screenshot({ path: `${shots}/result-3a.png` });
+        await p2.screenshot({ path: `${shots}/result-3b.png` });
+      }
+      await until(async () => (await paneText()).includes('PAR-DONE-PAR-A'), 40000);
+      // Chat B is done: close its session (its tab), so the restart below reopens only chat A's
+      // world and the login check never lands in B's isolated, by-design cookie-less browser.
+      await p2.getByRole('button', { name: /^Close Chat 2$/ }).first().click().catch(() => {});
+      await p2.waitForTimeout(1500);
+      await ctx2.close();
+      ok("…chat B's session is closed before the restart", await until(async () => (await page.getByRole('tab', { name: /Chat 2/ }).count()) === 0, 15000));
+    }
+
+    console.log('── the login is kept: browser closed, chat closed, app restarted');
+    await send('LOGIN');
+    ok('the agent logs in on a site, which sets a lasting cookie, then closes its browser',
+      await until(async () => (await paneText()).includes('LOGGED-IN'), 25000) && siteHits.includes('/login'));
+    const profileDir = String(cfg1?.browser?.userDataDir ?? '');
+    const cookieFile = [join(profileDir, 'Default', 'Network', 'Cookies'), join(profileDir, 'Default', 'Cookies')].find((f) => existsSync(f));
+    ok('…the cookie is written into the kept profile on disk', !!cookieFile && readFileSync(cookieFile).includes('dc_login'), cookieFile ?? profileDir);
+    // The app restarts: the server and every chat process end; a NEW chat starts after it.
+    srv.kill();
+    await new Promise((r) => setTimeout(r, 2500));
+    srv = await startServer(port);
+    await openChat(page, true);
+    const beforeWho = spawns().length;
+    await send('WHOAMI');
+    ok('after the restart a new chat process browses the site', await until(async () => (await paneText()).includes('WHOAMI-DONE'), 30000) && spawns().length > beforeWho);
+    ok('…still logged in: the site read the kept cookie', await until(async () => (await vis('.chat-browser-title').first().innerText().catch(() => '')) === 'Girişli: mehmet', 15000),
+      `${await vis('.chat-browser-title').first().innerText().catch(() => '')} | ${JSON.stringify(siteCookies)}`);
+    console.log(`  profile: ${profileDir}`);
+    if (shots) await page.screenshot({ path: `${shots}/result-4.png` });
+
+    console.log('── the owner turns it off, and on again');
+    const off = ownerCli(['browser', 'off', '--project', '--project-root', PROJ]);
+    ok('`browser off` removes the profile with its logins and leaves it off', off.status === 0 && /stays off/.test(off.stdout), `${off.stdout}\n${off.stderr}`);
     await send('HELLO2');
-    ok('the next message is answered', await until(async () => (await paneText()).includes('ANSWER:HELLO2')));
-    const s2 = spawns()[1];
-    const hello2 = msgOf('HELLO2');
-    ok('…by a successor process, never the old one', spawns().length === 2 && hello2.length === 1 && hello2[0].pid === s2?.pid && hello2[0].pid !== s1.pid,
-      JSON.stringify({ spawns: spawns().map((s) => s.pid), hello2: hello2.map((m) => m.pid) }));
-    const built = playwrightOf(s2).last;
-    ok('…that carries the built-in playwright server: canonical, headless',
-      built && built.command === 'npx' && built.args[0] === '-y' && built.args[1] === '@playwright/mcp@latest' && built.args.includes('--headless'),
-      JSON.stringify(built));
-    ok('…and the same message tells it it has a browser now (the has note)', noteOf(hello2[0]) === 'has', JSON.stringify(hello2));
+    ok('the next message is answered', await until(async () => (await paneText()).includes('ANSWER:HELLO2'), 30000));
+    const sOff = spawns()[spawns().length - 1];
+    const cfgOff = configOfDef(playwrightOf(sOff).last);
+    ok('…by a successor on an isolated browser (no profile), told so (temp)', cfgOff?.browser?.isolated === true && !cfgOff?.browser?.userDataDir && noteOf(msgOf('HELLO2')[0]) === 'temp',
+      JSON.stringify({ cfgOff, note: msgOf('HELLO2') }));
+    const on = ownerCli(['browser', 'on', '--project', '--project-root', PROJ]);
+    ok('`browser on` turns it back on', on.status === 0, `${on.stdout}\n${on.stderr}`);
     await send('HELLO3');
-    ok('a second message to the same process', await until(async () => (await paneText()).includes('ANSWER:HELLO3')));
-    ok('…carries no note again', msgOf('HELLO3').length === 1 && msgOf('HELLO3')[0].pid === s2?.pid && noteOf(msgOf('HELLO3')[0]) === null,
-      JSON.stringify(msgOf('HELLO3')));
-    // A `/clear` empties the conversation the note lived in: the next message owes it again.
-    await send('/clear');
-    ok('the owner clears the conversation', await until(async () => msgOf('/clear').length === 1), JSON.stringify(messages().map((m) => m.texts[0])));
+    ok('…and the next message goes to a successor on the kept profile again (has)', await until(async () => (await paneText()).includes('ANSWER:HELLO3'), 30000)
+      && PROFILE_RE.test(String(configOfDef(playwrightOf(spawns()[spawns().length - 1]).last)?.browser?.userDataDir ?? '')) && noteOf(msgOf('HELLO3')[0]) === 'has', JSON.stringify(msgOf('HELLO3')));
     await send('HELLO4');
-    ok('…and the next message is answered', await until(async () => (await paneText()).includes('ANSWER:HELLO4')));
-    ok('…carrying the has note again', msgOf('HELLO4').length === 1 && msgOf('HELLO4')[0].pid === s2?.pid && noteOf(msgOf('HELLO4')[0]) === 'has',
-      JSON.stringify(msgOf('HELLO4')));
+    ok('a second message to the same process carries no note again', await until(async () => (await paneText()).includes('ANSWER:HELLO4'), 20000) && noteOf(msgOf('HELLO4')[0]) === null, JSON.stringify(msgOf('HELLO4')));
 
     console.log('── the spawn');
     // The project now declares its own (headed) Playwright: the next frame goes to a successor
@@ -461,6 +688,7 @@ async function main() {
   } finally {
     await browser.close();
     srv.kill();
+    site.close();
   }
 
   const failed = results.filter((r) => !r).length;

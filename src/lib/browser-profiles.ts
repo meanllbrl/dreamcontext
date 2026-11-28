@@ -2,7 +2,7 @@ import {
   chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { memberScope } from './agents/scope.js';
 import { isSafeAutomationSlug } from './agents/slot.js';
 import { projectKey } from './local-store.js';
@@ -34,8 +34,15 @@ export type BrowserIdentity =
   /** The Super panel's browser (plan super-sag-panel C1): his Browser tab, driven by him and the main Super. */
   | { kind: 'super' };
 
-/** The switch, a file inside the profile. Chrome never reads or writes it. */
+/** The switch, a file inside the profile. Chrome never reads or writes it. Kept for `browser
+ *  list` and older builds; the switch itself is now ON unless the owner turned it off. */
 export const ON_MARKER = '.dreamcontext-browser-on';
+/**
+ * The owner's `browser off`, a file inside an otherwise empty profile. Owner 2026-11-28 ("cookie'leri
+ * de hatırlasın, burası çok muhim"): every identity browses on its own kept profile by DEFAULT, so
+ * a login survives a closed chat, a restarted agent and an app restart; only this marker says no.
+ */
+export const OFF_MARKER = '.dreamcontext-browser-off';
 /** Inside a project folder: the project root it stands for, for `browser list`. */
 const PROJECT_ROOT_FILE = 'root';
 
@@ -53,8 +60,19 @@ export const PROFILE_PREFS: ReadonlyArray<readonly [string[], boolean]> = [
   [['autofill', 'credit_card_enabled'], false],
 ];
 
+/** Test seam (the suite's setup file): a spawn test that does not fake HOME would make profiles in
+ *  the developer's REAL `~/.dreamcontext/browsers` (every chat browses by default since 2026-11-28);
+ *  aimed at that home, they land in a throwaway dir. Production never sets it. */
+let homeRedirect: { from: string; to: string } | null = null;
+export function setBrowsersHomeRedirectForTests(from: string | null, to?: string): void {
+  homeRedirect = from && to ? { from: resolve(from), to } : null;
+}
+function browsersHome(home: string): string {
+  return homeRedirect && resolve(home) === homeRedirect.from ? homeRedirect.to : home;
+}
+
 export function browsersRoot(home: string = homedir()): string {
-  return join(home, '.dreamcontext', 'browsers');
+  return join(browsersHome(home), '.dreamcontext', 'browsers');
 }
 
 const HEX_KEY = /^[0-9a-f]{16}$/;
@@ -146,6 +164,23 @@ export function existingProfile(identity: BrowserIdentity, projectRoot: string, 
   return contained(p, home) ? p : null;
 }
 
+/**
+ * True when the identity's directory is simply not there yet (nothing at it or above it that G1
+ * refuses), so a spawn may make it. False for a link, a file, an escape or no name at all.
+ */
+function profileAbsent(identity: BrowserIdentity, projectRoot: string, home: string): boolean {
+  const segs = segments(identity, projectRoot);
+  if (!segs) return false;
+  let p = browsersRoot(home);
+  for (const s of ['', ...segs]) {
+    if (s) p = join(p, s);
+    const there = existsSync(p) || isLink(p);
+    if (!there) return true;
+    if (!isRealDir(p)) return false;
+  }
+  return false;
+}
+
 /** Make one directory level 0700, or refuse when something that is not a real directory is there. */
 function stepDir(p: string): boolean {
   if (existsSync(p) || isLink(p)) return isRealDir(p);
@@ -229,7 +264,7 @@ export function writeProfilePrefs(dir: string): boolean {
 export function ensureProfile(identity: BrowserIdentity, projectRoot: string, home: string = homedir()): string | null {
   const segs = segments(identity, projectRoot);
   if (!segs) return null;
-  const dc = join(home, '.dreamcontext');
+  const dc = join(browsersHome(home), '.dreamcontext');
   try { mkdirSync(dc, { recursive: true, mode: 0o700 }); } catch { return null; }
   let p = browsersRoot(home);
   if (!stepDir(p)) return null;
@@ -254,22 +289,24 @@ export function superProfileExists(projectRoot: string, home: string = homedir()
   return existingProfile({ kind: 'super' }, projectRoot, home) !== null;
 }
 
-/** The switch (D4): ON only when the marker is a real file inside a contained profile. */
+/**
+ * The switch (D4), ON by default (owner 2026-11-28): OFF only when the owner's off marker is a real
+ * file inside a contained profile. No profile yet is ON: the spawn makes it (`ensureProfile`, which
+ * refuses a link or an escape, and then the session gets no kept profile at all).
+ */
 export function isOn(identity: BrowserIdentity, projectRoot: string, home: string = homedir()): boolean {
   const dir = existingProfile(identity, projectRoot, home);
-  return !!dir && isRealFile(join(dir, ON_MARKER));
+  if (!dir) return profileAbsent(identity, projectRoot, home);
+  return !isRealFile(join(dir, OFF_MARKER));
 }
 
-/** Turn the switch on (creating the profile) or off (the marker only; `removeProfile` deletes). */
+/** Turn the switch on or off. Both make the profile (an empty one carries the off marker). */
 export function setOn(identity: BrowserIdentity, projectRoot: string, on: boolean, home: string = homedir()): boolean {
-  if (!on) {
-    const dir = existingProfile(identity, projectRoot, home);
-    if (!dir) return true;
-    try { rmSync(join(dir, ON_MARKER), { force: true }); return true; } catch { return false; }
-  }
   const dir = ensureProfile(identity, projectRoot, home);
   if (!dir) return false;
-  const marker = join(dir, ON_MARKER);
+  const [drop, put] = on ? [OFF_MARKER, ON_MARKER] : [ON_MARKER, OFF_MARKER];
+  try { rmSync(join(dir, drop), { force: true }); } catch { return false; }
+  const marker = join(dir, put);
   return isRealFile(marker) || writePrivate(marker, `${new Date().toISOString()}\n`);
 }
 
@@ -295,6 +332,49 @@ export function heldByDir(dir: string): { pid: number } | null {
   try { target = readlinkSync(join(dir, 'SingletonLock')); } catch { return null; }
   const pid = lockPid(target);
   return pid && alive(pid) ? { pid } : null;
+}
+
+/**
+ * A session's claim on a kept profile, on disk beside Chrome's own files so EVERY process sees it
+ * (review r2: a scheduled routine runs in its own `dreamcontext automations` process, beside the
+ * app's server). One 0600 file per spawn, named `<pid>-<id>`, inside a 0700 folder Chrome never
+ * reads. A claim whose process is gone (a crash) counts for nothing and is swept on the next read.
+ */
+const CLAIMS_DIR = '.dreamcontext-claims';
+const CLAIM_NAME = /^(\d+)-[0-9a-f]{32}$/;
+
+/** Claim `dir` for this process; the returned release removes the claim. Null when it cannot be written. */
+export function claimProfileDir(dir: string, id: string): (() => void) | null {
+  if (!/^[0-9a-f]{32}$/.test(id)) return null;
+  const claims = join(dir, CLAIMS_DIR);
+  if (!stepDir(claims)) return null;
+  const file = join(claims, `${process.pid}-${id}`);
+  if (!writePrivate(file, `${new Date().toISOString()}\n`)) return null;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    try { if (!isLink(file)) rmSync(file, { force: true }); } catch { /* already gone */ }
+  };
+}
+
+/** The live claims on `dir`, other than `except` (a claim file name); dead ones are swept. */
+export function liveClaims(dir: string, except: string | null = null): number {
+  const claims = join(dir, CLAIMS_DIR);
+  if (!isRealDir(claims)) return 0;
+  let names: string[] = [];
+  try { names = readdirSync(claims); } catch { return 0; }
+  let n = 0;
+  for (const name of names) {
+    if (name === except) continue;
+    const m = CLAIM_NAME.exec(name);
+    if (!m) continue;
+    const p = join(claims, name);
+    if (!isRealFile(p)) continue;
+    if (alive(Number(m[1]))) n++;
+    else { try { rmSync(p, { force: true }); } catch { /* another sweep */ } }
+  }
+  return n;
 }
 
 export function heldBy(identity: BrowserIdentity, projectRoot: string, home: string = homedir()): { pid: number } | null {
@@ -363,7 +443,7 @@ export function listProfiles(home: string = homedir()): ListedProfile[] {
     if (!isRealDir(dir) || !contained(dir, home)) return;
     out.push({
       identity, dir, ...(key ? { projectKey: key } : {}), ...(projectRoot ? { projectRoot } : {}),
-      on: isRealFile(join(dir, ON_MARKER)), bytes: dirBytes(dir), heldBy: heldByDir(dir),
+      on: !isRealFile(join(dir, OFF_MARKER)), bytes: dirBytes(dir), heldBy: heldByDir(dir),
     });
   };
   for (const slug of safeNames(join(root, 'members'))) {

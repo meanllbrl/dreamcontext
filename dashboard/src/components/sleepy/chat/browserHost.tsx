@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import { BrowserLive } from './BrowserLive';
+import { isBrowserTool } from './browserLiveStore';
 
 /**
  * WHERE the live browser is drawn: inside the step that is driving it (owner pick, 2026-10-09).
@@ -22,16 +23,17 @@ export interface BrowserHost {
 const BrowserHostContext = createContext<BrowserHost | null>(null);
 export const BrowserHostProvider = BrowserHostContext.Provider;
 
-/** A tool of a Playwright MCP server: `mcp__<server>__browser_<verb>`. */
-export function isBrowserTool(name: string): boolean {
-  return /^mcp__.+__browser_[a-z_]+$/.test(name);
-}
+export { isBrowserTool };
 
-/** The last browser step among `items`, which the pane passes in transcript order. */
-export function lastBrowserToolId(items: ReadonlyArray<{ kind: string; id: string; name?: string }>): string | null {
+/**
+ * The last browser step among `items`, which the pane passes in transcript order. An Agent call
+ * whose sub-agent drove the browser (`browses`) is one too: the sub-agent shares this chat's
+ * browser, and its own steps never reach this transcript, so its card hosts the view.
+ */
+export function lastBrowserToolId(items: ReadonlyArray<{ kind: string; id: string; name?: string; browses?: boolean }>): string | null {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const it = items[i];
-    if (it.kind === 'tool' && typeof it.name === 'string' && isBrowserTool(it.name)) return it.id;
+    if (it.kind === 'tool' && (it.browses === true || (typeof it.name === 'string' && isBrowserTool(it.name)))) return it.id;
   }
   return null;
 }

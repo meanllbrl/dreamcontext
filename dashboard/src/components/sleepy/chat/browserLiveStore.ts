@@ -12,6 +12,11 @@ import type { BrowserFrame } from '../../../lib/chatProtocol';
  * when the server says the browser closed, and when the session is disposed.
  */
 
+/** A tool of a Playwright MCP server: `mcp__<server>__browser_<verb>`. */
+export function isBrowserTool(name: string): boolean {
+  return /^mcp__.+__browser_[a-z_]+$/.test(name);
+}
+
 export interface BrowserLiveState {
   frame: BrowserFrame;
   /** The owner tucked the view away. Cleared when the browser closes, so the next run shows. */

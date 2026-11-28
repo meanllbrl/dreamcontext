@@ -7,14 +7,14 @@
  * with that: which definition it finds, and what it emits in its place.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, symlinkSync, cpSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, symlinkSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   BROWSER_IDLE_MS, BUILTIN_SERVER_NAME, browserPlan, findPlaywrightServer, isPlaywrightServer, mergedConfig, overrideDefinition,
-  panelAttachServer, panelDefinition, preparePanelAttach, prepareBrowserOverride, resolvePlaywright,
+  panelAttachServer, panelDefinition, preparePanelAttach, prepareBrowserOverride, resetProfileClaimsForTests, resolvePlaywright,
 } from '../../src/lib/browser-override.js';
-import { isOn, profileDir, setOn, type BrowserIdentity } from '../../src/lib/browser-profiles.js';
+import { isOn, OFF_MARKER, profileDir, setOn, type BrowserIdentity } from '../../src/lib/browser-profiles.js';
 import { ownedLoopbackPorts, resetOwnedPortsForTests } from '../../src/server/owned-ports.js';
 
 let home: string;
@@ -164,10 +164,24 @@ describe('resolvePlaywright (D4)', () => {
 });
 
 describe('prepareBrowserOverride with an identity (AC3)', () => {
-  beforeEach(() => resetOwnedPortsForTests());
+  beforeEach(() => { resetOwnedPortsForTests(); resetProfileClaimsForTests(); });
 
-  it('none + OFF: no override; none + ON: the canonical playwright server on the identity profile', () => {
-    expect(prepareBrowserOverride(project, home, () => 45700, { identity: MEMBER })).toBeNull();
+  it('none + OFF: the canonical server on an isolated profile (owner 2026-11-28); none + ON: on the identity profile', () => {
+    for (const identity of [MEMBER, PROJECT]) {
+      expect(setOn(identity, project, false, home)).toBe(true);
+      const off = prepareBrowserOverride(project, home, () => 45700, { identity })!;
+      expect(off.server).toBe(BUILTIN_SERVER_NAME);
+      expect(off.mode).toBe('shared');
+      expect(off.port).toBe(45700);
+      const { def, cfg } = configOf(off);
+      expect(def.args.slice(0, 3)).toEqual(['-y', '@playwright/mcp@latest', '--headless']);
+      expect(cfg.browser.isolated).toBe(true);
+      expect(cfg.browser.userDataDir).toBeUndefined();
+      expect(cfg.browser.launchOptions.args).toContain('--remote-debugging-port=45700');
+      off.dispose();
+    }
+    // OFF keeps only the owner's off marker: no Chrome data was written into the profile.
+    expect(readdirSync(profileDir(MEMBER, project, home)).sort()).toEqual(['Default', OFF_MARKER].sort());
     expect(setOn(MEMBER, project, true, home)).toBe(true);
     const o = prepareBrowserOverride(project, home, () => 45701, { identity: MEMBER })!;
     expect(o.server).toBe(BUILTIN_SERVER_NAME);
@@ -191,6 +205,7 @@ describe('prepareBrowserOverride with an identity (AC3)', () => {
     expect(configOf(on).cfg.timeouts.idle).toBe(BROWSER_IDLE_MS);
     on.dispose();
     setOn(PROJECT, project, false, home);
+    setOn(MEMBER, project, false, home);
     for (const identity of [PROJECT, MEMBER]) {
       const off = prepareBrowserOverride(project, home, () => 45702, { identity })!;
       expect(off.mode).toBe('shared');
@@ -199,8 +214,76 @@ describe('prepareBrowserOverride with an identity (AC3)', () => {
       expect(cfg.timeouts).toBeUndefined();
       off.dispose();
     }
-    // OFF never makes a profile folder either.
-    expect(existsSync(profileDir(MEMBER, project, home))).toBe(false);
+    expect(readdirSync(profileDir(MEMBER, project, home)).sort()).toEqual(['Default', OFF_MARKER].sort());
+  });
+
+  it('ON is the default (owner 2026-11-28): with no switch ever set, a member and the project browse on their kept profile', () => {
+    for (const [identity, port] of [[MEMBER, 45705], [PROJECT, 45706]] as const) {
+      expect(isOn(identity, project, home)).toBe(true);
+      const o = prepareBrowserOverride(project, home, () => port, { identity })!;
+      expect(o.server).toBe(BUILTIN_SERVER_NAME);
+      expect(o.mode).toBe('profile');
+      expect(configOf(o).cfg.browser.userDataDir).toBe(profileDir(identity, project, home));
+      o.dispose();
+    }
+  });
+
+  it('two sessions spawned before either browses: the first keeps the profile, the second gets its own isolated browser; once the first ends, the next takes the profile back', () => {
+    const a = prepareBrowserOverride(project, home, () => 45708, { identity: PROJECT })!;
+    const b = prepareBrowserOverride(project, home, () => 45709, { identity: PROJECT })!;
+    expect(a.mode).toBe('profile');
+    expect(b.mode).toBe('shared');
+    expect(configOf(b).cfg.browser.isolated).toBe(true);
+    expect(configOf(b).cfg.browser.userDataDir).toBeUndefined();
+    b.dispose();
+    // The isolated one held no claim: the profile is still the first session's.
+    const c = prepareBrowserOverride(project, home, () => 45710, { identity: PROJECT })!;
+    expect(c.mode).toBe('shared');
+    c.dispose();
+    a.dispose();
+    a.dispose(); // twice is once
+    // An in-place successor right after: its predecessor's Chrome may still be closing.
+    const dir = profileDir(PROJECT, project, home);
+    symlinkSync(`h-${process.pid}`, join(dir, 'SingletonLock'));
+    const d = prepareBrowserOverride(project, home, () => 45711, { identity: PROJECT })!;
+    expect(d.mode).toBe('profile');
+    d.dispose();
+  });
+
+  it("another PROCESS's live claim (a scheduled routine's CLI) isolates this spawn; a dead process's claim is swept", () => {
+    const dir = profileDir(PROJECT, project, home);
+    expect(setOn(PROJECT, project, true, home)).toBe(true);
+    mkdirSync(join(dir, '.dreamcontext-claims'), { recursive: true });
+    // process.ppid is alive and is not this process: another process's claim.
+    writeFileSync(join(dir, '.dreamcontext-claims', `${process.ppid}-${'a'.repeat(32)}`), 'x');
+    const a = prepareBrowserOverride(project, home, () => 45712, { identity: PROJECT })!;
+    expect(a.mode).toBe('shared');
+    expect(configOf(a).cfg.browser.isolated).toBe(true);
+    a.dispose();
+    rmSync(join(dir, '.dreamcontext-claims'), { recursive: true, force: true });
+    mkdirSync(join(dir, '.dreamcontext-claims'));
+    const dead = join(dir, '.dreamcontext-claims', `999999-${'b'.repeat(32)}`);
+    writeFileSync(dead, 'x');
+    const b = prepareBrowserOverride(project, home, () => 45713, { identity: PROJECT })!;
+    expect(b.mode).toBe('profile');
+    expect(existsSync(dead)).toBe(false);
+    // Its own claim is on disk while it lives, gone after dispose.
+    expect(readdirSync(join(dir, '.dreamcontext-claims'))).toEqual([expect.stringMatching(new RegExp(`^${process.pid}-[0-9a-f]{32}$`))]);
+    b.dispose();
+    expect(readdirSync(join(dir, '.dreamcontext-claims'))).toEqual([]);
+  });
+
+  it('a profile another live Chrome holds gives this session an isolated browser of its own, never the other one', () => {
+    const dir = profileDir(MEMBER, project, home);
+    expect(setOn(MEMBER, project, true, home)).toBe(true);
+    symlinkSync(`h-${process.pid}`, join(dir, 'SingletonLock'));
+    const o = prepareBrowserOverride(project, home, () => 45707, { identity: MEMBER })!;
+    expect(o.server).toBe(BUILTIN_SERVER_NAME);
+    expect(o.mode).toBe('shared');
+    const { cfg } = configOf(o);
+    expect(cfg.browser.isolated).toBe(true);
+    expect(cfg.browser.userDataDir).toBeUndefined();
+    o.dispose();
   });
 
   it('owner-attached or name-taken with the switch ON emits nothing', () => {
@@ -213,7 +296,9 @@ describe('prepareBrowserOverride with an identity (AC3)', () => {
 
   it('browserPlan gives the variant the spawn carries (D9)', () => {
     expect(browserPlan(null, project, home).variant).toBe('none');
-    expect(browserPlan(MEMBER, project, home)).toMatchObject({ resolution: 'none', on: false, variant: 'off' });
+    expect(browserPlan(MEMBER, project, home)).toMatchObject({ resolution: 'none', on: true, variant: 'has' });
+    setOn(MEMBER, project, false, home);
+    expect(browserPlan(MEMBER, project, home)).toMatchObject({ resolution: 'none', on: false, variant: 'temp' });
     setOn(MEMBER, project, true, home);
     expect(browserPlan(MEMBER, project, home)).toMatchObject({ resolution: 'none', on: true, variant: 'has' });
     mcpJson({ playwright: PW });

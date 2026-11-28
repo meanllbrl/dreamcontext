@@ -9,7 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   KILL_GRACE_MS, OPENED_MS, PANEL_IDLE_MS, SUPER_BUSY_MS, cdpOf, checkInput, closePanelBrowser, handleLazyHit, idleDue, mintPanelToken,
   openPanelBrowser, panelBrowserOp, panelChromeArgv, panelHref, panelState, resetPanelForTests,
-  noteSuperBrowserCall, noteSuperTurnEnd, openAgentTab, setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
+  noteSuperBrowserCall, noteSuperTurnEnd, openAgentTab, panelAttachWanted, setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
 } from '../../src/server/panel-browser.js';
 
 const ROOT = '/tmp/dc-panel-browser-test-root';
@@ -559,5 +559,26 @@ describe('tabs, fluid mode and agent-opened addresses (owner 2026-11-27)', () =>
   it('an agent\'s address with no Chrome on this Mac is refused, so the caller opens a card instead', async () => {
     setPanelDepsForTests({ chromePath: () => null });
     expect(await openAgentTab(ROOT, 'https://example.com/')).toEqual({ ok: false, reason: 'no_chrome' });
+  });
+});
+
+describe('panelAttachWanted (owner 2026-11-28: the main Super always drives the panel browser)', () => {
+  it('needs no panel profile opened first; a server the owner pointed elsewhere still keeps him out', async () => {
+    const { mkdtempSync, writeFileSync, existsSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const home = mkdtempSync(join(tmpdir(), 'dc-panel-home-'));
+    const project = mkdtempSync(join(tmpdir(), 'dc-panel-proj-'));
+    const was = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      // No Super profile exists and none is made by asking.
+      expect(panelAttachWanted(project)).toBe(true);
+      expect(existsSync(join(home, '.dreamcontext', 'browsers'))).toBe(false);
+      writeFileSync(join(project, '.mcp.json'), JSON.stringify({ mcpServers: { playwright: { command: 'npx', args: ['@playwright/mcp@latest', '--extension'] } } }));
+      expect(panelAttachWanted(project)).toBe(false);
+    } finally {
+      process.env.HOME = was;
+    }
   });
 });

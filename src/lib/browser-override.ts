@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claimOwnedPort, ownedLoopbackPorts } from '../server/owned-ports.js';
-import { ensureProfile, isOn, type BrowserIdentity } from './browser-profiles.js';
+import { claimProfileDir, ensureProfile, heldByDir, isOn, liveClaims, type BrowserIdentity } from './browser-profiles.js';
 import { readScope } from './mcp-store.js';
 
 /**
@@ -42,8 +42,9 @@ import { readScope } from './mcp-store.js';
  * ── Whose browser (plan uye-kendi-tarayicisi) ─────────────────────────────────────────────
  * A spawn with an identity (a member, or the project) whose switch is ON runs on that identity's
  * own profile (`browser-profiles.ts`), named in the config as `browser.userDataDir`, and closes
- * its browser after ten idle minutes. Where the project has no Playwright server at all, such an
- * identity gets the canonical one, named `playwright`. An identity that is OFF in a project with
+ * its browser after ten idle minutes. Where the project has no Playwright server at all, every
+ * identity gets the canonical one, named `playwright`: ON on its profile, OFF on an isolated
+ * in-memory profile (owner 2026-11-28: no chat may be left without a browser he can watch). An identity that is OFF in a project with
  * its own server keeps exactly today's browser (Playwright's own per-folder profile): one Chrome
  * profile admits one process, so a profile every session of the project shared would make two
  * parallel children fight over it. Only a browser the owner logged into (`login` turns it ON) is
@@ -215,7 +216,9 @@ export function browserPlan(identity: BrowserIdentity | null, projectRoot: strin
   const on = identity ? isOn(identity, projectRoot, home) : false;
   if (!identity) return { resolution: r.kind, on, variant: 'none' };
   if (r.kind === 'found') return { resolution: r.kind, on, variant: ownerChoseProfile(r.server, ownConfigOf(r.server)) ? 'none' : on ? 'has' : 'temp' };
-  if (r.kind === 'none') return { resolution: r.kind, on, variant: on ? 'has' : 'off' };
+  // No server of the project's: the built-in, on the identity's profile when ON, else a fresh
+  // isolated one (owner 2026-11-28: every chat, member and child browses where he watches).
+  if (r.kind === 'none') return { resolution: r.kind, on, variant: on ? 'has' : 'temp' };
   return { resolution: r.kind, on, variant: 'none' };
 }
 
@@ -324,7 +327,7 @@ function pickUnclaimedPort(pickPort: () => number | null): number | null {
 export interface BrowserOverrideOptions {
   /** Whose browser (D2). Absent or null: today's result plus the marker, nothing else. */
   identity?: BrowserIdentity | null;
-  /** false: no `--remote-debugging-port`, no marker, no claim (a routine run, D8). Default true. */
+  /** false: no `--remote-debugging-port`, no marker, no port claim (a routine run, D8; it still claims its kept profile). Default true. */
   port?: boolean;
 }
 
@@ -336,13 +339,16 @@ export function prepareBrowserOverride(
 ): BrowserOverride | null {
   const identity = opts.identity ?? null;
   const resolved = resolvePlaywright(projectRoot, home);
-  // Only a switched-ON identity has a profile of its own; OFF keeps today's browser (header).
+  // An ON identity (the default since 2026-11-28) has a profile of its own; OFF keeps today's
+  // browser (header).
   const on = !!identity && isOn(identity, projectRoot, home);
   let found: PlaywrightServer;
   if (resolved.kind === 'found') found = resolved.server;
-  // The built-in only on `none`, only for an identity whose switch is ON (D4).
-  else if (resolved.kind === 'none' && on) found = builtinServer();
+  // The built-in only on `none`, only for a session with an identity (D4): ON on its profile,
+  // OFF on an isolated in-memory profile, so parallel sessions never fight over one folder.
+  else if (resolved.kind === 'none' && identity) found = builtinServer();
   else return null;
+  let isolated = resolved.kind === 'none' && !on;
 
   const wantsPort = opts.port !== false;
   const port = wantsPort ? pickUnclaimedPort(pickPort) : null;
@@ -352,14 +358,20 @@ export function prepareBrowserOverride(
   const base = ownConfigOf(found);
   // The identity's own profile, unless the owner's definition already chose one (AC6). A G1
   // refusal leaves the session on what it had before: never a fallback path.
-  const profile = identity && on && !ownerChoseProfile(found, base) ? ensureProfile(identity, projectRoot, home) : null;
-  // The built-in with no profile of its own would put the identity on Playwright's shared folder.
-  if (!profile && resolved.kind === 'none') return null;
+  let profile = identity && on && !ownerChoseProfile(found, base) ? ensureProfile(identity, projectRoot, home) : null;
+  // Another live session already has the profile (one Chrome profile admits one process): this
+  // session browses in a browser of its own, isolated, rather than waiting on or taking over the
+  // other's (owner 2026-11-28: agent A on one tab, agent B on another, never each other's).
+  if (profile && profileBusy(profile)) { profile = null; isolated = true; }
+  // The built-in with no profile of its own would put the identity on Playwright's shared folder:
+  // an ON identity whose profile was refused (G1) gets nothing, never a fallback path.
+  if (!profile && resolved.kind === 'none' && !isolated) return null;
 
   const dir = join(overrideDir(), randomUUID());
   const playwrightConfig = join(dir, 'playwright.json');
   const mcpConfig = join(dir, 'mcp.json');
   const body = mergedConfig(base, port, { marker, userDataDir: profile, idleMs: profile ? BROWSER_IDLE_MS : null });
+  if (isolated) body.browser = { ...(asRecord(body.browser) ?? {}), isolated: true };
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(playwrightConfig, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
@@ -371,6 +383,7 @@ export function prepareBrowserOverride(
   let disposed = false;
   // Chrome's CDP side door is ours while this spawn lives: no web card may load it.
   const release = port ? claimOwnedPort(port) : () => { /* no door */ };
+  const unclaim = profile ? claimProfile(profile) : () => { /* no profile */ };
   return {
     configPath: mcpConfig,
     port,
@@ -381,9 +394,43 @@ export function prepareBrowserOverride(
       if (disposed) return;
       disposed = true;
       release();
+      unclaim();
       try { rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ }
     },
   };
+}
+
+/**
+ * Who has a kept profile, decided when the session is SPAWNED (review r1): Chrome only starts at
+ * the first browser call, so two sessions spawned before either browses would both be handed the
+ * profile and the second would fail "Browser is already in use". A spawn claims it on disk until
+ * its dispose (`claimProfileDir`, seen by every process: the app's server, a scheduled routine's
+ * CLI, a terminal run); another live claim, or a Chrome holding it, isolates the next spawn. A
+ * profile this process released moments ago may still show its own Chrome closing (a grandchild
+ * of the ended `claude`): within the grace, with no other live claim, an in-place successor takes
+ * the profile back.
+ */
+const profileReleased = new Map<string, number>();
+const RELEASE_GRACE_MS = 15_000;
+
+function claimProfile(dir: string): () => void {
+  const release = claimProfileDir(dir, randomUUID().replace(/-/g, ''));
+  return () => {
+    release?.();
+    profileReleased.set(dir, Date.now());
+  };
+}
+
+function profileBusy(dir: string, now: number = Date.now()): boolean {
+  if (liveClaims(dir) > 0) return true;
+  const released = profileReleased.get(dir);
+  if (released !== undefined && now - released < RELEASE_GRACE_MS) return false;
+  return heldByDir(dir) !== null;
+}
+
+/** Test seam: forget every claim and release. */
+export function resetProfileClaimsForTests(): void {
+  profileReleased.clear();
 }
 
 /**

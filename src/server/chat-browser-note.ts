@@ -16,7 +16,9 @@
  *  - `has`: the spawn carries a `playwright` server on its identity's profile (the switch ON:
  *    the project's own server, or the built-in where it has none).
  *  - `temp`: the project's own server, the switch OFF: today's per-folder browser, logins not kept.
- *  - `off`: an identity, no Playwright server in the project, the switch OFF.
+ *  - `temp` too: no Playwright server in the project, the switch OFF: the built-in on an isolated
+ *    profile (owner 2026-11-28: every chat browses where he watches).
+ *  - `off`: kept for transcripts that still hold it; no spawn carries it any more.
  *  - `none`: no identity, or a browser the owner set up himself (attached, or a name he took):
  *    no note at all.
  *
@@ -81,6 +83,13 @@ function names(identity: BrowserIdentity): { whose: string; arg: string } {
 /** How the model gets the card: it runs the command, which prints the card to send as is. */
 const CARD_HOW = 'Run it yourself with the address in single quotes: from a chat it opens nothing and prints the `run` card to send; send that card exactly as printed.';
 
+/**
+ * Why a browser is named at all: with a tool in hand a model still wrote its own headless
+ * Playwright script and pasted a screenshot (owner 2026-11-28, "youtube'u aç browser'da"), so
+ * the owner watched nothing. Every note that gives a browser says which one to use.
+ */
+const USE_IT = '- Whenever the owner asks to open, search or look at something in a browser (or the work needs a web page), use THESE tools: he watches them. Never a browser of your own (a Playwright or Puppeteer script, headless Chrome, a screenshot tool through Bash) unless the owner explicitly asks for that by name; a screenshot in your reply is only an extra, never the way. Your sub-agents share this one browser and its one selected tab: give browser work to one sub-agent at a time (parallel browsing belongs to separate chats or Super children, each of which has its own browser).';
+
 /** The note for a variant. `none` has none. `projectRoot` is the project the chat runs in. */
 export function browserNote(variant: BrowserVariant, identity: BrowserIdentity | null, projectRoot: string): string | null {
   if (variant === 'none' || !identity) return null;
@@ -89,6 +98,7 @@ export function browserNote(variant: BrowserVariant, identity: BrowserIdentity |
     return [
       `${BLOCK_HEAD}panel>`,
       "Browser (this replaces any earlier browser note): the owner's Browser tab in your panel is your Playwright browser: a page he opens there is the one browser_snapshot reads. Never close it. His logins live in it: never buy, send, post or delete on a site without asking him first.",
+      USE_IT,
       '</dc-browser>',
     ].join('\n');
   }
@@ -99,7 +109,8 @@ export function browserNote(variant: BrowserVariant, identity: BrowserIdentity |
     return [
       `${BLOCK_HEAD}has>`,
       `Browser (this replaces any earlier browser note): your \`playwright\` tools drive ${whose} browser.`,
-      'It runs hidden on this Mac, the owner watches it live in the chat, and its logins are kept between sessions.',
+      'It runs hidden on this Mac, the owner watches it live in the chat, and its logins are kept between sessions: never buy, send, post or delete on a site without asking him first.',
+      USE_IT,
       loginLine,
       '- It is one browser for every session of yours: close it (`browser_close`) as soon as a step no longer needs it.',
       '- "Browser is already in use": another session of yours has it open. It is free once that session closes it, or 10 minutes after its last use; do other work meanwhile and try again, never a second browser.',
@@ -109,7 +120,8 @@ export function browserNote(variant: BrowserVariant, identity: BrowserIdentity |
   if (variant === 'temp') {
     return [
       `${BLOCK_HEAD}temp>`,
-      "Browser (this replaces any earlier browser note): your `playwright` tools drive this project's Playwright browser. It runs hidden on this Mac and the owner watches it live in the chat, but its logins are not kept for you.",
+      "Browser (this replaces any earlier browser note): your `playwright` tools drive this chat's browser. It runs hidden on this Mac and the owner watches it live in the chat, but its logins are not kept for you.",
+      USE_IT,
       loginLine.replace('logged in.', `logged in, in ${whose} browser, which keeps the login.`),
       '</dc-browser>',
     ].join('\n');

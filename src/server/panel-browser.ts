@@ -3,7 +3,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
-import { ensureProfile, superProfileExists } from '../lib/browser-profiles.js';
+import { ensureProfile } from '../lib/browser-profiles.js';
 import { panelAttachServer } from '../lib/browser-override.js';
 import { validateSuperWebUrl } from '../lib/super/web-url.js';
 import { systemChrome } from '../cli/commands/browser.js';
@@ -867,9 +867,14 @@ export function superBrowserVerb(obj: Record<string, unknown>, server: string): 
   return name.replace(/^browser_/, '').replace(/_/g, ' ').slice(0, 40) || null;
 }
 
-/** D7: the main Super attaches only where he opened the panel browser once, and only to a server we may give it. */
+/**
+ * The main Super always drives the panel browser, wherever we may give it a server (owner
+ * 2026-11-28, "sen browser kullansana": a Super that had not opened the panel yet browsed in a
+ * hidden Chrome of its own while the page it told him about sat in the panel). D7's "only where
+ * he opened it once" is gone; Chrome and its profile still start lazily, at the first call.
+ */
 export function panelAttachWanted(root: string): boolean {
-  try { return superProfileExists(root) && panelAttachServer(root) !== null; } catch { return false; }
+  try { return panelAttachServer(root) !== null; } catch { return false; }
 }
 
 export function panelEndpointUp(): boolean {
