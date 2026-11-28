@@ -363,6 +363,10 @@ async function flow(pw, base) {
     const lb = await line(page).boundingBox(); const cb = await centre(page).locator('.chat-cmp').first().boundingBox();
     ok(`${scheme}: pill floats just above the composer, centred in its column`, !!lb && !!cb && cb.y - (lb.y + lb.height) >= 44 && cb.y - (lb.y + lb.height) <= 70 && Math.abs((lb.x + lb.width / 2) - (cb.x + cb.width / 2)) <= 2 && lb.width <= 441, `${JSON.stringify(lb)} ${JSON.stringify(cb)}`);
     ok(`${scheme}: line carries the title`, (await line(page).innerText()).includes('Cancel flow'), await line(page).innerText());
+    {
+      const last = await page.evaluate(() => { const sc = document.querySelector('[data-super-slot="centre"] .chat-scroll'); const ps = [...(sc?.querySelectorAll('p') ?? [])]; const r = ps[ps.length - 1]?.getBoundingClientRect(); const atEnd = !!sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 4; return { bottom: r?.bottom ?? 0, atEnd }; });
+      if (last.atEnd) ok(`${scheme}: at the end, the last text line ends above the pill`, !!lb && last.bottom <= lb.y + 1, `${last.bottom} vs ${lb?.y}`);
+    }
     const before = await scrollTopOf(page);
     await page.waitForTimeout(1500);
     ok(`${scheme}: the chat did not move by itself`, (await scrollTopOf(page)) === before);

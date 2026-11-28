@@ -3639,8 +3639,6 @@ export function ChatPane({
         {/* A remote screen keeps its composer on a tab the Mac's window holds (hands-free
             sekmeler W2, D3): the first send takes the chat (Composer), the banner says so. */}
         {session.takenOver && <TakenOverBanner onPhone writeTakes onTakeBack={() => void session.takeBack()} />}
-        {/* The open question whose card is out of view: one line on the composer's top edge,
-            its press goes to the card (SuperQuestionLine.tsx). It never scrolls by itself. */}
         <Composer
           session={session}
           folded={isPhone && composerFolded}
