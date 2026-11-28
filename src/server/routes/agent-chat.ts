@@ -162,7 +162,7 @@ import { OWNER_VOICE_TEXT, SUPER_BRIEF_REV, SUPER_FRAME_EVENT, SUPER_NOTE_TEXT, 
 import { noteOwnerWords, waitingCards } from '../../lib/super/owner-consent.js';
 import { childDigestName, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
 import {
-  attachSuperInbox, isOwnerProse, markSuperEventTurn, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName,
+  attachSuperInbox, isOwnerProse, markSuperEventTurn, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
   childHasOpenCard, deliverHeldOwnerReceipts, lookupOwnerCard, noteChildEnding, noteChildParking, ownerCardLiveEdge, ownerItemRecord, retryHeldOwnerCards,
 } from '../../lib/super/inbox.js';
 import { answerOwnerItem } from '../../lib/super/answer.js';
@@ -2490,6 +2490,8 @@ export function startChatSession(
   const { bypass, sessionId, resumeId, model, modelSource, effort, mode, account, initialPrompt, deferPrompt } = opts;
 
   const contextRoot = join(projectRoot, '_dream_context');
+  // The vault's REGISTERED name, never the folder's (`chatVaultName`, field 2026-11-28).
+  const vaultName = chatVaultName(opts.vault, contextRoot);
   const isAssistant = mode === 'assistant';
   /** The project's Super Agent (task chat-gets-a-super-agent-mode…): its inbox, the owner-frame
    *  hold (D8) and its own verbs' pre-approval under `auto` (D15). */
@@ -3293,7 +3295,7 @@ export function startChatSession(
         try { ws.send(JSON.stringify({ type: '_meta', ...frame })); return true; } catch { return false; }
       },
       windowAway: () => (!windowSeen ? Infinity : detached ? Date.now() - detachedAt : 0),
-      vault: opts.vault ?? basename(projectRoot),
+      vault: vaultName,
       contextRoot,
       sessionId: chatRegistryId,
       mode,
@@ -3372,7 +3374,7 @@ export function startChatSession(
   const registry: ChatHandle | null = isAssistant || card ? null : registerChat({
     sessionId: chatRegistryId,
     conversationId: heldConversation || null,
-    vault: opts.vault ?? basename(projectRoot),
+    vault: vaultName,
     mode,
     ...(delegated ? { origin: 'assistant' as const } : {}),
     ...(launchedBypass ? { bypass: true } : {}),
@@ -5803,7 +5805,7 @@ export function startChatSession(
         if (choice.accountId === null) {
           recordAccountSwitch({
             fromAccountId: activeAccountId, toAccountId: null, exhausted: true,
-            vault: isAssistant ? null : (opts.vault ?? basename(projectRoot)),
+            vault: isAssistant ? null : vaultName,
             sessionId: isAssistant ? null : registry?.sessionId ?? null,
             until: choice.earliestResetAt ?? null,
           });
@@ -5854,7 +5856,7 @@ export function startChatSession(
     switchPending = true;
     recordAccountSwitch({
       fromAccountId: activeAccountId, toAccountId: target.id,
-      vault: isAssistant ? null : (opts.vault ?? basename(projectRoot)),
+      vault: isAssistant ? null : vaultName,
       sessionId: isAssistant ? null : registry?.sessionId ?? null,
       until: previousResetAt ?? null,
     });

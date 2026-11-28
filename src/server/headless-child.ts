@@ -19,7 +19,7 @@
  * when it opens (`reattach=passive`) and shows its card.
  */
 import { randomUUID } from 'node:crypto';
-import { basename, dirname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { appendOpenLog } from '../lib/window-open-log.js';
 import { HEADLESS_START_MS, HeadlessSocket } from './headless-super.js';
 import { findLiveChat } from './routes/agent-chat-live.js';
@@ -87,7 +87,7 @@ export async function startChildHeadless(o: HeadlessChildOpts): Promise<Headless
       bypass: !firstRead && rosterPermissionMode(contextRoot) === 'bypass', serverStarted: true,
       sessionId: o.resumeId ? '' : sessionId, resumeId: o.resumeId ?? '',
       model: o.model ?? '', effort: o.effort ?? '', mode: o.mode as 'basic',
-      account: '', initialPrompt: o.prompt ?? '', deferPrompt: false, vault: o.vault || basename(projectRoot),
+      account: '', initialPrompt: o.prompt ?? '', deferPrompt: false, vault: o.vault,
       leanMcp: firstRead ? [] : o.mcp,
       ...(firstRead ? { firstRead: true } : {}),
       ...(o.member ? { memberCrew: o.member, memberCrewCap: [o.member] } : {}),

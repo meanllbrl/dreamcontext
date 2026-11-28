@@ -17,7 +17,7 @@ import { _resetChatRegistry, registerChat, registerCrewHandle } from '../../src/
 import { openRequest, permissionResponse, questionResponse, type OpenRequest, type RequestResponse } from '../../src/lib/super/request-answer.js';
 import { pastDeadline } from '../../dashboard/src/components/sleepy/windowVerbs.js';
 import { superAllow } from '../../dashboard/src/components/sleepy/super/superAllow.js';
-import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, chatVaultName } from '../../src/lib/super/inbox.js';
 import { handleSuperVerb } from '../../src/server/routes/super.js';
 import { handleSuperPhonePermission } from '../../src/server/routes/super-phone-questions.js';
 import { markPhoneSocket } from '../../src/server/phone-origin.js';
@@ -121,6 +121,40 @@ describe('super allow: who may call it', () => {
     const r = await allow(H(token(vaultB, 'sess-b', 'super', 'beta')));
     expect(r.status).toBe(403);
     expect(r.json.error).toBe('not_your_child');
+    expect(frames).toEqual([]);
+  });
+});
+
+describe('super allow: a vault registered under another name than its folder (field 2026-11-28)', () => {
+  // `dreamcontext-brain` registered as `dreamcontext`: a server-started (headless) child was
+  // recorded under the folder name, so its own Super got `not_your_child`.
+  const SID = 'child-h';
+  let root: string;
+  beforeEach(() => {
+    root = makeVault('acme-brain', { session: 'sess-h', enabled: true, children: { [SID]: kid(SID) }, queue: [permItem({ sessionId: SID, id: 'q-h' })] });
+    mkdirSync(join(process.env.HOME!, '.dreamcontext'), { recursive: true });
+    writeFileSync(join(process.env.HOME!, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'acme', path: join(dir, 'acme-brain') }] }));
+  });
+  const ask = () => {
+    // The name a server-started chat registers under (no window sent one).
+    const h = registerChat({ sessionId: SID, conversationId: SID, vault: chatVaultName(undefined, root), mode: 'develop', bypass: true });
+    h.userSent('go');
+    h.observe({ type: 'control_request', request_id: 'perm-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf x' }, tool_use_id: 'tu-1' } });
+  };
+
+  it('a server-started child is registered under the REGISTERED name, and its Super allows it', async () => {
+    expect(chatVaultName(undefined, root)).toBe('acme');
+    expect(chatVaultName('from-window', root)).toBe('from-window');
+    ask();
+    const r = await allow(H(token(root, 'sess-h', 'super')), { child: SID, requestId: 'perm-1' });
+    expect(r.status).toBe(200);
+    expect(r.json.result).toMatchObject({ child: SID, answered: 'allow' });
+  });
+
+  it('a non-Super chat of the same vault still gets 403, nothing relayed', async () => {
+    ask();
+    const r = await allow(H(token(root, 'other', 'develop')), { child: SID, requestId: 'perm-1' });
+    expect(r.status).toBe(403);
     expect(frames).toEqual([]);
   });
 });
