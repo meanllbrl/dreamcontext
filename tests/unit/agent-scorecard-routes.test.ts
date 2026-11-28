@@ -21,7 +21,7 @@ import { markPhoneSocket, setMacExposedVaults } from '../../src/server/phone-ori
 import { readScorecard, withScorecard } from '../../src/lib/agents/scorecard.js';
 import { addCriterion, rateRun } from '../../src/lib/agents/scorecard-ops.js';
 import {
-  handleScorecardCheck, handleScorecardCriteria, handleScorecardGet, handleScorecardLessonUndo, handleScorecardRate, setScorecardSpawnForTests,
+  handleScorecardCheck, handleScorecardCriteria, handleScorecardGet, handleScorecardLessonUndo, handleScorecardMove, handleScorecardRate, setScorecardSpawnForTests,
 } from '../../src/server/routes/agent-scorecard.js';
 
 let home: string;
@@ -125,6 +125,33 @@ describe('owner page and runs', () => {
     expect(second.status).toBe(409);
     expect(second.json.error ?? second.json.code).toBe('check_running');
     expect(jobs).toHaveLength(1);
+  });
+
+  it('rates the member in general, lists it once rated, and moves a run\'s rating to general with its lesson draft', async () => {
+    const key = run(a, 'daily-digest', '2026-11-19T09:00:00.000Z');
+    const g = await call(handleScorecardRate, a, { slug: 'herodot' }, { general: true, stars: 4, note: 'Sunum çok iyiydi' });
+    expect(g.status).toBe(200);
+    const gKey = (g.json as { runKey: string }).runKey;
+    expect(gKey).toMatch(/^general:[0-9a-f]{8}$/);
+    expect(jobs).toEqual([expect.objectContaining({ kind: 'draft', member: 'herodot', run: gKey })]);
+    const r = await call(handleScorecardRate, a, { slug: 'herodot' }, { run: key, stars: 2 });
+    expect(r.status).toBe(200);
+    const got = await call(handleScorecardGet, a, { slug: 'herodot' });
+    const rows = got.json.runs as Array<{ key: string; rating: { stars: number; subject?: string; note?: string } | null }>;
+    expect(rows.find((x) => x.key === gKey)?.rating).toMatchObject({ stars: 4, subject: 'general', note: 'Sunum çok iyiydi' });
+    expect((got.json.trend as { average: number }).average).toBe(3);
+    // A rating given the wrong job moves; the place it goes must be free.
+    const taken = await call(handleScorecardMove, a, { slug: 'herodot' }, { from: key, to: gKey });
+    expect(taken.status).toBe(409);
+    const moved = await call(handleScorecardMove, a, { slug: 'herodot' }, { from: key, to: 'general' });
+    expect(moved.status).toBe(200);
+    const card = readScorecard(a, 'herodot', home).card;
+    expect(card.ratings[key]).toBeUndefined();
+    const to = (moved.json as { to: string }).to;
+    expect(card.ratings[to]).toMatchObject({ stars: 2, subject: 'general' });
+    // A missing body is refused, a foreign page too.
+    expect((await call(handleScorecardMove, a, { slug: 'herodot' }, { from: to })).status).toBe(400);
+    expect((await call(handleScorecardMove, a, { slug: 'herodot' }, { from: to, to: key }, { foreign: true })).status).toBe(403);
   });
 
   it('clearing a rating with stars null removes it', async () => {

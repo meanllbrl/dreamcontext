@@ -20,6 +20,7 @@ import { createAutomation } from '../../src/lib/automations/store.js';
 import { newThreadEntryId, threadSlugDir } from '../../src/lib/automations/threads.js';
 import { THREAD_ENTRY_MARKER, type ThreadEntry } from '../../src/lib/automations/types.js';
 import { readScorecard } from '../../src/lib/agents/scorecard.js';
+import { recordAgentSession } from '../../src/lib/local-store.js';
 import { createProgram } from '../../src/cli/program.js';
 
 let projectRoot: string;
@@ -96,6 +97,32 @@ describe('agents rate', () => {
     const q = await cli(['agents', 'rate', 'herodot', '--last', '--stars', '4', '--quote', 'words he never said anywhere at all']);
     expect(q.code).toBe(1);
     expect(q.out).toContain('rate_needs_owner_words');
+  });
+
+  it('--chat this rates the newest reply of the member\'s own chat; --general rates the member; outside a chat it is refused', async () => {
+    const SID = '0b1c2d3e-aaaa-4bbb-8ccc-123456789abc';
+    expect((await cli(['agents', 'rate', 'herodot', '--chat', 'this', '--stars', '4'])).out).toContain('invalid_args');
+    recordAgentSession(projectRoot, 'herodot', SID, 'chat', home, new Date('2026-11-20T09:00:00.000Z'));
+    const dir = join(home, '.claude', 'projects', '-acme');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${SID}.jsonl`), [
+      JSON.stringify({ type: 'user', uuid: 'u1', timestamp: '2026-11-20T09:01:00.000Z', sessionId: SID, message: { role: 'user', content: 'Present today\'s campaign status' } }),
+      JSON.stringify({ type: 'assistant', uuid: 'a1', timestamp: '2026-11-20T09:03:00.000Z', sessionId: SID, message: { role: 'assistant', content: [{ type: 'text', text: 'Both campaigns stop now. The deck is ready.' }] } }),
+      JSON.stringify({ type: 'user', uuid: 'u2', timestamp: '2026-11-20T09:05:00.000Z', sessionId: SID, message: { role: 'user', content: 'Bu sunuma 4 yıldız, CTA iyiydi' } }),
+    ].join('\n') + '\n');
+    // The member's own chat: an agent session, so it needs his words in THIS conversation.
+    process.env.CLAUDE_CODE_SESSION_ID = SID;
+    process.env.DREAMCONTEXT_TAB_SESSION = SID;
+    expect((await cli(['agents', 'rate', 'herodot', '--chat', 'this', '--stars', '4'])).out).toContain('rate_needs_owner_words');
+    const r = await cli(['agents', 'rate', 'herodot', '--chat', 'this', '--stars', '4', '--quote', 'Bu sunuma 4 yıldız, CTA iyiydi', '--json']);
+    expect(r.out).not.toContain('Error');
+    expect(r.code).toBe(0);
+    const key = `chat:${SID}#${Date.parse('2026-11-20T09:03:00.000Z')}`;
+    expect(readScorecard(projectRoot, 'herodot', home).card.ratings[key]).toMatchObject({ stars: 4, subject: 'chat', title: 'Present today\'s campaign status' });
+    for (const k of ['CLAUDE_CODE_SESSION_ID', 'DREAMCONTEXT_TAB_SESSION']) delete process.env[k];
+    expect((await cli(['agents', 'rate', 'herodot', '--general', '--stars', '5'])).code).toBe(0);
+    const ratings = readScorecard(projectRoot, 'herodot', home).card.ratings;
+    expect(Object.entries(ratings).filter(([k]) => k.startsWith('general:')).map(([, v]) => v.stars)).toEqual([5]);
   });
 
   it('refuses bad arguments and an unknown member', async () => {
