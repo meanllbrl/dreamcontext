@@ -453,6 +453,9 @@ function ChatBrowserButton() {
   );
 }
 
+/** Extra lines the board's writing box opens while a chip is in it (owner 28 Nov: two or three). */
+const CHIP_EXTRA_LINES = 2;
+
 export function Composer({
   session, model, effort, modelConfig, onModelChange, onEffortChange, busy, connected,
   quote, onClearQuote, permissionMode = 'auto', projectPermissionMode,
@@ -1302,6 +1305,10 @@ export function Composer({
    *  folded into one rAF re-run. */
   const frameRef = useRef<{ busy: boolean; again: boolean }>({ busy: false, again: false });
 
+  const quietRefsRef = useRef(quietRefs);
+  quietRefsRef.current = quietRefs;
+  const chipsRef = useRef(false);
+  chipsRef.current = parseRefTokens(draft).length > 0;
   /** The pane whose half-height is the ceiling. `||`, not `??`: a pane parked in the
    *  surface's detached garage measures 0, which is not a ceiling — it is "unknown yet". */
   const paneHeight = () => {
@@ -1348,6 +1355,7 @@ export function Composer({
       chromeHeight: bodyChrome(body, row),
       paneHeight: paneHeight(),
       draggedHeight: draggedRef.current,
+      extraLines: quietRefsRef.current && chipsRef.current ? CHIP_EXTRA_LINES : 0,
     });
     if (next === appliedRef.current) return;
     appliedRef.current = next;
@@ -1388,6 +1396,12 @@ export function Composer({
     }
     prevMeasuredRef.current = { draft, quote, attachments, chips };
     resize();
+    // The board's box opens up for a new chip and rests at the bottom, so the last line and the
+    // caret show (the chip stands above, the words below).
+    if (quietRefs && chips && draft.length > prev.draft.length && taRef.current) {
+      const ta = taRef.current;
+      requestAnimationFrame(() => { ta.scrollTop = ta.scrollHeight; });
+    }
   }, [resize, draft, draggedH, quote, attachments]);
 
   // Width changes rewrap the text (so the line COUNT moves without the draft changing) and

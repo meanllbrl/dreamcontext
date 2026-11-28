@@ -54,6 +54,9 @@ export interface ComposerHeightInput {
   paneHeight: number;
   /** The height the user last dragged (or arrow-keyed) the composer to; `null` if never. */
   draggedHeight: number | null;
+  /** Lines the box opens up on top of its content while a chip stands in the draft (the board's
+   *  writing box: the chip and the words both show). 0 or absent: the usual rule. */
+  extraLines?: number;
 }
 
 /** The two bounds every caller needs alongside the applied height (the drag handle clamps
@@ -72,9 +75,13 @@ export function composerHeightBounds(
 /** The height to apply to `.chat-cmp-body` — see this file's header for the rule. */
 export function composerBodyHeight(i: ComposerHeightInput): number {
   const lh = i.lineHeight > 0 ? i.lineHeight : 0;
-  const { min, ceiling } = composerHeightBounds(i);
-  const autoMax = Math.min(Math.round(lh * COMPOSER_MAX_LINES + i.fieldChrome + i.chromeHeight), ceiling);
-  const grown = Math.min(autoMax, Math.max(min, Math.round(i.contentHeight + i.chromeHeight)));
+  const bounds = composerHeightBounds(i);
+  const min = bounds.min;
+  const extra = Math.round(lh * Math.max(0, i.extraLines ?? 0));
+  // The extra lines are owed even in a pane too short to give the box half of itself (the board's box).
+  const ceiling = extra ? Math.max(bounds.ceiling, min + extra) : bounds.ceiling;
+  const autoMax = Math.min(Math.round(lh * COMPOSER_MAX_LINES + i.fieldChrome + i.chromeHeight) + extra, ceiling);
+  const grown = Math.min(autoMax, Math.max(min + extra, Math.round(i.contentHeight + i.chromeHeight + extra)));
   const floor = i.draggedHeight == null ? min : Math.min(ceiling, Math.max(min, Math.round(i.draggedHeight)));
   return Math.min(ceiling, Math.max(grown, floor));
 }
