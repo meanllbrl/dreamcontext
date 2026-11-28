@@ -2,6 +2,7 @@ import { ecoPlusKeepEnv, resolveSpawnModel } from '../eco-plus.js';
 import { appendLowered, ecoPlusDefault } from '../context-watch.js';
 import { assertNotAppChat } from '../apps/chat-store.js';
 import { cliAwarePath } from './cli-path.js';
+import { setAwakeTimeout } from './awake-timer.js';
 import { AUTOMATION_FIRE_PREFIX } from './fire-prompt.js';
 import { execFileSync, spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -1571,7 +1572,9 @@ function waitForExit(
     let killTimer: ReturnType<typeof setTimeout> | null = null;
     const pid = child.pid as number;
 
-    const timeoutTimer = setTimeout(() => {
+    // Awake time only: a Mac asleep mid-run must not spend the run's budget
+    // (2026-11-28: killed 11 s after waking from a 170-minute hibernate).
+    const cancelTimeout = setAwakeTimeout(() => {
       timedOut = true;
       log(`automation exceeded its timeout — sending SIGTERM to process group ${pid}`);
       try {
@@ -1591,7 +1594,7 @@ function waitForExit(
     const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timeoutTimer);
+      cancelTimeout();
       if (killTimer) clearTimeout(killTimer);
       resolveWait({ timedOut, code });
     };
