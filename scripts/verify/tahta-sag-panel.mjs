@@ -113,7 +113,8 @@ const sceneOf = (page, root) => page.evaluate((sel) => {
     if (a?.scene && a.state?.zoom) {
       const r = el.getBoundingClientRect();
       return {
-        left: r.left, top: r.top, width: r.width, height: r.height, zoom: a.state.zoom.value, scrollX: a.state.scrollX, scrollY: a.state.scrollY,
+        // Excalidraw's own offsets, the ones its pointer math uses (the root box is not the canvas's).
+        left: a.state.offsetLeft ?? r.left, top: a.state.offsetTop ?? r.top, width: r.width, height: r.height, zoom: a.state.zoom.value, scrollX: a.state.scrollX, scrollY: a.state.scrollY,
         elements: a.scene.getNonDeletedElements().map((e) => ({ id: e.id, type: e.type, x: e.x, y: e.y, w: e.width, h: e.height, text: e.text ?? null })),
       };
     }
@@ -202,13 +203,24 @@ async function main() {
 
     // 4. A click on a card in the panel: its chip goes to the Super's composer.
     const ps = await sceneOf(page, PANEL);
+    // The card's own box, read from the scene: its rectangle holds the word, a click mid-card hits it.
     const word = ps.elements.find((e) => e.type === 'text' && e.text === 'Takvim');
-    const at = screenOf(ps, word.x + word.w / 2, word.y + word.h / 2);
+    const card = ps.elements.filter((e) => e.type === 'rectangle')
+      .find((e) => word.x >= e.x && word.x + word.w <= e.x + e.w && word.y >= e.y && word.y + word.h <= e.y + e.h) ?? word;
+    const at = screenOf(ps, card.x + card.w / 2, card.y + card.h / 2);
     await page.locator(`${PANEL} label:has([data-testid="toolbar-selection"])`).first().click().catch(() => {});
     await page.mouse.click(at.x, at.y);
-    const chip = page.locator('mark[data-ref-id]:not(.bsf-wrap mark)').filter({ hasText: /Ödeme|Takvim|Veli/ });
-    ok('the pick drops its chip in the Super composer', await until(page, async () => (await chip.count()) >= 1, 6000));
-    await shot(page, 'panel: board editable, drawn on, chip in the Super composer');
+    const chip = page.locator('mark[data-ref-id]:not(.bsf-wrap mark)').filter({ hasText: 'Takvim' });
+    ok('the pick drops its chip in the Super composer', await until(page, async () => (await chip.count()) >= 1, 6000), await chip.allInnerTexts().catch(() => []));
+    await shot(page, 'panel: board editable, drawn on, a card picked');
+    // result-4: the chip in the Super composer; a click on empty canvas (never Escape, which
+    // closes the panel's board tab) folds Excalidraw's style panel away.
+    const blank = screenOf(ps, card.x + card.w / 2, card.y - 220);
+    await page.mouse.click(blank.x, blank.y);
+    await page.waitForTimeout(400);
+    ok('the board tab is still shown in the panel', (await page.locator(PANEL).count()) === 1);
+    await page.screenshot({ path: join(OUT, 'result-4.png') });
+    console.log('  shot result-4.png the picked card\'s chip in the Super composer');
 
     // 5. The Whiteboard page shows the panel's ellipse; draw a diamond there.
     await page.getByTestId('ns-tab-whiteboards').first().click();
