@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setAwakeTimeout, AWAKE_TICK_MS } from '../../src/lib/automations/awake-timer.js';
+import { startStallWatch } from '../../src/lib/agents/task-host.js';
 
 const MIN = 60_000;
 
@@ -33,13 +34,69 @@ describe('setAwakeTimeout: a run timeout counts awake time only', () => {
 
   it('a backwards clock step spends nothing, and cancel stops it', () => {
     const fn = vi.fn();
-    const cancel = setAwakeTimeout(fn, 2 * MIN);
+    const t = setAwakeTimeout(fn, 2 * MIN);
     vi.setSystemTime(Date.now() - 60 * MIN);
     vi.advanceTimersByTime(AWAKE_TICK_MS);
     vi.advanceTimersByTime(2 * MIN - AWAKE_TICK_MS);
     expect(fn).not.toHaveBeenCalled();
-    cancel();
+    t.cancel();
     vi.advanceTimersByTime(60 * MIN);
     expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('elapsed() reports awake time spent, so an account switch after a sleep keeps its budget', () => {
+    const t = setAwakeTimeout(() => {}, 15 * MIN);
+    vi.advanceTimersByTime(2 * MIN);
+    vi.setSystemTime(Date.now() + 120 * MIN);
+    vi.advanceTimersByTime(AWAKE_TICK_MS);
+    t.cancel();
+    // 2 min of work + one tick for the sleep, not 2 hours.
+    expect(t.elapsed()).toBe(2 * MIN + AWAKE_TICK_MS);
+  });
+});
+
+describe('startStallWatch: the task step stall watch counts awake quiet time only', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('stops a step whose transcript stays still for 30 awake minutes', () => {
+    const onStall = vi.fn(() => true);
+    const stop = startStallWatch({ stallMs: 30 * MIN, pollMs: MIN, size: () => 100, onStall });
+    vi.advanceTimersByTime(30 * MIN);
+    expect(onStall).not.toHaveBeenCalled(); // the first poll only reads the size
+    vi.advanceTimersByTime(MIN);
+    expect(onStall).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(10 * MIN);
+    expect(onStall).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('does not stop a step on wake after a 2-hour sleep', () => {
+    const onStall = vi.fn(() => true);
+    const stop = startStallWatch({ stallMs: 30 * MIN, pollMs: MIN, size: () => 100, onStall });
+    vi.advanceTimersByTime(5 * MIN);
+    vi.setSystemTime(Date.now() + 120 * MIN);
+    vi.advanceTimersByTime(MIN);
+    expect(onStall).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('growth resets the quiet time, and a refused stop keeps watching', () => {
+    let size = 0;
+    let ready = false;
+    const onStall = vi.fn(() => ready);
+    const stop = startStallWatch({ stallMs: 3 * MIN, pollMs: MIN, size: () => size, onStall });
+    vi.advanceTimersByTime(2 * MIN);
+    size = 1;
+    vi.advanceTimersByTime(3 * MIN);
+    expect(onStall).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(MIN);
+    expect(onStall).toHaveBeenCalledTimes(1);
+    ready = true;
+    vi.advanceTimersByTime(MIN);
+    expect(onStall).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(5 * MIN);
+    expect(onStall).toHaveBeenCalledTimes(2);
+    stop();
   });
 });

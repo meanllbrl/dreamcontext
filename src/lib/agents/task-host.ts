@@ -28,6 +28,7 @@ import {
 import { fanOutDelivered, type NotifyFn } from './task-delivery.js';
 import { approvedRunTarget } from '../automations/approved-run-target.js';
 import { realPath } from '../real-path.js';
+import { awakeStopwatch } from '../automations/awake-timer.js';
 
 /**
  * The task host (AI Team v2 C1-3): the detached `dreamcontext tasks run-job <slug> --run <id>`
@@ -222,6 +223,33 @@ function claimPatch(projectRoot: string, runId: string, patch: Partial<TaskClaim
 }
 
 /**
+ * The stall watcher: `stallMs` of AWAKE time without transcript growth calls `onStall` (it
+ * returns true once it acted; false keeps watching). A Mac asleep for longer than `stallMs` is
+ * not a stalled run: a wall-clock watch killed a healthy step on every long sleep.
+ */
+export function startStallWatch(o: {
+  stallMs: number;
+  pollMs: number;
+  size: () => number | null;
+  onStall: () => boolean;
+  now?: () => number;
+}): () => void {
+  const watch = awakeStopwatch({ tickMs: o.pollMs, now: o.now });
+  let lastSize: number | null | undefined;
+  let quietMs = 0;
+  let acted = false;
+  const timer = setInterval(() => {
+    const step = watch.lap();
+    const size = o.size();
+    if (size !== lastSize) { lastSize = size; quietMs = 0; return; }
+    quietMs += step;
+    if (!acted && quietMs >= o.stallMs) acted = o.onStall();
+  }, o.pollMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
+/**
  * Run one claimed step to its settle. `slug` is how the drain named the task; the run itself
  * follows the task's id, so a rename while it runs still settles on the right file.
  */
@@ -292,19 +320,19 @@ export async function runTaskJob(contextRoot: string, slug: string, runId: strin
   let stalled = false;
   const stallMs = deps.stallMs ?? STALL_MS;
   const sizeOf = deps.transcriptSize ?? ((sid: string) => defaultTranscriptSize(sid, home));
-  let lastSize: number | null = -1;
-  let lastChange = Date.now();
-  const timer = setInterval(() => {
-    const size = sizeOf(claim.sessionId!);
-    if (size !== lastSize) { lastSize = size; lastChange = Date.now(); return; }
-    if (Date.now() - lastChange >= stallMs && childPid && !stalled) {
+  const stopStallWatch = startStallWatch({
+    stallMs,
+    pollMs: deps.stallPollMs ?? 60_000,
+    size: () => sizeOf(claim.sessionId!),
+    onStall: () => {
+      if (!childPid || stalled) return false;
       stalled = true;
       // The host's own stall-stop (C1-8): the one kill a task job makes without a human.
       if (deps.killGroup) deps.killGroup(childPid);
       else try { process.kill(-childPid, 'SIGKILL'); } catch { /* gone */ }
-    }
-  }, deps.stallPollMs ?? 60_000);
-  timer.unref?.();
+      return true;
+    },
+  });
 
   let outcome: RunOutcome;
   try {
@@ -338,7 +366,7 @@ export async function runTaskJob(contextRoot: string, slug: string, runId: strin
       },
     });
   } finally {
-    clearInterval(timer);
+    stopStallWatch();
   }
   const state = settleTaskStep(contextRoot, runId, outcome, { stalled, cwd: ws.cwd }, deps);
   startDueTaskJobs(contextRoot, deps);
