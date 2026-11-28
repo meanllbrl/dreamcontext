@@ -5181,7 +5181,8 @@ export function startChatSession(
 
       registry?.observe(obj);
       browserMirror?.observe(obj);
-      if (!isSuper && obj.type === 'result' && !obj.parent_tool_use_id) noteChatTurnEnd(chatRegistryId);
+      // After this frame's own handling has closed the turn (turnsInFlight back to 0).
+      if (!isSuper && obj.type === 'result' && !obj.parent_tool_use_id) setImmediate(() => noteChatTurnEnd(chatRegistryId, browserMirror));
       if (panelAttach) {
         const verb = superBrowserVerb(obj, panelAttach.server);
         if (verb) noteSuperBrowserCall(projectRoot, verb);

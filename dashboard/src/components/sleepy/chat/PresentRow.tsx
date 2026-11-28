@@ -17,12 +17,18 @@ export function PresentRow({ row, session }: { row: Row; session: string }) {
   const { t } = useI18n();
   const { vault } = useVaultId();
   const bus = useChatPanelBus();
-  if (row.kind === 'browser') return <LiveRightLine host={hostOf(row.url)} onShow={bus?.showBrowser} />;
+  if (row.kind === 'browser') {
+    // "Live on the right" only while the panel hosts a live page; otherwise what happened, no dead Show.
+    if (bus?.hostsBrowser && bus.browserLive) return <LiveRightLine host={hostOf(row.url)} onShow={bus.showBrowser} />;
+    return <OpenedLine host={hostOf(row.url)} />;
+  }
   const firstImage = row.paths.find((_, i) => row.kinds[i] === 'image');
   const images = row.kinds.filter((k) => k === 'image').length;
+  // "shown on the right" while it is the one on screen; "shown earlier" once it is not. Show always brings it (back).
+  const onScreen = !!bus?.isShown(row.id);
   const parts = [
     images >= 2 ? tr(t, 'chat.panel.images', '{n} images').replace('{n}', String(images)) : '',
-    tr(t, 'chat.panel.shownRight', 'shown on the right'),
+    onScreen ? tr(t, 'chat.panel.shownRight', 'shown on the right') : tr(t, 'chat.panel.shownEarlier', 'shown earlier'),
   ].filter(Boolean);
   return (
     <div className="chat-present-row" data-testid="chat-present-row" data-id={row.id}>
@@ -34,7 +40,7 @@ export function PresentRow({ row, session }: { row: Row; session: string }) {
       <span className="chat-present-name" title={row.title}>{row.title}</span>
       <span className="chat-present-meta">· {parts.join(' · ')}</span>
       {bus && (
-        <button type="button" className="chat-present-show" data-testid="chat-present-show" onClick={() => bus.show(row.id)}>
+        <button type="button" className="chat-present-show" data-testid="chat-present-show" onClick={() => bus.show(row)}>
           {tr(t, 'chat.panel.show', 'Show')}
         </button>
       )}
@@ -62,6 +68,17 @@ export function LiveRightLine({ host, onShow }: { host: string; onShow?: () => v
           {tr(t, 'chat.panel.show', 'Show')}
         </button>
       )}
+    </div>
+  );
+}
+
+/** "Opened in the browser · youtube.com": a web row once its page is not live on the right. */
+function OpenedLine({ host }: { host: string }) {
+  const { t } = useI18n();
+  return (
+    <div className="chat-present-row" data-testid="chat-opened-row">
+      <span className="chat-present-name">{tr(t, 'chat.panel.opened', 'Opened in the browser')}</span>
+      {host && <span className="chat-present-meta">· {host}</span>}
     </div>
   );
 }

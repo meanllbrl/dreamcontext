@@ -245,6 +245,8 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
     setEditing(false);
     const r = await call({ op: 'navigate', url: raw.trim() });
     if (r && !r.ok && r.error === 'invalid_url') setRefused(tr(t, 'super.browser.refused', 'This address cannot be opened here.'));
+    // A chat's browser starts with the agent's first browser call; until then he is told so.
+    else if (chat && r && !r.ok && r.error === 'no_browser') setRefused(tr(t, 'chat.panel.noBrowser', 'This chat\'s browser is not running yet: ask Claude to open the page.'));
   };
   const nav = (to: 'back' | 'forward' | 'reload') => { if (call && live) void call({ op: 'nav', to }); };
 

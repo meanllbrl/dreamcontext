@@ -84,6 +84,56 @@ export function applyChatPanel(key: string, raw: unknown): boolean {
   return true;
 }
 
+/** The files a transcript row names, as one presentation of their own. */
+export interface RowFiles { id: string; title: string; paths: string[]; kinds: string[] }
+
+const baseName = (p: string) => p.split('/').pop() || p;
+const sameSetKey = (paths: readonly string[]) => [...paths].sort().join('\n');
+
+/**
+ * The presentation a row's Show brings back (D8): the stage's own by id, then one holding the same
+ * files (presented again under a new id), else the row's files rebuilt in this window (the stage
+ * went with a restart or a reopened chat). Never a different presentation; null only for a row
+ * whose files the panel cannot draw.
+ */
+export function presentationForRow(row: RowFiles, have: readonly ChatPanelPresentation[]): { p: ChatPanelPresentation; restored: boolean } | null {
+  const byId = have.find((p) => p.id === row.id);
+  if (byId) return { p: byId, restored: false };
+  const key = sameSetKey(row.paths);
+  const bySet = [...have].reverse().find((p) => sameSetKey(p.cards.map((c) => c.path)) === key);
+  if (bySet) return { p: bySet, restored: false };
+  if (!ID_RE.test(row.id) || row.paths.length !== row.kinds.length) return null;
+  const cards: ChatPanelCard[] = [];
+  for (const [i, path] of row.paths.entries()) {
+    const kind = row.kinds[i];
+    if (!KINDS.has(kind)) return null;
+    cards.push({ path, kind: kind as ChatPanelCardKind, title: baseName(path) });
+  }
+  return cards.length ? { p: { id: row.id, title: row.title, cards, at: Date.now() }, restored: true } : null;
+}
+
+const resyncs = new Map<string, Set<() => void>>();
+
+/**
+ * The chat's socket was bound again (a reattach after sleep, a network blip, a locked phone):
+ * pushes made while it was down never arrived, so its panel reads the stage again (C5).
+ */
+export function noteChatPanelReattach(key: string): void {
+  resyncs.get(key)?.forEach((fn) => fn());
+}
+
+export function subscribeChatPanelResync(key: string, fn: () => void): () => void {
+  let set = resyncs.get(key);
+  if (!set) { set = new Set(); resyncs.set(key, set); }
+  set.add(fn);
+  return () => {
+    const live = resyncs.get(key);
+    if (!live) return;
+    live.delete(fn);
+    if (live.size === 0) resyncs.delete(key);
+  };
+}
+
 /** The chat's session is gone (its pane closed): its stage goes with it. */
 export function dropChatPanel(key: string): void {
   if (!stages.delete(key)) return;

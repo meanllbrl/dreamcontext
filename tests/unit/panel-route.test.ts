@@ -13,7 +13,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { handleChatPanelBrowser, handleChatPanelState, handlePanelVerb } from '../../src/server/routes/panel.js';
 import { handleSuperVerb } from '../../src/server/routes/super.js';
-import { chatStage, checkFileRef, registerChatBrowser, resetChatPanelsForTests } from '../../src/server/chat-panel.js';
+import { chatBrowserOp, chatStage, checkFileRef, noteChatTurnEnd, registerChatBrowser, resetChatPanelsForTests } from '../../src/server/chat-panel.js';
 import type { BrowserMirror } from '../../src/server/browser-mirror.js';
 
 type Res = ServerResponse & { status: number; json: Record<string, unknown> };
@@ -144,6 +144,51 @@ describe('/api/panel/v/:verb — a chat presents on its own panel only', () => {
     // Chat B's present never drives A's browser.
     expect((await verb('present', tokenB, { refs: ['https://example.com/y'] })).status).toBe(409);
     expect(calls).toHaveLength(1);
+  });
+
+  it('a web address before the agent\'s first browser call attaches the chat\'s Chrome when it runs', async () => {
+    let page: { id: string } | null = null;
+    const calls: string[] = [];
+    const mirror = {
+      shownPage: () => page,
+      attachNow: async () => { page = { id: 't1' }; return true; },
+      command: async (m: string) => { calls.push(m); return {}; },
+      setFast: () => {},
+    } as unknown as BrowserMirror;
+    registerChatBrowser('chat-a', mirror, () => false);
+    expect((await verb('present', tokenA, { refs: ['https://example.com/x'] })).status).toBe(200);
+    expect(calls).toEqual(['Page.navigate']);
+  });
+
+  it('no Chrome to attach to: the owner\'s Browser tab ops answer no_browser, never a silent no-op', async () => {
+    const mirror = { shownPage: () => null, attachNow: async () => false, command: async () => null, setFast: () => {} } as unknown as BrowserMirror;
+    registerChatBrowser('chat-a', mirror, () => false);
+    const r = await chatBrowserOp('chat-a', { op: 'navigate', url: 'https://example.com' });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toBe('no_browser');
+  });
+
+  it('a ✕ mid-call waits for the turn end, from the process that registered it, and any later op cancels it', async () => {
+    let busy = true;
+    const calls: string[] = [];
+    const mirror = { shownPage: () => ({ id: 't1' }), attachNow: async () => true, command: async (m: string) => { calls.push(m); return {}; }, setFast: () => {} } as unknown as BrowserMirror;
+    const older = { shownPage: () => null } as unknown as BrowserMirror;
+    registerChatBrowser('chat-a', mirror, () => busy);
+    expect((await chatBrowserOp('chat-a', { op: 'close' })).body.closing).toBe('after_agent');
+    noteChatTurnEnd('chat-a', mirror); // still busy: nothing
+    busy = false;
+    noteChatTurnEnd('chat-a', older); // a displaced process: nothing
+    expect(calls).toEqual([]);
+    noteChatTurnEnd('chat-a', mirror);
+    expect(calls).toEqual(['Browser.close']);
+    // ✕ mid-call, then he uses the browser again: the close is cancelled.
+    calls.length = 0;
+    busy = true;
+    await chatBrowserOp('chat-a', { op: 'close' });
+    await chatBrowserOp('chat-a', { op: 'nav', to: 'reload' });
+    busy = false;
+    noteChatTurnEnd('chat-a', mirror);
+    expect(calls).toEqual(['Page.reload']);
   });
 
   it('close takes one presentation or all', async () => {

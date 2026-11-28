@@ -6,7 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { hostOf, presentRowOf } from '../../dashboard/src/lib/presentRow.js';
 import {
-  __resetChatPanelForTests, applyChatPanel, dropChatPanel, readChatPanel, readClosed, readStage, subscribeChatPanel, writeClosed,
+  __resetChatPanelForTests, applyChatPanel, dropChatPanel, noteChatPanelReattach, presentationForRow, readChatPanel, readClosed, readStage,
+  subscribeChatPanel, subscribeChatPanelResync, writeClosed,
 } from '../../dashboard/src/components/sleepy/chat/chatPanelStore.js';
 
 const ID = 'p-0123456789';
@@ -103,5 +104,47 @@ describe('the chat panel store', () => {
     expect(readClosed('chat-b').size).toBe(0);
     writeClosed('chat-a', new Set([ID]), readStage(stage([])));
     expect(mem.size).toBe(0);
+  });
+});
+
+describe('a row\'s Show (presentationForRow)', () => {
+  const card = (path: string) => ({ path, kind: 'image' as const, title: path });
+  const p = (id: string, paths: string[]) => ({ id, title: id, cards: paths.map(card), at: 1 });
+  const row = { id: ID, title: 'Homepage variants', paths: ['a.png', 'b.png'], kinds: ['image', 'image'] };
+
+  it('finds the stage\'s own by id', () => {
+    expect(presentationForRow(row, [p(ID2, ['x.png']), p(ID, ['a.png', 'b.png'])])).toEqual({ p: p(ID, ['a.png', 'b.png']), restored: false });
+  });
+
+  it('the same files presented again under a new id: that one, never another presentation', () => {
+    const r = presentationForRow(row, [p(ID2, ['b.png', 'a.png']), p('p-ffffffffff', ['z.png'])]);
+    expect(r?.p.id).toBe(ID2);
+    expect(r?.restored).toBe(false);
+  });
+
+  it('the stage lost it (a restart, a reopened chat): the row\'s own files come back', () => {
+    const r = presentationForRow(row, [p(ID2, ['z.png'])]);
+    expect(r?.restored).toBe(true);
+    expect(r?.p.id).toBe(ID);
+    expect(r?.p.cards.map((c) => [c.path, c.kind])).toEqual([['a.png', 'image'], ['b.png', 'image']]);
+  });
+
+  it('a row the panel cannot draw gives nothing', () => {
+    expect(presentationForRow({ ...row, kinds: ['image', 'exe'] }, [])).toBeNull();
+    expect(presentationForRow({ ...row, id: '../x' }, [])).toBeNull();
+  });
+});
+
+describe('reattach resync', () => {
+  it('a reattach tells this chat\'s panel to read its stage again, only this chat', () => {
+    let a = 0;
+    let b = 0;
+    const offA = subscribeChatPanelResync('chat-a', () => { a += 1; });
+    const offB = subscribeChatPanelResync('chat-b', () => { b += 1; });
+    noteChatPanelReattach('chat-a');
+    expect([a, b]).toEqual([1, 0]);
+    offA(); offB();
+    noteChatPanelReattach('chat-a');
+    expect(a).toBe(1);
   });
 });

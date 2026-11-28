@@ -12,13 +12,13 @@ import { PagePanelView, type PanelBrowserTab, type PanelHead, type PanelTabsMode
 import { PanelBrowser, tabName } from '../super/PanelBrowser';
 import { CloseGlyph, PresentBar, PresentThumbs, type Slide } from '../super/PresentTabParts';
 import { PAGE, panelBounds, type PagePanel } from '../super/superPage';
-import type { PageTab } from '../super/presentTabs';
+import { stepIndex, type PageTab } from '../super/presentTabs';
 import { readPanelWant, writePanelWant, type PanelSlot } from '../super/panelWidthStore';
 import { readBrowserLive, subscribeBrowserLive } from './browserLiveStore';
 import { addAttachments, nextAttachmentId } from './composerScratch';
 import {
-  fetchChatPanel, postChatBrowser, readChatPanel, readClosed, subscribeChatPanel, writeClosed,
-  type ChatPanelPresentation, type ChatPanelStage,
+  dropChatPanel, fetchChatPanel, postChatBrowser, presentationForRow, readChatPanel, readClosed, subscribeChatPanel,
+  subscribeChatPanelResync, writeClosed, type ChatPanelPresentation, type ChatPanelStage, type RowFiles,
 } from './chatPanelStore';
 import '../super/TodayColumn.css';
 import './ChatSidePanel.css';
@@ -29,23 +29,32 @@ import './ChatSidePanel.css';
  * own panel component (PagePanelView, plan D1).
  *
  * Desktop (D5): the chat keeps at least 440 px, the panel at least 300 and 55 % by default, its
- * width remembered on this Mac in its own slot. A pane narrower than 760 px, or the phone (D9),
- * shows a presentation as a full page with one ✕ instead, and the browser stays inside its step.
- * A new presentation becomes the shown tab (D6) unless he used the Browser tab in the last 10 s.
- * Closing the last tab gives the chat its full width back (D7).
+ * width remembered on this Mac in its own slot; it slides in and out. A pane narrower than 760 px,
+ * or the phone (D9), shows a presentation as a full page with one ✕ instead, and the browser stays
+ * inside its step. A new presentation becomes the shown tab (D6) unless he used the Browser tab in
+ * the last 10 s; then it arrives with a dot. Closing the last tab gives the chat its full width
+ * back (D7). The panel always shows one of its tabs: never an empty body.
  */
 
 const NARROW_PX = 760;
 const BROWSER_BUSY_MS = 10_000;
 const DEFAULT_SHARE = 0.55;
+/** The panel's slide (design §VII): in 220 ms, out 180 ms, the product's one curve. */
+const SLIDE_IN_MS = 220;
+const SLIDE_OUT_MS = 180;
+const PHONE_NAV_H = PAGE.BAR;
 
-/** What a transcript row and the browser step ask of the panel around them. */
+/** What a transcript row, the browser step and the composer ask of the panel around them. */
 export interface ChatPanelBus {
   /** The panel can host the live browser here (a desktop pane wide enough for it). */
   hostsBrowser: boolean;
-  /** Show a presentation again (its row's Show). */
-  show: (id: string) => void;
-  /** Bring the Browser tab forward (the browser step's Show). */
+  /** This chat's browser has a live page now. */
+  browserLive: boolean;
+  /** The row's presentation is the one on screen now (its tab shown, or its full page). */
+  isShown: (id: string) => boolean;
+  /** Show a row's presentation again (its Show): the stage's own, or the row's files rebuilt. */
+  show: (row: RowFiles) => void;
+  /** Bring the Browser tab forward (the globe, ⇧⌘B, the browser step's Show). */
   showBrowser: () => void;
 }
 
@@ -55,6 +64,11 @@ export function useChatPanelBus(): ChatPanelBus | null {
 }
 
 const presentationKey = (id: string) => `c:${id}`;
+const editableOf = (ae: Element | null) => {
+  const el = ae as HTMLElement | null;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+};
+const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 /** The presentation's pictures as the bar, the strip and the viewers read them. */
 function slidesOf(p: ChatPanelPresentation, vault: string | null, session: string): Slide[] {
@@ -103,6 +117,7 @@ function PresentationBody({ p, width, height, vault, session, slide, pair, onSli
   phone?: boolean;
   onClose?: () => void;
 }) {
+  const { t } = useI18n();
   const slides = useMemo(() => slidesOf(p, vault, session), [p, vault, session]);
   const n = slides.length;
   const at = Math.max(0, slides.findIndex((s) => s.id === slide));
@@ -110,10 +125,10 @@ function PresentationBody({ p, width, height, vault, session, slide, pair, onSli
   const showsBar = multi || !!phone;
   const barH = showsBar ? PAGE.BAR : 0;
   const stripH = multi ? (phone ? PAGE.THUMBS_PHONE : PAGE.THUMBS) : 0;
-  const navH = phone && multi ? 56 : 0;
+  const navH = phone && multi ? PHONE_NAV_H : 0;
   const shown = pair && multi ? slides.slice(at, at + 2).map((s) => s.id) : [slides[at]?.id ?? slides[0].id];
   if (pair && multi && shown.length < 2) shown.unshift(slides[at - 1].id);
-  const step = (d: -1 | 1) => onSlide(slides[(at + d + n) % n].id);
+  const step = (d: -1 | 1) => onSlide(slides[stepIndex(at, d, n)].id);
   const bodyH = Math.max(0, height - barH - stripH - navH);
   return (
     <div className="chat-panel-present" data-testid="chat-panel-present" data-phone={phone ? 'true' : undefined}>
@@ -133,9 +148,9 @@ function PresentationBody({ p, width, height, vault, session, slide, pair, onSli
       </div>
       {navH > 0 && (
         <div className="chat-panel-phone-nav" style={{ top: barH + bodyH, height: navH }}>
-          <button type="button" className="present-bar-step" data-testid="present-prev" aria-label="‹" onClick={() => step(-1)}>‹</button>
+          <button type="button" className="present-bar-step" data-testid="present-prev" aria-label={t('super.present.prev')} onClick={() => step(-1)}>‹</button>
           <span className="chat-panel-phone-label">{slides[at]?.label}</span>
-          <button type="button" className="present-bar-step" data-testid="present-next" aria-label="›" onClick={() => step(1)}>›</button>
+          <button type="button" className="present-bar-step" data-testid="present-next" aria-label={t('super.present.next')} onClick={() => step(1)}>›</button>
         </div>
       )}
       {multi && (
@@ -144,6 +159,8 @@ function PresentationBody({ p, width, height, vault, session, slide, pair, onSli
     </div>
   );
 }
+
+type Motion = 'in' | 'out' | null;
 
 export function ChatSidePanel({ session, enabled, children }: { session: ChatSession; enabled: boolean; children: ReactNode }) {
   const { t } = useI18n();
@@ -155,8 +172,12 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const frame = useHasFrame(frameKey);
   const isMobile = useIsMobile();
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [closed, setClosed] = useState<Set<string>>(() => readClosed(key));
+  // A row's files brought back in this window when the stage no longer holds them (D8).
+  const [restored, setRestored] = useState<ChatPanelPresentation[]>([]);
+  const [unseen, setUnseen] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserOn, setBrowserOn] = useState(false);
@@ -169,11 +190,21 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const lastBrowserInput = useRef(0);
   const seen = useRef<Set<string> | null>(null);
   const seenBrowserAt = useRef<number | null>(null);
-  const hadFrame = useRef(frame.has);
+  const hadFrame = useRef(false);
 
-  // The stage after a mount or a reconnect; pushes keep it current after that (C5).
-  useEffect(() => { if (enabled && key) void fetchChatPanel(api, key); }, [api, key, enabled]);
-  useEffect(() => { setClosed(readClosed(key)); seen.current = null; seenBrowserAt.current = null; }, [key]);
+  // The stage after a mount, and again after every reattach of the chat's socket: pushes sent
+  // while it was down never arrived (C5).
+  useEffect(() => {
+    if (!enabled || !key) return undefined;
+    void fetchChatPanel(api, key);
+    return subscribeChatPanelResync(key, () => { void fetchChatPanel(api, key); });
+  }, [api, key, enabled]);
+  useEffect(() => {
+    setClosed(readClosed(key)); setRestored([]); setUnseen(new Set());
+    seen.current = null; seenBrowserAt.current = null;
+    // The window's copy of an ended chat's stage goes with its pane; a remount reads it again.
+    return () => dropChatPanel(key);
+  }, [key]);
 
   useEffect(() => {
     const el = hostRef.current;
@@ -187,10 +218,21 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   }, []);
 
   const sheet = isMobile || (size.width > 0 && size.width < NARROW_PX);
-  const tabsList = useMemo(() => (stage?.presentations ?? []).filter((p) => !closed.has(p.id)), [stage, closed]);
+  // A full page opens only when one is the layout now: a pick on the desktop never leaves one waiting for a narrower pane.
+  const sheetNow = useRef(sheet);
+  sheetNow.current = sheet;
+  // The order he closed them in, for ⇧⌘T ("the last one closed").
+  const closedOrder = useRef<string[]>([]);
+  const all = useMemo(() => {
+    const own = stage?.presentations ?? [];
+    const ids = new Set(own.map((p) => p.id));
+    return [...own, ...restored.filter((r) => !ids.has(r.id))];
+  }, [stage, restored]);
+  const tabsList = useMemo(() => all.filter((p) => !closed.has(p.id)), [all, closed]);
   const usingBrowser = () => browserOn && Date.now() - lastBrowserInput.current < BROWSER_BUSY_MS;
 
-  // D6: a presentation that arrives becomes the shown tab, unless he is using the browser.
+  // D6: a presentation that arrives becomes the shown tab, unless he is using the browser: then
+  // it arrives with a dot.
   useEffect(() => {
     if (!stage) return;
     const ids = stage.presentations.map((p) => p.id);
@@ -204,7 +246,8 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
       const newest = fresh[fresh.length - 1];
       if (newest) {
         setClosed((c) => { if (!c.has(newest.id)) return c; const n = new Set(c); n.delete(newest.id); return n; });
-        if (!usingBrowser()) { setSelected(newest.id); setBrowserOn(false); setSheetId(newest.id); }
+        if (!usingBrowser()) { setSelected(newest.id); setBrowserOn(false); if (sheetNow.current) setSheetId(newest.id); }
+        else setUnseen((u) => new Set(u).add(newest.id));
       }
     }
     // The agent asked for the Browser tab (a web ref): it opens and comes forward.
@@ -217,8 +260,8 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage]);
 
-  // D4: the agent's first browser call opens the Browser tab and brings it forward (what it does is
-  // the news); its browser closing takes it away.
+  // D4: the agent's browser going live opens the Browser tab and brings it forward (what it does
+  // is the news); its browser closing takes it away.
   useEffect(() => {
     if (frame.has && !hadFrame.current) {
       setBrowserOpen(true);
@@ -226,29 +269,63 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     }
     if (!frame.has && hadFrame.current) { setBrowserOpen(false); setBrowserOn(false); }
     hadFrame.current = frame.has;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frame.has]);
 
-  useEffect(() => { writeClosed(key, closed, stage); }, [key, closed, stage]);
+  // Closed ids are pruned to the stage's; with no stage read yet there is nothing to prune by.
+  useEffect(() => { if (stage) writeClosed(key, closed, stage); }, [key, closed, stage]);
 
-  const active = tabsList.find((p) => p.id === selected) ?? tabsList[tabsList.length - 1] ?? null;
   const sideOk = enabled && !sheet && size.width > 0;
   const showBrowserTab = sideOk && browserOpen;
+  const active = tabsList.find((p) => p.id === selected) ?? tabsList[tabsList.length - 1] ?? null;
+  // The panel always shows one of its tabs: with no presentation left, the Browser tab.
+  const browserShown = showBrowserTab && (browserOn || !active);
   const panelOpen = sideOk && (tabsList.length > 0 || showBrowserTab);
   const bounds = panelBounds(size.width);
   const panelW = panelOpen ? Math.max(bounds.min, Math.min(want ?? Math.round(size.width * DEFAULT_SHARE), bounds.max)) : 0;
 
+  // The slide: the panel stays drawn through its exit, at the width it had.
+  const [motion, setMotion] = useState<Motion>(null);
+  const [drawn, setDrawn] = useState(false);
+  const lastW = useRef(0);
+  if (panelOpen) lastW.current = panelW;
+  useEffect(() => {
+    if (panelOpen) {
+      setDrawn(true);
+      if (reducedMotion()) return undefined;
+      setMotion('in');
+      const id = setTimeout(() => setMotion(null), SLIDE_IN_MS);
+      return () => clearTimeout(id);
+    }
+    if (!drawn) return undefined;
+    if (reducedMotion()) { setDrawn(false); return undefined; }
+    setMotion('out');
+    const id = setTimeout(() => { setMotion(null); setDrawn(false); }, SLIDE_OUT_MS);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panelOpen]);
+  const shownW = panelOpen ? panelW : lastW.current;
+
   const closeTab = useCallback((id: string) => {
+    closedOrder.current = [...closedOrder.current.filter((x) => x !== id), id];
     setClosed((c) => new Set(c).add(id));
     setSelected((s) => (s === id ? null : s));
     setSheetId((s) => (s === id ? null : s));
   }, []);
-  const show = useCallback((id: string) => {
+  const pick = useCallback((id: string) => {
     setClosed((c) => { if (!c.has(id)) return c; const n = new Set(c); n.delete(id); return n; });
+    setUnseen((u) => { if (!u.has(id)) return u; const n = new Set(u); n.delete(id); return n; });
     setSelected(id);
     setBrowserOn(false);
-    setSheetId(id);
+    if (sheetNow.current) setSheetId(id);
   }, []);
+  const allRef = useRef(all);
+  allRef.current = all;
+  const show = useCallback((row: RowFiles) => {
+    const found = presentationForRow(row, allRef.current);
+    if (!found) return;
+    if (found.restored) setRestored((r) => [...r.filter((x) => x.id !== found.p.id), found.p]);
+    pick(found.p.id);
+  }, [pick]);
   const call = useCallback(async (body: Record<string, unknown>) => {
     if (body.op === 'input' || body.op === 'navigate' || body.op === 'nav') lastBrowserInput.current = Date.now();
     return postChatBrowser(api, key, body);
@@ -267,61 +344,116 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
 
   const sheetP = enabled && sheet && sheetId ? tabsList.find((p) => p.id === sheetId) ?? null : null;
 
-  // ⇧⌘B opens this chat's browser; Esc closes one layer (the sheet, or the panel's shown tab).
+  // The full page is modal (D9): focus goes to its ✕, the chat behind it is inert, and closing it
+  // gives focus back to the composer.
+  const sheetOpen = !!sheetP;
   useEffect(() => {
-    if (!enabled) return;
+    if (!sheetOpen) return undefined;
+    const back = document.activeElement as HTMLElement | null;
+    requestAnimationFrame(() => sheetRef.current?.querySelector<HTMLElement>('[data-testid="present-close"]')?.focus());
+    return () => {
+      if (back && back.isConnected && !back.closest('.chat-panel-sheet')) back.focus();
+      else session.focus();
+    };
+  }, [sheetOpen, session]);
+
+  // Close everything but the presentation `id` (⌥⌘W, the tab menu), or all of them.
+  const closeMany = useCallback((keepId: string | null) => {
+    const going = tabsList.filter((p) => p.id !== keepId).map((p) => p.id);
+    closedOrder.current = [...closedOrder.current.filter((x) => !going.includes(x)), ...going];
+    setClosed((c) => {
+      const n = new Set(c);
+      for (const id of going) n.add(id);
+      return n;
+    });
+    setSelected(keepId);
+  }, [tabsList]);
+  const reopen = useCallback((): boolean => {
+    const byOrder = [...closedOrder.current].reverse().find((id) => closed.has(id) && all.some((p) => p.id === id));
+    const last = (byOrder ? all.find((p) => p.id === byOrder) : undefined) ?? [...all].reverse().find((p) => closed.has(p.id));
+    if (!last) return false;
+    pick(last.id);
+    return true;
+  }, [all, closed, pick]);
+
+  // The panel's keys, the Super's own (SuperSurface): ⇧⌘B opens this chat's browser; with focus
+  // in the panel, ⌘W closes its shown tab, ⌥⌘W all its presentations, ⇧⌘T reopens the last one
+  // closed; ← → move through a presentation's pictures; Esc closes one layer. Caught before the
+  // agent surface's own ⌘W (which would close the whole chat).
+  const keys = useRef({ sideOk, sheetP, browserShown, active, tabsList, slides, all, closed });
+  keys.current = { sideOk, sheetP, browserShown, active, tabsList, slides, all, closed };
+  useEffect(() => {
+    if (!enabled) return undefined;
     const onKey = (e: KeyboardEvent) => {
       const host = hostRef.current;
       if (!host) return;
-      const mine = host.contains(document.activeElement) || (document.activeElement === document.body && document.querySelectorAll('[data-chat-side-panel]').length === 1);
+      const k = keys.current;
+      const ae = document.activeElement;
+      const mine = host.contains(ae) || (ae === document.body && document.querySelectorAll('[data-chat-side-panel]').length === 1);
       if (!mine) return;
-      if (e.key.toLowerCase() === 'b' && e.metaKey && e.shiftKey && sideOk) { e.preventDefault(); showBrowser(); return; }
+      const inPanel = !!(ae as HTMLElement | null)?.closest?.('.super-page-panel, .chat-panel-sheet');
+      const stop = () => { e.preventDefault(); e.stopPropagation(); };
+      const letter = e.altKey && (e.code === 'KeyW' || e.code === 'KeyT') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
+      if (e.metaKey && e.shiftKey && !e.altKey && e.code === 'KeyB' && k.sideOk) { stop(); showBrowser(); return; }
       if (e.key === 'Escape' && !e.defaultPrevented) {
-        const inPanel = (document.activeElement as HTMLElement | null)?.closest?.('.super-page-panel, .chat-panel-sheet');
+        // The full page is modal: Esc closes it wherever focus sits in this pane.
+        if (k.sheetP) { stop(); closeTab(k.sheetP.id); return; }
         if (!inPanel) return;
-        e.preventDefault();
-        if (sheetP) { closeTab(sheetP.id); return; }
-        if (browserOn) { setBrowserOn(false); return; }
-        if (active) closeTab(active.id);
+        stop();
+        if (k.browserShown) { if (k.active) setBrowserOn(false); return; }
+        if (k.active) closeTab(k.active.id);
+        return;
+      }
+      const shownP = k.sheetP ?? (k.browserShown ? null : k.active);
+      if (e.metaKey && !e.ctrlKey && (inPanel || k.sheetP)) {
+        if (letter === 'w' && !e.shiftKey) {
+          stop();
+          if (e.altKey) { closeMany(null); return; }
+          if (k.browserShown) closeBrowser();
+          else if (shownP) closeTab(shownP.id);
+          return;
+        }
+        if (letter === 't' && e.shiftKey && !e.altKey && k.all.some((p) => k.closed.has(p.id))) { stop(); reopen(); return; }
+      }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !e.altKey && shownP && shownP.cards.length >= 2) {
+        if (ae?.tagName === 'IFRAME' || (editableOf(ae) && ((ae as HTMLInputElement).value ?? (ae as HTMLElement).textContent ?? '').trim() !== '')) return;
+        if (!inPanel && !k.sheetP && ae !== document.body) return;
+        stop();
+        const cards = shownP.cards;
+        const at = Math.max(0, cards.findIndex((c) => c.path === (k.slides[shownP.id] ?? cards[0].path)));
+        const next = cards[stepIndex(at, e.key === 'ArrowRight' ? 1 : -1, cards.length)].path;
+        setSlides((s) => ({ ...s, [shownP.id]: next }));
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [enabled, sideOk, sheet, active, sheetP, browserOn, showBrowser, closeTab]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [enabled, showBrowser, closeTab, closeBrowser, closeMany, reopen]);
 
-  const bus = useMemo<ChatPanelBus>(() => ({ hostsBrowser: sideOk, show, showBrowser }), [sideOk, show, showBrowser]);
+  const shownId = sheetP?.id ?? (panelOpen && !browserShown ? active?.id ?? null : null);
+  const isShown = useCallback((id: string) => shownId === id, [shownId]);
+  const bus = useMemo<ChatPanelBus>(() => ({ hostsBrowser: sideOk, browserLive: frame.has, isShown, show, showBrowser }), [sideOk, frame.has, isShown, show, showBrowser]);
 
-  const tabs: PageTab[] = tabsList.map((p) => ({ key: presentationKey(p.id), kind: 'present', cards: p.cards.map((c) => c.path) }));
-  const activeKey = !browserOn && active ? presentationKey(active.id) : null;
+  const tabs: PageTab[] = tabsList.map((p) => ({ key: presentationKey(p.id), kind: 'present', cards: p.cards.map((c) => c.path), ...(unseen.has(p.id) ? { unseen: true } : {}) }));
+  const activeKey = !browserShown && active ? presentationKey(active.id) : null;
   const model: PanelTabsModel = {
     tabs,
     active: tabs.find((x) => x.key === activeKey) ?? null,
-    pick: (k) => { if (k === 'today') return; setBrowserOn(false); setSelected(k.slice(2)); },
+    pick: (k) => { if (k === 'today') return; pick(k.slice(2)); },
     close: (k, scope) => {
-      if (!k) return;
-      const id = k.slice(2);
+      const id = k ? k.slice(2) : active?.id ?? null;
+      if (!id) return;
       if (scope === 'one') { closeTab(id); return; }
-      setClosed((c) => {
-        const n = new Set(c);
-        for (const p of tabsList) if (scope === 'all' || p.id !== id) n.add(p.id);
-        return n;
-      });
-      if (scope === 'all') setSelected(null); else setSelected(id);
+      closeMany(scope === 'all' ? null : id);
     },
-    reopen: () => {
-      const last = [...(stage?.presentations ?? [])].reverse().find((p) => closed.has(p.id));
-      if (!last) return false;
-      show(last.id);
-      return true;
-    },
-    canReopen: (stage?.presentations ?? []).some((p) => closed.has(p.id)),
+    reopen,
+    canReopen: all.some((p) => closed.has(p.id)),
   };
   const nameOf = (tab: PageTab) => tabsList.find((p) => presentationKey(p.id) === tab.key)?.title ?? '';
 
-  const rect = { x: size.width - panelW, y: 0, width: panelW, height: size.height };
+  const rect = { x: size.width - shownW, y: 0, width: shownW, height: size.height };
   const panel: PagePanel = {
     rect,
-    tabs: { x: rect.x, y: 0, width: panelW, height: PAGE.TABS },
+    tabs: { x: rect.x, y: 0, width: shownW, height: PAGE.TABS },
     ids: tabs.map((x) => x.key),
     open: activeKey,
     switch: false,
@@ -346,7 +478,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
       at,
     }, () => undefined).then(() => closeTab(p.id)).catch((err) => console.warn('[chat-panel] could not open the presentation window:', err));
   };
-  const head: PanelHead | null = active && !browserOn ? {
+  const head: PanelHead | null = active && !browserShown ? {
     readOnly: false,
     ask: () => askAbout(active),
     menu: [
@@ -355,9 +487,9 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   } : null;
 
   const browserState: PanelBrowserState | null = frame.has ? { state: 'live', url: frame.url, title: frame.title } : null;
-  const browserTab: PanelBrowserTab | undefined = sideOk ? {
+  const browserTab: PanelBrowserTab | undefined = sideOk || drawn ? {
     open: showBrowserTab,
-    selected: browserOn && showBrowserTab,
+    selected: browserShown,
     unseen: false,
     name: frame.has ? tabName({ url: frame.url, title: frame.title }, tr(t, 'super.browser.newTab', 'New tab')) : tr(t, 'super.browser.newTab', 'New tab'),
     onPick: showBrowser,
@@ -369,9 +501,10 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     body: <PanelBrowser call={call} superRunning focusKey={focusKey} chat={{ frameKey, state: browserState }} />,
   } : undefined;
 
-  const cardBody = active && !browserOn ? (
-    <PresentationBody p={active} width={panelW} height={bodyH} vault={vault} session={key}
-      slide={slides[active.id] ?? active.cards[0].path} pair={!!pairs[active.id] || (active.layout === 'compare' && pairs[active.id] === undefined)}
+  const pairOf = (p: ChatPanelPresentation) => pairs[p.id] ?? p.layout === 'compare';
+  const cardBody = active && !browserShown ? (
+    <PresentationBody p={active} width={shownW} height={bodyH} vault={vault} session={key}
+      slide={slides[active.id] ?? active.cards[0].path} pair={pairOf(active)}
       onSlide={(id) => setSlides((s) => ({ ...s, [active.id]: id }))}
       onPair={(on) => setPairs((s) => ({ ...s, [active.id]: on }))} />
   ) : null;
@@ -381,22 +514,22 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     if (commit) writePanelWant('chat', width);
   };
 
-  // The phone and a narrow pane (D5, D9): the shown presentation as a full page with one ✕.
-  // (sheetP is computed above, before the keys.)
-
   return (
     <ChatPanelContext.Provider value={enabled ? bus : null}>
-      <div ref={hostRef} className="chat-side-host" data-chat-side-panel={enabled ? 'true' : undefined} data-panel-open={panelOpen ? 'true' : undefined}>
-        <div className="chat-side-column" style={{ right: panelOpen ? panelW : 0 }}>
+      <div ref={hostRef} className="chat-side-host" data-chat-side-panel={enabled ? 'true' : undefined} data-panel-open={panelOpen ? 'true' : undefined}
+        data-motion={motion ?? undefined} style={{ ['--chat-panel-w' as string]: `${shownW}px` }}>
+        <div className="chat-side-column" style={{ right: panelOpen ? panelW : 0 }} inert={sheetOpen || undefined}>
           {children}
         </div>
-        {panelOpen && (
-          <PagePanelView panel={panel} jobs={[]} waiting={0} tabs={model} nameOf={nameOf} side="panel" onSide={() => undefined}
-            today={null} todayLabel="" head={head} pageWidth={size.width} onWant={onWant} detached={[]} onBringBack={() => undefined}
-            browser={browserTab} noToday slot="chat" cardBody={cardBody} />
+        {(panelOpen || drawn) && shownW > 0 && (
+          <div className="chat-side-slide" data-testid="chat-side-slide">
+            <PagePanelView panel={panel} jobs={[]} waiting={0} tabs={model} nameOf={nameOf} side="panel" onSide={() => undefined}
+              today={null} todayLabel="" head={head} pageWidth={size.width} onWant={onWant} detached={[]} onBringBack={() => undefined}
+              browser={browserTab} noToday slot="chat" cardBody={cardBody} />
+          </div>
         )}
         {sheetP && (
-          <div className="chat-panel-sheet" data-testid="chat-panel-sheet" role="dialog" aria-label={sheetP.title}>
+          <div ref={sheetRef} className="chat-panel-sheet" data-testid="chat-panel-sheet" role="dialog" aria-modal="true" aria-label={sheetP.title}>
             {sheetP.cards.length < 2 && (
               <div className="chat-panel-sheet-head">
                 <button type="button" className="present-bar-x" data-testid="present-close" aria-label={t('super.present.closeLabel')} title={t('super.present.closeLabel')} onClick={() => closeTab(sheetP.id)}>
@@ -408,7 +541,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
             <div className="chat-panel-sheet-body">
               {sheetP.cards.length >= 2 ? (
                 <PresentationBody p={sheetP} width={size.width} height={size.height} vault={vault} session={key} phone
-                  slide={slides[sheetP.id] ?? sheetP.cards[0].path} pair={!!pairs[sheetP.id]}
+                  slide={slides[sheetP.id] ?? sheetP.cards[0].path} pair={pairOf(sheetP)}
                   onSlide={(id) => setSlides((s) => ({ ...s, [sheetP.id]: id }))}
                   onPair={(on) => setPairs((s) => ({ ...s, [sheetP.id]: on }))}
                   onClose={() => closeTab(sheetP.id)} />

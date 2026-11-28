@@ -244,16 +244,38 @@ export function registerChatBrowser(pinId: string, mirror: BrowserMirror, busy: 
   return () => { if (browsers.get(pinId) === entry) browsers.delete(pinId); };
 }
 
-/** The agent's turn ended: a close the owner asked for mid-call goes through now (D7). */
-export function noteChatTurnEnd(pinId: string): void {
+/**
+ * The agent's turn ended: a close the owner asked for mid-call goes through now (D7). Only the
+ * process that registered this browser closes it (a displaced older process of the same pin
+ * never does), and only once that process is idle; an owner op since the ✕ cancelled it.
+ */
+export function noteChatTurnEnd(pinId: string, mirror: BrowserMirror | null): void {
   const b = browsers.get(pinId);
-  if (b?.closeWanted) { b.closeWanted = false; void b.mirror.command('Browser.close'); }
+  if (!b || b.mirror !== mirror || !b.closeWanted || b.busy()) return;
+  b.closeWanted = false;
+  void b.mirror.command('Browser.close');
+}
+
+const ATTACH_WAIT_MS = 1500;
+
+/**
+ * The chat's mirror attaches on the agent's first browser call; the owner's Browser tab or a web
+ * `present` may come first. Attach now to the chat's own Chrome when it runs (its marker is
+ * checked by the mirror); false when there is no page to drive, so the caller says so.
+ */
+async function pageReady(m: BrowserMirror): Promise<boolean> {
+  if (m.shownPage()) return true;
+  if (!(await m.attachNow())) return false;
+  const until = Date.now() + ATTACH_WAIT_MS;
+  while (!m.shownPage() && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  return !!m.shownPage();
 }
 
 /** Navigate the chat's browser to `url`; false when it has no running browser. */
 export async function navigateChatBrowser(pinId: string, url: string): Promise<boolean> {
   const b = browsers.get(pinId);
-  if (!b || !b.mirror.shownPage()) return false;
+  if (!b || !(await pageReady(b.mirror))) return false;
+  b.closeWanted = false;
   return (await b.mirror.command('Page.navigate', { url })) !== null;
 }
 
@@ -266,6 +288,11 @@ export async function chatBrowserOp(pinId: string, b: Record<string, unknown>): 
   const op = typeof b.op === 'string' ? b.op : '';
   if (!entry) return op === 'close' ? { status: 200, body: { ok: true, state: 'closed' } } : { status: 409, body: { ok: false, error: 'no_browser', message: 'this chat has no browser running' } };
   const m = entry.mirror;
+  // Anything he does on the browser after a deferred ✕ means he still wants it.
+  if (op !== 'close' && op !== 'watch' && op !== 'fluid') {
+    entry.closeWanted = false;
+    if (!(await pageReady(m))) return { status: 409, body: { ok: false, error: 'no_browser', state: 'none', message: 'this chat has no browser running' } };
+  }
   switch (op) {
     case 'input': {
       const c = checkInput(b.events);

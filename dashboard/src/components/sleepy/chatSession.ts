@@ -26,7 +26,7 @@ import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type 
 import * as queue from './chat/chatQueue';
 import { typedOwnFor } from './chat/composerScratch';
 import { dropBrowserLive, pushBrowserFrame } from './chat/browserLiveStore';
-import { applyChatPanel } from './chat/chatPanelStore';
+import { applyChatPanel, noteChatPanelReattach } from './chat/chatPanelStore';
 import { clearPanelBrowser, panelLiveKey, setPanelBrowser } from './super/panelBrowserStore';
 import { createNotifyCoalescer } from './chat/notifyCoalescer';
 import { leanMcpParam, superEventText } from './super/superHandover';
@@ -2614,7 +2614,12 @@ export function createChatSession(
     // The server's answer to a reattach — not a protocol event, so it never reaches the parser.
     if (raw.includes('"reattached"') || raw.includes('"turn_state"')) {
       const frame = readReattachedFrame(raw);
-      if (frame) { applyReattached(frame.busy, frame.watchOnly); return; }
+      if (frame) {
+        applyReattached(frame.busy, frame.watchOnly);
+        // Panel pushes sent while this socket was down are lost: its panel reads the stage again.
+        if (frame.adopted && raw.includes('"reattached"')) noteChatPanelReattach(session.claudeId);
+        return;
+      }
     }
     // A refusal before any spawn (an unknown account, a conversation held elsewhere) arrives as
     // `dc_meta`, which the parser does not read — but it, too, makes the close an end.

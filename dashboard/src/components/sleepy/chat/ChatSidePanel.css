@@ -5,11 +5,24 @@
 .chat-side-column { position: absolute; top: 0; bottom: 0; left: 0; }
 .chat-panel-present { position: absolute; inset: 0; }
 .chat-panel-slides { position: absolute; left: 0; right: 0; display: flex; gap: var(--space-3); padding: var(--space-3); box-sizing: border-box; }
-.chat-panel-slide { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; border-radius: var(--radius-md, 8px); background: var(--color-bg); }
+.chat-panel-slide { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; border-radius: var(--radius-md); background: var(--color-bg); }
 .chat-panel-slides[data-pair='true'] .chat-panel-slide { border: 1px solid var(--color-border); }
 .chat-panel-phone-nav { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: center; gap: var(--space-4); }
-.chat-panel-phone-label { color: var(--color-text-secondary); font-size: 15px; }
+.chat-panel-phone-label { color: var(--color-text-secondary); font-size: var(--font-size-base); }
 .chat-panel-sheet { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--color-bg); }
 .chat-panel-sheet-head { flex: 0 0 auto; height: 52px; display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4); border-bottom: 1px solid var(--color-border); }
 .chat-panel-sheet-body { position: relative; flex: 1 1 auto; min-height: 0; }
 .chat-panel-sheet-body > .chat-panel-slide { position: absolute; inset: var(--space-3); }
+/* The panel slides in and out beside the chat (D5, design §VII); the chat column follows it. */
+.chat-side-slide { position: absolute; inset: 0; pointer-events: none; }
+.chat-side-slide > * { pointer-events: auto; }
+.chat-side-host[data-motion='in'] .chat-side-column { transition: right 220ms var(--ease-out); }
+.chat-side-host[data-motion='out'] .chat-side-column { transition: right 180ms var(--ease-out); }
+.chat-side-host[data-motion='in'] .chat-side-slide { animation: chat-panel-in 220ms var(--ease-out) both; }
+.chat-side-host[data-motion='out'] .chat-side-slide { animation: chat-panel-out 180ms var(--ease-out) both; }
+@keyframes chat-panel-in { from { transform: translateX(var(--chat-panel-w)); } to { transform: none; } }
+@keyframes chat-panel-out { from { transform: none; } to { transform: translateX(var(--chat-panel-w)); } }
+@media (prefers-reduced-motion: reduce) {
+  .chat-side-host[data-motion] .chat-side-column { transition: none; }
+  .chat-side-host[data-motion] .chat-side-slide { animation: none; }
+}

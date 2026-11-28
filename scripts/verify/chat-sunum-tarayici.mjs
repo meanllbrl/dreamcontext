@@ -74,7 +74,7 @@ const pw = () => require(${JSON.stringify(join(REPO, 'node_modules', 'playwright
 
 let ctx = null, seq = 0, busy = false;
 const inbox = [];
-const page1 = 'data:text/html;charset=utf-8,' + encodeURIComponent('<title>müge anlı - YouTube</title><body style="margin:0;font:28px sans-serif;background:#fff"><div style="padding:24px;border-bottom:1px solid #ddd">YouTube · müge anlı</div><div style="display:flex;gap:16px;padding:24px"><div style="width:320px;height:180px;background:linear-gradient(135deg,#36c,#fc6)"></div><div>Müge Anlı ile Tatlı Sert | 27 Kasım 2026</div></div></body>');
+const page1 = 'data:text/html;charset=utf-8,' + encodeURIComponent('<title>kedi videoları - YouTube</title><body style="margin:0;font:28px sans-serif;background:#fff"><div style="padding:24px;border-bottom:1px solid #ddd">YouTube · kedi videoları</div><div style="display:flex;gap:16px;padding:24px"><div style="width:320px;height:180px;background:linear-gradient(135deg,#36c,#fc6)"></div><div>Kedi videoları derlemesi | 27 Kasım 2026</div></div></body>');
 
 async function tool(name, input, run) {
   const id = 'toolu_' + (++seq);
@@ -101,7 +101,7 @@ async function runTurn(prompt) {
       async () => present(['a-hero.png', 'b-proof.png', 'c-pricing.png', '--title', 'Homepage variants', '--titles', 'A · Hero|B · Proof|C · Pricing']));
     say('Üç varyant sağda. PRESENTED-THREE');
   } else if (prompt === 'BROWSE') {
-    await tool('mcp__playwright__browser_navigate', { url: 'https://www.youtube.com/results?search_query=müge+anlı' }, async () => {
+    await tool('mcp__playwright__browser_navigate', { url: 'https://www.youtube.com/results?search_query=kedi+videoları' }, async () => {
       const c = browserConfig();
       const args = ['--remote-debugging-port=' + c.port, ...(c.marker ? ['--dc-spawn=' + c.marker] : [])];
       ctx = c.userDataDir
@@ -325,12 +325,31 @@ async function main() {
     await vis('[data-testid="chat-live-right-show"]').first().click();
     ok('…its Show brings the Browser tab forward', await until(async () => (await vis('[data-testid="super-page-tab-browser"][aria-selected="true"]').count()) === 1));
 
-    console.log('── 6. Esc');
+    await vis('[data-testid="super-page-tab"]').nth(0).click();
+    ok('the composer\'s globe is there', (await vis('[data-testid="chat-cmp-browser"]').count()) === 1);
+    await vis('[data-testid="chat-cmp-browser"]').first().click();
+    ok('…and brings the Browser tab forward', await until(async () => (await vis('[data-testid="super-page-tab-browser"][aria-selected="true"]').count()) === 1));
+    await vis('[data-testid="super-page-tab"]').nth(0).click();
+    await vis('.chat-cmp-input').first().click();
+    await page.keyboard.press('Meta+Shift+KeyB');
+    ok('⇧⌘B brings the Browser tab forward', await until(async () => (await vis('[data-testid="super-page-tab-browser"][aria-selected="true"]').count()) === 1));
+
+    console.log('── 6. the panel\'s keys');
     await vis('[data-testid="super-page-tab"]').nth(1).click();
     await vis('[data-testid="present-next"]').first().focus();
+    await page.keyboard.press('ArrowLeft');
+    ok('← moves through the pictures', await until(async () => (await vis('[data-testid="present-pos"]').innerText()).replace(/\s/g, '') === '3/3'));
     const before = (await tabNames()).length;
     await page.keyboard.press('Escape');
     ok('Esc in the panel closes the shown tab', await until(async () => (await tabNames()).length === before - 1), JSON.stringify(await tabNames()));
+    await vis('[data-testid="super-page-tab"]').nth(0).click();
+    await vis('[data-testid="super-page-tab"]').nth(0).focus();
+    await page.keyboard.press('Meta+KeyW');
+    ok('⌘W in the panel closes its tab, never the chat', await until(async () => (await tabNames()).length === 0 && (await vis('.chat-cmp-input').count()) === 1), JSON.stringify(await tabNames()));
+    ok('…the panel then shows its Browser tab, never an empty body', await until(async () => (await vis('[data-testid="super-page-tab-browser"][aria-selected="true"]').count()) === 1 && (await vis('[data-testid="panel-browser"]').count()) === 1));
+    await vis('[data-testid="super-page-tab-browser"]').first().focus();
+    await page.keyboard.press('Meta+Shift+KeyT');
+    ok('⇧⌘T reopens the last one closed', await until(async () => JSON.stringify(await tabNames()) === JSON.stringify(['checkout-draft.html'])), JSON.stringify(await tabNames()));
 
     console.log('── 5. the phone');
     await page.setViewportSize({ width: 390, height: 844 });
