@@ -871,6 +871,9 @@ export interface SuperChild {
    *  until a turn of its own runs again (the server's continue turn, outbox.ts) or
    *  RESUME_MAX_MS passes with none (then `stuck`). */
   resuming?: number;
+  /** When the server asked it once to re-run its reviewer on the final commit (review-gate.ts):
+   *  a reviewer FAILed, commits followed, no PASS after the last one. Cleared by its next done. */
+  reviewNudgedAt?: number;
   /** The task this job belongs to (`super brief --task`, `delegate --task`): a slug under state/. */
   task?: string;
   /** Why the row is `stuck`: an error turn, a working turn silent past the stale bar, or a child
@@ -1064,6 +1067,9 @@ export interface SuperQueueItem {
   createdAt: number;
   /** Delivered turns that ended with this question unsettled (server-only bookkeeping). */
   attempts?: number;
+  /** A child's done whose reviewer FAILed, was committed past, and never PASSed on the final
+   *  commit, even after the one nudge (review-gate.ts): its line says `review=not-rerun`. */
+  reviewStale?: true;
   /** The `[super events]` turn that carried it (or, on an `ask`, the turn it was asked in). */
   batch?: string;
   /** An `ask`'s answers, each one line of at most MAX_ASK_OPTION characters (never cut). Derived

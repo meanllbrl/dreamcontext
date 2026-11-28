@@ -34,6 +34,7 @@ import { makeRoom } from './room.js';
 import { bringLiveCard, floatLiveChildren } from './live.js';
 import { BACKGROUND_CUT_TEXT, REASK_TEXT, addToOutbox, firstPromptsLost, keepQuestionsAcrossRelaunch, keepWorkAcrossRelaunch } from './outbox.js';
 import { liveTranscriptPath } from '../transcript-locate.js';
+import { REVIEW_RERUN_TEXT, REVIEW_STALE_LINE, transcriptReviewNotRerun } from './review-gate.js';
 import { settleAskShows } from './ask-show.js';
 import { laterKeyOf, laterKeys, seedLaterTick } from './later.js';
 import {
@@ -2442,6 +2443,7 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   if (item.kind === 'gone' && item.cut) head += ' background=cut';
   if (awaitedItem(s, item)) head += ` awaited=owner${ch?.origin ? ` origin=${ch.origin}` : ''}`;
   if (firstReadDoneItem(s, item)) head += ' first-read';
+  if (item.kind === 'done' && item.reviewStale) head += ' review=not-rerun';
   head += ` status=${status}`;
   const sent = itemSent(s, item);
   if (sent.length) head += ` sent="${sent.join(', ')}"`;
@@ -2496,6 +2498,7 @@ export function superBatchText(contextRoot: string, state: SuperState, items: re
     ...(items.some((it) => itemSent(state, it).length > 0) ? [SENT_LINE] : []),
     ...(items.some((it) => it.kind === 'done' && awaitedItem(state, it) && planQuestion(state, it.sessionId)) ? [PLAN_DONE_LINE] : []),
     ...(items.some((it) => firstReadDoneItem(state, it)) ? [FIRST_READ_DONE_LINE] : []),
+    ...(items.some((it) => it.kind === 'done' && it.reviewStale) ? [REVIEW_STALE_LINE] : []),
     ...(items.some((it) => it.kind === 'question' && !it.team && planQuestion(state, it.sessionId)) ? [PLAN_QUESTION_LINE] : []),
     ...(items.some((it) => it.team) ? [TEAM_LINE] : []),
     ...(items.some((it) => it.kind === 'owner') ? [OWNER_WAIT_LINE] : []),
@@ -4948,7 +4951,7 @@ export function resumeAwaited(ch: Pick<SuperChild, 'resuming'>, e: ChatEntry | n
 
 /** The settle window ran out: still idle → `done` (or `stuck` for an error turn), exactly once:
  *  a row that already left working/asking adds nothing. */
-function settleDraft(s: SuperState, sid: string, now: number, root?: string): boolean {
+function settleDraft(s: SuperState, sid: string, now: number, root?: string, gate?: ReviewGate): boolean {
   const ch = s.children[sid];
   if (!ch || ch.endedAt !== undefined) return false;
   delete ch.settling;
@@ -4965,8 +4968,56 @@ function settleDraft(s: SuperState, sid: string, now: number, root?: string): bo
   // not done either; its result reaches the child at the exit.
   if (ownerRunGoing(s, sid)) { setRow(ch, 'working', undefined, now); return false; }
   const stuck = errorTurn(e);
+  // A reviewer FAILed, commits followed, no PASS on the final commit (review-gate.ts): asked
+  // once to re-run it before done; still flagged after that, the done says so.
+  const stale = !stuck && !!gate && gate.stale(sid);
+  if (stale && ch.reviewNudgedAt === undefined) {
+    ch.reviewNudgedAt = now;
+    setRow(ch, 'working', undefined, now);
+    gate.nudge.push(sid);
+    return false;
+  }
+  if (stale && ch.reviewNudgedAt !== undefined && !turnEndedSince(e, ch.reviewNudgedAt) && now - ch.reviewNudgedAt < REVIEW_NUDGE_WAIT_MS) {
+    setRow(ch, 'working', undefined, now);
+    return false;
+  }
   setRow(ch, stuck ? 'stuck' : 'done', stuck ? 'error' : undefined, now);
-  return pushRowItem(s, sid, stuck ? 'stuck' : 'done', now);
+  const added = pushRowItem(s, sid, stuck ? 'stuck' : 'done', now);
+  if (!stuck) {
+    if (added && stale) {
+      const item = s.queue[s.queue.length - 1];
+      if (item.sessionId === sid && item.kind === 'done') item.reviewStale = true;
+    }
+    delete ch.reviewNudgedAt;
+  }
+  return added;
+}
+
+/** How long a nudged child may stay silent before its done goes to the Super flagged anyway. */
+export const REVIEW_NUDGE_WAIT_MS = 5 * 60_000;
+
+/** The settle step's reviewer check: `stale` reads a child's transcript, `nudge` collects the
+ *  children to ask (sent after the write: a draft may run on a probe copy). */
+export interface ReviewGate { stale: (sid: string) => boolean; nudge: string[] }
+
+function turnEndedSince(e: ChatEntry | null, at: number): boolean {
+  const ended = e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
+  return Number.isFinite(ended) && ended > at;
+}
+
+/** The gate for one vault's children, read from each child's live transcript. */
+function reviewGateFor(key: string): ReviewGate {
+  const root = rootOf(key);
+  return { stale: (sid) => transcriptReviewNotRerun(liveTranscriptPath(root, sid)), nudge: [] };
+}
+
+/** Send each nudged child its one re-run turn: live when its process runs, else kept for its idle. */
+async function sendReviewNudges(key: string, sids: readonly string[]): Promise<void> {
+  for (const sid of new Set(sids)) {
+    let live = false;
+    try { live = crewHandle(sid)?.sendServerTurn(REVIEW_RERUN_TEXT) === true; } catch { live = false; }
+    if (!live) await addToOutbox(key, sid, REVIEW_RERUN_TEXT, Date.now(), { server: true }).catch(() => undefined);
+  }
 }
 
 async function settleChild(root: string, sid: string): Promise<void> {
@@ -4976,10 +5027,13 @@ async function settleChild(root: string, sid: string): Promise<void> {
   const left = settleWindow(e) - (Date.now() - quietSince(e));
   if (left > 0) { armSettle(root, sid, left); return; }
   let added = false;
+  let gate = reviewGateFor(root);
   await writeSuper(root, (s) => {
+    gate = reviewGateFor(root);
     if (!s.enabled || !s.children[sid] || !settledIdle(getChat(sid), Date.now())) return;
-    added = settleDraft(s, sid, Date.now(), root);
+    added = settleDraft(s, sid, Date.now(), root, gate);
   });
+  if (gate.nudge.length) await sendReviewNudges(root, gate.nudge);
   if (added) void pumpSuper(root);
 }
 
@@ -5011,7 +5065,7 @@ function armSettle(root: string, sid: string, ms = settleWindow(getChat(sid))): 
  * idle settles at once when its turn ended long enough ago, else arms the window; one gone
  * `stale` becomes `stuck` once; a `stuck` or `done` row that works again is `working`.
  */
-export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) => boolean, root?: string): { changed: boolean; added: boolean; arm: Array<{ sid: string; ms: number }> } {
+export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) => boolean, root?: string, gate?: ReviewGate): { changed: boolean; added: boolean; arm: Array<{ sid: string; ms: number }> } {
   let changed = false;
   // A `running` card whose run is gone (a restart cut it): no false "running" (run-bildirim-hemen).
   if (clearStaleRunning(s)) changed = true;
@@ -5074,7 +5128,7 @@ export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) 
         const ended = quietSince(e);
         const window = settleWindow(e);
         if (Number.isFinite(ended) && now - ended >= window) {
-          if (settleDraft(s, sid, now, root)) added = true;
+          if (settleDraft(s, sid, now, root, gate)) added = true;
           changed = true;
         } else {
           arm.push({ sid, ms: Number.isFinite(ended) ? window - (now - ended) : window });
@@ -5389,18 +5443,22 @@ export async function reconcileRows(contextRoot: string, now = Date.now()): Prom
   const armed = (sid: string) => settleTimers.has(sid);
   // The progress pass reads its team statuses here, outside the write draft (C7).
   const teams = progressTeamStatuses(key, s);
-  const draft = (d: SuperState) => {
-    const rows = reconcileDraft(d, now, armed, key);
+  const draft = (d: SuperState, gate: ReviewGate) => {
+    const rows = reconcileDraft(d, now, armed, key, gate);
     const prog = progressDraft(d, now, teams);
     return { ...rows, changed: rows.changed || prog.changed, added: rows.added || prog.added };
   };
-  const probe = draft(structuredClone(s));
+  const probe = draft(structuredClone(s), reviewGateFor(key));
   if (!probe.changed) { for (const a of probe.arm) armSettle(key, a.sid, a.ms); syncSweep(key, s); return; }
   let result = probe;
+  // Only the draft that was written sends its nudges (the probe ran on a copy).
+  let written: ReviewGate | null = null;
   try {
-    await writeSuper(key, (d) => { if (d.enabled) result = draft(d); });
+    await writeSuper(key, (d) => { if (d.enabled) { written = reviewGateFor(key); result = draft(d, written); } });
   } catch { stopSweep(key); return; }
   for (const a of result.arm) armSettle(key, a.sid, a.ms);
+  const nudged = (written as ReviewGate | null)?.nudge ?? [];
+  if (nudged.length) await sendReviewNudges(key, nudged);
   if (result.added) void pumpSuper(key);
 }
 

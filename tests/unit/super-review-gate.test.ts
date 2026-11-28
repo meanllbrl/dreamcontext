@@ -1,0 +1,200 @@
+/**
+ * A child's done is held to its reviewer (review-gate.ts): a reviewer FAIL, a commit after it and
+ * no PASS after the last commit asks the child ONCE to re-run the reviewer before it is done; a
+ * child still flagged after that reaches the Super as `review=not-rerun`.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs') as typeof import('node:fs');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os') as typeof import('node:os');
+  process.env.HOME = mkdtempSync(`${tmpdir()}/super-review-gate-home-`);
+});
+
+import { appendFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
+import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
+import { DONE_SETTLE_MS, STALE_SWEEP_MS, emptySuperState } from '../../src/lib/super/types.js';
+import { readOutbox } from '../../src/lib/super/outbox.js';
+import { REVIEW_NUDGE_WAIT_MS, _resetSuperInbox, _superInboxDrained, attachSuperInbox, startSuperInbox, type SuperEventFrame, type SuperInbox } from '../../src/lib/super/inbox.js';
+import { REVIEW_RERUN_TEXT, reviewMarks, reviewNotRerun, transcriptReviewNotRerun } from '../../src/lib/super/review-gate.js';
+import { resetWindowControl } from '../../src/lib/window-control.js';
+
+// ─── Transcript lines ──────────────────────────────────────────────────────
+const asst = (content: unknown[]) => JSON.stringify({ type: 'assistant', message: { content } });
+const user = (content: unknown) => JSON.stringify({ type: 'user', message: { content } });
+const reviewCall = (id: string) => asst([{ type: 'tool_use', id, name: 'Agent', input: { subagent_type: 'reviewer', prompt: 'review HEAD' } }]);
+const reviewFg = (id: string, v: 'PASS' | 'FAIL') => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: `## Review: ${v}\n\nNotes.` }] }]);
+const reviewBgLaunch = (id: string) => user([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'Async agent launched successfully.' }] }]);
+const reviewBgNotify = (id: string, v: 'PASS' | 'FAIL') => user(`<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>## Review: ${v}\n\nBody.</result>\n</task-notification>`);
+const commitCall = (id: string) => asst([{ type: 'tool_use', id, name: 'Bash', input: { command: 'git add -A && git commit -m "fix: x"' } }]);
+const commitOk = (id: string) => user([{ type: 'tool_result', tool_use_id: id, content: '[super/x 1a2b3c4d] fix: x\n 1 file changed' }]);
+const commitNone = (id: string) => user([{ type: 'tool_result', tool_use_id: id, is_error: true, content: 'nothing to commit, working tree clean' }]);
+const jsonl = (...lines: string[]) => `${lines.join('\n')}\n`;
+
+describe('reviewMarks / reviewNotRerun', () => {
+  it('a foreground FAIL, then a commit, with no PASS after: flagged', () => {
+    const m = reviewMarks(jsonl(reviewCall('r1'), reviewFg('r1', 'FAIL'), commitCall('c1'), commitOk('c1')));
+    expect(m).toEqual(['fail', 'commit']);
+    expect(reviewNotRerun(m)).toBe(true);
+  });
+
+  it('a background reviewer: its verdict is read from the task notification', () => {
+    const m = reviewMarks(jsonl(reviewCall('r1'), reviewBgLaunch('r1'), reviewBgNotify('r1', 'FAIL'), commitCall('c1'), commitOk('c1'), reviewCall('r2'), reviewBgLaunch('r2'), reviewBgNotify('r2', 'PASS')));
+    expect(m).toEqual(['fail', 'commit', 'pass']);
+    expect(reviewNotRerun(m)).toBe(false);
+  });
+
+  it('a PASS before the last commit does not cover it', () => {
+    expect(reviewNotRerun(['fail', 'commit', 'pass', 'commit'])).toBe(true);
+  });
+
+  it('no FAIL, or a FAIL with no commit after it, is never flagged', () => {
+    expect(reviewNotRerun(['commit', 'pass', 'commit'])).toBe(false);
+    expect(reviewNotRerun(['commit', 'fail'])).toBe(false);
+    expect(reviewNotRerun([])).toBe(false);
+  });
+
+  it('a commit that committed nothing is no commit; a sidechain line and another agent type are ignored', () => {
+    const side = JSON.stringify({ type: 'user', isSidechain: true, message: { content: [{ type: 'tool_result', tool_use_id: 'r1', content: '## Review: PASS' }] } });
+    const other = asst([{ type: 'tool_use', id: 'x1', name: 'Agent', input: { subagent_type: 'goal-validator' } }]);
+    const m = reviewMarks(jsonl(reviewCall('r1'), reviewFg('r1', 'FAIL'), commitCall('c1'), commitNone('c1'), side, other, user([{ type: 'tool_result', tool_use_id: 'x1', content: '## Review: PASS' }])));
+    expect(m).toEqual(['fail']);
+    expect(reviewNotRerun(m)).toBe(false);
+  });
+
+  it('a missing file is never flagged', () => {
+    expect(transcriptReviewNotRerun(join(tmpdir(), 'no-such-transcript.jsonl'))).toBe(false);
+    expect(transcriptReviewNotRerun(null)).toBe(false);
+  });
+});
+
+// ─── Through the real registry and inbox ───────────────────────────────────
+const SUPER = 'sup-1';
+let dir: string;
+let root: string;
+
+async function drain(): Promise<void> {
+  for (let i = 0; i < 4; i += 1) {
+    await vi.advanceTimersByTimeAsync(0);
+    await _superInboxDrained();
+  }
+}
+async function advance(ms: number, step = 5_000): Promise<void> {
+  for (let left = ms; left > 0; left -= step) {
+    await vi.advanceTimersByTimeAsync(Math.min(step, left));
+    await drain();
+  }
+}
+
+function transcriptPath(sid: string): string {
+  const d = join(process.env.HOME as string, '.claude', 'projects', '-tmp-acme');
+  mkdirSync(d, { recursive: true });
+  return join(d, `${sid}.jsonl`);
+}
+
+async function boot(sid: string, transcript: string) {
+  writeFileSync(transcriptPath(sid), transcript);
+  root = join(dir, 'acme', '_dream_context');
+  mkdirSync(join(root, 'state'), { recursive: true });
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({
+    ...emptySuperState(), session: SUPER, enabled: true,
+    children: { [sid]: { sessionId: sid, brief: 'fix and review', adopted: true, startedAt: 1, row: 'working' } },
+  }));
+  const sup = registerChat({ sessionId: SUPER, conversationId: null, vault: 'acme', mode: 'super' });
+  sup.userSent('');
+  sup.observe({ type: 'result' });
+  const h: ChatHandle = registerChat({ sessionId: sid, conversationId: null, vault: 'acme', mode: 'basic' });
+  h.userSent('go');
+  await startSuperInbox([root]);
+  const delivered: Array<{ text: string; event: SuperEventFrame }> = [];
+  const inbox: SuperInbox = { id: `inbox-${Math.random()}`, sessionId: SUPER, attached: () => true, idle: () => true, deliver: async (text, event) => { delivered.push({ text, event }); return true; } };
+  attachSuperInbox(inbox);
+  await drain();
+  return { h, delivered };
+}
+
+const doneItems = async (sid: string) => (await readSuperState(root)).queue.filter((q) => q.kind === 'done' && q.sessionId === sid);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], now: Date.now() });
+  dir = mkdtempSync(join(tmpdir(), 'super-review-gate-'));
+  _resetChatRegistry();
+  resetSuperIndex();
+  _resetSuperInbox();
+  resetWindowControl();
+});
+afterEach(async () => {
+  await drain().catch(() => undefined);
+  vi.useRealTimers();
+  _resetSuperInbox();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const STALE = jsonl(reviewCall('r1'), reviewFg('r1', 'FAIL'), commitCall('c1'), commitOk('c1'));
+
+describe('a child whose reviewer was not re-run on its final commit', { timeout: 30_000 }, () => {
+  it('is asked once instead of done; re-run with a PASS, its done is plain', async () => {
+    const { h, delivered } = await boot('kid1', STALE);
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 5_000);
+    expect(await doneItems('kid1')).toHaveLength(0);
+    const s = await readSuperState(root);
+    expect(s.children.kid1.row).toBe('working');
+    expect(s.children.kid1.reviewNudgedAt).toBeTypeOf('number');
+    expect((await readOutbox(root)).filter((o) => o.child === 'kid1').map((o) => o.text)).toEqual([REVIEW_RERUN_TEXT]);
+    expect(delivered).toHaveLength(0);
+    // It re-runs the reviewer on its final commit and ends its turn.
+    h.userSent(REVIEW_RERUN_TEXT);
+    appendFileSync(transcriptPath('kid1'), jsonl(reviewCall('r2'), reviewFg('r2', 'PASS')));
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 5_000);
+    const done = await doneItems('kid1');
+    expect(done).toHaveLength(1);
+    expect(done[0].reviewStale).toBeUndefined();
+    expect((await readSuperState(root)).children.kid1.reviewNudgedAt).toBeUndefined();
+    expect(delivered.map((d) => d.text).join('\n')).not.toContain('review=not-rerun');
+  });
+
+  it('still flagged after the nudge: its done reaches the Super marked review=not-rerun', async () => {
+    const { h, delivered } = await boot('kid2', STALE);
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 5_000);
+    expect(await doneItems('kid2')).toHaveLength(0);
+    // It answers the nudge without re-running the reviewer.
+    h.userSent(REVIEW_RERUN_TEXT);
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 5_000);
+    const done = await doneItems('kid2');
+    expect(done).toHaveLength(1);
+    expect(done[0].reviewStale).toBe(true);
+    const text = delivered.map((d) => d.text).join('\n');
+    expect(text).toMatch(/child=kid2 event=done[^\n]* review=not-rerun/);
+    expect(text).toContain('no reviewer PASS on its final commit');
+    // Asked once only: no second nudge went out.
+    expect((await readOutbox(root)).filter((o) => o.text === REVIEW_RERUN_TEXT)).toHaveLength(1);
+  });
+
+  it('a nudge that never starts a turn: the sweep hands the done over flagged after the wait', async () => {
+    const { h } = await boot('kid3', STALE);
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 5_000);
+    expect(await doneItems('kid3')).toHaveLength(0);
+    await advance(REVIEW_NUDGE_WAIT_MS + STALE_SWEEP_MS * 2, 30_000);
+    const done = await doneItems('kid3');
+    expect(done).toHaveLength(1);
+    expect(done[0].reviewStale).toBe(true);
+  });
+
+  it('a clean review loop settles as before, with no nudge', async () => {
+    const { h } = await boot('kid4', jsonl(reviewCall('r1'), reviewFg('r1', 'FAIL'), commitCall('c1'), commitOk('c1'), reviewCall('r2'), reviewFg('r2', 'PASS')));
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 5_000);
+    expect(await doneItems('kid4')).toHaveLength(1);
+    expect((await readOutbox(root)).filter((o) => o.child === 'kid4')).toHaveLength(0);
+  });
+});
