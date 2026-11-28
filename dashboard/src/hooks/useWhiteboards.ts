@@ -367,7 +367,9 @@ export type WhiteboardLoad =
  * mounted. The loop itself lives in `whiteboardSaveLoop.ts`; this wires it to the API, the
  * canvas handle and the page's lifecycle (visibility, pagehide, unmount).
  */
-export function useWhiteboardEditor(slug: string) {
+/** `keepView`: false for a second view of the board (a chat's panel), whose fitted view is never
+ *  kept as where the owner left the board (the page reopens where HE left it). */
+export function useWhiteboardEditor(slug: string, keepView = true) {
   const api = useApi();
   const qc = useQueryClient();
   const { isActive, vault } = useVault();
@@ -398,11 +400,11 @@ export function useWhiteboardEditor(slug: string) {
   const saveViewport = useCallback(() => {
     const v = vaultRef.current;
     const canvas = canvasRef.current;
-    if (!v || !canvas || !placedRef.current) return;
+    if (!keepView || !v || !canvas || !placedRef.current) return;
     const st = canvas.excalidraw.getAppState();
     if (!(st.width > 0 && st.height > 0)) return;
     writeViewport(v, slug, { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value });
-  }, [slug]);
+  }, [slug, keepView]);
 
   useEffect(() => {
     let cancelled = false;
