@@ -861,7 +861,11 @@ span.dc-tip--below, div.dc-tip--below { bottom: auto; top: calc(100% + 6px); }
    a slide is a composed page rather than a paragraph. */
 .dc-slide { padding: 20px 0; }
 html[data-dc-mode="full"] .dc-slides { scroll-snap-type: y mandatory; }
-html[data-dc-mode="full"] .dc-slide {
+/* The mode sits in `:where()`, so this page layout weighs one class (0,1,0) and the author's
+   own rules win: a deck that shows one slide at a time with `.dc-slide:not(.on) { display:
+   none }` (0,2,0) lost to `display: flex` here (0,2,1), so every slide stayed on screen while
+   its Next button moved only the counter (owner video, 2026-11-28). */
+:where(html[data-dc-mode="full"]) .dc-slide {
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -869,6 +873,13 @@ html[data-dc-mode="full"] .dc-slide {
   justify-content: center;
   scroll-snap-align: start;
   padding: 40px 0;
+}
+/* On paper every slide is a page, whatever the author hides on screen: the Telegram PDF of a
+   one-slide-at-a-time deck came out as its current slide alone once the rule above stopped
+   outranking the author's `display: none`. */
+@media print {
+  html:not([data-dc-mode="full"]) .dc-slide { display: block !important; }
+  html[data-dc-mode="full"] .dc-slide { display: flex !important; }
 }
 html[data-dc-mode="full"] .dc-slide .dc-h1 { font-size: 2.857rem; }
 html[data-dc-mode="full"] .dc-slide .dc-h2 { font-size: 1.857rem; }

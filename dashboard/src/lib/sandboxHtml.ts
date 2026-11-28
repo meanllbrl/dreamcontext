@@ -186,13 +186,81 @@ export function themeMessage(tokens: Record<string, string>, scheme: 'light' | '
   return { [THEME_KEY]: hostRootRule(tokens, scheme) };
 }
 
+/**
+ * The frame's own address as its base, so `#slide-3` means THIS document.
+ *
+ * WHY. A srcdoc document's URL is `about:srcdoc`, but its BASE is the embedding page's, so a
+ * relative fragment resolved to the app's own address (`http://…/#3`, `about:blank#3` in a
+ * bare harness). Two things broke on it (owner video, 2026-11-28, a deck whose Next moved only
+ * its counter): `history.replaceState(null, '', '#3')` threw (the target is another origin's
+ * URL in a null-origin document, Chromium and WebKit both), which stopped the deck's step
+ * function half way; and a click on `<a href="#slide-3">` navigated the frame away, which the
+ * reader reports as "tried to open another web page". With this base both stay in the
+ * document: a fragment change, a scroll, a `hashchange`. It grants nothing: the CSP has no
+ * `base-uri` to widen, every other relative URL was already dead under `default-src 'none'`,
+ * and the host's bridges read `getAttribute('href')`, never the resolved property.
+ *
+ * A script, not a bare `<base>` tag: the Telegram builders serve this same document as a real
+ * `http://` page (src/server/telegram/page-shot.ts reports its height with
+ * `location.replace(location.pathname + …)`), where an `about:srcdoc` base would break every
+ * relative URL. Only a document that IS a srcdoc gets it (with or without a fragment: a deck
+ * that reloads at `about:srcdoc#3` keeps it).
+ *
+ * AN IN-PAGE LINK IS TAKEN OVER, not followed. WebKit (the desktop app's engine) fires the
+ * iframe element's `load` again for every fragment navigation, even one inside the document,
+ * and every host surface reads a second `load` as the page leaving (DocumentReader, FrameViewer
+ * and HtmlWidget: "tried to open another web page"). So a plain click on `<a href="#x">` that no
+ * author handler claimed becomes what a fragment navigation does, minus the load: the address
+ * moves (`history.replaceState`: no load in either engine, and no entry in the app's own
+ * history, so a Back press never lands on the frame and reloads it), the target scrolls into
+ * view and `hashchange` fires. What it cannot do is move CSS `:target`. A script that assigns
+ * `location.hash` itself still navigates; `history.replaceState` is the way the draw skill names.
+ */
+export const SRCDOC_BASE = `<script>(function () {
+  if (location.href.split('#')[0] !== 'about:srcdoc') return;
+  var b = document.createElement('base'); b.href = 'about:srcdoc'; document.head.appendChild(b);
+  window.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    var href = a ? a.getAttribute('href') || '' : '';
+    if (href.charAt(0) !== '#' || a.hasAttribute('download')) return;
+    e.preventDefault();
+    var before = location.href;
+    if (href !== location.hash) { try { history.replaceState(history.state, '', href); } catch (err) { return; } }
+    var id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch (err) { /* keep it raw */ }
+    var el = id ? document.getElementById(id) || document.getElementsByName(id)[0] : null;
+    if (el) el.scrollIntoView(); else if (!id || id === 'top') window.scrollTo(0, 0);
+    if (location.href !== before) window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: before, newURL: location.href }));
+  });
+})();</script>`;
+
+/**
+ * A copy of the chat kit an author pasted into a page, from its header comment to its last
+ * rule, inside one `<style>` (the span never crosses a `<style>` or `</style>` tag, so a quoted header line cannot
+ * take the author's markup with it). The host already puts the CURRENT kit in every chat-kit
+ * frame, so the copy is a second, frozen kit whose old rules outrank the live fixes (the deck
+ * above kept a `display: flex` slide rule the kit had since dropped). Only that span goes; the
+ * author's own CSS around it stays. Pinned to the kit's first and last lines by
+ * `tests/unit/sandbox-deck.test.ts`.
+ */
+export const KIT_COPY_PATTERN = /\/\*\*\s*\n \* chat-html-kit\.css — the class kit(?:(?!<\/?style)[\s\S])*?@media \(prefers-reduced-motion: reduce\) \{\s*\* \{ animation-duration: 0\.01ms !important; transition-duration: 0\.01ms !important; \}\s*\}/g;
+
+/** The author's markup without a pasted copy of the kit ({@link KIT_COPY_PATTERN}). Only when
+ *  the frame's own kit is the chat kit: a Lab frame has no live copy to stand in for it. */
+export function withoutKitCopy(html: string, css: string): string {
+  return html.includes('chat-html-kit.css') && css.includes('chat-html-kit.css') ? html.replace(KIT_COPY_PATTERN, '') : html;
+}
+
 export function buildSandboxSrcdoc(input: SandboxSrcdocInput): string {
-  const { html, css, tokens, scheme = 'light', overrideCss, headScript } = input;
+  const { css, tokens, scheme = 'light', overrideCss, headScript } = input;
+  const html = withoutKitCopy(input.html, css);
 
   const parts = [
     '<!doctype html><html><head>',
     `<meta http-equiv="Content-Security-Policy" content="${SANDBOX_CSP}">`,
     '<meta charset="utf-8">',
+    SRCDOC_BASE,
     // The face BEFORE the tokens that name it: `--font-family` resolves to a stack starting
     // with 'Inter', and inside this frame that name means nothing unless the @font-face is
     // already declared. See lib/sandboxFont.ts for why it has to travel in the document.
