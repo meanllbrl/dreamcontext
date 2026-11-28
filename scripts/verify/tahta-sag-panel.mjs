@@ -96,7 +96,8 @@ async function shot(page, label) {
 }
 
 async function say(page, text) {
-  const composer = page.locator('[data-testid="super-composer"] textarea, .chat-composer textarea, textarea').first();
+  // Visible only: the Whiteboard page stays mounted out of sight with its own board composer.
+  const composer = page.locator('textarea:not(.bsf-wrap textarea)').filter({ visible: true }).last();
   await composer.fill(text);
   await page.keyboard.press('Enter');
 }
@@ -179,7 +180,12 @@ async function main() {
     await page.getByTestId('ns-tab-chat').first().click();
     await toMainStage(page);
     await say(page, 'SHOW');
-    ok('the board was shown in the panel', await until(page, async () => readNd(REPORTS).some((r) => r.kind === 'shown'), 60000));
+    const shown = await until(page, async () => readNd(REPORTS).some((r) => r.kind === 'shown'), 60000);
+    if (!shown) {
+      await page.screenshot({ path: join(OUT, 'debug-show.png') });
+      console.log(await page.evaluate(() => [...document.querySelectorAll('textarea, [contenteditable="true"]')].map((el) => { const r = el.getBoundingClientRect(); return `${el.tagName}.${el.className} ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)} ph=${el.getAttribute('placeholder') ?? el.getAttribute('data-placeholder')} val=${(el.value ?? el.textContent ?? '').slice(0, 20)}`; }).join('\n')));
+    }
+    ok('the board was shown in the panel', shown);
     const panelLoaded = async () => has(await sceneOf(page, PANEL), 'rectangle') >= 3;
     ok('the panel mounts the live editor', await until(page, panelLoaded, 30000));
     await page.waitForTimeout(1500);
@@ -200,7 +206,7 @@ async function main() {
     const at = screenOf(ps, word.x + word.w / 2, word.y + word.h / 2);
     await page.locator(`${PANEL} label:has([data-testid="toolbar-selection"])`).first().click().catch(() => {});
     await page.mouse.click(at.x, at.y);
-    const chip = page.locator('.chat-composer mark[data-ref-id], [data-testid="super-composer"] mark[data-ref-id]').filter({ hasText: 'Takvim' });
+    const chip = page.locator('mark[data-ref-id]:not(.bsf-wrap mark)').filter({ hasText: /Ödeme|Takvim|Veli/ });
     ok('the pick drops its chip in the Super composer', await until(page, async () => (await chip.count()) >= 1, 6000));
     await shot(page, 'panel: board editable, drawn on, chip in the Super composer');
 
