@@ -6,6 +6,7 @@ import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
 import { BOARD_SUFFIX, WHITEBOARDS_DIR, trashWhiteboard } from '../whiteboards/store.js';
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
 import { COMMENTS_SUFFIX, mergeCommentsJson } from '../whiteboards/comments.js';
+import { GITHUB_FILE_LIMIT_BYTES } from '../whiteboards/files.js';
 import { CREDENTIAL_HELPER_DISABLE_ARGS, GitSyncError, NETWORK_OP_TIMEOUT_MS, PUSH_TIMEOUT_MS } from './git.js';
 import { mergeWhiteboardMd } from './semantic-merge.js';
 import { scrubContent, summarizeScrub, type ScrubHit } from './scrub.js';
@@ -47,7 +48,7 @@ export interface BoardExchangeResult {
   note?: string;
   /** Why the exchange did not finish: `secret` (a board holds one), `no-session` (no GitHub
    *  sign-in), `no-git` (no git dir). Absent when it ran to the end. */
-  stopped?: 'secret' | 'no-session' | 'no-git';
+  stopped?: 'secret' | 'no-session' | 'no-git' | 'too-large';
   /** Boards the team deleted after they came here, moved to this Mac's board trash. */
   trashed?: number;
   scrub?: { blocks: ScrubHit[]; warns: ScrubHit[] };
@@ -72,6 +73,8 @@ export interface BoardExchangeIo {
    * BLOCK hits only (the sync's non-strict gate).
    */
   blocksPush?: (scrub: { blocks: ScrubHit[]; warns: ScrubHit[] }) => boolean;
+  /** The largest file the remote takes (default GitHub's, {@link GITHUB_FILE_LIMIT_BYTES}; tests lower it). */
+  fileLimitBytes?: number;
 }
 
 /** Git's own binary test: a NUL in the first 8000 bytes. Every other blob is scrubbed as text. */
@@ -313,6 +316,14 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
     return trashed ? { ...r, trashed } : r;
   };
   if (out.size === 0) return done({ sent: 0, received, waiting }, tip);
+
+  // GitHub refuses the whole push for one file over its limit: say which, before any push.
+  const tooBig = [...out].find(([, bytes]) => bytes.length > (io.fileLimitBytes ?? GITHUB_FILE_LIMIT_BYTES));
+  if (tooBig) {
+    const mb = Math.ceil(tooBig[1].length / (1024 * 1024));
+    const name = boardSlugOf(prefix, tooBig[0]) ?? tooBig[0].split('/').pop();
+    return done({ sent: 0, received, waiting, stopped: 'too-large', note: `The board "${name}" is ${mb} MB, over GitHub's 100 MB file limit, so no board was sent. It is saved on this Mac; make it smaller to send it.` }, tip);
+  }
 
   // Every text going out is scrubbed first, through the sync's own gate (strict included).
   const hits: ScrubHit[] = [];

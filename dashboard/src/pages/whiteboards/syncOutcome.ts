@@ -36,6 +36,8 @@ export function syncOutcome(result: BrainSyncResult | null | undefined): SyncOut
       if (result.failure && (result.failure.kind === 'auth' || result.failure.kind === 'no-token')) {
         return { tone: 'bad', lines: [{ key: 'whiteboard.sync.signIn' }], settings: true };
       }
+      // GitHub refused a file over its 100 MB limit: the reason stands alone, never "Sync failed".
+      if (result.failure?.kind === 'too-large') return { tone: 'bad', lines: [{ key: 'whiteboard.sync.note', vars: { note: result.failure.message } }] };
       return { tone: 'bad', lines: [{ key: 'whiteboard.sync.failed', vars: { reason: result.failure?.message ?? result.note ?? '' } }] };
     case 'no-remote':
       return result.failure
@@ -76,6 +78,9 @@ function waitingOutcome(result: BrainSyncResult): SyncOutcome {
     tone = 'bad';
     settings = true;
     lines.push({ key: 'whiteboard.sync.boardsSignIn' });
+  } else if (b.stopped === 'too-large' && b.note) {
+    tone = 'bad';
+    lines.push({ key: 'whiteboard.sync.note', vars: { note: b.note } });
   } else if (b.stopped === 'secret') {
     tone = 'bad';
     lines.push({ key: 'whiteboard.sync.boardsSecret' });

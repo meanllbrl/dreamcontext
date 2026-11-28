@@ -15,6 +15,7 @@ import { announceBoardWrite, boardWriteKey, followBoardWrites } from './boardWri
 import {
   POLL_INTERVAL_MS, WhiteboardSaveLoop, fitWhenReady, reasonOf, type SaveState, type SceneResponse,
 } from './whiteboardSaveLoop';
+import { DeltaSaver } from './whiteboardDelta';
 
 /** One row of `GET /api/whiteboards` (mirrors `WhiteboardSummary` in src/lib/whiteboards/store.ts). */
 export interface WhiteboardSummary {
@@ -38,6 +39,8 @@ interface WhiteboardDoc {
   elements: readonly unknown[];
   appState?: Record<string, unknown>;
   rev: string;
+  /** The board file's size in bytes (boardSize.ts warns near GitHub's 100 MB file limit). */
+  bytes?: number;
 }
 
 /** Where a board lives, for the corrupt-board card (D2). */
@@ -375,6 +378,7 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
   const { isActive, vault } = useVault();
   const [load, setLoad] = useState<WhiteboardLoad>({ kind: 'loading' });
   const [saveState, setSaveState] = useState<SaveState>({ kind: 'saved' });
+  const [bytes, setBytes] = useState<number | null>(null);
   const canvasRef = useRef<WhiteboardCanvasApi | null>(null);
   const loopRef = useRef<WhiteboardSaveLoop<unknown> | null>(null);
   // The board's pictures: bytes go up before the save that first carries them, and come down
@@ -410,12 +414,14 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
     let cancelled = false;
     setLoad({ kind: 'loading' });
     setSaveState({ kind: 'saved' });
+    setBytes(null);
     api.get<WhiteboardDoc>(boardUrl(slug)).then(
       (doc) => {
         if (cancelled) return;
         expectContentRef.current = Array.isArray(doc.elements)
           && doc.elements.some((el) => !(el as { isDeleted?: boolean } | null)?.isDeleted);
         if (Array.isArray(doc.elements)) pictures.markStored(liveFileIds(doc.elements));
+        setBytes(typeof doc.bytes === 'number' ? doc.bytes : null);
         if (vault) {
           adoptBoardCards(vault, slug, agentCardsOf(doc.elements));
         }
@@ -444,6 +450,12 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
   useEffect(() => {
     if (!ready) return;
     const url = boardUrl(slug);
+    // What disk holds, so a save sends only what changed (whiteboardDelta.ts).
+    const disk = new DeltaSaver(
+      (body) => api.put<{ rev: string; elements?: unknown[] }>(url, body),
+      ready.scene.elements,
+      ready.rev,
+    );
     // The same board open elsewhere in this window (the page and a chat's panel): each write
     // here makes the others poll now, and theirs make this one poll (boardWriteSignal.ts).
     const writeKey = boardWriteKey(vault, slug);
@@ -465,12 +477,13 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
           out = elements.filter((el) => !isPictureOf(el, ids));
           canvasRef.current?.dropPictures(refused, pictures.refusal(refused[0]!) ?? '');
         }
-        const res = await api.put<{ rev: string; elements?: unknown[] }>(url, { elements: out });
+        const res = await disk.save(out) as { rev: string; elements?: unknown[] };
         announceBoardWrite(writeKey, follow.id);
         return res;
       },
       getRev: async () => {
-        const res = await api.get<{ rev: string; boards?: string[]; commentsRev?: string }>(`${url}/rev`);
+        const res = await api.get<{ rev: string; bytes?: number; boards?: string[]; commentsRev?: string }>(`${url}/rev`);
+        if (typeof res.bytes === 'number') setBytes(res.bytes);
         // Comments changed elsewhere (the CLI, an agent, a teammate): the pins follow.
         noteCommentsRev(qc, slug, res.commentsRev);
         // A board deleted or made elsewhere: the list (tabs, All boards, explorer) follows now,
@@ -482,7 +495,9 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
       },
       getScene: async (): Promise<SceneResponse> => {
         const doc = await api.get<WhiteboardDoc>(url);
-        return { rev: doc.rev, elements: Array.isArray(doc.elements) ? doc.elements : [] };
+        const elements = Array.isArray(doc.elements) ? doc.elements : [];
+        disk.sawDisk(elements, doc.rev);
+        return { rev: doc.rev, elements };
       },
       applyRemote: (elements) => canvasRef.current?.applyRemoteElements(elements),
       onState: setSaveState,
@@ -628,5 +643,5 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
   const flushAndWait = useCallback(async () => { await loopRef.current?.flushAndWait(); }, []);
   /** Read the board from disk now (after a sync brought a teammate's drawing in). */
   const refresh = useCallback(async () => { await loopRef.current?.poll(); }, []);
-  return { load, saveState, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, placed };
+  return { load, saveState, bytes, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, placed };
 }

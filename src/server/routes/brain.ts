@@ -162,7 +162,7 @@ interface SyncPayload {
   /** The sync detected + demoted a stale per-project token (kept on disk), falling back to the signed-in account. */
   healedStaleProjectToken?: boolean;
   /** The boards travelled beside a team merge that waits (the board's Sync button reads it). */
-  boards?: { sent: number; received: number; waiting: number; note?: string; error?: string; stopped?: 'secret' | 'no-session' | 'no-git'; trashed?: number };
+  boards?: { sent: number; received: number; waiting: number; note?: string; error?: string; stopped?: 'secret' | 'no-session' | 'no-git' | 'too-large'; trashed?: number };
   /** Brain files a waiting team merge left for sleep (/dream-sync). */
   awaitingSleep?: number;
 }

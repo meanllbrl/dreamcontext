@@ -19,6 +19,7 @@ import type { Region } from './quickEditLogic';
 import { useCanvasBox } from '../../pages/whiteboards/useCanvasBox';
 import { useTopRowFit } from '../../pages/whiteboards/useTopRowFit';
 import { BoardSyncButton } from '../../pages/whiteboards/BoardSyncButton';
+import { boardSizeNotice } from '../../pages/whiteboards/boardSize';
 import type { SelectionRef } from './agentDrop';
 import type { WhiteboardCanvasApi } from './LazyWhiteboardCanvas';
 import { LiveShareButton } from '../shares/ShareSheet';
@@ -98,7 +99,8 @@ const NO_RECENT: readonly string[] = [];
 
 function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null }: EditorProps) {
   const { t, locale } = useI18n();
-  const { load, saveState, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, placed } = useWhiteboardEditor(slug, !compact);
+  const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, placed } = useWhiteboardEditor(slug, !compact);
+  const sizeNotice = boardSizeNotice(bytes);
   const { bus, vault } = useVault();
   // The board writing field (2026-11-11), on every ready board.
   const [selection, setSelection] = useState<SelectionRef | null>(null);
@@ -229,6 +231,11 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
           <button type="button" className="wbp-btn" onClick={() => void doExport()}>
             {saveState.kind === 'deleted' ? t('whiteboard.page.exportFile') : t('whiteboard.page.export')}
           </button>
+        </div>
+      )}
+      {sizeNotice && (
+        <div className={`wbp-banner wbp-banner--${sizeNotice.tone}`} role="status" data-testid="wb-size-notice">
+          {t(sizeNotice.key).replace('{mb}', () => String(sizeNotice.vars.mb))}
         </div>
       )}
       {exportNote && <div className="wbp-banner wbp-banner--quiet" role="status">{exportNote.text}</div>}

@@ -152,6 +152,11 @@ export function whiteboardRev(root: string, slug: string): string {
   return rev;
 }
 
+/** The board file's size in bytes (what a git push carries; GitHub's file limit applies to it). */
+export function whiteboardBytes(root: string, slug: string): number {
+  return statSync(resolveWhiteboardPath(root, slug).file).size;
+}
+
 // ─── fractional indices ───────────────────────────────────────────────────
 
 /**
@@ -406,8 +411,13 @@ export interface MutateOptions {
    * record is appended only for a write that landed and no other write can slip between them.
    */
   onCommitted?: (result: MutateResult) => void;
-  /** Refuse (413, nothing written) a write whose serialized board is over this many bytes. */
+  /**
+   * Refuse (413, nothing written) a write that GROWS the board past this many bytes by more than
+   * `growSlack` (default 0). A write that keeps or shrinks the size, or barely grows a board
+   * already over it (a moved shape's longer number), still lands: a big board stays editable.
+   */
   maxBytes?: number;
+  growSlack?: number;
   /**
    * Runs inside the board's lock after the new bytes are built and checked, BEFORE the rename,
    * only when something changes. A throw here writes nothing (the guest-change record is written
@@ -474,8 +484,11 @@ export async function mutateWhiteboard(
       opts.onCommitted?.(same);
       return same;
     }
-    if (opts.maxBytes !== undefined && Buffer.byteLength(out, 'utf-8') > opts.maxBytes) {
-      throw new WhiteboardTooLargeError(`the board would be ${Buffer.byteLength(out, 'utf-8')} bytes (max ${opts.maxBytes})`);
+    if (opts.maxBytes !== undefined) {
+      const outBytes = Buffer.byteLength(out, 'utf-8');
+      if (outBytes > opts.maxBytes && outBytes - Buffer.byteLength(raw, 'utf-8') > (opts.growSlack ?? 0)) {
+        throw new WhiteboardTooLargeError(`the board would be ${outBytes} bytes (max ${opts.maxBytes})`);
+      }
     }
     opts.beforeRename?.(next, out);
     const tmp = join(dir, `.${slug}${BOARD_SUFFIX}.${process.pid}.${Date.now()}.tmp`);

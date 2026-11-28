@@ -13,7 +13,7 @@ import {
   type WidgetPayload,
   type WhiteboardElement,
 } from './widgets.js';
-import { WhiteboardValidationError, WhiteboardTooLargeError } from './errors.js';
+import { WhiteboardValidationError } from './errors.js';
 import { validateNav } from './nav.js';
 
 /**
@@ -31,9 +31,6 @@ export {
   WhiteboardConflictError,
   WhiteboardError,
 } from './errors.js';
-
-/** PUT body cap (security invariants). */
-export const WHITEBOARD_MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // A task widget's ref is a task slug: up to MAX_TASK_SLUG_LENGTH (task-slug.ts), pinned by task-slug-limit.test.ts.
@@ -270,26 +267,29 @@ export function validateIncomingElements(raw: unknown, opts: { selfOrigin?: stri
   return out;
 }
 
+const REV_RE = /^[0-9a-f]{40}$/;
+
 /**
- * Strict-pick a PUT body to `{elements}`. Any other key (notably `files`: a picture's bytes go
- * up on their own route, never inside a board body) is a 400; the body is never spread.
- * `byteLength`, when the caller measured the raw body, enforces the cap.
+ * Strict-pick a PUT body to `{elements, base?}`. Any other key (notably `files`: a picture's
+ * bytes go up on their own route, never inside a board body) is a 400; the body is never spread.
+ * `base`, when present, is the rev the page last knew and marks `elements` as only what changed
+ * since it (a delta save). A board's size is never a reason to refuse it (owner, 2026-11-28).
  */
 export function validatePutBody(
   body: unknown,
-  opts: { byteLength?: number; selfOrigin?: string } = {},
-): { elements: WhiteboardElement[] } {
-  if (opts.byteLength !== undefined && opts.byteLength > WHITEBOARD_MAX_BODY_BYTES) {
-    throw new WhiteboardTooLargeError(`request body is ${opts.byteLength} bytes (max ${WHITEBOARD_MAX_BODY_BYTES})`);
-  }
+  opts: { selfOrigin?: string } = {},
+): { elements: WhiteboardElement[]; base?: string } {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new WhiteboardValidationError('body must be an object {elements}');
   const keys = Object.keys(body);
   if (keys.includes('files')) {
     throw new WhiteboardValidationError('a board body never carries files: pictures are uploaded on their own (POST /api/whiteboards/<slug>/files/<id>)');
   }
-  const extra = keys.filter((k) => k !== 'elements');
+  const extra = keys.filter((k) => k !== 'elements' && k !== 'base');
   if (extra.length > 0) throw new WhiteboardValidationError(`unexpected body keys: ${extra.join(', ')}`);
-  return { elements: validateIncomingElements((body as { elements?: unknown }).elements, opts) };
+  const base = (body as { base?: unknown }).base;
+  if (base !== undefined && (typeof base !== 'string' || !REV_RE.test(base))) throw new WhiteboardValidationError('base must be a board rev');
+  const elements = validateIncomingElements((body as { elements?: unknown }).elements, opts);
+  return base === undefined ? { elements } : { elements, base };
 }
 
 // ─── board groups (the explorer) ──────────────────────────────────────────

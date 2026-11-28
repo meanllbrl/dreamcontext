@@ -380,17 +380,11 @@ describe('quick edit: end review r1', () => {
     const budget = Math.max(...sizes) + 100;
     expect(await buildAdds({ ...two, add: [two.add![1]] }, { maxBytes: budget })).toHaveLength(1);
     await expect(buildAdds(two, { maxBytes: budget })).rejects.toThrow(QuickEditRefusal);
-    // A board at its save cap: an add is refused and nothing is written; a recolor still lands.
+    // A board's size never stops an add (the page saves any size): 20 shapes land on it.
     const els = [rect('A'), rect('B', 300)];
-    const cap = Buffer.byteLength(JSON.stringify({ elements: els })) + 50;
     const many: QuickEditAnswer = { reply: '', notBoard: false, add: [{ at: [0, 0], spec: { elements: Array.from({ length: 20 }, (_, i) => ({ type: 'ellipse', x: i * 60, width: 50, height: 50 })) } }] };
     const built = await buildAdds(many);
-    expect(Buffer.byteLength(JSON.stringify(built[0]))).toBeGreaterThan(4096);
-    expect(() => applyQuickEdit({ elements: structuredClone(els) }, many, { scope: [], identities: {}, area: null, built, savableBytes: cap })).toThrow(QuickEditRefusal);
     expect(applyQuickEdit({ elements: structuredClone(els) }, many, { scope: [], identities: {}, area: null, built }).added).toHaveLength(20);
-    const big = structuredClone(els);
-    const recolor = applyQuickEdit({ elements: big }, { reply: '', notBoard: false, update: [{ id: 'A', fill: 'green' }] }, { scope: ['A'], identities: ids(big, ['A']), area: null, savableBytes: 10 });
-    expect(recolor.changed).toEqual(['A']);
   }, 15_000);
 
   it('edge-cases: a queued edit counts a shape an earlier quick edit rewrote as untouched; a hand edit stays skipped', () => {
