@@ -207,36 +207,64 @@ export function parseLesson(text: string): string | null | undefined {
   return line ? line.slice(0, SCORECARD_LIMITS.lessonChars) : null;
 }
 
+/** A word's letters and digits only, lower-cased the Turkish way: "A/B" and "ab" are one word. */
+function squash(word: string): string {
+  return word.toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]/gu, '');
+}
+
 /**
  * Never stricter than his words (D6), checked, not only asked: every number in the lesson is in
  * his note, and so is every capitalised word that does not open a sentence (a name, a product).
+ * Returns what the lesson adds (empty: nothing). A name is compared by its letters, without its
+ * Turkish case ending after an apostrophe ("Meta'da" is "Meta") and without its punctuation, so the
+ * standard spelling of a word he typed casually ("A/B" for his "ab testi") is his word, not a new one.
  */
-export function lessonAddsNothing(note: string, lesson: string): boolean {
+export function lessonAdditions(note: string, lesson: string): string[] {
+  const added: string[] = [];
+  for (const d of lesson.match(/\d+(?:[.,]\d+)?/g) ?? []) if (!note.includes(d)) added.push(d);
   const lower = note.toLocaleLowerCase('tr');
-  for (const d of lesson.match(/\d+(?:[.,]\d+)?/g) ?? []) if (!note.includes(d)) return false;
+  const noteWords = note.split(/\s+/).map(squash).filter(Boolean);
   const words = lesson.split(/\s+/);
   for (let i = 0; i < words.length; i++) {
     const w = words[i].replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
     if (!w || !/^\p{Lu}/u.test(w)) continue;
     const opens = i === 0 || /[.!?:]["')\]]*$/.test(words[i - 1]);
     if (opens) continue;
-    if (!lower.includes(w.toLocaleLowerCase('tr'))) return false;
+    if (lower.includes(w.toLocaleLowerCase('tr'))) continue;
+    // Only a lower-case ending after a stem of 2+ letters is a case ending ("Meta'da"), never "O'Brien".
+    const m = /^(\p{L}{2,})['’]\p{Ll}+$/u.exec(w);
+    const core = squash(m ? m[1] : w);
+    if (core && noteWords.some((n) => n.includes(core))) continue;
+    added.push(w);
   }
-  return true;
+  return added;
 }
 
-/** Ask, retrying an answered-but-unusable reply, each try with its own deadline. */
-async function ask<T>(prompt: string, parse: (text: string) => T | undefined, judge: JudgeFn, now: () => number): Promise<{ ok: true; value: T; usd: number } | { ok: false; error: string; usd: number }> {
+export function lessonAddsNothing(note: string, lesson: string): boolean {
+  return lessonAdditions(note, lesson).length === 0;
+}
+
+/** The reason a draft failed when every answer added words his note lacks (the UI names it). */
+export const ADDED_WORDS_ERROR = 'added words';
+
+/**
+ * Ask, retrying an answered-but-unusable reply, each try with its own deadline. `prompt` may read
+ * why the last answer was refused (`rejected`), so a retry is told what to fix instead of being
+ * asked the same thing again and answering the same way.
+ */
+async function ask<T>(prompt: string | ((rejected?: string) => string), parse: (text: string) => T | undefined, judge: JudgeFn, now: () => number, rejection: () => string | undefined = () => undefined): Promise<{ ok: true; value: T; usd: number } | { ok: false; error: string; usd: number }> {
   let usd = 0;
+  let rejected: string | undefined;
   for (let t = 0; t < UNUSABLE_TRIES; t++) {
-    const r = await judge(prompt, now() + JUDGE_TIMEOUT_MS);
+    const r = await judge(typeof prompt === 'string' ? prompt : prompt(rejected), now() + JUDGE_TIMEOUT_MS);
     usd += r.usd || 0;
     if (r.outcome === 'timeout') return { ok: false, error: 'timed out', usd };
     if (r.outcome === 'failed') return { ok: false, error: r.cause ?? 'the model call failed', usd };
     const v = parse(r.text);
     if (v !== undefined) return { ok: true, value: v, usd };
+    rejected = rejection();
   }
-  return { ok: false, error: 'unusable answer', usd };
+  return { ok: false, error: rejected ? ADDED_WORDS_ERROR : 'unusable answer', usd };
 }
 
 export interface ModelWorkOpts {
@@ -364,12 +392,20 @@ export async function draftLesson(projectRoot: string, member: string, sessionKe
   }, { home: opts.home });
   if (!marked) return 'no_note';
   const run = readRunText(projectRoot, sessionKey, { home: opts.home });
-  // A lesson that adds a number or a name his note lacks is unusable: asked again, never stored.
+  // A lesson that adds a number or a name his note lacks is unusable: asked again, told which
+  // words were not his, and never stored.
+  let added: string[] = [];
   const parseOwn = (t: string): string | null | undefined => {
     const v = parseLesson(t);
-    return typeof v === 'string' && !lessonAddsNothing(note, v) ? undefined : v;
+    added = typeof v === 'string' ? lessonAdditions(note, v) : [];
+    return added.length ? undefined : v;
   };
-  const r = await ask(draftPrompt({ note, stars, title, run }), parseOwn, opts.judge ?? defaultJudge, () => now().getTime());
+  const base = draftPrompt({ note, stars, title, run });
+  const prompt = (rejected?: string): string => rejected
+    ? `${base}\n\nYour last answer used ${rejected}, which his note does not contain. Write the instruction again using only his words: no word, name or number he did not write.`
+    : base;
+  const rejection = (): string | undefined => added.length ? added.map((w) => `"${w.slice(0, 40)}"`).join(', ') : undefined;
+  const r = await ask(prompt, parseOwn, opts.judge ?? defaultJudge, () => now().getTime(), rejection);
   let outcome: DraftOutcome = 'moved';
   try {
     withScorecard(projectRoot, member, (card) => {
