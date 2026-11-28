@@ -128,11 +128,11 @@ describe('the heavy-step gate', () => {
     it('says nothing ran and sends the agent to its own playwright tools before the lock', () => {
       expect(reason).toMatch(/^NOT RUN/);
       expect(reason).toContain('use your own `playwright` browser tools');
-      expect(reason).toContain('not through `builder heavy` either');
+      expect(reason).toContain('do NOT run it, not through `builder heavy` either');
       expect(reason.indexOf('`playwright` browser tools')).toBeLessThan(reason.indexOf('dreamcontext builder heavy --'));
     });
-    it('names the lock only for a test or verify script', () => {
-      expect(reason).toContain('Only a test or verify script of code you are building runs through the lock: dreamcontext builder heavy --');
+    it('names the lock only for a test or verify script, or a project tool named for that job', () => {
+      expect(reason).toContain('or a project tool your instructions name for exactly this job (its basket or payment step), runs through the lock: dreamcontext builder heavy --');
       expect(reason).not.toContain('Run it as:');
     });
   });
