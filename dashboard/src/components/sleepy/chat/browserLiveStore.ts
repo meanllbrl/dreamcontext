@@ -1,4 +1,4 @@
-import type { BrowserFrame } from '../../../lib/chatProtocol';
+import type { BrowserFrame, BrowserPointer } from '../../../lib/chatProtocol';
 
 /**
  * The live browser view's frames, kept OUT of the conversation model.
@@ -48,8 +48,9 @@ export function setBrowserCollapsed(sessionId: string, collapsed: boolean): void
   emit(sessionId);
 }
 
-/** The browser closed, or the session ended. */
+/** The browser closed, or the session ended. Its activity (cursor, steps) goes with it. */
 export function dropBrowserLive(sessionId: string): void {
+  dropBrowserActivity(sessionId);
   if (!store.delete(sessionId)) return;
   emit(sessionId);
 }
@@ -66,8 +67,82 @@ export function subscribeBrowserLive(sessionId: string, fn: (s: BrowserLiveState
   };
 }
 
+// ── Activity: WHO does WHAT, WHERE (plan tarayici-anlasilir B) ─────────────────────────────
+//
+// A second channel beside the frames, so the agent cursor and the action line move without a
+// frame being redrawn, and a new frame never re-renders them (cift-uygulama-kasma).
+
+/** One browser tool call of the agent, as it streamed (`mcp__<server>__browser_<verb>`). */
+export interface BrowserAction {
+  /** The tool call's id: a call streamed twice (its input completed) replaces itself. */
+  id: string;
+  tool: string;
+  input: Record<string, unknown>;
+  at: number;
+}
+
+export interface BrowserActivity {
+  /** Where the agent last clicked or typed on the page; null until it does. */
+  pointer: BrowserPointer | null;
+  /** Newest first. */
+  actions: BrowserAction[];
+}
+
+/**
+ * Steps kept per browser: the card's "Son adımlar" lists them all when opened. A bound on
+ * memory for a browser that runs all day, not a rule of what is shown.
+ */
+const KEEP_ACTIONS = 200;
+const activity = new Map<string, BrowserActivity>();
+const activityListeners = new Map<string, Set<(a: BrowserActivity | null) => void>>();
+
+function emitActivity(sessionId: string): void {
+  const a = activity.get(sessionId) ?? null;
+  activityListeners.get(sessionId)?.forEach((fn) => fn(a));
+}
+
+export function readBrowserActivity(sessionId: string): BrowserActivity | null {
+  return activity.get(sessionId) ?? null;
+}
+
+export function pushBrowserPointer(sessionId: string, pointer: BrowserPointer): void {
+  const cur = activity.get(sessionId);
+  activity.set(sessionId, { pointer, actions: cur?.actions ?? [] });
+  emitActivity(sessionId);
+}
+
+export function pushBrowserAction(sessionId: string, action: BrowserAction): void {
+  const cur = activity.get(sessionId);
+  const rest = (cur?.actions ?? []).filter((a) => a.id !== action.id);
+  const was = cur?.actions.find((a) => a.id === action.id);
+  // A call streamed again (its input completed) keeps its place and its time.
+  const next = was ? { ...action, at: was.at } : action;
+  const actions = was ? (cur?.actions ?? []).map((a) => (a.id === action.id ? next : a)) : [next, ...rest].slice(0, KEEP_ACTIONS);
+  activity.set(sessionId, { pointer: cur?.pointer ?? null, actions });
+  emitActivity(sessionId);
+}
+
+export function dropBrowserActivity(sessionId: string): void {
+  if (!activity.delete(sessionId)) return;
+  emitActivity(sessionId);
+}
+
+export function subscribeBrowserActivity(sessionId: string, fn: (a: BrowserActivity | null) => void): () => void {
+  let set = activityListeners.get(sessionId);
+  if (!set) { set = new Set(); activityListeners.set(sessionId, set); }
+  set.add(fn);
+  return () => {
+    const live = activityListeners.get(sessionId);
+    if (!live) return;
+    live.delete(fn);
+    if (live.size === 0) activityListeners.delete(sessionId);
+  };
+}
+
 /** Test seam: nothing outlives a test. */
 export function __resetBrowserLiveForTests(): void {
   store.clear();
   listeners.clear();
+  activity.clear();
+  activityListeners.clear();
 }

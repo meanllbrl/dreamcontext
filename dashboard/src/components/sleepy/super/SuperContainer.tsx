@@ -187,6 +187,9 @@ export interface SuperContainerProps extends SuperCardActions {
    *  re-render on new frames right now (at most two, on screen, window focused). */
   browserSessionId?: string;
   browserLive?: boolean;
+  /** `browser`: who drives it ("Claude", or the member on its stage) and the job it does. */
+  browserWho?: string;
+  browserJob?: string;
   /** A one-time cue playing on this card (AC16, useStageCues): `close` = a card fading out. */
   cue?: StageCue;
   /** The hand-over has landed: a non-chat card may mount its view (SuperSurface). */
@@ -983,7 +986,7 @@ function viewFor(p: BodyProps): ReactNode {
       // stops with it; a floating card's body is inert, so it plays once shown side by side.
       return <div className={`super-card-view super-card-view--${c.kind}`}><DocumentReader path={c.ref} onOpen={() => { /* read-only: links stay closed */ }} embedded /></div>;
     case 'browser':
-      return <div className="super-card-view super-card-view--browser"><BrowserCard sessionId={p.browserSessionId} live={!!p.browserLive} large /></div>;
+      return <div className="super-card-view super-card-view--browser"><BrowserCard sessionId={p.browserSessionId} live={!!p.browserLive} large who={p.browserWho} job={p.browserJob} /></div>;
     case 'team':
       return p.team ? <div className="super-card-view super-card-view--team"><TeamTile card={p.team} /></div> : null;
     case 'board':

@@ -1376,8 +1376,7 @@
 .super-browser-card.is-empty { align-items: center; justify-content: center; padding: var(--space-3); text-align: center; color: var(--color-text-tertiary); font-size: var(--font-size-sm); }
 .super-browser-frame { flex: 1 1 auto; min-height: 0; width: 100%; object-fit: cover; object-position: top center; display: block; }
 .super-browser-host { padding: var(--space-1) var(--space-2); font-size: var(--font-size-xs); color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.super-card-view--browser { padding: var(--space-2); }
-.super-browser-card.is-large .chat-browser { margin: 0; }
+.super-card-view--browser { padding: 0 var(--space-2); display: flex; flex-direction: column; }
 
 /* ── Verb cues (AC16, useStageCues): one-time, transform/opacity only, on the card's inside so the
       stage's own FLIP on the frame never fights them. Reduced motion: a plain fade. ── */

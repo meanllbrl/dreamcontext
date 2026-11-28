@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { POINTER_BINDING, POINTER_SCRIPT, readPointerPayload, type BrowserPointer } from './browser-pointer.js';
 
 /**
  * The chat's live browser view: frames read from the session's headless Chrome over CDP and
@@ -39,7 +40,9 @@ export interface FrameMetadata { deviceWidth: number; deviceHeight: number; offs
 /** What the pane receives. `data` is a base64 JPEG. */
 export type BrowserMetaFrame =
   | { subtype: 'browser_frame'; data: string; width: number; height: number; url: string; title: string; at: number; source?: MirrorSource; metadata?: FrameMetadata }
-  | { subtype: 'browser_state'; state: 'closed'; source?: MirrorSource };
+  | { subtype: 'browser_state'; state: 'closed'; source?: MirrorSource }
+  /** Where the agent just clicked or typed on the shown page (a chat's browser only, browser-pointer.ts). */
+  | ({ subtype: 'browser_pointer'; at: number } & BrowserPointer);
 
 /**
  * The only CDP methods `command` sends (G6): input, navigation, the viewport, the screencast,
@@ -143,6 +146,10 @@ const MAX_TABS = 40;
 const INFO_GAP_MS = 600;
 /** A shown page that navigated and painted nothing for this long gets its screencast restarted. */
 const STALL_MS = 1500;
+/** After the owner's own input through `command`, the page's reports are his for this long. */
+const OWNER_QUIET_MS = 1500;
+/** At most one cursor report this often, whatever the page does (~20 a second). */
+const POINTER_GAP_MS = 50;
 const SCREENCAST = { format: 'jpeg', quality: 60, maxWidth: 1280, maxHeight: 1280, everyNthFrame: 1 } as const;
 
 /** True for an `assistant` frame that calls one of `server`'s tools. */
@@ -227,6 +234,13 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   let paused = false;
   const source = opts.source;
   const follow = opts.follow ?? 'activity';
+  /** A chat's browser, which only the agent drives: the agent cursor listens on it (never the panel's). */
+  const agentDriven = source !== 'panel' && follow === 'activity';
+  /** When the owner last drove this browser through `command` (his Browser tab): his own clicks
+   *  and keys are trusted events too, and must never be drawn as the agent's cursor. */
+  let ownerInputAt = -Infinity;
+  /** When the last cursor report of each kind went out: a page can call the binding itself, so the pace is held here. */
+  const pointerSentAt: Record<'click' | 'type', number> = { click: -Infinity, type: -Infinity };
   /** Frames of the shown page not acked yet: acked when a frame goes out (fluid off). */
   let unacked: Array<{ sessionId: string; ack: number }> = [];
   /** Every page id in the order it appeared (the tab strip's order). */
@@ -272,7 +286,11 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     const previous = shown;
     shown = null;
     ackAll();
-    if (previous) void call('Page.stopScreencast', {}, previous.sessionId);
+    if (previous) {
+      void call('Page.stopScreencast', {}, previous.sessionId);
+      // The cursor's listener domains go quiet on the page left (its events would pile up).
+      if (agentDriven) { void call('Runtime.disable', {}, previous.sessionId); void call('Page.disable', {}, previous.sessionId); }
+    }
     const attached = await call('Target.attachToTarget', { targetId, flatten: true });
     const sessionId = typeof attached?.sessionId === 'string' ? attached.sessionId : null;
     if (!sessionId || !socket) return;
@@ -289,7 +307,24 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     shown = { targetId, sessionId };
     tabsChanged();
     scheduleTabsRefresh();
+    if (agentDriven) void watchPointer(sessionId);
     if (!paused) await call('Page.startScreencast', { ...SCREENCAST }, sessionId);
+  };
+
+  /**
+   * A chat's browser: the page tells where the agent clicks and types (browser-pointer.ts), for
+   * the agent cursor on its card. Never on the panel's browser, where the owner's own clicks
+   * would draw the agent's cursor. The binding outlives navigations; the script is added for
+   * every new document and run once on the current one. Measured on Chrome (2026-11-28): the
+   * script runs on a new document only with Page enabled, and the binding survives a navigation
+   * and reports only with Runtime enabled, on this client's own session.
+   */
+  const watchPointer = async (sessionId: string): Promise<void> => {
+    await call('Page.enable', {}, sessionId);
+    await call('Runtime.enable', {}, sessionId);
+    await call('Runtime.addBinding', { name: POINTER_BINDING }, sessionId);
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: POINTER_SCRIPT }, sessionId);
+    if (shown?.sessionId === sessionId) void call('Runtime.evaluate', { expression: POINTER_SCRIPT }, sessionId);
   };
 
   /** Chrome names a non-shown tab only on navigation; its document title is asked for here. */
@@ -444,6 +479,16 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
         }
         return;
       }
+      case 'Runtime.bindingCalled': {
+        if (!agentDriven || params.name !== POINTER_BINDING || !shown || msg.sessionId !== shown.sessionId) return;
+        const t = now();
+        if (t - ownerInputAt < OWNER_QUIET_MS) return;
+        const p = readPointerPayload(params.payload);
+        if (!p || disposed || t - pointerSentAt[p.kind] < POINTER_GAP_MS) return;
+        pointerSentAt[p.kind] = t;
+        opts.send({ subtype: 'browser_pointer', at: t, ...p });
+        return;
+      }
       case 'Target.targetDestroyed': {
         if (typeof params.targetId === 'string') forget(params.targetId);
         return;
@@ -550,6 +595,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     },
     command: async (method, params = {}) => {
       if (!socket || !MIRROR_COMMANDS.has(method)) return null;
+      if (method.startsWith('Input.')) ownerInputAt = now();
       if (BROWSER_LEVEL.has(method)) return call(method, params);
       if (!shown) return null;
       return call(method, params, shown.sessionId);
