@@ -300,7 +300,12 @@ describe('a run the API refuses moves to the next account', () => {
     });
     expect(outcome.status).toBe('ok');
     // Variadic flag: last in argv, pointing at the computer store (positional argv, no shell).
-    for (const call of calls) expect(call.args.slice(-2)).toEqual(['--mcp-config', join(home, '.dreamcontext', 'mcp.json')]);
+    // The computer store first, then the run's own browser profile (a random temp path).
+    for (const call of calls) {
+      const tail = call.args.slice(-3);
+      expect(tail.slice(0, 2)).toEqual(['--mcp-config', join(home, '.dreamcontext', 'mcp.json')]);
+      expect(tail[2]).toMatch(/dreamcontext-browser[\\/][^\\/]+[\\/]mcp\.json$/);
+    }
     expect(existsSync(join(home, '.dreamcontext', 'claude-accounts', 'mcp-config.json'))).toBe(false);
   });
 

@@ -103,7 +103,8 @@ function shape(args: readonly string[], launched = true): string[] {
   const out = launched ? claudeArgs(args) : [...args];
   const i = out.indexOf('-p');
   if (i >= 0) out[i + 1] = '<prompt>';
-  return out;
+  // Every agent now browses on its own kept profile: its per-run mcp.json path is random, so mask it.
+  return out.map((a) => (/dreamcontext-browser[\\/][^\\/]+[\\/]mcp\.json$/.test(a) ? '<browser-mcp>' : a));
 }
 
 function textEl(id: string, text: string, index: string): WhiteboardElement {
@@ -219,7 +220,7 @@ describe('a home board without scope: board runs like any member', () => {
     makeLegacy({ slug: 'philip', whiteboard: null });
     const { impl, calls } = fakeSpawn();
     await runAutomation(contextRoot, 'philip', runOpts(impl));
-    expect(shape(calls[0].args)).toEqual(['-p', '<prompt>', '--permission-mode', 'bypassPermissions', '--output-format', 'json']);
+    expect(shape(calls[0].args)).toEqual(['-p', '<prompt>', '--permission-mode', 'bypassPermissions', '--output-format', 'json', '--mcp-config', '<browser-mcp>']);
   });
 
   it('a reply and an answered question resume under the same open envelope', async () => {

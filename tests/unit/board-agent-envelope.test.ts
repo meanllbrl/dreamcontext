@@ -103,7 +103,8 @@ function shape(args: readonly string[], launched = true): string[] {
   const out = launched ? claudeArgs(args) : [...args];
   const i = out.indexOf('-p');
   if (i >= 0) out[i + 1] = '<prompt>';
-  return out;
+  // Every agent now browses on its own kept profile: its per-run mcp.json path is random, so mask it.
+  return out.map((a) => (/dreamcontext-browser[\\/][^\\/]+[\\/]mcp\.json$/.test(a) ? '<browser-mcp>' : a));
 }
 
 /** The scoped argv a spawn should have carried, rebuilt from the paths it was actually given. */
@@ -399,7 +400,7 @@ describe('the scoped envelope on every spawn path', () => {
     makeAgent({ slug: 'plain-agent', whiteboard: null });
     const { impl, calls } = fakeSpawn('# Ok\n\nFine.');
     await runAutomation(contextRoot, 'plain-agent', runOpts(impl));
-    expect(shape(calls[0].args)).toEqual(['-p', '<prompt>', '--permission-mode', 'bypassPermissions', '--output-format', 'json']);
+    expect(shape(calls[0].args)).toEqual(['-p', '<prompt>', '--permission-mode', 'bypassPermissions', '--output-format', 'json', '--mcp-config', '<browser-mcp>']);
     expect(Object.keys(calls[0].env).filter((k) => k.startsWith('DREAMCONTEXT_AGENT_'))).toEqual([]);
     expect(promptOf(calls[0])).not.toContain('WHITEBOARD');
     expect(promptOf(calls[0])).not.toContain('SCOPE:');

@@ -3855,6 +3855,13 @@
       "args": []
     },
     {
+      "path": "recall questions",
+      "desc": "The question field: judged recall also searches each file's \"needed when\" lines (on | off | fill | status; default status)",
+      "args": [
+        "[action]"
+      ]
+    },
+    {
       "path": "recall raw",
       "desc": "Use BM25 keyword search only (no LLM call)",
       "args": []
