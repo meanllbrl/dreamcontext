@@ -194,13 +194,9 @@ const ADDED_OK = /\.(?:png|jpe?g|webp|svg)$/i;
 
 /** Money, searched in the whole text after the change, in its deleted lines and in JSON key paths. */
 export const FAST_MONEY: readonly RegExp[] = [
-  /price|amount|currency|cents|stripe|paddle|payrail|checkout|paywall|subscri|trial|renew|coupon|discount|upsell|refund|invoice|billing|purchase|revenuecat|entitlement|receipt|\bplans?\./i,
-  // `cancel` alone is a UI word (a cancel button, a cancel handler); it is money only beside a money noun.
-  /cancel[^\n]{0,40}?(?:subscri|plan|trial|member|renew|order|payment|purchase|booking|billing|invoice|any\s?time)|(?:subscri|plan|trial|member|renew|order|payment|purchase|booking|billing|invoice)[^\n]{0,40}?cancel/i,
+  /price|amount|currency|cents|stripe|paddle|payrail|checkout|paywall|subscri|trial|renew|cancel|coupon|discount|upsell|refund|invoice|billing|purchase|revenuecat|entitlement|receipt|\bplans?\./i,
   // Turkish bodies, searched on the ASCII-folded text, so `ödeme` and `odeme` are one word.
-  /fiyat|ucret|odeme|abonel|deneme|yenilen|indirim|kupon|iade|fatura|satin/i,
-  // `iptal` is also a plain cancel button; it is money only beside a money noun.
-  /iptal[^\n]{0,40}?(?:abonel|uyel|paket|plan|siparis|odeme|fatura|satin|istedigin\s?zaman)|(?:abonel|uyel|paket|plan|siparis|odeme|fatura|satin|istedigin\s?zaman)[^\n]{0,40}?iptal/i,
+  /fiyat|ucret|odeme|abonel|deneme|yenilen|iptal|indirim|kupon|iade|fatura|satin/i,
   // A shown amount.
   /[₺$€£]\s?\d|\d[.,]\d{2}\s?(?:₺|tl|usd|eur)|\b(?:tl|usd|eur)\b|%\d+/i,
   // Who sees which price.
@@ -212,8 +208,16 @@ export const FAST_LOGIC = /fetch\(|axios|useeffect|usestate|localstorage|cookie|
 export const FAST_SINK = /dangerouslysetinnerhtml|innerhtml|outerhtml|v-html|\{@html|<script|<iframe|<object|<embed|javascript:|http-equiv|\bon[a-z]+\s*=|\beval\(|new function|\bimport\b|require\(|(?:\b(?:src|href|action|srcset)\s*=\s*["'{]?\s*|url\(\s*["']?)(?:https?:)?\/\//i;
 const URL_VALUE = /^\s*(?:(?:https?:)?\/\/|[a-z][a-z0-9+.-]*:(?!\s))/i;
 
+/**
+ * `cancel` / `iptal` is money (cancel a subscription, a trial, an order) unless it is plainly a UI
+ * cancel button: a bare label, a handler (`onCancel`, `handleCancel`) or a button class. Those
+ * shapes are blanked before the money words are searched; anything else with the word still hits
+ * (a false hit costs the light lane, a miss costs a paywall shipped on a short read).
+ */
+const UI_CANCEL = /[>"'`]\s*(?:cancel|iptal|vazgec)\s*[<"'`]|\b(?:on|handle)cancel(?:click|button|btn)?\b|\bcancel[-_]?(?:button|btn)\b|\b(?:button|btn)[-_]?cancel\b|\.cancel(?=\s*[{,])/gi;
+
 function moneyIn(text: string): string | null {
-  const folded = foldAscii(text);
+  const folded = foldAscii(text).replace(UI_CANCEL, ' ');
   for (const re of FAST_MONEY) {
     const m = re.exec(folded);
     if (m) return m[0];
