@@ -189,6 +189,8 @@ describe('G3: what the home serves, by method', () => {
   });
   it('the member chat\'s own writes are served', () => {
     for (const url of ['/api/super/member', '/api/super/seen', '/api/agent/super-answer', '/api/team-draft', '/api/agent/sessions', '/api/agents', '/api/agents/mira/update', '/api/agents/mira/approve', '/api/agents/mira/scorecard/rate',
+      // The member panel's Profile About line and its Learned tab's rule Edit (plan uye-profil A).
+      '/api/agents/mira/summary', '/api/learned/k7m2q6xw4b/edit',
       // The cards a member posts in its general chat: a learned rule's taps, a named file's Allow.
       '/api/learned/k7m2q6xw4b/undo', '/api/learned/k7m2q6xw4b/keep', '/api/learned/k7m2q6xw4b/drop', '/api/agent/grant']) {
       expect(gate('POST', url), url).toMatchObject({ ok: true });
@@ -205,6 +207,7 @@ describe('G3: what the home serves, by method', () => {
   it('a manifest write is served for a GLOBAL slug only; a project slug or a project verb is 404', () => {
     expect(gate('POST', '/api/agents/gantt/update')).toMatchObject({ ok: false, status: 404 });
     expect(gate('POST', '/api/agents/nobody/update')).toMatchObject({ ok: false, status: 404 });
+    expect(gate('POST', '/api/agents/gantt/summary')).toMatchObject({ ok: false, status: 404 });
     for (const verb of ['place', 'board-scope', 'bring-here', 'permissions']) {
       expect(gate('POST', `/api/agents/mira/${verb}`), verb).toMatchObject({ ok: false, status: 404 });
     }

@@ -18,6 +18,9 @@ import { memberNameParts } from '../../sleepy/super/MemberPanel';
 import { FieldSection, type FieldSectionName } from './FieldSection';
 import { MarkdownEditor } from './MarkdownEditor';
 import { firstLine, mdHeadings } from './profileModel';
+
+/** The server's own limit on a member's one line (SUMMARY_MAX_CHARS in src/lib/agents/member-oneline.ts). */
+const SUMMARY_MAX = 200;
 import { useEdit } from './windowEdit';
 import { FilesSection, LearningSection, ModelView, modelForm, toDraft } from './MemberProfile';
 
@@ -212,7 +215,7 @@ function AboutSection({ agent, name, readOnly, onToast }: { agent: AgentSummary;
             : <button type="button" className="mpg-add" data-testid="mp-about-add" onClick={() => setText('')}>{t('memberProfile.aboutAdd').replace('{name}', name)}</button>
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); save(); }}>
-          <textarea className="ml-edit" rows={3} maxLength={240} autoFocus value={text} data-testid="mp-about-input"
+          <textarea className="ml-edit" rows={3} maxLength={SUMMARY_MAX} autoFocus value={text} data-testid="mp-about-input"
             aria-label={t('memberProfile.about')} placeholder={t('memberProfile.aboutPlaceholder').replace('{name}', name)}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setText(null); } }} />
