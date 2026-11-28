@@ -124,9 +124,17 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
     const row = tabsRef.current;
     const el = row?.querySelector<HTMLElement>("[role=tab][aria-selected=true]");
     if (!row || !el) return;
-    const pad = parseFloat(getComputedStyle(row).paddingLeft) || 0;
-    if (el.offsetLeft - pad < row.scrollLeft) row.scrollLeft = Math.max(0, el.offsetLeft - pad);
-    else el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    // Only the row scrolls: scrollIntoView would also scroll every clipped ancestor sideways (a
+    // chat's side host mid-slide, its panel still off to the right) and leave the page shifted.
+    // Measured in the row's own frame, so it holds whatever the row's positioning.
+    const cs = getComputedStyle(row);
+    const box = row.getBoundingClientRect();
+    const tab = el.getBoundingClientRect();
+    const end = row.querySelector<HTMLElement>(".super-page-tabs-end")?.offsetWidth ?? 0;
+    const left = tab.left - box.left + row.scrollLeft - (parseFloat(cs.paddingLeft) || 0);
+    const right = tab.right - box.left + row.scrollLeft + end;
+    if (left < row.scrollLeft) row.scrollLeft = Math.max(0, left);
+    else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth;
   }, [selKey, r.width]);
   const tabItems = (key: string): TabMenuItem[] => [
     { key: 'close', label: t('super.tabs.close'), keys: '⌘W', go: () => tabs.close(key, 'one') },

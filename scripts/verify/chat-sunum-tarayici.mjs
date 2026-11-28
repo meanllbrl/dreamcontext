@@ -302,6 +302,17 @@ async function main() {
     ok('…and the step is not drawn as a tool card', (await page.locator('.chat-toolcard[data-tool="Bash"]:visible').count()) === 0);
     await until(async () => (await paneText()).includes('PRESENTED-ONE'));
     await page.waitForTimeout(1200);
+    // The slide-in must not scroll anything sideways (a tab brought into view once scrolled the
+    // clipped host, cutting the chat's left edge and leaving a gap on the right).
+    const shifted = await page.evaluate(() => {
+      const out = [];
+      for (let n = document.querySelector('.chat-side-column'); n; n = n.parentElement) if (n.scrollLeft) out.push(`${n.className}:${n.scrollLeft}`);
+      const host = document.querySelector('.chat-side-host')?.getBoundingClientRect();
+      const col = document.querySelector('.chat-side-column')?.getBoundingClientRect();
+      if (host && col && Math.abs(host.left - col.left) > 1) out.push(`column ${col.left} vs host ${host.left}`);
+      return out;
+    });
+    ok('…and nothing is scrolled sideways once it has slid in', shifted.length === 0, shifted.join(', '));
     if (shots) await page.screenshot({ path: `${shots}/result-1.png` });
 
     console.log('── 2. close and Show');

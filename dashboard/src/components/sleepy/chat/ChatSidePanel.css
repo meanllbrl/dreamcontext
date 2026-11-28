@@ -1,7 +1,7 @@
 /* A normal chat's right panel (task normal-sohbet-super-in-sag-panelini-paylasir). The panel
    chrome is the Super page's own (TodayColumn.css .super-page-*); this only lays the chat column
    beside it and draws the presentation body and the phone's full page. */
-.chat-side-host { position: absolute; inset: 0; overflow: hidden; }
+.chat-side-host { position: absolute; inset: 0; overflow: hidden; overflow: clip; }
 .chat-side-column { position: absolute; top: 0; bottom: 0; left: 0; }
 .chat-panel-present { position: absolute; inset: 0; }
 .chat-panel-slides { position: absolute; left: 0; right: 0; display: flex; gap: var(--space-3); padding: var(--space-3); box-sizing: border-box; }
