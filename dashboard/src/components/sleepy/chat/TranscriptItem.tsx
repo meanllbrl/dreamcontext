@@ -483,7 +483,9 @@ function AssistantMessage({
   const [confirming, setConfirming] = useState(false);
   const [rating, setRating] = useState(false);
   // An AI Team member's chat (plan serbest-puan): its reply can be rated, the Scorecard's own window.
-  const member = session && session.agent && session.mode !== 'super' && !session.superMirror ? session.agent : null;
+  // The member this reply is from: a member's own chat, and its page (a member's Super session,
+  // mode `super` with the member as its agent). The main Super speaks as no agent.
+  const member = session && session.agent && !session.superMirror ? session.agent : null;
 
   // What the answer asked the view to render (buttons, boards, rendered HTML, insight
   // cards, checklists) versus what it asked it to READ. Re-derived per token while

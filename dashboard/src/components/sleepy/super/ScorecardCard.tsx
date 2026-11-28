@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type RefObject, type SyntheticEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type RefObject, type SyntheticEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useI18n } from '../../../context/I18nContext';
 import { phoneAllows } from '../../../lib/phoneSurface';
 import { useQueryClient } from '@tanstack/react-query';
@@ -559,7 +560,7 @@ function ScoreFull({ slug, data, phone, name }: { slug: string; data: ScorecardD
           <WriteError error={fresh.error} />
         </div>
       )}
-      <WorkHead ctx={ctx} critOpen={critOpen} onCrit={() => setCritOpen((v) => !v)} goalEditing={goalEdit} onAddGoal={() => setGoalEdit(true)} name={name} wide={!oneColumn} />
+      <WorkHead ctx={ctx} critOpen={critOpen} onCrit={() => setCritOpen((v) => !v)} goalEditing={goalEdit} onAddGoal={() => setGoalEdit(true)} name={name} />
       {(critOpen || !hasCriteria) && <Criteria ctx={ctx} />}
       {!phone && (goalEdit && ctx.can('goal')
         ? <GoalForm ctx={ctx} current={data.goal} onDone={() => setGoalEdit(false)} />
@@ -592,9 +593,10 @@ function ScoreFull({ slug, data, phone, name }: { slug: string; data: ScorecardD
   );
 }
 
-function WorkHead({ ctx, critOpen, onCrit, goalEditing, onAddGoal, name, wide }: { ctx: Ctx; critOpen: boolean; onCrit: () => void; goalEditing: boolean; onAddGoal: () => void; name: string; wide: boolean }) {
+function WorkHead({ ctx, critOpen, onCrit, goalEditing, onAddGoal, name }: { ctx: Ctx; critOpen: boolean; onCrit: () => void; goalEditing: boolean; onAddGoal: () => void; name: string }) {
   const { t } = useI18n();
   const [rating, setRating] = useState(false);
+  const rateBtn = useRef<HTMLButtonElement>(null);
   const canRate = phoneAllows('POST', `/api/agents/${encodeURIComponent(ctx.slug)}/scorecard/rate`);
   const { average, before, bars } = ctx.data.trend;
   const word = trendWord(average, before);
@@ -641,10 +643,10 @@ function WorkHead({ ctx, critOpen, onCrit, goalEditing, onAddGoal, name, wide }:
       )}
       {canRate && !ctx.data.damaged && (
         <span className="sc-rate-anchor">
-          <button type="button" className="sc-rate-btn" aria-haspopup="dialog" aria-expanded={rating} data-testid="sc-rate-open" onClick={() => setRating((v) => !v)}>
+          <button ref={rateBtn} type="button" className="sc-rate-btn" aria-haspopup="dialog" aria-expanded={rating} data-testid="sc-rate-open" onClick={() => setRating((v) => !v)}>
             <span aria-hidden="true">✎</span> {t('scorecard.rate.button')}
           </button>
-          {rating && <RateDialog slug={ctx.slug} name={name} data={ctx.data} placement={wide ? 'popover' : 'sheet'} onClose={() => setRating(false)} />}
+          {rating && <RateDialog slug={ctx.slug} name={name} data={ctx.data} placement={ctx.phone ? 'sheet' : 'popover'} anchor={rateBtn.current} onClose={() => setRating(false)} />}
         </span>
       )}
     </section>
@@ -883,8 +885,10 @@ function TargetSelect({ value, onChange, places, testId, withGeneral = true, thi
  * that becomes a lesson, one Submit. The Scorecard's Rate button opens it as a popover; a chat
  * reply's Rate opens it as a sheet with that reply chosen.
  */
-export function RateDialog({ slug, name, data, placement, onClose, reply }: {
+export function RateDialog({ slug, name, data, placement, onClose, reply, anchor }: {
   slug: string; name: string; data: ScorecardData; placement: 'popover' | 'sheet'; onClose: () => void;
+  /** The button a popover hangs under (read once, when it opens). */
+  anchor?: HTMLElement | null;
   /** Opened from a chat reply: that reply, found by its text in its session's transcript. */
   reply?: { sessionId: string; text: string; title: string };
 }) {
@@ -908,10 +912,17 @@ export function RateDialog({ slug, name, data, placement, onClose, reply }: {
     else w.send({ kind: 'rate', run: about.slice(4), stars, ...(text ? { note: text } : {}) }, onClose);
   };
   const title = t('scorecard.rate.title').replace('{name}', name);
-  return (
+  // Drawn on the page itself (a portal): a card or a chat can sit in a transformed or clipped box,
+  // where a fixed window would neither centre on the screen nor stay above its neighbours.
+  const [at] = useState<CSSProperties | undefined>(() => {
+    if (placement !== 'popover' || !anchor) return undefined;
+    const r = anchor.getBoundingClientRect();
+    return { top: r.bottom + 8, right: Math.max(16, window.innerWidth - r.right) };
+  });
+  return createPortal(
     <>
       <div className={`sc-rate-scrim${placement === 'sheet' ? ' is-dim' : ''}`} onClick={onClose} aria-hidden="true" />
-      <form className={`sc-rate-dialog sc-rate-dialog--${placement}`} role="dialog" aria-modal="true" aria-label={title} data-testid="sc-rate-dialog"
+      <form className={`sc-rate-dialog sc-rate-dialog--${at ? 'popover' : 'sheet'}`} style={at} role="dialog" aria-modal="true" aria-label={title} data-testid="sc-rate-dialog"
         onSubmit={submit} onPointerDown={stop} onClick={stop}>
         <h3 className="sc-rate-title">{title}</h3>
         <label className="sc-field">
@@ -928,7 +939,8 @@ export function RateDialog({ slug, name, data, placement, onClose, reply }: {
         </span>
         <WriteError error={w.error} />
       </form>
-    </>
+    </>,
+    document.body,
   );
 }
 
