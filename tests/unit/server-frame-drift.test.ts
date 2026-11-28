@@ -92,7 +92,7 @@ const SITES: Array<{ file: string; re: RegExp; count: number; writes: string }> 
 const SERVER_TURN_CALLERS: Array<{ file: string; count: number; writes: string }> = [
   { file: 'src/server/routes/super.ts', count: 1, writes: 'a Super request or reply to a live member (its batch text: ask or continuation)' },
   { file: 'src/lib/assistant/chat-registry.ts', count: 3, writes: 'CARD_OVERFLOW_TEXT (continuation) · safetyRewriteText, a built-in safety stop told to rewrite (continuation: "[dreamcontext server]") · heredocWriteTurnText, a refused heredoc write told to use the Write tool (continuation: "[dreamcontext server]")' },
-  { file: 'src/lib/super/inbox.ts', count: 2, writes: 'the Super\'s notes (owed, answer: continuation) · the Allow turn (continuation)' },
+  { file: 'src/lib/super/inbox.ts', count: 3, writes: 'the Super\'s notes (owed, answer: continuation) · the Allow turn (continuation) · REVIEW_RERUN_TEXT, the reviewer re-run nudge (continuation: "[dreamcontext server]")' },
   { file: 'src/lib/super/answer.ts', count: 1, writes: 'SUPER_ANSWER_PREFIX (continuation)' },
 ];
 
@@ -107,9 +107,9 @@ describe('the write sites are all listed (pattern mirror-with-drift-test)', () =
       expect(count(src(s.file), /\.sendServerTurn\(/g), `a sendServerTurn caller changed in ${s.file}: its text must match isServerContinuationText`).toBe(s.count);
     });
   }
-  it('the outbox writes server texts from two places', () => {
+  it('the outbox writes server texts from three places', () => {
     const n = ['src/lib/super/inbox.ts', 'src/lib/super/answer.ts'].reduce((k, f) => k + count(src(f), /addToOutbox\(.*server: true/g), 0);
-    expect(n).toBe(2);
+    expect(n).toBe(3);
     const outbox = src('src/lib/super/outbox.ts');
     // The relaunch writers keep their texts (REASK_TEXT, RESUME_TEXT, checked above).
     expect(count(outbox, /export const (REASK|RESUME)_TEXT/g)).toBe(2);

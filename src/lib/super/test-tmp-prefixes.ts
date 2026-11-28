@@ -1223,6 +1223,8 @@ export const TEST_TMP_PREFIXES: readonly string[] = [
   'super-retire-',
   'super-retire-home-',
   'super-returns-',
+  'super-review-gate-',
+  'super-review-gate-home-',
   'super-room-',
   'super-room-home-',
   'super-rows-',
