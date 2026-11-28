@@ -24,7 +24,6 @@ import type { WhiteboardCanvasApi } from './LazyWhiteboardCanvas';
 import { LiveShareButton } from '../shares/ShareSheet';
 import { GuestChangesButton } from './GuestChangesButton';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
-import { boardClaimKey, useBoardClaim } from './boardEditorClaim';
 import '../../pages/WhiteboardsPage.css';
 
 /**
@@ -34,17 +33,18 @@ import '../../pages/WhiteboardsPage.css';
  * real board: drawn on, commented and saved to the same file.
  *
  * AgentSurface stays mounted while other pages show, so the panel and the page can hold the same
- * board in one window. `claimBoardEditor` lets only one of them edit: the page always wins (it is
- * where he goes to edit), else the first mount; another holder shows the board's note with "Open
- * on the Whiteboard page" until it is released. Another window or the phone is covered by the
- * editor's own disk watch, not by this claim.
+ * board in one window. Both edit (task tahta-sag-panel, owner 28 Nov: a board shown in the panel
+ * must be editable there): each has its own save loop on the same file, the server merges every
+ * save element by element, and a write in one makes the other poll at once (boardWriteSignal.ts),
+ * so neither overwrites the other and the second view follows live. The panel has no board
+ * composer of its own: the chat's composer sits beside it, and a selection on the board drops
+ * its chip there (`chatConv`).
  */
 
 export function WhiteboardEditor(props: EditorProps) {
   const { t } = useI18n();
   // Keyed by project too: a window holds several live projects and every one has its own boards.
   const { vault } = useVaultId();
-  const edits = useBoardClaim(boardClaimKey(vault, props.slug), !props.compact);
   // The page reads the board chats and the page prefs in its own gate; the panel mounts this
   // editor without that page, so it reads them here (a quick edit needs the store's api).
   const api = useApi();
@@ -63,17 +63,7 @@ export function WhiteboardEditor(props: EditorProps) {
     ]).then(() => { if (live) setReadFor(key); });
     return () => { live = false; };
   }, [api, key, readFor]);
-  if (edits && readFor !== key) return <div className="wbp-editor" />;
-  if (!edits) {
-    return (
-      <div className="wbp-editor" data-testid="wb-editor-held">
-        <div className="wbp-card-state" role="status">
-          <p className="wbp-state-body">{t('whiteboard.panel.heldElsewhere')}</p>
-          {props.onOpenPage && <button type="button" className="wbp-btn" data-testid="wb-editor-open-page" onClick={props.onOpenPage}>{t('whiteboard.panel.openPage')}</button>}
-        </div>
-      </div>
-    );
-  }
+  if (readFor !== key) return <div className="wbp-editor" />;
   return <BoardEditor {...props} />;
 }
 
@@ -92,8 +82,9 @@ interface EditorProps {
   explorerToggle?: ReactNode;
   /** The Super panel's form: no URL hash, no title float (its tab names the board). */
   compact?: boolean;
-  /** A compact editor whose board the page holds: its way there. */
-  onOpenPage?: () => void;
+  /** The compact editor's chat: its composer's scratch id, where a selection on the board drops
+   *  its chip (null: no chat to drop it in). The page leaves it out and keeps its own composer. */
+  chatConv?: string | null;
   /** The board is drawn and placed (the panel fits it to its tab then). */
   onPlaced?: (api: WhiteboardCanvasApi | null) => void;
 }
@@ -105,7 +96,7 @@ const TWO_ROW_CANVAS_PX = 1100;
 
 const NO_RECENT: readonly string[] = [];
 
-function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced }: EditorProps) {
+function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null }: EditorProps) {
   const { t, locale } = useI18n();
   const { load, saveState, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, placed } = useWhiteboardEditor(slug);
   const { bus, vault } = useVault();
@@ -256,7 +247,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
                 <BoardTitle slug={slug} name={name} group={group} />
               </div>
             )}
-            {empty && placed && (
+            {empty && placed && !compact && (
               <div className="wbp-empty" data-testid="wb-empty-invite">
                 <p className="wbp-empty-title">{t('whiteboard.top.emptyTitle')}</p>
                 <p className="wbp-empty-body">{t('whiteboard.top.emptyBody')}</p>
@@ -267,7 +258,8 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
                 </div>
               </div>
             )}
-            {/* Mounted whatever Super's state: Hızlı düzenle needs no Super (Decision 2). */}
+            {/* Mounted whatever Super's state: Hızlı düzenle needs no Super (Decision 2). In the
+                chat's panel it draws no box: it only drops the selection's chips in that chat. */}
             {(
               <BoardSuperField
                 key={slug}
@@ -279,6 +271,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
                 canvasApi={getCanvasApi}
                 seed={seed}
                 runner={runner}
+                chatConv={compact ? chatConv : undefined}
               />
             )}
           </div>

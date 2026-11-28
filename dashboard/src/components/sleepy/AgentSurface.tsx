@@ -7763,6 +7763,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             onStageReady={onStageReady}
             onAskAbout={askAboutCard}
             onPickElement={pickElementFromCard}
+            chatConv={superConvId}
             onCommentCardText={commentOnCard}
             onWriteAbout={writeAboutRow}
             onWriteAboutCard={commentOnCard}

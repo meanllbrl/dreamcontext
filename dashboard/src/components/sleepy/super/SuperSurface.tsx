@@ -132,6 +132,8 @@ export interface SuperSurfaceProps {
   onFocusCardDone?: () => void;
   /** Inspect picked an element in a web card's page (`page`: its address as the dev server knows it). */
   onPickElement?: (id: string, pick: WebPick, page: string) => void;
+  /** The Super Agent's composer (its scratch id): a board in the panel drops its selection's chips there. */
+  chatConv?: string;
   /** Comment on words selected on a card: they go to the Super Agent's composer as a chip. */
   onCommentCardText?: (id: string, text: string) => void;
   /** "Write about this" on an agenda line: the line becomes the About chip in the centre's composer. */
@@ -1924,6 +1926,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               webLive={liveWeb.has(c.id) || !!ghost?.webLive}
               parked={parked}
               onPickElement={props.onPickElement}
+              chatConv={props.chatConv}
               browserSessionId={c.kind === 'browser' ? props.sessionFor(c.ref)?.id : undefined}
               browserLive={liveBrowser.has(c.id)}
               viewReady={viewsReady}
