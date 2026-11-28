@@ -162,7 +162,7 @@ export function builderLane(deps: BuilderDeps, opts: { from?: string; to?: strin
   if (opts.from) markPhase(deps.cwd(), 'end', undefined, Date.now());
   deps.print(`${pick.lane}: ${pick.reason}`);
   if (pick.lane === 'fast') {
-    deps.print(`one short read: ONE reviewer, model sonnet, effort low, the diff only, one round (a second only after a Critical); tests: builder test --related and the type-checks; browser: ${pick.visible ? 'ONE screenshot of the changed screen on the local dev server or a preview (dreamcontext shots, or the ops card\'s shots_script), no script of your own' : 'none, nothing visible changed'}; no project QA member, no payment matrix`);
+    deps.print(`one short read: ONE reviewer, model sonnet, effort low, the diff only, one round (a second only after a Critical); tests: builder test --related and the type-checks; browser: ${pick.visible ? 'a before and an after screenshot of the changed screen (one run each) on the local dev server or a preview (dreamcontext shots, or the ops card\'s shots_script), no script of your own' : 'none, nothing visible changed'}; no project QA member, no payment matrix`);
     deps.print(`end your last reply with this line: ${FAST_DONE_LINE}`);
     return;
   }

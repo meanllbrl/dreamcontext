@@ -17,14 +17,17 @@ describe('a fast change takes one browser run per run (D4c, AC2)', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
   const scope = fastBrowserScope('/w/kitup-super-x', 'a'.repeat(40));
 
-  it('the first run passes, the second is refused whatever it aims at', () => {
+  it('a before and an after run pass, the third is refused whatever it aims at', () => {
     const now = Date.now();
+    expect(refusal(readBudget(budget), scope, 'browser', FAST_BROWSER_TARGET, now, fast())).toBeNull();
+    recordStart(budget, scope, 'browser', FAST_BROWSER_TARGET, now);
     expect(refusal(readBudget(budget), scope, 'browser', FAST_BROWSER_TARGET, now, fast())).toBeNull();
     recordStart(budget, scope, 'browser', FAST_BROWSER_TARGET, now);
     expect(refusal(readBudget(budget), scope, 'browser', FAST_BROWSER_TARGET, now, fast())).toMatch(/fast change and it already took/);
   });
   it('a red earns one more, and no more', () => {
     const now = Date.now();
+    recordStart(budget, scope, 'browser', FAST_BROWSER_TARGET, now);
     recordStart(budget, scope, 'browser', FAST_BROWSER_TARGET, now);
     recordRed(budget, scope, FAST_BROWSER_TARGET, now);
     expect(refusal(readBudget(budget), scope, 'browser', FAST_BROWSER_TARGET, now, fast())).toBeNull();

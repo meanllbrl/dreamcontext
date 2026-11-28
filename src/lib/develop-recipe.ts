@@ -72,7 +72,7 @@ const LANE_STEP = `Then read the lane off the diff:
 It prints \`fast: <why>\`, \`light: <why>\` or \`full: <why>\`; log the line, you never override it. FAST
 (only in a worktree the Super opened with \`--fast\`, and only when the diff is look or copy with no money in it):
 ONE \`reviewer\`, model sonnet, effort low, the diff only, one round (a second only after a Critical, then
-light takes over); \`builder test --related\` and the type-checks; ONE screenshot of the changed screen on the
+light takes over); \`builder test --related\` and the type-checks; a before and an after screenshot (one \`shots\` run each, the heavy lock still in turn) of the changed screen on the
 LOCAL dev server or a preview (staging shows the old build) with \`dreamcontext shots <url>\`, or
 \`shots <url> --script <path>\` when the ops card names a shots_script; a flow neither can do gets ONE
 \`scripts/shots.mjs\` in the repo, committed and recorded with \`dreamcontext ops set shots_script
