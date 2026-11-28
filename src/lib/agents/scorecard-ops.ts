@@ -10,11 +10,12 @@ import { rateAskAnchor } from '../automations/super-quiet.js';
 import { isDeliveryNoteEntries, listAgentHistory, recentRunFacts, requestFacts, superJobSession, type HistorySession, type ListHistoryOptions } from './history.js';
 import { amendmentRisks } from './amendments.js';
 import {
-  NO_WRITE, SCORECARD_LIMITS, ScorecardRefused, TERMINAL_RUN_STATUSES, activeCriteria, askState, foldNote, isLiveRunning, isRunKey,
-  newId, projectKeyOfRun, readScorecard, resolveScorecard, runKeyFor, sessionKeyOf, splitSessionKey, withScorecard,
+  NO_WRITE, SCORECARD_LIMITS, ScorecardRefused, TERMINAL_RUN_STATUSES, activeCriteria, askState, foldNote, isLiveRunning,
+  newId, projectKeyOfRun, readScorecard, subjectOfKey, resolveScorecard, runKeyFor, sessionKeyOf, splitSessionKey, withScorecard,
   type Check, type Correction, type Goal, type Lesson, type MemberCard, type ProjectRef, type RatedBy, type Rating, type ScorecardScope,
 } from './scorecard.js';
 import { projectKey } from '../local-store.js';
+import { findChatReply, type ChatReply } from './scorecard-subjects.js';
 
 /**
  * What the owner (and the Super, with his words) does to a member's scorecard (plan uye-karnesi
@@ -120,9 +121,14 @@ export function projectRefOf(projectRoot: string, home?: string): ProjectRef {
 // ─── Rate ──────────────────────────────────────────────────────────────────────
 
 export interface RateInput {
-  /** The history key `<source>::<runId>`; with `last`, resolved here. */
+  /** The history key `<source>::<runId>`, or a chat reply's or a general rating's key
+   *  (`chat:<sessionId>#<ms>`, `general:<id>`); with `last`, resolved here. */
   run?: string;
   last?: boolean;
+  /** A new rating of the member in general, tied to no job (plan serbest-puan). */
+  general?: boolean;
+  /** A reply of the member's chat, found by its text (the chat's own Rate button) or, with `ms`, its time. */
+  chat?: { sessionId: string; text?: string; ms?: number };
   /** null clears the rating. */
   stars: number | null;
   /** Absent (undefined or null) keeps the run's stored note; '' clears it (his own edit only); text
@@ -222,14 +228,28 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
     if (input.last || !input.run) throw new ScorecardRefused('invalid_args', 400, '--judged needs the run it grades (--run <key>), never --last.');
   }
   let sessionKey = '';
-  if (!input.last) {
-    sessionKey = sessionKeyOf(input.run ?? '');
-    if (!isRunKey(sessionKey)) throw new ScorecardRefused('invalid_args', 400, 'Name the run (--run <source>::<runId>) or use --last.');
+  let reply: ChatReply | null = null;
+  if ([input.last, input.general, input.chat, input.run].filter(Boolean).length > 1) {
+    throw new ScorecardRefused('invalid_args', 400, 'Name one thing to rate: a run, a chat reply, or the member in general.');
   }
+  if (input.general) {
+    sessionKey = `general:${randomBytes(4).toString('hex')}`;
+  } else if (input.chat && (input.chat.ms !== undefined || input.chat.text)) {
+    reply = findChatReply(projectRoot, member, input.chat, input.home);
+    if (!reply) throw new ScorecardRefused('unknown_run', 404, 'That reply is not in this member\'s chat here.');
+    sessionKey = reply.key;
+  } else if (input.chat) {
+    // "The reply he means" with no time or text: the answer that ended before he said the rating,
+    // resolved below once his words' time is known (never a line the member wrote after them).
+  } else if (!input.last) {
+    sessionKey = sessionKeyOf(input.run ?? '');
+    if (!subjectOfKey(sessionKey)) throw new ScorecardRefused('invalid_args', 400, 'Name the run (--run <source>::<runId>), a chat reply (--chat), --general, or use --last.');
+  }
+  const subject = input.last ? 'run' : input.chat && !sessionKey ? 'chat' : subjectOfKey(sessionKey)!;
   // The stored rating, read before the lock: a Super job's snapshot resolves it at any age, and the
   // asked window skips the turns this card already used. The lock re-checks what it writes.
   const peek = readScorecard(projectRoot, member, input.home);
-  const peekPrev = sessionKey ? peek.card.ratings[runKeyFor(peek.scope, sessionKey)] : undefined;
+  let peekPrev = sessionKey ? peek.card.ratings[runKeyFor(peek.scope, sessionKey)] : undefined;
   // An agent's rating carries his words, resolved to one of his turns (D16).
   let quoteTurn: string | undefined;
   let quoteAt: number | null = null;
@@ -260,6 +280,12 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
       quoteAt = Date.parse(hit.turn.at);
     }
   }
+  if (input.chat && !sessionKey) {
+    reply = findChatReply(projectRoot, member, { sessionId: input.chat.sessionId, before: quoteAt ?? now.getTime() }, input.home);
+    if (!reply) throw new ScorecardRefused('unknown_run', 404, 'That chat has no finished reply of this member here.');
+    sessionKey = reply.key;
+    peekPrev = peek.card.ratings[runKeyFor(peek.scope, sessionKey)];
+  }
   let session: { title: string; startedAt: string; status: string };
   let viaSuper = false;
   if (input.last) {
@@ -268,6 +294,17 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
     if (!last) throw new ScorecardRefused('unknown_run', 404, 'This member has no finished run to rate.');
     sessionKey = last.key;
     session = { title: last.title, startedAt: last.startedAt, status: snapshotStatus(last) };
+  } else if (subject === 'general') {
+    // The member itself: no job to look up. A re-rate keeps the first one's time.
+    if (!input.general && !peekPrev) throw new ScorecardRefused('unknown_run', 404, 'No such rating of this member.');
+    session = { title: 'General', startedAt: peekPrev?.runAt ?? now.toISOString(), status: 'ok' };
+  } else if (subject === 'chat') {
+    if (!reply) {
+      reply = findChatReply(projectRoot, member, chatQueryOf(sessionKey), input.home);
+    }
+    if (reply) session = { title: reply.title, startedAt: reply.at, status: 'ok' };
+    else if (peekPrev) session = { title: peekPrev.title, startedAt: peekPrev.runAt, status: peekPrev.status };
+    else throw new ScorecardRefused('unknown_run', 404, 'That reply is not in this member\'s chat here.');
   } else if (peekPrev?.viaSuper) {
     // A rated Super job: its snapshot, whatever the record or the thread still holds (E9).
     session = { title: peekPrev.title, startedAt: peekPrev.runAt, status: peekPrev.status };
@@ -337,6 +374,7 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
       via: input.via ?? (input.by === 'owner' ? 'mac' : 'super'),
       ...(input.judged ? { judged: true as const } : {}),
       ...(viaSuper || prev?.viaSuper ? { viaSuper: true as const } : {}),
+      ...(subject !== 'run' ? { subject } : {}),
     };
     delete rating.note; delete rating.noteFold; delete rating.corrections;
     if (!keepOwner) delete rating.draft;
@@ -381,6 +419,67 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
     card.ratings[runKey] = rating;
     return { runKey, rating, draft, ...(slot ? { slot } : {}), ...(keepOwner ? { keptOwnerStars: true as const } : {}) };
   }, { home: input.home })!;
+}
+
+// ─── Move ───────────────────────────────────────────────────────────────────────
+
+export interface MoveResult {
+  from: string;
+  to: string;
+  rating: Rating;
+}
+
+/**
+ * Move one rating to what it was really about (plan serbest-puan §1): a run, a chat reply or the
+ * member in general. His stars, note, corrections and first time move as they are, and the lessons
+ * his note became follow it (re-bound, never re-written). The old job is left unrated. The owner's
+ * step only: an agent never moves his words.
+ */
+export function moveRating(projectRoot: string, member: string, fromIn: string, toIn: string, opts: { home?: string; now?: Date } = {}): MoveResult {
+  const from = sessionKeyOf(fromIn);
+  if (!subjectOfKey(from)) throw new ScorecardRefused('invalid_args', 400, 'Name the rating to move by its key.');
+  const to = toIn === 'general' ? `general:${randomBytes(4).toString('hex')}` : sessionKeyOf(toIn);
+  const subject = subjectOfKey(to);
+  if (!subject) throw new ScorecardRefused('invalid_args', 400, 'Move it to general, a chat reply (chat:<session>#<ms>) or a run (<source>::<runId>).');
+  if (to === from) throw new ScorecardRefused('invalid_args', 400, 'It is already there.');
+  const now = opts.now ?? new Date();
+  // What the new place is, read before the lock (a run's history, a chat's transcript).
+  let snap: { title: string; runAt: string; status: string; viaSuper?: true };
+  if (subject === 'general') {
+    snap = { title: 'General', runAt: now.toISOString(), status: 'ok' };
+  } else if (subject === 'chat') {
+    const reply = findChatReply(projectRoot, member, chatQueryOf(to), opts.home);
+    if (!reply) throw new ScorecardRefused('unknown_run', 404, 'That reply is not in this member\'s chat here.');
+    snap = { title: reply.title, runAt: reply.at, status: 'ok' };
+  } else {
+    const found = findRun(projectRoot, member, to, opts.home);
+    if (!found.run) throw new ScorecardRefused('unknown_run', 404, `No run ${to} of this member here.`);
+    if (!found.rateable) throw new ScorecardRefused('run_not_rateable', 409, 'Only a finished run can be rated.');
+    snap = { title: found.run.title, runAt: found.run.startedAt, status: snapshotStatus(found.run), ...(found.viaSuper ? { viaSuper: true as const } : {}) };
+  }
+  return withScorecard(projectRoot, member, (card, scope) => {
+    const fromKey = runKeyFor(scope, from);
+    const toKey = runKeyFor(scope, to);
+    const prev = card.ratings[fromKey];
+    if (!prev) throw new ScorecardRefused('unknown_run', 404, 'That job has no rating to move.');
+    if (card.ratings[toKey]) throw new ScorecardRefused('invalid_args', 409, 'That one already has your rating: change it there, or clear it first.');
+    const rating: Rating = { ...prev, title: snap.title, runAt: snap.runAt, status: snap.status };
+    delete rating.subject; delete rating.viaSuper;
+    // A lesson draft in flight targets the old key and writes nothing: the moved row offers Try again.
+    if (rating.draft?.state === 'running') rating.draft = { ...rating.draft, state: 'failed', lastError: 'moved while its lesson was being written' };
+    if (subject !== 'run') rating.subject = subject;
+    if (snap.viaSuper) rating.viaSuper = true;
+    delete card.ratings[fromKey];
+    card.ratings[toKey] = rating;
+    for (const l of card.lessons) if (l.run === fromKey) l.run = toKey;
+    return { from: fromKey, to: toKey, rating };
+  }, { home: opts.home })!;
+}
+
+/** A chat key's session and time, as `findChatReply` takes them. */
+export function chatQueryOf(key: string): { sessionId: string; ms: number } {
+  const k = sessionKeyOf(key);
+  return { sessionId: k.slice(5, k.indexOf('#')), ms: Number(k.slice(k.indexOf('#') + 1)) };
 }
 
 /** A rating's status snapshot: the run's first terminal entry, never a live `waiting` or `running`. */

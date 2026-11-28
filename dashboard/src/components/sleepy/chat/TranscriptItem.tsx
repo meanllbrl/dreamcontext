@@ -29,6 +29,7 @@ import { useSpokenHighlight } from './useSpokenHighlight';
 import { splitAbout, splitAboutParts, type MessagePart } from '../super/superHandover';
 import { AgendaAboutStrip, PageStrip, RefChip, ReplySectionHead, ReplyStrip } from './AgendaAboutStrip';
 import { TurnCardTiles } from '../super/TurnCardTiles';
+import { ChatReplyRate, RateReplyButton } from '../super/ChatReplyRate';
 import type { TurnCards } from '../../../lib/turnCards';
 import { splitPageContext } from '../../../lib/superTypes';
 import { pageChipName } from '../../../lib/pageContext';
@@ -494,6 +495,13 @@ function AssistantMessage({
   readOnly: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [rating, setRating] = useState(false);
+  // An AI Team member's chat (plan serbest-puan): its reply can be rated, the Scorecard's own window.
+  // The member this reply is from: a member's own chat, and its page (a member's Super session,
+  // mode `super` with the member as its agent). The main Super speaks as no agent, and an agent
+  // that is not on this project's AI Team has no Scorecard: no Rate for either (ratableMember).
+  // The roster is read by RateReplyButton, mounted only for an agent's chat.
+  const member = session && session.agent && !session.superMirror ? session.agent : null;
 
   // What the answer asked the view to render (buttons, boards, rendered HTML, insight
   // cards, checklists) versus what it asked it to READ. Re-derived per token while
@@ -620,7 +628,11 @@ function AssistantMessage({
           {session && !session.savedOnly && (
             <IconButton label="Retry — resend the preceding message" onClick={() => setConfirming(true)}>⟳</IconButton>
           )}
+          {member && item.done && session && <RateReplyButton session={session} onRate={() => setRating(true)} />}
         </HoverActions>
+      )}
+      {rating && member && session && (
+        <ChatReplyRate member={member} sessionId={session.claudeId} text={item.text} onClose={() => setRating(false)} />
       )}
       {confirming && session && (
         <ConfirmPrompt

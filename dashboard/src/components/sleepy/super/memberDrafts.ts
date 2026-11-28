@@ -11,7 +11,7 @@ import { useSyncExternalStore } from 'react';
  * comes back, and keeps its row held. Pure state + a tiny subscription; no React beyond the hook.
  */
 
-export interface HeldRun { key: string; runKey: string; title: string; origin: 'routine' | 'you' | 'super'; at: string }
+export interface HeldRun { key: string; runKey: string; title: string; origin: 'routine' | 'you' | 'super' | 'chat' | 'general'; at: string }
 interface Note { text: string; focused: boolean }
 
 const held = new Map<string, HeldRun[]>();

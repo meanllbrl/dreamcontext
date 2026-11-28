@@ -2,7 +2,8 @@
  * The member SCORECARD card's routes (plan uye-karnesi C5, C6).
  *
  *   GET  /api/agents/:slug/scorecard?before=<cursor>     the card, its recent runs and trend
- *   POST /api/agents/:slug/scorecard/rate                {run, stars|null, note?}
+ *   POST /api/agents/:slug/scorecard/rate                {run | general: true | chat: {sessionId, text}, stars|null, note?}
+ *   POST /api/agents/:slug/scorecard/move                {from, to: 'general' | 'chat:<session>#<ms>' | '<source>::<runId>'}
  *   POST /api/agents/:slug/scorecard/criteria            {op: 'add'|'remove', id?, text?}
  *   POST /api/agents/:slug/scorecard/verdict             {run, id, met: boolean|null}
  *   POST /api/agents/:slug/scorecard/lessons/:id/undo
@@ -31,11 +32,13 @@ import {
   withScorecard, type MemberCard, type Rating, type ScorecardScope,
 } from '../../lib/agents/scorecard.js';
 import {
-  addCriterion, assertNotRunning, clearGoal, goalCandidates, goalSeries, openRequestCount, ownerBlockChars, rateRun, rateableRuns, removeCriterion,
+  addCriterion, assertNotRunning, clearGoal, goalCandidates, goalSeries, moveRating, openRequestCount, ownerBlockChars, rateRun, rateableRuns, removeCriterion,
   setGoal, setVerdict, trendOf, undoLesson, useLesson,
 } from '../../lib/agents/scorecard-ops.js';
 import { spawnScorecardJob, type SpawnScorecardFn } from '../../lib/agents/scorecard-judge.js';
 import { markRated } from '../telegram/rate.js';
+import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
+import { subjectOfKey } from '../../lib/agents/run-key.js';
 
 /** Tests swap the detached spawn for a recorder. */
 let spawnJob: SpawnScorecardFn = spawnScorecardJob;
@@ -129,15 +132,17 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
     const upper = cursorMs(before && before.length <= 512 ? before : null);
     const lower = cursorMs(page.nextBefore);
     const have = new Set(runs.map((r) => r.runKey));
+    // So does a rating of a chat reply or of the member in general (plan serbest-puan): its
+    // snapshot's time places it.
     for (const [runKey, rating] of Object.entries(card.ratings)) {
-      if (!rating?.viaSuper || have.has(runKey) || !runInProject(read.scope, runKey)) continue;
+      if (!(rating?.viaSuper || rating?.subject) || have.has(runKey) || !runInProject(read.scope, runKey)) continue;
       const t = Date.parse(rating.runAt);
       if (!Number.isFinite(t) || (Number.isFinite(upper) && t >= upper) || (Number.isFinite(lower) && t <= lower)) continue;
       runs.push({
         key: sessionKeyOf(runKey), runKey, title: rating.title, startedAt: rating.runAt, lastAt: rating.runAt,
         status: (rating.status as typeof runs[number]['status']) ?? 'ok', rating: shown(rating), check: card.checks[runKey] ? effectiveState(card.checks[runKey]) : null,
         lessons: card.lessons.filter((l) => l.run === runKey && l.status !== 'replaced'),
-        ask: 'rated', viaSuper: true,
+        ask: 'rated', ...(rating.subject ? { subject: rating.subject } : { viaSuper: true }),
       } as typeof runs[number]);
     }
     runs.sort((a, b) => (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : 0));
@@ -153,9 +158,25 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
         : { insight: card.goal.insight, project: card.goal.project, here: false };
     }
     const phone = isPhoneSocket(req);
+    // The Rate window's "Which job?" list (plan serbest-puan): the member's chat replies of the
+    // last two weeks, on the first page only (the runs come from the list itself).
+    let replies: Array<{ key: string; runKey: string; title: string; at: string; rated: boolean }> = [];
+    if (!before) {
+      try {
+        replies = recentChatReplies(projectRoot, params.slug).map((r) => {
+          const runKey = runKeyFor(read.scope, r.key);
+          return { key: r.key, runKey, title: r.title, at: r.at, rated: !!card.ratings[runKey] };
+        });
+      } catch (err) {
+        // The window then offers no chat replies: say why in the server log.
+        console.warn(`[dreamcontext] scorecard: ${params.slug}'s chat replies not read: ${(err as Error).message}`);
+        replies = [];
+      }
+    }
     sendJson(res, 200, {
       card: { ...card, goal: undefined, usedQuoteTurns: undefined, telegramAsks: undefined },
       runs,
+      replies,
       toRate,
       prefix: read.scope.prefix,
       nextBefore: page.nextBefore,
@@ -198,14 +219,31 @@ function post(what: string, fn: (body: Record<string, unknown>, ctx: { req: Inco
 
 export const handleScorecardRate = post('rates a member\'s run', (body, { params, projectRoot }) => {
   const run = str(body.run);
+  const general = body.general === true;
+  const c = body.chat && typeof body.chat === 'object' && !Array.isArray(body.chat) ? body.chat as Record<string, unknown> : null;
+  const chat = c && str(c.sessionId) ? { sessionId: str(c.sessionId)!, ...(str(c.text) ? { text: str(c.text)!.slice(0, 2_000) } : {}) } : undefined;
   const stars = body.stars === null ? null : typeof body.stars === 'number' ? body.stars : NaN;
-  if (!run || (stars !== null && !Number.isInteger(stars))) throw new ScorecardRefused('invalid_args', 400, 'Give {run, stars} (stars null clears).');
+  if (!(run || general || chat) || (stars !== null && !Number.isInteger(stars))) throw new ScorecardRefused('invalid_args', 400, 'Give {run | general | chat, stars} (stars null clears).');
   // `rateRun` resolves the run in THIS project's history: a phone rates only the request project's runs.
   // An absent note keeps the stored one; '' clears it.
-  const r = rateRun(projectRoot, params.slug, { run, stars, note: str(body.note), by: 'owner', via: 'mac' });
+  const r = rateRun(projectRoot, params.slug, {
+    ...(run ? { run } : {}), ...(general ? { general: true } : {}), ...(chat ? { chat } : {}),
+    stars, note: str(body.note), by: 'owner', via: 'mac',
+  });
   if (r.draft) spawnJob({ kind: 'draft', projectRoot, member: params.slug, run: r.runKey, ...(r.slot ? { slot: r.slot } : {}) });
   // The run's Telegram stars follow (W3 C12); never fails the route.
   markRated(projectRoot, params.slug, r.runKey, r.rating?.stars ?? null);
+  return r;
+});
+
+export const handleScorecardMove = post('moves a rating to another job', (body, { params, projectRoot }) => {
+  const from = str(body.from);
+  const to = str(body.to);
+  if (!from || !to) throw new ScorecardRefused('invalid_args', 400, 'Give {from, to}.');
+  const r = moveRating(projectRoot, params.slug, from, to);
+  // The old run's Telegram stars clear (it has no rating now), a run it moves to shows them; never fails the route.
+  markRated(projectRoot, params.slug, r.from, null);
+  if (subjectOfKey(r.to) === 'run') markRated(projectRoot, params.slug, r.to, r.rating.stars);
   return r;
 });
 

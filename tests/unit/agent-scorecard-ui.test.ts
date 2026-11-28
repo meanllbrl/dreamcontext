@@ -439,7 +439,7 @@ describe('All work: filter chips and the row lessons (plan ai-team-alt-ekranlar,
   ];
 
   it('To rate = unrated with its ask open; running jobs are never listed', () => {
-    expect(WORK_FILTERS).toEqual(['all', 'rate', 'routine', 'you']);
+    expect(WORK_FILTERS).toEqual(['all', 'rate', 'routine', 'you', 'chat', 'general']);
     expect(toRate({ rating: null, ask: 'open' })).toBe(true);
     expect(toRate({ rating: null, ask: 'none' })).toBe(false);
     expect(toRate({ rating: rating(3) as never, ask: 'open' })).toBe(false);

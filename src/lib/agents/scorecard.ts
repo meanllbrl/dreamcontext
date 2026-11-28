@@ -84,6 +84,8 @@ export interface Rating {
   status: string;
   project: ProjectRef;
   draft?: ModelState & { noteFold: string };
+  /** What the rating is about (plan serbest-puan); absent: a run, as every older rating. */
+  subject?: 'chat' | 'general';
   /** Where his rating came from (W3 E5); only Telegram is shown. */
   via?: 'mac' | 'telegram' | 'super';
   /** The stars are the Super's reading of his words (E12), never his own number. */
@@ -223,7 +225,7 @@ export function scopeFor(projectRoot: string, member: string, kind: 'project' | 
   return { kind, member, projectRoot, dir, file: join(dir, PROJECT_FILE), prefix: '', home };
 }
 
-export { isRunKey } from './run-key.js';
+export { isRunKey, isSubjectKey, subjectOfKey, type RatingSubject } from './run-key.js';
 
 /** The card's key for a history session key (`<source>::<runId>`). */
 export function runKeyFor(scope: Pick<ScorecardScope, 'prefix'>, sessionKey: string): string {
@@ -232,8 +234,9 @@ export function runKeyFor(scope: Pick<ScorecardScope, 'prefix'>, sessionKey: str
 
 /** The history session key (`<source>::<runId>`) of a card's run key. */
 export function sessionKeyOf(runKey: string): string {
-  const slash = runKey.indexOf('/');
-  return slash >= 0 && slash < runKey.indexOf('::') ? runKey.slice(slash + 1) : runKey;
+  // The project prefix is 16 hex digits and a slash; no source, run id, session id or general id
+  // holds a slash, so this is the prefix whatever the subject.
+  return /^[0-9a-f]{16}\//.test(runKey) ? runKey.slice(17) : runKey;
 }
 
 /** The `<projectKey>` a global run key names, or null for a project key. */
@@ -335,6 +338,7 @@ const isStr = (v: unknown): v is string => typeof v === 'string';
 /** Each W3 field shape-checked, so a hand edit can never put a wrong type in front of a reader. */
 function cleanRating(r: Rating): void {
   if (!r || typeof r !== 'object') return;
+  if (r.subject !== undefined && r.subject !== 'chat' && r.subject !== 'general') delete r.subject;
   if (r.via !== undefined && r.via !== 'mac' && r.via !== 'telegram' && r.via !== 'super') delete r.via;
   if (r.judged !== undefined && r.judged !== true) delete r.judged;
   if (r.viaSuper !== undefined && r.viaSuper !== true) delete r.viaSuper;

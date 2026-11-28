@@ -605,6 +605,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/agents/:slug/scorecard/lessons/:id/use': deny(SCORECARD_SETUP),
   'POST /api/agents/:slug/scorecard/verdict': deny(SCORECARD_SETUP),
   'POST /api/agents/:slug/scorecard/fresh': deny(SCORECARD_SETUP),
+  'POST /api/agents/:slug/scorecard/move': deny(SCORECARD_SETUP),
   'POST /api/agents/:slug/scorecard/check': deny(SCORECARD_RETRY),
   'POST /api/agents/:slug/scorecard/draft': deny(SCORECARD_RETRY),
   'GET /api/agents/:slug/history': allow('read: one page of an agent\'s runs and talks (the stage pane); side-effect free beyond pruning its own machine-local index of glances'),

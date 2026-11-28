@@ -31,6 +31,8 @@ export interface ScoreRating {
   /** W3 E9: a job the main Super handed the member. */
   viaSuper?: true;
   corrections?: ScoreCorrection[];
+  /** What it is about (plan serbest-puan); absent: a run. */
+  subject?: 'chat' | 'general';
 }
 export interface ScoreCriterion { id: string; text: string; at: string; removedAt?: string }
 export interface ScoreRun {
@@ -40,7 +42,11 @@ export interface ScoreRun {
   ask?: AskState;
   /** W3 E9: a rated job of the main Super, from its snapshot. */
   viaSuper?: true;
+  /** A rating of a chat reply or of the member in general, from its snapshot (plan serbest-puan). */
+  subject?: 'chat' | 'general';
 }
+/** One of the member's chat replies the Rate window offers (plan serbest-puan). */
+export interface ScoreReply { key: string; runKey: string; title: string; at: string; rated: boolean }
 export interface ScorePoint { t: string; v: number }
 export interface ScoreGoal {
   insight: string; project: { key: string; vault: string; name: string }; here: boolean;
@@ -62,6 +68,8 @@ export interface ScorecardData {
   toRate?: number;
   /** The card's run-key prefix: '' for a project member, `<projectKey>/` for a global one. */
   prefix?: string;
+  /** The member's chat replies of the last two weeks (first page only), newest first. */
+  replies?: ScoreReply[];
 }
 
 // ─── Rating requests (W3 E2): MIRROR of src/lib/agents/scorecard.ts, held equal by a drift test ──
