@@ -22,7 +22,6 @@ import { actOnGuestComment, addGuestComment, GuestCommentRefusal, type GuestComm
 import { mergeElements } from '../../lib/whiteboards/merge.js';
 import { elementRecallText, GUEST_TEXT_KEY, readGuestMarks, recallTextHash } from '../../lib/whiteboards/recall-text.js';
 import { mutateWhiteboard } from '../../lib/whiteboards/store.js';
-import { WHITEBOARD_MAX_BODY_BYTES } from '../../lib/whiteboards/validate.js';
 import {
   WhiteboardCorruptError, WhiteboardLockError, WhiteboardNotFoundError, WhiteboardTooLargeError, WhiteboardValidationError,
 } from '../../lib/whiteboards/errors.js';
@@ -31,6 +30,10 @@ import { clientIp, limiterKey, LoginLimiter, sessionOf } from './door.js';
 import { accessAllows, allShares, shareDeps, type GuestSession, type Share } from './registry.js';
 
 export const GUEST_BODY_MAX = 1024 * 1024;
+/** A guest's writes never grow a board past this (the owner's own saves have no cap). */
+export const GUEST_BOARD_MAX_BYTES = 5 * 1024 * 1024;
+/** What one guest write may still grow a board already over {@link GUEST_BOARD_MAX_BYTES}. */
+export const GUEST_GROW_SLACK = 4096;
 export const GUEST_NAME_BODY_MAX = 4096;
 export { GUEST_NAME_MAX };
 /** The board's `guest-text` list may not grow past this through guest writes (bytes, as JSON). */
@@ -276,7 +279,8 @@ export async function handleGuestBoardPut(share: Share, req: IncomingMessage, re
       }
       record = recordGuestWrite(round, diskBefore, outcome.accepted, pass.session.name, now);
     }, {
-      maxBytes: WHITEBOARD_MAX_BODY_BYTES,
+      maxBytes: GUEST_BOARD_MAX_BYTES,
+      growSlack: GUEST_GROW_SLACK,
       // The undo record lands BEFORE the board: a guest change is never on disk without it.
       beforeRename: () => { if (record) writeGuestRecord(root, share.slug, record, now); },
     });

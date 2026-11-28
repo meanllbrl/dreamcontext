@@ -45,7 +45,6 @@ import { addComment, commentsRev, deleteComment, listComments, openCommentCount,
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { userInfo } from 'node:os';
 import {
-  WHITEBOARD_MAX_BODY_BYTES,
   WhiteboardConflictError,
   WhiteboardError,
   WhiteboardTooLargeError,
@@ -95,11 +94,23 @@ export function requestSelfOrigin(req: IncomingMessage): string | undefined {
 
 /**
  * The shared capped reader ({@link readCappedBodyShared}) with the whiteboard 413 shape: the page
- * treats 413 as a terminal "Not saved: too large" rather than a retryable failure (D11).
+ * treats 413 as a terminal "Not saved: too large" rather than a retryable failure (D11). A board
+ * save passes no cap (Infinity): a board's size never stops it saving (owner, 2026-11-28); only
+ * a picture keeps one.
  */
-function readCappedBody(req: IncomingMessage, res: ServerResponse, cap = WHITEBOARD_MAX_BODY_BYTES): Promise<Buffer | null> {
+function readCappedBody(req: IncomingMessage, res: ServerResponse, cap: number): Promise<Buffer | null> {
   return readCappedBodyShared(req, cap, (bytes) => {
     sendWhiteboardError(res, new WhiteboardTooLargeError(`request body is over ${bytes} bytes (max ${cap})`));
+  });
+}
+
+/** True when a sent element's id is held, after the merge, by a different copy than the one sent. */
+function lostToDisk(sent: readonly WhiteboardElement[], merged: readonly WhiteboardElement[]): boolean {
+  if (sent.length === 0) return false;
+  const byId = new Map(merged.map((el) => [el.id, el]));
+  return sent.some((el) => {
+    const won = byId.get(el.id);
+    return !won || won.version !== el.version || (won.versionNonce ?? 0) !== (el.versionNonce ?? 0);
   });
 }
 
@@ -237,10 +248,11 @@ export async function handleWhiteboardRev(
 }
 
 /**
- * PUT /api/whiteboards/:slug `{elements}` → `{rev, elements?}` (D11).
+ * PUT /api/whiteboards/:slug `{elements, base?}` → `{rev, elements?}` (D11).
  *
  * The body is strict-picked by `validatePutBody` (a `files` key or an image without a valid
- * file id is a 400, over 5MB a 413) and merged with disk per element under the board's lock;
+ * file id is a 400; no size cap) and merged with disk per element under the board's lock;
+ * with `base` the page sends only the elements changed since that rev (the dashboard does);
  * a live picture whose file is neither stored nor already on the board is a 400. `elements` comes
  * back only when disk contributed something the browser did not have, so a CLI write landing
  * between a poll and this PUT is never hidden behind the new rev. A missing board is a 404
@@ -252,7 +264,7 @@ export async function handleWhiteboardPut(
   params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
-  const raw = await readCappedBody(req, res);
+  const raw = await readCappedBody(req, res, Infinity);
   if (!raw) {
     if (!res.headersSent) sendError(res, 400, 'invalid', 'Could not read the request body.');
     return;
@@ -265,17 +277,23 @@ export async function handleWhiteboardPut(
       throw new WhiteboardValidationError('body is not valid JSON');
     }
     const selfOrigin = requestSelfOrigin(req);
-    const { elements } = validatePutBody(parsed, { byteLength: raw.length, selfOrigin });
+    const { elements, base } = validatePutBody(parsed, { selfOrigin });
     let diskContributed = false;
+    let lost = false;
     const slug = params.slug;
     const result = await mutateWhiteboard(contextRoot, slug, (board) => {
       // Under the lock: the board this save merges into is the one its pictures are checked against.
       assertPicturesHeld(elements, board.elements, (fileId) => boardFileRelPath(contextRoot, slug, fileId) !== null);
       const merged = mergeElements(board.elements, elements);
       diskContributed = merged.diskContributed;
+      lost = lostToDisk(elements, merged.elements);
       board.elements = merged.elements;
     }, { selfOrigin });
-    sendJson(res, 200, diskContributed ? { rev: result.rev, elements: result.board.elements } : { rev: result.rev });
+    // A delta save (`base`) names only what changed, so the ids it leaves out are not "disk had
+    // something": disk contributed exactly when the file moved since `base` (another writer) or
+    // one of the sent elements lost the merge to a newer disk copy.
+    const contributed = base !== undefined ? result.before !== base || lost : diskContributed;
+    sendJson(res, 200, contributed ? { rev: result.rev, elements: result.board.elements } : { rev: result.rev });
   } catch (err) {
     sendWhiteboardError(res, err);
   }
@@ -381,7 +399,7 @@ export async function handleWhiteboardRestore(
 /**
  * POST /api/whiteboards/:slug/files/:id, the picture's raw bytes → `{id, mimeType}`. A picture
  * on the board is stored beside it (`files.ts`): the type is read from the bytes (PNG, JPEG,
- * GIF, WebP; never SVG), over 10MB is a 413, a missing board a 404. Writing an id that is
+ * GIF, WebP; never SVG), over 100MB (GitHub's file limit) is a 413, a missing board a 404. Writing an id that is
  * already stored is a no-op, so the page can retry an upload freely.
  */
 export async function handleWhiteboardFilePost(

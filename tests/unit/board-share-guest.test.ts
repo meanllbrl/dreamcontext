@@ -494,7 +494,11 @@ describe('Edit level: the caps, the address and link limits, the board name, a s
     expect(r.status).toBe(413);
     expect(JSON.parse(r.body).error).toBe('too_large');
     expect(await bytes()).toBe(before);
-    await mutateWhiteboard(ctx, bslug, (b) => { b.elements = b.elements.filter((e) => e.id !== 'bulk'); });
+    // The owner's board over 5 MB stays editable for a guest: a small change still lands.
+    await mutateWhiteboard(ctx, bslug, (b) => { b.elements.push(text('bulk2', 'p'.repeat(600 * 1024))); });
+    const small = await put({ elements: [text('tiny', 'hi')] });
+    expect(small.status).toBe(200);
+    await mutateWhiteboard(ctx, bslug, (b) => { b.elements = b.elements.filter((e) => !['bulk', 'bulk2', 'tiny'].includes(e.id)); });
   });
 
   it('K9: a save that would take guest-text past 256 KB is 413 and writes nothing', async () => {

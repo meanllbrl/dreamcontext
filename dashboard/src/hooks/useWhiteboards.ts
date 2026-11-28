@@ -14,6 +14,7 @@ import { noteCommentsRev } from './useBoardComments';
 import {
   POLL_INTERVAL_MS, WhiteboardSaveLoop, fitWhenReady, reasonOf, type SaveState, type SceneResponse,
 } from './whiteboardSaveLoop';
+import { DeltaSaver } from './whiteboardDelta';
 
 /** One row of `GET /api/whiteboards` (mirrors `WhiteboardSummary` in src/lib/whiteboards/store.ts). */
 export interface WhiteboardSummary {
@@ -441,6 +442,12 @@ export function useWhiteboardEditor(slug: string) {
   useEffect(() => {
     if (!ready) return;
     const url = boardUrl(slug);
+    // What disk holds, so a save sends only what changed (whiteboardDelta.ts).
+    const disk = new DeltaSaver(
+      (body) => api.put<{ rev: string; elements?: unknown[] }>(url, body),
+      ready.scene.elements,
+      ready.rev,
+    );
     const loop = new WhiteboardSaveLoop<unknown>({
       snapshot: () => {
         const canvas = canvasRef.current;
@@ -458,7 +465,7 @@ export function useWhiteboardEditor(slug: string) {
           out = elements.filter((el) => !isPictureOf(el, ids));
           canvasRef.current?.dropPictures(refused, pictures.refusal(refused[0]!) ?? '');
         }
-        return api.put<{ rev: string; elements?: unknown[] }>(url, { elements: out });
+        return disk.save(out);
       },
       getRev: async () => {
         const res = await api.get<{ rev: string; boards?: string[]; commentsRev?: string }>(`${url}/rev`);
@@ -473,7 +480,9 @@ export function useWhiteboardEditor(slug: string) {
       },
       getScene: async (): Promise<SceneResponse> => {
         const doc = await api.get<WhiteboardDoc>(url);
-        return { rev: doc.rev, elements: Array.isArray(doc.elements) ? doc.elements : [] };
+        const elements = Array.isArray(doc.elements) ? doc.elements : [];
+        disk.sawDisk(elements, doc.rev);
+        return { rev: doc.rev, elements };
       },
       applyRemote: (elements) => canvasRef.current?.applyRemoteElements(elements),
       onState: setSaveState,

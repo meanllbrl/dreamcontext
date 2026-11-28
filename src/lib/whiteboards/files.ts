@@ -26,8 +26,8 @@ export { FILE_ID_RE, isValidFileId } from './validate.js';
 
 export const FILES_DIR = 'files';
 
-/** The largest picture a board takes. */
-export const WHITEBOARD_MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** The largest picture a board takes: GitHub's own per-file limit, so a board that saves here can always be sent. */
+export const WHITEBOARD_MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 
 export const IMAGE_TYPES = {

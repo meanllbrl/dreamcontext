@@ -27,7 +27,7 @@ import { buildRouter } from '../../src/server/index.js';
 import { handleCors, isCrossSiteWrite, sendError } from '../../src/server/middleware.js';
 import { createWhiteboard, mutateWhiteboard, nextIndices, readWhiteboard } from '../../src/lib/whiteboards/store.js';
 import { makeWidgetElement, type WhiteboardElement } from '../../src/lib/whiteboards/widgets.js';
-import { WHITEBOARD_MAX_BODY_BYTES } from '../../src/lib/whiteboards/validate.js';
+import { WHITEBOARD_MAX_FILE_BYTES } from '../../src/lib/whiteboards/files.js';
 
 // ─── Harness ─────────────────────────────────────────────────────────────────
 
@@ -359,27 +359,66 @@ describe('whiteboards API: PUT body (A10, A12)', () => {
     expect(after.mtimeMs).toBe(before.mtimeMs);
   };
 
-  it('a body over 5MB is a 413', async () => {
-    const big = JSON.stringify({ elements: [{ ...rect('r9', 'a1'), pad: 'x'.repeat(WHITEBOARD_MAX_BODY_BYTES) }] });
-    const r = await call('PUT', `/api/whiteboards/${slug}`, { raw: big });
-    expect(r.status).toBe(413);
-    expect(r.body.error).toBe('too_large');
-    untouched();
+  // Owner, 2026-11-28: a board's size never stops it saving (the 5 MB cap is gone).
+  const bigNotes = (count: number, chars: number) =>
+    Array.from({ length: count }, (_, i) => makeWidgetElement('note', { markdown: `${i}`.padEnd(chars, 'x') }, { x: i * 400, y: 0 }, `a${i + 2}`));
+
+  it('a board body over 5MB saves and reads back whole', async () => {
+    const notes = bigNotes(7, 900_000);
+    const raw = JSON.stringify({ elements: [rect('r1', 'a0'), ...notes] });
+    expect(Buffer.byteLength(raw)).toBeGreaterThan(6 * 1024 * 1024);
+    const r = await call('PUT', `/api/whiteboards/${slug}`, { raw });
+    expect(r.status).toBe(200);
+    const got = await call('GET', `/api/whiteboards/${slug}`);
+    expect(got.body.elements).toHaveLength(8);
+    expect(got.body.rev).toBe(r.body.rev);
   });
 
-  it('a body over 5MB without a Content-Length (chunked) is a 413 too', async () => {
+  it('a body over 5MB without a Content-Length (chunked) saves too', async () => {
+    const raw = JSON.stringify({ elements: bigNotes(6, 1_000_000) });
     const r = await new Promise<number>((resolve, reject) => {
       const req = request({ host: '127.0.0.1', port, method: 'PUT', path: `/api/whiteboards/${slug}`, headers: { 'Content-Type': 'application/json' } }, (res) => {
         res.resume();
         resolve(res.statusCode ?? 0);
       });
       req.on('error', (err) => reject(err));
-      const chunk = Buffer.alloc(1024 * 1024, 'x');
-      req.write('{"elements":[{"pad":"');
-      for (let i = 0; i < 6; i++) req.write(chunk);
-      req.end('"}]}');
+      const buf = Buffer.from(raw);
+      for (let at = 0; at < buf.length; at += 1024 * 1024) req.write(buf.subarray(at, at + 1024 * 1024));
+      req.end();
     });
-    expect(r).toBe(413);
+    expect(r).toBe(200);
+    expect(readWhiteboard(root, slug).board.elements).toHaveLength(7);
+  });
+
+  it('a delta save (`base`) sends only what changed: the rest stays and nothing comes back', async () => {
+    await call('PUT', `/api/whiteboards/${slug}`, { body: { elements: [rect('r1', 'a0'), rect('r2', 'a1')] } });
+    const base = (await call('GET', `/api/whiteboards/${slug}/rev`)).body.rev;
+    const r = await call('PUT', `/api/whiteboards/${slug}`, { body: { elements: [rect('r2', 'a1', 2)], base } });
+    expect(r.status).toBe(200);
+    expect(r.body.elements).toBeUndefined();
+    const els = readWhiteboard(root, slug).board.elements;
+    expect(els.map((e) => [e.id, e.version])).toEqual([['r1', 1], ['r2', 2]]);
+  });
+
+  it('a delta save over a stale base, or one that loses to disk, gets the whole board back', async () => {
+    const base = (await call('GET', `/api/whiteboards/${slug}/rev`)).body.rev;
+    await cliAddNote(slug, 'from the CLI');
+    const stale = await call('PUT', `/api/whiteboards/${slug}`, { body: { elements: [rect('r3', 'a2')], base } });
+    expect(stale.status).toBe(200);
+    expect((stale.body.elements as WhiteboardElement[]).length).toBe(3);
+    // Fresh base, but the sent r1 is older than disk's (v1 on disk, v1 with a losing nonce sent).
+    const fresh = stale.body.rev;
+    const lost = await call('PUT', `/api/whiteboards/${slug}`, { body: { elements: [rect('r1', 'a0', 1, 99_999)], base: fresh } });
+    expect(lost.status).toBe(200);
+    expect(lost.body.elements).toBeDefined();
+    // An empty delta on a fresh base writes nothing and sends nothing back.
+    const none = await call('PUT', `/api/whiteboards/${slug}`, { body: { elements: [], base: lost.body.rev } });
+    expect(none.body).toEqual({ rev: lost.body.rev });
+  });
+
+  it('a base that is not a rev is a 400', async () => {
+    const r = await call('PUT', `/api/whiteboards/${slug}`, { body: { elements: [], base: '../x' } });
+    expect(r.status).toBe(400);
     untouched();
   });
 
@@ -599,9 +638,9 @@ describe('whiteboards API: pictures (W7)', () => {
     expect((await call('PUT', `/api/whiteboards/${slug}`, { body: { elements: [img] } })).status).toBe(200);
   });
 
-  it('a picture over 10MB is a 413 and nothing is stored', async () => {
+  it('a picture over 100MB (GitHub\'s file limit) is a 413 and nothing is stored', async () => {
     const slug = freshBoard();
-    const big = Buffer.concat([png, Buffer.alloc(10 * 1024 * 1024)]);
+    const big = Buffer.concat([png, Buffer.alloc(WHITEBOARD_MAX_FILE_BYTES)]);
     const r = await upload(slug, id, big);
     expect(r.status).toBe(413);
     expect(existsSync(join(root, 'whiteboards', slug, 'files'))).toBe(false);

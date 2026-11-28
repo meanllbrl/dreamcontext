@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { buildSpecDrawingBounded, kitDir, readQuickEditSkill, SpecBuildTimeout, SpecBuildTooLarge } from './spec-draw.js';
 import { elementBBox, liveElements, prepareImport, unionBBox, type BBox } from './ops.js';
 import { identityKey, quickJournalPath } from './store.js';
-import { validateElement, WHITEBOARD_MAX_BODY_BYTES } from './validate.js';
+import { validateElement } from './validate.js';
 import { WhiteboardValidationError } from './errors.js';
 import { CARD_COLORS, WIDGET_KINDS, widgetPayloadOf, type WhiteboardElement } from './widgets.js';
 import { parseClaudeJson } from '../automations/runner.js';
@@ -43,10 +43,6 @@ export const QUICK_BUILT_MAX = 300;
  *  count like `seg` or `rows` turns 2 KB of spec into megabytes of points). A full 300-shape
  *  drawing is a few hundred KB. */
 export const QUICK_ADD_BYTES = 1_000_000;
-/** A quick edit never grows a board past what the page can save back (its PUT cap, with room). */
-export const QUICK_SAVABLE_BYTES = Math.floor(WHITEBOARD_MAX_BODY_BYTES * 0.9);
-/** How much a change may grow a board already at {@link QUICK_SAVABLE_BYTES}: far under the cap's room. */
-export const QUICK_GROW_SLACK = 4096;
 export const QUICK_INPUT_CAP = 24_000;
 export const QUICK_NEAR_MAX = 80;
 /** A follow-up's earlier turns (board chat, C1): every `ask` and `reply` together, in characters. */
@@ -689,8 +685,6 @@ export interface QuickEditContext {
   widgets?: readonly PreparedWidget[];
   /** Every `pictures` entry, stored beside the board by `prepareQuickPictures` before the lock. */
   pictures?: readonly Placeable[];
-  /** The board size an edit may not grow past (default {@link QUICK_SAVABLE_BYTES}; tests lower it). */
-  savableBytes?: number;
   /** The live element ids the model was shown (the board as the job read it). Quick jobs run side
    *  by side: a drawing that lands on an element drawn SINCE that read (another job's add) is moved
    *  to the free side, so two parallel adds never stack. Absent: every element counts as seen. */
@@ -956,13 +950,6 @@ export function applyQuickEdit(board: { elements: WhiteboardElement[] }, answer:
     written.push(el);
   }
   for (const el of added) { elements.push(el); written.push(el); }
-  // The board must stay savable from the page: an edit that grows it past the save cap (the PUT
-  // cap less room) is refused and the draft dropped; a change that barely grows it (a recolor's
-  // version and nonce on a big board) still lands, inside the cap's room.
-  if (Buffer.byteLength(JSON.stringify({ elements })) > (ctx.savableBytes ?? QUICK_SAVABLE_BYTES)) {
-    const weight = (els: WhiteboardElement[]) => els.reduce((n, el) => n + Buffer.byteLength(JSON.stringify(el)), 0);
-    if (weight(written) - weight(Object.values(before)) > QUICK_GROW_SLACK) throw new QuickEditRefusal('too_big', 'the board would grow past what it can save');
-  }
   return { outOfScope: false, grew, added: added.map((e) => e.id), changed, skipped: [...skipped], before, written, dropped };
 }
 
