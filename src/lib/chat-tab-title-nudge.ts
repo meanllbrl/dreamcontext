@@ -124,6 +124,8 @@ export function chatTabTitleStopBlock(
 
 /** Bracket headers the app writes into a message: `[Picture 2: path]`, `[About …]`, `[Reply …]`. */
 const APP_HEADER_RE = /\[(?:Picture \d+|About|Reply)\b[^\]\n]*\]/g;
+/** A picked element's whole block (the owner's Inspect pick): never a tab's subject. */
+const ELEMENT_BLOCK_RE = /^\[Selected element [^\n]*\]\n(?:(?:page|selector|element|text|react|box|picture): [^\n]*(?:\n|$))+/gm;
 /** A clause ends at sentence punctuation, a colon or semicolon, a dash between spaces, or a line. */
 const CLAUSE_END_RE = /[.!?;:\n\u2026]|\s[-\u2013\u2014]\s/;
 const MAX_TITLE_WORDS = 6;
@@ -142,6 +144,7 @@ export function titleFromOwnerMessage(text: unknown): string | null {
     .replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content>/gi, ' ')
     .replace(/```[\s\S]*?(?:```|$)/g, ' ')
     .replace(/<\/?[A-Za-z][\w-]*(?:\s[^>]*)?>/g, ' ')
+    .replace(ELEMENT_BLOCK_RE, ' ')
     .replace(APP_HEADER_RE, ' ')
     .replace(/\bhttps?:\/\/\S+/gi, ' ')
     .replace(/(^|[\s(])(?:~|\.{1,2})?\/[^\s)]*/g, '$1 ')

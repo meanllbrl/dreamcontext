@@ -40,3 +40,10 @@ describe('inlineRuns — a picked element', () => {
     expect(inlineRuns('selector: a')).toBeNull();
   });
 });
+
+import { titleFromOwnerMessage } from '../../src/lib/chat-tab-title-nudge.js';
+describe('tab title', () => {
+  it('never starts from the pick block: his words name the tab', () => {
+    expect(titleFromOwnerMessage(`${block}\npicture: '/v/drop/element-button.png'\n\nbunun rengi ne olmalı`)).toBe('Bunun rengi ne olmalı');
+  });
+});
