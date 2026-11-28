@@ -34,7 +34,7 @@ import { makeRoom } from './room.js';
 import { bringLiveCard, floatLiveChildren } from './live.js';
 import { BACKGROUND_CUT_TEXT, REASK_TEXT, addToOutbox, firstPromptsLost, keepQuestionsAcrossRelaunch, keepWorkAcrossRelaunch } from './outbox.js';
 import { liveTranscriptPath } from '../transcript-locate.js';
-import { REVIEW_RERUN_TEXT, REVIEW_STALE_LINE, transcriptReviewNotRerun } from './review-gate.js';
+import { REVIEW_NUDGE_FAILED_LINE, REVIEW_RERUN_TEXT, REVIEW_STALE_LINE, transcriptReviewNotRerun } from './review-gate.js';
 import { settleAskShows } from './ask-show.js';
 import {
   STARTING_GRACE_MS, activityOf, adoptOwnerWaits, allowedPassedBy, chatTopic, clearOwnerAllowed, crewHandle, dropOwnerWait, getChat, onChatChange, ownerActedOnCard, onChatUserSent, onOwnerWaitChange, ownerWaitAnswered, ownerWaitOrigin, pendingRequest, pendingRequestIds, setOutwardSink, startAllowTurn, superDecidesPermission,
@@ -2333,7 +2333,7 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   if (item.kind === 'gone' && item.cut) head += ' background=cut';
   if (awaitedItem(s, item)) head += ` awaited=owner${ch?.origin ? ` origin=${ch.origin}` : ''}`;
   if (firstReadDoneItem(s, item)) head += ' first-read';
-  if (item.kind === 'done' && item.reviewStale) head += ' review=not-rerun';
+  if (item.kind === 'done' && item.reviewStale) head += item.reviewNudgeFailed ? ' review=not-rerun nudge=not-sent' : ' review=not-rerun';
   head += ` status=${status}`;
   const sent = itemSent(s, item);
   if (sent.length) head += ` sent="${sent.join(', ')}"`;
@@ -2389,6 +2389,7 @@ export function superBatchText(contextRoot: string, state: SuperState, items: re
     ...(items.some((it) => it.kind === 'done' && awaitedItem(state, it) && planQuestion(state, it.sessionId)) ? [PLAN_DONE_LINE] : []),
     ...(items.some((it) => firstReadDoneItem(state, it)) ? [FIRST_READ_DONE_LINE] : []),
     ...(items.some((it) => it.kind === 'done' && it.reviewStale) ? [REVIEW_STALE_LINE] : []),
+    ...(items.some((it) => it.kind === 'done' && it.reviewNudgeFailed) ? [REVIEW_NUDGE_FAILED_LINE] : []),
     ...(items.some((it) => it.kind === 'question' && !it.team && planQuestion(state, it.sessionId)) ? [PLAN_QUESTION_LINE] : []),
     ...(items.some((it) => it.team) ? [TEAM_LINE] : []),
     ...(items.some((it) => it.kind === 'owner') ? [OWNER_WAIT_LINE] : []),
@@ -4817,20 +4818,23 @@ export function resumeAwaited(ch: Pick<SuperChild, 'resuming'>, e: ChatEntry | n
 }
 
 /** The settle window ran out: still idle → `done` (or `stuck` for an error turn), exactly once:
- *  a row that already left working/asking adds nothing. */
-function settleDraft(s: SuperState, sid: string, now: number, gate?: ReviewGate): boolean {
+ *  a row that already left working/asking adds nothing. `changed` is true only when the draft
+ *  really differs afterwards (a scan that only keeps waiting writes nothing). */
+function settleDraft(s: SuperState, sid: string, now: number, gate?: ReviewGate): { added: boolean; changed: boolean } {
+  const none = { added: false, changed: false };
   const ch = s.children[sid];
-  if (!ch || ch.endedAt !== undefined) return false;
+  if (!ch || ch.endedAt !== undefined) return none;
+  let changed = ch.settling !== undefined;
   delete ch.settling;
   const e = getChat(sid);
-  if (ch.row !== undefined && ch.row !== 'working' && ch.row !== 'asking' && ch.row !== 'waiting' && !newerEnd(ch, e)) return false;
+  if (ch.row !== undefined && ch.row !== 'working' && ch.row !== 'asking' && ch.row !== 'waiting' && !newerEnd(ch, e)) return { added: false, changed };
   // Cut off by a relaunch and not yet resumed: idle is not finished (the reconcile decides it).
-  if (resumeAwaited(ch, e)) { setRow(ch, 'working', undefined, now); return false; }
+  if (resumeAwaited(ch, e)) { if (setRow(ch, 'working', undefined, now)) changed = true; return { added: false, changed }; }
   // Something only the owner can do is still open: it waits on him, it is not done.
-  if (hasOpenOwnerWait(s, sid)) { setRow(ch, 'waiting', undefined, now); return false; }
+  if (hasOpenOwnerWait(s, sid)) { if (setRow(ch, 'waiting', undefined, now)) changed = true; return { added: false, changed }; }
   // He pressed ▶ Run on its card and the run still goes (run-bildirim-hemen): no longer his,
   // not done either; its result reaches the child at the exit.
-  if (ownerRunGoing(s, sid)) { setRow(ch, 'working', undefined, now); return false; }
+  if (ownerRunGoing(s, sid)) { if (setRow(ch, 'working', undefined, now)) changed = true; return { added: false, changed }; }
   const stuck = errorTurn(e);
   // A reviewer FAILed, commits followed, no PASS on the final commit (review-gate.ts): asked
   // once to re-run it before done; still flagged after that, the done says so.
@@ -4839,22 +4843,28 @@ function settleDraft(s: SuperState, sid: string, now: number, gate?: ReviewGate)
     ch.reviewNudgedAt = now;
     setRow(ch, 'working', undefined, now);
     gate.nudge.push(sid);
-    return false;
+    return { added: false, changed: true };
   }
-  if (stale && ch.reviewNudgedAt !== undefined && !turnEndedSince(e, ch.reviewNudgedAt) && now - ch.reviewNudgedAt < REVIEW_NUDGE_WAIT_MS) {
-    setRow(ch, 'working', undefined, now);
-    return false;
+  // A nudge that never went out has nothing to wait for.
+  if (stale && ch.reviewNudgedAt !== undefined && !ch.reviewNudgeFailed && !turnEndedSince(e, ch.reviewNudgedAt) && now - ch.reviewNudgedAt < REVIEW_NUDGE_WAIT_MS) {
+    if (setRow(ch, 'working', undefined, now)) changed = true;
+    return { added: false, changed };
   }
   setRow(ch, stuck ? 'stuck' : 'done', stuck ? 'error' : undefined, now);
   const added = pushRowItem(s, sid, stuck ? 'stuck' : 'done', now);
   if (!stuck) {
-    if (added && stale) {
-      const item = s.queue[s.queue.length - 1];
-      if (item.sessionId === sid && item.kind === 'done') item.reviewStale = true;
+    if (stale) {
+      // The pending done a push did not add (one already waits) carries the flag too.
+      const item = s.queue.find((q) => q.sessionId === sid && q.kind === 'done' && q.state === 'pending');
+      if (item) {
+        item.reviewStale = true;
+        if (ch.reviewNudgeFailed) item.reviewNudgeFailed = true;
+      }
     }
     delete ch.reviewNudgedAt;
+    delete ch.reviewNudgeFailed;
   }
-  return added;
+  return { added, changed: true };
 }
 
 /** How long a nudged child may stay silent before its done goes to the Super flagged anyway. */
@@ -4875,13 +4885,23 @@ function reviewGateFor(key: string): ReviewGate {
   return { stale: (sid) => transcriptReviewNotRerun(liveTranscriptPath(root, sid)), nudge: [] };
 }
 
-/** Send each nudged child its one re-run turn: live when its process runs, else kept for its idle. */
+/** Send each nudged child its one re-run turn: live when its process runs, else kept for its idle.
+ *  A turn that could not be queued is said out loud and recorded on the child, so the done that
+ *  follows never claims it was asked (review 2026-11-28). */
 async function sendReviewNudges(key: string, sids: readonly string[]): Promise<void> {
+  const failed: string[] = [];
   for (const sid of new Set(sids)) {
     let live = false;
     try { live = crewHandle(sid)?.sendServerTurn(REVIEW_RERUN_TEXT) === true; } catch { live = false; }
-    if (!live) await addToOutbox(key, sid, REVIEW_RERUN_TEXT, Date.now(), { server: true }).catch(() => undefined);
+    if (live) continue;
+    try { await addToOutbox(key, sid, REVIEW_RERUN_TEXT, Date.now(), { server: true }); }
+    catch (err) {
+      console.error(`[super] review re-run nudge for ${sid} was not queued: ${err instanceof Error ? err.message : String(err)}`);
+      failed.push(sid);
+    }
   }
+  if (!failed.length) return;
+  await writeSuper(key, (d) => { for (const sid of failed) { const c = d.children[sid]; if (c && c.reviewNudgedAt !== undefined) c.reviewNudgeFailed = true; } }).catch(() => undefined);
 }
 
 async function settleChild(root: string, sid: string): Promise<void> {
@@ -4895,7 +4915,7 @@ async function settleChild(root: string, sid: string): Promise<void> {
   await writeSuper(root, (s) => {
     gate = reviewGateFor(root);
     if (!s.enabled || !s.children[sid] || !settledIdle(getChat(sid), Date.now())) return;
-    added = settleDraft(s, sid, Date.now(), gate);
+    added = settleDraft(s, sid, Date.now(), gate).added;
   });
   if (gate.nudge.length) await sendReviewNudges(root, gate.nudge);
   if (added) void pumpSuper(root);
@@ -4992,8 +5012,9 @@ export function reconcileDraft(s: SuperState, now: number, armed: (sid: string) 
         const ended = quietSince(e);
         const window = settleWindow(e);
         if (Number.isFinite(ended) && now - ended >= window) {
-          if (settleDraft(s, sid, now, gate)) added = true;
-          changed = true;
+          const r = settleDraft(s, sid, now, gate);
+          if (r.added) added = true;
+          if (r.changed) changed = true;
         } else {
           arm.push({ sid, ms: Number.isFinite(ended) ? window - (now - ended) : window });
           if (setRow(ch, 'working', undefined, now)) changed = true;

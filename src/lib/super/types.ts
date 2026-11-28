@@ -833,6 +833,8 @@ export interface SuperChild {
   /** When the server asked it once to re-run its reviewer on the final commit (review-gate.ts):
    *  a reviewer FAILed, commits followed, no PASS after the last one. Cleared by its next done. */
   reviewNudgedAt?: number;
+  /** The re-run turn could not be queued for it: its done says the nudge did not go out. */
+  reviewNudgeFailed?: true;
   /** The task this job belongs to (`super brief --task`, `delegate --task`): a slug under state/. */
   task?: string;
   /** Why the row is `stuck`: an error turn, a working turn silent past the stale bar, or a child
@@ -1027,6 +1029,8 @@ export interface SuperQueueItem {
   /** A child's done whose reviewer FAILed, was committed past, and never PASSed on the final
    *  commit, even after the one nudge (review-gate.ts): its line says `review=not-rerun`. */
   reviewStale?: true;
+  /** With `reviewStale`: the server's one re-run turn never reached the child's queue. */
+  reviewNudgeFailed?: true;
   /** The `[super events]` turn that carried it (or, on an `ask`, the turn it was asked in). */
   batch?: string;
   /** An `ask`'s answers, each one line of at most MAX_ASK_OPTION characters (never cut). Derived

@@ -13,9 +13,10 @@ vi.hoisted(() => {
   process.env.HOME = mkdtempSync(`${tmpdir()}/super-review-gate-home-`);
 });
 
-import { appendFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { DONE_SETTLE_MS, STALE_SWEEP_MS, emptySuperState } from '../../src/lib/super/types.js';
@@ -97,12 +98,12 @@ function transcriptPath(sid: string): string {
   return join(d, `${sid}.jsonl`);
 }
 
-async function boot(sid: string, transcript: string) {
+async function boot(sid: string, transcript: string, opts: { queue?: unknown[]; superIdle?: boolean } = {}) {
   writeFileSync(transcriptPath(sid), transcript);
   root = join(dir, 'acme', '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
   writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({
-    ...emptySuperState(), session: SUPER, enabled: true,
+    ...emptySuperState(), session: SUPER, enabled: true, queue: opts.queue ?? [],
     children: { [sid]: { sessionId: sid, brief: 'fix and review', adopted: true, startedAt: 1, row: 'working' } },
   }));
   const sup = registerChat({ sessionId: SUPER, conversationId: null, vault: 'acme', mode: 'super' });
@@ -112,7 +113,7 @@ async function boot(sid: string, transcript: string) {
   h.userSent('go');
   await startSuperInbox([root]);
   const delivered: Array<{ text: string; event: SuperEventFrame }> = [];
-  const inbox: SuperInbox = { id: `inbox-${Math.random()}`, sessionId: SUPER, attached: () => true, idle: () => true, deliver: async (text, event) => { delivered.push({ text, event }); return true; } };
+  const inbox: SuperInbox = { id: `inbox-${Math.random()}`, sessionId: SUPER, attached: () => true, idle: () => opts.superIdle !== false, deliver: async (text, event) => { delivered.push({ text, event }); return true; } };
   attachSuperInbox(inbox);
   await drain();
   return { h, delivered };
@@ -196,5 +197,55 @@ describe('a child whose reviewer was not re-run on its final commit', { timeout:
     await advance(DONE_SETTLE_MS + 5_000);
     expect(await doneItems('kid4')).toHaveLength(1);
     expect((await readOutbox(root)).filter((o) => o.child === 'kid4')).toHaveLength(0);
+  });
+});
+
+describe('the review gate edge cases', { timeout: 30_000 }, () => {
+  it('a nudge that could not be queued: the flagged done says so, never "asked"', async () => {
+    // The outbox file's place is a non-empty directory: the write cannot land.
+    const key = createHash('sha1').update(join(dir, 'acme', '_dream_context')).digest('hex').slice(0, 16);
+    const blocked = join(homedir(), '.dreamcontext', 'super-outbox', `${key}.json`);
+    mkdirSync(join(blocked, 'x'), { recursive: true });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { h, delivered } = await boot('kid5', STALE);
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 5_000);
+    expect(err.mock.calls.flat().join(' ')).toContain('kid5');
+    err.mockRestore();
+    // Nothing to wait for: the done is flagged without the 5-minute wait.
+    await advance(STALE_SWEEP_MS * 2, 30_000);
+    const done = await doneItems('kid5');
+    expect(done).toHaveLength(1);
+    expect(done[0].reviewStale).toBe(true);
+    expect(done[0].reviewNudgeFailed).toBe(true);
+    const text = delivered.map((d) => d.text).join('\n');
+    expect(text).toMatch(/child=kid5 event=done[^\n]* review=not-rerun nudge=not-sent/);
+    expect(text).toContain('NOT asked');
+    rmSync(blocked, { recursive: true, force: true });
+  });
+
+  it('a done already pending when the review check fails still gets the flag', async () => {
+    const pending = { id: 'q-pre', sessionId: 'kid6', kind: 'done', state: 'pending', createdAt: 1 };
+    const { h } = await boot('kid6', STALE, { queue: [pending], superIdle: false });
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 5_000);
+    await advance(REVIEW_NUDGE_WAIT_MS + STALE_SWEEP_MS * 2, 30_000);
+    const done = await doneItems('kid6');
+    expect(done).toHaveLength(1);
+    expect(done[0].id).toBe('q-pre');
+    expect(done[0].reviewStale).toBe(true);
+  });
+
+  it('while it waits for the nudge, the scan writes nothing', async () => {
+    const { h } = await boot('kid7', STALE);
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 5_000);
+    expect((await readSuperState(root)).children.kid7.reviewNudgedAt).toBeTypeOf('number');
+    // One scan settles the flags the nudge left; after that, waiting writes nothing.
+    await advance(STALE_SWEEP_MS, 15_000);
+    const file = join(root, SUPER_STATE_REL);
+    const before = statSync(file).mtimeMs;
+    await advance(STALE_SWEEP_MS * 2, 15_000);
+    expect(statSync(file).mtimeMs).toBe(before);
   });
 });

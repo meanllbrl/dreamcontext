@@ -346,6 +346,7 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     if (resuming !== undefined && resuming >= 0 && endedAt === undefined) child.resuming = resuming;
     const nudged = finite(c.reviewNudgedAt);
     if (nudged !== undefined && nudged >= 0) child.reviewNudgedAt = nudged;
+    if (nudged !== undefined && c.reviewNudgeFailed === true) child.reviewNudgeFailed = true;
     if (typeof c.task === 'string' && TASK_SLUG_RE.test(c.task)) child.task = c.task;
     if (child.row === 'stuck' && oneOf(STUCK_REASONS, c.stuckReason)) child.stuckReason = c.stuckReason;
     if (child.row === 'stuck' && typeof c.startError === 'string') child.startError = c.startError.slice(0, MAX_START_ERROR);
@@ -571,6 +572,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(team && q.partial === true ? { partial: true as const } : {}),
       ...(team && q.kind === 'done' && q.partial !== true && isRunKey(q.rateRun) && q.rateRun.length <= 200 ? { rateRun: q.rateRun } : {}),
       ...(q.kind === 'done' && !team && q.reviewStale === true ? { reviewStale: true as const } : {}),
+      ...(q.kind === 'done' && !team && q.reviewStale === true && q.reviewNudgeFailed === true ? { reviewNudgeFailed: true as const } : {}),
       ...(q.kind === 'question' && !team && q.direct === true ? { direct: true as const } : {}),
       ...(q.kind === 'question' && !team && q.superAsked === true ? { superAsked: true as const } : {}),
       ...((isAsk || isMirror) && q.ownerTalk === true ? { ownerTalk: true as const } : {}),
