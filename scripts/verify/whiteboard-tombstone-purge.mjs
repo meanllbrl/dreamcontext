@@ -98,6 +98,7 @@ try {
 
   await A.bringToFront();
   await A.reload({ waitUntil: 'load' });
+  await A.locator('[aria-label*="hiteboard"], [title*="hiteboard"], .sidebar-item:has-text("Whiteboard")').first().click();
   await A.locator('.excalidraw canvas.static').first().waitFor({ state: 'visible', timeout: 60_000 });
   await sleep(6000);
   await A.screenshot({ path: join(shots, 'desktop-1440.png') });
