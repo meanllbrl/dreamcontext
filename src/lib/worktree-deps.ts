@@ -34,6 +34,8 @@ import { superWorktreeRoot } from './super/store.js';
 export const LOCKFILE = 'package-lock.json';
 /** How long one APFS clone may take before it is given up and its half removed. */
 export const NODE_MODULES_CLONE_MS = 25_000;
+/** At most this many copies per package folder: a source that changed mid-copy is retried from the next. */
+export const CLONE_ATTEMPTS = 3;
 /** How long one `npm ci` may take. */
 export const NPM_CI_MS = 10 * 60_000;
 
@@ -131,19 +133,24 @@ async function checkoutsOf(source: string, self: string): Promise<string[]> {
 /**
  * A copy of an install that fits `lockText`, made at `dest` (which must not exist): the main
  * checkout's when it fits, else the first other worktree's that does. A source whose hidden
- * lockfile changed while it was copied (an npm run there) is thrown away and the next is tried.
- * The source is only ever read. Null when none fits or every clone failed.
+ * lockfile changed while it was copied (an npm run there) is thrown away and the next is tried;
+ * a clone that failed or ran past its time ends the search (the next install is as big, so it
+ * would run as long), and at most CLONE_ATTEMPTS copies are made. The source is only ever read.
+ * Null when none fits or no copy came out whole.
  */
 async function cloneFitting(source: string, self: string, dir: string, lockText: string, dest: string, timeoutMs: number): Promise<string | null> {
   const seen = new Map<string, boolean>();
+  let attempts = 0;
   for (const checkout of await checkoutsOf(source, self)) {
     const fit = await fittingIn(checkout, dir, lockText, seen);
     if (!fit) continue;
     await fsp.rm(dest, { recursive: true, force: true });
+    attempts++;
     const ok = await clone(fit.src, dest, timeoutMs);
     const after = await fsp.lstat(join(fit.src, '.package-lock.json')).catch(() => null);
     if (ok && after?.mtimeMs === fit.mtimeMs) return checkout;
     await fsp.rm(dest, { recursive: true, force: true }).catch(() => undefined);
+    if (!ok || attempts >= CLONE_ATTEMPTS) return null;
   }
   return null;
 }
