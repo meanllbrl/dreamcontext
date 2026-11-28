@@ -165,12 +165,14 @@ async function desk(browser, base) {
   const g4 = await geo(page);
   ok('(4) after a reload the list is still photos only', g4.compact && g4.width === 72, JSON.stringify(g4));
 
-  // (5) The magnifier opens the list at its last width, search focused.
+  // (5) The magnifier opens the list, search focused. After a relaunch with photos only kept, the
+  // last open width is not known, so it opens at the default (264).
+
   await page.locator('[data-testid="tw-find-open"]:visible').click();
   await page.waitForTimeout(700);
   const g5 = await geo(page);
   const focused = await page.evaluate(() => document.activeElement?.classList.contains('tw-find') ?? false);
-  ok('(5) the magnifier opens the list at its last width', !g5.compact && Math.abs(g5.width - 236) <= 2, JSON.stringify(g5));
+  ok('(5) the magnifier opens the list (264 after a relaunch)', !g5.compact && g5.width === 264, JSON.stringify(g5));
   ok('(5) …with the search focused', focused);
 
   // (6) Arrow keys on the edge.
@@ -178,8 +180,8 @@ async function desk(browser, base) {
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(300);
   const g6 = await geo(page);
-  ok('(6) ArrowRight widens by one step', Math.abs(g6.width - 252) <= 2, JSON.stringify(g6));
-  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+  ok('(6) ArrowRight widens by one step (16 px)', g6.width === 280, JSON.stringify(g6));
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
   await page.waitForTimeout(300);
   ok('(6) stepping under the minimum folds', (await geo(page)).compact);
   await page.keyboard.press('ArrowRight');
