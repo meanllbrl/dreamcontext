@@ -22,6 +22,8 @@ import { firstLine, mdHeadings } from './profileModel';
 /** The server's own limit on a member's one line (SUMMARY_MAX_CHARS in src/lib/agents/member-oneline.ts). */
 const SUMMARY_MAX = 200;
 import { useEdit } from './windowEdit';
+import { useMemberPhoto } from './MemberPhoto';
+import { AgentAvatar } from '../../agents/AgentAvatar';
 import { FilesSection, LearningSection, ModelView, modelForm, toDraft } from './MemberProfile';
 
 /** A Profile sub-page: one row of the list opened in the panel. */
@@ -101,6 +103,8 @@ export function ProfileBody({ agent, place, pending, messages, onSelect, onDelet
         <MemberModelChip agent={agent} name={name} readOnly={readOnly} onToast={onToast} />
         <p className="mpg-hint">{t('memberProfile.modelHint').replace('{name}', name)}</p>
       </section>
+
+      <PhotoSection agent={agent} name={name} readOnly={readOnly} />
 
       <AboutSection agent={agent} name={name} readOnly={readOnly} onToast={onToast} />
 
@@ -185,6 +189,30 @@ function MemberModelChip({ agent, name, readOnly, onToast }: { agent: AgentSumma
       testId="mp-model-chip" className="mpg-chip"
       onPick={(nextTool, model) => write(nextTool === tool ? { model } : { tool: nextTool, model })}
       onEffort={(effort) => write({ effort })} />
+  );
+}
+
+/** "Photo": the face and the two doors, change and remove (the head's camera button opens the same ones). */
+function PhotoSection({ agent, name, readOnly }: { agent: AgentSummary; name: string; readOnly: boolean }) {
+  const { t } = useI18n();
+  const photo = useMemberPhoto(agent);
+  return (
+    <section className="mpg-sec" data-section="photo">
+      <h3 className="mpg-h">{t('agents.identity.photo')}</h3>
+      <div className="mpg-grp">
+        <button type="button" className="mpg-li" disabled={readOnly || photo.busy} onClick={photo.pick} data-testid="mp-photo-change">
+          <AgentAvatar of="agent" slug={agent.slug} title={name} hasPhoto={agent.hasPhoto} size={28} face={agent.face} />
+          <span className="mpg-k">{t('agents.profile.changePhoto')}</span>
+        </button>
+        {agent.hasPhoto && (
+          <button type="button" className="mpg-li mpg-li--danger" disabled={readOnly || photo.busy} onClick={photo.remove} data-testid="mp-photo-remove">
+            <span className="mpg-k">{t('memberProfile.photoRemove')}</span>
+          </button>
+        )}
+      </div>
+      {photo.error && <p className="tw-error" role="alert">{photo.error}</p>}
+      {photo.input}
+    </section>
   );
 }
 

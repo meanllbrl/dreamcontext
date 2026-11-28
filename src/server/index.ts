@@ -211,6 +211,7 @@ import {
   handleAgentsSummary,
   handleAgentsPhotoGet, handleAgentsStage, handleAgentsHistory,
   handleAgentsPhotoUpload,
+  handleAgentsPhotoRemove,
 } from './routes/agents.js';
 import { handleAgentPermissions, handleAgentPermissionRemove } from './routes/grants.js';
 import {
@@ -1132,6 +1133,7 @@ export function buildRouter(): Router {
   router.get('/api/agents/:slug/amendments', handleAgentsAmendments);
   router.post('/api/agents/:slug/amendments/:id/revert', handleAgentsAmendmentRevert);
   router.post('/api/agents/:slug/photo', handleAgentsPhotoUpload);
+  router.post('/api/agents/:slug/photo/remove', handleAgentsPhotoRemove);
   router.get('/api/automations', handleAutomationsList);
   // Create is a POST on the COLLECTION, so it shares no shape with any `/:slug`
   // route and needs no ordering care. Unlike `run`/`approve` a prompt DOES

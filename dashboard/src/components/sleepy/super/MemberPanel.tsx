@@ -4,7 +4,7 @@ import { findAgent, useAgents } from '../../../hooks/useAgents';
 import { useStatusModel, useTaskList } from '../../../hooks/useTasks';
 import { jobChip, reviewRounds } from '../../../lib/taskAgentJob';
 import type { AgentJobDelivery } from '../../../hooks/useTasks';
-import { AgentAvatar } from '../../agents/AgentAvatar';
+import { MemberPhotoAvatar } from '../../aiteam/member/MemberPhoto';
 import { TeamIcon } from '../../aiteam/TeamIcons';
 import { JobChipView } from '../../tasks/JobChipView';
 import { useMemberRoutineCount, useMemberRoutines } from './MemberCardBody';
@@ -73,7 +73,7 @@ export function MemberPanelHead({ info }: { info: MemberStageInfo; spawn?: { mod
   return (
     <div className="member-panel-headwrap" data-testid="member-panel-head" data-slug={info.slug}>
       <div className="member-panel-head">
-        <AgentAvatar of="agent" slug={info.slug} title={name} hasPhoto={!!agent?.hasPhoto} size={48} face={agent?.face} />
+        <MemberPhotoAvatar agent={agent ?? undefined} name={name} size={48} disabled={agent?.readOnly === true} />
         <div className="member-panel-who">
           <span className="member-panel-name" data-testid="member-panel-name" title={agent?.title || name}>{name}</span>
           {role && <span className="member-panel-role" data-testid="member-panel-role" title={role}>{role}</span>}

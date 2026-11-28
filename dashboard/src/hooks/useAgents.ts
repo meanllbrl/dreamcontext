@@ -310,6 +310,17 @@ export function useUploadAgentIdentityPhoto() {
   });
 }
 
+/** Take an agent's photo away: the face falls back to its figure. */
+export function useRemoveAgentIdentityPhoto() {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: (slug: string) =>
+      api.post<{ agent: AgentSummary }>(`/agents/${encodeURIComponent(slug)}/photo/remove`, {}).then((r) => r.agent),
+    onSuccess: (_agent, slug) => { bumpPhotoEpoch(); invalidateAgent(queryClient, slug); },
+  });
+}
+
 /**
  * Approve the agent's CALL target as it stands right now, on this machine. Fired only after the
  * owner has seen the review (`AgentDetail.review`) in place; never from a browser dialog. Returns
