@@ -22,6 +22,8 @@ const SLEEP_GAP_TICKS = 4;
 export interface AwakeTimeoutOptions {
   tickMs?: number;
   now?: () => number;
+  /** Told each wall-clock gap the timer did not count (a sleep), in ms. */
+  onSleep?: (sleptMs: number) => void;
 }
 
 /** Call `fn` once `ms` of awake time has passed; returns a cancel function. */
@@ -42,7 +44,12 @@ export function setAwakeTimeout(fn: () => void, ms: number, opts: AwakeTimeoutOp
     const t = now();
     const gap = t - last;
     last = t;
-    if (gap > 0) awake += gap > tickMs * SLEEP_GAP_TICKS ? tickMs : gap;
+    if (gap > tickMs * SLEEP_GAP_TICKS) {
+      awake += tickMs;
+      opts.onSleep?.(gap - tickMs);
+    } else if (gap > 0) {
+      awake += gap;
+    }
     if (awake >= ms) {
       done = true;
       fn();

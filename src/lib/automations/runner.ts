@@ -1560,17 +1560,20 @@ function attachOutputCollectors(child: ChildProcess) {
  * shutdown, foreground Ctrl-C, operator `kill`) is an immediate group SIGKILL,
  * implemented at its own call site, not here.
  */
-function waitForExit(
+export function waitForExit(
   child: ChildProcess,
   timeoutMs: number,
   killFn: KillImpl,
   log: (line: string) => void,
-): Promise<{ timedOut: boolean; code: number | null }> {
+  clock: { tickMs?: number } = {},
+): Promise<{ timedOut: boolean; code: number | null; sleptMs: number }> {
   return new Promise((resolveWait) => {
     let settled = false;
     let timedOut = false;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
     const pid = child.pid as number;
+    // The sleep the timer did not count: the run's duration and its retry budget leave it out too.
+    let sleptMs = 0;
 
     // Awake time only: a Mac asleep mid-run must not spend the run's budget
     // (2026-11-28: killed 11 s after waking from a 170-minute hibernate).
@@ -1589,14 +1592,20 @@ function waitForExit(
           /* ESRCH — already gone */
         }
       }, KILL_GRACE_MS);
-    }, timeoutMs);
+    }, timeoutMs, {
+      ...(clock.tickMs ? { tickMs: clock.tickMs } : {}),
+      onSleep: (ms) => {
+        sleptMs += ms;
+        log(`the machine was asleep for ${Math.round(ms / 1000)} s during this run; the timeout does not count it`);
+      },
+    });
 
     const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
       cancelTimeout();
       if (killTimer) clearTimeout(killTimer);
-      resolveWait({ timedOut, code });
+      resolveWait({ timedOut, code, sleptMs });
     };
 
     child.on('close', (code) => finish(code));
@@ -1809,6 +1818,8 @@ export interface ClaudeExecution {
   stderrTail: string;
   startedAt: Date;
   finishedAt: Date;
+  /** Time the machine slept while the child ran: not counted against its timeout. */
+  sleptMs?: number;
   /** Parsed only when the child both spawned and exited on its own — a
    *  force-killed child has no coherent document to parse. */
   result: ClaudeResult | null;
@@ -1897,7 +1908,7 @@ export async function executeClaudeDetached(args: string[], opts: ClaudeExecOpti
     child.stdin.on('error', () => { /* the exit code says what happened */ });
     child.stdin.end(opts.stdin);
   }
-  const { timedOut, code } = await waitForExit(child, opts.timeoutMs, killFn, logFn);
+  const { timedOut, code, sleptMs } = await waitForExit(child, opts.timeoutMs, killFn, logFn);
   const finishedAt = nowFn();
   const stdout = collectors.getStdout();
 
@@ -1909,6 +1920,7 @@ export async function executeClaudeDetached(args: string[], opts: ClaudeExecOpti
     stderrTail: collectors.getStderrTail(),
     startedAt,
     finishedAt,
+    sleptMs,
     result: timedOut ? null : parseClaudeJson(stdout),
   };
 }
@@ -3243,6 +3255,9 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
 
     let execution = await runOn(account, claudeArgs, timeoutMs);
     const startedAt = execution.startedAt;
+    // The machine's sleep across every attempt: the shared budget and the duration count only
+    // the time the run could work (waitForExit).
+    let sleptMs = execution.sleptMs ?? 0;
 
     // The same move for a Codex run: its refusal goes in Codex's own store, a pinned run ends on
     // its account. Every Codex account shares `~/.codex`, so a thread resumes on any of them.
@@ -3258,13 +3273,14 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       if (manifest.account) break;
       const nextPick = pickToolRunAccount(runTool!, { unattended: opts.unattended, exclude: codexTried, home: accountsHome, now: nowFn().getTime() });
       if (!('account' in nextPick)) break;
-      const budgetMs = timeoutMs - (nowFn().getTime() - startedAt.getTime());
+      const budgetMs = timeoutMs - (nowFn().getTime() - startedAt.getTime() - sleptMs);
       if (budgetMs < MIN_SWITCH_BUDGET_MS) break;
       postSystemEntry(contextRoot, slug, fireAt.toISOString(), 'started', `The ${limitWindowLabel(limit)} usage limit stopped it on one ${toolName} account. Continuing on the next.`, logFn);
       codexAccount = nextPick.account;
       // An Antigravity conversation lives in its account's profile: the next account starts fresh.
       const thread = runTool === 'codex' && (execution.result.numTurns ?? 0) > 1 ? execution.result.sessionId : null;
       execution = await runOn(account, thread ? codexArgs(codexAccount, thread, CONTINUE_AFTER_SWITCH_PROMPT) : codexArgs(codexAccount, null, sanitizeAutomationPrompt(prompt)), budgetMs);
+      sleptMs += execution.sleptMs ?? 0;
     }
 
     // THE ACCOUNT SWITCH. A run the API refused on its limit is moved to the next account with
@@ -3291,7 +3307,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       if (next.id === null || tried.includes(next.id)) break;
       // Every attempt shares the ONE timeout the manifest approved: the run lock goes stale on
       // that budget, so a retry allowed its own full timeout could overlap the next fire.
-      const budgetMs = timeoutMs - (nowFn().getTime() - startedAt.getTime());
+      const budgetMs = timeoutMs - (nowFn().getTime() - startedAt.getTime() - sleptMs);
       if (budgetMs < MIN_SWITCH_BUDGET_MS) break;
       // Every spawn re-checks its writable folder: a symlink synced in mid-run ends the run
       // here rather than riding the continue's Write rule somewhere else.
@@ -3319,6 +3335,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         ? buildContinueArgs(manifest, sessionId, permissionArgs, opts.override)
         : claudeArgs;
       execution = await runOn(next, args, budgetMs);
+      sleptMs += execution.sleptMs ?? 0;
     }
     const { finishedAt } = execution;
 
@@ -3343,7 +3360,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       });
     }
 
-    const measuredMs = finishedAt.getTime() - startedAt.getTime();
+    const measuredMs = Math.max(0, finishedAt.getTime() - startedAt.getTime() - sleptMs);
 
     let status: RunStatus;
     let error: string | null = null;
