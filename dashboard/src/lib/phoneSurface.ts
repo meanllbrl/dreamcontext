@@ -293,6 +293,7 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/automations/dispatcher/install',
   'POST /api/automations/dispatcher/uninstall',
   'POST /api/learned/:id/keep',
+  'POST /api/learned/:id/edit',
   'POST /api/learned/:id/drop',
   'GET /api/app/machine',
   'GET /api/sleep-eval/labels',

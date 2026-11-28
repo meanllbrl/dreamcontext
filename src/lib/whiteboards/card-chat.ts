@@ -235,14 +235,15 @@ export function agentChatBriefing(m: AutomationManifest, scope: BoardScope | nul
     ...(soul ? ['', soul] : []),
     '',
     levelBrief(m.autonomy ?? DEFAULT_AGENT_AUTONOMY),
+    // How he rates it in words here (plan serbest-puan): fixed, so it sits before the parts that vary.
+    '',
+    ownerRatingLine(m.agent || m.slug),
     // His corrections of how this member works (D4): rules in force, never among the notes.
     ...(rules ? ['', rules] : []),
     ...(pattern ? ['', pattern] : []),
     ...(owned ? ['', owned] : []),
     ...(learning ? ['', learning] : []),
     ...(recent ? ['', recent] : []),
-    '',
-    ownerRatingLine(m.agent || m.slug),
   ].join('\n');
 }
 

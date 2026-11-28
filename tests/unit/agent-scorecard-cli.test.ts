@@ -21,6 +21,7 @@ import { newThreadEntryId, threadSlugDir } from '../../src/lib/automations/threa
 import { THREAD_ENTRY_MARKER, type ThreadEntry } from '../../src/lib/automations/types.js';
 import { readScorecard } from '../../src/lib/agents/scorecard.js';
 import { recordAgentSession } from '../../src/lib/local-store.js';
+import { appendOwnerTurn, newOwnerTurnId } from '../../src/lib/owner-words.js';
 import { createProgram } from '../../src/cli/program.js';
 
 let projectRoot: string;
@@ -110,6 +111,8 @@ describe('agents rate', () => {
       JSON.stringify({ type: 'assistant', uuid: 'a1', timestamp: '2026-11-20T09:03:00.000Z', sessionId: SID, message: { role: 'assistant', content: [{ type: 'text', text: 'Both campaigns stop now. The deck is ready.' }] } }),
       JSON.stringify({ type: 'user', uuid: 'u2', timestamp: '2026-11-20T09:05:00.000Z', sessionId: SID, message: { role: 'user', content: 'Bu sunuma 4 yıldız, CTA iyiydi' } }),
     ].join('\n') + '\n');
+    // His words as the server records them, in this conversation.
+    appendOwnerTurn({ at: new Date().toISOString(), turn: newOwnerTurnId(), vault: projectRoot, surface: 'agent', via: 'composer', keys: [SID], session: SID, own: 'Bu sunuma 4 yıldız, CTA iyiydi' }, { home });
     // The member's own chat: an agent session, so it needs his words in THIS conversation.
     process.env.CLAUDE_CODE_SESSION_ID = SID;
     process.env.DREAMCONTEXT_TAB_SESSION = SID;
