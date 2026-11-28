@@ -3594,8 +3594,8 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
             logFn(`automation "${slug}": output write failed: ${(err as Error).message}`);
           }
         }
-        // Claude's own wall time includes a sleep of the Mac, which is not the run's work.
-        if (typeof claudeResult.durationMs === 'number') durationMs = Math.max(0, claudeResult.durationMs - sleptMs);
+        // Claude's own wall time (the last attempt's) includes that attempt's sleep, not the run's work.
+        if (typeof claudeResult.durationMs === 'number') durationMs = Math.max(0, claudeResult.durationMs - (execution.sleptMs ?? 0));
       }
     }
 
