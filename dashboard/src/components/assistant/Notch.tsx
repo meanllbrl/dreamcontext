@@ -12,8 +12,7 @@ import { executeAssistantCommand, onAssistantNotify } from './commandExecutor';
 import { APP_REQUEST_VERBS, CLICK_ONLY_VERBS, ProposalList, decide, type DecideOutcome, type Proposal } from './ProposalList';
 import { GlanceList, HandoffList, answerPermission, dismissHandoff, type AnswerFailure } from './GlanceList';
 import { ConversationMenu } from './ConversationMenu';
-import { NotchFace, NotchPeek, peekItem, type PeekItem } from './NotchPeek';
-import { NO_HOUSING_GAP, askerWho, logosOf, peekFrameSize, peekShape, peekTone, type PeekShape } from './notchBand';
+import { NotchPeek, peekItem, type PeekItem } from './NotchPeek';
 import { AgentAvatar, InboxList } from './InboxList';
 import { ListeningOverlay } from './ListeningOverlay';
 import { NOTCH_GROW_EASE, drawsOpen, islandClip, planMotion, type IslandRect, type MotionPhase, type MotionRequest } from './notchMotion';
@@ -21,7 +20,7 @@ import {
   EMPTY_INBOX, EMPTY_ROLLUP, assistantActivityLine, enqueuePeeks, handoffPhase, notchMood, pillBubbles, pillHeadline, pillLabel,
   PEEK_TTL_MS, noticeKey, offScreenAsks, peekTtlMs, permissionWord, readGlance, readHandoffs, readInbox, readRollup, recentFinishedVault,
   type ActivityItem, type GlanceChat, type Handoff, type Inbox, type Rollup,
-  createRawGate, startsFresh, QUIET_EAR_W, COMPACT_EAR_W, beadCount, foldedLook, peekIsLoud, quietEarWidth, quietSignal,
+  createRawGate, startsFresh, QUIET_EAR_W, beadCount, quietEarWidth, quietSignal,
 } from './notchModel';
 import { createSessionStarter } from './sessionStarter';
 import { readingTimeMs } from '../../lib/notchCue';
@@ -100,6 +99,8 @@ const FOLD_AFTER_SEND_MS = 450;
 const HOLD_TAKE_MS = 350;
 /** How long the island stays green after the last turn across every project ends. */
 const DONE_GLOW_MS = 4000;
+/** The peek: as wide as a short sentence plus two buttons, never the whole open panel. */
+const PEEK_W = 460;
 /** Hover must rest this long before the peek drops (a cursor crossing the menu bar is not a hover). */
 const HOVER_IN_MS = 220;
 /** Leaving a hover peek: this long to come back before it folds. */
@@ -180,16 +181,10 @@ function pillHeight(geo: Geometry | null): number {
   return geo && geo.notch_width > 0 ? geo.notch_height : PILL_H;
 }
 
-/** The folded compact's face: the asker of the ask it stands for (`askFocus`), ringed pink. */
-function CompactFace({ chat }: { chat: GlanceChat }) {
-  return <NotchFace face={askerWho(chat.vault, chat.asker).face} ring />;
-}
-
 /** The notch seat's frame for a state. The pill spans the camera housing plus two "ears". */
 function notchFrame(expanded: boolean, geo: Geometry | null): { width: number; height: number; x?: number; y?: number } {
   const hasNotch = !!geo && geo.notch_width > 0;
-  // Without a housing the compact keeps its own shape (the 24 px gap + its two ears).
-  const earsW = hasNotch ? geo!.notch_width + 2 * restEarW : restEarW === COMPACT_EAR_W ? NO_HOUSING_GAP + 2 * COMPACT_EAR_W : NO_NOTCH_W;
+  const earsW = hasNotch ? geo!.notch_width + 2 * restEarW : NO_NOTCH_W;
   const width = expanded ? Math.max(PANEL_W, earsW) : earsW;
   const height = expanded ? PANEL_H : pillHeight(geo);
   return geo ? { width, height, x: geo.x + (geo.width - width) / 2, y: geo.y } : { width, height };
@@ -290,33 +285,17 @@ async function seat(expanded: boolean, geo: Geometry | null, ms: number = frameM
   } catch { /* ACL / no runtime — the browser preview just renders */ }
 }
 
-/** The peek's shape, read off its own node: the band carries `dc-band`, the hover list does not. */
-function peekShapeOf(el: HTMLElement): PeekShape {
-  return el.classList.contains('dc-card') ? 'card' : el.classList.contains('dc-band') ? 'band' : 'list';
-}
-
 /**
- * The notch window's size for the peek on screen. The fractional box, rounded UP by
- * `peekFrameSize`: `offsetWidth` rounds 449.25 down to 449 and the band's last quarter pixel
- * fell outside the window. The peek's entrance moves it by translateY only, never its size.
+ * The PEEK seat: the pill grown down by `h` px, centred under the housing. Never focused — a
+ * peek is something to glance at, and the owner may be typing in another app.
  */
-function peekSize(el: HTMLElement, geo: Geometry | null): { width: number; height: number } {
-  const pill = notchFrame(false, geo);
-  const r = el.getBoundingClientRect();
-  return peekFrameSize(peekShapeOf(el), { width: r.width, height: r.height }, pill);
-}
-
-/**
- * The PEEK seat, centred under the housing (`peekFrameSize`): a band is its own box around the
- * camera, the hover list the pill grown down by the list. Never focused — a peek is something
- * to glance at, and the owner may be typing in another app.
- */
-async function seatPeek(geo: Geometry | null, size: { width: number; height: number }, ms: number = frameMotionMs()): Promise<void> {
+async function seatPeek(geo: Geometry | null, h: number, ms: number = frameMotionMs()): Promise<void> {
   if (!isDesktop() || switchedOff) return;
-  const { width, height } = size;
+  const pill = notchFrame(false, geo);
+  const width = Math.max(PEEK_W, pill.width);
   const f: SeatFrame = geo
-    ? { width, height, x: geo.x + (geo.width - width) / 2, y: geo.y }
-    : { width, height };
+    ? { width, height: pill.height + h, x: geo.x + (geo.width - width) / 2, y: geo.y }
+    : { width, height: pill.height + h };
   const gen = claimSeat(f);
   if (!wantSeat(gen, f)) return;
   try {
@@ -959,7 +938,7 @@ export function Notch() {
   const lastCue = useRef<{ peek: PeekReason | null; item: PeekItem | null; at: number }>({ peek: null, item: null, at: 0 });
   useEffect(() => {
     const cue = lastCue.current;
-    const loud = peekShown && peekIsLoud(peek);
+    const loud = peekShown && (peek === 'ask' || peek === 'finished' || peek === 'event');
     const item = peek === 'event' ? eventPeek : null;
     const isNew = loud && (cue.peek !== peek || cue.item !== item);
     cue.peek = peekShown ? peek : null;
@@ -978,7 +957,7 @@ export function Notch() {
     wasPeek.current = true;
     const el = peekRef.current;
     if (!el) return;
-    const fit = () => void seatPeek(geo, peekSize(el, geo));
+    const fit = () => void seatPeek(geo, Math.ceil(el.getBoundingClientRect().height));
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
@@ -1049,7 +1028,7 @@ export function Notch() {
   const foldedRect = useCallback((withPeek: boolean): IslandRect => {
     const pill = notchFrame(false, geo);
     const peekEl = withPeek ? peekRef.current : null;
-    const r = peekEl ? peekSize(peekEl, geo) : pill;
+    const r = peekEl ? { width: Math.max(PEEK_W, pill.width), height: pill.height + peekEl.getBoundingClientRect().height } : pill;
     return { width: Math.min(r.width, window.innerWidth), height: Math.min(r.height, window.innerHeight) };
   }, [geo]);
   /**
@@ -1678,10 +1657,7 @@ export function Notch() {
     : (peek === 'event' || peek === 'progress') ? eventPeek
       : (() => {
         // A prompt's peek speaks for the projects off screen; the one in front shows its own.
-        // A hover while asks wait opens the SAME ask the compact shows (`askFocus`), silently;
-        // with none off screen it keeps today's pick over every row.
-        const askLed = peek === 'ask' || (peek === 'hover' && peekAsks.length > 0);
-        const it = peekItem(askLed ? peekAsks : glance, handoffs, peek === 'finished' ? finishedId : null);
+        const it = peekItem(peek === 'ask' ? peekAsks : glance, handoffs, peek === 'finished' ? finishedId : null);
         return it.kind === 'summary' ? { ...it, inbox: inboxCount, running: inbox.running } : it;
       })();
   const popped = seatMode === 'window';
@@ -1693,18 +1669,8 @@ export function Notch() {
   // THE QUIET PILL (notchModel `quietSignal`): folded with no peek, one mark and no words. The
   // island is wide only when it has something to show — a peek, the open panel, a window.
   const quiet = !drawnOpen && !peekShown && !popped;
-  // ONE floor (notchBand.ts): a notification peek is the band around the camera itself, so the
-  // pill row (avatar, ears, marks) steps aside; only the hover list grows down out of the pill.
-  const bandShown = !!peekNow && !drawnOpen && peekShape(peekNow) !== 'list';
-  const bandTone = bandShown ? peekTone(peekNow!) : null;
   const signal = quietSignal(rollup, { running: inbox.running.length, inbox: inboxCount, busy });
-  // Folded with an unanswered off-screen ask: the COMPACT (the asker's face left of the camera,
-  // the pink "?" or the waiting number right of it), a pure function of state, so a reload
-  // shows it too. Never popped out (the window is the surface there).
-  const look = foldedLook(peekShown, peekAsks, rollup);
-  const compact = quiet && look.kind === 'compact' ? look : null;
-  const earW = compact ? COMPACT_EAR_W : quietEarWidth(signal);
-  const logos = useMemo(() => logosOf(glance), [glance]);
+  const earW = quietEarWidth(signal);
   // With nothing to say the island is the housing itself; without a housing there is nothing
   // to hide behind, so the face stays to give the pill something to be.
   const showFace = !quiet || !!signal || !hasNotch;
@@ -1720,7 +1686,7 @@ export function Notch() {
     <div
       ref={rootRef}
       data-mood={mood}
-      className={`dc-notch surface-night${drawnOpen ? ' dc-notch--open' : ''}${motion === 'opening' || motion === 'folding' ? ' dc-notch--moving' : ''}${popped ? ' dc-notch--window' : ''}${attention || rollup.asking > 0 ? ' dc-notch--attention' : ''}${active && (popped || expanded) ? ' dc-notch--working' : ''}${peekShown ? ' dc-notch--peek' : ''}${bandShown ? ' dc-notch--band' : ''}${bandTone ? ` dc-notch--tone-${bandTone}` : ''}${(busyCount > 0 || busy) && !expanded ? ' dc-notch--busy' : ''}${quiet ? ' dc-notch--quiet' : ''}${compact ? ' dc-notch--compact' : ''}`}
+      className={`dc-notch surface-night${drawnOpen ? ' dc-notch--open' : ''}${motion === 'opening' || motion === 'folding' ? ' dc-notch--moving' : ''}${popped ? ' dc-notch--window' : ''}${attention || rollup.asking > 0 ? ' dc-notch--attention' : ''}${active && (popped || expanded) ? ' dc-notch--working' : ''}${peekShown ? ' dc-notch--peek' : ''}${(busyCount > 0 || busy) && !expanded ? ' dc-notch--busy' : ''}${quiet ? ' dc-notch--quiet' : ''}`}
       onPointerEnter={onHoverIn}
       onPointerLeave={onHoverOut}
       onPointerDown={engage}
@@ -1742,9 +1708,7 @@ export function Notch() {
         aria-expanded={expanded}
       >
         <span className="dc-notch__ear dc-notch__ear--left">
-          {compact ? (
-            <CompactFace chat={compact.focus.chat} />
-          ) : showFace && (
+          {showFace && (
             <span className="dc-notch__face">
               {status?.avatar
                 ? <img className="dc-notch__avatar" src={status.avatar} alt="" />
@@ -1768,9 +1732,7 @@ export function Notch() {
           aria-label={`${label}${inbox.running.length ? `, ${inbox.running.length} teammate${inbox.running.length === 1 ? '' : 's'} working` : ''}${inboxCount ? `, ${inboxCount} notification${inboxCount === 1 ? '' : 's'}` : ''}`}
           title={label}
         >
-          {compact ? (
-            <span className="dc-notch__ask" data-count={compact.count === '?' ? undefined : compact.count} aria-hidden="true">{compact.count}</span>
-          ) : quiet ? (
+          {quiet ? (
             signal?.kind === 'asking' ? (
               <span className="project-tab-bubble dc-notch__bead" data-state="asking" aria-hidden="true">
                 <span className="project-tab-bubble-n">{beadCount(signal.count)}</span>
@@ -1811,9 +1773,6 @@ export function Notch() {
           assistant={hasAssistant}
           onFailed={showAnswerFailure}
           onOpenChat={() => void expand(peekNow.kind === 'summary' ? undefined : 'chat')}
-          housing={hasNotch ? geo!.notch_width : NO_HOUSING_GAP}
-          rowHeight={pillHeight(geo)}
-          logos={logos}
           onDone={() => {
             const id = peekId(peekNow);
             if (id) hide(id);
