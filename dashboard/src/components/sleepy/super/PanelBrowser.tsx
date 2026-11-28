@@ -7,6 +7,7 @@ import { panelLiveKey, readPanelBrowser, subscribePanelBrowser } from './panelBr
 import { useVault, useVaultId } from '../../../context/VaultContext';
 import { useWindowActivity } from '../../../lib/windowActivity';
 import type { PanelBrowserAnswer } from './superApi';
+import { readWebPick, type WebPick } from '../../../lib/webPick';
 import './PanelBrowser.css';
 
 /**
@@ -85,7 +86,7 @@ const ACTING_MS = 4000;
 /** The browser tools the acting line names in his language; any other shows as the tool calls it. */
 const ACTING_VERBS = new Set(['navigate', 'click', 'type', 'snapshot', 'take screenshot', 'press key', 'fill form', 'hover']);
 
-export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
+export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPick }: {
   /** The owner route; absent on a surface that may not drive it (the phone, a browser dashboard). */
   call?: (body: Record<string, unknown>) => Promise<PanelBrowserAnswer | null>;
   /** The main Super's chat holds a socket here: without it no picture can arrive (UX 6). */
@@ -100,6 +101,12 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
    * panel's store; the lines name Claude, not the Super Agent.
    */
   chat?: { frameKey: string; state: PanelBrowserState | null };
+  /**
+   * Inspect (owner 2026-11-28, the web card had it): with it, the toolbar shows "Pick element";
+   * hover outlines an element on the live page, a click hands its pick here (the host stages the
+   * chip in its composer, `stageElementChip`), Esc leaves. Absent: no Inspect.
+   */
+  onPick?: (pick: WebPick) => void;
 }) {
   const { t } = useI18n();
   const vaultKey = useVaultId().vault ?? '';
@@ -123,8 +130,13 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
   const raf = useRef<number | null>(null);
   const sending = useRef<Promise<unknown>>(Promise.resolve());
   const lastUrl = useRef<string>('');
+  const [inspect, setInspect] = useState(false);
+  const hoverAt = useRef<{ x: number; y: number } | null>(null);
+  const hoverBusy = useRef(false);
 
   const live = state?.state === 'live';
+  const canInspect = !!onPick && !!call && !remote;
+  const inspecting = inspect && live && canInspect;
   const url = state?.url ?? frame?.url ?? '';
   if (url && url !== 'about:blank') lastUrl.current = url;
 
@@ -180,6 +192,29 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
     return () => clearTimeout(id);
   }, [state?.superActing]);
 
+  // Inspect off (his toggle, Esc, the page gone): the outline leaves the page too.
+  useEffect(() => {
+    if (!inspecting || !call) return undefined;
+    const onEsc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setInspect(false); } };
+    window.addEventListener('keydown', onEsc, true);
+    return () => { window.removeEventListener('keydown', onEsc, true); hoverAt.current = null; void call({ op: 'inspect', do: 'off' }); };
+  }, [inspecting, call]);
+  /** One hover request in flight; the newest point waits and goes next (moves collapse). */
+  const sendHover = useCallback(() => {
+    if (hoverBusy.current || !call) return;
+    const p = hoverAt.current;
+    if (!p) return;
+    hoverAt.current = null;
+    hoverBusy.current = true;
+    void call({ op: 'inspect', do: 'hover', x: p.x, y: p.y }).catch(() => null).finally(() => { hoverBusy.current = false; sendHover(); });
+  }, [call]);
+  const pickAt = async (p: { x: number; y: number }) => {
+    if (!call || !onPick) return;
+    const r = await call({ op: 'inspect', do: 'pick', x: p.x, y: p.y }).catch(() => null);
+    const pick = r && r.ok ? readWebPick(r.pick) : null;
+    if (pick) onPick(pick);
+  };
+
   const flush = useCallback(() => {
     raf.current = null;
     const batch = queue.current.splice(0, 64);
@@ -205,6 +240,12 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
     if (!live) return;
     const p = point(e);
     if (!p) return;
+    if (inspecting) {
+      // Inspect: the page never gets his pointer; a move outlines, a press picks.
+      e.preventDefault();
+      if (kind === 'move') { hoverAt.current = p; sendHover(); } else if (kind === 'down' && e.button === 0) void pickAt(p);
+      return;
+    }
     if (kind === 'down') { viewRef.current?.focus(); e.currentTarget.setPointerCapture?.(e.pointerId); }
     if (kind !== 'move') e.preventDefault();
     const button = kind === 'move' ? (e.buttons & 1 ? 'left' : 'none') : BUTTONS[e.button] ?? 'left';
@@ -225,7 +266,7 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
     return () => img.removeEventListener('wheel', onWheel);
   });
   const onKey = (kind: 'down' | 'up') => (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!live || windowKey(e) || e.key.length > 32 || e.code.length > 32) return;
+    if (!live || inspecting || windowKey(e) || e.key.length > 32 || e.code.length > 32) return;
     if (e.metaKey && e.key.toLowerCase() === 'v') return; // the paste event carries it
     e.preventDefault();
     e.stopPropagation();
@@ -263,7 +304,7 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
   const s = state?.state ?? 'idle';
   const showPicture = live && !!frame;
   return (
-    <div className="panel-browser" data-testid="panel-browser" data-state={s} data-fluid={fluid ? 'on' : 'off'}>
+    <div className="panel-browser" data-testid="panel-browser" data-state={s} data-fluid={fluid ? 'on' : 'off'} data-inspect={inspecting || undefined}>
       {tabs.length > 0 && (
         <div className="panel-browser-tabs" role="tablist" aria-label={tr(t, 'super.browser.tabs', 'Tabs')} data-testid="panel-browser-tabs">
           {tabs.map((tab) => {
@@ -296,6 +337,13 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat }: {
           value={address} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)}
           onChange={(e) => { setAddress(e.target.value); setRefused(null); }}
           onKeyDown={(e) => { if (e.key === 'Escape') { setAddress(url); (e.target as HTMLInputElement).blur(); } }} />
+        {canInspect && (
+          <button type="button" className="panel-browser-inspect" aria-pressed={inspecting} disabled={!live} data-testid="panel-browser-inspect"
+            title={inspecting ? t('super.zoom.clickHint') : t('super.zoom.pickHint')}
+            onClick={() => setInspect((v) => !v)}>
+            {t('super.zoom.pick')}
+          </button>
+        )}
         <button type="button" role="switch" aria-checked={fluid} className={`panel-browser-fluid${fluid ? ' is-on' : ''}`} data-testid="panel-browser-fluid"
           title={tr(t, 'super.browser.fluidHint', 'Smooth video: more frames while you watch, uses more of the Mac. Off when the browser is out of sight.')}
           onClick={toggleFluid}>

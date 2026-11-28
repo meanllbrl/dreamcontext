@@ -52,3 +52,12 @@
 .panel-browser-fluid.is-on .panel-browser-fluid-track { background: var(--color-accent, var(--color-text)); }
 .panel-browser-fluid.is-on .panel-browser-fluid-knob { transform: translateX(10px); }
 @media (prefers-reduced-motion: reduce) { .panel-browser-fluid-track, .panel-browser-fluid-knob { transition: none; } }
+
+/* Inspect ("Pick element"): the web card's toggle (a text button, pressed while on); over the page
+   a crosshair, the outline itself is drawn in the page by the shared inspect core. */
+.panel-browser-inspect { flex: none; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-full); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-xs); white-space: nowrap; cursor: pointer; }
+.panel-browser-inspect:hover:not(:disabled) { background: var(--color-bg-tertiary); color: var(--color-text); }
+.panel-browser-inspect[aria-pressed='true'] { background: var(--color-bg-tertiary); color: var(--color-text); }
+.panel-browser-inspect:disabled { color: var(--color-text-tertiary); cursor: default; opacity: 0.6; }
+.panel-browser-inspect:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.panel-browser[data-inspect] .panel-browser-picture { cursor: crosshair; }
