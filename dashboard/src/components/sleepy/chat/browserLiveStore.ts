@@ -1,5 +1,4 @@
 import type { BrowserFrame, BrowserPointer } from '../../../lib/chatProtocol';
-import { pointerMarksSecret, revealFor } from './browserActions';
 
 /**
  * The live browser view's frames, kept OUT of the conversation model.
@@ -80,12 +79,6 @@ export interface BrowserAction {
   tool: string;
   input: Record<string, unknown>;
   at: number;
-  /** The page said the field it typed into is not plain text: its text is withheld for good. */
-  secret?: boolean;
-  /** The page said the field is plain text: its typed text may show (fail closed until then). */
-  revealed?: boolean;
-  /** Its result came back: no longer in flight, so no later page report is its. */
-  done?: boolean;
 }
 
 export interface BrowserActivity {
@@ -114,11 +107,7 @@ export function readBrowserActivity(sessionId: string): BrowserActivity | null {
 
 export function pushBrowserPointer(sessionId: string, pointer: BrowserPointer): void {
   const cur = activity.get(sessionId);
-  const actions = (cur?.actions ?? []).map((a) => (!a.secret && pointerMarksSecret(pointer, a) ? { ...a, secret: true } : a));
-  // A plain-field report reveals a typing step only when it can be no other step's (revealFor).
-  const reveal = revealFor(pointer, actions);
-  if (reveal >= 0 && !actions[reveal].revealed) actions[reveal] = { ...actions[reveal], revealed: true };
-  activity.set(sessionId, { pointer, actions });
+  activity.set(sessionId, { pointer, actions: cur?.actions ?? [] });
   emitActivity(sessionId);
 }
 
@@ -127,20 +116,9 @@ export function pushBrowserAction(sessionId: string, action: BrowserAction): voi
   const rest = (cur?.actions ?? []).filter((a) => a.id !== action.id);
   const was = cur?.actions.find((a) => a.id === action.id);
   // A call streamed again (its input completed) keeps its place and its time.
-  const placed = was ? { ...action, at: was.at, ...(was.secret ? { secret: true } : {}), ...(was.revealed ? { revealed: true } : {}), ...(was.done ? { done: true } : {}) } : action;
-  const next = !placed.secret && pointerMarksSecret(cur?.pointer ?? null, placed) ? { ...placed, secret: true } : placed;
+  const next = was ? { ...action, at: was.at } : action;
   const actions = was ? (cur?.actions ?? []).map((a) => (a.id === action.id ? next : a)) : [next, ...rest].slice(0, KEEP_ACTIONS);
   activity.set(sessionId, { pointer: cur?.pointer ?? null, actions });
-  emitActivity(sessionId);
-}
-
-/** These tool calls got their result: their steps are no longer in flight. */
-export function finishBrowserActions(sessionId: string, toolUseIds: Iterable<string>): void {
-  const cur = activity.get(sessionId);
-  if (!cur) return;
-  const ids = new Set(toolUseIds);
-  if (!cur.actions.some((a) => ids.has(a.id) && !a.done)) return;
-  activity.set(sessionId, { ...cur, actions: cur.actions.map((a) => (ids.has(a.id) && !a.done ? { ...a, done: true } : a)) });
   emitActivity(sessionId);
 }
 

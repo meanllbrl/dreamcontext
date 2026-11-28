@@ -5,9 +5,9 @@
  * report read strictly off the wire (chatProtocol.ts).
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { agoText, describeBrowserAction, pointerMarksSecret, revealFor, shortUrl, toolVerb, verbText } from '../../dashboard/src/components/sleepy/chat/browserActions.js';
+import { agoText, describeBrowserAction, shortUrl, toolVerb, verbText } from '../../dashboard/src/components/sleepy/chat/browserActions.js';
 import {
-  __resetBrowserLiveForTests, dropBrowserLive, finishBrowserActions, pushBrowserAction, pushBrowserFrame, pushBrowserPointer,
+  __resetBrowserLiveForTests, dropBrowserLive, pushBrowserAction, pushBrowserFrame, pushBrowserPointer,
   readBrowserActivity, subscribeBrowserActivity, subscribeBrowserLive,
 } from '../../dashboard/src/components/sleepy/chat/browserLiveStore.js';
 import { cardTitle } from '../../dashboard/src/components/sleepy/super/superTitles.js';
@@ -18,32 +18,26 @@ const tool = (v: string) => `mcp__playwright__browser_${v}`;
 const pointer = (o: Partial<BrowserPointer> = {}): BrowserPointer => ({ kind: 'click', x: 1, y: 2, box: null, vw: 800, vh: 600, secret: false, at: 1000, ...o });
 
 describe('describeBrowserAction: its steps in the owner words', () => {
-  it('a click names the element, typing quotes the text, a page its host and path', () => {
-    expect(describeBrowserAction({ tool: tool('click'), input: { element: 'B yönünü seç düğmesi', ref: 'e12' } })).toEqual({ verb: 'click', target: '“B yönünü seç düğmesi”', secret: false });
-    expect(describeBrowserAction({ tool: tool('type'), input: { element: 'Not alanı', text: 'Model seçici en üstte dursun' }, revealed: true })).toMatchObject({ verb: 'type', target: '“Model seçici en üstte dursun”' });
+  it('a click names the element, typing names the field (never its text), a page its host and path', () => {
+    expect(describeBrowserAction({ tool: tool('click'), input: { element: 'B yönünü seç düğmesi', ref: 'e12' } })).toEqual({ verb: 'click', target: '“B yönünü seç düğmesi”' });
+    expect(describeBrowserAction({ tool: tool('type'), input: { element: 'Not alanı', text: 'Model seçici en üstte dursun' } })).toEqual({ verb: 'type', target: '“Not alanı”' });
     expect(describeBrowserAction({ tool: tool('navigate'), input: { url: 'http://127.0.0.1:8765/uye-paneli?x=1' } })).toMatchObject({ verb: 'open', target: '127.0.0.1:8765/uye-paneli' });
     expect(describeBrowserAction({ tool: tool('snapshot'), input: {} })).toMatchObject({ verb: 'read', target: '' });
   });
 
-  it('never shows a password, a token, a form value or code it runs', () => {
-    for (const element of ['Password field', 'Parola', 'Şifre kutusu', 'API key', 'Card number']) {
-      expect(describeBrowserAction({ tool: tool('type'), input: { element, text: 'hunter2' }, revealed: true })).toEqual({ verb: 'type', target: '••••', secret: true });
+  it('never shows anything typed, a form value or code it runs (owner: "metni hiç gösterme")', () => {
+    for (const element of ['Password field', 'Passwort', 'Giriş kutusu', '']) {
+      expect(JSON.stringify(describeBrowserAction({ tool: tool('type'), input: { element, text: 'hunter2' } }))).not.toContain('hunter2');
     }
-    // Fail closed: until the page says the field is plain text, the text never shows, whatever its name.
-    for (const element of ['Passwort', 'Mot de passe', 'Giriş kutusu', '']) {
-      expect(describeBrowserAction({ tool: tool('type'), input: { element, text: 'hunter2' } }).target).not.toContain('hunter2');
-    }
-    // The page flagged the field (the cursor's secret): withheld though the name looks harmless.
-    expect(describeBrowserAction({ tool: tool('type'), input: { element: 'Alan', text: 'hunter2' }, secret: true }).target).toBe('••••');
     const form = describeBrowserAction({ tool: tool('fill_form'), input: { fields: [{ name: 'E-posta', type: 'textbox', value: 'a@b.c' }, { name: 'Parola', type: 'textbox', value: 'x' }] } });
     expect(form.target).toBe('E-posta, Parola');
     expect(JSON.stringify(form)).not.toContain('a@b.c');
-    expect(describeBrowserAction({ tool: tool('evaluate'), input: { function: '() => document.cookie' } })).toEqual({ verb: 'run', target: '', secret: false });
+    expect(describeBrowserAction({ tool: tool('evaluate'), input: { function: '() => document.cookie' } })).toEqual({ verb: 'run', target: '' });
   });
 
   it('a long text is one line; an unknown tool says its own verb', () => {
-    expect(describeBrowserAction({ tool: tool('type'), input: { element: 'x', text: 'a'.repeat(200) } }).target.length).toBeLessThanOrEqual(82);
-    expect(describeBrowserAction({ tool: tool('pdf_save'), input: {} })).toEqual({ verb: 'other', target: 'pdf save', secret: false });
+    expect(describeBrowserAction({ tool: tool('click'), input: { element: 'a'.repeat(200) } }).target.length).toBeLessThanOrEqual(82);
+    expect(describeBrowserAction({ tool: tool('pdf_save'), input: {} })).toEqual({ verb: 'other', target: 'pdf save' });
     expect(toolVerb('mcp__pw__browser_press_key')).toBe('press_key');
     expect(shortUrl('not a url')).toBe('not a url');
   });
@@ -54,14 +48,6 @@ describe('describeBrowserAction: its steps in the owner words', () => {
     expect(agoText(T, 1200)).toBe('now');
     expect(agoText(T, 12_000)).toBe('12s');
     expect(agoText(T, 3 * 60_000)).toBe('3m');
-  });
-
-  it('a password report marks only the typing step it belongs to', () => {
-    const typing = { tool: tool('type'), at: 1000 };
-    expect(pointerMarksSecret(pointer({ kind: 'type', secret: true, at: 1500 }), typing)).toBe(true);
-    expect(pointerMarksSecret(pointer({ kind: 'type', secret: false, at: 1500 }), typing)).toBe(false);
-    expect(pointerMarksSecret(pointer({ kind: 'type', secret: true, at: 1500 }), { tool: tool('click'), at: 1000 })).toBe(false);
-    expect(pointerMarksSecret(pointer({ kind: 'type', secret: true, at: 60_000 }), typing)).toBe(false);
   });
 });
 
@@ -84,47 +70,6 @@ describe('browserLiveStore activity: beside the frames, never through them', () 
     pushBrowserFrame('s', { data: 'J', width: 10, height: 10, url: '', title: '', at: 1 });
     pushBrowserPointer('s', pointer());
     expect({ acts, frames }).toEqual({ acts: 1, frames: 1 });
-  });
-
-  it('a plain-field report reveals the one typing step in flight, and only after it streamed', () => {
-    const at = Date.now();
-    pushBrowserPointer('s', pointer({ kind: 'type', secret: false, at: at - 500 }));
-    pushBrowserAction('s', { id: 't', tool: tool('type'), input: { element: 'Alan', text: 'merhaba' }, at });
-    expect(readBrowserActivity('s')!.actions[0].revealed).toBeUndefined();
-    pushBrowserPointer('s', pointer({ kind: 'type', secret: false, at: at + 200 }));
-    expect(readBrowserActivity('s')!.actions[0].revealed).toBe(true);
-  });
-
-  it('two typing steps in flight at once (parallel calls): a plain report reveals neither', () => {
-    const at = Date.now();
-    pushBrowserAction('s', { id: 'u', tool: tool('type'), input: { element: 'Kullanıcı adı', text: 'ali' }, at });
-    pushBrowserAction('s', { id: 'p', tool: tool('type'), input: { element: 'Passwort', text: 'hunter2' }, at: at + 1 });
-    pushBrowserPointer('s', pointer({ kind: 'type', secret: false, at: at + 300 }));
-    expect(readBrowserActivity('s')!.actions.some((a) => a.revealed)).toBe(false);
-  });
-
-  it('a step whose result came back is not the report owner; a form in flight reveals nothing', () => {
-    const at = Date.now();
-    // An iframe password step (no report from the iframe) finished, then a form fills the top page.
-    pushBrowserAction('s', { id: 'i', tool: tool('type'), input: { element: 'Kartennummer', text: '4242' }, at });
-    finishBrowserActions('s', ['i']);
-    pushBrowserAction('s', { id: 'f', tool: tool('fill_form'), input: { fields: [{ name: 'Ad' }] }, at: at + 100 });
-    pushBrowserPointer('s', pointer({ kind: 'type', secret: false, at: at + 400 }));
-    const acts = readBrowserActivity('s')!.actions;
-    expect(acts.find((a) => a.id === 'i')!.revealed).toBeUndefined();
-    expect(describeBrowserAction(acts.find((a) => a.id === 'i')!).target).not.toContain('4242');
-    // Pure rule: a key press in flight beside a typing step makes the owner ambiguous too.
-    expect(revealFor(pointer({ kind: 'type', at: at + 50 }), [
-      { id: 'k', tool: tool('press_key'), input: {}, at: at + 10 },
-      { id: 't', tool: tool('type'), input: {}, at },
-    ])).toBe(-1);
-  });
-
-  it('a password report withholds the typing step for good, later reports do not unmask it', () => {
-    pushBrowserAction('s', { id: 't', tool: tool('type'), input: { element: 'Alan', text: 'hunter2' }, at: Date.now() });
-    pushBrowserPointer('s', pointer({ kind: 'type', secret: true, at: Date.now() }));
-    pushBrowserPointer('s', pointer({ kind: 'click', at: Date.now() }));
-    expect(readBrowserActivity('s')!.actions[0].secret).toBe(true);
   });
 
   it('the browser closing takes its cursor and steps with it', () => {

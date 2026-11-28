@@ -25,7 +25,7 @@ import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
 import { typedOwnFor } from './chat/composerScratch';
-import { dropBrowserLive, finishBrowserActions, isBrowserTool, pushBrowserAction, pushBrowserFrame, pushBrowserPointer } from './chat/browserLiveStore';
+import { dropBrowserLive, isBrowserTool, pushBrowserAction, pushBrowserFrame, pushBrowserPointer } from './chat/browserLiveStore';
 import { applyChatPanel, noteChatPanelReattach } from './chat/chatPanelStore';
 import { clearPanelBrowser, panelLiveKey, setPanelBrowser } from './super/panelBrowserStore';
 import { createNotifyCoalescer } from './chat/notifyCoalescer';
@@ -2150,8 +2150,6 @@ export function createChatSession(
         // the request (e.g. 'Stream closed') and told the model. Every id the frame answered
         // counts (parallel tools share one frame), a sub-agent's result included.
         dropSettledPermissions(settledToolUseIds(ev));
-        // Its browser steps that got their result are no longer in flight (the card's reveal rule).
-        finishBrowserActions(session.id, settledToolUseIds(ev));
         // The card half is skipped for a SUB-AGENT's result (its tool_use was never carded —
         // see the `assistant-tool-use` note). Load-bearing that this skips the whole block and
         // not just the update arm: the `else` below MATERIALIZES a card for an unknown

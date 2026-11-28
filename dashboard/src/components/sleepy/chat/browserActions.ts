@@ -1,14 +1,13 @@
 import { tr, type Translate } from '../../../lib/assignToAgent';
-import type { BrowserPointer } from '../../../lib/chatProtocol';
 import type { BrowserAction } from './browserLiveStore';
 
 /**
  * The agent's browser steps in the owner's words (plan tarayici-anlasilir B): its Playwright
  * tool calls (`mcp__<server>__browser_<verb>`) carry, in plain language, what they act on
  * (`element: "B yönünü seç düğmesi"`, `text`, `url`), so the card can say "Tıklıyor · …" without
- * reading the page. Code the agent runs on the page is never shown. Typed text fails closed: it
- * shows only once the page itself reported the field as plain text for that step (`revealed`),
- * never when the page flagged it (`secret`) or its name sounds secret.
+ * reading the page. Code the agent runs on the page is never shown, and NEITHER IS ANY TEXT IT
+ * TYPES (owner, 2026-11-28: "metni hiç gösterme"): a typing step names the field it types into,
+ * never what goes in it, so a password can never reach the card by any path.
  */
 
 export type ActionVerb =
@@ -19,8 +18,6 @@ export interface ActionLine {
   verb: ActionVerb;
   /** What it acts on, already quoted where it is a name or a text; '' when there is none. */
   target: string;
-  /** Text it typed was withheld. */
-  secret: boolean;
 }
 
 const VERBS: Record<string, ActionVerb> = {
@@ -30,9 +27,6 @@ const VERBS: Record<string, ActionVerb> = {
   drag: 'drag', file_upload: 'upload', tabs: 'tabs', tab_new: 'tabs', tab_select: 'tabs', tab_close: 'tabs', tab_list: 'tabs',
   evaluate: 'run', run_code: 'run', close: 'close', resize: 'other', console_messages: 'read', network_requests: 'read',
 };
-
-/** A field whose name says its text is not for the screen. */
-const SECRET_NAME = /pass(word|wd)?\b|parola|şifre|sifre|secret|token|api[\s_-]?key|\botp\b|\bpin\b|cvv|cvc|card number|kart numara|iban/i;
 
 /** At most this many characters of a name or a typed text: the line is one line. */
 const MAX_TARGET = 80;
@@ -63,7 +57,7 @@ export function toolVerb(tool: string): string {
   return m ? m[1] : tool;
 }
 
-export function describeBrowserAction(a: Pick<BrowserAction, 'tool' | 'input'> & { secret?: boolean; revealed?: boolean }): ActionLine {
+export function describeBrowserAction(a: Pick<BrowserAction, 'tool' | 'input'>): ActionLine {
   const raw = toolVerb(a.tool);
   const verb = VERBS[raw] ?? 'other';
   const i = a.input;
@@ -71,66 +65,33 @@ export function describeBrowserAction(a: Pick<BrowserAction, 'tool' | 'input'> &
   switch (verb) {
     case 'click':
     case 'hover':
-      return { verb, target: quote(element), secret: false };
-    case 'type': {
-      const secret = !!a.secret || SECRET_NAME.test(element);
-      if (secret) return { verb, target: '••••', secret };
-      // Not yet known to be a plain field: the verb alone, never the text.
-      return { verb, target: a.revealed ? quote(str(i.text)) : '', secret: false };
-    }
+      return { verb, target: quote(element) };
+    case 'type':
+      // The field, never the text.
+      return { verb, target: quote(element) };
     case 'form': {
       const fields = Array.isArray(i.fields) ? i.fields : [];
       const names = fields.map((f) => (f && typeof f === 'object' ? str((f as Record<string, unknown>).name) : '')).filter(Boolean);
       // A form's values are never shown, only which fields it fills.
-      return { verb, target: names.length ? clip(names.join(', ')) : '', secret: !!a.secret || names.some((n) => SECRET_NAME.test(n)) };
+      return { verb, target: names.length ? clip(names.join(', ')) : '' };
     }
     case 'select': {
       const values = Array.isArray(i.values) ? i.values.filter((v): v is string => typeof v === 'string') : [];
-      return { verb, target: values.length ? quote(values.join(', ')) : quote(element), secret: false };
+      return { verb, target: values.length ? quote(values.join(', ')) : quote(element) };
     }
     case 'open':
-      return { verb, target: str(i.url) ? shortUrl(str(i.url)) : '', secret: false };
+      return { verb, target: str(i.url) ? shortUrl(str(i.url)) : '' };
     case 'key':
-      return { verb, target: str(i.key) ? clip(str(i.key)) : '', secret: false };
+      return { verb, target: str(i.key) ? clip(str(i.key)) : '' };
     case 'wait':
-      return { verb, target: str(i.text) ? quote(str(i.text)) : '', secret: false };
+      return { verb, target: str(i.text) ? quote(str(i.text)) : '' };
     case 'drag':
-      return { verb, target: [str(i.startElement), str(i.endElement)].filter(Boolean).map(quote).join(' → '), secret: false };
+      return { verb, target: [str(i.startElement), str(i.endElement)].filter(Boolean).map(quote).join(' → ') };
     case 'other':
-      return { verb, target: raw.replace(/_/g, ' '), secret: false };
+      return { verb, target: raw.replace(/_/g, ' ') };
     default:
-      return { verb, target: '', secret: false };
+      return { verb, target: '' };
   }
-}
-
-/**
- * The page's typing report (the agent cursor's `secret`) belongs to the typing steps streamed at
- * most this long before it. A secret report withholds them for good (generously: from a little
- * before the step, fail closed). A plain report reveals a step only when it cannot be anyone
- * else's: see {@link revealFor}.
- */
-export const SECRET_LINK_MS = 10_000;
-/** Steps that put text into the page: a report from the page may be any of theirs. */
-const entersText = (tool: string): boolean => { const v = VERBS[toolVerb(tool)]; return v === 'type' || v === 'form' || v === 'key'; };
-export function pointerMarksSecret(p: BrowserPointer | null, a: Pick<BrowserAction, 'tool' | 'at'>): boolean {
-  if (!p || p.kind !== 'type' || !p.secret) return false;
-  return entersText(a.tool) && p.at >= a.at - 2000 && p.at - a.at <= SECRET_LINK_MS;
-}
-
-/**
- * The one typing step a plain-field report reveals, or -1. The page cannot say which step made
- * its report, so it is attributed only when exactly ONE text-entering step is in flight (its call
- * streamed before the report, its result not back yet) and that step is a `type`. Two at once
- * (parallel calls, a sub-agent beside the agent), or a form or a key press in flight: nothing
- * is revealed, the text stays hidden (fail closed).
- */
-export function revealFor(p: BrowserPointer | null, actions: readonly BrowserAction[]): number {
-  if (!p || p.kind !== 'type' || p.secret) return -1;
-  const open: number[] = [];
-  actions.forEach((a, i) => { if (!a.done && entersText(a.tool) && a.at <= p.at && p.at - a.at <= SECRET_LINK_MS) open.push(i); });
-  if (open.length !== 1) return -1;
-  const a = actions[open[0]];
-  return VERBS[toolVerb(a.tool)] === 'type' && !a.secret ? open[0] : -1;
 }
 
 const NOW: Record<ActionVerb, string> = {
