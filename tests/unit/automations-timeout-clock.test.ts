@@ -1,14 +1,23 @@
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { waitForExit } from '../../src/lib/automations/runner.js';
+import { AWAKE_TICK_MS } from '../../src/lib/automations/awake-timer.js';
 
 /**
- * The automation timeout is enforced on the time the run could WORK. Real timers, small
- * numbers: a synchronous busy-wait stands in for the Mac sleeping, since both leave every timer
- * overdue and the wall clock jumped when the event loop runs again (2026-11-28, Second-brain
- * `pt-gunluk`: asleep 08:30:47 to 11:20:22, killed 11 s after wake as "Timed out after 169m 53s").
+ * The automation timeout is enforced on the time the run could WORK (2026-11-28, Second-brain
+ * `pt-gunluk` and `darwin-sabah`: asleep 08:30:47 to 11:20:22, killed 11 s after wake as
+ * "Timed out after 169m 53s"). Fake timers; the Mac's sleep is a jump of the wall clock the
+ * run reads (`now`) while no timer runs, which is what a hibernate looks like to the process.
  */
+
+const MIN = 60_000;
+const TIMEOUT_MS = 10 * MIN;
+
+let sleptWall = 0;
+const now = (): number => Date.now() + sleptWall;
+/** The Mac sleeps `ms`: the wall clock moves, nothing runs. */
+const sleep = (ms: number): void => { sleptWall += ms; };
 
 function fakeChild(pid: number): ChildProcess {
   const child = new EventEmitter() as unknown as ChildProcess;
@@ -16,66 +25,67 @@ function fakeChild(pid: number): ChildProcess {
   return child;
 }
 
-/** Kills are recorded with the time they landed; SIGTERM closes the fake child, as claude does. */
-function recorder(child: ChildProcess, start: number) {
+/** Kills are recorded with the fake time they landed; SIGTERM closes the child, as claude does. */
+function recorder(child: ChildProcess) {
+  const start = Date.now();
   const kills: Array<{ signal: string; atMs: number }> = [];
   const killFn = (_pid: number, signal: NodeJS.Signals | 0): void => {
     kills.push({ signal: String(signal), atMs: Date.now() - start });
-    if (signal === 'SIGTERM') setImmediate(() => child.emit('close', 143));
+    if (signal === 'SIGTERM') queueMicrotask(() => child.emit('close', 143));
   };
   return { kills, killFn };
 }
 
-function blockFor(ms: number): void {
-  const until = Date.now() + ms;
-  while (Date.now() < until) { /* the machine is "asleep": nothing runs */ }
-}
-
-const TIMEOUT_MS = 400;
-const CLOCK = { tickMs: 20 }; // a gap over 4 ticks (80 ms) is sleep (awake-timer.ts)
-/** The stop lands within one heartbeat of the limit, plus scheduling slack. */
-const MARGIN_MS = CLOCK.tickMs + 80;
+beforeEach(() => { vi.useFakeTimers(); sleptWall = 0; });
+afterEach(() => { vi.useRealTimers(); });
 
 describe('automation timeout: stopped at its limit, sleep not counted', () => {
-  it('an awake run is stopped within a small margin of its limit', async () => {
+  it('an awake run is stopped at its limit, to the millisecond', async () => {
     const child = fakeChild(4242);
-    const start = Date.now();
-    const { kills, killFn } = recorder(child, start);
-    const out = await waitForExit(child, TIMEOUT_MS, killFn, () => {}, CLOCK);
-    expect(out.timedOut).toBe(true);
-    expect(out.sleptMs).toBe(0);
-    expect(kills[0]).toMatchObject({ signal: 'SIGTERM' });
-    expect(kills[0].atMs).toBeGreaterThanOrEqual(TIMEOUT_MS - 2);
-    expect(kills[0].atMs).toBeLessThanOrEqual(TIMEOUT_MS + MARGIN_MS);
+    const { kills, killFn } = recorder(child);
+    const done = waitForExit(child, TIMEOUT_MS, killFn, () => {}, { now });
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
+    expect(kills).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(kills).toEqual([{ signal: 'SIGTERM', atMs: TIMEOUT_MS }]);
+    const out = await done;
+    expect(out).toMatchObject({ timedOut: true, sleptMs: 0 });
   });
 
-  it('a sleep in the middle of a run is not counted: the run gets its full working time after wake', async () => {
+  it('a 170-minute sleep 6 s into the run is not counted: it still gets its working time after wake', async () => {
     const child = fakeChild(4243);
-    const start = Date.now();
-    const { kills, killFn } = recorder(child, start);
-    const SLEEP_MS = 1_200; // three times the whole timeout
-    // The machine sleeps 60 ms into the run.
-    setTimeout(() => blockFor(SLEEP_MS), 60);
-    const out = await waitForExit(child, TIMEOUT_MS, killFn, () => {}, CLOCK);
+    const { kills, killFn } = recorder(child);
+    const log: string[] = [];
+    const done = waitForExit(child, TIMEOUT_MS, killFn, (l) => log.push(l), { now });
+    await vi.advanceTimersByTimeAsync(6_000);
+    sleep(170 * MIN);
+    // The pending tick runs on wake: before the fix this was the kill.
+    await vi.advanceTimersByTimeAsync(AWAKE_TICK_MS);
+    expect(kills).toHaveLength(0);
+    expect(log.some((l) => l.includes('asleep'))).toBe(true);
+    // Stopped once it has worked its limit awake; one tick of the sleep counts as work at most.
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - AWAKE_TICK_MS - 6_000 - 1);
+    expect(kills).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(AWAKE_TICK_MS + 6_000);
+    expect(kills).toHaveLength(1);
+    const out = await done;
     expect(out.timedOut).toBe(true);
-    // Before the fix the overdue timer fired the moment the machine woke (~1 260 ms).
-    // Now it stops once it has worked TIMEOUT_MS awake: wall time = sleep + limit.
-    expect(out.sleptMs).toBeGreaterThanOrEqual(SLEEP_MS - CLOCK.tickMs - 40);
-    const awakeAtKill = kills[0].atMs - out.sleptMs;
-    expect(awakeAtKill).toBeGreaterThanOrEqual(TIMEOUT_MS - CLOCK.tickMs - 2);
-    expect(awakeAtKill).toBeLessThanOrEqual(TIMEOUT_MS + MARGIN_MS);
-    expect(kills[0].atMs).toBeGreaterThan(SLEEP_MS + TIMEOUT_MS - CLOCK.tickMs - 60);
+    // The recorded sleep is the gap less the one tick counted as work.
+    expect(out.sleptMs).toBeGreaterThanOrEqual(170 * MIN - AWAKE_TICK_MS);
+    expect(out.sleptMs).toBeLessThanOrEqual(170 * MIN);
   });
 
   it('a run that finishes on its own reports the sleep it went through, and is never killed', async () => {
     const child = fakeChild(4244);
-    const start = Date.now();
-    const { kills, killFn } = recorder(child, start);
-    setTimeout(() => blockFor(600), 30);
-    setTimeout(() => child.emit('close', 0), 700); // finishes 100 ms after wake: 130 ms awake
-    const out = await waitForExit(child, TIMEOUT_MS, killFn, () => {}, CLOCK);
+    const { kills, killFn } = recorder(child);
+    const done = waitForExit(child, TIMEOUT_MS, killFn, () => {}, { now });
+    await vi.advanceTimersByTimeAsync(30_000);
+    sleep(60 * MIN);
+    await vi.advanceTimersByTimeAsync(AWAKE_TICK_MS + 40_000);
+    child.emit('close', 0);
+    const out = await done;
     expect(out).toMatchObject({ timedOut: false, code: 0 });
     expect(kills).toHaveLength(0);
-    expect(out.sleptMs).toBeGreaterThan(400);
+    expect(out.sleptMs).toBeGreaterThanOrEqual(60 * MIN - AWAKE_TICK_MS);
   });
 });

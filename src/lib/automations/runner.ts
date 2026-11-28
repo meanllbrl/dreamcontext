@@ -1565,7 +1565,7 @@ export function waitForExit(
   timeoutMs: number,
   killFn: KillImpl,
   log: (line: string) => void,
-  clock: { tickMs?: number } = {},
+  clock: { tickMs?: number; now?: () => number } = {},
 ): Promise<{ timedOut: boolean; code: number | null; sleptMs: number }> {
   return new Promise((resolveWait) => {
     let settled = false;
@@ -1594,6 +1594,7 @@ export function waitForExit(
       }, KILL_GRACE_MS);
     }, timeoutMs, {
       ...(clock.tickMs ? { tickMs: clock.tickMs } : {}),
+      ...(clock.now ? { now: clock.now } : {}),
       onSleep: (ms) => {
         sleptMs += ms;
         log(`the machine was asleep for ${Math.round(ms / 1000)} s during this run; the timeout does not count it`);
@@ -3593,7 +3594,8 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
             logFn(`automation "${slug}": output write failed: ${(err as Error).message}`);
           }
         }
-        if (typeof claudeResult.durationMs === 'number') durationMs = claudeResult.durationMs;
+        // Claude's own wall time includes a sleep of the Mac, which is not the run's work.
+        if (typeof claudeResult.durationMs === 'number') durationMs = Math.max(0, claudeResult.durationMs - sleptMs);
       }
     }
 
