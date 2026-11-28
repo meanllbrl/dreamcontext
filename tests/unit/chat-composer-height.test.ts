@@ -365,3 +365,14 @@ describe('Composer.tsx keystroke path (source scan)', () => {
     expect(src).toMatch(/else if \(mcpOpenRef\.current && !isMcpCommand\(draft\)/);
   });
 });
+
+describe('composerBodyHeight — extra lines for a chip (the board box)', () => {
+  it('opens two lines more than the usual rule, even in a pane too short for half of itself', () => {
+    const usual = composerBodyHeight(base({ paneHeight: 40 }));
+    const withChip = composerBodyHeight(base({ paneHeight: 40, extraLines: 2 }));
+    expect(withChip).toBe(usual + Math.round(LINE * 2));
+  });
+  it('is the usual rule with none', () => {
+    expect(composerBodyHeight(base({ extraLines: 0 }))).toBe(composerBodyHeight(base()));
+  });
+});

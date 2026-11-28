@@ -107,10 +107,13 @@ const NO_RECENT: readonly string[] = [];
 
 function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced }: EditorProps) {
   const { t, locale } = useI18n();
-  const { load, saveState, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, placed } = useWhiteboardEditor(slug);
+  const { load, saveState, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, placed } = useWhiteboardEditor(slug);
   const { bus, vault } = useVault();
   // The board writing field (2026-11-11), on every ready board.
   const [selection, setSelection] = useState<SelectionRef | null>(null);
+  // Bumped on every content change: the writing field drops the chips of shapes that were deleted.
+  const [sceneTick, setSceneTick] = useState(0);
+  const onSceneChange = useCallback((els: Parameters<typeof onSceneSave>[0]) => { onSceneSave(els); setSceneTick((n) => n + 1); }, [onSceneSave]);
   const [work, setWork] = useState<FieldWork | null>(null);
   // The empty region the owner dragged out, and the box a quick edit is drawing in (task
   // tahta-hizli-duzenle): page state, so the canvas draws them and the field sends them.
@@ -274,6 +277,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
                 bus={bus}
                 board={slug}
                 selection={selection}
+                sceneTick={sceneTick}
                 canvas={canvasBox}
                 region={region}
                 canvasApi={getCanvasApi}

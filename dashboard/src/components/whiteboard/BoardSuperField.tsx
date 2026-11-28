@@ -25,13 +25,13 @@ import { ModelChip } from '../settings/window/ModelChip';
 import { useAgentTools } from '../../hooks/useAgentCapabilities';
 import type { WhiteboardCanvasApi } from './WhiteboardCanvas';
 import { dropRefs, insertRef, nextAttachmentId, readScratch, restoreRefs, subscribeScratch, type Attachment } from '../sleepy/chat/composerScratch';
-import { refToken, refTokenId } from '../sleepy/chat/composerRefs';
+import { parseRefTokens, refToken, refTokenId } from '../sleepy/chat/composerRefs';
 import type { ComposerHost, ComposerHostModel } from '../sleepy/chat/composerHost';
 import { Composer } from '../sleepy/chat/Composer';
 import { QueuedRow } from '../sleepy/chat/QueuedMessages';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { boardAttachConv, fieldAttachments } from './boardAttachments';
-import { PICK_TOOLS, chipFor, chipOrder, chippedIds, elementIdOf, elementRefText, foldInnerText, groupRefText, newlySelected, resolvePick, swapToken, travelled, uncommentedLastChip, type ChipElement, type PickKind } from './boardComposerLogic';
+import { PICK_TOOLS, chipFor, chipOrder, chippedIds, elementIdOf, elementIdsOf, elementRefText, foldInnerText, groupRefText, newlySelected, resolvePick, swapToken, travelled, uncommentedLastChip, type ChipElement, type PickKind } from './boardComposerLogic';
 import { askLabel, itemBlocked } from './boardChatsLogic';
 import type { BoardChatRunner } from './useBoardChatRunner';
 import '../sleepy/chat/composer.css';
@@ -55,13 +55,15 @@ const storage = (): Storage | null => { try { return window.localStorage; } catc
 /** Shown in a queued row: each element block as its label, the words as written. */
 const heldDisplay = askLabel;
 
-export function BoardSuperField({ bus, board, selection, canvas, region, canvasApi, seed, runner }: {
+export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, region, canvasApi, seed, runner }: {
   bus: EventTarget;
   /** The canvas's measured box (the page measures it once for its controls and this field). */
   canvas: CanvasBox | null;
   board: string;
   /** The canvas's live selection (null: nothing selected). */
   selection: SelectionRef | null;
+  /** Moves on every scene change: a chip of a deleted shape leaves the box. */
+  sceneTick?: number;
   /** The empty region the owner dragged out (null: none). */
   region: Region | null;
   /** The canvas's handle: the quick edit's scope, applying its result, selecting what it added. */
@@ -326,6 +328,27 @@ export function BoardSuperField({ bus, board, selection, canvas, region, canvasA
     prevSel.current = next;
     pickedSel.current = pickedSel.current.filter((id) => next.includes(id));
   }, [selection, conv, board]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A shape deleted from the board leaves the box too: its chip (and token) goes at once, whatever
+  // the selection did (a chip outlives its selection, so the selection alone never clears it).
+  useEffect(() => {
+    const els = canvasApi()?.getElements();
+    if (!els) return;
+    const deleted = new Set(els.filter((e) => e.isDeleted).map((e) => e.id));
+    if (!deleted.size) return;
+    const dead = readScratch(conv).attachments.filter((a) => {
+      const ids = elementIdsOf(a, board);
+      return ids.length > 0 && ids.every((id) => deleted.has(id));
+    });
+    if (!dead.length) return;
+    let text = draftRef.current;
+    for (const a of dead) {
+      const span = parseRefTokens(text).find((tk) => tk.id === refTokenId(a));
+      if (span) text = text.slice(0, span.start) + text.slice(span.end);
+    }
+    if (text !== draftRef.current) setDraftExternal(text);
+    dropRefs(conv, dead.map((a) => a.id));
+  }, [sceneTick, conv, board]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A chip the owner took off (its ✕, or deleted in the text) unselects its elements. The canvas
   // draws no mark of its own for a chip: Excalidraw's selection is the only "selected" look.
