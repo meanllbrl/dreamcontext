@@ -80,9 +80,9 @@ describe('the Global team window', () => {
     expect(code(read('components/layout/newshell/NewShellControls.tsx'))).toMatch(/if \(!isActive\) return null;/);
   });
 
-  it('its member panel has Overview and Profile only', () => {
-    expect(memberTabsOf('global')).toEqual(['overview', 'profile']);
-    expect(memberTabsOf('project')).toEqual(['overview', 'tasks', 'routines', 'profile']);
+  it('its member panel has Overview, Learned and Profile only', () => {
+    expect(memberTabsOf('global')).toEqual(['overview', 'learned', 'profile']);
+    expect(memberTabsOf('project')).toEqual(['overview', 'tasks', 'routines', 'learned', 'profile']);
     expect(surface).toContain("const memberPlace: 'project' | 'global' = vault === GLOBAL_TEAM_VAULT ? 'global' : 'project';");
   });
 

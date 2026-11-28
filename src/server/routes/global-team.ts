@@ -58,14 +58,15 @@ const GLOBAL_TEAM_WRITE_PATHS: ReadonlySet<string> = new Set([
   '/api/agent/grant',
 ]);
 
-/** The owner's Undo / Keep / Drop on a LEARNED card a member posts in its general chat. The rule
- *  stores it reaches from the home are the home's own, his personal ones and the member's. */
-const LEARNED_TAP_RE = /^\/api\/learned\/[A-Za-z0-9_-]{1,64}\/(?:undo|keep|drop)$/;
+/** The owner's Undo / Keep / Drop on a LEARNED card a member posts in its general chat, and Undo /
+ *  Edit on a rule in the member panel's Learned tab. The rule stores it reaches from the home are
+ *  the home's own, his personal ones and the member's. */
+const LEARNED_TAP_RE = /^\/api\/learned\/[A-Za-z0-9_-]{1,64}\/(?:undo|keep|drop|edit)$/;
 
 /** A global member's own manifest writes (`/api/agents/<slug>/<verb>`), for a GLOBAL slug only.
  *  Never place, board scope, bring-here or permissions: those are a project's. */
-const GLOBAL_MEMBER_VERBS: ReadonlySet<string> = new Set(['update', 'enabled', 'approve', 'delete', 'photo']);
-const MEMBER_WRITE_RE = /^\/api\/agents\/([a-z0-9][a-z0-9-]{0,63})\/(?:(update|enabled|approve|delete|photo)|amendments\/[A-Za-z0-9_-]{1,64}\/revert|scorecard\/(?:rate|criteria|verdict|goal|check|draft|fresh|lessons\/[A-Za-z0-9_-]{1,64}\/(?:undo|use)))$/;
+const GLOBAL_MEMBER_VERBS: ReadonlySet<string> = new Set(['update', 'enabled', 'approve', 'delete', 'photo', 'summary']);
+const MEMBER_WRITE_RE = /^\/api\/agents\/([a-z0-9][a-z0-9-]{0,63})\/(?:(update|enabled|approve|delete|photo|summary)|amendments\/[A-Za-z0-9_-]{1,64}\/revert|scorecard\/(?:rate|criteria|verdict|goal|check|draft|fresh|lessons\/[A-Za-z0-9_-]{1,64}\/(?:undo|use)))$/;
 
 /** Whether a non-GET `pathname` may run on `__global__`. */
 export function isGlobalTeamWrite(pathname: string, home: string = homedir()): boolean {

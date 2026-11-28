@@ -59,6 +59,7 @@ import { isPhoneSocket } from '../phone-origin.js';
 import { findLiveChat } from './agent-chat-live.js';
 import { deleteMember, planMemberDelete } from '../member-delete.js';
 import { roleLineOf, soulExcerpt } from '../../lib/agents/soul.js';
+import { readMemberSummary, setMemberSummary } from '../../lib/agents/member-oneline.js';
 import {
   approvalFields,
   approveAutomation,
@@ -114,6 +115,9 @@ export interface AgentSummary {
   title: string;
   hasPhoto: boolean;
   description: string;
+  /** Its one line "what it does" (frontmatter `summary`), null when he never wrote one: the
+   *  member panel's head line, never derived from the prompt. */
+  summary: string | null;
   /** The soul on one line, at most 160 chars; '' when it has none. */
   soulExcerpt: string;
   /** The prompt's first non-empty line, markdown markers stripped, at most 90 chars. */
@@ -229,6 +233,7 @@ export function summarizeAgent(
     title: target.agentTitle || target.title,
     hasPhoto: resolveMemberPhoto(contextRoot, target.slug, target.photo, home) !== null,
     description: target.prompt.trim().slice(0, DESCRIPTION_MAX_CHARS),
+    summary: readMemberSummary(agent?.path ?? target.path),
     soulExcerpt: soulExcerpt(target.soul ?? ''),
     roleLine: roleLineOf(target.prompt),
     model: target.model,
@@ -760,6 +765,35 @@ export async function handleAgentsPlace(
     sendSummary(res, contextRoot, params.slug);
   } catch (err) {
     sendWriteError(res, err, 'place_failed', 'Failed to place the agent in the team.');
+  }
+}
+
+/**
+ * POST /api/agents/:slug/summary `{ summary: string | null }` — its one line "what it does"
+ * (unhashed, so no re-approval). Owner page only; '' or null removes it. Answers the summary row.
+ */
+export async function handleAgentsSummary(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  if (refuseGlobalOnPhone(req, res, isGlobalHere(contextRoot, params.slug))) return;
+  if (refuseUnlessOwnerPage(req, res, 'changes a member')) return;
+  const body = await parseJsonBody(req);
+  if (!body || !(body.summary === null || typeof body.summary === 'string')) {
+    sendError(res, 400, 'bad_body', 'Expected { summary: string | null }.');
+    return;
+  }
+  if (!isSafeAutomationSlug(params.slug) || !getAgent(contextRoot, params.slug)) {
+    sendError(res, 404, 'not_found', `Agent not found: ${params.slug}`);
+    return;
+  }
+  try {
+    setMemberSummary(contextRoot, params.slug, body.summary as string | null);
+    sendSummary(res, contextRoot, params.slug);
+  } catch (err) {
+    sendWriteError(res, err, 'summary_failed', 'Failed to save the summary.');
   }
 }
 

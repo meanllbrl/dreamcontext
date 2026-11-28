@@ -66,6 +66,9 @@ export interface AgentSummary {
   /** Its soul flattened to one line, at most 160 chars, `''` when it has none. A preview only:
    *  an edit always loads the full soul from `AgentDetail.soul`. */
   soulExcerpt: string;
+  /** Its one line "what it does" (frontmatter `summary`), written by the owner, never derived from
+   *  the prompt; null (or absent from an older server) when he never wrote one. Unhashed. */
+  summary?: string | null;
   /** The first line of its prompt, markdown markers stripped, at most 90 chars. */
   roleLine: string;
   model: string | null;
@@ -351,6 +354,61 @@ export interface AgentAmendment {
   why: string;
   changes: Array<{ field: 'prompt' | 'soul' | 'job'; routine?: string; before: string; after: string }>;
   revertedAt?: string;
+  /** Who wrote it: his own edit, the Super Agent, an in-app session, or a process (a member's own
+   *  run, a routine). Optional: an older server sends none (read as the Super Agent). */
+  by?: 'owner' | 'super' | 'session' | 'agent';
+  /** His words this change carries out, as given. */
+  quote?: string;
+  /** A routine or member an agent created: a trace, no text to take back. */
+  created?: true;
+}
+
+/** One rule this member follows because of his words (`dreamcontext learn --scope member`). */
+export interface MemberRule {
+  id: string;
+  headline: string;
+  text: string;
+  quote: { text: string; at: string } | null;
+  status: 'active' | 'proposed' | 'superseded' | 'undone' | 'invalid';
+  by: string;
+  /** When the rule last changed (its learn, an edit). */
+  at: string;
+}
+
+/** The member's own active rules (`GET /api/agents/:slug/rules`), for its Learned tab. */
+export function useMemberRules(slug: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['agents', slug, 'rules'],
+    queryFn: () => api.get<{ rules: MemberRule[] }>(`/agents/${encodeURIComponent(slug ?? '')}/rules`).then((r) => r.rules),
+    enabled: !!slug,
+    retry: 0,
+  });
+}
+
+/** Undo or rewrite one of its rules: his page only (the route refuses an agent's call). */
+export function useRuleWrite(slug: string) {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: (w: { id: string; op: 'undo' } | { id: string; op: 'edit'; text: string }) =>
+      api.post(`/learned/${encodeURIComponent(w.id)}/${w.op}`, w.op === 'edit' ? { text: w.text } : {}),
+    onSuccess: (_r, w) => {
+      queryClient.invalidateQueries({ queryKey: ['agents', slug, 'rules'] });
+      queryClient.invalidateQueries({ queryKey: ['learned', w.id] });
+    },
+  });
+}
+
+/** Write its one line "what it does" (null removes it). Unhashed: never asks for re-approval. */
+export function useSetMemberSummary() {
+  const queryClient = useQueryClient();
+  const api = useApi();
+  return useMutation({
+    mutationFn: ({ slug, summary }: { slug: string; summary: string | null }) =>
+      api.post(`/agents/${encodeURIComponent(slug)}/summary`, { summary }),
+    onSuccess: (_r, { slug }) => invalidateAgent(queryClient, slug),
+  });
 }
 
 /** What the Super Agent changed in this member, newest first. Empty for almost everyone. */

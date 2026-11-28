@@ -16,9 +16,11 @@ import { sendError, sendJson, parseJsonBody } from '../middleware.js';
 import { refuseUnlessOwnerPage } from '../owner-page.js';
 import { detectOwnerLanguage } from '../../lib/super/owner-language.js';
 import {
-  RULE_ID_RE, RulesStoreError, dropRule, keepRule, locateIn, personalRulesVisible, undoRule, visibleStores,
+  RULE_ID_RE, RulesStoreError, dropRule, editRule, headlineFrom, keepRule, locateIn, personalRulesVisible, undoRule, visibleStores,
   type RuleLocator, type RuleView, type StatusChange, type StatusOpts, type StoreRef,
 } from '../../lib/rules-store.js';
+import { memberActiveRules } from '../../lib/member-rules-block.js';
+import { isSafeAutomationSlug } from '../../lib/agents/slot.js';
 
 /** What the card shows: read from the record, never from the block the agent wrote. */
 export interface LearnedCardFacts {
@@ -148,3 +150,46 @@ function tapHandler(op: Tap) {
 export const handleLearnedUndo = tapHandler('undo');
 export const handleLearnedKeep = tapHandler('keep');
 export const handleLearnedDrop = tapHandler('drop');
+
+/**
+ * GET /api/agents/:slug/rules — a member's rules in force (its panel's Learned tab, plan uye-profil
+ * A): his corrections of how THIS member works, newest change first, each as the card's facts.
+ * Read-only; an undone or waiting rule is not listed (the briefing does not carry it either).
+ */
+export async function handleMemberRules(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  const slug = params.slug ?? '';
+  if (!isSafeAutomationSlug(slug)) { sendError(res, 404, 'not_found', `Agent not found: ${slug}`); return; }
+  try {
+    const rules = memberActiveRules(contextRoot, slug).map((v) => ({ ...learnedCardFacts(v, null), at: v.changed_at }));
+    sendJson(res, 200, { rules });
+  } catch (err) { storeError(res, err); }
+}
+
+/**
+ * POST /api/learned/:id/edit `{ text }` — the owner rewrites a rule in place (a member's Learned
+ * tab, Edit). His page only; the store's own rule (`editRule`) refuses anyone else on a member rule.
+ */
+export async function handleLearnedEdit(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  if (refuseUnlessOwnerPage(req, res, 'edits a learned rule')) return;
+  if (badId(res, params.id)) return;
+  const body = (await parseJsonBody(req).catch(() => null)) as { text?: unknown } | null;
+  const text = typeof body?.text === 'string' ? body.text.replace(/\s+/g, ' ').trim() : '';
+  if (!text) { sendError(res, 400, 'bad_body', 'Expected { text } with the rule\'s new words.'); return; }
+  try {
+    const found = locateRule(contextRoot, params.id!);
+    if (!found) { sendError(res, 404, 'not_found', `No rule ${params.id} here.`); return; }
+    const change = editRule(found.ref, params.id!, { text, headline: headlineFrom(text) }, { by: 'owner', conversation: 'card', owner: true });
+    if (!change.ok) { sendError(res, 409, 'refused', change.reason); return; }
+    sendJson(res, 200, { card: learnedCardFacts(change.rule, found.replacedHeadline, null, found.replacedView) });
+  } catch (err) { storeError(res, err); }
+}

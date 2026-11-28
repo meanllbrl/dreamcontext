@@ -26,9 +26,9 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 }));
 vi.mock('../../dashboard/src/components/aiteam/RunDocumentTile.js', () => ({ RunDocumentTile: () => null }));
 
-const { ScorecardCard, runOrigin, rateableRuns, followItems, firstName, RECENT_JOBS } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
+const { ScorecardCard, runOrigin, rateableRuns, firstName, RECENT_JOBS, goalProgress, goalValue } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
 const { memberDrafts, memberKey, FREE_NOTE } = await import('../../dashboard/src/components/sleepy/super/memberDrafts.js');
-const { memberRole, taskGroups } = await import('../../dashboard/src/components/sleepy/super/MemberPanel.js');
+const { memberNameParts, taskGroups } = await import('../../dashboard/src/components/sleepy/super/MemberPanel.js');
 const { memberTab, setMemberTab, resetMemberTabs } = await import('../../dashboard/src/components/sleepy/super/memberTabs.js');
 const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
 const { QueryClient, QueryClientProvider } = await import('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js');
@@ -67,7 +67,7 @@ function data(): ScorecardData {
     candidates: [], phone: false,
   };
 }
-function render(d: ScorecardData, variant: 'section' | 'headline' | 'tile' | 'notes'): string {
+function render(d: ScorecardData, variant: 'section' | 'headline' | 'tile' | 'goal' | 'notebox'): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(['scorecard', SLUG], d);
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(I18nProvider, null,
@@ -155,10 +155,10 @@ describe('where a job came from, which jobs can be rated, the role line', () => 
     const many = Array.from({ length: 12 }, (_, i) => run(`philip::m${i}`, `m${i}`, i));
     expect(rateableRuns(many)).toHaveLength(8);
   });
-  it('the role is the description\'s first sentence', () => {
-    expect(memberRole('Funnel uzmanı. Paywall ve fiyat testlerini okur.')).toBe('Funnel uzmanı');
-    expect(memberRole('  Reads the funnel  ')).toBe('Reads the funnel');
-    expect(memberRole(undefined)).toBe('');
+  it('name and role come from the title, never the prompt', () => {
+    expect(memberNameParts('Meta · The UA Manager', 'meta')).toEqual({ name: 'Meta', role: 'The UA Manager' });
+    expect(memberNameParts('Philip', 'philip')).toEqual({ name: 'Philip', role: '' });
+    expect(memberNameParts(undefined, 'philip')).toEqual({ name: 'philip', role: '' });
   });
 });
 
@@ -178,23 +178,21 @@ describe('Overview\'s scorecard parts (owner 26 Nov, direction A: Recent jobs, W
     expect(count(html, 'data-testid="sc-rate"')).toBe(2);
     expect(html).toContain('data-testid="sc-all-work"');
   });
-  it('What <first name> follows: the newest of his notes and lessons, All N, the goal, the note box', () => {
-    const d = data();
-    d.card.criteria.push({ id: 'cr1', text: 'Dolar yaz, tek ondalık', at: iso(0.5) });
-    const html = render(d, 'section');
-    expect(html).toContain('What Philip follows');
-    expect(html).toContain('data-testid="sc-follows-all"');
-    expect(html).toMatch(/All 3 ›/);
-    expect(html).toMatch(/data-testid="sc-learned-line"[\s\S]*Dolar yaz, tek ondalık[\s\S]*Your note · /);
-    expect(html).toContain('data-testid="sc-goal-mini"');
-    expect(html).toContain('data-testid="sc-note-box"');
-    expect(html).toContain('placeholder="Leave Philip a note…"');
+  it('the goal card: value, target, direction, progress, last read; the note box is its own part', () => {
+    const html = render(data(), 'goal');
+    expect(html).toContain('data-testid="sc-goal-card"');
+    expect(html).toContain('higher is better');
+    expect(html).toMatch(/target 4\.5/);
+    expect(html).toContain('role="progressbar"');
+    expect(render(data(), 'section')).not.toContain('data-testid="sc-note-box"');
+    const box = render(data(), 'notebox');
+    expect(box).toContain('data-testid="sc-note-box"');
+    expect(box).toContain('placeholder="Leave Philip a note…"');
   });
-  it('followItems: his notes and active + held lessons in one list, newest first; removed or undone ones never', () => {
-    const d = data();
-    d.card.criteria.push({ id: 'cr1', text: 'new', at: iso(0.5) }, { id: 'cr2', text: 'gone', at: iso(0.2), removedAt: iso(0.1) });
-    d.card.lessons.push({ id: 'L3', text: 'undone', run: 'philip::r2', noteFold: 'q', at: iso(0.1), status: 'undone' });
-    expect(followItems(d).map((x) => `${x.kind}:${x.id}`)).toEqual(['note:cr1', 'lesson:L1', 'lesson:L2']);
+  it('goalProgress and goalValue: the share of the way, what is left, money as its sign', () => {
+    expect(goalProgress({ baseline: 65.64, target: 20, latest: 29.82 })).toEqual({ done: expect.closeTo(0.785, 2), left: expect.closeTo(9.82, 2), reached: false });
+    expect(goalProgress({ baseline: 3, target: 4.5, latest: 5 })?.reached).toBe(true);
+    expect(goalValue(29.82, 'USD')).toBe('$29.82');
     expect(firstName('Philip Ads')).toBe('Philip');
     expect(firstName('  Quill ')).toBe('Quill');
   });
@@ -236,7 +234,6 @@ describe('Overview\'s scorecard parts (owner 26 Nov, direction A: Recent jobs, W
     const done = render(d, 'section');
     expect(done).toContain('data-testid="sc-run-lesson"');
     expect(done).toContain('Split iOS and Android');
-    expect(done).toMatch(/All 3 ›/);
   });
   it('a higher rating says so on its row; a member with nothing yet still gets the note box', () => {
     const d = data();
@@ -247,8 +244,7 @@ describe('Overview\'s scorecard parts (owner 26 Nov, direction A: Recent jobs, W
     const none = { ...data(), runs: [], goal: null, card: { criteria: [], ratings: {}, checks: {}, lessons: [] } };
     const html = render(none as ScorecardData, 'section');
     expect(html).not.toContain('data-testid="member-section-scorecard"');
-    expect(html).not.toContain('data-testid="sc-follows-all"');
-    expect(html).toContain('data-testid="sc-note-box"');
+    expect(render(none as ScorecardData, 'notebox')).toContain('data-testid="sc-note-box"');
   });
   it('the note box draft holds the panel only while the box is drawn, and keeps its text when the box goes', () => {
     memberDrafts.setNote(M, FREE_NOTE, { text: 'Ask before a new creative', focused: true });
@@ -265,33 +261,10 @@ describe('Overview\'s scorecard parts (owner 26 Nov, direction A: Recent jobs, W
   it('the head line: the average and its trend; nothing before the first rating; the tile has no count', () => {
     const head = render(data(), 'headline');
     expect(head).toContain('data-testid="sc-headline-avg">4.3<');
+    expect(head).toContain('3 rated');
     expect(head).toContain('up from 3.9 two weeks ago');
     expect(render({ ...data(), trend: { average: null, before: null, bars: [], count: 0 } }, 'headline')).toBe('');
     expect(render(data(), 'tile')).not.toContain('to rate');
-  });
-});
-
-describe('the Instructions tab\'s list (owner 26 Nov: his notes and its lessons, Undo on every row)', () => {
-  it('one row per note and lesson, newest first, with its source; Undo on each, Use it on a held lesson; the note box', () => {
-    const d = data();
-    d.card.criteria.push({ id: 'cr1', text: 'Dolar yaz, tek ondalık', at: iso(0.5) });
-    const html = render(d, 'notes');
-    expect(html).toContain('data-testid="member-section-notes"');
-    expect(html).toContain('Your notes and what it learned');
-    expect(count(html, 'data-testid="sc-follow-row"')).toBe(3);
-    expect(html.indexOf('Dolar yaz')).toBeLessThan(html.indexOf('Para birimini'));
-    expect(html.indexOf('Para birimini')).toBeLessThan(html.indexOf('Never tell anyone'));
-    expect(count(html, 'data-testid="sc-note-undo"')).toBe(1);
-    expect(count(html, 'data-testid="sc-lesson-undo"')).toBe(2);
-    expect(count(html, 'data-testid="sc-lesson-use"')).toBe(1);
-    expect(html).toContain('data-testid="sc-note-box"');
-  });
-  it('empty: one line that says what will show there, and the note box', () => {
-    const none = { ...data(), card: { criteria: [], ratings: {}, checks: {}, lessons: [] } };
-    const html = render(none as ScorecardData, 'notes');
-    expect(html).toContain('data-testid="sc-notes-empty"');
-    expect(html).toContain('a note you leave Philip');
-    expect(html).toContain('data-testid="sc-note-box"');
   });
 });
 
@@ -301,8 +274,6 @@ describe('the profile\'s tabs', () => {
     setMemberTab(M, 'tasks');
     expect(memberTab(M)).toBe('tasks');
     expect(memberTab(memberKey('v', 'gantt'))).toBe('overview');
-    const sc = src(`${SUPER}ScorecardCard.tsx`);
-    expect(sc).toContain("onClick={() => setMemberTab(member, 'profile')}");
     expect(src(`${SUPER}MemberPanel.tsx`)).toContain("onClick={() => setMemberTab(member, 'tasks')}");
   });
   it('Tasks groups: waiting on his review, in progress, planned (any other open kind)', () => {
@@ -342,7 +313,7 @@ describe('the member page wiring', () => {
     // From earlier days comes last, under Done (owner 26 Nov).
     expect(i("section('done'")).toBeLessThan(i("section('earlier'"));
     expect(i("section('earlier'")).toBeLessThan(i('{extra}'));
-    expect(surface).toMatch(/head: memberSlots\.head, filter: false, done: false, afterWork: memberSlots\.afterWork,/);
+    expect(surface).toContain('head: memberSlots.head, filter: false, done: false, beforeWork: memberSlots.beforeWork, afterWork: memberSlots.afterWork, memberLook: true,');
     expect(surface).toContain('emptyHint: null, only: memberSlots.only,');
     expect(col).toContain('{only !== undefined ? only : browsing ? lines(true) : (');
     expect(surface).toContain('onPadAdd={memberPage ? undefined : props.onPadAdd}');

@@ -106,7 +106,7 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  * Nothing polls: the record is pushed; a day's archived Done lines come from `loadDay` (today's
  * merge on open, on a day change and after a pad change).
  */
-export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onWriteAboutCard, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOn = true, done: doneOn = true, afterWork, emptyHint, only }: {
+export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onWriteAboutCard, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOn = true, done: doneOn = true, beforeWork, afterWork, memberLook = false, emptyHint, only }: {
   /** The record (the stage), or the phone's digest of it (PhoneAgenda): only these read. */
   state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later' | 'containers' | 'team'>> & { teamToday?: readonly TeamTodayRow[]; children?: Readonly<Record<string, SuperChild>> };
   /** The Today column's day, search and add line, driven from the panel's tab row (C12).
@@ -176,8 +176,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   filter?: boolean;
   /** Today column: the "Done today" section (default on). */
   done?: boolean;
+  /** Today column: drawn before Waiting on you (a member's goal card, plan uye-profil A). */
+  beforeWork?: ReactNode;
   /** Today column: drawn after Up next, before "Added by you" (a member's Scorecard, Tasks, Routines). */
   afterWork?: ReactNode;
+  /** Today column on a member's page: "Now" for Working, section titles as headings, Up next and
+   *  earlier days folded to one line each (plan uye-profil A). */
+  memberLook?: boolean;
   /** Today column: the empty line's words; null draws none. Absent = the Super's hint. */
   emptyHint?: string | null;
   /** Today column, a member's page on a tab other than Overview: drawn INSTEAD of the lists (the
@@ -958,6 +963,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     'data-variant': size === 'small' || size === 'medium' ? 'tile' : 'full',
     'data-day': day,
     'data-readonly': readOnly ? 'true' : undefined,
+    'data-member-look': memberLook ? 'true' : undefined,
     role: 'region' as const,
     'aria-label': t('super.agenda.label'),
   };
@@ -1065,16 +1071,17 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           {errorLine}
           {only !== undefined ? only : browsing ? lines(true) : (
             <>
+              {beforeWork}
               {empty && emptyHint !== null && <div className="super-agenda-empty">{emptyHint ?? t('super.agenda.emptyHint')}</div>}
               {shows('waiting') && counts.waiting > 0 && section('waiting', groupName('waiting'), counts.waiting, <>{withDetail(waitingRows)}{workRows(boundAsking)}{terms?.nWaiting ? terms.waiting : null}</>)}
               {shows('waiting') && undoLine}
-              {shows('working') && counts.working > 0 && section('working', tr(t, 'super.today.filter.working', 'Working'), counts.working, <>{workRows(boundWorking)}{working && loose.length > 0 && <TodayJobs jobs={loose} canOpen={working.canOpen} onOpen={working.onOpen} askOf={(j) => jobAsk(j)} />}{terms?.nWorking ? terms.working : null}</>)}
-              {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Up next'), upNext.length, withDetail(upNext))}
+              {shows('working') && counts.working > 0 && section('working', memberLook ? tr(t, 'super.today.nowHead', 'Now') : tr(t, 'super.today.filter.working', 'Working'), counts.working, <>{workRows(boundWorking)}{working && loose.length > 0 && <TodayJobs jobs={loose} canOpen={working.canOpen} onOpen={working.onOpen} askOf={(j) => jobAsk(j)} />}{terms?.nWorking ? terms.working : null}</>)}
+              {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Up next'), upNext.length, withDetail(upNext), memberLook && upNext[0]?.row?.text ? <span className="today-sec-note today-sec-first" data-testid="today-upnext-first">{'· '}{upNext[0].row.text}</span> : undefined)}
               {afterWork}
               {shows('rest') && laterRows.length > 0 && section('later', groupName('later'), laterRows.length, withDetail(laterRows), laterNote)}
               {shows('rest') && free.mine.length > 0 && section('mine', groupName('mine'), free.mine.length, withDetail(free.mine))}
               {doneOn && shows('rest') && free.done.length > 0 && section('done', tr(t, 'super.today.doneToday', 'Done today'), free.done.length, withDetail(free.done))}
-              {shows('rest') && free.earlier.length > 0 && section('earlier', groupName('earlier'), free.earlier.length, withDetail(free.earlier))}
+              {shows('rest') && free.earlier.length > 0 && section('earlier', memberLook ? tr(t, 'super.today.earlierN', 'Show {n} from earlier days', { n: String(free.earlier.length) }) : groupName('earlier'), free.earlier.length, withDetail(free.earlier))}
               {extra}
             </>
           )}

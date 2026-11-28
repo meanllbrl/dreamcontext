@@ -10,24 +10,26 @@
  * two rated runs), Gantt (a task of his own), Pera (off), Quill (hand-edited: waits for approval).
  * Asserts, by criterion:
  *   (1)  Philip opens as the chat full page with his panel at the right; no floating member card;
- *   (2)  the head, the profile's tabs (Overview, Tasks, Routines, Instructions; counts), Overview's
- *        sections top to bottom; no day nav, filter, Done today, Others for his cards;
+ *   (2)  the head (name, summary line, rating, switch), the five tabs (Overview, Tasks, Routines,
+ *        Learned, Profile; counts), Overview's sections top to bottom; no day nav, filter, Done
+ *        today, Others for his cards;
  *   (3)  the Tasks tab: his tasks in their groups, never Gantt's;
  *   (5)  a task row opens the TaskStrip above the chat;
  *   (6)  the Routines tab: a routine's switch turns it off and on through the route;
- *   (7)  the Instructions tab: Edit opens its dialog;
+ *   (7)  the Profile tab: the model chip; Instructions opens its sub-page, Edit its markdown editor;
  *   (8)  no unrated count; Recent jobs: Rate -> 2 stars stored, the note field, Save -> lesson,
- *        What Philip follows shows it, All N › opens Instructions; no row named after the member;
+ *        the Learned tab lists it with Undo or Use it; no row named after the member;
  *        All work › opens the full Scorecard tab; ⌘W back to the panel;
- *   (14) the note box: a note saved is stored as his line, listed with Undo; Undo removes it;
- *   (10) Pera (off): no composer, head + Instructions only; Quill: the approval band;
+ *   (14) Overview's note box: a note saved is stored as his line, listed on Learned with Undo;
+ *        Undo removes it;
+ *   (10) Pera (off): no composer, head + Profile only, no tabs; Quill: the approval band;
  *   (12) < 720 px: the "Chat · Philip" switch; 1280 and 1440, dark and light;
- *   (13) ⋯ -> Profile opens Üyeleri yönet with Philip selected.
+ *   (13) ⋯ -> Profile opens his panel's Profile tab.
  * Console errors and failed requests are a FAIL. Screenshots: <outDir>/<nn>-<what>.png.
  */
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,6 +92,7 @@ function setup() {
   const steps = [
     ['vaults add', spawnSync(process.execPath, [CLI, 'vaults', 'add', VAULT, PROJ], { env: env(), encoding: 'utf-8' })],
     ['philip', dc('agents', 'create', SLUG, '--title', 'Philip Ads', '--prompt', 'Runs the paid ads and keeps every budget inside its limit. Reports twice a day.')],
+    ['philip summary', dc('agents', 'edit', SLUG, '--summary', 'Runs the paid ads and keeps every budget inside its limit.')],
     ['gantt', dc('agents', 'create', 'gantt', '--title', 'Gantt', '--prompt', 'Writes the onboarding mails.')],
     ['pera', dc('agents', 'create', 'pera', '--title', 'Pera', '--prompt', 'Studies competitor prices.')],
     ['routine', dc('automations', 'create', RUN, '--title', 'Ad budget check', '--agent', SLUG, '--job', 'Check every ad set budget.', '--days', 'daily', '--at', '03:00')],
@@ -124,24 +127,6 @@ async function handOver(page, base) {
   await page.waitForTimeout(800);
   if (await page.locator('[data-testid="super-handover-btn"]:visible').count()) await page.locator('[data-testid="super-handover-btn"]:visible').first().click();
   return until(page, async () => (await page.locator('[data-testid="super-surface"]:visible').count()) > 0, 60000);
-}
-
-/** Moves the first-given time of the member's `stars` rating `days` back, on disk (the trend's "before"). */
-function ageRating(stars, days) {
-  const local = join(HOME, '.dreamcontext', 'local');
-  let moved = false;
-  for (const f of readdirSync(local, { recursive: true }).map(String).filter((x) => x.endsWith('agent-scorecards.json'))) {
-    const path = join(local, f);
-    const doc = JSON.parse(readFileSync(path, 'utf-8'));
-    const walk = (o) => {
-      if (!o || typeof o !== 'object') return;
-      if (o.stars === stars && typeof o.firstAt === 'string' && !moved) { o.firstAt = new Date(Date.now() - days * 86_400_000).toISOString(); moved = true; return; }
-      for (const v of Object.values(o)) walk(v);
-    };
-    walk(doc);
-    if (moved) { writeFileSync(path, JSON.stringify(doc, null, 2)); break; }
-  }
-  return moved;
 }
 
 const scorecard = async (page) => (await pageFetch(page, VAULT, 'GET', `/agents/${SLUG}/scorecard`)).json;
@@ -194,9 +179,6 @@ async function desk(browser, base) {
   const runs0 = (await scorecard(page))?.runs ?? [];
   ok('setup: three finished runs of the routine', runs0.length >= 3, JSON.stringify(runs0).slice(0, 300));
   for (const [i, r] of runs0.slice(1, 3).entries()) await pageFetch(page, VAULT, 'POST', `/agents/${SLUG}/scorecard/rate`, { run: r.key, stars: i ? 5 : 4 });
-  // The 4-star rating first given three weeks ago, so the head draws its trend line ("up from 4.0").
-  ok('setup: one rating aged three weeks (the trend line has a "before")', ageRating(4, 21), 'no 4-star rating on disk');
-  ok('setup: the head\'s trend has a before', (await scorecard(page))?.trend?.before === 4, JSON.stringify((await scorecard(page))?.trend));
   ok('setup: main Super handed over', await handOver(page, base));
   await applyTheme(page, 'dark');
   await calm(page, 1200);
@@ -214,23 +196,25 @@ async function desk(browser, base) {
   ok('(1) …its right edge at the window\'s right', !!geo && geo.right >= geo.w - 24 && geo.left > geo.w / 2, JSON.stringify(geo));
   const floating = await st.locator('[data-testid="super-container"][data-kind="member"]:visible').count();
   ok('(1) no floating member card on his page', floating === 0, `floating ${floating}`);
-  await until(page, async () => (await head.locator('[data-testid="sc-headline"]').count()) === 1, 10000);
+  await until(page, async () => /4\.5/.test(await head.innerText()), 10000);
   await shots(page, '01-philip-page');
 
   // (2) The head, the tabs, Overview's sections and what it does not draw.
   const tabBar = panel.getByTestId('member-tabs');
   const tab = (k) => panel.getByTestId(`member-tab-${k}`);
   const onTab = async (k) => { await tab(k).click(); return until(page, async () => (await tab(k).getAttribute('aria-selected')) === 'true', 5000); };
-  ok('(2) the profile\'s four tabs, Overview open', (await tabBar.count()) === 1 && (await tabBar.locator('[role="tab"]').count()) === 4 && (await tab('overview').getAttribute('aria-selected')) === 'true', await tabBar.innerText().catch(() => '(none)'));
+  const tabKeys = await tabBar.locator('[role="tab"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
+  ok('(2) the five tabs Overview, Tasks, Routines, Learned, Profile; Overview open', (await tabBar.count()) === 1 && JSON.stringify(tabKeys) === JSON.stringify(['overview', 'tasks', 'routines', 'learned', 'profile'].map((k) => `member-tab-${k}`)) && (await tab('overview').getAttribute('aria-selected')) === 'true', JSON.stringify(tabKeys));
   ok('(2) Tasks and Routines tabs show their counts', await until(page, async () => /Tasks\s*2/.test(await tab('tasks').innerText()) && /Routines\s*1/.test(await tab('routines').innerText()), 8000), (await tabBar.innerText()).replace(/\s+/g, ' '));
   const order = await panel.evaluate((el) => [...el.querySelectorAll('[data-testid="member-panel-head"], [data-testid="member-tabs"], [data-testid^="member-section-"]')].map((n) => n.getAttribute('data-testid') === 'member-panel-head' ? 'head' : n.getAttribute('data-testid') === 'member-tabs' ? 'tabs' : n.getAttribute('data-section')).filter((v, i, a) => a.indexOf(v) === i));
-  const want = ['head', 'tabs', 'scorecard', 'follows'];
+  const want = ['head', 'tabs', 'scorecard'];
   const pos = want.map((w) => order.indexOf(w));
-  ok('(2) Overview: head, tabs, Recent jobs, What Philip follows, in that order', pos.every((p) => p >= 0) && pos.every((p, i) => !i || p > pos[i - 1]), JSON.stringify(order));
-  ok('(2) Overview has no Tasks, Routines or Instructions section (they are tabs)', !order.includes('routines') && !order.includes('instructions') && !order.includes('tasks'), JSON.stringify(order));
+  ok('(2) Overview: head, tabs, Recent jobs, in that order', pos.every((p) => p >= 0) && pos.every((p, i) => !i || p > pos[i - 1]), JSON.stringify(order));
+  ok('(2) Overview has no Tasks, Routines, Instructions or What follows section (they are tabs)', !['routines', 'instructions', 'tasks', 'follows'].some((s) => order.includes(s)), JSON.stringify(order));
+  ok('(2) Overview carries the note box', (await panel.getByTestId('sc-note-box').count()) === 1);
   const headText = (await head.innerText()).replace(/\s+/g, ' ');
-  ok('(2) head: name, role sentence, rating, model', /Philip Ads/.test(headText) && /Runs the paid ads/.test(headText) && /4\.5/.test(headText) && (await head.getByTestId('member-panel-model').count()) === 1, headText);
-  ok('(2) head: the trend line is drawn (so its contrast is measured below)', (await head.getByTestId('sc-headline-trend').count()) === 1, headText);
+  const sumLine = await panel.getByTestId('member-panel-summary').innerText().catch(() => '');
+  ok('(2) head: name, summary line, rating; the model moved to Profile', /Philip Ads/.test(headText) && /Runs the paid ads/.test(sumLine) && /4\.5/.test(headText) && (await head.getByTestId('member-panel-model').count()) === 0, `${headText} | ${sumLine}`);
   ok('(2) head carries his on/off switch', (await head.getByTestId('member-head-switch').count()) === 1);
   const absent = { day: await panel.getByTestId('super-agenda-day').count(), pastbar: await panel.getByTestId('super-agenda-pastbar').count(), filter: await panel.locator('[data-testid^="super-agenda-filter"]').count(), done: await panel.locator('[data-section="done"]').count(), add: await panel.locator('[data-testid="super-agenda-pad-add"], [data-testid="today-add"]').count() };
   ok('(2) no day nav, filter, Done today, Add to agenda', Object.values(absent).every((n) => n === 0), JSON.stringify(absent));
@@ -266,8 +250,6 @@ async function desk(browser, base) {
   ok('(8) the note is stored, byte for byte', await until(page, async () => Object.values((await scorecard(page))?.card?.ratings ?? {}).some((r) => r.note === NOTE), 8000));
   const lessonShown = await until(page, async () => (await held.locator('[data-testid="sc-run-lesson"], [data-testid="sc-lesson-undo"], [data-testid="sc-lesson-use"]').count()) >= 1, 45000);
   ok('(8) after Save the held row shows the lesson with Undo or Use it', lessonShown, (await held.innerText().catch(() => '')).slice(0, 300));
-  const follows = panel.locator('[data-testid="member-section-follows"]');
-  ok('(8) What Philip follows shows the lesson and All 1', await until(page, async () => (await follows.getByTestId('sc-learned-line').count()) === 1 && /1/.test(await follows.getByTestId('sc-follows-all').innerText().catch(() => '')), 8000), (await follows.innerText().catch(() => '')).slice(0, 400));
   await calm(page); await panel.screenshot({ path: join(OUT, '05-lesson-learned.png') }).catch(() => {});
   await shot(page, '05b-after-rating-1440-dark');
   const downDark = await lowContrast(page, '[data-testid="super-page-panel"]');
@@ -275,7 +257,7 @@ async function desk(browser, base) {
   const downLight = await lowContrast(page, '[data-testid="super-page-panel"]');
   await shot(page, '05c-after-rating-1440-light');
   await applyTheme(page, 'dark');
-  ok('(12) after rating: the falling trend, the held row and What follows keep AA contrast (both themes)', (await head.locator('[data-testid="sc-headline-trend"].is-down').count()) === 1 && !downDark.length && !downLight.length, [...downDark, ...downLight].slice(0, 8).join(' | '));
+  ok('(12) after rating: the held row and the note box keep AA contrast (both themes)', !downDark.length && !downLight.length, [...downDark, ...downLight].slice(0, 8).join(' | '));
 
   // (8) All work › opens the full Scorecard tab; ⌘W back to the panel.
   await sec.getByTestId('sc-all-work').click();
@@ -324,7 +306,7 @@ async function desk(browser, base) {
 
   // (6) The Routines tab: a routine's switch through the route.
   ok('(6) the Routines tab opens', await onTab('routines'));
-  const routineSwitch = panel.locator('[data-testid="member-routine-switch"]').first();
+  const routineSwitch = panel.locator('[data-testid="tw-routines"] [role="switch"]').first();
   const autoOn = async () => { const r = dc('automations', 'list', '--json'); try { const j = JSON.parse(r.stdout); return (Array.isArray(j) ? j : j.automations ?? []).find((a) => a.slug === RUN || a.id === RUN)?.enabled; } catch { return undefined; } };
   ok('(6) the routine row has a switch', await until(page, async () => (await routineSwitch.count()) === 1, 5000));
   await calm(page); await shot(page, '02b-routines-tab-1440-dark');
@@ -334,53 +316,61 @@ async function desk(browser, base) {
   await routineSwitch.click();
   ok('(6) …and on again', await until(page, async () => (await autoOn()) === before, 8000));
 
-  // (8) Overview's All N › opens the Instructions tab with the list.
-  await onTab('overview');
-  await follows.getByTestId('sc-follows-all').click();
-  ok('(8) All N › opens the Instructions tab', await until(page, async () => (await tab('instructions').getAttribute('aria-selected')) === 'true', 5000));
-  const notes = panel.locator('[data-testid="member-section-notes"]');
-  { const c = await clipped(); ok('(15) Instructions tab: no row sub-line is cut (1280, 1440)', c.length === 0, c.slice(0, 4).join(' | ')); }
-  ok('(8) …its list has the lesson with Undo or Use it', await until(page, async () => (await notes.locator('[data-testid="sc-follow-row"][data-kind="lesson"]').count()) === 1 && (await notes.locator('[data-testid="sc-lesson-undo"], [data-testid="sc-lesson-use"]').count()) >= 1, 8000), (await notes.innerText().catch(() => '')).slice(0, 300));
+  // (8) The Learned tab lists the lesson from the rating note.
+  ok('(8) the Learned tab opens', await onTab('learned'));
+  const learned = panel.getByTestId('member-learned');
+  const lessonRow = learned.locator('[data-testid="ml-row"][data-kind="lesson"]');
+  ok('(8) …it lists the lesson with Undo or Use it', await until(page, async () => (await lessonRow.count()) === 1 && (await lessonRow.locator('[data-testid="sc-lesson-undo"], [data-testid="sc-lesson-use"]').count()) >= 1, 8000), (await learned.innerText().catch(() => '')).slice(0, 300));
+  { const c = await clipped(); ok('(15) Learned tab: no row sub-line is cut (1280, 1440)', c.length === 0, c.slice(0, 4).join(' | ')); }
 
-  // (14) The note box: saved as his line, listed with Undo, Undo removes it.
-  const box = notes.getByTestId('sc-note-box-input');
+  // (14) Overview's note box: saved as his line, listed on Learned with Undo, Undo removes it.
+  await onTab('overview');
+  const box = panel.getByTestId('sc-note-box-input');
   const LINE = 'TEST_ ile başlayan kampanyalara dokunma';
   await box.fill(LINE);
-  await calm(page, 300); await shot(page, '06a-instructions-tab-note-1440-dark');
-  await notes.getByTestId('sc-note-box-save').click();
+  await calm(page, 300); await shot(page, '06a-overview-note-1440-dark');
+  await panel.getByTestId('sc-note-box-save').click();
   const lines = async () => ((await scorecard(page))?.card?.criteria ?? []).filter((c) => !c.removedAt).map((c) => c.text);
   ok('(14) the note is stored as his line, byte for byte', await until(page, async () => (await lines()).includes(LINE), 8000), JSON.stringify(await lines()));
-  const noteRow = notes.locator('[data-testid="sc-follow-row"][data-kind="note"]').filter({ hasText: LINE });
-  ok('(14) the box empties and the note is listed first with Undo', await until(page, async () => (await box.inputValue()) === '' && (await noteRow.count()) === 1 && (await notes.locator('[data-testid="sc-follow-row"]').first().getAttribute('data-kind')) === 'note', 8000));
-  await calm(page); await shot(page, '06b-instructions-tab-1440-dark');
+  ok('(14) the box empties', await until(page, async () => (await box.inputValue()) === '', 8000));
+  await onTab('learned');
+  const noteRow = learned.locator('[data-testid="ml-row"][data-kind="note"]').filter({ hasText: LINE });
+  ok('(14) Learned lists the note first, with Undo', await until(page, async () => (await noteRow.count()) === 1 && (await noteRow.getByTestId('sc-note-undo').count()) === 1 && (await learned.getByTestId('ml-row').first().getAttribute('data-kind')) === 'note', 8000), (await learned.innerText().catch(() => '')).slice(0, 300));
+  await calm(page); await shot(page, '06b-learned-tab-1440-dark');
   await applyTheme(page, 'light'); await calm(page, 600);
   const insLight = await lowContrast(page, '[data-testid="super-page-panel"]');
-  await shot(page, '06c-instructions-tab-1280-light');
+  await shot(page, '06c-learned-tab-1440-light');
   await applyTheme(page, 'dark');
-  ok('(12) the Instructions tab keeps AA contrast (light)', insLight.length === 0, insLight.slice(0, 8).join(' | '));
+  ok('(12) the Learned tab keeps AA contrast (light)', insLight.length === 0, insLight.slice(0, 8).join(' | '));
   await noteRow.getByTestId('sc-note-undo').click();
   ok('(14) Undo removes the line', await until(page, async () => !(await lines()).includes(LINE) && (await noteRow.count()) === 0, 8000));
 
-  // (7) Instructions' Edit opens its dialog.
-  await panel.getByTestId('member-instructions-edit').click();
-  const dlg = page.locator('[role="dialog"]:visible').filter({ hasText: /Instructions|Talimat|Philip/ });
-  ok('(7) Edit opens the Instructions dialog', await until(page, async () => (await dlg.count()) >= 1, 8000));
-  await calm(page); await shot(page, '06-instructions-dialog-1440-dark');
-  await page.keyboard.press('Escape'); await page.waitForTimeout(400);
-  if (await dlg.count()) await dlg.first().getByRole('button', { name: /Cancel|Vazgeç|Close|Kapat/ }).first().click().catch(() => {});
+  // (7) Profile: the model chip; Instructions opens its sub-page, Edit its markdown editor.
+  ok('(7) the Profile tab opens', await onTab('profile'));
+  const plist = panel.getByTestId('member-profile-list');
+  ok('(7) Profile carries the model chip', await until(page, async () => (await plist.getByTestId('mp-model-chip').count()) === 1, 8000), (await plist.innerText().catch(() => '')).slice(0, 300));
+  { const c = await clipped(); ok('(15) Profile tab: no row sub-line is cut (1280, 1440)', c.length === 0, c.slice(0, 4).join(' | ')); }
+  await calm(page); await shot(page, '06d-profile-tab-1440-dark');
+  await plist.getByTestId('mp-row-instructions').click();
+  const sub = panel.getByTestId('mp-sub');
+  ok('(7) Instructions opens its sub-page', await until(page, async () => (await sub.getAttribute('data-sub').catch(() => null)) === 'instructions', 5000));
+  await sub.locator('.mp-editbtn').click();
+  const ed = panel.getByTestId('md-editor');
+  ok('(7) Edit opens the markdown editor with his instructions', await until(page, async () => (await ed.count()) === 1 && /Runs the paid ads/.test(await ed.getByTestId('md-editor-input').inputValue()), 5000));
+  await calm(page); await shot(page, '06-instructions-editor-1440-dark');
+  await ed.getByTestId('md-editor-input').focus(); await page.keyboard.press('Escape');
+  ok('(7) Esc cancels the editor', await until(page, async () => (await ed.count()) === 0, 5000));
+  await sub.getByTestId('mp-back').click();
   await onTab('overview');
 
-  // (13) ⋯ -> Profile -> Üyeleri yönet with Philip selected.
+  // (13) ⋯ -> Profile opens his panel's Profile tab.
   await st.locator('[data-testid="super-head-more"]:visible').first().click();
   const prof = page.locator('[data-testid="super-head-profile"]:visible');
   ok('(13) the ⋯ menu has Profile', await until(page, async () => (await prof.count()) === 1, 5000));
   await prof.click();
-  const mm = page.locator('[data-testid="manage-members-modal"]:visible');
-  ok('(13) Profile opens Üyeleri yönet', await until(page, async () => (await mm.count()) === 1, 8000));
-  const sel = await mm.locator('[data-testid="manage-members-member"].is-cur').getAttribute('data-slug').catch(() => null);
-  ok('(13) …with Philip selected', sel === SLUG, `selected ${sel}`);
-  await calm(page); await shot(page, '08-profile-manage-members-1440-dark');
-  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+  ok('(13) Profile opens his panel\'s Profile tab', await until(page, async () => (await tab('profile').getAttribute('aria-selected')) === 'true' && (await panel.getByTestId('member-profile-list').count()) === 1, 8000));
+  await calm(page); await shot(page, '08-menu-profile-tab-1440-dark');
+  await onTab('overview');
 
   // (12) < 720: the switch.
   await page.setViewportSize({ width: 700, height: 900 }); await calm(page, 1000);
@@ -396,9 +386,10 @@ async function desk(browser, base) {
   ok('(10) Pera\'s page opens', await until(page, async () => (await ps.locator('[data-testid="member-panel-head"]').count()) === 1, 15000));
   await calm(page, 1200);
   const pComposer = await ps.locator('.chat-cmp-input:visible').count();
-  const pSecs = await ps.locator('[data-testid="super-page-panel"] [data-testid^="member-section-"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')));
+  const pPanel = ps.locator('[data-testid="super-page-panel"]');
+  const pSecs = await pPanel.locator('[data-testid^="member-section-"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')));
   ok('(10) off: no composer', pComposer === 0, `composers ${pComposer}`);
-  ok('(10) off: the panel is head + Instructions', JSON.stringify(pSecs) === '["instructions"]', JSON.stringify(pSecs));
+  ok('(10) off: the panel is head + Profile, no tabs, no work sections', (await pPanel.getByTestId('member-profile-list').count()) === 1 && (await pPanel.getByTestId('member-tabs').count()) === 0 && pSecs.length === 0, JSON.stringify(pSecs));
   ok('(10) off: the head switch is live', (await ps.locator('[data-testid="member-head-switch"]:not([disabled])').count()) === 1);
   const offLine = await ps.getByTestId('member-refusal').innerText().catch(() => '');
   ok('(10) off: its line points at the switch, never a Member card', /switch/.test(offLine) && !/Member card/.test(offLine), offLine);

@@ -228,7 +228,8 @@ describe("the stage's head is the member's (AC2)", () => {
     expect(parts).not.toContain('data-testid="super-member-model"');
     const panel = src('dashboard/src/components/sleepy/super/MemberPanel.tsx');
     expect(panel).toMatch(/t\('superStage\.member\.claudeOnly'\)/);
-    expect(panel).toContain('memberModelLabel(tool ? null : agent, spawn)');
+    // The model lives in Profile's chip now (plan uye-profil A); the head shows name and role.
+    expect(panel).toContain('memberNameParts(agent?.title, info.slug)');
     expect(parts).toContain('data-testid="super-member-project"');
     expect(parts).toContain('data-testid="super-member-global"');
     // The project name comes before the face; no select, no job line in the head.

@@ -3,19 +3,19 @@ import { useSyncExternalStore } from 'react';
 /**
  * Which tab of a member's panel is open (owner 26 Nov, direction A: "Profil sekmeleri"; plan
  * ekip-penceresi-v2 C3: tab 4 is Profile, the member's settings): Overview, Tasks, Routines,
- * Profile. One store per app session, keyed by the member (`memberKey`), so a presentation, a tab
+ * Learned (what it follows because of him or the Super, plan uye-profil A), Profile. One store per app session, keyed by the member (`memberKey`), so a presentation, a tab
  * change on the left or a remount never sends him back to Overview; a link inside one tab (an
  * "All N ›") opens another through `setMemberTab`.
  */
-export type MemberTab = 'overview' | 'tasks' | 'routines' | 'profile';
-export const MEMBER_TABS: readonly MemberTab[] = ['overview', 'tasks', 'routines', 'profile'];
+export type MemberTab = 'overview' | 'tasks' | 'routines' | 'learned' | 'profile';
+export const MEMBER_TABS: readonly MemberTab[] = ['overview', 'tasks', 'routines', 'learned', 'profile'];
 
 /** Where the member's stage is: a project, or the Global team's general chat (no project). */
 export type MemberPlace = 'project' | 'global';
 
 /** The tabs a place shows (C4): the general chat has no tasks and no routines of its own. */
 export function memberTabsOf(place: MemberPlace = 'project'): readonly MemberTab[] {
-  return place === 'global' ? ['overview', 'profile'] : MEMBER_TABS;
+  return place === 'global' ? ['overview', 'learned', 'profile'] : MEMBER_TABS;
 }
 
 const tabs = new Map<string, MemberTab>();

@@ -1,0 +1,40 @@
+/* The member's Learned tab (plan uye-profil A, item 3): a lede, filter chips, then one row per
+   thing it follows (source, time, the rule, his words or the reason, the actions). */
+.ml { display: flex; flex-direction: column; padding: var(--space-4) var(--space-2) var(--space-6); min-width: 0; }
+.ml-lede { margin: 0 0 var(--space-3); font-size: 12px; line-height: 1.45; color: var(--color-text-tertiary); }
+.ml-seg { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: var(--space-3); }
+.ml-segb {
+  font: inherit; font-size: 12px; line-height: 1.4; color: var(--color-text-secondary); background: none; cursor: pointer;
+  border: 1px solid var(--color-border-hover); border-radius: 999px; padding: 3px 7px;
+}
+.ml-segb .ml-n { color: var(--color-text-tertiary); }
+.ml-segb.is-on { background: var(--color-bg-tertiary); border-color: var(--color-bg-tertiary); color: var(--color-text); font-weight: 600; }
+.ml-segb.is-on .ml-n { color: var(--color-text-secondary); font-weight: 400; }
+.ml-segb:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+.ml-row { padding: var(--space-3) 0; border-top: 1px solid var(--color-border); }
+.ml-seg + .ml-row, .ml-seg + .ml-failed + .ml-row { border-top: 0; }
+.ml-row.is-undone .ml-rule { color: var(--color-text-tertiary); }
+.ml-who { display: flex; gap: var(--space-2); align-items: center; font-size: 12px; color: var(--color-text-tertiary); }
+.ml-src { font-weight: 600; color: var(--color-text-secondary); }
+.ml-when { margin-left: auto; white-space: nowrap; }
+.ml-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--color-text-tertiary); }
+.ml-dot.is-you { background: var(--color-accent); }
+.ml-dot.is-rating { background: var(--color-warning); }
+.ml-tag { font-size: 11px; border: 1px solid var(--color-border); border-radius: 999px; padding: 0 6px; color: var(--color-text-tertiary); }
+.ml-rule { margin: var(--space-1) 0 0; font-size: 14px; line-height: 1.45; color: var(--color-text); overflow-wrap: anywhere; }
+.ml-rule .sc-stars { font-size: 13px; vertical-align: 1px; }
+.ml-why { margin: var(--space-1) 0 0; font-size: 12px; line-height: 1.45; color: var(--color-text-tertiary); overflow-wrap: anywhere; }
+.ml-why q { color: var(--color-text-secondary); font-style: italic; }
+.ml-acts { display: flex; gap: 14px; margin-top: 6px; font-size: 13px; align-items: center; }
+.ml-acts .mcb-link { font-size: 13px; }
+.ml-q { font: inherit; font-size: 13px; background: none; border: 0; padding: 0; color: var(--color-text-secondary); cursor: pointer; }
+.ml-q:hover { color: var(--color-text); }
+.ml-edit {
+  width: 100%; margin-top: var(--space-1); font: inherit; font-size: 14px; line-height: 1.45; color: var(--color-text);
+  background: var(--color-bg-secondary); border: 1px solid var(--color-border-focus); border-radius: 8px; padding: 6px 8px; resize: vertical;
+}
+.ml-diff .aiteam-approval-pre { max-height: 220px; overflow: auto; }
+.ml-older { font: inherit; font-size: 13px; color: var(--color-text-secondary); background: none; border: 0; border-top: 1px solid var(--color-border); text-align: left; padding: var(--space-3) 0 0; cursor: pointer; }
+.ml-older:hover { color: var(--color-text); }
+.ml-empty, .ml-failed { margin: var(--space-2) 0; font-size: 13px; color: var(--color-text-tertiary); }
+.ml-failed { color: var(--color-error-ink, var(--color-error)); }

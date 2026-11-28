@@ -110,3 +110,30 @@
 .member-notebox-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .member-notebox-hint { font-size: var(--font-size-xs); color: var(--color-text-tertiary); min-width: 0; }
 .member-notebox .sc-write-error { margin: 0; }
+
+/* ── Direction A head (plan uye-profil A, level 1): a 48 px face, the name at 20 px, the role,
+   a row of status chips; its switch at the right; his one line under it. ─────────────────── */
+.member-panel-headwrap { flex: none; border-bottom: 1px solid var(--color-border); margin-bottom: var(--space-3); }
+.member-panel-headwrap .member-panel-head { padding: var(--space-5) var(--space-5) var(--space-3); border-bottom: 0; margin-bottom: 0; }
+.member-panel-headwrap .member-panel-name { flex: none; font-size: 20px; line-height: 1.2; }
+.member-panel-headwrap .member-panel-role { font-size: 14px; color: var(--color-text-secondary); margin-top: 2px; }
+.member-panel-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-2); }
+.member-panel-chips:empty { display: none; }
+.member-panel-headwrap .member-panel-chips { margin: calc(var(--space-2) - var(--space-3)) var(--space-5) var(--space-3) calc(var(--space-5) + 48px + var(--space-3)); }
+.member-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--color-border-hover); border-radius: 999px; padding: 2px 8px; font-size: 12px; line-height: 16px; color: var(--color-text-secondary); white-space: nowrap; }
+.member-chip.member-head-rating { font-size: 12px; align-items: center; }
+.member-chip .member-head-avg { font-weight: var(--font-weight-normal); color: var(--color-text-secondary); }
+.member-chip-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.member-chip-spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--color-success); border-right-color: transparent; flex: none; animation: member-chip-spin 900ms linear infinite; }
+@keyframes member-chip-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .member-chip-spin { animation: none; } }
+.member-panel-summary { margin: 0; padding: 0 var(--space-5) var(--space-4); font-size: 14px; line-height: 1.5; color: var(--color-text-secondary); }
+.member-panel-headwrap + .member-tabs { margin-top: calc(-1 * var(--space-3)); }
+/* Five tabs fit the 360 px default panel (a dragged narrower one scrolls them). */
+.member-tabs { gap: var(--space-3); padding: 0 var(--space-2) 0 var(--space-5); }
+.member-tab { font-size: 13px; gap: 4px; padding: 10px 0; }
+
+/* Overview in the member's look: section heads read as titles (15 px), never as grey filters. */
+[data-member-look='true'] .today-sec-h { height: 32px; font-size: 15px; color: var(--color-text); }
+[data-member-look='true'] .today-sec-h .super-agenda-n { display: none; }
+[data-member-look='true'] .today-sec-first { font-weight: var(--font-weight-normal); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
