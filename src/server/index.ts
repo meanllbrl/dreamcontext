@@ -193,7 +193,7 @@ import {
   handleScorecardCheck, handleScorecardCriteria, handleScorecardDraft, handleScorecardFresh, handleScorecardGet, handleScorecardGoal,
   handleScorecardLessonUndo, handleScorecardLessonUse, handleScorecardRate, handleScorecardVerdict,
 } from './routes/agent-scorecard.js';
-import { handleLearnedDrop, handleLearnedGet, handleLearnedKeep, handleLearnedUndo } from './routes/learned.js';
+import { handleLearnedDrop, handleLearnedEdit, handleLearnedGet, handleLearnedKeep, handleLearnedUndo, handleMemberRules } from './routes/learned.js';
 import {
   handleAgentsList,
   handleAgentsShow,
@@ -208,6 +208,7 @@ import {
   handleAgentsBoardScope,
   handleAgentsSetEnabled,
   handleAgentsPlace,
+  handleAgentsSummary,
   handleAgentsPhotoGet, handleAgentsStage, handleAgentsHistory,
   handleAgentsPhotoUpload,
 } from './routes/agents.js';
@@ -1113,6 +1114,7 @@ export function buildRouter(): Router {
   // The Ekip list's on/off switch (plan-r10 1d): owner page only, never re-approves.
   router.post('/api/agents/:slug/enabled', handleAgentsSetEnabled);
   router.post('/api/agents/:slug/place', handleAgentsPlace);
+  router.post('/api/agents/:slug/summary', handleAgentsSummary);
   router.get('/api/agents/:slug/photo', handleAgentsPhotoGet);
   router.get('/api/agents/:slug/stage', handleAgentsStage);
   router.get('/api/agents/:slug/history', handleAgentsHistory);
@@ -1189,6 +1191,8 @@ export function buildRouter(): Router {
   router.post('/api/learned/:id/undo', handleLearnedUndo);
   router.post('/api/learned/:id/keep', handleLearnedKeep);
   router.post('/api/learned/:id/drop', handleLearnedDrop);
+  router.post('/api/learned/:id/edit', handleLearnedEdit);
+  router.get('/api/agents/:slug/rules', handleMemberRules);
   router.post('/api/automations/:slug/enable', handleAutomationsEnable);
   router.post('/api/automations/:slug/disable', handleAutomationsDisable);
   // Distinct segment-count SHAPES from the bare `/:slug` routes above (see the

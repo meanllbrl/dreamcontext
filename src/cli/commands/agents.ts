@@ -6,6 +6,7 @@ import chalk from 'chalk';
 import { confirm } from '@inquirer/prompts';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { success, error, header, warn } from '../../lib/format.js';
+import { setMemberSummary } from '../../lib/agents/member-oneline.js';
 import {
   agentUsage,
   createAgent,
@@ -403,9 +404,10 @@ export function registerAgentsCommand(program: Command): void {
     .option('--no-learning', 'Stop keeping a pattern of lessons')
     .option('--reports-to <agent>', 'The agent it reports to ("none" = straight to you). Unhashed: changes only how the team is drawn')
     .option('--team <name>', 'Its team\'s name, carried by a lead and inherited by its reports ("none" removes it). Unhashed')
+    .option('--summary <text>', 'Its one line "what it does", shown under its name in the member panel ("none" removes it). Unhashed: stays approved')
     .option('--photo <file>', 'Its photo: a PNG, JPEG, GIF or WebP file (4 MB at most, no symlink); "none" removes it. Unhashed: stays approved')
     .option('--autonomy <level>', `How much it decides alone (${CHOOSABLE_AGENT_AUTONOMY.join(', ')}); sets the permission mode of its sessions`)
-    .action((slug: string, opts: SoulOptions & { photo?: string; title?: string; prompt?: string; quote?: string; model?: string; effort?: string; whiteboard?: string; boardOnly?: boolean; learning?: boolean; reportsTo?: string; team?: string; autonomy?: string }) => {
+    .action((slug: string, opts: SoulOptions & { photo?: string; title?: string; prompt?: string; quote?: string; model?: string; effort?: string; whiteboard?: string; boardOnly?: boolean; learning?: boolean; reportsTo?: string; team?: string; autonomy?: string; summary?: string }) => {
       const root = ensureContextRoot();
       try {
         const patch: AgentIdentityPatch = {};
@@ -427,7 +429,7 @@ export function registerAgentsCommand(program: Command): void {
         const place: AgentPlacementPatch = {};
         if (opts.reportsTo !== undefined) place.reportsTo = opts.reportsTo === 'none' ? null : opts.reportsTo;
         if (opts.team !== undefined) place.team = opts.team;
-        if (Object.keys(patch).length === 0 && Object.keys(place).length === 0 && opts.photo === undefined) {
+        if (Object.keys(patch).length === 0 && Object.keys(place).length === 0 && opts.photo === undefined && opts.summary === undefined) {
           warn('Nothing to change.');
           return;
         }
@@ -453,6 +455,8 @@ export function registerAgentsCommand(program: Command): void {
             warn(`"${slug}" has no reports yet: its team "${placed.team}" shows once someone reports to it.`);
           }
         }
+        // The summary is not approval-hashed either: written directly, as the place in the team.
+        if (opts.summary !== undefined) setMemberSummary(root, slug, opts.summary === 'none' ? null : String(opts.summary));
         // Photo is not approval-hashed, so it is written directly (no re-approval, no card) and
         // whoever runs this may set it, as with the title and the place in the team.
         if (opts.photo !== undefined) {
