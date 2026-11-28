@@ -303,7 +303,7 @@
    list ends, and a page asked for (new member, org chart, empty) fills the right cell over it. */
 .tw-window.tw-dock {
   inset: var(--space-4) var(--space-4) var(--space-4);
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: var(--tw-list-w, 264px) minmax(0, 1fr);
   overflow: visible;
   border: 0;
   border-radius: 0;
@@ -365,6 +365,38 @@
 .project-instance[data-shell="new"]:has(.agent-surface.expanded .super-surface[data-page][data-page]) .tw-window.tw-dock { inset: 0; }
 .project-instance[data-shell="new"]:has(.agent-surface.expanded .super-surface[data-page][data-page]) .tw-dock :is(.tw-tl, .tw-rail) { border-width: 0 1px 0 0; border-radius: 0; }
 .project-instance[data-shell="new"]:has(.agent-surface.expanded .super-surface[data-page][data-page]) .tw-dock .tw-slot { border: 0; border-radius: 0; }
+
+/* The list's right edge (uye-listesi-daralt): the sidebar's handle (ChatDrawer.css .ns-dr-handle),
+   a 2px accent line on hover, focus or drag; drag it, or focus it and use the arrow keys. */
+.tw-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 8px;
+  margin-left: -4px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.tw-edge::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background 0.15s; }
+.tw-edge:hover::after, .tw-edge:focus-visible::after, body.tw-resizing .tw-edge::after { background: var(--color-accent); }
+body.tw-resizing { cursor: col-resize; user-select: none; }
+body.tw-resizing .agent-surface { pointer-events: none; }
+
+/* Photos only (Telegram's folded chat list): faces centred, the mark on the face's corner, a thin
+   line for each group, the search a magnifier. The name shows on hover (the row's title). */
+.tw-tl--compact { padding-left: var(--space-1); padding-right: var(--space-1); }
+.tw-tl--compact .tw-tl-head { justify-content: center; margin: 0 0 var(--space-2); }
+.tw-findbtn { width: 40px; height: 40px; border-radius: var(--radius-md); background: var(--color-bg-tertiary); color: var(--color-text-secondary); }
+.tw-tl--compact .tw-grp { display: block; height: 0; margin: var(--space-2) var(--space-3); padding: 0; border-top: 1px solid var(--color-border); }
+.tw-tl--compact .tw-grp > *, .tw-tl--compact .tw-gcap, .tw-tl--compact .tw-who { display: none; }
+.tw-tl--compact .tw-mrow--chat { justify-content: center; gap: 0; min-height: 52px; padding: var(--space-1) 0; }
+.tw-mface { position: relative; display: inline-grid; flex: none; }
+.tw-mface-mark { position: absolute; top: -4px; right: -6px; display: grid; place-items: center; }
+.tw-mface-mark .ns-mark { box-shadow: 0 0 0 2px var(--color-bg-elevated); }
+.tw-mface-mark .ns-mark--unread { min-width: var(--space-4); padding: 0 var(--space-1); background: var(--color-text-tertiary); color: var(--color-bg-elevated); font-weight: var(--font-weight-semibold); }
+.tw-mface-mark .ns-mark-spin { margin: 0; background: var(--color-bg-elevated); box-shadow: 0 0 0 2px var(--color-bg-elevated); }
 
 /* Narrow (Decision 6): the list and the chat take turns, as on a phone. */
 .tw-dock[data-fits="false"] { grid-template-columns: minmax(0, 1fr); }

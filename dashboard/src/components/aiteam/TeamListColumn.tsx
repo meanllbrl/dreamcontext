@@ -17,7 +17,7 @@ import type { WindowGroups, WindowMember } from './teamWindowModel';
  * foot only when a row there waits on his action; the rest is behind ⋯ ("Brain sync").
  */
 export function TeamListColumn({
-  scope, project, groups, query, onQuery, selected, newOn, orgOn, unsaved, draftNew, onSelect, onNew, onOrg, onToast,
+  scope, project, groups, query, onQuery, selected, newOn, orgOn, unsaved, draftNew, compact = false, onSelect, onNew, onOrg, onOpenSearch, onToast,
 }: {
   /** A project's Team, or the Global team's own window (W2: one group, no caption). */
   scope: 'project' | 'global';
@@ -34,9 +34,14 @@ export function TeamListColumn({
   unsaved: string | null;
   /** A kept new-member draft: its row at the top of its group. */
   draftNew: 'project' | 'global' | null;
+  /** Photos only (uye-listesi-daralt, Telegram's folded list): faces with their marks, a name on
+   *  hover, a thin line for each group, search as a magnifier. */
+  compact?: boolean;
   onSelect(slug: string): void;
   onNew(global: boolean): void;
   onOrg(): void;
+  /** Photos only: the magnifier opens the list with its search. */
+  onOpenSearch?(): void;
   onToast(msg: string): void;
 }) {
   const { t } = useI18n();
@@ -59,8 +64,17 @@ export function TeamListColumn({
     return (
       <li key={m.slug}>
         <button type="button" className={`tw-mrow tw-mrow--chat${cur ? ' is-cur' : ''}`} aria-current={cur ? 'page' : undefined}
-          data-testid="manage-members-member" data-slug={m.slug} onClick={() => onSelect(m.slug)}>
-          <AgentAvatar of="agent" slug={m.slug} title={m.title} hasPhoto={m.hasPhoto} size={36} />
+          data-testid="manage-members-member" data-slug={m.slug} onClick={() => onSelect(m.slug)}
+          title={compact ? (m.slug === unsaved ? `${m.title} · ${t('aiteam.window.unsaved')}` : m.title) : undefined}
+          aria-label={compact ? m.title : undefined}>
+          {compact
+            ? (
+              <span className="tw-mface">
+                <AgentAvatar of="agent" slug={m.slug} title={m.title} hasPhoto={m.hasPhoto} size={40} />
+                {m.ekip && <span className="tw-mface-mark"><MemberMark m={m.ekip} /></span>}
+              </span>
+            )
+            : <AgentAvatar of="agent" slug={m.slug} title={m.title} hasPhoto={m.hasPhoto} size={36} />}
           <span className="tw-who">
             <span className="tw-who-top">
               <span className="tw-who-n">{m.title}</span>
@@ -79,7 +93,8 @@ export function TeamListColumn({
   };
   const draftRow = (global: boolean) => (
     <li key="draft-new">
-      <button type="button" className={`tw-mrow tw-mrow--chat tw-mrow--draft${newOn ? ' is-cur' : ''}`} onClick={() => onNew(global)} data-testid="tw-draft-row">
+      <button type="button" className={`tw-mrow tw-mrow--chat tw-mrow--draft${newOn ? ' is-cur' : ''}`} onClick={() => onNew(global)} data-testid="tw-draft-row"
+        title={compact ? t('aiteam.newTeammate') : undefined} aria-label={compact ? t('aiteam.newTeammate') : undefined}>
         <span className="tw-face tw-face--new tw-face--md" aria-hidden="true">+</span>
         <span className="tw-who"><span className="tw-who-n">{t('aiteam.newTeammate')}</span><span className="tw-who-r">{t('aiteam.window.notSaved')}</span></span>
       </button>
@@ -91,7 +106,19 @@ export function TeamListColumn({
   const globalTitle = t('aiteam.window.globalTitle');
 
   return (
-    <nav className="tw-tl tw-dock-list" aria-label={t('aiteam.window.title')} data-scope={scope}>
+    <nav className={`tw-tl tw-dock-list${compact ? ' tw-tl--compact' : ''}`} aria-label={t('aiteam.window.title')} data-scope={scope}>
+      {/* Photos only: the search is a magnifier that opens the list; the ⋯ waits for the open list. */}
+      {compact ? (
+        <div className="tw-tl-head">
+          <button type="button" className="tw-iconbtn tw-findbtn" title={t('aiteam.window.find')} aria-label={t('aiteam.window.find')}
+            onClick={onOpenSearch} data-testid="tw-find-open">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.75" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+      ) : (
       <div className="tw-tl-head">
         <input className="tw-find" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('aiteam.window.find')} aria-label={t('aiteam.window.find')} data-testid="tw-find" />
         {/* The Global team has no org chart and no brain sync (both are a project's): no ⋯ there. */}
@@ -106,6 +133,7 @@ export function TeamListColumn({
           </div>
         )}
       </div>
+      )}
       <div className="tw-scroll">
         {scope === 'project' && (
           <>
@@ -133,7 +161,7 @@ export function TeamListColumn({
           {groups.global.length === 0 && draftNew !== 'global' && scope === 'global' && <li className="tw-gcap">{t('aiteam.window.globalEmpty')}</li>}
         </ul>
       </div>
-      {syncOpen
+      {compact ? null : syncOpen
         ? <div className="tw-tl-foot"><TeamSyncStrip onToast={onToast} initiallyOpen /></div>
         : syncOn && inbox.length > 0 && <div className="tw-tl-foot"><TeamSyncStrip onToast={onToast} needsOnly /></div>}
     </nav>

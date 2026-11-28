@@ -1281,6 +1281,8 @@ interface LauncherUiSettings {
   hiddenProjects?: string[];
   drawerWidth?: number;
   drawerOpen?: boolean;
+  /** The Team list's dragged width (72 = photos only); the dashboard draws it. */
+  teamListWidth?: number;
   /** The dashboard theme, kept app-global so dreamcontext App windows (their own processes and
    *  origins) follow it, also when no dashboard window is open (dreamcontext-apps plan r19). */
   theme?: 'light' | 'dark' | 'system';
@@ -1293,6 +1295,9 @@ const LAUNCHER_UI_DEFAULTS: LauncherUiSettings = { view: 'list' };
 export const MAX_LAYOUT_PROJECTS = 200;
 export const DRAWER_WIDTH_MIN = 200;
 export const DRAWER_WIDTH_MAX = 480;
+/** Mirrors TEAM_LIST_COMPACT_W / TEAM_LIST_MAX in dashboard/src/components/aiteam/teamWindowModel.ts. */
+export const TEAM_LIST_WIDTH_MIN = 72;
+export const TEAM_LIST_WIDTH_MAX = 420;
 const MAX_PROJECT_NAME = 256;
 
 function launcherUiPath(): string {
@@ -1338,6 +1343,9 @@ export function coerceLauncherUiPartial(raw: Record<string, unknown>): Partial<L
     out.drawerWidth = Math.min(DRAWER_WIDTH_MAX, Math.max(DRAWER_WIDTH_MIN, Math.round(raw.drawerWidth)));
   }
   if (typeof raw.drawerOpen === 'boolean') out.drawerOpen = raw.drawerOpen;
+  if (typeof raw.teamListWidth === 'number' && Number.isFinite(raw.teamListWidth)) {
+    out.teamListWidth = Math.min(TEAM_LIST_WIDTH_MAX, Math.max(TEAM_LIST_WIDTH_MIN, Math.round(raw.teamListWidth)));
+  }
   if (raw.theme === 'light' || raw.theme === 'dark' || raw.theme === 'system') out.theme = raw.theme;
   return out;
 }

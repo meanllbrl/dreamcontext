@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback, useEffect, useMemo, useRef, useState,
+  type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type CSSProperties, type ReactNode,
+} from 'react';
 import { useKeptDraft } from './member/windowEdit';
 import { scrollMemberSection, useMemberEdit } from './member/MemberEditProvider';
 import { TeamListColumn } from './TeamListColumn';
@@ -8,8 +11,9 @@ import { buildRoster } from './teamModel';
 import { teamTreeOf } from './teamTree';
 import { clearDraft, getDraft, sameTarget } from './teamDrafts';
 import {
-  TEAM_LIST_W, draftDirty, escBelongsToLayer, filterGroups, hasModalOpen, keptDraftText, keptUnwritable, landTeamRequest, lastTeamKey,
-  newMemberScope, nextAfterDelete, teamListFits, unsavedSlug, windowGroups,
+  TEAM_LIST_COMPACT_W, TEAM_LIST_MAX, TEAM_LIST_W, draftDirty, escBelongsToLayer, filterGroups, hasModalOpen, keptDraftText, keptUnwritable,
+  landTeamRequest, lastTeamKey, newMemberScope, nextAfterDelete, teamListDragWidth, teamListLayout, teamListStep, teamListWidthOf,
+  unsavedSlug, windowGroups,
   type TeamLanding, type TeamSlot, type WindowGroups,
 } from './teamWindowModel';
 import { setTeamListInset } from './teamListInset';
@@ -23,6 +27,7 @@ import { useI18n } from '../../context/I18nContext';
 import { useAgents } from '../../hooks/useAgents';
 import { useAgentFeed, useAutomations } from '../../hooks/useAutomations';
 import { requestOpenAgents, type ManageMembersDetail } from '../../lib/openAgents';
+import { readLayoutPrefs, writeLayoutPrefs } from '../../lib/launcherPrefs';
 import '../../pages/AiTeamPage.css';
 import './ManageMembersModal.css';
 
@@ -81,7 +86,8 @@ export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
   const [slot, setSlot] = useState<TeamSlot | null>(null);
   const slotRef = useRef(slot);
   slotRef.current = slot;
-  const [fits, setFits] = useState(true);
+  const [hostW, setHostW] = useState<number | null>(null);
+  const [storedW, setStoredW] = useState<number | null>(() => readLayoutPrefs().teamListWidth);
   const [turn, setTurn] = useState<'list' | 'chat'>('chat');
   const [toast, setToast] = useState<string | null>(null);
   const kept = useKeptDraft(vault);
@@ -97,15 +103,71 @@ export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
   useEffect(() => {
     const host = rootRef.current?.parentElement;
     if (!host) return undefined;
-    const measure = () => setFits(teamListFits(host.clientWidth - 32));
+    const measure = () => setHostW(host.clientWidth - 32);
     measure();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
     ro?.observe(host);
     return () => ro?.disconnect();
   }, []);
+  // The list's width is his (uye-listesi-daralt): dragged on its right edge, folded to photos
+  // under the snap, kept in the app's layout file so a relaunch draws it the same.
+  const { width: listW, compact, fits: docks } = hostW === null
+    ? { width: teamListWidthOf(storedW), compact: teamListWidthOf(storedW) === TEAM_LIST_COMPACT_W, fits: true }
+    : teamListLayout(hostW, storedW);
+  // The magnifier on a window too narrow for the open list: the list takes its turn over the chat
+  // (as on a narrow window) until a member is picked; the folded dock comes back with the chat.
+  const [peek, setPeek] = useState(false);
+  useEffect(() => { if (turn === 'chat') setPeek(false); }, [turn]);
+  const fits = docks && !peek;
+  const lastWide = useRef(compact ? TEAM_LIST_W : teamListWidthOf(storedW));
+  if (!compact) lastWide.current = teamListWidthOf(storedW);
+  // A folded list never filters by a search it no longer shows (a fold, or a window widened
+  // back into the dock with photos only).
+  useEffect(() => { if (fits && compact) setQuery(''); }, [fits, compact]);
+  /** The ONE way the width changes (drag, arrow keys, magnifier). A width that would undock the
+   *  list (the window too narrow for the open list beside the stage) is refused, so the edge and
+   *  the photos stay; false = refused. */
+  const setListWidth = useCallback((w: number, keep: boolean): boolean => {
+    if (hostW !== null && !teamListLayout(hostW, w).fits) return false;
+    setStoredW(w);
+    if (keep) writeLayoutPrefs({ teamListWidth: w });
+    return true;
+  }, [hostW]);
+  const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const left = rootRef.current?.getBoundingClientRect().left ?? 0;
+    let w: number | null = null;
+    const move = (ev: PointerEvent) => {
+      const next = teamListDragWidth(ev.clientX - left);
+      if (setListWidth(next, false)) w = next;
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      document.body.classList.remove('tw-resizing');
+      if (w !== null) setListWidth(w, true);
+    };
+    document.body.classList.add('tw-resizing');
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+  const onEdgeKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    setListWidth(teamListStep(listW, e.key === 'ArrowLeft' ? -1 : 1), true);
+  };
+  /** Photos only: the magnifier opens the list at its last width, its search focused. A window
+   *  too narrow for the open list shows the list in its turn instead (its search focused there). */
+  const openSearch = () => {
+    if (!setListWidth(lastWide.current, true)) { setPeek(true); setTurn('list'); return; }
+    requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>('.tw-find')?.focus());
+  };
 
   // The ONE value the chat reads to start where the list ends (0 while the list covers it).
-  const inset = fits ? TEAM_LIST_W : turn === 'chat' ? RAIL_W : 0;
+  const inset = fits ? listW : turn === 'chat' ? RAIL_W : 0;
   useEffect(() => { setTeamListInset(vault, inset); }, [vault, inset]);
   useEffect(() => () => setTeamListInset(vault, 0), [vault]);
 
@@ -306,7 +368,8 @@ export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
   const listShown = fits || turn === 'list';
   return (
     <div ref={rootRef} className="tw-window tw-dock" role="region" aria-label={t('aiteam.window.title')} data-testid="manage-members-modal"
-      data-fits={fits ? 'true' : 'false'} data-turn={turn} data-slot={slot?.kind ?? 'none'}>
+      data-fits={fits ? 'true' : 'false'} data-turn={turn} data-slot={slot?.kind ?? 'none'}
+      data-compact={fits && compact ? 'true' : undefined} style={{ '--tw-list-w': `${listW}px` } as CSSProperties}>
       {listShown && (
         <TeamListColumn scope={scope} project={vault} groups={shown} query={query} onQuery={setQuery}
           selected={slot?.kind === 'stage' ? edit.stage : null}
@@ -315,7 +378,13 @@ export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
           onSelect={(slug) => { void go({ kind: 'stage', slug }); }}
           onNew={newMember}
           onOrg={() => { void go({ kind: 'org' }); }}
+          compact={fits && compact} onOpenSearch={openSearch}
           onToast={setToast} />
+      )}
+      {fits && (
+        <div className="tw-edge" role="separator" aria-orientation="vertical" tabIndex={0} aria-label={t('aiteam.window.resize')}
+          aria-valuemin={TEAM_LIST_COMPACT_W} aria-valuemax={TEAM_LIST_MAX} aria-valuenow={listW}
+          style={{ left: listW }} onPointerDown={startResize} onKeyDown={onEdgeKey} data-testid="tw-edge" />
       )}
       {!fits && turn === 'chat' && (
         <div className="tw-rail">

@@ -24,8 +24,8 @@ describe('the Team window as list + chat (plan ekip-penceresi-v2, C2)', () => {
     expect(modal).not.toMatch(/aria-modal|mm-scrim|trapTab|focusablesIn/);
   });
 
-  it('the window frame lets presses through to the chat; the list is a 264 px card at its left', () => {
-    expect(css).toMatch(/\.tw-window\.tw-dock \{[^}]*grid-template-columns: 264px minmax\(0, 1fr\);[^}]*pointer-events: none;/);
+  it('the window frame lets presses through to the chat; the list is a card at its left, 264 px until he drags it', () => {
+    expect(css).toMatch(/\.tw-window\.tw-dock \{[^}]*grid-template-columns: var\(--tw-list-w, 264px\) minmax\(0, 1fr\);[^}]*pointer-events: none;/);
     expect(css).toMatch(/\.tw-dock > \* \{ pointer-events: auto; \}/);
     expect(css).toMatch(/\.tw-dock \.tw-tl \{[^}]*border-radius: var\(--radius-xl\) 0 0 var\(--radius-xl\);/);
     // On a member's page (the Super page drops its card gutter at 0,8,0) the chat still starts
@@ -33,7 +33,7 @@ describe('the Team window as list + chat (plan ekip-penceresi-v2, C2)', () => {
     expect(css).toContain('.project-instance[data-shell="new"][data-instance] .agent-surface.expanded[data-team-list]:has(.super-surface[data-page][data-page]) { left: var(--team-list-inset); }');
     expect(css).toContain('.project-instance[data-shell="new"]:has(.agent-surface.expanded .super-surface[data-page][data-page]) .tw-window.tw-dock { inset: 0; }');
     // The chat card starts where the list ends, through ONE value the window writes.
-    expect(modal).toMatch(/const inset = fits \? TEAM_LIST_W : turn === 'chat' \? RAIL_W : 0;\s*useEffect\(\(\) => \{ setTeamListInset\(vault, inset\); \}, \[vault, inset\]\);\s*useEffect\(\(\) => \(\) => setTeamListInset\(vault, 0\), \[vault\]\);/);
+    expect(modal).toMatch(/const inset = fits \? listW : turn === 'chat' \? RAIL_W : 0;\s*useEffect\(\(\) => \{ setTeamListInset\(vault, inset\); \}, \[vault, inset\]\);\s*useEffect\(\(\) => \(\) => setTeamListInset\(vault, 0\), \[vault\]\);/);
     const term = read('components/sleepy/AgentTerminal.css');
     expect(term).toMatch(/\.agent-surface\.expanded\[data-team-list\] \{\s*left: calc\(var\(--space-4\) \+ var\(--team-list-inset\) - 1px\);/);
     const surface = code(read('components/sleepy/AgentSurface.tsx'));
@@ -113,7 +113,7 @@ describe('the list column (C1, drawing a1)', () => {
 
 describe('narrow and keys (Decision 6)', () => {
   it('under the width the list and the chat take turns, with a back rail', () => {
-    expect(modal).toMatch(/const measure = \(\) => setFits\(teamListFits\(host\.clientWidth - 32\)\);/);
+    expect(modal).toMatch(/const measure = \(\) => setHostW\(host\.clientWidth - 32\);/);
     expect(modal).toMatch(/const listShown = fits \|\| turn === 'list';/);
     // The back control carries its word ("‹ Team"), and the rail is wide enough for it (JS = CSS).
     expect(modal).toContain(`data-testid="tw-back"><span aria-hidden="true">‹</span>{t('aiteam.window.backWord')}</button>`);
@@ -222,5 +222,34 @@ describe('where it is opened from', () => {
     expect(code(read('components/layout/newshell/TeamList.tsx'))).toMatch(/!p\.sheet && p\.onManage/);
     expect(code(read('components/layout/WindowChrome.tsx'))).toMatch(/requestManageMembers\(/);
     expect(code(read('pages/AiTeamPage.tsx'))).toMatch(/requestManageMembers\(/);
+  });
+});
+
+describe('the list is resizable and folds to photos (uye-listesi-daralt)', () => {
+  it('its right edge drags or steps the width, kept in the app layout file (a relaunch keeps it)', () => {
+    expect(modal).toMatch(/useState<number \| null>\(\(\) => readLayoutPrefs\(\)\.teamListWidth\)/);
+    expect(modal).toMatch(/if \(keep\) writeLayoutPrefs\(\{ teamListWidth: w \}\);/);
+    expect(modal).toMatch(/teamListLayout\(hostW, storedW\)/);
+    // The edge only while the list is docked: the narrow window's turns (fits false) are untouched.
+    expect(modal).toMatch(/\{fits && \(\s*<div className="tw-edge" role="separator"/);
+    expect(modal).toMatch(/onPointerDown=\{startResize\} onKeyDown=\{onEdgeKey\}/);
+    expect(css).toMatch(/\.tw-edge \{[^}]*cursor: col-resize;/);
+  });
+
+  it('photos only: faces with their mark on the corner, a line per group, search as a magnifier', () => {
+    expect(modal).toMatch(/compact=\{fits && compact\} onOpenSearch=\{openSearch\}/);
+    expect(list).toMatch(/className="tw-mface-mark"><MemberMark m=\{m\.ekip\} \/>/);
+    expect(list).toMatch(/title=\{compact \? \(m\.slug === unsaved/);
+    expect(list).toMatch(/data-testid="tw-find-open"/);
+    expect(css).toMatch(/\.tw-tl--compact \.tw-grp > \*, \.tw-tl--compact \.tw-gcap, \.tw-tl--compact \.tw-who \{ display: none; \}/);
+    // A folded dock clears the search (a fold or a widened window), so a hidden filter never hides members.
+    expect(modal).toMatch(/useEffect\(\(\) => \{ if \(fits && compact\) setQuery\(''\); \}, \[fits, compact\]\);/);
+  });
+
+  it('a width that would undock the list is refused; the magnifier then shows the list in its turn (review r1)', () => {
+    expect(modal).toMatch(/if \(hostW !== null && !teamListLayout\(hostW, w\)\.fits\) return false;/);
+    expect(modal).toMatch(/if \(setListWidth\(next, false\)\) w = next;/);
+    expect(modal).toMatch(/if \(!setListWidth\(lastWide\.current, true\)\) \{ setPeek\(true\); setTurn\('list'\); return; \}/);
+    expect(modal).toMatch(/useEffect\(\(\) => \{ if \(turn === 'chat'\) setPeek\(false\); \}, \[turn\]\);\s*const fits = docks && !peek;/);
   });
 });
