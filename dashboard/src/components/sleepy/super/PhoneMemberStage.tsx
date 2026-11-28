@@ -6,6 +6,7 @@ import { findAgent, useAgents } from '../../../hooks/useAgents';
 import { AgentAvatar } from '../../agents/AgentAvatar';
 import { ChildTranscript } from './ChildTranscript';
 import { MemberRefusalLine } from './MemberStage';
+import { memberNameParts } from './MemberPanel';
 import type { MemberRefusal } from './memberStageModel';
 import './TaskStrip.css';
 
@@ -29,14 +30,14 @@ export function PhoneMemberStage({ slug, session, refusal, onRetry, card }: {
   const { t } = useI18n();
   const { data: agents } = useAgents();
   const agent = findAgent(agents, slug);
-  const name = agent?.title || slug;
+  const { name, role } = memberNameParts(agent?.title, slug);
   const [sheet, setSheet] = useState<MemberCardRef | null>(null);
   return (
     <section className="phone-member-stage" data-testid="phone-member-stage" data-super-id={`m:${slug}`}>
       <header className="super-member-head phone-member-head">
         <AgentAvatar of="agent" slug={slug} title={name} hasPhoto={!!agent?.hasPhoto} size={28} face={agent?.face} />
         <span className="super-member-name" data-testid="super-member-name">{name}</span>
-        {agent?.roleLine && <span className="super-member-sub">{t('superStage.member.subtitle').replace('{job}', agent.roleLine)}</span>}
+        {role && <span className="super-member-sub">{role}</span>}
       </header>
       {card && (
         <div className="phone-member-chips" role="group" aria-label={name} data-testid="phone-member-chips">

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useAgentModelConfig, useAgentTools } from '../../../hooks/useAgentCapabilities';
 import { FALLBACK_MODEL_CONFIG, effortLabel } from '../../../lib/agentComposer';
@@ -37,7 +37,7 @@ function modelLabel(tools: PickerToolState[], tool: PickerTool, id: string): str
  * composer's own picker behind a chip, in settings mode. A pick writes the job's saved default
  * only; an open chat keeps its model. Esc closes the picker, never the window.
  */
-export function ModelChip({ value, fallback, inherited, target, onPick, onEffort, disabled, why, label, testId, onOpenTab, withAntigravity, className }: {
+export function ModelChip({ value, fallback, inherited, target, onPick, onEffort, disabled, why, label, testId, onOpenTab, withAntigravity, className, head }: {
   value: ChipValue;
   /** What runs when `value.model` / `value.effort` is empty. */
   fallback?: { model: string; effort: string; text?: string };
@@ -58,6 +58,8 @@ export function ModelChip({ value, fallback, inherited, target, onPick, onEffort
   withAntigravity?: boolean;
   /** An extra class on the chip (a page's own size). */
   className?: string;
+  /** A line drawn above the picker ("Meta's model · every job and routine runs on it"). */
+  head?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const chipRef = useRef<HTMLButtonElement | null>(null);
@@ -132,6 +134,7 @@ export function ModelChip({ value, fallback, inherited, target, onPick, onEffort
       </button>
       {open && createPortal(
         <div className="sw-popover" ref={popRef} style={pos} data-testid={testId ? `${testId}-picker` : undefined}>
+          {head && <div className="sw-popover-head">{head}</div>}
           <ModelPicker
             tools={tools}
             currentTool={value.tool}

@@ -7,12 +7,13 @@ import type { AgentJobDelivery } from '../../../hooks/useTasks';
 import { AgentAvatar } from '../../agents/AgentAvatar';
 import { TeamIcon } from '../../aiteam/TeamIcons';
 import { JobChipView } from '../../tasks/JobChipView';
-import { useMemberRoutineCount } from './MemberCardBody';
-import { memberModelLabel, type MemberStageInfo } from './MemberStage';
+import { useMemberRoutineCount, useMemberRoutines } from './MemberCardBody';
+import type { MemberStageInfo } from './MemberStage';
 import { memberKey } from './memberDrafts';
 import { memberTasks, stripRound } from './memberStageModel';
 import { memberTabsOf, setMemberTab, type MemberPlace, type MemberTab } from './memberTabs';
 import { tabOfSection, useMemberEdit } from '../../aiteam/member/MemberEditProvider';
+import { useLearnedCount } from '../../aiteam/member/learnedModel';
 import { ReadFailedLine, TodaySection } from './TodaySection';
 import './MemberPanel.css';
 
@@ -26,39 +27,73 @@ import './MemberPanel.css';
  * import.
  */
 
-/** The role line: the manifest description's first sentence. */
-export function memberRole(description: string | undefined | null): string {
-  const text = (description ?? '').replace(/\s+/g, ' ').trim();
-  if (!text) return '';
-  const m = /^(.+?[.!?])(\s|$)/.exec(text);
-  return (m ? m[1] : text).replace(/[.]$/, '');
+/**
+ * A member's name and role from its title (plan uye-profil, data error 1): "Meta · The UA
+ * Manager" is the name "Meta" and the role "The UA Manager". The role is never read from the
+ * prompt (the old `memberRole(description)` showed the raw prompt, markdown and all).
+ */
+export function memberNameParts(title: string | undefined | null, slug: string): { name: string; role: string } {
+  const full = (title ?? '').trim() || slug;
+  const at = full.indexOf(' · ');
+  if (at <= 0) return { name: full, role: '' };
+  return { name: full.slice(0, at).trim(), role: full.slice(at + 3).trim() };
 }
 
-export function MemberPanelHead({ info, spawn }: { info: MemberStageInfo; spawn: { model: string; effort: string } }) {
-  const { t } = useI18n();
+/** "09:00" today, "Tue 09:00" within a week, else "Dec 2": when its next routine runs. */
+export function nextRunWord(iso: string, locale: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const time = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return time;
+  if (d.getTime() - now.getTime() < 6 * 86_400_000) return `${d.toLocaleDateString(locale, { weekday: 'short' })} ${time}`;
+  return d.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+}
+
+/**
+ * The head (plan uye-profil A, level 1): its face, its name and role, a status chip (working now,
+ * else when its next routine runs) and its rating chip, its switch at the right; under it the one
+ * line he wrote about what it does (`summary`). No line when he never wrote one: never derived
+ * from the prompt.
+ */
+export function MemberPanelHead({ info }: { info: MemberStageInfo; spawn?: { model: string; effort: string } }) {
+  const { t, locale } = useI18n();
   const { data: agents } = useAgents();
   const agent = findAgent(agents, info.slug);
-  const name = agent?.title || info.slug;
-  const role = memberRole(agent?.description);
+  const { name, role } = memberNameParts(agent?.title, info.slug);
   const tool = agent?.tool && agent.tool !== 'claude' ? agent.tool : null;
   const toolName = tool === 'codex' ? 'Codex' : tool === 'antigravity' ? 'Antigravity' : '';
   const global = agent?.scope === 'global' || info.global === true;
-  const model = [memberModelLabel(tool ? null : agent, spawn), global ? t('superStage.member.global') : null].filter(Boolean).join(' · ');
+  const routines = useMemberRoutines(info.slug);
+  const next = useMemo(() => {
+    const at = routines.map((r) => r.nextFireAt).filter((x): x is string => !!x && Date.parse(x) > Date.now()).sort()[0];
+    return at ? nextRunWord(at, locale) : '';
+  }, [routines, locale]);
+  const working = info.working ?? 0;
+  const summary = (agent?.summary ?? '').trim();
   return (
-    <div className="member-panel-head" data-testid="member-panel-head" data-slug={info.slug}>
-      <AgentAvatar of="agent" slug={info.slug} title={name} hasPhoto={!!agent?.hasPhoto} size={56} face={agent?.face} />
-      <div className="member-panel-who">
-        <div className="member-panel-top">
-          <span className="member-panel-name" data-testid="member-panel-name" title={name}>{name}</span>
-          {info.card?.('settings', 'headline')}
+    <div className="member-panel-headwrap" data-testid="member-panel-head" data-slug={info.slug}>
+      <div className="member-panel-head">
+        <AgentAvatar of="agent" slug={info.slug} title={name} hasPhoto={!!agent?.hasPhoto} size={48} face={agent?.face} />
+        <div className="member-panel-who">
+          <span className="member-panel-name" data-testid="member-panel-name" title={agent?.title || name}>{name}</span>
+          {role && <span className="member-panel-role" data-testid="member-panel-role" title={role}>{role}</span>}
+          <span className="member-panel-chips" data-testid="member-panel-chips">
+            {working > 0 ? (
+              <span className="member-chip" data-testid="member-chip-working">
+                <span className="member-chip-spin" aria-hidden />
+                {t('superStage.member.panel.workingN').replace('{n}', String(working))}
+              </span>
+            ) : next ? (
+              <span className="member-chip" data-testid="member-chip-next">{t('superStage.member.panel.nextRun').replace('{time}', next)}</span>
+            ) : null}
+            {info.card?.('scorecard', 'headline')}
+            {global && <span className="member-chip" data-testid="member-chip-global"><TeamIcon name="globe" size={12} />{t('superStage.member.global')}</span>}
+          </span>
+          {tool && <span className="member-panel-note" data-testid="super-member-claude-only">{t('superStage.member.claudeOnly').replace('{tool}', toolName)}</span>}
         </div>
-        {role && <span className="member-panel-role" data-testid="member-panel-role" title={role}>{role}</span>}
-        {info.card?.('scorecard', 'headline')}
-        <span className="member-panel-model" data-testid="member-panel-model">
-          {global && <TeamIcon name="globe" size={11} />}{model}
-        </span>
-        {tool && <span className="member-panel-note" data-testid="super-member-claude-only">{t('superStage.member.claudeOnly').replace('{tool}', toolName)}</span>}
+        {info.card?.('settings', 'headline')}
       </div>
+      {summary && <p className="member-panel-summary" data-testid="member-panel-summary">{summary}</p>}
     </div>
   );
 }
@@ -167,7 +202,8 @@ export function MemberTabBar({ slug, member, tab, waiting = 0, place = 'project'
   const statusModel = useStatusModel();
   const tasks = useMemo(() => (list.data ? memberTasks(list.data, slug, (s) => statusModel.isTerminal(s)).filter((r) => r.open).length : null), [list.data, slug, statusModel]);
   const routines = useMemberRoutineCount(slug);
-  const counts: Partial<Record<MemberTab, number | null>> = place === 'global' ? {} : { tasks, routines };
+  const learned = useLearnedCount(slug);
+  const counts: Partial<Record<MemberTab, number | null>> = place === 'global' ? { learned } : { tasks, routines, learned };
   const go = async (next: MemberTab): Promise<boolean> => {
     const cur = edit?.current();
     if (edit && cur && cur.target.slug === slug && tabOfSection(cur.target.section) !== next && !(await edit.guardAway())) return false;
@@ -214,7 +250,7 @@ export function shownTab(tab: MemberTab, place: MemberPlace = 'project'): Member
  * Up next with `afterWork` after them; any other tab replaces the agenda's lists with `only`.
  */
 export function memberPanelSlots(info: MemberStageInfo & { spawn: { model: string; effort: string } }, live: boolean, stored: MemberTab, waiting = 0): {
-  head: ReactNode; afterWork: ReactNode; extra: ReactNode; only?: ReactNode;
+  head: ReactNode; beforeWork?: ReactNode; afterWork: ReactNode; extra: ReactNode; only?: ReactNode;
 } {
   const member = memberKey(info.vault, info.slug);
   const place = info.place ?? 'project';
@@ -228,10 +264,15 @@ export function memberPanelSlots(info: MemberStageInfo & { spawn: { model: strin
   const panel = (body: ReactNode) => <div role="tabpanel" id="member-tabpanel" aria-labelledby={`member-tab-${tab}`} className="member-tabpanel" data-tab={tab}>{body}</div>;
   if (tab === 'tasks') return { head: withTabs, afterWork: null, extra: null, only: panel(tasks('all')) };
   if (tab === 'routines') return { head: withTabs, afterWork: null, extra: null, only: panel(info.routines ?? info.card?.('routines', 'section')) };
+  if (tab === 'learned') return { head: withTabs, afterWork: null, extra: null, only: panel(info.learned ?? null) };
   if (tab === 'profile') return { head: withTabs, afterWork: null, extra: null, only: panel(info.profile ?? info.card?.('instructions', 'section')) };
   return {
     head: withTabs,
+    // Overview answers his questions in order (plan uye-profil A): is it doing its job well (the
+    // goal), what it does now and next (the agenda's own lists), what needs him, its recent jobs,
+    // then a line to leave it a note.
+    beforeWork: info.card?.('scorecard', 'goal'),
     afterWork: <>{place !== 'global' && tasks('overview')}{info.card?.('scorecard', 'section')}</>,
-    extra: null,
+    extra: info.card?.('scorecard', 'notebox'),
   };
 }

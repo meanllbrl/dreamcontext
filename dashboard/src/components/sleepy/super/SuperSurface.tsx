@@ -1490,7 +1490,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       extra={memberSlots && size === 'column' ? memberSlots.extra
         : member && size !== 'small' && size !== 'medium' ? <MemberAgendaTasks slug={member.slug} selected={member.task} onPick={(task) => member.onTask(task)} /> : undefined}
       {...(memberSlots && size === 'column' ? {
-        head: memberSlots.head, filter: false, done: false, afterWork: memberSlots.afterWork,
+        head: memberSlots.head, filter: false, done: false, beforeWork: memberSlots.beforeWork, afterWork: memberSlots.afterWork, memberLook: true,
         emptyHint: null, only: memberSlots.only,
       } : {})}
     />

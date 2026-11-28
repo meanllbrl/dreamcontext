@@ -115,6 +115,7 @@ import { PhoneMemberStage } from './super/PhoneMemberStage';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
 import { MemberCardBody, memberEditTarget, type MemberEdit } from './super/MemberCardBody';
 import { useMemberEdit } from '../aiteam/member/MemberEditProvider';
+import { MemberLearned } from '../aiteam/member/MemberLearned';
 import { useTeamListInset } from '../aiteam/teamListInset';
 import { MemberProfile, MemberRoutines } from '../aiteam/member/MemberProfile';
 import { GLOBAL_TEAM_VAULT, requestOpenAgents } from '../../lib/openAgents';
@@ -7589,12 +7590,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     place: memberPlace,
     profile: memberEdit ? (
       <MemberProfile key={stageMember} slug={stageMember} place={memberPlace}
-        notes={<MemberCardBody slug={stageMember} cardRef="scorecard" variant="notes" vault={vault ?? ''} onEdit={startMemberEdit}
-          enabled={stageSummary?.enabled !== false} working={false} onDeleted={leaveDeletedMember} />}
         onSelect={(slug) => requestOpenAgents({ slug })}
         onDeleted={leaveDeletedMember} />
     ) : undefined,
     routines: memberEdit && memberPlace === 'project' ? <MemberRoutines key={stageMember} slug={stageMember} /> : undefined,
+    learned: memberEdit ? <MemberLearned key={stageMember} slug={stageMember} /> : undefined,
+    working: (stageSummary?.ownerWorking ?? 0) + (stageSummary?.pending ?? 0),
     slug: stageMember,
     vault: vault ?? '',
     task: memberTask,

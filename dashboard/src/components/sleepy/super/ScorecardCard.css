@@ -230,3 +230,26 @@ button.sc-chip { cursor: pointer; }
   .sc-wrow > .sc-stars { justify-self: end; }
   .sc-whead-good { max-width: none; align-items: flex-start; text-align: left; }
 }
+
+/* ── The goal card (plan uye-profil A, item 2): the member's one dominant card on Overview. ─── */
+.member-goal-card { margin: 0 var(--space-2) var(--space-4); padding: var(--space-4); background: var(--color-bg-secondary); border: 1px solid var(--color-border); border-radius: 12px; display: flex; flex-direction: column; min-width: 0; }
+.member-goal-card--band { padding: var(--space-3); }
+.mgc-top { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); font-size: 13px; color: var(--color-text-secondary); }
+.mgc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mgc-name b { color: var(--color-text); font-weight: 600; }
+.mgc-dir { flex: none; font-size: 12px; color: var(--color-text-tertiary); }
+.mgc-big { display: flex; align-items: baseline; gap: var(--space-2); margin-top: var(--space-2); }
+.mgc-value { font-size: 32px; line-height: 1.1; font-weight: 600; letter-spacing: -0.01em; color: var(--color-text); font-variant-numeric: tabular-nums; }
+.mgc-target { font-size: 14px; color: var(--color-text-secondary); }
+.mgc-moves { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: 6px; font-size: 12px; color: var(--color-text-tertiary); }
+.mgc-delta { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 2px 8px; font-weight: 600; }
+.mgc-delta.is-good { color: var(--color-success-ink, var(--color-success)); background: color-mix(in srgb, var(--color-success) 14%, transparent); }
+.mgc-delta.is-bad { color: var(--color-error-ink, var(--color-error)); background: color-mix(in srgb, var(--color-error) 14%, transparent); }
+.mgc-bar { position: relative; height: 6px; border-radius: 3px; background: var(--color-bg-tertiary); margin: var(--space-3) 0 6px; overflow: hidden; }
+.mgc-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--color-success); }
+[data-lower] .mgc-bar > span { min-width: 2px; }
+.mgc-bar-l { display: flex; justify-content: space-between; gap: var(--space-2); font-size: 12px; color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+.member-goal-card .sc-goal-line { margin-top: var(--space-3); }
+.mgc-foot { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); margin-top: 10px; font-size: 12px; color: var(--color-text-tertiary); }
+.mgc-stale { color: var(--color-warning-ink, var(--color-warning)); }
+.mgc-read { font-size: 13px; }

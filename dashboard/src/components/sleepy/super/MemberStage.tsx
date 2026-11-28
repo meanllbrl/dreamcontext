@@ -20,7 +20,7 @@ import './TaskStrip.css';
 
 /** How a member card draws (plan uye-ekrani-jakob C1): a stage tile, the whole card (a tab), a
  *  panel section, or a head line (Scorecard's average, Settings' switch). */
-export type MemberCardVariant = 'tile' | 'full' | 'section' | 'headline' | 'notes';
+export type MemberCardVariant = 'tile' | 'full' | 'section' | 'headline' | 'goal' | 'notebox';
 
 /** Everything the stage shows of the member whose Super it is (plan-r10 1, mockup r8-08). */
 export interface MemberStageInfo {
@@ -53,6 +53,10 @@ export interface MemberStageInfo {
   profile?: ReactNode;
   /** The Routines tab's body: the routine list with its inline editor (C3). */
   routines?: ReactNode;
+  /** The Learned tab's body (plan uye-profil A): his rules, the Super's fixes, his ratings. */
+  learned?: ReactNode;
+  /** How many of its jobs run right now (for him or for main): the head's status chip. */
+  working?: number;
 }
 
 /** The member's model as its chip says it: "Opus · medium". */

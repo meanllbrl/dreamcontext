@@ -8,6 +8,9 @@ import { useDraftFailed, useEdit, useSectionForm } from './windowEdit';
 
 export type FieldSectionName = keyof typeof SECTION_FIELDS;
 
+/** What an editor that draws its own buttons gets (`ownButtons`). */
+export interface EditorControls { save(): void; cancel(): void; saving: boolean; canSave: boolean }
+
 /**
  * ONE section of a member page that edits identity fields in place (Decision 5): Edit only after
  * the page's fresh read landed, one section at a time, Save patches only this section's fields
@@ -15,7 +18,7 @@ export type FieldSectionName = keyof typeof SECTION_FIELDS;
  * his choice ("Changed since you opened it").
  */
 export function FieldSection({
-  slug, section, title, lede, form, readOnly, blocked, refetch, view, editor, onToast, testid, headless = false,
+  slug, section, title, lede, form, readOnly, blocked, refetch, view, editor, onToast, testid, headless = false, ownButtons = false,
 }: {
   slug: string;
   section: FieldSectionName;
@@ -29,11 +32,13 @@ export function FieldSection({
   /** Re-read the member fresh at Save: the changed-since check. */
   refetch(): Promise<IdentityForm | null>;
   view: ReactNode;
-  editor(values: DraftFields, set: (patch: DraftFields) => void, locked: boolean): ReactNode;
+  editor(values: DraftFields, set: (patch: DraftFields) => void, locked: boolean, ctl: EditorControls): ReactNode;
   onToast(msg: string): void;
   testid: string;
   /** Draw no section head (the member head's inline name). */
   headless?: boolean;
+  /** The editor draws its own Cancel and Save (the markdown editor's foot) from `ctl`. */
+  ownButtons?: boolean;
 }) {
   const { t } = useI18n();
   const edit = useEdit();
@@ -89,6 +94,8 @@ export function FieldSection({
 
   const problem = values ? fieldProblem(section, values) : null;
   const editable = !readOnly;
+  const canSave = !(saving || update.isPending || readOnly || !!blocked || !!problem || locked || !original);
+  const ctl: EditorControls = { save: () => { if (canSave) void save(); }, cancel: () => edit.finish(), saving, canSave };
 
   return (
     <section className={`tw-sect${open ? ' tw-sect--edit' : ''}`} data-section={section} data-testid={testid} aria-label={title}>
@@ -114,7 +121,7 @@ export function FieldSection({
               <button type="button" className="tw-textbtn" onClick={() => { clearDraft(edit.vault); edit.finish(); }} data-discard>{t('aiteam.window.discard')}</button>
             </p>
           )}
-          {editor(values, set, locked || saving)}
+          {editor(values, set, locked || saving, ctl)}
           {locked && <p className="tw-error" role="alert">{t('aiteam.window.lockedLine')}</p>}
           {failed && <p className="tw-note" role="status" data-not-kept>{t('aiteam.window.notKept')}</p>}
           {blocked && <p className="tw-error" role="alert" data-save-blocked>{blocked}</p>}
@@ -127,14 +134,14 @@ export function FieldSection({
             </div>
           )}
           {error && <p className="tw-error" role="alert">{error}</p>}
-          <div className="tw-btns">
+          {!ownButtons && <div className="tw-btns">
             <span className="tw-sp" />
             <button type="button" className="tw-btn" onClick={() => edit.finish()} disabled={saving}>{t('agents.identity.cancel')}</button>
             <button type="button" className="tw-btn tw-btn--primary" onClick={() => { void save(); }}
               disabled={saving || update.isPending || readOnly || !!blocked || !!problem || locked || !original} data-save={section}>
               {saving ? t('agents.identity.saving') : t('agents.identity.save')}
             </button>
-          </div>
+          </div>}
         </div>
       )}
       {open && !values && <p className="tw-note">{t('agents.page.loading')}</p>}

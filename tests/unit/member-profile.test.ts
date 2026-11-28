@@ -46,7 +46,7 @@ describe('Profile sections (C3 section homes)', () => {
     expect(profileSections({ ...base, global: true, readOnly: true, place: 'global' }).at(-1)).toBe('projectLine');
   });
   it('MemberProfile draws profileSections and the global line, in both languages', () => {
-    const p = src('dashboard/src/components/aiteam/member/MemberProfile.tsx');
+    const p = src('dashboard/src/components/aiteam/member/ProfileBody.tsx');
     expect(p).toContain('profileSections({');
     expect(p).toContain("t('aiteam.profile.projectLine')");
     const i18n = src('dashboard/src/context/I18nContext.tsx');
@@ -79,9 +79,9 @@ describe('Instructions fold at source lines', () => {
 
 describe('tabs per place (C4)', () => {
   it('a project shows four tabs, the Global team two; a stored tab the place lacks shows Overview', () => {
-    expect(MEMBER_TABS).toEqual(['overview', 'tasks', 'routines', 'profile']);
+    expect(MEMBER_TABS).toEqual(['overview', 'tasks', 'routines', 'learned', 'profile']);
     expect(memberTabsOf('project')).toEqual(MEMBER_TABS);
-    expect(memberTabsOf('global')).toEqual(['overview', 'profile']);
+    expect(memberTabsOf('global')).toEqual(['overview', 'learned', 'profile']);
     expect(shownTab('routines', 'global')).toBe('overview');
     expect(shownTab('profile', 'global')).toBe('profile');
     expect(shownTab('tasks')).toBe('tasks');
@@ -93,7 +93,7 @@ describe('tabs per place (C4)', () => {
   });
   it('no counts and no Overview task block in the Global team', () => {
     const panel = src('dashboard/src/components/sleepy/super/MemberPanel.tsx');
-    expect(panel).toContain("const counts: Partial<Record<MemberTab, number | null>> = place === 'global' ? {} : { tasks, routines };");
+    expect(panel).toContain("const counts: Partial<Record<MemberTab, number | null>> = place === 'global' ? { learned } : { tasks, routines, learned };");
     expect(panel).toContain("afterWork: <>{place !== 'global' && tasks('overview')}{info.card?.('scorecard', 'section')}</>,");
   });
   it('a tab change away from the form on screen goes through the gate', () => {
