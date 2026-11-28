@@ -129,3 +129,6 @@ export const REVIEW_RERUN_TEXT = '[dreamcontext server] Not done yet: a reviewer
 
 /** The Super's line beside a done that is still flagged after that one nudge. */
 export const REVIEW_STALE_LINE = 'The item whose own server line says review=not-rerun handed back work whose reviewer FAILed and that was committed again after, with no reviewer PASS on its final commit (the server already asked it once to re-run the reviewer). Its result is not verified: send it back to run the reviewer on its final commit before you take it, merge it or report it as done.';
+
+/** Printed when a flagged done's nudge never went out: the REVIEW_STALE_LINE claim does not hold. */
+export const REVIEW_NUDGE_FAILED_LINE = 'The item whose own server line says nudge=not-sent was NOT asked to re-run the reviewer: the server could not queue its turn (ignore "already asked" above for it). Send it back yourself to run the reviewer on its final commit.';
