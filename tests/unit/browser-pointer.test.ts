@@ -71,6 +71,9 @@ describe('readPointerPayload', () => {
   });
   it('the listener only reads: trusted events, capture phase, never the typed value sent', () => {
     expect(POINTER_SCRIPT).toContain('e.isTrusted');
+    // The top document only (an iframe's coordinates are not the page's); secret unless positively plain.
+    expect(POINTER_SCRIPT).toContain('window !== window.top');
+    expect(POINTER_SCRIPT).toMatch(/const secret = !plain/);
     expect(POINTER_SCRIPT).not.toMatch(/preventDefault|stopPropagation/);
     // The payload carries only kind, point, box, viewport and the secret flag.
     expect(POINTER_SCRIPT).toMatch(/JSON\.stringify\(\{ k, x, y, b, vw: innerWidth, vh: innerHeight, s \}\)/);
@@ -94,6 +97,23 @@ describe('the mirror and the agent cursor', () => {
     f.event('Runtime.bindingCalled', { name: POINTER_BINDING, payload: '{bad' }, 's-P1');
     const pointers = frames.filter((x) => x.subtype === 'browser_pointer');
     expect(pointers).toEqual([expect.objectContaining({ subtype: 'browser_pointer', kind: 'click', x: 10, y: 20, box: [1, 2, 30, 40] })]);
+    mirror.dispose();
+  });
+
+  it("the owner's own input through his Browser tab is never drawn as the agent's cursor", async () => {
+    const { f, frames, mirror } = await mirrorOn();
+    await mirror.command('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 });
+    f.event('Runtime.bindingCalled', { name: POINTER_BINDING, payload: payload({}) }, 's-P1');
+    expect(frames.some((x) => x.subtype === 'browser_pointer')).toBe(false);
+    mirror.dispose();
+  });
+
+  it('a page calling the binding in a loop is held to a pace; a click right after typing still goes', async () => {
+    const { f, frames, mirror } = await mirrorOn();
+    for (let i = 0; i < 20; i += 1) f.event('Runtime.bindingCalled', { name: POINTER_BINDING, payload: payload({ k: 'type' }) }, 's-P1');
+    f.event('Runtime.bindingCalled', { name: POINTER_BINDING, payload: payload({}) }, 's-P1');
+    const sent = frames.filter((x) => x.subtype === 'browser_pointer') as Array<{ kind: string }>;
+    expect(sent.map((x) => x.kind)).toEqual(['type', 'click']);
     mirror.dispose();
   });
 

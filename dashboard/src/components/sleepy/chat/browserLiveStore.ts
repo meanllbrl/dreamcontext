@@ -1,5 +1,5 @@
 import type { BrowserFrame, BrowserPointer } from '../../../lib/chatProtocol';
-import { pointerMarksSecret } from './browserActions';
+import { pointerMarksSecret, pointerReveals } from './browserActions';
 
 /**
  * The live browser view's frames, kept OUT of the conversation model.
@@ -80,8 +80,10 @@ export interface BrowserAction {
   tool: string;
   input: Record<string, unknown>;
   at: number;
-  /** The page said the field it typed into is a password: its text is withheld for good. */
+  /** The page said the field it typed into is not plain text: its text is withheld for good. */
   secret?: boolean;
+  /** The page said the field is plain text: its typed text may show (fail closed until then). */
+  revealed?: boolean;
 }
 
 export interface BrowserActivity {
@@ -111,6 +113,9 @@ export function readBrowserActivity(sessionId: string): BrowserActivity | null {
 export function pushBrowserPointer(sessionId: string, pointer: BrowserPointer): void {
   const cur = activity.get(sessionId);
   const actions = (cur?.actions ?? []).map((a) => (!a.secret && pointerMarksSecret(pointer, a) ? { ...a, secret: true } : a));
+  // A plain-field report reveals the newest typing step it belongs to, and only that one.
+  const reveal = actions.findIndex((a) => !a.secret && !a.revealed && pointerReveals(pointer, a));
+  if (reveal >= 0 && !actions.slice(0, reveal).some((a) => pointerReveals(pointer, a))) actions[reveal] = { ...actions[reveal], revealed: true };
   activity.set(sessionId, { pointer, actions });
   emitActivity(sessionId);
 }
@@ -120,7 +125,7 @@ export function pushBrowserAction(sessionId: string, action: BrowserAction): voi
   const rest = (cur?.actions ?? []).filter((a) => a.id !== action.id);
   const was = cur?.actions.find((a) => a.id === action.id);
   // A call streamed again (its input completed) keeps its place and its time.
-  const placed = was ? { ...action, at: was.at, ...(was.secret ? { secret: true } : {}) } : action;
+  const placed = was ? { ...action, at: was.at, ...(was.secret ? { secret: true } : {}), ...(was.revealed ? { revealed: true } : {}) } : action;
   const next = !placed.secret && pointerMarksSecret(cur?.pointer ?? null, placed) ? { ...placed, secret: true } : placed;
   const actions = was ? (cur?.actions ?? []).map((a) => (a.id === action.id ? next : a)) : [next, ...rest].slice(0, KEEP_ACTIONS);
   activity.set(sessionId, { pointer: cur?.pointer ?? null, actions });

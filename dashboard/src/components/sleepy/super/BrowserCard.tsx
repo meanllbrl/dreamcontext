@@ -153,7 +153,7 @@ function BrowserPanel({ sessionId, live, who, job, empty }: { sessionId: string;
     <div className="bcard" data-testid="super-browser-large" data-live={live || undefined}>
       <header className="bcard-head">
         <span className="bcard-face" aria-hidden="true">
-          {who === 'Claude' ? <BrandMark size={22} /> : <span className="bcard-initial">{who.slice(0, 1).toLocaleUpperCase()}</span>}
+          {who === 'Claude' ? <BrandMark size={24} /> : <span className="bcard-initial">{(Array.from(who)[0] ?? '').toLocaleUpperCase()}</span>}
         </span>
         <div className="bcard-who">
           <strong className="bcard-using" data-testid="super-browser-using">{usingLine}</strong>
@@ -174,7 +174,11 @@ function BrowserPanel({ sessionId, live, who, job, empty }: { sessionId: string;
         </button>
       </header>
 
-      <div className="bcard-act" role="status" aria-live="polite" data-testid="super-browser-act" data-now={headNow || undefined}>
+      {/* Read aloud once per step (its present form, never the ticking age or the tense flip). */}
+      <span key={head?.id ?? 'none'} className="bcard-sr" role="status" aria-live="polite">
+        {headLine ? `${verbText(t, headLine.verb, 'now')}${headLine.target ? ` ${headLine.target}` : ''}` : ''}
+      </span>
+      <div className="bcard-act" aria-hidden="true" data-testid="super-browser-act" data-now={headNow || undefined}>
         {headLine ? (
           <>
             <VerbIcon verb={headLine.verb} />

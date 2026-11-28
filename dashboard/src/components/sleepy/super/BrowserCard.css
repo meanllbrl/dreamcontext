@@ -9,14 +9,16 @@
 .bcard-who { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .bcard-using { font-size: var(--font-size-base); font-weight: var(--font-weight-semibold); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bcard-job { font-size: var(--font-size-sm); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bcard-live { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 var(--space-2); border-radius: var(--radius-full); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); color: var(--color-success); background: color-mix(in srgb, var(--color-success) 14%, transparent); }
+.bcard-live { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); height: 24px; padding: 0 var(--space-2); border-radius: var(--radius-full); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); color: var(--color-success-ink); background: var(--color-success-subtle); }
 .bcard-live-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: bcard-pulse 1.6s ease-in-out infinite; }
 .bcard-live[data-idle] { color: var(--color-text-tertiary); background: var(--color-bg-tertiary); }
 .bcard-live[data-idle] .bcard-live-dot { animation: none; }
 @keyframes bcard-pulse { 50% { opacity: 0.35; } }
 .bcard-icon { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); cursor: pointer; }
 .bcard-icon:hover { color: var(--color-text); border-color: var(--color-border-hover); }
-.bcard-take { flex: none; height: 32px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-secondary); color: var(--color-text); font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); cursor: default; }
+/* Mode only for now (taking over is its own job): drawn quieter than a live button. */
+.bcard-take { flex: none; height: 32px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); cursor: default; }
+.bcard-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .bcard-icon:focus-visible, .bcard-take:focus-visible, .bcard-steps-all:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 
 /* The action line: what it does now, in words. */

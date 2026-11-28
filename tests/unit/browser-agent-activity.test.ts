@@ -5,7 +5,7 @@
  * report read strictly off the wire (chatProtocol.ts).
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { agoText, describeBrowserAction, pointerMarksSecret, shortUrl, toolVerb, verbText } from '../../dashboard/src/components/sleepy/chat/browserActions.js';
+import { agoText, describeBrowserAction, pointerMarksSecret, pointerReveals, shortUrl, toolVerb, verbText } from '../../dashboard/src/components/sleepy/chat/browserActions.js';
 import {
   __resetBrowserLiveForTests, dropBrowserLive, pushBrowserAction, pushBrowserFrame, pushBrowserPointer,
   readBrowserActivity, subscribeBrowserActivity, subscribeBrowserLive,
@@ -20,14 +20,18 @@ const pointer = (o: Partial<BrowserPointer> = {}): BrowserPointer => ({ kind: 'c
 describe('describeBrowserAction: its steps in the owner words', () => {
   it('a click names the element, typing quotes the text, a page its host and path', () => {
     expect(describeBrowserAction({ tool: tool('click'), input: { element: 'B yönünü seç düğmesi', ref: 'e12' } })).toEqual({ verb: 'click', target: '“B yönünü seç düğmesi”', secret: false });
-    expect(describeBrowserAction({ tool: tool('type'), input: { element: 'Not alanı', text: 'Model seçici en üstte dursun' } })).toMatchObject({ verb: 'type', target: '“Model seçici en üstte dursun”' });
+    expect(describeBrowserAction({ tool: tool('type'), input: { element: 'Not alanı', text: 'Model seçici en üstte dursun' }, revealed: true })).toMatchObject({ verb: 'type', target: '“Model seçici en üstte dursun”' });
     expect(describeBrowserAction({ tool: tool('navigate'), input: { url: 'http://127.0.0.1:8765/uye-paneli?x=1' } })).toMatchObject({ verb: 'open', target: '127.0.0.1:8765/uye-paneli' });
     expect(describeBrowserAction({ tool: tool('snapshot'), input: {} })).toMatchObject({ verb: 'read', target: '' });
   });
 
   it('never shows a password, a token, a form value or code it runs', () => {
     for (const element of ['Password field', 'Parola', 'Şifre kutusu', 'API key', 'Card number']) {
-      expect(describeBrowserAction({ tool: tool('type'), input: { element, text: 'hunter2' } })).toEqual({ verb: 'type', target: '••••', secret: true });
+      expect(describeBrowserAction({ tool: tool('type'), input: { element, text: 'hunter2' }, revealed: true })).toEqual({ verb: 'type', target: '••••', secret: true });
+    }
+    // Fail closed: until the page says the field is plain text, the text never shows, whatever its name.
+    for (const element of ['Passwort', 'Mot de passe', 'Giriş kutusu', '']) {
+      expect(describeBrowserAction({ tool: tool('type'), input: { element, text: 'hunter2' } }).target).not.toContain('hunter2');
     }
     // The page flagged the field (the cursor's secret): withheld though the name looks harmless.
     expect(describeBrowserAction({ tool: tool('type'), input: { element: 'Alan', text: 'hunter2' }, secret: true }).target).toBe('••••');
@@ -80,6 +84,16 @@ describe('browserLiveStore activity: beside the frames, never through them', () 
     pushBrowserFrame('s', { data: 'J', width: 10, height: 10, url: '', title: '', at: 1 });
     pushBrowserPointer('s', pointer());
     expect({ acts, frames }).toEqual({ acts: 1, frames: 1 });
+  });
+
+  it('a plain-field report after the step reveals its text; an older one never does', () => {
+    const at = Date.now();
+    pushBrowserPointer('s', pointer({ kind: 'type', secret: false, at: at - 500 }));
+    pushBrowserAction('s', { id: 't', tool: tool('type'), input: { element: 'Alan', text: 'merhaba' }, at });
+    expect(readBrowserActivity('s')!.actions[0].revealed).toBeUndefined();
+    pushBrowserPointer('s', pointer({ kind: 'type', secret: false, at: at + 200 }));
+    expect(readBrowserActivity('s')!.actions[0].revealed).toBe(true);
+    expect(pointerReveals(pointer({ kind: 'type', secret: true, at: at + 200 }), { tool: tool('type'), at })).toBe(false);
   });
 
   it('a password report withholds the typing step for good, later reports do not unmask it', () => {

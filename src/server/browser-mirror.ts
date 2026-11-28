@@ -146,6 +146,10 @@ const MAX_TABS = 40;
 const INFO_GAP_MS = 600;
 /** A shown page that navigated and painted nothing for this long gets its screencast restarted. */
 const STALL_MS = 1500;
+/** After the owner's own input through `command`, the page's reports are his for this long. */
+const OWNER_QUIET_MS = 1500;
+/** At most one cursor report this often, whatever the page does (~20 a second). */
+const POINTER_GAP_MS = 50;
 const SCREENCAST = { format: 'jpeg', quality: 60, maxWidth: 1280, maxHeight: 1280, everyNthFrame: 1 } as const;
 
 /** True for an `assistant` frame that calls one of `server`'s tools. */
@@ -232,6 +236,11 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   const follow = opts.follow ?? 'activity';
   /** A chat's browser, which only the agent drives: the agent cursor listens on it (never the panel's). */
   const agentDriven = source !== 'panel' && follow === 'activity';
+  /** When the owner last drove this browser through `command` (his Browser tab): his own clicks
+   *  and keys are trusted events too, and must never be drawn as the agent's cursor. */
+  let ownerInputAt = -Infinity;
+  /** When the last cursor report of each kind went out: a page can call the binding itself, so the pace is held here. */
+  const pointerSentAt: Record<'click' | 'type', number> = { click: -Infinity, type: -Infinity };
   /** Frames of the shown page not acked yet: acked when a frame goes out (fluid off). */
   let unacked: Array<{ sessionId: string; ack: number }> = [];
   /** Every page id in the order it appeared (the tab strip's order). */
@@ -277,7 +286,11 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     const previous = shown;
     shown = null;
     ackAll();
-    if (previous) void call('Page.stopScreencast', {}, previous.sessionId);
+    if (previous) {
+      void call('Page.stopScreencast', {}, previous.sessionId);
+      // The cursor's listener domains go quiet on the page left (its events would pile up).
+      if (agentDriven) { void call('Runtime.disable', {}, previous.sessionId); void call('Page.disable', {}, previous.sessionId); }
+    }
     const attached = await call('Target.attachToTarget', { targetId, flatten: true });
     const sessionId = typeof attached?.sessionId === 'string' ? attached.sessionId : null;
     if (!sessionId || !socket) return;
@@ -468,8 +481,12 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       }
       case 'Runtime.bindingCalled': {
         if (!agentDriven || params.name !== POINTER_BINDING || !shown || msg.sessionId !== shown.sessionId) return;
+        const t = now();
+        if (t - ownerInputAt < OWNER_QUIET_MS) return;
         const p = readPointerPayload(params.payload);
-        if (p && !disposed) opts.send({ subtype: 'browser_pointer', at: now(), ...p });
+        if (!p || disposed || t - pointerSentAt[p.kind] < POINTER_GAP_MS) return;
+        pointerSentAt[p.kind] = t;
+        opts.send({ subtype: 'browser_pointer', at: t, ...p });
         return;
       }
       case 'Target.targetDestroyed': {
@@ -578,6 +595,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     },
     command: async (method, params = {}) => {
       if (!socket || !MIRROR_COMMANDS.has(method)) return null;
+      if (method.startsWith('Input.')) ownerInputAt = now();
       if (BROWSER_LEVEL.has(method)) return call(method, params);
       if (!shown) return null;
       return call(method, params, shown.sessionId);

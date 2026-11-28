@@ -6,8 +6,9 @@ import type { BrowserAction } from './browserLiveStore';
  * The agent's browser steps in the owner's words (plan tarayici-anlasilir B): its Playwright
  * tool calls (`mcp__<server>__browser_<verb>`) carry, in plain language, what they act on
  * (`element: "B yönünü seç düğmesi"`, `text`, `url`), so the card can say "Tıklıyor · …" without
- * reading the page. Code the agent runs on the page is never shown, and neither is text typed
- * into a field that looks secret (a password, a token, a card number).
+ * reading the page. Code the agent runs on the page is never shown. Typed text fails closed: it
+ * shows only once the page itself reported the field as plain text for that step (`revealed`),
+ * never when the page flagged it (`secret`) or its name sounds secret.
  */
 
 export type ActionVerb =
@@ -62,7 +63,7 @@ export function toolVerb(tool: string): string {
   return m ? m[1] : tool;
 }
 
-export function describeBrowserAction(a: Pick<BrowserAction, 'tool' | 'input'> & { secret?: boolean }): ActionLine {
+export function describeBrowserAction(a: Pick<BrowserAction, 'tool' | 'input'> & { secret?: boolean; revealed?: boolean }): ActionLine {
   const raw = toolVerb(a.tool);
   const verb = VERBS[raw] ?? 'other';
   const i = a.input;
@@ -73,7 +74,9 @@ export function describeBrowserAction(a: Pick<BrowserAction, 'tool' | 'input'> &
       return { verb, target: quote(element), secret: false };
     case 'type': {
       const secret = !!a.secret || SECRET_NAME.test(element);
-      return { verb, target: secret ? '••••' : quote(str(i.text)), secret };
+      if (secret) return { verb, target: '••••', secret };
+      // Not yet known to be a plain field: the verb alone, never the text.
+      return { verb, target: a.revealed ? quote(str(i.text)) : '', secret: false };
     }
     case 'form': {
       const fields = Array.isArray(i.fields) ? i.fields : [];
@@ -101,14 +104,19 @@ export function describeBrowserAction(a: Pick<BrowserAction, 'tool' | 'input'> &
 }
 
 /**
- * Typing into a password field the page itself flagged (the agent cursor's `secret`): the
- * typing step it belongs to (the newest one at most a few seconds older) is withheld for good.
+ * The page's typing report (the agent cursor's `secret`) belongs to the typing steps streamed at
+ * most this long before it. A secret report withholds them for good (generously: from a little
+ * before the step, fail closed); a plain one reveals only the newest step it came AFTER.
  */
 export const SECRET_LINK_MS = 10_000;
+const typesText = (tool: string): boolean => { const v = VERBS[toolVerb(tool)]; return v === 'type' || v === 'form'; };
 export function pointerMarksSecret(p: BrowserPointer | null, a: Pick<BrowserAction, 'tool' | 'at'>): boolean {
   if (!p || p.kind !== 'type' || !p.secret) return false;
-  const v = VERBS[toolVerb(a.tool)];
-  return (v === 'type' || v === 'form') && p.at >= a.at - 2000 && p.at - a.at <= SECRET_LINK_MS;
+  return typesText(a.tool) && p.at >= a.at - 2000 && p.at - a.at <= SECRET_LINK_MS;
+}
+export function pointerReveals(p: BrowserPointer | null, a: Pick<BrowserAction, 'tool' | 'at'>): boolean {
+  if (!p || p.kind !== 'type' || p.secret) return false;
+  return VERBS[toolVerb(a.tool)] === 'type' && p.at >= a.at && p.at - a.at <= SECRET_LINK_MS;
 }
 
 const NOW: Record<ActionVerb, string> = {

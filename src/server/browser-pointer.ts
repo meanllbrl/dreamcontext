@@ -9,7 +9,9 @@
  * trusted and are ignored) and reports the point and the element's box through a CDP binding.
  *
  * It only reads: it never changes the page, never cancels an event, and never reports what was
- * typed (a password field is flagged `secret`, its text is never measured from its value).
+ * typed. A field is reported `secret: false` only when it is positively a plain text field; the
+ * card shows a typed text only after such a report (fail closed). It runs in the top document
+ * only: an iframe's coordinates are not the page's.
  * The binding is internal: it is not in `MIRROR_COMMANDS`, the owner's route cannot call it.
  */
 
@@ -26,7 +28,7 @@ export type BrowserPointer = {
   /** The page's viewport, so the card maps the point onto the picture as fractions. */
   vw: number;
   vh: number;
-  /** Typing into a password field: the card never shows the typed text. */
+  /** Typing into a field not known to be plain text (a password among them): the text stays hidden. */
   secret: boolean;
 };
 
@@ -36,7 +38,7 @@ export type BrowserPointer = {
  * caret's place at the end of the text (measured on a canvas from the field's own font).
  */
 export const POINTER_SCRIPT = `(() => {
-  if (window.__dcAgentPointerOn) return;
+  if (window.__dcAgentPointerOn || window !== window.top) return;
   const B = window.${POINTER_BINDING};
   if (typeof B !== 'function') return;
   Object.defineProperty(window, '__dcAgentPointerOn', { value: true });
@@ -50,15 +52,21 @@ export const POINTER_SCRIPT = `(() => {
   }, true);
   let last = 0;
   let canvas = null;
+  // The field typed into, through an open shadow root too (the event is retargeted to its host).
+  const fieldOf = (e) => (e.composedPath && e.composedPath()[0]) || e.target;
   addEventListener('input', (e) => {
-    const t = e.target;
+    const t = fieldOf(e);
     if (!e.isTrusted || !t || !t.getBoundingClientRect) return;
     const now = Date.now();
     if (now - last < 100) return;
     last = now;
     const b = box(t);
     if (!b) return;
-    const secret = t.type === 'password';
+    // Not secret only when the field is positively a plain text one; a password, a one-time
+    // code, a card field, or anything it cannot tell (a closed shadow root's host) is secret.
+    const tag = t.tagName;
+    const plain = (tag === 'INPUT' && t.type !== 'password') || tag === 'TEXTAREA' || t.isContentEditable === true;
+    const secret = !plain || /password|one-time-code|cc-/.test(String(t.autocomplete || ''));
     let w = 0;
     try {
       const cs = getComputedStyle(t);
