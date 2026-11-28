@@ -615,6 +615,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/agents/:slug/amendments/:id/revert': allow('the owner takes a change back, as on the laptop; it only restores text this machine recorded'),
   'GET /api/agents/:slug/photo': allow('read: an agent photo (png/jpeg/gif/webp by magic bytes); side-effect free', 'media'),
   'POST /api/agents/:slug/photo': allow(PROJECT_WRITE),
+  'POST /api/agents/:slug/photo/remove': allow(PROJECT_WRITE),
 
   // Automations
   'GET /api/automations': allow(READ),

@@ -78,6 +78,9 @@ export function AgentAvatar({
   const ctx = useVault();
   const vault = vaultOverride ?? ctx.vault;
   const [failed, setFailed] = useState(false);
+  // A new or restored photo gets a fresh try: a face that failed once must not stay on its figure.
+  const [seen, setSeen] = useState(hasPhoto);
+  if (seen !== hasPhoto) { setSeen(hasPhoto); setFailed(false); }
   // No version of its own: the window's upload epoch (0 = the bare URL, shared by every face).
   const epoch = usePhotoEpoch();
   const v = version ?? (epoch || undefined);

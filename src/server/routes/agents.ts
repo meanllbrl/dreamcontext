@@ -91,6 +91,7 @@ import {
   sendPhotoFile,
   storeAgentPhoto,
 } from './automations.js';
+import { removeAgentPhotoFiles } from '../../lib/agents/photo.js';
 
 /**
  * `/api/agents` — the agents themselves, independent of any schedule.
@@ -1007,6 +1008,32 @@ export async function handleAgentsPhotoUpload(
     sendSummary(res, contextRoot, slug);
   } catch (err) {
     sendWriteError(res, err, 'photo_failed', 'Failed to save the photo.');
+  }
+}
+
+/** POST /api/agents/:slug/photo/remove — the photo file(s) go, the member falls back to its
+ *  figure. The CLI's `agents edit --photo none`, over HTTP; unhashed like the upload. */
+export async function handleAgentsPhotoRemove(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  if (refuseGlobalOnPhone(req, res, isGlobalHere(contextRoot, params.slug))) return;
+  const slug = params.slug;
+  const agent = isSafeAutomationSlug(slug) ? getAgent(contextRoot, slug) : null;
+  if (!agent) {
+    sendError(res, 404, 'not_found', `Agent not found: ${slug}`);
+    return;
+  }
+  if (refuseNotOwner(res, { slug, owner: agent.owner, title: agent.title })) return;
+  try {
+    updateAgent(contextRoot, slug, { photo: null });
+    removeAgentPhotoFiles(contextRoot, slug);
+    telegramHub()?.refreshIdentity(slug);
+    sendSummary(res, contextRoot, slug);
+  } catch (err) {
+    sendWriteError(res, err, 'photo_failed', 'Failed to remove the photo.');
   }
 }
 
