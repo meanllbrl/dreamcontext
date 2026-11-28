@@ -1398,7 +1398,8 @@ export function Composer({
     resize();
     // The board's box opens up for a new chip and rests at the bottom, so the last line and the
     // caret show (the chip stands above, the words below).
-    if (quietRefs && chips && draft.length > prev.draft.length && taRef.current) {
+    // Only while the caret is at the end: editing an earlier line keeps its own view.
+    if (quietRefs && chips && draft.length > prev.draft.length && taRef.current && taRef.current.selectionStart >= draft.length) {
       const ta = taRef.current;
       requestAnimationFrame(() => { ta.scrollTop = ta.scrollHeight; });
     }
