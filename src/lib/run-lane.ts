@@ -194,9 +194,13 @@ const ADDED_OK = /\.(?:png|jpe?g|webp|svg)$/i;
 
 /** Money, searched in the whole text after the change, in its deleted lines and in JSON key paths. */
 export const FAST_MONEY: readonly RegExp[] = [
-  /price|amount|currency|cents|stripe|paddle|payrail|checkout|paywall|subscri|trial|renew|cancel|coupon|discount|upsell|refund|invoice|billing|purchase|revenuecat|entitlement|receipt|\bplans?\./i,
+  /price|amount|currency|cents|stripe|paddle|payrail|checkout|paywall|subscri|trial|renew|coupon|discount|upsell|refund|invoice|billing|purchase|revenuecat|entitlement|receipt|\bplans?\./i,
+  // `cancel` alone is a UI word (a cancel button, a cancel handler); it is money only beside a money noun.
+  /cancel\w{0,6}[\s_.\-]{0,3}(?:subscri|plan|trial|member|renew|order|payment|purchase|booking|billing|invoice)|(?:subscri|plan|trial|member|renew|order|payment|purchase|booking|billing|invoice)\w{0,6}[\s_.\-]{0,3}cancel/i,
   // Turkish bodies, searched on the ASCII-folded text, so `ödeme` and `odeme` are one word.
-  /fiyat|ucret|odeme|abonelik|deneme|yenilen|iptal|indirim|kupon|iade|fatura|satin/i,
+  /fiyat|ucret|odeme|abonelik|deneme|yenilen|indirim|kupon|iade|fatura|satin/i,
+  // `iptal` is also a plain cancel button; it is money only beside a money noun.
+  /iptal\w{0,6}[\s_.\-]{0,3}(?:uyelik|paket|plan|siparis|odeme|fatura|satin)|(?:uyelik|paket|plan|siparis|odeme|fatura|satin)\w{0,6}[\s_.\-]{0,3}iptal/i,
   // A shown amount.
   /[₺$€£]\s?\d|\d[.,]\d{2}\s?(?:₺|tl|usd|eur)|\b(?:tl|usd|eur)\b|%\d+/i,
   // Who sees which price.
