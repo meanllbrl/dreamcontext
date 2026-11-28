@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { POINTER_BINDING, POINTER_SCRIPT, readPointerPayload, type BrowserPointer } from './browser-pointer.js';
 
 /**
  * The chat's live browser view: frames read from the session's headless Chrome over CDP and
@@ -39,7 +40,9 @@ export interface FrameMetadata { deviceWidth: number; deviceHeight: number; offs
 /** What the pane receives. `data` is a base64 JPEG. */
 export type BrowserMetaFrame =
   | { subtype: 'browser_frame'; data: string; width: number; height: number; url: string; title: string; at: number; source?: MirrorSource; metadata?: FrameMetadata }
-  | { subtype: 'browser_state'; state: 'closed'; source?: MirrorSource };
+  | { subtype: 'browser_state'; state: 'closed'; source?: MirrorSource }
+  /** Where the agent just clicked or typed on the shown page (a chat's browser only, browser-pointer.ts). */
+  | ({ subtype: 'browser_pointer'; at: number } & BrowserPointer);
 
 /**
  * The only CDP methods `command` sends (G6): input, navigation, the viewport, the screencast,
@@ -227,6 +230,8 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   let paused = false;
   const source = opts.source;
   const follow = opts.follow ?? 'activity';
+  /** A chat's browser, which only the agent drives: the agent cursor listens on it (never the panel's). */
+  const agentDriven = source !== 'panel' && follow === 'activity';
   /** Frames of the shown page not acked yet: acked when a frame goes out (fluid off). */
   let unacked: Array<{ sessionId: string; ack: number }> = [];
   /** Every page id in the order it appeared (the tab strip's order). */
@@ -289,7 +294,24 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     shown = { targetId, sessionId };
     tabsChanged();
     scheduleTabsRefresh();
+    if (agentDriven) void watchPointer(sessionId);
     if (!paused) await call('Page.startScreencast', { ...SCREENCAST }, sessionId);
+  };
+
+  /**
+   * A chat's browser: the page tells where the agent clicks and types (browser-pointer.ts), for
+   * the agent cursor on its card. Never on the panel's browser, where the owner's own clicks
+   * would draw the agent's cursor. The binding outlives navigations; the script is added for
+   * every new document and run once on the current one. Measured on Chrome (2026-11-28): the
+   * script runs on a new document only with Page enabled, and the binding survives a navigation
+   * and reports only with Runtime enabled, on this client's own session.
+   */
+  const watchPointer = async (sessionId: string): Promise<void> => {
+    await call('Page.enable', {}, sessionId);
+    await call('Runtime.enable', {}, sessionId);
+    await call('Runtime.addBinding', { name: POINTER_BINDING }, sessionId);
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: POINTER_SCRIPT }, sessionId);
+    if (shown?.sessionId === sessionId) void call('Runtime.evaluate', { expression: POINTER_SCRIPT }, sessionId);
   };
 
   /** Chrome names a non-shown tab only on navigation; its document title is asked for here. */
@@ -442,6 +464,12 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
         } else {
           rename(info.targetId, url, title);
         }
+        return;
+      }
+      case 'Runtime.bindingCalled': {
+        if (!agentDriven || params.name !== POINTER_BINDING || !shown || msg.sessionId !== shown.sessionId) return;
+        const p = readPointerPayload(params.payload);
+        if (p && !disposed) opts.send({ subtype: 'browser_pointer', at: now(), ...p });
         return;
       }
       case 'Target.targetDestroyed': {

@@ -51,6 +51,8 @@ export interface TitleSources {
   task: (slug: string) => string | undefined;
   /** A whiteboard's own display name (its slug is ASCII-folded: "odeme-akisi" for "Ödeme akışı"). */
   whiteboard?: (slug: string) => string | undefined;
+  /** A child's browser: who uses it ("Claude · tarayıcı"); absent, the session id's start. */
+  browser?: (ref: string) => string | undefined;
 }
 
 export function cardTitle(c: Pick<SuperContainer, 'kind' | 'ref' | 'title'>, from: TitleSources): string {
@@ -65,7 +67,7 @@ export function cardTitle(c: Pick<SuperContainer, 'kind' | 'ref' | 'title'>, fro
     case 'pdf':
     case 'video': return humanizeFile(c.ref);
     case 'web': return pageName(c.ref);
-    case 'browser': return c.ref.slice(0, 8);
+    case 'browser': return from.browser?.(c.ref)?.trim() || c.ref.slice(0, 8);
     default: return humanizeWords(c.ref);
   }
 }

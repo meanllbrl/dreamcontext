@@ -28,7 +28,8 @@ import { LOOK_RENEW_MS, agentShowsNew, anchoredPos, childIsLive, contains, fitsN
 import type { ContainerSize, PadStatus } from '../../../lib/superTypes';
 import { CardFullscreenView } from './CardFullscreenView';
 import { SelectionScope } from '../chat/SelectionBar';
-import { cardTitle } from './superTitles';
+import { cardTitle, stripTags } from './superTitles';
+import { tr } from '../../../lib/assignToAgent';
 import { BrandMark } from '../../brand/BrandMark';
 import { useTaskList } from '../../../hooks/useTasks';
 import { useWhiteboardList } from '../../../hooks/useWhiteboards';
@@ -330,6 +331,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // Same rule as the member's Profile: a teammate's (read-only) member has no Telegram bind here.
   const memberAgents = useAgents({ enabled: hasMember }).data;
   const memberAgent = member ? findAgent(memberAgents, member.slug) : undefined;
+  // Who drives a browser card on this stage (plan tarayici-anlasilir B): the member on its own
+  // stage, Claude (the UI's name for the lead agent) on the Super's.
+  const browserWho = member ? (memberAgent?.title || member.slug) : 'Claude';
   const memberTelegram = member && memberAgent && memberAgent.readOnly !== true
     ? { slug: member.slug, name: memberAgent.title || member.slug } : undefined;
   useEffect(() => {
@@ -718,12 +722,13 @@ export function SuperSurface(props: SuperSurfaceProps) {
       team: (ref) => state.team.find((j) => j.id === ref)?.member,
       task: (slug) => tasks?.find((x) => x.slug === slug)?.name,
       whiteboard: (slug) => boardList?.find((x) => x.slug === slug)?.name,
+      browser: () => tr(t, 'super.browser.tabName', '{name} · browser', { name: browserWho }),
     });
     // A member's child doing main Super's work (plan-r10 1): marked "Super için" on its stage. The
     // record names it by `workOrigin` (`main:<item>`); read through a cast, absent on older records.
     const origin = c.kind === 'chat' && hasOwnKey(state.children, c.ref) ? (state.children[c.ref] as { workOrigin?: unknown }).workOrigin : undefined;
     return typeof origin === 'string' && origin.startsWith('main:') ? `${title} · ${t('superStage.member.forSuper')}` : title;
-  }, [props.titleFor, state.team, state.children, tasks, boardList, t]);
+  }, [props.titleFor, state.team, state.children, tasks, boardList, t, browserWho]);
   /** A team card's job and its status now (the view's `teamLive`); undefined when the job is gone. */
   const teamCardOf = useCallback((c: Container): TeamCard | undefined => {
     if (c.kind !== 'team') return undefined;
@@ -1927,6 +1932,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
               parked={parked}
               onPickElement={props.onPickElement}
               browserSessionId={c.kind === 'browser' ? props.sessionFor(c.ref)?.id : undefined}
+              browserWho={c.kind === 'browser' ? browserWho : undefined}
+              browserJob={c.kind === 'browser' ? stripTags(props.titleFor(c.ref)) : undefined}
               browserLive={liveBrowser.has(c.id)}
               viewReady={viewsReady}
               asksOwner={c.kind === 'chat' ? asking.get(c.ref) ?? false : false}

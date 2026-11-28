@@ -137,6 +137,21 @@ export interface BrowserFrame {
   metadata?: { deviceWidth: number; deviceHeight: number; offsetTop: number; pageScaleFactor: number };
 }
 
+/**
+ * Where the agent just clicked or typed on its browser's page, in the page's CSS pixels (the
+ * agent cursor, src/server/browser-pointer.ts). `secret`: typing into a password field.
+ */
+export interface BrowserPointer {
+  kind: 'click' | 'type';
+  x: number;
+  y: number;
+  box: [number, number, number, number] | null;
+  vw: number;
+  vh: number;
+  secret: boolean;
+  at: number;
+}
+
 /** The Super panel's browser, as its server module reports it (src/server/panel-browser.ts). */
 export interface PanelBrowserState {
   state: 'idle' | 'starting' | 'live' | 'closed' | 'failed';
@@ -210,6 +225,7 @@ export type ChatEvent =
   | { kind: 'browser-frame'; frame: BrowserFrame; source?: 'panel' }
   /** That browser went away (closed by the agent, or its session ended). */
   | { kind: 'browser-closed' }
+  | { kind: 'browser-pointer'; pointer: BrowserPointer }
   /** The Super panel's browser state (super-sag-panel C10): its frames ride `browser-frame` with source panel. */
   | { kind: 'panel-browser-state'; state: PanelBrowserState }
   /** The Super Agent's spoken turn opened (read its answer aloud) or ended. */
@@ -1395,6 +1411,13 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
       frame: { data, width, height, url: str(obj.url) ?? '', title: str(obj.title) ?? '', at: typeof obj.at === 'number' ? obj.at : 0, ...(metadata ? { metadata } : {}) },
       ...(obj.source === 'panel' ? { source: 'panel' as const } : {}),
     };
+  }
+  if (subtype === 'browser_pointer') {
+    const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+    const kind = obj.kind === 'click' || obj.kind === 'type' ? obj.kind : null;
+    if (!kind || !fin(obj.x) || !fin(obj.y) || !fin(obj.vw) || !fin(obj.vh) || obj.vw <= 0 || obj.vh <= 0) return ignored('_meta:browser_pointer');
+    const b = Array.isArray(obj.box) && obj.box.length === 4 && obj.box.every(fin) ? obj.box as [number, number, number, number] : null;
+    return { kind: 'browser-pointer', pointer: { kind, x: obj.x, y: obj.y, box: b, vw: obj.vw, vh: obj.vh, secret: obj.secret === true, at: Date.now() } };
   }
   if (subtype === 'browser_state') {
     if (obj.source === 'panel') {

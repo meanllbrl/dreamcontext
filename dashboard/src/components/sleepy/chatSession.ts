@@ -25,7 +25,7 @@ import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
 import { typedOwnFor } from './chat/composerScratch';
-import { dropBrowserLive, isBrowserTool, pushBrowserFrame } from './chat/browserLiveStore';
+import { dropBrowserLive, isBrowserTool, pushBrowserAction, pushBrowserFrame, pushBrowserPointer } from './chat/browserLiveStore';
 import { applyChatPanel, noteChatPanelReattach } from './chat/chatPanelStore';
 import { clearPanelBrowser, panelLiveKey, setPanelBrowser } from './super/panelBrowserStore';
 import { createNotifyCoalescer } from './chat/notifyCoalescer';
@@ -890,6 +890,11 @@ export interface ChatSession {
  * says what the card says. Multi-question asks name only the first: the banner exists to
  * get you back to the app, not to reproduce the card.
  */
+/** A tool call's input as an object (a browser step's `element`, `text`, `url`), else none. */
+function isPlainInput(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
 function askSummary(entry: PendingQuestion | PendingPlan): string {
   if (entry.kind === 'plan') return 'A plan is waiting for your approval.';
   const question = entry.questions[0]?.question ?? '';
@@ -1812,6 +1817,9 @@ export function createChatSession(
       case 'assistant-tool-use': {
         session.busy = true;
         if (!ev.parentToolUseId) turnTrace.toolUse(vault);
+        // Its browser steps, a sub-agent's too (one browser per process), feed the browser card's
+        // action line and "Son adımlar" (browserLiveStore's activity), never the transcript.
+        if (isBrowserTool(ev.name)) pushBrowserAction(session.id, { id: ev.toolUseId, tool: ev.name, input: isPlainInput(ev.input) ? ev.input : {}, at: Date.now() });
         // A SUB-AGENT's own tool call. The CLI streams these to the parent (spike-verified),
         // but they are the sub-agent's work, not this conversation's: the run is already
         // represented by ONE `SubAgentCard` row whose live `activity` says what it is doing,
@@ -2699,6 +2707,8 @@ export function createChatSession(
     if (ev.kind === 'browser-frame') { if (ev.source !== 'panel') pushBrowserFrame(session.id, ev.frame); else if (mode === 'super') pushBrowserFrame(panelLiveKey(vault), ev.frame); return; }
     if (ev.kind === 'panel-browser-state') { if (mode === 'super') { setPanelBrowser(vault, ev.state); panelHeld = true; } return; }
     if (ev.kind === 'browser-closed') { dropBrowserLive(session.id); return; }
+    // Where the agent clicked or typed: the cursor on its browser card, beside the frames.
+    if (ev.kind === 'browser-pointer') { pushBrowserPointer(session.id, ev.pointer); return; }
     // The agenda (phone mirror only: a desktop session reads the record itself and drops it).
     if (ev.kind === 'super-digest') {
       if (!superMirror) return;
