@@ -5,10 +5,11 @@ import { ensureContextRoot } from '../../lib/context-path.js';
 import { error, header, success } from '../../lib/format.js';
 import { isAgentSession } from '../../lib/owner-guard-cli.js';
 import {
-  addCriterion, clearGoal, rateRun, rateableRuns, removeCriterion, setGoal, trendOf, undoLesson, useLesson,
+  addCriterion, clearGoal, moveRating, rateRun, rateableRuns, removeCriterion, setGoal, trendOf, undoLesson, useLesson,
 } from '../../lib/agents/scorecard-ops.js';
 import { ScorecardRefused, activeCriteria, readScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
 import { checkRun, draftLesson, spawnScorecardJob } from '../../lib/agents/scorecard-judge.js';
+import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
 
 /**
  * `agents rate` and `agents scorecard …` (plan uye-karnesi C4). Inside an agent session every write
@@ -37,27 +38,60 @@ function stars(n: number | null): string {
 export function registerScorecardCommands(agents: Command): void {
   agents
     .command('rate <member>')
-    .description("Rate one of a member's finished runs, 1-5 stars, with an optional note that becomes a lesson. --last: its newest finished run (with --quote: the newest one that ended before the quoted words were said). From an agent session it needs --quote with the owner's exact words, and one quote rates one run. After the Super asked him about a job (its event line said rate=ask run=<key>), --run <key> takes his answer from this conversation since that ask, so a one-word answer (\"Dört.\") is his words. --judged (agent session, with --quote and --run): the stars are your reading of his correction; on a run he rated himself his stars stay (kept_owner_stars). A note from an agent on a run that already has his note is kept beside it as a correction, never in its place.")
-    .option('--run <key>', 'The run, as `<routine>::<runId>` (from `agents scorecard show`)')
+    .description("Rate a member, 1-5 stars, with an optional note that becomes a lesson. Rate one of its finished runs (--run, or --last: its newest; with --quote, the newest one that ended before the quoted words were said), one reply of its chat (--chat), or the member in general, tied to no job (--general). From an agent session it needs --quote with the owner's exact words, and one quote rates one thing. After the Super asked him about a job (its event line said rate=ask run=<key>), --run <key> takes his answer from this conversation since that ask, so a one-word answer (\"Dört.\") is his words. --judged (agent session, with --quote and --run): the stars are your reading of his correction; on a run he rated himself his stars stay (kept_owner_stars). A note from an agent on a run that already has his note is kept beside it as a correction, never in its place. --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> moves a rating he gave the wrong job (his own terminal only).")
+    .option('--run <key>', 'The run, as `<routine>::<runId>` (from `agents scorecard show`); also a chat or general rating\'s key')
     .option('--last', 'Its newest finished run')
-    .requiredOption('--stars <n>', '1 to 5; 0 clears the rating (only from his own terminal, never an agent session)')
-    .option('--note <text>', 'His words on what to keep or change: they become one lesson the member follows. Left out, the run keeps its note; --note "" clears it')
+    .option('--chat <session>', 'A reply of its chat: `<sessionId>#<ms>` (from `agents scorecard show`), `<sessionId>` for that chat\'s newest reply, or `this` (inside the member\'s own chat: this conversation\'s newest reply)')
+    .option('--general', 'The member in general, not tied to one job')
+    .option('--stars <n>', '1 to 5; 0 clears the rating (only from his own terminal, never an agent session)')
+    .option('--note <text>', 'His words on what to keep or change: they become one lesson the member follows. Left out, the rating keeps its note; --note "" clears it')
     .option('--quote <words>', "The owner's exact words (required from an agent session)")
     .option('--judged', "The stars are the Super's reading of his correction, not his number (agent session, with --quote and --run)")
+    .option('--move <key>', 'Move this rating (its key) to what it was really about; needs --to')
+    .option('--to <where>', '`general`, a chat reply `chat:<sessionId>#<ms>`, or a run `<source>::<runId>`')
     .option('--json', 'Emit as JSON')
-    .action((member: string, opts: { run?: string; last?: boolean; stars: string; note?: string; quote?: string; judged?: boolean; json?: boolean }) => {
+    .action((member: string, opts: { run?: string; last?: boolean; chat?: string; general?: boolean; stars?: string; note?: string; quote?: string; judged?: boolean; move?: string; to?: string; json?: boolean }) => {
       const root = ensureContextRoot();
       const projectRoot = dirname(root);
-      const n = Number.parseInt(opts.stars, 10);
-      if (!Number.isInteger(n) || n < 0 || n > 5 || (!opts.run && !opts.last)) {
-        error('Give --stars 1-5 (0 clears) and --run <key> or --last. (invalid_args)');
+      if (opts.move || opts.to) {
+        if (ownerOnly('Moving a rating')) return;
+        if (!opts.move || !opts.to || opts.stars !== undefined || opts.run || opts.last || opts.chat || opts.general) {
+          error('Give --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> and nothing else. (invalid_args)');
+          process.exitCode = 1;
+          return;
+        }
+        try {
+          const r = moveRating(projectRoot, member, opts.move, opts.to);
+          if (opts.json) { console.log(JSON.stringify(r, null, 2)); return; }
+          success(`Moved ${stars(r.rating.stars)} to ${r.rating.title}.`);
+        } catch (err) {
+          refuse(err);
+        }
+        return;
+      }
+      const n = Number.parseInt(opts.stars ?? '', 10);
+      const targets = [opts.run, opts.last, opts.chat, opts.general].filter(Boolean).length;
+      if (!Number.isInteger(n) || n < 0 || n > 5 || targets !== 1) {
+        error('Give --stars 1-5 (0 clears) and one of --run <key>, --last, --chat <session>[#<ms>] or --general. (invalid_args)');
         process.exitCode = 1;
         return;
+      }
+      let chat: { sessionId: string; ms?: number } | undefined;
+      if (opts.chat === 'this') {
+        // A member's own chat (plan serbest-puan): its newest reply in THIS conversation.
+        const sid = process.env.CLAUDE_CODE_SESSION_ID || process.env.DREAMCONTEXT_TAB_SESSION || '';
+        if (!sid) { error('--chat this works only inside a member\'s chat. (invalid_args)'); process.exitCode = 1; return; }
+        chat = { sessionId: sid };
+      } else if (opts.chat) {
+        const m = /^(?:chat:)?([0-9A-Za-z-]{8,64})(?:#(\d{10,16}))?$/.exec(opts.chat);
+        if (!m) { error('--chat is <sessionId>#<ms> or <sessionId>. (invalid_args)'); process.exitCode = 1; return; }
+        chat = { sessionId: m[1], ...(m[2] ? { ms: Number(m[2]) } : {}) };
       }
       const agent = isAgentSession();
       try {
         const r = rateRun(projectRoot, member, {
-          run: opts.run, last: opts.last, stars: n === 0 ? null : n, note: opts.note,
+          run: opts.run, last: opts.last, ...(chat ? { chat } : {}), ...(opts.general ? { general: true } : {}),
+          stars: n === 0 ? null : n, note: opts.note,
           by: agent ? 'session' : 'owner', ...(opts.quote ? { quote: opts.quote } : {}),
           ...(opts.judged ? { judged: true } : {}),
         });
@@ -94,6 +128,16 @@ export function registerScorecardCommands(agents: Command): void {
         for (const r of runs) {
           const rating = card.ratings[runKeyFor(scope, r.key)];
           console.log(`   ${r.key}  ${r.title}  ${rating ? stars(rating.stars) : chalk.dim('not rated')}`);
+        }
+        const other = Object.entries(card.ratings).filter(([, r]) => r?.subject);
+        if (other.length) {
+          console.log(chalk.bold('  Chat and general'));
+          for (const [k, r] of other) console.log(`   ${k}  ${r.subject === 'general' ? 'General' : `Chat · ${r.title}`}  ${stars(r.stars)}`);
+        }
+        const replies = recentChatReplies(projectRoot, member);
+        if (replies.length) {
+          console.log(chalk.bold('  Recent chat replies (rate with --chat <key without chat:>)'));
+          for (const r of replies) console.log(`   ${r.key}  ${r.title}  ${card.ratings[runKeyFor(scope, r.key)] ? stars(card.ratings[runKeyFor(scope, r.key)].stars) : chalk.dim('not rated')}`);
         }
       } catch (err) {
         refuse(err);

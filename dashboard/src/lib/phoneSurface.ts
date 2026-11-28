@@ -286,6 +286,7 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/agents/:slug/scorecard/lessons/:id/use',
   'POST /api/agents/:slug/scorecard/verdict',
   'POST /api/agents/:slug/scorecard/fresh',
+  'POST /api/agents/:slug/scorecard/move',
   'POST /api/agents/:slug/scorecard/check',
   'POST /api/agents/:slug/scorecard/draft',
   'POST /api/agents/:slug/permissions/remove',

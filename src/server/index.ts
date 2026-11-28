@@ -191,7 +191,7 @@ import {
 } from './routes/automations.js';
 import {
   handleScorecardCheck, handleScorecardCriteria, handleScorecardDraft, handleScorecardFresh, handleScorecardGet, handleScorecardGoal,
-  handleScorecardLessonUndo, handleScorecardLessonUse, handleScorecardRate, handleScorecardVerdict,
+  handleScorecardLessonUndo, handleScorecardLessonUse, handleScorecardMove, handleScorecardRate, handleScorecardVerdict,
 } from './routes/agent-scorecard.js';
 import { handleLearnedDrop, handleLearnedEdit, handleLearnedGet, handleLearnedKeep, handleLearnedUndo, handleMemberRules } from './routes/learned.js';
 import {
@@ -1121,6 +1121,7 @@ export function buildRouter(): Router {
   // The member scorecard (plan uye-karnesi C5).
   router.get('/api/agents/:slug/scorecard', handleScorecardGet);
   router.post('/api/agents/:slug/scorecard/rate', handleScorecardRate);
+  router.post('/api/agents/:slug/scorecard/move', handleScorecardMove);
   router.post('/api/agents/:slug/scorecard/criteria', handleScorecardCriteria);
   router.post('/api/agents/:slug/scorecard/verdict', handleScorecardVerdict);
   router.post('/api/agents/:slug/scorecard/lessons/:id/undo', handleScorecardLessonUndo);

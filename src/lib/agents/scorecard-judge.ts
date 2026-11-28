@@ -6,12 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { runDocumentPath } from '../automations/feed.js';
 import { readAutomationCache } from '../automations/store.js';
 import { readThreadRun } from '../automations/threads.js';
+import { findChatReply } from './scorecard-subjects.js';
 import { findTranscriptBySessionId } from '../transcript-locate.js';
 import { JUDGE_MODEL, JUDGE_TIMEOUT_MS, UNUSABLE_TRIES, runJudge, type JudgeCall } from '../recall-judge.js';
 import { commitLesson } from './scorecard-ops.js';
 import {
   NO_WRITE, SCORECARD_LIMITS, ScorecardRefused, activeCriteria, criteriaHash, isLiveRunning, processStart, runKeyFor,
-  sessionKeyOf, splitSessionKey, withScorecard, type Check, type Rating, type Verdict,
+  sessionKeyOf, splitSessionKey, subjectOfKey, withScorecard, type Check, type Rating, type Verdict,
 } from './scorecard.js';
 
 /**
@@ -92,7 +93,15 @@ export function lastAssistantText(path: string): string {
  * "Try again" read the same text. The final message is left out when it IS the document (the
  * runner saves an ok run's final message as its output), so nothing is read twice.
  */
-export function readRunText(projectRoot: string, sessionKey: string, opts: { home?: string } = {}): RunText {
+export function readRunText(projectRoot: string, sessionKey: string, opts: { home?: string; member?: string } = {}): RunText {
+  // A chat reply (plan serbest-puan): the reply itself is its output. A general rating has none.
+  if (subjectOfKey(sessionKey) === 'chat') {
+    const k = sessionKey.indexOf('#');
+    const reply = opts.member
+      ? findChatReply(projectRoot, opts.member, { sessionId: sessionKey.slice(5, k), ms: Number(sessionKey.slice(k + 1)) }, opts.home)
+      : null;
+    return { posts: '', document: '', final: reply ? tail(reply.text.trim(), RUN_FINAL_CHARS) : '' };
+  }
   const parts = splitSessionKey(sessionKey);
   const contextRoot = join(projectRoot, '_dream_context');
   if (!parts) return { posts: '', document: '', final: '' };
@@ -363,7 +372,7 @@ export async function draftLesson(projectRoot: string, member: string, sessionKe
     return true;
   }, { home: opts.home });
   if (!marked) return 'no_note';
-  const run = readRunText(projectRoot, sessionKey, { home: opts.home });
+  const run = readRunText(projectRoot, sessionKey, { home: opts.home, member });
   // A lesson that adds a number or a name his note lacks is unusable: asked again, never stored.
   const parseOwn = (t: string): string | null | undefined => {
     const v = parseLesson(t);

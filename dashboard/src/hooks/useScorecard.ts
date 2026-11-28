@@ -37,6 +37,9 @@ export function useScorecard(slug: string | null) {
 
 export type ScorecardWrite =
   | { kind: 'rate'; run: string; stars: number | null; note?: string }
+  /** A new rating of the member in general, or of one chat reply found by its text (plan serbest-puan). */
+  | { kind: 'rateNew'; about: { general: true } | { chat: { sessionId: string; text: string } }; stars: number; note?: string }
+  | { kind: 'move'; from: string; to: string }
   | { kind: 'criteria'; op: 'add'; text: string }
   | { kind: 'criteria'; op: 'remove'; id: string }
   | { kind: 'verdict'; run: string; id: string; met: boolean | null }
@@ -56,6 +59,8 @@ export function useScorecardWrite(slug: string) {
     mutationFn: (w: ScorecardWrite): Promise<unknown> => {
       switch (w.kind) {
         case 'rate': return api.post(`${base}/rate`, { run: w.run, stars: w.stars, ...(w.note !== undefined ? { note: w.note } : {}) });
+        case 'rateNew': return api.post(`${base}/rate`, { ...w.about, stars: w.stars, ...(w.note ? { note: w.note } : {}) });
+        case 'move': return api.post(`${base}/move`, { from: w.from, to: w.to });
         case 'criteria': return api.post(`${base}/criteria`, w.op === 'add' ? { op: 'add', text: w.text } : { op: 'remove', id: w.id });
         case 'verdict': return api.post(`${base}/verdict`, { run: w.run, id: w.id, met: w.met });
         case 'undo': return api.post(`${base}/lessons/${encodeURIComponent(w.id)}/undo`, {});

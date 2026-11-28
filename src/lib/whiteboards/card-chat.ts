@@ -241,6 +241,22 @@ export function agentChatBriefing(m: AutomationManifest, scope: BoardScope | nul
     ...(owned ? ['', owned] : []),
     ...(learning ? ['', learning] : []),
     ...(recent ? ['', recent] : []),
+    '',
+    ownerRatingLine(m.agent || m.slug),
+  ].join('\n');
+}
+
+/**
+ * When he rates this member in its own chat (plan serbest-puan, owner 28 Nov: "onunla konuşarak"):
+ * it records HIS stars with his exact words, about the reply he means or the member in general.
+ * It never rates itself; a rating with no number from him is no rating.
+ */
+export function ownerRatingLine(member: string): string {
+  return [
+    'The owner may rate you here in words ("4 stars for this deck, the CTA was good"). Only then, record HIS rating:',
+    `\`dreamcontext agents rate ${member} --chat this --stars <his number> --quote "<his exact words>"\` (the reply he means: your newest one here),`,
+    `or \`--general\` instead of \`--chat this\` when he rates you as a whole, not one reply; \`--note "<his words, verbatim>"\` only for words beyond the number.`,
+    'Never rate yourself and never guess a number he did not say; then tell him in one sentence what you recorded.',
   ].join('\n');
 }
 
