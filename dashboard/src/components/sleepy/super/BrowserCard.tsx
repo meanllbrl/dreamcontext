@@ -175,7 +175,7 @@ function BrowserPanel({ sessionId, live, who, job, empty }: { sessionId: string;
       </header>
 
       {/* Read aloud once per step (its present form, never the ticking age or the tense flip). */}
-      <span key={head?.id ?? 'none'} className="bcard-sr" role="status" aria-live="polite">
+      <span className="bcard-sr" role="status" aria-live="polite">
         {headLine ? `${verbText(t, headLine.verb, 'now')}${headLine.target ? ` ${headLine.target}` : ''}` : ''}
       </span>
       <div className="bcard-act" aria-hidden="true" data-testid="super-browser-act" data-now={headNow || undefined}>

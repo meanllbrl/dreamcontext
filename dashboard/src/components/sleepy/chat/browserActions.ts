@@ -106,17 +106,31 @@ export function describeBrowserAction(a: Pick<BrowserAction, 'tool' | 'input'> &
 /**
  * The page's typing report (the agent cursor's `secret`) belongs to the typing steps streamed at
  * most this long before it. A secret report withholds them for good (generously: from a little
- * before the step, fail closed); a plain one reveals only the newest step it came AFTER.
+ * before the step, fail closed). A plain report reveals a step only when it cannot be anyone
+ * else's: see {@link revealFor}.
  */
 export const SECRET_LINK_MS = 10_000;
-const typesText = (tool: string): boolean => { const v = VERBS[toolVerb(tool)]; return v === 'type' || v === 'form'; };
+/** Steps that put text into the page: a report from the page may be any of theirs. */
+const entersText = (tool: string): boolean => { const v = VERBS[toolVerb(tool)]; return v === 'type' || v === 'form' || v === 'key'; };
 export function pointerMarksSecret(p: BrowserPointer | null, a: Pick<BrowserAction, 'tool' | 'at'>): boolean {
   if (!p || p.kind !== 'type' || !p.secret) return false;
-  return typesText(a.tool) && p.at >= a.at - 2000 && p.at - a.at <= SECRET_LINK_MS;
+  return entersText(a.tool) && p.at >= a.at - 2000 && p.at - a.at <= SECRET_LINK_MS;
 }
-export function pointerReveals(p: BrowserPointer | null, a: Pick<BrowserAction, 'tool' | 'at'>): boolean {
-  if (!p || p.kind !== 'type' || p.secret) return false;
-  return VERBS[toolVerb(a.tool)] === 'type' && p.at >= a.at && p.at - a.at <= SECRET_LINK_MS;
+
+/**
+ * The one typing step a plain-field report reveals, or -1. The page cannot say which step made
+ * its report, so it is attributed only when exactly ONE text-entering step is in flight (its call
+ * streamed before the report, its result not back yet) and that step is a `type`. Two at once
+ * (parallel calls, a sub-agent beside the agent), or a form or a key press in flight: nothing
+ * is revealed, the text stays hidden (fail closed).
+ */
+export function revealFor(p: BrowserPointer | null, actions: readonly BrowserAction[]): number {
+  if (!p || p.kind !== 'type' || p.secret) return -1;
+  const open: number[] = [];
+  actions.forEach((a, i) => { if (!a.done && entersText(a.tool) && a.at <= p.at && p.at - a.at <= SECRET_LINK_MS) open.push(i); });
+  if (open.length !== 1) return -1;
+  const a = actions[open[0]];
+  return VERBS[toolVerb(a.tool)] === 'type' && !a.secret ? open[0] : -1;
 }
 
 const NOW: Record<ActionVerb, string> = {

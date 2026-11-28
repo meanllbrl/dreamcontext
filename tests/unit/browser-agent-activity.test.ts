@@ -5,9 +5,9 @@
  * report read strictly off the wire (chatProtocol.ts).
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { agoText, describeBrowserAction, pointerMarksSecret, pointerReveals, shortUrl, toolVerb, verbText } from '../../dashboard/src/components/sleepy/chat/browserActions.js';
+import { agoText, describeBrowserAction, pointerMarksSecret, revealFor, shortUrl, toolVerb, verbText } from '../../dashboard/src/components/sleepy/chat/browserActions.js';
 import {
-  __resetBrowserLiveForTests, dropBrowserLive, pushBrowserAction, pushBrowserFrame, pushBrowserPointer,
+  __resetBrowserLiveForTests, dropBrowserLive, finishBrowserActions, pushBrowserAction, pushBrowserFrame, pushBrowserPointer,
   readBrowserActivity, subscribeBrowserActivity, subscribeBrowserLive,
 } from '../../dashboard/src/components/sleepy/chat/browserLiveStore.js';
 import { cardTitle } from '../../dashboard/src/components/sleepy/super/superTitles.js';
@@ -86,14 +86,38 @@ describe('browserLiveStore activity: beside the frames, never through them', () 
     expect({ acts, frames }).toEqual({ acts: 1, frames: 1 });
   });
 
-  it('a plain-field report after the step reveals its text; an older one never does', () => {
+  it('a plain-field report reveals the one typing step in flight, and only after it streamed', () => {
     const at = Date.now();
     pushBrowserPointer('s', pointer({ kind: 'type', secret: false, at: at - 500 }));
     pushBrowserAction('s', { id: 't', tool: tool('type'), input: { element: 'Alan', text: 'merhaba' }, at });
     expect(readBrowserActivity('s')!.actions[0].revealed).toBeUndefined();
     pushBrowserPointer('s', pointer({ kind: 'type', secret: false, at: at + 200 }));
     expect(readBrowserActivity('s')!.actions[0].revealed).toBe(true);
-    expect(pointerReveals(pointer({ kind: 'type', secret: true, at: at + 200 }), { tool: tool('type'), at })).toBe(false);
+  });
+
+  it('two typing steps in flight at once (parallel calls): a plain report reveals neither', () => {
+    const at = Date.now();
+    pushBrowserAction('s', { id: 'u', tool: tool('type'), input: { element: 'Kullanıcı adı', text: 'ali' }, at });
+    pushBrowserAction('s', { id: 'p', tool: tool('type'), input: { element: 'Passwort', text: 'hunter2' }, at: at + 1 });
+    pushBrowserPointer('s', pointer({ kind: 'type', secret: false, at: at + 300 }));
+    expect(readBrowserActivity('s')!.actions.some((a) => a.revealed)).toBe(false);
+  });
+
+  it('a step whose result came back is not the report owner; a form in flight reveals nothing', () => {
+    const at = Date.now();
+    // An iframe password step (no report from the iframe) finished, then a form fills the top page.
+    pushBrowserAction('s', { id: 'i', tool: tool('type'), input: { element: 'Kartennummer', text: '4242' }, at });
+    finishBrowserActions('s', ['i']);
+    pushBrowserAction('s', { id: 'f', tool: tool('fill_form'), input: { fields: [{ name: 'Ad' }] }, at: at + 100 });
+    pushBrowserPointer('s', pointer({ kind: 'type', secret: false, at: at + 400 }));
+    const acts = readBrowserActivity('s')!.actions;
+    expect(acts.find((a) => a.id === 'i')!.revealed).toBeUndefined();
+    expect(describeBrowserAction(acts.find((a) => a.id === 'i')!).target).not.toContain('4242');
+    // Pure rule: a key press in flight beside a typing step makes the owner ambiguous too.
+    expect(revealFor(pointer({ kind: 'type', at: at + 50 }), [
+      { id: 'k', tool: tool('press_key'), input: {}, at: at + 10 },
+      { id: 't', tool: tool('type'), input: {}, at },
+    ])).toBe(-1);
   });
 
   it('a password report withholds the typing step for good, later reports do not unmask it', () => {
