@@ -86,7 +86,7 @@ describe('amendmentSource: who changed it, in his words', () => {
 
 describe('the Profile\'s helpers', () => {
   it('mdHeadings: headings in order, never inside a code fence', () => {
-    expect(mdHeadings('# Top\ntext\n## Her **işin** başında\n```\n# not this\n```\n### Tilki bağlamı ##')).toEqual(['Top', 'Her işin başında', 'Tilki bağlamı']);
+    expect(mdHeadings('# Top\ntext\n## Her **işin** başında\n```\n# not this\n```\n### Acme bağlamı ##')).toEqual(['Top', 'Her işin başında', 'Acme bağlamı']);
     expect(mdHeadings('no headings')).toEqual([]);
   });
   it('firstLine: the soul\'s first sentence, short', () => {

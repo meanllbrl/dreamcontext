@@ -124,7 +124,7 @@
 .member-chip.member-head-rating { font-size: 12px; align-items: center; }
 .member-chip .member-head-avg { font-weight: var(--font-weight-normal); color: var(--color-text-secondary); }
 .member-chip-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.member-chip-spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--color-success); border-right-color: transparent; flex: none; animation: member-chip-spin 900ms linear infinite; }
+.member-chip-spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--color-success); border-right-color: transparent; flex: none; animation: var(--dc-motion-status-name, member-chip-spin) 900ms linear infinite; animation-play-state: var(--dc-motion-play, running); }
 @keyframes member-chip-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .member-chip-spin { animation: none; } }
 .member-panel-summary { margin: 0; padding: 0 var(--space-5) var(--space-4); font-size: 14px; line-height: 1.5; color: var(--color-text-secondary); }

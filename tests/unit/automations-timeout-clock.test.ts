@@ -5,7 +5,7 @@ import { waitForExit } from '../../src/lib/automations/runner.js';
 import { AWAKE_TICK_MS } from '../../src/lib/automations/awake-timer.js';
 
 /**
- * The automation timeout is enforced on the time the run could WORK (2026-11-28, Second-brain
+ * The automation timeout is enforced on the time the run could WORK (2026-11-28, a project's
  * `pt-gunluk` and `darwin-sabah`: asleep 08:30:47 to 11:20:22, killed 11 s after wake as
  * "Timed out after 169m 53s"). Fake timers; the Mac's sleep is a jump of the wall clock the
  * run reads (`now`) while no timer runs, which is what a hibernate looks like to the process.

@@ -51,7 +51,7 @@ const PW_PATH = join(REPO, 'node_modules', 'playwright', 'index.mjs');
 const { ok, result, summary } = reporter();
 
 // ─── the mockups page the child browses ─────────────────────────────────────────────────
-const MINI = (title, lines) => `<div class="mini"><div class="mini-head"><span class="av">••</span><div><b>Meta · The UA Manager</b><small>Sen **Meta**'sın, Tilki'nin UA Manager'ı…</small><small>★ 1.0 · Opus · medium</small></div><span class="tg"></span></div>
+const MINI = (title, lines) => `<div class="mini"><div class="mini-head"><span class="av">••</span><div><b>Meta · The UA Manager</b><small>Sen **Meta**'sın, Acme'nin UA Manager'ı…</small><small>★ 1.0 · Opus · medium</small></div><span class="tg"></span></div>
 <div class="tabs"><u>Overview</u><span>Tasks</span><span>Routines 4</span><span>Profile</span></div>${lines.map((l) => `<div class="row">${l}</div>`).join('')}</div>`;
 const SITE_HTML = `<!doctype html><html lang="tr"><meta charset="utf-8"><title>Üye paneli maketleri</title>
 <style>

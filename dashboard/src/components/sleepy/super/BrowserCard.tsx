@@ -1,3 +1,4 @@
+import { pollMs } from '../../../lib/windowActivity';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { tr } from '../../../lib/assignToAgent';
@@ -135,7 +136,8 @@ function useNow(on: boolean): number {
   useEffect(() => {
     if (!on) return undefined;
     setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const tick = (): void => setNow(Date.now());
+    const id = setInterval(tick, pollMs(1000));
     return () => clearInterval(id);
   }, [on]);
   return now;

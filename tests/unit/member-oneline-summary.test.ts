@@ -48,7 +48,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'dc-summary-home-'));
   process.env.HOME = home;
   setGlobalGitHubLogin('bob', home);
-  createAgent(contextRoot, { slug: 'meta', title: 'Meta · The UA Manager', prompt: 'Sen **Meta**\'sın, Tilki\'nin UA Manager\'ı.' }, { approve: { now: NOW } });
+  createAgent(contextRoot, { slug: 'meta', title: 'Meta · The UA Manager', prompt: 'Sen **Meta**\'sın, Acme\'nin UA Manager\'ı.' }, { approve: { now: NOW } });
 });
 
 afterEach(() => {

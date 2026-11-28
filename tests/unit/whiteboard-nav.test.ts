@@ -366,7 +366,7 @@ describe('the board-level wiki menu is gone', () => {
     const { slug } = createWhiteboard(root, 'Routes');
     const r = await call(handleWhiteboardGet, { params: { slug } });
     expect(r.status).toBe(200);
-    expect(Object.keys(r.body).sort()).toEqual(['description', 'elements', 'name', 'rev', 'slug']);
+    expect(Object.keys(r.body).sort()).toEqual(['bytes', 'description', 'elements', 'name', 'rev', 'slug']);
     expect('handleWhiteboardNavGet' in routes).toBe(false);
     expect('handleWhiteboardNavPut' in routes).toBe(false);
     const index = readFileSync(join(__dirname, '../../src/server/index.ts'), 'utf-8');

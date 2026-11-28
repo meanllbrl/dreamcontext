@@ -196,7 +196,7 @@ describe('draftLesson', () => {
   });
 
   it('the standard spelling or a case ending of a word he typed is his word, a new name is not', () => {
-    // The owner's real note (Tilki, 2026-11-28): every draft wrote "A/B" for his "ab testi" and failed.
+    // The owner's real note (a member's, 2026-11-28): every draft wrote "A/B" for his "ab testi" and failed.
     const note = 'yeni creative üretmiyorsun kampanyalara düzenli bakıp aksiyon allmıyorsun ab testi açmıştık açıklamanda onun sonucuna dair bir durum yok';
     expect(lessonAddsNothing(note, 'Yeni creative üret ve açtığın A/B testinin sonucunu açıklamaya yaz.')).toBe(true);
     expect(lessonAddsNothing('meta kampanyası kötü', 'Kampanyayı Meta\'da düzenli izle.')).toBe(true);

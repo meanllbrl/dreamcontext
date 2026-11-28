@@ -208,7 +208,7 @@ describe('the component wiring', () => {
 
   it('it publishes its painted box, so the corner pill keeps clear of it (C2)', () => {
     expect(src).toMatch(/publishFieldBox\(bus, \{ left: Math\.round\(r\.left\), right: Math\.round\(r\.right\), top: Math\.round\(r\.top\) \}\)/);
-    expect(src).toMatch(/useEffect\(\(\) => \(\) => publishFieldBox\(bus, null\), \[bus\]\);/);
+    expect(src).toMatch(/useEffect\(\(\) => \(\) => \{ if \(!inChat\) publishFieldBox\(bus, null\); \}, \[bus\]\);/);
     expect(src).not.toMatch(/publishFieldMounted/);
   });
 

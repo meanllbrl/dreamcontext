@@ -13,7 +13,7 @@ import { pickBlock, pickChipName, readWebPick } from '../../dashboard/src/lib/we
 
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const DESC = {
-  href: 'http://localhost:5173/fiyat', title: 'Tilki', selector: 'main > button[data-testid="start"]', tag: 'button',
+  href: 'http://localhost:5173/fiyat', title: 'Acme', selector: 'main > button[data-testid="start"]', tag: 'button',
   attrs: { 'data-testid': 'start', class: 'cta' }, text: 'Ücretsiz başla', component: ['HeroCta'],
   box: { x: 40, y: 100, width: 200, height: 48 }, viewport: { width: 800, height: 600 }, scroll: { x: 0, y: 300 },
 };
