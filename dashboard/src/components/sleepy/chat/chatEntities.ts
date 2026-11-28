@@ -2640,28 +2640,67 @@ export function pictureRuns(text: string): PictureRun[] | null {
   return runs.filter((r) => r.kind === 'picture' || r.text);
 }
 
-/** One run of a sent bubble drawn with chips: his words, a picture, or a stage card he named. */
-export type InlineRun = PictureRun | { kind: 'card'; id: string; title: string };
+/** One run of a sent bubble drawn with chips: his words, a picture, a picked element, or a stage card he named. */
+export type InlineRun = PictureRun | { kind: 'card'; id: string; title: string } | { kind: 'element'; label: string; path: string | null };
+
+/**
+ * The block a picked element rides a message as (`pickBlock` + its `picture:` line): the header
+ * line, then `key: value` lines. The owner's bubble never shows it (owner 2026-11-28): it is the
+ * composer's chip again, the agent still reads every line.
+ */
+const ELEMENT_BLOCK_RE = /^\[Selected element [^\n]*\]\n(?:(?:page|selector|element|text|react|box|picture): [^\n]*(?:\n|$))+/gm;
+
+/** The chip name a block reads as, the way `pickChipName` named it in the composer. */
+function elementBlockLabel(block: string): { label: string; path: string | null } {
+  const line = (k: string) => new RegExp(`^${k}: (.*)$`, 'm').exec(block)?.[1] ?? '';
+  const tag = /^<([a-z][a-z0-9-]*)/.exec(line('element'))?.[1] ?? 'element';
+  const who = line('react').split(' ← ')[0].trim() || tag;
+  let text = '';
+  try { const t = JSON.parse(line('text') || '""'); text = typeof t === 'string' ? t : ''; } catch { /* a malformed line reads as no text */ }
+  const clipped = text.length > 28 ? `${text.slice(0, 27)}…` : text;
+  const selector = line('selector');
+  const label = clipped ? `${who} · “${clipped}”` : `${who} · ${selector.length > 40 ? `${selector.slice(0, 39)}…` : selector}`;
+  const pic = line('picture');
+  const path = pic ? (pic.length > 1 && pic.startsWith("'") && pic.endsWith("'") ? pic.slice(1, -1).replace(/'\\''/g, "'") : pic) : null;
+  return { label: refLabel({ name: label }), path };
+}
 
 /**
  * A sent message's chips where they stood (owner 2026-10-31: a card dropped on the Super chat reads
- * as its chip in the bubble too, never `@card:<id> “<title>”`): {@link pictureRuns}, then each
- * card mention in his words split out as a card run. Null when there is neither.
+ * as its chip in the bubble too, never `@card:<id> “<title>”`; 2026-11-28: a picked element is its
+ * chip, never its raw block): each element block split out first, then {@link pictureRuns} and the
+ * card mentions in the words around it. Null when there is none of them.
  */
 export function inlineRuns(text: string): InlineRun[] | null {
-  const pics = pictureRuns(text);
-  if (!pics && !cardMentions(text).length) return null;
+  const blocks = [...text.matchAll(ELEMENT_BLOCK_RE)];
+  if (!blocks.length && !pictureRuns(text) && !cardMentions(text).length) return null;
   const out: InlineRun[] = [];
-  for (const r of pics ?? [{ kind: 'text' as const, text }]) {
-    if (r.kind !== 'text') { out.push(r); continue; }
-    let pos = 0;
-    for (const m of cardMentions(r.text)) {
-      if (m.start > pos) out.push({ kind: 'text', text: r.text.slice(pos, m.start) });
-      out.push({ kind: 'card', id: m.id, title: m.title });
-      pos = m.end;
+  const words = (seg: string) => {
+    const pics = pictureRuns(seg);
+    for (const r of pics ?? (seg ? [{ kind: 'text' as const, text: seg }] : [])) {
+      if (r.kind !== 'text') { out.push(r); continue; }
+      let pos = 0;
+      for (const m of cardMentions(r.text)) {
+        if (m.start > pos) out.push({ kind: 'text', text: r.text.slice(pos, m.start) });
+        out.push({ kind: 'card', id: m.id, title: m.title });
+        pos = m.end;
+      }
+      if (pos < r.text.length) out.push({ kind: 'text', text: r.text.slice(pos) });
     }
-    if (pos < r.text.length) out.push({ kind: 'text', text: r.text.slice(pos) });
+  };
+  let pos = 0;
+  for (const b of blocks) {
+    const start = b.index ?? 0;
+    words(text.slice(pos, start).replace(/\s+$/, ''));
+    out.push({ kind: 'element', ...elementBlockLabel(b[0]) });
+    pos = start + b[0].length;
+    // The blank line the send put between the block and his words is not his.
+    const next = /^\s*/.exec(text.slice(pos))?.[0].length ?? 0;
+    const upcoming = text.slice(pos + next, pos + next + 1);
+    if (upcoming) out.push({ kind: 'text', text: ' ' });
+    pos += next;
   }
+  words(text.slice(pos));
   return out;
 }
 
@@ -2673,8 +2712,13 @@ export function inlineRuns(text: string): InlineRun[] | null {
  */
 export function splitUserMediaAndPictures(raw: string): UserMedia {
   PICTURE_LINE_RE.lastIndex = 0;
-  const first = PICTURE_LINE_RE.exec(raw);
+  const pic = PICTURE_LINE_RE.exec(raw);
   PICTURE_LINE_RE.lastIndex = 0;
+  ELEMENT_BLOCK_RE.lastIndex = 0;
+  const blk = ELEMENT_BLOCK_RE.exec(raw);
+  ELEMENT_BLOCK_RE.lastIndex = 0;
+  // An element block's `picture:` path is the block's, never a trailing attachment.
+  const first = pic && blk ? (pic.index < blk.index ? pic : blk) : pic ?? blk;
   if (!first) return splitUserMedia(raw);
   const head = splitUserMedia(raw.slice(0, first.index));
   return { text: [head.text.trim(), raw.slice(first.index)].filter(Boolean).join('\n\n'), media: head.media };

@@ -44,6 +44,8 @@ export type BrowserMetaFrame =
 /**
  * The only CDP methods `command` sends (G6): input, navigation, the viewport, the screencast,
  * the download behaviour and the panel's own orderly close (`Browser.close`). Discovery (`Target.*`, `SystemInfo.getInfo`) stays internal.
+ * Inspect (`browser-inspect.ts`) adds `Runtime.evaluate` and `Page.captureScreenshot`: the expression
+ * is built server-side from the shared core and two integers, never from anything the owner typed.
  */
 export const MIRROR_COMMANDS: ReadonlySet<string> = new Set([
   'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText',
@@ -51,6 +53,7 @@ export const MIRROR_COMMANDS: ReadonlySet<string> = new Set([
   'Emulation.setDeviceMetricsOverride',
   'Page.startScreencast', 'Page.stopScreencast', 'Page.screencastFrameAck',
   'Browser.setDownloadBehavior', 'Browser.close',
+  'Runtime.evaluate', 'Page.captureScreenshot',
 ]);
 /** Browser-level methods: sent without a page session. */
 const BROWSER_LEVEL: ReadonlySet<string> = new Set(['Browser.setDownloadBehavior', 'Browser.close']);

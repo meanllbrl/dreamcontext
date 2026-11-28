@@ -244,6 +244,20 @@ function PictureWords({ text, onOpenFile }: { text: string; onOpenFile?: (path: 
         ? <span key={i}>{r.text}</span>
         // eslint-disable-next-line react/no-array-index-key -- runs are positional in one sent text
         : r.kind === 'card' ? <SentCardChip key={i} id={r.id} title={r.title} />
+        : r.kind === 'element' ? (
+          <PictureChip
+            // eslint-disable-next-line react/no-array-index-key -- runs are positional in one sent text
+            key={i}
+            sent
+            peek={!!r.path}
+            img={r.path ? agentFileUrl(vault, r.path, { raw: true }) : undefined}
+            lead="◎"
+            rest={`\u00A0${r.label}`}
+            title={r.label}
+            testId="chat-msg-element"
+            onOpen={r.path && onOpenFile ? () => onOpenFile(r.path as string) : undefined}
+          />
+        )
         : (() => {
           // A picture shows itself (and on hover, larger); a clip or another file its icon and name.
           const thumb = chipThumbFor(r.path);

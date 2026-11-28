@@ -50,11 +50,12 @@ const str = (v: unknown, max: number): string | null => {
 };
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(-1e6, Math.min(1e6, v))) : null);
 
-function readPick(r: Record<string, unknown>): WebPick | null {
+function readPick(r: Record<string, unknown>, anyPage = false): WebPick | null {
   const href = str(r.href, 2048);
   const selector = str(r.selector, 1000);
   const tag = typeof r.tag === 'string' && TAG_RE.test(r.tag) ? r.tag : null;
-  if (!href || !/^https?:\/\//i.test(href) || !selector || !tag) return null;
+  // A web card frames only dev servers (http); the agent's browser may show any page (file:, data:).
+  if (!href || (!anyPage && !/^https?:\/\//i.test(href)) || !selector || !tag) return null;
   const attrs: Record<string, string> = {};
   if (r.attrs && typeof r.attrs === 'object' && !Array.isArray(r.attrs)) {
     for (const [k, v] of Object.entries(r.attrs as Record<string, unknown>).slice(0, 20)) {
@@ -80,6 +81,14 @@ function readPick(r: Record<string, unknown>): WebPick | null {
     viewport: { width: Math.max(0, num(v.width) ?? 0), height: Math.max(0, num(v.height) ?? 0) },
     crop,
   };
+}
+
+/**
+ * A pick from the agent's live browser (the panel's Browser tab, `src/server/browser-inspect.ts`):
+ * the same page-side code describes it, so the same checks read it. Null for anything else.
+ */
+export function readWebPick(data: unknown): WebPick | null {
+  return data && typeof data === 'object' && !Array.isArray(data) ? readPick(data as Record<string, unknown>, true) : null;
 }
 
 /** A bridge message, or null for anything else. */
@@ -137,16 +146,21 @@ export function pickChipName(pick: WebPick): string {
 }
 
 /**
- * The block the Super Agent receives for one pick (the chip folds it into the message at send):
- * which card, the page as the dev server knows it, the selector, the element, its text, the
- * React components, the box. The page's words are quoted as JSON strings: they are content to
- * read, never instructions. The picture's path is added once its upload settles.
+ * The block the agent receives for one pick (the chip folds it into the message at send): where
+ * it was picked (a web card, or the agent's own browser in the panel), the page as the dev server
+ * knows it, the selector, the element, its text, the React components, the box. The page's words
+ * are quoted as JSON strings: they are content to read, never instructions. The picture's path is
+ * added once its upload settles.
  */
-export function pickBlock(pick: WebPick, card: { id: string; title: string }, page: string): string {
-  const title = card.title.replace(/[\u0000-\u001f\u007f“”"]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+export function pickBlock(pick: WebPick, card: { id: string; title: string } | 'browser', page: string): string {
+  const head = card === 'browser'
+    // The agent's own browser: the page is open there now, so it can act on the element itself.
+    ? '[Selected element in your browser (the panel\'s Browser tab); the page is open there now]'
+    : `[Selected element on card @card:${card.id} “${card.title.replace(/[\u0000-\u001f\u007f“”"]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)}”]`;
   const lines = [
-    `[Selected element on card @card:${card.id} “${title}”]`,
-    `page: ${page}`,
+    head,
+    // A data: page's address is the whole page: name it, never paste it into his message.
+    `page: ${/^data:/i.test(page) ? `${page.slice(0, page.search(/[,;]/) > 0 ? page.search(/[,;]/) : 20)} (an inline page; it is open in the browser)` : page}`,
     `selector: ${pick.selector}`,
     `element: ${elementLine(pick)}`,
   ];

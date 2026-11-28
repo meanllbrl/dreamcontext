@@ -7,6 +7,7 @@ import { isWebRef, panelKindOf, type PanelCardKind } from '../lib/panel-ref.js';
 import { ownedLoopbackPorts } from './owned-ports.js';
 import type { BrowserMirror } from './browser-mirror.js';
 import { cdpOf, checkInput, panelHref } from './panel-browser.js';
+import { inspectOnPage } from './browser-inspect.js';
 
 /**
  * A normal chat's right panel (task normal-sohbet-super-in-sag-panelini-paylasir, plan D2, C1).
@@ -334,6 +335,9 @@ export async function chatBrowserOp(pinId: string, b: Record<string, unknown>): 
       if (target) await m.command('Page.navigateToHistoryEntry', { entryId: target.id });
       return { status: 200, body: { ok: true } };
     }
+    // Inspect: the owner picks an element on the page to talk about (browser-inspect.ts).
+    case 'inspect':
+      return inspectOnPage(m.command, b);
     // The Super panel's frame pace and smooth mode: a chat's mirror keeps its own pace.
     case 'watch':
     case 'fluid':
@@ -353,7 +357,7 @@ export async function chatBrowserOp(pinId: string, b: Record<string, unknown>): 
       return { status: 200, body: { ok: true, state: 'closed' } };
     }
     default:
-      return { status: 400, body: { ok: false, error: 'invalid_args', message: 'op is input | navigate | nav | viewport | close' } };
+      return { status: 400, body: { ok: false, error: 'invalid_args', message: 'op is input | navigate | nav | viewport | inspect | close' } };
   }
 }
 

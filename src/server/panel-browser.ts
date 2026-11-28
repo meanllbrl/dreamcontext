@@ -9,6 +9,7 @@ import { validateSuperWebUrl } from '../lib/super/web-url.js';
 import { systemChrome } from '../cli/commands/browser.js';
 import { callsServerTool, createBrowserMirror, type BrowserMetaFrame, type BrowserMirror, type FrameMetadata } from './browser-mirror.js';
 import { claimOwnedPort, ownedLoopbackPorts } from './owned-ports.js';
+import { inspectOnPage } from './browser-inspect.js';
 
 /**
  * The Super panel's browser (plan super-sag-panel C2, C3, C5, C17): ONE headless system Chrome
@@ -826,6 +827,14 @@ export async function panelBrowserOp(root: string, b: Record<string, unknown>): 
       if (!c.ok) return bad(c.op, c.field);
       const r = await inputPanel(root, c.events);
       return { status: 200, body: { ok: r.ok, state: r.state } };
+    }
+    case 'inspect': {
+      // The owner picks an element on the page to talk about (browser-inspect.ts).
+      const i = inst(root);
+      const mirror = i.mirror;
+      if (i.state !== 'live' || !mirror) return answer(false);
+      i.lastUse = deps.now();
+      return inspectOnPage(mirror.command, b);
     }
     case 'viewport': {
       const ok = await setPanelViewport(root, b.width as number, b.height as number);
