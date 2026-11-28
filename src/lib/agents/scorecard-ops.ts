@@ -234,19 +234,22 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
   }
   if (input.general) {
     sessionKey = `general:${randomBytes(4).toString('hex')}`;
-  } else if (input.chat) {
+  } else if (input.chat && (input.chat.ms !== undefined || input.chat.text)) {
     reply = findChatReply(projectRoot, member, input.chat, input.home);
     if (!reply) throw new ScorecardRefused('unknown_run', 404, 'That reply is not in this member\'s chat here.');
     sessionKey = reply.key;
+  } else if (input.chat) {
+    // "The reply he means" with no time or text: the answer that ended before he said the rating,
+    // resolved below once his words' time is known (never a line the member wrote after them).
   } else if (!input.last) {
     sessionKey = sessionKeyOf(input.run ?? '');
     if (!subjectOfKey(sessionKey)) throw new ScorecardRefused('invalid_args', 400, 'Name the run (--run <source>::<runId>), a chat reply (--chat), --general, or use --last.');
   }
-  const subject = input.last ? 'run' : subjectOfKey(sessionKey)!;
+  const subject = input.last ? 'run' : input.chat && !sessionKey ? 'chat' : subjectOfKey(sessionKey)!;
   // The stored rating, read before the lock: a Super job's snapshot resolves it at any age, and the
   // asked window skips the turns this card already used. The lock re-checks what it writes.
   const peek = readScorecard(projectRoot, member, input.home);
-  const peekPrev = sessionKey ? peek.card.ratings[runKeyFor(peek.scope, sessionKey)] : undefined;
+  let peekPrev = sessionKey ? peek.card.ratings[runKeyFor(peek.scope, sessionKey)] : undefined;
   // An agent's rating carries his words, resolved to one of his turns (D16).
   let quoteTurn: string | undefined;
   let quoteAt: number | null = null;
@@ -276,6 +279,12 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
       quoteOwn = hit.turn.own;
       quoteAt = Date.parse(hit.turn.at);
     }
+  }
+  if (input.chat && !sessionKey) {
+    reply = findChatReply(projectRoot, member, { sessionId: input.chat.sessionId, before: quoteAt ?? now.getTime() }, input.home);
+    if (!reply) throw new ScorecardRefused('unknown_run', 404, 'That chat has no finished reply of this member here.');
+    sessionKey = reply.key;
+    peekPrev = peek.card.ratings[runKeyFor(peek.scope, sessionKey)];
   }
   let session: { title: string; startedAt: string; status: string };
   let viaSuper = false;
@@ -456,6 +465,8 @@ export function moveRating(projectRoot: string, member: string, fromIn: string, 
     if (card.ratings[toKey]) throw new ScorecardRefused('invalid_args', 409, 'That one already has your rating: change it there, or clear it first.');
     const rating: Rating = { ...prev, title: snap.title, runAt: snap.runAt, status: snap.status };
     delete rating.subject; delete rating.viaSuper;
+    // A lesson draft in flight targets the old key and writes nothing: the moved row offers Try again.
+    if (rating.draft?.state === 'running') rating.draft = { ...rating.draft, state: 'failed', lastError: 'moved while its lesson was being written' };
     if (subject !== 'run') rating.subject = subject;
     if (snap.viaSuper) rating.viaSuper = true;
     delete card.ratings[fromKey];

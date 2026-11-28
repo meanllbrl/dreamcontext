@@ -1,6 +1,7 @@
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { listAgentSessions } from '../local-store.js';
-import { newTalkLookup, readTalkRows } from './talks.js';
+import { newTalkLookup, readTalkRows, type TalkLookup } from './talks.js';
 
 /**
  * The member's chat replies as things the owner rates (plan serbest-puan): one reply is
@@ -32,13 +33,22 @@ export function lineOf(text: string): string {
 
 const fold = (t: string): string => t.normalize('NFKC').toLocaleLowerCase('tr').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
 
-/** Every reply of one talk of the member, oldest first; [] when the talk is not the member's here. */
-export function talkReplies(projectRoot: string, member: string, sessionId: string, home?: string): ChatReply[] {
-  if (!/^[0-9A-Za-z-]{8,64}$/.test(sessionId)) return [];
-  if (!listAgentSessions(projectRoot, member, home).some((s) => s.id === sessionId)) return [];
-  const path = newTalkLookup(join(projectRoot, '_dream_context'), home).find(sessionId);
-  if (!path) return [];
-  const { rows } = readTalkRows(path, sessionId, ROWS_PER_TALK);
+/** What one read of the member's talks shares: its sessions here and one transcript lookup. */
+interface TalkIndex { ids: Set<string>; lookup: TalkLookup }
+
+function talkIndex(projectRoot: string, member: string, home?: string): TalkIndex {
+  return {
+    ids: new Set(listAgentSessions(projectRoot, member, home).map((s) => s.id)),
+    lookup: newTalkLookup(join(projectRoot, '_dream_context'), home),
+  };
+}
+
+/** Every reply of one talk, oldest first; [] when the talk is not the member's here. */
+function repliesOf(ix: TalkIndex, sessionId: string, path?: string | null): ChatReply[] {
+  if (!/^[0-9A-Za-z-]{8,64}$/.test(sessionId) || !ix.ids.has(sessionId)) return [];
+  const file = path ?? ix.lookup.find(sessionId);
+  if (!file) return [];
+  const { rows } = readTalkRows(file, sessionId, ROWS_PER_TALK);
   const out: ChatReply[] = [];
   let ask = '';
   let turn = 0;
@@ -51,15 +61,33 @@ export function talkReplies(projectRoot: string, member: string, sessionId: stri
   return out;
 }
 
+/** Every reply of one talk of the member, oldest first; [] when the talk is not the member's here. */
+export function talkReplies(projectRoot: string, member: string, sessionId: string, home?: string): ChatReply[] {
+  return repliesOf(talkIndex(projectRoot, member, home), sessionId);
+}
+
+/** The answer of each of his turns: the LAST reply before his next message, not the words in between. */
+function turnAnswers(replies: ChatReply[]): ChatReply[] {
+  return replies.filter((r, i) => replies[i + 1]?.turn !== r.turn);
+}
+
 /**
- * The reply a rating names: by its exact key time, or (the chat's own Rate button, which knows the
- * text it shows, not its transcript time) the newest reply whose text starts like `text`.
+ * The reply a rating names: by its exact key time; or (the chat's own Rate button, which knows the
+ * text it shows, not its transcript time) the newest reply whose text starts like `text`; or, with
+ * neither, the answer he is rating: the newest turn's answer that ended BEFORE `before` (the time
+ * he said the rating). A member that writes "recording it" before its tool call in the same turn
+ * never rates its own filler line that way.
  */
-export function findChatReply(projectRoot: string, member: string, q: { sessionId: string; ms?: number; text?: string }, home?: string): ChatReply | null {
+export function findChatReply(projectRoot: string, member: string, q: { sessionId: string; ms?: number; text?: string; before?: number }, home?: string): ChatReply | null {
   const all = talkReplies(projectRoot, member, q.sessionId, home);
   if (q.ms !== undefined) return all.find((r) => Date.parse(r.at) === q.ms) ?? null;
   const want = fold(q.text ?? '').slice(0, 120);
-  if (!want) return all[all.length - 1] ?? null;
+  if (!want) {
+    const done = q.before === undefined ? all : all.filter((r) => Date.parse(r.at) < q.before!);
+    // His rating message starts a turn of its own, so every reply before it is a finished answer.
+    const answers = turnAnswers(done);
+    return answers[answers.length - 1] ?? null;
+  }
   for (let i = all.length - 1; i >= 0; i--) {
     const have = fold(all[i].text);
     if (have.startsWith(want) || (have.length >= 20 && want.startsWith(have))) return all[i];
@@ -68,20 +96,21 @@ export function findChatReply(projectRoot: string, member: string, q: { sessionI
 }
 
 /**
- * The member's recent chat replies a rating can name, newest first: the LAST reply of each of his
- * turns (the answer, not the words in between), from talks active in the last `days` days.
+ * The member's recent chat replies a rating can name, newest first: the answer of each of his
+ * turns, from talks whose transcript changed in the last `days` days. Its cost follows that window,
+ * not the member's lifetime: one session listing, one lookup, and an older transcript is never parsed.
  */
 export function recentChatReplies(projectRoot: string, member: string, opts: { days?: number; now?: Date; home?: string } = {}): ChatReply[] {
   const since = (opts.now ?? new Date()).getTime() - (opts.days ?? 14) * 86_400_000;
+  const ix = talkIndex(projectRoot, member, opts.home);
   const out: ChatReply[] = [];
-  for (const s of listAgentSessions(projectRoot, member, opts.home)) {
-    const replies = talkReplies(projectRoot, member, s.id, opts.home);
-    // The last reply before each next turn of his: a turn's answer.
-    for (let i = 0; i < replies.length; i++) {
-      const next = replies[i + 1];
-      const last = !next || next.turn !== replies[i].turn;
-      if (last && Date.parse(replies[i].at) >= since) out.push(replies[i]);
-    }
+  for (const id of ix.ids) {
+    const path = ix.lookup.find(id);
+    if (!path) continue;
+    let mtime = 0;
+    try { mtime = statSync(path).mtimeMs; } catch { continue; }
+    if (mtime < since) continue;
+    for (const r of turnAnswers(repliesOf(ix, id, path))) if (Date.parse(r.at) >= since) out.push(r);
   }
   return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }

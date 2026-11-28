@@ -6,7 +6,7 @@
  * Fictional project and agents only ("Acme", "herodot").
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -104,6 +104,24 @@ describe('chat replies', () => {
     expect(hit?.key).toBe(`chat:${SID}#${Date.parse('2026-11-20T09:03:00.000Z')}`);
     expect(findChatReply(projectRoot, 'herodot', { sessionId: SID, text: 'words never said' }, home)).toBeNull();
     expect(findChatReply(projectRoot, 'other', { sessionId: SID, text: 'Both' }, home)).toBeNull();
+  });
+
+  it('with no time or text it names the answer that ended before his words, never a line written after them', () => {
+    chat();
+    const first = `chat:${SID}#${Date.parse('2026-11-20T09:03:00.000Z')}`;
+    const second = `chat:${SID}#${Date.parse('2026-11-20T09:11:00.000Z')}`;
+    // He spoke at 09:10 (his second turn): the answer before it is the first turn's LAST reply.
+    expect(findChatReply(projectRoot, 'herodot', { sessionId: SID, before: Date.parse('2026-11-20T09:10:30.000Z') }, home)?.key).toBe(first);
+    expect(findChatReply(projectRoot, 'herodot', { sessionId: SID, before: Date.parse('2026-11-20T09:12:00.000Z') }, home)?.key).toBe(second);
+    expect(findChatReply(projectRoot, 'herodot', { sessionId: SID, before: Date.parse('2026-11-20T09:00:00.000Z') }, home)).toBeNull();
+  });
+
+  it('never parses a talk whose transcript is older than the window', () => {
+    chat();
+    const file = join(home, '.claude', 'projects', '-acme', `${SID}.jsonl`);
+    const old = new Date(NOW.getTime() - 30 * 86_400_000);
+    utimesSync(file, old, old);
+    expect(recentChatReplies(projectRoot, 'herodot', { now: NOW, home })).toEqual([]);
   });
 });
 

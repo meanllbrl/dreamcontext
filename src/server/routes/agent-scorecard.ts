@@ -38,6 +38,7 @@ import {
 import { spawnScorecardJob, type SpawnScorecardFn } from '../../lib/agents/scorecard-judge.js';
 import { markRated } from '../telegram/rate.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
+import { subjectOfKey } from '../../lib/agents/run-key.js';
 
 /** Tests swap the detached spawn for a recorder. */
 let spawnJob: SpawnScorecardFn = spawnScorecardJob;
@@ -166,7 +167,11 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
           const runKey = runKeyFor(read.scope, r.key);
           return { key: r.key, runKey, title: r.title, at: r.at, rated: !!card.ratings[runKey] };
         });
-      } catch { replies = []; }
+      } catch (err) {
+        // The window then offers no chat replies: say why in the server log.
+        console.warn(`[dreamcontext] scorecard: ${params.slug}'s chat replies not read: ${(err as Error).message}`);
+        replies = [];
+      }
     }
     sendJson(res, 200, {
       card: { ...card, goal: undefined, usedQuoteTurns: undefined, telegramAsks: undefined },
@@ -236,8 +241,9 @@ export const handleScorecardMove = post('moves a rating to another job', (body, 
   const to = str(body.to);
   if (!from || !to) throw new ScorecardRefused('invalid_args', 400, 'Give {from, to}.');
   const r = moveRating(projectRoot, params.slug, from, to);
-  // The old run's Telegram stars clear (it has no rating now); never fails the route.
+  // The old run's Telegram stars clear (it has no rating now), a run it moves to shows them; never fails the route.
   markRated(projectRoot, params.slug, r.from, null);
+  if (subjectOfKey(r.to) === 'run') markRated(projectRoot, params.slug, r.to, r.rating.stars);
   return r;
 });
 

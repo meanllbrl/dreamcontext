@@ -110,9 +110,11 @@ describe('agents rate', () => {
       JSON.stringify({ type: 'user', uuid: 'u1', timestamp: '2026-11-20T09:01:00.000Z', sessionId: SID, message: { role: 'user', content: 'Present today\'s campaign status' } }),
       JSON.stringify({ type: 'assistant', uuid: 'a1', timestamp: '2026-11-20T09:03:00.000Z', sessionId: SID, message: { role: 'assistant', content: [{ type: 'text', text: 'Both campaigns stop now. The deck is ready.' }] } }),
       JSON.stringify({ type: 'user', uuid: 'u2', timestamp: '2026-11-20T09:05:00.000Z', sessionId: SID, message: { role: 'user', content: 'Bu sunuma 4 yıldız, CTA iyiydi' } }),
+      // The member writes before its tool call, in the same turn: never the reply he rates.
+      JSON.stringify({ type: 'assistant', uuid: 'a2', timestamp: '2026-11-20T09:05:20.000Z', sessionId: SID, message: { role: 'assistant', content: [{ type: 'text', text: 'Kaydediyorum.' }] } }),
     ].join('\n') + '\n');
     // His words as the server records them, in this conversation.
-    appendOwnerTurn({ at: new Date().toISOString(), turn: newOwnerTurnId(), vault: projectRoot, surface: 'agent', via: 'composer', keys: [SID], session: SID, own: 'Bu sunuma 4 yıldız, CTA iyiydi' }, { home });
+    appendOwnerTurn({ at: '2026-11-20T09:05:01.000Z', turn: newOwnerTurnId(), vault: projectRoot, surface: 'agent', via: 'composer', keys: [SID], session: SID, own: 'Bu sunuma 4 yıldız, CTA iyiydi' }, { home });
     // The member's own chat: an agent session, so it needs his words in THIS conversation.
     process.env.CLAUDE_CODE_SESSION_ID = SID;
     process.env.DREAMCONTEXT_TAB_SESSION = SID;
