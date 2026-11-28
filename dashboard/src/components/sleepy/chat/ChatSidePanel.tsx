@@ -283,26 +283,29 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const bounds = panelBounds(size.width);
   const panelW = panelOpen ? Math.max(bounds.min, Math.min(want ?? Math.round(size.width * DEFAULT_SHARE), bounds.max)) : 0;
 
-  // The slide: the panel stays drawn through its exit, at the width it had.
+  // The slide: the panel stays drawn through its exit, at the width it had. The motion is decided
+  // in the render where the panel opens or closes, so the transition rule, the column's new right
+  // and the panel's first draw reach the DOM in ONE commit, whatever opened it (a click, a push
+  // from the stream, the browser closing by itself).
   const [motion, setMotion] = useState<Motion>(null);
   const [drawn, setDrawn] = useState(false);
+  const [wasOpen, setWasOpen] = useState(panelOpen);
+  if (wasOpen !== panelOpen) {
+    setWasOpen(panelOpen);
+    const still = reducedMotion();
+    if (panelOpen) { setDrawn(true); setMotion(still ? null : 'in'); }
+    else if (drawn) { if (still) setDrawn(false); setMotion(still ? null : 'out'); }
+  }
   const lastW = useRef(0);
   if (panelOpen) lastW.current = panelW;
   useEffect(() => {
-    if (panelOpen) {
-      setDrawn(true);
-      if (reducedMotion()) return undefined;
-      setMotion('in');
-      const id = setTimeout(() => setMotion(null), SLIDE_IN_MS);
-      return () => clearTimeout(id);
-    }
-    if (!drawn) return undefined;
-    if (reducedMotion()) { setDrawn(false); return undefined; }
-    setMotion('out');
-    const id = setTimeout(() => { setMotion(null); setDrawn(false); }, SLIDE_OUT_MS);
+    if (!motion) return undefined;
+    const id = setTimeout(() => {
+      setMotion(null);
+      if (motion === 'out') setDrawn(false);
+    }, motion === 'in' ? SLIDE_IN_MS : SLIDE_OUT_MS);
     return () => clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [panelOpen]);
+  }, [motion]);
   const shownW = panelOpen ? panelW : lastW.current;
 
   const closeTab = useCallback((id: string) => {
@@ -533,7 +536,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
             {sheetP.cards.length < 2 && (
               <div className="chat-panel-sheet-head">
                 <button type="button" className="present-bar-x" data-testid="present-close" aria-label={t('super.present.closeLabel')} title={t('super.present.closeLabel')} onClick={() => closeTab(sheetP.id)}>
-                  <CloseGlyph size={18} />
+                  <CloseGlyph size={20} />
                 </button>
                 <span className="present-bar-name" title={sheetP.title}>{sheetP.title}</span>
               </div>

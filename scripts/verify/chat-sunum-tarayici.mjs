@@ -268,6 +268,19 @@ async function main() {
     const fullW = await width('.chat-side-column');
 
     console.log('── 1. one file');
+    // The slide must be in the DOM in the same commit that opens the panel (a push from the
+    // stream, no click): record each change of the host's open/motion attributes as it lands.
+    await page.evaluate(() => {
+      window.__panelMoves = [];
+      // The whole page: the chat's host may be mounted again when its session starts.
+      new MutationObserver((records) => {
+        for (const host of new Set(records.map((r) => r.target))) {
+          if (!host.matches?.('.chat-side-host[data-chat-side-panel]') || host.getBoundingClientRect().width === 0) continue;
+          const col = host.querySelector('.chat-side-column');
+          window.__panelMoves.push({ open: host.getAttribute('data-panel-open'), motion: host.getAttribute('data-motion'), slide: !!host.querySelector('.chat-side-slide'), transition: col ? getComputedStyle(col).transitionDuration : '' });
+        }
+      }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-panel-open', 'data-motion'] });
+    });
     await send('PRESENT1');
     const opened = await until(async () => (await vis('[data-testid="super-page-panel"]').count()) === 1, 20000);
     if (!opened) {
@@ -276,6 +289,8 @@ async function main() {
       console.log(`  [pane] ${(await paneText()).slice(-900)}`);
     }
     ok('the panel opens beside the chat', opened);
+    const firstOpen = await page.evaluate(() => window.__panelMoves.find((m) => m.open === 'true'));
+    ok('…sliding in from the same commit that opens it (a push, no click)', !!firstOpen && firstOpen.motion === 'in' && firstOpen.slide && firstOpen.transition !== '0s', JSON.stringify(await page.evaluate(() => window.__panelMoves)));
     ok('…with one tab named after the file', await until(async () => JSON.stringify(await tabNames()) === JSON.stringify(['checkout-draft.html'])), JSON.stringify(await tabNames()));
     ok('…and no Today tab', (await vis('[data-testid="super-page-tab-today"]').count()) === 0);
     ok('…showing the file', await until(async () => (await vis('[data-testid="chat-panel-slide"][data-path="checkout-draft.html"]').count()) === 1));
@@ -292,6 +307,8 @@ async function main() {
     console.log('── 2. close and Show');
     await vis('[data-testid="super-page-tab-close"]').first().click();
     ok('closing the tab gives the chat its full width back', await until(async () => (await vis('[data-testid="super-page-panel"]').count()) === 0 && (await width('.chat-side-column')) === fullW));
+    const firstClose = await page.evaluate(() => { const m = window.__panelMoves; const at = m.findIndex((x) => x.open === 'true'); return m.slice(at + 1).find((x) => x.open === null); });
+    ok('…sliding out as it closes, the panel still drawn', !!firstClose && firstClose.motion === 'out' && firstClose.slide, JSON.stringify(firstClose));
     await vis('[data-testid="chat-present-show"]').first().click();
     ok('the row\'s Show brings it back', await until(async () => JSON.stringify(await tabNames()) === JSON.stringify(['checkout-draft.html'])));
 

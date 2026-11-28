@@ -2850,7 +2850,6 @@ export function Composer({
         {pageChip && <PageChip page={pageChip} convId={convId} />}
         <ChatBrowserButton />
 
-
         <div className="chat-cmp-spacer" />
 
         {/* SPEAKING CONTROLS, and the placement is the whole trick: they live in the toolbar's

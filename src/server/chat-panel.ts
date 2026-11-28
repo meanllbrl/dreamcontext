@@ -265,8 +265,18 @@ const ATTACH_WAIT_MS = 1500;
  */
 async function pageReady(m: BrowserMirror): Promise<boolean> {
   if (m.shownPage()) return true;
-  if (!(await m.attachNow())) return false;
+  // The whole try (attach + its first page) fits one budget: the mirror's attach polls the port
+  // for its long window, which is right for the agent's own tool call but never for a request he
+  // or `present` is waiting on. The attach keeps going in the background and catches Chrome when
+  // the agent starts it.
   const until = Date.now() + ATTACH_WAIT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const attached = await Promise.race([
+    m.attachNow(),
+    new Promise<boolean>((r) => { timer = setTimeout(() => r(false), ATTACH_WAIT_MS); timer.unref?.(); }),
+  ]);
+  clearTimeout(timer);
+  if (!attached) return false;
   while (!m.shownPage() && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
   return !!m.shownPage();
 }

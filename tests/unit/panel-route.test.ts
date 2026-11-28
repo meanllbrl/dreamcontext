@@ -168,6 +168,15 @@ describe('/api/panel/v/:verb — a chat presents on its own panel only', () => {
     expect(r.body.error).toBe('no_browser');
   });
 
+  it('an attach that would poll the port for its long window gives up within the request budget', async () => {
+    const mirror = { shownPage: () => null, attachNow: () => new Promise<boolean>(() => { /* Chrome never comes up */ }), command: async () => null, setFast: () => {} } as unknown as BrowserMirror;
+    registerChatBrowser('chat-a', mirror, () => false);
+    const t0 = Date.now();
+    const r = await chatBrowserOp('chat-a', { op: 'viewport', width: 800, height: 600 });
+    expect(r.status).toBe(409);
+    expect(Date.now() - t0).toBeLessThan(2500);
+  });
+
   it('a ✕ mid-call waits for the turn end, from the process that registered it, and any later op cancels it', async () => {
     let busy = true;
     const calls: string[] = [];
