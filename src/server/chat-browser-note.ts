@@ -88,7 +88,7 @@ const CARD_HOW = 'Run it yourself with the address in single quotes: from a chat
  * Playwright script and pasted a screenshot (owner 2026-11-28, "youtube'u aç browser'da"), so
  * the owner watched nothing. Every note that gives a browser says which one to use.
  */
-const USE_IT = '- Whenever the owner asks to open, search or look at something in a browser (or the work needs a web page), use THESE tools: he watches them. Never a browser of your own (a Playwright or Puppeteer script, headless Chrome, a screenshot tool through Bash) unless the owner explicitly asks for that by name; a screenshot in your reply is only an extra, never the way. Your sub-agents share this one browser and its one selected tab: give browser work to one sub-agent at a time (parallel browsing belongs to separate chats or Super children, each of which has its own browser).';
+const USE_IT = '- Whenever the owner asks to open, search or look at something in a browser (or the work needs a web page), use THESE tools: he watches them. Never a browser of your own (a Playwright or Puppeteer script, the project\'s own browser script or Chrome debugging port, headless Chrome, a screenshot tool through Bash, any of them through `builder heavy`) unless the owner explicitly asks for that by name; a screenshot in your reply is only an extra, never the way. Your sub-agents share this one browser and its one selected tab: give browser work to one sub-agent at a time (parallel browsing belongs to separate chats or Super children, each of which has its own browser).';
 
 /** The note for a variant. `none` has none. `projectRoot` is the project the chat runs in. */
 export function browserNote(variant: BrowserVariant, identity: BrowserIdentity | null, projectRoot: string): string | null {

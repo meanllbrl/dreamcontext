@@ -468,6 +468,23 @@ export function heavySuggestion(command: string, ctx: { redOpen?: boolean } = {}
 }
 
 /**
+ * The refusal of a browser script in a dreamcontext chat (task uye-kendi-tarayicisi, owner
+ * 2026-11-28: a member asked to check a site's login ran the project's own Chrome script, was
+ * told "Run it as: dreamcontext builder heavy …", and did, so the owner watched a lock instead
+ * of its browser). Every chat, child and member has its own `playwright` tools: a site is opened
+ * with THEM. The lock is named last, and only for a test or verify script of code being built.
+ */
+export function chatBrowserRefusal(command: string, suggestion: string): string {
+  return [
+    heavyRefusalLead(command, 'browser', suggestion).split(' The heavy part')[0],
+    'This command starts a browser of its own (a Playwright, Puppeteer or Chrome script, a debugging port).',
+    'To open, look at or use a website, do NOT run it in any form (not through `builder heavy` either): use your own `playwright` browser tools (browser_navigate, browser_snapshot, browser_click; see the <dc-browser> note on your messages). The owner watches them live in this chat\'s right panel; a sub-agent of yours uses the same browser.',
+    'A site asks you to log in: never type his password; follow the note\'s login step (`dreamcontext browser login …` prints the run card he taps).',
+    `Only a test or verify script of code you are building runs through the lock: ${suggestion}`,
+  ].join(' ');
+}
+
+/**
  * The first lines of a heavy-step refusal. The hook refuses the WHOLE command, never a part of
  * it: a compound `append to file && npm test` writes nothing, and an agent that only reads
  * "heavy step refused" can believe the first half ran (Eco benchmark pilot). So it says plainly
