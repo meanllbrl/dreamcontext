@@ -44,7 +44,6 @@
   border: 1px dashed var(--color-text-tertiary);
   box-shadow: none;
 }
-.ns-team-row[data-empty="true"] .ns-team-chev { visibility: hidden; }
 
 /* One count: the accent for unread, the question colour when a question or a card waits. */
 .ns-team-count {
@@ -253,18 +252,6 @@
   display: flex;
   flex-direction: column;
 }
-.ns-team-chev {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: var(--color-text-secondary);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform var(--duration-fast, 120ms) ease;
-}
-.ns-team-chev.is-open { transform: rotate(90deg); }
 .ns-team-mlist { margin: 0; padding: 0; list-style: none; }
 /* The members one level under the Team row, hung from its chevron; no tree line (option A,
    owner 2026-11-09). Folded, nothing hangs here. */
@@ -381,4 +368,3 @@
 }
 .ns-team-search:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -1px; }
 .ns-team-empty { padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4); color: var(--color-text-secondary); font-size: var(--font-size-xs); }
-@media (prefers-reduced-motion: reduce) { .ns-team-chev { transition: none; } }

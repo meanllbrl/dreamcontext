@@ -13,13 +13,6 @@ export { filterMembers } from '../../aiteam/teamWindowModel';
  * in-place list. The classic rail uses the same row. The phone keeps its bottom sheet.
  */
 
-/** Rows before the list becomes its own scroll box. */
-export const TEAM_BOX_ROWS = 8;
-/** Members before a search field appears. */
-export const TEAM_SEARCH_OVER = 12;
-
-export const teamOpenKey = (vault: string | null | undefined): string => `dc.drawer.team.${vault ?? ''}`;
-
 /** A member's mark: its approval and its question wait on the owner; its own work; its unread.
  *  "Super için" is no end mark: it sits on the face (`SuperBadge`), so the name keeps the row. */
 export function memberMark(m: EkipMember): MarkState {
@@ -68,7 +61,6 @@ export function TeamSection(p: TeamSectionProps) {
           aria-label={empty ? `${p.label} (${t('drawer.team.addFirst')})` : named ? `${p.label} (${named})` : p.label}
           title={named ? `${p.label} (${named})` : undefined}
           onClick={() => p.onOpenTeam()}>
-          <svg className="ns-team-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
           <span className="ns-team-label">{p.label}</span>
           {empty
             ? <span className="ns-team-setup" data-testid="team-empty-slot" aria-hidden="true">{t('drawer.team.setup')}</span>
