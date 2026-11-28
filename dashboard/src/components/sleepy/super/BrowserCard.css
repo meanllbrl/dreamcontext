@@ -36,7 +36,9 @@
 
 /* The page, fitted: the box keeps the page's own ratio and fills the stage's width or height,
    whichever comes first (one <img>, no transform, no layout shift on a new frame). */
-.bcard-stage { flex: 1 1 auto; min-height: 120px; display: flex; align-items: flex-start; justify-content: center; container-type: size; }
+/* The stage is as tall as the page at the card's width, and gives way (down to 120 px) when the
+   steps need the room: the steps sit right under the picture, never pushed to the bottom. */
+.bcard-stage { flex: 0 1 calc(100cqw / var(--bcard-ratio, 1.6)); min-height: 120px; display: flex; align-items: flex-start; justify-content: center; container-type: size; }
 .bcard-fit { position: relative; aspect-ratio: var(--bcard-ratio, 1.6); width: min(100cqw, calc(100cqh * var(--bcard-ratio, 1.6))); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; background: var(--color-bg-secondary); }
 .bcard-picture { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
 .bcard-picture:not([src]) { visibility: hidden; }
@@ -44,7 +46,7 @@
 /* The agent cursor: drawn over the picture, never taking a click. */
 .bcard-agent { position: absolute; inset: 0; pointer-events: none; }
 .bcard-agent-arrow { position: absolute; display: block; width: 0; height: 0; transition: left 260ms cubic-bezier(.2,.8,.2,1), top 260ms cubic-bezier(.2,.8,.2,1); z-index: 3; }
-.bcard-agent-arrow svg { position: absolute; left: -2px; top: -2px; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.45)); }
+.bcard-agent-arrow svg { position: absolute; left: -2px; top: -2px; width: 20px; height: 22px; max-width: none; overflow: visible; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.45)); }
 .bcard-agent-tag { position: absolute; left: 14px; top: 20px; padding: 2px var(--space-2); border-radius: var(--radius-full); background: var(--color-accent); color: var(--color-accent-text); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); white-space: nowrap; box-shadow: 0 2px 6px rgb(0 0 0 / 0.3); }
 .bcard-agent-tag.is-typing { left: auto; top: auto; transform: translate(-50%, -110%); z-index: 3; }
 .bcard-agent-box { position: absolute; border: 2px solid var(--color-accent); border-radius: var(--radius-sm); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 30%, transparent); transition: left 200ms ease, top 200ms ease, width 200ms ease, height 200ms ease; z-index: 1; }
@@ -58,7 +60,7 @@
 }
 
 /* The last steps, newest first. */
-.bcard-steps { flex: 0 1 auto; max-height: 40%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.bcard-steps { flex: 1 1 auto; max-height: none; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .bcard-steps-head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 28px; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-secondary); }
 .bcard-steps-all { height: 24px; padding: 0 var(--space-1); border: 0; background: transparent; color: var(--color-accent); font: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
 .bcard-steps-none { margin: 0; padding: var(--space-2) 0 var(--space-3); font-size: var(--font-size-sm); color: var(--color-text-tertiary); }

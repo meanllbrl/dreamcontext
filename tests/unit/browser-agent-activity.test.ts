@@ -33,6 +33,9 @@ describe('describeBrowserAction: its steps in the owner words', () => {
     expect(form.target).toBe('E-posta, Parola');
     expect(JSON.stringify(form)).not.toContain('a@b.c');
     expect(describeBrowserAction({ tool: tool('evaluate'), input: { function: '() => document.cookie' } })).toEqual({ verb: 'run', target: '' });
+    // A code pressed one key at a time is typing: only named keys show.
+    for (const key of ['7', 'a', 'Shift+A', 'ö']) expect(describeBrowserAction({ tool: tool('press_key'), input: { key } }).target).toBe('');
+    for (const key of ['Enter', 'Shift+Tab', 'ArrowDown', 'PageDown']) expect(describeBrowserAction({ tool: tool('press_key'), input: { key } }).target).toBe(key);
   });
 
   it('a long text is one line; an unknown tool says its own verb', () => {

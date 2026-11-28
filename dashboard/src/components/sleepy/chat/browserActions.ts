@@ -28,7 +28,7 @@ const VERBS: Record<string, ActionVerb> = {
   evaluate: 'run', run_code: 'run', close: 'close', resize: 'other', console_messages: 'read', network_requests: 'read',
 };
 
-/** At most this many characters of a name or a typed text: the line is one line. */
+/** At most this many characters of a name: the line is one line. */
 const MAX_TARGET = 80;
 
 function clip(s: string): string {
@@ -49,6 +49,14 @@ export function shortUrl(url: string): string {
   } catch {
     return clip(url);
   }
+}
+
+/** Keys that put no text in the page; a combination shows only when its last key is one of them. */
+const NAMED_KEY = /^(Enter|Tab|Escape|Backspace|Delete|Insert|Space|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Home|End|F([1-9]|1[0-2])|Shift|Control|Alt|Meta|CapsLock)$/;
+export function namedKey(key: string): string {
+  const parts = key.split('+').filter(Boolean);
+  const last = parts[parts.length - 1] ?? '';
+  return parts.length > 0 && parts.length <= 4 && NAMED_KEY.test(last) && parts.slice(0, -1).every((m) => /^(Shift|Control|Alt|Meta|ControlOrMeta)$/.test(m)) ? key : '';
 }
 
 /** The tool's own verb: `mcp__playwright__browser_click` → `click`. */
@@ -82,7 +90,8 @@ export function describeBrowserAction(a: Pick<BrowserAction, 'tool' | 'input'>):
     case 'open':
       return { verb, target: str(i.url) ? shortUrl(str(i.url)) : '' };
     case 'key':
-      return { verb, target: str(i.key) ? clip(str(i.key)) : '' };
+      // A named key only ("Enter", "Shift+Tab"): a character pressed one at a time is typing too.
+      return { verb, target: namedKey(str(i.key)) };
     case 'wait':
       return { verb, target: str(i.text) ? quote(str(i.text)) : '' };
     case 'drag':

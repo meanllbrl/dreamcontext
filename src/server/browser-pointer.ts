@@ -9,9 +9,9 @@
  * trusted and are ignored) and reports the point and the element's box through a CDP binding.
  *
  * It only reads: it never changes the page, never cancels an event, and never reports what was
- * typed. A field is reported `secret: false` only when it is positively a plain text field; the
- * card shows a typed text only after such a report (fail closed). It runs in the top document
- * only: an iframe's coordinates are not the page's.
+ * typed (the card never shows typed text at all, owner 2026-11-28). `secret` marks a field that
+ * is not positively plain text; nothing reads it as permission to show anything. It runs in the
+ * top document only: an iframe's coordinates are not the page's.
  * The binding is internal: it is not in `MIRROR_COMMANDS`, the owner's route cannot call it.
  */
 

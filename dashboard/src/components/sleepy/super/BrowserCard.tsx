@@ -62,15 +62,26 @@ export function BrowserCard({ sessionId, live, large, who, job }: {
 }
 
 /** What the card draws around the picture. A frame that changes none of it re-renders nothing. */
-interface FrameMeta { url: string; title: string; ratio: number }
+interface FrameMeta {
+  url: string;
+  title: string;
+  ratio: number;
+  /** What the picture shows, in page CSS pixels (Chrome's screencast metadata): the cursor maps
+   *  onto THIS, not the page's own viewport, which can be taller than what is painted. */
+  map: { dw: number; dh: number; top: number; scale: number };
+}
 function metaOf(f: BrowserFrame | null): FrameMeta | null {
-  return f && f.width > 0 && f.height > 0 ? { url: f.url, title: f.title, ratio: f.width / f.height } : null;
+  if (!f || f.width <= 0 || f.height <= 0) return null;
+  const md = f.metadata;
+  const map = { dw: md?.deviceWidth || f.width, dh: md?.deviceHeight || f.height, top: md?.offsetTop ?? 0, scale: md?.pageScaleFactor || 1 };
+  return { url: f.url, title: f.title, ratio: f.width / f.height, map };
 }
 const sameMeta = (a: FrameMeta | null, b: FrameMeta | null): boolean =>
-  a === b || (!!a && !!b && a.url === b.url && a.title === b.title && Math.abs(a.ratio - b.ratio) < 0.001);
+  a === b || (!!a && !!b && a.url === b.url && a.title === b.title && Math.abs(a.ratio - b.ratio) < 0.001
+    && a.map.dw === b.map.dw && a.map.dh === b.map.dh && a.map.top === b.map.top && a.map.scale === b.map.scale);
 
-/** No frame for this long reads as a still page ("Bekliyor"), not a live one. */
-const IDLE_AFTER_MS = 4000;
+/** No frame and no step for this long reads as a still browser ("Duruyor"), not a live one. */
+const IDLE_AFTER_MS = 15_000;
 /** The head step reads as happening ("Tıklıyor") this long, then as done ("Tıkladı"). */
 const NOW_MS = 6000;
 /** The cursor stays on the page this long after the agent's last click or keystroke. */
@@ -140,8 +151,10 @@ function BrowserPanel({ sessionId, live, who, job, empty }: { sessionId: string;
   const now = useNow(live && (actions.length > 0 || !!frameAt || !!activity?.pointer));
 
   if (!meta) return empty;
-  const idle = !live || !frameAt || now - frameAt > IDLE_AFTER_MS;
   const head = actions[0];
+  // Live while the page paints or the agent acts on it: a still page the agent just clicked is live.
+  const lastSign = Math.max(frameAt, head?.at ?? 0, activity?.pointer?.at ?? 0);
+  const idle = !live || !lastSign || now - lastSign > IDLE_AFTER_MS;
   const headLine = head ? describeBrowserAction(head) : null;
   const headNow = !!head && now - head.at < NOW_MS;
   const shown = allSteps ? actions : actions.slice(0, FEW_STEPS);
@@ -196,17 +209,17 @@ function BrowserPanel({ sessionId, live, who, job, empty }: { sessionId: string;
         <span className="bcard-addr-url">{where}</span>
       </div>
 
-      <div className="bcard-stage">
-        <div className="bcard-fit" style={{ ['--bcard-ratio' as string]: meta.ratio }}>
+      <div className="bcard-stage" style={{ ['--bcard-ratio' as string]: meta.ratio }}>
+        <div className="bcard-fit">
           <img ref={imgRef} className="bcard-picture" alt={meta.title || where} draggable={false} decoding="async" />
-          <AgentCursor pointer={activity?.pointer ?? null} who={who} now={now} />
+          <AgentCursor pointer={activity?.pointer ?? null} map={meta.map} who={who} now={now} />
         </div>
       </div>
 
       <section className="bcard-steps" aria-label={tr(t, 'super.browser.recent', 'Recent steps')}>
         <div className="bcard-steps-head">
           <span>{tr(t, 'super.browser.recent', 'Recent steps')}</span>
-          {actions.length > FEW_STEPS && (
+          {actions.length > 0 && (
             <button type="button" className="bcard-steps-all" onClick={() => setAllSteps((v) => !v)} aria-expanded={allSteps} data-testid="super-browser-all">
               {allSteps ? tr(t, 'super.browser.fewer', 'Fewer') : tr(t, 'super.browser.all', 'All · {n}', { n: String(actions.length) })}
             </button>
@@ -245,11 +258,16 @@ function StepRow({ a, now, first }: { a: BrowserAction; now: number; first: bool
  * a ring where it clicked, a caret where it types. Placed as fractions of the page's viewport, so
  * it lands on the same spot of the fitted picture at any card size. Hidden once it went still.
  */
-function AgentCursor({ pointer, who, now }: { pointer: BrowserPointer | null; who: string; now: number }) {
+function AgentCursor({ pointer, map, who, now }: { pointer: BrowserPointer | null; map: FrameMeta['map']; who: string; now: number }) {
   const { t } = useI18n();
   if (!pointer || now - pointer.at > CURSOR_MS) return null;
-  const fx = (v: number) => `${Math.max(0, Math.min(100, (v / pointer.vw) * 100))}%`;
-  const fy = (v: number) => `${Math.max(0, Math.min(100, (v / pointer.vh) * 100))}%`;
+  // Page CSS pixels → the painted picture, as Chrome's screencast metadata says (the inverse of
+  // PanelBrowser's mapPoint); a point outside what is painted clamps to its edge.
+  const pct = (v: number) => `${Math.max(0, Math.min(100, v * 100))}%`;
+  const fx = (v: number) => pct((v * map.scale) / map.dw);
+  const fy = (v: number) => pct((v * map.scale + map.top) / map.dh);
+  const fw = (v: number) => pct((v * map.scale) / map.dw);
+  const fh = (v: number) => pct((v * map.scale) / map.dh);
   const typing = pointer.kind === 'type';
   const box = pointer.box && now - pointer.at < BOX_MS ? pointer.box : null;
   const label = typing ? tr(t, 'super.browser.typingTag', '{name} is typing…', { name: who }) : who;
@@ -257,7 +275,7 @@ function AgentCursor({ pointer, who, now }: { pointer: BrowserPointer | null; wh
     <div className="bcard-agent" aria-hidden="true" data-testid="super-browser-cursor" data-kind={pointer.kind}>
       {box && (
         <span className="bcard-agent-box" data-kind={pointer.kind}
-          style={{ left: fx(box[0]), top: fy(box[1]), width: fx(box[2]), height: fy(box[3]) }} />
+          style={{ left: fx(box[0]), top: fy(box[1]), width: fw(box[2]), height: fh(box[3]) }} />
       )}
       {typing && box && (
         <span className="bcard-agent-tag is-typing" style={{ left: fx(box[0] + box[2] / 2), top: fy(box[1]) }}>{label}</span>
