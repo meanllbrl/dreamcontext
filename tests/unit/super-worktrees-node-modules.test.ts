@@ -215,6 +215,59 @@ describe('worktree deps', () => {
     expect(realDir(join(wt, 'dashboard', 'node_modules'))).toBe(true);
   });
 
+  // Field 2026-11-28: the dashboard gained @codemirror/* (23 of 407 packages); the main
+  // checkout's October install lacked them yet passed the old 90% fit, so every new worktree got it.
+  const lockWithNew = (v: string) => JSON.stringify({ lockfileVersion: 3, packages: { '': { name: 'demo' }, 'node_modules/leftpad': { version: v }, 'node_modules/@codemirror/view': { version: '6.0.0' }, 'node_modules/fsevents-ish': { version: '1.0.0', optional: true } } });
+  const installNew = (root: string) => {
+    mkdirSync(join(root, 'node_modules', '@codemirror', 'view'), { recursive: true });
+    writeFileSync(join(root, 'node_modules', '.package-lock.json'), JSON.stringify({ packages: { 'node_modules/leftpad': { version: '1.0.0' }, 'node_modules/@codemirror/view': { version: '6.0.0' } } }));
+  };
+  const commitNewDep = (cwd: string) => {
+    writeFileSync(join(cwd, 'dashboard', 'package-lock.json'), lockWithNew('1.0.0'));
+    git(cwd, 'add', '-A'); git(cwd, 'commit', '-qm', 'codemirror');
+  };
+
+  it('installMatchesLock: a stale install missing ONE needed package does not fit; a missing optional one does', () => {
+    expect(installMatchesLock(lockWithNew('1.0.0'), hidden('1.0.0'))).toBe(false);
+    const big = JSON.stringify({ packages: Object.fromEntries([...Array.from({ length: 40 }, (_, i) => [`node_modules/p${i}`, { version: '1.0.0' }]), ['node_modules/@codemirror/view', { version: '6.0.0' }]]) });
+    const bigHidden = JSON.stringify({ packages: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`node_modules/p${i}`, { version: '1.0.0' }])) });
+    expect(installMatchesLock(big, bigHidden)).toBe(false); // 1 of 41 absent: the old 90% rule said fits
+    const hiddenNew = JSON.stringify({ packages: { 'node_modules/leftpad': { version: '1.0.0' }, 'node_modules/@codemirror/view': { version: '6.0.0' } } });
+    expect(installMatchesLock(lockWithNew('1.0.0'), hiddenNew)).toBe(true);
+  });
+
+  it.runIf(process.platform === 'darwin')('seed: the main checkout is behind a new dep; a sibling worktree whose install fits is cloned instead (the main one untouched)', async () => {
+    const ahead = add('ahead');
+    commitNewDep(ahead);
+    installNew(join(ahead, 'dashboard'));
+    const wt = add('fresh', false, 'super/ahead');
+    const rows = await seedWorktreeDeps(src, wt, git(src, 'rev-parse', 'super/ahead'));
+    const dash = rows.find((r) => r.dir === 'dashboard');
+    expect(dash).toMatchObject({ state: 'cloned', why: expect.stringContaining(ahead) });
+    expect(realDir(join(wt, 'dashboard', 'node_modules', '@codemirror', 'view'))).toBe(true);
+    expect(existsSync(join(src, 'dashboard', 'node_modules', '@codemirror'))).toBe(false);
+    expect(existsSync(join(wt, 'dashboard', 'node_modules.dc-new'))).toBe(false);
+  });
+
+  it('seed: no checkout fits the new dep: nothing cloned (the stale install is never taken)', async () => {
+    const ahead = add('ahead2');
+    commitNewDep(ahead);
+    const wt = add('fresh2', false, 'super/ahead2');
+    const rows = await seedWorktreeDeps(src, wt, git(src, 'rev-parse', 'super/ahead2'), { platform: 'darwin' });
+    expect(rows.find((r) => r.dir === 'dashboard')).toMatchObject({ state: 'missing', why: expect.stringMatching(/fits/) });
+    expect(existsSync(join(wt, 'dashboard', 'node_modules'))).toBe(false);
+  });
+
+  it('ensure: a worktree holding the stale clone (missing the new dep) is repaired, not read as ok', async () => {
+    const wt = add('stale');
+    commitNewDep(wt);
+    install(join(wt, 'dashboard'), '1.0.0'); // the old clone: leftpad only
+    const ran: string[] = [];
+    const rows = await ensureWorktreeDeps(wt, { ci: async (d) => { ran.push(d); installNew(d); return { ok: true, why: 'npm ci' }; }, platform: 'linux' });
+    expect(rows.find((r) => r.dir === 'dashboard')).toMatchObject({ state: 'installed', why: expect.stringMatching(/does not match/) });
+    expect(ran).toContain(join(wt, 'dashboard'));
+  });
+
   it('installMatchesLock', () => {
     expect(installMatchesLock(lock('1.0.0'), hidden('1.0.0'))).toBe(true);
     expect(installMatchesLock(lock('1.0.0'), hidden('1.1.0'))).toBe(false);
