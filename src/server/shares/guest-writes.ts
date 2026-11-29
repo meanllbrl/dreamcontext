@@ -268,7 +268,16 @@ export async function handleGuestBoardPut(share: Share, req: IncomingMessage, re
       dropped = outcome.dropped;
       if (outcome.accepted.length === 0) return;
       const diskBefore = new Map(disk.map((e) => [e.id, e]));
-      board.elements = mergeElements(disk, outcome.accepted).elements;
+      const merged = mergeElements(disk, outcome.accepted, { purged: board.purged });
+      board.elements = merged.elements;
+      // A stale copy of a purged deletion did not land: it is dropped (the page lets go of it)
+      // and is no part of the round, its record or its marks.
+      if (merged.refused.length) {
+        const refused = new Set(merged.refused);
+        dropped = [...dropped, ...merged.refused];
+        outcome.accepted = outcome.accepted.filter((e) => !refused.has(e.id));
+        if (outcome.accepted.length === 0) return;
+      }
       const round = openGuestRound(root, share.slug, share.id, now);
       const marks = readGuestMarks(board.frontmatter[GUEST_TEXT_KEY]);
       const add = guestMarksFor(outcome.accepted, diskBefore, round, marks);

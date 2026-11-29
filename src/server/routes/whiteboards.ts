@@ -281,20 +281,26 @@ export async function handleWhiteboardPut(
     const { elements, base } = validatePutBody(parsed, { selfOrigin });
     let diskContributed = false;
     let lost = false;
+    let refused: string[] = [];
     const slug = params.slug;
     const result = await mutateWhiteboard(contextRoot, slug, (board) => {
       // Under the lock: the board this save merges into is the one its pictures are checked against.
       assertPicturesHeld(elements, board.elements, (fileId) => boardFileRelPath(contextRoot, slug, fileId) !== null);
-      const merged = mergeElements(board.elements, elements);
+      const merged = mergeElements(board.elements, elements, { purged: board.purged });
       diskContributed = merged.diskContributed;
+      refused = merged.refused;
       lost = lostToDisk(elements, merged.elements);
       board.elements = merged.elements;
     }, { selfOrigin });
     // A delta save (`base`) names only what changed, so the ids it leaves out are not "disk had
     // something": disk contributed exactly when the file moved since `base` (another writer) or
-    // one of the sent elements lost the merge to a newer disk copy.
-    const contributed = base !== undefined ? result.before !== base || lost : diskContributed;
-    sendJson(res, 200, contributed ? { rev: result.rev, elements: result.board.elements } : { rev: result.rev });
+    // one of the sent elements lost the merge to a newer disk copy. A write that purged old
+    // tombstones contributed too: the page lets go of them only from a whole-file answer.
+    const contributed = (base !== undefined ? result.before !== base || lost : diskContributed) || result.purged > 0;
+    // `gone`: sent ids refused as stale copies of a purged deletion; the page drops them.
+    const body: Record<string, unknown> = contributed ? { rev: result.rev, elements: result.board.elements } : { rev: result.rev };
+    if (refused.length) body.gone = refused;
+    sendJson(res, 200, body);
   } catch (err) {
     sendWhiteboardError(res, err);
   }

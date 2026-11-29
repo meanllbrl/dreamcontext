@@ -16,7 +16,7 @@ import { addPath, readOursTheirsBase, takeSide, unmergedStages } from './git.js'
 import { loadStatuses } from '../overrides.js';
 import { DEFAULT_STATUSES, pickMergedStatus, type StatusDef } from '../task-status.js';
 import { parseWhiteboard, serializeWhiteboard, type Whiteboard } from '../whiteboards/format.js';
-import { mergeElements, stripTombstones } from '../whiteboards/merge.js';
+import { mergeBoardElements, stripTombstones, unionLedgers } from '../whiteboards/merge.js';
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
 import { mergeCommentsJson } from '../whiteboards/comments.js';
 import { GUEST_TEXT_KEY, readGuestMarks } from '../whiteboards/recall-text.js';
@@ -542,8 +542,9 @@ export function mergeTaskMd(
 //
 // `whiteboards/.gitattributes` (`* merge=binary`) stops git from line-splicing two copies of
 // an element, so every two-sided board edit lands here. Elements merge with the store's own
-// rule (higher version, then lower nonce; tombstones travel as higher-version deletions);
-// frontmatter merges per key with 3-way semantics. An empty stage is an absent file, never a
+// rule (higher version, then lower nonce; tombstones travel as higher-version deletions), and
+// an id only one side holds is decided by that side's purge ledger, else the ancestor (a purged
+// tombstone stays gone); the ledgers union; frontmatter merges per key with 3-way semantics. An empty stage is an absent file, never a
 // corrupt one. A side that does not parse is never written over: it goes to the agent.
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -590,9 +591,15 @@ export function mergeWhiteboardMd(base: string, ours: string, theirs: string): {
   if (o.frontmatter[GUEST_TEXT_KEY] !== undefined || t.frontmatter[GUEST_TEXT_KEY] !== undefined) {
     frontmatter[GUEST_TEXT_KEY] = [...new Set([...readGuestMarks(o.frontmatter[GUEST_TEXT_KEY]), ...readGuestMarks(t.frontmatter[GUEST_TEXT_KEY])])].sort();
   }
+  // An id one side purged stays gone (its ledger, else the ancestor); an empty ancestor
+  // (add/add) had nothing; a corrupt one leaves it to the ledgers. The ledgers union, so
+  // neither side's purge is undone.
+  const ancestor = b ? b.elements : base.trim() === '' ? [] : null;
+  const ledger = unionLedgers(o.purged ?? {}, t.purged ?? {});
   const merged: Whiteboard = {
     frontmatter,
-    elements: stripTombstones(mergeElements(o.elements, t.elements).elements),
+    ...(Object.keys(ledger).length ? { purged: ledger } : {}),
+    elements: stripTombstones(mergeBoardElements(ancestor, o.elements, t.elements, { ours: o.purged, theirs: t.purged })),
     appState: o.appState,
     files: { ...t.files, ...o.files },
     embeddedFiles: o.embeddedFiles ?? t.embeddedFiles,

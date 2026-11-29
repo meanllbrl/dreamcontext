@@ -494,12 +494,14 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         return res.rev;
       },
       getScene: async (): Promise<SceneResponse> => {
+        const token = disk.beginRead();
         const doc = await api.get<WhiteboardDoc>(url);
         const elements = Array.isArray(doc.elements) ? doc.elements : [];
-        disk.sawDisk(elements, doc.rev);
+        disk.sawDisk(elements, doc.rev, token);
         return { rev: doc.rev, elements };
       },
-      applyRemote: (elements) => canvasRef.current?.applyRemoteElements(elements),
+      // The whole file each time; what disk purged since (old tombstones) leaves the scene too.
+      applyRemote: (elements) => canvasRef.current?.applyRemoteElements(elements, disk.ids.takeGone()),
       onState: setSaveState,
     // What is on disk, signed like the snapshots: an open that changes nothing saves nothing.
     }, ready.rev, sceneSignature(ready.scene.elements));
