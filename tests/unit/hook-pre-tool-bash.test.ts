@@ -104,7 +104,7 @@ describe('the heavy-step gate', () => {
     });
     it('class: any folder change the suite form cannot keep quotes the whole command, red record or not', () => {
       const cmds = ['{ cd pkg && npm test; }', '{ cd pkg && npm run build && npm test; }', 'pushd pkg && npm test', 'pushd "a b" && npm test', 'builtin cd pkg && npm test', 'command cd pkg && npm test',
-        'cd a && cd b && npm test', 'cd $(git rev-parse --show-toplevel) && npm test', 'cd "a b" && npm test', 'cd pkg ; npm test', 'npm ci && cd pkg && npm test',
+        'cd a && cd ~ && npm test', 'cd a && cd - && npm test', 'cd $(git rev-parse --show-toplevel) && npm test', 'cd "a b" && npm test', 'cd pkg ; npm test', 'npm ci && cd pkg && npm test',
         '\\cd sub && npm test', 'eval "cd sub"; npm test', "cd pkg && eval 'cd sub' && npm test", 'cd pkg && \\cd sub && npm test', "'cd' sub && npm test",
         'chdir pkg && npm test', 'builtin chdir pkg && npm test', "c''d pkg && npm test", 'c\\d pkg && npm test', '"c"d pkg && npm test'];
       for (const cmd of cmds) for (const redOpen of [false, true]) {
@@ -113,6 +113,12 @@ describe('the heavy-step gate', () => {
       }
       // A red record with a leading cd belongs to the session folder, not the cd target.
       expect(heavySuggestion('cd ../other && npm test', { redOpen: true })).toBe("dreamcontext builder heavy -- 'cd ../other && npm test'");
+      // Several leading cds fold to the folder the command really runs in, never the first one alone.
+      const det = (dir: string) => `dreamcontext builder heavy --detach -- '${dir} && npm test', then dreamcontext builder heavy --wait <id> (it prints the id)`;
+      expect(heavySuggestion('cd a && cd b && npm test')).toBe(det('cd a/b'));
+      expect(heavySuggestion('cd a && cd /abs/b && npm test')).toBe(det('cd /abs/b'));
+      expect(heavySuggestion('cd a && cd .. && cd c && npm test')).toBe(det('cd a/../c'));
+      expect(heavySuggestion('cd a && cd b && npm test', { redOpen: true })).toBe("dreamcontext builder heavy -- 'cd a && cd b && npm test'");
       // No folder change: the suite form and the red shortcut stay.
       expect(heavySuggestion('npm test', { redOpen: true })).toBe('dreamcontext builder test --failed');
       expect(heavySuggestion('cd pkg && npm run build && npm test')).toContain("--detach -- 'cd pkg && npm test'");

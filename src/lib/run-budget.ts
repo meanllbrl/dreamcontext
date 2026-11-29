@@ -437,6 +437,24 @@ const CHDIR = /(?:^|[^\w./-])(?:cd|chdir|pushd|popd)(?![\w./-])/;
 const changesFolder = (text: string): boolean => CHDIR.test(text) || CHDIR.test(text.replace(/['"\\]/g, ''));
 
 /**
+ * The leading `cd <bare dir> &&` chain of a command, folded to the ONE folder the command really
+ * runs in (`cd a && cd b` runs in a/b; a later absolute dir wins), and what follows it. A
+ * chain that cannot be folded safely (`cd -`, `~`) keeps only its first cd, so the rest still holds
+ * a folder change and the caller quotes the whole command.
+ */
+export function leadingCd(command: string): { cd: string | undefined; rest: string } {
+  const LEAD = /^\s*cd\s+([^\s'"$`;&|(){}\\]+)\s*&&/;
+  let rest = command;
+  let dir: string | undefined;
+  for (let m = LEAD.exec(rest); m; m = LEAD.exec(rest)) {
+    if (/^-/.test(m[1]) || (dir !== undefined && m[1].startsWith('~'))) break;
+    dir = dir === undefined || m[1].startsWith('/') ? m[1] : `${dir.replace(/\/+$/, '')}/${m[1]}`;
+    rest = rest.slice(m[0].length);
+  }
+  return { cd: dir === undefined ? undefined : `cd ${dir}`, rest };
+}
+
+/**
  * The `builder heavy` line the hook offers for a check run straight. A trailing `| tail -N`
  * hides the check's exit code, so that run could never keep a receipt (lib/check-receipt.ts):
  * it becomes `--tail N` on the check alone. A full suite starts detached, the suite command
@@ -451,8 +469,7 @@ export function heavySuggestion(command: string, ctx: { redOpen?: boolean } = {}
     // quoted or computed folder, `{ cd }`, pushd/popd, `builtin cd`) cannot be kept in the suite form, and a
     // red record belongs to the session folder: dropping it would run the suite in the wrong folder, so the
     // form quotes the whole command instead. Over-matching (a `cd` word inside an argument) is safe: the whole form.
-    const cd = /^\s*(cd\s+[^\s'"$`;&|(){}\\]+)\s*&&/.exec(command)?.[1];
-    const rest = cd ? command.replace(/^\s*cd\s+[^\s'"$`;&|(){}\\]+\s*&&/, '') : command;
+    const { cd, rest } = leadingCd(command);
     if (changesFolder(rest) || (ctx.redOpen && cd)) return `dreamcontext builder heavy -- ${shellQuote(command)}`;
     if (ctx.redOpen) return 'dreamcontext builder test --failed';
     const alone = `${cd ? `${cd} && ` : ''}${suite.replace(/\s+2>&1\s*$/, '').replace(/^\(+|\)+$/g, '').trim()}`;
