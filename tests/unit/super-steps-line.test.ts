@@ -1,7 +1,7 @@
 /**
  * The Super Agent's tool steps as one quiet line (owner 2026-11-06, draft A):
- *  - in the Super view a dreamcontext call no longer breaks the run, and one step already folds;
- *    the plain Chat keeps its rule (a dreamcontext call keeps its own row, runs start at 3);
+ *  - a dreamcontext call no longer breaks the run and one step already folds, in the Super view
+ *    and (owner 2026-11-28) in the plain Chat, whose landed chip names what the turn changed;
  *  - a member's answer to Super (`super team done`) still keeps its own place;
  *  - a failed step (tool error or the CLI's `✗`) is counted on the chip and folds like any other,
  *    never a standalone red row (owner 2026-11-14);
@@ -10,7 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { liveLabel, nowStep, stepFailed, stepsDuration, turnClock } from '../../dashboard/src/components/sleepy/super/superSteps.js';
+import { liveLabel, nowStep, stepChanges, stepFailed, stepsDuration, turnClock } from '../../dashboard/src/components/sleepy/super/superSteps.js';
 import { segmentToolRuns } from '../../dashboard/src/components/sleepy/chat/chatEntities.js';
 
 const src = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), 'utf8');
@@ -18,19 +18,82 @@ const bash = (id: string, command: string, status: 'running' | 'done' | 'error' 
   ({ kind: 'tool' as const, id, toolUseId: id, name: 'Bash', input: { command }, status, startedAt: 0, result });
 
 describe('the quiet steps line', () => {
-  it('folds a single step in the Super view and leaves the plain Chat at three', () => {
+  it('folds a single step into a line', () => {
     const one = [bash('a', 'dreamcontext tasks list')];
     expect(segmentToolRuns(one, () => true, 1)).toEqual([{ kind: 'run', items: one }]);
-    expect(segmentToolRuns(one, () => true, 3)).toEqual([{ kind: 'single', item: one[0] }]);
   });
 
-  it('wires the Super rule into ChatPane: dreamcontext calls group, team done stays out', () => {
+  // Owner 2026-11-28 ("bu olabilir"): the plain Chat folds its steps into the same line.
+  it('wires one rule into ChatPane for every view: dreamcontext calls group, team done stays out', () => {
     const pane = src('dashboard/src/components/sleepy/ChatPane.tsx');
-    expect(pane).toContain('if (superView) return teamDoneText(command) === null;');
-    expect(pane).toContain('const minToolRun = superView ? 1 : MIN_TOOL_RUN;');
+    expect(pane).toContain('return teamDoneText(bashCommand(item) ?? undefined) === null;');
+    expect(pane).not.toContain('if (superView) return teamDoneText(');
+    expect(pane).not.toContain('isDreamcontextCommand(');
+    expect(pane).toContain('const minToolRun = 1;');
     expect(pane).toContain('minRun: minToolRun,');
-    expect(pane).not.toMatch(/segmentToolRuns\([^)]*MIN_TOOL_RUN/);
-    expect(pane).toContain('<SuperStepsLine');
+    expect(pane).not.toMatch(/minRun: MIN_TOOL_RUN|\? 1 : MIN_TOOL_RUN/);
+    // One component for both views: the old run card is gone, and only the Super hides a landed line.
+    expect(pane.match(/<SuperStepsLine/g)).toHaveLength(1);
+    expect(pane).not.toContain('ToolRunCard');
+    expect(pane).toContain('if (!superView) break;');
+    // A `dreamcontext present` row stays its own row in the plain Chat.
+    expect(pane).toContain('if (!superView && presentRowOf(item)) return false;');
+  });
+
+  // What never folds, in any view: a sub-agent's card, a teammate's party card, a drawn board, the
+  // bypass guard notice. Questions, permissions, plans and dream-view cards are not tool rows at all.
+  it('keeps every card that is not a plain step out of the line', () => {
+    const pane = src('dashboard/src/components/sleepy/ChatPane.tsx');
+    const rule = pane.slice(pane.indexOf('const isPlainToolCard = '), pane.indexOf('const minToolRun = 1;'));
+    expect(rule).toContain('if (suppressedToolUseIds.has(item.toolUseId)) return false;');
+    expect(rule).toContain('if (headlessToolUseIds.has(item.toolUseId) || partyByAnchor.has(item.id)) return false;');
+    expect(rule).toContain("if (path && classifyReference(path).kind === 'board' && item.status !== 'running') return false;");
+    expect(rule).toContain('if (command && isGuardedCommand(command)) return false;');
+    expect(rule).toContain("if (item.kind !== 'tool') return false;");
+  });
+
+  it('folds written thinking into the plain Chat line without letting it make a line alone', () => {
+    const think = { kind: 'thinking' as const, id: 't', text: 'Checking the copy', done: true };
+    const items = [bash('a', 'ls'), think, bash('b', 'pwd')];
+    const groupable = (it: { kind: string }) => it.kind === 'tool' || it.kind === 'thinking';
+    const weightless = (it: { kind: string }) => it.kind === 'thinking';
+    expect(segmentToolRuns(items, groupable, 1, () => false, weightless)).toEqual([{ kind: 'run', items }]);
+    // Thinking alone stays a single (ThinkingBlock), never a "0 steps" line.
+    expect(segmentToolRuns([think], groupable, 1, () => false, weightless)).toEqual([{ kind: 'single', item: think }]);
+    const pane = src('dashboard/src/components/sleepy/ChatPane.tsx');
+    // One segmentation for every slice (history, live, recap), so a reload folds like live.
+    expect(pane.match(/segmentToolRuns\(/g)).toHaveLength(1);
+    expect(pane).toContain('segmentToolRuns(piece, isPlainToolCard, minToolRun, rendersNothing, weighsNothing)');
+    expect(pane).toContain('const historySegments = segmentSteps(foldSuper(historySlice));');
+    expect(pane.match(/segmentSteps\(/g)!.length).toBeGreaterThanOrEqual(4);
+    expect(pane).toContain("if (item.kind === 'thinking') return !superView && !!item.text;");
+    expect(pane).toContain("const weighsNothing = (item: ChatItem): boolean => item.kind === 'thinking' || isQuestOnlyItem(item);");
+    const line = src('dashboard/src/components/sleepy/super/SuperStepsLine.tsx');
+    expect(line).toContain("item.kind === 'thinking'");
+    expect(line).toContain('<ThinkingBlock');
+  });
+
+  it('names what a landed stretch changed in the brain, by kind, never what it read', () => {
+    const steps = [
+      bash('a', 'dreamcontext memory recall "checkout copy"', 'done', '2 hits'),
+      bash('b', 'dreamcontext tasks create "Checkout copy pass" --priority high', 'done', '✓ Task created: checkout-copy-pass.md'),
+      bash('c', 'dreamcontext tasks status checkout-copy-pass in_review', 'done', '✓ Status: in_review'),
+      bash('d', 'dreamcontext tasks log checkout-copy-pass "one"', 'done', '✓ Logged'),
+      bash('e', 'dreamcontext tasks log checkout-copy-pass "two"', 'done', '✓ Logged'),
+      bash('f', 'dreamcontext tasks list', 'done', 'Tasks: 3'),
+      bash('g', 'dreamcontext bookmark add "Fixed"', 'done', '✓ Bookmarked'),
+      bash('h', 'dreamcontext tasks delete nope', 'done', '✗ Task not found: nope'),
+      bash('i', 'dreamcontext knowledge create x', 'running'),
+      bash('j', 'git diff --stat', 'done', '2 files changed'),
+    ];
+    expect(stepChanges(steps)).toEqual(['Task created', 'Task status → in_review', '2× Task logged', 'Bookmark added']);
+    expect(stepChanges([bash('a', 'dreamcontext tasks status x')])).toEqual([]);
+    const line = src('dashboard/src/components/sleepy/super/SuperStepsLine.tsx');
+    expect(line).toContain('const changes = live ? [] : stepChanges(tools);');
+    expect(line).toContain('className="super-steps-changes"');
+    const css = src('dashboard/src/components/sleepy/super/SuperSurface.css');
+    expect(css).toMatch(/\.super-steps-changes \{[^}]*text-overflow: ellipsis/);
+    expect(css).toMatch(/\.super-steps-failed \{ flex: none;/);
   });
 
   it('puts a landed run away behind the answer that follows it, and only that answer', () => {
@@ -135,17 +198,17 @@ describe('the quiet steps line', () => {
     expect(turnClock(125_000, t)).toBe('2 dk 5 sn');
   });
 
-  it('draws no Working pill in the Super view: the live line carries the clock instead', () => {
+  it('draws no Working pill in any view: the live line carries the clock instead', () => {
     const pane = src('dashboard/src/components/sleepy/ChatPane.tsx');
-    // The plain Chat keeps its pill (for the whole turn, workingPillShown); the Super view never draws it.
-    expect(pane).toMatch(/\{!superView && workingPillShown\(!ended && session\.busy, conv\.pending\.length, askRouting != null\) && \(\s*<WorkingIndicator/);
+    // The plain Chat holds the line's slot for the whole turn (workingPillShown); the Super only fills gaps.
+    expect(pane).toMatch(/\{!stepsLineLive && \(superView \? working : workingPillShown\(!ended && session\.busy, conv\.pending\.length, askRouting != null\)\) && \(\s*<SuperLiveLine/);
+    expect(pane).not.toMatch(/workingPillShown\([^)]*\) && \(\s*<WorkingIndicator/);
     expect(pane).not.toMatch(/\{working && \(\s*<WorkingIndicator/);
     // With a live steps line as the tail, nothing extra; without one, the same quiet line stands in.
-    expect(pane).toContain("const superLineLive = superView && liveTail >= 0 && liveSegments[liveTail].kind === 'run' && accruingAt(liveTail);");
-    expect(pane).toMatch(/\{working && superView && !superLineLive && \(\s*<SuperLiveLine/);
+    expect(pane).toContain("const stepsLineLive = liveTail >= 0 && liveSegments[liveTail].kind === 'run' && accruingAt(liveTail);");
     expect(pane).toContain('startedAt={conv.turnStartedAt}');
     const line = src('dashboard/src/components/sleepy/super/SuperStepsLine.tsx');
-    expect(line).toContain('const label = live ? liveLabel(items, waiting, t) : parts.join');
+    expect(line).toContain('const label = live ? liveLabel(tools, waiting, t) : parts.join');
     expect(line.match(/className="super-steps-time"/g)).toHaveLength(2);
     // The clock ticks only on the turn's own tail, and the start label is translated.
     expect(line).toContain('useTurnClock(startedAt, stillAccruing && !hidden)');

@@ -650,7 +650,7 @@ function AssistantMessage({
 
 // ─── Thinking ───────────────────────────────────────────────────────────────────────
 
-function ThinkingBlock({ item, stretch, replyGroup }: { item: ChatThinkingItem; stretch: StepStretch; replyGroup?: string }) {
+export function ThinkingBlock({ item, stretch, replyGroup }: { item: ChatThinkingItem; stretch: StepStretch; replyGroup?: string }) {
   // Open by default: the reasoning is worth reading in place; a click folds it away.
   const [open, setOpen] = useState(true);
   if (!item.text) return null;

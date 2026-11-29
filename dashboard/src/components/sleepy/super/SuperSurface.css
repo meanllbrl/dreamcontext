@@ -2252,6 +2252,10 @@
 .super-steps-line--static { cursor: default; }
 .super-steps-line--static:hover { border-color: transparent; color: var(--color-text-tertiary); }
 .super-steps-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* What the stretch changed in the brain (plain Chat and Super): it gives way first, the count,
+   the time and the failures never do. */
+.super-steps-line .super-steps-pill-text { flex: none; }
+.super-steps-changes { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-secondary); font-weight: 400; }
 .super-steps-failed { flex: none; color: var(--color-error-ink); }
 .super-steps-caret { flex: none; font-size: 9px; }
 /* Open: the plain Chat's rows, without their card frames, beside a thin rule. */

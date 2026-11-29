@@ -10,8 +10,8 @@
  *   2. every row names its OBJECT, not its type — Skill says which skill, and one of OUR
  *      skills wears the dreamcontext mark
  *   3. a collapsed row is 32px and adjacent rows sit 8px apart (58px → 40px per call)
- *   4. a contiguous run of ≥3 calls is ONE card: open while live, collapsed once the agent
- *      speaks again, re-openable and then sticky
+ *   4. a contiguous run of calls is ONE quiet steps line (owner 2026-11-28): live while the
+ *      turn runs, a landed chip once the agent speaks again, opened and closed by a click
  *   5. (08-02) a run survives the EMPTY thinking block a thinking model opens before nearly
  *      every tool call — an item that draws zero pixels cannot be a run boundary
  *
@@ -223,43 +223,48 @@ async function runTheme(chromium, base, theme, report) {
   await vis('.chat-cmp-input').first().fill('GO');
   await page.keyboard.press('Enter');
 
-  // ── 4a — the run groups, and is OPEN while it is live ─────────────────────────────
-  console.log('── group: open while live');
-  ok('a run of ≥3 adjacent tool calls became ONE group card — ACROSS the empty thinking block '
+  // ── 4a — the run folds into ONE quiet line, live while the turn runs ─────────────
+  // Owner 2026-11-28 ("bu olabilir"): the plain Chat's steps fold into the Super view's quiet
+  // line (`SuperStepsLine`): one fixed-height line while it runs, a grey chip once it lands,
+  // the rows only when the reader opens it.
+  console.log('── line: one quiet line while live');
+  ok('a run of adjacent tool calls became ONE steps line — ACROSS the empty thinking block '
     + 'the model opens before every one of them (owner report 08-02)',
-    await until(async () => (await vis('.chat-toolrun').count()) === 1, 20000));
+    await until(async () => (await vis('.super-steps').count()) === 1, 20000));
   ok('…and that block really is invisible — nothing was drawn between the calls, which is '
     + 'why it may not break the run',
     (await page.locator('.chat-m-thinking').count()) === 0,
     `${await page.locator('.chat-m-thinking').count()} thinking pills on screen`);
-  ok('while it is live the group is OPEN — the reader can watch it work',
-    await until(async () => (await vis('.chat-toolrun[data-open]').count()) === 1, 10000));
-  ok('the live header reads "Working", not a summary that rewrites itself every second',
-    await until(async () => (await vis('.chat-toolrun').innerText()).includes('Working'), 10000));
+  ok('while the turn runs the line is LIVE (orb, the step in hand, its clock)',
+    await until(async () => (await vis('.super-steps[data-live]').count()) === 1, 10000));
+  ok('no step card stands outside the line', (await vis('.chat-scroll-inner > .chat-toolcard').count()) === 0);
+  await vis('.super-steps-line').first().click();
+  ok('a click opens the live line onto its rows',
+    await until(async () => (await vis('.super-steps[data-open]').count()) === 1, 10000));
 
   // ── 1 + 2 — identity, measured while the rows are on screen ───────────────────────
   console.log('── identity: every row names its object');
   // Wait for the WHOLE run to be on screen — three path chips only means the three Reads have
   // landed, and asserting there measured a run that had not reached its Skill calls yet.
-  ok('all six calls of the run are on screen',
-    await until(async () => (await vis('.chat-toolrun .chat-toolcard').count()) === 7, 25000),
-    `saw ${await vis('.chat-toolrun .chat-toolcard').count()} rows`);
-  const chipNames = await vis('.chat-toolrun .chat-a-pathchip-name').allInnerTexts();
+  ok('all seven calls of the run are on screen',
+    await until(async () => (await vis('.super-steps-rows .chat-toolcard').count()) === 7, 25000),
+    `saw ${await vis('.super-steps-rows .chat-toolcard').count()} rows`);
+  const chipNames = await vis('.super-steps-rows .chat-a-pathchip-name').allInnerTexts();
   ok('a file row names its FILE — the basename is its own element, so it cannot be truncated away',
     chipNames.includes('chatEntities.ts') && chipNames.includes('ToolCard.tsx') && chipNames.includes('ChatPane.tsx'),
     JSON.stringify(chipNames));
-  const chipDirs = await vis('.chat-toolrun .chat-a-pathchip-dir').allInnerTexts();
+  const chipDirs = await vis('.super-steps-rows .chat-a-pathchip-dir').allInnerTexts();
   ok('exactly ONE parent folder rides along for context', chipDirs.includes('chat/') && chipDirs.includes('sleepy/'),
     JSON.stringify(chipDirs));
-  const chipText = (await vis('.chat-toolrun .chat-a-pathchip').first().innerText()).replace(/\s+/g, '');
+  const chipText = (await vis('.super-steps-rows .chat-a-pathchip').first().innerText()).replace(/\s+/g, '');
   ok('the shared /Users/… prefix is GONE from what you read', !chipText.includes('/Users/'), chipText);
-  const chipTitle = await vis('.chat-toolrun .chat-a-pathchip').first().getAttribute('title');
+  const chipTitle = await vis('.super-steps-rows .chat-a-pathchip').first().getAttribute('title');
   ok('…but the exact absolute path is still there, in the title', (chipTitle ?? '').startsWith('/Users/verify/'), chipTitle);
 
   // A clean assertion set is necessary, not sufficient — these are for LOOKING at.
   const shot = process.env.VERIFY_SHOTS;
-  if (shot) await vis('.chat-toolrun').first().screenshot({ path: `${shot}/run-open-${theme}.png` });
-  const runText = (await vis('.chat-toolrun').innerText()).replace(/\s+/g, ' ');
+  if (shot) await vis('.super-steps').first().screenshot({ path: `${shot}/run-open-${theme}.png` });
+  const runText = (await vis('.super-steps-rows').innerText()).replace(/\s+/g, ' ');
   ok('a Skill row says WHICH skill', runText.includes('dreamcontext') && runText.includes('brand-voice'), runText.slice(0, 200));
   ok('and never falls back to "· 1 lines" — a skill result\'s line count means nothing',
     !/Skill\s*·\s*\d+ lines/.test(runText), runText.slice(0, 200));
@@ -268,18 +273,11 @@ async function runTheme(chromium, base, theme, report) {
   ok('a Bash row WITH a description still shows it', runText.includes('Say hello'), runText.slice(0, 300));
   ok('a Bash row with NO description falls back to its command — never the bare word "Bash"',
     runText.includes('git rev-parse HEAD'), runText.slice(0, 300));
-  // The row element itself says which tool it is (`data-tool`) — the header no longer prints
-  // the tool's name, and a dreamcontext row (a `.chat-dreamcard`) is a Bash row too.
-  const bashRows = await vis('.chat-toolrun .chat-toolcard').evaluateAll((els) => els
+  const bashRows = await vis('.super-steps-rows .chat-toolcard').evaluateAll((els) => els
     .filter((e) => e.matches('[data-tool="Bash"]'))
     .map((e) => ({
-      // The team log (quest-party goal) writes a described call as its own sentence ("Say
-      // hello") and an undescribed one as "Ran a command" with the command as subtitle; either
-      // way the row's words are the action line plus the subtitle.
       action: (e.querySelector('.chat-m-toolhead-action')?.textContent ?? '').trim(),
       sub: (e.querySelector('.chat-m-toolhead-sub')?.textContent ?? '').trim(),
-      // On failure the HEAD is the evidence: it says whether the spans are absent (the data
-      // never reached the card) or merely empty (it reached it and rendered blank).
       head: (e.querySelector('.chat-m-toolhead')?.outerHTML ?? '').slice(0, 400),
     })));
   ok('NO Bash row is left nameless — each one says what it did, never the bare word "Bash"',
@@ -288,77 +286,72 @@ async function runTheme(chromium, base, theme, report) {
       && bashRows.some((r) => r.action.includes('Say hello'))
       && bashRows.some((r) => r.action === 'Ran a command' && r.sub.includes('git rev-parse')),
     JSON.stringify(bashRows, null, 2));
-  const cmdTitle = await vis('.chat-toolrun .chat-m-toolhead-sub').filter({ hasText: 'git rev-parse' }).first().getAttribute('title');
+  const cmdTitle = await vis('.super-steps-rows .chat-m-toolhead-sub').filter({ hasText: 'git rev-parse' }).first().getAttribute('title');
   ok('…and the full, uncondensed command is in its title', (cmdTitle ?? '').includes('git status --porcelain'), cmdTitle);
 
   ok('one of OUR skills wears the dreamcontext mark',
-    (await vis('.chat-toolrun .chat-a-glyph-brand').count()) === 1);
+    (await vis('.super-steps-rows .chat-a-glyph-brand').count()) === 1);
   ok('…and it is the dreamcontext one, not the third-party skill',
     runText.includes('dreamcontext skill'), runText.slice(0, 200));
 
   // ── 3 — density, measured off the real boxes ──────────────────────────────────────
-  console.log('── density: 58px → 40px per call');
-  const heads = await vis('.chat-toolrun .chat-m-toolhead').evaluateAll(
+  console.log('── density: 32px rows');
+  const heads = await vis('.super-steps-rows .chat-m-toolhead').evaluateAll(
     (els) => els.map((e) => Math.round(e.getBoundingClientRect().height)),
   );
   ok('a collapsed row is 32px tall, not 40', heads.length >= 3 && heads.every((h) => h === 32), JSON.stringify(heads));
 
-  // ── 4b — it collapses when the agent speaks again ─────────────────────────────────
-  console.log('── group: collapses when the agent speaks again');
+  // ── 4b — it lands as a chip when the agent speaks again ───────────────────────────
+  console.log('── line: lands as a chip when the agent speaks again');
   ok('the agent answers', await waitText('ANSWER-ONE'));
-  ok('the run stops being the tail and COLLAPSES to its header',
-    await until(async () => (await vis('.chat-toolrun[data-open]').count()) === 0, 20000));
-  const collapsed = (await vis('.chat-toolrun').innerText()).replace(/\s+/g, ' ');
-  ok('the collapsed header still reports the whole outcome',
-    /7 steps · 3 files read · 2 commands/.test(collapsed), collapsed);
+  ok('the line stops being the tail: a landed chip, closed',
+    await until(async () => (await vis('.super-steps:not([data-live])').count()) >= 1
+      && (await vis('.super-steps[data-open]').count()) === 0, 20000));
+  const collapsed = (await vis('.super-steps-line').first().innerText()).replace(/\s+/g, ' ');
+  ok('the chip says how many steps and how long', /7 steps · \d+ s/.test(collapsed), collapsed);
   ok('its rows are really gone from the DOM, not just hidden',
-    (await page.locator('.chat-toolrun .chat-toolcard').count()) === 0);
+    (await page.locator('.super-steps-rows .chat-toolcard').count()) === 0);
 
-  // ── control — a stretch of two must NOT be grouped ────────────────────────────────
-  console.log('── control: two calls stay two cards');
+  // ── a stretch of two is a line too (one step already folds) ───────────────────────
+  console.log('── two calls: one line, no loose cards');
   ok('the turn finishes', await waitText('ANSWER-TWO'));
   await waitIdle();
-  ok('still exactly ONE group card — the 2-call stretch did not earn one',
-    (await vis('.chat-toolrun').count()) === 1);
+  ok('exactly TWO steps lines — the 2-call stretch folds as well',
+    (await vis('.super-steps').count()) === 2, `found ${await vis('.super-steps').count()}`);
   const loose = await vis('.chat-scroll-inner > .chat-toolcard').count();
-  ok('the 2-call stretch rendered as two plain top-level cards', loose === 2, `found ${loose}`);
+  ok('no step renders as a loose top-level card', loose === 0, `found ${loose}`);
   if (shot) await vis('.chat-scroll-inner').first().screenshot({ path: `${shot}/transcript-${theme}.png` });
-  const looseText = (await vis('.chat-scroll-inner > .chat-toolcard').first().innerText()).replace(/\s+/g, ' ');
+  await vis('.super-steps-line').last().click();
+  ok('the second line opens onto its two rows',
+    await until(async () => (await vis('.super-steps').last().locator('.chat-toolcard').count()) === 2, 8000));
+  const looseText = (await vis('.super-steps').last().locator('.chat-toolcard').first().innerText()).replace(/\s+/g, ' ');
   ok('and those rows name their objects too — Grep says its pattern',
     looseText.includes('useGroupCollapse'), looseText);
-  const fetchText = (await vis('.chat-scroll-inner > .chat-toolcard').last().innerText()).replace(/\s+/g, ' ');
+  const fetchText = (await vis('.super-steps').last().locator('.chat-toolcard').last().innerText()).replace(/\s+/g, ' ');
   ok('WebFetch says its host, not the whole url', fetchText.includes('docs.anthropic.com') && !fetchText.includes('/en/api'), fetchText);
+  await vis('.super-steps-line').last().click();
 
-  // adjacent-card spacing: the second card sits 8px below the first, not 16
-  const gap = await page.evaluate(() => {
-    const cards = [...document.querySelectorAll('.chat-scroll-inner > .chat-toolcard')]
-      .filter((e) => e.getBoundingClientRect().height > 0);
-    if (cards.length < 2) return null;
-    const a = cards[cards.length - 2].getBoundingClientRect();
-    const b = cards[cards.length - 1].getBoundingClientRect();
-    return Math.round(b.top - a.bottom);
-  });
-  ok('two ADJACENT tool cards sit 8px apart, not the transcript\'s 16', gap === 8, `gap=${gap}`);
-
-  // ── 4c — a click re-opens it, and it STAYS open ───────────────────────────────────
-  console.log('── group: the user outranks the automatic state');
-  await vis('.chat-toolrun .chat-m-cardhead-hit').first().click();
+  // ── 4c — a click re-opens the first chip, and it STAYS open ───────────────────────
+  console.log('── line: the user opens and closes it');
+  await vis('.super-steps-line').first().click();
   await page.waitForTimeout(400);
-  ok('clicking the collapsed header brings the rows back',
-    (await vis('.chat-toolrun[data-open]').count()) === 1
-    && (await vis('.chat-toolrun .chat-toolcard').count()) === 7);
+  ok('clicking the landed chip brings the rows back',
+    (await vis('.super-steps[data-open]').count()) === 1
+    && (await vis('.super-steps-rows .chat-toolcard').count()) === 7);
   await page.waitForTimeout(1500);
-  ok('…and it stays open — the auto-collapse does not fire a second time',
-    (await vis('.chat-toolrun[data-open]').count()) === 1);
+  ok('…and it stays open', (await vis('.super-steps[data-open]').count()) === 1);
 
   // ── rows keep everything a tool card could do ─────────────────────────────────────
   console.log('── rows are still real tool cards');
-  const bashRow = vis('.chat-toolrun .chat-toolcard').filter({ hasText: 'Say hello' }).first();
+  const bashRow = vis('.super-steps-rows .chat-toolcard').filter({ hasText: 'Say hello' }).first();
   ok('the Bash row shows its description, as it always did', (await bashRow.count()) === 1);
   await bashRow.locator('.chat-m-toolhead-hit').click();
   await page.waitForTimeout(400);
-  ok('a row inside the group still expands to its terminal output',
+  ok('a row inside the line still expands to its terminal output',
     (await bashRow.locator('.chat-m-terminal').count()) === 1);
+  await vis('.super-steps-line').first().click();
+  ok('a second click on the chip closes it again',
+    await until(async () => (await vis('.super-steps[data-open]').count()) === 0, 5000));
 
   await browser.close();
 }

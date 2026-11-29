@@ -56,7 +56,7 @@ const HOME = join(SCRATCH, 'home');
 const PROJ = join(SCRATCH, 'proj');
 const CONV_ID = randomUUID();
 /** Scenario E's conversation: one long contiguous tool run, so the whole window folds into
- *  a single collapsed ToolRunCard and the transcript is SHORTER than its scroller. */
+ *  a single collapsed steps line (SuperStepsLine) and the transcript is SHORTER than its scroller. */
 const RUN_CONV_ID = randomUUID();
 const RUN2_CONV_ID = randomUUID();
 const CARDS_CONV_ID = randomUUID();
@@ -174,7 +174,7 @@ function seedTranscript() {
 
   // Scenarios E1/E2 share a fixture SHAPE: 1 prompt, then RUN_CALLS CONTIGUOUS tool calls
   // (tool_result entries carry no text, so they only backfill — nothing breaks the run), then
-  // one closing text. Whatever the window mounts is ONE collapsed ToolRunCard plus a
+  // one closing text. Whatever the window mounts is ONE collapsed steps line (SuperStepsLine) plus a
   // paragraph — deliberately SHORTER than the scroller. The run is longer than both the
   // replay cap and WINDOW_MAX_ENTRIES, so the card floor hits its ceiling with history still
   // above it: walking further finds no other card, and that is where the automatic floor must
@@ -331,8 +331,8 @@ async function runScenarios(chromium, base, report) {
     const rows = [];
     for (const child of inner ? Array.from(inner.children) : []) {
       if (child.classList.contains('chat-window-more')) continue;
-      const runRows = child.classList.contains('chat-toolrun')
-        ? child.querySelectorAll(':scope > .chat-toolrun-rows > *')
+      const runRows = child.classList.contains('super-steps')
+        ? child.querySelectorAll(':scope > .super-steps-rows > *')
         : null;
       if (runRows && runRows.length) rows.push(...Array.from(runRows));
       else rows.push(child);
@@ -561,7 +561,7 @@ async function runScenarios(chromium, base, report) {
   // ── E1/E2: a window folded into ONE collapsed run card (owner report 08-01, second pass) ─
   //
   // RUN_CALLS contiguous tool calls fold whatever is mounted into a single collapsed
-  // ToolRunCard, so the transcript is SHORTER than its scroller: no overflow, no scroll
+  // steps line, so the transcript is SHORTER than its scroller: no overflow, no scroll
   // events, ever. The three defects these pin: (1) wheel-up loaded nothing (the reveal was
   // armed only from the scroll handler); (2) "Show earlier" REMOUNTED the card (key = first
   // item id, which the merge changes) — open state reset to the collapsed first frame; (3) the
@@ -594,7 +594,7 @@ async function runScenarios(chromium, base, report) {
 
   console.log('── E1: folded run card — the reveal is reachable with nothing to scroll');
   await openPastChat('kosusu', 'run-heavy');
-  ok('it resumes as a chat tab with a run card', await until(async () => (await vis('.chat-toolrun').count()) > 0, 20000));
+  ok('it resumes as a chat tab with a run card', await until(async () => (await vis('.super-steps').count()) > 0, 20000));
   await page.waitForTimeout(1200);
 
   const e0 = await probe();
@@ -615,19 +615,19 @@ async function runScenarios(chromium, base, report) {
     n1 <= n0 - Math.min(n0, WINDOW_STEP), JSON.stringify({ n0, n1 }));
   ok(`the step is bounded — one ask reaches at most WINDOW_MAX_ENTRIES further (${n0 - n1})`,
     n0 - n1 <= WINDOW_MAX_ENTRIES + 4, JSON.stringify({ n0, n1 }));
-  ok('and the card did not open by itself', (await vis('.chat-toolrun[data-open]').count()) === 0);
+  ok('and the card did not open by itself', (await vis('.super-steps[data-open]').count()) === 0);
 
   // E2: the owner's read-back flow — open the card, then keep reading upward through it, on a
   // conversation whose reveal is still unspent.
   console.log('── E2: reading back INSIDE an open run card — the prepend holds the row');
   await openPastChat('maraton', 'in-card');
-  ok('it resumes as a chat tab with a run card too', await until(async () => (await vis('.chat-toolrun').count()) > 0, 20000));
+  ok('it resumes as a chat tab with a run card too', await until(async () => (await vis('.super-steps').count()) > 0, 20000));
   await page.waitForTimeout(1200);
   const e2Hidden = await hiddenN();
   ok(`it too has history above the fold (${e2Hidden} hidden)`, e2Hidden > 0);
-  await vis('.chat-toolrun .chat-m-cardhead-hit').first().click();
-  ok('opening the card mounts its rows', await until(async () => (await page.locator('.chat-toolrun-rows > *').count()) > 0, 8000));
-  const r1 = await page.locator('.chat-toolrun-rows > *').count();
+  await vis('.super-steps-line').first().click();
+  ok('opening the card mounts its rows', await until(async () => (await page.locator('.super-steps-rows > *').count()) > 0, 8000));
+  const r1 = await page.locator('.super-steps-rows > *').count();
   await aimAtTranscript();
   for (let i = 0; i < 200; i += 1) {
     await page.mouse.wheel(0, -400);
@@ -637,9 +637,9 @@ async function runScenarios(chromium, base, report) {
   }
   const foldE = await foldRow();
   await page.waitForTimeout(900);
-  const r2 = await page.locator('.chat-toolrun-rows > *').count();
+  const r2 = await page.locator('.super-steps-rows > *').count();
   ok('the card SURVIVES the reveal open — no remount back to the collapsed first frame',
-    (await vis('.chat-toolrun[data-open]').count()) === 1);
+    (await vis('.super-steps[data-open]').count()) === 1);
   ok(`the revealed entries land INSIDE the open card (${r1} → ${r2} rows)`,
     r2 >= r1 + Math.min(e2Hidden, WINDOW_STEP) - 2, JSON.stringify({ r1, r2, e2Hidden }));
   const foldEAfter = foldE ? await markTop(foldE.mark) : null;
@@ -659,7 +659,7 @@ async function runScenarios(chromium, base, report) {
   console.log('── F: card floor — the window reaches for cards, not entries');
   const cardTotal = Math.min(CARD_TURNS * (CARD_TURN_CALLS + 2), HISTORY_MAX_ITEMS);
   await openPastChat('kartlar', 'grouped');
-  ok('the grouped conversation resumes', await until(async () => (await vis('.chat-toolrun').count()) > 0, 20000));
+  ok('the grouped conversation resumes', await until(async () => (await vis('.super-steps').count()) > 0, 20000));
   await page.waitForTimeout(1500);
 
   const f0 = await probe();
