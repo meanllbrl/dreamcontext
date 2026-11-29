@@ -170,14 +170,14 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
   if (state.kind === 'working') {
     const nm = nameOf(state.target);
     return (
-      <div className="wbc-ask" data-testid="wb-comments-ask" data-state="working">
-        <div className="wbc-ask-btn wbc-ask-btn--ghost" role="status" data-testid="wb-comments-ask-status">
-          <span className="wbc-ask-spin" aria-hidden />
+      <div className="wbc-cask" data-testid="wb-comments-ask" data-state="working">
+        <div className="wbc-cask-btn wbc-cask-btn--ghost" role="status" data-testid="wb-comments-ask-status">
+          <span className="wbc-cask-spin" aria-hidden />
           {fill(tx('board.comments.answering', '{name} is answering {n}'), { name: nm, n: state.left })}
         </div>
-        <p className="wbc-ask-note">
+        <p className="wbc-cask-note">
           {tx('board.comments.noteWorking', 'Replies appear here as they come.')}{' '}
-          <button type="button" className="wbc-ask-link" data-testid="wb-comments-open-chat" onClick={() => openChat(state.target)}>
+          <button type="button" className="wbc-cask-link" data-testid="wb-comments-open-chat" onClick={() => openChat(state.target)}>
             {fill(tx('board.comments.openChat', 'Open {name}\'s chat'), { name: nm })}
           </button>
         </p>
@@ -186,11 +186,11 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
   }
   if (state.kind === 'all-answered') {
     return (
-      <div className="wbc-ask" data-testid="wb-comments-ask" data-state="all-answered">
-        <button type="button" className="wbc-ask-btn wbc-ask-btn--off" disabled data-testid="wb-comments-ask-status">
+      <div className="wbc-cask" data-testid="wb-comments-ask" data-state="all-answered">
+        <button type="button" className="wbc-cask-btn wbc-cask-btn--off" disabled data-testid="wb-comments-ask-status">
           {fill(tx('board.comments.allAnswered', 'All {n} answered'), { n: state.n })}
         </button>
-        <p className="wbc-ask-note">{tx('board.comments.noteAnswered', 'Write in a thread and it is waiting again.')}</p>
+        <p className="wbc-cask-note">{tx('board.comments.noteAnswered', 'Write in a thread and it is waiting again.')}</p>
       </div>
     );
   }
@@ -200,16 +200,16 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
     ? fill(tx('board.comments.busy', '{name} is busy'), { name: nameOf(target) })
     : fill(tx('board.comments.send', 'Send {n} to {name}'), { n, name: nameOf(target) });
   return (
-    <div className="wbc-ask" ref={wrap} data-testid="wb-comments-ask" data-state={state.kind}>
+    <div className="wbc-cask" ref={wrap} data-testid="wb-comments-ask" data-state={state.kind}>
       {state.kind === 'refused' && (
-        <p className="wbc-ask-note wbc-ask-note--bad" role="alert" data-testid="wb-comments-ask-refused">
+        <p className="wbc-cask-note wbc-cask-note--bad" role="alert" data-testid="wb-comments-ask-refused">
           {fill(tx(refusalKey(state.target, state.reason), 'Nothing was sent.'), { name: nameOf(state.target) })}
         </p>
       )}
-      <div className="wbc-ask-split">
+      <div className="wbc-cask-split">
         <button
           type="button"
-          className="wbc-ask-btn wbc-ask-btn--primary wbc-ask-main"
+          className="wbc-cask-btn wbc-cask-btn--primary wbc-cask-main"
           data-testid="wb-comments-send"
           disabled={busy || host.sending}
           onClick={() => void send()}
@@ -219,7 +219,7 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
         </button>
         <button
           type="button"
-          className="wbc-ask-btn wbc-ask-btn--primary wbc-ask-caret"
+          className="wbc-cask-btn wbc-cask-btn--primary wbc-cask-caret"
           data-testid="wb-comments-target"
           aria-haspopup="menu"
           aria-expanded={menu}
@@ -231,23 +231,23 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
         </button>
       </div>
       {menu && (
-        <div className="wbc-ask-menu" role="menu" data-testid="wb-comments-target-menu">
+        <div className="wbc-cask-menu" role="menu" data-testid="wb-comments-target-menu">
           <button
             type="button"
             role="menuitemradio"
             aria-checked={target.kind === 'super'}
-            className="wbc-ask-mi"
+            className="wbc-cask-mi"
             data-testid="wb-comments-target-super"
             onClick={() => pick({ kind: 'super' })}
           >
-            <span className="wbc-ask-gem" aria-hidden>✦</span>
-            <span className="wbc-ask-mi-text"><b>{superName}</b><span className="wbc-muted">{tx('board.comments.lead', 'Your lead agent')}</span></span>
-            {target.kind === 'super' && <span className="wbc-ask-check" aria-hidden><CheckIcon /></span>}
+            <span className="wbc-cask-gem" aria-hidden>✦</span>
+            <span className="wbc-cask-mi-text"><b>{superName}</b><span className="wbc-muted">{tx('board.comments.lead', 'Your lead agent')}</span></span>
+            {target.kind === 'super' && <span className="wbc-cask-check" aria-hidden><CheckIcon /></span>}
           </button>
-          <div className="wbc-ask-mh" aria-hidden>{tx('board.members.team', 'AI Team')}</div>
+          <div className="wbc-cask-mh" aria-hidden>{tx('board.members.team', 'AI Team')}</div>
           {!membersOn ? (
-            <div className="wbc-ask-mi wbc-ask-mi--off" role="menuitem" aria-disabled="true" data-testid="wb-comments-target-members-off">
-              <span className="wbc-ask-mi-text"><span className="wbc-muted">{tx(presence?.on ? 'board.members.ownWindow' : 'board.members.needSuper', 'Members need the Super Agent on')}</span></span>
+            <div className="wbc-cask-mi wbc-cask-mi--off" role="menuitem" aria-disabled="true" data-testid="wb-comments-target-members-off">
+              <span className="wbc-cask-mi-text"><span className="wbc-muted">{tx(presence?.on ? 'board.members.ownWindow' : 'board.members.needSuper', 'Members need the Super Agent on')}</span></span>
             </div>
           ) : (rows ?? []).map((row) => {
             const ready = row.state === 'ready';
@@ -260,24 +260,24 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
                 aria-checked={on}
                 aria-disabled={!ready}
                 disabled={!ready}
-                className="wbc-ask-mi"
+                className="wbc-cask-mi"
                 data-testid={`wb-comments-target-${row.slug}`}
                 data-state={row.state}
                 onClick={() => pick({ kind: 'member', slug: row.slug, name: row.title })}
               >
                 <AgentAvatar of="agent" slug={row.slug} title={row.title} hasPhoto={row.hasPhoto} size={24} face={(row.face ?? null) as AgentFace | null} />
-                <span className="wbc-ask-mi-text">
+                <span className="wbc-cask-mi-text">
                   <b>{row.title}</b>
                   <span className="wbc-muted">{ready ? row.field : tx(row.state === 'off' ? 'board.members.off' : 'board.members.waiting', 'Off')}</span>
                 </span>
-                {on && <span className="wbc-ask-check" aria-hidden><CheckIcon /></span>}
+                {on && <span className="wbc-cask-check" aria-hidden><CheckIcon /></span>}
               </button>
             );
           })}
         </div>
       )}
       {state.kind !== 'refused' && (
-        <p className="wbc-ask-note">
+        <p className="wbc-cask-note">
           {busy
             ? fill(tx('board.comments.noteBusy', '{name} is in the middle of something. Send when it is free.'), { name: nameOf(target) })
             : tx('board.comments.noteReady', 'Each answer goes under its comment. Only you resolve them.')}

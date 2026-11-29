@@ -437,52 +437,52 @@
 /* ── send the waiting comments to an agent (tahta-yorum-ajana, maket.html) ── */
 .wbc-pin[data-answered],
 .wbc-row-pin[data-answered] { background: var(--color-success); color: #fff; }
-.wbc-ask { position: relative; display: grid; gap: 6px; margin: 0 var(--space-3) 10px; }
-.wbc-ask-split { display: flex; gap: 1px; }
-.wbc-ask-btn {
+.wbc-cask { position: relative; display: grid; gap: 6px; margin: 0 var(--space-3) 10px; }
+.wbc-cask-split { display: flex; gap: 1px; }
+.wbc-cask-btn {
   display: flex; align-items: center; justify-content: center; gap: 8px;
   height: 34px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md);
   font: inherit; font-size: 13.5px; font-weight: var(--font-weight-semibold); cursor: pointer;
 }
-.wbc-ask-btn--primary { background: var(--color-accent-strong); color: var(--color-accent-text); }
-.wbc-ask-btn--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--color-accent-strong) 88%, #000); }
-.wbc-ask-btn--primary:disabled { opacity: 0.55; cursor: default; }
-.wbc-ask-btn--ghost { background: color-mix(in srgb, var(--color-accent) 12%, transparent); color: var(--color-accent-strong); cursor: default; }
-.wbc-ask-btn--off { background: var(--color-bg-tertiary); color: var(--color-text-tertiary); cursor: default; }
-.wbc-ask-main { flex: 1; min-width: 0; border-radius: var(--radius-md) 0 0 var(--radius-md); }
-.wbc-ask-caret { flex: 0 0 34px; padding: 0; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
-.wbc-ask-spin {
+.wbc-cask-btn--primary { background: var(--color-accent-strong); color: var(--color-accent-text); }
+.wbc-cask-btn--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--color-accent-strong) 88%, #000); }
+.wbc-cask-btn--primary:disabled { opacity: 0.55; cursor: default; }
+.wbc-cask-btn--ghost { background: color-mix(in srgb, var(--color-accent) 12%, transparent); color: var(--color-accent-strong); cursor: default; }
+.wbc-cask-btn--off { background: var(--color-bg-tertiary); color: var(--color-text-tertiary); cursor: default; }
+.wbc-cask-main { flex: 1; min-width: 0; border-radius: var(--radius-md) 0 0 var(--radius-md); }
+.wbc-cask-caret { flex: 0 0 34px; padding: 0; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+.wbc-cask-spin {
   width: 13px; height: 13px; border-radius: 50%;
   border: 2px solid color-mix(in srgb, var(--color-accent-strong) 25%, transparent); border-top-color: var(--color-accent-strong);
-  animation: wbc-ask-spin 0.9s linear infinite;
+  animation: wbc-cask-spin 0.9s linear infinite;
 }
-@keyframes wbc-ask-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .wbc-ask-spin { animation: none; } }
-.wbc-ask-note { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-xs); line-height: 1.4; text-align: center; }
-.wbc-ask-note--bad { padding: 7px 9px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--color-error) 8%, transparent); color: var(--color-error); text-align: left; }
-.wbc-ask-link { padding: 0; border: 0; background: none; color: var(--color-accent-strong); font: inherit; text-decoration: underline; cursor: pointer; }
-.wbc-ask-menu {
+@keyframes wbc-cask-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .wbc-cask-spin { animation: none; } }
+.wbc-cask-note { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-xs); line-height: 1.4; text-align: center; }
+.wbc-cask-note--bad { padding: 7px 9px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--color-error) 8%, transparent); color: var(--color-error); text-align: left; }
+.wbc-cask-link { padding: 0; border: 0; background: none; color: var(--color-accent-strong); font: inherit; text-decoration: underline; cursor: pointer; }
+.wbc-cask-menu {
   position: absolute; top: 38px; left: 0; right: 0; z-index: 5; display: grid; gap: 1px;
   max-height: 320px; overflow-y: auto; padding: 6px;
   border: 1px solid var(--color-border); border-radius: var(--radius-lg);
   background: var(--color-bg-elevated); box-shadow: var(--shadow-lg);
 }
-.wbc-ask-mi {
+.wbc-cask-mi {
   display: grid; grid-template-columns: 24px 1fr auto; gap: 10px; align-items: center;
   width: 100%; padding: 7px 8px; border: 0; border-radius: 8px;
   background: transparent; color: inherit; font: inherit; font-size: var(--font-size-sm); text-align: left; cursor: pointer;
 }
-.wbc-ask-mi:hover:not(:disabled),
-.wbc-ask-mi[aria-checked='true'] { background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
-.wbc-ask-mi:disabled,
-.wbc-ask-mi--off { opacity: 0.55; cursor: default; }
-.wbc-ask-mi--off { grid-template-columns: 1fr; }
-.wbc-ask-mi-text { display: grid; min-width: 0; }
-.wbc-ask-mi-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wbc-ask-mi-text b { font-weight: var(--font-weight-semibold); }
-.wbc-ask-check { color: var(--color-accent-strong); display: grid; }
-.wbc-ask-mh { padding: 8px 8px 4px; color: var(--color-text-secondary); font-size: 11px; font-weight: var(--font-weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; }
-.wbc-ask-gem {
+.wbc-cask-mi:hover:not(:disabled),
+.wbc-cask-mi[aria-checked='true'] { background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
+.wbc-cask-mi:disabled,
+.wbc-cask-mi--off { opacity: 0.55; cursor: default; }
+.wbc-cask-mi--off { grid-template-columns: 1fr; }
+.wbc-cask-mi-text { display: grid; min-width: 0; }
+.wbc-cask-mi-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wbc-cask-mi-text b { font-weight: var(--font-weight-semibold); }
+.wbc-cask-check { color: var(--color-accent-strong); display: grid; }
+.wbc-cask-mh { padding: 8px 8px 4px; color: var(--color-text-secondary); font-size: 11px; font-weight: var(--font-weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; }
+.wbc-cask-gem {
   display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px;
   background: linear-gradient(135deg, #9d8cff, #6647f0); color: #fff; font-size: 12px;
 }
