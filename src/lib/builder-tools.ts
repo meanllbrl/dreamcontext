@@ -260,6 +260,8 @@ export async function acquireHeavy(cwd: string, opts: {
   onSlot?: () => void;
   /** Tests and type-checks: no turn on the checkout, only a machine slot. */
   noRepoLock?: boolean;
+  /** Steps the machine runs now, against the limit. Default: heavy and fast slots together. Under load alone the light line has its own budget, so a heavy step counts only heavy holders (else a stream of light steps would hold it back for ever). */
+  held?: () => number;
 }): Promise<HeavyHold | null> {
   const now = opts.now ?? Date.now;
   const pollMs = opts.pollMs ?? 1000;
@@ -285,7 +287,7 @@ export async function acquireHeavy(cwd: string, opts: {
   for (;;) {
     if (now() - readAt >= HEAT_RECHECK_MS) { limit = await readLimit(); readAt = now(); }
     // One budget for the machine: a running short check is a step too.
-    const free = limit - stepsHeld(opts.slotDir);
+    const free = limit - (opts.held?.() ?? stepsHeld(opts.slotDir));
     // Asked on every poll, a full machine included: asking is the waiter's heartbeat in the line.
     const mine = opts.slotTurn?.(now(), free) ?? true;
     if (free > 0 && mine) {

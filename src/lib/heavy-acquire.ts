@@ -81,7 +81,8 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
   const started = Date.now();
   let fastMs = 0;
   // A limit of 1 from the load alone does not stop a light step: it keeps its fast slots.
-  const lightOnly = o.job?.line === 'fast' && first <= 1 && await (o.lightOk ?? lightStepsAllowed)();
+  const loadOnly = first <= 1 && await (o.lightOk ?? lightStepsAllowed)();
+  const lightOnly = o.job?.line === 'fast' && loadOnly;
   if (o.job?.line === 'fast' && (first > 1 || lightOnly)) {
     const r = await tryFast(o, o.job, first, waitS, lightOnly);
     fastMs = Date.now() - started;
@@ -98,15 +99,23 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
   let slotNotes: (now: number) => void = () => {};
   const waits: WaitParts = { lockMs: 0, slotFullMs: 0, slotLineMs: 0, limit: first, fastMs };
   let tick = queued;
+  let loadHeavyOnly = loadOnly;
   const undoPark = parkOnSignal(() => { place?.park(Date.now()); (slotPlace as QueuePlace | null)?.park(Date.now()); });
   const held = await acquireHeavy(o.cwd, {
     waitMs: Math.max(0, waitS * 1000 - (Date.now() - started)),
     slotDir: o.slotDir,
     repoLock: o.lockPath,
     // The entry reading is the one just taken; later rechecks read afresh.
-    limit: async () => { if (entry !== null) { const n = entry; entry = null; return n; } return safeRead(); },
+    limit: async () => {
+      if (entry !== null) { const n = entry; entry = null; return n; }
+      const n = await safeRead();
+      loadHeavyOnly = n <= 1 && await (o.lightOk ?? lightStepsAllowed)();
+      return n;
+    },
     noRepoLock: shared,
     onLimit: (n) => { lastLimit = n; waits.limit = n; },
+    // Under load alone the light line runs on its own budget: a heavy step is not held back by light ones.
+    held: () => (loadHeavyOnly ? heavySlotsHeld(o.slotDir) : stepsHeld(o.slotDir)),
     onRepoLock: () => {
       repoLocked = true;
       tick = Date.now();

@@ -297,6 +297,16 @@ describe('builder heavy in two lines', () => {
     expect(d.line).toBe('heavy');
   });
 
+  it('under load alone a heavy step is not held back by the two light steps running', async () => {
+    for (const p of fastSlotPaths(slots)) expect(acquireFileLock(p, Date.now(), 5_000)).toBe(true); // both light slots busy
+    const heavy = (lightOk: boolean) => acquireHeavyReporting({ cwd: root, lockPath: lock(), slotDir: slots, maxWaitS: 0, heavyLimit: async () => 1, ps: () => '', lightOk: async () => lightOk, job: { key: `h${lightOk}`, size: 5, label: 'build', line: 'heavy' } });
+    const ok = await heavy(true);
+    expect(ok.held).not.toBeNull();
+    ok.held!.release();
+    const blocked = await heavy(false); // a hard stop: one budget for all steps, as before
+    expect(blocked.held).toBeNull();
+  });
+
   it('a short check runs while the heavy lock is held', async () => {
     expect(acquireFileLock(lock(), Date.now(), 5_000)).toBe(true);
     expect(await builderHeavy(deps(), [shim()], { maxWait: '0' })).toBe(0);
