@@ -175,6 +175,19 @@ describe('C3: the message and its kept track', () => {
   });
 });
 
+describe('the bar judges a track with a clock never older than its send', () => {
+  it('a track sent after the last tick is not "from the future" when the clock is read on render', () => {
+    // The bug this pins: a clock frozen at mount read every fresh send as age < 0 and dropped it.
+    const sentAt = T0 + 50_000;
+    const stale = T0;
+    expect(commentsLive(track({ sentAt }), ['caaaaaa1'], pres(), stale)).toBe(false);
+    expect(commentsLive(track({ sentAt }), ['caaaaaa1'], pres(), sentAt + 1)).toBe(true);
+    const src = read('dashboard/src/components/whiteboard/BoardComments.tsx');
+    expect(src).not.toMatch(/useState\(\(\) => Date\.now\(\)\)/);
+    expect(src).toMatch(/const now = Date\.now\(\);/);
+  });
+});
+
 describe('G2: a guest never gets the send', () => {
   it('only the owner panel passes agentAsk; the guest pages never import the send logic', () => {
     for (const f of ['dashboard/src/share/ShareViewer.tsx', 'dashboard/src/share/GuestComments.tsx']) {

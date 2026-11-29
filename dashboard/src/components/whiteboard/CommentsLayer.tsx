@@ -319,7 +319,7 @@ export function CommentsLayer({
         data-answered={marksAnswers && agentAnswer(c) ? '' : undefined}
         data-active={openId === c.id ? '' : undefined}
         style={{ left: at.left, top: at.top }}
-        aria-label={`${tx('whiteboard.comments.pin', 'Comment')} ${n}`}
+        aria-label={`${tx('whiteboard.comments.pin', 'Comment')} ${n}${marksAnswers && agentAnswer(c) ? `, ${tx('board.comments.answeredPin', 'answered')}` : ''}`}
         onClick={(e) => { e.stopPropagation(); setDraft(null); setOpenId((id) => (id === c.id ? null : c.id)); }}
       >
         {c.resolvedAt ? <CheckIcon /> : n}

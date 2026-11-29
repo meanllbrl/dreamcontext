@@ -19,7 +19,7 @@ import {
 } from '../../lib/whiteboards/store.js';
 import { WhiteboardError, WhiteboardValidationError } from '../../lib/whiteboards/errors.js';
 import { addComment, deleteComment, listComments, replyToComment, setCommentResolved, type BoardComment } from '../../lib/whiteboards/comments.js';
-import { commentsForAgent, renderCommentsForAgent } from '../../lib/whiteboards/comments-ask.js';
+import { commentsForAgent, quotedLines, renderCommentsForAgent } from '../../lib/whiteboards/comments-ask.js';
 import { pageExists, widgetBox, widgetElementAt, widgetPayloadFor, widgetRefExists } from '../../lib/whiteboards/widget-add.js';
 import { AGENT_BOARD_ENV, AGENT_SCRATCH_ENV, AGENT_SELF_ENV } from '../../lib/automations/types.js';
 import { agentsOnElements } from '../../lib/whiteboards/agents.js';
@@ -839,8 +839,8 @@ export function registerWhiteboardCommand(program: Command): void {
     const state = c.resolvedAt ? chalk.green('resolved') : chalk.yellow('open');
     const on = c.elementId ? ` on ${c.elementId}` : ` at ${Math.round(c.x)},${Math.round(c.y)}`;
     console.log(`  ${chalk.bold(`#${c.n}`)} ${chalk.dim(c.id)} ${state}${chalk.dim(on)}  ${who(c)} ${chalk.dim(c.at)}`);
-    console.log(`     ${c.text.replace(/\n/g, '\n     ')}`);
-    for (const r of c.replies) console.log(`     ${chalk.dim('↳')} ${who(r)} ${chalk.dim(r.at)}: ${r.text.replace(/\n/g, '\n       ')}`);
+    console.log(quotedLines(c.text, '     '));
+    for (const r of c.replies) console.log(`     ${chalk.dim('↳')} ${who(r)} ${chalk.dim(r.at)}:\n${quotedLines(r.text, '       ')}`);
   };
   /** A comment named by its id or its pin number (#2 or 2). */
   const commentId = (root: string, slug: string, ref: string): string => {

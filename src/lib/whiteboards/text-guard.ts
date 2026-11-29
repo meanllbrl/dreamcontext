@@ -35,7 +35,8 @@ export function cleanName(raw: string): string {
 }
 
 const FILE_MAX = 256 * 1024;
-const ENV_RE = /^\.env(\..+)?$/;
+/** Every `.env*` name (`.env`, `.env.local`, `.envrc`, `.env-prod`, `.env_ci`). */
+const ENV_RE = /^\.env/;
 const ENV_SKIP = /\.(example|sample|template)$/;
 const JSON_DEPTH = 8;
 
@@ -110,10 +111,24 @@ export function agentSecrets(contextRoot: string, home: string): SecretValue[] {
       }
     }
   }
-  return out;
+  return out.filter(worthMasking);
 }
 
-/** An agent's comment text, ready to leave: secrets masked, then the bad characters out. */
+/**
+ * A value under a secret-looking key always counts; any other value counts only when it looks
+ * like a token (a digit or a symbol in it, or mixed case). Plain words (`localhost`,
+ * `development`, a GitHub login) stay readable in a reply.
+ */
+function worthMasking({ key, value }: SecretValue): boolean {
+  if (/KEY|TOKEN|SECRET|PASS|PIN|AUTH|CRED|PRIVATE/i.test(key)) return true;
+  return !/^[a-z]+$/.test(value) && !/^[A-Z]+$/.test(value);
+}
+
+/**
+ * An agent's comment text, ready to leave: the bad characters out FIRST, then secrets masked, so
+ * what is written is exactly what the mask checked (a secret split by a zero-width space is
+ * joined before the mask looks, never after).
+ */
 export function agentText(contextRoot: string, text: string, home: string): string {
-  return stripBad(makeRedactor(agentSecrets(contextRoot, home))(text));
+  return makeRedactor(agentSecrets(contextRoot, home))(stripBad(text));
 }

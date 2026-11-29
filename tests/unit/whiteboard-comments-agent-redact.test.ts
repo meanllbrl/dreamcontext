@@ -64,6 +64,29 @@ describe('agentSecrets', () => {
   it('a short non-secret value (PORT) does not erase the answer', () => {
     expect(agentText(root, 'Runs on 3000', home)).toBe('Runs on 3000');
   });
+
+  it('reads every .env* name: .envrc, .env-prod, .env_ci', () => {
+    writeFileSync(join(project, '.envrc'), 'export DIRENV_API_KEY=direnv-secret-value-0001\n');
+    writeFileSync(join(project, '.env-prod'), 'PROD_TOKEN=dash-env-secret-value-0002\n');
+    writeFileSync(join(project, '.env_ci'), 'CI_PASS=under-env-secret-value-0003\n');
+    const values = agentSecrets(root, home).map((s) => s.value);
+    for (const v of ['direnv-secret-value-0001', 'dash-env-secret-value-0002', 'under-env-secret-value-0003']) expect(values).toContain(v);
+  });
+
+  it('plain words under ordinary keys stay readable (localhost, development, a login)', () => {
+    writeFileSync(join(project, '.env'), 'DB_HOST=localhost\nNODE_ENV=development\n');
+    writeFileSync(join(root, 'state', '.secrets.json'), JSON.stringify({ github: { token: GH_TOKEN, login: 'mehmetlogin' } }));
+    expect(agentText(root, 'Run on localhost in development; github.com/mehmetlogin/repo', home))
+      .toBe('Run on localhost in development; github.com/mehmetlogin/repo');
+    expect(agentText(root, GH_TOKEN, home)).not.toContain(GH_TOKEN);
+  });
+
+  it('a secret split by invisible characters is joined first, then masked', () => {
+    const split = `${GH_TOKEN.slice(0, 8)}​${GH_TOKEN.slice(8, 20)}⁠${GH_TOKEN.slice(20)}`;
+    const out = agentText(root, `key: ${split}`, home);
+    expect(out).not.toContain(GH_TOKEN);
+    expect(out).toContain('••••');
+  });
 });
 
 describe('agent writes are masked, the owner\'s are not', () => {

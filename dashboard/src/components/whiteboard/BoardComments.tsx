@@ -3,7 +3,7 @@ import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import { useI18n } from '../../context/I18nContext';
 import { useBoardComments } from '../../hooks/useBoardComments';
 import { useAgents } from '../../hooks/useAgents';
-import { openSuperFromPage, showMemberFromPage, useSuperPresence } from '../../lib/superPageBridge';
+import { WORK_MAX_MS, openSuperFromPage, showMemberFromPage, useSuperPresence } from '../../lib/superPageBridge';
 import type { AgentFace } from '../../../../src/lib/agents/figure.js';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { useWbText, useWhiteboardHost } from './whiteboardHost';
@@ -116,28 +116,40 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
   useEffect(() => {
     if (!menu) return undefined;
     const away = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) setMenu(false); };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setMenu(false);
+      wrap.current?.querySelector<HTMLButtonElement>('[data-testid="wb-comments-target"]')?.focus();
+    };
     window.addEventListener('pointerdown', away, true);
-    return () => window.removeEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc, true);
+    return () => { window.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', esc, true); };
   }, [menu]);
 
-  // Re-read every second while a track runs: its early end and its 15 minutes are about time.
-  const [now, setNow] = useState(() => Date.now());
+  // The clock is read on every render, so a track judged right after its send is never older
+  // than its own sentAt; the interval only re-renders each second while a track runs (its early
+  // end and its 15 minutes are about time).
+  const [, setTick] = useState(0);
   const track = host.track;
   useEffect(() => {
     if (!track) return undefined;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    const id = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => window.clearInterval(id);
   }, [track]);
+  const now = Date.now();
 
   const waiting = useMemo(() => waitingComments(comments), [comments]);
   const answered = useMemo(() => answeredComments(comments), [comments]);
   const trackPresence = track ? presenceFor(track.target, presence) : null;
   // C3: the decision to drop a kept track is taken only once the comments arrived.
-  const live = !!track && (!loaded || commentsLive(track, waiting.map((c) => c.id), trackPresence, now));
+  // Comments that never load (the server is down) hold the track no longer than WORK_MAX.
+  const unread = !!track && !loaded && now - track.sentAt < WORK_MAX_MS;
+  const live = !!track && (unread || (loaded && commentsLive(track, waiting.map((c) => c.id), trackPresence, now)));
   const report = host.report;
   useEffect(() => { if (track && loaded) report(live); }, [track, loaded, live, report]);
 
-  const state: AskState = track && !loaded
+  const state: AskState = unread && track
     ? { kind: 'working', target: track.target, left: track.ids.length }
     : askState({
       waiting,

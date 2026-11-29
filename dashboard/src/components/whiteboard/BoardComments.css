@@ -436,7 +436,7 @@
 
 /* ── send the waiting comments to an agent (tahta-yorum-ajana, maket.html) ── */
 .wbc-pin[data-answered],
-.wbc-row-pin[data-answered] { background: var(--color-success); color: #fff; }
+.wbc-row-pin[data-answered] { background: var(--color-success-strong); color: var(--color-accent-text); }
 .wbc-cask { position: relative; display: grid; gap: 6px; margin: 0 var(--space-3) 10px; }
 .wbc-cask-split { display: flex; gap: 1px; }
 .wbc-cask-btn {
@@ -447,20 +447,20 @@
 .wbc-cask-btn--primary { background: var(--color-accent-strong); color: var(--color-accent-text); }
 .wbc-cask-btn--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--color-accent-strong) 88%, #000); }
 .wbc-cask-btn--primary:disabled { opacity: 0.55; cursor: default; }
-.wbc-cask-btn--ghost { background: color-mix(in srgb, var(--color-accent) 12%, transparent); color: var(--color-accent-strong); cursor: default; }
+.wbc-cask-btn--ghost { background: color-mix(in srgb, var(--color-accent) 12%, transparent); color: var(--color-accent-ink); cursor: default; }
 .wbc-cask-btn--off { background: var(--color-bg-tertiary); color: var(--color-text-tertiary); cursor: default; }
 .wbc-cask-main { flex: 1; min-width: 0; border-radius: var(--radius-md) 0 0 var(--radius-md); }
 .wbc-cask-caret { flex: 0 0 34px; padding: 0; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
 .wbc-cask-spin {
   width: 13px; height: 13px; border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--color-accent-strong) 25%, transparent); border-top-color: var(--color-accent-strong);
+  border: 2px solid color-mix(in srgb, var(--color-accent-ink) 25%, transparent); border-top-color: var(--color-accent-ink);
   animation: wbc-cask-spin 0.9s linear infinite;
 }
 @keyframes wbc-cask-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .wbc-cask-spin { animation: none; } }
 .wbc-cask-note { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-xs); line-height: 1.4; text-align: center; }
-.wbc-cask-note--bad { padding: 7px 9px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--color-error) 8%, transparent); color: var(--color-error); text-align: left; }
-.wbc-cask-link { padding: 0; border: 0; background: none; color: var(--color-accent-strong); font: inherit; text-decoration: underline; cursor: pointer; }
+.wbc-cask-note--bad { padding: 7px 9px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--color-error) 8%, transparent); color: var(--color-error-ink); text-align: left; }
+.wbc-cask-link { padding: 0; border: 0; background: none; color: var(--color-accent-ink); font: inherit; text-decoration: underline; cursor: pointer; }
 .wbc-cask-menu {
   position: absolute; top: 38px; left: 0; right: 0; z-index: 5; display: grid; gap: 1px;
   max-height: 320px; overflow-y: auto; padding: 6px;
@@ -480,15 +480,15 @@
 .wbc-cask-mi-text { display: grid; min-width: 0; }
 .wbc-cask-mi-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wbc-cask-mi-text b { font-weight: var(--font-weight-semibold); }
-.wbc-cask-check { color: var(--color-accent-strong); display: grid; }
+.wbc-cask-check { color: var(--color-accent-ink); display: grid; }
 .wbc-cask-mh { padding: 8px 8px 4px; color: var(--color-text-secondary); font-size: 11px; font-weight: var(--font-weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; }
 .wbc-cask-gem {
   display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px;
-  background: linear-gradient(135deg, #9d8cff, #6647f0); color: #fff; font-size: 12px;
+  background: var(--gradient-brand-strong); color: var(--color-accent-text); font-size: 12px;
 }
 .wbc-tag--answered {
   display: inline-flex; align-items: center; gap: 3px; height: 18px; margin-left: 4px; padding: 0 6px;
-  border-radius: 5px; background: color-mix(in srgb, var(--color-success) 14%, transparent); color: var(--color-success);
+  border-radius: 5px; background: color-mix(in srgb, var(--color-success) 14%, transparent); color: var(--color-success-ink);
   font-size: 11px; font-weight: var(--font-weight-semibold); vertical-align: 1px; white-space: nowrap;
 }
 .wbc-tag--answered svg { width: 11px; height: 11px; }
