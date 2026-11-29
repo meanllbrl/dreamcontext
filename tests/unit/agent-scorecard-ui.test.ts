@@ -35,7 +35,7 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 // stars are what these tests read.
 vi.mock('../../dashboard/src/components/aiteam/RunDocumentTile.js', () => ({ RunDocumentTile: () => null }));
 
-const { ScorecardCard, RunStars, runDay, parseAmount, toRate, workRuns, rowLessons, WORK_FILTERS } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
+const { ScorecardCard, RunStars, runDay, ratingRows, parseAmount, toRate, workRuns, rowLessons, WORK_FILTERS } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
 const { RunFoot } = await import('../../dashboard/src/components/aiteam/RunFoot.js');
 const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
 const { QueryClient, QueryClientProvider } = await import('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js');
@@ -481,5 +481,14 @@ describe('All work: filter chips and the row lessons (plan ai-team-alt-ekranlar,
     const html = card(d, 'full');
     expect(html).toMatch(/data-run="conor::b"[^]*?Start small\.[^]*?data-testid="sc-lesson-undo"/);
     expect(count(html, 'Start small.')).toBe(1);
+  });
+});
+
+describe('ratingRows (the head chip list)', () => {
+  it('lists only rated runs, newest rating first', () => {
+    const mk = (key: string, at?: string) => ({ key, rating: at ? { stars: 3, at } : null }) as never;
+    const rows = ratingRows([mk('a', '2026-11-01T10:00:00Z'), mk('b'), mk('c', '2026-11-05T10:00:00Z')]);
+    expect(rows.map((r) => r.run.key)).toEqual(['c', 'a']);
+    expect(ratingRows([])).toEqual([]);
   });
 });

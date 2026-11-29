@@ -1097,16 +1097,73 @@ export function RunStars({ member, sessionKey, request }: {
 /** The head's rating chip: "★ 4.3 · 12 rated" (its trend in the title). Nothing before the first rating. */
 function ScoreHeadline({ data }: { data: ScorecardData }) {
   const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
   const { average, before, count } = data.trend;
   if (average === null) return null;
   const word = trendWord(average, before);
   const trend = word && before !== null ? t(`scorecard.trend.${word}`).replace('{x}', before.toFixed(1)) : undefined;
   return (
-    <span className="member-chip member-head-rating" data-testid="sc-headline" data-trend={word ?? undefined} title={trend}>
-      <span className="member-head-star" aria-hidden="true">★</span>
-      <span className="member-head-avg" data-testid="sc-headline-avg">{average.toFixed(1)}</span>
-      <span>· {t('superStage.member.panel.ratedN').replace('{n}', String(count))}</span>
-    </span>
+    <>
+      <button type="button" ref={btn} className="member-chip member-head-rating sc-head-btn" data-testid="sc-headline" data-trend={word ?? undefined} title={trend}
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span className="member-head-star" aria-hidden="true">★</span>
+        <span className="member-head-avg" data-testid="sc-headline-avg">{average.toFixed(1)}</span>
+        <span>· {t('superStage.member.panel.ratedN').replace('{n}', String(count))}</span>
+      </button>
+      {open && <RatingsList data={data} anchor={btn.current} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+/** Every rating the member got, newest first: stars, his note, which job, when, whose reading. */
+export function ratingRows(runs: readonly ScoreRun[]): Array<{ run: ScoreRun; rating: ScoreRating }> {
+  return runs.flatMap((run) => (run.rating ? [{ run, rating: run.rating }] : []))
+    .sort((a, b) => Date.parse(b.rating.at) - Date.parse(a.rating.at));
+}
+
+function RatingsList({ data, anchor, onClose }: { data: ScorecardData; anchor: HTMLElement | null; onClose: () => void }) {
+  const { t, locale } = useI18n();
+  const rows = ratingRows(data.runs);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const [at] = useState<CSSProperties | undefined>(() => {
+    if (!anchor) return undefined;
+    const r = anchor.getBoundingClientRect();
+    return { top: r.bottom + 8, right: Math.max(16, window.innerWidth - r.right) };
+  });
+  const title = t('scorecard.ratings.title');
+  return createPortal(
+    <>
+      <div className="sc-rate-scrim" onClick={onClose} aria-hidden="true" />
+      <div className={`sc-rate-dialog sc-rate-dialog--${at ? 'popover' : 'sheet'} sc-ratings`} style={at} role="dialog" aria-label={title} data-testid="sc-ratings" onPointerDown={stop} onClick={stop}>
+        <div className="sc-ratings-head">
+          <h3 className="sc-rate-title">{title}</h3>
+          <button type="button" className="mcb-link" onClick={onClose}>{t('superStage.member.cards.cancel')}</button>
+        </div>
+        {rows.length === 0 ? <p className="mcb-muted" data-testid="sc-ratings-empty">{t('scorecard.ratings.empty')}</p> : (
+          <ul className="sc-ratings-list">
+            {rows.map(({ run, rating: r }) => (
+              <li key={run.key} className="sc-ratings-row" data-testid="sc-ratings-row">
+                <span className="sc-ratings-top">
+                  <Stars value={r.stars} judged={!!r.judged} label={ratedLine(t, r, 'rated')} />
+                  <span className="mcb-muted">{runDay(r.at, locale, t)}</span>
+                </span>
+                {(r.note || r.quote) && <span className="sc-ratings-note">{r.note ?? r.quote}</span>}
+                <span className="mcb-muted sc-ratings-meta">
+                  {run.subject === 'general' ? t('scorecard.subject.general') : run.title}
+                  {' · '}{r.judged ? t('scorecard.ratings.judged') : t('scorecard.ratings.own')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>,
+    document.body,
   );
 }
 

@@ -285,3 +285,14 @@ button.sc-chip { cursor: pointer; }
 }
 .sc-rated-acts { display: inline-flex; gap: var(--space-3); align-items: center; }
 .sc-move-form { display: flex; flex-direction: column; gap: var(--space-2); max-width: 440px; }
+
+.sc-head-btn { font: inherit; font-size: 12px; background: transparent; cursor: pointer; }
+.sc-head-btn:hover, .sc-head-btn[aria-expanded='true'] { border-color: var(--color-accent); }
+.sc-ratings { max-height: min(70vh, 520px); overflow-y: auto; }
+.sc-ratings-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.sc-ratings-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.sc-ratings-row { display: flex; flex-direction: column; gap: 4px; padding: var(--space-3) 0; border-top: 1px solid var(--color-border); }
+.sc-ratings-row:first-child { border-top: 0; padding-top: 0; }
+.sc-ratings-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.sc-ratings-note { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.sc-ratings-meta { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
