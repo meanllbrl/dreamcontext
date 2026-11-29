@@ -183,6 +183,11 @@ try {
       const atStep = async (s: string, timeout = 15_000) => {
         await page.locator(`[data-testid="tg-guide"][data-step="${s}"]`).waitFor({ timeout });
       };
+      // The bind answer is read off the response asynchronously: wait for it before using its link.
+      const waitLink = async (before: number) => {
+        for (let i = 0; i < 100 && deepLinks.length <= before; i++) await sleep(100);
+        if (deepLinks.length <= before) throw new Error('no deep link from /api/telegram-manager/bind');
+      };
       const primaries = async () => page.locator('[data-testid="tg-guide"] .tg-btn--primary').count();
       const invoked = async () => page.evaluate(() => (window as unknown as { __invoked: { cmd: string; args: unknown }[] }).__invoked);
 
@@ -204,8 +209,10 @@ try {
       await page.getByTestId('tg-guide-next').click();
       await atStep('paste');
       await shot('3-paste');
+      const linksBefore = deepLinks.length;
       await page.locator('.masked-secret-input').fill(MANAGER);
       await atStep('start');
+      await waitLink(linksBefore);
       await page.getByText('Bot Management Mode henüz kapalı').first().waitFor({ timeout: 5_000 });
       await sleep(2_500); // a few polls with no /start yet: never a confirm before it
       ok(`${tag}: no confirm before /start`, !(await invoked()).some((c) => c.cmd === 'confirm_telegram_binding'));
@@ -223,8 +230,10 @@ try {
       await page.getByText('O eşleştirme bırakıldı').first().waitFor({ timeout: 5_000 });
       await shot('5b-not-me');
       const strangerPairing = ((await invoked()).find((c) => c.cmd === 'confirm_telegram_binding')?.args as { pairingId: string }).pairingId;
+      const linksBeforeSecond = deepLinks.length;
       await page.locator('.masked-secret-input').fill(MANAGER);
       await atStep('start');
+      await waitLink(linksBeforeSecond);
       const second = deepLinks[deepLinks.length - 1];
       ok(`${tag}: a new link after "Bu ben değilim"`, second !== first);
       const gone = await fetch(`${api}/api/telegram-pairing/${strangerPairing}`, { headers: rustHeaders });
