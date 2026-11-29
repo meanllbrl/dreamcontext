@@ -354,7 +354,7 @@ describe('the guide reads what the server knows (telegram-rehber C1-C5)', () => 
     await vi.waitFor(() => expect(hub.strangers.total).toBeGreaterThan(0), { timeout: 5000 });
     expect((await call('GET', '/api/telegram')).json.rows.find((r: { target: string }) => r.target === 'ua-manager')).toMatchObject({ awaitingStart: true });
     tg.push(NEW, textUpdate(OWNER, '/start dc'));
-    await vi.waitFor(() => expect(tg.delivered.some((t) => /^Ben UA Manager · Kampanya yöneticisi \(.+ projesi\)\. Buradan yazabilirsin\.$/.test(t))).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(tg.delivered.some((t) => /^Ben UA Manager · Kampanya yöneticisi \(acme projesi\)\. Buradan yazabilirsin\.$/.test(t))).toBe(true), { timeout: 5000 });
     expect((await call('GET', '/api/telegram')).json.rows.find((r: { target: string }) => r.target === 'ua-manager')).not.toHaveProperty('awaitingStart');
     // A later /start is the usual answer, not the intro again.
     const intros = tg.delivered.filter((t) => t.startsWith('Ben UA Manager')).length;

@@ -291,8 +291,11 @@ export class TelegramManager {
     try { this.hub.deps.ensureDispatcher?.(); } catch { /* named in the sheet */ }
     // A new bot cannot write first until its owner pressed Start (C4): marked BEFORE the send, so
     // a status read during it never says "done" too early; cleared when the intro lands.
-    this.hub.awaitingStart.set(ab.key, { name, projectName });
-    await this.hub.send(ab, escapeHtml(`Ben ${name} (${projectName} projesi). Buradan yazabilirsin.`)).then(
+    // The project's registered name (what the app and the guide's drawing show, e.g. "Tilki"); the
+    // record's folder name ("tilki_dreamcontext") only when the scope has no registered project.
+    const project = ab.projectName || projectName;
+    this.hub.awaitingStart.set(ab.key, { name, projectName: project });
+    await this.hub.send(ab, escapeHtml(`Ben ${name} (${project} projesi). Buradan yazabilirsin.`)).then(
       () => { if (this.hub.active.get(ab.key) === ab) this.hub.awaitingStart.delete(ab.key); },
       () => { /* the owner's /start sends it (hub.onUpdate) */ },
     );
