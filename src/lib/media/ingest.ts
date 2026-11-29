@@ -8,7 +8,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { captionRecord, type CaptionDeps } from './caption.js';
 import { parseTranscriptPictures } from './scan.js';
-import { genericSubject, markCurrent, readRecord, recordPicture, resolveRecord, type MediaRecord } from './store.js';
+import { genericSubject, listRecords, markCurrent, ownsSubject, readRecord, recordPicture, resolveRecord, type MediaRecord } from './store.js';
 import { readTail } from './scan.js';
 
 /** A transcript bigger than this is read from its last bytes only. */
@@ -97,6 +97,13 @@ export async function ingestSessions(
     }
     if (genericSubject(subject)) {
       report.candidates.push({ text: approval.text, pictures: approval.pictures, why: `"${subject}" is too generic to apply unattended` });
+      continue;
+    }
+    // One current picture per subject: when another record already is the subject's final (an earlier
+    // session, or the agent's media current), replacing it is the agent's call: reported, never applied.
+    const standing = listRecords(contextRoot).find((r) => r.id !== rec.id && r.status === 'current' && ownsSubject(r, subject));
+    if (standing) {
+      report.candidates.push({ text: approval.text, pictures: approval.pictures, why: `"${subject}" already has a current picture (${standing.id}): run media current to replace it` });
       continue;
     }
     // Drafts: the session's earlier pictures of exactly this subject (never one merely sharing a generic one).

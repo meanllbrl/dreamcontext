@@ -56,7 +56,7 @@ describe('class 2: negation and questions are not approvals; a set final is not 
     for (const t of ['tamam güncel bu', 'final bu', 'bu olsun', 'approved', 'go with this one']) expect(approvalPhrase(t), t).toBe(true);
   });
 
-  it('the scan leaves an existing current picture alone (only its own session\'s drafts are stamped)', async () => {
+  it('the scan reports, never applies, an approval that would leave a subject with two current pictures', async () => {
     w = mediaWorld();
     const old = w.pic('old-final.png');
     recordPicture(w.root, { path: old, subjects: ['kitup-paywall'], caption: 'Kitup paywall.', captionBy: 'agent' });
@@ -69,10 +69,10 @@ describe('class 2: negation and questions are not approvals; a set final is not 
       JSON.stringify({ type: 'user', timestamp: '2026-11-29T10:01:00Z', message: { role: 'user', content: 'final bu' } }),
     ].join('\n'));
     const r = await ingestSessions(w.root, [{ sessionId: 's', transcriptPath: tr }], { captionAllowed: false });
-    expect(r.applied).toHaveLength(1);
-    const by = new Map(listRecords(w.root).map((x) => [x.picture, x]));
-    expect(by.get(old)!.status).toBe('current');
-    expect(by.get(next)!.status).toBe('current');
+    expect(r.applied).toEqual([]);
+    expect(r.candidates[0]!.why).toMatch(/already has a current picture/);
+    const currents = listRecords(w.root).filter((x) => x.status === 'current');
+    expect(currents.map((x) => x.picture)).toEqual([old]);
   });
 });
 
