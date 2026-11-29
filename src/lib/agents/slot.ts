@@ -2,6 +2,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import matter from 'gray-matter';
 import { RESERVED_SLUGS, type AutomationSlot } from '../automations/types.js';
+import { readFileCachedSync } from '../live-data/file-cache.js';
 
 /**
  * The automation SLOT — what sits at `automations/<slug>.md` — and the one way
@@ -62,6 +63,17 @@ export function parseManifestFrontmatter(raw: string): ManifestFrontmatter {
 }
 
 /**
+ * A manifest file's frontmatter, parsed again only when the file changed (plan canli-veri-katmani
+ * C8: the agents, automations and threads polls parsed every manifest's YAML on every call). A
+ * symbolic link is refused (`FileCacheRefused`); the caller's own checks run first. Each call gets
+ * its own copy of `data`: the kept parse is shared and never handed out.
+ */
+export function readManifestCached(path: string): ManifestFrontmatter {
+  const kept = readFileCachedSync(path, 'manifest-frontmatter', parseManifestFrontmatter);
+  return { data: structuredClone(kept.data), content: kept.content };
+}
+
+/**
  * Read a manifest WITHOUT following a symlink: `null` for a symlink, a
  * non-file, an unreadable file or unparseable YAML. Never throws.
  */
@@ -69,7 +81,7 @@ export function readManifestFrontmatter(path: string): ManifestFrontmatter | nul
   try {
     const st = lstatSync(path);
     if (st.isSymbolicLink() || !st.isFile()) return null;
-    return parseManifestFrontmatter(readFileSync(path, 'utf-8'));
+    return readManifestCached(path);
   } catch {
     // Missing, unreadable or unparseable: the caller treats all three as "no
     // usable manifest here", and the slot classifier tells them apart itself.

@@ -64,7 +64,7 @@ import { approvalFields, approveAutomation, checkApproval, listRegisteredProject
 import { readWhiteboard, listWhiteboards, resolveWhiteboardPath } from '../whiteboards/store.js';
 import { liveElements } from '../whiteboards/ops.js';
 import { widgetPayloadOf } from '../whiteboards/widgets.js';
-import { classifyAutomationSlot, isSafeAutomationSlug, parseManifestFrontmatter } from './slot.js';
+import { classifyAutomationSlot, isSafeAutomationSlug, parseManifestFrontmatter, readManifestCached } from './slot.js';
 import { assertOwned, currentLogin, parseOwner } from './owner.js';
 import { adoptPattern, agentSyncSwitchOn, effectivePattern, recordCreatedLocally } from './agent-sync.js';
 import { composeRun, legacyPair } from './compose.js';
@@ -142,7 +142,7 @@ function parseReview(v: unknown): ReviewMode {
  */
 export function readAgentFile(filePath: string, scope: AgentScope = 'project'): AgentManifest {
   assertRegularFile(filePath);
-  const { data, content } = parseManifestFrontmatter(readFileSync(filePath, 'utf-8'));
+  const { data, content } = readManifestCached(filePath);
   const slug = basename(filePath, '.md');
   const call = asRecord(data.call);
   const callSettings: AgentCallSettings = {

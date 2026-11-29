@@ -16,6 +16,7 @@ import {
   classifyAutomationSlot,
   isSafeAutomationSlug,
   parseManifestFrontmatter,
+  readManifestCached,
   slotFromFrontmatter,
 } from '../agents/slot.js';
 import { assertOwned, currentLogin, parseOwner } from '../agents/owner.js';
@@ -36,6 +37,7 @@ import {
 } from '../agents/store.js';
 import { approveAutomation, approvePair, checkApproval, ConditionNeedsWitness, type ApprovalConsent, type ConditionWitness } from './registry.js';
 import { CONDITION_ERROR_PREFIX, CONDITION_HEADING, conditionInvalidReason, normalizeCondition } from './condition.js';
+import { readFileCachedSync } from '../live-data/file-cache.js';
 import {
   AutomationError,
   AUTOMATIONS_GITIGNORE_ENTRIES,
@@ -708,7 +710,8 @@ export type ManifestParts =
 
 export function readManifestParts(filePath: string): ManifestParts {
   assertRegularFile(filePath);
-  const { data, content } = parseManifestFrontmatter(readFileSync(filePath, 'utf-8'));
+  // Parsed again only when the file changed; `data` is this call's own copy (C8).
+  const { data, content } = readManifestCached(filePath);
   const key = agentKeyOf(data);
   if (key.kind === 'invalid') {
     throw new AutomationError(`${basename(filePath)} names an agent that is not a valid agent slug.`);
@@ -1231,6 +1234,24 @@ export function readAutomationCache(contextRoot: string, slug: string): Automati
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     return parsed as AutomationCache;
   } catch {
+    return null;
+  }
+}
+
+/**
+ * {@link readAutomationCache} for a reader that never changes what it gets (the feed, C8): parsed
+ * again only when the file changed, and SHARED between callers (frozen under the suite).
+ */
+export function readAutomationCacheShared(contextRoot: string, slug: string): Readonly<AutomationCache> | null {
+  const path = automationCachePath(contextRoot, slug);
+  try {
+    return readFileCachedSync(path, 'automation-cache', (text): AutomationCache | null => {
+      let parsed: unknown;
+      try { parsed = JSON.parse(text); } catch { return null; }
+      return parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) ? null : parsed as AutomationCache;
+    });
+  } catch {
+    // Missing, a link, unreadable: no cache, as the plain read says.
     return null;
   }
 }

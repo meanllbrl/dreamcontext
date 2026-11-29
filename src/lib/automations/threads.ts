@@ -34,6 +34,7 @@ import {
   type ThreadVia,
 } from './types.js';
 import { realPath } from '../real-path.js';
+import { readFileCachedSync } from '../live-data/file-cache.js';
 
 /**
  * Automations — the thread store. An agent's channel, as append-only markdown
@@ -272,6 +273,9 @@ export function parseDayFile(raw: string): ThreadEntry[] {
 }
 
 export interface ReadThreadOptions {
+  /** The caller never changes the entries (the feed): each day file is parsed again only when it
+   *  changed, and its entries are shared between callers (plan canli-veri-katmani C8). */
+  shared?: boolean;
   /** Keep only the newest N, AFTER sorting. */
   limit?: number;
   /** Keep only entries strictly newer than this id. */
@@ -329,9 +333,13 @@ export function readThread(contextRoot: string, slug: string, opts: ReadThreadOp
 
   const byId = new Map<string, ThreadEntry>();
   for (const name of files) {
-    let raw: string;
-    try { raw = readFileSync(join(dir, name), 'utf-8'); } catch { continue; }
-    for (const entry of parseDayFile(raw)) {
+    let parsed: readonly ThreadEntry[];
+    try {
+      parsed = opts.shared
+        ? readFileCachedSync(join(dir, name), 'thread-day', parseDayFile)
+        : parseDayFile(readFileSync(join(dir, name), 'utf-8'));
+    } catch { continue; }
+    for (const entry of parsed) {
       // First writer wins on a duplicate id: a merged duplicate is byte
       // identical, so which copy survives cannot matter.
       if (!byId.has(entry.id)) byId.set(entry.id, entry);

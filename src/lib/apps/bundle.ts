@@ -28,6 +28,7 @@ import { extname, join } from 'node:path';
 import { writeDefaultIcon } from './icon.js';
 import { decodePng, maskToTile } from './png.js';
 import { keyPath, realPath } from '../real-path.js';
+import { hashFileCached } from '../live-data/file-cache.js';
 
 export const APP_SLUG_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const BUNDLE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/;
@@ -108,8 +109,10 @@ const realExec = (cmd: string, args: string[]): void => {
   execFileSync(cmd, args, { stdio: 'ignore', timeout: 60_000 });
 };
 
+/** A file's sha256, hashed again only when it changed (plan canli-veri-katmani C11: the apps poll
+ *  hashed every app's runner and icon on every call). */
 function sha256File(path: string): string {
-  return createHash('sha256').update(readFileSync(path)).digest('hex');
+  return hashFileCached(path);
 }
 
 export function renderInfoPlist(p: { bundleId: string; name: string; version: string }): string {
