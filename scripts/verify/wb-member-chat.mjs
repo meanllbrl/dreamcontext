@@ -166,15 +166,19 @@ async function main() {
       await page.setViewportSize({ width: 1440, height: 900 });
       return !!b && b.x >= 0 && b.x + b.width <= 390;
     })());
-    ok('the Super pill steps aside while the menu is open at 390', await (async () => {
+    {
       await page.setViewportSize({ width: 390, height: 844 });
       await openMenu(page);
-      const hidden = !(await page.locator('[data-testid="super-dock-pill"]').isVisible().catch(() => false));
-      await closeMenu(page);
-      const back = await until(page, async () => page.locator('[data-testid="super-dock-pill"]').isVisible().catch(() => false), 5000);
+      const pill = page.locator('[data-testid="super-dock-pill"]');
+      const hidden = !(await pill.isVisible().catch(() => false));
+      // Close it the way he does on a phone: tap the trigger again.
+      await page.locator(`${FIELD} [data-testid="board-mode-trigger"]`).first().click();
+      const closed = await until(page, async () => (await page.locator('[data-testid="board-mode-members"]').count()) === 0, 5000);
+      const back = await until(page, async () => pill.isVisible().catch(() => false), 5000);
+      const flag = await page.evaluate(() => document.documentElement.dataset.boardMenu ?? null);
       await page.setViewportSize({ width: 1440, height: 900 });
-      return hidden && back;
-    })());
+      ok('the Super pill steps aside while the menu is open at 390, and comes back', hidden && closed && back, JSON.stringify({ hidden, closed, back, flag, pills: await pill.count() }));
+    }
 
     // 2. Pick Nova: its name on the trigger, the pick survives a reload.
     await openMenu(page);
