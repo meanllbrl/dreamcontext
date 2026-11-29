@@ -148,6 +148,25 @@ describe('the manager and one-tap bots (X, Z, AA)', () => {
     expect((await call('DELETE', '/api/telegram/ua-manager', PAGE)).status).toBe(200);
     expect(tg.sent('replaceManagedBotToken')).toHaveLength(1);
     expect(readBinding(scopeOfContextRoot(root), 'ua-manager', home).ok).toBe(false);
+    // The page READS re-adopt and forward with a same-origin GET, which carries no Origin header
+    // (a browser sends none): 200, not owner_page_only. Off the loopback it is still refused.
+    const SAME_ORIGIN_GET = { 'sec-fetch-site': 'same-origin' };
+    expect((await call('GET', '/api/telegram/ua-manager/readopt', SAME_ORIGIN_GET)).json).toEqual({ available: true, botUsername: 'ua_manager_x1y2_bot' });
+    expect((await call('GET', '/api/telegram/ua-manager/forward', SAME_ORIGIN_GET)).status).toBe(200);
+    expect((await call('GET', '/api/telegram/nobody/readopt', SAME_ORIGIN_GET)).status).toBe(404);
+    expect((await call('POST', '/api/telegram/ua-manager/readopt/request', SAME_ORIGIN_GET)).status).toBe(403);
+    // A DNS-rebinding page names its own host; another site says cross-site: both refused.
+    expect((await call('GET', '/api/telegram/ua-manager/readopt', { ...SAME_ORIGIN_GET, host: 'evil.test:4111' })).status).toBe(403);
+    expect((await call('GET', '/api/telegram', { ...SAME_ORIGIN_GET, host: 'evil.test:4111' })).status).toBe(403);
+    expect((await call('GET', '/api/telegram/ua-manager/forward', { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    const route = router.match('GET', '/api/telegram/ua-manager/readopt')!;
+    const remote = req('GET', '/api/telegram/ua-manager/readopt', SAME_ORIGIN_GET);
+    (remote as unknown as { socket: { remoteAddress: string } }).socket = { remoteAddress: '10.0.0.7' };
+    let refused: () => void = () => {};
+    const out = { status: 0, p: new Promise<void>((r) => { refused = r; }), setHeader() {}, writeHead(s: number) { this.status = s; return this; }, end() { refused(); }, write() { return true; } };
+    await route.handler(remote, out as unknown as ServerResponse, route.params, root);
+    await out.p;
+    expect(out.status).toBe(403);
     // Re-adopt: the page mints, but only the keyed start with the preview's hash rebinds.
     const { readoptId } = (await call('POST', '/api/telegram/ua-manager/readopt/request', PAGE)).json;
     const prev = (await call('GET', `/api/telegram-readopt/${readoptId}/preview`)).json;

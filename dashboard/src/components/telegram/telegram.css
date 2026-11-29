@@ -122,7 +122,9 @@
 .tg-btn:active:not(:disabled) { transform: scale(0.98); }
 .tg-btn:disabled { opacity: 0.5; cursor: default; }
 .tg-btn--primary { background: var(--color-accent-strong); border-color: var(--color-accent-strong); color: var(--color-accent-text); font-weight: var(--font-weight-semibold); }
-.tg-btn--primary:hover:not(:disabled) { filter: brightness(0.92); }
+/* Same specificity as `.tg-btn:hover:not(:disabled)` and later: the primary keeps its fill on hover
+   (it went grey under white text before). */
+.tg-btn--primary:hover:not(:disabled) { background: var(--color-accent-strong); filter: brightness(0.92); }
 .tg-btn--wide { width: 100%; }
 .tg-btn--start { align-self: flex-start; }
 .tg-btn--danger { border-color: transparent; background: transparent; color: var(--color-error-ink); font-weight: var(--font-weight-semibold); }
