@@ -189,7 +189,7 @@ const forwardSet: Handler = pageOnly(async (req, res, params, contextRoot) => {
 });
 const creationRequest: Handler = pageOnly(async (_req, res, params, contextRoot) => {
   const m = mgrOr(res);
-  if (m) sendJson(res, 200, m.creationRequest(contextRoot, params.target, scopeOfTarget(contextRoot, params.target)!));
+  if (m) sendJson(res, 200, await m.creationRequest(contextRoot, params.target, scopeOfTarget(contextRoot, params.target)!));
 });
 const readoptRequest: Handler = pageOnly(async (_req, res, params, contextRoot) => {
   const m = mgrOr(res);

@@ -88,6 +88,13 @@ export class TelegramManager {
   /** The Mac line for a voided-link creation (AA3), read by the status route. */
   notice: string | null = null;
 
+  /**
+   * BotFather's Bot Management Mode for the manager, as getMe last said (C2): true = OFF, false =
+   * on, null = unknown (field absent, read failed or timed out: never blocks, D9). Seeded by the
+   * pairing's getMe, by start and by every creation request; re-read in the background while OFF.
+   */
+  private mode: { off: boolean | null; at: number; reading: boolean } = { off: null, at: 0, reading: false };
+
   constructor(private readonly hub: TelegramHub) {}
 
   // ── Lifecycle ──
@@ -96,6 +103,40 @@ export class TelegramManager {
     const m = readManagerBinding(this.hub.home);
     if (!m.ok) { if (m.reason === 'tamper') this.alarm = 'tamper'; return; }
     this.serve(m.binding);
+    void this.readMode();
+  }
+
+  // ── Bot Management Mode (C2, C3) ──
+
+  private setMode(can: unknown): boolean | null {
+    this.mode.off = can === false ? true : can === true ? false : null;
+    this.mode.at = this.hub.now();
+    return this.mode.off;
+  }
+
+  /** One getMe on the manager (5 s): sets and returns the mode. A failure is unknown, and its text
+   *  (which can carry the token in a URL) is never logged or returned. */
+  private async readMode(): Promise<boolean | null> {
+    const t = this.transport;
+    if (!t) return null;
+    try {
+      const me = await t.call<{ can_manage_bots?: unknown }>('getMe', {}, { timeoutMs: 5_000 });
+      if (this.transport !== t) return this.mode.off;
+      return this.setMode(me?.can_manage_bots);
+    } catch {
+      if (this.transport === t) this.setMode(undefined);
+      return null;
+    }
+  }
+
+  /** The value a status read carries. While OFF and older than 2 s it starts ONE background
+   *  re-read (never two in flight) and answers with what it has, without waiting. */
+  private modeOffNow(): boolean {
+    if (this.mode.off === true && !this.mode.reading && this.hub.now() - this.mode.at >= 2_000) {
+      this.mode.reading = true;
+      void this.readMode().finally(() => { this.mode.reading = false; });
+    }
+    return this.mode.off === true;
   }
 
   private halted = false;
@@ -162,18 +203,25 @@ export class TelegramManager {
 
   row(): TelegramStatusRow | null {
     const m = readManagerBinding(this.hub.home);
-    if (m.ok) return { scope: 'global', target: MANAGER_PAIRING_TARGET, state: this.alarm ? 'disabled' : 'active', botUsername: m.binding.botUsername, ...(this.alarm ? { disabledReason: this.alarm } : {}) };
+    if (m.ok) {
+      return {
+        scope: 'global', target: MANAGER_PAIRING_TARGET, state: this.alarm ? 'disabled' : 'active', botUsername: m.binding.botUsername,
+        ...(this.alarm ? { disabledReason: this.alarm } : {}), ...(!this.alarm && this.modeOffNow() ? { managementOff: true as const } : {}),
+      };
+    }
     if (m.reason === 'tamper') return { scope: 'global', target: MANAGER_PAIRING_TARGET, state: 'disabled', botUsername: '', disabledReason: 'tamper' };
     return null;
   }
 
   // ── Manager pairing confirmed: first set-up, or the same bot's new token (re-key, AA3) ──
 
-  async onPairingConfirmed(fresh: BotBinding): Promise<void> {
+  async onPairingConfirmed(fresh: BotBinding, canManageBots: boolean | null = null): Promise<void> {
     this.alarm = null;
     const old = this.transport;
     const sameBot = !!old && old.botId === fresh.botId;
     this.serve(fresh);
+    // The mode the pairing's getMe read at paste (C2 seed); unknown stays unknown until a read says.
+    this.setMode(canManageBots);
     if (!sameBot) { this.pending = null; return; }
     // "Tüm botların anahtarını yenile": every managed binding of this manager gets a fresh token.
     for (const row of listBindings(this.hub.home)) {
@@ -234,9 +282,13 @@ export class TelegramManager {
     appendManagedHistory({ target, projectKey: pk, botId, botUsername: b.botUsername, creatorId: manager.userId, managerBotId: manager.botId, adoptedAt: b.boundAt }, this.hub.home);
     const ab = this.hub.activate(scope, target, b);
     try { this.hub.deps.ensureDispatcher?.(); } catch { /* named in the sheet */ }
-    await this.hub.send(ab, escapeHtml(`Ben ${name} (${projectName} projesi). Buradan yazabilirsin.`)).catch(() => {
-      this.notice = "Botu aç ve Başlat'a bas.";
-    });
+    // A new bot cannot write first until its owner pressed Start (C4): marked BEFORE the send, so
+    // a status read during it never says "done" too early; cleared when the intro lands.
+    this.hub.awaitingStart.set(ab.key, { name, projectName });
+    await this.hub.send(ab, escapeHtml(`Ben ${name} (${projectName} projesi). Buradan yazabilirsin.`)).then(
+      () => { if (this.hub.active.get(ab.key) === ab) this.hub.awaitingStart.delete(ab.key); },
+      () => { /* the owner's /start sends it (hub.onUpdate) */ },
+    );
     // Its profile (a Super's command menu; the member's name, short line, photo), in the background: the bind (and the
     // desktop's 5 s confirm) never waits on them, and a refusal is logged, never fails the bind.
     void this.hub.syncProfile(ab);
@@ -258,6 +310,7 @@ export class TelegramManager {
     this.poller?.stop();
     await this.done;
     this.transport = null;
+    this.mode = { off: null, at: 0, reading: false };
     this.pending = null;
     this.alarm = null;
     removeManager(this.hub.home);
@@ -347,9 +400,12 @@ export class TelegramManager {
 
   // Creation (X3, Z1, Z5)
 
-  creationRequest(contextRoot: string, target: string, scope: string): { creationId: string } {
+  async creationRequest(contextRoot: string, target: string, scope: string): Promise<{ creationId: string }> {
     if (!readManagerBinding(this.hub.home).ok) throw new HubError(409, 'no_manager', 'Set up Telegram in Settings first.');
     if (this.alarm) throw new HubError(409, 'manager_alarm', 'The manager key is in use elsewhere.');
+    // A fresh read (C3): with the mode off Telegram's create window would open and nothing would
+    // ever arrive. Unknown proceeds (D9).
+    if (await this.readMode() === true) throw new HubError(409, 'management_off', 'Bot Management Mode is off in BotFather.');
     const name = displayNameFor({ scope, target, contextRoot, projectName: basename(dirname(contextRoot)) }, this.hub.home);
     const r = this.mint({
       kind: 'creation', contextRoot, projectKey: projectKey(dirname(contextRoot)), projectName: basename(dirname(contextRoot)),
@@ -421,7 +477,7 @@ export function wireManager(hub: TelegramHub): TelegramManager {
   hub.removeManager = (keyed) => mgr.removeManager(keyed);
   hub.replaceManagedToken = (botId) => mgr.replaceManagedToken(botId);
   const prevStatus = hub.managerStatus.bind(hub);
-  hub.managerStatus = () => ({ ...prevStatus(), ...(mgr.alarm ? { alarm: mgr.alarm } : {}) });
+  hub.managerStatus = () => ({ ...prevStatus(), ...(mgr.alarm ? { alarm: mgr.alarm } : {}), ...(mgr.notice ? { notice: mgr.notice } : {}) });
   hub.manager = mgr;
   return mgr;
 }

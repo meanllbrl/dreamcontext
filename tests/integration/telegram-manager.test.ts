@@ -27,6 +27,8 @@ const OWNER = 777;
 const PAGE = { origin: 'http://127.0.0.1:4111', 'sec-fetch-site': 'same-origin' };
 const KEYED = { ...PAGE, 'x-dreamcontext-owner-key': KEY };
 let home: string; let project: string; let root: string; let tg: FakeTelegram; let hub: TelegramHub;
+/** Added to the hub's clock: the mode re-read's 2 s spacing without real waits. */
+let skew = 0;
 const router = buildRouter();
 const drained = () => new Promise((r) => setTimeout(r, 40));
 
@@ -64,7 +66,8 @@ beforeEach(async () => {
   writeFileSync(join(root, 'agents', 'ua-manager.md'), '---\ntitle: UA Manager · Kampanya yöneticisi\n---\n## Prompt\n\nYou run UA.\n');
   tg = new FakeTelegram(); tg.addBot(MANAGER, 'acme_mgr_bot'); tg.addBot(MEMBER, 'ua_bot');
   tg.addBot('555:NEWTOKENNEWTOKENNEWTOKENNEWTOKEN12', 'ua_manager_x1y2_bot');
-  hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0, home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }] });
+  skew = 0;
+  hub = new TelegramHub({ now: () => Date.now() + skew, textGraceMs: 0, sadeTickMs: 0, home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }] });
   wireManager(hub);
   await hub.start();
   setTelegramHub(hub);
@@ -219,5 +222,132 @@ describe('the manager and one-tap bots (X, Z, AA)', () => {
     tg.failing.set('getUpdates', 409);
     await vi.waitFor(() => expect(hub.manager!.alarm).toBe('conflict'), { timeout: 5000 });
     expect((await call('GET', '/api/telegram-manager/status')).json.alarm).toBe('conflict');
+  });
+});
+
+describe('the guide reads what the server knows (telegram-rehber C1-C5)', () => {
+  const NEW = '555:NEWTOKENNEWTOKENNEWTOKENNEWTOKEN12';
+  const getMes = () => tg.sent('getMe').filter((c) => c.token === MANAGER).length;
+  const mgrRow = async () => (await call('GET', '/api/telegram')).json.manager;
+  const mgrStatusRow = async () => (await call('GET', '/api/telegram-manager/status')).json.manager;
+
+  it('C1: a manager pairing says what getMe said about the mode; a member pairing says nothing', async () => {
+    tg.canManage.set(MANAGER, false);
+    expect((await call('POST', '/api/telegram-manager/bind', PAGE, { token: MANAGER })).json.canManageBots).toBe(false);
+    tg.canManage.set(MANAGER, true);
+    expect((await call('POST', '/api/telegram-manager/bind', PAGE, { token: MANAGER })).json.canManageBots).toBe(true);
+    tg.canManage.delete(MANAGER);
+    const absent = (await call('POST', '/api/telegram-manager/bind', PAGE, { token: MANAGER })).json;
+    expect(absent).toHaveProperty('canManageBots', null);
+    tg.canManage.set(MEMBER, true);
+    expect((await call('POST', '/api/telegram/ua-manager/bind', PAGE, { token: MEMBER })).json).not.toHaveProperty('canManageBots');
+  });
+
+  it('C2: mode off rides the manager row on both status routes and clears by itself once on; one read at a time, every 2 s at most', async () => {
+    tg.canManage.set(MANAGER, false);
+    await pair(MANAGER, '/api/telegram-manager/bind', 900001);
+    expect(await mgrRow()).toMatchObject({ state: 'active', managementOff: true });
+    expect(await mgrStatusRow()).toMatchObject({ state: 'active', managementOff: true });
+    // Reads inside the 2 s window start no getMe.
+    await drained();
+    const before = getMes();
+    for (let i = 0; i < 4; i++) await mgrRow();
+    expect(getMes()).toBe(before);
+    // Past it: many reads while one getMe is in flight start exactly one.
+    tg.slowMethods.set('getMe', 200);
+    skew += 3_000;
+    for (let i = 0; i < 5; i++) await mgrRow();
+    expect(getMes()).toBe(before + 1);
+    tg.slowMethods.delete('getMe');
+    await new Promise((r) => setTimeout(r, 260));
+    // He turns the mode on in BotFather: a later read (no restart, no creation) clears it.
+    tg.canManage.set(MANAGER, true);
+    skew += 3_000;
+    await mgrRow();
+    await vi.waitFor(async () => expect(await mgrStatusRow()).not.toHaveProperty('managementOff'), { timeout: 3000 });
+    expect(await mgrRow()).toMatchObject({ state: 'active' });
+    expect(await mgrRow()).not.toHaveProperty('managementOff');
+  });
+
+  it('C2: a failing getMe whose text holds the token is unknown, and no response or log carries the token', async () => {
+    const logs: string[] = [];
+    for (const k of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, k).mockImplementation((...a: unknown[]) => { logs.push(a.map(String).join(' ')); });
+    tg.canManage.set(MANAGER, false);
+    await pair(MANAGER, '/api/telegram-manager/bind', 900001);
+    tg.failing.set('getMe', 500);
+    tg.failText.set('getMe', `boom https://api.telegram.org/bot${MANAGER}/getMe`);
+    skew += 3_000;
+    const raw: string[] = [];
+    raw.push(JSON.stringify(await mgrRow()));
+    await vi.waitFor(async () => { const r = await mgrStatusRow(); raw.push(JSON.stringify(r)); expect(r).not.toHaveProperty('managementOff'); }, { timeout: 3000 });
+    const create = await call('POST', '/api/telegram/ua-manager/creation/request', PAGE);
+    raw.push(JSON.stringify(create.json));
+    // Unknown never blocks (D9): the creation proceeds.
+    expect(create.status).toBe(200);
+    for (const s of [...raw, ...logs]) expect(s).not.toContain(MANAGER.split(':')[1]);
+    vi.restoreAllMocks();
+  });
+
+  it('C3: with the mode off a creation is 409 management_off; on, it proceeds; a getMe timeout proceeds', async () => {
+    tg.canManage.set(MANAGER, true);
+    await pair(MANAGER, '/api/telegram-manager/bind', 900001);
+    // Turned off after setup: the fresh read at the request catches it and the row says so.
+    tg.canManage.set(MANAGER, false);
+    const off = await call('POST', '/api/telegram/ua-manager/creation/request', PAGE);
+    expect(off.status).toBe(409);
+    expect(off.json.error).toBe('management_off');
+    expect(await mgrRow()).toMatchObject({ managementOff: true });
+    tg.canManage.set(MANAGER, true);
+    expect((await call('POST', '/api/telegram/ua-manager/creation/request', PAGE)).status).toBe(200);
+    tg.canManage.set(MANAGER, false);
+    tg.slowMethods.set('getMe', 7_000);
+    const t0 = Date.now();
+    expect((await call('POST', '/api/telegram/ua-manager/creation/request', PAGE)).status).toBe(200);
+    expect(Date.now() - t0).toBeLessThan(6_500);
+    tg.slowMethods.delete('getMe');
+  }, 20_000);
+
+  it('C4: a new bot that could not write first is awaiting Start; a stranger changes nothing; the owner\'s /start brings the intro', async () => {
+    tg.canManage.set(MANAGER, true);
+    await pair(MANAGER, '/api/telegram-manager/bind', 900001);
+    const id = (await call('POST', '/api/telegram/ua-manager/creation/request', PAGE)).json.creationId;
+    await call('POST', `/api/telegram-creation/${id}/start`, KEYED);
+    tg.failNextSend.add(NEW);
+    tg.push(MANAGER, { managed_bot: { bot: { id: 555, is_bot: true, username: 'ua_manager_x1y2_bot' }, user: { id: OWNER } } });
+    await vi.waitFor(async () => expect((await call('GET', '/api/telegram')).json.rows.find((r: { target: string }) => r.target === 'ua-manager')).toMatchObject({ state: 'active', awaitingStart: true }), { timeout: 5000 });
+    expect(tg.delivered.some((t) => t.startsWith('Ben UA Manager'))).toBe(false);
+    tg.push(NEW, textUpdate(4242, '/start'));
+    await vi.waitFor(() => expect(hub.strangers.total).toBeGreaterThan(0), { timeout: 5000 });
+    expect((await call('GET', '/api/telegram')).json.rows.find((r: { target: string }) => r.target === 'ua-manager')).toMatchObject({ awaitingStart: true });
+    tg.push(NEW, textUpdate(OWNER, '/start dc'));
+    await vi.waitFor(() => expect(tg.delivered.some((t) => /^Ben UA Manager · Kampanya yöneticisi \(.+ projesi\)\. Buradan yazabilirsin\.$/.test(t))).toBe(true), { timeout: 5000 });
+    expect((await call('GET', '/api/telegram')).json.rows.find((r: { target: string }) => r.target === 'ua-manager')).not.toHaveProperty('awaitingStart');
+    // A later /start is the usual answer, not the intro again.
+    const intros = tg.delivered.filter((t) => t.startsWith('Ben UA Manager')).length;
+    tg.push(NEW, textUpdate(OWNER, '/start'));
+    await vi.waitFor(() => expect(tg.delivered.some((t) => t.startsWith('Buradayım'))).toBe(true), { timeout: 5000 });
+    expect(tg.delivered.filter((t) => t.startsWith('Ben UA Manager')).length).toBe(intros);
+  });
+
+  it('C4: a bot whose intro landed is never awaiting Start', async () => {
+    tg.canManage.set(MANAGER, true);
+    await pair(MANAGER, '/api/telegram-manager/bind', 900001);
+    const id = (await call('POST', '/api/telegram/ua-manager/creation/request', PAGE)).json.creationId;
+    await call('POST', `/api/telegram-creation/${id}/start`, KEYED);
+    tg.push(MANAGER, { managed_bot: { bot: { id: 555, is_bot: true, username: 'ua_manager_x1y2_bot' }, user: { id: OWNER } } });
+    await vi.waitFor(() => expect(tg.delivered.some((t) => t.startsWith('Ben UA Manager'))).toBe(true), { timeout: 5000 });
+    expect((await call('GET', '/api/telegram')).json.rows.find((r: { target: string }) => r.target === 'ua-manager')).not.toHaveProperty('awaitingStart');
+  });
+
+  it('C5: the voided-link notice reaches the manager status route', async () => {
+    tg.canManage.set(MANAGER, true);
+    await pair(MANAGER, '/api/telegram-manager/bind', 900001);
+    expect((await call('GET', '/api/telegram-manager/status')).json).not.toHaveProperty('notice');
+    const a = (await call('POST', '/api/telegram/ua-manager/creation/request', PAGE)).json.creationId;
+    const link = (await call('POST', `/api/telegram-creation/${a}/start`, KEYED)).json.link as string;
+    const b = (await call('POST', '/api/telegram/ua-manager/creation/request', PAGE)).json.creationId;
+    await call('POST', `/api/telegram-creation/${b}/start`, KEYED);
+    tg.push(MANAGER, { managed_bot: { bot: { id: 555, is_bot: true, username: new URL(link).pathname.split('/')[3] }, user: { id: OWNER } } });
+    await vi.waitFor(async () => expect((await call('GET', '/api/telegram-manager/status')).json.notice).toBe('Eski bir bağlantıdan bot açıldı, bağlanmadı.'), { timeout: 5000 });
   });
 });

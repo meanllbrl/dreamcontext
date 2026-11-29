@@ -36,6 +36,10 @@ export class FakeTelegram {
   readsAll = new Set<string>();
   /** The bot's status per group chat id for getChatMember (default 'member'). */
   memberStatus = new Map<number, string>();
+  /** getMe's `can_manage_bots` per token (Bot Management Mode); a token not here omits the field. */
+  canManage = new Map<string, boolean>();
+  /** Tokens whose next sendMessage answers 400 "chat not found" (a new bot before the owner's /start). */
+  failNextSend = new Set<string>();
 
   addBot(token: string, username: string): void {
     this.bots.set(token, { id: Number(token.split(':')[0]), username });
@@ -72,7 +76,11 @@ export class FakeTelegram {
     }
     if (method !== 'getUpdates') this.calls.push({ token, method, params });
     const slowMethod = method !== 'getUpdates' ? this.slowMethods.get(method) : undefined;
-    if (slowMethod) await new Promise((r) => setTimeout(r, slowMethod));
+    // A late answer honours the caller's abort (its timeout), as a real fetch does.
+    if (slowMethod) await new Promise<void>((r, j) => {
+      const t = setTimeout(r, slowMethod);
+      init?.signal?.addEventListener('abort', () => { clearTimeout(t); j(new Error('aborted')); });
+    });
     const bot = this.bots.get(token);
     if (!bot) return res(401, { ok: false, error_code: 401, description: 'Unauthorized' });
     const fail = this.failing.get(method);
@@ -80,7 +88,10 @@ export class FakeTelegram {
     const once = this.failOnce.get(method);
     if (once) { this.failOnce.delete(method); return res(once, { ok: false, error_code: once, description: this.failOnceWhy.get(method) ?? 'failed once' }); }
     switch (method) {
-      case 'getMe': return ok({ id: bot.id, is_bot: true, username: bot.username, first_name: bot.username, can_read_all_group_messages: this.readsAll.has(token) });
+      case 'getMe': return ok({
+        id: bot.id, is_bot: true, username: bot.username, first_name: bot.username, can_read_all_group_messages: this.readsAll.has(token),
+        ...(this.canManage.has(token) ? { can_manage_bots: this.canManage.get(token) } : {}),
+      });
       case 'getChatMember': return ok({ status: this.memberStatus.get(Number(params.chat_id)) ?? 'member', user: { id: Number(params.user_id) } });
       case 'getWebhookInfo': return ok({ url: this.webhook });
       case 'getUpdates': {
@@ -91,6 +102,7 @@ export class FakeTelegram {
         return ok(q.slice(0, 100));
       }
       case 'sendMessage': {
+        if (this.failNextSend.delete(token)) return res(400, { ok: false, error_code: 400, description: 'Bad Request: chat not found' });
         const text = String(params.text ?? '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
         const call = this.calls[this.calls.length - 1];
         const late = [...this.slowSends].find(([k]) => text.includes(k))?.[1];
