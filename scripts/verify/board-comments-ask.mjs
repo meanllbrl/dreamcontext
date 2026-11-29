@@ -171,7 +171,8 @@ async function main() {
     }
 
     // 1. The button and its menu.
-    ok('the owner panel shows the ask bar', await until(page, async () => openPanel(page), 15000));
+    ok('the three pins arrive with the 2 s poll', await until(page, async () => (await page.locator('[data-testid="wb-comment-pin"]').count()) === 3, 15000));
+    ok('the owner panel shows the ask bar', await openPanel(page));
     ok('it is ready: "Send 3 to Super"', await until(page, async () => (await askState(page)) === 'ready' && /Send 3 to Super/.test(await askText(page)), 15000), await askText(page));
     ok('its menu lists the Super and Nova ready', await (async () => {
       await openMenu(page);
@@ -192,9 +193,13 @@ async function main() {
     ok('ready again when the turn is done', await until(page, async () => (await askState(page)) === 'ready', 30000), `${await askState(page)}`);
 
     // 3. Send to the Super: no window, the draft untouched, one tagged message, answering through a reload.
+    // The box's own send opened the chat window (its behaviour); the owner tucks it away first.
+    const dockOpen = async () => (await page.locator('[data-testid="super-dock"]').first().getAttribute('data-open').catch(() => null)) === 'true';
+    if (await dockOpen()) await page.getByTestId('super-dock-minimize').first().click({ timeout: 5000 }).catch(() => {});
+    ok('setup: the chat window is tucked away', await until(page, async () => !(await dockOpen()), 5000));
     await input.click();
     await input.fill('TASLAK sonra yazacağım');
-    const dockBefore = await page.locator('[data-testid="super-dock"]').isVisible().catch(() => false);
+    const dockBefore = await dockOpen();
     const modeBefore = await page.locator(`${FIELD} [data-testid="board-mode-trigger"]`).first().innerText().catch(() => '');
     await openPanel(page);
     await page.getByTestId('wb-comments-send').click();
@@ -202,7 +207,8 @@ async function main() {
     ok('ONE tagged message reached the Super', await until(page, async () => tagTurns('super-turn').length === 1, 20000), JSON.stringify(reports().slice(-4)));
     const msg = String(tagTurns('super-turn')[0]?.text ?? '');
     ok('it carries the ids and the read line, not the comment text', /\[Board comments board=ilk-kullanici-deneyimi ids=(c[0-9a-z]+,){2}c[0-9a-z]+ · read: dreamcontext whiteboard comments list ilk-kullanici-deneyimi --ids /.test(msg) && !msg.includes('Karşılama metni'), msg.slice(0, 400));
-    ok('the chat window did not open', (await page.locator('[data-testid="super-dock"]').isVisible().catch(() => false)) === dockBefore, String(dockBefore));
+    await page.waitForTimeout(1500);
+    ok('the chat window did not open', !dockBefore && !(await dockOpen()), String(dockBefore));
     ok('the box draft and mode are untouched', (await input.inputValue()) === 'TASLAK sonra yazacağım' && (await page.locator(`${FIELD} [data-testid="board-mode-trigger"]`).first().innerText().catch(() => '')) === modeBefore);
     await shots(page, '02-sending');
     await page.reload({ waitUntil: 'domcontentloaded' });
