@@ -6,10 +6,10 @@
 // member off, a session not the recorded one, and a plain chat tab holding the Super's
 // conversation (stopped first, then the Super starts).
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -54,11 +54,29 @@ async function superOn(session: string, enabled = true): Promise<void> {
   await readSuperState(root);
 }
 
+// Plan canli-veri-katmani C6: this suite's start path registers projects; with HOME stubbed to a
+// scratch folder, the developer's own ~/.dreamcontext/automations.json never names one of ours.
+const REAL_REGISTRY = join(homedir(), '.dreamcontext', 'automations.json');
+const ours = (): string[] => {
+  let text = '';
+  try { text = readFileSync(REAL_REGISTRY, 'utf-8'); } catch { return []; }
+  return text.match(/"[^"]*headless-super-[^"]*"/g) ?? [];
+};
+let oursBefore: string[] = [];
+beforeAll(() => { oursBefore = ours(); });
+afterAll(() => {
+  // Only what was there before this run (older runs leaked; the app's next write prunes them).
+  expect(ours().filter((k) => !oursBefore.includes(k))).toEqual([]);
+});
+
 beforeEach(async () => {
   project = mkdtempSync(join(tmpdir(), 'headless-super-'));
   root = join(project, '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
   logHome = mkdtempSync(join(tmpdir(), 'headless-super-log-'));
+  // A scratch HOME: the start path registers the project in ~/.dreamcontext/automations.json, and
+  // a test must never write the developer's own registry (plan canli-veri-katmani C6).
+  vi.stubEnv('HOME', logHome);
   _setOpenLogHomeForTests(logHome);
   spawned.length = 0;
   reg._resetChatRegistry();
@@ -69,6 +87,7 @@ beforeEach(async () => {
 afterEach(() => {
   for (const c of spawned) c.emit('close', 0);
   _setOpenLogHomeForTests(null);
+  vi.unstubAllEnvs();
   rmSync(project, { recursive: true, force: true });
   rmSync(logHome, { recursive: true, force: true });
 });

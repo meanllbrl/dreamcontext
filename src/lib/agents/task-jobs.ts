@@ -1,12 +1,10 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import matter from 'gray-matter';
 import { updateFrontmatterFields } from '../frontmatter.js';
 import { readLocalJson, updateLocalJson } from '../local-store.js';
 import { withTaskFileLock } from '../task-file-lock.js';
 import { isSafeTaskSlug } from '../task-backend/local.js';
-import { readVaultFileSafe } from '../vault-read.js';
+import { readTaskHead as readStampedHead, readTaskHeads as readStampedHeads, type TaskHead as StampedHead } from '../task-heads.js';
 import { readMachineIdentity } from '../machine-id.js';
 
 /**
@@ -315,26 +313,26 @@ export function taskFilePath(contextRoot: string, slug: string): string {
 }
 
 /** One task file's head (frontmatter), read through the safe reader: a symlinked or non-regular
- *  file is not a task. Null when the slug is unsafe or the file is missing or unparseable. */
+ *  file is not a task. Null when the slug is unsafe or the file is missing or unparseable. Read
+ *  through `task-heads.ts`'s stamped memo (plan canli-veri-katmani C6): a file is parsed again only
+ *  when it changed. The head's `data` is shared with the memo: never change it. */
 export function readTaskHead(contextRoot: string, slug: string): TaskHead | null {
   if (!isSafeTaskSlug(slug)) return null;
-  const raw = readVaultFileSafe(contextRoot, join('state', `${slug}.md`));
-  if (raw === null) return null;
-  try {
-    const data = (matter(raw, {}).data ?? {}) as Record<string, unknown>;
-    return { slug, id: str(data.id) ?? slug, name: typeof data.name === 'string' ? data.name : slug, data };
-  } catch {
-    return null;
-  }
+  return asJobHead(readStampedHead(contextRoot, `${slug}.md`));
+}
+
+function asJobHead(h: StampedHead | null): TaskHead | null {
+  if (!h || h.broken) return null;
+  const data = h.data as Record<string, unknown>;
+  return { slug: h.slug, id: str(data.id) ?? h.slug, name: typeof data.name === 'string' ? data.name : h.slug, data };
 }
 
 /** Every task file's head in the brain. Never throws. */
 export function listTaskHeads(contextRoot: string): TaskHead[] {
-  let names: string[] = [];
-  try { names = readdirSync(join(contextRoot, 'state')).filter((n) => /^[a-z0-9][a-z0-9-]*\.md$/.test(n)); } catch { return []; }
   const out: TaskHead[] = [];
-  for (const name of names) {
-    const head = readTaskHead(contextRoot, name.slice(0, -3));
+  for (const h of readStampedHeads(contextRoot)) {
+    if (!isSafeTaskSlug(h.slug)) continue;
+    const head = asJobHead(h);
     if (head) out.push(head);
   }
   return out;

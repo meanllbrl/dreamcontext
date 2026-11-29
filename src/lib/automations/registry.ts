@@ -1,6 +1,7 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
-import { homedir } from 'node:os';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, sep } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { FileCacheRefused, readFileCachedSync } from '../live-data/file-cache.js';
 import { randomBytes, createHash } from 'node:crypto';
 import {
   APPROVAL_DIFF_FIELDS,
@@ -234,40 +235,92 @@ function sanitizeApprovalMap(raw: object): Record<string, ApprovalEntry> {
  */
 export function readAutomationsRegistry(home?: string): AutomationsRegistry {
   const filePath = automationsRegistryPath(home);
-  if (!existsSync(filePath)) return { projects: {} };
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf-8')) as Partial<AutomationsRegistry>;
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      parsed.projects === null ||
-      typeof parsed.projects !== 'object' ||
-      Array.isArray(parsed.projects)
-    ) {
-      return { projects: {} };
+    // Parsed again only when the file changed (plan canli-veri-katmani C6). The kept parse is
+    // shared, so what is returned below is a private deep copy: callers change it in place, and a
+    // write that then fails must never leave an approval in memory that is not on disk.
+    parsed = readFileCachedSync(filePath, 'automations-registry', parseRegistryText);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { projects: {} };
+    // A registry kept as a symbolic link (a dotfiles setup) is read the way it always was.
+    if (err instanceof FileCacheRefused) {
+      try { parsed = parseRegistryText(readFileSync(filePath, 'utf-8')); } catch { parsed = MALFORMED; }
+    } else {
+      parsed = MALFORMED;
     }
-    const projects: Record<string, ProjectRegistryEntry> = {};
-    for (const [projectRoot, entry] of Object.entries(parsed.projects as Record<string, unknown>)) {
-      if (typeof projectRoot !== 'string' || projectRoot.length === 0) continue;
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-      const rawApprovals = (entry as Record<string, unknown>).approvals;
-      if (!rawApprovals || typeof rawApprovals !== 'object' || Array.isArray(rawApprovals)) continue;
-      const approvals = sanitizeApprovalMap(rawApprovals);
-      const rawAgent = (entry as Record<string, unknown>).agentApprovals;
-      const agentApprovals =
-        rawAgent && typeof rawAgent === 'object' && !Array.isArray(rawAgent) ? sanitizeApprovalMap(rawAgent) : {};
-      projects[projectRoot] =
-        Object.keys(agentApprovals).length > 0 ? { approvals, agentApprovals } : { approvals };
-    }
-    return { projects };
-  } catch {
+  }
+  if (parsed === MALFORMED) {
     console.error('[dreamcontext] automations.json is malformed — treating registry as empty.');
     return { projects: {} };
+  }
+  return structuredClone(sanitizeRegistry(parsed as Partial<AutomationsRegistry>));
+}
+
+const MALFORMED = Symbol('malformed');
+
+function parseRegistryText(text: string): unknown {
+  try { return JSON.parse(text) as unknown; } catch { return MALFORMED; }
+}
+
+function sanitizeRegistry(parsed: Partial<AutomationsRegistry> | null): AutomationsRegistry {
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    parsed.projects === null ||
+    typeof parsed.projects !== 'object' ||
+    Array.isArray(parsed.projects)
+  ) {
+    return { projects: {} };
+  }
+  const projects: Record<string, ProjectRegistryEntry> = {};
+  for (const [projectRoot, entry] of Object.entries(parsed.projects as Record<string, unknown>)) {
+    if (typeof projectRoot !== 'string' || projectRoot.length === 0) continue;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const rawApprovals = (entry as Record<string, unknown>).approvals;
+    if (!rawApprovals || typeof rawApprovals !== 'object' || Array.isArray(rawApprovals)) continue;
+    const approvals = sanitizeApprovalMap(rawApprovals);
+    const rawAgent = (entry as Record<string, unknown>).agentApprovals;
+    const agentApprovals =
+      rawAgent && typeof rawAgent === 'object' && !Array.isArray(rawAgent) ? sanitizeApprovalMap(rawAgent) : {};
+    projects[projectRoot] =
+      Object.keys(agentApprovals).length > 0 ? { approvals, agentApprovals } : { approvals };
+  }
+  return { projects };
+}
+
+/** Where scratch folders live: a project registered there (a test, a one-off script) and gone
+ *  since is dropped by the next registry write. */
+function scratchRoots(): string[] {
+  const roots = new Set<string>(['/tmp', '/private/tmp', '/var/folders', '/private/var/folders']);
+  const t = tmpdir();
+  roots.add(t);
+  try { roots.add(realpathSync(t)); } catch { /* unresolvable: the plain form stands */ }
+  return [...roots].map((r) => (r.length > 1 && r.endsWith(sep) ? r.slice(0, -1) : r));
+}
+
+/** A registered project that is under a scratch root AND whose folder no longer exists (an
+ *  `lstat` that says ENOENT: a folder this user may not read is not "gone"). */
+function vanishedScratchProject(projectRoot: string, roots: readonly string[]): boolean {
+  if (!roots.some((r) => projectRoot.startsWith(r + sep))) return false;
+  try {
+    lstatSync(projectRoot);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT';
   }
 }
 
 /** Persist the registry atomically (temp+rename, pid+nonce). */
 export function writeAutomationsRegistry(registry: AutomationsRegistry, home?: string): void {
+  // Inside this write, never as a write of its own (plan canli-veri-katmani Decision 8): vanished
+  // scratch projects leave with it. An existing folder, or one outside a scratch root, never does.
+  const roots = scratchRoots();
+  const projects: Record<string, ProjectRegistryEntry> = {};
+  for (const [root, entry] of Object.entries(registry.projects)) {
+    if (!vanishedScratchProject(root, roots)) projects[root] = entry;
+  }
+  registry = { ...registry, projects };
   writeJsonAtomic(automationsRegistryPath(home), registry);
   // The last approved texts live as long as an approval names them (`approved-text.ts`).
   const keep = new Set<string>();
