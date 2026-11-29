@@ -152,7 +152,7 @@ async function startServer(port) {
 
 async function run(chromium, base, report, { theme = 'dark', orb = false } = {}) {
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1200, height: 640 }, colorScheme: theme });
+  const page = await browser.newPage({ viewport: { width: 1200, height: 320 }, colorScheme: theme });
   page.on('pageerror', (e) => report.note(`[page error] ${String(e).slice(0, 160)}`));
   const vis = (sel) => page.locator(`${sel}:visible`);
   const until = async (fn, ms = 20000) => {

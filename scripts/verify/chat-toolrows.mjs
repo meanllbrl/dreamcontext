@@ -230,17 +230,17 @@ async function runTheme(chromium, base, theme, report) {
   console.log('── line: one quiet line while live');
   ok('a run of adjacent tool calls became ONE steps line — ACROSS the empty thinking block '
     + 'the model opens before every one of them (owner report 08-02)',
-    await until(async () => (await vis('.super-steps').count()) === 1, 20000));
+    await until(async () => (await vis('[data-testid="super-steps"]').count()) === 1, 20000));
   ok('…and that block really is invisible — nothing was drawn between the calls, which is '
     + 'why it may not break the run',
     (await page.locator('.chat-m-thinking').count()) === 0,
     `${await page.locator('.chat-m-thinking').count()} thinking pills on screen`);
   ok('while the turn runs the line is LIVE (orb, the step in hand, its clock)',
-    await until(async () => (await vis('.super-steps[data-live]').count()) === 1, 10000));
+    await until(async () => (await vis('[data-testid="super-steps"][data-live]').count()) === 1, 10000));
   ok('no step card stands outside the line', (await vis('.chat-scroll-inner > .chat-toolcard').count()) === 0);
-  await vis('.super-steps-line').first().click();
+  await vis('[data-testid="super-steps-line"]').first().click();
   ok('a click opens the live line onto its rows',
-    await until(async () => (await vis('.super-steps[data-open]').count()) === 1, 10000));
+    await until(async () => (await vis('[data-testid="super-steps"][data-open]').count()) === 1, 10000));
 
   // ── 1 + 2 — identity, measured while the rows are on screen ───────────────────────
   console.log('── identity: every row names its object');
@@ -263,7 +263,7 @@ async function runTheme(chromium, base, theme, report) {
 
   // A clean assertion set is necessary, not sufficient — these are for LOOKING at.
   const shot = process.env.VERIFY_SHOTS;
-  if (shot) await vis('.super-steps').first().screenshot({ path: `${shot}/run-open-${theme}.png` });
+  if (shot) await vis('[data-testid="super-steps"]').first().screenshot({ path: `${shot}/run-open-${theme}.png` });
   const runText = (await vis('.super-steps-rows').innerText()).replace(/\s+/g, ' ');
   ok('a Skill row says WHICH skill', runText.includes('dreamcontext') && runText.includes('brand-voice'), runText.slice(0, 200));
   ok('and never falls back to "· 1 lines" — a skill result\'s line count means nothing',
@@ -305,8 +305,8 @@ async function runTheme(chromium, base, theme, report) {
   console.log('── line: lands as a chip when the agent speaks again');
   ok('the agent answers', await waitText('ANSWER-ONE'));
   ok('the line stops being the tail: a landed chip, closed',
-    await until(async () => (await vis('.super-steps:not([data-live])').count()) >= 1
-      && (await vis('.super-steps[data-open]').count()) === 0, 20000));
+    await until(async () => (await vis('[data-testid="super-steps"]:not([data-live])').count()) >= 1
+      && (await vis('[data-testid="super-steps"][data-open]').count()) === 0, 20000));
   const collapsed = (await vis('.super-steps-line').first().innerText()).replace(/\s+/g, ' ');
   ok('the chip says how many steps and how long', /7 steps · \d+ s/.test(collapsed), collapsed);
   ok('its rows are really gone from the DOM, not just hidden',
@@ -317,17 +317,17 @@ async function runTheme(chromium, base, theme, report) {
   ok('the turn finishes', await waitText('ANSWER-TWO'));
   await waitIdle();
   ok('exactly TWO steps lines — the 2-call stretch folds as well',
-    (await vis('.super-steps').count()) === 2, `found ${await vis('.super-steps').count()}`);
+    (await vis('[data-testid="super-steps"]').count()) === 2, `found ${await vis('[data-testid="super-steps"]').count()}`);
   const loose = await vis('.chat-scroll-inner > .chat-toolcard').count();
   ok('no step renders as a loose top-level card', loose === 0, `found ${loose}`);
   if (shot) await vis('.chat-scroll-inner').first().screenshot({ path: `${shot}/transcript-${theme}.png` });
   await vis('.super-steps-line').last().click();
   ok('the second line opens onto its two rows',
-    await until(async () => (await vis('.super-steps').last().locator('.chat-toolcard').count()) === 2, 8000));
-  const looseText = (await vis('.super-steps').last().locator('.chat-toolcard').first().innerText()).replace(/\s+/g, ' ');
+    await until(async () => (await vis('[data-testid="super-steps"]').last().locator('.chat-toolcard').count()) === 2, 8000));
+  const looseText = (await vis('[data-testid="super-steps"]').last().locator('.chat-toolcard').first().innerText()).replace(/\s+/g, ' ');
   ok('and those rows name their objects too — Grep says its pattern',
     looseText.includes('useGroupCollapse'), looseText);
-  const fetchText = (await vis('.super-steps').last().locator('.chat-toolcard').last().innerText()).replace(/\s+/g, ' ');
+  const fetchText = (await vis('[data-testid="super-steps"]').last().locator('.chat-toolcard').last().innerText()).replace(/\s+/g, ' ');
   ok('WebFetch says its host, not the whole url', fetchText.includes('docs.anthropic.com') && !fetchText.includes('/en/api'), fetchText);
   await vis('.super-steps-line').last().click();
 
@@ -336,10 +336,10 @@ async function runTheme(chromium, base, theme, report) {
   await vis('.super-steps-line').first().click();
   await page.waitForTimeout(400);
   ok('clicking the landed chip brings the rows back',
-    (await vis('.super-steps[data-open]').count()) === 1
+    (await vis('[data-testid="super-steps"][data-open]').count()) === 1
     && (await vis('.super-steps-rows .chat-toolcard').count()) === 7);
   await page.waitForTimeout(1500);
-  ok('…and it stays open', (await vis('.super-steps[data-open]').count()) === 1);
+  ok('…and it stays open', (await vis('[data-testid="super-steps"][data-open]').count()) === 1);
 
   // ── rows keep everything a tool card could do ─────────────────────────────────────
   console.log('── rows are still real tool cards');
@@ -351,7 +351,7 @@ async function runTheme(chromium, base, theme, report) {
     (await bashRow.locator('.chat-m-terminal').count()) === 1);
   await vis('.super-steps-line').first().click();
   ok('a second click on the chip closes it again',
-    await until(async () => (await vis('.super-steps[data-open]').count()) === 0, 5000));
+    await until(async () => (await vis('[data-testid="super-steps"][data-open]').count()) === 0, 5000));
 
   await browser.close();
 }

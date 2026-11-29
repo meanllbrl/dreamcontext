@@ -8,7 +8,7 @@
  *
  *   1. a `dreamcontext …` shell call is rendered as the ACTION it performed — the entity, the
  *      verb, and the object — instead of the agent's hand-written Bash description
- *   2. it wears the dreamcontext mark and a tinted surface, so it is unmistakable in a column
+ *   2. it wears the dreamcontext mark and the accent edge, so it is unmistakable in a column
  *      of ordinary tool rows
  *   3. (owner 2026-11-28) it folds into the one quiet steps line with the ordinary calls, and
  *      the landed chip names every write by kind, so none is hidden in the fold
@@ -249,15 +249,29 @@ async function runTheme(chromium, base, theme, report) {
   console.log('── the mark: this is us, working');
   ok('every dreamcontext row wears the dreamcontext mark',
     (await vis('.chat-dreamcard .chat-a-glyph-brand').count()) === 5);
+  // Owner 2026-11-28 (approved draft, ekran-2): inside the quiet line's open rows every row
+  // drops its frame and its fill; a dreamcontext row keeps the ACCENT EDGE, which is what
+  // tells it apart from the ordinary calls around it. A filled swatch would be wrong too.
+  // Measured at rest: the pointer that opened the line may sit on a row, whose hover fill is
+  // a state, not the row's surface.
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(300);
   const tinted = await page.evaluate(() => {
     const el = document.querySelector('.chat-dreamcard');
     if (!el) return null;
     const cs = getComputedStyle(el);
     const edge = getComputedStyle(el, '::before');
-    return { bg: cs.backgroundColor, edge: edge.backgroundColor, w: edge.width };
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--color-accent)';
+    document.body.appendChild(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    const alpha = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); const v = m ? m[1].split(',').map(Number) : []; return v.length === 4 ? v[3] : 1; };
+    return { bg: cs.backgroundColor, bgAlpha: alpha(cs.backgroundColor), edge: edge.backgroundColor, accent, w: edge.width };
   });
-  ok('it sits on a tinted surface with an accent edge — not a filled swatch',
-    !!tinted && tinted.w === '3px' && tinted.bg !== 'rgba(0, 0, 0, 0)', JSON.stringify(tinted));
+  ok('it carries the accent edge (3px, the accent colour) and no filled swatch',
+    !!tinted && tinted.w === '3px' && tinted.edge === tinted.accent && tinted.bgAlpha <= 0.15,
+    JSON.stringify(tinted));
 
   // ── 3 — grouping ──────────────────────────────────────────────────────────────────
   // Owner 2026-11-28: every step folds into one quiet line, a dreamcontext call included; the

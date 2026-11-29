@@ -13,8 +13,10 @@
  *      held to the pixel across the prepend;
  *   B. deliberate paced notches (gaps > SCROLL_SETTLE_MS) still auto-reveal between
  *      notches — scrolling back through history keeps its continuous feel;
- *   C. a pinned view over a streaming turn sheds old rows in TRIM_SLACK chunks (the
- *      hysteresis), never one-per-frame, and stays pinned to the bottom throughout;
+ *   C. a send's follow stops with the new answer's start in view (Claude Desktop's rule,
+ *      owner 2026-11-15); once ↓ takes the view back to the bottom it stays pinned for the
+ *      rest of the stream and sheds old rows in TRIM_SLACK chunks (the hysteresis), never
+ *      one-per-frame;
  *   D. wheel activity DURING a streaming turn freezes the pinned snap (no chunk of rows is
  *      unmounted mid-motion); the snap lands after quiet, and the view is still pinned.
  *   E. a window folded into ONE collapsed run card still loads older entries from wheel-up
@@ -31,7 +33,7 @@
  * real chat WS route, and the real React surface in Chromium with real wheel events.
  *
  * WHAT IT DOES NOT SPEND — tokens. `claude` is a scripted stand-in (see chat-steer.mjs for
- * the pattern); on a STREAM prompt it emits 80 short assistant frames at ~25ms so the
+ * the pattern); on a STREAM prompt it emits 200 short assistant frames at ~25ms so the
  * pinned-trim behaviour can be sampled live.
  *
  * HONEST LIMIT — Playwright cannot emit real trackpad momentum, so the WKWebView
@@ -115,7 +117,7 @@ async function runTurn(prompt) {
   busy = true;
   out({ type: 'system', subtype: 'init', session_id: '${CONV_ID}', model: 'claude-opus-5', cwd: process.cwd(), permissionMode: 'bypassPermissions', slash_commands: [] });
   if (prompt.includes('STREAM')) {
-    for (let i = 1; i <= 80; i += 1) {
+    for (let i = 1; i <= 200; i += 1) {
       out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'stream item ' + i + ' — a short line of live output.' }] } });
       await sleep(25);
     }
@@ -442,7 +444,7 @@ async function runScenarios(chromium, base, report) {
     afterB.rows >= rowsBeforeB + WINDOW_STEP - 2, JSON.stringify({ before: rowsBeforeB, after: afterB.rows }));
 
   // ── C: pinned stream sheds rows in TRIM_SLACK chunks, never per-frame ───────────────
-  console.log('── C: pinned stream trims in chunks and stays pinned');
+  console.log('── C: a send's follow stops at the answer; after ↓ the stream stays pinned and trims in chunks');
   const latest = vis('.chat-jump');
   if (await latest.count()) await latest.first().click();
   await page.waitForTimeout(600);
@@ -451,14 +453,36 @@ async function runScenarios(chromium, base, report) {
   await page.waitForTimeout(700); // let the settled re-pin snap the window back before sampling
   await send('STREAM please');
   ok('the streaming turn starts', await until(busy, 10000));
+  // A send's follow stops with the answer's start in view (owner 2026-11-15, "as Claude
+  // Desktop does"): the view leaves the bottom on its own and the prompt stays on screen.
+  const promptInView = () => page.evaluate(() => {
+    const scroller = Array.from(document.querySelectorAll('.chat-scroll')).find((el) => el.clientHeight > 0);
+    const rows = scroller ? Array.from(scroller.querySelectorAll('[data-item-id]')) : [];
+    const own = rows.reverse().find((r) => (r.textContent || '').includes('STREAM please'));
+    if (!own) return null;
+    const box = scroller.getBoundingClientRect();
+    const r = own.getBoundingClientRect();
+    return { visible: r.bottom > box.top && r.top < box.bottom, top: Math.round(r.top - box.top) };
+  });
+  const followStopped = await until(async () => ((await probe())?.fromBottom ?? 0) > 40, 6000);
+  const stopView = await promptInView();
+  ok('the follow stops on its own mid-stream (the answer outgrew the screen)', followStopped,
+    JSON.stringify(await probe()));
+  ok('and the sent prompt is still on screen where it stopped', !!stopView?.visible, JSON.stringify(stopView));
+  const down = vis('.chat-jump');
+  ok('↓ is offered while the answer keeps streaming below', await until(async () => (await down.count()) > 0, 3000));
+  if (await down.count()) await down.first().click();
+  await page.waitForTimeout(300); // the jump's own frame lands before sampling
   const samples = [];
-  const streamEnd = Date.now() + 6000;
+  const streamEnd = Date.now() + 8000;
   while (Date.now() < streamEnd) {
+    if (!(await busy())) break;
     const p = await probe();
     if (p) samples.push(p);
-    if (!(await busy()) && samples.length > 10) break;
     await page.waitForTimeout(60);
   }
+  ok(`the stream outlasts the jump long enough to sample the pinned window (${samples.length} samples)`,
+    samples.length >= 10, String(samples.length));
   const maxRows = Math.max(...samples.map((s) => s.rows));
   const unpinnedSamples = samples.filter((s) => s.fromBottom > 6).length;
   ok(`mounted rows stay bounded by WINDOW_TAIL + TRIM_SLACK (max seen ${maxRows})`,
