@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  automationsRegistryPath, readAutomationsRegistry, writeAutomationsRegistry,
+  automationsRegistryPath, getApproval, listRegisteredProjects, readAutomationsRegistry, writeAutomationsRegistry,
 } from '../../src/lib/automations/registry.js';
 
 let home: string;
@@ -76,5 +76,23 @@ describe('registry pruning', () => {
     mkdirSync(join(home, '.dreamcontext'), { recursive: true });
     writeFileSync(automationsRegistryPath(home), '{not json');
     expect(readAutomationsRegistry(home)).toEqual({ projects: {} });
+  });
+});
+
+describe('registry read-only view', () => {
+  const approval = { manifestSha256: 'h1', approvedAt: '2026-11-29T00:00:00.000Z', payloadVersion: 'automation-approval/v1' };
+  it('a read-only lookup hands back its own copy and sees the next write', () => {
+    seed({ [scratch]: { approvals: { job: approval } } });
+    const got = getApproval(scratch, 'job', home);
+    expect(got?.manifestSha256).toBe('h1');
+    (got as { manifestSha256: string }).manifestSha256 = 'mutated';
+    expect(getApproval(scratch, 'job', home)?.manifestSha256).toBe('h1');
+    const copy = readAutomationsRegistry(home);
+    copy.projects[scratch].approvals.job.manifestSha256 = 'local';
+    expect(getApproval(scratch, 'job', home)?.manifestSha256).toBe('h1');
+    copy.projects[scratch].approvals.job.manifestSha256 = 'h2';
+    writeAutomationsRegistry(copy, home);
+    expect(getApproval(scratch, 'job', home)?.manifestSha256).toBe('h2');
+    expect(listRegisteredProjects(home)).toEqual([scratch]);
   });
 });

@@ -234,6 +234,18 @@ function sanitizeApprovalMap(raw: object): Record<string, ApprovalEntry> {
  * never break a tick or a session-start glance).
  */
 export function readAutomationsRegistry(home?: string): AutomationsRegistry {
+  return structuredClone(registryView(home));
+}
+
+/** Sanitized registries, one per kept parse: built once each time the file changes. */
+const sanitizedByParse = new WeakMap<object, AutomationsRegistry>();
+
+/**
+ * The registry for a caller that only READS it: shared and frozen, sanitized once per file
+ * change instead of once per call (an agents listing asks it once per agent). Never hand it to a
+ * writer: {@link readAutomationsRegistry} gives those a private copy.
+ */
+function registryView(home?: string): AutomationsRegistry {
   const filePath = automationsRegistryPath(home);
   let parsed: unknown;
   try {
@@ -254,7 +266,21 @@ export function readAutomationsRegistry(home?: string): AutomationsRegistry {
     console.error('[dreamcontext] automations.json is malformed — treating registry as empty.');
     return { projects: {} };
   }
-  return structuredClone(sanitizeRegistry(parsed as Partial<AutomationsRegistry>));
+  if (!parsed || typeof parsed !== 'object') return sanitizeRegistry(parsed as null);
+  let view = sanitizedByParse.get(parsed);
+  if (!view) {
+    view = deepFreezeRegistry(sanitizeRegistry(parsed as Partial<AutomationsRegistry>));
+    sanitizedByParse.set(parsed, view);
+  }
+  return view;
+}
+
+function deepFreezeRegistry<T>(v: T): T {
+  if (v && typeof v === 'object' && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const k of Object.keys(v as object)) deepFreezeRegistry((v as Record<string, unknown>)[k]);
+  }
+  return v;
 }
 
 const MALFORMED = Symbol('malformed');
@@ -365,18 +391,36 @@ function tryRealpath(p: string): string {
   }
 }
 
+/** How long a read-only lookup trusts a stored key's resolved path. */
+const ALIAS_MEMO_MS = 10_000;
+const aliasMemo = new Map<string, { real: string; at: number }>();
+
+/** `tryRealpath` remembered for {@link ALIAS_MEMO_MS}: a lookup that misses the exact key resolves
+ *  every stored key, and a registry holds hundreds. Only read-only lookups use it; a writer
+ *  resolves afresh so it never forks a bucket on a stale answer. */
+function memoRealpath(p: string): string {
+  const now = Date.now();
+  const hit = aliasMemo.get(p);
+  if (hit && now - hit.at < ALIAS_MEMO_MS) return hit.real;
+  const real = tryRealpath(p);
+  if (aliasMemo.size > 4096) aliasMemo.clear();
+  aliasMemo.set(p, { real, at: now });
+  return real;
+}
+
 /** The stored key for this project, or null when it has none yet. */
-function findProjectKey(registry: AutomationsRegistry, projectRoot: string): string | null {
+function findProjectKey(registry: AutomationsRegistry, projectRoot: string, readOnly = false): string | null {
   if (registry.projects[projectRoot]) return projectRoot;
   // The global agents' bucket is a name, never a path to resolve (D1).
   if (projectRoot === GLOBAL_REGISTRY_KEY) return null;
+  const resolve = readOnly ? memoRealpath : tryRealpath;
   const canonical = tryRealpath(projectRoot);
   if (canonical !== projectRoot && registry.projects[canonical]) return canonical;
   for (const stored of Object.keys(registry.projects)) {
     // Only a stored absolute path is an alias: the `global` bucket (D1) is a name, and resolving
     // it would read `<cwd>/global`, which a project folder (or a committed link) could be.
     if (stored === GLOBAL_REGISTRY_KEY || !isAbsolute(stored)) continue;
-    if (stored !== projectRoot && tryRealpath(stored) === canonical) return stored;
+    if (stored !== projectRoot && resolve(stored) === canonical) return stored;
   }
   return null;
 }
@@ -403,7 +447,7 @@ export function unregisterProject(projectRoot: string, home?: string): boolean {
 
 /** Every project root currently registered on this machine. */
 export function listRegisteredProjects(home?: string): string[] {
-  return Object.keys(readAutomationsRegistry(home).projects).filter((k) => k !== GLOBAL_REGISTRY_KEY);
+  return Object.keys(registryView(home).projects).filter((k) => k !== GLOBAL_REGISTRY_KEY);
 }
 
 /** What {@link listDistinctProjects} answers. */
@@ -430,7 +474,7 @@ export interface DistinctProjects {
  * moved or merged (owner 2026-11-19, review narrowed).
  */
 export function listDistinctProjects(home?: string): DistinctProjects {
-  const registry = readAutomationsRegistry(home);
+  const registry = registryView(home);
   const missing: string[] = [];
   const groups = new Map<string, string[]>();
   for (const root of Object.keys(registry.projects)) {
@@ -852,6 +896,14 @@ function projectEntry(registry: AutomationsRegistry, projectRoot: string): Proje
   return key === null ? undefined : registry.projects[key];
 }
 
+/** A private copy of this project's bucket, read through the shared view: what a read-only
+ *  caller gets, so it never pays for a copy of every other project's approvals. */
+function projectEntryCopy(projectRoot: string, home?: string): ProjectRegistryEntry | undefined {
+  const view = registryView(home);
+  const key = findProjectKey(view, projectRoot, true);
+  return key === null ? undefined : structuredClone(view.projects[key]);
+}
+
 /**
  * THE gate — the ONLY approval predicate. Every spawn path, every surface that
  * shows "approved", and every conversation with an agent asks this.
@@ -891,7 +943,7 @@ export function checkApproval(
   const owner = foreignOwner(m, login);
   if (owner) return { approved: false, reason: 'not_owner', owner, expected: null, actual };
   // A global agent's grant lives in the machine's `global` bucket: one approval, every project (D1).
-  const project = projectEntry(readAutomationsRegistry(home), m.agentScope === 'global' ? GLOBAL_REGISTRY_KEY : projectRoot);
+  const project = projectEntryCopy(m.agentScope === 'global' ? GLOBAL_REGISTRY_KEY : projectRoot, home);
   if (m.runKind !== 'agent') {
     const v = judgeEntry(project?.approvals[m.slug], actual);
     // A Super turn or a Telegram outflow runs only on a stamp the owner (or his own Super) gave
@@ -1265,14 +1317,14 @@ export function revokeApproval(projectRoot: string, slug: string, home?: string,
  * {@link checkApproval} alone.
  */
 export function getApproval(projectRoot: string, slug: string, home?: string, kind: RunKind = 'automation'): ApprovalEntry | null {
-  const project = projectEntry(readAutomationsRegistry(home), projectRoot);
+  const project = projectEntryCopy(projectRoot, home);
   if (!project) return null;
   return (kind === 'agent' ? project.agentApprovals?.[slug] : project.approvals[slug]) ?? null;
 }
 
 /** The entry that speaks for agent `agent` here: its call target's, else its legacy record. */
 export function getAgentEntry(projectRoot: string, agent: string, home?: string): ApprovalEntry | null {
-  return agentEntryIn(projectEntry(readAutomationsRegistry(home), projectRoot) ?? undefined, agent);
+  return agentEntryIn(projectEntryCopy(projectRoot, home), agent);
 }
 
 /**
