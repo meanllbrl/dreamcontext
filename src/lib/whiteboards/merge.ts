@@ -7,7 +7,7 @@ import type { WhiteboardElement } from './widgets.js';
  * tombstone (`isDeleted: true`) and merges like any other edit, so a stale copy can never
  * resurrect an element whose deletion carries a higher version.
  *
- * Tombstones do not stay forever (the Tilki FTE board was 8796 of its 9650 elements): a day-old
+ * Tombstones do not stay forever (a large real board was 8796 of its 9650 elements): a day-old
  * one leaves the file and its id and version go to the board's purge ledger
  * ({@link PurgeLedger}), which keeps refusing the stale copies the tombstone used to beat.
  *

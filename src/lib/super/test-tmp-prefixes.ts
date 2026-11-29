@@ -898,6 +898,7 @@ export const TEST_TMP_PREFIXES: readonly string[] = [
   'dc-wb-outside-',
   'dc-wb-pal-',
   'dc-wb-place-',
+  'dc-wb-purge-',
   'dc-wb-qa-',
   'dc-wb-quick-',
   'dc-wb-quick-api-',

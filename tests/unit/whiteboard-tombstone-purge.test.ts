@@ -1,5 +1,5 @@
 /**
- * Old tombstones leave the board file (the Tilki FTE board was 8796 tombstones of 9650
+ * Old tombstones leave the board file (a large real board was 8796 tombstones of 9650
  * elements, 5.2 MB of 7.7 MB), and nothing they used to guard comes back: each purged id stays in
  * the board's purge ledger a week, so a stale copy from a page, a guest or a teammate's git copy
  * is refused; an Undo still on offer keeps its tombstone; a tombstone a write makes is never

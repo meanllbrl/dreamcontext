@@ -152,9 +152,9 @@ describe('event turns fold into one line', () => {
 
   it('ChatPane folds INSIDE each windowed piece and draws the line for a grouped anchor', () => {
     const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
-    expect(pane).toMatch(/segmentToolRuns\(foldSuper\(historySlice\)/);
-    expect(pane).toMatch(/segmentToolRuns\(foldSuper\(liveSlice\.slice\(pieceFrom, n\.cut\)\)/);
-    expect(pane).toMatch(/segmentToolRuns\(foldSuper\(liveSlice\.slice\(pieceFrom\)\)/);
+    expect(pane).toMatch(/segmentSteps\(foldSuper\(historySlice\)/);
+    expect(pane).toMatch(/segmentSteps\(foldSuper\(liveSlice\.slice\(pieceFrom, n\.cut\)\)/);
+    expect(pane).toMatch(/segmentSteps\(foldSuper\(liveSlice\.slice\(pieceFrom\)\)/);
     expect(pane).toMatch(/<SuperEventLine key=\{item\.id\} group=\{group\}/);
     // The Super's own window and the phone's mirror of it (superView) fold alike.
     expect(pane).toMatch(/useSuperEventContext\(superView \? session\.claudeId : null\)/);
