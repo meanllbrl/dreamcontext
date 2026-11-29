@@ -288,16 +288,23 @@ async function startStandIn(mainPort) {
 // ─── The dashboard server ─────────────────────────────────────────────────────────────────
 async function startServer(port, edgeShimPort) {
   const PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath), join(HOME, '.local', 'bin')].join(':');
+  // The calling session's own app pids must not reach this server: with DREAMCONTEXT_DESKTOP=1 it
+  // watches DREAMCONTEXT_PARENT_PID, and a session that outlived an app restart carries a dead
+  // one, so the server shut itself down 2 s after boot. This server's parent is this script.
+  const env = { ...process.env };
+  for (const k of ['DREAMCONTEXT_PARENT_PID', 'DREAMCONTEXT_SERVER_PID', 'DREAMCONTEXT_TAB_SESSION']) delete env[k];
   const srv = track(spawn(process.execPath, [CLI, 'dashboard', '--no-open', '-p', String(port)], {
     cwd: PROJ,
     env: {
-      ...process.env, HOME, PATH, DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_MAC_VERIFY_POWER_LOG: POWER_LOG,
+      ...env, HOME, PATH, DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_MAC_VERIFY_POWER_LOG: POWER_LOG,
       DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL: '1', DREAMCONTEXT_EDGE_URL: `http://127.0.0.1:${edgeShimPort}`,
       DREAMCONTEXT_OWNER_KEY_STDIN: '1',
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   }), 'server');
   srv.stdin.write(`${OWNER_KEY}\n`);
+  // A server that leaves mid-run is said at once (it used to show only as a later ECONNREFUSED).
+  srv.on('exit', (code, sig) => console.log(`[server] exited (code ${code}, signal ${sig})`));
   const up = await until(async () => (await fetch(`http://127.0.0.1:${port}/`)).ok, 30000, 300);
   if (!up) { srv.kill(); throw new Error('dashboard server did not come up'); }
   return srv;
