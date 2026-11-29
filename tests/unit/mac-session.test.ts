@@ -919,12 +919,13 @@ describe('the in-place upgrade of a power-only run (D19)', () => {
   it('a Telegram power-only run becomes a full phone run without stopping; `auto` is dropped so Telegram never ends it', async () => {
     const s = new MacSession(deps({ listProjects: () => ['proj'] }));
     await s.startPowerOnly({ ...VIA, auto: true } as never);
-    expect(s.status().channel).toBe('telegram');
+    expect(s.channel).toBe('telegram');
     expect(s.startedVia).toMatchObject({ auto: true });
     const ends: string[] = [];
     s.onEvent((e) => { if (e.type === 'ended') ends.push(e.reason); });
     expect(await s.upgrade({ openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } })).toBe('starting');
-    expect(s.status()).toMatchObject({ phase: 'on', channel: 'full', openedBy: 'phone', exposedVaults: ['proj'] });
+    expect(s.status()).toMatchObject({ phase: 'on', openedBy: 'phone', exposedVaults: ['proj'] });
+    expect(s.channel).toBe('full');
     expect(s.startedVia).toEqual({ scope: VIA.scope, target: VIA.target });
     expect(readMacState(home)).toMatchObject({ channel: 'full', openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } });
     expect(ends).toEqual([]);
@@ -936,7 +937,8 @@ describe('the in-place upgrade of a power-only run (D19)', () => {
     await s.startPowerOnly({ ...VIA, auto: true } as never);
     const out = await s.upgrade({ openedBy: 'phone' });
     expect(out).toMatch(/^refused:/);
-    expect(s.status()).toMatchObject({ phase: 'on', channel: 'telegram' });
+    expect(s.status()).toMatchObject({ phase: 'on' });
+    expect(s.channel).toBe('telegram');
     expect(s.startedVia).toMatchObject({ auto: true });
     expect(events).not.toContain('/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0');
     await s.stop();

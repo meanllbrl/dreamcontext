@@ -17,7 +17,7 @@ const { handsfreeMacRoutes, setMacSessionForTests, macSession } = await import('
 const { MacSession } = await import('../../src/lib/handsfree/mac/session.js');
 const { HandsfreeAuth, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, notifyMacSignIn, setMacHandsfreeAuthForTests } = await import('../../src/server/handsfree-auth.js');
 const { markPhoneSocket } = await import('../../src/server/phone-origin.js');
-const { addVault } = await import('../../src/lib/vaults.js');
+const { addVault, listVaults } = await import('../../src/lib/vaults.js');
 const { OWNER_KEY_HEADER, setOwnerKey } = await import('../../src/server/owner-key.js');
 
 let home: string;
@@ -63,6 +63,7 @@ function fakeSession() {
     probe: async () => true,
     sudoersInstalled: () => true, installSudoers: async () => 'ok',
     readThermal: async () => 'nominal',   // never slow the machine's real processes
+    listProjects: () => listVaults().map((v) => v.name),   // the route module's own D18 source
   });
 }
 
@@ -157,6 +158,27 @@ describe('setup, start and secrets', () => {
     expect((await call(handsfreeMacRoutes.status, req('GET', '/x'))).body).toMatchObject({ phase: 'off', bagMode: false });
     const again = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { vaults: ['proj'] } }));
     expect(again.body).toMatchObject({ phase: 'on', bagMode: false });
+  });
+
+  it('prefs: the bag switch saves bagMode alone (a non-boolean is 400 invalid_bag_mode); the phone never reaches it', async () => {
+    await call(handsfreeMacRoutes.setup, req('POST', '/x', { body: {} }));
+    for (const body of [{}, { bagMode: 'false' }, { bagMode: 1 }, { bagMode: null }]) {
+      const bad = await call(handsfreeMacRoutes.prefs, req('POST', '/x', { body }));
+      expect(bad.status).toBe(400);
+      expect(bad.body.error).toBe('invalid_bag_mode');
+    }
+    expect((await call(handsfreeMacRoutes.status, req('GET', '/x'))).body.bagMode).toBe(true);
+    const off = await call(handsfreeMacRoutes.prefs, req('POST', '/x', { body: { bagMode: false } }));
+    expect(off.status).toBe(200);
+    expect(off.body).toMatchObject({ phase: 'off', bagMode: false });
+    expect(macSession().isOn()).toBe(false);   // saving a choice never starts a run
+    const { routePolicyFor } = await import('../../src/lib/handsfree/mac/route-policy.js');
+    expect(routePolicyFor('POST', '/api/handsfree/mac/prefs')?.allow).toBe(false);
+    const phone = { remoteAddress: '127.0.0.1' };
+    markPhoneSocket(phone);
+    const viaPhone = await call(handsfreeMacRoutes.prefs, req('POST', '/x', { body: { bagMode: true }, socket: phone }));
+    expect(viaPhone.status).toBe(403);
+    expect((await call(handsfreeMacRoutes.status, req('GET', '/x'))).body.bagMode).toBe(false);
   });
 
   it('start → on with the URL; the QR route mints a one-time link', async () => {
