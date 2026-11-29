@@ -26,7 +26,7 @@ import { phoneMediaRoots, phoneMediaVerdict } from '../../lib/handsfree/mac/phon
 import { addPhoneFileGrant, hasPhoneFileGrant } from '../phone-file-grants.js';
 import { sniffImageType } from '../../lib/image-sniff.js';
 import { listVaults } from '../../lib/vaults.js';
-import { HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
+import { HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
 import { cutProcessGroups } from '../../lib/automations/runner.js';
 import { reapOrphanCopies } from '../orphan-chats.js';
 import { trackChild } from '../lifecycle.js';
@@ -3559,11 +3559,11 @@ export function startChatSession(
     try { ws.close(DEVICE_REVOKED_CLOSE, 'device signed out'); } catch { /* gone */ }
     void cutChild().catch(() => { /* already gone */ });
   };
-  /** Return (planned): a phone-held session lets go — 4401, detach, nothing cut. */
+  /** Return (planned): a phone-held session lets go — 4410 (the phone reloads into its off page), detach, nothing cut. */
   const releasePhone = (): boolean => {
     if (ownerDevice?.store !== 'mac') return false;
     ownerDevice = null;
-    dropPhoneSocket('mac mode ended');
+    dropPhoneSocket('mac mode ended', MAC_CLOSE_MODE_ENDED);
     return true;
   };
   /** The phone let go of this chat: a card result held because it had the job open can wake it
@@ -3579,11 +3579,11 @@ export function startChatSession(
    * chat through the closing handshake (`ws` delivers frames until its 30 s close timeout).
    * The child detaches as on any dropped socket; the socket is terminated after 1 s.
    */
-  function dropPhoneSocket(reason: string): void {
+  function dropPhoneSocket(reason: string, code: number = DEVICE_REVOKED_CLOSE): void {
     const sock = ws;
     if (socketDevice.get(sock)?.store !== 'mac') return;
     sock.off('message', onSocketFrame);
-    try { sock.close(DEVICE_REVOKED_CLOSE, reason); } catch { /* gone */ }
+    try { sock.close(code, reason); } catch { /* gone */ }
     onSocketGone();
     phoneLetGo();
     const t = setTimeout(() => { try { if (typeof sock.terminate === 'function') sock.terminate(); } catch { /* gone */ } }, 1000);

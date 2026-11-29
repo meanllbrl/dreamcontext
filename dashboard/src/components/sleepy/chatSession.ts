@@ -21,7 +21,7 @@ import { applyCardsFrame } from '../../lib/cardRecords';
 import { postToSession } from './chat/postToSession';
 import type { TermStatus } from './agentSession';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
-import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
+import { MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
 import { typedOwnFor } from './chat/composerScratch';
@@ -2450,6 +2450,13 @@ export function createChatSession(
     if (code === MAC_CLOSE_HANDED_OVER) {
       // A Super Agent child now: this screen only watches it. Reconnecting would get 4403 again.
       applyAndNotify(() => { session.handedOver = true; session.status = 'closed'; clearResubmit(); });
+      return;
+    }
+    if (code === MAC_CLOSE_MODE_ENDED && isMacPhoneSurface()) {
+      // Hands-free ended (Return, the auto-close): a kept phone stays paired. A reload lets the
+      // service worker show the off page (write to the Mac, Uyandır), never the login page.
+      try { location.reload(); } catch { /* not a browser */ }
+      applyAndNotify(() => { session.status = 'closed'; clearResubmit(); });
       return;
     }
     if (code === MAC_CLOSE_SIGNED_OUT && isMacPhoneSurface()) {

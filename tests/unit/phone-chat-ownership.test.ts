@@ -38,7 +38,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 const { startChatSession, tagDeviceSocket, passiveAdopt, releasePhoneSessions, DEVICE_REVOKED_CLOSE } = await import('../../src/server/routes/agent-chat.js');
 const { findLiveChat } = await import('../../src/server/routes/agent-chat-live.js');
 const { HandsfreeAuth, hashPassphrase, setMacHandsfreeAuthForTests, sha256Hex } = await import('../../src/server/handsfree-auth.js');
-const { HOLDER_PROBE_MS, MAC_CLOSE_TAKEN_OVER } = await import('../../src/lib/handsfree/mac/contract.js');
+const { HOLDER_PROBE_MS, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER } = await import('../../src/lib/handsfree/mac/contract.js');
 
 class FakeWs extends EventEmitter {
   OPEN = 1;
@@ -321,14 +321,14 @@ describe('AC11 revocation by socket (server side)', () => {
     expect(cut(d.child)).toBe(true);
   });
 
-  it('Return (planned): phone sockets close 4401, children DETACH and stay alive; the following revoke cuts nothing', async () => {
+  it('Return (planned): phone sockets close 4410 (mode ended, not signed out), children DETACH and stay alive; the following revoke cuts nothing', async () => {
     const d = desktopChat({ prompt: 'job' });
     const phone = phoneSocket(mac.store.createDevice());
     findLiveChat(d.id)!.adopt(asWs(phone), 'takeover');
     expect(releasePhoneSessions()).toBe(1);
     mac.store.revokeAllLocal();
     await flush();
-    expect(phone.closedWith(DEVICE_REVOKED_CLOSE)).toBe(true);
+    expect(phone.closedWith(MAC_CLOSE_MODE_ENDED)).toBe(true);
     expect(cut(d.child)).toBe(false);
     expect(d.child.stdin.end).not.toHaveBeenCalled();
     // The desktop reattaches the very same child.
