@@ -8,10 +8,10 @@
  *
  *   1. a `dreamcontext …` shell call is rendered as the ACTION it performed — the entity, the
  *      verb, and the object — instead of the agent's hand-written Bash description
- *   2. it wears the dreamcontext mark and a tinted surface, so it is unmistakable in a column
+ *   2. it wears the dreamcontext mark and the accent edge, so it is unmistakable in a column
  *      of ordinary tool rows
- *   3. it BREAKS the run grouping: ordinary calls still collapse into one card, our calls each
- *      keep their own row
+ *   3. (owner 2026-11-28) it folds into the one quiet steps line with the ordinary calls, and
+ *      the landed chip names every write by kind, so none is hidden in the fold
  *   4. a read is toned differently from a write, and a delete differently again
  *   5. a `✗` the CLI printed makes the row an error row even though the process exited 0
  *   6. a command that chained several actions says so, and lists them when opened
@@ -215,6 +215,11 @@ async function runTheme(chromium, base, theme, report) {
   ok('the turn finishes', await waitText('ANSWER-ONE'));
   await waitIdle();
   await page.waitForTimeout(600);
+  // The steps fold into one quiet line (owner 2026-11-28): read its chip, then open it so the
+  // rows below are on screen.
+  const chip = ((await vis('.super-steps-line:not(.super-steps-line--static)').first().innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+  await vis('.super-steps-line:not(.super-steps-line--static)').first().click().catch(() => {});
+  await until(async () => (await vis('.super-steps-rows').count()) > 0, 5000);
 
   // ── 1 — the row is the action, not the description ────────────────────────────────
   console.log('── identity: the row names the action and its object');
@@ -244,24 +249,41 @@ async function runTheme(chromium, base, theme, report) {
   console.log('── the mark: this is us, working');
   ok('every dreamcontext row wears the dreamcontext mark',
     (await vis('.chat-dreamcard .chat-a-glyph-brand').count()) === 5);
+  // Owner 2026-11-28 (approved draft, ekran-2): inside the quiet line's open rows every row
+  // drops its frame and its fill; a dreamcontext row keeps the ACCENT EDGE, which is what
+  // tells it apart from the ordinary calls around it. A filled swatch would be wrong too.
+  // Measured at rest: the pointer that opened the line may sit on a row, whose hover fill is
+  // a state, not the row's surface.
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(300);
   const tinted = await page.evaluate(() => {
     const el = document.querySelector('.chat-dreamcard');
     if (!el) return null;
     const cs = getComputedStyle(el);
     const edge = getComputedStyle(el, '::before');
-    return { bg: cs.backgroundColor, edge: edge.backgroundColor, w: edge.width };
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--color-accent)';
+    document.body.appendChild(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    const alpha = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); const v = m ? m[1].split(',').map(Number) : []; return v.length === 4 ? v[3] : 1; };
+    return { bg: cs.backgroundColor, bgAlpha: alpha(cs.backgroundColor), edge: edge.backgroundColor, accent, w: edge.width };
   });
-  ok('it sits on a tinted surface with an accent edge — not a filled swatch',
-    !!tinted && tinted.w === '3px' && tinted.bg !== 'rgba(0, 0, 0, 0)', JSON.stringify(tinted));
+  ok('it carries the accent edge (3px, the accent colour) and no filled swatch',
+    !!tinted && tinted.w === '3px' && tinted.edge === tinted.accent && tinted.bgAlpha <= 0.15,
+    JSON.stringify(tinted));
 
   // ── 3 — grouping ──────────────────────────────────────────────────────────────────
-  console.log('── grouping: ours break out, the rest still collapse');
-  ok('the three ordinary calls still collapsed into ONE run card',
-    (await vis('.chat-toolrun').count()) === 1, `found ${await vis('.chat-toolrun').count()}`);
-  ok('no dreamcontext row was swallowed into it',
-    (await page.locator('.chat-toolrun .chat-dreamcard').count()) === 0);
-  ok('every one of them is a top-level row in the transcript',
-    (await vis('.chat-scroll-inner > .chat-dreamcard').count()) === 5);
+  // Owner 2026-11-28: every step folds into one quiet line, a dreamcontext call included; the
+  // landed chip names what the stretch wrote (reads never), so no write is hidden in the fold.
+  console.log('── grouping: one line, its chip names the writes');
+  ok('the whole stretch is ONE steps line', (await vis('.chat-scroll-inner > .super-steps').count()) === 1,
+    `found ${await vis('.chat-scroll-inner > .super-steps').count()}`);
+  ok('no dreamcontext row stands outside it', (await vis('.chat-scroll-inner > .chat-dreamcard').count()) === 0);
+  ok('every dreamcontext row is inside the opened line', (await vis('.super-steps-rows .chat-dreamcard').count()) === 5);
+  ok('the chip names the writes, the chain\'s count and the failure, never the recall',
+    chip.includes('Task created') && chip.includes('Task status → in_progress') && chip.includes('3× Task inserted')
+      && chip.includes('1 failed') && !/recall/i.test(chip), chip);
 
   // ── 4 — tone ──────────────────────────────────────────────────────────────────────
   console.log('── tone: did it change the brain, or only look at it?');

@@ -1163,18 +1163,6 @@ export function toolRunHeadline(s: ToolRunSummary): string {
   return parts.join(' · ');
 }
 
-/** {@link useGroupCollapse} for a tool run — same phase-stamped override, so the two group
- *  cards in the transcript open, collapse, and respect the user in exactly the same way. */
-export function useToolRunCollapse(
-  items: readonly { status: 'running' | 'done' | 'error' }[],
-  stillAccruing: boolean,
-): { open: boolean; onToggle: () => void } {
-  const [toggle, setToggle] = useState<GroupToggle | null>(null);
-  const phase = toolRunPhase(items, stillAccruing);
-  const open = isGroupOpen(phase, toggle);
-  return { open, onToggle: () => setToggle({ phase, open: !open }) };
-}
-
 /**
  * The item whose id KEYS a run card — the identity that must survive the window moving.
  *
@@ -1890,7 +1878,7 @@ export const TRIM_SLACK = 20;
 //
 // Both bounds are cheap because they pull in opposite directions on the SAME pathological
 // input: the case that needs hundreds more entries is the case where those entries fold into
-// collapsed run cards, and a collapsed run card mounts no rows at all (`ToolRunCard`). What
+// collapsed run cards, and a collapsed steps line mounts no rows at all (`SuperStepsLine`). What
 // the extra entries cost is a header each — which is precisely the content that was missing.
 
 /** How many rendered CARDS the following window must hold before {@link WINDOW_TAIL} is

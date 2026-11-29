@@ -54,7 +54,8 @@ const WIN_HOLD_MS = Number(
 /**
  * A task file with 4 criteria, 2 ticked: the Develop build meter reads "2 of 4". It also has
  * to pass the hand-off's readiness gate (src/lib/handoff-readiness.ts: a checkbox criterion,
- * a "Validation method:" criterion and a technical plan that names a file), or the develop
+ * a "Validation method:" criterion, a technical plan that names a file and, since it names a UI
+ * file, the owner-approved outcome and an approved drawing that exists), or the develop
  * button refuses with an alert and the Plan chat stays where it is.
  */
 const TASK_MD = `---
@@ -73,6 +74,9 @@ status: in_progress
 ## Technical Details
 
 - dashboard/src/components/sleepy/chat/ChatQuestBar.tsx: the quest map on the rail.
+- UX/UI change: ui
+- Owner-approved outcome: the quest map rides the rail beside the chat.
+- Approved drawing: _dream_context/tmp/quest-rail-draft.html
 `;
 
 // ─── the scripted `claude` ────────────────────────────────────────────────────────────
@@ -440,6 +444,7 @@ function setupScratch() {
   writeFileSync(join(HOME, '.dreamcontext', '.secrets.json'),
     '{"github":{"token":"gho_fake_verify_token","login":"verify-user"}}');
   writeFileSync(join(PROJ, '_dream_context', 'state', `${SLUG}.md`), TASK_MD);
+  writeFileSync(join(PROJ, '_dream_context', 'tmp', 'quest-rail-draft.html'), '<p>quest rail draft</p>\n');
   spawnSync('git', ['init', '-q'], { cwd: PROJ });
 
   const bin = join(HOME, '.local', 'bin', 'claude');
@@ -484,7 +489,7 @@ const PLAIN_SELECTORS = [
   '.quest-map', '.quest-victory', '.quest-receipt', '.goal-live-popup',
   '.chat-subagents .chat-m-cardhead', '.chat-subagents-stage', '.chat-subagents-why',
   '.chat-subagents-row-role', '.chat-subagents-row-head', '.chat-subagents-rail',
-  '.chat-m-toolhead-action', '.chat-m-thinking-label', '.chat-toolrun > .chat-m-cardhead',
+  '.chat-m-toolhead-action', '.chat-m-thinking-label', '.super-steps-line',
 ];
 const JARGON = /fork|session|resume|--/i;
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -512,33 +517,6 @@ const TEXT_SELECTORS = {
   roster: '.goal-live-member-name',
   tick: '.goal-live-tick-label',
 };
-
-/**
- * The transcript's stretches as painted: consecutive `.chat-step` children of the scroller,
- * split at a lead or at anything that is not a step, each with its step count and how many
- * of its avatars are visible. Nothing is wrapped, so this reads the siblings the app renders.
- */
-function stretchesInPage() {
-  const out = [];
-  for (const inner of document.querySelectorAll('.chat-scroll-inner')) {
-    if (!inner.getClientRects().length) continue;
-    let cur = null;
-    for (const el of inner.children) {
-      if (!el.getClientRects().length) continue;
-      const step = el.classList.contains('chat-step');
-      if (!step || el.getAttribute('data-stretch') !== 'follow') {
-        cur = step ? { steps: 0, avatars: 0, lead: el.getAttribute('data-tool') || el.className, text: (el.textContent || '').trim().slice(0, 60) } : null;
-        if (cur) out.push(cur);
-      }
-      if (!cur) continue;
-      cur.steps += 1;
-      // This step's own avatar: a work beat's rows are steps of their own, nested inside it.
-      const av = [...el.querySelectorAll('.chat-step-avatar')].find((a) => a.closest('.chat-step') === el);
-      if (av && getComputedStyle(av).visibility !== 'hidden' && av.getClientRects().length) cur.avatars += 1;
-    }
-  }
-  return out;
-}
 
 /** Does anything under a matching element run a keyframe animation right now? */
 async function animatingCount(page, sel) {
@@ -1038,9 +1016,20 @@ async function runThemeIn(browser, base, theme, report) {
 
   // ════ PLAN-GO: the team log ═════════════════════════════════════════════════════════
   console.log('── the team log');
+  // Since 2026-11-28 (owner, "bu olabilir") every stretch of steps folds into one quiet line; the
+  // rows below are what the reader sees once he opens it, so each line is opened as it appears.
+  const openLines = async () => {
+    const closed = vis('.chat-scroll-inner > [data-testid="super-steps"]:not([data-open]) > [data-testid="super-steps-line"]');
+    for (let n = await closed.count(); n > 0; n -= 1) {
+      await closed.first().click({ timeout: 1000 }).catch(() => {});
+    }
+  };
   await say('PLAN-GO');
   ok('"Read the full project snapshot" reads as its own sentence',
-    await until(async () => (await vis('.chat-m-toolhead-action').allInnerTexts()).some((t) => t.trim() === 'Read the full project snapshot'), 15000));
+    await until(async () => {
+      await openLines();
+      return (await vis('.chat-m-toolhead-action').allInnerTexts()).some((t) => t.trim() === 'Read the full project snapshot');
+    }, 15000));
   // §5.3: "A running dreamcard row reads in the present tense and ends in '…'". The line is the
   // whole row (verb + chip + "…"), since the chip, not the verb, is last on a row that has one.
   // The two running rows are live on the fixture's clock ("Creating task" ~0.7-3.3s, "Deploy"
@@ -1052,18 +1041,35 @@ async function runThemeIn(browser, base, theme, report) {
   let creatingLine = '<never running>';
   const [creatingOk, live] = await Promise.all([
     until(async () => {
+      await openLines();
       if (!(await creating.count())) return false;
       creatingLine = await lineOf(creating.last());
       return /^Creating task\b.*…$/.test(creatingLine);
     }, 8000, 80),
     (async () => {
-      const running = await until(async () => (await deploy.last().getAttribute('data-status', { timeout: 500 })) === 'running', 12000, 80);
+      const running = await until(async () => {
+        await openLines();
+        return (await deploy.last().getAttribute('data-status', { timeout: 500 })) === 'running';
+      }, 12000, 80);
       if (!running) return { running };
       const line = await lineOf(deploy.last()).catch(() => '');
       const color = await colorOf(deployAction).catch(() => '');
-      // PLAN-ANSWER filed the task too; the stretch under test is PLAN-GO's, the last one.
-      const stretch = (await page.evaluate(stretchesInPage)).filter((x) => /Task created|Creating task/.test(x.text)).at(-1);
-      const sel = '.chat-scroll-inner > .chat-dreamcard[data-stretch="lead"] .chat-step-avatar .chat-a-avatar[data-running]';
+      // The stretch's one lead mark is its live line's orb; the rows inside follow it, so none
+      // wears an avatar of its own. PLAN-ANSWER filed a task too: the line under test is the last.
+      const stretch = await page.evaluate(() => {
+        const lines = [...document.querySelectorAll('.chat-scroll-inner > [data-testid="super-steps"]')]
+          .filter((l) => l.getClientRects().length && /Task created|Creating task/.test(l.textContent || ''));
+        const l = lines.at(-1);
+        if (!l) return null;
+        const shown = (el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+        return {
+          live: l.hasAttribute('data-live'),
+          steps: l.querySelectorAll('.super-steps-rows > .chat-step').length,
+          orbs: [...l.querySelectorAll(':scope > .super-steps-line .super-steps-orb')].filter(shown).length,
+          avatars: [...l.querySelectorAll('.super-steps-rows .chat-step-avatar')].filter(shown).length,
+        };
+      });
+      const sel = '.chat-scroll-inner > [data-testid="super-steps"][data-live] > .super-steps-line .super-steps-orb';
       const moving = await animatingCount(page, sel);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.waitForTimeout(150);
@@ -1079,14 +1085,17 @@ async function runThemeIn(browser, base, theme, report) {
   ok('"Deploy the preview build" is running', live.running);
   ok('the running row ends in "…" in success ink',
     live.line === 'Deploy the preview build…' && live.color === inks.success, `${live.line} ${live.color} vs ${inks.success}`);
-  ok('the stretch led by `tasks create` shows exactly one avatar',
-    !!live.stretch && live.stretch.steps >= 2 && live.stretch.avatars === 1, JSON.stringify(live.stretch));
-  ok('motion: the dreamcard-led stretch lead while "Deploy the preview build" runs animates', live.moving > 0, `${live.sel}: ${live.moving} animating`);
+  ok('the stretch led by `tasks create` shows exactly one lead mark: its live line\'s orb, no row avatar',
+    !!live.stretch && live.stretch.live && live.stretch.steps >= 2 && live.stretch.orbs === 1 && live.stretch.avatars === 0,
+    JSON.stringify(live.stretch));
+  ok('motion: the stretch\'s live line while "Deploy the preview build" runs animates', live.moving > 0, `${live.sel}: ${live.moving} animating`);
   ok('motion: …and is still under reduced motion', !!live.still && live.still.length === 0, (live.still || ['<not measured>']).join(' | '));
 
   ok('the team-log turn finishes', await waitText('PLAN-GO-DONE'));
   await waitIdle();
   await page.waitForTimeout(600);
+  await openLines();
+  await page.waitForTimeout(300);
 
   const actions = (await vis('.chat-m-toolhead-action').allInnerTexts()).map((t) => t.trim());
   const has = (re) => actions.some((t) => re.test(t));
@@ -1117,8 +1126,8 @@ async function runThemeIn(browser, base, theme, report) {
     /Couldn't|failed/.test(failText) && /Couldn't|failed/.test(failAria)
     && (await colorOf(failCard.locator('.chat-m-toolhead-action'))) === inks.error,
     `${failText} :: ${failAria}`);
-  ok('a chained `goal-live && tasks log` keeps its own dreamcard row',
-    (await vis('.chat-scroll-inner > .chat-dreamcard').filter({ hasText: /Log/i }).count()) >= 1);
+  ok('a chained `goal-live && tasks log` keeps its own dreamcard row inside its line',
+    (await vis('.super-steps-rows > .chat-dreamcard').filter({ hasText: /Log/i }).count()) >= 1);
   const RAW = /^(Bash|Read|Edit|Write|Grep|Glob|LS|Agent|Task|AskUserQuestion|WebFetch|WebSearch|Skill|TodoWrite|mcp__\S+|FrobnicateThing)$/;
   // §5.3 lists '"Read" plus a file chip' as a line that must render: the chip is the step's
   // subject, so a header is bare only when its WHOLE line (verb + chip + tail) is a tool name.
@@ -1128,20 +1137,26 @@ async function runThemeIn(browser, base, theme, report) {
   ok('no visible header shows a bare tool name',
     lines.length > 0 && lines.every((t) => !RAW.test(t)), JSON.stringify(lines.filter((t) => RAW.test(t))));
 
-  // The work beat, collapsed, then opened.
-  const beat = vis('.chat-toolrun').filter({ hasText: 'Looked around' }).first();
-  ok('"Looked around: 4 steps · 2 files read · 1 command"',
-    ((await beat.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').includes('Looked around: 4 steps · 2 files read · 1 command'),
-    await vis('.chat-toolrun').allInnerTexts().then((a) => a.join(' | ')).catch(() => ''));
-  await beat.locator('.chat-m-cardhead-hit').first().click().catch(() => {});
+  // The work beat is the quiet steps line since 2026-11-28 (owner, "bu olabilir"): a thinking
+  // block no longer breaks a stretch, so the failed status, the chained log and the look-around
+  // [Read, Read, Grep, ls] are ONE line. Its landed chip counts the real steps only (the
+  // quest-map bookkeeping is not one), then it opens.
+  const beat = vis('.chat-scroll-inner > [data-testid="super-steps"]').filter({ has: page.locator('.super-steps-pill-text', { hasText: /^6 steps · / }) }).first();
+  ok('the work beat lands as one chip: "6 steps · N s" (the quest-map call is not counted)',
+    /^6 steps · \d+ s/.test(((await beat.locator('.super-steps-pill-text').innerText().catch(() => '')) || '').replace(/\s+/g, ' ')),
+    await vis('.super-steps-line').allInnerTexts().then((a) => a.join(' | ')).catch(() => ''));
+  if ((await beat.getAttribute('data-open').catch(() => null)) === null) {
+    await beat.locator('.super-steps-line').first().click().catch(() => {});
+  }
   await page.waitForTimeout(400);
   ok('inside it, "Searched for" and "Read" with a file chip',
     (await beat.locator('.chat-m-toolhead-action').allInnerTexts()).some((t) => t.startsWith('Searched for'))
     && (await beat.locator('.chat-toolcard[data-tool="Read"] .chat-a-pathchip').count()) >= 1);
   const quietRow = beat.locator('.chat-toolcard[data-quiet]').filter({ hasText: 'Updated the quest map' });
+  const beatRows = beat.locator('.super-steps-rows > :is(.chat-toolcard, .chat-dreamcard)');
   ok('…and one quiet "Updated the quest map" line that is not counted',
-    (await quietRow.count()) === 1 && (await beat.locator('.chat-toolcard').count()) === 5,
-    `quiet=${await quietRow.count()} rows=${await beat.locator('.chat-toolcard').count()}`);
+    (await quietRow.count()) === 1 && (await beatRows.count()) === 7,
+    `quiet=${await quietRow.count()} rows=${await beatRows.count()}`);
 
   // The lone [Read, Read, goal-live]: two rows, no beat, no quest row.
   const tail = await page.evaluate(() => {
@@ -1150,17 +1165,33 @@ async function runThemeIn(browser, base, theme, report) {
     const at = kids.findIndex((e) => (e.textContent || '').includes('One last look'));
     return kids.slice(at + 1).map((e) => ({ cls: e.className, tool: e.getAttribute('data-tool'), text: (e.textContent || '').trim().slice(0, 40) }));
   });
-  const tailRows = tail.filter((e) => /chat-toolcard|chat-toolrun/.test(e.cls));
-  ok('the lone [Read, Read, goal-live] shows 2 rows, no work beat and no quest row',
-    tailRows.length === 2 && tailRows.every((e) => e.tool === 'Read') && !tail.some((e) => /chat-toolrun/.test(e.cls)),
+  // One step already folds (2026-11-28): the two Reads are one "2 steps" line; the goal-live
+  // bookkeeping rides inside it, never as a row or a line of its own.
+  const tailLines = tail.filter((e) => /super-steps/.test(e.cls));
+  ok('the lone [Read, Read, goal-live] is ONE "2 steps" line, no loose row and no quest row',
+    tailLines.length === 1 && /^2 steps/.test(tailLines[0].text) && !tail.some((e) => /chat-toolcard/.test(e.cls)),
     JSON.stringify(tail));
   ok('no quest row outside a work beat',
     (await page.locator('.chat-scroll-inner > .chat-toolcard[data-quiet]:visible').count()) === 0);
 
-  // Every stretch of 3 or more steps shows exactly one avatar.
-  const all = await page.evaluate(stretchesInPage);
-  const bad = all.filter((s) => s.steps >= 3 && s.avatars !== 1);
-  ok('in every stretch of 3+ steps exactly one avatar is visible', all.some((s) => s.steps >= 3) && bad.length === 0, JSON.stringify(bad));
+  // A stretch of steps is one line since 2026-11-28: the line is its one lead, so no row inside
+  // an open line of 3 or more steps wears an avatar of its own, and no step stands outside one.
+  const all = await page.evaluate(() => {
+    const shown = (el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+    const inner = [...document.querySelectorAll('.chat-scroll-inner')].find((e) => e.getClientRects().length);
+    const lines = [...(inner?.querySelectorAll(':scope > [data-testid="super-steps"][data-open]') ?? [])].filter(shown);
+    return {
+      lines: lines.map((l) => ({
+        steps: l.querySelectorAll('.super-steps-rows > .chat-step').length,
+        avatars: [...l.querySelectorAll('.super-steps-rows .chat-step-avatar')].filter(shown).length,
+        text: (l.querySelector('.super-steps-line')?.textContent || '').trim().slice(0, 40),
+      })),
+      loose: [...(inner?.children ?? [])].filter((e) => shown(e) && e.classList.contains('chat-step') && /chat-(toolcard|dreamcard)/.test(e.className)).length,
+    };
+  });
+  const bad = all.lines.filter((s) => s.steps >= 3 && s.avatars !== 0);
+  ok('in every open line of 3+ steps no row wears an avatar (the line leads), and no step stands loose',
+    all.lines.some((s) => s.steps >= 3) && bad.length === 0 && all.loose === 0, JSON.stringify({ bad, loose: all.loose }));
 
   // Raw details stay one click away.
   const snap = vis('.chat-toolcard').filter({ hasText: 'Read the full project snapshot' }).first();
@@ -1182,7 +1213,7 @@ async function runThemeIn(browser, base, theme, report) {
   for (const width of [1500, 720]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.waitForTimeout(500);
-    for (const sel of ['.quest-map', '.chat-subagents', '.chat-toolrun']) {
+    for (const sel of ['.quest-map', '.chat-subagents', '.super-steps']) {
       const over = await overflowOf(page, sel);
       ok(`layout @${width}px: no horizontal overflow on ${sel}`, over.every((d) => d <= 1), JSON.stringify(over));
     }
@@ -1495,7 +1526,7 @@ async function runThemeIn(browser, base, theme, report) {
       const host = document.createElement('div');
       host.id = 'dcq-failrow';
       host.style.cssText = 'position:fixed;left:40px;top:40px;width:600px;z-index:99999;';
-      host.innerHTML = `<div class="chat-toolrun"><div class="chat-toolrun-rows"><div class="chat-toolcard chat-step" data-status="error"${st === 'open' ? ' data-open="true"' : ''}>`
+      host.innerHTML = `<div class="super-steps" data-open><div class="super-steps-rows"><div class="chat-toolcard chat-step" data-status="error"${st === 'open' ? ' data-open="true"' : ''}>`
         + '<div class="chat-m-toolhead"><span class="chat-m-toolhead-action">Couldn\'t edit</span></div></div></div></div>';
       document.body.appendChild(host);
     }, state);

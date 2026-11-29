@@ -64,8 +64,11 @@
    `--council-live-edge` / `--chat-quest-edge` are published by the bars' own CSS files (a
    finished bar re-publishes its edge on itself, so the border turns with the win).
    The two quest bars hold the rail map (48px) in 7px of padding and a 1px edge: 64px, the
-   rail's ceiling. Keep vertical padding plus border at 16px or less. */
-.chat-live-rail .goal-live-bar,
+   rail's ceiling. Keep vertical padding plus border at 16px or less. The goal bar's own
+   `[data-variant='rail']` padding has the same weight as a plain `.chat-live-rail .goal-live-bar`,
+   so which one won hung on the bundle's CSS order (66px when GoalLivePanel.css came later);
+   `[data-variant]` makes this rule win in any order. */
+.chat-live-rail .goal-live-bar[data-variant],
 .chat-live-rail .chat-quest-bar,
 .chat-live-rail .council-live-bar {
   padding: 7px 11px;

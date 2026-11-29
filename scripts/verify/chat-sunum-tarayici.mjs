@@ -285,7 +285,7 @@ async function main() {
     const opened = await until(async () => (await vis('[data-testid="super-page-panel"]').count()) === 1, 20000);
     if (!opened) {
       // What the agent's present answered, from the step itself.
-      await vis('.chat-toolcard, .chat-toolrun, .chat-tool-row').first().click().catch(() => {});
+      await vis('.chat-toolcard, .super-steps-line:not(.super-steps-line--static), .chat-tool-row').first().click().catch(() => {});
       console.log(`  [pane] ${(await paneText()).slice(-900)}`);
     }
     ok('the panel opens beside the chat', opened);

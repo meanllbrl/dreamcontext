@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
- * The plain Chat's "Working… 42s" pill keeps its slot for the whole turn, so the pinned
- * transcript does not jump on every tool step (owner-forwarded user report, 2026-11-08).
+ * The plain Chat keeps a live mark for the whole turn, so the pinned transcript does not jump on
+ * every tool step (owner-forwarded user report, 2026-11-08). Since 2026-11-28 that mark is the
+ * quiet steps line (SuperStepsLine live, or SuperLiveLine before the first step), not the old
+ * "Working… 42s" pill; "pill" below means that live line.
  *
  *   npm run build && node scripts/verify/chat-working-pill.mjs
  *
@@ -150,7 +152,7 @@ async function startServer(port) {
 
 async function run(chromium, base, report, { theme = 'dark', orb = false } = {}) {
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1200, height: 640 }, colorScheme: theme });
+  const page = await browser.newPage({ viewport: { width: 1200, height: 320 }, colorScheme: theme });
   page.on('pageerror', (e) => report.note(`[page error] ${String(e).slice(0, 160)}`));
   const vis = (sel) => page.locator(`${sel}:visible`);
   const until = async (fn, ms = 20000) => {
@@ -187,11 +189,11 @@ async function run(chromium, base, report, { theme = 'dark', orb = false } = {})
           // where the group's header sits on screen: the thing the reader sees jump.
           h: (() => { const kids = [...inner.children].filter((k) => k.getBoundingClientRect().height > 0);
             return kids.length ? Math.round(kids[kids.length - 1].getBoundingClientRect().bottom - kids[0].getBoundingClientRect().top) : 0; })(),
-          top: (() => { const g = inner.querySelector('.chat-toolrun'); return g ? Math.round(g.getBoundingClientRect().top) : null; })(),
+          top: (() => { const g = inner.querySelector('.super-steps'); return g ? Math.round(g.getBoundingClientRect().top) : null; })(),
           overflow: (() => { const sc = inner.parentElement; return sc ? sc.scrollHeight > sc.clientHeight + 4 : false; })(),
-          pill: !!inner.querySelector('.chat-working'),
-          live: !!inner.querySelector('.chat-toolcard[data-status="running"], .chat-toolrun [data-live]'),
-          rows: inner.querySelectorAll('.chat-toolcard').length,
+          pill: !!inner.querySelector(':is(.super-steps[data-live], [data-testid="super-live-line"])'),
+          live: !!inner.querySelector('.super-steps[data-live]'),
+          rows: inner.querySelectorAll('.super-steps, .chat-toolcard').length,
           busy: !!document.querySelector('.chat-cmp-stop'),
           answered: (inner.textContent || '').includes('ANSWER-DONE'),
         });
@@ -206,7 +208,7 @@ async function run(chromium, base, report, { theme = 'dark', orb = false } = {})
 
   if (orb) {
     // AC2 (task: yükleniyor animasyonu orb): the pill's orb under the motion clock, during the turn.
-    ok('the working pill shows the orb', await until(async () => (await page.locator('.chat-working .dc-orb-strip').count()) > 0, 20000));
+    ok('the live line shows the orb', await until(async () => (await page.locator(':is(.super-steps[data-live], [data-testid="super-live-line"]) .dc-orb-strip').count()) > 0, 20000));
     await page.waitForTimeout(400); // the clock's rehold (50 ms + a frame)
     await checkOrbWalk(page, ok, 'pill');
     await checkOrbHidden(page, ok, 'pill');
@@ -221,7 +223,7 @@ async function run(chromium, base, report, { theme = 'dark', orb = false } = {})
     await until(async () => (await vis('.chat-scroll-inner').innerText()).includes('Wait for the studio'), 20000));
   await page.waitForTimeout(500);
   if (shot) await page.screenshot({ path: `${shot}/running-step-${theme}.png` });
-  ok('the last step lands', await until(async () => (await vis('.chat-scroll-inner').innerText()).includes('tokens.css'), 20000));
+  ok('the last step lands (the live line reads "Thinking" in the gap)', await until(async () => (await vis('.chat-scroll-inner').innerText()).includes('Thinking'), 20000));
   await page.waitForTimeout(1600);
   if (shot) await page.screenshot({ path: `${shot}/quiet-gap-${theme}.png` });
   ok('the turn answers', await until(async () => (await vis('.chat-scroll-inner').innerText()).includes('ANSWER-DONE'), 20000));
@@ -234,7 +236,7 @@ async function run(chromium, base, report, { theme = 'dark', orb = false } = {})
   const mid = first >= 0 && last > first ? samples.slice(first, last) : [];
   ok('the sampler saw the whole turn', mid.length > 60, `${mid.length} frames`);
   const missing = mid.filter((s) => !s.pill).length;
-  ok('the Working pill is drawn on EVERY frame of the turn, live step or gap',
+  ok('the live line is drawn on EVERY frame of the turn, live step or gap',
     mid.length > 0 && missing === 0, `${missing} of ${mid.length} frames had no pill`);
   const drops = [];
   for (let i = 1; i < mid.length; i++) {
@@ -281,7 +283,7 @@ const report = {
  * head line), measured and shot the same way on that pill.
  */
 const PILLS = {
-  working: { say: 'GO', sel: '.chat-working', name: 'the working pill' },
+  working: { say: 'GO', sel: ':is(.super-steps[data-live], [data-testid="super-live-line"])', name: 'the live line' },
   view: { say: 'PENDVIEW', sel: '.chat-view-pending', name: "the 'Building a view…' pill" },
   html: { say: 'PENDHTML', sel: '.chat-htmlpending-head', name: 'the HTML placeholder line' },
 };

@@ -109,15 +109,6 @@
   font-size: var(--font-size-xs);
 }
 
-/* A live work beat's readout (the step in hand) gives way before the header's title does. */
-.chat-toolrun > .chat-m-cardhead .chat-m-cardhead-aside { min-width: 0; }
-.chat-toolrun-now {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ── Card header ─────────────────────────────────────────────────────────────────── */
 
 .chat-m-cardhead {

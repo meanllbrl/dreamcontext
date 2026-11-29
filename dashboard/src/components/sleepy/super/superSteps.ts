@@ -35,6 +35,34 @@ export function stepPhrase(item: ChatToolItem): { text: string; quiet: boolean; 
   return { text: actionText({ ...action, subject }), quiet: action.quiet, generic: !subject && !described };
 }
 
+/**
+ * What a landed stretch CHANGED in the brain, by name, in order: "Task created", "Task status →
+ * in_review", "2× Task logged". The 08-01 rule gave every dreamcontext call its own card so a
+ * write was never hidden in a fold; folded into one line, the write keeps its name on the chip
+ * instead. Ruled by kind, never by count: a call that only reads (recall, list, show) is not
+ * named, every call that writes or deletes is. A step that failed or still runs changed nothing
+ * yet, and quest-map bookkeeping is never news.
+ */
+export function stepChanges(items: readonly ChatToolItem[]): string[] {
+  const order: string[] = [];
+  const seen = new Map<string, number>();
+  for (const item of items) {
+    if (item.name !== 'Bash' || item.status !== 'done' || stepFailed(item) || stepPhrase(item).quiet) continue;
+    const command = (item.input as { command?: unknown } | null)?.command;
+    for (const action of parseDreamActions(typeof command === 'string' ? command : undefined)) {
+      const view = describeDreamAction(action);
+      if (view.tone === 'read') continue;
+      // A status (or any verb that is a question bare and an order with a value) reads with its new value.
+      const label = view.verbKey === 'status' && action.args.length >= 2
+        ? `${view.label} → ${action.args[action.args.length - 1]}`
+        : view.label;
+      if (!seen.has(label)) order.push(label);
+      seen.set(label, (seen.get(label) ?? 0) + 1);
+    }
+  }
+  return order.map((label) => (seen.get(label)! > 1 ? `${seen.get(label)}× ${label}` : label));
+}
+
 /** The step in hand: the latest one still running, else the latest one. Bookkeeping never leads. */
 export function nowStep(items: readonly ChatToolItem[]): string {
   const visible = items.filter((i) => !stepPhrase(i).quiet);
