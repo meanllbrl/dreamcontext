@@ -4,7 +4,7 @@ import { useApi, useVault } from '../../context/VaultContext';
 import { useShareT } from './Sheet';
 import { handOff } from './askAgent';
 import { settingsPrompt } from './settingsPrompt';
-import { APPS_WAITING_KEY } from '../../hooks/useAppsWaiting';
+import { APPS_LIST_KEY, APPS_WAITING_QUERY } from '../../hooks/useAppsWaiting';
 import { followsOf, installFollowVersion, settleInstall, stepFollow, subscribeInstallFollow, type InstallRow } from './installFollow';
 
 export interface InstallStatus { installs: InstallRow[] }
@@ -37,9 +37,9 @@ export function InstallFollower() {
     for (const [k, f] of [...mine]) {
       const step = stepFollow(k, f, status.data.installs, status.dataUpdatedAt);
       if (step.kind === 'wait') continue;
-      void qc.invalidateQueries({ queryKey: ['apps', vault] });
+      void qc.invalidateQueries({ queryKey: APPS_LIST_KEY });
       void qc.invalidateQueries({ queryKey: ['apps-shared', vault] });
-      void qc.invalidateQueries({ queryKey: [APPS_WAITING_KEY, vault] });
+      void qc.invalidateQueries({ queryKey: APPS_WAITING_QUERY });
       if (step.kind === 'settle') { settleInstall(v, k, step.outcome); continue; }
       settleInstall(v, k, null);
       const { slug } = step;

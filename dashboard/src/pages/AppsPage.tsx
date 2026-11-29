@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useApi, useVault, emitInstance } from '../context/VaultContext';
+import { AppApiScope, useApi, useVault, emitInstance } from '../context/VaultContext';
+import { ApiClient } from '../api/client';
 import { useI18n } from '../context/I18nContext';
 import { isDesktop } from '../lib/desktop';
 import { isPhoneSurface } from '../lib/phoneSurface';
@@ -14,17 +15,18 @@ import { InstallSheet, SharedApps, TrashList, type SharedList } from '../compone
 import { askAgent } from '../components/apps/askAgent';
 import { INSTALL_STATUS_KEY, type InstallStatus } from '../components/apps/InstallFollower';
 import { answerInstall, followInstall, installFollowVersion, subscribeInstallFollow, takeInstallOutcomes } from '../components/apps/installFollow';
-import { APPS_WAITING_KEY, type AppsWaiting } from '../hooks/useAppsWaiting';
+import { APPS_LIST_KEY, APPS_WAITING_QUERY, type AppsWaiting } from '../hooks/useAppsWaiting';
 import { AppDataNotices } from '../components/apps/AppDataNotice';
-import { updateCheckDue } from '../components/apps/updateCheck';
+import { updateCheckDueApps } from '../components/apps/updateCheck';
 import { revealPath } from '../lib/reveal';
 import { isGitHubReconnectError } from '../hooks/useBrainStatus';
 import { GitHubReconnect } from '../components/brain/GitHubReconnect';
 import './AppsPage.css';
 
 /**
- * Apps (dreamcontext-apps plan r19; store look app-paylasim-magaza r2): two tabs. My apps holds
- * everything on this Mac on two shelves, "Made here" and "From others"; Shared Apps is where an
+ * Apps (dreamcontext-apps plan r19; store look app-paylasim-magaza r2; Mac-wide apps-tek-yer): two
+ * tabs. My apps holds every app on this Mac, from whichever project's window, on two shelves,
+ * "Made by you" and "From others", each tile with its project; Shared Apps is where an
  * app shared with you is found and got. An app is built only by asking an agent (`/apps`), so the
  * empty state has exactly one action: open Chat with `/apps` ready to send.
  */
@@ -43,7 +45,8 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
   const { t } = useI18n();
   const newShell = useIsNewShell();
   const qc = useQueryClient();
-  const key = ['apps', vault];
+  // Every app on this Mac, whichever window asks (apps-tek-yer D4): one list, one cache.
+  const key = APPS_LIST_KEY;
   const { data, isLoading, error } = useQuery({
     queryKey: key,
     queryFn: () => api.get<{ apps: AppRow[]; others?: AppOther[]; platform?: string; runner?: boolean; macOnly?: boolean; setup?: { scheduler: boolean; notifications: boolean } }>('/apps'),
@@ -62,12 +65,16 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
   const setTab = (next: Tab) => { picked.current = true; setTabState(next); };
   // Install: `''` = the link sheet, a repo name = an app from Shared Apps.
   const [installRef, setInstallRef] = useState<string | null>(null);
-  const [pageSlug, setPageSlug] = useState<string | null>(null);
+  // A sheet is keyed by the app's hash (two apps may share a slug); a slug (a link, an install
+  // that just finished here) names this window's own app first, then the only one of that name.
+  const [page, setPage] = useState<{ hash?: string; slug?: string } | null>(null);
   const [pageSheet, setPageSheet] = useState<ShareOpen>(null);
-  const openPage = (slug: string, sheet: ShareOpen = null) => { setPageSheet(sheet); setPageSlug(slug); };
-  const pageApp = pageSlug ? apps.find((a) => a.slug === pageSlug) ?? null : null;
+  const bySlug = (slug: string) => apps.find((a) => a.slug === slug && a.vault === vault) ?? apps.find((a) => a.slug === slug) ?? null;
+  const openPage = (hash: string, sheet: ShareOpen = null) => { setPageSheet(sheet); setPage({ hash }); };
+  const openPageSlug = (slug: string, sheet: ShareOpen = null) => { setPageSheet(sheet); setPage({ slug }); };
+  const pageApp = page?.hash ? apps.find((a) => a.hash === page.hash) ?? null : page?.slug ? bySlug(page.slug) : null;
   const refresh = () => void qc.invalidateQueries({ queryKey: key });
-  const appsKey = apps.map((a) => `${a.slug}:${a.origin ?? ''}:${a.source ? 'f' : ''}`).join(',');
+  const appsKey = apps.map((a) => `${a.hash}:${a.origin ?? ''}:${a.source ? 'f' : ''}`).join(',');
 
   // A chat's `app-install` button (app-araclari §5): `install:<owner/name>`. The install sheet
   // opens only for a repo "Shared with you" lists; anything else says who to ask. Never installs.
@@ -82,7 +89,7 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
     if (!wantSlug || !data) return;
     const action = appFocusAction(wantSlug, apps.map((a) => a.slug));
     setWantSlug(null);
-    if (action === 'open') openPage(wantSlug);
+    if (action === 'open') openPageSlug(wantSlug);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantSlug, data]);
   usePublishOpenItem(bus, 'apps', pageApp ? pageApp.slug : null, pageApp?.name ?? null);
@@ -111,17 +118,17 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
   // Once per project while the page is open, one app at a time, skipping one checked in the last 10 minutes.
   const checkedOnOpen = useRef<string | null>(null);
   useEffect(() => {
-    if (checkedOnOpen.current === (vault ?? '') || !canLaunch || !data) return;
-    checkedOnOpen.current = vault ?? '';
-    const due = updateCheckDue(data.apps ?? [], Date.now());
+    if (checkedOnOpen.current === 'mac' || !canLaunch || !data) return;
+    checkedOnOpen.current = 'mac';
+    const due = updateCheckDueApps(data.apps ?? [], Date.now());
     if (!due.length) return;
     void (async () => {
-      for (const slug of due) {
-        try { await api.post(`/apps/${encodeURIComponent(slug)}/update/check`, {}); } catch { /* the card's own check says why */ }
+      for (const a of due) {
+        try { await new ApiClient(a.vault ?? vault).post(`/apps/${encodeURIComponent(a.slug)}/update/check`, {}); } catch { /* the card's own check says why */ }
       }
-      void qc.invalidateQueries({ queryKey: ['apps', vault] });
+      void qc.invalidateQueries({ queryKey: APPS_LIST_KEY });
     })();
-  }, [api, canLaunch, data, qc, vault]);
+  }, [canLaunch, data, qc, vault]);
 
   // Shared Apps is read once for the tab's count (pending invitations) and the tab itself.
   const sharedKey = ['apps-shared', vault, appsKey];
@@ -139,15 +146,15 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
   });
   const refreshShared = async () => {
     try { qc.setQueryData(sharedKey, await api.get<SharedList>('/apps/shared?refresh=1')); } catch { void shared.refetch(); }
-    void qc.invalidateQueries({ queryKey: [APPS_WAITING_KEY, vault] });
+    void qc.invalidateQueries({ queryKey: APPS_WAITING_QUERY });
   };
   // Only invitations from people this account works with are counted (S2).
   const invitations = shared.data?.invitations.filter((i) => i.known).length ?? 0;
 
   // K1: the rail's dot is checked again when Apps opens; Apps opens on Shared when something from
   // a known person waits (an invitation, or a shared app not installed here), unless he picked a tab.
-  useEffect(() => { if (canLaunch) void qc.invalidateQueries({ queryKey: [APPS_WAITING_KEY, vault] }); }, [canLaunch, qc, vault]);
-  const waiting = qc.getQueryData<AppsWaiting>([APPS_WAITING_KEY, vault]);
+  useEffect(() => { if (canLaunch) void qc.invalidateQueries({ queryKey: APPS_WAITING_QUERY }); }, [canLaunch, qc]);
+  const waiting = qc.getQueryData<AppsWaiting>(APPS_WAITING_QUERY);
   const waitingNow = invitations + (shared.data?.shared.filter((x) => !x.installed).length ?? 0) || (waiting ? waiting.known + waiting.notInstalled : 0);
   useEffect(() => {
     if (!picked.current && waitingNow > 0) setTabState('shared');
@@ -162,7 +169,7 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
       if (o.kind === 'failed') { setNote({ kind: 'installFailed', repo: o.name, why: o.why, retry: o.fullName }); continue; }
       picked.current = true;
       setTabState('mine');
-      openPage(o.slug, o.sheet);
+      openPageSlug(o.slug, o.sheet);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [followed, vault]);
@@ -174,15 +181,19 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
   });
   const runningInstall = (fullName: string) => !!status.data?.installs.some((i) => !i.done && i.fullName.toLowerCase() === fullName.toLowerCase());
   const installedLook = (slug: string) => {
-    const a = apps.find((x) => x.slug === slug);
-    return a ? { slug: a.slug, name: a.name, icon: appIconSrc(a, vault ?? '', canLaunch), update: !!a.source?.available } : null;
+    const a = bySlug(slug);
+    return a ? { slug: a.slug, name: a.name, icon: appIconSrc(a, a.vault, canLaunch), update: !!a.source?.available } : null;
   };
 
   const shelf = (title: string, rows: AppRow[], id: string) => rows.length > 0 && (
     <section className="apps-shelf" aria-labelledby={id}>
       <div className="apps-shelf__head"><h2 id={id}>{title}</h2></div>
       <div className="apps-tiles">
-        {rows.map((a) => <AppTile key={a.slug} app={a} vault={vault ?? ''} canLaunch={canLaunch} onOpen={() => openPage(a.slug)} onChanged={refresh} />)}
+        {rows.map((a) => (
+          <AppApiScope key={a.hash} vault={a.vault}>
+            <AppTile app={a} vault={a.vault} canLaunch={canLaunch} onOpen={() => openPage(a.hash)} onChanged={refresh} />
+          </AppApiScope>
+        ))}
       </div>
     </section>
   );
@@ -230,7 +241,7 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
               <button type="button" className="apps-empty__cta" onClick={() => askAgent(bus, '/apps ', { fallback: { vault: vault ?? '', title: t('apps.empty.cta') } })}>{t('apps.empty.cta')}</button>
             </section>
           )}
-          {shelf(t('store.madeHere'), own, 'apps-made-h')}
+          {shelf(t('store.madeByYou'), own, 'apps-made-h')}
           {shelf(t('store.fromOthers'), fromOthers, 'apps-others-h')}
           {canLaunch && <TrashList key={`t:${appsKey}`} onChanged={refresh} />}
           {others.length > 0 && (
@@ -271,13 +282,17 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
           onRefresh={() => void refreshShared()}
           installing={runningInstall}
           onInstall={(fullName) => setInstallRef(fullName)}
-          onOpen={(slug) => openPage(slug)}
+          onOpen={(slug) => openPageSlug(slug)}
           onAccepted={() => { void refreshShared(); refresh(); }}
         />
       )}
       {/* One loading marker for the page (tek-kenar C1 delta 2): the list, or the shared list on its tab. */}
       {(isLoading || (tab === 'shared' && shared.isLoading)) && <span data-loading="" hidden />}
-      {pageApp && <AppPage key={pageApp.slug} app={pageApp} vault={vault ?? ''} canLaunch={canLaunch} initialSheet={pageSheet} onClose={() => { setPageSlug(null); setPageSheet(null); }} onChanged={refresh} />}
+      {pageApp && (
+        <AppApiScope vault={pageApp.vault}>
+          <AppPage key={pageApp.hash} app={pageApp} vault={pageApp.vault} canLaunch={canLaunch} initialSheet={pageSheet} onClose={() => { setPage(null); setPageSheet(null); }} onChanged={refresh} />
+        </AppApiScope>
+      )}
       {canLaunch && installRef !== null && (
         <InstallSheet
           key={installRef}

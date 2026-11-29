@@ -575,6 +575,14 @@
 .app-tile__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .app-tile__name { font-family: var(--font-family-display); font-size: var(--font-size-base); font-weight: var(--font-weight-bold); color: var(--color-text); line-height: 1.25; overflow-wrap: anywhere; }
 .app-tile__sub { font-size: var(--font-size-xs); color: var(--color-text-secondary); overflow-wrap: anywhere; }
+/* The project an app works in (apps-tek-yer C3): quiet, after its state. */
+.app-tile__project { color: var(--color-text-tertiary); }
+.app-where__list { display: grid; gap: var(--space-2); margin: 0; }
+.app-where__row { display: grid; grid-template-columns: minmax(8rem, 12rem) 1fr; gap: var(--space-3); align-items: baseline; }
+.app-where__row dt { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.app-where__row dd { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; min-width: 0; }
+.app-where__path { font-family: var(--font-mono); font-size: var(--font-size-xs); overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 560px) { .app-where__row { grid-template-columns: 1fr; gap: var(--space-1); } }
 .app-tile__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; min-height: 28px; margin-top: auto; }
 .app-tile__btn {
   background: transparent; color: var(--color-text-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-full);

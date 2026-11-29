@@ -127,7 +127,7 @@ export function SharedApps({ list, err, reconnect = false, loading, installedLoo
 export function TrashList({ onChanged }: { onChanged: () => void }) {
   const api = useApi();
   const t = useShareT();
-  const [items, setItems] = useState<Array<{ id: string; name: string; fullName: string | null }>>([]);
+  const [items, setItems] = useState<Array<{ id: string; name: string; fullName: string | null; vault?: string }>>([]);
   const [err, setErr] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [open, setOpen] = useState(false);
@@ -144,7 +144,7 @@ export function TrashList({ onChanged }: { onChanged: () => void }) {
         <ul className="apps-others">
           {items.map((i) => (
             <li key={i.id} className="apps-other">
-              <div className="apps-other__text"><span className="apps-other__name">{i.name}</span>{i.fullName && <span className="apps-other__note">{i.fullName}</span>}</div>
+              <div className="apps-other__text"><span className="apps-other__name">{i.name}</span>{(i.fullName || i.vault) && <span className="apps-other__note">{[i.fullName, i.vault].filter(Boolean).join(' · ')}</span>}</div>
               <button type="button" className="apps-other__btn" disabled={restoring} onClick={async () => { setRestoring(true); try { await api.ownerPost('/apps/trash/restore', { id: i.id }); await load(); onChanged(); } catch (e) { setErr(errText(e)); } finally { setRestoring(false); } }}>{t('share.trash.restore')}</button>
             </li>
           ))}

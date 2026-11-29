@@ -85,6 +85,25 @@ const pubRec = () => {
   return updateAppShare(home, r.projectRoot, r.slug, { configId: newConfigId() })!;
 };
 
+/**
+ * Publisher and installer share this test HOME; in life they are two Macs. Apps are Mac-wide
+ * (apps-tek-yer D3/D7), so the publisher's own `tahmin` would make every install here
+ * "already installed": the install runs with the publisher's records out of the registry, and
+ * they come back after it (written raw: the slug refusal would stop them).
+ */
+async function onTeammatesMac<T>(fn: () => Promise<T>): Promise<T> {
+  const p = registryPath(home);
+  const read = () => JSON.parse(readFileSync(p, 'utf-8')) as { apps: AppRecord[] };
+  const reg = read();
+  const theirs = reg.apps.filter((a) => a.projectRoot === pubProject);
+  writeFileSync(p, JSON.stringify({ ...reg, apps: reg.apps.filter((a) => a.projectRoot !== pubProject) }, null, 2));
+  try { return await fn(); } finally {
+    const now = read();
+    writeFileSync(p, JSON.stringify({ ...now, apps: [...now.apps, ...theirs] }, null, 2));
+  }
+}
+const install = (o: Parameters<typeof installApp>[0]) => onTeammatesMac(() => installApp(o));
+
 describe('the share gate', () => {
   const f = (path: string, text: string, mode = '100644') => ({ path, mode, data: Buffer.from(text) });
   it('blocks the never list, links and hard identity; lists what is not sent; never writes a hard value', () => {
@@ -234,7 +253,7 @@ describe('publish', () => {
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: host(null) });
     expect(pv.public).toBe(true);
     expect(pv.license).toBe('MIT');
-    const { rec: inst } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
+    const { rec: inst } = await install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
     expect(() => setAutoUpdate(home, inst, true)).toThrow(/public app never updates by itself/);
   });
 });
@@ -253,7 +272,7 @@ describe('install, update, my own copy, uninstall', () => {
     expect(pv.gate.ok).toBe(true);
     expect(pv.warning).toBe('This app was written by yayinci. It runs on your Mac with your permissions.');
     expect(pv.config.map((c) => c.key)).toEqual(['insight', 'API_KEY']);
-    const { rec: inst } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'benim-insight' }, npm: false });
+    const { rec: inst } = await install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'benim-insight' }, npm: false });
     return { rec, inst, kur };
   }
   const republish = async (file: string, text: string, note = 'Update') => {
@@ -273,11 +292,13 @@ describe('install, update, my own copy, uninstall', () => {
     expect(inst.hash).not.toBe(appHash(instProject, 'tahmin'));
     expect(readAppConfig(home, inst.configId)).toEqual({ insight: 'benim-insight' });
     expect(readFileSync(join(inst.root, 'public', 'app.js'), 'utf-8')).toBe('export const x = 1;\n');
-    // The same app again gets its own name.
+    // The same app again is already on this Mac (apps-tek-yer D7): nothing is written.
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: host('kurucu') });
-    const again = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
-    expect(again.rec.slug).toBe('tahmin-2');
-    expect(again.renamed).toBe(true);
+    const before = readFileSync(registryPath(home), 'utf-8');
+    await expect(install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false }))
+      .rejects.toMatchObject({ code: 'already_installed' });
+    expect(readFileSync(registryPath(home), 'utf-8')).toBe(before);
+    expect(existsSync(join(realpathSync(`${instProject}-apps`), 'installed', 'tahmin-2'))).toBe(false);
   });
 
   it('a bad settings value fails before anything is installed, and the corrected value installs (A3)', async () => {
@@ -286,11 +307,11 @@ describe('install, update, my own copy, uninstall', () => {
     await kur.acceptInvitation((await kur.listInvitations())[0].id);
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: kur });
     const before = readRegistry(home).length;
-    await expect(installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'Günlük yük' }, npm: false }))
+    await expect(install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'Günlük yük' }, npm: false }))
       .rejects.toMatchObject({ code: 'bad_value', message: expect.stringContaining('Which insight takes its short name') });
     expect(readRegistry(home).length).toBe(before);
     // The preview is still there: a second try is not told "this preview is gone".
-    const { rec } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'gunluk-yuk' }, npm: false });
+    const { rec } = await install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'gunluk-yuk' }, npm: false });
     expect(readAppConfig(home, rec.configId)).toEqual({ insight: 'gunluk-yuk' });
   });
 
@@ -425,7 +446,7 @@ describe('install, update, my own copy, uninstall', () => {
     // No pull open: it installs under the same slug and the team's file is untouched.
     const kur = host('kurucu');
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'https://github.com/yayinci/tahmin-app', host: kur });
-    const { rec: inst, renamed } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
+    const { rec: inst, renamed } = await install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, npm: false });
     expect(renamed).toBe(false);
     expect(inst.slug).toBe('tahmin');
     expect(readFileSync(join(team, 'a.json'), 'utf-8')).toBe('{"note":"from the team"}');
@@ -472,7 +493,7 @@ describe('review fixes', () => {
     const kur = host('kurucu');
     if (visibility === 'private') { const inv = await kur.listInvitations(); await kur.acceptInvitation(inv[0].id); }
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: kur });
-    const { rec: inst } = await installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'x-insight' }, npm: false });
+    const { rec: inst } = await install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: pv.sha, config: { insight: 'x-insight' }, npm: false });
     return { kur, inst };
   }
   const commitPub = async (file: string, text: string, opts: Partial<Parameters<typeof publishApp>[1]> = {}) => {
@@ -553,7 +574,7 @@ describe('review fixes', () => {
     const kur = host('kurucu');
     await kur.acceptInvitation((await kur.listInvitations())[0].id);
     const pv = await previewInstall({ home, projectRoot: instProject, ref: 'yayinci/tahmin-app', host: kur });
-    await expect(installApp({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: 'a'.repeat(40), npm: false })).rejects.toMatchObject({ code: 'stale_preview' });
+    await expect(install({ home, projectRoot: instProject, vault: 'kurucu', previewId: pv.previewId, sha: 'a'.repeat(40), npm: false })).rejects.toMatchObject({ code: 'stale_preview' });
   });
 
   it('a temporary error is not stored as lost access', async () => {

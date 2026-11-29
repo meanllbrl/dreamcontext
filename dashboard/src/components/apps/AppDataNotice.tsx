@@ -1,5 +1,9 @@
 import { useId, useState } from 'react';
-import { useApi, useVault } from '../../context/VaultContext';
+import { AppApiScope, useApi, useVault } from '../../context/VaultContext';
+import type { ReactNode } from 'react';
+
+/** An app of another project acts through its own project (apps-tek-yer D5a). */
+const AppScope = ({ vault, children }: { vault?: string; children: ReactNode }) => (vault ? <AppApiScope vault={vault}>{children}</AppApiScope> : <>{children}</>);
 import { useI18n } from '../../context/I18nContext';
 import { useShareT, useShareN } from './Sheet';
 import { askAgent } from './askAgent';
@@ -43,7 +47,7 @@ export interface AppDataView {
   pull: 'none' | 'landing' | 'waiting_merge' | 'user_merge' | string;
 }
 
-interface DataApp { slug: string; name: string; origin?: 'own' | 'installed'; data?: AppDataView }
+interface DataApp { slug: string; name: string; origin?: 'own' | 'installed'; data?: AppDataView; hash?: string; vault?: string }
 
 /** A size in the reader's own number format (a Turkish decimal comma). */
 export function formatBytes(n: number, locale: string): string {
@@ -155,11 +159,13 @@ export function AppDataNotices({ apps, onChanged }: { apps: DataApp[]; onChanged
   return (
     <div className="apps-setup">
       {pulls.map((a) => (
-        <div key={`p:${a.slug}`} className="apps-setup__row" role="status">
+        <div key={`p:${a.hash ?? a.slug}`} className="apps-setup__row" role="status">
           <span style={WRAP}><strong>{a.name}</strong> · <PullState pull={a.data!.pull} /></span>
         </div>
       ))}
-      {asks.map((a, i) => <ApprovalNotice key={`n:${a.slug}`} app={a} primary={i === 0} onChanged={onChanged} />)}
+      {asks.map((a, i) => (
+        <AppScope key={`n:${a.hash ?? a.slug}`} vault={a.vault}><ApprovalNotice app={a} primary={i === 0} onChanged={onChanged} /></AppScope>
+      ))}
     </div>
   );
 }
