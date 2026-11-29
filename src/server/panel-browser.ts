@@ -637,6 +637,11 @@ export function watchPanel(root: string, on: boolean): void {
   if (on) i.mirror?.replay();
 }
 
+/** The window took the panel's last frame off its socket: the next may go (browser-mirror frameAck). */
+export function panelFrameAck(root: string): void {
+  insts.get(keyOf(root))?.mirror?.frameAck();
+}
+
 /** The owner's fluid switch (op `fluid`, owner route only). Kept for the panel's next starts. */
 export function setPanelFluid(root: string, on: boolean): void {
   const i = inst(root);

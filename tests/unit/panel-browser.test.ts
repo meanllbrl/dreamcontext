@@ -9,7 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   KILL_GRACE_MS, OPENED_MS, PANEL_IDLE_MS, SUPER_BUSY_MS, cdpOf, checkInput, closePanelBrowser, handleLazyHit, idleDue, mintPanelToken,
   openPanelBrowser, panelBrowserOp, panelChromeArgv, panelHref, panelState, resetPanelForTests,
-  noteSuperBrowserCall, noteSuperTurnEnd, openAgentTab, panelAttachWanted, setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
+  noteSuperBrowserCall, noteSuperTurnEnd, openAgentTab, panelAttachWanted, panelFrameAck, setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
 } from '../../src/server/panel-browser.js';
 
 const ROOT = '/tmp/dc-panel-browser-test-root';
@@ -408,7 +408,7 @@ describe('the owner closing the Browser tab (owner 2026-11-27: a closed browser 
 
 /** A panel Chrome whose mirror keeps tabs, as the real one does (follow: owner). */
 function tabStandIns(now: { t: number }) {
-  const pace: Array<{ paused?: boolean; fast?: boolean; fluid?: boolean }> = [];
+  const pace: Array<{ paused?: boolean; fast?: boolean; fluid?: boolean; acked?: boolean }> = [];
   const commands: Array<{ method: string; params: unknown }> = [];
   const killed: number[] = [];
   let tabs = [{ id: 'T1', url: 'about:blank', title: '' }];
@@ -426,6 +426,7 @@ function tabStandIns(now: { t: number }) {
     setPaused: (on: boolean) => { pace.push({ paused: on }); },
     setFast: (on: boolean) => { pace.push({ fast: on }); },
     setFluid: (on: boolean) => { pace.push({ fluid: on }); },
+    frameAck: () => { pace.push({ acked: true }); },
     tabs: () => tabs,
     shownTab: () => shown,
     selectTab: (id: string) => { if (!tabs.some((t) => t.id === id)) return false; shown = id; onTabs?.(); return true; },
@@ -443,6 +444,16 @@ function tabStandIns(now: { t: number }) {
 }
 
 describe('tabs, fluid mode and agent-opened addresses (owner 2026-11-27)', () => {
+  it('the window\'s frame ack reaches the panel\'s mirror; a project with no panel browser ignores it', async () => {
+    const now = { t: 6_900_000 };
+    const { pace } = tabStandIns(now);
+    panelFrameAck('/tmp/no-such-panel-project');
+    subscribePanel(ROOT, () => {});
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    panelFrameAck(ROOT);
+    expect(pace.filter((p) => 'acked' in p)).toHaveLength(1);
+  });
+
   it('fluid is the owner\'s switch and runs only while the tab is watched; nothing is painted unwatched', async () => {
     const now = { t: 7_000_000 };
     const { pace } = tabStandIns(now);

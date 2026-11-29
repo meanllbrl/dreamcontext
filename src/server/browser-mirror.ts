@@ -74,13 +74,21 @@ export interface BrowserMirror {
   /** While the owner drives, frames go out every 66 ms instead of 160. */
   setFast: (on: boolean) => void;
   /**
-   * Fluid mode (the owner's switch, never the agent's): frames every 33 ms and each one acked at
-   * once, so a playing video moves smoothly. Off, a frame is acked only when it goes out, so
-   * Chrome encodes no picture that would be dropped.
+   * Fluid mode (the owner's switch, never the agent's): frames every 33 ms, so a playing video
+   * moves smoothly. In every mode a frame is acked to Chrome only when it goes out, so Chrome
+   * encodes no picture that would be dropped, and with `frameAck` the whole line (Chrome, this
+   * server, the window) carries one picture at a time.
    */
   setFluid: (on: boolean) => void;
   /** Paused: no screencast runs (nobody watches); resumed: it starts again on the shown page. */
   setPaused: (on: boolean) => void;
+  /**
+   * The window took the last frame off its socket (a `frame_ack` from the pane). From its first
+   * ack on, ONE frame is in flight at a time: the next goes out only once the last was taken (or
+   * ACK_WAIT_MS passed), and the frames in between are replaced, never queued in the socket. A
+   * window that never acks (an older build) keeps the timed pace.
+   */
+  frameAck: () => void;
   /** The shown page's address and title, or null. */
   shownPage: () => { url: string; title: string } | null;
   /** Every page (tab), in the order it was opened. */
@@ -150,6 +158,11 @@ const STALL_MS = 1500;
 const OWNER_QUIET_MS = 1500;
 /** At most one cursor report this often, whatever the page does (~20 a second). */
 const POINTER_GAP_MS = 50;
+/**
+ * A frame the window has not taken yet holds the next one this long at most, so a lost ack (a
+ * socket that reconnected, a view that went away) costs one slow picture, never a frozen view.
+ */
+const ACK_WAIT_MS = 1000;
 const SCREENCAST = { format: 'jpeg', quality: 60, maxWidth: 1280, maxHeight: 1280, everyNthFrame: 1 } as const;
 
 /** True for an `assistant` frame that calls one of `server`'s tools. */
@@ -222,6 +235,10 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   let lastSentAt = 0;
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   let unsent = false;
+  /** The window acks frames (it said so once): one frame in flight at a time (frameAck). */
+  let paced = false;
+  /** A frame went out and the window has not said it took it. */
+  let inFlight = false;
   let infoTimer: ReturnType<typeof setTimeout> | null = null;
   let lastInfoAt = 0;
   /** Bumped by every announcement Chrome makes, so an answer asked for before it is dropped. */
@@ -241,7 +258,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   let ownerInputAt = -Infinity;
   /** When the last cursor report of each kind went out: a page can call the binding itself, so the pace is held here. */
   const pointerSentAt: Record<'click' | 'type', number> = { click: -Infinity, type: -Infinity };
-  /** Frames of the shown page not acked yet: acked when a frame goes out (fluid off). */
+  /** Frames of the shown page not acked yet: acked when a frame goes out (every mode). */
   let unacked: Array<{ sessionId: string; ack: number }> = [];
   /** Every page id in the order it appeared (the tab strip's order). */
   let opened: string[] = [];
@@ -268,8 +285,13 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     flushTimer = null;
     ackAll();
     if (!latest || !unsent || disposed) return;
+    // The window has not taken the last frame: this one waits (and is replaced by newer ones)
+    // until it does, so a busy window never has pictures piling up in its socket.
+    const held = paced && inFlight ? lastSentAt + ACK_WAIT_MS - now() : 0;
+    if (held > 0) { flushTimer = setTimeout(flush, held); return; }
     unsent = false;
     lastSentAt = now();
+    inFlight = true;
     opts.send(latest);
   };
 
@@ -441,6 +463,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
     latest = null;
     unsent = false;
+    inFlight = false;
     if (announce && had && !disposed) opts.send({ subtype: 'browser_state', state: 'closed', ...(source ? { source } : {}) });
   };
 
@@ -498,9 +521,11 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
         if (!sessionId) return;
         const mine = !!shown && shown.sessionId === sessionId;
         // A frame we will not show is acked at once; the shown page's waits for its turn to go
-        // out, unless fluid mode wants every frame (Chrome paints the next only after an ack).
+        // out, in every mode (Chrome paints the next only after an ack). Fluid acking each one at
+        // once made Chrome encode ~60 a second for the 30 sent: twice the CPU for pictures
+        // dropped (measured 2026-11-29, 61% vs 40% of a core at the same 30 a second shown).
         if (typeof params.sessionId === 'number') {
-          if (mine && !fluid && !paused && typeof params.data === 'string') unacked.push({ sessionId, ack: params.sessionId });
+          if (mine && !paused && typeof params.data === 'string') unacked.push({ sessionId, ack: params.sessionId });
           else void call('Page.screencastFrameAck', { sessionId: params.sessionId }, sessionId);
         }
         if (!shown || !mine || typeof params.data !== 'string') return;
@@ -600,12 +625,17 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       if (!shown) return null;
       return call(method, params, shown.sessionId);
     },
+    frameAck: () => {
+      paced = true;
+      inFlight = false;
+      if (!unsent || disposed) return;
+      // The held frame goes now, at the mode's pace.
+      if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+      queueFrame();
+    },
     setFast: (on) => { fast = on; },
     setFluid: (on) => {
-      if (fluid === on) return;
       fluid = on;
-      // Frames held for their turn go now: fluid wants the next one at once.
-      if (on) ackAll();
     },
     setPaused: (on) => {
       if (paused === on) return;

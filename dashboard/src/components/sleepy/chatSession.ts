@@ -13,7 +13,7 @@ import { appChatParam } from '../../lib/chatAppBinding';
 import { chatToolFor, chatToolParam, type ChatTool } from '../../lib/chatToolBinding';
 import { raiseAskAttention } from '../../lib/attention';
 import {
-  parseChatLine, buildQuestionAnswer, isUrgentChatEvent, settledToolUseIds, parseTelegramClaim, TG_REF_SHAPE, TG_SENTINEL_CHAR,
+  parseChatLine, BROWSER_FRAME_PREFIX, buildQuestionAnswer, isUrgentChatEvent, settledToolUseIds, parseTelegramClaim, TG_REF_SHAPE, TG_SENTINEL_CHAR,
   type ChatEvent, type QuestionSpec, type ClientControl, type HandoffProgress,
 } from '../../lib/chatProtocol';
 import { isHubVerb, planHubAnswer, runHtmlSnapshot, runHubHandover, runHubRenderCard } from '../../lib/hubCommands';
@@ -2598,9 +2598,31 @@ export function createChatSession(
     // state's own banner is the answer, not a reconnect.
   }
 
+  /**
+   * A live browser frame, taken: it goes to its view's store (never the transcript) and the
+   * server hears it was taken, so it sends the next one only now (browser-mirror frameAck). One
+   * frame in flight: a busy window drops stale pictures at the server instead of piling them up
+   * in this socket ahead of its input answers and the chat (task tarayici-smooth-kasma).
+   */
+  function onBrowserFrame(ev: Extract<ChatEvent, { kind: 'browser-frame' }>): void {
+    const panel = ev.source === 'panel';
+    if (!panel) pushBrowserFrame(session.id, ev.frame);
+    else if (mode === 'super') pushBrowserFrame(panelLiveKey(vault), ev.frame);
+    if (ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ type: 'frame_ack', ...(panel ? { source: 'panel' } : {}) })); } catch { /* the server's wait runs out */ }
+    }
+  }
+
   function onSocketMessage(e: MessageEvent): void {
     const raw = typeof e.data === 'string' ? e.data : '';
     if (!raw) return;
+    // The biggest and most frequent message (a base64 picture, up to 30 a second): straight to
+    // the parser, past the substring scans below, each of which would read the whole picture.
+    if (raw.startsWith(BROWSER_FRAME_PREFIX)) {
+      const ev = parseChatLine(raw);
+      if (ev?.kind === 'browser-frame') onBrowserFrame(ev);
+      return;
+    }
     // The chat's MCP status and sign-ins (task mcp-management): session state, never transcript.
     if (raw.includes('"subtype":"mcp_')) {
       if (applyMcpFrame(raw)) return;
@@ -2704,7 +2726,7 @@ export function createChatSession(
     // Nor is a browser frame: it feeds the small live window in the browser step and nothing else,
     // so six frames a second never re-render the transcript (chat/browserLiveStore.ts).
     // The Super panel's browser is the window's, not this session's: its own key (super-sag-panel C7).
-    if (ev.kind === 'browser-frame') { if (ev.source !== 'panel') pushBrowserFrame(session.id, ev.frame); else if (mode === 'super') pushBrowserFrame(panelLiveKey(vault), ev.frame); return; }
+    if (ev.kind === 'browser-frame') { onBrowserFrame(ev); return; }
     if (ev.kind === 'panel-browser-state') { if (mode === 'super') { setPanelBrowser(vault, ev.state); panelHeld = true; } return; }
     if (ev.kind === 'browser-closed') { dropBrowserLive(session.id); return; }
     // Where the agent clicked or typed: the cursor on its browser card, beside the frames.
