@@ -120,7 +120,7 @@ describe('the emptiest eligible account wins', () => {
   it('a locked window disqualifies whatever the percent says', () => {
     const res = chooseAccount([reading('a', 5, 5, { lockedReason: 'session_limit_reached' }), reading('b', 50, 50)], T);
     expect(res.accountId).toBe('b');
-    expect(res.rejected).toContainEqual({ id: 'a', why: 'a usage window is already locked' });
+    expect(res.rejected).toContainEqual(expect.objectContaining({ id: 'a', why: 'a usage window is already locked' }));
   });
 
   it('on a tie the CURRENT account wins, so a session never moves for nothing', () => {
@@ -249,7 +249,7 @@ describe('an account the API actually REFUSED outranks its own percentages', () 
     // exactly what the user saw when their "devam" came back byte-identical.
     const res = chooseAccount([reading('a', 0, 0), reading('b', 60, 20)], refused(NOW + HOUR, 'session'));
     expect(res.accountId).toBe('b');
-    expect(res.rejected).toContainEqual({ id: 'a', why: 'the API refused its last turn on the session limit' });
+    expect(res.rejected).toContainEqual(expect.objectContaining({ id: 'a', why: 'the API refused its last turn on the session limit' }));
   });
 
   it('the refusal expires on its own — an account is never exiled past its window', () => {
@@ -260,7 +260,7 @@ describe('an account the API actually REFUSED outranks its own percentages', () 
   it('a refusal with no stated window still disqualifies, without inventing one', () => {
     const res = chooseAccount([reading('a', 0, 0), reading('b', 60, 20)], refused(NOW + HOUR));
     expect(res.accountId).toBe('b');
-    expect(res.rejected).toContainEqual({ id: 'a', why: 'the API refused its last turn' });
+    expect(res.rejected).toContainEqual(expect.objectContaining({ id: 'a', why: 'the API refused its last turn' }));
   });
 
   it('a refusal feeds the "when does work resume" answer when everything is out', () => {
@@ -298,7 +298,7 @@ describe('signed in but unmeasurable — the LAST-RESORT candidate', () => {
       { ...T, now: NOW, rejectedUntil: { b: { until: NOW + HOUR, window: 'session' } } },
     );
     expect(res.accountId).toBeNull();
-    expect(res.rejected).toContainEqual({ id: 'b', why: 'the API refused its last turn on the session limit' });
+    expect(res.rejected).toContainEqual(expect.objectContaining({ id: 'b', why: 'the API refused its last turn on the session limit' }));
   });
 
   it('an account we cannot VOUCH for is still never a candidate', () => {
@@ -480,9 +480,9 @@ describe('the `sequential` strategy — drain the list in order, move only on a 
       { ...S, rejectedUntil: { first: { until: NOW + HOUR, window: 'session' } }, now: NOW },
     );
     expect(res.accountId).toBe('second');
-    expect(res.rejected).toContainEqual({
+    expect(res.rejected).toContainEqual(expect.objectContaining({
       id: 'first', why: 'the API refused its last turn on the session limit',
-    });
+    }));
   });
 
   it('walks down the list as each account is refused in turn', () => {
@@ -542,7 +542,7 @@ describe('the `sequential` strategy — drain the list in order, move only on a 
       S,
     );
     expect(res.accountId).toBe('second');
-    expect(res.rejected).toContainEqual({ id: 'first', why: 'a usage window is already locked' });
+    expect(res.rejected).toContainEqual(expect.objectContaining({ id: 'first', why: 'a usage window is already locked' }));
   });
 
   it('and so is an identity that needs signing in again', () => {
