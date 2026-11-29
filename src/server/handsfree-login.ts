@@ -177,6 +177,13 @@ const MAC_LOGIN_STRINGS = {
     revoked: 'This device was signed out. Sign in again with the current password.',
     shared: 'On a shared computer, press Return on your Mac when you are done; until then this browser stays connected to your Mac.',
     qr: 'That QR code was already used or has expired. Show a new one on your Mac, or type the password.',
+    pairing: 'Connecting this phone…',
+    installHeading: 'Add dreamcontext to your Home Screen',
+    install1: 'Tap Share at the bottom of Safari.',
+    install2: 'Tap "Add to Home Screen", then open dreamcontext from your Home Screen.',
+    installNote: 'The app connects by itself the first time it opens. If it does not, type your Mac password in the app.',
+    installApp: 'Install the app',
+    goOn: 'Continue',
   },
   tr: {
     title: 'Giriş · dreamcontext',
@@ -197,6 +204,13 @@ const MAC_LOGIN_STRINGS = {
     revoked: 'Bu cihazın oturumu kapatıldı. Güncel şifreyle tekrar giriş yap.',
     shared: 'Ortak bir bilgisayardaysan işin bitince Mac\'te Dönüş\'e bas; bu tarayıcı o zamana kadar Mac\'ine bağlı kalır.',
     qr: 'Bu QR kod kullanılmış ya da süresi dolmuş. Mac\'inde yenisini göster ya da şifreyi yaz.',
+    pairing: 'Bu telefon bağlanıyor…',
+    installHeading: 'dreamcontext\'i ana ekrana ekle',
+    install1: 'Safari\'nin altındaki Paylaş\'a dokun.',
+    install2: '"Ana Ekrana Ekle"ye dokun, sonra ana ekrandaki dreamcontext\'i aç.',
+    installNote: 'Uygulama ilk açılışta kendiliğinden bağlanır. Bağlanmazsa uygulamada Mac şifreni yaz.',
+    installApp: 'Uygulamayı yükle',
+    goOn: 'Devam',
   },
 } as const;
 
@@ -214,32 +228,76 @@ const MAC_LOGIN_JS = `(function(){
     function tick(){var left=Math.ceil((until-Date.now())/1000);if(left<=0){clearInterval(timer);timer=null;btn.disabled=false;say('');return;}say(s[key].replace('{s}',String(left)),true);}
     tick();timer=setInterval(tick,1000);
   }
-  form.addEventListener('submit',function(ev){
-    ev.preventDefault();
-    if(btn.disabled)return;
-    var pass=input.value;if(!pass.trim()){input.focus();return;}
-    btn.disabled=true;say(s.checking,false);
+  var deferred=null;
+  window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();deferred=e;});
+  function standalone(){return navigator.standalone===true||!!(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);}
+  function iosSafari(){var u=navigator.userAgent||'';return /iP(hone|ad|od)/.test(u)||(/Macintosh/.test(u)&&navigator.maxTouchPoints>1);}
+  function landed(){
+    // A fixed host on Android: offer the install before going on (D6). Never on a quick host.
+    if(d.fixed&&deferred&&!standalone()){
+      form.hidden=true;document.getElementById('inst').hidden=false;
+      document.getElementById('ia').addEventListener('click',function(){deferred.prompt();deferred.userChoice.then(function(){location.replace('/');},function(){location.replace('/');});});
+      document.getElementById('ig').addEventListener('click',function(){location.replace('/');});
+      return;
+    }
+    location.replace('/');
+  }
+  function send(body,onRefused){
     var ctl=window.AbortController?new AbortController():null,hang=ctl?setTimeout(function(){ctl.abort();},30000):null;
-    fetch('/api/handsfree/login',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({passphrase:pass}),signal:ctl?ctl.signal:undefined})
+    fetch('/api/handsfree/login',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ctl?ctl.signal:undefined})
       .then(function(r){return r.json().catch(function(){return {};}).then(function(b){return {status:r.status,body:b,mac:r.headers.get('X-Dreamcontext-Surface')==='mac'};});})
       .then(function(o){
         if(hang)clearTimeout(hang);
-        if(o.status===200&&o.body&&o.body.ok){input.value='';say(s.checking,false);location.replace('/');return;}
+        if(o.status===200&&o.body&&o.body.ok){input.value='';say(s.checking,false);landed();return;}
         var e=o.body&&o.body.error;
         if(o.status===429){countdown(e==='busy'?'busy':'wait',o.body.retryAfterMs);return;}
         btn.disabled=false;
-        if(o.status===401&&e==='invalid_passphrase'){say(s.wrong,true);input.select();return;}
+        if(onRefused&&onRefused(o,e))return;
         if(o.status===503&&e==='not_configured'){say(s.notConfigured,true);return;}
         if(!o.mac){say(s.network,true);return;}
         say(s.refused,true);
       })
       .catch(function(){if(hang)clearTimeout(hang);btn.disabled=false;say(s.network,true);});
+  }
+  form.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    if(btn.disabled)return;
+    var pass=input.value;if(!pass.trim()){input.focus();return;}
+    btn.disabled=true;say(s.checking,false);
+    send({passphrase:pass},function(o,e){if(o.status===401&&e==='invalid_passphrase'){say(s.wrong,true);input.select();return true;}return false;});
   });
+  if(d.token){
+    if(d.fixed&&iosSafari()&&!standalone()){
+      // iPhone Safari on a fixed host: the token is NOT spent here. The manifest link carries it,
+      // so the installed app's first launch spends it into the APP's own cookie jar.
+      form.hidden=true;document.getElementById('guide').hidden=false;
+    }else{
+      btn.disabled=true;say(s.pairing,false);
+      send({token:d.token},function(o,e){if(e==='invalid_token'||o.status===401){say(s.qr,true);return true;}return false;});
+    }
+  }
 })();`;
 
-export function renderMacLoginPage(lang: Lang, opts: { revoked: boolean; qrFailed: boolean }): { html: string; csp: string } {
+/** A QR token as the page may carry it (C5): base64url, 16-128 characters; anything else = none. */
+export const LOGIN_TOKEN_SHAPE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+export function renderMacLoginPage(lang: Lang, opts: { revoked: boolean; qrFailed: boolean; token?: string | null; fixedHost?: boolean }): { html: string; csp: string } {
   const s = MAC_LOGIN_STRINGS[lang];
-  const body = `<header class="hf-hero">
+  const token = opts.token && LOGIN_TOKEN_SHAPE_RE.test(opts.token) ? opts.token : null;
+  const fixed = opts.fixedHost === true;
+  // Only a fixed host's manifest carries the token (a quick host's app would be a dead icon).
+  const manifest = fixed && token ? `/manifest.webmanifest?t=${token}` : '/manifest.webmanifest';
+  const body = `<link rel="manifest" href="${esc(manifest)}">
+<section id="guide" class="hf-card" hidden>
+<h2>${esc(s.installHeading)}</h2>
+<ol><li>${esc(s.install1)}</li><li>${esc(s.install2)}</li></ol>
+<p class="small">${esc(s.installNote)}</p>
+</section>
+<section id="inst" class="hf-card" hidden>
+<button id="ia" type="button">${esc(s.installApp)}</button>
+<button id="ig" class="ghost" type="button">${esc(s.goOn)}</button>
+</section>
+<header class="hf-hero">
 ${HANDSFREE_MARK_SVG}
 <p class="hf-eyebrow">${esc(s.eyebrow)}</p>
 <h1>${esc(s.heading)}</h1>
@@ -255,7 +313,7 @@ ${HANDSFREE_MARK_SVG}
 <div class="msg" id="m" role="status" aria-live="polite"></div>
 </form>
 <p class="small" id="shared">${esc(s.shared)}</p>`;
-  return page(lang, s.title, body, MAC_LOGIN_JS, jsonData({ s, qr: opts.qrFailed }));
+  return page(lang, s.title, body, MAC_LOGIN_JS, jsonData({ s, qr: opts.qrFailed, token, fixed }));
 }
 
 /** Headers every Mac `/login` response carries: the token in the URL must never leak through
