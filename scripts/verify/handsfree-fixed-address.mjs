@@ -92,6 +92,18 @@ const report = {
   note(msg) { console.log(`  ${msg}`); },
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The edge lets one wake per slug through per UTC minute (LIMITS.wakePerSlugMinute, bucket
+ *  floor(now/60)); a second wake inside the same minute meets "Tried too often". Each wake of this
+ *  run waits for the next minute after the previous one. */
+let lastWakeAt = 0;
+async function wakeWindow() {
+  if (lastWakeAt) {
+    const wait = (Math.floor(lastWakeAt / 60000) + 1) * 60000 + 1500 - Date.now();
+    if (wait > 0) { console.log(`  (waiting ${Math.ceil(wait / 1000)} s: one wake per address per minute)`); await sleep(wait); }
+  }
+  lastWakeAt = Date.now();
+}
 async function until(fn, ms = 15000, step = 150) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { if (await fn()) return true; } catch { /* retry */ } await sleep(step); }
@@ -537,6 +549,7 @@ async function main() {
     await phone.screenshot({ path: join(SHOTS, 'result-phone-390-off-page.png') });
     if (offShown) {
     await phone.locator('#tx').fill('FROM THE OFF PAGE');
+    await wakeWindow();
     await phone.locator('#send').click();
     report.check('AC7 the wake answers starting and the page waits', await until(async () => !(await phone.locator('#prog').isHidden().catch(() => true)) || !phone.url().includes('offline'), 15000));
     report.check('AC7 a phone run opens on every project (openedBy phone, wokenBy)', await until(async () => { const s = await status(); return s.phase === 'on' && s.openedBy === 'phone' && !!s.wokenBy; }, 40000), JSON.stringify(await status()).slice(0, 300));
@@ -548,6 +561,8 @@ async function main() {
     report.check('AC1 the address is the same across Return and the woken start', (await status()).address?.slug === slug);
     await phone.screenshot({ path: join(SHOTS, 'result-phone-390-delivered.png') });
     await desk.waitForTimeout(800);
+    // The desktop poller reads the status every 30 s while off: the panel shows the woken run within that.
+    report.check('the Mac panel shows the phone-opened run (within the 30 s off poll)', await until(async () => (await desk.locator('[data-testid="hf-mac-panel"][data-phase="on"]:visible').count()) > 0, 40000));
     await sheetShots('4-on-phone-run');
     const adv = desk.locator('[data-testid="hf-mac-advanced"]');
     if (await adv.count()) {
@@ -556,7 +571,7 @@ async function main() {
       report.check('AC21 "Gelişmiş": Çanta modu, Yeni şifre, Kendi alan adın, Adresi bırak; no "Kalıcı adres al"',
         (await desk.locator('[data-testid="hf-mac-bag-row"]').count()) > 0 && (await desk.locator('[data-testid="hf-mac-new-password"]').count()) > 0
         && (await desk.locator('[data-testid="hf-mac-own-domain"]').count()) > 0 && (await desk.locator('[data-testid="hf-mac-release"]').count()) > 0
-        && (await desk.locator('[data-testid="hf-mac-permanent"]').count()) === 0);
+        && (await desk.locator('.hf-mac-advanced-body button', { hasText: /Kalıcı adres al|Get a permanent address/i }).count()) === 0);
       await sheetShots('5-advanced');
       await adv.first().click().catch(() => {});
     } else report.check('"Gelişmiş" is on the panel', false);
@@ -567,6 +582,7 @@ async function main() {
     report.check('Return: off', await until(async () => (await status()).phase === 'off', 15000));
     await phone.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
     report.check('the off page again', await until(async () => phone.locator('#wake').isVisible(), 10000));
+    await wakeWindow();
     await phone.locator('#wake').click({ timeout: 5000 }).catch(() => {});
     report.check('AC7 Uyandır: a phone run, then the page reloads into the app (kept device, no login)', await until(async () => (await status()).phase === 'on', 40000)
       && await until(async () => (await phone.locator('#wake').count()) === 0 && !phone.url().includes('/login'), 40000), phone.url());
@@ -580,6 +596,7 @@ async function main() {
     report.check('AC3 a lease failure starts on a quick tunnel with its reason', q.status === 200 && q.json.mode === 'quick', JSON.stringify(q.json).slice(0, 300));
     await phone.goto(`${tun.origin}/`, { waitUntil: 'domcontentloaded' }).catch(() => {});
     if (await until(async () => phone.locator('#wake').isVisible(), 12000)) {
+      await wakeWindow();
       await phone.locator('#wake').click();
       report.check('AC7 a wake while a quick run is on answers on_quick (its own line, no polling)', await until(async () => (await phone.locator('#retry').isVisible()) && (await phone.locator('#prog').isHidden()), 15000), await phone.locator('#h').innerText().catch(() => ''));
       await phone.screenshot({ path: join(SHOTS, 'result-phone-390-on-quick.png') });
@@ -590,6 +607,7 @@ async function main() {
     await until(async () => { try { await fetch(`${base}/`); return false; } catch { return true; } }, 10000);
     await phone.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
     if (await until(async () => phone.locator('#wake').isVisible(), 12000)) {
+      await wakeWindow();
       await phone.locator('#wake').click();
       report.check('AC7 with the app closed the wake is mac_offline: the reasons card', await until(async () => phone.locator('#why').isVisible(), 20000), await phone.locator('#h').innerText().catch(() => ''));
       await phone.screenshot({ path: join(SHOTS, 'result-phone-390-mac-offline.png') });
