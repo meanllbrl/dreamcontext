@@ -32,6 +32,9 @@ export default defineConfig(async () => {
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/apply-migrations.ts'],
       testTimeout: 20000,
+      // One fake Cloudflare state serves every file: files run one after another so a reset in one
+      // never lands in another's test.
+      fileParallelism: false,
     },
   };
 });
