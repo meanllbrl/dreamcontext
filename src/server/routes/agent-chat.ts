@@ -28,7 +28,8 @@ import { sniffImageType } from '../../lib/image-sniff.js';
 import { listVaults } from '../../lib/vaults.js';
 import { HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
 import { cutProcessGroups } from '../../lib/automations/runner.js';
-import { reapBeforeResume } from '../orphan-chats.js';
+import { awaitTwinsGone } from '../orphan-chats.js';
+
 import { trackChild } from '../lifecycle.js';
 import { recordAgentSession as recordTabSession, resolveAgentSession, resolveAgentSessionAccount } from '../../lib/agent-session-map.js';
 import { writeTabHandoff, readTabHandoff, resolveTabSeed, paneHandoffState, contextTokensFromUsage, ecoModeDefault, applyPaneHandoffToggle, readHandoffRecord, shouldRotateForHandoff, ecoPlusDefault, appendLowered } from '../../lib/context-watch.js';
@@ -1933,8 +1934,12 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
       // unpinned one. No-op unless a resume was asked for and is genuinely still held.
       if (!adoptable) await awaitResumeHandoff(join(projectRoot, '_dream_context'), resumeId);
       // A conversation this server does not hold may still be running in a child a previous
-      // server left behind (ppid 1): end it first, so the spawn below is its only writer.
-      if (!adoptable && (resumeId || sessionId)) await reapBeforeResume(join(projectRoot, '_dream_context'), resumeId, sessionId);
+      // server left behind: the spawn below waits until it ended, so it is the only writer.
+      // It is waited for, never ended (orphan-chats.ts): still running after the wait, this open
+      // is refused and the window's reconnect asks again.
+      if (!adoptable && (resumeId || sessionId) && !(await awaitTwinsGone(join(projectRoot, '_dream_context'), resumeId, sessionId, WINDOW_TWIN_WAIT_MS))) {
+        settleSupersede(false); releaseOpening(); rejectUpgrade(socket, 409); return;
+      }
 
       const wss = new WebSocketServer({ noServer: true });
       // A Mac-mode phone socket: the device this socket proved (its id's hash) owns whatever it
@@ -6611,6 +6616,9 @@ import { liveTranscriptPath } from '../../lib/transcript-locate.js';
 import { phoneReadsAsRun, phoneRunItems } from '../../lib/automations/run-chat.js';
 import { approvedRunTarget } from '../../lib/automations/approved-run-target.js';
 import { realPath } from '../../lib/real-path.js';
+
+/** How long a window's open waits for a copy an earlier server left running its conversation. */
+const WINDOW_TWIN_WAIT_MS = 10 * 60_000;
 
 export {
   parseTranscriptHistory,

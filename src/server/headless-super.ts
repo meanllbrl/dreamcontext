@@ -24,9 +24,13 @@ import { setSuperOwnerLineSink, setSuperWaker, superVaultName, type SuperWakeCau
 import { appendOpenLog } from '../lib/window-open-log.js';
 import { claudeConversationExists } from './routes/agent-spawn-shared.js';
 import { findLiveChat, stopLiveChat } from './routes/agent-chat-live.js';
-import { reapBeforeResume } from './orphan-chats.js';
+import { awaitTwinsGone } from './orphan-chats.js';
+
 import { readAgentUiSettings } from './routes/launcher.js';
 import { rosterPermissionMode } from './routes/agent-sessions.js';
+
+/** How long a headless Super start waits for a copy an earlier server left running (then: busy, asked again). */
+const HEADLESS_SUPER_TWIN_WAIT_MS = 60_000;
 
 /** What a wake did. `live`: the Super already runs (its injector is there). `started`: a process
  *  was spawned and registered its injector. `refused`: no Super may run for this session now (off,
@@ -181,10 +185,13 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
   }
   // A record whose first turn never ran has no transcript yet: started under its id, never resumed.
   const resumed = claudeConversationExists(o.sessionId);
-  // A copy an earlier server left running this conversation is ended first, as a window's
-  // resume does (orphan-chats.ts): one conversation never has two writers.
-  // A first turn still running elsewhere has no transcript yet: its `--session-id` is looked for too.
-  await reapBeforeResume(contextRoot, resumed ? o.sessionId : '', resumed ? '' : o.sessionId);
+  // A copy an earlier server left running this conversation is waited for, never ended, as a
+  // window's resume does (orphan-chats.ts): one conversation never has two writers. A first turn
+  // still running elsewhere has no transcript yet: its `--session-id` is looked for too.
+  if (!(await awaitTwinsGone(contextRoot, resumed ? o.sessionId : '', resumed ? '' : o.sessionId, HEADLESS_SUPER_TWIN_WAIT_MS))) {
+    appendOpenLog('telegram_headless_refused', { session: short, status: 'earlier_copy_running', cause }, o.home);
+    return 'busy';
+  }
   if (findLiveChat(o.sessionId)) return chatInjector(o.sessionId) ? 'live' : 'busy';
   const sock = new HeadlessSocket();
   const asked = Date.now();

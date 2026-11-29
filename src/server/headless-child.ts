@@ -21,7 +21,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { appendOpenLog } from '../lib/window-open-log.js';
 import { HEADLESS_START_MS, HeadlessSocket } from './headless-super.js';
 import { findLiveChat } from './routes/agent-chat-live.js';
-import { reapBeforeResume } from './orphan-chats.js';
+import { awaitTwinsGone } from './orphan-chats.js';
 import { rosterPermissionMode } from './routes/agent-sessions.js';
 
 export interface HeadlessChildOpts {
@@ -62,6 +62,9 @@ async function liveWithin(sessionId: string, ms: number): Promise<boolean> {
   return !!findLiveChat(sessionId);
 }
 
+/** How long the server's own resume of a child waits for a copy an earlier server left running. */
+const HEADLESS_TWIN_WAIT_MS = 2 * 60_000;
+
 export async function startChildHeadless(o: HeadlessChildOpts): Promise<HeadlessChildStart> {
   if (o.tool) return { ok: false, why: `a ${o.tool} child is started only by a window` };
   if (!MODES.has(o.mode)) return { ok: false, why: 'unknown mode' };
@@ -71,9 +74,12 @@ export async function startChildHeadless(o: HeadlessChildOpts): Promise<Headless
   const sessionId = o.resumeId ?? randomUUID();
   if (o.resumeId && findLiveChat(o.resumeId)) return { ok: true, sessionId };
   if (o.resumeId) {
-    // A copy an earlier server left running this conversation is ended first, as a window's
-    // resume does (orphan-chats.ts): one conversation never has two writers.
-    await reapBeforeResume(contextRoot, o.resumeId);
+    // A copy an earlier server left running this conversation is waited for, never ended, as a
+    // window's resume does (orphan-chats.ts): one conversation never has two writers.
+    if (!(await awaitTwinsGone(contextRoot, o.resumeId, '', HEADLESS_TWIN_WAIT_MS))) {
+      appendOpenLog('child_headless_failed', { session: o.resumeId.slice(0, 8), refusal: 'earlier_copy_running' }, o.home);
+      return { ok: false, why: 'an earlier copy of it is still running' };
+    }
     if (findLiveChat(o.resumeId)) return { ok: true, sessionId };
   }
   const { startChatSession } = await import('./routes/agent-chat.js');
