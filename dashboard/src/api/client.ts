@@ -146,10 +146,66 @@ function countPhoneRefusal(): void {
   w.__dcPhoneRefused = (w.__dcPhoneRefused ?? 0) + 1;
 }
 
+/**
+ * How long one request may go unanswered before it fails with {@link REQUEST_TIMEOUT}.
+ *
+ * Without it a request that never answers is a loading state that never ends (owner 2026-11-29: a
+ * member's chat and photo stayed blank and grey). A stalled server (a machine deep in swap, a
+ * record lock that never frees) cuts the socket at 30 s, but WebKit then sends the same request
+ * again, twice: 90 s per request, measured. Six of those fill the browser's six connections to
+ * the server, and every request after them (a photo, a member's open) waits in the browser
+ * forever. Failing at 25 s, before the server's cut, frees the connection, and the caller's own
+ * error path (React Query's retry, a Retry line) takes over.
+ */
+export const REQUEST_DEADLINE_MS = 25_000;
+/** The {@link RequestError} code of a request that hit {@link REQUEST_DEADLINE_MS}. */
+export const REQUEST_TIMEOUT = 'timeout';
+
+/**
+ * Routes the server itself holds open past its 30 s cut (`holdOpen` in src/server/hold-open.ts):
+ * an app's launch, build, call or install, the Assistant's long verbs, an account refresh. These
+ * answer when their work does, so no deadline applies to them.
+ */
+const HELD_ROUTE = /^\/(apps|assistant)\/|^\/agent\/accounts\//;
+
+/** The deadline a request to `path` gets: none for a held route, else {@link REQUEST_DEADLINE_MS}. */
+export function requestDeadlineMs(path: string): number {
+  return HELD_ROUTE.test(path) ? 0 : REQUEST_DEADLINE_MS;
+}
+
+function isAbort(e: unknown): boolean {
+  return (e as { name?: unknown } | null)?.name === 'AbortError';
+}
+
+/**
+ * `fetch` that fails with a `timeout` {@link RequestError} once `deadlineMs` passes (0 = none),
+ * the body's read included: `read` runs inside the deadline, so a response whose body stalls
+ * ends too. A caller's own `signal` still aborts it.
+ */
+async function fetchWithin<T>(url: string, init: RequestInit, deadlineMs: number, read: (res: Response) => Promise<T>): Promise<T> {
+  if (!deadlineMs) return read(await fetch(url, init));
+  const ctl = new AbortController();
+  const outer = init.signal;
+  const follow = () => ctl.abort(outer?.reason);
+  if (outer?.aborted) follow();
+  else outer?.addEventListener('abort', follow, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, deadlineMs);
+  try {
+    return await read(await fetch(url, { ...init, signal: ctl.signal }));
+  } catch (err) {
+    if (timedOut) throw new RequestError('The app did not answer in time. Try again.', 0, REQUEST_TIMEOUT);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', follow);
+  }
+}
+
 export class ApiClient {
   constructor(private readonly vault: string | null) {}
 
-  private async request<T>(path: string, options?: RequestInit): Promise<T> {
+  private async request<T>(path: string, options?: RequestInit, deadlineMs = requestDeadlineMs(path)): Promise<T> {
     // On the phone only the allowed routes exist for this page: answer the
     // server's own refusal locally instead of sending a request it is built to refuse.
     if (!phoneAllows(options?.method ?? 'GET', `${BASE_URL}${path}`)) {
@@ -163,26 +219,22 @@ export class ApiClient {
     if (this.vault) {
       headers['X-Dreamcontext-Vault'] = this.vault;
     }
-    const res = await fetch(`${BASE_URL}${path}`, {
-      ...options,
-      headers,
+    return fetchWithin(`${BASE_URL}${path}`, { ...options, headers }, deadlineMs, async (res) => {
+      if (!res.ok) {
+        let message = `Request failed: ${res.status}`;
+        let code = '';
+        try {
+          const err = await res.json() as ApiError;
+          if (err.message) message = err.message;
+          if (err.error) code = err.error;
+        } catch (e) { if (isAbort(e)) throw e; /* else a non-JSON error response */ }
+        // The route's own `error` slug rides along. Callers that show a failure to a PERSON
+        // need to pick their own words for it — matching on the English of `message` would be
+        // a UI that breaks when a route reworded itself.
+        throw new RequestError(message, res.status, code);
+      }
+      return await res.json() as T;
     });
-
-    if (!res.ok) {
-      let message = `Request failed: ${res.status}`;
-      let code = '';
-      try {
-        const err = await res.json() as ApiError;
-        if (err.message) message = err.message;
-        if (err.error) code = err.error;
-      } catch { /* non-JSON error response */ }
-      // The route's own `error` slug rides along. Callers that show a failure to a PERSON
-      // need to pick their own words for it — matching on the English of `message` would be
-      // a UI that breaks when a route reworded itself.
-      throw new RequestError(message, res.status, code);
-    }
-
-    return await res.json() as T;
   }
 
   get<T>(path: string): Promise<T> {
@@ -201,14 +253,12 @@ export class ApiClient {
     }
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.vault) headers['X-Dreamcontext-Vault'] = this.vault;
-    const res = await fetch(`${BASE_URL}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+    const init: RequestInit = { method, headers, body: body === undefined ? undefined : JSON.stringify(body) };
+    return fetchWithin(`${BASE_URL}${path}`, init, requestDeadlineMs(path), async (res) => {
+      let data: T;
+      try { data = await res.json() as T; } catch (e) { if (isAbort(e)) throw e; data = {} as T; }
+      return { status: res.status, data };
     });
-    let data: T;
-    try { data = await res.json() as T; } catch { data = {} as T; }
-    return { status: res.status, data };
   }
 
   post<T>(path: string, body: unknown): Promise<T> {
