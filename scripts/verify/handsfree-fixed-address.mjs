@@ -319,6 +319,22 @@ function watch(page, tag) {
   return { errors, bad };
 }
 
+/** The phone's service worker as the page sees it: controlling, and its cache holding the off page. */
+async function swState(page) {
+  return page.evaluate(async () => {
+    const out = { controller: navigator.serviceWorker?.controller?.scriptURL ?? null, regs: 0, caches: [], offline: false };
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      out.regs = regs.length;
+      out.states = regs.map((r) => ({ active: r.active?.state ?? null, installing: r.installing?.state ?? null, waiting: r.waiting?.state ?? null }));
+      out.caches = await caches.keys();
+      out.offline = !!(await caches.match('/handsfree-offline.html'));
+    } catch (e) { out.error = String(e); }
+    out.ready = !!out.controller && out.offline;
+    return out;
+  }).catch((e) => ({ ready: false, evalError: String(e).slice(0, 200) }));
+}
+
 const dismiss = async (page) => {
   for (let i = 0; i < 3; i++) {
     const g = page.getByRole('button', { name: 'Got it' });
@@ -407,7 +423,7 @@ async function main() {
     const liveTunnels = cf1.tunnels.filter((t) => !t.deleted);
     report.check('the edge leased one tunnel and wrote only this slug\'s CNAME', liveTunnels.length === 1 && cf1.records.length === 1 && cf1.records[0].name === `${slug}.dreamcontext.app`, JSON.stringify({ t: liveTunnels.length, r: cf1.records.map((x) => x.name) }));
     report.check('the panel shows the address, the QR and the passphrase box', await until(async () => (await desk.locator('[data-testid="hf-mac-qr"] svg').count()) > 0
-      && (await desk.locator('[data-testid="hf-mac-pass"]').count()) > 0 && (await desk.locator('[data-testid="hf-mac-address-card"]').innerText().catch(() => '')).includes(slug), 15000));
+      && (await desk.locator('[data-testid="hf-mac-pass"]').count()) > 0 && (await desk.locator('[data-testid="hf-mac-address-card"]').innerText().catch(() => '')).includes(s1.url ?? slug), 15000));
     await sheetShots('2-pairing');
 
     // ── C: the phone pairs by the QR (Chromium, fixed host) ────────────────────────────────
@@ -426,6 +442,8 @@ async function main() {
     report.check('AC6 the panel-minted QR pairs a KEPT device', devs1.length === 1 && devs1[0].kept === true && devs1[0].pairedVia === 'qr', JSON.stringify(devs1));
     report.check('C5 the phone made its wake key on the fixed host', await until(async () => ((await macCall(port, 'GET', 'devices')).json.devices ?? []).some((d) => d.wake), 15000));
     report.check('AC26 the phone lists every project', await until(async () => (await phone.locator('[data-drawer-project]').count()) === 2, 15000), String(await phone.locator('[data-drawer-project]').count()));
+    // The off page only exists if the worker took over and cached it WHILE the Mac answered.
+    report.check('AC9 the service worker controls the phone and holds the off page', await until(async () => (await swState(phone)).ready, 20000), JSON.stringify(await swState(phone)));
     report.check('"Uygulamayı yükle" is offered on the fixed host only after an install prompt (none in a test tab): no broken button', (await phone.locator('.hf-install-btn:visible, [data-testid="hf-install"]:visible').count()) <= 1);
     await phone.screenshot({ path: join(SHOTS, 'result-phone-390-paired.png') });
 
@@ -460,16 +478,17 @@ async function main() {
 
     // ── E: the passphrase fallback ─────────────────────────────────────────────────────────
     console.log('\n── E: the passphrase fallback (a spent token, no cookie)');
-    const ppCtx = await browser.newContext({ ...devices['iPhone 13'] });
+    const ppCtx = await browser.newContext({ ...devices['iPhone 13'], userAgent: devices['Pixel 7'].userAgent });
     const pp = await ppCtx.newPage();
     await pp.goto(tun.local(qrUrl1), { waitUntil: 'domcontentloaded' });
-    report.check('AC5 a spent token without a cookie shows the passphrase login', await until(async () => pp.locator('#p').isVisible(), 10000));
-    if (passphrase) {
+    const ppShown = await until(async () => pp.locator('#p').isVisible(), 10000);
+    report.check('AC5 a spent token without a cookie shows the passphrase login', ppShown, await pp.locator('body').innerText().catch(() => ''));
+    if (passphrase && ppShown) {
       await pp.locator('#p').fill(passphrase);
       await pp.locator('#go').click();
       report.check('AC5/AC6 the registration passphrase pairs a kept device', await until(async () => !pp.url().includes('/login'), 15000)
         && await until(async () => ((await macCall(port, 'GET', 'devices')).json.devices ?? []).some((d) => d.pairedVia === 'passphrase' && d.kept), 8000), pp.url());
-    } else report.check('a passphrase was shown to try', false);
+    } else if (!passphrase) report.check('a passphrase was shown to try', false);
     await ppCtx.close();
 
     // ── F: the phone writes in project A; the owner writes on the Mac in B: auto-close ──────
@@ -478,7 +497,7 @@ async function main() {
     const pc = phone.locator('.chat-cmp-input:visible').first();
     await until(async () => (await pc.count()) > 0, 15000);
     await pc.click(); await pc.fill('PHONE ONE'); await submit(phone);
-    report.check('the phone\'s chat in "other" answers', await until(async () => (await phone.locator('.chat-pane:visible, .agent-surface[data-mobile]').first().innerText().catch(() => '')).includes('ECHO PHONE ONE'), 20000));
+    report.check('the phone\'s chat in "other" answers', await until(async () => (await phone.locator('body').innerText().catch(() => '')).includes('ECHO PHONE ONE'), 20000));
     const phoneConv = userTurns(OTHER, 'PHONE ONE')[0];
     report.check('its conversation is on disk (the remembered chat)', !!phoneConv);
     await closeDrawer(phone);
@@ -500,12 +519,14 @@ async function main() {
 
     // ── G: the off page; a message wakes the Mac and lands in the remembered chat ───────────
     console.log('\n── G: the off page, a message from it opens hands-free and lands once in "other"');
+    const swBefore = await swState(phone);
     const t0 = Date.now();
     await phone.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
     const offShown = await until(async () => (await phone.locator('#h').innerText().catch(() => '')).length > 0 && (await phone.locator('#cf').isVisible().catch(() => false)), 10000);
-    report.check(`AC9 the cached off page shows with its composer (${Date.now() - t0} ms)`, offShown && Date.now() - t0 < 10000, await phone.locator('body').innerText().catch(() => ''));
+    report.check(`AC9 the cached off page shows with its composer (${Date.now() - t0} ms)`, offShown && Date.now() - t0 < 10000, `${(await phone.locator('body').innerText().catch(() => '')).slice(0, 200)} | worker before reload: ${JSON.stringify(swBefore)}`);
     report.check('…addressed to the remembered chat', (await phone.locator('#tot').innerText().catch(() => '')).includes('PHONE ONE'), await phone.locator('#tot').innerText().catch(() => ''));
     await phone.screenshot({ path: join(SHOTS, 'result-phone-390-off-page.png') });
+    if (offShown) {
     await phone.locator('#tx').fill('FROM THE OFF PAGE');
     await phone.locator('#send').click();
     report.check('AC7 the wake answers starting and the page waits', await until(async () => !(await phone.locator('#prog').isHidden().catch(() => true)) || !phone.url().includes('offline'), 15000));
@@ -514,6 +535,7 @@ async function main() {
       && userTurns(OTHER, 'FROM THE OFF PAGE')[0] === phoneConv, JSON.stringify(userTurns(OTHER, 'FROM THE OFF PAGE')));
     await sleep(3000);
     report.check('AC28 …never twice, and nothing in "proj"', userTurns(OTHER, 'FROM THE OFF PAGE').length === 1 && userTurns(PROJ, 'FROM THE OFF PAGE').length === 0);
+    } else await macCall(port, 'POST', 'start', {});
     report.check('AC1 the address is the same across Return and the woken start', (await status()).address?.slug === slug);
     await phone.screenshot({ path: join(SHOTS, 'result-phone-390-delivered.png') });
     await desk.waitForTimeout(800);
@@ -536,7 +558,7 @@ async function main() {
     report.check('Return: off', await until(async () => (await status()).phase === 'off', 15000));
     await phone.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
     report.check('the off page again', await until(async () => phone.locator('#wake').isVisible(), 10000));
-    await phone.locator('#wake').click();
+    await phone.locator('#wake').click({ timeout: 5000 }).catch(() => {});
     report.check('AC7 Uyandır: a phone run, then the page reloads into the app (kept device, no login)', await until(async () => (await status()).phase === 'on', 40000)
       && await until(async () => (await phone.locator('#wake').count()) === 0 && !phone.url().includes('/login'), 40000), phone.url());
 

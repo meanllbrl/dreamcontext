@@ -228,7 +228,7 @@ export function MacPanel() {
         <div className="hf-card hf-mac-pass" data-testid="hf-mac-pass">
           <p className="hf-quiet">{t('handsfree.mac.passShownOnce')}</p>
           <code className="hf-mono hf-mac-pass-value">{passphrase}</code>
-          <div className="hf-actions"><CopyButton text={passphrase} testId="hf-mac-copy-pass" /></div>
+          <div className="hf-actions"><CopyButton text={passphrase} testId="hf-mac-copy-pass" plain /></div>
           {onPermanent && <p className="hf-quiet">{t('handsfree.mac.fallbackShown')}</p>}
         </div>
       )}
