@@ -281,8 +281,8 @@ export type ChatEvent =
    *                     The user is TOLD which account —
    *                     the billed account never changes silently.
    * `switched: false` → nothing changed and the turn already went out on the current account.
-   *                     `reason` says why: `all_exhausted` (with `earliestResetAt`, so the
-   *                     surface can say WHEN work resumes), `stayed_put`, or
+   *                     `reason` says why: `all_exhausted` (no account serves; with `earliestResetAt`, so the
+   *                     surface can say WHEN work resumes), `all_near` (none under the switch line, but this one still serves), `stayed_put`, or
    *                     `auto_switch_disabled`.
    *
    * `limit_near` is a FORECAST — the percentage is approaching the threshold. `limit_hit` is
@@ -301,7 +301,7 @@ export type ChatEvent =
       kind: 'account-switch';
       switched: boolean;
       reason: 'limit_near' | 'limit_hit' | 'limit_known' | 'needs_relogin' | 'all_exhausted'
-        | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'come_home' | 'resumed_at_reset';
+        | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'come_home' | 'resumed_at_reset' | 'all_near';
       accountId: string;
       fromAccountId?: string;
       email?: string;
@@ -310,7 +310,7 @@ export type ChatEvent =
       /** The destination's weekly window, so the banner never names only the cheap one. */
       weeklyPercent?: number;
       earliestResetAt?: number;
-      rejected?: Array<{ id: string; why: string }>;
+      rejected?: Array<{ id: string; why: string; until?: number }>;
       pendingText?: string;
       /** EVERY owner message held for this restart, oldest first (`pendingText` is the first).
        *  A message typed while the restart is owed joins it instead of going out on the account
@@ -1229,7 +1229,8 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
           const o = r && typeof r === 'object' ? r as Record<string, unknown> : null;
           const id = str(o?.id);
           const why = str(o?.why);
-          return id && why ? [{ id, why }] : [];
+          const until = typeof o?.until === 'number' && Number.isFinite(o.until) ? o.until : undefined;
+          return id && why ? [{ id, why, ...(until === undefined ? {} : { until }) }] : [];
         })
       : undefined;
     const reason = obj.reason;
@@ -1238,7 +1239,7 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
       switched: obj.switched === true,
       reason: reason === 'limit_near' || reason === 'limit_hit' || reason === 'limit_known'
         || reason === 'needs_relogin' || reason === 'all_exhausted' || reason === 'stayed_put'
-        || reason === 'switch_stalled' || reason === 'come_home' || reason === 'resumed_at_reset'
+        || reason === 'switch_stalled' || reason === 'come_home' || reason === 'resumed_at_reset' || reason === 'all_near'
         ? reason
         : 'auto_switch_disabled',
       accountId: str(obj.accountId) ?? '',

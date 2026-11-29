@@ -285,8 +285,15 @@ function rejectedState(why: string): { tone?: 'bad' | 'warn'; icon?: ReactNode; 
   return { label: 'usage unknown' };
 }
 
+/** When a full account serves again: the time today, the weekday and time beyond a day. */
+function backAt(ms: number): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return ms - Date.now() > 20 * 3_600_000 ? `${d.toLocaleDateString([], { weekday: 'short' })} ${time}` : time;
+}
+
 function OtherAccounts({ rejected, exclude, accounts }: {
-  rejected: Array<{ id: string; why: string }>;
+  rejected: Array<{ id: string; why: string; until?: number }>;
   exclude: string[];
   accounts: ClaudeAccountWire[];
 }) {
@@ -308,6 +315,7 @@ function OtherAccounts({ rejected, exclude, accounts }: {
             {st.session !== undefined && <UsageMeter label="5h" percent={st.session} />}
             {st.weekly !== undefined && <UsageMeter label="wk" percent={st.weekly} />}
             {st.label && !st.icon && <span>· {st.label}</span>}
+            {r.until !== undefined && r.until > Date.now() && <span>· back {backAt(r.until)}</span>}
           </NoticeChip>
         );
         return canSignIn ? (
@@ -331,7 +339,7 @@ function OtherAccounts({ rejected, exclude, accounts }: {
 type AccountMove = {
   switched: boolean;
   reason: 'limit_near' | 'limit_hit' | 'limit_known' | 'needs_relogin' | 'all_exhausted'
-    | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'come_home' | 'resumed_at_reset';
+    | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'come_home' | 'resumed_at_reset' | 'all_near';
   accountId: string;
   fromAccountId?: string;
   email?: string;
@@ -339,7 +347,7 @@ type AccountMove = {
   weeklyPercent?: number;
   earliestResetAt?: number;
   unmeasured?: boolean;
-  rejected?: Array<{ id: string; why: string }>;
+  rejected?: Array<{ id: string; why: string; until?: number }>;
 };
 
 /** The full sentence for a move — kept as the card's hover `detail`, so the honest long form
@@ -364,6 +372,9 @@ function moveSentence(move: AccountMove, who: string, when: string): string {
       ? `Every account is at its limit. The first one frees up at ${when} — this message went out on the current account, so you will see its own limit error if it lands.`
       : 'Every account is at its limit. This message went out on the current account.';
   }
+  if (move.reason === 'all_near') {
+    return `No account is under 90%, so work stays on ${who}${landed}. It still has room; new work moves as soon as another account opens up.`;
+  }
   if (move.reason === 'stayed_put') return `This account hit its limit and no other account is in better shape${when ? `, so work resumes at ${when}` : ''}.`;
   if (move.reason === 'resumed_at_reset') return 'The usage limit reset, so this chat went on by itself (Settings → Models → Limit rules → Continue at reset).';
   if (move.reason === 'switch_stalled') return 'This chat could not be moved to another account, so your messages went out on this one. Open a new chat to start on another account.';
@@ -386,6 +397,7 @@ function moveSentence(move: AccountMove, who: string, when: string): string {
  *   • needs_relogin — the old account is signed out; offers to sign it back in.
  *   • unmeasured   — a last-resort pick: the destination says "usage unknown", never meters.
  *   • all_exhausted / stayed_put — nowhere to go: WHEN work resumes is the big number.
+ *   • all_near     — nothing under the switch line, but this account still serves: says so.
  *   • switch_stalled — a move was announced and never performed.
  *   • auto_switch_disabled — reporting without acting, plus the switch that would act.
  */
@@ -458,6 +470,39 @@ export function AccountSwitchBanner({ move, onDismiss, tool = '' }: {
           </div>
         </div>
         <OtherAccounts rejected={rejected} exclude={[move.accountId, ...(fromId ? [fromId] : [])]} accounts={accounts} />
+      </Notice>
+    );
+  }
+
+  // Nearly full is not full (owner, 2026-11-29): no account is under the switch line, but this
+  // one still serves. The card says where the work runs and how full it is; the other accounts
+  // keep their own state, a full one with the time it comes back.
+  if (move.reason === 'all_near') {
+    return (
+      <Notice
+        tone="warn"
+        icon={<Glyph.clock />}
+        title="Staying on a nearly full account"
+        detail={detail}
+        onDismiss={onDismiss}
+        testId="account-switch"
+      >
+        <div className="chat-notice-move">
+          <div className="chat-notice-node">
+            <AccountAvatar email={to.email} size="lg" />
+            <div>
+              <div className="chat-notice-who">{to.short}</div>
+              <div className="chat-notice-st">still working here</div>
+              {(move.sessionPercent !== undefined || move.weeklyPercent !== undefined) && (
+                <div className="chat-notice-meters">
+                  {move.sessionPercent !== undefined && <UsageMeter label="5h" percent={move.sessionPercent} showValue />}
+                  {move.weeklyPercent !== undefined && <UsageMeter label="wk" percent={move.weeklyPercent} showValue />}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+        <OtherAccounts rejected={rejected} exclude={[move.accountId]} accounts={accounts} />
       </Notice>
     );
   }

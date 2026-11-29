@@ -98,7 +98,7 @@ import { isUsableServerName, type McpLiveServer } from '../../lib/mcp-wire.js';
 import { probeAccountForDecision, type ProbeOutcome } from '../../lib/claude-usage-probe.js';
 import { otherAccountSignedIn, readUsageLimits, usageReadingIsCurrent, type UsageLimitsResponse } from '../../lib/claude-usage.js';
 import {
-  SWITCH_THRESHOLD_PERCENT, chooseAccount, provenPastThreshold, shouldProbe, shouldSwitchAway, type AccountReading, type ChooseResult,
+  SWITCH_THRESHOLD_PERCENT, chooseAccount, pickRoomLeft, provenPastThreshold, shouldProbe, shouldSwitchAway, type AccountReading, type ChooseResult,
 } from '../../lib/claude-account-switch.js';
 import { readLimitSignal, type LimitSignal } from '../../lib/claude-limit-signal.js';
 import { clearSignedOut, isAuthFailureFrame, recordSignedOut } from '../../lib/claude-signed-out.js';
@@ -5481,7 +5481,7 @@ export function startChatSession(
     }));
     if (!alive) return true;
 
-    const choice = chooseAccount(readings, {
+    let choice = chooseAccount(readings, {
       threshold: SWITCH_THRESHOLD_PERCENT,
       currentId: activeAccountId,
       preferredId: accounts.find((a) => a.preferred)?.id ?? null,
@@ -5500,6 +5500,40 @@ export function startChatSession(
         orgOf: Object.fromEntries(accounts.map((a) => [a.id, a.organizationUuid])),
       }),
     });
+
+    // Nothing under the switch line, but an account past it still serves (`AT_LIMIT_PERCENT`
+    // is the one definition of full). Work goes there, or stays here, and nothing calls every
+    // account full: owner 2026-11-29, "tüm hesaplar limitte diyor ama değil?" at a 97% week.
+    const room = choice.accountId === null ? pickRoomLeft(choice, activeAccountId, accounts.map((a) => a.id)) : null;
+    if (room && room.id === activeAccountId) {
+      if (cause !== 'limit_near') return false;
+      const live = (key: 'session' | 'weekly') => activeReading.limits?.limits.find((l) => l.key === key && l.resetsAt > Date.now())?.percent;
+      const sessionPercent = live('session');
+      const weeklyPercent = live('weekly');
+      sendMeta({
+        subtype: 'account_switch',
+        switched: false,
+        reason: 'all_near',
+        accountId: activeAccountId,
+        rejected: choice.rejected.filter((r) => r.id !== activeAccountId),
+        ...(sessionPercent === undefined ? {} : { sessionPercent }),
+        ...(weeklyPercent === undefined ? {} : { weeklyPercent }),
+        ...(choice.earliestResetAt === undefined ? {} : { earliestResetAt: choice.earliestResetAt }),
+      });
+      return false;
+    }
+    if (room) {
+      const reading = readings.find((r) => r.id === room.id)?.limits;
+      const live = (key: 'session' | 'weekly') => reading?.limits.find((l) => l.key === key && l.resetsAt > Date.now())?.percent;
+      const sessionPercent = live('session');
+      const weeklyPercent = live('weekly');
+      choice = {
+        accountId: room.id,
+        rejected: choice.rejected.filter((r) => r.id !== room.id),
+        ...(sessionPercent === undefined ? {} : { sessionPercent }),
+        ...(weeklyPercent === undefined ? {} : { weeklyPercent }),
+      };
+    }
 
     // Nothing eligible, or the winner is the account we are already on.
     if (choice.accountId === null || choice.accountId === activeAccountId) {
@@ -5786,8 +5820,27 @@ export function startChatSession(
     text: string, cause: SwitchCause, activeReading: AccountReading, previousResetAt: number | undefined, resubmit: boolean,
   ): Promise<boolean> => {
     if (!accounts) return false;
-    const choice = await accounts.decide({ activeId: toolAccountId, active: activeReading, probe: (id) => accounts.probe(id) });
+    let choice = await accounts.decide({ activeId: toolAccountId, active: activeReading, probe: (id) => accounts.probe(id) });
     if (!alive) return true;
+    // Claude's rule (`decideAndAnnounce`): an account past the switch line still serves.
+    const room = choice.target ? null : pickRoomLeft(choice, toolAccountId, accounts.list().map((a) => a.id));
+    if (room && room.id === toolAccountId) {
+      if (cause === 'limit_near') {
+        sendMeta({
+          subtype: 'account_switch', switched: false, reason: 'all_near',
+          accountId: toolAccountId, tool: accounts.tool,
+          rejected: choice.rejected.filter((r) => r.id !== toolAccountId),
+          ...(choice.earliestResetAt === undefined ? {} : { earliestResetAt: choice.earliestResetAt }),
+        });
+      }
+      return false;
+    }
+    if (room) {
+      choice = {
+        accountId: room.id, rejected: choice.rejected.filter((r) => r.id !== room.id),
+        target: { tool: accounts.tool, accountId: room.id },
+      };
+    }
     if (!choice.target || choice.target.accountId === toolAccountId) {
       if (!choice.target || cause === 'limit_hit' || cause === 'limit_known') {
         sendMeta({
