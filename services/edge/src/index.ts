@@ -14,10 +14,11 @@ import { CfError } from './cf.js';
 import {
   EDGE_API_VERSION, KID_RE, LIMITS, NONCE_RE, SIG_SKEW_S, SLUG_LENGTH, SLUG_RE, WAKE_FIELDS, wakeString, type EdgeErrorCode,
 } from './contract.js';
-import { b64urlToBytes, isP256PublicJwk, randomBase32, safeEqual, verifyP256, type P256Jwk } from './crypto.js';
+import { b64urlToBytes, isP256PublicJwk, safeEqual, verifyP256, type P256Jwk } from './crypto.js';
 import { clientIp, count, dayOf, hashClient, hit, netOf, nowS, peek, prune, takeNonce } from './db.js';
 import type { Env } from './env.js';
 import { LeaseRefused, deleteLease, leaseOf, liveLeaseCount, reapOrphans, writeLease } from './lease.js';
+import { issueSlug } from './slug.js';
 
 export { MacBox };
 
@@ -85,7 +86,7 @@ async function register(env: Env, req: Request): Promise<Response> {
   if (await hit(env, `register:${who}`, day, 86400) > LIMITS.registerPerIpDay) return fail(env, 429, 'rate_limited', { retryAfter: secondsToUtcMidnight() });
   if (await hit(env, 'register:global', day, 86400) > LIMITS.registerGlobalDay) return fail(env, 503, 'edge_closed');
   for (let i = 0; i < 5; i++) {
-    const slug = randomBase32(SLUG_LENGTH);
+    const slug = issueSlug();
     // A slug is never issued twice: the macs row of a released or banned slug stays.
     const r = await env.DB.prepare('INSERT INTO macs (slug, pub, status, created_at, client_version) VALUES (?1, ?2, \'active\', ?3, ?4) ON CONFLICT DO NOTHING')
       .bind(slug, pub, nowS(), v.clientVersion || null).run();

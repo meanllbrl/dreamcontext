@@ -96,6 +96,10 @@ export async function fakeCf(req: Request): Promise<Response> {
     t.deleted = true;
     return ok({ id: t.id });
   }
+  if (m === 'GET' && /^\/client\/v4\/zones\/[^/]+\/dns_records$/.test(p)) {
+    const name = url.searchParams.get('name');
+    return ok(state.records.filter((r) => !name || r.name === name));
+  }
   if (m === 'POST' && /^\/client\/v4\/zones\/[^/]+\/dns_records$/.test(p)) {
     const f = takeFailure('dns_create'); if (f) return err(f);
     if (state.records.some((r) => r.name === body.name)) return err(400);
