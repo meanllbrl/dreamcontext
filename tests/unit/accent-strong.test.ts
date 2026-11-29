@@ -76,6 +76,7 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/telegram/telegram.css::.tg-dot.is-past': 'Telegram guide progress dot',
   'components/telegram/telegram.css::.tg-dot.is-now': 'Telegram guide progress dot',
   'components/telegram/telegram.css::.tg-guide .tg-wait-dot': 'Telegram guide waiting dot',
+  'components/telegram/telegram.css::.tg-art-avatar--violet': 'drawn bot avatar, an empty circle',
   'components/sleepy/SleepyMascot.css::.smascot-hand': 'mascot art',
   'components/handsfree/handsfree.css::.hf-chrome-dot': 'state dot',
   'components/sleepy/MobileChat.css::.mchat-dot[data-kind="ready"]': 'state dot',

@@ -87,7 +87,7 @@ describe('resolveGuideStep walks the approved steps', () => {
     expect(WAITING_STEPS).not.toContain('alarm');
   });
 
-  it('"Bu ben değilim" goes back to paste with its reason, even with the stranger''s pending row still read', () => {
+  it('"Bu ben değilim" goes back to paste with its reason, even while a pending row from someone else is still read', () => {
     const stranger = mgr({ state: 'pending', userLabel: '@yabanci' });
     expect(sheet({ step: 'paste', reason: 'notMe' }, stranger)).toBe('paste');
     expect(settings({ step: 'paste', reason: 'notMe' }, stranger)).toBe('paste');

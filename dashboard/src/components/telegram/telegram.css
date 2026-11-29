@@ -292,7 +292,7 @@
 }
 .tg-art-head { display: flex; align-items: center; gap: var(--space-2); padding: 8px 10px; background: #fff; border-bottom: 1px solid #dde3ea; }
 .tg-art-avatar { width: 24px; height: 24px; flex: none; border-radius: 12px; background: #3b82f6; }
-.tg-art-avatar--violet { background: var(--color-accent-strong); }
+.tg-art-avatar--violet { background: var(--color-accent); }
 .tg-art-head-text { min-width: 0; }
 .tg-art-head-title { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tg-art-head-sub { font-size: 10px; color: #8a96a3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
