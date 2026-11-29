@@ -19,7 +19,8 @@ import { stepStretches } from './toolAction';
 import { runCarries, runIdentity, runVerdict } from './questModel';
 import { AGENT_ROLES } from '../../../lib/agentRoles';
 import { freshExplainer } from '../../../lib/quest';
-import { runHistoryPath } from './teammates';
+import { foldHistory, runHistoryPath, withSince, type HistoryWire } from './teammates';
+import { pollMs } from '../../../lib/windowActivity';
 import type { ChatItem } from '../chatSession';
 
 /**
@@ -364,18 +365,27 @@ function SubAgentSlideOver({ run, conversationId, peers = [], onShowOutput, onCl
   useEffect(() => {
     let cancelled = false;
     setState({ loading: true, items: [] });
-    const load = () => api.get<{ items: DrillInHistoryEntry[] }>(path)
+    // The rev of what is shown, dropped with it: a re-read that names it gets `unchanged` and
+    // nothing is redrawn (plan canli-veri-katmani C12).
+    let held: { rev: string | null; items: DrillInHistoryEntry[] } | null = null;
+    const load = () => api.get<HistoryWire<DrillInHistoryEntry>>(withSince(path, held?.rev ?? null))
       .then((r) => {
         if (cancelled) return;
-        const items = (Array.isArray(r?.items) ? r.items : []).map(toChatItem).filter((x): x is ChatItem => !!x);
+        const next = foldHistory(held, r);
+        if (next === held) { setState((prev) => (prev.loading ? { loading: false, items: prev.items } : prev)); return; }
+        held = next;
+        const items = next.items.map(toChatItem).filter((x): x is ChatItem => !!x);
         setState({ loading: false, items });
       })
       .catch(() => { if (!cancelled) setState((prev) => ({ loading: false, items: prev.items })); });
     void load();
     // A working teammate is followed: its transcript grows on disk, and a re-read keeps what
-    // is already shown (no "Loading" flash) until the new list lands.
-    const timer = following ? window.setInterval(() => { void load(); }, TEAMMATE_POLL_MS) : null;
-    return () => { cancelled = true; if (timer != null) window.clearInterval(timer); };
+    // is already shown (no "Loading" flash) until the new list lands. The cadence follows the
+    // window (pollMs), read again for every wait.
+    let timer: number | null = null;
+    const next = () => { timer = window.setTimeout(() => { void load().finally(() => { if (!cancelled) next(); }); }, pollMs(TEAMMATE_POLL_MS)); };
+    if (following) next();
+    return () => { cancelled = true; if (timer != null) window.clearTimeout(timer); };
     // Refetch when the run's lifecycle advances (e.g. task-updated/task-notification
     // landed after the drill-in was already open) or a different run is opened.
   }, [api, path, following, run.status, run.endedAt]);

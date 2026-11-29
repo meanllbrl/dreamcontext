@@ -175,3 +175,23 @@ describe('anchors for builders spawned with a shell variable', () => {
     expect(anchors.get(B)).toBe('tu-reg');
   });
 });
+
+// Plan canli-veri-katmani C12: the panes keep a rev with the items they show.
+import { foldHistory, withSince } from '../../dashboard/src/components/sleepy/chat/teammates';
+
+describe('history rev on the client', () => {
+  it('sends since only with a held rev', () => {
+    expect(withSince('/agent/chat-history?claudeId=x', null)).toBe('/agent/chat-history?claudeId=x');
+    expect(withSince('/agent/chat-history?claudeId=x', 'ab:1:2:3')).toBe('/agent/chat-history?claudeId=x&since=ab%3A1%3A2%3A3');
+  });
+
+  it('unchanged keeps the very same held items; a rev-less answer drops the rev', () => {
+    const held = { rev: 'ab:1:2:3', items: [{ kind: 'text' }] };
+    expect(foldHistory(held, { items: [], unchanged: true, rev: 'ab:1:2:3' })).toBe(held);
+    const fresh = foldHistory(held, { items: [{ kind: 'user' }], rev: 'ab:1:2:9' });
+    expect(fresh).toEqual({ rev: 'ab:1:2:9', items: [{ kind: 'user' }] });
+    expect(foldHistory(fresh, { items: [{ kind: 'text' }] })).toEqual({ rev: null, items: [{ kind: 'text' }] });
+    // Nothing held yet: an unchanged answer (a stale since) is read as empty, never as old items.
+    expect(foldHistory(null, { unchanged: true, items: [] })).toEqual({ rev: null, items: [] });
+  });
+});

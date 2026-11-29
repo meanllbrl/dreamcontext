@@ -149,6 +149,25 @@ export function withTeammates(
   return merged;
 }
 
+/** The history wire's answer: `rev` names the bytes the items came from; a poll that sends the
+ *  rev it holds as `since` gets `unchanged` and no items (plan canli-veri-katmani C12). A bridge,
+ *  Codex or Antigravity history has no rev. */
+export interface HistoryWire<T> { items?: T[]; rev?: string; unchanged?: boolean }
+
+/** A history path with the rev the caller holds, when it holds one. */
+export function withSince(path: string, rev: string | null): string {
+  return rev ? `${path}&since=${encodeURIComponent(rev)}` : path;
+}
+
+/**
+ * Fold one history answer into what is held: `unchanged` keeps the held items (the same array, so
+ * nothing redraws), anything else replaces them and its rev (none: the held rev is dropped).
+ */
+export function foldHistory<T>(held: { rev: string | null; items: T[] } | null, r: HistoryWire<T> | null | undefined): { rev: string | null; items: T[] } {
+  if (r?.unchanged && held) return held;
+  return { rev: typeof r?.rev === 'string' ? r.rev : null, items: Array.isArray(r?.items) ? r.items : [] };
+}
+
 /** Where a run's own conversation is read from: a teammate's transcript, or a dispatched
  *  sub-agent's sidechain under the parent conversation. */
 export function runHistoryPath(run: SubAgentRun, conversationId: string): string {
