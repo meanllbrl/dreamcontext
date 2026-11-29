@@ -48,10 +48,25 @@ describe('alias -> the real current model (the tool names it, model-catalog.ts)'
   });
 
   it('a transcript on the former current keeps its Legacy row once the list says so', () => {
-    const legacy = claudeRowsFromInit(INIT).filter((r) => r.legacy).map((r) => r.id);
-    expect(modelPickerId('claude-opus-5-5', legacy)).toBe('claude-opus-5-5');
-    expect(modelPickerId('claude-opus-5-6', legacy)).toBe('opus');
-    expect(modelPickerId('claude-opus-5-5', [])).toBe('opus');
+    const rows = claudeRowsFromInit(INIT);
+    expect(modelPickerId('claude-opus-5-5', rows)).toBe('claude-opus-5-5');
+    expect(modelPickerId('claude-opus-5-6', rows)).toBe('opus');
+    expect(modelPickerId('claude-opus-5-6[1m]', rows)).toBe('opus');
+    expect(modelPickerId('opus', rows)).toBe('opus');
+  });
+
+  it('an older exact id is never shown as the current model of its family (review r1)', () => {
+    const rows = [
+      { id: 'haiku', resolvedId: 'claude-haiku-5-5', legacy: false },
+      { id: 'claude-haiku-4-5-20251001', resolvedId: null, legacy: true },
+      { id: 'opus', resolvedId: 'claude-opus-5-6', legacy: false },
+    ];
+    // A dated Legacy row is found from the undated transcript id, and keeps its own listed id.
+    expect(modelPickerId('claude-haiku-4-5-20251001', rows)).toBe('claude-haiku-4-5-20251001');
+    expect(modelPickerId('claude-haiku-4-5', rows)).toBe('claude-haiku-4-5-20251001');
+    // An exact id the account no longer lists stays itself, never the family alias.
+    expect(modelPickerId('claude-opus-4-5', rows)).toBe('claude-opus-4-5');
+    expect(modelPickerId('claude-sonnet-4-5', [])).toBe('claude-sonnet-4-5');
   });
 
   it('a new current id is not priced as the old Opus 5 / Sonnet 5', () => {

@@ -1262,9 +1262,11 @@ const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/shares', '/
  * handler answered (forced, in the background), so the pickers follow the new account at once.
  */
 function withModelRefresh(tool: CatalogTool, handler: RouteHandler): RouteHandler {
-  return async (...args) => {
-    try { await handler(...args); } finally {
-      refreshAll([tool]).catch(() => { /* the earlier lists stand */ });
+  return async (req, res, params, contextRoot) => {
+    try { await handler(req, res, params, contextRoot); } finally {
+      // Only an account change the handler accepted re-asks the lists: a refused request
+      // (its guard answered 4xx) changes no account and may not force probes past RETRY_MS.
+      if (res.statusCode < 400) refreshAll([tool]).catch(() => { /* the earlier lists stand */ });
     }
   };
 }

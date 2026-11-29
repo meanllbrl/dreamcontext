@@ -1,6 +1,6 @@
 import { memo, type ComponentProps, type ReactNode, useCallback, useMemo } from 'react';
 import { ChatPane } from './ChatPane';
-import type { ModelConfig } from '../../lib/agentComposer';
+import { FALLBACK_MODEL_CONFIG, type ModelConfig } from '../../lib/agentComposer';
 import type { AutomationRunRef } from '../../lib/automationRunChat';
 import type { ChatMode } from '../../lib/chatModes';
 import type { ChatSession } from './chatSession';
@@ -144,7 +144,8 @@ function ChatPaneHostInner({
   const account = session.accountId || '';
   const tools = useAgentTools(session.tool ? account : '').data;
   const ownClaude = useAgentModelConfig(!session.tool ? account : '').data;
-  const claudeConfig = account && ownClaude && ownClaude.models.length ? ownClaude : modelConfig;
+  // The placeholder (the build list) is not this account's answer: until it lands, keep the surface's own list.
+  const claudeConfig = account && ownClaude && ownClaude !== FALLBACK_MODEL_CONFIG && ownClaude.models.length ? ownClaude : modelConfig;
   const codexInfo = tools?.find((t) => t.tool === 'codex');
   const antigravityInfo = tools?.find((t) => t.tool === 'antigravity');
   const codexConfig = session.tool === 'codex' ? codexModelConfig(codexInfo) : session.tool === 'antigravity' ? codexModelConfig(antigravityInfo) : null;

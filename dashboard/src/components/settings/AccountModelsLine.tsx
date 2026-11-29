@@ -1,9 +1,6 @@
 import { useI18n } from '../../context/I18nContext';
 import { useModelCatalog, type CatalogAccountModels } from '../../hooks/useAgentCapabilities';
 
-/** How many current models the line names before it says "N older" for the rest. */
-const NAMED = 4;
-
 const TOOL_NAME: Record<'claude' | 'codex' | 'antigravity', string> = {
   claude: 'Claude Code',
   codex: 'Codex',
@@ -21,9 +18,9 @@ export function accountModelsText(
   tool: 'claude' | 'codex' | 'antigravity',
   t: (key: string) => string,
 ): { models: string; older: string; when: string; offline: boolean } {
-  const current = entry.models.filter((m) => !m.legacy);
-  const named = current.slice(0, NAMED).map((m) => m.label);
-  const rest = entry.models.length - named.length;
+  // Every current model by name; "N older" counts the Legacy rows only (a number says what it counts).
+  const named = entry.models.filter((m) => !m.legacy).map((m) => m.label);
+  const rest = entry.models.filter((m) => m.legacy).length;
   const older = rest > 0 ? t('settings.accountModels.older').replace('{n}', String(rest)) : '';
   const name = TOOL_NAME[tool];
   const offline = entry.source !== 'tool';

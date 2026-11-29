@@ -25,6 +25,15 @@ describe('account models line', () => {
     expect(r).toEqual({ models: 'Opus 5.5 · Fable 5.2 · Sonnet 5.5 · Haiku 5.5', older: '9 older', when: 'from Claude Code, 17:42', offline: false });
   });
 
+  it('"N older" counts Legacy rows only: a sixth current model is named, never called older (review r1)', () => {
+    const r = accountModelsText({
+      accountId: 'x', asOf: at(8, 5), source: 'tool', subscription: null, lastError: false,
+      models: Array.from({ length: 6 }, (_, i) => row(`GPT ${i}`)),
+    }, 'codex', t);
+    expect(r.models).toBe('GPT 0 · GPT 1 · GPT 2 · GPT 3 · GPT 4 · GPT 5');
+    expect(r.older).toBe('');
+  });
+
   it('an offline list says so, with the last try', () => {
     const r = accountModelsText({
       accountId: 'b', asOf: null, source: 'build', subscription: null, lastError: true, lastErrorAt: at(9, 10),

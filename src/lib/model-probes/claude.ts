@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { accountEnvFor, isRealHomeConfigDir, listClaudeAccounts, preferredClaudeAccount, resolveConfigDir } from '../claude-accounts.js';
 import { claudeAwarePath, findClaudeBin } from '../claude-path.js';
 import { LEGACY_MODEL_FACTS, MODEL_FACTS } from '../model-facts.js';
-import { modelAlias, modelLabelFromId } from '../model-list.js';
+import { modelLabelFromId } from '../model-list.js';
 import { classifyFailure, cleanModels, cleanSubscription, cleanVersion, type CatalogAccount, type CatalogEntry, type CatalogModel, type ProbeResult } from '../model-catalog.js';
 import { definedEnv, runJsonLines } from './proc.js';
 
@@ -163,7 +163,7 @@ export function claudeFloor(accountId: string, home: string = homedir()): Omit<C
   if (Array.isArray(cache)) {
     for (const o of cache as Array<Record<string, unknown>>) {
       const v = typeof o?.value === 'string' ? o.value : '';
-      if (!v || rows.some((r) => r.id === v || r.id === modelAlias(v))) continue;
+      if (!v || rows.some((r) => r.id === v || r.resolvedId === v)) continue;
       rows.push({ id: v, label: typeof o.label === 'string' ? o.label : (modelLabelFromId(v) ?? v), resolvedId: null, efforts: [], defaultEffort: null, isDefault: false, legacy: !ALIASES.has(v as never) });
     }
   }

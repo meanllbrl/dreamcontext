@@ -23,8 +23,8 @@ import { hasFullDiskAccess, openFullDiskAccessPane } from '../../lib/full-disk-a
 import { isAgentHost, isAgentRequest, isDesktop } from '../desktop.js';
 import { cutProcessGroups, pathUnderAny } from '../../lib/automations/runner.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
-import { modelOptionsFrom, modelPickerId } from '../../lib/model-list.js';
-import { isCatalogAccount, kickStale, modelsFor, type CatalogEntry } from '../../lib/model-catalog.js';
+import { modelOptionsFrom, modelPickerId, type PickerRow } from '../../lib/model-list.js';
+import { allEntries, isCatalogAccount, kickStale, modelsFor, type CatalogEntry } from '../../lib/model-catalog.js';
 import { priceForModelId, SMALL_WINDOW_MODEL, type TokenPrice } from '../../lib/model-facts.js';
 import { foldJsonl } from '../../lib/jsonl-fold.js';
 import { tabSessionEnv } from '../../lib/session-origin.js';
@@ -904,12 +904,13 @@ interface ModelConfig {
 // are read live: a `/model` or `/effort` switch persists to `~/.claude/settings.json`.
 let effortsCache: string[] | null = null;
 
-/** The picker id of a reported model against the start account's Legacy rows: once
- *  `claude-opus-5-6` is current, a chat still on an older exact id keeps its own Legacy row. */
+/** The picker id of a reported model against every signed-in account's rows (the start
+ *  account's first): a transcript does not say which account ran it, and once
+ *  `claude-opus-5-6` is current a chat still on an older exact id keeps its own Legacy row. */
 function pickerIdOf(full: string): string {
-  let legacy: string[] | undefined;
-  try { legacy = modelsFor('claude').models.filter((m) => m.legacy).map((m) => m.id); } catch { legacy = undefined; }
-  return modelPickerId(full, legacy);
+  let rows: PickerRow[] | undefined;
+  try { rows = [...modelsFor('claude').models, ...allEntries('claude').flatMap((e) => e.models)]; } catch { rows = undefined; }
+  return modelPickerId(full, rows);
 }
 
 /** Read a JSON file in the user's HOME. */
@@ -926,8 +927,7 @@ async function buildModelConfig(account: string): Promise<ModelConfig> {
   const defaultEffort = typeof settings.effortLevel === 'string' && efforts.includes(settings.effortLevel)
     ? settings.effortLevel
     : (efforts.includes('high') ? 'high' : efforts[0] ?? 'high');
-  const legacyIds = entry.models.filter((m) => m.legacy).map((m) => m.id);
-  const defaultModel = modelPickerId(String(settings.model ?? 'opus'), legacyIds) || 'opus';
+  const defaultModel = modelPickerId(String(settings.model ?? 'opus'), entry.models) || 'opus';
   // Priced HERE: `priceForModel` is the same function the per-session cost estimate runs on, so
   // the menu's "$5/M in" and the toolbar's "$12.12" can never disagree about what a model costs.
   const price = (m: { id: string; resolvedId: string | null }): number => priceForModel(m.resolvedId ?? m.id).in;

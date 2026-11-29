@@ -49,15 +49,15 @@ function ladderViolation(t: Record<Level, number>): Level | null {
   return null;
 }
 
+/** A sleep specialist runs on an exact id; Fable is a deliberate opt-out of this picker. */
+const sleepPick = (m: { id: string; resolvedId?: string | null; efforts?: string[] }): string | null =>
+  m.resolvedId && modelFamily(m.resolvedId) !== 'fable' ? m.resolvedId : null;
+
 /**
  * `modelRow` (the Settings window, new layout): the specialists' model is chosen with one
  * chip in Models, so the per-specialist selects give way to that row. Classic passes nothing
  * and keeps its table.
  */
-/** A sleep specialist runs on an exact id; Fable is a deliberate opt-out of this picker. */
-const sleepPick = (m: { id: string; resolvedId?: string | null; efforts?: string[] }): string | null =>
-  m.resolvedId && modelFamily(m.resolvedId) !== 'fable' ? m.resolvedId : null;
-
 export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JSX.Element {
   const { t } = useI18n();
   // D11: the exact ids Claude Code names today (the constant is first paint only); a saved id stays.

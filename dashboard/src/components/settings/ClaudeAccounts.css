@@ -311,14 +311,14 @@
   color: var(--color-text-tertiary);
 }
 .dc-acct-age.is-stale {
-  color: var(--color-warning);
+  color: var(--color-warning-ink);
 }
 
 /* The models this account is offered, as its tool last said (model-listesi-abonelik D14): one
    muted line, a faint accent wash so it reads as information, never as a control. */
 .dc-acct-models {
-  margin: 6px 0 0;
-  padding: 6px 8px;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--color-accent) 5%, transparent);
   font-size: var(--font-size-xs);
@@ -327,7 +327,7 @@
   overflow-wrap: anywhere;
 }
 .dc-acct-models-label {
-  margin-right: 6px;
+  margin-right: var(--space-1);
   color: var(--color-text-primary);
   font-weight: var(--font-weight-medium);
 }
@@ -335,7 +335,7 @@
   color: var(--color-text-tertiary);
 }
 .dc-acct-models-offline {
-  color: var(--color-warning);
+  color: var(--color-warning-ink);
 }
 
 /* While a probe runs, the numbers on screen are the OLD ones — say so by dimming them

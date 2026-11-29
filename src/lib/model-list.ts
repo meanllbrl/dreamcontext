@@ -23,13 +23,34 @@ export const LEGACY_MODEL_OPTIONS: readonly (ModelOption & { efforts: string[] }
   LEGACY_MODEL_FACTS.map((m) => ({ id: m.id, label: m.label, efforts: [...m.efforts] })),
 );
 
-/** The picker id of whatever a transcript or setting reports: a legacy version keeps its own id
- *  (the `[1m]` tag and date stamp the CLI adds are dropped), anything else its family alias.
- *  `legacyIds`: the account's Legacy rows (`model-catalog.ts`); the static ones by default. */
-export function modelPickerId(full: string, legacyIds?: readonly string[]): string {
-  const bare = (full || '').toLowerCase().replace(/\[[^\]]*\]$/, '').replace(/-\d{8}$/, '');
-  const legacy = legacyIds ?? LEGACY_MODEL_FACTS.map((m) => m.id);
-  return legacy.includes(bare) ? bare : modelAlias(full);
+/** A row the picker id is read against: the catalog's `id`, `resolvedId` and `legacy`. */
+export type PickerRow = Pick<CatalogModel, 'id' | 'resolvedId' | 'legacy'>;
+
+/** The build's own rows, for a caller with no catalog list: the aliases and the Legacy ids. */
+const STATIC_PICKER_ROWS: readonly PickerRow[] = Object.freeze([
+  ...MODEL_FACTS.map((m) => ({ id: m.alias, resolvedId: m.id, legacy: false })),
+  ...LEGACY_MODEL_FACTS.map((m) => ({ id: m.id, resolvedId: null, legacy: true })),
+]);
+
+/**
+ * The picker id of whatever a transcript or setting reports, read against the rows the tool
+ * lists (`model-catalog.ts`; the build's own rows by default). ONE rule, compared in canonical
+ * form (the `[1m]` tag and the date stamp dropped) on both sides:
+ *   - the id a current alias row resolves to -> that alias (`claude-opus-5-6` -> `opus`);
+ *   - a Legacy row's id -> that row's OWN id, as listed (`claude-haiku-4-5` -> `claude-haiku-4-5-20251001`);
+ *   - any other exact Claude id -> itself: an older version the list no longer names is never
+ *     shown as the current model of its family;
+ *   - an alias or a non-Claude value -> its family alias, as before.
+ */
+export function modelPickerId(full: string, rows: readonly PickerRow[] = STATIC_PICKER_ROWS): string {
+  const raw = (full || '').trim();
+  const id = parseClaudeModelId(raw)?.id;
+  if (!id) return modelAlias(raw);
+  const canon = (v: string | null): string | null => (v ? parseClaudeModelId(v)?.id ?? null : null);
+  const current = rows.find((r) => !r.legacy && canon(r.resolvedId) === id);
+  if (current) return current.id;
+  const legacy = rows.find((r) => r.legacy && (canon(r.id) === id || canon(r.resolvedId) === id));
+  return legacy ? legacy.id : id;
 }
 
 // ── Claude ids taken apart ────────────────────────────────────────────────────────────────

@@ -98,7 +98,9 @@ export function renderToolsBlock(tools: readonly ToolInfo[], claudeModels: reado
     'close: tell him which ones this Mac has. A tool that is not ready: tell him the one step, never start it there.',
     ...tools.map((t) => toolLine(t, claudeModels, note)),
   ].join('\n');
-  const fp = createHash('sha256').update(body).digest('hex').slice(0, 12);
+  // The time a list was read is not a change: an hourly refresh with the same ids keeps the fingerprint,
+  // so the block is not sent to the Super again for it.
+  const fp = createHash('sha256').update(body.replace(/ \(as of \d\d:\d\d\)/g, '')).digest('hex').slice(0, 12);
   return `${toolsBlockHeader(fp)}\n${body}`;
 }
 
