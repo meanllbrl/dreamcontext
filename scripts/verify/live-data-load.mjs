@@ -289,6 +289,8 @@ async function main() {
     loop(250, async () => { const r = await timed(`${server.base}/api/health`); healths.push(r.ms); healthMax = Math.max(healthMax, r.ms); }),
     historyPoll('chatHistory', `/api/agent/chat-history?claudeId=${CHILD}`),
     historyPoll('teammateHistory', `/api/agent/teammate-history?claudeId=${CHILD}&session=${TEAMMATE}&launched=1`),
+    // A transcript that does not grow: the only place an `unchanged` answer can be seen.
+    historyPoll('idleHistory', `/api/agent/chat-history?claudeId=${BIG}`),
     ...[CHILD, TEAMMATE, BIG, SUPER].map((id) => loop(15_000, async () => add('sessionStats', (await timed(`${server.base}/api/agent/session-stats?claudeId=${id}`, H())).ms))),
     ...[0, 1, 2].map(() => loop(5000, async () => add('superState', (await timed(`${server.base}/api/super/state`, H())).ms))),
     loop(3000, async () => add('superQuestions', (await timed(`${server.base}/api/agent/super-questions`, H())).ms)),
@@ -307,6 +309,27 @@ async function main() {
   numbers.writes = { superRecordRenames: renames };
   numbers.loop = { healthMaxMs: Math.round(healthMax), health: stats(healths) };
   numbers.polls = Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, k === 'errors' ? v.length : stats(v)]));
+
+  // Each endpoint alone, 5 times in a row with nothing else in flight: what one request costs,
+  // apart from the wait behind the others the UI sends at the same moment.
+  const solo = {
+    chatHistory: `/api/agent/chat-history?claudeId=${CHILD}`,
+    sessionStats: `/api/agent/session-stats?claudeId=${BIG}`,
+    superState: '/api/super/state',
+    superQuestions: '/api/agent/super-questions',
+    agents: '/api/agents',
+    automations: '/api/automations',
+    threads: '/api/automations/threads',
+    tasks: '/api/tasks',
+  };
+  numbers.solo = {};
+  for (const [k, path] of Object.entries(solo)) {
+    const ms = [];
+    for (let i = 0; i < 5; i++) ms.push((await timed(`${server.base}${path}`, H())).ms);
+    numbers.solo[k] = stats(ms);
+  }
+  const rss = spawnSync('ps', ['-o', 'rss=', '-p', String(server.srv.pid)], { encoding: 'utf-8' });
+  numbers.serverRssMb = Math.round(Number(rss.stdout.trim()) / 1024) || null;
 
   // The registry after one approval write.
   cli(['agents', 'create', 'gen-agent-final', '--title', 'Final', '--prompt', 'A generated agent.'], join(PROJ, '_dream_context'));
@@ -338,7 +361,8 @@ async function main() {
   const p95 = (k) => p[k]?.p95 ?? Infinity;
   check('chat-history re-poll p95 ≤ 60 ms', p95('chatHistory') <= 60 || (p.chatHistory?.n ?? 0) === 0 && p95('chatHistory.unchanged') <= 60, `${p.chatHistory?.p95 ?? '-'} ms (n ${p.chatHistory?.n ?? 0})`);
   check('teammate-history re-poll p95 ≤ 60 ms', p95('teammateHistory') <= 60, `${p.teammateHistory?.p95 ?? '-'} ms (n ${p.teammateHistory?.n ?? 0})`);
-  check('unchanged p95 ≤ 10 ms', Math.max(p['chatHistory.unchanged']?.p95 ?? 0, p['teammateHistory.unchanged']?.p95 ?? 0) <= 10 && ((p['chatHistory.unchanged']?.n ?? 0) + (p['teammateHistory.unchanged']?.n ?? 0)) > 0, `${p['chatHistory.unchanged']?.p95 ?? '-'} / ${p['teammateHistory.unchanged']?.p95 ?? '-'} ms`);
+  const unchangedKeys = ['chatHistory.unchanged', 'teammateHistory.unchanged', 'idleHistory.unchanged'];
+  check('unchanged p95 ≤ 10 ms', Math.max(...unchangedKeys.map((k) => p[k]?.p95 ?? 0)) <= 10 && unchangedKeys.reduce((n, k) => n + (p[k]?.n ?? 0), 0) > 0, unchangedKeys.map((k) => `${p[k]?.p95 ?? '-'}`).join(' / ') + ' ms');
   check('event loop longest wait ≤ 150 ms', numbers.loop.healthMaxMs <= 150, `${numbers.loop.healthMaxMs} ms`);
   check('session-stats p95 ≤ 50 ms', p95('sessionStats') <= 50, `${p.sessionStats?.p95} ms`);
   check('super/state p95 ≤ 15 ms', p95('superState') <= 15, `${p.superState?.p95} ms`);
