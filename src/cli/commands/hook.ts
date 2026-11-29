@@ -70,6 +70,7 @@ import { isMarketingEnvPath } from '../../lib/marketing/path-guards.js';
 import { codexProjectOptedIn } from '../../lib/t3-bridge/codex-user-gate.js';
 import { memberFileRefusal, memberFileWriteTarget, ownerStoreRefusal, ownerStoreWriteTarget, shareEdgeRefusal, shareEdgeTarget, shellWriteTarget } from '../../lib/agents/member-file-guard.js';
 import { shellWipeRefusal } from '../../lib/shell-wipe-guard.js';
+import { hostAppQuitRefusal } from '../../lib/host-app-quit-guard.js';
 import { cwdInRoots, realProcSys, whoAmI, type ProcSys } from '../../lib/grants/binding.js';
 import { match } from '../../lib/grants/match.js';
 import { realResolver, type Resolver } from '../../lib/grants/eligible.js';
@@ -3546,6 +3547,9 @@ export function registerHookCommand(program: Command): void {
       if (toolName === 'Bash') {
         const wipe = shellWipeRefusal(typeof toolInput.command === 'string' ? toolInput.command : '');
         if (wipe) { deny(wipe); return; }
+        // Inside the app, quitting or killing it ends this very session (incident 2026-11-29).
+        const quit = hostAppQuitRefusal(typeof toolInput.command === 'string' ? toolInput.command : '');
+        if (quit) { deny(quit); return; }
       }
 
       // Gate 1: block direct writes/edits to _dream_context/marketing/.env

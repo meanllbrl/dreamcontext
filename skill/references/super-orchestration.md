@@ -69,7 +69,9 @@ children that finish fast. Verbs are in
    (`Cut-fit: <why>` trailer) is written on the cut. The merge reply's `returns` block lists the work
    not back in dev: non-empty, run `super returns ask --topic <topic>` (ONE card, never asked twice;
    "Hepsine aç" = an `--outward` child pushes and opens a draft PR per PR-less branch). A reverted commit
-   still reads as home. Install only with `npm run install:cut` (it refuses a drop). Never merge into
+   still reads as home. Install only with `npm run install:cut` (it refuses a drop). A child never quits
+   the app it runs in (the hook refuses it): it replaces the bundle while the app runs, and the
+   restart is the owner's. Never merge into
    the default branch, never push but per §2.
 
 ## 1b. Nothing goes unsaid (the owed ledger)

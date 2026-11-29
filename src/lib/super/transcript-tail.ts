@@ -177,3 +177,34 @@ export async function readLastReply(path: string, maxScan: number = MAX_REPLY_SC
     await fh.close();
   }
 }
+
+/**
+ * Did the child's last turn END with a reply? The newest main-thread dialogue line of the
+ * transcript (user or assistant; sub-agent, system, attachment and queue lines skipped) is an
+ * assistant line that stopped on `end_turn` and is no usage-limit or API-error banner. Returns
+ * its `timestamp` (epoch ms, NaN when unstamped), or null: a tool call or result, an owner line,
+ * a banner, an unreadable file or a tail with no dialogue in it. Reads the bounded tail only.
+ *
+ * Used at the app's start (field 2026-11-29): a child whose turn ended just before the app went
+ * down is finished, never a job to continue.
+ */
+export async function turnEndedInTranscript(path: string | null): Promise<number | null> {
+  if (!path) return null;
+  let tail: TailRead;
+  try { tail = await readTail(path, MAX_READ_BYTES); } catch { return null; }
+  const lines = tail.text.split('\n');
+  // The window's first line may be cut (truncated): never read it.
+  for (let i = lines.length - 1; i >= (tail.truncated ? 1 : 0); i--) {
+    const line = lines[i]!.trim();
+    if (!line) continue;
+    let obj: Record<string, unknown>;
+    try { obj = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+    if (obj.isSidechain === true || (obj.type !== 'user' && obj.type !== 'assistant')) continue;
+    if (obj.type === 'user') return null;
+    const msg = obj.message as { model?: unknown; stop_reason?: unknown } | undefined;
+    if (obj.isApiErrorMessage === true || msg?.model === '<synthetic>') return null;
+    if (msg?.stop_reason !== 'end_turn') return null;
+    return typeof obj.timestamp === 'string' ? Date.parse(obj.timestamp) : Number.NaN;
+  }
+  return null;
+}

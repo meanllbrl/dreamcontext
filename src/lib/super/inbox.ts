@@ -34,6 +34,7 @@ import { makeRoom } from './room.js';
 import { bringLiveCard, floatLiveChildren } from './live.js';
 import { BACKGROUND_CUT_TEXT, REASK_TEXT, addToOutbox, firstPromptsLost, keepQuestionsAcrossRelaunch, keepWorkAcrossRelaunch } from './outbox.js';
 import { liveTranscriptPath } from '../transcript-locate.js';
+import { turnEndedInTranscript } from './transcript-tail.js';
 import { REVIEW_NUDGE_FAILED_LINE, REVIEW_RERUN_TEXT, REVIEW_STALE_LINE, transcriptReviewNotRerun } from './review-gate.js';
 import { settleAskShows } from './ask-show.js';
 import { laterKeyOf, laterKeys, seedLaterTick } from './later.js';
@@ -2366,8 +2367,9 @@ export const ROTATION_SETTLE_GRACE_MS = 2 * 60_000;
  * Super had to tell him "it did not finish, it goes on"). A turn of the fresh session ends well
  * after the rotation (field 24 Nov 16:03 -> 16:06, a real result) and is never this.
  */
-export function rotationTurnEnd(root: string, sid: string, e: ChatEntry | null, now = Date.now()): boolean {
-  const ended = e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
+export function rotationTurnEnd(root: string, sid: string, e: ChatEntry | null, now = Date.now(), endedAt?: number): boolean {
+  // `endedAt`: the turn end read from the transcript when no registry entry exists (the boot settle).
+  const ended = endedAt ?? (e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN);
   if (!Number.isFinite(ended)) return false;
   let rec: HandoffRecord | null = null;
   try { rec = readHandoffRecord(rootOf(root), sid); } catch { return false; }
@@ -4952,7 +4954,7 @@ export function resumeAwaited(ch: Pick<SuperChild, 'resuming'>, e: ChatEntry | n
 /** The settle window ran out: still idle → `done` (or `stuck` for an error turn), exactly once:
  *  a row that already left working/asking adds nothing. `changed` is true only when the draft
  *  really differs afterwards (a scan that only keeps waiting writes nothing). */
-function settleDraft(s: SuperState, sid: string, now: number, root?: string, gate?: ReviewGate): { added: boolean; changed: boolean } {
+function settleDraft(s: SuperState, sid: string, now: number, root?: string, gate?: ReviewGate, turnEndedAt?: number): { added: boolean; changed: boolean } {
   const none = { added: false, changed: false };
   const ch = s.children[sid];
   if (!ch || ch.endedAt !== undefined) return none;
@@ -4964,7 +4966,7 @@ function settleDraft(s: SuperState, sid: string, now: number, root?: string, gat
   if (resumeAwaited(ch, e)) { if (setRow(ch, 'working', undefined, now)) changed = true; return { added: false, changed }; }
   // Its last turn was the one that handed off: a fresh session goes on with the same job, so it
   // did not finish and nothing is his to hear (owner 25 Nov: "handoff done'u awaited sonucu saymayın").
-  if (root && rotationTurnEnd(root, sid, e, now)) { if (setRow(ch, 'working', undefined, now)) changed = true; return { added: false, changed }; }
+  if (root && rotationTurnEnd(root, sid, e, now, turnEndedAt)) { if (setRow(ch, 'working', undefined, now)) changed = true; return { added: false, changed }; }
   // Something only the owner can do is still open: it waits on him, it is not done.
   if (hasOpenOwnerWait(s, sid)) { if (setRow(ch, 'waiting', undefined, now)) changed = true; return { added: false, changed }; }
   // He pressed ▶ Run on its card and the run still goes (run-bildirim-hemen): no longer his,
@@ -6017,11 +6019,15 @@ export async function startSuperInbox(contextRoots: readonly string[], opts: { p
     try { await keepQuestionsAcrossRelaunch(root, s); } catch (err) {
       console.warn(`[super] ${root}: the open questions were not kept for the relaunch: ${(err as Error).message}`);
     }
+    // A child whose turn had ended before the app went down is done now, with its `done` event,
+    // before the cut, gone and frozen passes below read it as work (field 2026-11-29).
+    const boot = await settleFinishedAtBoot(keyOf(root), s);
+    s = boot.s;
     // Only a child the relaunch brings back gets the grace: one it holds (ended, closed, parked,
     // already gone) is not coming back, and its absence is no news (field 2026-10-21).
     const frozen: string[] = [];
     // Cut off mid-job: it is told to go on (resumeCutChildren), so it gets the longer grace.
-    const cut = new Set(cutChildren(s, opts.parked));
+    const cut = new Set(cutChildren(s, opts.parked, boot.settled));
     for (const sid of Object.keys(s.children)) {
       if (isLive(getChat(sid))) continue;
       const hold = superRestoreHold(s, sid, opts.parked?.(sid) ?? false);
@@ -6039,7 +6045,7 @@ export async function startSuperInbox(contextRoots: readonly string[], opts: { p
         console.warn(`[super] ${root}: the rows of held children were not set gone: ${(err as Error).message}`);
       }
     }
-    s = await resumeCutChildren(keyOf(root), s, opts.parked);
+    s = await resumeCutChildren(keyOf(root), s, opts.parked, boot.settled);
     syncSweep(keyOf(root), s);
     await reconcileRows(root);
     // What its routines wait on him for, from disk (K7).
@@ -6053,14 +6059,67 @@ export async function startSuperInbox(contextRoots: readonly string[], opts: { p
   }));
 }
 
+/**
+ * Which children had FINISHED when the app went down (field 2026-11-29): not ended, not live, the
+ * row still `working` but settling (its turn ended with no background work running: the idle
+ * frame said so, only the settle window was left), and the transcript's newest dialogue line is
+ * that finished reply (`turnEnded` gives its time, null when the turn did not end there). A child
+ * cut off by an earlier relaunch counts only with a reply after that cut. Without this the row
+ * stayed `working` until the tab came back (never, for a tab that does not), or read `gone`.
+ * Exported for tests.
+ */
+export function finishedAtBoot(s: SuperState, turnEnded: (sid: string) => number | null): string[] {
+  return Object.keys(s.children).filter((sid) => {
+    const ch = s.children[sid];
+    if (ch.endedAt !== undefined || ch.row !== 'working' || ch.settling !== true || isLive(getChat(sid))) return false;
+    const at = turnEnded(sid);
+    if (at === null) return false;
+    return ch.resuming === undefined || (Number.isFinite(at) && at > ch.resuming);
+  });
+}
+
+/** At boot: each {@link finishedAtBoot} child is settled through the settle window's own draft and
+ *  gates (`settleDraft`: done, waiting on the owner, a hand-off's turn, a review not re-run with its
+ *  nudge kept for the tab's return), in one write. Returns the record as written. */
+async function settleFinishedAtBoot(key: string, s: SuperState, ended: (sid: string) => Promise<number | null> = (sid) => turnEndedInTranscript(liveTranscriptPath(rootOf(key), sid))): Promise<{ s: SuperState; settled: Set<string> }> {
+  const settled = new Set<string>();
+  if (!s.enabled) return { s, settled };
+  const candidates = Object.keys(s.children).filter((sid) => s.children[sid].row === 'working' && s.children[sid].settling === true);
+  if (!candidates.length) return { s, settled };
+  const at = new Map<string, number | null>();
+  for (const sid of candidates) at.set(sid, await ended(sid).catch(() => null));
+  const done = new Set(finishedAtBoot(s, (sid) => at.get(sid) ?? null));
+  if (!done.size) return { s, settled };
+  let added = false;
+  let gate = reviewGateFor(key);
+  try {
+    s = await writeSuper(key, (d) => {
+      gate = reviewGateFor(key);
+      const now = Date.now();
+      for (const sid of finishedAtBoot(d, (x) => (done.has(x) ? at.get(x) ?? null : null))) {
+        delete d.children[sid].resuming;
+        settled.add(sid);
+        const endedAt = at.get(sid);
+        if (settleDraft(d, sid, now, key, gate, typeof endedAt === 'number' && Number.isFinite(endedAt) ? endedAt : undefined).added) added = true;
+      }
+    });
+  } catch (err) {
+    console.warn(`[super] ${key}: the children that finished before the restart were not settled: ${(err as Error).message}`);
+  }
+  if (gate.nudge.length) await sendReviewNudges(key, gate.nudge);
+  if (added) void pumpSuper(rootOf(key), idOf(key));
+  return { s, settled };
+}
+
 /** Which children the relaunch cut off mid-job: one the relaunch brings back (main's child: no
  *  restore hold; a member's child: not parked, as the window decides from main's record),
  *  not ended, whose row worked (its turn or its background work; a `working` row inside its settle
  *  window had finished) or asked. A child that had finished stays finished. Exported for tests. */
-export function cutChildren(s: SuperState, parked?: (sessionId: string) => boolean): string[] {
+export function cutChildren(s: SuperState, parked?: (sessionId: string) => boolean, settled?: ReadonlySet<string>): string[] {
   return Object.keys(s.children).filter((sid) => {
     const ch = s.children[sid];
-    if (ch.endedAt !== undefined || isLive(getChat(sid))) return false;
+    // Settled at this boot (finishedAtBoot): finished, or waiting on its review re-run, never a cut.
+    if (ch.endedAt !== undefined || settled?.has(sid) || isLive(getChat(sid))) return false;
     // The window decides a tab's restore from MAIN's record (agent-sessions.ts): a member's child
     // is no child there, so only a park holds it; main's own children follow the full hold.
     const hold = s.member !== undefined ? (parked?.(sid) ? 'parked' : null) : superRestoreHold(s, sid, parked?.(sid) ?? false);
@@ -6076,9 +6135,9 @@ export function cutChildren(s: SuperState, parked?: (sessionId: string) => boole
  * item each, batched (field 2026-11-08: eight children read done after an account switch and an
  * update, and the Super had to write "continue" to each by hand). Returns the record as written.
  */
-async function resumeCutChildren(key: string, s: SuperState, parked?: (sessionId: string) => boolean): Promise<SuperState> {
+async function resumeCutChildren(key: string, s: SuperState, parked?: (sessionId: string) => boolean, settled?: ReadonlySet<string>): Promise<SuperState> {
   if (!s.enabled) return s;
-  const cut = cutChildren(s, parked);
+  const cut = cutChildren(s, parked, settled);
   if (!cut.length) return s;
   const now = Date.now();
   // The outbox is keyed like the send route's (the super key), so its pump finds the Super's token.
@@ -6142,8 +6201,9 @@ async function startMemberSupers(root: string, opts: { parked?: (sessionId: stri
     if (bootRequests(structuredClone(s)) || !s.movedPastDone) {
       try { s = await writeSuper(key, (d) => { bootRequests(d); }); } catch { continue; }
     } else noteHead(key, s);
-    // A member's children are cut off by the same relaunch as main's.
-    s = await resumeCutChildren(key, s, opts.parked);
+    // A member's children are cut off by the same relaunch as main's, and finished by it the same way.
+    const boot = await settleFinishedAtBoot(key, s);
+    s = await resumeCutChildren(key, boot.s, opts.parked, boot.settled);
     syncSweep(key, s);
     // What already waited on the owner before this start (or before mirrors existed) reaches main.
     try { await syncMemberMirrors(key, s); } catch (err) {

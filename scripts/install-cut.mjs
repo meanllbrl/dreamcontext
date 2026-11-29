@@ -174,7 +174,9 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   const appOpen = process.platform === 'win32'
     ? /dreamcontext-desktop/i.test(run('tasklist', []).stdout)
     : run('pgrep', ['-f', 'dreamcontext-desktop']).code === 0;
-  if (appOpen) log('install:cut: the app is open; its run cards and terminal keep working, the new version starts after Cmd-Q and reopen.');
+  // Never quit it from here or from the agent that runs this: an agent inside the app would end
+  // its own session (incident 2026-11-29). The restart is the owner's.
+  if (appOpen) log('install:cut: the app is open; its run cards and terminal keep working. Do NOT quit it yourself (a chat inside the app would end with it): tell the owner the new version starts after he quits the app (Cmd-Q) and reopens it.');
   const pack = run('npm', ['pack', '--silent'], { cwd });
   const tarball = pack.stdout.trim().split('\n').filter(Boolean).pop();
   if (pack.code !== 0 || !tarball) return stop(`npm pack failed: ${pack.stderr.trim().slice(0, 300)}`);
