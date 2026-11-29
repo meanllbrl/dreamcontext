@@ -124,16 +124,20 @@ describe('setup, start and secrets', () => {
     expect(status.fixedHostname).toBe('phone.example.com');
   });
 
-  it('AC16: start needs { vaults } of registered projects: none = mac_no_project, unknown = mac_unknown_project (both 400)', async () => {
+  it('D18: start without { vaults } (or an empty list) opens every registered project; an unknown narrowing is 400 mac_unknown_project', async () => {
     await call(handsfreeMacRoutes.setup, req('POST', '/x', { body: {} }));
-    const none = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { vaults: [] } }));
-    expect(none.status).toBe(400);
-    expect(none.body.error).toBe('mac_no_project');
-    expect((await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { vault: 'proj' } }))).body.error).toBe('mac_no_project');
     const unknown = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { vaults: ['proj', 'nope'] } }));
     expect(unknown.status).toBe(400);
     expect(unknown.body.error).toBe('mac_unknown_project');
     expect(macSession().isOn()).toBe(false);
+    const all = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { vaults: [] } }));
+    expect(all.status).toBe(200);
+    expect(all.body.exposedVaults).toEqual(['proj']);
+    await call(handsfreeMacRoutes.stop, req('POST', '/x', { body: {} }));
+    const omitted = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: {} }));
+    expect(omitted.status).toBe(200);
+    expect(omitted.body.exposedVaults).toEqual(['proj']);
+    await call(handsfreeMacRoutes.stop, req('POST', '/x', { body: {} }));
     const ok = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { vaults: ['proj'] } }));
     expect(ok.body.exposedVaults).toEqual(['proj']);
   });

@@ -229,6 +229,6 @@ describe('GET /api/handsfree/phone', () => {
     const r = await phone(phoneSocket());
     expect(r.status()).toBe(200);
     expect(r.headers['cache-control']).toBe('no-store');
-    expect(JSON.parse(r.body())).toEqual({ mode: 'mac', battery: { percent: 42, charging: false }, sleepAllowed: false });
+    expect(JSON.parse(r.body())).toEqual({ mode: 'mac', battery: { percent: 42, charging: false }, sleepAllowed: false, fixedHost: false });
   });
 });

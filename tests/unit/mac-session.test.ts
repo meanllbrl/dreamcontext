@@ -128,11 +128,13 @@ describe('start (AC3) and Return (AC10)', () => {
     await s.stop();
   });
 
-  it('AC16: start exposes the chosen projects (status + state for reporting), stop clears them; none chosen is mac_no_project', async () => {
+  it('D18: start exposes the narrowing (status + state for reporting), else every registered project; stop clears them', async () => {
     let exposed: readonly string[] = [];
+    const all = new MacSession(deps({ setExposedVaults: (n) => { exposed = n; }, listProjects: () => ['proj', 'other'] }));
+    expect((await all.start({})).exposedVaults).toEqual(['proj', 'other']);
+    expect(exposed).toEqual(['proj', 'other']);
+    await all.stop();
     const s = new MacSession(deps({ setExposedVaults: (n) => { exposed = n; } }));
-    await expect(s.start({ vaults: [] })).rejects.toMatchObject({ code: 'mac_no_project' });
-    expect(s.isOn()).toBe(false);
     const st = await s.start({ vaults: ['proj', 'other', 'proj'] });
     expect(st.exposedVaults).toEqual(['proj', 'other']);
     expect(exposed).toEqual(['proj', 'other']);
@@ -420,13 +422,16 @@ describe('the thermal governor in the session (AC6, AC7)', () => {
     expect(existsSync(pendingPath())).toBe(false);
   });
 
-  it('uninstall releases the pending file before it deletes the Mac folder', async () => {
+  it('uninstall releases the pending file before it empties the Mac folder, sparing only the identity and edge record (D13)', async () => {
     world.add({ pid: 33, pri: BG_PRI });
-    mkdirSync(join(home, '.dreamcontext', 'handsfree-mac'), { recursive: true });
+    const dir = join(home, '.dreamcontext', 'handsfree-mac');
+    mkdirSync(dir, { recursive: true });
     writeFileSync(pendingPath(), JSON.stringify([entry(33)]));
+    writeFileSync(join(dir, 'identity.json'), '{}');
+    writeFileSync(join(dir, 'edge.json'), '{}');
     await new MacSession(deps({ removeSudoers: async () => 'ok' })).uninstall();
     expect(world.procs.get(33)!.pri).toBe(NORMAL_PRI);
-    expect(existsSync(join(home, '.dreamcontext', 'handsfree-mac'))).toBe(false);
+    expect(readdirSync(dir).sort()).toEqual(['edge.json', 'identity.json']);
   });
 });
 
@@ -510,8 +515,6 @@ describe('bag mode', () => {
   });
 
   it('a start refused before the preflight passes remembers nothing', async () => {
-    const s = new MacSession(deps());
-    await expect(s.start({ vaults: [], bagMode: false })).rejects.toMatchObject({ code: 'mac_no_project' });
     const noSudo: PowerRunner = async (file) => ({ code: file === '/usr/bin/sudo' ? 1 : 0, stdout: '', stderr: '' });
     await expect(new MacSession(deps({ powerRun: noSudo })).start({ vaults: ['proj'], bagMode: false })).rejects.toMatchObject({ code: 'mac_sudo_missing' });
     expect(existsSync(macPrefsPathOf(home))).toBe(false);
@@ -723,7 +726,7 @@ describe('an end that could not restore power or sign the phones out says so, an
 
   it('boot recovery names what failed instead of claiming every phone signed out and sleep allowed', async () => {
     writeFileSync(statePathOf(home), JSON.stringify({ on: true, serverPid: 99999, tunnelPid: null, tunnelBin: 'x', startedAt: 'x', priorLpm: { battery: 1, ac: 0 }, sleepDisabledByUs: true, url: null, mode: 'quick' }), { mode: 0o600 });
-    vi.spyOn(auth.store, 'revokeAllLocal').mockImplementation(() => { throw new Error('devices.json is locked'); });
+    vi.spyOn(auth.store, 'revokeSessionDevices').mockImplementation(() => { throw new Error('devices.json is locked'); });
     const s = new MacSession(deps({ powerRun: refusing({ refuse: true }) }));
     expect(await s.recoverOnBoot()).toBe(true);
     expect(notes).toHaveLength(1);

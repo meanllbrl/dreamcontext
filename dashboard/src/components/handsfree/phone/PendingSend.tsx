@@ -1,12 +1,33 @@
 import { useEffect, useRef } from 'react';
 import type { DrawerIntent } from '../../../lib/drawerIntents';
-import { PHONE_PENDING_ARM_MS } from '../macContract';
+import { PHONE_PENDING_ARM_MS, type PhoneRecord } from '../macContract';
 import { readPhoneRecord } from './phoneRecord';
 import { usePhoneLink } from './phoneState';
 import { ensureWakeKey } from './wakeKey';
 
 /** Each pending text is queued at most once per page load. */
 const queued = new Set<string>();
+
+type DeliverIntent = Extract<DrawerIntent, { kind: 'deliver' }>;
+
+/**
+ * Pure (C5): where the off page's text goes, or null. Only a text armed by a send within
+ * {@link PHONE_PENDING_ARM_MS}; its conversation's own project when that project is on this
+ * phone, else the project on screen (then the first) with no conversation, so it lands in a
+ * new chat's composer, unsent.
+ */
+export function pendingDelivery(rec: PhoneRecord, exposed: readonly string[], onScreen: string | null, now: number): { vault: string; intent: DeliverIntent } | null {
+  const p = rec.pending;
+  if (!p || typeof p.armedAt !== 'number' || now - p.armedAt > PHONE_PENDING_ARM_MS || now < p.armedAt - 60_000 || !p.text.trim()) return null;
+  const chat = rec.lastChat;
+  const own = chat && exposed.includes(chat.vault) ? chat.vault : null;
+  const vault = own ?? (onScreen && exposed.includes(onScreen) ? onScreen : exposed[0]);
+  if (!vault) return null;
+  return {
+    vault,
+    intent: { kind: 'deliver', pendingId: p.id, conversationId: own && chat ? chat.conversationId : '', chatKind: own && chat ? chat.kind : 'chat', text: p.text },
+  };
+}
 
 /**
  * Mounted ONCE in the window chrome, on the phone surface only (C5). After the off page's wake
@@ -36,21 +57,11 @@ export function PendingSend({ queue, exposed, onScreen }: {
     if (!ready) return undefined;
     let gone = false;
     void readPhoneRecord().then((rec) => {
-      const p = rec.pending;
-      if (gone || !p || queued.has(p.id)) return;
-      if (typeof p.armedAt !== 'number' || Date.now() - p.armedAt > PHONE_PENDING_ARM_MS || !p.text.trim()) return;
-      const names = exposedKey ? exposedKey.split('\n') : [];
-      const chat = rec.lastChat;
-      const target = chat && names.includes(chat.vault) ? chat.vault : onScreen ?? names[0];
-      if (!target) return;
-      queued.add(p.id);
-      queueRef.current(target, {
-        kind: 'deliver',
-        pendingId: p.id,
-        conversationId: chat && chat.vault === target ? chat.conversationId : '',
-        chatKind: chat?.kind ?? 'chat',
-        text: p.text,
-      });
+      if (gone || !rec.pending || queued.has(rec.pending.id)) return;
+      const out = pendingDelivery(rec, exposedKey ? exposedKey.split('\n') : [], onScreen, Date.now());
+      if (!out) return;
+      queued.add(out.intent.pendingId);
+      queueRef.current(out.vault, out.intent);
     });
     return () => { gone = true; };
   }, [ready, exposedKey, onScreen]);

@@ -72,7 +72,7 @@ import { ComposerModelPicker } from './model-picker/ComposerModelPicker';
 import { AgentTriggerName, ModeMenu, ModelMenu, UsageMenu, type AccountOption, type ChatAgentPick, type ToolPick } from './ComposerMenus';
 import { useAnchoredMenu, MENU_TRIGGER_ATTR } from './useAnchoredMenu';
 import { ConcentricRings } from './UsageRings';
-import type { ComposerHost } from './composerHost';
+import type { ComposerHost, ComposerHostModel } from './composerHost';
 import './composer.css';
 import { useDictationReady } from '../../../lib/voice/useDictationReady';
 import { HushIcon, MicIcon } from './voiceIcons';
@@ -83,6 +83,18 @@ import { useMicPermission } from '../../../lib/voice/micPermission';
 import { REPLY_TO_RE } from '../../../lib/superTypes';
 import { useStageCards } from '../super/stageCards';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
+import { rememberLastChat } from '../../handsfree/phone/phoneRecord';
+
+const CONVERSATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The phone's last chat (C5): only a real conversation (a UUID; a feed or peer host has none),
+ *  titled by its first message so the off page can name it. Best effort: a failed write is silent. */
+function rememberPhoneChat(vault: string, conversationId: string, superView: boolean, model: ComposerHostModel, sentText: string): void {
+  if (!vault || !CONVERSATION_ID_RE.test(conversationId)) return;
+  const first = [...model.history, ...model.items].find((it) => it.kind === 'user' && typeof it.text === 'string' && it.text.trim());
+  const title = (first && 'text' in first && typeof first.text === 'string' ? first.text : sentText).trim().replace(/\s+/g, ' ').slice(0, 80);
+  void rememberLastChat({ vault, conversationId, kind: superView ? 'super' : 'chat', title }).catch(() => {});
+}
 
 /**
  * The redesigned Agent Chat (beta) composer (task T6, plan rev.3) — replaced the inline
@@ -2182,6 +2194,8 @@ export function Composer({
       // composer in the same commit (a parked tab's first message swaps it for the live chat's),
       // and the effect then never runs, so the live composer would restore the sent message.
       persistDraft(vault, convId, { text: left, attachments: readScratch(convId).attachments, quote: readScratch(convId).quote });
+      // The phone remembers the chat it last wrote in (C5): the off page's message goes there.
+      if (phonePhotos && !slash) rememberPhoneChat(vault, session.claudeId, superView, session.getModel(), message);
     };
     // The Composer's own mark (C3, contract D): his own words, without any chip's block, quote or
     // path, beside the message, on all three deliveries below. Never for a host's own routing
