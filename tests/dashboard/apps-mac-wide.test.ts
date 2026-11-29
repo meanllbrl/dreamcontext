@@ -28,6 +28,14 @@ vi.mock('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.j
   useQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: async () => {} }),
   useQueryClient: () => ({ invalidateQueries: async () => {} }),
 }));
+// The real Sheet portals into document.body; inline it for a static render.
+vi.mock('../../dashboard/src/components/apps/Sheet.js', async (orig) => {
+  const React = await import('../../dashboard/node_modules/react/index.js');
+  return {
+    ...(await orig<object>()),
+    Sheet: ({ children, foot }: { children: unknown; foot?: unknown }) => React.createElement('div', { 'data-sheet': '' }, children as never, foot as never),
+  };
+});
 vi.mock('../../dashboard/src/lib/phoneSurface.js', () => ({ phoneAllows: () => true, isMacPhoneSurface: () => false, isPhoneSurface: () => false }));
 
 const { VaultProvider, AppApiScope, useApi, useVault } = await import('../../dashboard/src/context/VaultContext.js');

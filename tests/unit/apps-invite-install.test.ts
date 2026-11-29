@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { addVault } from '../../src/lib/vaults.js';
 import { getApp, registerApp, updateAppShare } from '../../src/lib/apps/registry.js';
+import { onAnotherMac } from '../helpers/mac-apps.js';
 import { newConfigId } from '../../src/lib/apps/app-config.js';
 import { appLogoPath } from '../../src/lib/apps/app-logo.js';
 import { LocalHost } from '../../src/lib/apps/share/host.js';
@@ -203,7 +204,7 @@ describe('K2 + S1: one card accepts the invitation and installs', () => {
     await decide(p, 'approve');
     const g = (await status(String(r.body.request))).body.grant as { id: string; command: string };
     expect(g.command).toBe(`dreamcontext apps install yayinci/tahmin-app --go --grant ${g.id}`);
-    const go = await call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject });
+    const go = await onAnotherMac(home, pubProject, () => call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject }));
     expect(go.status).toBe(200);
     expect(go.body).toMatchObject({ ok: true, slug: 'tahmin', accepted: true });
     expect(await host('kurucu').listInvitations()).toHaveLength(0);
@@ -232,7 +233,7 @@ describe('K2 + S1: one card accepts the invitation and installs', () => {
     const r = await ask({ action: 'install', ref: 'yayinci/tahmin-app' }, AGENT, instProject);
     await decide(card(), 'approve');
     const g = (await status(String(r.body.request))).body.grant as { id: string };
-    const go = await call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject });
+    const go = await onAnotherMac(home, pubProject, () => call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject }));
     expect(go.status).toBe(200);
     expect(go.body).toMatchObject({ ok: false, needsLook: true, accepted: true });
     expect(String((go.body.warn as string[]).join(' '))).toContain('posthog');
@@ -259,7 +260,7 @@ describe('K2 + S1: one card accepts the invitation and installs', () => {
     const meta = JSON.parse(readFileSync(metaPath, 'utf-8'));
     meta.id = 'ffffffffffff';
     writeFileSync(metaPath, JSON.stringify(meta));
-    const go = await call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject });
+    const go = await onAnotherMac(home, pubProject, () => call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject }));
     expect(go.status).toBe(409);
     expect(go.body.error).toBe('stale_request');
     expect(await host('kurucu').listInvitations()).toHaveLength(1);
@@ -367,7 +368,7 @@ describe('K4: the card follows the run', () => {
     expect(s).toMatchObject({ state: 'failed' });
     expect((s.grant as { id: string }).id).toBe(g.id);
     // The retry runs and lands: used.
-    const go = await call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject });
+    const go = await onAnotherMac(home, pubProject, () => call(share.handleInstall, { body: { grant: g.id, ref: 'yayinci/tahmin-app' }, project: instProject }));
     expect(go.status).toBe(200);
     expect(appRequestByProposal(p.id)?.state).toBe('used');
   });

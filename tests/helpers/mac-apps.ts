@@ -36,3 +36,23 @@ export function addDuplicate(home: string, rec: AppRecord, project: string, vaul
   writeFileSync(p, JSON.stringify(reg, null, 2));
   return dup;
 }
+
+/**
+ * Publisher and installer sharing one test HOME stand for two Macs. Apps are Mac-wide (D3/D7), so
+ * the publisher's own record would make an install here "already installed": `fn` runs with that
+ * project's records out of the registry, and they come back after it (written raw: the slug
+ * refusal would stop them).
+ */
+export async function onAnotherMac<T>(home: string, projectRoot: string, fn: () => T | Promise<T>): Promise<T> {
+  const p = registryPath(home);
+  const roots = new Set([projectRoot]);
+  try { roots.add(realpathSync(projectRoot)); } catch { /* not on disk */ }
+  const read = () => JSON.parse(readFileSync(p, 'utf-8')) as { apps: AppRecord[] };
+  const reg = read();
+  const theirs = reg.apps.filter((a) => roots.has(a.projectRoot));
+  writeFileSync(p, JSON.stringify({ ...reg, apps: reg.apps.filter((a) => !roots.has(a.projectRoot)) }, null, 2));
+  try { return await fn(); } finally {
+    const now = read();
+    writeFileSync(p, JSON.stringify({ ...now, apps: [...now.apps, ...theirs] }, null, 2));
+  }
+}

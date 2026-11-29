@@ -423,7 +423,7 @@ describe('install, update, my own copy, uninstall', () => {
     expect(getApp(home, instProject, 'tahmin')).toBeNull();
     expect(existsSync(inst.root)).toBe(false);
     expect(listTrash(home, realpathSync(instProject)).map((x) => x.id)).toEqual([t.id]);
-    const back = restoreFromTrash(home, t.id);
+    const back = await onTeammatesMac(async () => restoreFromTrash(home, t.id));
     expect(back.hash).toBe(inst.hash);
     expect(readAppConfig(home, back.configId)).toEqual({ insight: 'benim-insight' });
     expect(readFileSync(join(back.root, 'public', 'app.js'), 'utf-8')).toBe('export const x = 1;\n');
@@ -592,7 +592,7 @@ describe('review fixes', () => {
     const t = uninstallApp(home, getApp(home, instProject, 'tahmin')!, { deleteData: true });
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, 'b.json'), 'B');
-    expect(() => restoreFromTrash(home, t.id)).toThrow(/nothing was restored/);
+    await expect(onTeammatesMac(async () => restoreFromTrash(home, t.id))).rejects.toThrow(/nothing was restored/);
     expect(readFileSync(join(home, '.dreamcontext', 'apps', 'trash', t.id, 'data', 'a.json'), 'utf-8')).toBe('A');
     expect(readFileSync(join(data, 'b.json'), 'utf-8')).toBe('B');
     expect(existsSync(inst.root)).toBe(false);
