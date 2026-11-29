@@ -152,6 +152,23 @@ describe('a copy the relaunch left behind', () => {
       const r = await awaitTwinsGone(root, TAB, '', 10_000, { ...deps, runPs: psOf(table, envOut), now: () => t, sleep: async (ms) => { t += ms; } });
       expect(r).toBe(false);
     });
+    it('once a copy was seen, an unreadable table is not "ended": no spawn', async () => {
+      let t = 0;
+      let looks = 0;
+      const runPs = async (args: readonly string[]) => {
+        if (args.includes('-wwE')) return envOut;
+        looks += 1;
+        if (looks === 1) return table;
+        throw new Error('ps timed out under load');
+      };
+      expect(await awaitTwinsGone(root, TAB, '', 10_000, { ...deps, runPs, now: () => t, sleep: async (ms) => { t += ms; } })).toBe(false);
+    });
+    it('a window looks once (0 ms): a running copy refuses the open at once', async () => {
+      let looks = 0;
+      const runPs = async (args: readonly string[]) => { if (!args.includes('-wwE')) looks += 1; return args.includes('-wwE') ? envOut : table; };
+      expect(await awaitTwinsGone(root, TAB, '', 0, { ...deps, runPs })).toBe(false);
+      expect(looks).toBe(1);
+    });
     it('an unreadable table fails open', async () => {
       expect(await awaitTwinsGone(root, TAB, '', 10_000, { ...deps, runPs: async () => { throw new Error('ps'); } })).toBe(true);
     });

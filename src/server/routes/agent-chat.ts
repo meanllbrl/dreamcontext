@@ -1935,8 +1935,9 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
       if (!adoptable) await awaitResumeHandoff(join(projectRoot, '_dream_context'), resumeId);
       // A conversation this server does not hold may still be running in a child a previous
       // server left behind: the spawn below waits until it ended, so it is the only writer.
-      // It is waited for, never ended (orphan-chats.ts): still running after the wait, this open
-      // is refused and the window's reconnect asks again.
+      // It is waited for, never ended (orphan-chats.ts): one look, and while it runs this open is
+      // refused at once; the window's reconnect backoff (1-30 s) is the wait, so no open is held
+      // past the client's 15 s connect timeout (review r2).
       if (!adoptable && (resumeId || sessionId) && !(await awaitTwinsGone(join(projectRoot, '_dream_context'), resumeId, sessionId, WINDOW_TWIN_WAIT_MS))) {
         settleSupersede(false); releaseOpening(); rejectUpgrade(socket, 409); return;
       }
@@ -6617,8 +6618,8 @@ import { phoneReadsAsRun, phoneRunItems } from '../../lib/automations/run-chat.j
 import { approvedRunTarget } from '../../lib/automations/approved-run-target.js';
 import { realPath } from '../../lib/real-path.js';
 
-/** How long a window's open waits for a copy an earlier server left running its conversation. */
-const WINDOW_TWIN_WAIT_MS = 10 * 60_000;
+/** A window's open looks once for a copy an earlier server left running (its reconnect is the wait). */
+const WINDOW_TWIN_WAIT_MS = 0;
 
 export {
   parseTranscriptHistory,

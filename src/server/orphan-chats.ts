@@ -132,30 +132,47 @@ export function resumeIds(contextRoot: string, resumeId: string, sessionId = '')
   return [resumeId, mapped, sessionId].filter((id) => !!id);
 }
 
+/** One look per conversation at a time: every waiter of the same ids shares the `ps` in flight
+ *  (review: a relaunch restores many tabs at once, and a `ps` each is load the check then fails on). */
+const looking = new Map<string, Promise<number[] | null>>();
+
+function lookOnce(ids: readonly string[], deps: TwinDeps): Promise<number[] | null> {
+  if (deps.runPs) return findTwinCopies(ids, deps).catch(() => null); // tests: their own table
+  const key = [...ids].sort().join(',');
+  const inFlight = looking.get(key);
+  if (inFlight) return inFlight;
+  const p = findTwinCopies(ids, deps).catch(() => null).finally(() => { looking.delete(key); });
+  looking.set(key, p);
+  return p;
+}
+
 /**
  * Every resume of a conversation (the window's socket, the server's headless child or Super)
- * asks this first. True = no copy runs it outside this server (or the table cannot be read:
- * fail open), so the spawn may go ahead. While one does, it waits, looking again every few
- * seconds, up to `maxMs`; still running then = false, and the caller does NOT spawn (it refuses,
- * and is asked again later). Never signals a process. Never throws.
+ * asks this first. True = no copy runs it outside this server, so the spawn may go ahead; an
+ * unreadable table on the FIRST look fails open, as before this check existed. While a copy
+ * runs, it waits, looking again every few seconds, up to `maxMs` (0 = one look); still running
+ * then = false, and the caller does NOT spawn (it refuses, and is asked again later). Once a copy
+ * was seen, only a table that reads it gone lets the spawn go: an unreadable one is not "ended".
+ * Never signals a process. Never throws.
  */
 export async function awaitTwinsGone(contextRoot: string, resumeId: string, sessionId: string, maxMs: number, deps: TwinDeps = {}): Promise<boolean> {
   const ids = resumeIds(contextRoot, resumeId, sessionId);
   if (!ids.length) return true;
   const now = deps.now ?? Date.now;
+  const log = deps.log ?? ((m: string) => console.warn(m));
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); }));
   const until = now() + maxMs;
-  let told = false;
+  let seen = false;
   for (;;) {
-    let pids: number[] | null;
-    try { pids = await findTwinCopies(ids, deps); } catch { pids = null; }
-    if (!pids || pids.length === 0) {
-      if (told) (deps.log ?? ((m: string) => console.warn(m)))(`[agent-chat] the earlier copy of ${ids.join(', ')} ended: resuming now.`);
+    const pids = await lookOnce(ids, deps);
+    if (pids === null && !seen) return true; // fail open: no worse than before this check existed
+    if (pids && pids.length === 0) {
+      if (seen) log(`[agent-chat] the earlier copy of ${ids.join(', ')} ended: resuming now.`);
       return true;
     }
-    if (!told) {
-      told = true;
-      (deps.log ?? ((m: string) => console.warn(m)))(`[agent-chat] ${ids.join(', ')} still runs in a process an earlier server left (pid ${pids.join(', ')}): waiting for it to end, never a second writer.`);
+    if (pids && !seen) {
+      seen = true;
+      log(`[agent-chat] ${ids.join(', ')} still runs in a process an earlier server left (pid ${pids.join(', ')}): waiting for it to end, never a second writer.`);
     }
     if (now() >= until) return false;
     await sleep(Math.min(TWIN_POLL_MS, Math.max(0, until - now())));
