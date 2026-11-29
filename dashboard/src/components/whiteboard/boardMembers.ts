@@ -59,6 +59,7 @@ export function memberRows(agents: readonly RosterAgent[] | null | undefined): M
 /** The picked member as the box reads it (Decision 11): `loading` until the roster answers,
  *  `gone` when it answered without that member. */
 export function memberPickState(rows: readonly MemberRow[] | undefined, slug: string | null): MemberPickState {
+  if (!slug) return 'gone';
   if (rows === undefined) return 'loading';
   const row = slug ? rows.find((r) => r.slug === slug) : undefined;
   return row ? row.state : 'gone';

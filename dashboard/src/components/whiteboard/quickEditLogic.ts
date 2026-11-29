@@ -62,7 +62,7 @@ export function quickReady(claudeOk: boolean, tools: ReadonlyArray<{ tool: strin
 export function readFieldMember(store: ModeStore | null | undefined): string | null {
   try {
     const v = store?.getItem(FIELD_MEMBER_KEY);
-    return v && /^[a-z0-9][a-z0-9_-]{0,80}$/i.test(v) ? v : null;
+    return v && /^[a-z0-9][a-z0-9_-]{0,99}$/i.test(v) ? v : null;
   } catch { return null; }
 }
 

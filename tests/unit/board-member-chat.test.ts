@@ -129,6 +129,17 @@ describe('the pending write into a member chat', () => {
     expect(k.live).toBe(0);
   });
 
+  it('a write that notifies the chat\'s subscribers from inside itself still goes out once (end review r1)', () => {
+    const c = chat('connecting'); const k = clock(); const writes: string[] = []; const got: unknown[] = [];
+    // The real write flips the chat busy and flushes its subscribers synchronously.
+    writeWhenOpen(c, 'bir kez', (w) => { writes.push(w); c.set('open'); return true; }, (r) => got.push(r), k);
+    c.set('open');
+    expect(writes).toEqual(['bir kez']);
+    expect(got).toEqual([{ accepted: true }]);
+    expect(c.subs).toBe(0);
+    expect(k.live).toBe(0);
+  });
+
   it('two writes to one chat go out in the order they were started', () => {
     const c = chat('connecting'); const writes: string[] = [];
     writeWhenOpen(c, 'bir', (w) => { writes.push(w); return true; }, () => {}, clock());
@@ -228,6 +239,8 @@ describe('the AI Team section of the box', () => {
     expect(memberPickState(rows, 'nova')).toBe('off');
     expect(memberPickState(rows, 'kayip')).toBe('gone');
     expect(memberPickState(rows, null)).toBe('gone');
+    // No slug to wait for: never 'loading' (end review r1).
+    expect(memberPickState(undefined, null)).toBe('gone');
   });
 
   it('a member pick stands only while reachable and ready (or loading), else Quick or Super', () => {
@@ -294,5 +307,13 @@ describe('the wiring', () => {
     expect(surface).toMatch(/const cancel = writeWhenOpen\(cs, text, \(words\) => sendToSuper\(cs, words\),/);
     expect(surface).toMatch(/useEffect\(\(\) => \(\) => \{\s*for \(const cancel of \[\.\.\.memberWritesRef\.current\]\) cancel\('unavailable'\);\s*\}, \[\]\);/);
     expect(surface).toMatch(/const membersOn = mainDockOn && canSpawn && !isMacPhoneSurface\(\);/);
+    expect(surface).toMatch(/void answerMemberSendRef\.current\(detail\)\.catch\(\(\) => detail\.settle\(\{ accepted: false, reason: 'unavailable' \}\)\);/);
+  });
+
+  it('a file dropped on the window goes to the chat it shows: the member it holds, else main by main\'s own id', () => {
+    const drop = surface.slice(surface.indexOf('const onDrop = (e: DragEvent) =>'), surface.indexOf("window.addEventListener('dragover', onOver, true);"));
+    expect(drop).toMatch(/const onMember = dockMemberShownRef\.current;\s*(\/\/[^\n]*\n\s*)*if \(!onMember\) openSuperDockRef\.current\(\);/);
+    expect(drop).toMatch(/const sid = onMember \? superSidRef\.current : mainSidRef\.current;/);
+    expect(surface).toMatch(/dockMemberShownRef\.current = dockMember !== null;/);
   });
 });

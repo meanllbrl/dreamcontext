@@ -4327,9 +4327,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // Main's record whichever stage shows: a member's stage never silences main's questions (a member's
   // own owner-facing question is announced by the server with its name, owner-question.ts).
   /** Main's own chat (the active one unless a member's stage shows). */
-  const mainChatSession = activeSuperId === MAIN_SUPER ? superChatSession : (() => {
-    const meta = mainSuperState?.session ? sessionList.find((m) => m.claudeId === mainSuperState.session) : undefined;
-    const live = meta ? sessions.current.get(meta.id) : undefined;
+  const mainSid = activeSuperId === MAIN_SUPER ? superSid
+    : (mainSuperState?.session ? sessionList.find((m) => m.claudeId === mainSuperState.session)?.id ?? null : null);
+  const mainSidRef = useRef(mainSid);
+  mainSidRef.current = mainSid;
+  const mainChatSession = (() => {
+    const live = mainSid ? sessions.current.get(mainSid) : undefined;
     return live && live.kind === 'chat' ? live as ChatSession : undefined;
   })();
   // While a member's stage shows, main's questions stay published for main's own chat (its cards and
@@ -7346,7 +7349,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   useInstanceEvent<SuperPageMemberDetail>(SUPER_PAGE_MEMBER_EVENT, (detail) => {
     if (!detail || detail.taken || typeof detail.member !== 'string' || typeof detail.text !== 'string') return;
     detail.taken = true;
-    void answerMemberSendRef.current(detail);
+    // Anything thrown on the way still answers (settle runs once): his words come back.
+    void answerMemberSendRef.current(detail).catch(() => detail.settle({ accepted: false, reason: 'unavailable' }));
   });
   const showMemberInDockRef = useRef(showMemberInDock);
   showMemberInDockRef.current = showMemberInDock;
@@ -7376,6 +7380,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     presenceMembers[slug] = { connected: cs?.status === 'open', busy: !!cs?.busy, children: presenceChildrenOf(r.record) };
   }
   const dockMember = dockOpen && activeSuperId !== MAIN_SUPER ? memberOf(activeSuperId) : null;
+  /** The open window shows a member's chat (a drop on it goes there, never to main). */
+  const dockMemberShownRef = useRef(false);
+  dockMemberShownRef.current = dockMember !== null;
   useEffect(() => {
     publishSuperPresence(bus, {
       on: mainDockOn && !!superDockPillModel,
@@ -7423,12 +7430,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       if (files.length === 0) return;
       e.preventDefault();
       e.stopPropagation();
-      openSuperDockRef.current();
+      // The files go to the chat the window shows (plan tahta-uye-sohbet, end review r1): a window
+      // open on a member keeps it and takes them there; else the window opens on main and they go
+      // to MAIN's chat, read by main's own id (the active super moves only on the next render).
+      const onMember = dockMemberShownRef.current;
+      if (!onMember) openSuperDockRef.current();
       // The session may still be spawning (a dock opened for the first time): wait for it.
       const t0 = Date.now();
       const deliver = () => {
         if (cancelled) return;
-        const sid = superSidRef.current;
+        const sid = onMember ? superSidRef.current : mainSidRef.current;
         if (sid && sessions.current.get(sid)) { void deliverDrops(files, sid); return; }
         if (Date.now() - t0 < 5000) window.setTimeout(deliver, 50);
       };

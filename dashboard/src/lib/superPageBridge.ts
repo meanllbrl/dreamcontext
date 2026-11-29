@@ -127,17 +127,21 @@ export function writeWhenOpen(
   let done = false;
   let unsub: (() => void) | null = null;
   let timer: unknown = null;
-  const finish = (r: Parameters<SuperPageMemberDetail['settle']>[0]) => {
-    if (done) return;
+  /** Closes the guard (done, unsubscribed, timer off). Always BEFORE the write: the write itself
+   *  notifies the chat's subscribers, and a still-open guard would write again from inside it. */
+  const close = (): boolean => {
+    if (done) return false;
     done = true;
     if (unsub) unsub();
     unsub = null;
     if (timer !== null) clearTimer(timer);
-    settle(r);
+    return true;
   };
+  const finish = (r: Parameters<SuperPageMemberDetail['settle']>[0]) => { if (close()) settle(r); };
   const check = () => {
     if (done || target.status !== 'open') return;
-    finish(write(text) ? { accepted: true } : { accepted: false, reason: 'closed' });
+    close();
+    settle(write(text) ? { accepted: true } : { accepted: false, reason: 'closed' });
   };
   check();
   if (done) return () => undefined;
