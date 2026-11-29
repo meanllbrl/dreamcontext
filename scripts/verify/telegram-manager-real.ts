@@ -252,6 +252,13 @@ try {
       tg.canManage.set(MANAGER, true);
       await atStep('newbot', 20_000);
       ok(`${tag}: step 5 has one primary button`, (await primaries()) === 1);
+      // The primary keeps its fill under the pointer (it went grey under white text before).
+      const createBtn = page.getByTestId('tg-create');
+      await page.mouse.move(0, 0);
+      const restBg = await createBtn.evaluate((el) => getComputedStyle(el).backgroundColor);
+      await createBtn.hover();
+      const hoverBg = await createBtn.evaluate((el) => getComputedStyle(el).backgroundColor);
+      ok(`${tag}: the primary keeps its fill on hover`, restBg === hoverBg, `${restBg} -> ${hoverBg}`);
       await shot('7-newbot');
       tg.failNextSend.add(newToken);
       await page.getByTestId('tg-create').click();
