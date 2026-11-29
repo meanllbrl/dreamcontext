@@ -7,9 +7,12 @@
 //   3. an installed CLI has no readable stamp and no `--installed-from <npm>=<ref>` names it (D7);
 //   4. the report is not the receipt (from, the asked set, one row each, no errors), or an
 //      installed build would lose work and the owner gave no `--accept-drop "<why>"`.
-// Then: the app-open note, `npm pack`, HEAD still pinned, `npm i -g <tarball>` with EVERY npm on
-// PATH that had the package (nvm, brew, ...: not Mac-specific), the spawn-helper chmod, the new
-// stamp. Never `--force`, never a push.
+// Then: the app-open note, `npm pack`, HEAD still pinned, `npm i -g --prefix <its prefix> <tarball>`
+// with EVERY npm that had the package (PATH, every nvm node, brew: not Mac-specific), each run
+// with ITS OWN node and a clean env (an inherited `npm_config_prefix` from `npm run` made every
+// npm resolve to the first one's prefix: 29 Kas c, d, e reached nvm 20 only), the spawn-helper
+// chmod, and one proof line per prefix (its installed stamp); a prefix not on the pinned commit
+// fails the run. Never `--force`, never a push.
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -61,6 +64,34 @@ export function npmCandidates(env = process.env, platform = process.platform, fs
     const mods = dirname(dirname(dirname(exec)));
     add(resolve(platform === 'win32' ? join(mods, '..', names[0]) : join(mods, '..', '..', 'bin', names[0])));
   }
+  return out;
+}
+
+/** npms PATH may not list: every nvm node (under $NVM_DIR/versions/node) and the two brew prefixes. */
+export function knownNpms(env = process.env, platform = process.platform, fs = { existsSync, readdirSync }) {
+  if (platform === 'win32') return [];
+  const out = [];
+  if (env.NVM_DIR) {
+    const base = join(env.NVM_DIR, 'versions', 'node');
+    try { for (const v of fs.readdirSync(base)) out.push(join(base, v, 'bin', 'npm')); } catch { /* no nvm */ }
+  }
+  out.push('/opt/homebrew/bin/npm', '/usr/local/bin/npm');
+  return out.filter((p) => fs.existsSync(p));
+}
+
+/**
+ * The env an npm runs in: none of the npm_config_ / NPM_CONFIG_ vars or PREFIX inherited from the npm that
+ * started this script (that is what pinned every child to one prefix), and the npm's own bin dir
+ * first on PATH so `#!/usr/bin/env node` is ITS node.
+ */
+export function cleanNpmEnv(env, npm, platform = process.platform) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (/^npm_/i.test(k) || /^prefix$/i.test(k)) continue;
+    out[k] = v;
+  }
+  const pathKey = platform === 'win32' ? (Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'Path') : 'PATH';
+  out[pathKey] = [dirname(npm), env[pathKey] ?? env.PATH ?? ''].filter(Boolean).join(delimiter);
   return out;
 }
 
@@ -123,12 +154,25 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   const built = readStamp(cwd);
   if (!built || built.sha !== pinned) return stop(`dist/build-commit.json is ${built?.sha ? built.sha.slice(0, 12) : 'missing'}, not the pinned ${pinned.slice(0, 12)}`);
 
-  // 3. Every npm on PATH and the stamp of the dreamcontext each holds.
+  // 3. Every npm (PATH, nvm, brew), each with its own env and its own global prefix, and the stamp
+  // of the dreamcontext each holds. Two npms with one prefix are one target.
   const found = [];
-  for (const npm of npms ?? npmCandidates(env)) {
-    const root = run(npm, ['root', '-g']).stdout.trim();
+  const seenPrefix = new Map();
+  const candidates = npms ?? [...npmCandidates(env), ...knownNpms(env)];
+  const seenNpm = new Set();
+  for (const npm of candidates) {
+    let real = npm;
+    try { real = realpathSync(npm); } catch { /* a stub path */ }
+    if (seenNpm.has(real)) continue;
+    seenNpm.add(real);
+    const npmEnv = cleanNpmEnv(env, npm);
+    const prefix = run(npm, ['prefix', '-g'], { env: npmEnv }).stdout.trim();
+    const root = run(npm, ['root', '-g'], { env: npmEnv }).stdout.trim();
     const pkg = root ? join(root, 'dreamcontext') : '';
-    if (!pkg || !existsSync(join(pkg, 'package.json'))) { log(`  ${npm}: dreamcontext not installed, skipped`); continue; }
+    if (!prefix || !pkg) return stop(`${npm} did not answer its global prefix (prefix -g: "${prefix}", root -g: "${root}")`);
+    if (seenPrefix.has(prefix)) { log(`  ${npm}: same prefix ${prefix} as ${seenPrefix.get(prefix)}, one install covers it`); continue; }
+    seenPrefix.set(prefix, npm);
+    if (!existsSync(join(pkg, 'package.json'))) { log(`  ${npm} (${prefix}): dreamcontext not installed, skipped`); continue; }
     const named = args.installedFrom.get(npm);
     let sha = null;
     if (named) {
@@ -144,8 +188,8 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
         return stop(`${npm} holds a dreamcontext with ${st?.sha ? `stamp ${st.sha.slice(0, 12)}, not a commit of this repo` : 'no build stamp'}: name what it holds with --installed-from ${npm}=<ref>`);
       }
     }
-    found.push({ npm, pkg, sha });
-    log(`  ${npm}: installed ${sha.slice(0, 12)}`);
+    found.push({ npm, pkg, prefix, env: npmEnv, sha });
+    log(`  ${npm} (${prefix}): installed ${sha.slice(0, 12)}`);
   }
   const asked = found.map((f) => ({ npm: f.npm, sha: f.sha }));
 
@@ -183,18 +227,26 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   if (git(['rev-parse', '--verify', 'HEAD']).stdout.trim() !== pinned) return stop('HEAD moved during the build: run install:cut again');
   const tgz = join(cwd, tarball);
   const done = [];
+  const missed = [];
   for (const f of found) {
-    const r = run(f.npm, ['i', '-g', tgz], { inherit: true });
+    const r = run(f.npm, ['i', '-g', '--prefix', f.prefix, tgz], { inherit: true, env: f.env });
     if (r.code !== 0) {
       warn(`install:cut FAILED with ${f.npm}. Now: ${done.map((d) => `${d.npm} holds ${pinned.slice(0, 12)}`).concat(found.filter((x) => x !== f && !done.includes(x)).map((x) => `${x.npm} still holds ${x.sha.slice(0, 12)}`)).concat([`${f.npm} still holds ${f.sha.slice(0, 12)} (or a partial install)`]).join('; ')}`);
       return 1;
     }
-    done.push(f);
     // npm i -g writes node-pty's spawn-helper without its execute bit (build pattern, 2026-11-14).
     try {
       const pre = join(f.pkg, 'node_modules', 'node-pty', 'prebuilds');
       for (const d of readdirSync(pre)) { const h = join(pre, d, 'spawn-helper'); if (existsSync(h)) chmodSync(h, 0o755); }
     } catch { /* no node-pty prebuilds on this platform */ }
+    // The proof: what this prefix holds NOW, read from disk, not from npm's exit code.
+    const now = readStamp(f.pkg)?.sha ?? null;
+    log(`install:cut: proof ${f.prefix}: ${now ? now.slice(0, 12) : 'no stamp'} (${f.pkg}/dist/build-commit.json)`);
+    if (now === pinned) done.push(f); else missed.push({ f, now });
+  }
+  if (missed.length) {
+    warn(`install:cut FAILED: ${missed.length} prefix(es) are not on ${pinned.slice(0, 12)}: ${missed.map((m) => `${m.f.prefix} holds ${m.now ? m.now.slice(0, 12) : 'no stamp'}`).join('; ')}`);
+    return 1;
   }
   if (!found.length) log('install:cut: no npm on PATH had dreamcontext installed; built and packed only.');
   const awaiting = (report.awaiting ?? []).length;

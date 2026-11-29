@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkReceipt, installCut, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
+import { checkReceipt, cleanNpmEnv, installCut, knownNpms, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
 
 const PIN = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -30,11 +30,11 @@ const report = (o: { from?: string; asked?: Array<{ npm: string; installed: stri
   drops: { asked: o.asked ?? [{ npm: '/n/npm', installed: OLD }], rows: o.rows ?? [{ npm: '/n/npm', installed: OLD, source: 'flag', groups: [] }], errors: o.errors ?? [] },
 });
 
-type Call = { cmd: string; args: string[] };
-function stubRun(o: { dirty?: boolean; stamp?: string | null; installedStamp?: string | null; returns?: string; failInstall?: boolean } = {}) {
+type Call = { cmd: string; args: string[]; env?: Record<string, string> };
+function stubRun(o: { dirty?: boolean; stamp?: string | null; installedStamp?: string | null; returns?: string; failInstall?: boolean; noLand?: boolean } = {}) {
   const calls: Call[] = [];
-  const run = (cmd: string, args: string[]) => {
-    calls.push({ cmd, args });
+  const run = (cmd: string, args: string[], opts?: { env?: Record<string, string> }) => {
+    calls.push({ cmd, args, ...(opts?.env ? { env: opts.env } : {}) });
     const k = `${cmd} ${args.join(' ')}`;
     if (k === 'git rev-parse --verify HEAD') return { code: 0, stdout: `${PIN}\n`, stderr: '' };
     if (k === 'git status --porcelain') return { code: 0, stdout: o.dirty ? ' M x.ts\n' : '', stderr: '' };
@@ -42,6 +42,7 @@ function stubRun(o: { dirty?: boolean; stamp?: string | null; installedStamp?: s
       if (o.stamp !== null) writeFileSync(join(cwd, 'dist', 'build-commit.json'), JSON.stringify({ sha: o.stamp ?? PIN, branch: 'super/cut', dirty: false, builtAt: 'x' }));
       return { code: 0, stdout: '', stderr: '' };
     }
+    if (k.endsWith(' prefix -g')) return { code: 0, stdout: `${join(globalRoot, '..')}\n`, stderr: '' };
     if (k.endsWith(' root -g')) {
       if (o.installedStamp !== null) writeFileSync(join(globalRoot, 'dreamcontext', 'dist', 'build-commit.json'), JSON.stringify({ sha: o.installedStamp ?? OLD, branch: 'super/old', dirty: false, builtAt: 'x' }));
       return { code: 0, stdout: `${globalRoot}\n`, stderr: '' };
@@ -51,7 +52,10 @@ function stubRun(o: { dirty?: boolean; stamp?: string | null; installedStamp?: s
     if (args.includes('returns')) return { code: 0, stdout: o.returns ?? report(), stderr: '' };
     if (k === 'pgrep -f dreamcontext-desktop') return { code: 1, stdout: '', stderr: '' };
     if (k === 'npm pack --silent') return { code: 0, stdout: 'dreamcontext-1.0.0.tgz\n', stderr: '' };
-    if (args[0] === 'i' && args[1] === '-g') return { code: o.failInstall ? 1 : 0, stdout: '', stderr: '' };
+    if (args[0] === 'i' && args[1] === '-g') {
+      if (!o.failInstall && !o.noLand) writeFileSync(join(globalRoot, 'dreamcontext', 'dist', 'build-commit.json'), JSON.stringify({ sha: PIN, branch: 'super/cut', dirty: false, builtAt: 'x' }));
+      return { code: o.failInstall ? 1 : 0, stdout: '', stderr: '' };
+    }
     return { code: 0, stdout: '', stderr: '' };
   };
   return { run, calls };
@@ -149,5 +153,58 @@ describe('installCut', () => {
     r = await go(stubRun({ failInstall: true }));
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/\/n\/npm still holds b{12}/);
+  });
+
+  it('a prefix that did not land on the pinned commit fails loudly, with a proof line per prefix', async () => {
+    let r = await go(stubRun());
+    expect(r.out).toMatch(/proof .*: a{12}/);
+    r = await go(stubRun({ noLand: true }));
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/not on a{12}.*holds b{12}/);
+  });
+
+  it('every npm is run with a clean env and its own explicit --prefix', async () => {
+    const s = stubRun();
+    await installCut({ cwd, argv: [], run: s.run, log: () => {}, warn: () => {}, npms: ['/n/npm'], env: { PATH: '/usr/bin', npm_config_prefix: '/wrong', NPM_CONFIG_PREFIX: '/wrong' } });
+    const inst = s.calls.find((c) => c.args[0] === 'i')!;
+    expect(inst.args.slice(0, 4)).toEqual(['i', '-g', '--prefix', join(globalRoot, '..')]);
+    expect(Object.keys(inst.env ?? {}).filter((k) => /^npm_config|^NPM_CONFIG/i.test(k))).toEqual([]);
+    expect(inst.env?.PATH?.startsWith('/n:')).toBe(true);
+  });
+
+  it('two npms with one prefix are one install; two prefixes are two', async () => {
+    const other = join(dir, 'other'); const pkg = join(other, 'lib', 'node_modules', 'dreamcontext');
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), '{}');
+    writeFileSync(join(pkg, 'dist', 'build-commit.json'), JSON.stringify({ sha: OLD }));
+    const base = stubRun();
+    const rep = report({ asked: [{ npm: '/n/npm', installed: OLD }, { npm: '/o/npm', installed: OLD }], rows: [{ npm: '/n/npm', installed: OLD, groups: [] }, { npm: '/o/npm', installed: OLD, groups: [] }] });
+    const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
+      if (args.includes('returns')) return { code: 0, stdout: rep, stderr: '' };
+      if (cmd === '/o/npm' && args[0] === 'prefix') return { code: 0, stdout: `${other}\n`, stderr: '' };
+      if (cmd === '/o/npm' && args[0] === 'root') return { code: 0, stdout: `${join(other, 'lib', 'node_modules')}\n`, stderr: '' };
+      if (cmd === '/o/npm' && args[0] === 'i') { writeFileSync(join(pkg, 'dist', 'build-commit.json'), JSON.stringify({ sha: PIN })); return { code: 0, stdout: '', stderr: '' }; }
+      return base.run(cmd, args, o);
+    };
+    const out: string[] = [];
+    const code = await installCut({ cwd, argv: [], run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm', '/n/npm2', '/o/npm'] });
+    expect(code).toBe(0);
+    expect(base.calls.filter((c) => c.args[0] === 'i')).toHaveLength(1);
+    expect(out.join('\n')).toMatch(/same prefix/);
+    expect(out.join('\n')).toMatch(/installed a{12} with 2 npm/);
+    expect(out.filter((l) => l.includes('proof'))).toHaveLength(2);
+  });
+});
+
+describe('cleanNpmEnv / knownNpms', () => {
+  it('drops inherited npm config and puts the npm\'s own bin first', () => {
+    const e = cleanNpmEnv({ PATH: '/usr/bin', npm_config_prefix: '/x', npm_execpath: '/y', NPM_CONFIG_CACHE: '/z', HOME: '/h' }, '/nvm/22/bin/npm', 'darwin');
+    expect(e).toEqual({ PATH: '/nvm/22/bin:/usr/bin', HOME: '/h' });
+  });
+  it('finds every nvm node npm that exists', () => {
+    for (const v of ['v20.1.0', 'v22.2.0']) { mkdirSync(join(dir, 'nvm', 'versions', 'node', v, 'bin'), { recursive: true }); writeFileSync(join(dir, 'nvm', 'versions', 'node', v, 'bin', 'npm'), ''); }
+    const got = knownNpms({ NVM_DIR: join(dir, 'nvm') }, 'darwin');
+    expect(got).toContain(join(dir, 'nvm', 'versions', 'node', 'v20.1.0', 'bin', 'npm'));
+    expect(got).toContain(join(dir, 'nvm', 'versions', 'node', 'v22.2.0', 'bin', 'npm'));
   });
 });
