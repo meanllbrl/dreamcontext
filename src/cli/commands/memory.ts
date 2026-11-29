@@ -44,6 +44,33 @@ import {
 import { loadProjectVocabulary, aliasGroups } from '../../lib/taxonomy.js';
 import { readFrontmatter, writeFrontmatter, updateFrontmatterFields } from '../../lib/frontmatter.js';
 import { today } from '../../lib/id.js';
+import { mediaSearch, pictureLines, statusLabel, type PictureHit } from '../../lib/media/recall.js';
+
+/** At most this many pictures beside a recall's documents. */
+export const RECALL_PICTURES_TOP = 3;
+
+/** The pictures a recall query is about (current first), unless `--types` leaves pictures out. */
+export function recallPictures(contextRoot: string, query: string, typesRaw: string | undefined): PictureHit[] {
+  if (typesRaw && !/(^|,)\s*(media|picture|pictures)\s*(,|$)/i.test(typesRaw)) return [];
+  try { return mediaSearch(contextRoot, query, { topK: RECALL_PICTURES_TOP }); } catch { return []; }
+}
+
+/** Pictures as JSON rows (the `pictures` field of `memory recall --json`). */
+export function picturesJson(pics: readonly PictureHit[]): Array<Record<string, unknown>> {
+  return pics.map((h) => ({
+    id: h.record.id, path: h.display, status: h.record.status, label: statusLabel(h),
+    ...(h.current ? { current: h.current.display } : {}),
+    subjects: h.record.subjects, caption: h.record.caption,
+  }));
+}
+
+/** The text "Pictures" section after a recall's documents; nothing when there are none. */
+export function printPictures(pics: readonly PictureHit[], plain: boolean | undefined): void {
+  if (pics.length === 0) return;
+  console.log(plain ? 'Pictures (current first):' : chalk.cyan('  Pictures (current first)'));
+  for (const h of pics) console.log(pictureLines(h, plain ? '  ' : '    ').join('\n'));
+  console.log('');
+}
 
 export const TYPE_LABELS: Record<CorpusType, string> = {
   knowledge: 'knowledge',
@@ -60,6 +87,7 @@ export const TYPE_LABELS: Record<CorpusType, string> = {
   core: 'core',
   app: 'app',
   skill: 'skill', // never produced by buildCorpus; present only to satisfy the Record type
+  media: 'picture', // never produced by buildCorpus: pictures come back in their own list (media/recall.ts)
 };
 
 /**
@@ -136,6 +164,7 @@ function recallFederated(
   minLevel: number | undefined,
   opts: { json?: boolean; plain?: boolean; vault?: string[]; connected?: boolean; allVaults?: boolean },
   localHits?: RecallHit[],
+  pictures: readonly PictureHit[] = [],
 ): void {
   const projectRoot = dirname(contextRoot);
   const { target: currentTarget } = currentVaultTarget(projectRoot);
@@ -198,6 +227,7 @@ function recallFederated(
       query,
       hits: payload,
       skipped: skipped.map((s) => ({ vault: s.vault, reason: s.reason })),
+      ...(pictures.length ? { pictures: picturesJson(pictures) } : {}),
     }, null, 2));
     return;
   }
@@ -219,6 +249,7 @@ function recallFederated(
       }
       console.log('');
     }
+    printPictures(pictures, true);
     if (staleNote) console.log(staleNote);
     return;
   }
@@ -245,6 +276,7 @@ function recallFederated(
     }
     console.log('');
   }
+  printPictures(pictures, false);
   if (staleNote) console.log(chalk.dim(staleNote));
 }
 
@@ -473,7 +505,7 @@ export function registerMemoryCommand(program: Command): void {
     .argument('<query...>', 'Search query (multiple words OK)')
     .description('Search every corpus channel: knowledge, features, tasks, memory, changelog, objectives, insights, theses, automations')
     .option('-t, --top <n>', 'Number of hits to return', '10')
-    .option('--types <types>', `Comma-separated subset: ${CORPUS_TYPES.join(',')}`)
+    .option('--types <types>', `Comma-separated subset: ${CORPUS_TYPES.join(',')},media (media = the Pictures list)`)
     .option('--level <n>', 'Only hits at importance level n or above (1=all, 2=curated, 3=starred/pinned/high-priority)')
     .option('--json', 'Emit JSON for piping into other tools')
     .option('--plain', 'Plain text output without colors')
@@ -499,6 +531,15 @@ export function registerMemoryCommand(program: Command): void {
         const topK = Math.max(1, Math.min(50, Number.parseInt(opts.top ?? '10', 10) || 10));
         const types = parseTypes(opts.types);
         const minLevel = parseLevel(opts.level);
+        // Pictures come back in their own list beside the documents (media/recall.ts), current first.
+        const pictures = recallPictures(root, query, opts.types);
+        if (opts.types && types === undefined && /(media|picture)/i.test(opts.types)) {
+          // `--types media` alone: pictures only.
+          if (opts.json) console.log(JSON.stringify({ query, hits: [], pictures: picturesJson(pictures) }, null, 2));
+          else if (pictures.length === 0) console.log(`No picture for "${query}".`);
+          else printPictures(pictures, opts.plain);
+          return;
+        }
 
         // ── Federation branch (P1.2/P1.3) ──────────────────────────────────────
         // ANY of --vault / --connected / --all-vaults routes through cross-vault
@@ -513,7 +554,7 @@ export function registerMemoryCommand(program: Command): void {
         const ownHits = async (): Promise<RecallHit[] | undefined> =>
           resolveRecallMode(root) === 'hybrid' ? (await currentVaultRecall(root, query, topK, types, minLevel)).hits : undefined;
         if (explicitVaults.length > 0 || opts.connected || opts.allVaults) {
-          recallFederated(root, query, topK, types, minLevel, opts, await ownHits());
+          recallFederated(root, query, topK, types, minLevel, opts, await ownHits(), pictures);
           return;
         }
 
@@ -536,7 +577,7 @@ export function registerMemoryCommand(program: Command): void {
         // An app's chat stays in this project: its listed verb runs with no card, and reaching a
         // peer's brain is what `--connected` raises one for.
         if (connectedTargets.length > 1 && !thisVaultOnly && !(process.env[AGENT_CHAT_ENV] ?? '').startsWith('app-')) {
-          recallFederated(root, query, topK, types, minLevel, { ...opts, connected: true }, await ownHits());
+          recallFederated(root, query, topK, types, minLevel, { ...opts, connected: true }, await ownHits(), pictures);
           return;
         }
 
@@ -560,7 +601,7 @@ export function registerMemoryCommand(program: Command): void {
             snippet: h.snippet,
             ...(h.family ? { moreFilesOfTask: h.family } : {}),
           }));
-          console.log(JSON.stringify({ query, corpusSize, hits: payload }, null, 2));
+          console.log(JSON.stringify({ query, corpusSize, hits: payload, ...(pictures.length ? { pictures: picturesJson(pictures) } : {}) }, null, 2));
           return;
         }
 
@@ -568,6 +609,7 @@ export function registerMemoryCommand(program: Command): void {
           const msg = `No hits for "${query}" (searched ${corpusSize} docs).`;
           if (opts.plain) console.log(msg);
           else info(msg);
+          printPictures(pictures, opts.plain);
           return;
         }
 
@@ -581,6 +623,7 @@ export function registerMemoryCommand(program: Command): void {
             }
             console.log('');
           }
+          printPictures(pictures, true);
           return;
         }
 
@@ -603,6 +646,7 @@ export function registerMemoryCommand(program: Command): void {
           }
           console.log('');
         }
+        printPictures(pictures, false);
       },
     );
 

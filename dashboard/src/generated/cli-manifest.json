@@ -3362,6 +3362,71 @@
       ]
     },
     {
+      "path": "media",
+      "desc": "Pictures the brain knows: each described once, the current one of a subject marked, old drafts stamped",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "media add",
+      "desc": "Record a picture and describe it once (cached by content hash)",
+      "args": [
+        "<path>"
+      ],
+      "valueFlags": [
+        "--subject",
+        "--caption",
+        "--words"
+      ]
+    },
+    {
+      "path": "media caption",
+      "desc": "Describe every picture not yet described (once each; local-only recall modes describe by words)",
+      "args": []
+    },
+    {
+      "path": "media current",
+      "desc": "The owner approved this picture as the final one: mark it current, stamp earlier ones superseded",
+      "args": [
+        "<path>"
+      ],
+      "valueFlags": [
+        "--subject",
+        "--drafts"
+      ]
+    },
+    {
+      "path": "media find",
+      "desc": "Pictures by meaning, the current one of each subject first",
+      "args": [
+        "<query...>"
+      ],
+      "valueFlags": [
+        "-t",
+        "--top"
+      ]
+    },
+    {
+      "path": "media list",
+      "desc": "Every picture record with its status",
+      "args": []
+    },
+    {
+      "path": "media scan",
+      "desc": "Read session transcripts: record the pictures, describe new ones, apply the owner's explicit approvals",
+      "args": [],
+      "valueFlags": [
+        "--transcript"
+      ]
+    },
+    {
+      "path": "media show",
+      "desc": "One picture record",
+      "args": [
+        "<ref>"
+      ]
+    },
+    {
       "path": "memory",
       "desc": "Search and explore the project corpus (knowledge, features, tasks, memory)",
       "args": [],
