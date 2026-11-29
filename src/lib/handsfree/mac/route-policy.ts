@@ -691,9 +691,9 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/sleep-eval/labels': deny('laptop-only: the sleep-eval test set is local copies of past sleep rounds'),
   'POST /api/sleep-eval/labels': deny('laptop-only: labels the local sleep-eval test set'),
   // dreamcontext Apps (src/server/routes/apps.ts): app windows are Mac windows. The phone sees
-  // the project's list (no paths); everything that opens, stops, reads logs or calls a backend
-  // stays on the laptop.
-  'GET /api/apps': allow('this project\'s app list without paths or logs (the phone shows "opens in the Mac app"); side-effect free'),
+  // the apps of the projects exposed to it (no paths); everything that opens, stops, reads logs
+  // or calls a backend stays on the laptop.
+  'GET /api/apps': allow('the app list of the projects exposed to the phone only, without paths or logs (the phone shows "opens in the Mac app"); side-effect free'),
   'POST /api/apps/launch-window': deny(WINDOW, 'cross:deny'),
   'GET /api/apps/running': deny(WINDOW),
   'POST /api/apps/embed-check': deny(WINDOW),

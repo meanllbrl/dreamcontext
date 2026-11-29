@@ -90,7 +90,8 @@ export async function listShared(host: AppHost, opts: { force?: boolean; project
   const known = await knownInviters({ host, home: opts.home ?? homedir(), projectRoot: opts.projectRoot ?? '', login, mine: value.mine.map((m) => m.fullName) }).catch(() => new Set<string>());
   const fresh: SharedList = { ...value, invitations: markInvitations(invitations, known), ...(problem ? { problem } : {}) };
   if (!opts.projectRoot) return fresh;
-  const installed = new Map(listApps(opts.home ?? homedir(), opts.projectRoot).filter((a) => a.origin === 'installed').map((a) => [a.source?.fullName ?? a.provenance?.fullName ?? '', a.slug]));
+  // Installed anywhere on this Mac (apps-tek-yer C8): a second install would be refused anyway.
+  const installed = new Map(listApps(opts.home ?? homedir()).filter((a) => a.origin === 'installed').map((a) => [a.source?.fullName ?? a.provenance?.fullName ?? '', a.slug]));
   return { ...fresh, shared: fresh.shared.map((s) => (installed.has(s.fullName) ? { ...s, installed: installed.get(s.fullName) } : s)) };
 }
 

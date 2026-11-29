@@ -102,6 +102,7 @@ export const REFUSED_FLAGS: Readonly<Record<string, readonly string[]>> = {
   // A change the owner agreed to: the card IS his yes, and the server then lets it through.
   'apps do': ['--confirm', '--project'],
   // Another project's copy of this slug: an app's assistant works on its own record only (C6).
+  'apps tools': ['--project'],
   'apps status': ['--project'],
   'apps logs': ['--project'],
   'apps learn': ['--project'],
