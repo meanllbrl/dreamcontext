@@ -381,6 +381,12 @@ export const handsfreeMacRoutes = {
   password: guarded(async (req, res) => { sendJson(res, 200, { passphrase: await macSession().setPassword({ ownerMinted: ownerAct(req) }) }); }),
   devices: guarded(async (_req, res) => { sendJson(res, 200, { devices: macSession().devices() }); }),
   revokeAll: guarded(async (_req, res) => { sendJson(res, 200, { revoked: macSession().revokeAll() }); }),
+  prefs: guarded(async (req, res) => {
+    const b = await parseJsonBody(req);
+    if (typeof b?.bagMode !== 'boolean') { sendError(res, 400, 'invalid_bag_mode', 'bagMode must be true or false.'); return; }
+    macSession().setBagPref(b.bagMode);
+    sendJson(res, 200, macSession().status());
+  }),
   fixedSetup: guarded(async (req, res) => {
     const b = await parseJsonBody(req);
     const hostname = typeof b?.hostname === 'string' ? b.hostname.trim().toLowerCase() : '';
@@ -580,6 +586,7 @@ export function registerHandsfreeMacRoutes(router: Router): void {
   router.get('/api/handsfree/mac/address', handsfreeMacRoutes.address);
   router.post('/api/handsfree/mac/address', handsfreeMacRoutes.register);
   router.delete('/api/handsfree/mac/address', handsfreeMacRoutes.release);
+  router.post('/api/handsfree/mac/prefs', handsfreeMacRoutes.prefs);
   router.post('/api/handsfree/mac/devices/:id/revoke', handsfreeMacRoutes.revokeDevice);
   router.get('/api/handsfree/mac/status', handsfreeMacRoutes.status);
   router.post('/api/handsfree/mac/setup', handsfreeMacRoutes.setup);

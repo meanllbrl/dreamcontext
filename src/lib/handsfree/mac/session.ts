@@ -469,6 +469,12 @@ export class MacSession {
     return this.d.auth().store.revokeDeviceByListId(listId);
   }
 
+  /** "Çanta modu" under "Gelişmiş": the remembered choice the next start uses (a wake
+   *  included). A running run keeps its own until Return. */
+  setBagPref(bagMode: boolean): void {
+    writeMacPrefs(this.home, { bagMode });
+  }
+
   /**
    * Setup: the sudoers drop-in (ONE admin prompt, skipped when already there) and, unless one
    * exists or `newPassphrase`, a fresh passphrase. Returns the passphrase ONCE (only its scrypt

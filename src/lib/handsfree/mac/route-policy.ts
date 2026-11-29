@@ -98,6 +98,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/handsfree/mac/address': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/address': deny(MAC_ADMIN),
   'DELETE /api/handsfree/mac/address': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/prefs': deny(MAC_ADMIN),
   'POST /api/handsfree/device-key': agnostic('the installed app posts its own wake key once (kept device only, from its cookie, never the body; set once, 409 after)'),
   'POST /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'DELETE /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),

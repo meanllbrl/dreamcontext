@@ -48,7 +48,12 @@ export type DrawerIntent =
   /** A page of this project (Project Relations, and every page a window move lands: the project
    *  rail, ← →, ⌘K across projects), with the item to open; `'chat'`: its chat surface, expanded
    *  as it stands (navigation B, C5). */
-  | { kind: 'page'; page: Page | 'chat'; id?: string };
+  | { kind: 'page'; page: Page | 'chat'; id?: string }
+  /** The phone's off-page text after its wake opened the Mac (D19, C5): open the conversation the
+   *  phone last sent in (a tab, an adopted live chat, the Super mirror, else a resume), wait for
+   *  its socket and send `text` ONCE on it. Never `POST /api/agent/prompt`. Not found: the text
+   *  waits unsent in a new chat's composer. Lands on Chat like `open-chat`. */
+  | { kind: 'deliver'; pendingId: string; conversationId: string; chatKind: 'chat' | 'super'; text: string };
 
 /** A task slug a member intent may carry (the task-slug charset, no 64 cap: slugs reach ~100). */
 const TASK_SLUG = /^[a-z0-9][a-z0-9-]{0,251}$/;

@@ -154,6 +154,9 @@ export interface MacPhonePayload {
   bagMode: boolean;
   /** When this run started (ISO): the phone's note is dismissed per run by it. */
   startedAt: string | null;
+  /** The run is on an address that never changes (dreamcontext.app or an own domain): the phone
+   *  offers the install and makes its wake key only then. Set by the route, absent from an older server. */
+  fixedHost?: boolean;
 }
 
 /** The readings that mean "very hot" (lib/heat.ts): one heavy step machine-wide, the hot chip. */
@@ -317,6 +320,7 @@ export const MAC_ROUTES = {
   address: 'GET /api/handsfree/mac/address',
   register: 'POST /api/handsfree/mac/address',
   release: 'DELETE /api/handsfree/mac/address',
+  prefs: 'POST /api/handsfree/mac/prefs',
   fixedSetup: 'POST /api/handsfree/mac/tunnel/fixed',
   fixedRemove: 'DELETE /api/handsfree/mac/tunnel/fixed',
   uninstall: 'POST /api/handsfree/mac/uninstall',

@@ -115,7 +115,7 @@ export interface MacDevice {
   wake?: boolean;
 }
 
-export interface MacPhonePayload { mode: 'mac'; battery: MacBattery; sleepAllowed: boolean; thermal: MacThermal; bagMode: boolean; startedAt: string | null }
+export interface MacPhonePayload { mode: 'mac'; battery: MacBattery; sleepAllowed: boolean; thermal: MacThermal; bagMode: boolean; startedAt: string | null; fixedHost?: boolean }
 
 /** The readings that mean "very hot": the panel's hot line and the phone's hot chip. */
 export const HEAT_HOT = ['serious', 'critical'] as const;
@@ -161,6 +161,7 @@ export const MAC_ROUTES = {
   address: 'GET /api/handsfree/mac/address',
   register: 'POST /api/handsfree/mac/address',
   release: 'DELETE /api/handsfree/mac/address',
+  prefs: 'POST /api/handsfree/mac/prefs',
   fixedSetup: 'POST /api/handsfree/mac/tunnel/fixed',
   fixedRemove: 'DELETE /api/handsfree/mac/tunnel/fixed',
   uninstall: 'POST /api/handsfree/mac/uninstall',

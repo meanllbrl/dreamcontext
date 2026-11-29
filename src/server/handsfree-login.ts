@@ -853,7 +853,9 @@ export async function handleHandsfreePhone(req: IncomingMessage, res: ServerResp
     sendError(res, 404, 'not_found', 'No route: GET /api/handsfree/phone');
     return;
   }
-  const body = JSON.stringify(macPhoneSource());
+  // `fixedHost` (D6, D7): the phone offers the install and makes its wake key only on an address
+  // that never changes; the run decides it, never the request's Host header.
+  const body = JSON.stringify({ ...macPhoneSource(), fixedHost: macOnFixedHost() });
   res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store' });
   res.end(body);
 }

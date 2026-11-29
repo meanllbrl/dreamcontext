@@ -40,7 +40,7 @@ export function HandsfreeButton({ vault }: { vault: string }) {
         </span>
         <span className="hf-chrome-label">{label}</span>
       </button>
-      {open && <HandsfreeSheet vault={vault} onClose={close} />}
+      {open && <HandsfreeSheet onClose={close} />}
     </>
   );
 }

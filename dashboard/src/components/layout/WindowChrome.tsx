@@ -37,6 +37,7 @@ import { HandsfreeButton } from '../handsfree/HandsfreeButton';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { COARSE_POINTER_QUERY, readIsMobile, useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
 import { PhoneDrawerFoot } from '../handsfree/phone/PhoneDrawerFoot';
+import { PendingSend } from '../handsfree/phone/PendingSend';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { useKeyboardUp } from '../../hooks/useKeyboardUp';
 import { ChromeSlotsProvider, type ChromeSlots } from './chromeSlots';
@@ -2095,7 +2096,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                 onSwitchMember={switchMember}
                 onManage={manageMembers}
                 {...(deviceShell ? { device: true } : {})}
-                {...(tunnel ? { foot: <PhoneDrawerFoot /> } : {})}
+                {...(tunnel ? { foot: <><PhoneDrawerFoot /><PendingSend queue={trackedIntent} exposed={launcherStatus ? (launcherStatus.vaults ?? []).filter((v) => v.exists).map((v) => v.name) : null} onScreen={activeVault ?? null} /></> } : {})}
                 {...(deviceShell ? {} : {
                   sidebar: {
                     mode: sidebarModeNow,

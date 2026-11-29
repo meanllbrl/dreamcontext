@@ -258,6 +258,20 @@ export class ApiClient {
     return this.request<T>(path, { method: 'DELETE', ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   }
 
+  /** A DELETE in the owner's name ("Adresi bırak"): the same key {@link ownerPost} carries. */
+  async ownerDel<T>(path: string): Promise<T> {
+    const { ownerKey, isDesktop } = await import('../lib/desktop');
+    const key = await ownerKey();
+    try {
+      return await this.request<T>(path, { method: 'DELETE', headers: key ? { 'X-Dreamcontext-Owner-Key': key } : {} });
+    } catch (e) {
+      if (e instanceof RequestError && e.code === 'owner_page_only' && isDesktop()) {
+        throw new RequestError(OWNER_REOPEN_LINE, e.status, e.code);
+      }
+      throw e;
+    }
+  }
+
   /**
    * POST raw bytes — a file, not a JSON envelope.
    *
