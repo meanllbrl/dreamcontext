@@ -179,7 +179,8 @@ describe('super-orchestration guide: the model table is MODEL_FACTS by family', 
       expect(row, `no row for ${family}`).toBeDefined();
       expect(row).toEqual([family, f.alias, f.latency, `${f.price.in} / ${f.price.out}`, f.defaultEffort]);
     }
-    expect(rows.flat().join(' ')).not.toMatch(/\d+\.\d+ |claude-/);
+    // Every cell but the price (whose decimals are prices, not versions).
+    expect(rows.map((r) => [r[0], r[1], r[2], r[4]]).flat().join(' ')).not.toMatch(/\d+\.\d+|claude-/);
   });
 
   it('points to the live list (D12)', () => {

@@ -226,10 +226,9 @@ line (`note done|drop|add` per line). Your open `super ask` is answered only whe
 names its item.
 
 ## 3. Models and effort
-Each family by its alias (`--model opus|sonnet|haiku|fable`): the alias always runs the newest model
-of the family the account has, so pass the alias, not a numbered id. Which models each account offers
-right now, and when the tool last said so, is the live list in `## Tools on this Mac` (and
-`dreamcontext models`); a model no signed-in account offers is refused with the offered ids.
+Pass the alias (`--model opus|sonnet|haiku|fable`), never a numbered id: it runs the family's newest
+model. What each account offers now is the live list in `## Tools on this Mac` (`dreamcontext models`);
+others are refused.
 
 | Family | Alias | Speed | $/MTok in / out | Default effort |
 |---|---|---|---|---|
