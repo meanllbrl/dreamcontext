@@ -27,6 +27,9 @@ export interface SuperPageSendDetail {
   text: string;
   accepted: boolean;
   reason?: SuperPageRefusal;
+  /** An answerer that only knows later (the board's own window, superWindowRelay.ts): the result,
+   *  awaited by sendFromPageAwait. Neither accepted nor refused until it settles. */
+  pending?: Promise<SuperPageSendResult>;
 }
 
 export type SuperPageSendResult = { accepted: true } | { accepted: false; reason: SuperPageRefusal };
@@ -35,6 +38,15 @@ export type SuperPageSendResult = { accepted: true } | { accepted: false; reason
 export function sendFromPage(bus: EventTarget, text: string): SuperPageSendResult {
   const detail: SuperPageSendDetail = { text, accepted: false };
   bus.dispatchEvent(new CustomEvent<SuperPageSendDetail>(SUPER_PAGE_SEND_EVENT, { detail }));
+  if (detail.accepted) return { accepted: true };
+  return { accepted: false, reason: detail.reason ?? 'off' };
+}
+
+/** sendFromPage for a caller that can wait: a relayed answer (the board's own window) is awaited. */
+export async function sendFromPageAwait(bus: EventTarget, text: string): Promise<SuperPageSendResult> {
+  const detail: SuperPageSendDetail = { text, accepted: false };
+  bus.dispatchEvent(new CustomEvent<SuperPageSendDetail>(SUPER_PAGE_SEND_EVENT, { detail }));
+  if (detail.pending) return detail.pending;
   if (detail.accepted) return { accepted: true };
   return { accepted: false, reason: detail.reason ?? 'off' };
 }
@@ -56,7 +68,7 @@ export function answerPageSend(
   detail: SuperPageSendDetail | undefined,
   opts: { on: boolean; session: PageSendTarget | undefined; write: (text: string) => boolean },
 ): void {
-  if (!detail || typeof detail.text !== 'string' || detail.accepted || detail.reason) return;
+  if (!detail || typeof detail.text !== 'string' || detail.accepted || detail.reason || detail.pending) return;
   if (!opts.on) { detail.reason = 'off'; return; }
   if (!opts.session || opts.session.status === 'connecting') { detail.reason = 'connecting'; return; }
   if (opts.session.status !== 'open') { detail.reason = 'closed'; return; }
