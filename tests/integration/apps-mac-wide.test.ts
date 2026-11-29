@@ -258,6 +258,26 @@ describe('criterion 3: a tool of another project, from here', () => {
     expect(run(alpha, 'sabah')).toMatchObject({ ok: false, code: 'needs_owner' });
   });
 
+  it("an approval by slug never vouches for another project's namesake (review r1)", async () => {
+    const { gateAppCall } = await import('../../src/server/routes/apps.js');
+    const { createAutomation, getAutomation } = await import('../../src/lib/automations/store.js');
+    const { approveAutomation } = await import('../../src/lib/automations/registry.js');
+    const actions = MANIFEST.actions as never;
+    mkdirSync(join(alpha, '_dream_context', 'automations'), { recursive: true });
+    createAutomation(join(alpha, '_dream_context'), { slug: 'ikiz', title: 'I', days: 'daily', at: '09:00', prompt: 'p', appTools: ['twin/hit'] });
+    approveAutomation(alpha, getAutomation(join(alpha, '_dream_context'), 'ikiz', home)!, new Date(), home);
+    const run = (rec: AppRecord) => gateAppCall(join(alpha, '_dream_context'), rec, actions, { method: 'POST', path: '/hit', confirm: true, tool: 'hit', claim: { class: 'run', automation: 'ikiz', run: 'R' } }, { home });
+    // alpha's own copy: the approval means it, as before.
+    expect(run(twinA)).toMatchObject({ ok: true });
+    // beta's copy of the same slug: refused, and the line says why (only the owner runs it).
+    const other = run(twinB);
+    expect(other).toMatchObject({ ok: false, code: 'needs_owner' });
+    expect((other as { message: string }).message).toContain('more than one project');
+    // A crew member's approval is the same rule.
+    const crew = gateAppCall(join(alpha, '_dream_context'), twinB, actions, { method: 'POST', path: '/hit', confirm: true, tool: 'hit', claim: { class: 'crew', member: 'ikiz' } }, { home });
+    expect(crew).toMatchObject({ ok: false, code: 'needs_owner' });
+  });
+
   it('x-dc-app-id must be an app id and name the app of the path; without it the app must be the caller\'s', async () => {
     const body = { method: 'GET', path: '/hits' };
     const mismatch = await req({ method: 'POST', path: '/api/apps/echo/call', vault: 'alpha', headers: { 'x-dc-app-id': twinA.hash }, body });

@@ -7,6 +7,7 @@ const AppScope = ({ vault, children }: { vault?: string; children: ReactNode }) 
 import { useI18n } from '../../context/I18nContext';
 import { useShareT, useShareN } from './Sheet';
 import { askAgent } from './askAgent';
+import { appWords } from './appWords';
 
 /**
  * The owner's side of an app's team data (app-veri-ortak r6, K9). The hand-made data
@@ -182,7 +183,7 @@ export function AppDataTileLine({ app, canLaunch }: { app: DataApp; canLaunch: b
     <p className="app-tile__sub">
       {installed ? t('apps.data.undecidedInstalled') : t('apps.data.undecided')}
       {!installed && canLaunch && (
-        <> · <button type="button" className="share-link" onClick={() => askAgent(bus, t('apps.data.askText', { name: app.name }), { fallback: { vault: vault ?? '', title: app.name } })}>{t('apps.data.askAgent')}</button></>
+        <> · <button type="button" className="share-link" onClick={() => askAgent(bus, t('apps.data.askText', { name: app.name, app: appWords(app.slug, app.vault, vault) }), { fallback: { vault: vault ?? '', title: app.name } })}>{t('apps.data.askAgent')}</button></>
       )}
     </p>
   );
@@ -205,7 +206,7 @@ export function AppDataLine({ app, canLaunch, onChanged }: { app: DataApp; canLa
     return (
       <div className="app-card__note app-card__note--warn app-card__mcp">
         <span>{installed ? t('apps.data.undecidedInstalled') : t('apps.data.undecided')}</span>
-        {!installed && canLaunch && <button type="button" className="app-card__stop" onClick={() => askAgent(bus, t('apps.data.askText', { name: app.name }), { fallback: { vault: vault ?? '', title: app.name } })}>{t('apps.data.askAgent')}</button>}
+        {!installed && canLaunch && <button type="button" className="app-card__stop" onClick={() => askAgent(bus, t('apps.data.askText', { name: app.name, app: appWords(app.slug, app.vault, vault) }), { fallback: { vault: vault ?? '', title: app.name } })}>{t('apps.data.askAgent')}</button>}
       </div>
     );
   }

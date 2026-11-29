@@ -1224,10 +1224,16 @@ export function gateAppCall(contextRoot: string /* the CALLER's project, never t
   }
   const pass: GateVerdict = { ok: true, effect, action, timeoutMs };
   const ref = `${rec.slug}/${action?.id ?? '<tool>'}`;
+  // An approval names an app by its slug alone, so it vouches only for a record that name points
+  // to without doubt: the caller's own copy, or the only app of that slug on this Mac. Another
+  // project's namesake is never reached through it (apps-tek-yer review r1).
+  const byName = callerProjectRoot(contextRoot) === rec.projectRoot || listApps(home).filter((a) => a.slug === rec.slug).length <= 1;
   // Every refusal says what the owner does to allow it (one line), never a bare needs_owner.
   const refuse = (why: string, allow: string): GateVerdict => ({ ok: false, http: 403, code: 'needs_owner', message: `${why} To allow it: ${allow}`, ...(tool ? { tool } : {}) });
   // `--app-tools` writes the whole list: the suggestion keeps every tool already granted (C3).
-  const editLine = (slug: string): string => action && !ambiguous
+  const editLine = (slug: string): string => !byName
+    ? `${rec.slug} is on this Mac in more than one project, and an approval names an app only by its slug, so only the owner can run this copy's tool, in a chat, the Super Agent or the app's window.`
+    : action && !ambiguous
     ? `the owner runs \`dreamcontext automations edit ${slug} --app-tools ${grantedPlus(contextRoot, slug, ref, deps.home)}\` and approves ${slug}'s card again (or runs the tool himself in a chat, the Super Agent or the app's window).`
     : `this call names no single tool of ${rec.slug}, so only the owner can run it, in a chat, the Super Agent or the app's window.`;
   const cls = call.claim.class;
@@ -1238,14 +1244,14 @@ export function gateAppCall(contextRoot: string /* the CALLER's project, never t
   // A run keeps its own strict checks below, whatever session ids it inherited.
   if (cls === 'crew' || (cls !== 'run' && superSession(call.sessions))) {
     const member = cls === 'crew' ? call.claim.member : undefined;
-    if (member && action && !ambiguous && approvedAppTool(contextRoot, member, ref, deps.home)) return pass;
+    if (member && action && !ambiguous && byName && approvedAppTool(contextRoot, member, ref, deps.home)) return pass;
     if (member) return refuse(`${member}'s own work runs a changing app tool only when its approved member file names it.`, editLine(member));
     if (mainSuperAnyTurn(call.sessions)) return refuse('This Super Agent turn was opened by a schedule or an event, not by the owner.', `the owner asks the Super Agent for it in his next message (it runs it in that turn), or runs it in a chat or the app's window.`);
     return refuse('A Super Agent child runs a changing app tool only through the Super Agent itself.', `ask the Super Agent to run it in its own session (it can), or the owner runs it in a chat or the app's window.`);
   }
   if (cls === 'run') {
     const slug = call.claim.automation ?? '';
-    if (action && slug && !ambiguous && approvedAppTool(contextRoot, slug, ref, deps.home)) return pass;
+    if (action && slug && !ambiguous && byName && approvedAppTool(contextRoot, slug, ref, deps.home)) return pass;
     if (slug && call.claim.run && callerRoot(contextRoot, (root) => jobStartedByOwner(root, slug, call.claim.run!))) return pass;
     // The app's own member (`dc.team.ask` from this app's backend): the app installed and approved
     // on this Mac is the owner's proof, for this app's tools only (owner 2026-11-11).

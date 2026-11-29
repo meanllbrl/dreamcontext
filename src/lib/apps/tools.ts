@@ -71,6 +71,15 @@ export function currentAppChat(env: NodeJS.ProcessEnv = process.env): string | n
   return APP_CHAT_RE.test(v) ? v : null;
 }
 
+/**
+ * The app chat this process runs for, as the field every client of `POST /api/recall/prompt`
+ * sends (the hook's prompt recall and `memory recall` alike): the server scopes its app docs by it.
+ */
+export function appChatField(env: NodeJS.ProcessEnv = process.env): { appChat?: string } {
+  const c = currentAppChat(env);
+  return c ? { appChat: c } : {};
+}
+
 /** The records an agent sees: the whole Mac, or its own project's in an app chat (C6). */
 export function visibleApps(home: string, callerContextRoot: string, env: NodeJS.ProcessEnv = process.env): AppRecord[] {
   return currentAppChat(env) ? listApps(home, callerProjectRoot(callerContextRoot)) : listApps(home);
@@ -79,7 +88,7 @@ export function visibleApps(home: string, callerContextRoot: string, env: NodeJS
 /** A catalog entry the Mac already has: a record installed from, or published to, that repo (D7). */
 export function onThisMac(records: readonly AppRecord[], repo: string): boolean {
   const r = repo.toLowerCase();
-  return records.some((a) => a.source?.fullName.toLowerCase() === r || a.publish?.fullName.toLowerCase() === r);
+  return records.some((a) => a.source?.fullName?.toLowerCase() === r || a.publish?.fullName?.toLowerCase() === r);
 }
 
 export function macAppTools(home: string, callerContextRoot: string, env: NodeJS.ProcessEnv = process.env): ToolList {

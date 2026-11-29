@@ -9,6 +9,7 @@ import { askAgent, handOff } from './askAgent';
 import { routePublish } from './publishHandoff';
 import { openSuperFromPage, readSuperPresence, sendFromPage } from '../../lib/superPageBridge';
 import { settingsPrompt } from './settingsPrompt';
+import { appWords } from './appWords';
 import { confirmAction } from '../../lib/desktop';
 import { copyPreservingUnicode } from '../../lib/clipboard';
 import { AppDataLine, AppDataTileLine, type AppDataView } from './AppDataNotice';
@@ -120,7 +121,9 @@ function useRun(slug: string, onChanged: () => void) {
  * one line (its state, or who it came from), at most one badge, and Open. The tile opens the app's
  * own page, where everything else lives.
  */
-export function AppTile({ app, vault, canLaunch, onOpen, onChanged }: { app: AppRow; vault: string; canLaunch: boolean; onOpen: () => void; onChanged: () => void }) {
+export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onChanged }: { app: AppRow; vault: string; canLaunch: boolean; onOpen: () => void; onChanged: () => void }) {
+  // An orphan (its project is not on this Mac) is shown, never acted on: nothing here sends a request.
+  const canLaunch = surfaceCanLaunch && !app.orphan;
   const { t } = useI18n();
   const ts = useShareT();
   const state = stateOf(app);
@@ -141,7 +144,7 @@ export function AppTile({ app, vault, canLaunch, onOpen, onChanged }: { app: App
       </button>
       <div className="app-tile__foot">
         {badge ? <span className={`app-chip app-chip--${badge.tone}`}>{t(badge.key)}</span> : <span />}
-        {canLaunch ? (
+        {surfaceCanLaunch ? (
           <button type="button" className={state === 'running' || live ? 'app-tile__btn app-tile__btn--primary' : 'app-tile__btn'} disabled={busy !== null || !!app.orphan} title={app.orphan ? t('apps.orphan') : undefined} onClick={() => void run('launch')}>
             {busy === 'launch' ? t('apps.opening') : live ? t('apps.focus') : t('store.open')}
           </button>
@@ -160,7 +163,9 @@ interface OwnStore { tagline: string | null; category: string | null; about: str
  * An app's own page: the same store page an installer sees, with Open and the rare actions
  * (share, settings, updates, my own copy, uninstall) and every note the old card carried.
  */
-export function AppPage({ app, vault, canLaunch, initialSheet = null, onClose, onChanged }: { app: AppRow; vault: string; canLaunch: boolean; initialSheet?: ShareOpen; onClose: () => void; onChanged: () => void }) {
+export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet = null, onClose, onChanged }: { app: AppRow; vault: string; canLaunch: boolean; initialSheet?: ShareOpen; onClose: () => void; onChanged: () => void }) {
+  // An orphan's sheet shows its facts, where it lives and why: no button that sends a request.
+  const canLaunch = surfaceCanLaunch && !app.orphan;
   const api = useApi();
   // `vault` is the APP's project (its requests, icon, cache keys); a hand-off to Claude starts in
   // the window's own chat with the window's project (its prompt token is minted and redeemed there).
@@ -189,7 +194,7 @@ export function AppPage({ app, vault, canLaunch, initialSheet = null, onClose, o
     if (settingUp) return;
     setSettingUp(true); setErr(null);
     try {
-      if (await handOff(bus, here, ts('handoff.settingsTab', { name: app.name }), settingsPrompt(app.slug, ts))) onClose();
+      if (await handOff(bus, here, ts('handoff.settingsTab', { name: app.name }), settingsPrompt(app.slug, ts, { app: app.vault, window: here }))) onClose();
       else setErr(t('store.publish.missed'));
     } catch (e) { setErr((e as Error).message); } finally { setSettingUp(false); }
   };
@@ -220,7 +225,7 @@ export function AppPage({ app, vault, canLaunch, initialSheet = null, onClose, o
       // Otherwise (K6) a chat of its own, named for the job, sent and on screen, never a prefill
       // into whatever chat is open; a publish of this app still running there is shown again
       // (`reuse`), never a second one.
-      const route = routePublish({ slug: app.slug, name: app.name, grant: g.grant, visibility: g.visibility, published: app.publish ?? null, update: update && !!app.publish }, {
+      const route = routePublish({ slug: app.slug, name: app.name, grant: g.grant, visibility: g.visibility, published: app.publish ?? null, update: update && !!app.publish, project: app.vault && app.vault !== here ? app.vault : null }, {
         superOn: !!readSuperPresence(bus)?.on,
         say: ts,
         sendToSuper: (text) => sendFromPage(bus, text),
@@ -243,7 +248,7 @@ export function AppPage({ app, vault, canLaunch, initialSheet = null, onClose, o
 
   const by = following ? ts('store.by', { who: app.source!.owner })
     : app.provenance ? ts('share.card.ownCopy', { repo: app.provenance.fullName })
-    : t('store.madeByYou');
+    : t('store.byYou');
   const top = s?.whatsNew[0];
   const facts = [
     app.tools && app.tools.count > 0
@@ -277,7 +282,7 @@ export function AppPage({ app, vault, canLaunch, initialSheet = null, onClose, o
             )}
             {s?.category && <span className="app-chip">{s.category}</span>}
           </>
-        ) : <span className="app-card__mac-only">{t('apps.macOnly')}</span>}
+        ) : <span className="app-card__mac-only">{t(app.orphan ? 'apps.orphan' : 'apps.macOnly')}</span>}
       />
       <FactStrip facts={facts} />
       <div className="pp-notes-block">
@@ -340,7 +345,7 @@ export function AppPage({ app, vault, canLaunch, initialSheet = null, onClose, o
         {!installed && app.iconPlaceholder && (
           <div className="app-card__note app-card__note--warn app-card__mcp">
             <span>{t('store.icon.placeholder')}</span>
-            <button type="button" className="app-card__stop" onClick={() => { onClose(); askAgent(bus, ts('store.ask.icon', { slug: app.slug }), { fallback: { vault: here, title: app.name } }); }}>{t('store.ask')}</button>
+            <button type="button" className="app-card__stop" onClick={() => { onClose(); askAgent(bus, ts('store.ask.icon', { slug: appWords(app.slug, app.vault, here) }), { fallback: { vault: here, title: app.name } }); }}>{t('store.ask')}</button>
           </div>
         )}
         {app.unguarded && <p className="app-card__note app-card__note--warn">{t('apps.unguarded')}</p>}
@@ -348,7 +353,7 @@ export function AppPage({ app, vault, canLaunch, initialSheet = null, onClose, o
         {state === 'error' && app.lastError && (
           <div className="app-card__note app-card__note--bad app-card__mcp">
             <span>{app.lastError}</span>
-            {canLaunch && <button type="button" className="app-card__stop" onClick={() => { onClose(); askAgent(bus, ts('store.ask.startFailed', { slug: app.slug, error: app.lastError! }), { fallback: { vault: here, title: app.name } }); }}>{t('store.ask')}</button>}
+            {canLaunch && <button type="button" className="app-card__stop" onClick={() => { onClose(); askAgent(bus, ts('store.ask.startFailed', { slug: appWords(app.slug, app.vault, here), error: app.lastError! }), { fallback: { vault: here, title: app.name } }); }}>{t('store.ask')}</button>}
           </div>
         )}
         {err && <p className="app-card__note app-card__note--bad">{err}</p>}

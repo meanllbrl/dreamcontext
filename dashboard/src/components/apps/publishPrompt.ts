@@ -9,6 +9,8 @@
  * come from another author's manifest, never is. tests/unit/apps-publish-handoff.test.ts pins it.
  */
 
+import { appWords } from './appWords';
+
 export type Say = (key: string, vars?: Record<string, string>) => string;
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -24,12 +26,14 @@ export interface PublishHandoff {
   published?: { fullName: string; public: boolean } | null;
   /** A published app's new version ("Güncellemeyi yayınla"): who sees it stays as it is. */
   update?: boolean;
+  /** The app's project when the window is another project's: the line then names it (appWords). */
+  project?: string | null;
 }
 
 export function publishPrompt(h: PublishHandoff, say: Say): string {
   if (!SLUG_RE.test(h.slug)) throw new Error('bad slug');
   if (!GRANT_RE.test(h.grant)) throw new Error('bad grant');
-  return say(h.update ? 'handoff.publishUpdate' : 'handoff.publish', { slug: h.slug, grant: h.grant });
+  return say(h.update ? 'handoff.publishUpdate' : 'handoff.publish', { slug: appWords(h.slug, h.project), grant: h.grant });
 }
 
 /** The app's name on one line, no control or sentinel characters: it can come from another

@@ -8,10 +8,9 @@
  */
 
 import type { Say } from './publishPrompt';
+import { appWords } from './appWords';
 
-const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
-
-export function settingsPrompt(slug: string, say: Say): string {
-  if (!SLUG_RE.test(slug)) throw new Error('bad slug');
-  return say('handoff.settings', { slug });
+/** `where`: the app's project and the window's; another project's app is named with it (appWords). */
+export function settingsPrompt(slug: string, say: Say, where: { app?: string | null; window?: string | null } = {}): string {
+  return say('handoff.settings', { slug: appWords(slug, where.app, where.window) });
 }

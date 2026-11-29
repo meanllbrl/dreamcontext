@@ -110,6 +110,37 @@ describe('the duplicate pair and the orphan (C3)', () => {
     expect(renderToStaticMarkup(inWindow(createElement(AppTile, { app: orphan, vault: 'gone', canLaunch: true, onOpen: () => {}, onChanged: () => {} }), 'gone'))).toContain('Projesi bu Mac&#x27;te yok');
   });
 
+  it("an orphan's sheet shows its facts and why, and draws no button that sends a request (review r1)", () => {
+    const orphan = row({ slug: 'yetim', name: 'Yetim', hash: 'cccccccccccccccc', vault: 'gone', projectName: 'gone', orphan: true, root: '/Users/x/gone-apps/yetim' });
+    const html = renderToStaticMarkup(inWindow(createElement(AppPage, { app: orphan, vault: 'gone', canLaunch: true, onClose: () => {}, onChanged: () => {} }), 'gone'));
+    expect(html).toContain('Its project is not on this Mac');
+    expect(html).toContain('Where it lives');
+    expect(html).not.toContain('app-card__launch');
+    expect(html).not.toContain('Let Claude set it up');
+    expect(html).not.toMatch(/class="app-card__stop"/);
+  });
+
+  it("a hand-off line about another project's app names its project; the window's own app stays a bare slug (review r1)", async () => {
+    const { appWords } = await import('../../dashboard/src/components/apps/appWords.js');
+    const { settingsPrompt } = await import('../../dashboard/src/components/apps/settingsPrompt.js');
+    const { publishPrompt } = await import('../../dashboard/src/components/apps/publishPrompt.js');
+    expect(appWords('twin', 'beta', 'gamma')).toBe('twin --project beta');
+    expect(appWords('twin', 'gamma', 'gamma')).toBe('twin');
+    expect(appWords('twin', 'Benim Proje', 'gamma')).toBe("twin --project 'Benim Proje'");
+    expect(() => appWords('twin', 'a\nb', 'gamma')).toThrow();
+    const say = (k: string, v?: Record<string, string>) => lookup('en', k).replace(/\{(\w+)\}/g, (_, n: string) => v?.[n] ?? '');
+    expect(settingsPrompt('twin', say, { app: 'beta', window: 'gamma' })).toContain('dreamcontext apps job twin --project beta');
+    expect(settingsPrompt('twin', say, { app: 'gamma', window: 'gamma' })).toContain('dreamcontext apps job twin');
+    expect(publishPrompt({ slug: 'twin', name: 'Twin', grant: 'abcdefghijkl', visibility: 'private', project: 'beta' }, say)).toContain('dreamcontext apps job twin --project beta --grant abcdefghijkl');
+    // Every hand-off site of the sheet and the data line builds its words with appWords.
+    const card = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'components', 'apps', 'AppCard.tsx'), 'utf-8');
+    expect(card).not.toMatch(/ts\('[^']+', \{ slug: app\.slug[ ,}]/);
+    expect(card).toContain("project: app.vault && app.vault !== here ? app.vault : null");
+    expect(card).toContain("settingsPrompt(app.slug, ts, { app: app.vault, window: here })");
+    const data = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'components', 'apps', 'AppDataNotice.tsx'), 'utf-8');
+    expect(data.match(/appWords\(app\.slug, app\.vault, vault\)/g)).toHaveLength(2);
+  });
+
   it('the list and the waiting count are one cache for the Mac, never one per window', () => {
     expect([...APPS_LIST_KEY]).toEqual(['apps', 'mac']);
     expect([...APPS_WAITING_QUERY]).toEqual(['apps-waiting', 'mac']);
