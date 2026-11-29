@@ -14,7 +14,7 @@ import { clearBoardHash, forgetLoadBoardHash, formatBoardHash } from '../../page
 import { BoardSuperField, type FieldSeed, type FieldWork } from './BoardSuperField';
 import { useBoardChatRunner } from './useBoardChatRunner';
 import { BoardChatsLayer } from './BoardChats';
-import { useSuperPresence } from '../../lib/superPageBridge';
+import { showMemberFromPage, useSuperPresence } from '../../lib/superPageBridge';
 import type { Region } from './quickEditLogic';
 import { useCanvasBox } from '../../pages/whiteboards/useCanvasBox';
 import { useTopRowFit } from '../../pages/whiteboards/useTopRowFit';
@@ -70,6 +70,8 @@ export function WhiteboardEditor(props: EditorProps) {
 
 interface EditorProps {
   slug: string;
+  /** The board runs in its own window (PresentWindow): its AI Team line names the main window. */
+  ownWindow?: boolean;
   /** Open another board (a board link on the canvas, the page's move after a deletion). */
   onOpen?: (slug: string) => void;
   goneNote?: string | null;
@@ -97,7 +99,7 @@ const TWO_ROW_CANVAS_PX = 1100;
 
 const NO_RECENT: readonly string[] = [];
 
-function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null }: EditorProps) {
+function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null, ownWindow = false }: EditorProps) {
   const { t, locale } = useI18n();
   const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, placed } = useWhiteboardEditor(slug, !compact);
   const sizeNotice = boardSizeNotice(bytes);
@@ -245,7 +247,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
         <PagePopupProvider>
           <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen}
+              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen}
                 trackView={runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
                 overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} bus={bus} view={view} size={size} t={t} superOn={!!presence?.on} />}
               />
@@ -283,6 +285,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
                 seed={seed}
                 runner={runner}
                 chatConv={compact ? chatConv : undefined}
+                ownWindow={ownWindow}
               />
             )}
           </div>

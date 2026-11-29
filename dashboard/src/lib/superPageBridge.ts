@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { SuperDockPill } from '../components/sleepy/super/superHandover';
+import { msgRef } from './superTypes';
 
 /**
  * A page talks to the ONE Super chat of its own project (the board writing field, owner
@@ -55,6 +56,96 @@ export function openSuperFromPage(bus: EventTarget): void {
   bus.dispatchEvent(new CustomEvent(SUPER_PAGE_OPEN_EVENT));
 }
 
+// ── a page writes to an AI Team member (plan tahta-uye-sohbet M1) ───────────────────────────
+
+/** The page's words go into a member's OWN chat (its one conversation), as his own message. */
+export const SUPER_PAGE_MEMBER_EVENT = 'dreamcontext-super-page-member';
+/** Show a member whose chat is live in the dock window (the board's face mark). */
+export const SUPER_PAGE_MEMBER_SHOW_EVENT = 'dreamcontext-super-page-member-show';
+/** How long a cold member chat has to open before the send is refused. */
+export const MEMBER_OPEN_MS = 30_000;
+
+export type MemberSendRefusal =
+  | 'off' | 'unapproved' | 'missing' | 'not_owner' | 'unreachable' | 'connecting' | 'closed' | 'unavailable';
+export type MemberSendResult = { accepted: true; ref: string } | { accepted: false; reason: MemberSendRefusal };
+
+export interface SuperPageMemberDetail {
+  member: string;
+  text: string;
+  /** Set by the answerer in the dispatch tick: a listener finding it set does nothing. */
+  taken: boolean;
+  /** The answer, once: every later call is ignored. */
+  settle: (result: { accepted: true } | { accepted: false; reason: MemberSendRefusal }) => void;
+}
+
+/**
+ * Hand his words to a member's own chat. Settles exactly once: nobody took it in the dispatch
+ * tick → `unavailable` at once; else whenever the answerer knows (the chat may be born and
+ * spawned first, up to {@link MEMBER_OPEN_MS}).
+ */
+export function sendToMemberFromPage(bus: EventTarget, member: string, text: string): Promise<MemberSendResult> {
+  return new Promise<MemberSendResult>((resolve) => {
+    let done = false;
+    const settle: SuperPageMemberDetail['settle'] = (r) => {
+      if (done) return;
+      done = true;
+      resolve(r.accepted ? { accepted: true, ref: msgRef(text) } : { accepted: false, reason: r.reason });
+    };
+    const detail: SuperPageMemberDetail = { member, text, taken: false, settle };
+    bus.dispatchEvent(new CustomEvent<SuperPageMemberDetail>(SUPER_PAGE_MEMBER_EVENT, { detail }));
+    if (!detail.taken) settle({ accepted: false, reason: 'unavailable' });
+  });
+}
+
+export function showMemberFromPage(bus: EventTarget, member: string): void {
+  bus.dispatchEvent(new CustomEvent<{ member: string }>(SUPER_PAGE_MEMBER_SHOW_EVENT, { detail: { member } }));
+}
+
+/** The slice of a member's chat a pending write follows. */
+export interface MemberWriteTarget {
+  status: 'connecting' | 'open' | 'closed';
+  subscribe: (cb: () => void) => () => void;
+}
+
+/**
+ * The answerer's pending write: `write` goes out at most once, the first time the chat reads
+ * `open` (checked now and on every change it reports); `settle` is called exactly once. Past
+ * `timeoutMs` it refuses (`closed` when the chat last read closed, else `connecting`) and a later
+ * open writes nothing. The returned cancel settles with its reason (an unmount, members off).
+ * Each pending write holds its own subscription, so a send to another member never touches it,
+ * and two writes to one chat go out in the order they were started (subscription order).
+ */
+export function writeWhenOpen(
+  target: MemberWriteTarget,
+  text: string,
+  write: (text: string) => boolean,
+  settle: SuperPageMemberDetail['settle'],
+  opts: { timeoutMs?: number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (h: unknown) => void } = {},
+): (reason: MemberSendRefusal) => void {
+  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  let done = false;
+  let unsub: (() => void) | null = null;
+  let timer: unknown = null;
+  const finish = (r: Parameters<SuperPageMemberDetail['settle']>[0]) => {
+    if (done) return;
+    done = true;
+    if (unsub) unsub();
+    unsub = null;
+    if (timer !== null) clearTimer(timer);
+    settle(r);
+  };
+  const check = () => {
+    if (done || target.status !== 'open') return;
+    finish(write(text) ? { accepted: true } : { accepted: false, reason: 'closed' });
+  };
+  check();
+  if (done) return () => undefined;
+  unsub = target.subscribe(check);
+  timer = setTimer(() => finish({ accepted: false, reason: target.status === 'closed' ? 'closed' : 'connecting' }), opts.timeoutMs ?? MEMBER_OPEN_MS);
+  return (reason) => finish({ accepted: false, reason });
+}
+
 /** The slice of a chat session the answer reads and writes through. */
 export interface PageSendTarget {
   status: 'connecting' | 'open' | 'closed';
@@ -84,18 +175,39 @@ export interface SuperPresenceChild {
   live: boolean;
 }
 
-export interface SuperPresence {
-  on: boolean;
-  connected: boolean;
+/** A super's work as the marks read it: main's, and each member's (plan tahta-uye-sohbet M1). */
+export interface WorkPresence {
   busy: boolean;
-  /** When the Super's current turn was first seen running (ms); null while idle. */
+  /** When the current turn was first seen running (ms); null while idle. Stamped ONLY by
+   *  {@link publishSuperPresence}. */
   busySince: number | null;
-  /** The corner pill's model: the field's mark draws the same state. */
-  mark: SuperDockPill | null;
-  /** The dock window is open: the board's field moves clear of it. */
-  dockOpen?: boolean;
   children: SuperPresenceChild[];
 }
+
+/** One member chat this window holds. */
+export interface MemberPresence extends WorkPresence {
+  connected: boolean;
+}
+
+export interface SuperPresence extends WorkPresence {
+  on: boolean;
+  connected: boolean;
+  /** The corner pill's model: the field's mark draws the same state. */
+  mark: SuperDockPill | null;
+  /** The dock window is open (on main or on a member): the board's field moves clear of it. */
+  dockOpen?: boolean;
+  /** This window answers member sends ({@link SUPER_PAGE_MEMBER_EVENT}); absent reads as false. */
+  membersOn?: boolean;
+  /** The member the dock window shows (its slug), null on main. */
+  dockMember?: string | null;
+  /** Every member chat this window holds, by slug. */
+  members?: Record<string, MemberPresence>;
+}
+
+/** What AgentSurface publishes: everything but the `busySince` stamps. */
+export type SuperPresenceInput = Omit<SuperPresence, 'busySince' | 'members'> & {
+  members?: Record<string, Omit<MemberPresence, 'busySince'>>;
+};
 
 /** A page field's painted box in window px (left, right, top): the pill keeps clear of it. */
 export interface FieldBox { left: number; right: number; top: number }
@@ -121,18 +233,34 @@ function notify(s: Store): void {
   for (const l of s.listeners) l();
 }
 
-/** AgentSurface: the Super's state (null when it unmounts). `busySince` is kept across
- *  publishes of the same turn and stamped `now` on the idle→busy edge. */
+/** One work entry's stamp: kept while it stays busy, `now` on its idle→busy edge (or when it
+ *  first appears busy), null while idle. Main and every member by this one rule. */
+function stampSince(busy: boolean, prev: { busy: boolean; busySince: number | null } | undefined | null, now: number): number | null {
+  if (!busy) return null;
+  return prev?.busy && prev.busySince !== null ? prev.busySince : now;
+}
+
+/** AgentSurface: the Super's state (null when it unmounts). `busySince` (main's and each
+ *  member's) is kept across publishes of the same turn and stamped `now` on the idle→busy edge. */
 export function publishSuperPresence(
   bus: EventTarget,
-  next: Omit<SuperPresence, 'busySince'> | null,
+  next: SuperPresenceInput | null,
   now = Date.now(),
 ): void {
   const s = storeOf(bus);
   const prev = s.presence;
-  const value: SuperPresence | null = next
-    ? { ...next, busySince: next.busy ? (prev?.busy && prev.busySince !== null ? prev.busySince : now) : null }
-    : null;
+  let value: SuperPresence | null = null;
+  if (next) {
+    const { members: inMembers, ...rest } = next;
+    value = { ...rest, busySince: stampSince(next.busy, prev, now) };
+    if (inMembers) {
+      const members: Record<string, MemberPresence> = {};
+      for (const [slug, m] of Object.entries(inMembers)) {
+        members[slug] = { ...m, busySince: stampSince(m.busy, prev?.members?.[slug], now) };
+      }
+      value.members = members;
+    }
+  }
   if (JSON.stringify(value) === JSON.stringify(prev)) return;
   s.presence = value;
   notify(s);
@@ -198,8 +326,9 @@ export interface WorkTrack {
   turnSince?: number | null;
 }
 
-/** The track a just-accepted write starts, from the presence read at that moment. */
-export function startTrack(ref: string, presence: SuperPresence | null, now: number): WorkTrack {
+/** The track a just-accepted write starts, from the presence read at that moment (main's, or the
+ *  member's entry for a member send). */
+export function startTrack(ref: string, presence: WorkPresence | null, now: number): WorkTrack {
   const steered = presence?.busy && presence.busySince !== null ? presence.busySince : null;
   return { ref, sentAt: now, turnSince: steered };
 }
@@ -211,7 +340,7 @@ export function startTrack(ref: string, presence: SuperPresence | null, now: num
  * never arms it alone), or any child whose `origin` is the message's ref is live; for
  * {@link WORK_GRACE_MS} after the ACK either way; never past {@link WORK_MAX_MS}.
  */
-export function workGoing(track: WorkTrack | null, presence: SuperPresence | null, now: number): boolean {
+export function workGoing(track: WorkTrack | null, presence: WorkPresence | null, now: number): boolean {
   if (!track) return false;
   const age = now - track.sentAt;
   if (age < 0 || age >= WORK_MAX_MS) return false;

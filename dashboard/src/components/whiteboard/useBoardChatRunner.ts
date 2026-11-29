@@ -19,7 +19,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { msgRef } from '../../lib/superTypes';
-import { openSuperFromPage, sendFromPageAwait, startTrack, useSuperPresence, workGoing, type SuperPageRefusal, type WorkTrack } from '../../lib/superPageBridge';
+import { openSuperFromPage, sendFromPageAwait, sendToMemberFromPage, startTrack, useSuperPresence, workGoing, type SuperPageRefusal, type WorkTrack } from '../../lib/superPageBridge';
+import { memberRefusal } from './boardMembers';
 import { useQuickEdit } from '../../hooks/useQuickEdit';
 import { composeFieldMessage, selectionSendable, settleSave, type SaveKind } from './superFieldLogic';
 import { QUICK_SCOPE_MAX, addedIds, areaOf, quickEditScope, startRefusalKey, undoRefusalKey, type QuickJobView, type QuickModel, type Region, type ScopeElement } from './quickEditLogic';
@@ -37,6 +38,11 @@ import {
 const WORK_HYSTERESIS_MS = 3000;
 
 export interface FieldWork { box: [number, number, number, number] }
+
+/** A member's work track: the box it marks and the member's name. */
+type MemberTrack = WorkTrack & { box: FieldWork['box']; name: string };
+/** A face mark at the spot while that member works on the message (Decision 10). */
+export interface MemberMark { slug: string; name: string; box: FieldWork['box'] }
 
 /** One message held while a run works: everything it needs is read when it was written. */
 export interface Held extends HeldItem { model: QuickModel }
@@ -180,6 +186,41 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   }, [track]);
   useEffect(() => () => { h$.current.setWork(null); h$.current.setQuickBox(null); }, []);
 
+  // ── the members' marks (plan tahta-uye-sohbet Decision 10): one track per member, read like the
+  //    Super's (its turn that took the message, or a child whose origin is it) over that member's
+  //    presence entry, 3 s hysteresis, at most WORK_MAX_MS. A newer send to a member replaces its
+  //    track; each track drops itself once its mark is gone, so a later turn never revives it.
+  const [memberTracks, setMemberTracks] = useState<Record<string, MemberTrack>>({});
+  const [memberMarks, setMemberMarks] = useState<MemberMark[]>([]);
+  useEffect(() => {
+    const entries = Object.entries(memberTracks);
+    if (entries.length === 0) { setMemberMarks((cur) => (cur.length ? [] : cur)); return undefined; }
+    const lastGoing = new Map(entries.map(([slug, tr]) => [slug, tr.sentAt]));
+    let shownKey = '';
+    const tick = () => {
+      const now = Date.now();
+      const shown: MemberMark[] = [];
+      const gone: Array<[string, MemberTrack]> = [];
+      for (const [slug, tr] of entries) {
+        if (workGoing(tr, presenceRef.current?.members?.[slug] ?? null, now)) lastGoing.set(slug, now);
+        if (now - (lastGoing.get(slug) ?? 0) < WORK_HYSTERESIS_MS) shown.push({ slug, name: tr.name, box: tr.box });
+        else gone.push([slug, tr]);
+      }
+      const key = JSON.stringify(shown);
+      if (key !== shownKey) { shownKey = key; setMemberMarks(shown); }
+      if (gone.length) {
+        setMemberTracks((cur) => {
+          let next = cur;
+          for (const [slug, tr] of gone) if (next[slug] === tr) { if (next === cur) next = { ...cur }; delete next[slug]; }
+          return next;
+        });
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [memberTracks]);
+
   const refusal = (reason: SuperPageRefusal) => t(`whiteboard.field.${reason}`);
 
   // ── the two deliveries ──
@@ -201,6 +242,24 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     // A "Send now" over a live track replaces it: the old track's flight ends here, once.
     setTrack((cur) => { if (cur?.flight) { cur.flight = false; release(); } return next; });
     return true;
+  };
+
+  /** An AI Team member (plan tahta-uye-sohbet M4): the same save and the same words Ask Super
+   *  sends, delivered into the member's OWN chat (the main window shows it in the dock). Takes no
+   *  Super slot and never moves the in-flight count. */
+  const startMember = async (h: Held): Promise<void> => {
+    const slug = h.member;
+    if (!slug) return;
+    const name = h.memberName || slug;
+    const saved = await settleSave(() => saveRef.current, h$.current.flush);
+    if (saved === 'deleted') { setNote({ text: t('whiteboard.field.deleted'), bad: true }); restore(h); return; }
+    const text = composeFieldMessage(h.text, board, h.sel, h.area);
+    if (!text) return;
+    const res = await sendToMemberFromPage(bus, slug, text);
+    if (!res.accepted) { setNote({ text: memberRefusal(res.reason, name, t).note, bad: true }); restore(h); return; }
+    if (saved === 'unsaved') setNote({ text: t('whiteboard.field.unsaved'), bad: false });
+    const tr: MemberTrack = { ...startTrack(res.ref, presenceRef.current?.members?.[slug] ?? null, Date.now()), box: h.box ?? centreBox(), name };
+    setMemberTracks((cur) => ({ ...cur, [slug]: tr }));
   };
 
   /** The quick edit: a turn on its card from this moment, the save, the store starts and
@@ -269,6 +328,8 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   /** Start one message. A Super message holds the slot until its work track ends (or the send
    *  is refused); a quick edit holds nothing: its card follows its own job. */
   const run = (h: Held) => {
+    // A member's message: its own delivery, no slot, the counter untouched (Decision 5).
+    if (h.mode === 'member') { void startMember(h).catch(() => restore(h)); return; }
     if (h.mode === 'super') {
       inFlightRef.current += 1;
       setStarting((n) => n + 1);
@@ -376,7 +437,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
 
   return {
     board, quick, cards: cards as readonly BoardChat[], says: chats.says, readFailed: chats.readFailed,
-    held, note, setNote, busy, working, attached,
+    held, note, setNote, busy, working, attached, memberMarks,
     attach, submit, sendNow, editHeld, removeHeld, clearHeld, askSuper, closeCard: closeCardNow, closeDone: closeDoneNow, stop, undo,
     registerGiveBack, draftOf, setDraft, draftRev, asking, canvas: () => canvasRef.current,
   };

@@ -387,8 +387,10 @@ describe('end review fixes', () => {
   it('M2: main\'s row, marks, dock and questions stay main\'s while a member\'s stage shows', () => {
     expect(surface).toMatch(/const superOn = !!mainSuperState\?\.enabled;/);
     expect(surface).toMatch(/const superMarks = superRowMarks\(mainSuperState, windowed \? childLiveKind : undefined\);/);
-    expect(surface).toMatch(/const dockOn = superDockOn\(\{[^\n]*enabled: activeSuperId === MAIN_SUPER \? superState\?\.enabled : false,/);
-    expect(surface).toMatch(/if \(!expanded && activeSuperIdRef\.current !== MAIN_SUPER\) setActiveSuperId\(MAIN_SUPER\);/);
+    // The dock shows main or the member a page held there, never another member (tahta-uye-sohbet M2).
+    expect(surface).toMatch(/const dockOn = superDockOn\(\{[^\n]*enabled: superState\?\.enabled,[^\n]*active: activeSuperId, hold: dockMemberHold \}\);/);
+    expect(surface).toMatch(/const next = dockActiveSuper\(\{ expanded, dockOpen, activeSuperId, dockMemberHold \}\);/);
+    expect(surface).toMatch(/if \(next\.activeSuperId !== activeSuperId\) setActiveSuperId\(next\.activeSuperId as SuperId\);/);
     // Main's questions (and so its unread in ChatPane) are put back right after the active super's publish.
     const pub = surface.indexOf('publishSuperQuestions(\n      superQuestionSid,');
     const main = surface.indexOf('publishSuperQuestions(\n      mainQuestionSid,');

@@ -108,7 +108,7 @@ describe('the gate and the slot', () => {
     expect(src).toMatch(/tRef\.current\(PAGE_LABEL_KEY\[p as Page\]\)/);
     // Nothing until the record is known; the old stack only when the dock is off.
     expect(src).toMatch(/\{caps\?\.desktop && agentSettings\.enabled && !expanded && superKnown && \(/);
-    expect(src).toMatch(/\) : windowed \|\| dockOn \? null :/);
+    expect(src).toMatch(/\) : windowed \|\| mainDockOn \? null :/);
   });
 });
 
@@ -281,7 +281,7 @@ describe('the wiring', () => {
 
   it('a row of the window runs today\'s dock-tile handler', () => {
     expect(src).toMatch(/const openDockRow = \(id: string\) => \{ setExpanded\(true\); if \(minimizedIds\.includes\(id\)\) restoreMinimized\(id\); else focusSession\(id\); \};/);
-    expect(src).toMatch(/const dockAskingRows = dockOn && !windowed \? dockRows\.filter\(\(r\) => !r\.superChild && r\.info\.kind === 'asking'\) : \[\];/);
+    expect(src).toMatch(/const dockAskingRows = mainDockOn && !windowed \? dockRows\.filter\(\(r\) => !r\.superChild && r\.info\.kind === 'asking'\) : \[\];/);
   });
 
   it('every new word exists in EN and TR', () => {

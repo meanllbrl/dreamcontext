@@ -18,9 +18,14 @@ import { publishFieldBox, useSuperPresence } from '../../lib/superPageBridge';
 import { selectionUnitIds, type DropElement, type SelectionRef } from './agentDrop';
 import { composeFieldMessage, fieldLayout, selectionSendable, type CanvasBox } from './superFieldLogic';
 import {
-  effectiveMode, quickReady, readFieldMode, readQuickModel, writeFieldMode,
+  effectiveMode, quickReady, readFieldMember, readFieldMode, readQuickModel, writeFieldMember, writeFieldMode,
   writeQuickModel, type FieldMode, type QuickModel, type QuickTool, type Region,
 } from './quickEditLogic';
+import { memberPickState, memberRows, type MemberRow } from './boardMembers';
+import { useAgents } from '../../hooks/useAgents';
+import { AgentAvatar } from '../agents/AgentAvatar';
+import { requestOpenAgents } from '../../lib/openAgents';
+import type { AgentFace } from '../../../../src/lib/agents/figure.js';
 import { ModelChip } from '../settings/window/ModelChip';
 import { useAgentTools } from '../../hooks/useAgentCapabilities';
 import type { WhiteboardCanvasApi } from './WhiteboardCanvas';
@@ -55,8 +60,10 @@ const storage = (): Storage | null => { try { return window.localStorage; } catc
 /** Shown in a queued row: each element block as its label, the words as written. */
 const heldDisplay = askLabel;
 
-export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, region, canvasApi, seed, runner, chatConv }: {
+export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, region, canvasApi, seed, runner, chatConv, ownWindow = false }: {
   bus: EventTarget;
+  /** The board runs in its own window (PresentWindow): members are reached from the main window only. */
+  ownWindow?: boolean;
   /** The canvas's measured box (the page measures it once for its controls and this field). */
   canvas: CanvasBox | null;
   board: string;
@@ -122,8 +129,21 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
   const agentTools = useAgentTools().data;
   const quickOk = quickReady(quick.status?.ok !== false, agentTools);
   const [picked, setPicked] = useState<FieldMode>(() => readFieldMode(storage()));
-  const mode = effectiveMode(picked, superOn, quickOk);
+  // The AI Team members (plan tahta-uye-sohbet M4): offered where this window answers member
+  // sends (`membersOn`); the roster unanswered reads as loading and keeps the pick (Decision 11).
+  const membersOn = !!presence?.membersOn;
+  const roster = useAgents().data;
+  const rows = useMemo(() => (roster ? memberRows(roster) : undefined), [roster]);
+  const [pickedMember, setPickedMember] = useState<string | null>(() => readFieldMember(storage()));
+  const memberRow = pickedMember ? rows?.find((r) => r.slug === pickedMember) ?? null : null;
+  const mode = effectiveMode(picked, superOn, quickOk, picked === 'member' ? { on: membersOn, state: memberPickState(rows, pickedMember) } : null);
+  const memberName = memberRow?.title || pickedMember || '';
   const pick = (m: FieldMode) => { setPicked(m); writeFieldMode(storage(), m); };
+  const pickMember = (slug: string) => {
+    setPickedMember(slug);
+    writeFieldMember(storage(), slug);
+    pick('member');
+  };
   useEffect(() => {
     if (!seed) return;
     pick(seed.mode);
@@ -379,8 +399,12 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
   //    Super's track and the cards' turns; this box builds the message and hands it over ──
   // What the box sends: read now (the selection, the area, the files), run now or held.
   deliverRef.current = (message: string): boolean => {
-    const usable = mode === 'quick' ? quickOk : superOn;
-    if (!usable) { runner.setNote({ text: t(mode === 'quick' ? 'whiteboard.quick.noClaude' : 'whiteboard.quick.superOff'), bad: true }); return false; }
+    const usable = mode === 'quick' ? quickOk : mode === 'member' ? membersOn && !!pickedMember : superOn;
+    if (!usable) {
+      const off = mode === 'quick' ? 'whiteboard.quick.noClaude' : mode === 'member' ? (ownWindow ? 'board.members.ownWindow' : 'board.members.needSuper') : 'whiteboard.quick.superOff';
+      runner.setNote({ text: t(off), bad: true });
+      return false;
+    }
     // What the send is about: every chipped element (a chip outlives the selection) and his picks
     // still selected, built in one place by the canvas (`sendTargets`).
     const staged = readScratch(conv).attachments;
@@ -389,9 +413,10 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
     const area = region;
     const box: Region | null = area ?? (sel && (mode === 'quick' || selectionSendable(sel)) ? sel.box : null);
     quietUntil.current = Date.now() + SENT_QUIET_MS;
-    if (mode === 'super' && !composeFieldMessage(message, board, sel, area)) return false;
+    if ((mode === 'super' || mode === 'member') && !composeFieldMessage(message, board, sel, area)) return false;
     return runner.submit({
       text: message, mode, area, box, sel,
+      ...(mode === 'member' && pickedMember ? { member: pickedMember, memberName } : {}),
       scope: mode === 'quick' ? targets?.scope ?? null : null,
       atts: fieldAttachments(staged),
       model: qModel,
@@ -403,7 +428,15 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
   const held = runner.held;
   const offReason = !quickOk && !superOn ? t('whiteboard.quick.noClaude') : null;
 
-  const lead = <ModePick mode={mode} quickOk={quickOk} superOn={superOn} onPick={pick} t={t} />;
+  const lead = (
+    <ModePick
+      mode={mode} quickOk={quickOk} superOn={superOn} onPick={pick} t={t}
+      members={rows} membersOn={membersOn} ownWindow={ownWindow} member={mode === 'member' ? memberRow : null}
+      memberSlug={mode === 'member' ? pickedMember : null}
+      onPickMember={pickMember}
+      onOpenMember={(slug) => requestOpenAgents({ slug })}
+    />
+  );
   const modelSlot = mode === 'quick' ? (
     <ModelChip
       value={{ tool: qModel.tool, model: qModel.model, effort: '' }}
@@ -453,7 +486,7 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
                   key={h.id}
                   index={i}
                   text={h.text}
-                  display={heldDisplay(h.text)}
+                  display={h.memberName ? `${h.memberName} · ${heldDisplay(h.text)}` : heldDisplay(h.text)}
                   superSid={null}
                   sendNowTitle={blocked ? t('whiteboard.chat.stillRunning') : null}
                   onSendNow={() => runner.sendNow(h.id)}
@@ -485,7 +518,7 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
           leadSlot={lead}
           quietRefs
           modelSlot={modelSlot}
-          idlePlaceholder={mode === 'quick' ? t('whiteboard.quick.placeholder') : t('whiteboard.field.placeholder')}
+          idlePlaceholder={mode === 'quick' ? t('whiteboard.quick.placeholder') : mode === 'member' ? t('board.members.placeholder').replace('{name}', memberName) : t('whiteboard.field.placeholder')}
           quote={null}
           onClearQuote={() => {}}
           // No `@` here: the board's box talks to the board, not to other projects.
@@ -497,9 +530,19 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
   );
 }
 
-/** The leading trigger, in the Chat's mode-trigger dress: Quick or Super, with a small menu. */
-function ModePick({ mode, quickOk, superOn, onPick, t }: {
+/** The leading trigger, in the Chat's mode-trigger dress: Quick, Super or an AI Team member
+ *  (plan tahta-uye-sohbet M4), with a small menu. */
+function ModePick({ mode, quickOk, superOn, onPick, t, members, membersOn, ownWindow, member, memberSlug, onPickMember, onOpenMember }: {
   mode: FieldMode; quickOk: boolean; superOn: boolean; onPick: (m: FieldMode) => void; t: (key: string) => string;
+  /** The roster's rows; undefined while it loads. */
+  members: readonly MemberRow[] | undefined;
+  membersOn: boolean;
+  ownWindow: boolean;
+  /** The picked member's row while the box runs in member mode. */
+  member: MemberRow | null;
+  memberSlug: string | null;
+  onPickMember: (slug: string) => void;
+  onOpenMember: (slug: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement | null>(null);
@@ -537,13 +580,57 @@ function ModePick({ mode, quickOk, superOn, onPick, t }: {
         data-testid="board-mode-trigger"
         onClick={() => setOpen((o) => !o)}
       >
-        {mode === 'quick' ? t('whiteboard.quick.modeQuickShort') : t('whiteboard.quick.modeSuperShort')}
+        {mode === 'member' && memberSlug ? (
+          <>
+            <AgentAvatar of="agent" slug={memberSlug} title={member?.title || memberSlug} hasPhoto={!!member?.hasPhoto} size={18} face={(member?.face ?? null) as AgentFace | null} />
+            <span className="bsf-modetrigger-name" data-testid="board-mode-member-name">{member?.title || memberSlug}</span>
+          </>
+        ) : mode === 'quick' ? t('whiteboard.quick.modeQuickShort') : t('whiteboard.quick.modeSuperShort')}
         <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m4 6 4 4 4-4" /></svg>
       </button>
       {open && (
         <span className="bsf-modemenu" role="menu">
           {item('quick', t('whiteboard.quick.modeQuick'), t('whiteboard.quick.modeQuickHint'), quickOk, t('whiteboard.quick.noClaude'))}
           {item('super', t('whiteboard.quick.modeSuper'), t('whiteboard.quick.modeSuperHint'), superOn, t('whiteboard.quick.superOff'))}
+          {(membersOn ? (members?.length ?? 0) > 0 : true) && (
+            <span className="bsf-modemenu-team" role="group" aria-label={t('board.members.team')} data-testid="board-mode-members">
+              <span className="bsf-modemenu-teamhead" aria-hidden="true">{t('board.members.team')}</span>
+              {!membersOn ? (
+                <span className="bsf-modemenu-off" role="menuitem" aria-disabled="true" data-testid="board-mode-members-off">
+                  {t(ownWindow ? 'board.members.ownWindow' : 'board.members.needSuper')}
+                </span>
+              ) : (members ?? []).map((row) => {
+                const ready = row.state === 'ready';
+                const checked = mode === 'member' && memberSlug === row.slug;
+                return (
+                  <button
+                    key={row.slug}
+                    type="button"
+                    role={ready ? 'menuitemradio' : 'menuitem'}
+                    aria-checked={ready ? checked : undefined}
+                    className="bsf-modemenu-item bsf-modemenu-member"
+                    data-testid={`board-mode-member-${row.slug}`}
+                    data-state={row.state}
+                    onClick={() => {
+                      setOpen(false);
+                      // Off or waiting for its card: its own stage, where it is turned on or approved.
+                      if (ready) onPickMember(row.slug); else onOpenMember(row.slug);
+                    }}
+                  >
+                    <AgentAvatar of="agent" slug={row.slug} title={row.title} hasPhoto={row.hasPhoto} size={22} face={(row.face ?? null) as AgentFace | null} />
+                    <span className="bsf-modemenu-membertext">
+                      <span className="bsf-modemenu-label">
+                        <span className="bsf-modemenu-membername">{row.title}</span>
+                        {row.scope === 'global' && <span className="bsf-modemenu-global">{t('board.members.allProjects')}</span>}
+                        {!ready && <span className="bsf-modemenu-state">{t(row.state === 'off' ? 'board.members.off' : 'board.members.waiting')}</span>}
+                      </span>
+                      {row.field && <span className="bsf-modemenu-hint">{row.field}</span>}
+                    </span>
+                  </button>
+                );
+              })}
+            </span>
+          )}
         </span>
       )}
     </span>

@@ -169,7 +169,7 @@ describe('the component wiring', () => {
   it('the Super send settles the save first: a deleted board refuses, an unsaved one notes it; accepted opens the Super window', () => {
     const fn = runner.slice(runner.indexOf('const startSuper = async'), runner.indexOf('const startQuick'));
     expect(fn.indexOf('await settleSave(')).toBeGreaterThan(-1);
-    expect(fn.indexOf('await settleSave(')).toBeLessThan(fn.indexOf('sendFromPage('));
+    expect(fn.indexOf('await settleSave(')).toBeLessThan(fn.indexOf('sendFromPageAwait('));
     expect(fn).toMatch(/saved === 'deleted'\) \{ setNote\(\{ text: t\('whiteboard\.field\.deleted'\), bad: true \}\); restore\(h\); return false; \}/);
     expect(fn).toMatch(/if \(saved === 'unsaved'\) setNote\(\{ text: t\('whiteboard\.field\.unsaved'\), bad: false \}\);/);
     // The selection read at Enter rides as its structured tail (every id, its box).

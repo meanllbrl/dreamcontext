@@ -573,6 +573,10 @@ export interface HeldItem extends HeldLink {
   /** The canvas selection when the owner pressed send (a key): its landing selects its drawing
    *  only while the selection is still this one (review r2: a queued job starts much later). */
   selKey?: string;
+  /** The AI Team member it goes to (set exactly when `mode === 'member'`), and its name for the
+   *  queue row and the note line (plan tahta-uye-sohbet M4). */
+  member?: string;
+  memberName?: string;
 }
 
 /** The card an item belongs to (an Ask Super's by its turn). */
@@ -602,7 +606,9 @@ export function itemBlocked(h: HeldLink, cards: readonly BoardChat[]): 'closed' 
  * job and never waits for the slot; it waits only while its card's turn runs, one per card, in
  * order. The Super keeps one message in flight: its oldest item starts only when `superFree`.
  * Items whose card was closed are dropped and never start. The server makes a Quick job that
- * touches the same shapes or area wait for the earlier one (quick-edit-jobs.ts).
+ * touches the same shapes or area wait for the earlier one (quick-edit-jobs.ts). A member item
+ * (plan tahta-uye-sohbet Decision 5) starts at once like a Quick one: it never takes or waits for
+ * the Super's slot.
  */
 export function drainReady<T extends HeldLink & { mode: FieldMode }>(held: readonly T[], superFree: boolean, cards: readonly BoardChat[]): { start: T[]; drop: T[] } {
   const drop = held.filter((h) => cardClosed(h, cards));

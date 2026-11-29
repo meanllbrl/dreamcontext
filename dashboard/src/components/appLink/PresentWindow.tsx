@@ -109,7 +109,7 @@ function BoardSlide({ slug: first }: { slug: string }) {
   useEffect(() => { setSlug(first); setNote(null); }, [first]);
   return (
     <Suspense fallback={null}>
-      <WhiteboardEditor key={slug} slug={slug} goneNote={note}
+      <WhiteboardEditor key={slug} slug={slug} ownWindow goneNote={note}
         onOpen={(next) => { if (goneRef.current) goneRef.current = false; else setNote(null); setSlug(next); }}
         onGone={(_next, text) => { goneRef.current = true; setNote(text); }} />
     </Suspense>

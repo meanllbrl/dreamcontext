@@ -8,13 +8,18 @@
 
 // ── the mode switch (Decision 1: default quick, last pick remembered per machine) ─────────────
 
-export type FieldMode = 'quick' | 'super';
+export type FieldMode = 'quick' | 'super' | 'member';
 export const FIELD_MODE_KEY = 'dreamcontext.whiteboard.fieldMode';
+/** The member picked in 'member' mode (its slug; plan tahta-uye-sohbet Decision 11). */
+export const FIELD_MEMBER_KEY = 'dreamcontext.whiteboard.fieldMember';
 
 type ModeStore = Pick<Storage, 'getItem' | 'setItem'>;
 
 export function readFieldMode(store: ModeStore | null | undefined): FieldMode {
-  try { return store?.getItem(FIELD_MODE_KEY) === 'super' ? 'super' : 'quick'; } catch { return 'quick'; }
+  try {
+    const v = store?.getItem(FIELD_MODE_KEY);
+    return v === 'super' || v === 'member' ? v : 'quick';
+  } catch { return 'quick'; }
 }
 
 export function writeFieldMode(store: ModeStore | null | undefined, mode: FieldMode): void {
@@ -54,9 +59,30 @@ export function quickReady(claudeOk: boolean, tools: ReadonlyArray<{ tool: strin
   return claudeOk || !!tools?.some((t) => (t.tool === 'codex' || t.tool === 'antigravity') && t.ready);
 }
 
+export function readFieldMember(store: ModeStore | null | undefined): string | null {
+  try {
+    const v = store?.getItem(FIELD_MEMBER_KEY);
+    return v && /^[a-z0-9][a-z0-9_-]{0,80}$/i.test(v) ? v : null;
+  } catch { return null; }
+}
+
+export function writeFieldMember(store: ModeStore | null | undefined, slug: string): void {
+  try { store?.setItem(FIELD_MEMBER_KEY, slug); } catch { /* private mode: the pick lasts this page */ }
+}
+
+/** The picked member as the box reads it: `loading` while the roster has not answered. */
+export type MemberPickState = 'ready' | 'off' | 'waiting' | 'gone' | 'loading';
+
 /** The mode the field really runs: Super's segment needs Super on; quick needs a ready tool
- *  (quickReady). With neither, the pick stands and the send is disabled with the reason. */
-export function effectiveMode(picked: FieldMode, superOn: boolean, quickOk: boolean): FieldMode {
+ *  (quickReady). With neither, the pick stands and the send is disabled with the reason.
+ *  A member pick (Decision 11) stands while this window can reach member chats (`on`) and the
+ *  member is ready, or the roster is still loading; otherwise the box runs Quick (Super when no
+ *  quick tool is ready). Derived only: the remembered pick is never written back here. */
+export function effectiveMode(picked: FieldMode, superOn: boolean, quickOk: boolean, member: { on: boolean; state: MemberPickState } | null = null): FieldMode {
+  if (picked === 'member') {
+    if (member?.on && (member.state === 'ready' || member.state === 'loading')) return 'member';
+    return !quickOk && superOn ? 'super' : 'quick';
+  }
   if (picked === 'super' && !superOn && quickOk) return 'quick';
   if (picked === 'quick' && !quickOk && superOn) return 'super';
   return picked;

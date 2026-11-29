@@ -266,3 +266,21 @@
   text-overflow: ellipsis;
   font-weight: var(--font-weight-medium);
 }
+
+/* The AI Team section (plan tahta-uye-sohbet M4): a rule, a small caps head, one row per member
+   (face, name, field); off and waiting rows carry their state; the menu scrolls when long. */
+.bsf-modemenu { max-height: min(70vh, 520px); overflow-y: auto; }
+.bsf-modemenu-team { display: flex; flex-direction: column; margin-top: var(--space-1); padding-top: var(--space-1); border-top: 1px solid var(--color-border); }
+.bsf-modemenu-teamhead { padding: var(--space-1) var(--space-2) 2px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-tertiary); }
+.bsf-modemenu-member { flex-direction: row; align-items: center; gap: var(--space-2); }
+.bsf-modemenu-member > :first-child { flex: none; }
+.bsf-modemenu-membertext { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bsf-modemenu-membername { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bsf-modemenu-member .bsf-modemenu-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.bsf-modemenu-global,
+.bsf-modemenu-state { flex: none; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: var(--font-weight-medium); line-height: 18px; color: var(--color-text-secondary); background: var(--color-bg-tertiary); }
+.bsf-modemenu-member[data-state='off'] .bsf-modemenu-membername,
+.bsf-modemenu-member[data-state='waiting'] .bsf-modemenu-membername { color: var(--color-text-secondary); }
+.bsf-modemenu-off { padding: var(--space-2); font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.bsf-modetrigger-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bsf-modetrigger > :first-child { flex: none; }
