@@ -33,7 +33,7 @@ import { useQuickEdit } from '../../hooks/useQuickEdit';
 import type { WhiteboardCanvasApi } from './LazyWhiteboardCanvas';
 import { useVaultId } from '../../context/VaultContext';
 import { uploadAgentFile } from '../../lib/agentDrop';
-import { agentFileUrl } from '../../api/client';
+import { agentFileUrl, THUMB_LARGE } from '../../api/client';
 import {
   pendingUploads, readScratch, removeAttachment, stageUpload, subscribeScratch, type Attachment,
 } from '../sleepy/chat/composerScratch';
@@ -381,7 +381,7 @@ export function BoardSuperField({ bus, board, boardName, selection, onClearSelec
           <div className="bsf-atts" data-testid="board-field-attachments">
             {atts.map((a) => {
               const thumb = a.path ? chipThumbFor(a.path) : null;
-              const img = a.url ?? (a.path && thumb?.picture ? agentFileUrl(vault, a.path, { raw: true }) : undefined);
+              const img = a.url ?? (a.path && thumb?.picture ? agentFileUrl(vault, a.path, { raw: true, thumb: THUMB_LARGE }) : undefined);
               return (
                 <span className="bsf-att" key={a.id} data-testid="board-field-attachment" data-state={a.failed ? 'failed' : a.uploading ? 'uploading' : 'ready'}>
                   <PictureChip

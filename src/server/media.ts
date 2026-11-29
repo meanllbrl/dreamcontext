@@ -32,9 +32,10 @@ export function mediaContentType(ext: string): string | null {
  * — so `Accept-Ranges` and a correct 206 are load-bearing here, not an
  * optimisation. Streaming also keeps a 40MB capture off the heap.
  *
- * `cacheControl` differs by caller: agent files are `no-store` (a user's working
- * tree changes under them), announcement clips are `no-cache` (authored between
- * releases, same URL, new bytes — see `cacheControlFor`).
+ * `cacheControl` differs by caller: a user's own files revalidate (`REVALIDATE` with
+ * `etag` from {@link fileEtag}: his working tree changes under the same URL), announcement
+ * clips are `no-cache` (authored between releases, same URL, new bytes — see
+ * `cacheControlFor`).
  */
 export function serveMedia(
   req: IncomingMessage,
@@ -43,8 +44,19 @@ export function serveMedia(
   size: number,
   contentType: string,
   cacheControl = 'no-store',
+  etag?: string,
 ): void {
-  const common = { 'Content-Type': contentType, 'Accept-Ranges': 'bytes', 'Cache-Control': cacheControl };
+  const common = { 'Content-Type': contentType, 'Accept-Ranges': 'bytes', 'Cache-Control': cacheControl, ...(etag ? { ETag: etag } : {}) };
+  // A revalidation of bytes the browser already holds: no body (RFC 9110 13.1.2 evaluates
+  // If-None-Match before Range, so a seeking clip revalidates the same way).
+  if (etag && etagMatches(req.headers['if-none-match'], etag)) {
+    res.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl });
+    res.end();
+    return;
+  }
+  // The viewer went away while the caller was still deciding (a tile unmounted during a preview
+  // conversion): a stream opened now would never see a close and keep its file open.
+  if (res.destroyed || req.destroyed) return;
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
 
   let start = 0;
@@ -86,4 +98,26 @@ export function serveMedia(
   // listening to.
   res.on('close', () => stream.destroy());
   stream.pipe(res);
+}
+
+/**
+ * Cache headers for a file served from the user's own tree, which changes in place under the same
+ * URL: the browser keeps the bytes but asks every time (`no-cache`), and an unchanged file answers
+ * 304 with no body. The tag is the file's size and mtime (plus the variant, a downscaled preview),
+ * so a file rewritten in place is a new tag at once. Before this the agent and vault routes sent
+ * `no-store`, and every remount of a picture (a stage card moving, a filmstrip scrolling, a tab
+ * coming back) downloaded and decoded a multi-megabyte screenshot again.
+ */
+export const REVALIDATE = 'private, no-cache';
+
+export function fileEtag(st: { size: number; mtimeMs: number }, variant = ''): string {
+  return `W/"${st.size.toString(36)}-${st.mtimeMs.toString(36)}${variant ? `-${variant}` : ''}"`;
+}
+
+/** Does an If-None-Match header name this tag? `*`, a list, and the weak form all count. */
+export function etagMatches(header: string | string[] | undefined, etag: string): boolean {
+  if (!header) return false;
+  const want = etag.replace(/^W\//, '');
+  const list = (Array.isArray(header) ? header.join(',') : header).split(',').map((s) => s.trim());
+  return list.some((t) => t === '*' || t.replace(/^W\//, '') === want);
 }

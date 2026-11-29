@@ -5,6 +5,7 @@ import { useKnowledgeList } from '../../../hooks/useKnowledge';
 import { useLabInsight, useLabInsights } from '../../../hooks/useLab';
 import type { SuperContainer as Container, SuperGroup } from '../../../lib/superTypes';
 import { DocumentReader } from '../../appLink/DocumentReader';
+import { THUMB_LARGE, THUMB_SMALL } from '../../../api/client';
 import { DeltaMark } from '../../lab/chartBody';
 import { Sparkline } from '../../lab/Sparkline';
 import { knowledgeTitle } from '../../whiteboard/widgetModel';
@@ -34,7 +35,7 @@ export function KindTile({ container: c, title, viewReady, wide = false }: {
     case 'task': return <TaskTile container={c} title={title} wide={wide} />;
     case 'knowledge': return <NoteTile container={c} title={title} />;
     case 'insight': return <InsightTile container={c} title={title} />;
-    case 'image': return <ImageTile container={c} title={title} viewReady={viewReady} />;
+    case 'image': return <ImageTile container={c} title={title} viewReady={viewReady} wide={wide} />;
     default: return <PlainTile container={c} title={title} />;
   }
 }
@@ -174,10 +175,13 @@ function compactCount(v: number, locale: string): string {
   return v >= 100_000 ? v.toLocaleString(locale, { notation: 'compact', maximumFractionDigits: 1 }) : v.toLocaleString(locale);
 }
 
-function ImageTile({ container: c, title, viewReady }: { container: Container; title: string; viewReady: boolean }) {
+/** A tile, a filmstrip slot or the strip's current mark draws a downscaled copy, never the
+ *  several-megabyte original (owner 2026-11-29, the Images panel); a wide (medium) tile is twice
+ *  as long, so it asks for the larger copy. */
+function ImageTile({ container: c, title, viewReady, wide }: { container: Container; title: string; viewReady: boolean; wide: boolean }) {
   return (
     <div className="super-tile super-tile--image" data-tile="image" data-view="ready" title={title}>
-      {viewReady && <div className="super-tile-picture"><DocumentReader path={c.ref} onOpen={() => { /* read-only */ }} embedded /></div>}
+      {viewReady && <div className="super-tile-picture"><DocumentReader path={c.ref} onOpen={() => { /* read-only */ }} embedded thumb={wide ? THUMB_LARGE : THUMB_SMALL} /></div>}
       <TileTop kind="image" />
       <div className="super-tile-caption">{title}</div>
     </div>

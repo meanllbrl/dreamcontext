@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { agentFileUrl } from '../../../api/client';
+import { agentFileUrl, THUMB_SMALL } from '../../../api/client';
 import { useVaultId } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 
@@ -44,7 +44,7 @@ function StageThumb({ item, onOpenFile }: { item: { ref: string; title?: string 
   return (
     <button type="button" className="super-stage-media-thumb" title={name} onClick={() => onOpenFile?.(item.ref)}>
       <img
-        src={agentFileUrl(vault, item.ref, { raw: true })}
+        src={agentFileUrl(vault, item.ref, { raw: true, thumb: THUMB_SMALL })}
         alt={name}
         loading="lazy"
         decoding="async"

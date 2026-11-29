@@ -67,15 +67,29 @@ export function getActiveVault(): string | null {
  *
  * `raw` asks for the bytes (range-streamed, so video seeks); without it the endpoint
  * answers the JSON text preview that `api.get` reads.
+ *
+ * `thumb` (with `raw`): a picture drawn small (a tile, a filmstrip slot, a thumbnail) asks for
+ * a downscaled copy whose SHORT side is at least this many pixels (snapped up to 256, 512, 1024
+ * or 2048), instead of a several-megabyte original; the server sends the original when the
+ * picture is already that small or it has no copy. Pass twice the box's longer CSS side (a
+ * Retina screen), via {@link THUMB_SMALL} or {@link THUMB_LARGE}: then the copy is sharp in that
+ * box whether it is painted `cover` or `contain`, landscape or portrait. A view that zooms or
+ * goes full screen never passes it.
  */
-export function agentFileUrl(vault: string | null, path: string, opts: { raw?: boolean; session?: string | null } = {}): string {
-  const raw = opts.raw ? '&raw=1' : '';
+export function agentFileUrl(vault: string | null, path: string, opts: { raw?: boolean; session?: string | null; thumb?: number } = {}): string {
+  const raw = opts.raw ? `&raw=1${opts.thumb ? `&thumb=${Math.round(opts.thumb)}` : ''}` : '';
   const scope = vault ? `&vault=${encodeURIComponent(vault)}` : '';
   // The chat session the path was written in: a child working in its own worktree names files
   // relative to THAT tree, which only the server can map back (session-worktree.ts).
   const session = opts.session ? `&session=${encodeURIComponent(opts.session)}` : fileSessionParam();
   return `${BASE_URL}/agent/file?path=${encodeURIComponent(path)}${raw}${scope}${session}`;
 }
+
+/** A box up to 256 CSS px on its longer side: a small stage tile, a filmstrip slot, a strip
+ *  thumbnail, a turn card. */
+export const THUMB_SMALL = 512;
+/** A box up to 512 CSS px: a wide or floating stage card, a chat picture, a chip's hover peek. */
+export const THUMB_LARGE = 1024;
 
 /**
  * The URL for one file INSIDE the vault (`path` relative to `_dream_context/`), for the same

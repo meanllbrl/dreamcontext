@@ -3,7 +3,7 @@ import { TelegramTurnCard } from '../../telegram/TelegramTurnCard';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { SelectionItemContext } from './SelectionBar';
-import { agentFileUrl, type ApiClient } from '../../../api/client';
+import { agentFileUrl, THUMB_LARGE, type ApiClient } from '../../../api/client';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import {
   useCopyableCodeBlocks, useInlineMedia, useClickablePaths, estimateTokens,
@@ -115,7 +115,7 @@ function UserMediaItem({ path, onOpenFile }: { path: string; onOpenFile?: (path:
   return (
     <img
       className="chat-msg-user-media-el"
-      src={agentFileUrl(vault, path, { raw: true })}
+      src={agentFileUrl(vault, path, { raw: true, thumb: THUMB_LARGE })}
       alt={name}
       title={name}
       loading="lazy"
@@ -253,7 +253,7 @@ function PictureWords({ text, onOpenFile }: { text: string; onOpenFile?: (path: 
             key={i}
             sent
             peek={thumb.picture}
-            img={thumb.picture ? agentFileUrl(vault, r.path, { raw: true }) : undefined}
+            img={thumb.picture ? agentFileUrl(vault, r.path, { raw: true, thumb: THUMB_LARGE }) : undefined}
             icon={thumb.picture ? undefined : thumb.icon}
             lead={GLYPH_IMAGE}
             rest={`\u00A0${r.label}`}
