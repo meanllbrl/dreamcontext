@@ -187,7 +187,7 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
 
   const shelf = (title: string, rows: AppRow[], id: string) => rows.length > 0 && (
     <section className="apps-shelf" aria-labelledby={id}>
-      <div className="apps-shelf__head"><h2 id={id}>{title}</h2></div>
+      <div className="apps-shelf__head"><h2 id={id}>{title} <span className="apps-shelf__count">{rows.length}</span></h2></div>
       <div className="apps-tiles">
         {rows.map((a) => (
           <AppApiScope key={a.hash} vault={a.vault}>
@@ -201,7 +201,7 @@ export function AppsPage({ focus }: { focus?: FocusTarget } = {}) {
   return (
     <div className={`apps-page${newShell ? ' apps-page--ns' : ''}`}>
       {newShell ? (
-        <PageBar flush title={t('nav.apps')} />
+        <PageBar flush title={t('nav.apps')}><span className="apps-page__mac">{t('store.allOnMac')}</span></PageBar>
       ) : (
         <header className="apps-page__head">
           <h1 className="page-title">{t('nav.apps')}</h1>

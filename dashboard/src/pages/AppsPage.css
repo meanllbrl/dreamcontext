@@ -563,6 +563,8 @@
 .apps-setup .app-card__state, .apps-setup .app-card__list-meta { font-size: var(--font-size-sm); }
 .apps-shelf__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin: 0 0 var(--space-4); }
 .apps-shelf__head h2 { font-family: var(--font-family-display); font-size: var(--font-size-lg); font-weight: var(--font-weight-bold); color: var(--color-text); margin: 0; }
+.apps-shelf__count { font-family: var(--font-family-text); font-size: var(--font-size-sm); font-weight: var(--font-weight-normal); color: var(--color-text-tertiary); margin-left: var(--space-1); }
+.apps-page__mac { font-size: var(--font-size-sm); color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .apps-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: var(--space-3); }
 
 .app-tile {

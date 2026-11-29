@@ -41,6 +41,9 @@ async function req(path, vault, init = {}) {
 }
 const DESKTOP_SHELL = `window.__TAURI_INTERNALS__ = { invoke: async () => null, transformCallback: () => 0, metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } }; window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };`;
 const put = (abs, text) => { mkdirSync(join(abs, '..'), { recursive: true }); writeFileSync(abs, text); };
+const launchCodes = [];
+/** Paths a 403 answered with `owner_page_only`: the scratch window holds no owner key. */
+const ownerOnlyPaths = new Set();
 const hex16 = (seed) => [...seed.padEnd(16, '0')].map((c) => (c.charCodeAt(0) % 16).toString(16)).join('').slice(0, 16);
 
 try {
@@ -87,13 +90,20 @@ try {
   /** Apps by the rail, as the owner would. */
   const toApps = async (page, w) => {
     await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
-    const rail = page.getByTestId('ns-rail-apps');
-    if (await rail.isVisible().catch(() => false)) await rail.click();
+    // The page tabs (newshell PageTabs): Apps is a tab, or under More on a narrow window.
+    const tab = page.getByTestId('ns-tab-apps');
+    if (await tab.isVisible().catch(() => false)) await tab.click();
     else {
-      await page.getByTestId('ns-rail-more').click().catch(() => {});
-      await page.getByRole('menuitem', { name: /^(Apps|Uygulamalar)/ }).first().click().catch(() => {});
+      await page.getByTestId('ns-tab-more').click().catch(() => app.findings.push(`apps@${w.name}: no More tab`));
+      await page.getByRole('menuitem', { name: /^(Apps|Uygulamalar)/ }).first().click().catch(() => app.findings.push(`apps@${w.name}: no Apps in More`));
     }
     await page.waitForTimeout(800);
+    // The chat surface opens expanded over the page in a fresh project: Escape folds it, as the owner would.
+    for (let i = 0; i < 3 && (await page.locator('.agent-surface.expanded').count()); i++) {
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(400);
+    }
+    if (await page.locator('.agent-surface.expanded').count()) app.findings.push(`apps@${w.name}: the chat surface stays over the Apps page`);
     if (!(await page.locator('.app-tile').first().waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false))) {
       app.findings.push(`apps@${w.name}: the Apps page did not open (no .app-tile)`);
     }
@@ -127,6 +137,9 @@ try {
   await app.look('/?vault=proj&page=apps', async (page, w) => {
     if (w.width <= 600) return;
     const seen = [];
+    page.on('response', async (r) => {
+      if (/\/api\/apps\/yuk\/launch/.test(r.url()) && r.status() === 409) launchCodes.push((await r.json().catch(() => ({}))).error ?? '?');
+    });
     page.on('request', (r) => { if (/\/api\/apps\/(yuk|ikiz)\//.test(r.url())) seen.push(`${r.method()} ${new URL(r.url()).pathname} vault=${r.headers()['x-dreamcontext-vault'] ?? new URL(r.url()).searchParams.get('vault') ?? '-'}`); });
     await toApps(page, w);
     await page.locator('.app-tile', { hasText: 'Yuk Izleme' }).locator('.app-tile__open').click();
@@ -136,7 +149,8 @@ try {
     await shoot(page, 'yuk-sheet-from-proj');
     await page.locator('.app-card__launch').click();
     await page.waitForTimeout(1500);
-    await page.getByRole('button', { name: /^(Settings|Ayarlar)$/ }).first().click().catch(() => app.findings.push('yuk sheet: no Settings button'));
+    // The sheet's own Settings (its Manage row), never the sidebar's Settings under the overlay.
+    await page.locator('.app-card__share').getByRole('button', { name: /^(Settings|Ayarlar)$/ }).first().click({ timeout: 10_000 }).catch(() => app.findings.push('yuk sheet: no Settings button'));
     await page.waitForTimeout(1200);
     await shoot(page, 'yuk-settings-from-proj');
     console.log(`requests about beta's app from proj's window:\n  ${seen.join('\n  ')}`);
@@ -170,4 +184,25 @@ try {
 } catch (err) {
   app.findings.push(`could not finish: ${err instanceof Error ? err.message : err}`);
 }
+// What the harness cannot have, named and dropped only by the server's exact reason: no Mac app
+// runner (Open reached beta and the server answered runner_missing, as for any app here), and
+// owner-only routes (owner_page_only: the scratch window holds no owner key, the same for every
+// project's app; not this change). A console 403/409 line names no URL: it is dropped only when
+// every response of that status was a harness one.
+// Each 403 path asked again, as the page asked it (no owner key, an app's own project): its reason decides.
+for (const p of new Set(app.findings.filter((f) => /@\w+ 403: /.test(f)).map((f) => f.split('403: ')[1]))) {
+  const vault = /\/api\/apps\/(yuk|ikiz)\//.test(p) ? 'beta' : 'proj';
+  const r = await req(p, vault);
+  if (r.status === 403 && r.body?.error === 'owner_page_only') ownerOnlyPaths.add(p);
+}
+const statusPaths = (status) => app.findings.filter((f) => new RegExp(`@\\w+ ${status}: `).test(f)).map((f) => f.split(`${status}: `)[1]);
+const runnerOnly = launchCodes.length > 0 && launchCodes.every((c) => c === 'runner_missing') && statusPaths(409).every((p) => p === '/api/apps/yuk/launch');
+const ownerOnlyAll = statusPaths(403).every((p) => ownerOnlyPaths.has(p));
+const harnessOnly = (f) =>
+  (runnerOnly && (/@desktop 409: \/api\/apps\/yuk\/launch$/.test(f) || /console: Failed to load resource: the server responded with a status of 409/.test(f)))
+  || (/@\w+ 403: /.test(f) && ownerOnlyPaths.has(f.split('403: ')[1]))
+  || (ownerOnlyAll && /console: Failed to load resource: the server responded with a status of 403/.test(f));
+if (ownerOnlyPaths.size) console.log(`owner_page_only (no owner key in this harness): ${[...ownerOnlyPaths].join(', ')}`);
+if (launchCodes.length) console.log(`Open answered: ${launchCodes.join(', ')} (no Mac app runner in this harness)`);
+for (let i = app.findings.length - 1; i >= 0; i--) if (harnessOnly(app.findings[i])) { console.log(`harness only, not counted: ${app.findings[i]}`); app.findings.splice(i, 1); }
 process.exit(await app.finish());

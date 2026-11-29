@@ -422,7 +422,7 @@ function WhereItLives({ app, canLaunch }: { app: AppRow; canLaunch: boolean }) {
             </dd>
           </div>
         )}
-        <div className="app-where__row"><dt>{t('apps.where.opens')}</dt><dd>{t('apps.where.every')}</dd></div>
+        {!app.orphan && <div className="app-where__row"><dt>{t('apps.where.opens')}</dt><dd>{t('apps.where.every')}</dd></div>}
       </dl>
       {err && <p className="app-card__note app-card__note--bad" role="alert">{err}</p>}
     </section>

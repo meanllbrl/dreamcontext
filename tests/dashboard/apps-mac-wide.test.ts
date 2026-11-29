@@ -118,6 +118,8 @@ describe('the duplicate pair and the orphan (C3)', () => {
     expect(html).not.toContain('app-card__launch');
     expect(html).not.toContain('Let Claude set it up');
     expect(html).not.toMatch(/class="app-card__stop"/);
+    // It opens from no project, so the sheet never says it opens from every one.
+    expect(html).not.toContain('Every project on this Mac');
   });
 
   it("a hand-off line about another project's app names its project; the window's own app stays a bare slug (review r1)", async () => {
