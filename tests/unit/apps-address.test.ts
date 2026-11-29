@@ -87,6 +87,31 @@ describe('every step a job prints names the project', () => {
     }
   });
 
+  it("publish: step 2 names the record's own folder, and says when it is another project's", () => {
+    for (const published of [null, { fullName: 'me/twin-app', public: false }]) {
+      const out = publishJob({ slug: 'twin', name: 'Twin', grant: 'g'.repeat(20), visibility: 'private', published, project: 'beta', root: twinB.root, outside: true });
+      const step2 = out.split('\n').find((l) => l.startsWith('2. '))!;
+      expect(step2).toContain(`\`${twinB.root}\``);
+      expect(step2).toContain('belongs to another project');
+      const here = publishJob({ slug: 'twin', name: 'Twin', grant: 'g'.repeat(20), visibility: 'private', published, project: 'beta', root: twinB.root, outside: false });
+      expect(here).not.toContain('belongs to another project');
+    }
+  });
+
+  it('the secret card carries the exact project name, or none when a card cannot hold it', () => {
+    const fields = [{ key: 'API_KEY', type: 'secret', label: 'API key', required: true }];
+    const odd = 'my  `proj`';
+    const out = settingsJob({ slug: 'twin', name: 'Twin', fields, missing: [], project: odd });
+    expect(out).toContain(`"app":"twin","project":${JSON.stringify(odd)}`);
+    const long = settingsJob({ slug: 'twin', name: 'Twin', fields, missing: [], project: 'p'.repeat(65) });
+    expect(long).not.toContain('secret card naming');
+    expect(long).toContain("in the app's settings on its page");
+  });
+
+  it('a project word drops the Unicode line separators, like the dashboard words', () => {
+    expect(appCliWords('twin', 'be\u2028ta\u2029')).toBe('twin --project beta');
+  });
+
   it('without a project the steps stay as before', () => {
     const out = settingsJob({ slug: 'kasa', name: 'Kasa', fields: [], missing: [] });
     expect(out).toContain('dreamcontext apps config kasa --set key=value');

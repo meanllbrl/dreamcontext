@@ -319,7 +319,7 @@ export function projectOfRecord(home: string, rec: Pick<AppRecord, 'projectRoot'
 
 export type ResolveResult =
   | AppRecord
-  | { error: 'not_found' | 'ambiguous'; candidates: Array<{ slug: string; vault: string; projectName: string }> };
+  | { error: 'not_found' | 'ambiguous' | 'project_not_found'; candidates: Array<{ slug: string; vault: string; projectName: string }> };
 
 /**
  * One app by slug, Mac-wide: the only record with that slug; else the one whose project is the
@@ -347,7 +347,7 @@ export const isResolved = (r: ResolveResult): r is AppRecord => !('error' in r);
  * resolver every consumer of an address uses (the CLI, a secret card): with a project the record
  * must be that project's (strict); without one, `resolveApp` with the caller's project as hint.
  */
-export function findAppAt(home: string, slug: string, q: { project?: string; callerProjectRoot?: string }): ResolveResult | { error: 'project_not_found'; candidates: [] } {
+export function findAppAt(home: string, slug: string, q: { project?: string; callerProjectRoot?: string }): ResolveResult {
   if (q.project !== undefined) {
     const v = listVaults(home).find((x) => x.name === q.project);
     if (!v) return { error: 'project_not_found', candidates: [] };
@@ -360,7 +360,7 @@ export function findAppAt(home: string, slug: string, q: { project?: string; cal
 /** A project name as one shell word (it may hold a space or a quote); control characters dropped. */
 export function shellProjectWord(name: string): string {
   // eslint-disable-next-line no-control-regex
-  const clean = name.replace(/[\u0000-\u001f\u007f]/g, '');
+  const clean = name.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, '');
   return /^[A-Za-z0-9._-]+$/.test(clean) ? clean : `'${clean.replace(/'/g, `'\\''`)}'`;
 }
 

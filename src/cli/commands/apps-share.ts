@@ -13,7 +13,7 @@ import { AppsClientError, appsApi, requestHeaders, resolveAppTarget, type Projec
 import { isAbsolute, resolve as resolvePath } from 'node:path';
 import { readManifest, type AppManifest, type ConfigField } from '../../lib/apps/manifest.js';
 import { readAppFile } from '../../lib/apps/store-facts.js';
-import { addressProject, appRef, updateAppShare, type AppRecord } from '../../lib/apps/registry.js';
+import { addressProject, appRef, real, updateAppShare, type AppRecord } from '../../lib/apps/registry.js';
 import { ConfigError, missingRequired, newConfigId, presentSecretKeys, readAppConfig, setAppConfig } from '../../lib/apps/app-config.js';
 import { writeEnvSecrets } from '../../lib/env-secrets.js';
 import { resolveAppHost } from '../../lib/apps/share/host.js';
@@ -277,8 +277,10 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
     .option('--project <name>', 'Only when two apps on this Mac share the slug: the project of the one you mean')
     .option('--json', 'JSON output')
     .action(async (slug: string, opts: { public?: boolean; repo?: string; go?: boolean; fresh?: boolean; grant?: string; invite?: string[]; approve?: string[]; note?: string; tagline?: string; confirmName?: string; ask?: boolean; wait?: string; catalog?: boolean; json?: boolean; project?: string }) => {
+      let words = slug;
       try {
         const { rec, ref: p } = appOf(h.project(), slug, opts.project);
+        words = appRef(homedir(), rec);
         if (opts.fresh && !opts.go) throw new AppsClientError('fresh_needs_go', "--fresh starts a new repo, so it goes only with --go --grant <id> (the grant of the owner's Share click on the app's page).");
         if (opts.ask) {
           await askOwner(p, {
@@ -321,6 +323,7 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
         const changed = last ? changedSincePublish(pv.files, last) : null;
         if (opts.json) { console.log(JSON.stringify({ repoName: pv.repoName, fullName: pv.fullName, license: pv.license, ...(changed ? { changed } : {}), report: pv.report }, null, 2)); return; }
         info(`${pv.manifest.name} → ${pv.fullName ?? `${login}/${pv.repoName}`} (${visibility}, licence ${pv.license})`);
+        info(`Its files (the paths below are inside it): ${rec.root}`);
         if (changed && !changed.length) info('Nothing changed since the last publish.');
         printGateReport(pv.report, changed);
         info(rec.publish?.lastSha
@@ -328,7 +331,7 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
           : `Ready? \`dreamcontext apps publish ${appRef(homedir(), rec)} --ask\` puts it in front of the owner (or --go --grant <id> with the grant his Share click gave you).`);
       } catch (e) {
         if (e instanceof PublishError) h.fail(new AppsClientError(e.code, e.message));
-        const g = gateFailure(appRef(homedir(), rec), e);
+        const g = gateFailure(words, e);
         if (g) h.fail(g);
         h.fail(e);
       }
@@ -341,13 +344,16 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
     .option('--project <name>', 'Only when two apps on this Mac share the slug: the project of the one you mean')
     .action(async (slug: string, opts: { grant?: string; project?: string }) => {
       try {
-        const { rec, manifest, ref: p } = appOf(h.project(), slug, opts.project);
+        const caller = h.project();
+        const { rec, manifest, ref: p } = appOf(caller, slug, opts.project);
         // Every step names the same record: the project the line named, or a duplicate's.
         const project = opts.project ?? addressProject(homedir(), rec) ?? null;
         if (opts.grant) {
           const g = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/publish/grant/check`, { grant: opts.grant }, { headers: requestHeaders() });
           const published = rec.publish?.lastSha ? { fullName: rec.publish.fullName, public: rec.publish.public } : null;
-          console.log(publishJob({ slug, name: manifest.name, grant: opts.grant, visibility: g.visibility === 'public' ? 'public' : 'private', published, project }));
+          // The folder to clean is the record's own, by its absolute path, never one guessed from the cwd.
+          const outside = real(rec.projectRoot) !== real(caller.projectRoot);
+          console.log(publishJob({ slug, name: manifest.name, grant: opts.grant, visibility: g.visibility === 'public' ? 'public' : 'private', published, project, root: rec.root, outside }));
           return;
         }
         if (!manifest.config.length) { info(`${slug} asks for no settings: there is nothing to set up. Tell the owner it is ready to open from its page in Apps.`); return; }
@@ -397,7 +403,7 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
         if (opts.json) { console.log(JSON.stringify({ fields: rows, missing }, null, 2)); return; }
         if (!fields.length) { info(`${slug} asks for no settings.`); return; }
         for (const r of rows) {
-          const v = 'set' in r ? (r.set ? '(set in .env)' : '(not set: `dreamcontext apps secret ' + slug + ' ' + r.key + '`)') : r.value === null ? '(empty)' : JSON.stringify(r.value);
+          const v = 'set' in r ? (r.set ? '(set in .env)' : '(not set: `dreamcontext apps secret ' + appRef(homedir(), rec) + ' ' + r.key + '`)') : r.value === null ? '(empty)' : JSON.stringify(r.value);
           console.log(`${r.required ? '*' : ' '} ${r.key} [${r.type}] ${r.label}: ${v}`);
           if ('find' in r && r.find) console.log(`    find it: ${r.find}`);
           if ('candidates' in r && r.candidates && r.candidates.length) console.log(`    candidates: ${r.candidates.slice(0, 20).join(', ')}`);
@@ -548,7 +554,7 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
         const r = await checkUpdate(homedir(), rec);
         if (opts.json) { console.log(JSON.stringify(r, null, 2)); return; }
         if (r.state === 'none') success(`${slug} is up to date.`);
-        else if (r.state === 'available') { info(`${slug}: an update is there (${r.sha.slice(0, 7)})${r.manifestChanged ? ', and it changes what the app may do: the owner approves it again' : ''}${r.edited ? '; you changed this copy, so ask with --how merge or --how set-aside' : ''}.`); for (const n of r.notes) console.log(`  · ${n}`); info(`Apply it with the owner's yes: \`dreamcontext apps update ${slug} --ask\` (or his click on the Apps page).`); }
+        else if (r.state === 'available') { info(`${slug}: an update is there (${r.sha.slice(0, 7)})${r.manifestChanged ? ', and it changes what the app may do: the owner approves it again' : ''}${r.edited ? '; you changed this copy, so ask with --how merge or --how set-aside' : ''}.`); for (const n of r.notes) console.log(`  · ${n}`); info(`Apply it with the owner's yes: \`dreamcontext apps update ${appRef(homedir(), rec)} --ask\` (or his click on the Apps page).`); }
         else error(`${slug}: ${r.message}`);
       } catch (e) { h.fail(e); }
     });

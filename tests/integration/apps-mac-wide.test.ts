@@ -11,6 +11,7 @@ import { getApp, readRegistry, registerApp, registryPath, updateAppShare, type A
 import { newConfigId } from '../../src/lib/apps/app-config.js';
 import { LocalHost } from '../../src/lib/apps/share/host.js';
 import { publishApp } from '../../src/lib/apps/share/publish.js';
+import { mintPublishGrant } from '../../src/lib/apps/share/publish-grant.js';
 import { installApp, listTrash, previewInstall, restoreFromTrash, uninstallApp } from '../../src/lib/apps/share/install.js';
 import * as mac from '../helpers/mac-apps.js';
 
@@ -305,6 +306,17 @@ describe('criterion 3: a tool of another project, from here', () => {
     expect(picked.code, picked.out).toBe(0);
     // From a project that holds one of them, that one.
     expect((await cli(alpha, ['apps', 'status', 'twin'])).code).toBe(0);
+  }, 180_000);
+
+  it("a publish job for beta's twin, run from alpha, names beta's folder and never alpha's", async () => {
+    const g = mintPublishGrant(twinB.projectRoot, 'twin', 'private');
+    expect(g).not.toBeNull();
+    const r = await cli(alpha, ['apps', 'job', 'twin', '--project', 'beta', '--grant', g!.id]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain(`\`${twinB.root}\``);
+    expect(r.out).not.toContain(twinA.root);
+    expect(r.out).toContain('belongs to another project');
+    expect(r.out).toContain('dreamcontext apps publish twin --project beta --go --grant');
   }, 180_000);
 
   it("from a code repo whose brain is a symlink to alpha, the tool runs as alpha's caller", async () => {
