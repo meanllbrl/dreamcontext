@@ -8,7 +8,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { captionRecord, type CaptionDeps } from './caption.js';
 import { parseTranscriptPictures } from './scan.js';
-import { genericSubject, listRecords, markCurrent, ownsSubject, readRecord, recordPicture, resolveRecord, type MediaRecord } from './store.js';
+import { genericSubject, markCurrent, readRecord, recordPicture, resolveRecord, type MediaRecord } from './store.js';
 import { readTail } from './scan.js';
 
 /** A transcript bigger than this is read from its last bytes only. */
@@ -95,15 +95,8 @@ export async function ingestSessions(
       report.candidates.push({ text: approval.text, pictures: approval.pictures, why: 'no subject yet (not described)' });
       continue;
     }
-    // Unattended, never replace a final someone already set for this subject: that is the agent's
-    // call at the moment (`media current`), reported here for it.
     if (genericSubject(subject)) {
       report.candidates.push({ text: approval.text, pictures: approval.pictures, why: `"${subject}" is too generic to apply unattended` });
-      continue;
-    }
-    const standing = listRecords(contextRoot).find((r) => r.id !== rec.id && r.status === 'current' && ownsSubject(r, subject));
-    if (standing) {
-      report.candidates.push({ text: approval.text, pictures: approval.pictures, why: `"${subject}" already has a current picture (${standing.id})` });
       continue;
     }
     // Drafts: the session's earlier pictures of exactly this subject (never one merely sharing a generic one).
@@ -112,7 +105,9 @@ export async function ingestSessions(
       .filter((r): r is MediaRecord => !!r && r.id !== rec.id && r.status === 'draft' && r.subjects.includes(subject))
       .map((r) => r.id);
     try {
-      const res = markCurrent(contextRoot, rec.id, subject, { drafts, session: sessionId, now: approval.at ? new Date(approval.at) : undefined });
+      // sweep 'drafts': unattended, only this session's own drafts are stamped. Any other record (a
+      // final or drafts of another product under a shared subject name) is left as it is.
+      const res = markCurrent(contextRoot, rec.id, subject, { drafts, session: sessionId, now: approval.at ? new Date(approval.at) : undefined, sweep: 'drafts' });
       report.applied.push({ id: rec.id, subject, superseded: res.superseded.length, text: approval.text });
     } catch (e) {
       report.candidates.push({ text: approval.text, pictures: approval.pictures, why: (e as Error).message });

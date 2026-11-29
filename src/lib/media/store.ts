@@ -363,7 +363,17 @@ export function markCurrent(
   contextRoot: string,
   ref: string,
   subjectRaw: string,
-  opts: { drafts?: string[]; session?: string; now?: Date } = {},
+  opts: {
+    drafts?: string[];
+    session?: string;
+    now?: Date;
+    /**
+     * 'subject' (the agent's `media current`, the default): every record that belongs to the subject,
+     * plus the named drafts. 'drafts' (the unattended sleep scan): ONLY the named drafts; no other
+     * record of the vault is touched, so a subject name two products share never reaches the other.
+     */
+    sweep?: 'subject' | 'drafts';
+  } = {},
 ): MarkCurrentResult {
   const subject = normalizeSubject(subjectRaw);
   if (!subject) throw new Error('a subject is needed: what the picture shows (e.g. "kitup-funnel-paywall")');
@@ -393,7 +403,8 @@ export function markCurrent(
     // Only the records that BELONG to this subject (ownsSubject), whatever their status, and the
     // drafts the agent named. Another product's pictures, its final and its superseded drafts (and
     // their pointers) stay as they are.
-    if (!ownsSubject(r, subject) && !draftIds.has(r.id)) continue;
+    const swept = (opts.sweep ?? 'subject') === 'subject' && ownsSubject(r, subject);
+    if (!swept && !draftIds.has(r.id)) continue;
     // A superseded picture keeps pointing at the newest current one of this subject.
     const s: MediaRecord = {
       ...r,

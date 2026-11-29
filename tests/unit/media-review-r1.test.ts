@@ -56,7 +56,7 @@ describe('class 2: negation and questions are not approvals; a set final is not 
     for (const t of ['tamam güncel bu', 'final bu', 'bu olsun', 'approved', 'go with this one']) expect(approvalPhrase(t), t).toBe(true);
   });
 
-  it('the scan reports, never applies, an approval that would replace a current picture', async () => {
+  it('the scan leaves an existing current picture alone (only its own session\'s drafts are stamped)', async () => {
     w = mediaWorld();
     const old = w.pic('old-final.png');
     recordPicture(w.root, { path: old, subjects: ['kitup-paywall'], caption: 'Kitup paywall.', captionBy: 'agent' });
@@ -69,9 +69,10 @@ describe('class 2: negation and questions are not approvals; a set final is not 
       JSON.stringify({ type: 'user', timestamp: '2026-11-29T10:01:00Z', message: { role: 'user', content: 'final bu' } }),
     ].join('\n'));
     const r = await ingestSessions(w.root, [{ sessionId: 's', transcriptPath: tr }], { captionAllowed: false });
-    expect(r.applied).toEqual([]);
-    expect(r.candidates[0]!.why).toMatch(/already has a current picture/);
-    expect(listRecords(w.root).find((x) => x.status === 'current')!.picture).toBe(old);
+    expect(r.applied).toHaveLength(1);
+    const by = new Map(listRecords(w.root).map((x) => [x.picture, x]));
+    expect(by.get(old)!.status).toBe('current');
+    expect(by.get(next)!.status).toBe('current');
   });
 });
 
@@ -175,5 +176,39 @@ describe('round 2 redesign: status belongs to a record\'s own subject', () => {
     const r = await ingestSessions(w.root, [{ sessionId: 's', transcriptPath: tr }], { captionAllowed: false });
     expect(r.applied).toEqual([]);
     expect(r.candidates[0]!.why).toMatch(/too generic/);
+  });
+});
+
+describe('round 3: an unattended approval stamps only its own session\'s drafts', () => {
+  it('funnel A\'s "final bu" never stamps funnel B\'s drafts that share the subject name', async () => {
+    w = mediaWorld();
+    const bDraft = w.pic('b-quiz-draft.png');
+    recordPicture(w.root, { path: bDraft, session: 's1', subjects: ['onboarding-quiz'], caption: 'Funnel B quiz draft.', captionBy: 'agent' });
+    const aDraft = w.pic('a-quiz-draft.png');
+    const aFinal = w.pic('a-quiz-final.png');
+    recordPicture(w.root, { path: aDraft, session: 's2', subjects: ['onboarding-quiz'], caption: 'Funnel A quiz draft.', captionBy: 'agent' });
+    recordPicture(w.root, { path: aFinal, session: 's2', subjects: ['onboarding-quiz'], caption: 'Funnel A quiz final.', captionBy: 'agent' });
+    const tr = join(w.project, 's2.jsonl');
+    writeFileSync(tr, [
+      JSON.stringify({ type: 'assistant', timestamp: '2026-11-29T10:00:00Z', message: { content: [{ type: 'text', text: `![d](${aDraft})` }] } }),
+      JSON.stringify({ type: 'user', timestamp: '2026-11-29T10:01:00Z', message: { role: 'user', content: 'renk değişsin' } }),
+      JSON.stringify({ type: 'assistant', timestamp: '2026-11-29T10:02:00Z', message: { content: [{ type: 'text', text: `![f](${aFinal})` }] } }),
+      JSON.stringify({ type: 'user', timestamp: '2026-11-29T10:03:00Z', message: { role: 'user', content: 'final bu' } }),
+    ].join('\n'));
+    const r = await ingestSessions(w.root, [{ sessionId: 's2', transcriptPath: tr }], { captionAllowed: false });
+    expect(r.applied).toHaveLength(1);
+    const by = new Map(listRecords(w.root).map((x) => [x.picture, x]));
+    expect(by.get(aFinal)!.status).toBe('current');
+    expect(by.get(aDraft)!.status).toBe('superseded');
+    expect(by.get(bDraft)!.status).toBe('draft');
+    expect(by.get(bDraft)!.supersededBy).toBeUndefined();
+  });
+
+  it('the agent\'s media current still sweeps the whole subject', () => {
+    w = mediaWorld();
+    const d = w.pic('d.png');
+    recordPicture(w.root, { path: d, session: 'other', subjects: ['kitup-paywall'] });
+    markCurrent(w.root, w.pic('f.png'), 'kitup-paywall');
+    expect(listRecords(w.root).find((r) => r.picture === d)!.status).toBe('superseded');
   });
 });
