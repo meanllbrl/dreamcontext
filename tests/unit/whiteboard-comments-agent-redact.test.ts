@@ -75,10 +75,18 @@ describe('agentSecrets', () => {
 
   it('plain words under ordinary keys stay readable (localhost, development, a login)', () => {
     writeFileSync(join(project, '.env'), 'DB_HOST=localhost\nNODE_ENV=development\n');
-    writeFileSync(join(root, 'state', '.secrets.json'), JSON.stringify({ github: { token: GH_TOKEN, login: 'mehmetlogin' } }));
-    expect(agentText(root, 'Run on localhost in development; github.com/mehmetlogin/repo', home))
-      .toBe('Run on localhost in development; github.com/mehmetlogin/repo');
+    writeFileSync(join(root, 'state', '.secrets.json'), JSON.stringify({ github: { token: GH_TOKEN, login: 'lumenlogin' } }));
+    expect(agentText(root, 'Run on localhost in development; github.com/lumenlogin/repo', home))
+      .toBe('Run on localhost in development; github.com/lumenlogin/repo');
     expect(agentText(root, GH_TOKEN, home)).not.toContain(GH_TOKEN);
+  });
+
+  it('a plain-word password under any other key is still masked (fail closed)', () => {
+    writeFileSync(join(project, '.env'), 'DB_PWD=letmeinplease\nSESSION_SALT=correcthorsebattery\nDB_HOST=localhost\n');
+    writeFileSync(join(project, '.mcp.json'), JSON.stringify({ mcpServers: { x: { command: 'x', env: { ADMIN_PW: 'opensesameplease' } } } }));
+    const out = agentText(root, 'pwd letmeinplease, salt correcthorsebattery, admin opensesameplease, on localhost', home);
+    expect(out).not.toMatch(/letmeinplease|correcthorsebattery|opensesameplease/);
+    expect(out).toContain('on localhost');
   });
 
   it('a secret split by invisible characters is joined first, then masked', () => {
@@ -91,7 +99,7 @@ describe('agentSecrets', () => {
 
 describe('agent writes are masked, the owner\'s are not', () => {
   it('an agent reply on the owner\'s thread', async () => {
-    const c = await addComment(root, slug, { text: 'What is our token?', x: 0, y: 0, author: 'Mehmet', by: 'owner' });
+    const c = await addComment(root, slug, { text: 'What is our token?', x: 0, y: 0, author: 'Ayla', by: 'owner' });
     const r = await replyToComment(root, slug, c.id, { text: leak, author: 'Doc', by: 'agent', home });
     noneLeaked(r.replies[0].text);
     expect(r.replies[0].text).toContain('••••');
@@ -112,8 +120,8 @@ describe('agent writes are masked, the owner\'s are not', () => {
   });
 
   it('the owner\'s own reply is stored as written', async () => {
-    const c = await addComment(root, slug, { text: 'note', x: 0, y: 0, author: 'Mehmet', by: 'owner' });
-    const r = await replyToComment(root, slug, c.id, { text: `mine ${ENV_SECRET}`, author: 'Mehmet', by: 'owner', home });
+    const c = await addComment(root, slug, { text: 'note', x: 0, y: 0, author: 'Ayla', by: 'owner' });
+    const r = await replyToComment(root, slug, c.id, { text: `mine ${ENV_SECRET}`, author: 'Ayla', by: 'owner', home });
     expect(r.replies[0].text).toContain(ENV_SECRET);
   });
 

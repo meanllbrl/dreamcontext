@@ -114,14 +114,18 @@ export function agentSecrets(contextRoot: string, home: string): SecretValue[] {
   return out.filter(worthMasking);
 }
 
+/** Keys known to hold no secret, by their last word (`DB_HOST`, `NODE_ENV`, `github.login`). */
+const PLAIN_KEY = /(^|[._-])(HOST|HOSTNAME|ENV|MODE|STAGE|REGION|USER|USERNAME|LOGIN|NAME|PORT|LANG|LOCALE|TZ|LEVEL)$/i;
+const SECRETISH_KEY = /KEY|TOKEN|SECRET|PASS|PIN|PW|AUTH|CRED|PRIVATE|SALT|SIG/i;
+
 /**
- * A value under a secret-looking key always counts; any other value counts only when it looks
- * like a token (a digit or a symbol in it, or mixed case). Plain words (`localhost`,
- * `development`, a GitHub login) stay readable in a reply.
+ * Every value is a mask needle (fail closed), except a plain single-case word under a key known
+ * to hold no secret: `DB_HOST=localhost`, `NODE_ENV=development`, a GitHub login stay readable
+ * in a reply. A plain-word password under any other key (`DB_PWD=letmeinplease`) is still masked.
  */
 function worthMasking({ key, value }: SecretValue): boolean {
-  if (/KEY|TOKEN|SECRET|PASS|PIN|AUTH|CRED|PRIVATE/i.test(key)) return true;
-  return !/^[a-z]+$/.test(value) && !/^[A-Z]+$/.test(value);
+  const plainWord = /^[a-z]+$/.test(value) || /^[A-Z]+$/.test(value);
+  return !(plainWord && PLAIN_KEY.test(key) && !SECRETISH_KEY.test(key));
 }
 
 /**
