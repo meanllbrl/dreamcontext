@@ -1027,7 +1027,10 @@ export function recallViaDashboard(
   } catch { /* unregistered: the server's own vault must then be this one */ }
   // `tier`: the tier this hook resolved. A server that cannot serve it answers 409 `not_ready`; one too old
   // to read it answers for local, and the caller discards that (its timing names another tier).
-  const body = JSON.stringify(opts.tier ? { prompt, root, tier: opts.tier } : { prompt, root });
+  // An app's own chat (apps-tek-yer C6, G3): the server answers for it with that chat's app scope,
+  // since its own env carries no chat marker.
+  const appChat = (process.env[AGENT_CHAT_ENV] ?? '').trim();
+  const body = JSON.stringify({ prompt, root, ...(opts.tier ? { tier: opts.tier } : {}), ...(appChat.startsWith('app-') ? { appChat } : {}) });
   return new Promise((resolveRecall) => {
     let settled = false;
     const done = (v: PromptRecall | null) => {

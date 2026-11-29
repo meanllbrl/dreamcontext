@@ -16,7 +16,6 @@ import { isAbsolute, relative } from 'node:path';
 import { checkAppDataChain, scanAppData } from './data-dir.js';
 import { appPullHeld } from './data-conflicts.js';
 import { getApp } from './registry.js';
-import { appHash } from './bundle.js';
 import { realPath } from '../real-path.js';
 
 /** What the gate knows about one chat, written at spawn under the `chats/**` write deny. */
@@ -37,15 +36,15 @@ export interface BashGateContext {
 /**
  * Is a team pull landing this app's data now (app-veri-ortak K5, "tek kapı")? Then the app's
  * assistant and a bound member can neither read nor write its data folder. Read from disk every
- * call (`appPullHeld` itself fails closed). The hash: the context's, else the registry's record,
- * else an own app's `appHash(projectRoot, slug)`; with no project there is no data folder to hold.
+ * call (`appPullHeld` itself fails closed). The hash: the one the chat was prepared with (its
+ * record's stored address, apps-tek-yer C6), else the registry's record of a gate file written
+ * before the hash was passed; with neither there is no data folder to hold.
  */
 export function gatePullHeld(ctx: BashGateContext): boolean {
   const home = ctx.home ?? homedir();
   let hash = ctx.hash;
   if (!hash && ctx.projectRoot) {
     try { hash = getApp(home, ctx.projectRoot, ctx.slug)?.hash; } catch { hash = undefined; }
-    if (!hash) { try { hash = appHash(ctx.projectRoot, ctx.slug); } catch { hash = undefined; } }
   }
   if (!hash) return false;
   return appPullHeld(home, hash);
@@ -101,10 +100,16 @@ export const LISTED_VERBS: readonly ListedVerb[] = [
 export const REFUSED_FLAGS: Readonly<Record<string, readonly string[]>> = {
   'memory recall': ['--vault', '--connected', '--all-vaults'],
   // A change the owner agreed to: the card IS his yes, and the server then lets it through.
-  'apps do': ['--confirm'],
+  'apps do': ['--confirm', '--project'],
+  // Another project's copy of this slug: an app's assistant works on its own record only (C6).
+  'apps status': ['--project'],
+  'apps logs': ['--project'],
+  'apps learn': ['--project'],
+  'apps update': ['--project'],
+  'apps logo': ['--project'],
   // The repo name and the store line are the owner's (the Share sheet); a confirm is his click.
   // A new repo is the owner's too (his Share click's grant, never a card's).
-  'apps publish': ['--repo', '--tagline', '--confirm-name', '--fresh'],
+  'apps publish': ['--repo', '--tagline', '--confirm-name', '--fresh', '--project'],
 };
 
 const SPLITTERS = new Set([';', '&', '|', '>', '<', '(', ')']);
@@ -211,6 +216,9 @@ export function classifyBash(command: string, ctx: BashGateContext): BashGateDec
 
   if (parts.length === 1 && verb) {
     const flags = first.filter((t) => t.startsWith('-')).map(flagName);
+    // Its own record only (apps-tek-yer C6, G3): a duplicate slug in another project is never
+    // reached from this chat, not even with the owner's card.
+    if (verb.ownSlug && flags.includes('--project')) return { decision: 'deny', reason: 'Not run: this assistant works on its own app in its own project only; --project names another one.' };
     const other = flags.find((f) => !verb.flags.includes(f));
     return other ? ASK(`the flag ${other}`) : { decision: 'pass' };
   }

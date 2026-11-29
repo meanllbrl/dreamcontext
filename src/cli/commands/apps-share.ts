@@ -9,11 +9,11 @@
 import type { Command } from 'commander';
 import { homedir } from 'node:os';
 import { error, info, success } from '../../lib/format.js';
-import { AppsClientError, appsApi, requestHeaders, type ProjectRef } from '../../lib/apps/client.js';
+import { AppsClientError, appsApi, requestHeaders, resolveAppTarget, type ProjectRef } from '../../lib/apps/client.js';
 import { isAbsolute, resolve as resolvePath } from 'node:path';
 import { readManifest, type AppManifest, type ConfigField } from '../../lib/apps/manifest.js';
 import { readAppFile } from '../../lib/apps/store-facts.js';
-import { getApp, updateAppShare, type AppRecord } from '../../lib/apps/registry.js';
+import { updateAppShare, type AppRecord } from '../../lib/apps/registry.js';
 import { ConfigError, missingRequired, newConfigId, presentSecretKeys, readAppConfig, setAppConfig } from '../../lib/apps/app-config.js';
 import { writeEnvSecrets } from '../../lib/env-secrets.js';
 import { resolveAppHost } from '../../lib/apps/share/host.js';
@@ -33,12 +33,12 @@ interface Helpers {
   fail: (e: unknown) => never;
 }
 
-function appOf(p: ProjectRef, slug: string): { rec: AppRecord; manifest: AppManifest } {
-  const rec = getApp(homedir(), p.projectRoot, slug);
-  if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in this project (dreamcontext apps list).`);
+/** The app `<slug>` names on this Mac (apps-tek-yer C5), and `ref`: its own project, which acting on it goes through (D5a). */
+function appOf(p: ProjectRef, slug: string, project?: string): { rec: AppRecord; manifest: AppManifest; ref: ProjectRef } {
+  const { rec, ref } = resolveAppTarget(p, slug, { project });
   const m = readManifest(rec.root);
   if (!m.ok) throw new AppsClientError('manifest_invalid', `${slug}: ${m.errors.map((e) => `${e.field}: ${e.problem}`).join('; ')}`);
-  return { rec, manifest: m.manifest };
+  return { rec, manifest: m.manifest, ref };
 }
 
 /** `changed`: a new version lists only what changed since the last publish (the rest is the same). */
@@ -274,11 +274,11 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
     .option('--ask', 'Ask the owner: a card with exactly what goes (an update of a published app keeps its visibility and invitees); Onayla gives you a one-time grant')
     .option('--wait <seconds>', 'Not used by --ask any more (it never blocks): wait with `apps grant <request> --wait 110` after your reply')
     .option('--no-catalog', "With --ask: keep the app off this project's brain list")
+    .option('--project <name>', 'Only when two apps on this Mac share the slug: the project of the one you mean')
     .option('--json', 'JSON output')
-    .action(async (slug: string, opts: { public?: boolean; repo?: string; go?: boolean; fresh?: boolean; grant?: string; invite?: string[]; approve?: string[]; note?: string; tagline?: string; confirmName?: string; ask?: boolean; wait?: string; catalog?: boolean; json?: boolean }) => {
+    .action(async (slug: string, opts: { public?: boolean; repo?: string; go?: boolean; fresh?: boolean; grant?: string; invite?: string[]; approve?: string[]; note?: string; tagline?: string; confirmName?: string; ask?: boolean; wait?: string; catalog?: boolean; json?: boolean; project?: string }) => {
       try {
-        const p = h.project();
-        const { rec } = appOf(p, slug);
+        const { rec, ref: p } = appOf(h.project(), slug, opts.project);
         if (opts.fresh && !opts.go) throw new AppsClientError('fresh_needs_go', "--fresh starts a new repo, so it goes only with --go --grant <id> (the grant of the owner's Share click on the app's page).");
         if (opts.ask) {
           await askOwner(p, {
@@ -338,10 +338,10 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
     .command('job <slug>')
     .description("The steps of the job the Apps page handed you for this app: with --grant, the publish its Paylaş click opened; without, its settings after an install")
     .option('--grant <id>', "The publish grant named in the line you were handed")
-    .action(async (slug: string, opts: { grant?: string }) => {
+    .option('--project <name>', 'Only when two apps on this Mac share the slug: the project of the one you mean')
+    .action(async (slug: string, opts: { grant?: string; project?: string }) => {
       try {
-        const p = h.project();
-        const { rec, manifest } = appOf(p, slug);
+        const { rec, manifest, ref: p } = appOf(h.project(), slug, opts.project);
         if (opts.grant) {
           const g = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/publish/grant/check`, { grant: opts.grant }, { headers: requestHeaders() });
           const published = rec.publish?.lastSha ? { fullName: rec.publish.fullName, public: rec.publish.public } : null;
@@ -365,11 +365,11 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
     .description("Show or fill the app's settings on this Mac (values never go into the app's repo)")
     .option('--suggest', 'List candidates from this project for each setting')
     .option('--set <key=value...>', 'Set settings (not keys: those go through `apps secret`)')
+    .option('--project <name>', 'Only when two apps on this Mac share the slug: the project of the one you mean')
     .option('--json', 'JSON output')
-    .action((slug: string, opts: { suggest?: boolean; set?: string[]; json?: boolean }) => {
+    .action((slug: string, opts: { suggest?: boolean; set?: string[]; json?: boolean; project?: string }) => {
       try {
-        const p = h.project();
-        let { rec, manifest } = appOf(p, slug);
+        let { rec, manifest } = appOf(h.project(), slug, opts.project);
         const fields = manifest.config;
         if (opts.set?.length) {
           if (!rec.configId) rec = updateAppShare(homedir(), rec.projectRoot, rec.slug, { configId: newConfigId() }) ?? rec;
@@ -410,10 +410,10 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
   apps
     .command('secret <slug> <key>')
     .description("Type a key into the app's own .env on this Mac (hidden input; a terminal only)")
-    .action(async (slug: string, key: string) => {
+    .option('--project <name>', 'Only when two apps on this Mac share the slug: the project of the one you mean')
+    .action(async (slug: string, key: string, opts: { project?: string }) => {
       try {
-        const p = h.project();
-        const { rec, manifest } = appOf(p, slug);
+        const { rec, manifest } = appOf(h.project(), slug, opts.project);
         if (!manifest.config.some((f) => f.type === 'secret' && f.key === key)) throw new AppsClientError('unknown_key', `${slug} asks for no key named ${key}.`);
         if (!process.stdin.isTTY) throw new AppsClientError('needs_terminal', 'A key is typed by the owner: in a chat, use the secret card; in a terminal, run this yourself.');
         const value = await readHidden(`${key}: `);
@@ -523,11 +523,11 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
     .option('--wait <seconds>', 'Not used by --ask any more (it never blocks): wait with `apps grant <request> --wait 110` after your reply')
     .option('--apply', 'Apply now (needs --grant)')
     .option('--grant <id>', 'The one-time grant from the owner\'s Onayla')
+    .option('--project <name>', 'Only when two apps on this Mac share the slug: the project of the one you mean')
     .option('--json', 'JSON output')
-    .action(async (slug: string, opts: { ask?: boolean; how?: string; wait?: string; apply?: boolean; grant?: string; json?: boolean }) => {
+    .action(async (slug: string, opts: { ask?: boolean; how?: string; wait?: string; apply?: boolean; grant?: string; json?: boolean; project?: string }) => {
       try {
-        const p = h.project();
-        const { rec } = appOf(p, slug);
+        const { rec, ref: p } = appOf(h.project(), slug, opts.project);
         if (opts.ask) {
           if (opts.how !== undefined && opts.how !== 'merge' && opts.how !== 'set-aside') throw new AppsClientError('bad_how', '--how is merge or set-aside.');
           await askOwner(p, { action: 'update', slug, ...(opts.how ? { how: opts.how } : {}) }, opts.wait, opts.json);
@@ -556,11 +556,11 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
     .option('--ask', 'Ask the owner: a card with the picture itself; Onayla gives you a one-time grant')
     .option('--wait <seconds>', 'Not used by --ask any more (it never blocks): wait with `apps grant <request> --wait 110` after your reply')
     .option('--grant <id>', 'The one-time grant from the owner\'s Onayla: sets exactly the picture he saw')
+    .option('--project <name>', 'Only when two apps on this Mac share the slug: the project of the one you mean')
     .option('--json', 'JSON output')
-    .action(async (slug: string, file: string | undefined, opts: { ask?: boolean; wait?: string; grant?: string; json?: boolean }) => {
+    .action(async (slug: string, file: string | undefined, opts: { ask?: boolean; wait?: string; grant?: string; json?: boolean; project?: string }) => {
       try {
-        const p = h.project();
-        appOf(p, slug);
+        const { ref: p } = appOf(h.project(), slug, opts.project);
         if (opts.grant) {
           const out = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/logo`, undefined, { headers: { ...requestHeaders(), 'x-dc-grant': opts.grant } });
           if (opts.json) { console.log(JSON.stringify(out, null, 2)); return; }
@@ -587,10 +587,10 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
     apps
       .command(`${verb} <slug>`)
       .description(`${what}: the owner's click on the Apps page`)
-      .action((slug: string) => {
+      .option('--project <name>', 'Only when two apps on this Mac share the slug: the project of the one you mean')
+      .action((slug: string, opts: { project?: string }) => {
         try {
-          const p = h.project();
-          const { rec } = appOf(p, slug);
+          const { rec } = appOf(h.project(), slug, opts.project);
           if (rec.origin !== 'installed') throw new AppsClientError('not_installed', `${slug} is your own app.`);
           info(`${verb === 'detach' ? 'Making your own copy' : 'Removing'} is the owner's click: Apps page → ${rec.name} → ${verb === 'detach' ? 'Make it my own copy' : 'Uninstall'}.`);
         } catch (e) { h.fail(e); }

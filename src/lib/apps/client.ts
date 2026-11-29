@@ -16,12 +16,13 @@
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { basename, dirname } from 'node:path';
+import { join } from 'node:path';
 import { APP_SLUG_RE, bundleRunState } from './bundle.js';
 import { resolveContextRoot } from '../context-path.js';
 import { vaultNameForContextRoot } from '../app-link.js';
 import { readDesktopServerFile, shellBundleId } from '../../server/desktop-server-file.js';
-import { appContaining, type AppRecord } from './registry.js';
+import { appContaining, callerProjectRoot, isResolved, projectOfRecord, readRegistry, real, resolveApp, type AppRecord } from './registry.js';
+import { listVaults } from '../vaults.js';
 import { callClaim, encodeClaim, RUN_HEADER } from './call-claim.js';
 import { agentSessionId } from '../session-id.js';
 
@@ -40,17 +41,63 @@ export interface ProjectRef {
   app: AppRecord | null;
 }
 
+/**
+ * The caller's project (apps-tek-yer D10): the app whose root holds the cwd (its project, named as
+ * the vault registry names it now), else the nearest `_dream_context` resolved by realpath, so a
+ * code repo whose `_dream_context` is a symlink to a brain calls as that brain's project.
+ */
 export function resolveProject(cwd: string = process.cwd(), home: string = homedir()): ProjectRef {
   const app = appContaining(home, cwd);
   if (app) {
-    return { projectRoot: app.projectRoot, contextRoot: `${app.projectRoot}/_dream_context`, vault: app.vault, app };
+    const vault = projectOfRecord(home, app)?.vault;
+    if (!vault) throw new AppsClientError('project_not_registered', `${app.projectRoot} (the project of ${app.slug}) is not a registered project on this Mac.`);
+    return { projectRoot: app.projectRoot, contextRoot: join(app.projectRoot, '_dream_context'), vault, app };
   }
-  const contextRoot = resolveContextRoot(cwd);
-  if (!contextRoot) throw new AppsClientError('project_not_found', 'No dreamcontext project here: run this inside a project or one of its apps.');
-  const projectRoot = basename(contextRoot) === '_dream_context' ? dirname(contextRoot) : contextRoot;
-  const vault = vaultNameForContextRoot(contextRoot, home);
+  const found = resolveContextRoot(cwd);
+  if (!found) throw new AppsClientError('project_not_found', 'No dreamcontext project here: run this inside a project or one of its apps.');
+  const projectRoot = callerProjectRoot(found);
+  const vault = vaultNameForContextRoot(projectRoot, home);
   if (!vault) throw new AppsClientError('project_not_registered', `${projectRoot} is not a registered project: open it once in the dreamcontext app.`);
-  return { projectRoot, contextRoot, vault, app: null };
+  return { projectRoot, contextRoot: join(projectRoot, '_dream_context'), vault, app: null };
+}
+
+/** An app the caller named, with the project ref its acting requests carry (D5a). */
+export interface AppTarget {
+  rec: AppRecord;
+  /** The app's own project: acting on the app is a request made from there. */
+  ref: ProjectRef;
+}
+
+/**
+ * Which app `<slug>` names, from anywhere on this Mac (C5): `--project <vault>` picks that
+ * project's app; else the app whose folder holds the cwd; else the slug, the caller's project
+ * winning a duplicate. Two candidates and no way to pick: `ambiguous`, each named with its project.
+ */
+export function resolveAppTarget(caller: ProjectRef, slug: string, opts: { project?: string; home?: string } = {}): AppTarget {
+  const home = opts.home ?? homedir();
+  if (!APP_SLUG_RE.test(slug)) throw new AppsClientError('bad_slug', `"${slug}" is not an app name.`);
+  let rec: AppRecord | null = null;
+  if (opts.project !== undefined) {
+    const v = listVaults(home).find((x) => x.name === opts.project);
+    if (!v) throw new AppsClientError('project_not_found', `No project named "${opts.project}" on this Mac.`);
+    const root = real(v.path);
+    rec = readRegistry(home).find((a) => a.slug === slug && a.projectRoot === root) ?? null;
+    if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in project ${opts.project} (dreamcontext apps list).`);
+  } else if (caller.app?.slug === slug) {
+    rec = caller.app;
+  } else {
+    const r = resolveApp(home, { slug, projectRoot: caller.projectRoot });
+    if (!isResolved(r)) {
+      if (r.error === 'ambiguous') {
+        throw new AppsClientError('ambiguous', `"${slug}" is an app in more than one project: ${r.candidates.map((c) => `${c.slug} (${c.projectName})`).join(', ')}. Name one: --project <project>.`);
+      }
+      throw new AppsClientError('app_not_found', `No app "${slug}" on this Mac (dreamcontext apps list).`);
+    }
+    rec = r;
+  }
+  const vault = projectOfRecord(home, rec)?.vault;
+  if (!vault) throw new AppsClientError('project_gone', `${rec.name}'s project is not on this Mac any more (${rec.projectRoot}), so it cannot run.`);
+  return { rec, ref: { projectRoot: rec.projectRoot, contextRoot: join(rec.projectRoot, '_dream_context'), vault, app: rec } };
 }
 
 /** Is an app with this bundle id running? (`lsappinfo` exits 0 either way; empty = no.) */
