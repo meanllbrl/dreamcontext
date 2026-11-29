@@ -127,7 +127,7 @@ describe('the duplicate pair and the orphan (C3)', () => {
     expect(appWords('twin', 'beta', 'gamma')).toBe('twin --project beta');
     expect(appWords('twin', 'gamma', 'gamma')).toBe('twin');
     expect(appWords('twin', 'Benim Proje', 'gamma')).toBe("twin --project 'Benim Proje'");
-    expect(() => appWords('twin', 'a\nb', 'gamma')).toThrow();
+    expect(appWords('twin', 'a\nb', 'gamma')).toBe('twin --project ab');
     const say = (k: string, v?: Record<string, string>) => lookup('en', k).replace(/\{(\w+)\}/g, (_, n: string) => v?.[n] ?? '');
     expect(settingsPrompt('twin', say, { app: 'beta', window: 'gamma' })).toContain('dreamcontext apps job twin --project beta');
     expect(settingsPrompt('twin', say, { app: 'gamma', window: 'gamma' })).toContain('dreamcontext apps job twin');

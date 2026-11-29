@@ -44,7 +44,8 @@ beforeEach(() => {
   twinA = makeApp(home, alpha, 'alpha', 'twin', SECRET_MANIFEST);
   twinB = addDuplicate(home, twinA, beta, 'beta', SECRET_MANIFEST);
   kasa = makeApp(home, beta, 'beta', 'kasa', SECRET_MANIFEST);
-  for (const r of [twinA, twinB, kasa]) gitInit(r.root);
+  // The app folders outlive the HOME reset: a key an earlier case wrote must not carry over.
+  for (const r of [twinA, twinB, kasa]) { gitInit(r.root); rmSync(join(r.root, '.env'), { force: true }); }
   setOwnerKey(KEY);
   process.env.DREAMCONTEXT_DESKTOP = '1';
 });

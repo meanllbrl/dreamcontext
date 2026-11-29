@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { addVault } from '../../src/lib/vaults.js';
-import { getApp, registerApp, updateAppShare } from '../../src/lib/apps/registry.js';
+import { appRef, getApp, registerApp, updateAppShare } from '../../src/lib/apps/registry.js';
 import { onAnotherMac } from '../helpers/mac-apps.js';
 import { newConfigId } from '../../src/lib/apps/app-config.js';
 import { appLogoPath } from '../../src/lib/apps/app-logo.js';
@@ -494,7 +494,9 @@ describe('install and update', () => {
     expect(p.app!.warn).toBeTruthy();
     await decide(p, 'approve');
     const g = (await status(String(r.body.request))).body.grant as { id: string; command: string };
-    expect(g.command).toBe(`dreamcontext apps update ${inst.slug} --apply --grant ${g.id}`);
+    // Publisher and installer share this one HOME, so the slug is held twice: the command names the copy.
+    expect(g.command).toBe(`dreamcontext apps update ${appRef(home, inst)} --apply --grant ${g.id}`);
+    expect(g.command).toContain('--project kurucu');
     // The owner's copy changes after Onayla: nothing runs.
     writeFileSync(join(inst.root, 'public', 'app.js'), 'export const mine = 1;\n');
     const stale = await call(share.handleUpdateApply, { params: { slug: inst.slug }, body: { grant: g.id }, project: instProject });

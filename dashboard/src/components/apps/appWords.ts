@@ -12,7 +12,7 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const PLAIN_RE = /^[A-Za-z0-9._-]{1,64}$/;
 // Control characters and the two Unicode line separators: never part of a command word.
 // eslint-disable-next-line no-control-regex
-const CONTROL_RE = /[\u0000-\u001f\u007f  ]/g;
+const CONTROL_RE = /[\u0000-\u001f\u007f\u2028\u2029]/g;
 
 export function appWords(slug: string, appVault?: string | null, windowVault?: string | null): string {
   if (!SLUG_RE.test(slug)) throw new Error('bad slug');
