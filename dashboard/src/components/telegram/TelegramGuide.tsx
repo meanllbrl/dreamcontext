@@ -175,7 +175,7 @@ export function TelegramGuide({ target, name, settings = false, startAt, onOwnTo
     const label = manager?.state === 'pending' && manager.userLabel ? manager.userLabel : null;
     if (!label) return;
     // "Yeniden sor" re-raises only for the name already shown; a different asker is drawn first.
-    if (local.who && local.who !== label) { setLocal({ ...local, who: label, cancelled: true }); return; }
+    if (local.who && local.who !== label) { setLocal({ ...local, who: label, cancelled: true, asked: true }); return; }
     const id = local.start.pairingId;
     pairingRef.current = id;
     setLocal({ ...local, asked: true, cancelled: false, who: label });
