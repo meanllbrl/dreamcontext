@@ -6609,6 +6609,7 @@ export function startChatSession(
 // existing importer — including this file's own handlers and
 // `tests/unit/agent-chat-history.test.ts` — keeps its import path.
 import { parseTranscriptHistory, type ChatHistoryItem } from '../../lib/transcript-history.js';
+import { historyOfFile, type FileHistory } from '../../lib/transcript-history-file.js';
 import { titleFromOwnerMessage } from '../../lib/chat-tab-title-nudge.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
 import { phoneReadsAsRun, phoneRunItems } from '../../lib/automations/run-chat.js';
@@ -6699,29 +6700,33 @@ export async function handleAgentChatHistory(
   // AC16: a phone reads only the chosen projects' conversations (a sub-agent's by its parent's).
   if (phoneTranscriptRefused(req, contextRoot, path)) { sendError(res, 403, 'phone_unavailable', 'Hands-free does not serve that conversation.'); return; }
 
+  const since = sinceRev(url.searchParams.get('since'));
   const subagent = sanitizeSubagentId(url.searchParams.get('subagent'));
   if (subagent) {
     const subagentsDir = join(dirname(path), basename(path, '.jsonl'), 'subagents');
     const subPath = safeChildPath(subagentsDir, `agent-${subagent}.jsonl`);
     if (!subPath || !existsSync(subPath)) { sendJson(res, 200, { items: [] }); return; }
-    let subRaw = '';
-    try { subRaw = await readTranscript(subPath); } catch { sendJson(res, 200, { items: [] }); return; }
     // `sidechain: true` — this file IS the sub-agent's own transcript, so its universal
     // `isSidechain` marker is what we came for, not a foreign turn to filter out.
-    sendJson(res, 200, { items: shown(parseTranscriptHistory(subRaw, { sidechain: true })) });
+    let sub: FileHistory;
+    try { sub = await historyOfFile(subPath, { sidechain: true }); } catch { sendJson(res, 200, { items: [] }); return; }
+    sendJson(res, 200, since === sub.rev ? { items: [], unchanged: true, rev: sub.rev } : { items: shown(sub.items), rev: sub.rev });
     return;
   }
 
-  let raw = '';
-  try { raw = await readTranscript(path); } catch { sendJson(res, 200, { items: [] }); return; }
+  // Folded incrementally (plan canli-veri-katmani C4): a poll of a growing transcript reads only
+  // what was appended, and one that names the rev it already holds gets `unchanged`, no items.
+  let h: FileHistory;
+  try { h = await historyOfFile(path); } catch { sendJson(res, 200, { items: [] }); return; }
   // An app's conversation says so with its history: an image in it must not paint before the
   // socket's `app_chat` arrives, or when no socket ever opens.
-  sendJson(res, 200, { items: shown(parseTranscriptHistory(raw)), ...(lookupAppChat(id).kind === 'none' ? {} : { appChat: true }) });
+  const appChat = lookupAppChat(id).kind === 'none' ? {} : { appChat: true };
+  sendJson(res, 200, since === h.rev ? { items: [], unchanged: true, rev: h.rev, ...appChat } : { items: shown(h.items), rev: h.rev, ...appChat });
 }
 
-/** A transcript's text. */
-async function readTranscript(path: string): Promise<string> {
-  return readFileSync(path, 'utf-8');
+/** `since=<rev>`: the rev the client already holds (shape-checked; anything else is no rev). */
+function sinceRev(v: string | null): string | null {
+  return v && v.length <= 120 && /^[0-9a-f]+:[0-9]+:[0-9]+:[0-9]+$/.test(v) ? v : null;
 }
 
 // ─── Background-shell output reader (GET /api/agent/bg-output) ──────────────────────

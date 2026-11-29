@@ -15,10 +15,10 @@ function phonePaneRefused(req: IncomingMessage, contextRoot: string, claudeId: s
   const id = sanitizeUuid(claudeId ?? null);
   return !!id && phoneTranscriptRefused(req, contextRoot, liveTranscriptPath(contextRoot, id));
 }
-import { parseTranscriptHistory } from '../../lib/transcript-history.js';
+import { historyOfFile, type FileHistory } from '../../lib/transcript-history-file.js';
 import { TEAMMATE_SESSION_RE } from '../../lib/goal-live.js';
 import {
-  readTeammateTranscript, summarizeTeammateFile, teammatesAlive, type TeammateSummary,
+  TEAMMATE_READ_CAP_BYTES, teammateTranscriptPath, summarizeTeammateFile, teammatesAlive, type TeammateSummary,
 } from '../../lib/headless-teammate.js';
 
 /**
@@ -224,10 +224,10 @@ export async function handleAgentTeammateHistory(
   const query = Object.fromEntries(new URL(req.url || '/', `http://${req.headers.host}`).searchParams);
   if (phonePaneRefused(req, contextRoot, query.claudeId)) { sendJson(res, 200, { items: [] }); return; }
   try {
-    const history = computeTeammateHistory(contextRoot, query);
+    const history = await computeTeammateHistory(contextRoot, query);
     // The id the read itself uses: a spaced or uppercased one must not read as another's.
     const run = isPhoneSocket(req) && phoneReadsAsRun(contextRoot, [query.claudeId ?? '', teammateSessionOf(query)]);
-    sendJson(res, 200, run ? { items: phoneRunItems(history.items as ChatHistoryItem[]) } : history);
+    sendJson(res, 200, run ? { ...history, items: phoneRunItems(history.items as ChatHistoryItem[]) } : history);
   } catch {
     sendJson(res, 200, { items: [] });
   }
@@ -244,13 +244,18 @@ function phoneTeammate(t: TeammateWire): TeammateWire {
   return { ...rest, steps: t.steps.map((s) => ({ toolUseId: s.toolUseId, name: s.name, status: s.status })) } as TeammateWire;
 }
 
-/** One teammate's history. */
-export function computeTeammateHistory(contextRoot: string, q: Record<string, string>): { items: unknown[] } {
+/** One teammate's history: the last {@link TEAMMATE_READ_CAP_BYTES} of its transcript when first
+ *  folded, then every line appended since (plan canli-veri-katmani C4). `since=<rev>` equal to the
+ *  current rev answers `unchanged` with no items, checked only after the authorization. */
+export async function computeTeammateHistory(contextRoot: string, q: Record<string, string>): Promise<{ items: unknown[]; rev?: string; unchanged?: true }> {
   const claudeId = sanitizeUuid(q.claudeId ?? null);
   const session = teammateSessionOf(q);
   if (!claudeId || !TEAMMATE_SESSION_RE.test(session)) return { items: [] };
   const allowed = authorized(contextRoot, claudeId, q.launched ? session : null);
   if (!allowed.has(session)) return { items: [] };
-  const file = readTeammateTranscript(session);
-  return { items: file ? parseTranscriptHistory(file.raw) : [] };
+  const real = teammateTranscriptPath(session);
+  if (!real) return { items: [] };
+  let h: FileHistory;
+  try { h = await historyOfFile(real, { tailBytes: TEAMMATE_READ_CAP_BYTES }); } catch { return { items: [] }; }
+  return q.since === h.rev ? { items: [], unchanged: true, rev: h.rev } : { items: h.items, rev: h.rev };
 }

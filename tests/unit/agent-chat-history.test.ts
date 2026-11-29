@@ -6,7 +6,7 @@
  * 2.1.218 (session scratchpad spikes, 2026-07-24).
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -310,5 +310,37 @@ describe('handleAgentChatHistory — subagent param (sidechain transcript)', () 
     await handleAgentChatHistory(makeReq(`/api/agent/chat-history?claudeId=${CONVERSATION}`), res, {}, contextRoot);
     expect(status()).toBe(200);
     expect(body().items).toEqual([{ kind: 'user', text: 'hi' }]);
+  });
+
+  // Plan canli-veri-katmani C4: a poll that names the rev it holds gets `unchanged`, no items.
+  it('answers unchanged for the current rev, new items once the transcript grows', async () => {
+    const url = `/api/agent/chat-history?claudeId=${CONVERSATION}`;
+    const first = makeRes();
+    await handleAgentChatHistory(makeReq(url), first.res, {}, contextRoot);
+    const rev = first.body().rev as string;
+    expect(rev).toMatch(/^[0-9a-f]+:[0-9]+:[0-9]+:[0-9]+$/);
+    const same = makeRes();
+    await handleAgentChatHistory(makeReq(`${url}&since=${rev}`), same.res, {}, contextRoot);
+    expect(same.body()).toEqual({ items: [], unchanged: true, rev });
+    appendFileSync(join(tmpHome, '.claude', 'projects', 'my-slug', `${CONVERSATION}.jsonl`), '{"type":"assistant","message":{"content":[{"type":"text","text":"yo"}]}}\n');
+    const grown = makeRes();
+    await handleAgentChatHistory(makeReq(`${url}&since=${rev}`), grown.res, {}, contextRoot);
+    expect(grown.body().unchanged).toBeUndefined();
+    expect(grown.body().items).toEqual([{ kind: 'user', text: 'hi' }, { kind: 'text', text: 'yo' }]);
+    expect(grown.body().rev).not.toBe(rev);
+    // A malformed since is no rev: the full answer.
+    const bad = makeRes();
+    await handleAgentChatHistory(makeReq(`${url}&since=../x`), bad.res, {}, contextRoot);
+    expect(bad.body().items).toHaveLength(2);
+  });
+
+  it('the sub-agent drill-in answers unchanged for its own rev', async () => {
+    const url = `/api/agent/chat-history?claudeId=${CONVERSATION}&subagent=${TASK_ID}`;
+    const first = makeRes();
+    await handleAgentChatHistory(makeReq(url), first.res, {}, contextRoot);
+    const rev = first.body().rev as string;
+    const same = makeRes();
+    await handleAgentChatHistory(makeReq(`${url}&since=${rev}`), same.res, {}, contextRoot);
+    expect(same.body()).toEqual({ items: [], unchanged: true, rev });
   });
 });
