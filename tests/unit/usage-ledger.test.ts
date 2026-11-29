@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { accountIndexAt, currentLedger, ledgerRoots, loadLedger, scanLedger, sessionAccounts } from '../../src/lib/usage-ledger.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LEDGER_SAVE_EVERY_MS, accountIndexAt, currentLedger, ledgerPath, ledgerRoots, loadLedger, scanLedger, sessionAccounts } from '../../src/lib/usage-ledger.js';
 import { buildStats } from '../../src/lib/usage-report.js';
 import { APP_BRIEF_OPENINGS, SUPER_BIRTH_OPENINGS, claudeSleepMark, initialCodexState, parseCodexRecord, parseLimitHit } from '../../src/lib/usage-readers.js';
 import { resolvePrice } from '../../src/lib/usage-pricing.js';
@@ -101,6 +101,28 @@ describe('usage ledger', () => {
     rmSync(join(proj, 's1.jsonl'));
     await scan();
     expect(stats().totals.input).toBe(35);
+  });
+
+  // Plan canli-veri-katmani C10: the whole ledger is written at most every 5 minutes.
+  it('writes the ledger file at most once per LEDGER_SAVE_EVERY_MS, and the held change later', async () => {
+    const t0 = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(t0);
+    try {
+      write('s1.jsonl', [assistant('m1', 'r1', at(30), U(10))]);
+      await scan();
+      const firstWrite = readFileSync(ledgerPath(home), 'utf-8');
+      write('s1.jsonl', [assistant('m1', 'r1', at(30), U(10)), assistant('m2', 'r2', at(20), U(5))]);
+      clock.mockReturnValue(t0 + 60_000);
+      await scan();
+      expect(readFileSync(ledgerPath(home), 'utf-8')).toBe(firstWrite);
+      expect(Object.keys(currentLedger(home).files)).toHaveLength(1);
+      // Past the interval, a scan with nothing new still writes what was held.
+      clock.mockReturnValue(t0 + LEDGER_SAVE_EVERY_MS + 1);
+      await scan();
+      expect(readFileSync(ledgerPath(home), 'utf-8')).not.toBe(firstWrite);
+      const [key] = Object.keys(currentLedger(home).files);
+      expect(loadLedger(home).files[key]?.s).toBe(currentLedger(home).files[key].s);
+    } finally { clock.mockRestore(); }
   });
 
   it('a linked account folder is one root, and session-env says who ran a session', async () => {

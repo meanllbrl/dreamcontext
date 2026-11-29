@@ -482,13 +482,24 @@ export async function backfillSessionFacts(ledger: Ledger): Promise<boolean> {
 
 // ── One scan at a time ───────────────────────────────────────────────────────────────
 
-interface LedgerState { ledger: Ledger | null; running: Promise<void> | null; progress: ScanProgress | null; finishedAt: number }
+interface LedgerState {
+  ledger: Ledger | null; running: Promise<void> | null; progress: ScanProgress | null; finishedAt: number;
+  /** The kept ledger holds changes not yet on disk. */
+  dirty: boolean;
+  /** When the ledger file was last written by this process (0: never). */
+  savedAt: number;
+}
+
+/** The ledger file is written at most this often (plan canli-veri-katmani C10): it is the whole
+ *  ledger, megabytes, and a live transcript changes it on every scan. Unsaved changes cost only a
+ *  re-read of those logs after a restart. */
+export const LEDGER_SAVE_EVERY_MS = 5 * 60_000;
 
 const states = new Map<string, LedgerState>();
 
 function stateFor(home: string): LedgerState {
   let s = states.get(home);
-  if (!s) { s = { ledger: null, running: null, progress: null, finishedAt: 0 }; states.set(home, s); }
+  if (!s) { s = { ledger: null, running: null, progress: null, finishedAt: 0, dirty: false, savedAt: 0 }; states.set(home, s); }
   return s;
 }
 
@@ -590,7 +601,13 @@ async function runScan(home: string, roots: ScanRoot[], state: LedgerState): Pro
       changed = true;
     }
   }
-  if (changed) saveLedger(ledger, home);
+  if (changed) state.dirty = true;
+  const now = Date.now();
+  if (state.dirty && now - state.savedAt >= LEDGER_SAVE_EVERY_MS) {
+    saveLedger(ledger, home);
+    state.dirty = false;
+    state.savedAt = now;
+  }
 }
 
 export function ledgerFileExists(home: string = homedir()): boolean {
