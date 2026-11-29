@@ -265,4 +265,13 @@ try {
 } catch (err) {
   findings.push(`script error: ${err instanceof Error ? err.stack?.split('\n').slice(0, 3).join(' ') : err}`);
 }
+// The Super's first-read answers 403 off the desktop shell in every scratch app (as in wb-sol-panel.mjs):
+// drop that 403 and its paired console line, nothing else.
+for (let i = findings.length - 1; i >= 0; i -= 1) {
+  const f = findings[i];
+  const firstRead = /403: \/api\/super\/first-read/.test(f);
+  const paired = /console: Failed to load resource: the server responded with a status of 403/.test(f)
+    && findings.some((g) => g.startsWith(f.split(' console:')[0]) && /\/api\/super\/first-read/.test(g));
+  if (firstRead || paired) findings.splice(i, 1);
+}
 process.exit(await app.finish());
