@@ -2623,9 +2623,25 @@ function beginSessionStartDelivery(sessionId: string, parts: boolean): void {
 /** One turn's output, held so it can be fitted under the limit at exit. Empty outside a Claude prompt. */
 let promptBlocks: PromptBlock[] | null = null;
 
+/** The prompt hook's installed timeout (install-skill.ts). A hook Claude Code cancels there delivers nothing. */
+export const PROMPT_HOOK_TIMEOUT_MS = 120_000;
+/** Room left before that timeout to fit and print what is held: a slow machine is slow at exit too. */
+export const PROMPT_HOOK_EXIT_MARGIN_MS = 10_000;
+
+/**
+ * How long the turn may still run before it stops and prints what it holds (never negative). On a
+ * frozen machine a turn ran past 120 s and was cancelled with its rules already computed: 80 such
+ * turns in 14 days delivered nothing, not even his rules.
+ */
+export function promptDeadlineDelay(startedAt: number, now: number = Date.now()): number {
+  return Math.max(0, startedAt + PROMPT_HOOK_TIMEOUT_MS - PROMPT_HOOK_EXIT_MARGIN_MS - now);
+}
+
 function beginPromptDelivery(sessionId: string): void {
   const blocks: PromptBlock[] = [];
   promptBlocks = blocks;
+  // Stop short of the cancel: the exit below prints the rules and whatever else is already held.
+  setTimeout(() => process.exit(0), promptDeadlineDelay(hookStartedAt())).unref();
   console.log = (...args: unknown[]) => { blocks.push({ kind: 'must', text: formatArgs(...args) }); };
   process.once('exit', () => {
     if (blocks.length === 0) return;
