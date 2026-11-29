@@ -63,12 +63,12 @@ const MAIN = `
     return 'Grup ödemesi sahnede.';
   }
   if (/^SET-B/.test(t)) {
-    const r = cli('super', 'open', 'image', 'pics/kurulum.png', '--title', 'Kurulum videosu: eski / yeni', '--present');
+    const r = cli('super', 'open', 'image', 'video/kurulum.png', '--title', 'Kurulum videosu: eski / yeni', '--present', '--no-group');
     report({ kind: 'set-b', out: r.out.slice(0, 600) });
     return 'Kurulum sırada.';
   }
   if (/^AGAIN-B/.test(t)) {
-    const r = cli('super', 'open', 'image', 'pics/kurulum.png', '--title', 'Kurulum videosu: eski / yeni', '--present');
+    const r = cli('super', 'open', 'image', 'video/kurulum.png', '--title', 'Kurulum videosu: eski / yeni', '--present', '--no-group');
     report({ kind: 'again-b', out: r.out.slice(0, 600) });
     return 'Kurulum yine.';
   }
@@ -84,9 +84,9 @@ const ok = (label, cond, detail) => {
 
 function setup() {
   rmSync(SCRATCH, { recursive: true, force: true });
-  for (const d of [join(HOME, '.dreamcontext'), join(HOME, '.local', 'bin'), join(PROJ, '_dream_context', 'state'), join(PROJ, 'pics'), OUT]) mkdirSync(d, { recursive: true });
+  for (const d of [join(HOME, '.dreamcontext'), join(HOME, '.local', 'bin'), join(PROJ, '_dream_context', 'state'), join(PROJ, 'pics'), join(PROJ, 'video'), OUT]) mkdirSync(d, { recursive: true });
   const pics = { 'odeme-once': [199, 210, 230], 'odeme-sonra': [255, 184, 140], tahta: [127, 224, 192], kurulum: [255, 120, 60] };
-  for (const [name, rgb] of Object.entries(pics)) writeFileSync(join(PROJ, 'pics', `${name}.png`), png(640, 420, rgb));
+  for (const [name, rgb] of Object.entries(pics)) writeFileSync(join(PROJ, name === 'kurulum' ? 'video' : 'pics', `${name}.png`), png(640, 420, rgb));
   writeFileSync(join(HOME, '.dreamcontext', 'agent-ui.json'), `${JSON.stringify({
     enabled: true, restoreTabs: true, defaultAgent: 'claude', autoTitle: false, hotkey: 'Ctrl+A', renderer: 'dom',
     chatView: true, screenMigrated: true, chatPermissionMode: 'auto', chatDefaultModel: '', chatDefaultEffort: '', lightMode: 'off', superAgent: true,

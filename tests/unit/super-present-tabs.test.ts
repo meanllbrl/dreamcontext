@@ -218,3 +218,49 @@ describe('planPage with the tab model', () => {
     expect(p.page.thumbs?.height).toBe(PAGE.THUMBS_PHONE);
   });
 });
+
+describe('a closed presentation never comes back as a waiting tab (owner 29 Nov recording)', () => {
+  // The recording: the tab carried the waiting dot, its click opened it with the dot still there
+  // and its × changed nothing. The window draws its close at once (the view floats), but the queue
+  // is the server's to answer: until that answer, the item it had on screen, or the one he dropped,
+  // read as a presentation waiting. usePageTabs holds every set the gesture closed (`closed`) off
+  // the row until the save is answered: this is that moment, rule by rule.
+  const known2 = new Set(['a1', 'a2', 'k', 'z']);
+  const queue: PresentQueue = { items: [{ id: 'pq1', cards: ['a1', 'a2'], at: 1 }, { id: 'pq2', cards: ['k'], at: 2 }, { id: 'pq3', cards: ['z'], at: 3 }], seen: 0, seq: 3, showing: 'pq1' };
+  const live = pageTabs({ view: { mode: 'present', cards: ['a1', 'a2'] }, queue, kept: [], jobs: [], known: known2 });
+  const ctx = (active: string | null) => ({ kept: [['a1', 'a2']], jobs: [], queue, active });
+  /** The row while the save is on its way: the view floated by the window, the queue untouched. */
+  const inFlight = (intent: ReturnType<typeof closeTabs>, closing = true) => pageTabs({
+    view: intent.present ? { mode: 'present', cards: intent.present } : { mode: 'float' }, queue, kept: intent.kept, jobs: [], known: known2,
+    ...(closing ? { closing: new Set(intent.closed.map(presentKey).filter((k) => !intent.present || k !== presentKey(intent.present))) } : {}),
+  });
+  const row = (tabs: ReturnType<typeof pageTabs>) => tabs.map((t) => [t.cards.join('+'), t.queued ?? null]);
+
+  it('× on the one on screen: it leaves at once, its neighbour waits with its dot until the answer', () => {
+    const intent = closeTabs(live, presentKey(['a1', 'a2']), 'one', ctx(presentKey(['a1', 'a2'])));
+    expect(intent.exit).toBe(true);
+    expect(row(inFlight(intent))).toEqual([['k', 'pq2'], ['z', 'pq3']]);
+    // Without the hold: the closed one came back with a dot (the recording).
+    expect(row(inFlight(intent, false))).toContainEqual(['a1+a2', 'pq1']);
+  });
+  it('× on a waiting tab (drop): it leaves at once and does not wait for the server', () => {
+    const intent = closeTabs(live, presentKey(['k']), 'one', ctx(presentKey(['a1', 'a2'])));
+    expect(intent.queue).toEqual({ op: 'drop', item: 'pq2' });
+    const tabs = pageTabs({ view: { mode: 'present', cards: ['a1', 'a2'] }, queue, kept: intent.kept, jobs: [], known: known2, closing: new Set(intent.closed.map(presentKey)) });
+    expect(row(tabs)).toEqual([['a1+a2', null], ['z', 'pq3']]);
+  });
+  it('Close all (exit + clear): no waiting tab is left drawn while the answer is on its way', () => {
+    const intent = closeTabs(live, null, 'all', ctx(presentKey(['a1', 'a2'])));
+    expect(row(inFlight(intent))).toEqual([]);
+  });
+  it('Close others on a waiting tab: it is shown, the rest leave at once', () => {
+    const intent = closeTabs(live, presentKey(['k']), 'others', ctx(presentKey(['a1', 'a2'])));
+    expect(row(inFlight(intent))).toEqual([['k', null]]);
+  });
+  it('a close the server did not take: once answered, the tab is the live one again, no dot, and its × exits', () => {
+    const d = live.find((t) => t.cards.includes('a1'))!;
+    expect(d).toMatchObject({ live: true });
+    expect(d.queued).toBeUndefined();
+    expect(closeTabs(live, d.key, 'one', ctx(d.key)).exit).toBe(true);
+  });
+});

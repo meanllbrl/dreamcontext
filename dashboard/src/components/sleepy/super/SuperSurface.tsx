@@ -113,8 +113,9 @@ export interface SuperSurfaceProps {
   /** A child's job NAME for the agenda: its tab title (the brief is its second line). */
   nameFor?: (claudeId: string) => string;
   terminals: readonly TerminalRowItem[];
-  /** The owner's gesture, as the server's patch (F3, §0 C3). */
-  onLayout: (patch: LayoutPatch) => void;
+  /** The owner's gesture, as the server's patch (F3, §0 C3). May answer the save: resolved once
+   *  the server's answer (or its failure) is applied. */
+  onLayout: (patch: LayoutPatch) => void | Promise<unknown>;
   onTerminal: (sid: string) => void;
   onReplyToSuper: () => void;
   /** The owner's "New session" (POST /api/super/fresh): true = queued; a refusal throws. */
@@ -363,10 +364,10 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // A remote screen's gestures pass the server's allowlist first (super/remoteStage.ts): what it
   // may not do (close, Others, group, a look) is not done here either, never applied for show.
   const ownerLayout = props.onLayout;
-  const onLayout = useCallback((patch: LayoutPatch) => {
-    if (!remote) { ownerLayout(patch); return; }
+  const onLayout = useCallback((patch: LayoutPatch): void | Promise<unknown> => {
+    if (!remote) return ownerLayout(patch);
     const allowed = remoteLayoutPatch(patch);
-    if (allowed) ownerLayout(allowed as LayoutPatch);
+    return allowed ? ownerLayout(allowed as LayoutPatch) : undefined;
   }, [remote, ownerLayout]);
   const narrowPx = remote?.touch ? TOUCH_REMOTE_NARROW_STAGE_PX : undefined;
   const centreMin = remote?.touch ? TOUCH_REMOTE_CENTRE_MIN : undefined;

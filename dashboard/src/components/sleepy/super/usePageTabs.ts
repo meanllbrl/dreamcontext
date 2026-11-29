@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { PresentQueue, SuperView } from '../../../lib/superTypes';
 import type { LayoutPatch } from './superLayout';
 import type { PageOptions } from './superPage';
@@ -24,7 +24,8 @@ export interface PageTabsInput {
   labelsOf: (cards: readonly string[]) => string[];
   /** Cards the record keeps in Others: they float when he reopens their presentation. */
   inOthers: (id: string) => boolean;
-  onLayout: (patch: LayoutPatch) => void;
+  /** May answer the save (resolved once the server's answer, or its failure, is applied). */
+  onLayout: (patch: LayoutPatch) => void | Promise<unknown>;
   exitPatch: () => LayoutPatch;
   /** Tabs in their own window: off the row, never the active one. */
   hidden?: ReadonlySet<string>;
@@ -91,8 +92,15 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
   // Presentations the Super opened while he stayed on a tab of his own (Chrome's background tab):
   // their tab carries the dot until he opens it.
   const [unseen, setUnseen] = useState<ReadonlySet<string>>(() => new Set());
-  // A presentation he closed while the server still shows it (its exit is on its way): the view
-  // must not bring its tab back meanwhile.
+  // Presentations he closed whose save is still on its way (owner 29 Nov, recording: the closed
+  // one came back as a waiting tab with a dot, whose click and × did nothing). The window draws the
+  // view floating at once, but the queue is the server's to answer: its item on screen, or the one
+  // he dropped, would read as waiting. Each is left out of the row from his gesture until THAT
+  // save is answered (or failed and read again); from then on the record is the truth, so a close
+  // the server did not take shows its tab again, live, and its × works.
+  const heldRef = useRef(new Map<string, number>());
+  const [, heldChanged] = useReducer((x: number) => x + 1, 0);
+  // A save that answers nothing (none sent): the old hold, until the view stops showing it.
   const closingRef = useRef(new Set<string>());
 
   const knownKey = [...known].sort().join(',');
@@ -100,7 +108,10 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
   if (!shownKey || !closingRef.current.has(shownKey)) {
     for (const k of [...closingRef.current]) if (k !== shownKey) closingRef.current.delete(k);
   }
-  const effView: SuperView = shownKey && closingRef.current.has(shownKey) ? FLOAT : view;
+  const heldKey = [...heldRef.current.keys(), ...closingRef.current].sort().join('\n');
+  const closingKeys = useMemo(() => (heldKey ? new Set(heldKey.split('\n')) : undefined), [heldKey]);
+  const pinned = shownKey && closingKeys?.has(shownKey) ? shownKey : '';
+  const effView: SuperView = pinned ? FLOAT : view;
 
   // Every presentation he sees joins the kept tabs.
   useEffect(() => {
@@ -109,11 +120,11 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     const next = keptAfter(mem.kept, effView, known).filter((k) => !keep || keep(k));
     const same = next.length === mem.kept.length && next.every((k, i) => sameSet(k, mem.kept[i]));
     if (!same) setMem({ ...mem, kept: next });
-  }, [on, shownKey, knownKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [on, shownKey, knownKey, pinned]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const allTabs = useMemo(
-    () => (on ? pageTabs({ view: effView, queue, kept: mem.kept, jobs: mem.jobs, known }) : []),
-    [on, effView, queue, mem, known], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (on ? pageTabs({ view: effView, queue, kept: mem.kept, jobs: mem.jobs, known, closing: closingKeys }) : []),
+    [on, effView, queue, mem, known, closingKeys], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const hidden = input.hidden;
   const tabs = useMemo(() => {
@@ -187,17 +198,31 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     // A tab in its own window closes by its key (its window went away); the row's menu closes the row's.
     const intent = closeTabs(scope === 'one' ? allTabs : tabs, target, scope, { kept: mem.kept, jobs: mem.jobs, queue, active: active?.key ?? null, hidden });
     const patch: LayoutPatch = {};
-    if (intent.exit) {
-      Object.assign(patch, input.exitPatch());
-      if (shownKey) closingRef.current.add(shownKey);
-    } else if (intent.float) patch.view = { mode: 'float' };
+    if (intent.exit) Object.assign(patch, input.exitPatch());
+    else if (intent.float) patch.view = { mode: 'float' };
     if (intent.present) {
       const float = intent.present.filter(input.inOthers).map((id) => ({ id, place: 'float' as const }));
       if (float.length) patch.cards = float;
       patch.view = { mode: 'present', cards: intent.present };
     }
     if (intent.queue) patch.queue = intent.queue;
-    if (Object.keys(patch).length) onLayout(patch);
+    const saved = (Object.keys(patch).length ? onLayout(patch) : undefined) as Promise<unknown> | undefined;
+    // Every presentation this gesture closed (the one on screen, a dropped or cleared waiting one)
+    // stays off the row until the save is answered; one he shows now (its neighbour) never.
+    const shownNow = intent.present ? presentKey(intent.present) : '';
+    const gone = intent.closed.map(presentKey).filter((k) => k !== shownNow);
+    if (saved && typeof saved.then === 'function' && gone.length) {
+      for (const k of gone) heldRef.current.set(k, (heldRef.current.get(k) ?? 0) + 1);
+      heldChanged();
+      const release = () => {
+        for (const k of gone) {
+          const n = (heldRef.current.get(k) ?? 0) - 1;
+          if (n > 0) heldRef.current.set(k, n); else heldRef.current.delete(k);
+        }
+        heldChanged();
+      };
+      saved.then(release, release);
+    } else if (intent.exit && shownKey) closingRef.current.add(shownKey);
     setMem({ kept: intent.kept, jobs: intent.jobs });
     if (intent.closed.length) setClosed((c) => [...c, ...intent.closed].slice(-20));
     // The tab shown next: Chrome's neighbour for one, the kept one for "others", Today for all.
@@ -209,6 +234,8 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
   const reopenNext = reopenable(closed, known);
   const reopen = () => {
     if (!reopenNext) return false;
+    // Opened again: no longer held off the row while its close is answered.
+    if (heldRef.current.delete(presentKey(reopenNext.cards))) heldChanged();
     setClosed(reopenNext.rest);
     setMem({ ...mem, kept: [...mem.kept.filter((k) => !sameSet(k, reopenNext.cards)), reopenNext.cards] });
     showPresentation(reopenNext.cards);
