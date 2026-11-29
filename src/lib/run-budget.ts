@@ -496,7 +496,7 @@ export function chatBrowserRefusal(command: string, suggestion: string): string 
     heavyRefusalLead(command, 'browser', suggestion).split(' The heavy part')[0],
     'This command starts a browser of its own (a Playwright, Puppeteer or Chrome script, a debugging port).',
     'To open, look at or check a website (a page, a search, whether you are logged in), do NOT run it, not through `builder heavy` either: use your own `playwright` browser tools (browser_navigate, browser_snapshot, browser_click; see the <dc-browser> note on your messages). The owner watches them live in this chat\'s right panel; a sub-agent of yours uses the same browser.',
-    'A site asks you to log in: never type his password; follow the note\'s login step (`dreamcontext browser login …` prints the run card he taps).',
+    'A site asks you to log in: never type his password; open the login page in your own browser and he logs in in this chat\'s Browser tab (the note\'s login step), never a Chrome window of yours.',
     `Only a test or verify script of code you are building, or a project tool your instructions name for exactly this job (its basket or payment step), runs through the lock: ${suggestion}`,
   ].join(' ');
 }

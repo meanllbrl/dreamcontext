@@ -423,7 +423,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * 2026-11-18 (soru-azaltma, owner "daha az soru kartı"): +1,162 for the short ask rules that open
    * the Asking section (`ASK_RULES_SHORT`, lib/ask-rules.ts: a card only when the work is truly
    * blocked, the two kind lists word for word). No briefing line said when NOT to ask, and plain
-   * chats asked half as many cards again as the Super. Ceiling 12,400 → 13,500; actual 13,443. 2026-11-25 cut: the Write-tool scripts rule (izin-takilma) and the Telegram file-link line (tg-dosya-linki) → 13,700; actual 13,640. Merged cut (guvenlik-yeniden-yaz names the mapfile, $(cat) and array-expansion forms) → 14,070. 2026-11-27 cut: the `<dc-browser>` note line (uye-tarayici) → 14,250; actual 14,189. 2026-11-28 cut: the present-in-the-right-panel line (chat-sunum-tarayici-yapim) → 14,800; actual 14,753.
+   * chats asked half as many cards again as the Super. Ceiling 12,400 → 13,500; actual 13,443. 2026-11-25 cut: the Write-tool scripts rule (izin-takilma) and the Telegram file-link line (tg-dosya-linki) → 13,700; actual 13,640. Merged cut (guvenlik-yeniden-yaz names the mapfile, $(cat) and array-expansion forms) → 14,070. 2026-11-27 cut: the `<dc-browser>` note line (uye-tarayici) → 14,250; actual 14,189. 2026-11-28 cut: the present-in-the-right-panel line (chat-sunum-tarayici-yapim) → 14,800; actual 14,753. 2026-11-29 (giris-panelde, owner "neden dışarda açıyorsun browser'u"): +34 on the Browser line, "a site's login happens there too" (the Browser tab he types in); ceiling stays 14,800, actual 14,787.
    */
   it('stays small enough to ride in every chat turn', () => {
     expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(14800);
@@ -437,7 +437,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * is.
    */
   it('is the length its docstring claims — within a wording tweak', () => {
-    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 14753)).toBeLessThanOrEqual(20);
+    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 14787)).toBeLessThanOrEqual(20);
   });
 
   /**

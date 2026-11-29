@@ -48,6 +48,8 @@ if (!process.env.DC_VERIFY_UNDER_VITE_NODE) {
 const { prepareBrowserOverride, freeLoopbackPort, BROWSER_IDLE_MS } = await import(join(REPO, 'src', 'lib', 'browser-override.ts'));
 const { browsersRoot, heldBy, isOn, prefsLocked, profileDir } = await import(join(REPO, 'src', 'lib', 'browser-profiles.ts'));
 const { systemChrome } = await import(join(REPO, 'src', 'cli', 'commands', 'browser.ts'));
+const { createBrowserMirror } = await import(join(REPO, 'src', 'server', 'browser-mirror.ts'));
+const { registerChatBrowser, chatBrowserOp } = await import(join(REPO, 'src', 'server', 'chat-panel.ts'));
 const WebSocket = createRequire(join(REPO, 'package.json'))('ws');
 
 const SCRATCH = join(tmpdir(), 'dreamcontext-verify-browser-profiles');
@@ -92,6 +94,18 @@ const site = http.createServer((req, res) => {
     return;
   }
   if (url.pathname === '/closing') { seen.loginClosedAt = Date.now(); res.writeHead(200); res.end('ok'); return; }
+  if (url.pathname === '/form') {
+    // A login form the OWNER fills in the chat's Browser tab: one field, focused, Enter submits.
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<title>form</title><form action="/form-login"><input id=u name=u autofocus style="width:90vw;height:80vh;font-size:40px"></form>');
+    return;
+  }
+  if (url.pathname === '/form-login') {
+    const u = (url.searchParams.get('u') ?? '').replace(/[^a-z0-9]/gi, '');
+    res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': [`sid=PANEL-${u}; Max-Age=86400; Path=/; HttpOnly`] });
+    res.end(`<title>in</title>logged in ${u}`);
+    return;
+  }
   res.writeHead(404); res.end();
 });
 await new Promise((r) => site.listen(0, '127.0.0.1', r));
@@ -281,6 +295,43 @@ async function main() {
   await agentRun(P, (m) => m.call('browser_navigate', { url: `${SITE}/set?v=PROJ` }));
   const againP = await agentRun(P, (m) => m.whoami());
   ok('a project login is seen by another project-identity process', againP.cookie === 'sid=PROJ', againP.text);
+
+  console.log('── PANEL: the owner logs in in the chat\'s own Browser tab (no Chrome window)');
+  {
+    // The agent opens the login page with its own tool; the owner types into the panel, which
+    // reaches the SAME headless browser through the chat's mirror (chat-panel.ts, the real code).
+    const o = prepareBrowserOverride(PROJ, HOME, freeLoopbackPort, { identity: B });
+    const m = await new Mcp(o).init();
+    const mirror = createBrowserMirror({ port: o.port, server: o.server, marker: o.marker, send: () => {} });
+    const unregister = registerChatBrowser('verify-panel', mirror, () => false);
+    try {
+      const nav = await m.call('browser_navigate', { url: `${SITE}/form` });
+      ok('the agent opens the login page in its own browser', !nav.isError, nav.text);
+      const typed = await chatBrowserOp('verify-panel', { op: 'input', events: [
+        { t: 'mouse', kind: 'down', x: 60, y: 60, button: 'left', clicks: 1, mods: 0 },
+        { t: 'mouse', kind: 'up', x: 60, y: 60, button: 'left', clicks: 1, mods: 0 },
+        { t: 'text', text: 'ownerx' },
+        { t: 'key', kind: 'down', key: 'Enter', code: 'Enter', mods: 0 },
+        { t: 'key', kind: 'up', key: 'Enter', code: 'Enter', mods: 0 },
+      ] });
+      ok('the owner\'s click and typing reach it through the Browser tab', typed.status === 200, JSON.stringify(typed));
+      await sleep(1500);
+      const after = await m.whoami();
+      ok('the agent sees the login the owner made in the panel', after.cookie === 'sid=PANEL-ownerx', after.text);
+    } finally {
+      unregister();
+      mirror.dispose();
+    }
+    // The app quitting ends the chat without a tidy close: the MCP server is terminated.
+    m.p.kill('SIGTERM');
+    await Promise.race([m.exited, sleep(10000)]);
+    await untilFree(B, 15000);
+    o.dispose();
+    const next = await agentRun(B, (mm) => mm.whoami());
+    ok('the panel login survives the chat being ended (a new process on the same identity sees it)', next.cookie === 'sid=PANEL-ownerx', next.text);
+    const other = await agentRun(A, (mm) => mm.whoami());
+    ok('…and never reaches another identity\'s browser', !String(other.cookie).includes('PANEL'), other.text);
+  }
 
   console.log('── AC2: where the profiles are');
   const root = browsersRoot(HOME);

@@ -35,6 +35,23 @@ describe('heldBrowserVariant', () => {
     const assistant = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: has }] } });
     expect(heldBrowserVariant(assistant)).toBeNull();
   });
+
+  it('a note from before the login moved into the Browser tab counts as not held, so the current one rides once (2026-11-29)', () => {
+    // The note a live chat (a member chat opened before this change) already holds: its login step is the Chrome window.
+    const old = [
+      '<dc-browser variant=has>',
+      "Browser (this replaces any earlier browser note): your `playwright` tools drive your own (member `ayse`) browser.",
+      "- A site asks you to log in: never type or ask for the owner's password. Close your browser first (`browser_close`), then `dreamcontext browser login ayse --project-root /p '<url>'`. He logs in in a Chrome window and closes it.",
+      '</dc-browser>',
+    ].join('\n');
+    expect(heldBrowserVariant(user(old))).toBeNull();
+    expect(reconcileBrowser({ identity: AYSE, projectRoot: ROOT, spawned: { resolution: 'none', on: true }, now: null, variant: 'has', held: heldBrowserVariant(user(old)) }).note)
+      .toContain('Never open a Chrome window for it');
+    // Once the current note rides, it is held and not sent again.
+    expect(heldBrowserVariant([user(old), user(browserNote('has', AYSE, ROOT)!)].join('\n'))).toBe('has');
+    const oldPanel = '<dc-browser variant=panel>\nBrowser: the owner\'s Browser tab in your panel is your Playwright browser.\n</dc-browser>';
+    expect(heldBrowserVariant(user(oldPanel))).toBe('panel');
+  });
 });
 
 describe('browserNote', () => {
@@ -70,6 +87,31 @@ describe('browserNote', () => {
     expect(browserNote('off', PROJECT, ROOT)).toContain(`\`dreamcontext browser on --project --project-root ${root}\``);
     // The model runs it and sends the card the CLI prints, never one it writes by hand.
     for (const v of ['has', 'temp', 'off'] as const) expect(browserNote(v, AYSE, ROOT)).toContain('send that card exactly as printed');
+  });
+
+  it('a login happens in the chat\'s own Browser tab; the Chrome window only for a site that refuses it (owner 2026-11-29)', () => {
+    for (const v of ['has', 'temp', 'off'] as const) {
+      const n = browserNote(v, AYSE, ROOT)!;
+      expect(n).toContain('open its login page yourself with `browser_navigate`');
+      expect(n).toContain('log in there: he clicks and types in that tab');
+      expect(n).toContain('Never open a Chrome window for it');
+      // The outside window is the exception, named with its reason, said to him in one sentence.
+      expect(n).toContain('Only when the site refuses to log in inside this browser');
+      expect(n).toContain('tell him in one sentence why it opens outside');
+      // The panel login comes first; the login command only inside the exception.
+      expect(n.indexOf('browser_navigate` (his Browser tab')).toBeLessThan(n.indexOf('dreamcontext browser login'));
+      expect(n).not.toContain('Close your browser first');
+    }
+  });
+
+  it('temp asks for the kept browser before a login that must last; off asks for a browser, never a login window first', () => {
+    const root = "'/Users/o/My Projects/shop'";
+    const temp = browserNote('temp', AYSE, ROOT)!;
+    expect(temp).toContain(`which keeps it: \`dreamcontext browser on ayse --project-root ${root}\``);
+    expect(temp).toContain('this browser forgets the login when it closes');
+    const off = browserNote('off', AYSE, ROOT)!;
+    expect(off).toContain(`ask the owner for one: \`dreamcontext browser on ayse --project-root ${root}\``);
+    expect(off).not.toContain('turns your browser on and opens the address');
   });
 
   it('has tells it the browser is shared by its sessions and what "already in use" really costs', () => {
