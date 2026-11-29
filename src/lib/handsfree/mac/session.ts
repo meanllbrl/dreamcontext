@@ -1089,7 +1089,7 @@ export class MacSession {
     this.heldFire = false;
     this.clearPairingPoll();
     this.stopping = (async () => {
-      // Planned: phone-held chats let go FIRST (4401, detach), so the revocation cuts nothing.
+      // Planned: phone-held chats let go FIRST (4411 mode ended, detach), so the revocation cuts nothing.
       try { this.d.releasePhoneSessions(); } catch { /* best-effort */ }
       let revoked = true;
       let keptStay = false;

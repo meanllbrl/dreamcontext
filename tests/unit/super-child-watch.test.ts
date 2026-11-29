@@ -254,13 +254,13 @@ describe('a phone open of a Super child is a watch-only mirror (AC12)', () => {
     spy.mockRestore();
   });
 
-  it('Return closes a child\'s watch (and every remote socket)', async () => {
+  it('Return closes a child\'s watch with 4411 (mode ended, not signed out)', async () => {
     await seed(true);
     startChild();
     const o = await open(`resume=${CHILD}&reattach=passive`);
     await vi.waitFor(() => expect(watchOnly(o)).toBe(true));
     releasePhoneSessions();
-    expect(await o.closed).toBe(4401);
+    expect(await o.closed).toBe(4411);
   });
 
   it('"Hepsini çıkar" / a new password (every device signed out) closes a child\'s watch with 4401 (AC17)', async () => {

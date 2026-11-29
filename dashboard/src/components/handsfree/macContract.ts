@@ -7,7 +7,7 @@
 /** Signed out (revoke-all, logout, new password): to the login page. */
 export const MAC_CLOSE_SIGNED_OUT = 4401;
 /** Hands-free ended (Return, the auto-close): reload, the service worker shows the off page. */
-export const MAC_CLOSE_MODE_ENDED = 4410;
+export const MAC_CLOSE_MODE_ENDED = 4411;
 /** Another screen took this chat: stop reconnecting, offer "Buraya al". */
 export const MAC_CLOSE_TAKEN_OVER = 4409;
 /** A Super Agent child now (its project is handed over): stop reconnecting, show it watch-only. */

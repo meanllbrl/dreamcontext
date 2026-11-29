@@ -297,18 +297,17 @@ export function MacPanel() {
                 </span>
                 <button type="button" className="hf-btn hf-btn--sm" data-testid="hf-mac-new-password" disabled={!!busy || !status.setup.passphrase} onClick={() => void newPassword()}>{t('handsfree.mac.newPassword')}</button>
               </div>
-              {!registeredHost && (
-                <div className="hf-mac-adv-row">
-                  <div className="hf-mac-row">
-                    <span className="hf-mac-bag-text">
-                      <span className="hf-mac-bag-title">{t('handsfree.mac.ownDomain')}</span>
-                      <span className="hf-quiet">{status.fixedHostname ? fill(t('handsfree.mac.fixedCurrent'), { host: status.fixedHostname }) : t('handsfree.mac.ownDomainHint')}</span>
-                    </span>
-                    <button type="button" className="hf-btn hf-btn--sm" data-testid="hf-mac-own-domain" aria-expanded={ownDomain} onClick={() => setOwnDomain((v) => !v)}>{t('handsfree.mac.ownDomainSetup')} {ownDomain ? '⌃' : '›'}</button>
-                  </div>
-                  {ownDomain && <MacFixedAddress />}
+              {/* D20 + the approved S1 state 5: own domain is offered on a registered Mac too (D9: it wins over the dreamcontext.app address). */}
+              <div className="hf-mac-adv-row">
+                <div className="hf-mac-row">
+                  <span className="hf-mac-bag-text">
+                    <span className="hf-mac-bag-title">{t('handsfree.mac.ownDomain')}</span>
+                    <span className="hf-quiet">{status.fixedHostname ? fill(t('handsfree.mac.fixedCurrent'), { host: status.fixedHostname }) : t('handsfree.mac.ownDomainHint')}</span>
+                  </span>
+                  <button type="button" className="hf-btn hf-btn--sm" data-testid="hf-mac-own-domain" aria-expanded={ownDomain} onClick={() => setOwnDomain((v) => !v)}>{t('handsfree.mac.ownDomainSetup')} {ownDomain ? '⌃' : '›'}</button>
                 </div>
-              )}
+                {ownDomain && <MacFixedAddress />}
+              </div>
               {registeredHost && (
                 <div className="hf-mac-row hf-mac-adv-row">
                   <span className="hf-mac-bag-text">

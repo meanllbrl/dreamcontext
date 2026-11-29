@@ -97,6 +97,9 @@ describe('service worker and offline page on the phone listener', () => {
       expect(html).toContain(t);
     }
     expect(html).toContain('X-Dreamcontext-Surface');
+    // `button{display:block}` must not beat the hidden attribute: the off page switches its states
+    // with `el.hidden`, and without this rule every hidden button (#prog, #wake, #retry) still showed.
+    expect(html).toContain('[hidden]{display:none!important}');
     expectCspMatches(html, off.headers['content-security-policy'], 'https://edge.dreamcontext.app');
   });
 

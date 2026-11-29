@@ -386,6 +386,8 @@ async function main() {
     };
     const closeSheet = async () => { await desk.locator('.hf-sheet-head .hf-icon-btn').first().click().catch(() => {}); await desk.waitForTimeout(400); };
     report.check('the sheet opens on the Mac panel', await openSheet());
+    // The panel renders an empty section until its first status arrives: wait for the button.
+    await until(async () => (await desk.locator('[data-testid="hf-mac-pair"]:visible').count()) > 0, 8000);
     report.check('AC21/AC26 first time: one main button, no project checklist', (await desk.locator('[data-testid="hf-mac-pair"]:visible').count()) === 1
       && (await desk.locator('[data-testid="hf-mac-panel"] input[type="checkbox"]:visible').count()) === 0);
     const sheetShots = async (name) => {

@@ -19,7 +19,7 @@ export const MAC_CLOSE_SIGNED_OUT = 4401;
 /** "Hands-free ended" (Return, the auto-close): the phone stops reconnecting and reloads, so its
  *  service worker shows the off page. A kept device stays paired; a session device was signed out
  *  in the same Return and meets the login page once the Mac answers again. */
-export const MAC_CLOSE_MODE_ENDED = 4410;
+export const MAC_CLOSE_MODE_ENDED = 4411;
 /** "Another screen took this chat": the loser stops its reconnect loop and offers "Buraya al". */
 export const MAC_CLOSE_TAKEN_OVER = 4409;
 /** "This chat is a Super Agent child now" (its project is handed over): a remote screen only

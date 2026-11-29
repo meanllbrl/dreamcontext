@@ -2460,7 +2460,7 @@ export function createChatSession(
       return;
     }
     if (code === MAC_CLOSE_SIGNED_OUT && isMacPhoneSurface()) {
-      // The phone was signed out (Return, "Hepsini çıkar", a new password): to the login page.
+      // The phone was signed out ("Hepsini çıkar", a new password, a session device): to the login page.
       try { location.assign('/login?revoked=1'); } catch { /* not a browser */ }
       applyAndNotify(() => { session.status = 'closed'; clearResubmit(); });
       return;

@@ -32,7 +32,7 @@ export function MacAddressCard({ url, permanent, qr, qrLines, foot }: {
           </div>
         </div>
       ) : (
-        <div className="hf-actions"><CopyButton text={url} testId="hf-mac-copy-url" /></div>
+        <div className="hf-actions"><CopyButton text={url} testId="hf-mac-copy-url" plain /></div>
       )}
       {!qr && permanent && <p className="hf-quiet">{t('handsfree.mac.addressForever')}</p>}
       {foot}

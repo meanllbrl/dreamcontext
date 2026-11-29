@@ -100,6 +100,7 @@ body{position:relative;overflow-x:hidden;font:17px/1.5 -apple-system,BlinkMacSys
 .hfm-decor-line{stroke:var(--color-accent)}
 @media (prefers-color-scheme:dark){.hfm-decor{opacity:.1}}
 main{position:relative;z-index:1;max-width:420px;margin:0 auto}
+[hidden]{display:none!important}
 .hf-hero{display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:var(--space-10)}
 .hf-hero-mark{display:block;height:88px;width:auto;margin-bottom:var(--space-5);filter:drop-shadow(0 10px 24px color-mix(in srgb,var(--gem-dark) 28%,transparent))}
 .hf-eyebrow{margin:0;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-accent-ink)}

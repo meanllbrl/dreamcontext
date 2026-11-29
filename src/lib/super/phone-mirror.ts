@@ -43,7 +43,7 @@ export interface MirrorSocket {
   on(event: 'close' | 'error' | 'pong', fn: () => void): unknown;
 }
 
-/** Closed: the device behind the mirror signed out, or Mac mode returned. */
+/** Closed: the device behind the mirror signed out. (Mac mode's Return closes mirrors 4411, mode ended.) */
 export const MIRROR_CLOSE_REVOKED = 4401;
 /** Closed: the super child this mirror watched ended (a respawn, a take-back). The client
  *  reconnects and lands on the successor, or is refused once the mode is off. */
