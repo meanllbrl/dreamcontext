@@ -8,16 +8,34 @@ export type ModelStateName = 'running' | 'done' | 'failed' | 'no_text';
 
 export interface ScoreVerdict { id: string; text: string; met: boolean | null; why?: string; by: 'model' | 'owner' }
 export interface ScoreCheck { state: ModelStateName; attempts: number; lastError?: string; at: string; verdicts: ScoreVerdict[]; costUsd: number }
+/** What happened, in the words of the agent that recorded his rating (plan puan-olay-satiri):
+ *  shown beside his words, labelled as that agent's, never as his. */
+export interface ScoreIncident { text: string; jobs?: string[]; by: string; byName: string; at: string }
 export interface ScoreLesson {
   id: string; text: string; run: string; noteFold: string; at: string;
   status: 'active' | 'held' | 'undone' | 'replaced'; flags?: string[];
   /** Absent: the rating's note; `c:<id>`: a correction's (W3 C17). */
   slot?: string;
+  incident?: ScoreIncident;
+}
+/** The incident line a lesson shows: its words' current one (the note's or its correction's), else
+ *  the one it was written with. */
+export function lessonIncidentOf(l: Pick<ScoreLesson, 'run' | 'slot' | 'incident'>, ratings: Record<string, ScoreRating | undefined>): ScoreIncident | undefined {
+  const r = ratings[l.run];
+  const live = !r ? undefined : l.slot?.startsWith('c:') ? r.corrections?.find((c) => c.id === l.slot!.slice(2))?.incident : r.incident;
+  return live ?? l.incident;
+}
+/** His words a lesson came from: the note's, or its correction's. */
+export function lessonWordsOf(l: Pick<ScoreLesson, 'run' | 'slot'>, ratings: Record<string, ScoreRating | undefined>): string | undefined {
+  const r = ratings[l.run];
+  if (!r) return undefined;
+  return l.slot?.startsWith('c:') ? r.corrections?.find((c) => c.id === l.slot!.slice(2))?.note : r.note;
 }
 /** W3 E13: his words an agent recorded beside his own note. */
 export interface ScoreCorrection {
   id: string; note: string; quoteTurn: string; at: string;
   draft?: { state: ModelStateName; attempts: number; lastError?: string } | null;
+  incident?: ScoreIncident;
 }
 export interface ScoreRating {
   stars: number; note?: string; firstAt: string; at: string; by: 'owner' | 'super' | 'session';
@@ -33,6 +51,7 @@ export interface ScoreRating {
   corrections?: ScoreCorrection[];
   /** What it is about (plan serbest-puan); absent: a run. */
   subject?: 'chat' | 'general';
+  incident?: ScoreIncident;
 }
 export interface ScoreCriterion { id: string; text: string; at: string; removedAt?: string }
 export interface ScoreRun {

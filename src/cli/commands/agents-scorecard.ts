@@ -5,11 +5,24 @@ import { ensureContextRoot } from '../../lib/context-path.js';
 import { error, header, success } from '../../lib/format.js';
 import { isAgentSession } from '../../lib/owner-guard-cli.js';
 import {
-  addCriterion, clearGoal, moveRating, rateRun, rateableRuns, removeCriterion, setGoal, trendOf, undoLesson, useLesson,
+  addCriterion, clearGoal, incidentLine, lessonIncident, moveRating, rateRun, rateableRuns, removeCriterion, setGoal, trendOf, undoLesson, useLesson,
 } from '../../lib/agents/scorecard-ops.js';
 import { ScorecardRefused, activeCriteria, readScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
 import { checkRun, draftLesson, spawnScorecardJob } from '../../lib/agents/scorecard-judge.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
+import { getAgent } from '../../lib/agents/store.js';
+import { sessionMember } from '../../lib/agents/session-member.js';
+
+/** Who is recording the rating (its incident line is labelled with this): the member whose chat,
+ *  run or crew this is, else the Super. */
+export function recorderOf(contextRoot: string, env: NodeJS.ProcessEnv = process.env): { by: string; byName: string } {
+  // The one "which member is this session" resolver (a run, its crew, its chat, its own Super).
+  const slug = sessionMember(env, contextRoot)?.slug;
+  if (!slug) return { by: 'super', byName: 'Super' };
+  let name = '';
+  try { name = getAgent(contextRoot, slug)?.title ?? ''; } catch { name = ''; }
+  return { by: slug, byName: name.trim() || slug };
+}
 
 /**
  * `agents rate` and `agents scorecard …` (plan uye-karnesi C4). Inside an agent session every write
@@ -47,15 +60,17 @@ export function registerScorecardCommands(agents: Command): void {
     .option('--note <text>', 'His words on what to keep or change: they become one lesson the member follows. Left out, the rating keeps its note; --note "" clears it')
     .option('--quote <words>', "The owner's exact words (required from an agent session)")
     .option('--judged', "The stars are the Super's reading of his correction, not his number (agent session, with --quote and --run)")
+    .option('--incident <text>', 'Your account of what happened (required from an agent session with --note): the job, what happened, what the member did not do. Shown beside his words, labelled as yours; it never counts as his words')
+    .option('--job <name>', 'The job a --general rating refers to (repeat for several); required with --incident on --general', (v: string, acc: string[] = []) => [...acc, v])
     .option('--move <key>', 'Move this rating (its key) to what it was really about; needs --to')
     .option('--to <where>', '`general`, a chat reply `chat:<sessionId>#<ms>`, or a run `<source>::<runId>`')
     .option('--json', 'Emit as JSON')
-    .action((member: string, opts: { run?: string; last?: boolean; chat?: string; general?: boolean; stars?: string; note?: string; quote?: string; judged?: boolean; move?: string; to?: string; json?: boolean }) => {
+    .action((member: string, opts: { run?: string; last?: boolean; chat?: string; general?: boolean; stars?: string; note?: string; quote?: string; judged?: boolean; incident?: string; job?: string[]; move?: string; to?: string; json?: boolean }) => {
       const root = ensureContextRoot();
       const projectRoot = dirname(root);
       if (opts.move || opts.to) {
         if (ownerOnly('Moving a rating')) return;
-        if (!opts.move || !opts.to || opts.stars !== undefined || opts.run || opts.last || opts.chat || opts.general) {
+        if (!opts.move || !opts.to || opts.stars !== undefined || opts.run || opts.last || opts.chat || opts.general || opts.incident !== undefined || opts.job) {
           error('Give --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> and nothing else. (invalid_args)');
           process.exitCode = 1;
           return;
@@ -88,12 +103,18 @@ export function registerScorecardCommands(agents: Command): void {
         chat = { sessionId: m[1], ...(m[2] ? { ms: Number(m[2]) } : {}) };
       }
       const agent = isAgentSession();
+      if (opts.job && opts.incident === undefined) {
+        error('--job names the job of an --incident line: give --incident "<what happened>" with it. (invalid_args)');
+        process.exitCode = 1;
+        return;
+      }
       try {
         const r = rateRun(projectRoot, member, {
           run: opts.run, last: opts.last, ...(chat ? { chat } : {}), ...(opts.general ? { general: true } : {}),
           stars: n === 0 ? null : n, note: opts.note,
           by: agent ? 'session' : 'owner', ...(opts.quote ? { quote: opts.quote } : {}),
           ...(opts.judged ? { judged: true } : {}),
+          ...(opts.incident !== undefined ? { incident: { text: opts.incident, ...(opts.job ? { jobs: opts.job } : {}), ...recorderOf(root) } } : {}),
         });
         if (r.draft) spawnScorecardJob({ kind: 'draft', projectRoot, member, run: r.runKey, ...(r.slot ? { slot: r.slot } : {}) });
         if (opts.json) { console.log(JSON.stringify(r, null, 2)); return; }
@@ -123,7 +144,11 @@ export function registerScorecardCommands(agents: Command): void {
         const crit = activeCriteria(card);
         if (crit.length) { console.log(chalk.bold('  What good looks like')); for (const c of crit) console.log(`   ${c.id}  ${c.text}`); }
         const lessons = card.lessons.filter((l) => l.status === 'active' || l.status === 'held');
-        if (lessons.length) { console.log(chalk.bold('  Learned from your ratings')); for (const l of lessons) console.log(`   ${l.id}  ${l.status === 'held' ? chalk.yellow('[waits] ') : ''}${l.text}`); }
+        if (lessons.length) { console.log(chalk.bold('  Learned from your ratings')); for (const l of lessons) {
+          console.log(`   ${l.id}  ${l.status === 'held' ? chalk.yellow('[waits] ') : ''}${l.text}`);
+          const inc = lessonIncident(card, l);
+          if (inc) console.log(chalk.dim(`      What happened, written by ${inc.byName}: ${incidentLine(inc)}`));
+        } }
         console.log(chalk.bold('  Recent runs'));
         for (const r of runs) {
           const rating = card.ratings[runKeyFor(scope, r.key)];

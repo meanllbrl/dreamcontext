@@ -7,7 +7,7 @@ import { refreshScorecard, useScorecard, useScorecardWrite, type ScorecardWrite 
 import { useLabSyncJob, useStartLabSyncJob } from '../../../hooks/useLab';
 import {
   barTone, checksMet, formatValue, goalChange, goalMoveForRun, latestRateable, localDay, lowerIsBetter,
-  askState, nextVerdict, ratingKeyOf, trendWord, TERMINAL, type ScoreCorrection, type ScoreGoal, type ScoreLesson,
+  askState, lessonIncidentOf, lessonWordsOf, nextVerdict, ratingKeyOf, trendWord, TERMINAL, type ScoreCorrection, type ScoreGoal, type ScoreIncident, type ScoreLesson,
   type ScoreRating, type ScoreReply, type ScoreRun, type ScorecardData,
 } from '../../../lib/scorecardModel';
 import { FREE_NOTE, memberDrafts, useMemberDrafts, type HeldRun } from './memberDrafts';
@@ -430,6 +430,22 @@ export function lessonSource(l: ScoreLesson, data: ScorecardData, locale: string
   return r ? t('scorecard.fromStars').replace('{n}', String(r.stars)).replace('{date}', day) : t('scorecard.fromNote').replace('{date}', day);
 }
 
+/** The incident line (plan puan-olay-satiri): what happened, labelled with the agent that wrote it,
+ *  in the look of the "From your words" line it sits beside. Never his words. */
+export function incidentText(inc: ScoreIncident): string {
+  return `${inc.jobs?.length ? `${inc.jobs.join(', ')} · ` : ''}${inc.text}`;
+}
+
+export function IncidentLine({ inc, className = 'mcb-muted sc-quote' }: { inc?: ScoreIncident; className?: string }) {
+  const { t } = useI18n();
+  if (!inc) return null;
+  return (
+    <p className={className} data-testid="sc-incident">
+      {t('scorecard.incidentBy').replace('{who}', inc.byName)} {incidentText(inc)}
+    </p>
+  );
+}
+
 /** A held lesson's reason in his words: the risk filter's codes are the server's. */
 export function heldWhy(flags: readonly string[] | undefined, t: (k: string) => string): string {
   return flags && flags.length > 0 ? t('scorecard.heldWhy') : '';
@@ -465,6 +481,8 @@ function Learned({ ctx, only }: { ctx: Ctx; only?: readonly ScoreLesson[] }) {
         <div key={l.id} className={`sc-lesson${l.status === 'held' ? ' is-held' : ''}`} data-testid="sc-lesson" data-status={l.status}
           title={l.status === 'held' && l.flags?.length ? l.flags.join(', ') : undefined}>
           <span className="sc-lesson-text">{l.text}</span>
+          {lessonWordsOf(l, ctx.data.card.ratings) && <span className="mcb-muted sc-quote" data-testid="sc-lesson-words">{t('scorecard.fromWords')} «{lessonWordsOf(l, ctx.data.card.ratings)}»</span>}
+          <IncidentLine inc={lessonIncidentOf(l, ctx.data.card.ratings)} />
           <span className="sc-lesson-meta mcb-muted">
             {l.status === 'held'
               ? `${t('scorecard.held')}${heldWhy(l.flags, t) ? `: ${heldWhy(l.flags, t)}` : ''}`
@@ -791,10 +809,12 @@ function RatedDetail({ ctx, run, w, onClear, lessons, full = true }: { ctx: Ctx;
         </p>
       )}
       {r.quote && !r.judged && <p className="mcb-muted sc-quote" data-testid="sc-quote">{t('scorecard.fromWords')} «{r.quote}»</p>}
+      <IncidentLine inc={r.incident} />
       {own.map((l) => <RunLesson key={l.id} ctx={ctx} l={l} />)}
       {corrections.map((c) => (
         <Fragment key={c.id}>
           <CorrectionRow ctx={ctx} run={run} c={c} rating={r} w={w} />
+          <IncidentLine inc={c.incident} />
           {bySlot(`c:${c.id}`).map((l) => <RunLesson key={l.id} ctx={ctx} l={l} />)}
         </Fragment>
       ))}

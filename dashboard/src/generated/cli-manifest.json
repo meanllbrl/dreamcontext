@@ -112,6 +112,8 @@
         "--stars",
         "--note",
         "--quote",
+        "--incident",
+        "--job",
         "--move",
         "--to"
       ]
