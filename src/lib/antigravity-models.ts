@@ -16,10 +16,10 @@
  * `legacyAntigravityFamily`). The picker and `super delegate --model` keep one id per choice.
  */
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { antigravityProfileDir, t3StateRoot } from './antigravity-accounts.js';
 import { listInstanceAccounts } from './instance-accounts.js';
 import { CATALOG_TTL_MS, clean, MAX_MODELS, RETRY_MS, SAFE_ID, type CatalogAccount, type CatalogEntry, type ProbeResult } from './model-catalog.js';
@@ -100,9 +100,10 @@ export function catalogFromSession(result: unknown): { defaultModel: string | nu
   return { defaultModel: guess ?? out[0]?.id ?? null, models: out };
 }
 
-// ─── The cache ───────────────────────────────────────────────────────────────────────────
+// ─── The old cache (read only) ───────────────────────────────────────────────────────────
 
-/** The cached catalogue, or null when there is none or it does not parse. Never throws. */
+/** The list the runtime gave before the catalog existed (`t3/antigravity-models.json`), or null.
+ *  Only {@link antigravityFloor} reads it, to seed its account's entry; nothing writes it now. */
 export function readAntigravityCatalog(home: string = homedir()): AntigravityCatalog | null {
   try {
     const j = JSON.parse(readFileSync(catalogFile(home), 'utf-8')) as Partial<AntigravityCatalog>;
@@ -118,14 +119,6 @@ export function readAntigravityCatalog(home: string = homedir()): AntigravityCat
   } catch {
     return null;
   }
-}
-
-export function writeAntigravityCatalog(c: AntigravityCatalog, home: string = homedir()): void {
-  const file = catalogFile(home);
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, file);
 }
 
 // ─── The probe ───────────────────────────────────────────────────────────────────────────
@@ -276,50 +269,6 @@ export async function sweepStaleProbes(dir: string = tmpdir(), now: number = Dat
       if (now - statSync(p).mtimeMs > STALE_PROBE_MS) await rm(p, { recursive: true, force: true });
     } catch { /* next */ }
   }
-}
-
-// ─── Refresh ─────────────────────────────────────────────────────────────────────────────
-
-let inFlight: Promise<AntigravityCatalog | null> | null = null;
-let failedAt = 0;
-
-/** Tests only: forget the in-process refresh state. */
-export function _resetAntigravityRefresh(): void { inFlight = null; failedAt = 0; }
-
-/**
- * Re-ask the runtime when the cached list is missing or older than {@link CATALOG_TTL_MS} (or
- * `force`), at most one probe at a time, not again within {@link RETRY_MS} of a failure. Only a
- * signed-in account on T3's managed runtime is asked. Never throws; resolves what the cache holds after.
- */
-export function refreshAntigravityModels(o: { home?: string; force?: boolean; now?: number; spawn?: Spawner; runtime?: ManagedRuntime | null } = {}): Promise<AntigravityCatalog | null> {
-  const home = o.home ?? homedir();
-  const now = o.now ?? Date.now();
-  const cached = readAntigravityCatalog(home);
-  const runtime = o.runtime === undefined ? managedRuntime(home) : o.runtime;
-  const account = listInstanceAccounts('antigravity', home).find((a) => a.signedIn);
-  // Stale = old, or answered by another account or another runtime than the one here now.
-  const same = !!cached && (!account || cached.account === undefined || cached.account === account.id) && (!runtime || cached.version === runtime.version);
-  if (!o.force && cached && same && now - cached.checkedAt < CATALOG_TTL_MS) return Promise.resolve(cached);
-  if (inFlight) return inFlight;
-  if (!o.force && failedAt && now - failedAt < RETRY_MS) return Promise.resolve(cached);
-  if (!runtime || !account) return Promise.resolve(cached);
-  inFlight = (async () => {
-    try {
-      await sweepStaleProbes();
-      const got = await probeAntigravity({ runtime, profileDir: antigravityProfileDir(account.id, home), ...(o.spawn ? { spawn: o.spawn } : {}) });
-      if (!got) { failedAt = Date.now(); return cached; }
-      const c: AntigravityCatalog = { checkedAt: Date.now(), version: runtime.version, account: account.id, defaultModel: got.defaultModel, models: got.models };
-      writeAntigravityCatalog(c, home);
-      failedAt = 0;
-      return c;
-    } catch {
-      failedAt = Date.now();
-      return cached;
-    } finally {
-      inFlight = null;
-    }
-  })();
-  return inFlight;
 }
 
 // ─── The catalog adapter (model-catalog.ts): every signed-in Google account ───────────────

@@ -23,8 +23,8 @@ import { hasFullDiskAccess, openFullDiskAccessPane } from '../../lib/full-disk-a
 import { isAgentHost, isAgentRequest, isDesktop } from '../desktop.js';
 import { cutProcessGroups, pathUnderAny } from '../../lib/automations/runner.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
-import { claudeCachedModelIds, modelOptionsFrom, modelPickerId, resolveClaudeModels, type ResolvedClaudeModels } from '../../lib/model-list.js';
-import { noteSeenModel, seenModelIds, seenModelsRev } from '../../lib/model-seen.js';
+import { modelOptionsFrom, modelPickerId } from '../../lib/model-list.js';
+import { isCatalogAccount, kickStale, modelsFor, type CatalogEntry } from '../../lib/model-catalog.js';
 import { priceForModelId, SMALL_WINDOW_MODEL, type TokenPrice } from '../../lib/model-facts.js';
 import { foldJsonl } from '../../lib/jsonl-fold.js';
 import { tabSessionEnv } from '../../lib/session-origin.js';
@@ -877,54 +877,39 @@ function parseEffortsFromCli(): Promise<string[]> {
   });
 }
 
-interface ModelOpt { id: string; label: string; }
-/** A model option as the CLIENT receives it: the static option plus its public input rate,
- *  so the composer's model menu can print "$5/M in" without shipping a SECOND price table
- *  that would drift from the one the cost readout already uses (`priceForModel` below, which reads `model-facts.ts`).
- *  Widened here rather than on `ModelOpt` so `buildStaticModelConfig` — which knows nothing
- *  about pricing and is cached for the server's lifetime — stays untouched. */
+interface ModelOpt { id: string; label: string; resolvedId?: string | null }
+/** A model option as the CLIENT receives it: the catalog row plus its public input rate, so the
+ *  composer's model menu can print "$5/M in" without shipping a SECOND price table that would
+ *  drift from the one the cost readout already uses (`priceForModel`, which reads `model-facts.ts`). */
 interface PricedModelOpt extends ModelOpt { priceIn: number }
-interface ModelConfig { models: PricedModelOpt[]; legacyModels: PricedModelOpt[]; efforts: string[]; defaultModel: string; defaultEffort: string; }
-
-// Only the STATIC parts are cached for the server's lifetime: the model list (from the CLI's
-// `.claude.json` cache) and the effort levels (parsed from `claude --help`, an expensive spawn).
-// These change only across CLI versions. The DEFAULTS (which model/effort the user is currently
-// on) are read LIVE on every request — a `/model` or `/effort` switch persists to
-// `~/.claude/settings.json`, and we must reflect it without a server restart. Caching the
-// defaults was the bug behind the composer being frozen at opus/high.
-interface StaticModelConfig { models: ModelOpt[]; efforts: string[]; }
-let effortsCache: string[] | null = null;
-
-// The model ROWS are not cached for the server's lifetime: the current model of a family moves
-// (owner, 2026-11-26: Opus read "5.5" after the CLI had moved on), so the list is rebuilt whenever
-// `~/.claude.json` changes (the CLI refreshes its model caches there) or a session reports an id
-// not seen before (`model-seen.ts`). An unchanged file costs one stat.
-interface ClaudeModelsState { key: string; models: ModelOpt[]; resolved: ResolvedClaudeModels }
-let claudeModelsState: ClaudeModelsState | null = null;
-
-function claudeModelsNow(): ClaudeModelsState {
-  const file = join(homedir(), '.claude.json');
-  let mtime = 0;
-  try { mtime = statSync(file).mtimeMs; } catch { /* no file: the build's table */ }
-  const key = `${mtime}:${seenModelsRev()}`;
-  if (claudeModelsState && claudeModelsState.key === key) return claudeModelsState;
-  let globalJson: Record<string, unknown> | null = null;
-  try { globalJson = JSON.parse(readFileSync(file, 'utf-8')) as Record<string, unknown>; } catch { /* the build's table */ }
-  const seen = seenModelIds();
-  claudeModelsState = {
-    key,
-    // The base aliases plus the extras the CLI has cached (e.g. Fable): ONE list, shared with
-    // the AI Team's temporary-model check (`agentModelChoices`).
-    models: modelOptionsFrom(globalJson, seen),
-    resolved: resolveClaudeModels([...claudeCachedModelIds(globalJson), ...seen]),
-  };
-  return claudeModelsState;
+interface ModelConfig {
+  models: PricedModelOpt[];
+  legacyModels: PricedModelOpt[];
+  efforts: string[];
+  defaultModel: string;
+  defaultEffort: string;
+  /** C4: the account this list is of ('' = the account new chats start on). */
+  account: string;
+  /** When the tool last named this list (ms); null = an offline list. */
+  asOf: number | null;
+  source: CatalogEntry['source'];
+  /** Each model's own effort levels, as the tool lists them (D10); absent = the global list. */
+  modelEfforts: Record<string, string[]>;
 }
 
-/** The picker id of a reported model against the RESOLVED Legacy group: once `claude-opus-5-6`
- *  is current, a chat still on `claude-opus-5-5` keeps its own Legacy row. */
+// The effort levels parsed from `claude --help` (an expensive spawn) are only the floor, for a
+// model the tool lists no levels for: cached for the server's lifetime (they change only across
+// CLI versions). The model ROWS come from the catalog on every request (`model-catalog.ts`: the
+// account's own Claude Code `initialize` answer, refreshed in the background), and the DEFAULTS
+// are read live: a `/model` or `/effort` switch persists to `~/.claude/settings.json`.
+let effortsCache: string[] | null = null;
+
+/** The picker id of a reported model against the start account's Legacy rows: once
+ *  `claude-opus-5-6` is current, a chat still on an older exact id keeps its own Legacy row. */
 function pickerIdOf(full: string): string {
-  return modelPickerId(full, claudeModelsNow().resolved.legacy.map((m) => m.id));
+  let legacy: string[] | undefined;
+  try { legacy = modelsFor('claude').models.filter((m) => m.legacy).map((m) => m.id); } catch { legacy = undefined; }
+  return modelPickerId(full, legacy);
 }
 
 /** Read a JSON file in the user's HOME. */
@@ -932,32 +917,44 @@ async function readHomeJson(path: string): Promise<Record<string, unknown> | nul
   return readJsonSafe(path);
 }
 
-async function buildStaticModelConfig(): Promise<StaticModelConfig> {
-  const models: ModelOpt[] = claudeModelsNow().models;
+async function buildModelConfig(account: string): Promise<ModelConfig> {
+  const entry = modelsFor('claude', account || null);
   effortsCache ??= await parseEffortsFromCli();
-  return { models, efforts: effortsCache };
-}
-
-async function buildModelConfig(): Promise<ModelConfig> {
-  const { models, efforts } = await buildStaticModelConfig();
+  const efforts = effortsCache;
   // Read the user's CURRENT Claude Code defaults live (never cached).
   const settings = await readHomeJson(join(homedir(), '.claude', 'settings.json')) ?? {};
   const defaultEffort = typeof settings.effortLevel === 'string' && efforts.includes(settings.effortLevel)
     ? settings.effortLevel
     : (efforts.includes('high') ? 'high' : efforts[0] ?? 'high');
-  const defaultModel = pickerIdOf(String(settings.model ?? 'opus')) || 'opus';
-  // Priced HERE, not in the cached static build: `priceForModel` is the same function the
-  // per-session cost estimate runs on, so the menu's "$5/M in" and the toolbar's "$12.12"
-  // can never disagree about what a model costs.
-  const priced: PricedModelOpt[] = models.map((m) => ({ ...m, priceIn: priceForModel(m.id).in }));
-  const legacyModels = claudeModelsNow().resolved.legacy.map((m) => ({ ...m, priceIn: priceForModel(m.id).in }));
-  return { models: priced, legacyModels, efforts, defaultModel, defaultEffort };
+  const legacyIds = entry.models.filter((m) => m.legacy).map((m) => m.id);
+  const defaultModel = modelPickerId(String(settings.model ?? 'opus'), legacyIds) || 'opus';
+  // Priced HERE: `priceForModel` is the same function the per-session cost estimate runs on, so
+  // the menu's "$5/M in" and the toolbar's "$12.12" can never disagree about what a model costs.
+  const price = (m: { id: string; resolvedId: string | null }): number => priceForModel(m.resolvedId ?? m.id).in;
+  const current = new Set(modelOptionsFrom(entry.models).map((m) => m.id));
+  const models: PricedModelOpt[] = entry.models
+    .filter((m) => current.has(m.id))
+    .map((m) => ({ id: m.id, label: m.label, resolvedId: m.resolvedId, priceIn: price(m) }));
+  const legacyModels: PricedModelOpt[] = entry.models
+    .filter((m) => m.legacy)
+    .map((m) => ({ id: m.id, label: m.label, resolvedId: m.resolvedId, priceIn: price(m) }));
+  const modelEfforts: Record<string, string[]> = {};
+  for (const m of entry.models) if (m.efforts.length) modelEfforts[m.id] = [...m.efforts];
+  return {
+    models, legacyModels, efforts, defaultModel, defaultEffort,
+    account, asOf: entry.source === 'tool' ? entry.checkedAt : null, source: entry.source, modelEfforts,
+  };
 }
 
-/** GET /api/agent/model-config — the model/effort options + the user's CLI defaults. */
+/** GET /api/agent/model-config[?account=<id>] — the model/effort options of one Claude account
+ *  (none = the start account) + the user's CLI defaults. An unknown account is a 400. */
 export async function handleAgentModelConfig(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!servesAgentReads(req)) { sendError(res, 403, 'desktop_only', 'Agent model config is desktop-only.'); return; }
-  sendJson(res, 200, await buildModelConfig());
+  const url = new URL(req.url || '/', `http://${req.headers.host ?? 'localhost'}`);
+  const account = url.searchParams.get('account') ?? '';
+  if (account && !isCatalogAccount('claude', account)) { sendError(res, 400, 'unknown_account', 'No such Claude account.'); return; }
+  kickStale(['claude']);
+  sendJson(res, 200, await buildModelConfig(account));
 }
 
 /**
@@ -1142,8 +1139,6 @@ function foldTranscriptRow(s: TranscriptFold, row: unknown): void {
   const m = obj?.message;
   const seen = m?.model;
   if (typeof seen === 'string' && seen && seen !== '<synthetic>') {
-    // The id a real session reported: the pickers name the family's current model from it.
-    if (seen !== s.latestModel) noteSeenModel(seen);
     s.latestModel = seen;
   }
   const u = m?.usage;

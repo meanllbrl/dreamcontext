@@ -11,6 +11,7 @@ import {
   type SleepSpecialistConfig,
 } from './setup-config.js';
 import { sanitizeModel } from './claude-args.js';
+import { offeredByAny, offeredIds } from './model-catalog.js';
 import { resolveSleepThresholds } from './sleep-consolidation.js';
 import { readSpecialistFrontmatter } from './sleep-specialist-frontmatter.js';
 
@@ -82,9 +83,22 @@ export function validateThresholdLadder(thresholds: SleepConfig['thresholds']): 
   return null;
 }
 
-/** Is this a model id the current build knows about? */
+/**
+ * Is this a model sleep can run on? One the build knows, or (C2) one a signed-in Claude account
+ * offers right now (`model-catalog.ts`): `claude-opus-5-6` passes once Claude Code lists it as
+ * what `opus` resolves to, with no new release. Checked at save time only; a run never re-checks,
+ * so a model that later leaves the list stays saved (D9).
+ */
 export function isKnownSleepModel(model: string): boolean {
-  return (KNOWN_SLEEP_MODELS as readonly string[]).includes(model);
+  if ((KNOWN_SLEEP_MODELS as readonly string[]).includes(model)) return true;
+  try { return offeredByAny('claude', model) === true; } catch { return false; }
+}
+
+/** The ids a refusal names: the build's and those a Claude account offers now. */
+function sleepModelChoices(): string {
+  let offered: string[] = [];
+  try { offered = offeredIds('claude'); } catch { offered = []; }
+  return [...new Set([...KNOWN_SLEEP_MODELS, ...offered])].join(', ');
 }
 
 /** Drop empty specialist entries / empty sections so `config` never grows noise. */
@@ -155,7 +169,7 @@ export function setSleepConfigKey(
       if (!isKnownSleepModel(safe) && !opts.allowUnknown) {
         return {
           ok: false,
-          error: `"${safe}" is not a model this build knows about. Known: ${KNOWN_SLEEP_MODELS.join(', ')}.\n`
+          error: `"${safe}" is not a model this build knows about. Known: ${sleepModelChoices()}.\n`
             + '  If it is newer than this release, pass --allow-unknown. A model that does not exist at run time '
             + 'fails the specialist mid-cycle, so this is checked now rather than then.',
         };
@@ -308,7 +322,7 @@ export function applySleepConfigPatch(
       else {
         const safe = sanitizeModel(patch.model);
         if (!safe) return fail(`"${patch.model}" is not a valid model id (letters, digits, dot, dash, underscore; max 64 chars).`);
-        if (!isKnownSleepModel(safe)) return fail(`"${safe}" is not a model this build knows about. Known: ${KNOWN_SLEEP_MODELS.join(', ')}.`);
+        if (!isKnownSleepModel(safe)) return fail(`"${safe}" is not a model this build knows about. Known: ${sleepModelChoices()}.`);
         next.model = safe;
       }
     }

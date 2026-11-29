@@ -1162,7 +1162,8 @@ export function coerceAgentSettings(raw: Record<string, unknown>): AgentUiSettin
     chatDefaultEffort: sanitizeEffort(typeof raw.chatDefaultEffort === 'string' ? raw.chatDefaultEffort : null),
     chatDefaultTool: raw.chatDefaultTool === 'codex' ? 'codex' : '',
     codexDefaultModel: sanitizeModel(typeof raw.codexDefaultModel === 'string' ? raw.codexDefaultModel : null),
-    codexDefaultEffort: sanitizeEffort(typeof raw.codexDefaultEffort === 'string' ? raw.codexDefaultEffort : null),
+    // D10: gated against the Codex model saved beside it (Codex lists its own levels, e.g. ultra).
+    codexDefaultEffort: sanitizeEffort(typeof raw.codexDefaultEffort === 'string' ? raw.codexDefaultEffort : null, { tool: 'codex', model: typeof raw.codexDefaultModel === 'string' ? raw.codexDefaultModel : null }),
     superTool: raw.superTool === 'codex' ? 'codex' : '',
     // Only an explicit 't3' leaves today's engine.
     claudeEngine: raw.claudeEngine === 't3' ? 't3' : 'dreamcontext',

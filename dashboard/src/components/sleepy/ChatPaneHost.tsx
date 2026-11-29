@@ -142,8 +142,8 @@ function ChatPaneHostInner({
   // D6: an open chat shows the list of the account its process runs on (C4 `?account=`); a new
   // chat ('' account) the list of the account new chats start on. Each tool reads its own list.
   const account = session.accountId || '';
-  const tools = useAgentTools(session.tool !== 'claude' ? account : '').data;
-  const ownClaude = useAgentModelConfig(session.tool === 'claude' || !session.tool ? account : '').data;
+  const tools = useAgentTools(session.tool ? account : '').data;
+  const ownClaude = useAgentModelConfig(!session.tool ? account : '').data;
   const claudeConfig = account && ownClaude && ownClaude.models.length ? ownClaude : modelConfig;
   const codexInfo = tools?.find((t) => t.tool === 'codex');
   const antigravityInfo = tools?.find((t) => t.tool === 'antigravity');

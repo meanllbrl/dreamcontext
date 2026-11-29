@@ -166,18 +166,25 @@ describe('super-orchestration guide: shape', () => {
   });
 });
 
-describe('super-orchestration guide: the model table is MODEL_FACTS', () => {
+describe('super-orchestration guide: the model table is MODEL_FACTS by family', () => {
   const rows = GUIDE.slice(GUIDE.indexOf('## 3.'), GUIDE.indexOf('## 4.'))
     .split('\n').filter((l) => /^\| (Fable|Opus|Sonnet|Haiku) /.test(l))
     .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
 
-  it('has one row per current model and every cell equals the source', () => {
+  it('has one row per family, by alias, and every cell equals the source (D12: no version number)', () => {
     expect(rows.length).toBe(MODEL_FACTS.length);
     for (const f of MODEL_FACTS) {
-      const row = rows.find((r) => r[0] === f.label);
-      expect(row, `no row for ${f.label}`).toBeDefined();
-      expect(row).toEqual([f.label, f.alias, f.id, f.latency, `${f.price.in} / ${f.price.out}`, f.defaultEffort]);
+      const family = f.family.charAt(0).toUpperCase() + f.family.slice(1);
+      const row = rows.find((r) => r[0] === family);
+      expect(row, `no row for ${family}`).toBeDefined();
+      expect(row).toEqual([family, f.alias, f.latency, `${f.price.in} / ${f.price.out}`, f.defaultEffort]);
     }
+    expect(rows.flat().join(' ')).not.toMatch(/\d+\.\d+ |claude-/);
+  });
+
+  it('points to the live list (D12)', () => {
+    expect(FLAT).toContain('`## Tools on this Mac`');
+    expect(FLAT).toContain('`dreamcontext models`');
   });
 
   it('every "<alias> / <effort>" setting in the text uses a real alias and effort', () => {

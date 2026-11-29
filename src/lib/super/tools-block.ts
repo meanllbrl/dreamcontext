@@ -1,11 +1,8 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { refreshAntigravityModels } from '../antigravity-models.js';
 import { refreshCodexHealth } from '../codex-bin.js';
+import { allEntries, catalogAccounts, CATALOG_TOOLS, modelsFor, refreshModels, SAFE_ID, type CatalogEntry } from '../model-catalog.js';
 import { BASE_MODEL_OPTIONS, modelOptionsFrom, type ModelOption } from '../model-list.js';
-import { seenModelIds } from '../model-seen.js';
 import { listTools, type ToolId, type ToolInfo, type ToolLookup } from '../t3-bridge/registry.js';
 
 /**
@@ -16,10 +13,29 @@ import { listTools, type ToolId, type ToolInfo, type ToolLookup } from '../t3-br
  * takes, and the one flag that picks them.
  *
  * ONE source each, never a list of our own: readiness and the Codex / Antigravity models are
- * `listTools()` (what `/api/agent/tools` and the model picker read); Claude's models are
- * `modelOptionsFrom` (what `/api/agent/model-config` reads). Rides like the AI Team block: in the
+ * `listTools()` (what `/api/agent/tools` and the model picker read); Claude's models are the start
+ * account's catalog rows (`model-catalog.ts`, what `/api/agent/model-config` reads). C5: each list
+ * says when the tool named it ("as of HH:MM") or that it is the offline list, and which ids another
+ * account adds. Ids only, never labels, reach the prompt. Rides like the AI Team block: in the
  * spawn's system prompt, then as `<super-tools fp=…>` on an owner message when it changed.
  */
+
+/** C5: per tool, when its start account's list was named and the ids other accounts add. */
+export type ToolsCatalogNote = Partial<Record<ToolId, { asOf: number | null; also: { n: number; ids: string[] }[] }>>;
+
+const hhmm = (ms: number): string => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+/** The note's words for one tool: " (as of 14:05)" or " (offline list)", then "Account 2 also: …". */
+function noteOf(note: ToolsCatalogNote | undefined, tool: ToolId): { when: string; also: string } {
+  const n = note?.[tool];
+  if (!n) return { when: '', also: '' };
+  const when = n.asOf ? ` (as of ${hhmm(n.asOf)})` : ' (offline list)';
+  const also = n.also.map((a) => ` Account ${a.n} also: ${modelList(a.ids, null)}.`).join('');
+  return { when, also };
+}
 
 /** The header line; its fingerprint is what an owner turn compares. */
 export const toolsBlockHeader = (fp: string): string => `## Tools on this Mac <!-- fp=${fp} -->`;
@@ -53,18 +69,19 @@ function modelList(ids: readonly string[], dflt: string | null): string {
 }
 
 /** One tool's line: ready with its models, or what the owner must do. */
-function toolLine(t: ToolInfo, claudeModels: readonly ModelOption[]): string {
+function toolLine(t: ToolInfo, claudeModels: readonly ModelOption[], note?: ToolsCatalogNote): string {
   const name = `\`${t.tool}\` (${VENDOR_WORDS[t.tool]})`;
   if (!t.ready) return `- ${name}: ${notReadyFix(t)}. Do not start a child on it.`;
+  const { when, also } = noteOf(note, t.tool);
   if (t.tool === 'claude') {
-    return `- ${name}: ready. Models: ${modelList(claudeModels.map((m) => m.id), null)}; no --model = the owner's default. --effort low|medium|high|xhigh|max.`;
+    return `- ${name}: ready. Models${when}: ${modelList(claudeModels.map((m) => m.id), null)};${also} no --model = the owner's default. --effort low|medium|high|xhigh|max.`;
   }
   const ids = t.models.map((m) => m.id);
   const efforts = [...new Set(t.models.flatMap((m) => m.efforts))];
   const effort = t.tool === 'antigravity'
     ? 'a Gemini id carries its effort (-high, -medium, -low); no --effort.'
     : efforts.length ? `--effort ${efforts.join('|')}.` : '';
-  const models = ids.length ? `Models: ${modelList(ids, t.defaultModel)}; no --model = the default.` : 'Its own default model only: no --model.';
+  const models = ids.length ? `Models${when}: ${modelList(ids, t.defaultModel)};${also} no --model = the default.` : 'Its own default model only: no --model.';
   return `- ${name}: ready. ${models} ${effort}`.trimEnd();
 }
 
@@ -72,14 +89,14 @@ function toolLine(t: ToolInfo, claudeModels: readonly ModelOption[]): string {
  * The block, from what the registry and the Claude list say. Pure: the tests drive it with any
  * readiness. Only READY tools are offered; a tool that is not ready says what the owner must do.
  */
-export function renderToolsBlock(tools: readonly ToolInfo[], claudeModels: readonly ModelOption[] = BASE_MODEL_OPTIONS): string {
+export function renderToolsBlock(tools: readonly ToolInfo[], claudeModels: readonly ModelOption[] = BASE_MODEL_OPTIONS, note?: ToolsCatalogNote): string {
   const body = [
     'Each child runs on one tool. Start one with `dreamcontext super delegate --tool <tool> --model <id> --prompt \'…\'`',
     '(`super pool add` takes the same flags). AI Team members (`super team ask`) run on Claude.',
     'Map the owner\'s words: "Gemini" or Google = antigravity, "GPT", OpenAI or ChatGPT = codex, Opus/Sonnet/Haiku = claude.',
     'A model he names is matched to the closest id below (family, version, size, high/medium/low), never refused; none',
     'close: tell him which ones this Mac has. A tool that is not ready: tell him the one step, never start it there.',
-    ...tools.map((t) => toolLine(t, claudeModels)),
+    ...tools.map((t) => toolLine(t, claudeModels, note)),
   ].join('\n');
   const fp = createHash('sha256').update(body).digest('hex').slice(0, 12);
   return `${toolsBlockHeader(fp)}\n${body}`;
@@ -93,43 +110,64 @@ export function toolsBlockFingerprint(block: string): string | null {
 
 // ─── Live reads ───────────────────────────────────────────────────────────────────────
 
-/** Claude's models as the picker last read them (`~/.claude.json`); the base aliases until then. */
-let claudeModelsCache: ModelOption[] | null = null;
-
 /** The last block `refreshSuperTools` rendered: what a turn reads, so a turn never runs a tool. */
 let blockCache: string | null = null;
-/** A model id that may ride the Super's prompt: one token, never a line of text. */
-const SAFE_ID = /^[A-Za-z0-9._[\]-]{1,64}$/;
+
+/** Claude's ids as the start account's catalog names them (the build's aliases offline). */
+function claudeModelsNow(home: string): ModelOption[] {
+  try { return modelOptionsFrom(modelsFor('claude', null, home).models).filter((m) => SAFE_ID.test(m.id)); } catch { return [...BASE_MODEL_OPTIONS]; }
+}
+
+/** C5 from the catalog: the start account's time, and each other signed-in account's extra ids. */
+export function catalogNote(home: string = homedir()): ToolsCatalogNote {
+  const note: ToolsCatalogNote = {};
+  for (const tool of CATALOG_TOOLS) {
+    try {
+      const start = modelsFor(tool, null, home);
+      const offered = (e: CatalogEntry): string[] => (tool === 'claude' ? e.models.filter((m) => !m.legacy) : e.models).map((m) => m.id).filter((id) => SAFE_ID.test(id));
+      const own = new Set(offered(start));
+      const accounts = catalogAccounts(tool, home).filter((a) => a.signedIn);
+      const also: { n: number; ids: string[] }[] = [];
+      allEntries(tool, home).forEach((e) => {
+        if (e.accountId === start.accountId) return;
+        const extra = offered(e).filter((id) => !own.has(id));
+        const n = accounts.findIndex((a) => a.id === e.accountId) + 1;
+        if (extra.length && n > 0) also.push({ n, ids: extra });
+      });
+      note[tool] = { asOf: start.source === 'tool' ? start.checkedAt : null, also };
+    } catch { /* that tool's line stays without a note */ }
+  }
+  return note;
+}
 
 /**
  * Re-read and re-render off the turn's path: `codex --version` once per binary (codex-bin's
- * memory, filled here asynchronously, so the render below spawns nothing) and Claude's cached
- * model list. Never throws.
+ * memory, filled here asynchronously, so the render below spawns nothing) and the catalog. A
+ * stale catalog entry is re-asked in the background (a probe takes seconds); each answer that
+ * lands re-renders the block. Never throws.
  */
 export async function refreshSuperTools(home: string = homedir()): Promise<void> {
   try { await refreshCodexHealth(); } catch { /* the render below asks again */ }
-  // Antigravity's models: the runtime's own answer, re-asked off this path when the cached one is
-  // stale (a probe takes seconds); a new answer re-renders the block when it lands.
   try {
-    refreshAntigravityModels({ home }).then((c) => {
-      if (!c) return;
-      const after = liveToolsBlock();
-      if (after) blockCache = after;
-    }).catch(() => { /* the cached list stands */ });
+    for (const tool of CATALOG_TOOLS) {
+      for (const a of catalogAccounts(tool, home)) {
+        if (!a.signedIn) continue;
+        refreshModels(tool, a.id, { home }).then(() => {
+          const after = liveToolsBlock({ home });
+          if (after) blockCache = after;
+        }).catch(() => { /* the cached list stands */ });
+      }
+    }
   } catch { /* the cached list stands */ }
-  let claudeJson: Record<string, unknown> | null = null;
-  try { claudeJson = JSON.parse(await readFile(join(home, '.claude.json'), 'utf-8')) as Record<string, unknown>; } catch { /* the ids sessions reported still count */ }
-  try {
-    claudeModelsCache = modelOptionsFrom(claudeJson, seenModelIds(home)).filter((m) => SAFE_ID.test(m.id));
-  } catch { /* keep what we had */ }
-  const next = liveToolsBlock();
+  const next = liveToolsBlock({ home });
   if (next) blockCache = next;
 }
 
 /** The block as this Mac stands now ('' only when the registry itself cannot be read). May run
  *  `codex --version` synchronously on a cold memory: a turn reads {@link toolsBlockNow} instead. */
 export function liveToolsBlock(o: ToolLookup = {}): string {
-  try { return renderToolsBlock(listTools(o), claudeModelsCache ?? BASE_MODEL_OPTIONS); } catch { return ''; }
+  const home = o.home ?? homedir();
+  try { return renderToolsBlock(listTools(o), claudeModelsNow(home), catalogNote(home)); } catch { return ''; }
 }
 
 /** The block a spawn or an owner turn carries: the last refreshed one; read live only before the

@@ -1,18 +1,15 @@
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { sanitizeModel } from '../claude-args.js';
-import { modelOptionsFrom } from '../model-list.js';
+import { allEntries } from '../model-catalog.js';
+import { BASE_MODEL_OPTIONS } from '../model-list.js';
 import { EFFORT_LEVELS, type EffortLevel, type SpawnModelOverride } from '../automations/types.js';
 
 /**
- * What an owner may pick as an agent's TEMPORARY model (AI Team): the same model list the Chat
- * composer's menu shows (`modelOptionsFrom`, behind `GET /api/agent/model-config`) and the
- * effort levels a manifest may carry. One source, so the menu can never offer a model the
- * server then refuses.
- *
- * When `src/lib/model-facts.ts` lands (the model facts table), delegate the model list to it
- * here; nothing else reads this list for validation.
+ * What an owner may pick as an agent's TEMPORARY model (AI Team): every model ANY signed-in Claude
+ * account offers (D6), from the same catalog the Chat composer's menu shows (`model-catalog.ts`,
+ * behind `GET /api/agent/model-config`), and the effort levels a manifest may carry. One source,
+ * so the menu can never offer a model the server then refuses. A row's resolved id counts too
+ * (C2: `claude-opus-5-5` passes while `opus` resolves to it).
  */
 export interface AgentModelChoices {
   models: string[];
@@ -20,13 +17,17 @@ export interface AgentModelChoices {
 }
 
 export function agentModelChoices(home: string = homedir()): AgentModelChoices {
-  let globalJson: Record<string, unknown> | null = null;
+  const ids = new Set<string>();
   try {
-    globalJson = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf-8')) as Record<string, unknown>;
-  } catch {
-    // no file, or not JSON: the base list stands
-  }
-  return { models: modelOptionsFrom(globalJson).map((m) => m.id), efforts: [...EFFORT_LEVELS] };
+    for (const e of allEntries('claude', home)) {
+      for (const m of e.models) {
+        ids.add(m.id);
+        if (m.resolvedId) ids.add(m.resolvedId);
+      }
+    }
+  } catch { /* the base list stands */ }
+  if (!ids.size) for (const m of BASE_MODEL_OPTIONS) ids.add(m.id);
+  return { models: [...ids], efforts: [...EFFORT_LEVELS] };
 }
 
 export type ModelOverrideParse =

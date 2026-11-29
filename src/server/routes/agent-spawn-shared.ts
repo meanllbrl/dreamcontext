@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { asCatalogTool, effortsAnyAccount, EFFORT_RE } from '../../lib/model-catalog.js';
 import { sendJson, sendError } from '../middleware.js';
 import { isAgentHost, isDesktop } from '../desktop.js';
 import { listVaults } from '../../lib/vaults.js';
@@ -204,10 +205,20 @@ export function sanitizeAccountId(v: string | null): string {
 }
 
 /** Effort-level gate. `claude --effort` accepts exactly this documented set; anything else
- *  (including empty) → '' (no flag), so the value is safe to interpolate unquoted. */
+ *  (including empty) → '' (no flag), so the value is safe to interpolate unquoted.
+ *
+ *  D10: with the tool and model given, a level the tool itself lists for that model in the
+ *  catalog (`model-catalog.ts`, any signed-in account) passes too, when it is a plain word
+ *  ({@link EFFORT_RE}): Codex's `ultra` reaches the run. A saved level the model no longer lists
+ *  but that is in the set still passes (the menu just stops offering it). */
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
-export function sanitizeEffort(v: string | null): string {
-  return v && EFFORT_LEVELS.includes(v) ? v : '';
+export function sanitizeEffort(v: string | null, of?: { tool: string | null | undefined; model: string | null | undefined }): string {
+  if (!v) return '';
+  if (EFFORT_LEVELS.includes(v)) return v;
+  if (!of || !of.model || !EFFORT_RE.test(v)) return '';
+  const tool = asCatalogTool(of.tool || 'claude');
+  if (!tool) return '';
+  try { return effortsAnyAccount(tool, of.model).includes(v) ? v : ''; } catch { return ''; }
 }
 
 /**

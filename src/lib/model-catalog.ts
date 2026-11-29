@@ -321,6 +321,20 @@ export function offeredIds(tool: CatalogTool, home: string = homedir()): string[
   return [...ids];
 }
 
+/**
+ * D6/C2, the one model check every validator runs (super delegate, pool add, update, resume):
+ * null = accepted (some signed-in account offers it, `default`, or no good answer yet so only the
+ * shape check ran), else the refusal naming the ids that are offered.
+ */
+export function modelRefusal(tool: CatalogTool, value: string, home: string = homedir()): string | null {
+  if (!value || value === 'default') return null;
+  let offered: boolean | null;
+  try { offered = offeredByAny(tool, value, home); } catch { offered = null; }
+  if (offered !== false) return null;
+  const ids = offeredIds(tool, home);
+  return `no signed-in ${tool} account offers "${value}"; offered: ${ids.join(', ')} (see \`dreamcontext models --tool ${tool}\`)`;
+}
+
 /** The effort levels the tool lists for this model (empty = it reports none). */
 export function effortsFor(tool: CatalogTool, value: string, accountId?: string | null, home: string = homedir()): string[] {
   return findModel(tool, value, accountId, home)?.efforts ?? [];

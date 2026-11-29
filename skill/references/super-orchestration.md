@@ -226,14 +226,17 @@ line (`note done|drop|add` per line). Your open `super ask` is answered only whe
 names its item.
 
 ## 3. Models and effort
-Current models, latest of each via the alias (`--model opus|sonnet|haiku|fable`):
+Each family by its alias (`--model opus|sonnet|haiku|fable`): the alias always runs the newest model
+of the family the account has, so pass the alias, not a numbered id. Which models each account offers
+right now, and when the tool last said so, is the live list in `## Tools on this Mac` (and
+`dreamcontext models`); a model no signed-in account offers is refused with the offered ids.
 
-| Model | Alias | Id | Speed | $/MTok in / out | Default effort |
-|---|---|---|---|---|---|
-| Fable 5.2 | fable | claude-fable-5-2 | slower | 10 / 50 | high |
-| Opus 5.5 | opus | claude-opus-5-5 | moderate | 4 / 20 | medium |
-| Sonnet 5.5 | sonnet | claude-sonnet-5-5 | fast | 2 / 10 | high |
-| Haiku 5.5 | haiku | claude-haiku-5-5 | fastest | 0.1 / 0.5 | medium |
+| Family | Alias | Speed | $/MTok in / out | Default effort |
+|---|---|---|---|---|
+| Fable | fable | slower | 10 / 50 | high |
+| Opus | opus | moderate | 4 / 20 | medium |
+| Sonnet | sonnet | fast | 2 / 10 | high |
+| Haiku | haiku | fastest | 0.1 / 0.5 | medium |
 
 Work type → setting (the owner: `xhigh` only where edge cases are the risk, else what fits). Decide it
 for every job before delegating, the cheapest that fits; a habit or a handoff line never sets it. The

@@ -1718,7 +1718,8 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
     const bypass = !firstReadChild && url.searchParams.get('bypass') === '1';
     const model = sanitizeModel(url.searchParams.get('model'));
     const modelSource = parseModelSource(url.searchParams.get('modelSource'));
-    const effort = sanitizeEffort(url.searchParams.get('effort'));
+    // The effort is gated once the tool is read (D10: a level the tool lists for the model).
+    const effortParam = url.searchParams.get('effort');
     // Selects a system-prompt append, not an argv element — an unknown value degrades to
     // plain Claude Code rather than to a half-applied mode. See sanitizeChatMode.
     const mode = sanitizeChatMode(url.searchParams.get('mode'), vault);
@@ -1851,6 +1852,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
     const toolParsed = sanitizeTool(toolAsked);
     if (toolAsked !== null && !toolParsed) { rejectUpgrade(socket, 400); return; }
     const bridgeTool = toolParsed && (BRIDGE_TOOLS as readonly string[]).includes(toolParsed) ? toolParsed as Exclude<ToolId, 'claude'> : null;
+    const effort = sanitizeEffort(effortParam, { tool: bridgeTool ?? 'claude', model });
     if (bridgeTool && (assistant || card || chatAgent || mode === 'super')) {
       rejectUpgrade(socket, 400); return;
     }

@@ -70,7 +70,7 @@ describe('r29 model picker data', () => {
     expect(searchModels(tools, '   ')).toEqual([]);
   });
 
-  const real = { ...CONFIG, models: modelOptionsFrom(null), legacyModels: LEGACY_MODEL_OPTIONS.map((m) => ({ ...m })) } as ModelConfig;
+  const real = { ...CONFIG, models: modelOptionsFrom([]), legacyModels: LEGACY_MODEL_OPTIONS.map((m) => ({ ...m })) } as ModelConfig;
 
   it('Fable and Haiku are not legacy: current families carry their version, most capable first', () => {
     const s = claudeState(real);
