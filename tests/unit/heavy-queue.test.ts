@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join, posix, win32 } from 'node:path';
@@ -306,6 +306,24 @@ describe('builder heavy in two lines', () => {
     const blocked = await heavy(false); // a hard stop: one budget for all steps, as before
     expect(blocked.held).toBeNull();
   });
+
+  it('a light step that falls back because the Mac turned hot does not slip a heavy slot beside the light steps', async () => {
+    for (const p of fastSlotPaths(slots)) expect(acquireFileLock(p, Date.now(), 5_000)).toBe(true); // two light steps running
+    // Limit 1 from load alone at first; 21 s into the fast wait the heat check says hard stop.
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+    try {
+      let asked = 0;
+      const r = await acquireHeavyReporting({
+        cwd: root, lockPath: lock(), slotDir: slots, maxWaitS: 22, ps: () => '',
+        heavyLimit: async () => 1,
+        lightOk: async () => { asked += 1; if (asked === 1) { setTimeout(() => vi.setSystemTime(Date.now() + 21_000), 300); return true; } return false; },
+        job: { key: 'fb', size: 1, label: 'tsc', line: 'fast', shared: true },
+      });
+      // The fall-back to the heavy line counts every step: both light slots are held, so it gets nothing (a stale "load only" reading would have let it in).
+      expect(r.held).toBeNull();
+      expect(asked).toBeGreaterThanOrEqual(2);
+    } finally { vi.useRealTimers(); }
+  }, 15_000);
 
   it('a short check runs while the heavy lock is held', async () => {
     expect(acquireFileLock(lock(), Date.now(), 5_000)).toBe(true);

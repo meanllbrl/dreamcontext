@@ -80,6 +80,7 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
   const waitS = o.maxWaitS ?? (first === 1 ? HEAVY_HOT_WAIT_S : HEAVY_DEFAULT_WAIT_S);
   const started = Date.now();
   let fastMs = 0;
+  let fellBack = false;
   // A limit of 1 from the load alone does not stop a light step: it keeps its fast slots.
   const loadOnly = first <= 1 && await (o.lightOk ?? lightStepsAllowed)();
   const lightOnly = o.job?.line === 'fast' && loadOnly;
@@ -87,19 +88,20 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
     const r = await tryFast(o, o.job, first, waitS, lightOnly);
     fastMs = Date.now() - started;
     if (!r.hot) return { held: r.held, line: 'fast', waitS, busy: r.busy, waits: { lockMs: 0, slotFullMs: 0, slotLineMs: 0, limit: first, fastMs } };
+    fellBack = true; // the Mac turned hot while it waited: whatever was read before is out of date
   }
   const queued = Date.now();
   const shared = o.job?.shared === true;
   const place = o.job && !shared ? QueuePlace.enter(heavyQueueDir(o.lockPath), o.job, Date.now()) : null;
   const tell = waitNotes(o, place, o.lockPath, 'heavy');
-  let entry: number | null = first;
+  let entry: number | null = fellBack ? null : first; // after a fall-back the limit is read afresh
   let lastLimit = first;
   let repoLocked = false;
   let slotPlace: QueuePlace | null = null;
   let slotNotes: (now: number) => void = () => {};
   const waits: WaitParts = { lockMs: 0, slotFullMs: 0, slotLineMs: 0, limit: first, fastMs };
   let tick = queued;
-  let loadHeavyOnly = loadOnly;
+  let loadHeavyOnly = loadOnly && !fellBack;
   const undoPark = parkOnSignal(() => { place?.park(Date.now()); (slotPlace as QueuePlace | null)?.park(Date.now()); });
   const held = await acquireHeavy(o.cwd, {
     waitMs: Math.max(0, waitS * 1000 - (Date.now() - started)),
