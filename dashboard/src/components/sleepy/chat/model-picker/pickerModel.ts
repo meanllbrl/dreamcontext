@@ -86,8 +86,9 @@ export function antigravityLine(id: string): { line: string; version: number } {
  * "Legacy models". A list with one family (or no versions) is all current. Antigravity's list is
  * split per line ({@link antigravityLine}): legacy only where a newer version of the same line exists.
  */
-export function splitByVersion(models: { id: string; label: string }[], tool: PickerTool): { current: PickerModel[]; legacy: PickerModel[] } {
-  const rows = models.map((m) => ({ tool, id: m.id, label: m.label }));
+export function splitByVersion(models: { id: string; label: string; efforts?: string[] }[], tool: PickerTool): { current: PickerModel[]; legacy: PickerModel[] } {
+  // A model's own levels ride on its row (D10: Codex's `ultra` only where that model lists it).
+  const rows = models.map((m) => ({ tool, id: m.id, label: m.label, ...(m.efforts && m.efforts.length ? { efforts: m.efforts } : {}) }));
   const keyed = models.map((m) => (tool === 'antigravity' ? antigravityLine(m.id) : { line: '', version: versionOf(m) }));
   if (!keyed.some((k) => Number.isFinite(k.version))) return { current: rows, legacy: [] };
   const top = new Map<string, number>();
@@ -112,8 +113,12 @@ export function claudeState(config: ModelConfig): PickerToolState {
     label: 'Claude',
     ready: true,
     blocker: '',
-    current: [...config.models].sort((a, b) => rank(a.id) - rank(b.id)).map((m) => ({ tool: 'claude' as const, id: m.id, label: m.label })),
-    legacy: (config.legacyModels ?? []).map((m) => ({ tool: 'claude' as const, id: m.id, label: m.label, efforts: m.efforts })),
+    // D10: each row offers its own levels as Claude Code lists them for this account.
+    current: [...config.models].sort((a, b) => rank(a.id) - rank(b.id)).map((m) => {
+      const own = config.modelEfforts?.[m.id] ?? m.efforts;
+      return { tool: 'claude' as const, id: m.id, label: m.label, ...(own ? { efforts: own } : {}) };
+    }),
+    legacy: (config.legacyModels ?? []).map((m) => ({ tool: 'claude' as const, id: m.id, label: m.label, efforts: config.modelEfforts?.[m.id] ?? m.efforts })),
     efforts: config.efforts,
   };
 }

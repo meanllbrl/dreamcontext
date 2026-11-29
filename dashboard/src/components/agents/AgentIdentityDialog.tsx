@@ -14,7 +14,8 @@ import {
 } from '../../hooks/useAgents';
 import { memberLevel } from '../../lib/memberLevel';
 import { useWhiteboardList } from '../../hooks/useWhiteboards';
-import { useAgentTools, useCodexAccounts } from '../../hooks/useAgentCapabilities';
+import { useAgentModelConfig, useAgentTools, useCodexAccounts } from '../../hooks/useAgentCapabilities';
+import { servedModelChoices } from '../../lib/agentComposer';
 import { SOUL_MAX_CHARS, SOUL_TEMPLATES, normalizeSoul, soulProblem, soulTemplate, type SoulTemplateId } from '../../generated/soul-templates';
 import { AgentAvatar } from './AgentAvatar';
 import { AgentPermissionsSection } from './AgentPermissionsSection';
@@ -178,6 +179,8 @@ export function AgentIdentityDialog({
   useEffect(() => { if (!editing) draftTitle.current?.(form.title); }, [editing, form.title]);
   const [original, setOriginal] = useState<IdentityForm | null>(editing ? null : EMPTY_IDENTITY_FORM);
   const tools = useAgentTools().data;
+  // D11: Claude's choices are the served list (the constant is first paint only); a saved model stays.
+  const claudeModels = servedModelChoices(useAgentModelConfig().data, MODELS, form.tool === 'claude' ? form.model : '');
   const codexToolInfo = tools?.find((x) => x.tool === 'codex');
   const agyInfo = tools?.find((x) => x.tool === 'antigravity');
   // The model list is the picked tool's own.
@@ -507,10 +510,7 @@ export function AgentIdentityDialog({
               <option value="">{t('agents.profile.modelDefault')}</option>
               {form.tool !== 'claude'
                 ? (codexInfo?.models ?? []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)
-                : MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
-              {form.tool === 'claude' && form.model && !(MODELS as readonly string[]).includes(form.model) && (
-                <option value={form.model}>{form.model}</option>
-              )}
+                : claudeModels.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </label>
           <label className="aid-field">

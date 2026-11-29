@@ -10,7 +10,8 @@ import {
   useUploadAgentPhoto,
 } from '../../hooks/useAutomations';
 import { findAgent, useAgents } from '../../hooks/useAgents';
-import { useAgentTools, useCodexAccounts } from '../../hooks/useAgentCapabilities';
+import { useAgentModelConfig, useAgentTools, useCodexAccounts } from '../../hooks/useAgentCapabilities';
+import { servedModelChoices } from '../../lib/agentComposer';
 import { RequestError } from '../../api/client';
 import { requestOpenAgents } from '../../lib/openAgents';
 import { useI18n } from '../../context/I18nContext';
@@ -354,6 +355,8 @@ export function AutomationDialog({
   // A home board's read denies stay on Claude (Track T W4), and a Codex run cannot hold them.
   const hasBoard = !!(start?.whiteboard || agent?.whiteboard);
   const tools = useAgentTools().data;
+  // D11: Claude's choices are the served list (the constant is first paint only); a saved model stays.
+  const claudeModels = servedModelChoices(useAgentModelConfig().data, MODELS, tool === 'claude' ? model : '');
   const codexInfo = tools?.find((t) => t.tool === 'codex');
   const agyInfo = tools?.find((t) => t.tool === 'antigravity');
   // The model list is the picked tool's own; a Claude model never goes to another vendor.
@@ -801,7 +804,7 @@ export function AutomationDialog({
             <select className="agent-select" value={model} onChange={(e) => setModel(e.target.value)}>
               {tool !== 'claude'
                 ? <><option value={CODEX_DEFAULT}>Account default</option>{(toolInfo?.models ?? []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</>
-                : MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+                : claudeModels.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </label>
           {(codexInfo || agyInfo || tool !== 'claude') && !hasBoard && !bound && (

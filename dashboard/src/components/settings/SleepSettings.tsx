@@ -15,6 +15,8 @@ import {
 import { useSleep, sleepThresholds, DEFAULT_SLEEP_THRESHOLDS } from '../../hooks/useSleep';
 import { useAutoSleep, useSetAutoSleep, useCancelAutoSleep, type AutoSleepTrigger } from '../../hooks/useAutoSleep';
 import { Toggle } from './SettingRow';
+import { useAgentModelConfig } from '../../hooks/useAgentCapabilities';
+import { modelFamily, servedModelChoices } from '../../lib/agentComposer';
 import './SleepSettings.css';
 
 /**
@@ -52,8 +54,14 @@ function ladderViolation(t: Record<Level, number>): Level | null {
  * chip in Models, so the per-specialist selects give way to that row. Classic passes nothing
  * and keeps its table.
  */
+/** A sleep specialist runs on an exact id; Fable is a deliberate opt-out of this picker. */
+const sleepPick = (m: { id: string; resolvedId?: string | null; efforts?: string[] }): string | null =>
+  m.resolvedId && modelFamily(m.resolvedId) !== 'fable' ? m.resolvedId : null;
+
 export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JSX.Element {
   const { t } = useI18n();
+  // D11: the exact ids Claude Code names today (the constant is first paint only); a saved id stays.
+  const served = useAgentModelConfig().data;
   const { data: config } = useConfig();
   const { data: shippedDefaults } = useSleepSpecialistDefaults();
   const { data: sleep } = useSleep();
@@ -217,7 +225,7 @@ export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JS
                   onChange={(e) => setSpecialist(name, 'model', e.target.value)}
                 >
                   <option value="">{defaultLabel(shipped?.model)}</option>
-                  {SLEEP_MODEL_OPTIONS.map((m) => <option key={m} value={m}>{m}</option>)}
+                  {servedModelChoices(served, SLEEP_MODEL_OPTIONS, o?.model ?? '', sleepPick).map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
                 <select
                   className={`settings-text-input sleep-specialist-select${o?.effort ? ' sleep-specialist-select--set' : ''}`}
