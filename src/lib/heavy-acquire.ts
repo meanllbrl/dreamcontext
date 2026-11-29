@@ -26,7 +26,7 @@ import { QUEUE_KEEP_MS, QueuePlace, fastSlotLimit, ordered, readTickets, ticketR
 
 /** Wait while very hot and no --max-wait was given: a wait plus a slowed run stays under the
  *  Bash tool's 600 s cap. */
-export const HEAVY_HOT_WAIT_S = 120;
+export const HEAVY_HOT_WAIT_S = 100;
 
 export interface HeavyAcquireOpts {
   cwd: string;
@@ -38,7 +38,7 @@ export interface HeavyAcquireOpts {
   heavyLimit?: () => Promise<number>;
   ps: () => string;
   /** This check's place in line. Absent: no queue, the lock is raced as it always was. */
-  job?: { key: string; size: number; label: string; line: QueueLine; shared?: boolean };
+  job?: { key: string; size: number; label: string; line: QueueLine; shared?: boolean; /** False while the step cannot run now (its browser slot is busy): it then holds no one back. */ ready?: () => boolean };
   /** A line for the waiter, printed as it starts waiting and every {@link WAIT_NOTE_MS}. */
   note?: (line: string) => void;
   /** Is the machine past its cores right now (tests inject it)? */
@@ -92,6 +92,7 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
   let slotNotes: (now: number) => void = () => {};
   const waits: WaitParts = { lockMs: 0, slotFullMs: 0, slotLineMs: 0, limit: first, fastMs };
   let tick = queued;
+  const undoPark = parkOnSignal(() => { place?.park(Date.now()); (slotPlace as QueuePlace | null)?.park(Date.now()); });
   const held = await acquireHeavy(o.cwd, {
     waitMs: Math.max(0, waitS * 1000 - (Date.now() - started)),
     slotDir: o.slotDir,
@@ -109,17 +110,18 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
         slotNotes = waitNotes(o, slotPlace, null, 'heavy slot');
       }
     },
-    turn: place ? (now) => { const mine = place.myTurn(now); if (!mine) tell(now); return mine; } : undefined,
+    turn: place ? (now) => { const mine = turnOf(place, now, o.job?.ready); if (!mine) tell(now); return mine; } : undefined,
     onSlot: () => { slotPlace?.leave(); },
     slotTurn: o.job ? (now, free) => {
       if (free > 0) waits.slotLineMs += now - tick; else waits.slotFullMs += now - tick;
       tick = now;
       if (!slotPlace) return true;
-      const mine = slotPlace.myTurn(now, free);
+      const mine = turnOf(slotPlace, now, o.job?.ready, free);
       if (!mine) slotNotes(now);
       return mine;
     } : undefined,
   });
+  undoPark();
   if (held) {
     place?.leave();
     return { held, line: 'heavy', waitS, busy: null, waits };
@@ -131,6 +133,30 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
   const why = busyMessage(o, { waitS, lastLimit, repoLocked });
   const kept = place ?? (slotPlace as QueuePlace | null);
   return { held: null, line: 'heavy', waitS, busy: kept ? `${why}${keptPlace(kept)}` : `${why} Run the same command again.`, waits };
+}
+
+const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
+
+/**
+ * While a check waits in line, a kill (the agent's Bash timeout sends SIGTERM) parks its places
+ * first, so the same command takes them back: no waiter dies leaving a ghost. Returns the undo.
+ */
+export function parkOnSignal(park: () => void): () => void {
+  const hs = (Object.keys(SIGNALS) as (keyof typeof SIGNALS)[]).map((sig) => {
+    const h = () => { try { park(); } catch { /* the place is a courtesy */ } process.exit(128 + SIGNALS[sig]); };
+    process.once(sig, h);
+    return [sig, h] as const;
+  });
+  return () => { for (const [sig, h] of hs) process.off(sig, h); };
+}
+
+/** Its turn, and whether the step could use it: a step that cannot run now says so and stops holding the line. The turn is asked either way: it is the heartbeat. */
+function turnOf(place: QueuePlace, now: number, ready: (() => boolean) | undefined, room: number = 1): boolean {
+  const mine = place.myTurn(now, room);
+  let can = true;
+  try { can = ready?.() ?? true; } catch { can = true; }
+  place.setBlocked(!can, now);
+  return mine && can;
 }
 
 /** `hot`: the Mac turned very hot while waiting, the job goes to the one heavy line. */
@@ -151,11 +177,13 @@ async function tryFast(o: HeavyAcquireOpts, job: NonNullable<HeavyAcquireOpts['j
     hot = n === 0;
     return n;
   };
+  const undoPark = parkOnSignal(() => place.park(Date.now()));
   const held = await acquireFastSlot({
     waitMs: waitS * 1000, paths: fastSlotPaths(o.slotDir), limit,
     room: () => heat - stepsHeld(o.slotDir),
     turn: (now) => { const mine = place.myTurn(now); if (!mine) tell(now); return mine; },
   });
+  undoPark();
   if (held || hot) { place.leave(); return { held, hot, busy: null }; }
   place.park(Date.now());
   return { held: null, hot: false, busy: `all fast slots of this machine stayed busy for ${waitS}s, held by ${fastHolders(o.slotDir, o.ps)}; NOTHING ran.${keptPlace(place)}` };

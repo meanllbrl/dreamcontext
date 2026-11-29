@@ -100,7 +100,8 @@ export function listProcesses(): string {
 /** `builder heavy`'s exit code when the lock stayed busy and nothing ran (EX_TEMPFAIL). */
 export const HEAVY_LOCK_BUSY_EXIT = 75;
 /** Long enough to sit behind one or two type-checks, short of the Bash tool's 600 s cap. */
-export const HEAVY_DEFAULT_WAIT_S = 300;
+/** One agent Bash call is cut at 120 s: a wait that fits in it. A longer wait parks or detaches (builder heavy). */
+export const HEAVY_DEFAULT_WAIT_S = 100;
 
 /**
  * One heavy check at a time per CHECKOUT, shared by every builder and the orchestrator working
@@ -440,6 +441,11 @@ export function browserSlotPaths(dir: string): string[] {
  * AND one of these. Returns its release, or null when none came free in time (the caller exits 75
  * with its place kept, like any heavy wait).
  */
+/** Browser slots no live process holds right now (a peek: nothing is taken). */
+export function browserSlotsFree(dir: string): number {
+  return BROWSER_SLOTS - liveHolders(browserSlotPaths(dir));
+}
+
 export async function acquireBrowserSlot(opts: { slotDir: string; waitMs: number; pollMs?: number; now?: () => number }): Promise<(() => void) | null> {
   const now = opts.now ?? Date.now;
   const deadline = now() + Math.max(0, opts.waitMs);

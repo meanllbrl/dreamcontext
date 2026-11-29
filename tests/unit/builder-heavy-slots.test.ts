@@ -237,13 +237,13 @@ describe('machine heavy slots under heat', () => {
     releaseFileLock(lock('busy'));
   });
 
-  it('the hot default wait is 120 s (no --max-wait), the cool one stays 300 s', async () => {
-    expect(HEAVY_HOT_WAIT_S).toBe(120);
+  it('the default wait, hot or cool, fits one agent Bash call (100 s)', async () => {
+    expect(HEAVY_HOT_WAIT_S).toBe(100);
     const hot = await acquireHeavyReporting({ cwd: root, lockPath: lock('h'), slotDir: slots, heavyLimit: async () => 1, ps: () => '' });
-    expect(hot.waitS).toBe(120);
+    expect(hot.waitS).toBe(100);
     hot.held!.release();
     const cool = await acquireHeavyReporting({ cwd: root, lockPath: lock('c'), slotDir: slots, heavyLimit: async () => 2, ps: () => '' });
-    expect(cool.waitS).toBe(300);
+    expect(cool.waitS).toBe(100);
     cool.held!.release();
   });
 });

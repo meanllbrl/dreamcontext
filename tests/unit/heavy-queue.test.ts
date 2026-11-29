@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join, posix, win32 } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { acquireHeavy, fastSlotPaths, heavySlotPaths, heavyLockPath } from '../../src/lib/builder-tools.js';
+import { BROWSER_SLOTS, acquireHeavy, browserSlotPaths, browserSlotsFree, fastSlotPaths, heavySlotPaths, heavyLockPath } from '../../src/lib/builder-tools.js';
 import { acquireFileLock, releaseFileLock } from '../../src/lib/file-lock.js';
 import { builderHeavy, type BuilderDeps } from '../../src/cli/commands/builder.js';
-import { heavyQueueDir, queueReport } from '../../src/lib/heavy-acquire.js';
+import { acquireHeavyReporting, heavyQueueDir, queueReport } from '../../src/lib/heavy-acquire.js';
 import {
-  FAST_TEST_FILES, QUEUE_AGE_MS, QUEUE_KEEP_MS, QueuePlace, countRelatedTests, repoRelativeSource, fastSlotLimit, jobKey, ordered, queueOf, readTickets, safeLabel, type Ticket,
+  FAST_TEST_FILES, QUEUE_AGE_MS, QUEUE_KEEP_MS, QueuePlace, countRelatedTests, repoRelativeSource, fastSlotLimit, jobKey, ordered, queueOf, readTickets, safeLabel, ticketRow, type Ticket,
 } from '../../src/lib/heavy-queue.js';
 
 const files = (n: number) => Array.from({ length: n }, (_, i) => `tests/unit/f${i}.test.ts`).join(' ');
@@ -184,6 +184,28 @@ describe('the line', () => {
     expect(readTickets(dir, NOW + 1000).map((x) => x.key)).toEqual(['p']);
   });
 
+  it('a blocked step holds nobody back, unless it is starving', () => {
+    const blocked = QueuePlace.enter(dir, { key: 'browser', size: 1, label: 'browser script' }, NOW - 1000);
+    blocked.setBlocked(true, NOW - 1000);
+    const free = QueuePlace.enter(dir, { key: 'tsc', size: 1, label: 'tsc' }, NOW);
+    // the browser script asked first and would go first, but cannot run: tsc is not behind it
+    expect(free.spot(NOW).position).toBe(1);
+    expect(blocked.spot(NOW).position).toBe(1); // its own view: first, but it cannot use the turn (turnOf says so)
+    blocked.setBlocked(false, NOW);
+    expect(free.spot(NOW).position).toBe(2); // it can run again: its place counts
+    blocked.setBlocked(true, NOW);
+    // starving: past the age it outranks everybody even blocked, so it cannot wait for ever
+    mkdirSync(join(dir, 'old'));
+    writeFileSync(join(dir, 'old', 'browser.json'), JSON.stringify({ ...t('browser', 4, NOW - QUEUE_AGE_MS - 1), seen: NOW, blocked: true }));
+    const late = QueuePlace.enter(join(dir, 'old'), { key: 'tsc2', size: 1, label: 'tsc' }, NOW);
+    expect(late.spot(NOW).position).toBe(2);
+  });
+
+  it('a blocked ticket says so in the queue row', () => {
+    expect(ticketRow({ ...t('b', 4, NOW), blocked: true }, 0, NOW)).toMatch(/waiting for a browser slot/);
+    expect(ticketRow(t('b', 4, NOW), 0, NOW)).not.toMatch(/browser slot/);
+  });
+
   it('a torn ticket is dropped and no ticket at all reads as first in line', () => {
     writeFileSync(join(dir, 'torn.json'), '{');
     expect(readTickets(dir, NOW)).toEqual([]);
@@ -224,6 +246,39 @@ describe('builder heavy in two lines', () => {
     writeFileSync(join(root, 'vitest'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     return `PATH=${root}:$PATH vitest run tests/unit/a.test.ts`;
   };
+
+  it('a browser step with no browser slot does not hold the heavy line: the step behind it runs', async () => {
+    // Both browser slots busy; two heavy slots free. The browser step waits, the check behind it must not.
+    for (const p of browserSlotPaths(slots)) expect(acquireFileLock(p, Date.now(), 5_000)).toBe(true);
+    expect(browserSlotsFree(slots)).toBe(0);
+    const browser = await acquireHeavyReporting({ cwd: root, lockPath: lock(), slotDir: slots, maxWaitS: 0, heavyLimit: async () => 2, ps: () => '', job: { key: 'b', size: 4, label: 'browser script', line: 'heavy', ready: () => browserSlotsFree(slots) > 0 } });
+    expect(browser.held).toBeNull();
+    const behind = await acquireHeavyReporting({ cwd: join(root, 'other'), lockPath: join(root, 'other.lock'), slotDir: slots, maxWaitS: 0, heavyLimit: async () => 2, ps: () => '', job: { key: 'c', size: 5, label: 'tests', line: 'heavy' } });
+    expect(behind.held).not.toBeNull();
+    behind.held!.release();
+    for (const p of browserSlotPaths(slots)) releaseFileLock(p);
+    expect(browserSlotsFree(slots)).toBe(BROWSER_SLOTS);
+  });
+
+  it('a wait that does not fit one Bash call goes on by itself and prints how to follow it', async () => {
+    expect(acquireFileLock(lock(), Date.now(), 5_000)).toBe(true);
+    const rec = join(root, 'argv.txt');
+    writeFileSync(join(root, 'self.sh'), `#!/bin/sh\necho "$@" > ${rec}\nexit 0\n`, { mode: 0o755 });
+    const code = await builderHeavy({ ...deps(), firstWaitS: 0, selfArgv: () => [join(root, 'self.sh')] }, [process.execPath, '-e', 'process.exit(0)'], {});
+    expect(err.join('\n')).toMatch(/still in line after 0s.*background/);
+    expect(err.join('\n')).not.toMatch(/KEPT|same command from this checkout/); // no retry advice: a retry would be a second waiter
+    expect(code).toBe(1); // the stand-in runner never writes a check state: "did not start"; the point is the hand-over below
+    const argv = readFileSync(rec, 'utf-8');
+    expect(argv).toMatch(/builder heavy --run-id h\w+ --max-wait 1500 --/);
+    // the foreground waiter parked: its place is kept for the runner
+    expect(readTickets(heavyQueueDir(lock()), Date.now()).length).toBe(1);
+  });
+
+  it('an explicit short --max-wait is respected: no hand-over', async () => {
+    expect(acquireFileLock(lock(), Date.now(), 5_000)).toBe(true);
+    expect(await builderHeavy({ ...deps(), firstWaitS: 5 }, [process.execPath, '-e', 'process.exit(0)'], { maxWait: '0' })).toBe(75);
+    expect(err.join('\n')).not.toMatch(/background/);
+  });
 
   it('a short check runs while the heavy lock is held', async () => {
     expect(acquireFileLock(lock(), Date.now(), 5_000)).toBe(true);

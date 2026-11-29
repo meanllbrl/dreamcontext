@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { builderHeavy, checksDir, HEAVY_DIED_EXIT, type BuilderDeps } from '../../src/cli/commands/builder.js';
+import { builderHeavy, checksDir, HEAVY_DIED_EXIT, HEAVY_NOT_RUN_EXIT, type BuilderDeps } from '../../src/cli/commands/builder.js';
 import { HEAVY_LOCK_BUSY_EXIT, heavyLockPath, heavySlotPaths } from '../../src/lib/builder-tools.js';
-import { releaseFileLock } from '../../src/lib/file-lock.js';
+import { acquireFileLock, releaseFileLock } from '../../src/lib/file-lock.js';
 import { readSuiteRecord, suiteRecordId, writeSuiteRecord } from '../../src/lib/suite-record.js';
 
 /**
@@ -96,6 +96,18 @@ describe('builder heavy --detach / --wait', () => {
       expect(await builderHeavy(deps(), [], { wait: id })).toBe(HEAVY_DIED_EXIT);
     } finally { delete process.env.T; }
   }, 20_000);
+
+  it('a runner that gave up in line is not "still running": --wait gives 76, and a plain --detach waits 1500 s', async () => {
+    expect(acquireFileLock(heavyLockPath(repo), Date.now(), 60_000)).toBe(true);
+    try {
+      expect(await builderHeavy(deps(), [process.execPath, '-e', 'process.exit(0)'], { runId: 'hgaveup1', maxWait: '0' })).toBe(HEAVY_LOCK_BUSY_EXIT);
+      expect(await builderHeavy(deps(), [], { wait: 'hgaveup1' })).toBe(HEAVY_NOT_RUN_EXIT);
+    } finally { releaseFileLock(heavyLockPath(repo)); }
+    const rec = join(root, 'argv.txt');
+    writeFileSync(join(root, 'self.sh'), `#!/bin/sh\necho "$@" > ${rec}\nexit 0\n`, { mode: 0o755 });
+    await builderHeavy({ ...deps(), selfArgv: () => [join(root, 'self.sh')] }, [process.execPath, '-e', 'process.exit(0)'], { detach: true });
+    expect(readFileSync(rec, 'utf-8')).toMatch(/--max-wait 1500 /);
+  });
 
   it('the runner half: --run-id writes its state before the line and its exit at the end', async () => {
     const code = await builderHeavy(deps(), [process.execPath, '-e', 'process.exit(0)'], { runId: 'habc123de' });

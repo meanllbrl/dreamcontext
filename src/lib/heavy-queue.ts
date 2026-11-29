@@ -186,6 +186,8 @@ export interface Ticket {
   host?: string;
   /** The wait ran out on purpose: the place is kept without a process (see {@link QueuePlace.park}). */
   parked?: boolean;
+  /** It cannot run right now (a browser step with both browser slots busy): it stands in the line but holds nobody back, unless it is starving. */
+  blocked?: boolean;
 }
 
 function alive(pid: number): boolean {
@@ -248,6 +250,7 @@ export interface QueueSpot { position: number; ahead: Ticket[] }
 /** One waiter's ticket in one line. */
 export class QueuePlace {
   private lastBeat = 0;
+  private blocked = false;
   private constructor(private readonly dir: string, private readonly key: string) {}
 
   /** Take a place, or the one this job already has. Never throws. */
@@ -265,7 +268,9 @@ export class QueuePlace {
   spot(now: number): QueueSpot {
     const all = readTickets(this.dir, now);
     if (!all.some((t) => t.key === this.key)) return { position: 1, ahead: [] };
-    const line = ordered(all.filter((t) => t.key === this.key || isLive(t, now)), now);
+    // A blocked step cannot use a slot now, so it does not hold the place of one that can; a
+    // starving one (past QUEUE_AGE_MS) still outranks everybody, which is what protects it.
+    const line = ordered(all.filter((t) => t.key === this.key || (isLive(t, now) && (!t.blocked || now - t.at >= QUEUE_AGE_MS))), now);
     const i = line.findIndex((t) => t.key === this.key);
     return { position: i + 1, ahead: line.slice(0, i) };
   }
@@ -285,6 +290,16 @@ export class QueuePlace {
     }
   }
 
+  /** Say whether this step can run right now. Written only when it changes. Never throws. */
+  setBlocked(blocked: boolean, now: number): void {
+    if (blocked === this.blocked) return;
+    try {
+      const me = readTickets(this.dir, now).find((t) => t.key === this.key);
+      if (me) write(this.dir, { ...me, blocked: blocked || undefined });
+      this.blocked = blocked;
+    } catch { /* the place is a courtesy */ }
+  }
+
   /** The check got its lock: the place is spent. */
   leave(): void {
     try { rmSync(join(this.dir, `${this.key}.json`), { force: true }); } catch { /* gone */ }
@@ -301,5 +316,5 @@ export class QueuePlace {
 
 /** One readable row: `#2 tsc (first asked 40s ago)`. */
 export function ticketRow(t: Ticket, i: number, now: number): string {
-  return `#${i + 1} ${t.label} (first asked ${Math.round((now - t.at) / 1000)}s ago)`;
+  return `#${i + 1} ${t.label} (first asked ${Math.round((now - t.at) / 1000)}s ago${t.blocked ? ', waiting for a browser slot, holds nobody back' : ''})`;
 }
