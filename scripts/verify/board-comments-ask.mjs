@@ -56,7 +56,7 @@ const ANSWER = (name, hold) => `
   }
   return 'Hepsini cevapladım.';`;
 
-const STANDIN = superStandin({ reports: REPORTS, cli: CLI, main: ANSWER('Claude', 9000), member: ANSWER('Nova', 7000) });
+const STANDIN = superStandin({ reports: REPORTS, cli: CLI, main: ANSWER('Claude', 22000), member: ANSWER('Nova', 22000) });
 
 const dc = (...a) => spawnSync(process.execPath, [CLI, ...a], { cwd: PROJ, env: env(), encoding: 'utf-8' });
 const reports = () => readNd(REPORTS);
@@ -215,6 +215,7 @@ async function main() {
     await toBoard(page);
     await openPanel(page);
     ok('after a reload it still says answering', await until(page, async () => (await askState(page)) === 'working' && /Super is answering/.test(await askText(page)), 15000), `${await askState(page)} ${await askText(page)}`);
+    await shots(page, "02b-after-reload");
 
     // 4. Replies under each comment within ~2 s, green pins, nothing resolved, all answered.
     const lags = [];
@@ -225,6 +226,7 @@ async function main() {
       lags.push(Date.now() - at);
     }
     ok('every CLI reply wrote', replied('Claude').length === 3 && replied('Claude').every((r) => r.status === 0), JSON.stringify(replied('Claude')));
+    console.log(`  reply-to-panel lags ms: ${JSON.stringify(lags)}`);
     ok('each reply showed in the panel within ~2 s', lags.every((l) => l <= 2600), JSON.stringify(lags));
     ok('the three pins are green', await until(page, async () => (await page.locator('[data-testid="wb-comment-pin"][data-answered]').count()) === 3, 10000));
     ok('a reply preview sits under each comment', (await page.getByTestId('wb-comment-reply-preview').count()) === 3);
@@ -246,12 +248,15 @@ async function main() {
     ok('"Nova is answering 1"', await until(page, async () => (await askState(page)) === 'working' && /Nova is answering 1/.test(await askText(page)), 10000), await askText(page));
     ok('ONE tagged message reached Nova', await until(page, async () => tagTurns('member-turn').filter((r) => r.slug === 'nova').length === 1, 30000));
     ok('the window did not open on Nova', (await page.locator('[data-testid="super-dock-member"]').count()) === 0);
+    await shots(page, "04-member-sending");
     await page.reload({ waitUntil: 'domcontentloaded' });
     await toBoard(page);
     await openPanel(page);
     ok('after a reload Nova is still answering', await until(page, async () => (await askState(page)) === 'working' && /Nova is answering/.test(await askText(page)), 15000), `${await askState(page)} ${await askText(page)}`);
+    await shots(page, "04b-member-after-reload");
     ok('Nova replied through the CLI', await until(page, async () => replied('Nova').length === 1 && replied('Nova')[0].status === 0, 60000), JSON.stringify(replied('Nova')));
     ok('the button ends at "All 4 answered"', await until(page, async () => (await askState(page)) === 'all-answered' && /All 4 answered/.test(await askText(page)), 15000), `${await askState(page)} ${await askText(page)}`);
+    await shots(page, "05-member-answered");
     ok('Nova\'s reply carries its name', /Nova replied/.test(await page.locator('[data-testid="wb-comments-panel"]').first().innerText().catch(() => '')));
     await page.waitForTimeout(3000);
     ok('Nova got it once, the Super not again', tagTurns('member-turn').length === 1 && tagTurns('super-turn').length === 1);
