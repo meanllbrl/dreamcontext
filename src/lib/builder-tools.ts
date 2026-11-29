@@ -144,7 +144,8 @@ export const HEAVY_SLOT_FLOOR = 2;
 const CORES_PER_SLOT = 2;
 /** The whole machine's share per check, and the room a new check needs right now. */
 const TOTAL_GB_PER_SLOT = 4;
-const FREE_GB_PER_SLOT = 2;
+/** 2 -> 1.5 (owner, 2026-11-29: the line waited with the Mac idle enough). Measured here: 4 GB free = 2 slots either way; it matters below 4 GB. */
+const FREE_GB_PER_SLOT = 1.5;
 
 export interface MachineRoom { cores?: number; totalGb?: number; availGb?: number | null; held?: number }
 
@@ -196,6 +197,11 @@ export function fastSlotPaths(dir: string): string[] {
 /** How many heavy slots a LIVE process holds right now (a dead holder's file does not count). */
 export function heavySlotsHeld(dir: string): number {
   return liveHolders(heavySlotPaths(dir));
+}
+
+/** How many fast slots a LIVE process holds right now. */
+export function fastSlotsHeld(dir: string): number {
+  return liveHolders(fastSlotPaths(dir));
 }
 
 /** Every step running on the machine now: heavy slots and fast slots together. */

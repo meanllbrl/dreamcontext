@@ -56,7 +56,8 @@ describe('machine heavy slots', () => {
     expect(machineHeavySlots({ cores: 2, totalGb: 8 })).toBe(2);
     // Free memory bounds it live, running checks counted back in; no reading never slows a check.
     expect(machineHeavySlots({ cores: 16, totalGb: 64, availGb: 2, held: 0 })).toBe(2);
-    expect(machineHeavySlots({ cores: 16, totalGb: 64, availGb: 6, held: 3 })).toBe(6);
+    expect(machineHeavySlots({ cores: 16, totalGb: 64, availGb: 6, held: 3 })).toBe(7); // 1.5 GB of free memory per slot
+    expect(machineHeavySlots({ cores: 16, totalGb: 64, availGb: 3, held: 0 })).toBe(2);
     expect(machineHeavySlots({ cores: 16, totalGb: 64, availGb: null })).toBe(8);
   });
 

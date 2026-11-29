@@ -280,6 +280,23 @@ describe('builder heavy in two lines', () => {
     expect(err.join('\n')).not.toMatch(/background/);
   });
 
+  it('load alone (heavy limit 1) does not stop light steps: both fast slots stay, beside a running heavy step', async () => {
+    expect(acquireFileLock(heavySlotPaths(slots)[0], Date.now(), 5_000)).toBe(true); // a heavy step runs: the limit is 1
+    const light = (key: string, lightOk: boolean) => acquireHeavyReporting({ cwd: root, lockPath: lock(), slotDir: slots, maxWaitS: 0, heavyLimit: async () => 1, ps: () => '', lightOk: async () => lightOk, job: { key, size: 1, label: 'tsc', line: 'fast' } });
+    const a = await light('a', true);
+    const b = await light('b', true);
+    expect(a.line).toBe('fast');
+    expect(a.held).not.toBeNull();
+    expect(b.held).not.toBeNull(); // two light steps at once
+    const c = await light('c', true);
+    expect(c.held).toBeNull(); // the third waits: two fast slots, no more
+    a.held!.release(); b.held!.release();
+    // a hard stop (heat or memory pressure critical: lightOk false) keeps the old rule: light steps go to the one heavy line, which is full
+    const d = await light('d', false);
+    expect(d.held).toBeNull();
+    expect(d.line).toBe('heavy');
+  });
+
   it('a short check runs while the heavy lock is held', async () => {
     expect(acquireFileLock(lock(), Date.now(), 5_000)).toBe(true);
     expect(await builderHeavy(deps(), [shim()], { maxWait: '0' })).toBe(0);

@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  FAST_SLOTS,
   HEAT_RECHECK_MS,
   HEAVY_DEFAULT_WAIT_S,
   acquireFastSlot,
   acquireHeavy,
   clampHeavyLimit,
   fastSlotPaths,
+  fastSlotsHeld,
   heavySlotPaths,
   heavySlotsHeld,
   machineStepLimit,
@@ -14,7 +16,7 @@ import {
   machineLoad,
   type HeavyHold,
 } from './builder-tools.js';
-import { currentHeavyLimit } from './heat.js';
+import { currentHeavyLimit, lightStepsAllowed } from './heat.js';
 import type { WaitParts } from './run-ledger.js';
 import { QUEUE_KEEP_MS, QueuePlace, fastSlotLimit, ordered, readTickets, ticketRow, type QueueLine } from './heavy-queue.js';
 
@@ -43,6 +45,8 @@ export interface HeavyAcquireOpts {
   note?: (line: string) => void;
   /** Is the machine past its cores right now (tests inject it)? */
   machineBusy?: () => boolean;
+  /** May light steps use their fast slots although the heavy limit is 1 (only the load is high, no hard stop)? Tests inject it. */
+  lightOk?: () => Promise<boolean>;
 }
 
 export const WAIT_NOTE_MS = 60_000;
@@ -76,8 +80,10 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
   const waitS = o.maxWaitS ?? (first === 1 ? HEAVY_HOT_WAIT_S : HEAVY_DEFAULT_WAIT_S);
   const started = Date.now();
   let fastMs = 0;
-  if (o.job?.line === 'fast' && first > 1) {
-    const r = await tryFast(o, o.job, first, waitS);
+  // A limit of 1 from the load alone does not stop a light step: it keeps its fast slots.
+  const lightOnly = o.job?.line === 'fast' && first <= 1 && await (o.lightOk ?? lightStepsAllowed)();
+  if (o.job?.line === 'fast' && (first > 1 || lightOnly)) {
+    const r = await tryFast(o, o.job, first, waitS, lightOnly);
     fastMs = Date.now() - started;
     if (!r.hot) return { held: r.held, line: 'fast', waitS, busy: r.busy, waits: { lockMs: 0, slotFullMs: 0, slotLineMs: 0, limit: first, fastMs } };
   }
@@ -160,27 +166,32 @@ function turnOf(place: QueuePlace, now: number, ready: (() => boolean) | undefin
 }
 
 /** `hot`: the Mac turned very hot while waiting, the job goes to the one heavy line. */
-async function tryFast(o: HeavyAcquireOpts, job: NonNullable<HeavyAcquireOpts['job']>, first: number, waitS: number): Promise<{ held: HeavyHold | null; hot: boolean; busy: string | null }> {
+async function tryFast(o: HeavyAcquireOpts, job: NonNullable<HeavyAcquireOpts['job']>, first: number, waitS: number, lightOnly0: boolean = false): Promise<{ held: HeavyHold | null; hot: boolean; busy: string | null }> {
   const place = QueuePlace.enter(fastQueueDir(o.slotDir), job, Date.now());
   const tell = waitNotes(o, place, null, 'fast');
   const busyNow = o.machineBusy ?? (() => machineLoad().busy);
   const read = o.heavyLimit ?? currentHeavyLimit;
   let heat = first;
   let hot = false;
+  let lightOnly = lightOnly0;
   let readAt = Date.now();
   const limit = (): number => {
     if (Date.now() - readAt >= HEAT_RECHECK_MS) {
       readAt = Date.now();
-      void Promise.resolve().then(read).then((n) => { heat = clampHeavyLimit(n); }, () => {});
+      void Promise.resolve().then(read).then(async (n) => {
+        heat = clampHeavyLimit(n);
+        lightOnly = heat <= 1 && await (o.lightOk ?? lightStepsAllowed)();
+      }, () => {});
     }
-    const n = fastSlotLimit(heat, busyNow());
+    // Only the load holds the heavy limit at 1: the light line keeps both its slots.
+    const n = lightOnly ? FAST_SLOTS : fastSlotLimit(heat, busyNow());
     hot = n === 0;
     return n;
   };
   const undoPark = parkOnSignal(() => place.park(Date.now()));
   const held = await acquireFastSlot({
     waitMs: waitS * 1000, paths: fastSlotPaths(o.slotDir), limit,
-    room: () => heat - stepsHeld(o.slotDir),
+    room: () => lightOnly ? FAST_SLOTS - fastSlotsHeld(o.slotDir) : heat - stepsHeld(o.slotDir),
     turn: (now) => { const mine = place.myTurn(now); if (!mine) tell(now); return mine; },
   });
   undoPark();

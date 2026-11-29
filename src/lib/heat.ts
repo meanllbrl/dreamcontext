@@ -71,6 +71,23 @@ export async function readMemoryCritical(deps: { platform?: NodeJS.Platform; rea
   try { return Number((await read()).trim()) === MEMORY_PRESSURE_CRITICAL; } catch { return false; }
 }
 
+/**
+ * May LIGHT steps (the fast line) go on beside a heavy limit of 1? Yes when the limit is only the
+ * load average (owner, 2026-11-29: light steps wait the most and cost the least); the hard stops stay
+ * exactly as they were: serious or critical heat, critical memory pressure. False under vitest
+ * unless a reader is injected, and on any doubt.
+ */
+export async function lightStepsAllowed(deps: { level?: () => Promise<MacThermalState | null>; memoryCritical?: () => Promise<boolean> } = {}): Promise<boolean> {
+  if (!deps.level && !deps.memoryCritical && process.env.VITEST) return false;
+  try {
+    const [level, mem] = await Promise.all([
+      deps.level ? deps.level() : readHeatLevel(),
+      deps.memoryCritical ? deps.memoryCritical() : readMemoryCritical(),
+    ]);
+    return !(level === 'critical' || mem || isHot(level));
+  } catch { return false; }
+}
+
 /** A limit as the lock may use it: an integer in [1, HEAVY_SLOT_CAP]; junk reads as the machine's own. */
 export const clampLimit = clampHeavyLimit;
 
