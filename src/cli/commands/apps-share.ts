@@ -13,7 +13,7 @@ import { AppsClientError, appsApi, requestHeaders, resolveAppTarget, type Projec
 import { isAbsolute, resolve as resolvePath } from 'node:path';
 import { readManifest, type AppManifest, type ConfigField } from '../../lib/apps/manifest.js';
 import { readAppFile } from '../../lib/apps/store-facts.js';
-import { updateAppShare, type AppRecord } from '../../lib/apps/registry.js';
+import { addressProject, appRef, updateAppShare, type AppRecord } from '../../lib/apps/registry.js';
 import { ConfigError, missingRequired, newConfigId, presentSecretKeys, readAppConfig, setAppConfig } from '../../lib/apps/app-config.js';
 import { writeEnvSecrets } from '../../lib/env-secrets.js';
 import { resolveAppHost } from '../../lib/apps/share/host.js';
@@ -246,8 +246,8 @@ async function askOwner(p: ProjectRef, body: Record<string, unknown>, _wait: str
   await sayPending(p, o, json);
 }
 
-function gateFailure(slug: string, e: unknown): AppsClientError | null {
-  if (e instanceof AppsClientError && e.code === 'gate_blocked') return new AppsClientError(e.code, `${e.message} Run \`dreamcontext apps publish ${slug}\` for the report.`);
+function gateFailure(words: string, e: unknown): AppsClientError | null {
+  if (e instanceof AppsClientError && e.code === 'gate_blocked') return new AppsClientError(e.code, `${e.message} Run \`dreamcontext apps publish ${words}\` for the report.`);
   return null;
 }
 
@@ -324,11 +324,11 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
         if (changed && !changed.length) info('Nothing changed since the last publish.');
         printGateReport(pv.report, changed);
         info(rec.publish?.lastSha
-          ? `A new version: \`dreamcontext apps publish ${slug} --ask\` (visibility and invitees stay; --note says what changed).`
-          : `Ready? \`dreamcontext apps publish ${slug} --ask\` puts it in front of the owner (or --go --grant <id> with the grant his Share click gave you).`);
+          ? `A new version: \`dreamcontext apps publish ${appRef(homedir(), rec)} --ask\` (visibility and invitees stay; --note says what changed).`
+          : `Ready? \`dreamcontext apps publish ${appRef(homedir(), rec)} --ask\` puts it in front of the owner (or --go --grant <id> with the grant his Share click gave you).`);
       } catch (e) {
         if (e instanceof PublishError) h.fail(new AppsClientError(e.code, e.message));
-        const g = gateFailure(slug, e);
+        const g = gateFailure(appRef(homedir(), rec), e);
         if (g) h.fail(g);
         h.fail(e);
       }
@@ -342,10 +342,12 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
     .action(async (slug: string, opts: { grant?: string; project?: string }) => {
       try {
         const { rec, manifest, ref: p } = appOf(h.project(), slug, opts.project);
+        // Every step names the same record: the project the line named, or a duplicate's.
+        const project = opts.project ?? addressProject(homedir(), rec) ?? null;
         if (opts.grant) {
           const g = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/publish/grant/check`, { grant: opts.grant }, { headers: requestHeaders() });
           const published = rec.publish?.lastSha ? { fullName: rec.publish.fullName, public: rec.publish.public } : null;
-          console.log(publishJob({ slug, name: manifest.name, grant: opts.grant, visibility: g.visibility === 'public' ? 'public' : 'private', published }));
+          console.log(publishJob({ slug, name: manifest.name, grant: opts.grant, visibility: g.visibility === 'public' ? 'public' : 'private', published, project }));
           return;
         }
         if (!manifest.config.length) { info(`${slug} asks for no settings: there is nothing to set up. Tell the owner it is ready to open from its page in Apps.`); return; }
@@ -356,6 +358,7 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
           slug, name: manifest.name, about,
           fields: manifest.config.map((f) => ({ key: f.key, type: f.type, label: f.label, required: f.required, ...(f.help ? { help: f.help } : {}), ...(f.find ? { find: f.find } : {}) })),
           missing: missingRequired(manifest.config, values, rec.root),
+          project,
         }));
       } catch (e) { h.fail(e); }
     });
@@ -534,7 +537,7 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
           return;
         }
         if (opts.apply) {
-          if (!opts.grant) throw new AppsClientError('grant_missing', `Applying needs the owner's yes: \`dreamcontext apps update ${slug} --ask\`, then the command his Onayla gives you.`);
+          if (!opts.grant) throw new AppsClientError('grant_missing', `Applying needs the owner's yes: \`dreamcontext apps update ${appRef(homedir(), rec)} --ask\`, then the command his Onayla gives you.`);
           const out = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/update`, { grant: opts.grant }, { timeoutMs: 900_000, headers: requestHeaders() });
           if (opts.json) { console.log(JSON.stringify(out, null, 2)); return; }
           success(`${slug} is updated to ${String(out.sha ?? '').slice(0, 7)}. Undo is on its Apps page.`);
@@ -560,14 +563,14 @@ export function registerAppsShareCommands(apps: Command, h: Helpers): void {
     .option('--json', 'JSON output')
     .action(async (slug: string, file: string | undefined, opts: { ask?: boolean; wait?: string; grant?: string; json?: boolean; project?: string }) => {
       try {
-        const { ref: p } = appOf(h.project(), slug, opts.project);
+        const { rec, ref: p } = appOf(h.project(), slug, opts.project);
         if (opts.grant) {
           const out = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/logo`, undefined, { headers: { ...requestHeaders(), 'x-dc-grant': opts.grant } });
           if (opts.json) { console.log(JSON.stringify(out, null, 2)); return; }
           success(`${slug} has its new logo on this Mac. The Dock shows it the next time the app is closed and opened.`);
           return;
         }
-        if (!opts.ask || !file) throw new AppsClientError('usage', `Ask the owner first: \`dreamcontext apps logo ${slug} <file.png> --ask\`.`);
+        if (!opts.ask || !file) throw new AppsClientError('usage', `Ask the owner first: \`dreamcontext apps logo ${appRef(homedir(), rec)} <file.png> --ask\`.`);
         await askOwner(p, { action: 'logo', slug, logoPath: isAbsolute(file) ? file : resolvePath(process.cwd(), file) }, opts.wait, opts.json);
       } catch (e) { h.fail(e); }
     });

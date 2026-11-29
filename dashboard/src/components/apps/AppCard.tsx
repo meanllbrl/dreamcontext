@@ -342,7 +342,7 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
         {app.agentState === 'needs_approval' && <p className="app-card__note app-card__note--warn">{t('apps.agentNeedsApproval')}</p>}
         {app.agentState === 'missing' && <p className="app-card__note app-card__note--warn">{t('apps.agentMissing')}</p>}
         {app.iconIssue && <p className="app-card__note app-card__note--warn">{t(`apps.icon.${app.iconIssue.code}`)}</p>}
-        {!installed && app.iconPlaceholder && (
+        {canLaunch && !installed && app.iconPlaceholder && (
           <div className="app-card__note app-card__note--warn app-card__mcp">
             <span>{t('store.icon.placeholder')}</span>
             <button type="button" className="app-card__stop" onClick={() => { onClose(); askAgent(bus, ts('store.ask.icon', { slug: appWords(app.slug, app.vault, here) }), { fallback: { vault: here, title: app.name } }); }}>{t('store.ask')}</button>

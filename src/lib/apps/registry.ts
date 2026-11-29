@@ -18,6 +18,7 @@ import { acquireFileLock, releaseFileLock } from '../file-lock.js';
 import { APP_SLUG_RE, appHash } from './bundle.js';
 import { realPath } from '../real-path.js';
 import { vaultNameForContextRoot } from '../app-link.js';
+import { listVaults } from '../vaults.js';
 
 export interface AppRecord {
   slug: string;
@@ -340,6 +341,48 @@ export function resolveApp(home: string, q: { slug: string; projectRoot?: string
 }
 
 export const isResolved = (r: ResolveResult): r is AppRecord => !('error' in r);
+
+/**
+ * An app's ADDRESS (apps-tek-yer): its slug, plus its project when the caller names one. The one
+ * resolver every consumer of an address uses (the CLI, a secret card): with a project the record
+ * must be that project's (strict); without one, `resolveApp` with the caller's project as hint.
+ */
+export function findAppAt(home: string, slug: string, q: { project?: string; callerProjectRoot?: string }): ResolveResult | { error: 'project_not_found'; candidates: [] } {
+  if (q.project !== undefined) {
+    const v = listVaults(home).find((x) => x.name === q.project);
+    if (!v) return { error: 'project_not_found', candidates: [] };
+    const root = real(v.path);
+    return readRegistry(home).find((a) => a.slug === slug && a.projectRoot === root) ?? { error: 'not_found', candidates: [] };
+  }
+  return resolveApp(home, { slug, projectRoot: q.callerProjectRoot });
+}
+
+/** A project name as one shell word (it may hold a space or a quote); control characters dropped. */
+export function shellProjectWord(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  const clean = name.replace(/[\u0000-\u001f\u007f]/g, '');
+  return /^[A-Za-z0-9._-]+$/.test(clean) ? clean : `'${clean.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The command words for an app: `<slug>`, or `<slug> --project <its project>` when given one. */
+export function appCliWords(slug: string, project?: string | null): string {
+  return project ? `${slug} --project ${shellProjectWord(project)}` : slug;
+}
+
+/**
+ * The project a printed command must name for this record: its project's current name when
+ * another app on this Mac holds the same slug (a bare slug would resolve to the caller's copy),
+ * else nothing. Every command printed for an agent to run about one app is built on this.
+ */
+export function addressProject(home: string, rec: Pick<AppRecord, 'slug' | 'projectRoot'> & { vault?: string }): string | undefined {
+  if (readRegistry(home).filter((a) => a.slug === rec.slug).length <= 1) return undefined;
+  return projectOfRecord(home, rec)?.vault ?? rec.vault;
+}
+
+/** `appCliWords` for a record: the words that resolve to THIS record from any project. */
+export function appRef(home: string, rec: Pick<AppRecord, 'slug' | 'projectRoot'> & { vault?: string }): string {
+  return appCliWords(rec.slug, addressProject(home, rec));
+}
 
 /** A new app's slug is held by an app of another project on this Mac (D3). */
 export class SlugTakenError extends Error {

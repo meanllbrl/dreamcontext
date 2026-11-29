@@ -43,7 +43,7 @@ import { claimOwnedPort } from '../owned-ports.js';
 import { launchTokenMatches, shellBundleId } from '../desktop-server-file.js';
 import { closeGateway, existingGateway, gatewayFor, runningWindowCount } from '../apps/gateway.js';
 import { readLauncherTheme } from './launcher.js';
-import { APP_ID_HEADER, APP_ID_RE, callerProjectRoot, getApp, getAppById, listApps, projectOfRecord, real, unregisterApp, updateApp, type AppRecord } from '../../lib/apps/registry.js';
+import { APP_ID_HEADER, APP_ID_RE, appRef, callerProjectRoot, getApp, getAppById, listApps, projectOfRecord, real, unregisterApp, updateApp, type AppRecord } from '../../lib/apps/registry.js';
 import { existingRuntime, forgetRuntime, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
 import { readManifest, ACTION_METHODS, effectOf, toolTimeoutSec, type AppAction, type ToolEffect } from '../../lib/apps/manifest.js';
 import { decodeClaim, RUN_HEADER, type CallClaim } from '../../lib/apps/call-claim.js';
@@ -1026,7 +1026,7 @@ export async function handleAppSnapshot(req: IncomingMessage, res: ServerRespons
   if (!rec) return;
   const gw = await existingGateway(rec.hash);
   if (!gw || gw.runtime.liveWindows() === 0) {
-    sendError(res, 409, 'app_not_open', `The app window is not open. Open it with: dreamcontext apps open ${rec.slug}`);
+    sendError(res, 409, 'app_not_open', `The app window is not open. Open it with: dreamcontext apps open ${appRef(home, rec)}`);
     return;
   }
   const r = await gw.requestSnapshot();
@@ -1227,7 +1227,7 @@ export function gateAppCall(contextRoot: string /* the CALLER's project, never t
   // An approval names an app by its slug alone, so it vouches only for a record that name points
   // to without doubt: the caller's own copy, or the only app of that slug on this Mac. Another
   // project's namesake is never reached through it (apps-tek-yer review r1).
-  const byName = callerProjectRoot(contextRoot) === rec.projectRoot || listApps(home).filter((a) => a.slug === rec.slug).length <= 1;
+  const byName = callerProjectRoot(contextRoot) === rec.projectRoot || listApps(deps.home ?? home).filter((a) => a.slug === rec.slug).length <= 1;
   // Every refusal says what the owner does to allow it (one line), never a bare needs_owner.
   const refuse = (why: string, allow: string): GateVerdict => ({ ok: false, http: 403, code: 'needs_owner', message: `${why} To allow it: ${allow}`, ...(tool ? { tool } : {}) });
   // `--app-tools` writes the whole list: the suggestion keeps every tool already granted (C3).
@@ -1293,7 +1293,7 @@ export async function handleAppCall(req: IncomingMessage, res: ServerResponse, p
   const appProject = projectOfRecord(home, rec);
   if (!appProject) { sendError(res, 409, 'project_gone', `${rec.name}'s project is not on this Mac any more, so its tools do not run.`); return; }
   // Starting it again would clear his Stop: the agent asks him first (C8).
-  if (rec.stoppedByOwner) { sendError(res, 409, 'app_stopped', `The owner stopped this app, so its tools do not run. Ask him before starting it again (dreamcontext apps open ${rec.slug}).`); return; }
+  if (rec.stoppedByOwner) { sendError(res, 409, 'app_stopped', `The owner stopped this app, so its tools do not run. Ask him before starting it again (dreamcontext apps open ${appRef(home, rec)}).`); return; }
   const body = (await parseJsonBody(req)) ?? {};
   const method = typeof body.method === 'string' ? body.method.toUpperCase() : 'GET';
   if (!(ACTION_METHODS as readonly string[]).includes(method)) { sendError(res, 400, 'bad_method', 'method must be GET, POST, PUT, PATCH or DELETE'); return; }

@@ -16,7 +16,7 @@ import { appArgs, currentAppChat, macAppTools, visibleApps, type ToolList } from
 import { INLINE_MAX_BYTES, pruneAppOut, writeAppOut } from '../../lib/apps/out-files.js';
 import { readCatalog, removeCatalogEntry } from '../../lib/apps/catalog.js';
 import { createNeedsOwner } from '../../lib/automations/types.js';
-import { APP_ID_HEADER, appRootFor, getApp, listApps, projectOfRecord, real, registerApp } from '../../lib/apps/registry.js';
+import { APP_ID_HEADER, appRef, appRootFor, getApp, listApps, projectOfRecord, real, registerApp } from '../../lib/apps/registry.js';
 import { copyShotTo, copyShotToProject } from '../../lib/apps/shots.js';
 import { notifierIconPath, NOTIFY_SOUND_FAILED } from '../../lib/automations/notifier.js';
 import { notifyFromApp } from '../../lib/apps/app-notify.js';
@@ -156,7 +156,7 @@ function manifestOf(p: ProjectRef, slug: string, project?: string): { rec: AppTa
   }
   const { rec, ref } = t;
   const m = readManifest(rec.root);
-  if (!m.ok) throw new AppsClientError('manifest_invalid', `${slug}: ${m.errors.map((e) => `${e.field}: ${e.problem}`).join('; ')} (dreamcontext apps validate ${slug})`);
+  if (!m.ok) throw new AppsClientError('manifest_invalid', `${slug}: ${m.errors.map((e) => `${e.field}: ${e.problem}`).join('; ')} (dreamcontext apps validate ${appRef(homedir(), rec)})`);
   return { rec, ref, manifest: m.manifest };
 }
 
@@ -426,10 +426,10 @@ export function registerAppsCommand(program: Command): void {
       .option(PROJECT_FLAG, PROJECT_HELP)
       .action(async (slug: string, opts: { project?: string }) => {
         try {
-          const { ref: p } = target(project(), slug, opts.project);
+          const { rec, ref: p } = target(project(), slug, opts.project);
           const r = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/launch`, { owner: true }, { timeoutMs: 40_000 });
           const word = r.focused ? 'brought forward' : 'opening';
-          success(r.state === 'running' ? `${slug}: ${word} (running)` : `${slug}: ${word} (${r.state}; check: dreamcontext apps status ${slug})`);
+          success(r.state === 'running' ? `${slug}: ${word} (running)` : `${slug}: ${word} (${r.state}; check: dreamcontext apps status ${appRef(homedir(), rec)})`);
         } catch (e) { fail(e); }
       });
   }
@@ -597,7 +597,7 @@ export function registerAppsCommand(program: Command): void {
         const side = opts.theirs ? 'theirs' : 'mine';
         const { rec } = target(p, slug, opts.project);
         const hit = listConflicts(home, rec.hash).find((c) => c.path === path);
-        if (!hit) throw new AppsClientError('no_conflict', `${slug} has no stored second version of ${path} (dreamcontext apps data ${slug}).`);
+        if (!hit) throw new AppsClientError('no_conflict', `${slug} has no stored second version of ${path} (dreamcontext apps data ${appRef(home, rec)}).`);
         const m = readManifest(rec.root);
         const s = appDataStatus(home, rec);
         const local = !sharedMember(m.ok ? m.manifest.data : null, s.consent, path);
@@ -660,7 +660,7 @@ export function registerAppsCommand(program: Command): void {
         const unread = slug ? [] : visibleApps(homedir(), p.contextRoot)
           .filter((r) => !list.installed.some((a) => a.slug === r.slug && a.project === (projectOfRecord(homedir(), r)?.vault ?? null)))
           .filter((r) => opts.project === undefined || projectOfRecord(homedir(), r)?.vault === opts.project);
-        for (const r of unread) info(`${r.slug}: on this Mac but its manifest cannot be read, so its tools are not listed. Check: dreamcontext apps validate ${r.slug}`);
+        for (const r of unread) info(`${r.slug}: on this Mac but its manifest cannot be read, so its tools are not listed. Check: dreamcontext apps validate ${appRef(homedir(), r)}`);
         if (!lines.length) { if (!unread.length) info('No apps on this Mac and none on this project\'s list.'); return; }
         console.log(fenced('tools', lines.join('\n')));
         if (list.installed.length) info("Run one: dreamcontext apps do <app> <tool> [--input '<json>'] [--json] (an app another project shares the name of also takes --project <project>). A tool that CHANGES runs only with --confirm, after the owner says yes in this chat.");
@@ -681,7 +681,7 @@ export function registerAppsCommand(program: Command): void {
         pruneAppOut(homedir());
         const { rec, ref, manifest } = manifestOf(p, slug, opts.project);
         const a = manifest.actions.find((x) => x.id === action);
-        if (!a) throw new AppsClientError('unknown_action', `${slug} has no tool "${action}" (dreamcontext apps tools ${slug}).`);
+        if (!a) throw new AppsClientError('unknown_action', `${slug} has no tool "${action}" (dreamcontext apps tools ${appRef(homedir(), rec)}).`);
         let input: unknown;
         if (opts.input !== undefined) {
           try { input = JSON.parse(opts.input); } catch { throw new AppsClientError('bad_input', '--input must be JSON.'); }
@@ -799,7 +799,7 @@ export function registerAppsCommand(program: Command): void {
         const { rec, ref: p } = target(caller, slug, opts.project);
         // No window, no picture: never open one for this (and never start dreamcontext for it).
         if (!bundleRunning(runnerBundleId(rec.hash))) {
-          throw new AppsClientError('app_not_open', `The app window is not open. Open it with: dreamcontext apps open ${slug}`);
+          throw new AppsClientError('app_not_open', `The app window is not open. Open it with: dreamcontext apps open ${appRef(homedir(), rec)}`);
         }
         let r: Record<string, unknown>;
         try {
@@ -929,12 +929,12 @@ export function registerAppsCommand(program: Command): void {
           return;
         }
         if (appPullHeld(homedir(), rec.hash)) throw new AppsClientError('paused_for_sync', 'Team data is landing for this app right now; try again in a moment.');
-        if (await backendRunning(p, slug)) throw new AppsClientError('app_running', `Stop it first: dreamcontext apps stop ${slug}`);
+        if (await backendRunning(p, slug)) throw new AppsClientError('app_running', `Stop it first: dreamcontext apps stop ${appRef(homedir(), rec)}`);
         const r = await restoreAppData(homedir(), rec, { at: opts.at });
         if (!r.ok) throw new AppsClientError(r.code, r.message);
         success(`${slug}: data restored from ${r.stamp} (${r.files} files) into ${ensureAppDataDir(p.projectRoot, slug)}`);
         if (appDataStatus(homedir(), rec).mode === 'shared') info('This app shares data with the team: the restored copies of its shared files go back to the team at the next sync, replacing newer ones.');
-        if (r.previous) info(`What was there is backup ${r.previous}: dreamcontext apps restore ${slug} --at ${r.previous}`);
+        if (r.previous) info(`What was there is backup ${r.previous}: dreamcontext apps restore ${appRef(homedir(), rec)} --at ${r.previous}`);
       } catch (e) { fail(e); }
     });
 

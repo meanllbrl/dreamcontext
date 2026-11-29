@@ -10,7 +10,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { callerProjectRoot, listApps, projectOfRecord, type AppRecord } from './registry.js';
+import { appCliWords, callerProjectRoot, listApps, projectOfRecord, type AppRecord } from './registry.js';
 import { readManifest, effectOf, toolTimeoutSec, type ActionParam, type ToolEffect } from './manifest.js';
 import { readCatalog, type CatalogTool } from './catalog.js';
 import { sharedWithMe } from './share/shared.js';
@@ -127,10 +127,7 @@ export function macAppTools(home: string, callerContextRoot: string, env: NodeJS
 
 /** The command words that name this app: `<slug>`, plus `--project <vault>` for a duplicate slug. */
 export function appArgs(app: Pick<InstalledApp, 'slug' | 'project' | 'duplicate'>): string {
-  if (!app.duplicate || !app.project) return app.slug;
-  // A vault name may hold a space or a quote: one shell word either way.
-  const v = /^[A-Za-z0-9._-]+$/.test(app.project) ? app.project : `'${app.project.replace(/'/g, `'\\''`)}'`;
-  return `${app.slug} --project ${v}`;
+  return appCliWords(app.slug, app.duplicate ? app.project : null);
 }
 
 /** A tool's distinct id: `<slug>/<tool>`, or `<vault>/<slug>/<tool>` for a duplicate slug. */

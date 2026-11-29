@@ -156,6 +156,16 @@ try {
       await page.keyboard.press('Escape');
       await page.waitForTimeout(400);
     }
+    // The orphan's sheet: its facts and why, never a button that sends a request.
+    const orphanCalls = [];
+    page.on('request', (r) => { if (/\/api\/apps\/yetim\//.test(r.url())) orphanCalls.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+    await page.locator('.app-tile', { hasText: 'Yetim' }).locator('.app-tile__open').click();
+    await page.waitForTimeout(800);
+    if (await page.locator('.app-card__launch').count()) app.findings.push('orphan sheet: an Open button is offered');
+    if (!(await page.locator('.app-card__mac-only', { hasText: /Its project is not on this Mac|Projesi bu Mac'te yok/ }).isVisible().catch(() => false))) app.findings.push('orphan sheet: does not say why it cannot open');
+    await shoot(page, 'yetim-sheet');
+    if (orphanCalls.length) app.findings.push(`orphan sheet sent requests: ${orphanCalls.join('; ')}`);
+    await page.keyboard.press('Escape');
   }, { name: 'from-proj', init: (w) => (w.width > 600 ? DESKTOP_SHELL : null) });
 } catch (err) {
   app.findings.push(`could not finish: ${err instanceof Error ? err.message : err}`);

@@ -21,8 +21,7 @@ import { APP_SLUG_RE, bundleRunState } from './bundle.js';
 import { resolveContextRoot } from '../context-path.js';
 import { vaultNameForContextRoot } from '../app-link.js';
 import { readDesktopServerFile, shellBundleId } from '../../server/desktop-server-file.js';
-import { appContaining, callerProjectRoot, isResolved, projectOfRecord, readRegistry, real, resolveApp, type AppRecord } from './registry.js';
-import { listVaults } from '../vaults.js';
+import { appContaining, callerProjectRoot, findAppAt, isResolved, projectOfRecord, type AppRecord } from './registry.js';
 import { callClaim, encodeClaim, RUN_HEADER } from './call-claim.js';
 import { agentSessionId } from '../session-id.js';
 
@@ -76,22 +75,19 @@ export interface AppTarget {
 export function resolveAppTarget(caller: ProjectRef, slug: string, opts: { project?: string; home?: string } = {}): AppTarget {
   const home = opts.home ?? homedir();
   if (!APP_SLUG_RE.test(slug)) throw new AppsClientError('bad_slug', `"${slug}" is not an app name.`);
-  let rec: AppRecord | null = null;
-  if (opts.project !== undefined) {
-    const v = listVaults(home).find((x) => x.name === opts.project);
-    if (!v) throw new AppsClientError('project_not_found', `No project named "${opts.project}" on this Mac.`);
-    const root = real(v.path);
-    rec = readRegistry(home).find((a) => a.slug === slug && a.projectRoot === root) ?? null;
-    if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in project ${opts.project} (dreamcontext apps list).`);
-  } else if (caller.app?.slug === slug) {
+  let rec: AppRecord;
+  if (opts.project === undefined && caller.app?.slug === slug) {
     rec = caller.app;
   } else {
-    const r = resolveApp(home, { slug, projectRoot: caller.projectRoot });
+    const r = findAppAt(home, slug, { project: opts.project, callerProjectRoot: caller.projectRoot });
     if (!isResolved(r)) {
+      if (r.error === 'project_not_found') throw new AppsClientError('project_not_found', `No project named "${opts.project}" on this Mac.`);
       if (r.error === 'ambiguous') {
         throw new AppsClientError('ambiguous', `"${slug}" is an app in more than one project: ${r.candidates.map((c) => `${c.slug} (${c.projectName})`).join(', ')}. Name one: --project <project>.`);
       }
-      throw new AppsClientError('app_not_found', `No app "${slug}" on this Mac (dreamcontext apps list).`);
+      throw new AppsClientError('app_not_found', opts.project !== undefined
+        ? `No app "${slug}" in project ${opts.project} (dreamcontext apps list).`
+        : `No app "${slug}" on this Mac (dreamcontext apps list).`);
     }
     rec = r;
   }

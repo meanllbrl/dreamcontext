@@ -105,9 +105,12 @@ export interface SecretViewSpec {
   file: string;
   fields: SecretFieldSpec[];
   submitLabel?: string;
-  /** A dreamcontext App of this project (its slug): the `.env` is the app's, at its own root.
-   *  The server checks the slug against this project's app registry. */
+  /** A dreamcontext App (its slug): the `.env` is the app's, at its own root. The server resolves
+   *  it on this Mac like the CLI does: with `project` that project's app, else the slug (this
+   *  project's copy first). */
   app?: string;
+  /** With `app`: the app's project, when another project's app shares the slug. */
+  project?: string;
 }
 
 export interface SecretFieldSpec {
@@ -615,7 +618,11 @@ function validateSecret(obj: Record<string, unknown>, notices: string[]): { view
   }
 
   const view: SecretViewSpec = { type: 'secret', id: idRaw, title, file, fields };
-  if (typeof obj.app === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(obj.app)) view.app = obj.app;
+  if (typeof obj.app === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(obj.app)) {
+    view.app = obj.app;
+    // eslint-disable-next-line no-control-regex
+    if (typeof obj.project === 'string' && obj.project.trim() && obj.project.length <= 64 && !/[\u0000-\u001f\u007f]/.test(obj.project)) view.project = obj.project;
+  }
   const intro = optStr(obj.intro, 2000);
   if (intro) view.intro = intro;
   const submitLabel = optStr(obj.submitLabel, 40);
