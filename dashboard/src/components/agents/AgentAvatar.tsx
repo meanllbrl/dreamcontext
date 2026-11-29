@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { QueryClientContext, type QueryClient } from '@tanstack/react-query';
 import { agentPhotoUrl, automationPhotoUrl } from '../../api/client';
 import { useVault } from '../../context/VaultContext';
@@ -95,7 +95,19 @@ export function AgentAvatar({
     fontSize: Math.max(10, Math.round(size * 0.38)),
   };
 
-  if (!hasPhoto || failed) {
+  const src = hasPhoto && !failed ? (of === 'agent' ? agentPhotoUrl(vault, slug, v) : automationPhotoUrl(vault, slug, v)) : null;
+  // A photo still on its way shows the figure, never a blank grey square (owner 2026-11-29: a
+  // member's photo that did not arrive looked like a page stuck loading). One already in the
+  // browser's cache is marked before the first paint, so a known face never flashes its figure.
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => {
+    const img = imgRef.current;
+    if (src && img?.complete && img.naturalWidth > 0) setLoadedSrc(src);
+  }, [src]);
+  const loaded = src !== null && loadedSrc === src;
+
+  if (!src) {
     // Decoration: the agent's name is always written beside its face.
     return (
       <span className="agent-av agent-av--figure" style={style} aria-hidden="true">
@@ -104,10 +116,13 @@ export function AgentAvatar({
     );
   }
   return (
-    <span className="agent-av" style={style}>
+    <span className={loaded ? 'agent-av' : 'agent-av agent-av--figure agent-av--loading'} style={style} data-photo={loaded ? 'shown' : 'loading'}>
+      {!loaded && <AgentFigure slug={slug} face={stamped} size={size} />}
       <img
-        src={of === 'agent' ? agentPhotoUrl(vault, slug, v) : automationPhotoUrl(vault, slug, v)}
+        ref={imgRef}
+        src={src}
         alt=""
+        onLoad={() => setLoadedSrc(src)}
         onError={() => setFailed(true)}
       />
     </span>

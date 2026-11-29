@@ -55,7 +55,7 @@ import { LIGHT_POLL_FACTOR, pollMs, useWindowActivity } from '../../../lib/windo
 import { useStageCues, withGhosts } from './useStageCues';
 import { deviceAspect, isWebDevice, useWebDevices } from '../../../lib/webDevice';
 import { pageFitKey, pageFitOf, pageFitsVersion, subscribePageFits } from '../../../lib/pageFit';
-import { MemberAgendaTasks, MemberApprovalBand, MemberRefusalLine, MemberStageHead, type MemberStageInfo } from './MemberStage';
+import { MemberAgendaTasks, MemberApprovalBand, MemberOpeningLine, MemberRefusalLine, MemberStageHead, type MemberStageInfo } from './MemberStage';
 import { memberPanelSlots } from './MemberPanel';
 import { memberKey, useHoldsPanel } from './memberDrafts';
 import { setMemberPanelOpen, setMemberTab, useMemberPanelChoice, useMemberTab } from './memberTabs';
@@ -1905,6 +1905,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
                 )}
                 {(member.approval || member.refusal === 'unapproved') && <MemberApprovalBand slug={member.slug} />}
                 {member.refusal && <MemberRefusalLine slug={member.slug} refusal={member.refusal} onRetry={member.onRetry} />}
+                {props.page && !superSession && !member.refusal && !remote && <MemberOpeningLine slug={member.slug} />}
                 {/* Its routines' open questions, answered here (the Ekip row counts them). */}
                 {member.routineQuestions}
               </div>
