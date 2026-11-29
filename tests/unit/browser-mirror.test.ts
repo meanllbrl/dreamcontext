@@ -7,6 +7,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   callsServerTool, carriesMarker, createBrowserMirror, devtoolsUrlFrom, type BrowserMetaFrame, type CdpSocket,
 } from '../../src/server/browser-mirror.js';
+import { BROWSER_FRAME_PREFIX, parseChatLine } from '../../dashboard/src/lib/chatProtocol.js';
 
 const PORT = 45001;
 const MARKER = 'abc123def456abc123def456abc12345';
@@ -301,17 +302,86 @@ describe('createBrowserMirror: pace and tabs (owner 2026-11-27)', () => {
     mirror.dispose();
   });
 
-  it('fluid on: every frame is acked at once and frames go out about 30 a second', async () => {
+  it('fluid on: frames go out about 30 a second, each acked to Chrome only when it goes out (no picture encoded to be dropped)', async () => {
     const { fake, frames, mirror } = await attachedWith();
     mirror.setFluid(true);
     fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/', title: 'A' } });
     await flush(); await flush();
     fake.event('Page.screencastFrame', { data: 'F1', sessionId: 1, metadata: {} }, 's-P1');
+    await flush();
+    expect(acks(fake)).toEqual([1]);
     fake.event('Page.screencastFrame', { data: 'F2', sessionId: 2, metadata: {} }, 's-P1');
     await flush();
-    expect(acks(fake)).toEqual([1, 2]);
+    expect(acks(fake)).toEqual([1]); // held for its turn, not acked at once
     await new Promise((r) => setTimeout(r, 60));
-    expect(frames.length).toBe(2);
+    expect(acks(fake)).toEqual([1, 2]);
+    expect(frames.map((f) => (f.subtype === 'browser_frame' ? f.data : ''))).toEqual(['F1', 'F2']);
+    mirror.dispose();
+  });
+
+  it('frameAck: once the window acks, one frame is in flight; newer frames replace the held one, the ack lets the newest go', async () => {
+    const { fake, frames, mirror } = await attachedWith();
+    mirror.setFluid(true);
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/', title: 'A' } });
+    await flush(); await flush();
+    mirror.frameAck(); // the window speaks the protocol
+    const sent = () => frames.filter((f) => f.subtype === 'browser_frame').map((f) => (f as { data: string }).data);
+    fake.event('Page.screencastFrame', { data: 'F1', sessionId: 1, metadata: {} }, 's-P1');
+    await flush();
+    expect(sent()).toEqual(['F1']);
+    for (const [n, d] of [[2, 'F2'], [3, 'F3']] as const) {
+      await new Promise((r) => setTimeout(r, 40));
+      fake.event('Page.screencastFrame', { data: d, sessionId: n, metadata: {} }, 's-P1');
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    expect(sent()).toEqual(['F1']); // the window has not taken F1: nothing more goes
+    mirror.frameAck();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent()).toEqual(['F1', 'F3']); // F2 was replaced, never queued
+    mirror.dispose();
+  });
+
+  it('frameAck: a lost ack holds the next frame at most a second, then frames flow again', async () => {
+    const { fake, frames, mirror } = await attachedWith();
+    mirror.setFluid(true);
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/', title: 'A' } });
+    await flush(); await flush();
+    mirror.frameAck();
+    fake.event('Page.screencastFrame', { data: 'F1', sessionId: 1, metadata: {} }, 's-P1');
+    await flush();
+    await new Promise((r) => setTimeout(r, 40));
+    fake.event('Page.screencastFrame', { data: 'F2', sessionId: 2, metadata: {} }, 's-P1');
+    await new Promise((r) => setTimeout(r, 500));
+    expect(frames.filter((f) => f.subtype === 'browser_frame')).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(frames.filter((f) => f.subtype === 'browser_frame').map((f) => (f as { data: string }).data)).toEqual(['F1', 'F2']);
+    mirror.dispose();
+  });
+
+  it('a window that never acks keeps the timed pace (an older build)', async () => {
+    const { fake, frames, mirror } = await attachedWith();
+    mirror.setFluid(true);
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/', title: 'A' } });
+    await flush(); await flush();
+    for (let n = 1; n <= 3; n++) {
+      fake.event('Page.screencastFrame', { data: `F${n}`, sessionId: n, metadata: {} }, 's-P1');
+      await new Promise((r) => setTimeout(r, 45));
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    expect(frames.filter((f) => f.subtype === 'browser_frame').map((f) => (f as { data: string }).data)).toEqual(['F1', 'F2', 'F3']);
+    mirror.dispose();
+  });
+
+  it('a frame as the server writes it to the socket starts with the window\'s fast-path prefix and parses', async () => {
+    const { fake, frames, mirror } = await attachedWith();
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://a.test/', title: 'A' } });
+    await flush(); await flush();
+    fake.event('Page.screencastFrame', { data: 'AAAA', sessionId: 1, metadata: { deviceWidth: 800, deviceHeight: 600 } }, 's-P1');
+    await flush();
+    // agent-chat sendMeta: JSON.stringify({ type: '_meta', ...frame }).
+    const wire = JSON.stringify({ type: '_meta', ...frames[0] });
+    expect(wire.startsWith(BROWSER_FRAME_PREFIX)).toBe(true);
+    expect(parseChatLine(wire).kind).toBe('browser-frame');
     mirror.dispose();
   });
 

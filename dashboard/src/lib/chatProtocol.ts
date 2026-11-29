@@ -991,6 +991,13 @@ function fromAssistant(obj: Record<string, unknown>): ChatEvent {
   return ignored('assistant:' + (blockType ?? 'unknown'));
 }
 
+/**
+ * How the server's live browser frame starts on the wire: `JSON.stringify({ type: '_meta',
+ * ...frame })` with the frame's `subtype` first (src/server/browser-mirror.ts). A fast path only:
+ * a frame written any other way still parses the long way.
+ */
+export const BROWSER_FRAME_PREFIX = '{"type":"_meta","subtype":"browser_frame"';
+
 /** How Claude Code opens the summary message a compaction leaves behind (CLI 2.1.261). Live
  *  frames carry only `isSynthetic` beside it; the transcript adds `isCompactSummary`. */
 export const COMPACT_SUMMARY_PREFIX = 'This session is being continued from a previous conversation';

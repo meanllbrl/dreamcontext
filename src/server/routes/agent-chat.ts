@@ -70,7 +70,7 @@ import { describeFreshStart, freshSessionOnDefaultBranch } from '../../lib/sessi
 import { createWorktreeWatcher } from '../worktree-frames.js';
 import { createBrowserMirror } from '../browser-mirror.js';
 import { browserPlan, prepareBrowserOverride, preparePanelAttach, type BrowserVariant } from '../../lib/browser-override.js';
-import { mintPanelToken, noteSuperBrowserCall, noteSuperTurnEnd, panelAttachWanted, panelEndpointUp, subscribePanel, superBrowserVerb } from '../panel-browser.js';
+import { mintPanelToken, noteSuperBrowserCall, noteSuperTurnEnd, panelAttachWanted, panelEndpointUp, panelFrameAck, subscribePanel, superBrowserVerb } from '../panel-browser.js';
 import { identityOfMember, type BrowserIdentity } from '../../lib/browser-profiles.js';
 import { heldBrowserVariant, reconcileBrowser, type NotedVariant } from '../chat-browser-note.js';
 import {
@@ -6654,6 +6654,7 @@ export function startChatSession(
       type?: string; text?: string; requestId?: string; behavior?: string; updatedInput?: unknown;
       message?: string; model?: string; effort?: string; targetUuid?: string; mode?: string;
       taskId?: string; enabled?: boolean; visible?: boolean; voice?: boolean; voiceTake?: unknown;
+      source?: string;
     };
     try { msg = JSON.parse(str); } catch { return; } // malformed control frame — ignore
 
@@ -6667,6 +6668,14 @@ export function startChatSession(
     // The phone says whether this chat is on its screen (D2): a push for it skips that device
     // while it is. Only a phone socket's word counts; the laptop sends none.
     if (msg.type === 'visibility') { socketVisible.set(ws, msg.visible === true); return; }
+
+    // The window took a live browser frame off this socket: the next one may go (browser-mirror
+    // frameAck), so a busy window never has pictures queued up ahead of its other messages. The
+    // panel's frames reach the Mac's window only, so only its socket paces them.
+    if (msg.type === 'frame_ack') {
+      if (msg.source === 'panel') { if (mainSuperPanel && !socketDevice.get(ws)) panelFrameAck(projectRoot); } else browserMirror?.frameAck();
+      return;
+    }
 
     if (msg.type === 'user' && typeof msg.text === 'string' && msg.text) {
       // An autonomy respawn is waiting for the running turn to end: the owner's next message
