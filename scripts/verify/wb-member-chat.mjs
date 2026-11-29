@@ -52,7 +52,9 @@ const STANDIN = superStandin({
 
 const dc = (...a) => spawnSync(process.execPath, [CLI, ...a], { cwd: PROJ, env: env(), encoding: 'utf-8' });
 const reports = () => readNd(REPORTS);
-const memberTurns = (marker) => reports().filter((r) => r.kind === 'member-turn' && r.slug === 'nova' && String(r.text).includes(marker));
+// The owner's turns only: a `[super owed]` / `[super events]` nudge from the server quotes his words
+// back and is not a second write.
+const memberTurns = (marker) => reports().filter((r) => r.kind === 'member-turn' && r.slug === 'nova' && !String(r.text).startsWith('[super') && String(r.text).includes(marker));
 
 function setup() {
   rmSync(SCRATCH, { recursive: true, force: true });
@@ -87,9 +89,16 @@ async function openMenu(page) {
 }
 const closeMenu = (page) => page.keyboard.press('Escape').catch(() => {});
 
+/** Opens THIS board (the vault also has a seeded empty one): its URL hash, then a reload, which
+ *  also reads the roster fresh after a raw API write (Kip turned off outside the UI). */
 async function toBoard(page) {
-  await page.getByTestId('ns-tab-whiteboards').first().click();
-  const loaded = async () => (await page.locator(`${FIELD}`).count()) > 0 && (await page.locator('.wbp-shell-main .excalidraw').count()) > 0;
+  await page.evaluate((slug) => { window.location.hash = `#wb=${slug}`; }, SLUG);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(1500);
+  for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(100); }
+  await page.getByTestId('ns-tab-whiteboards').first().click({ timeout: 10000 }).catch(() => {});
+  const titled = async () => (await page.locator('.wbp-shell-main').innerText().catch(() => '')).includes('İlk kullanıcı deneyimi');
+  const loaded = async () => (await page.locator(`${FIELD}`).count()) > 0 && (await page.locator('.wbp-shell-main .excalidraw').count()) > 0 && await titled();
   if (!(await until(page, loaded, 6000))) await page.locator('.wbx .wbx-row-open', { hasText: 'İlk kullanıcı' }).first().click().catch(() => {});
   return until(page, loaded, 20000);
 }
@@ -157,6 +166,15 @@ async function main() {
       await page.setViewportSize({ width: 1440, height: 900 });
       return !!b && b.x >= 0 && b.x + b.width <= 390;
     })());
+    ok('the Super pill steps aside while the menu is open at 390', await (async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await openMenu(page);
+      const hidden = !(await page.locator('[data-testid="super-dock-pill"]').isVisible().catch(() => false));
+      await closeMenu(page);
+      const back = await until(page, async () => page.locator('[data-testid="super-dock-pill"]').isVisible().catch(() => false), 5000);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      return hidden && back;
+    })());
 
     // 2. Pick Nova: its name on the trigger, the pick survives a reload.
     await openMenu(page);
@@ -173,7 +191,7 @@ async function main() {
     await input.fill('NOVA-HOLD kartları yatay hizala');
     await page.keyboard.press('Enter');
     ok('Nova got the words in its own chat', await until(page, async () => memberTurns('NOVA-HOLD').length > 0, 60000), JSON.stringify(reports().filter((r) => r.kind === 'spawn' || r.kind === 'member-turn').slice(-6)));
-    ok('the message carries the board\'s page line', memberTurns('NOVA-HOLD').some((r) => /\[On page whiteboards board=/.test(String(r.text))), String(memberTurns('NOVA-HOLD')[0]?.text ?? '').slice(0, 400));
+    ok('the message carries the board\'s page line', memberTurns('NOVA-HOLD').some((r) => /\[On page whiteboards board=ilk-kullanici-deneyimi/.test(String(r.text))), String(memberTurns('NOVA-HOLD')[0]?.text ?? '').slice(0, 400));
     ok('the box emptied', (await input.inputValue()) === '');
     ok('the window opened on Nova', await until(page, async () => (await page.locator('[data-testid="super-dock-member"][data-slug="nova"]').count()) > 0, 20000));
     ok('its head has the ◆ Super switch', (await page.locator('[data-testid="super-dock-switch"]').count()) === 1);

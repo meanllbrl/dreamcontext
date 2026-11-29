@@ -548,11 +548,15 @@ function ModePick({ mode, quickOk, superOn, onPick, t, members, membersOn, ownWi
   const ref = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
     if (!open) return undefined;
+    // The open menu reaches the window's corner on a phone (the AI Team rows): the Super's corner
+    // pill (an app layer above the board) steps aside while it is open (SuperDock.css).
+    const root = document.documentElement;
+    root.dataset.boardMenu = 'open';
     const off = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     window.addEventListener('pointerdown', off, true);
     window.addEventListener('keydown', esc);
-    return () => { window.removeEventListener('pointerdown', off, true); window.removeEventListener('keydown', esc); };
+    return () => { delete root.dataset.boardMenu; window.removeEventListener('pointerdown', off, true); window.removeEventListener('keydown', esc); };
   }, [open]);
   const item = (m: FieldMode, label: string, hint: string, ok: boolean, off: string) => (
     <button

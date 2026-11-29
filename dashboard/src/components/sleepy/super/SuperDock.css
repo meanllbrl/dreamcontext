@@ -24,6 +24,9 @@
    box (AgentSurface sets --super-dock-board-lift from superPageBridge's field box); the window is
    fixed on its own and keeps --super-dock-lift 0. */
 .super-dock[data-lift='board'] { bottom: calc(var(--space-5) + var(--dc-bottom-strip, 0px) + var(--super-dock-board-lift, 0px)); }
+/* The board box's mode menu is open (BoardSuperField ModePick): the pill steps aside so the menu's
+   AI Team rows are never under it on a phone; an open window stays. */
+:root[data-board-menu='open'] .super-dock[data-lift='board']:not(:has(> .super-dock-window)) { visibility: hidden; }
 
 /* The pill: the stage's Others pill at its own size, the dreamcontext logo where Others has its sheets
    (the same mark and name as the Super header, owner 2026-10-25). */
