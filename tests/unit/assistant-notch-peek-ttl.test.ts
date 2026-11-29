@@ -22,10 +22,10 @@ describe('peek TTLs (notchModel.ts)', () => {
     expect(peekTtlMs({ kind: 'progress' })).toBeNull();
   });
 
-  it('makes a prompt or a chat\'s finish a 5 s glance while the owner is in the app', () => {
-    expect(PEEK_TTL_MS.inApp).toBe(5_000);
-    expect(peekTtlMs({ kind: 'question' }, true)).toBe(PEEK_TTL_MS.inApp);
-    expect(peekTtlMs({ kind: 'permission' }, true)).toBe(PEEK_TTL_MS.inApp);
+  it('makes a chat\'s finish a 4 s glance while the owner is in the app; an ask keeps its 6 s', () => {
+    expect(PEEK_TTL_MS.inApp).toBe(4_000);
+    expect(peekTtlMs({ kind: 'question' }, true)).toBe(PEEK_TTL_MS.ask);
+    expect(peekTtlMs({ kind: 'permission' }, true)).toBe(PEEK_TTL_MS.ask);
     expect(peekTtlMs({ kind: 'notice', notice: { kind: 'finished' } }, true)).toBe(PEEK_TTL_MS.inApp);
     // Not on his screen even in the app: an account, a post, a start keep their own time.
     expect(peekTtlMs({ kind: 'notice', notice: { kind: 'account' } }, true)).toBe(PEEK_TTL_MS.account);
@@ -33,7 +33,7 @@ describe('peek TTLs (notchModel.ts)', () => {
     expect(peekTtlMs({ kind: 'started' }, true)).toBe(PEEK_TTL_MS.started);
   });
 
-  it('keeps a permission down longest and a start shortest', () => {
+  it('keeps an ask and a stop down longest and info shortest', () => {
     const all = Object.values(PEEK_TTL_MS);
     expect(PEEK_TTL_MS.permission).toBe(Math.max(...all));
     expect(PEEK_TTL_MS.started).toBe(Math.min(...all));
@@ -69,5 +69,25 @@ describe('each turn of a chat is its own finish (notchModel.ts noticeKey)', () =
 
   it('keys an account notice by its id alone: a merged limit + switch is one announcement', () => {
     expect(noticeKey({ id: 'acct:a:1', kind: 'account', at: 1000 })).toBe(noticeKey({ id: 'acct:a:1', kind: 'account', at: 5000 }));
+  });
+});
+
+describe('owner clocks 2026-11-28: 4 s info, 6 s stopped, 6 s ask', () => {
+  it('is one place: info 4 s, fail 6 s, ask 6 s', () => {
+    expect(PEEK_TTL_MS.info).toBe(4_000);
+    expect(PEEK_TTL_MS.fail).toBe(6_000);
+    expect(PEEK_TTL_MS.ask).toBe(6_000);
+  });
+  it('every kind reads from them', () => {
+    expect(peekTtlMs({ kind: 'finished' })).toBe(4_000);
+    expect(peekTtlMs({ kind: 'notice', notice: { kind: 'finished' } })).toBe(4_000);
+    expect(peekTtlMs({ kind: 'notice', notice: { kind: 'account' } })).toBe(4_000);
+    expect(peekTtlMs({ kind: 'started' })).toBe(4_000);
+    expect(peekTtlMs({ kind: 'post', post: { status: 'ok' } })).toBe(4_000);
+    expect(peekTtlMs({ kind: 'post', post: { status: 'failed' } })).toBe(6_000);
+    expect(peekTtlMs({ kind: 'post', post: { status: 'timeout' } })).toBe(6_000);
+    expect(peekTtlMs({ kind: 'question' })).toBe(6_000);
+    expect(peekTtlMs({ kind: 'permission' })).toBe(6_000);
+    expect(peekTtlMs({ kind: 'question' }, true)).toBe(6_000);
   });
 });
