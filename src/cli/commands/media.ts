@@ -80,8 +80,9 @@ export function registerMediaCommand(program: Command): void {
         const res = markCurrent(root, absFromCwd(path), opts.subject, { drafts: opts.drafts.map(absFromCwd), session: sessionId() });
         if (opts.json) { console.log(JSON.stringify(res, null, 2)); return; }
         console.log(`${chalk.green('✓')} ${res.current.id} is the current picture of "${res.subject}"${res.current.kept ? ` (kept at ${res.current.kept})` : ''}`);
+        if (!res.current.kept) console.log(chalk.yellow('  the picture file is gone, so no copy could be kept: recall names it, but it may not open'));
         for (const s of res.superseded) console.log(`  superseded: ${s.id} ${s.picture}`);
-        if (res.superseded.length === 0) console.log('  no earlier picture of this subject was recorded');
+        if (res.superseded.length === 0) console.log('  no earlier picture of this subject was recorded: name earlier drafts with --drafts <path> (repeatable)');
       } catch (e) {
         console.error((e as Error).message);
         process.exitCode = 1;

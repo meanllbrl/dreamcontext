@@ -24,7 +24,7 @@
  * {@link MAX_PICTURE_BYTES}.
  */
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import matter from 'gray-matter';
@@ -69,7 +69,10 @@ const ID_RE = /^[0-9a-f]{12}$/;
 
 /** A subject's canonical form: lower case (Turkish-aware), letters and digits joined by `-`. */
 export function normalizeSubject(s: string): string {
-  return s.toLocaleLowerCase('tr').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  // One name in any case gives one subject: I, İ and ı all fold to i (a Turkish lowercase would make
+  // "IQ" `ıq`, an English one would make "İzmir" `i̇zmir`), then the rest lowercases plainly.
+  const folded = s.normalize('NFC').replace(/[Iİı]/g, 'i').toLowerCase().normalize('NFC');
+  return folded.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+/, '').slice(0, 80).replace(/-+$/, '');
 }
 
 /** The folders a picture may be read from: the project, the vault, Claude worktrees, temp. */
@@ -170,7 +173,9 @@ function serialize(r: MediaRecord): string {
     ...(r.captionBy ? { caption_by: r.captionBy } : {}),
     ...(r.captionUsd !== undefined ? { caption_usd: r.captionUsd } : {}),
   };
-  const body = `\n## Caption\n${r.caption.trim()}\n\n## Words\n${r.context.trim()}\n`;
+  // A line of the text that starts like a section heading would cut the section on read.
+  const safe = (t: string): string => t.trim().replace(/^##(?=\s)/gm, '#\u200b#');
+  const body = `\n## Caption\n${safe(r.caption)}\n\n## Words\n${safe(r.context)}\n`;
   return matter.stringify(body, data);
 }
 
@@ -204,9 +209,27 @@ export function writeRecord(contextRoot: string, r: MediaRecord): boolean {
   if (!safeWriteTarget(contextRoot, abs)) return false;
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `.${r.id}.${process.pid}.${Date.now()}.tmp`);
-  writeFileSync(tmp, serialize(r), 'utf-8');
-  renameSync(tmp, abs);
+  try {
+    writeFileSync(tmp, serialize(r), 'utf-8');
+    renameSync(tmp, abs);
+  } catch (e) {
+    try { rmSync(tmp, { force: true }); } catch { /* gone */ }
+    throw e;
+  }
   return true;
+}
+
+/**
+ * Change a record from its CURRENT state on disk: re-read it, apply `patch`, write. Every write that
+ * follows a wait (a model call) goes through here, so it never writes back a copy read before the
+ * wait (an approval made meanwhile would be undone). Null when the record is gone or unwritable.
+ */
+export function updateRecord(contextRoot: string, id: string, patch: (fresh: MediaRecord) => MediaRecord | null): MediaRecord | null {
+  const fresh = readRecord(contextRoot, id);
+  if (!fresh) return null;
+  const next = patch(fresh);
+  if (!next) return fresh;
+  return writeRecord(contextRoot, next) ? next : null;
 }
 
 export interface RecordInput {
@@ -355,7 +378,7 @@ export function markCurrent(
   }
   const next: MediaRecord = {
     ...cur,
-    subjects: [...new Set([...cur.subjects, subject])],
+    subjects: [...new Set([subject, ...cur.subjects])],
     status: 'current',
     currentAt: at,
     supersededBy: undefined,
@@ -367,7 +390,10 @@ export function markCurrent(
   const superseded: MediaRecord[] = [];
   for (const r of listRecords(contextRoot)) {
     if (r.id === cur.id) continue;
-    const ofSubject = r.subjects.includes(subject);
+    // A draft of the subject, or the previous final OF THIS subject (its own first, most specific
+    // subject). A current picture that only shares a generic subject ("paywall") is another
+    // product's final and stays, unless the agent named it in --drafts.
+    const ofSubject = r.status === 'current' ? r.subjects[0] === subject : r.subjects.includes(subject);
     if (!ofSubject && !draftIds.has(r.id)) continue;
     // A superseded picture keeps pointing at the newest current one of this subject.
     const s: MediaRecord = {
@@ -377,7 +403,7 @@ export function markCurrent(
       supersededBy: cur.id,
       supersededAt: r.status === 'superseded' && r.supersededAt ? r.supersededAt : at,
     };
-    if (JSON.stringify(s) !== JSON.stringify(r)) writeRecord(contextRoot, s);
+    if (JSON.stringify(s) !== JSON.stringify(r) && !writeRecord(contextRoot, s)) continue;
     superseded.push(s);
   }
   return { current: next, superseded, subject };

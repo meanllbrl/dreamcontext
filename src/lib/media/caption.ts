@@ -16,7 +16,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { claudeArgv, runJudge, JUDGE_MODEL } from '../recall-judge.js';
-import { normalizeSubject, readPictureFile, recordPicture, writeRecord, type MediaRecord } from './store.js';
+import { normalizeSubject, readPictureFile, recordPicture, updateRecord, type MediaRecord } from './store.js';
 
 /** The API's own per-image cap is 5 MB of base64; stay well under it. */
 export const MAX_INLINE_BYTES = 3_500_000;
@@ -110,6 +110,7 @@ async function callModel(stdin: string): Promise<{ ok: boolean; text: string; us
   // The judge's isolated argv, with stream-json in and out (an image block needs stream-json input).
   const args = claudeArgv(JUDGE_MODEL);
   const i = args.indexOf('--output-format');
+  if (i < 0) throw new Error('claudeArgv has no --output-format');
   args.splice(i, 2, '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json');
   const r = await runJudge('', Date.now() + CAPTION_TIMEOUT_MS, {
     commandFor: () => ({ file: process.env.DREAMCONTEXT_RECALL_JUDGE_BIN || 'claude', args, stdin }),
@@ -126,11 +127,12 @@ export async function captionRecord(contextRoot: string, r: MediaRecord, allowed
   const now = deps.now ?? Date.now;
   const t0 = now();
   if (r.captionBy === 'haiku' || r.captionBy === 'agent') return { record: r, by: 'cached', usd: 0, ms: 0 };
+  // Writes only the description fields onto the record as it is NOW (updateRecord): an approval or a
+  // new sighting that landed during the model call is kept.
   const fallback = (cause?: string): CaptionOutcome => {
     if (r.captionBy === 'words' && r.caption) return { record: r, by: 'words', usd: 0, ms: now() - t0, cause };
-    const next: MediaRecord = { ...r, caption: wordsCaption(r), captionBy: 'words' };
-    writeRecord(contextRoot, next);
-    return { record: next, by: 'words', usd: 0, ms: now() - t0, cause };
+    const next = updateRecord(contextRoot, r.id, (f) => (f.captionBy === 'haiku' || f.captionBy === 'agent' || (f.captionBy === 'words' && f.caption)) ? null : { ...f, caption: wordsCaption(f), captionBy: 'words' });
+    return { record: next ?? r, by: 'words', usd: 0, ms: now() - t0, cause };
   };
   if (!allowed) return fallback('cloud not allowed by the recall mode');
   const pic = readPictureFile(contextRoot, r.picture);
@@ -144,15 +146,14 @@ export async function captionRecord(contextRoot: string, r: MediaRecord, allowed
     const out = fallback(answer.cause ?? 'unusable answer');
     return { ...out, usd: answer.usd };
   }
-  const next: MediaRecord = {
-    ...r,
+  const next = updateRecord(contextRoot, r.id, (f) => (f.captionBy === 'haiku' || f.captionBy === 'agent') ? null : {
+    ...f,
     caption: parsed.caption,
     captionBy: 'haiku',
     captionUsd: Number(answer.usd.toFixed(6)),
-    subjects: [...new Set([...r.subjects, ...parsed.subjects])],
-  };
-  writeRecord(contextRoot, next);
-  return { record: next, by: 'haiku', usd: answer.usd, ms: now() - t0 };
+    subjects: [...new Set([...f.subjects, ...parsed.subjects])],
+  });
+  return { record: next ?? r, by: 'haiku', usd: answer.usd, ms: now() - t0 };
 }
 
 /** Record `path` and describe it (the agent's `media add`). Null when it is not a safe image. */

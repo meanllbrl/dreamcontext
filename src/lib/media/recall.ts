@@ -37,14 +37,18 @@ const APPROVAL = [
   /\bbu\s+(final|güncel)\b/iu,
   /\bbu(nu)?\s+(olsun|seçtim|seçiyorum|onaylıyorum|kullanalım|kullan)\b/iu,
   /\bonaylıyorum\b/iu,
-  /\b(this|that)('s| is)\s+(the\s+)?(final|one|current)( one| version)?\b/iu,
-  /\b(go with|use|ship)\s+(this|that)( one)?\b/iu,
+  /\b(this|that)('s| is)\s+(the\s+)?(final|current)( one| version)?\b/iu,
+  /\bgo with (this|that)( one)?\b/iu,
   /\bapproved\b/iu,
 ];
+
+/** A negation or a question anywhere in the turn: "bu final değil", "bu güncel mi?", "not approved". */
+const NOT_APPROVAL = /\?|(^|[\s,.!])(değil|degil|hayır|hayir|yok|olmasın|olmasin|olmamış|olmamis|mı|mi|mu|mü|mısın|misin|not|never|no)([\s,.!]|$)|n't\b/iu;
 
 export function approvalPhrase(text: string): boolean {
   const t = text.trim();
   if (!t || t.length > 400) return false;
+  if (NOT_APPROVAL.test(t)) return false;
   return APPROVAL.some((re) => re.test(t));
 }
 

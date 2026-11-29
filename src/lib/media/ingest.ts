@@ -8,7 +8,8 @@ import { readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { captionRecord, type CaptionDeps } from './caption.js';
 import { parseTranscriptPictures } from './scan.js';
-import { markCurrent, readRecord, recordPicture, resolveRecord, type MediaRecord } from './store.js';
+import { listRecords, markCurrent, readRecord, recordPicture, resolveRecord, type MediaRecord } from './store.js';
+import { readTail } from './scan.js';
 
 /** A transcript bigger than this is read from its last bytes only. */
 export const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
@@ -38,9 +39,7 @@ function readTranscript(path: string): string {
   try {
     const size = statSync(path).size;
     if (size <= MAX_TRANSCRIPT_BYTES) return readFileSync(path, 'utf-8');
-    const buf = readFileSync(path);
-    const text = buf.subarray(size - MAX_TRANSCRIPT_BYTES).toString('utf-8');
-    return text.slice(text.indexOf('\n') + 1);
+    return readTail(path, MAX_TRANSCRIPT_BYTES);
   } catch {
     return '';
   }
@@ -96,10 +95,17 @@ export async function ingestSessions(
       report.candidates.push({ text: approval.text, pictures: approval.pictures, why: 'no subject yet (not described)' });
       continue;
     }
-    // Drafts: the session's earlier pictures that show the same thing (a shared subject).
+    // Unattended, never replace a final someone already set for this subject: that is the agent's
+    // call at the moment (`media current`), reported here for it.
+    const standing = listRecords(contextRoot).find((r) => r.id !== rec.id && r.status === 'current' && r.subjects[0] === subject);
+    if (standing) {
+      report.candidates.push({ text: approval.text, pictures: approval.pictures, why: `"${subject}" already has a current picture (${standing.id})` });
+      continue;
+    }
+    // Drafts: the session's earlier pictures of exactly this subject (never one merely sharing a generic one).
     const drafts = approval.earlier
       .map((p) => resolveRecord(contextRoot, p))
-      .filter((r): r is MediaRecord => !!r && r.id !== rec.id && r.subjects.some((x) => rec.subjects.includes(x)))
+      .filter((r): r is MediaRecord => !!r && r.id !== rec.id && r.status !== 'current' && r.subjects.includes(subject))
       .map((r) => r.id);
     try {
       const res = markCurrent(contextRoot, rec.id, subject, { drafts, session: sessionId, now: approval.at ? new Date(approval.at) : undefined });
