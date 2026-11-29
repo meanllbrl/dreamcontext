@@ -230,3 +230,124 @@
 .tg-group-since { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 .tg-group-row .tg-btn { flex-shrink: 0; }
 .tg-group-card { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-4); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-elevated); }
+
+/* ─── The step-by-step guide (telegram-rehber, approved drawing telegram-rehber-taslak.html) ───
+   One drawing, one primary action, at most one link per step. Telegram's own blue appears only
+   inside the drawings (they show Telegram); the app's accent stays on the one primary button. */
+.tg-guide { display: flex; flex-direction: column; gap: var(--space-3); }
+.tg-guide-confirm { display: contents; }
+.tg-guide-title {
+  margin: 0;
+  font-family: var(--font-display, inherit);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.tg-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium, 500);
+  color: var(--color-text-secondary);
+}
+.tg-dots { display: inline-flex; align-items: center; gap: var(--space-1); }
+.tg-dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--color-bg-tertiary); }
+.tg-dot.is-past { background: var(--color-accent-strong); opacity: 0.45; }
+.tg-dot.is-now { width: 18px; background: var(--color-accent-strong); }
+.tg-ok { margin: 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium, 500); line-height: 1.5; color: var(--color-success-ink); }
+.tg-bad { margin: 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium, 500); line-height: 1.5; color: var(--color-error-ink); }
+.tg-link--center { align-self: center; color: var(--color-accent-strong); text-decoration: none; font-weight: var(--font-weight-medium, 500); }
+.tg-link--center:hover { text-decoration: underline; }
+.tg-guide .tg-wait-dot { background: var(--color-accent-strong); }
+
+/* The drawings: a grey stage, a phone (200px, 6px bezel), the place to press ringed and numbered. */
+.tg-art-stage {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  border-radius: var(--radius-lg);
+  background: #f6f7f9;
+}
+.tg-art-phone {
+  width: 200px;
+  flex: none;
+  border: 6px solid #1f2329;
+  border-radius: 24px;
+  background: #eef3f8;
+  overflow: hidden;
+  color: #111;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: left;
+}
+/* Two frames side by side (step 2): each phone drawn at full size and scaled into a 128 x 200 box. */
+.tg-art-stage--two .tg-art-phone--small { zoom: 0.62; }
+@supports not (zoom: 1) {
+  .tg-art-stage--two .tg-art-phone--small { transform: scale(0.62); transform-origin: top center; margin-bottom: -124px; }
+}
+.tg-art-head { display: flex; align-items: center; gap: var(--space-2); padding: 8px 10px; background: #fff; border-bottom: 1px solid #dde3ea; }
+.tg-art-avatar { width: 24px; height: 24px; flex: none; border-radius: 12px; background: #3b82f6; }
+.tg-art-avatar--violet { background: var(--color-accent-strong); }
+.tg-art-head-text { min-width: 0; }
+.tg-art-head-title { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-art-head-sub { font-size: 10px; color: #8a96a3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-art-screen { display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; min-height: 170px; padding: 12px 10px; }
+.tg-art-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: #fff; }
+.tg-art-row-aside { color: #8a96a3; }
+.tg-art-btn { padding: 0 8px; border-radius: 8px; background: #2aabee; color: #fff; font-size: 12px; font-weight: 600; line-height: 32px; text-align: center; white-space: nowrap; }
+.tg-art-bubble { align-self: flex-start; max-width: 100%; padding: 8px; border-radius: 10px; background: #fff; line-height: 1.4; overflow-wrap: anywhere; }
+.tg-art-toggle { position: relative; display: inline-block; width: 28px; height: 16px; border-radius: 8px; background: #34c759; vertical-align: middle; }
+.tg-art-toggle > span { position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border-radius: 6px; background: #fff; }
+.tg-art-token { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 6px 6px 10px; border-radius: 8px; background: #fff; font-family: ui-monospace, monospace; }
+.tg-art-token .tg-art-btn { line-height: 24px; font-family: system-ui, -apple-system, sans-serif; }
+.tg-art-card { padding: 10px; border-radius: 10px; background: #fff; line-height: 1.6; }
+.tg-art-card-title { margin-bottom: 4px; font-weight: 600; }
+.tg-art-card-label { color: #8a96a3; }
+.tg-art-card-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-art-ring { position: relative; border-radius: 8px; outline: 3px solid #f59e0b; outline-offset: 2px; }
+.tg-art-ring-badge {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: #f59e0b;
+  color: #fff;
+  font: 700 12px/22px system-ui, -apple-system, sans-serif;
+  text-align: center;
+  animation: tg-ring-pulse 1.6s ease-in-out infinite;
+}
+@keyframes tg-ring-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .tg-art-ring-badge { animation: none; } }
+
+/* The native macOS confirm (telegram_confirm.rs): its title, the asker's name, Bağla / Vazgeç. */
+.tg-art-mac {
+  width: 220px;
+  padding: 14px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  color: #111;
+  font: 400 11px/1.4 system-ui, -apple-system, sans-serif;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.tg-art-mac-title { margin-bottom: 6px; font-weight: 600; }
+.tg-art-mac-actions { display: flex; gap: 8px; margin-top: 10px; }
+.tg-art-mac-actions > * { flex: 1; }
+.tg-art-mac-btn { border-radius: 6px; background: #e9ebf0; line-height: 24px; }
+.tg-art-mac-btn--default { background: #0a84ff; color: #fff; }
+
+[data-theme='dark'] .tg-art-stage { background: var(--color-bg-tertiary); }
+[data-theme='dark'] .tg-art-phone { border-color: #0b0d12; background: #17212b; color: #e8edf2; }
+[data-theme='dark'] .tg-art-head { background: #232e3c; border-bottom-color: #101921; }
+[data-theme='dark'] .tg-art-row, [data-theme='dark'] .tg-art-bubble, [data-theme='dark'] .tg-art-token, [data-theme='dark'] .tg-art-card { background: #232e3c; }
+[data-theme='dark'] .tg-art-mac { background: #2c2c2e; color: #f2f2f7; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+[data-theme='dark'] .tg-art-mac-btn { background: #48484a; }
+[data-theme='dark'] .tg-art-mac-btn--default { background: #0a84ff; }

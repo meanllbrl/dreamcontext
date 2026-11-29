@@ -243,6 +243,21 @@ describe('the guide reads what the server knows (telegram-rehber C1-C5)', () => 
     expect((await call('POST', '/api/telegram/ua-manager/bind', PAGE, { token: MEMBER })).json).not.toHaveProperty('canManageBots');
   });
 
+  it('"Bu ben değilim": after a re-paste, a stranger\'s old manager pairing can never be confirmed', async () => {
+    const STRANGER = 31337;
+    const old = (await call('POST', '/api/telegram-manager/bind', PAGE, { token: MANAGER })).json;
+    await drained();
+    tg.push(MANAGER, textUpdate(STRANGER, `/start ${new URL(old.deepLink).searchParams.get('start')}`));
+    await vi.waitFor(async () => expect((await mgrStatusRow())?.state).toBe('pending'), { timeout: 5000 });
+    // The owner pastes the key again: the new bind voids the stranger's pairing.
+    const fresh = (await call('POST', '/api/telegram-manager/bind', PAGE, { token: MANAGER })).json;
+    expect(fresh.pairingId).not.toBe(old.pairingId);
+    expect((await call('GET', `/api/telegram-pairing/${old.pairingId}`)).status).not.toBe(200);
+    const late = await call('POST', `/api/telegram-pairing/${old.pairingId}/confirm`, KEYED, { botId: 900001, userId: STRANGER });
+    expect(late.status).not.toBe(200);
+    expect(await mgrStatusRow()).not.toMatchObject({ state: 'active' });
+  });
+
   it('C2: mode off rides the manager row on both status routes and clears by itself once on; one read at a time, every 2 s at most', async () => {
     tg.canManage.set(MANAGER, false);
     await pair(MANAGER, '/api/telegram-manager/bind', 900001);

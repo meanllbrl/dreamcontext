@@ -1,16 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useApi } from '../../context/VaultContext';
 import { isDesktop } from '../../lib/desktop';
 import { DELETE_ARM_MS } from '../../lib/agentDraft';
-import { MaskedSecretInput } from '../core/MaskedSecretInput';
-import { PairingView, StatusError, TelegramBindSheet, pendingSince } from '../telegram/TelegramBindSheet';
+import { StatusError, TelegramBindSheet } from '../telegram/TelegramBindSheet';
+import { TelegramGuide } from '../telegram/TelegramGuide';
 import { TelegramGroups } from '../telegram/TelegramGroups';
 import {
-  TelegramShellError, atName, telegramRoutes, telegramShell, useInvalidateTelegram, useTelegramManager, useTelegramStatus,
-  type PairingStart,
+  atName, telegramRoutes, useInvalidateTelegram, useTelegramManager, useTelegramStatus,
 } from '../../api/telegram';
-import { RequestError } from '../../api/client';
 import '../telegram/telegram.css';
 
 /**
@@ -18,33 +16,33 @@ import '../telegram/telegram.css';
  * settings-telegram-mockup.html). Set up once on this Mac, for every project: after that the Super
  * and every member get their own bot with one tap in Telegram.
  *
- * Not set up: three steps, the masked token, the pairing link, and the macOS confirm the shell
- * raises ("… bu Mac'in Telegram yöneticisi olsun mu?"); the paired user becomes the owner id.
+ * Not set up: the step-by-step guide's first four steps (TelegramGuide, telegram-rehber C6), the
+ * last of them the macOS confirm ("… bu Mac'in Telegram yöneticisi olsun mu?"); the paired user
+ * becomes the owner id. Bot Management Mode off: the guide's wait step until it is on.
  * Set up: "Hazır", the manager and who it answers, every bot bound on this Mac, the account-limit
  * note, the own-token fallback and Kaldır. An alarm (another poller, a revoked or rewritten key)
  * replaces it with the warning and "Yeni anahtarı gir". In a browser tab: one line, setup is in
  * the Mac app only.
  */
-type Flow = { kind: 'idle' } | { kind: 'token' } | { kind: 'pairing'; start: PairingStart; asked: boolean; cancelled: boolean; since: number };
-
 export function TelegramSettings() {
   const { t } = useI18n();
   const api = useApi();
   const routes = telegramRoutes(api);
   const invalidate = useInvalidateTelegram();
   const desktop = isDesktop();
-  const [flow, setFlow] = useState<Flow>({ kind: 'idle' });
-  const status = useTelegramManager({ enabled: desktop, waiting: flow.kind === 'pairing' });
+  const status = useTelegramManager({ enabled: desktop });
   const manager = status.data?.manager ?? null;
   // This project's bound bots and their groups (tg-grup, approved screen 4).
   const project = useTelegramStatus({ enabled: desktop, watch: true });
   const projectBots = (project.data?.rows ?? []).filter((r) => r.state === 'active');
   const alarm = status.data?.alarm ?? null;
-  const [token, setToken] = useState('');
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [armed, setArmed] = useState(false);
   const [ownToken, setOwnToken] = useState(false);
+  /** "Yeni anahtarı gir" after an alarm: the guide from its paste step, until the new key is live. */
+  const [rekey, setRekey] = useState(false);
+  const onReady = useCallback(() => setRekey(false), []);
+  const refetch = status.refetch;
 
   useEffect(() => {
     if (!armed) return;
@@ -52,44 +50,20 @@ export function TelegramSettings() {
     return () => clearTimeout(timer);
   }, [armed]);
 
-  // The manager's pairing: once its /start arrived, the shell raises the native confirm.
+  // The mode value is seeded in the background when the manager starts (C2): the first read can
+  // say "unknown", so read once more shortly after, or an off mode would show as "Hazır".
   useEffect(() => {
-    if (flow.kind !== 'pairing' || flow.asked || !pendingSince(manager, status.dataUpdatedAt, flow.since)) return;
-    setFlow({ ...flow, asked: true });
-    void telegramShell.confirmBinding(flow.start.pairingId)
-      .then((r) => {
-        if (!r.ok) setFlow((f) => (f.kind === 'pairing' ? { ...f, cancelled: true } : f));
-        invalidate();
-      })
-      .catch((e) => {
-        setError(e instanceof TelegramShellError ? t(`telegram.refusal.${e.reason}`) : t('telegram.error.generic'));
-        setFlow((f) => (f.kind === 'pairing' ? { ...f, cancelled: true } : f));
-      });
-  }, [flow, manager, status.dataUpdatedAt, invalidate, t]);
-
-  useEffect(() => {
-    if (flow.kind === 'pairing' && manager?.state === 'active' && !alarm) setFlow({ kind: 'idle' });
-  }, [flow.kind, manager?.state, alarm]);
+    if (!desktop) return;
+    const timer = setTimeout(() => void refetch(), 3_000);
+    return () => clearTimeout(timer);
+  }, [desktop, refetch]);
 
   if (!desktop) {
     return <div className="tg-settings"><p className="tg-hint" data-testid="tg-settings-browser">{t('telegram.browserOnly')}</p></div>;
   }
   if (status.isLoading) return <div className="tg-settings"><p className="tg-hint">{t('telegram.loading')}</p></div>;
   // A failed read is never "not set up": that would ask for the manager key again for nothing.
-  if (status.isError && !status.data && flow.kind === 'idle') return <div className="tg-settings"><StatusError onRetry={() => void status.refetch()} /></div>;
-
-  const submit = () => {
-    const value = token.trim();
-    if (!value || busy) return;
-    setBusy(true);
-    setError(null);
-    routes.managerBind(value)
-      .then((start) => { setToken(''); setBusy(false); setFlow({ kind: 'pairing', start, asked: false, cancelled: false, since: Date.now() }); invalidate(); })
-      .catch((e) => {
-        setBusy(false);
-        setError(e instanceof RequestError && e.status === 400 ? t('telegram.token.bad') : t('telegram.error.generic'));
-      });
-  };
+  if (status.isError && !status.data && !rekey) return <div className="tg-settings"><StatusError onRetry={() => void status.refetch()} /></div>;
 
   const remove = () => {
     if (!armed) { setArmed(true); return; }
@@ -97,32 +71,19 @@ export function TelegramSettings() {
     routes.managerUnbind().then(invalidate).catch(() => setError(t('telegram.error.generic')));
   };
 
-  const tokenForm = (
-    <>
-      <MaskedSecretInput value={token} onChange={setToken} onSubmit={submit} ariaLabel={t('telegram.token.label')} placeholder="123456:ABC…" disabled={busy} />
-      <p className="tg-note">{t('telegram.manager.keyNote')}</p>
-      <div className="tg-actions">
-        {flow.kind === 'token' && <button type="button" className="tg-btn" onClick={() => { setToken(''); setFlow({ kind: 'idle' }); }}>{t('telegram.cancel')}</button>}
-        <button type="button" className="tg-btn tg-btn--primary" onClick={submit} disabled={!token.trim() || busy} data-testid="tg-manager-next">{t('telegram.next')}</button>
-      </div>
-    </>
-  );
-
+  const ready = manager?.state === 'active' && !manager.managementOff;
   let body;
-  if (flow.kind === 'pairing') {
-    body = (
-      <PairingView start={flow.start} row={pendingSince(manager, status.dataUpdatedAt, flow.since) ? manager : null} cancelled={flow.cancelled}
-        onRestart={() => setFlow({ kind: 'token' })} onAskAgain={() => { setError(null); setFlow({ ...flow, asked: false, cancelled: false }); }} />
-    );
-  } else if (alarm && flow.kind !== 'token') {
+  if (rekey) {
+    body = <TelegramGuide target={null} name={null} settings startAt="paste" onReady={onReady} />;
+  } else if (alarm) {
     body = (
       <>
         <p className="tg-warn" role="alert" data-testid="tg-manager-alarm">{t('telegram.manager.alarm')}</p>
         <p className="tg-hint">{t('telegram.manager.no409')}</p>
-        <button type="button" className="tg-btn tg-btn--primary tg-btn--start" onClick={() => setFlow({ kind: 'token' })}>{t('telegram.manager.newKey')}</button>
+        <button type="button" className="tg-btn tg-btn--primary tg-btn--start" onClick={() => setRekey(true)}>{t('telegram.manager.newKey')}</button>
       </>
     );
-  } else if (manager?.state === 'active' && flow.kind !== 'token') {
+  } else if (ready) {
     const bots = status.data?.bots ?? [];
     body = (
       <>
@@ -133,6 +94,7 @@ export function TelegramSettings() {
           </p>
           <span className="tg-chip tg-chip--good">{t('telegram.manager.ready')}</span>
         </div>
+        {status.data?.notice && <p className="tg-warn" data-testid="tg-manager-notice">{status.data.notice}</p>}
         <p className="tg-forward-title">{t('telegram.manager.bots')}</p>
         {bots.length === 0 ? (
           <p className="tg-hint">{t('telegram.manager.noBots')}</p>
@@ -146,7 +108,6 @@ export function TelegramSettings() {
             ))}
           </dl>
         )}
-        {status.data?.managementOff && <p className="tg-warn">{t('telegram.manager.modeOff')}</p>}
         <p className="tg-hint">{t('telegram.manager.limit')}</p>
         <div className="tg-actions tg-actions--between">
           <button type="button" className="tg-link" onClick={() => setOwnToken(true)}>{t('telegram.ownToken')}</button>
@@ -158,18 +119,8 @@ export function TelegramSettings() {
       </>
     );
   } else {
-    body = (
-      <>
-        {flow.kind !== 'token' && (
-          <ol className="tg-steps">
-            <li>{t('telegram.manager.step1')}</li>
-            <li>{t('telegram.manager.step2')}</li>
-            <li>{t('telegram.manager.step3')}</li>
-          </ol>
-        )}
-        {tokenForm}
-      </>
-    );
+    // Not set up, mid-setup, or set up with the mode off: the guide (steps 1-4, the mode wait).
+    body = <TelegramGuide target={null} name={null} settings />;
   }
 
   return (

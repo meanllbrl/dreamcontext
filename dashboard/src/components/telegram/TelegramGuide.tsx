@@ -38,7 +38,7 @@ export type GuideLocal =
   | { step: 'paste'; reason?: 'expired' | 'notMe' }
   /** The manager pairing: `since` = when it began (an older status read is about another pairing);
    *  `who` = the asker drawn when the confirm was raised (re-asked only with that same name). */
-  | { step: 'pairing'; start: PairingStart; since: number; asked: boolean; cancelled: boolean; who: string | null }
+  | { step: 'pairing'; start: PairingStart; since: number; asked: boolean; cancelled: boolean; who: string | null; confirmed?: boolean }
   | { step: 'creating'; link: string; until: number };
 
 export type GuideStep =
@@ -66,7 +66,9 @@ export function resolveGuideStep(local: GuideLocal, s: {
 }): GuideStep {
   if (!s.settings && s.row?.state === 'active') return s.row.awaitingStart ? 'newbotStart' : 'done';
   const active = s.manager?.state === 'active';
-  if (local.step === 'pairing' && !active) {
+  // A pairing holds the screen until the owner's confirm made it live: an active manager row read
+  // before that is the OLD manager (Settings' "Yeni anahtarı gir" re-keys a live one).
+  if (local.step === 'pairing' && !(local.confirmed && active)) {
     return local.asked || pendingSince(s.manager, s.readAt, local.since) ? 'confirm' : 'start';
   }
   if (active) {
@@ -121,7 +123,7 @@ function fill(text: string, slots: Record<string, ReactNode>): ReactNode[] {
   });
 }
 
-export function TelegramGuide({ target, name, settings = false, startAt, onOwnToken, readopt, onReadopt, actions }: {
+export function TelegramGuide({ target, name, settings = false, startAt, onOwnToken, readopt, onReadopt, actions, onReady }: {
   /** `super` or a member slug; null in Settings (the manager only). */
   target: string | null;
   /** The member's display name; null for the Super and in Settings. */
@@ -136,6 +138,8 @@ export function TelegramGuide({ target, name, settings = false, startAt, onOwnTo
   onReadopt?: () => void;
   /** The done step's actions row (open, remove), drawn by the sheet. */
   actions?: ReactNode;
+  /** Settings: the manager is live with the mode on (its "Hazır" view takes over). */
+  onReady?: () => void;
 }) {
   const { t, locale } = useI18n();
   const api = useApi();
@@ -158,6 +162,7 @@ export function TelegramGuide({ target, name, settings = false, startAt, onOwnTo
 
   useEffect(() => { setWaiting(WAITING_STEPS.includes(step)); }, [step]);
   useEffect(() => { setQr(false); }, [step]);
+  useEffect(() => { if (step === 'ready') onReady?.(); }, [step, onReady]);
 
   const displayName = name ?? 'Super';
   const whose = whoseName(displayName, locale);
@@ -176,7 +181,7 @@ export function TelegramGuide({ target, name, settings = false, startAt, onOwnTo
     setLocal({ ...local, asked: true, cancelled: false, who: label });
     void telegramShell.confirmBinding(id)
       .then((r) => {
-        if (!r.ok) setLocal((l) => (l.step === 'pairing' && l.start.pairingId === id ? { ...l, cancelled: true } : l));
+        setLocal((l) => (l.step === 'pairing' && l.start.pairingId === id ? (r.ok ? { ...l, confirmed: true } : { ...l, cancelled: true }) : l));
         invalidate();
       })
       .catch((e) => {
@@ -206,7 +211,7 @@ export function TelegramGuide({ target, name, settings = false, startAt, onOwnTo
     if (!v || busy) return;
     setBusy(true);
     setError(null);
-    (settings || !target ? routes.managerBind(v) : routes.managerBind(v))
+    routes.managerBind(v)
       .then((start) => {
         setToken(''); // G1/W7: the token leaves the state the moment its POST answers
         setBusy(false);
@@ -299,7 +304,7 @@ function GuideDots({ dots, settings, managerLabel, botLabel }: { dots: { a: numb
 
 type T = (key: string) => string;
 
-function GuideBody(p: {
+export function GuideBody(p: {
   step: GuideStep; local: GuideLocal; manager: TelegramStatusRow | null; row: TelegramStatusRow | null; t: T;
   whose: string; displayName: string; target: string | null; appTitle: string; myBot: string; project: string;
   busy: boolean; token: string; qr: boolean; onQr: () => void; onToken: (v: string) => void; onSubmit: () => void;

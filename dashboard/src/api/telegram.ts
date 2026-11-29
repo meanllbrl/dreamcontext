@@ -31,8 +31,8 @@ export interface TelegramManagerStatus {
   manager: TelegramStatusRow | null;
   bots: { projectName: string; target: string; label: string; botUsername: string; state: TelegramStatusRow['state'] }[];
   alarm?: 'conflict' | 'unauthorized' | 'tamper';
-  /** Bot Management Mode looks off in BotFather (X2), when the server can tell. */
-  managementOff?: boolean;
+  /** The one notice the manager has for the owner (C5): an old binding's key is still in use. */
+  notice?: string;
 }
 
 /** GET /api/telegram/:target/forward: the member's routines in this project and which forward. */
