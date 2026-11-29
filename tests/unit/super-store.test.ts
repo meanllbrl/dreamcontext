@@ -335,15 +335,16 @@ describe('the in-memory index (D4b, D16, D17)', () => {
       s.children['c-1'] = { sessionId: 'c-1', brief: '', adopted: true, startedAt: 1 };
       s.notes['c-1'] = 'handover';
     });
-    const real = fsp.readFile.bind(fsp);
+    const real = fsp.open.bind(fsp);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     let first = true;
-    const spy = vi.spyOn(fsp, 'readFile').mockImplementation((async (...args: Parameters<typeof fsp.readFile>) => {
-      const text = await real(...args);
-      if (first) { first = false; await gate; } // hold the clear's own locked load
-      return text;
-    }) as typeof fsp.readFile);
+    // Hold the clear's persist (its temp file's open): the record is read through the file cache
+    // now (plan canli-veri-katmani C5), so the window is the write, after the in-memory clear.
+    const spy = vi.spyOn(fsp, 'open').mockImplementation((async (...args: Parameters<typeof fsp.open>) => {
+      if (first && String(args[0]).endsWith('.tmp')) { first = false; await gate; }
+      return real(...args);
+    }) as typeof fsp.open);
     try {
       const clear = clearSuperNote(root, 'c-1', 'handover');
       await new Promise((r) => setTimeout(r, 20));
