@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   SUPER_PAGE_MEMBER_EVENT, MEMBER_OPEN_MS, publishSuperPresence, readSuperPresence, sendToMemberFromPage, startTrack, workGoing,
-  writeWhenOpen, type MemberWriteTarget, type SuperPageMemberDetail,
+  writeTracked, writeWhenOpen, type MemberSendRefusal, type MemberWriteTarget, type SuperPageMemberDetail,
 } from '../../dashboard/src/lib/superPageBridge.js';
 import { hostSuperRelay, joinSuperRelay } from '../../dashboard/src/lib/superWindowRelay.js';
 import { dockActiveSuper, superDockOn } from '../../dashboard/src/components/sleepy/super/superHandover.js';
@@ -138,6 +138,37 @@ describe('the pending write into a member chat', () => {
     expect(got).toEqual([{ accepted: true }]);
     expect(c.subs).toBe(0);
     expect(k.live).toBe(0);
+  });
+
+  it('kept for the unmount only while it waits: an open chat accepts at once and keeps nothing (end review r2)', () => {
+    const pending = new Set<(r: MemberSendRefusal) => void>();
+    const writes: string[] = []; const got: unknown[] = [];
+    writeTracked(pending, chat('open'), 'açık', (w) => { writes.push(w); return true; }, (r) => got.push(r), clock());
+    expect(got).toEqual([{ accepted: true }]);
+    expect(writes).toEqual(['açık']);
+    expect(pending.size).toBe(0);
+    // A cold chat is kept until it opens, then let go.
+    const c = chat('connecting'); const later: unknown[] = [];
+    writeTracked(pending, c, 'sonra', () => true, (r) => later.push(r), clock());
+    expect(pending.size).toBe(1);
+    c.set('open');
+    expect(later).toEqual([{ accepted: true }]);
+    expect(pending.size).toBe(0);
+    // The unmount cancels what still waits.
+    const w = chat('connecting'); const off: unknown[] = [];
+    writeTracked(pending, w, 'x', () => true, (r) => off.push(r), clock());
+    for (const cancel of [...pending]) cancel('unavailable');
+    expect(off).toEqual([{ accepted: false, reason: 'unavailable' }]);
+    expect(pending.size).toBe(0);
+  });
+
+  it('a write that throws answers closed, once, now or later', () => {
+    for (const status of ['open', 'connecting'] as const) {
+      const c = chat(status); const got: unknown[] = [];
+      writeWhenOpen(c, 'x', () => { throw new Error('socket'); }, (r) => got.push(r), clock());
+      if (status === 'connecting') c.set('open');
+      expect(got).toEqual([{ accepted: false, reason: 'closed' }]);
+    }
   });
 
   it('two writes to one chat go out in the order they were started', () => {
@@ -304,7 +335,7 @@ describe('the wiring', () => {
 
   it('the main window answers a member send once, writes through the member\'s own chat, and settles on unmount', () => {
     expect(surface).toMatch(/if \(!detail \|\| detail\.taken \|\| typeof detail\.member !== 'string' \|\| typeof detail\.text !== 'string'\) return;\s*detail\.taken = true;/);
-    expect(surface).toMatch(/const cancel = writeWhenOpen\(cs, text, \(words\) => sendToSuper\(cs, words\),/);
+    expect(surface).toMatch(/writeTracked\(memberWritesRef\.current, cs, text, \(words\) => sendToSuper\(cs, words\), detail\.settle\);/);
     expect(surface).toMatch(/useEffect\(\(\) => \(\) => \{\s*for \(const cancel of \[\.\.\.memberWritesRef\.current\]\) cancel\('unavailable'\);\s*\}, \[\]\);/);
     expect(surface).toMatch(/const membersOn = mainDockOn && canSpawn && !isMacPhoneSurface\(\);/);
     expect(surface).toMatch(/void answerMemberSendRef\.current\(detail\)\.catch\(\(\) => detail\.settle\(\{ accepted: false, reason: 'unavailable' \}\)\);/);

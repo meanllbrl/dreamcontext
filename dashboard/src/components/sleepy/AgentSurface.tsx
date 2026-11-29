@@ -194,7 +194,7 @@ import { chatRestoreDone, markChatRestoreDone } from '../../lib/chatRestoreOpen'
 import { HandoverButton } from './super/HandoverButton';
 import { DockMemberWho, DockSuperSwitch, SuperCentreHead, SuperSurface, jobLookOf, prefersReducedMotion, runFlights, type FlightRun, type StageShowChild } from './super/SuperSurface';
 import { SuperDock } from './super/SuperDock';
-import { SUPER_PAGE_MEMBER_EVENT, SUPER_PAGE_MEMBER_SHOW_EVENT, SUPER_PAGE_OPEN_EVENT, SUPER_PAGE_SEND_EVENT, answerPageSend, publishSuperPresence, useFieldBox, writeWhenOpen, type MemberSendRefusal, type SuperPageMemberDetail, type SuperPageSendDetail } from '../../lib/superPageBridge';
+import { SUPER_PAGE_MEMBER_EVENT, SUPER_PAGE_MEMBER_SHOW_EVENT, SUPER_PAGE_OPEN_EVENT, SUPER_PAGE_SEND_EVENT, answerPageSend, publishSuperPresence, useFieldBox, writeTracked, type MemberSendRefusal, type SuperPageMemberDetail, type SuperPageSendDetail } from '../../lib/superPageBridge';
 import { hostSuperRelay } from '../../lib/superWindowRelay';
 import { chatWindowPanes, pageCorner, sessionHome, superLanding, superOwnedIds, superPaneReattach, superRowMarks, busyChildren } from './super/sessionHome';
 import { JobBar } from './super/JobBar';
@@ -7340,11 +7340,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // The window shows the member: only the newest request, never on the Chat screen; a stale or
     // skipped show never cancels the write.
     if (seq === dockShowSeq.current) showMemberInDockRef.current(sid);
-    const cancel = writeWhenOpen(cs, text, (words) => sendToSuper(cs, words), (result) => {
-      memberWritesRef.current.delete(cancel);
-      detail.settle(result);
-    });
-    memberWritesRef.current.add(cancel);
+    writeTracked(memberWritesRef.current, cs, text, (words) => sendToSuper(cs, words), detail.settle);
   };
   useInstanceEvent<SuperPageMemberDetail>(SUPER_PAGE_MEMBER_EVENT, (detail) => {
     if (!detail || detail.taken || typeof detail.member !== 'string' || typeof detail.text !== 'string') return;

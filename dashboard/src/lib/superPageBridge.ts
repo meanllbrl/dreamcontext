@@ -141,13 +141,39 @@ export function writeWhenOpen(
   const check = () => {
     if (done || target.status !== 'open') return;
     close();
-    settle(write(text) ? { accepted: true } : { accepted: false, reason: 'closed' });
+    // A write that throws still answers once (from a subscriber, its throw would be swallowed).
+    let ok = false;
+    try { ok = write(text); } catch { ok = false; }
+    settle(ok ? { accepted: true } : { accepted: false, reason: 'closed' });
   };
   check();
   if (done) return () => undefined;
   unsub = target.subscribe(check);
   timer = setTimer(() => finish({ accepted: false, reason: target.status === 'closed' ? 'closed' : 'connecting' }), opts.timeoutMs ?? MEMBER_OPEN_MS);
   return (reason) => finish({ accepted: false, reason });
+}
+
+/**
+ * {@link writeWhenOpen} with its cancel kept in `pending` while the write waits (an unmount or
+ * members going off cancels what is there). An open chat settles INSIDE writeWhenOpen, before its
+ * cancel exists, so the settle never reads that handle and a settled write is never kept.
+ */
+export function writeTracked(
+  pending: Set<(reason: MemberSendRefusal) => void>,
+  target: MemberWriteTarget,
+  text: string,
+  write: (text: string) => boolean,
+  settle: SuperPageMemberDetail['settle'],
+  opts?: Parameters<typeof writeWhenOpen>[4],
+): void {
+  let settled = false;
+  let kept: ((reason: MemberSendRefusal) => void) | null = null;
+  const cancel = writeWhenOpen(target, text, write, (r) => {
+    settled = true;
+    if (kept) pending.delete(kept);
+    settle(r);
+  }, opts);
+  if (!settled) { kept = cancel; pending.add(cancel); }
 }
 
 /** The slice of a chat session the answer reads and writes through. */
