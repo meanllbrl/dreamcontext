@@ -239,7 +239,7 @@ export function GuideBody(p: {
   step: GuideStep; local: GuideLocal; manager: TelegramStatusRow | null; row: TelegramStatusRow | null; t: T;
   whose: string; displayName: string; target: string | null; appTitle: string; myBot: string; project: string;
   busy: boolean; token: string; qr: boolean; onQr: () => void; onToken: (v: string) => void; onSubmit: () => void;
-  open: (url: string | null) => void; goto: (s: 'create' | 'mode' | 'paste') => void; onCreate: () => void; onNotMe: () => void; onAskAgain: () => void;
+  open: (url: string | null) => void; goto: (s: 'auto' | 'create' | 'mode' | 'paste') => void; onCreate: () => void; onNotMe: () => void; onAskAgain: () => void;
   onOwnToken?: () => void; readopt: { botUsername?: string } | null; onReadopt?: () => void; actions?: ReactNode;
 }) {
   const { t, step } = p;
@@ -298,6 +298,8 @@ export function GuideBody(p: {
             ? <button type="button" className="tg-btn tg-btn--start" onClick={p.onSubmit} data-testid="tg-guide-paste-next">{t('telegram.next')}</button>
             : <p className="tg-hint">{p.busy ? t('telegram.guide.paste.checking') : t('telegram.guide.paste.auto')}</p>}
           <p className="tg-note">{t('telegram.manager.keyNote')}</p>
+          {/* Re-keying a manager in alarm: back to the alarm view (the only link on this step). */}
+          {p.manager?.state === 'disabled' && link(t('telegram.cancel'), () => p.goto('auto'), 'tg-rekey-cancel')}
         </>
       );
     }

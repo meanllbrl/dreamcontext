@@ -237,6 +237,14 @@ describe('every step: one drawing, one primary button, at most one link', () => 
     expect(html).not.toContain('<a '); // links are buttons that open through safeTelegramUrl
   });
 
+  it('re-keying a manager in alarm: the paste step offers Vazgeç back to the alarm, and only then', () => {
+    const alarmed = body('paste', { step: 'paste' }, { manager: mgr({ state: 'disabled' }) });
+    expect(alarmed).toContain('data-testid="tg-rekey-cancel"');
+    expect(count(alarmed, 'tg-link--center')).toBe(1);
+    expect(body('paste', { step: 'paste' })).not.toContain('tg-rekey-cancel');
+    expect(sheet({ step: 'auto' }, mgr({ state: 'disabled' }))).toBe('alarm');
+  });
+
   it('the paste step\'s two reasons (expired link, a stranger) each say what happened', () => {
     expect(body('paste', { step: 'paste', reason: 'expired' })).toContain('telegram.guide.paste.expired');
     expect(body('paste', { step: 'paste', reason: 'notMe' })).toContain('telegram.guide.paste.notMe');
