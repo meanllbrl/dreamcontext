@@ -32,8 +32,8 @@ const refusedUntil = NOW + 35 * HOUR;
 const base: ChooseOptions = {
   threshold: SWITCH_THRESHOLD_PERCENT,
   now: NOW,
-  orderedIds: ['nuraydin', 'gmail'],
-  rejectedUntil: { nuraydin: { until: refusedUntil, window: 'weekly' } },
+  orderedIds: ['team', 'solo'],
+  rejectedUntil: { team: { until: refusedUntil, window: 'weekly' } },
 };
 
 describe('at the limit vs nearly full', () => {
@@ -43,19 +43,19 @@ describe('at the limit vs nearly full', () => {
   });
 
   it('one refused, one at a 97% week: nothing under the line, but the 97% account still has room', () => {
-    const choice = chooseAccount([read('nuraydin', 0, 100), read('gmail', 20, 97)], { ...base, currentId: 'gmail' });
+    const choice = chooseAccount([read('team', 0, 100), read('solo', 20, 97)], { ...base, currentId: 'solo' });
     // The 90% rule still holds: no account under the line is chosen.
     expect(choice.accountId).toBeNull();
     // But it is NOT "every account at its limit".
-    expect(choice.roomLeft).toEqual([{ id: 'gmail', percent: 97 }]);
-    expect(pickRoomLeft(choice, 'gmail', base.orderedIds)).toEqual({ id: 'gmail', percent: 97 });
+    expect(choice.roomLeft).toEqual([{ id: 'solo', percent: 97 }]);
+    expect(pickRoomLeft(choice, 'solo', base.orderedIds)).toEqual({ id: 'solo', percent: 97 });
     // The refused one says when it comes back, so the card can show it.
-    expect(choice.rejected.find((r) => r.id === 'nuraydin')?.until).toBe(refusedUntil);
+    expect(choice.rejected.find((r) => r.id === 'team')?.until).toBe(refusedUntil);
   });
 
   it('a refused current account moves to the nearly full one instead of reporting all full', () => {
-    const choice = chooseAccount([read('nuraydin', 0, 100), read('gmail', 20, 97)], { ...base, currentId: 'nuraydin' });
-    expect(pickRoomLeft(choice, 'nuraydin', base.orderedIds)?.id).toBe('gmail');
+    const choice = chooseAccount([read('team', 0, 100), read('solo', 20, 97)], { ...base, currentId: 'team' });
+    expect(pickRoomLeft(choice, 'team', base.orderedIds)?.id).toBe('solo');
   });
 
   it('several nearly full: the current one stays, else the least used', () => {
@@ -70,22 +70,38 @@ describe('at the limit vs nearly full', () => {
       id: 'locked',
       limits: { fetchedAtMs: NOW, limits: [{ key: 'session', percent: 40, resetsAt: NOW + HOUR, lockedReason: 'x' }] },
     };
-    const choice = chooseAccount([read('nuraydin', 0, 50), read('gmail', 100, 30), locked], { ...base, currentId: 'gmail' });
+    const choice = chooseAccount([read('team', 0, 50), read('solo', 100, 30), locked], { ...base, currentId: 'solo' });
     expect(choice.accountId).toBeNull();
     expect(choice.roomLeft).toBeUndefined();
-    expect(pickRoomLeft(choice, 'gmail', base.orderedIds)).toBeNull();
+    expect(pickRoomLeft(choice, 'solo', base.orderedIds)).toBeNull();
+  });
+
+  it('a full account never refused, and a locked one, still say when they come back', () => {
+    const lockedAt = NOW + 3 * HOUR;
+    const locked: AccountReading = {
+      id: 'locked',
+      limits: { fetchedAtMs: NOW, limits: [{ key: 'session', percent: 40, resetsAt: lockedAt, lockedReason: 'x' }] },
+    };
+    const choice = chooseAccount([read('full', 30, 100), locked, read('near', 10, 95)], { ...base, rejectedUntil: {}, currentId: 'near' });
+    expect(choice.rejected.find((r) => r.id === 'full')?.until).toBe(NOW + 34 * HOUR);
+    expect(choice.rejected.find((r) => r.id === 'locked')?.until).toBe(lockedAt);
+    // Nearly full still serves: no return time.
+    expect(choice.rejected.find((r) => r.id === 'near')?.until).toBeUndefined();
+    const seq = chooseAccount([read('full', 30, 100), locked], { ...base, rejectedUntil: {}, strategy: 'sequential', skipProvenFull: true });
+    expect(seq.rejected.find((r) => r.id === 'full')?.until).toBe(NOW + 34 * HOUR);
+    expect(seq.rejected.find((r) => r.id === 'locked')?.until).toBe(lockedAt);
   });
 
   it('an account under the line is still chosen first, the nearly full one is not consulted', () => {
-    const choice = chooseAccount([read('gmail', 20, 97), read('free', 10, 30)], { ...base, rejectedUntil: {}, currentId: 'gmail' });
+    const choice = chooseAccount([read('solo', 20, 97), read('free', 10, 30)], { ...base, rejectedUntil: {}, currentId: 'solo' });
     expect(choice.accountId).toBe('free');
     expect(choice.roomLeft).toBeUndefined();
   });
 
   it('sequential with skipProvenFull reports the same room', () => {
-    const choice = chooseAccount([read('nuraydin', 0, 100), read('gmail', 20, 97)],
-      { ...base, strategy: 'sequential', skipProvenFull: true, currentId: 'gmail' });
+    const choice = chooseAccount([read('team', 0, 100), read('solo', 20, 97)],
+      { ...base, strategy: 'sequential', skipProvenFull: true, currentId: 'solo' });
     expect(choice.accountId).toBeNull();
-    expect(choice.roomLeft).toEqual([{ id: 'gmail', percent: 97 }]);
+    expect(choice.roomLeft).toEqual([{ id: 'solo', percent: 97 }]);
   });
 });

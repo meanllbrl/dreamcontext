@@ -98,7 +98,7 @@ import { isUsableServerName, type McpLiveServer } from '../../lib/mcp-wire.js';
 import { probeAccountForDecision, type ProbeOutcome } from '../../lib/claude-usage-probe.js';
 import { otherAccountSignedIn, readUsageLimits, usageReadingIsCurrent, type UsageLimitsResponse } from '../../lib/claude-usage.js';
 import {
-  SWITCH_THRESHOLD_PERCENT, chooseAccount, pickRoomLeft, provenPastThreshold, shouldProbe, shouldSwitchAway, type AccountReading, type ChooseResult,
+  SWITCH_THRESHOLD_PERCENT, chooseAccount, livePercents, pickRoomLeft, provenPastThreshold, shouldProbe, shouldSwitchAway, type AccountReading, type ChooseResult,
 } from '../../lib/claude-account-switch.js';
 import { readLimitSignal, type LimitSignal } from '../../lib/claude-limit-signal.js';
 import { clearSignedOut, isAuthFailureFrame, recordSignedOut } from '../../lib/claude-signed-out.js';
@@ -5507,31 +5507,22 @@ export function startChatSession(
     const room = choice.accountId === null ? pickRoomLeft(choice, activeAccountId, accounts.map((a) => a.id)) : null;
     if (room && room.id === activeAccountId) {
       if (cause !== 'limit_near') return false;
-      const live = (key: 'session' | 'weekly') => activeReading.limits?.limits.find((l) => l.key === key && l.resetsAt > Date.now())?.percent;
-      const sessionPercent = live('session');
-      const weeklyPercent = live('weekly');
       sendMeta({
         subtype: 'account_switch',
         switched: false,
         reason: 'all_near',
         accountId: activeAccountId,
         rejected: choice.rejected.filter((r) => r.id !== activeAccountId),
-        ...(sessionPercent === undefined ? {} : { sessionPercent }),
-        ...(weeklyPercent === undefined ? {} : { weeklyPercent }),
+        ...livePercents(activeReading.limits),
         ...(choice.earliestResetAt === undefined ? {} : { earliestResetAt: choice.earliestResetAt }),
       });
       return false;
     }
     if (room) {
-      const reading = readings.find((r) => r.id === room.id)?.limits;
-      const live = (key: 'session' | 'weekly') => reading?.limits.find((l) => l.key === key && l.resetsAt > Date.now())?.percent;
-      const sessionPercent = live('session');
-      const weeklyPercent = live('weekly');
       choice = {
         accountId: room.id,
         rejected: choice.rejected.filter((r) => r.id !== room.id),
-        ...(sessionPercent === undefined ? {} : { sessionPercent }),
-        ...(weeklyPercent === undefined ? {} : { weeklyPercent }),
+        ...livePercents(readings.find((r) => r.id === room.id)?.limits),
       };
     }
 
@@ -5830,6 +5821,7 @@ export function startChatSession(
           subtype: 'account_switch', switched: false, reason: 'all_near',
           accountId: toolAccountId, tool: accounts.tool,
           rejected: choice.rejected.filter((r) => r.id !== toolAccountId),
+          ...livePercents(activeReading.limits ?? accounts.limits(toolAccountId)),
           ...(choice.earliestResetAt === undefined ? {} : { earliestResetAt: choice.earliestResetAt }),
         });
       }
@@ -5838,6 +5830,7 @@ export function startChatSession(
     if (room) {
       choice = {
         accountId: room.id, rejected: choice.rejected.filter((r) => r.id !== room.id),
+        ...livePercents(accounts.limits(room.id)),
         target: { tool: accounts.tool, accountId: room.id },
       };
     }

@@ -275,14 +275,22 @@ function windows(limits: UsageLimitsResponse, now: number): {
   weekly: WindowReading | null;
   locked: boolean;
   resets: number[];
+  /** When an account AT its limit (a locked window, or one at `AT_LIMIT_PERCENT`) serves again:
+   *  the latest future reset among its binding windows. Absent when nothing binds or no reset
+   *  is known. What a surface prints as "back <time>" for a full account. */
+  until?: number;
 } {
   const sessionLimit = limits.limits.find((l) => l.key === 'session');
   const weeklyLimit = limits.limits.find((l) => l.key === 'weekly');
   const session = readWindow(sessionLimit, SESSION_WINDOW_MS, now);
   const weekly = readWindow(weeklyLimit, WEEKLY_WINDOW_MS, now);
+  const binding = [sessionLimit, weeklyLimit]
+    .filter((l): l is NonNullable<typeof l> => !!l && l.resetsAt > now && (Boolean(l.lockedReason) || l.percent >= AT_LIMIT_PERCENT))
+    .map((l) => l.resetsAt);
   return {
     session,
     weekly,
+    ...(binding.length > 0 ? { until: Math.max(...binding) } : {}),
     locked: Boolean(sessionLimit?.lockedReason || weeklyLimit?.lockedReason),
     // FUTURE resets only. `earliestResetAt` answers "when does work resume", and a reset that
     // has already happened answers it with a time in the past.
@@ -436,7 +444,7 @@ function chooseSequential(readings: AccountReading[], opts: ChooseOptions): Choo
     const w = windows(reading.limits, now);
     resets.push(...w.resets);
     if (w.locked) {
-      rejected.push({ id: reading.id, why: 'a usage window is already locked' });
+      rejected.push({ id: reading.id, why: 'a usage window is already locked', ...(w.until ? { until: w.until } : {}) });
       continue;
     }
     if (opts.skipProvenFull && provenPastThreshold(reading.limits, opts.threshold, now)) {
@@ -444,6 +452,7 @@ function chooseSequential(readings: AccountReading[], opts: ChooseOptions): Choo
       rejected.push({
         id: reading.id,
         why: `${full === w.session ? 'session' : 'weekly'} usage is at ${Math.round(full?.raw ?? opts.threshold)}%`,
+        ...(w.until ? { until: w.until } : {}),
       });
       const worst = Math.max(w.session?.raw ?? 0, w.weekly?.raw ?? 0);
       if (worst < AT_LIMIT_PERCENT) roomLeft.push({ id: reading.id, percent: worst });
@@ -556,7 +565,7 @@ export function chooseAccount(readings: AccountReading[], opts: ChooseOptions): 
     const w = windows(reading.limits, now);
     resets.push(...w.resets);
     if (w.locked) {
-      rejected.push({ id: reading.id, why: 'a usage window is already locked' });
+      rejected.push({ id: reading.id, why: 'a usage window is already locked', ...(w.until ? { until: w.until } : {}) });
       continue;
     }
     if (w.session === null && w.weekly === null) {
@@ -575,11 +584,11 @@ export function chooseAccount(readings: AccountReading[], opts: ChooseOptions): 
     const pastLine = Math.max(w.session?.raw ?? 0, w.weekly?.raw ?? 0);
     if (pastLine >= opts.threshold && pastLine < AT_LIMIT_PERCENT) roomLeft.push({ id: reading.id, percent: pastLine });
     if (w.session !== null && w.session.raw >= opts.threshold) {
-      rejected.push({ id: reading.id, why: `session usage is at ${Math.round(w.session.raw)}%` });
+      rejected.push({ id: reading.id, why: `session usage is at ${Math.round(w.session.raw)}%`, ...(w.until ? { until: w.until } : {}) });
       continue;
     }
     if (w.weekly !== null && w.weekly.raw >= opts.threshold) {
-      rejected.push({ id: reading.id, why: `weekly usage is at ${Math.round(w.weekly.raw)}%` });
+      rejected.push({ id: reading.id, why: `weekly usage is at ${Math.round(w.weekly.raw)}%`, ...(w.until ? { until: w.until } : {}) });
       continue;
     }
     // A window is only worth what is still AHEAD of it. A five-hour window 40 minutes from
@@ -713,6 +722,21 @@ export function pickRoomLeft(
   if (here) return here;
   const pos = (id: string) => { const i = orderedIds.indexOf(id); return i < 0 ? Number.MAX_SAFE_INTEGER : i; };
   return [...room].sort((a, b) => (a.percent - b.percent) || (pos(a.id) - pos(b.id)) || a.id.localeCompare(b.id))[0]!;
+}
+
+/** The windows still open in a reading, as a card's meters (`sessionPercent`, `weeklyPercent`).
+ *  A rolled-over window says nothing about the new one, so it is left out. */
+export function livePercents(
+  limits: UsageLimitsResponse | undefined,
+  now: number = Date.now(),
+): { sessionPercent?: number; weeklyPercent?: number } {
+  const pct = (key: 'session' | 'weekly') => limits?.limits.find((l) => l.key === key && l.resetsAt > now)?.percent;
+  const sessionPercent = pct('session');
+  const weeklyPercent = pct('weekly');
+  return {
+    ...(sessionPercent === undefined ? {} : { sessionPercent }),
+    ...(weeklyPercent === undefined ? {} : { weeklyPercent }),
+  };
 }
 
 /** Session usage at or above this: probe (it is free). */
