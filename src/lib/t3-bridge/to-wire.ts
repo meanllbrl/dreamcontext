@@ -16,8 +16,11 @@
 import { createHash } from 'node:crypto';
 import type { ProviderAdapterV2Event } from '@t3tools/provider-core/server/ProviderAdapter';
 import type { OrchestrationV2TurnItem } from '@t3tools/contracts';
+import { GEMINI_CAPACITY_RE, geminiCapacityReply, geminiFailureKind, geminiQuotaReply } from '../agent-runtime/adapters/gemini/outcome.js';
 
-export type WireFrame = Record<string, unknown>;
+/** The neutral turn wire (plan gemini-esitlik D3): named in the contract, re-exported here. */
+export type { WireFrame } from '../agent-runtime/contract.js';
+import type { WireFrame } from '../agent-runtime/contract.js';
 
 type TurnItem = OrchestrationV2TurnItem;
 type ToolCall = { toolUseId: string; name: string; input: Record<string, unknown> };
@@ -90,28 +93,25 @@ function stepLabel(call: { name: string; input: Record<string, unknown> }): stri
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 }
 
-/** Our canonical tool name and input for one T3 tool turn item, or null for a non-tool item. */
-/** T3's ACP adapter has no failure class for these, so Antigravity's own words are read. */
-export function antigravityFailureKind(message: string): 'limit' | 'signed-out' | null {
-  if (/resource.?exhausted|quota|rate.?limit|too many requests|\b429\b/i.test(message)) return 'limit';
-  if (/\bsign(ed)?[ -]?(in(to)?|out)\b|unauthenticated|authentication.?required|re-?authenticate|\b401\b/i.test(message)) return 'signed-out';
-  return null;
+/**
+ * T3's ACP adapter has no failure class for these, so Antigravity's own words are read. The one
+ * classifier is the Gemini adapter's (plan gemini-esitlik D5, `adapters/gemini/outcome.ts`); this
+ * pure module imports it directly, as it imports nothing that does I/O. `capacity` = Google had no
+ * server capacity for the model (never a limit: the account is not blocked).
+ */
+export function antigravityFailureKind(message: string): 'capacity' | 'limit' | 'signed-out' | null {
+  return geminiFailureKind(message);
 }
 
 /**
  * Antigravity answers a turn past its quota with a normal reply, not a failure (real turn,
  * 2 Nov 2026: "Usage Limit Reached\n\nYou have reached your current quota for this period. Your
- * limit will reset in 6 days, 17 hours."). Read as the limit it is, with the reset it names.
- * `null` = not that reply; `{ resetsAtMs: null }` = the limit, reset unknown.
+ * limit will reset in 6 days, 17 hours."). Read as the limit it is, with the reset it names, only
+ * when the whole reply is that (D5). `null` = not that reply; `{ resetsAtMs: null }` = the limit,
+ * reset unknown.
  */
 export function antigravityQuotaReply(text: string, now: number): { resetsAtMs: number | null } | null {
-  const t = text.trim();
-  if (!/^usage limit reached\b/i.test(t) || !/quota/i.test(t) || t.length > 400) return null;
-  const m = /reset in ([^.]+)/i.exec(t);
-  if (!m) return { resetsAtMs: null };
-  const unit = (re: RegExp): number => Number(re.exec(m[1]!)?.[1] ?? 0);
-  const ms = ((unit(/(\d+)\s*day/i) * 24 + unit(/(\d+)\s*hour/i)) * 60 + unit(/(\d+)\s*min/i)) * 60_000;
-  return { resetsAtMs: ms > 0 ? now + ms : null };
+  return geminiQuotaReply(text, now);
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -913,17 +913,25 @@ export class ToWire {
     const failure = event.status === 'failed' ? event.failure : null;
     // A usage-limit refusal (T3 `failure.class === 'usage_limit'`): the server's switch reads it
     // like Claude's refusal frame, with the reset T3 knows (plan r5 §4d "Limit detection").
-    const kind = this.opts.tool === 'antigravity' ? antigravityFailureKind(failure?.message ?? '') : null;
-    const quota = ok && this.opts.tool === 'antigravity' ? antigravityQuotaReply(this.lastAssistantText, now) : null;
+    const agy = this.opts.tool === 'antigravity';
+    const kind = agy ? antigravityFailureKind(failure?.message ?? '') : null;
+    const quota = ok && agy ? antigravityQuotaReply(this.lastAssistantText, now) : null;
+    // No server capacity for the model (D5): a reply that IS the sentence, or a failure naming it.
+    // Never a success, never a limit: the stdio bridge marks the model for 15 minutes (C5).
+    const capacity = agy
+      ? (ok ? geminiCapacityReply(this.lastAssistantText, this.opts.model) : kind === 'capacity' ? { model: GEMINI_CAPACITY_RE.exec(failure?.message ?? '')?.[1] || this.opts.model } : null)
+      : null;
     // Codex's own refusal sentence counts too, and names the reset when T3 had no snapshot of it.
     const codexText = this.opts.tool === 'codex' && failure ? failure.message ?? '' : '';
     const limited = failure?.class === 'usage_limit' || kind === 'limit' || !!quota || isCodexLimitText(codexText);
     const snapshotReset = failure?.class === 'usage_limit' && failure.resetAt ? Date.parse(failure.resetAt) : NaN;
     const limitResetMs = Number.isFinite(snapshotReset) ? snapshotReset : quota?.resetsAtMs ?? codexLimitResetMs(codexText, now) ?? NaN;
+    // A Gemini refusal reply is a turn that did no work: never ok (criterion 5).
+    const refusedReply = ok && (!!quota || !!capacity);
     const result: WireFrame = {
       type: 'result',
-      subtype: ok ? 'success' : 'error_during_execution',
-      is_error: !ok,
+      subtype: ok && !refusedReply ? 'success' : 'error_during_execution',
+      is_error: !ok || refusedReply,
       result: ok ? this.lastAssistantText : failure?.message ?? (event.status === 'interrupted' ? 'Interrupted' : event.status),
       ...(event.status === 'interrupted' || event.status === 'cancelled' ? { terminal_reason: 'aborted' } : {}),
       num_turns: 1,
@@ -934,6 +942,7 @@ export class ToWire {
       dc_tool: this.opts.tool,
       ...(this.turnUsage ? { dc_turn_usage: this.turnUsage } : {}),
       ...(limited ? { dc_limit: { resetsAtMs: Number.isFinite(limitResetMs) ? limitResetMs : null } } : {}),
+      ...(capacity ? { dc_capacity: { model: capacity.model } } : {}),
       ...(kind === 'signed-out' ? { dc_signed_out: true } : {}),
     };
     if (holding) {

@@ -38,8 +38,46 @@ import { isInjectedUserText } from './codex-history.js';
 import { isCardFeedbackText } from '../chat-view-spec.js';
 import { expandSlash, slashCommandNames } from './slash.js';
 import { codexStorePlan, planLaunchArgs } from '../codex-mcp.js';
+import { SURFACE_ENV, getAdapter, markCapacity, policyForSpec, type SurfacePolicy } from '../agent-runtime/index.js';
 
 export type AppContext = { key: string; text: string };
+
+/** S1's one degraded start: an interactive Bypass whose gate hook could not be set up. */
+export const GEMINI_GATE_LOSS_NOTICE = "Gemini'nin kapısı kurulamadı: okumalar ve web serbest, her düzenleme ve komut sana sorulur.";
+
+/**
+ * S1 (plan gemini-esitlik C4): a start whose gate hook could not be set up is refused, whatever its
+ * run kind. The one exception is an interactive run whose policy is Table A's Bypass row with
+ * nothing taken away (`fullBypass`): it starts at `default`, every edit and command a card, with
+ * the notice. An unattended run is always refused: nobody would answer the cards.
+ */
+export function gateStartRule(o: {
+  gate: { ok: true } | { ok: false; reason: string } | null;
+  policy: SurfacePolicy;
+  fullBypass: boolean;
+  unattended?: boolean;
+  label: string;
+}): { refuse: string } | { degrade: boolean; notice: string | null } {
+  if (!o.gate || o.gate.ok) return { degrade: false, notice: null };
+  if (!o.unattended && o.policy.run === 'interactive' && o.fullBypass) return { degrade: true, notice: GEMINI_GATE_LOSS_NOTICE };
+  return { refuse: `${o.label} did not start: its write gate could not be set up (${o.gate.reason}).` };
+}
+
+/**
+ * The surface policy a bridge start runs under (D18): the one the caller computed, else the chat
+ * row of `mode`. Until W2 derives the chat rows, a chat with no policy given is `SHORT_READ_POLICY`
+ * (`policyForSpec` reads the pending derivation as the narrowest value).
+ */
+export function bridgePolicy(args: Pick<StdioArgs, 'surface' | 'mode' | 'cwd'>): SurfacePolicy {
+  return args.surface ?? policyForSpec({ surface: 'chat', mode: args.mode, cwd: args.cwd, projectRoot: args.cwd });
+}
+
+/**
+ * Whether a Gemini start offers MCP servers (the brain, the owner's stores, a child's lean set):
+ * only when its policy has `mcp: true` (D18). A start with no policy given keeps today's offer
+ * until W2 hands every chat its policy; `t3-run` always hands one.
+ */
+export const instanceOffersMcp = (args: Pick<StdioArgs, 'surface'>, policy: SurfacePolicy): boolean => (args.surface ? policy.mcp : true);
 
 export interface StdioArgs {
   readonly tool: BridgeSessionOptions['tool'];
@@ -64,6 +102,11 @@ export interface StdioArgs {
   readonly storeMcp?: boolean;
   /** Nobody is watching (a Super child on a tool with no sandbox): no card, and no gate no run. */
   readonly unattended?: boolean;
+  /**
+   * The surface policy core computed for this start (D18). It reaches the agent's gate as
+   * `DREAMCONTEXT_SURFACE`, always overwriting an inherited value. Absent = {@link bridgePolicy}.
+   */
+  readonly surface?: SurfacePolicy;
 }
 
 export interface StdioDeps {
@@ -209,7 +252,16 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   };
   /** The last words the pane was shown in this turn: a failure already said there is not repeated. */
   let shownText = '';
+  /** The model the session runs on now (`set_model` moves it), for a capacity mark. */
+  let currentModel = args.model;
   const emit = (frame: WireFrame): void => {
+    // No server capacity for the model (to-wire.ts `dc_capacity`): it is marked for 15 minutes on
+    // this account (C5), keyed by the exact id the server named, else the one sent.
+    if (frame.type === 'result' && !frame.parent_tool_use_id && frame.dc_capacity && typeof frame.dc_capacity === 'object') {
+      const named = (frame.dc_capacity as { model?: unknown }).model;
+      const model = typeof named === 'string' && named ? named : currentModel;
+      if (model) markCapacity('gemini', instanceAccount ?? INSTANCE_PRIMARY_ID, model, { home });
+    }
     const notice = failureNotice(frame, toolLabel(args.tool), shownText);
     if (notice) emit(notice);
     trace('out', frame);
@@ -295,20 +347,29 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   let skillsLoss = toolSkills && !toolSkills.ok ? `${toolLabel(args.tool)} is running without dreamcontext's skills: ${toolSkills.reason}.` : null;
   // The gate hook, the same way: per account profile, as a chat opens (antigravity-gate.ts).
   const gate = isInstanceTool(args.tool) ? syncAntigravityGate(instanceAccount ?? INSTANCE_PRIMARY_ID, { node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '', home }) : null;
-  if (gate && !gate.ok && args.unattended) {
-    emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: `${toolLabel(args.tool)} did not start: its write gate could not be set up (${gate.reason}).`, num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool });
+  // The surface policy (D18): what the caller computed, else the chat row of this mode.
+  const policy = bridgePolicy(args);
+  const mapped = isInstanceTool(args.tool) ? getAdapter(args.tool)?.permissions.map(policy) : undefined;
+  const rule = gateStartRule({ gate, policy, fullBypass: !!mapped && 'mode' in mapped && mapped.mode === 'bypassPermissions', unattended: args.unattended, label: toolLabel(args.tool) });
+  if ('refuse' in rule) {
+    emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: rule.refuse, num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool });
     rmSync(privateTmp, { recursive: true, force: true });
     return 1;
   }
-  // No gate, no Bypass: the owner's card stands in, and the owner hears why.
-  const gateLoss = gate && !gate.ok ? `${toolLabel(args.tool)} is running without its write gate (${gate.reason}), so every action asks you, Bypass included.` : null;
+  // No gate, no Bypass: the owner's card stands in, and the owner hears why (S1's one exception).
+  const gateLoss = rule.degrade ? rule.notice : null;
   const startMode = gateLoss ? 'default' : args.mode;
   let gateNotice = gateLoss;
   const gateBeat = args.unattended ? join(privateTmp, 'gate-beat') : '';
   if (gateBeat) deps.env[GATE_BEAT_ENV] = gateBeat;
+  // The agent and its gate hook inherit the policy; an inherited value is always overwritten, so
+  // a `dreamcontext ask` started from a chat runs under its own policy, never the chat's.
+  const surfaceJson = JSON.stringify(policy);
+  deps.env[SURFACE_ENV] = surfaceJson;
+  const offersMcp = !isInstanceTool(args.tool) || instanceOffersMcp(args, policy);
   // The agent inherits this: the hook knows it is one of ours, and keeps the heavy-step limit.
   if (isInstanceTool(args.tool)) deps.env.DREAMCONTEXT_CONTEXT_BY = 'bridge';
-  const brainServer = isInstanceTool(args.tool) && deps.brain
+  const brainServer = isInstanceTool(args.tool) && deps.brain && offersMcp
     ? acpBrainMcpServer({ node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '', root: args.cwd, tabSession: deps.env.DREAMCONTEXT_TAB_SESSION, marks: deps.env })
     : null;
   const storePlan = args.storeMcp && args.tool === 'codex' && !args.strictMcp
@@ -317,7 +378,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   const mcpNode = process.execPath;
   const mcpCli = deps.env.DREAMCONTEXT_CLI || process.argv[1] || '';
   // The owner's servers ride `session/new` as the brain does; a child gets its lean subset only.
-  const askedServers = !isInstanceTool(args.tool) ? [] : [
+  const askedServers = !isInstanceTool(args.tool) || !offersMcp ? [] : [
     ...(args.storeMcp && !args.strictMcp ? acpStoreServers(codexStorePlan({ home, projectRoot: args.cwd, node: mcpNode, cli: mcpCli, listed: [] }).routes, { node: mcpNode, cli: mcpCli }) : []),
     ...(args.mcpConfig ? acpLeanMcpServers(args.mcpConfig, { node: mcpNode, cli: mcpCli }) : []),
   ];
@@ -399,7 +460,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // DREAMCONTEXT_CONTEXT_BY: the bridge injects the brain, so a project's opt-in `.codex/hooks.json`
       // stays quiet in this session (its `.env` gate still runs; hook.ts beginCodexHookFormat).
       // DREAMCONTEXT_AGENT_TOOL: a dreamcontext command the agent runs prints in its words (tool-text.ts).
-      env: { ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}) },
+      env: { ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson },
       stateRoot: join(home, '.dreamcontext', 't3'),
       extraRoots: args.extraRoots ?? [],
       privateTmp,
@@ -627,7 +688,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           return;
         }
         case 'set_model':
-          if (typeof req.model === 'string' && req.model) session.setModel(req.model);
+          if (typeof req.model === 'string' && req.model) { session.setModel(req.model); currentModel = req.model; }
           ack(frame.request_id);
           return;
         case 'stop_task': {

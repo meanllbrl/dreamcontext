@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import { nodeTooOldMessage } from '../../lib/t3-bridge/node-floor.js';
@@ -15,6 +17,27 @@ async function loadBridge(tool: string): Promise<typeof import('../../lib/t3-bri
   return import(/* @vite-ignore */ source);
 }
 
+/** `gemini` is the registry id of the tool the bridge calls `antigravity` (plan gemini-esitlik D2). */
+export const bridgeToolOf = (tool: string): string => (tool === 'gemini' ? 'antigravity' : tool);
+
+/**
+ * The turn `--prompt-file` names, or why it cannot be read. A shell leaves `~` alone after `=`
+ * (zsh: `--prompt-file=~/turn.txt` arrives with the tilde), so a leading `~` is the home here,
+ * and a relative path is the working folder's. The reason names the path, never a bare "no turn".
+ */
+export function readPromptFile(path: string, o: { cwd?: string; home?: string } = {}): { prompt: string } | { error: string } {
+  const home = o.home ?? homedir();
+  const expanded = path === '~' ? home : path.startsWith('~/') ? join(home, path.slice(2)) : path;
+  const abs = isAbsolute(expanded) ? expanded : resolve(o.cwd ?? process.cwd(), expanded);
+  try {
+    const prompt = readFileSync(abs, 'utf-8');
+    return prompt.trim() ? { prompt } : { error: `t3-run: the turn file is empty (${abs})` };
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    return { error: `t3-run: cannot read the turn file ${abs}${typeof code === 'string' ? ` (${code})` : ''}` };
+  }
+}
+
 /**
  * `dreamcontext t3-chat` — the bridge child the chat server spawns for a non-Claude tool
  * (plan r5 §3). It speaks Claude's stream-json on stdin/stdout, so the chat server relays it
@@ -25,7 +48,7 @@ export function registerT3ChatCommand(program: Command): void {
   program
     .command('t3-chat', { hidden: true })
     .description('Run one chat on a T3 provider adapter over stream-json stdio (used by the chat server)')
-    .requiredOption('--tool <tool>', 'the tool to drive (codex, antigravity, or claude through T3\'s driver)')
+    .requiredOption('--tool <tool>', 'the tool to drive (codex, gemini or its alias antigravity, or claude through T3\'s driver)')
     .option('--cwd <path>', 'the project folder (default: the current folder)')
     .option('--model <model>', 'model id (default: the Codex account\'s own)')
     .option('--effort <effort>', 'reasoning effort')
@@ -45,6 +68,7 @@ export function registerT3ChatCommand(program: Command): void {
       tool: string; cwd?: string; model?: string; effort?: string; mode: string; pane?: string;
       resume?: string; briefingFile?: string; extraRoot?: string[]; account?: string; carry?: string; mcpConfig?: string; strictMcp?: boolean; storeMcp?: boolean; unattended?: boolean; mcpProbe?: boolean;
     }) => {
+      o.tool = bridgeToolOf(o.tool);
       if (o.tool !== 'codex' && o.tool !== 'claude' && o.tool !== 'antigravity') {
         process.stderr.write(`t3-chat: unknown tool ${o.tool}\n`);
         process.exit(2);
@@ -77,15 +101,23 @@ export function registerT3ChatCommand(program: Command): void {
     .requiredOption('--surface <surface>', 'which headless surface this is (headless-envelope.ts)')
     .option('--prompt <text>', 'the turn')
     .option('--prompt-file <path>', 'the turn, read from a file (past the command-line cap)')
-    .option('--tool <tool>', 'codex (default) or antigravity', 'codex')
+    .option('--tool <tool>', 'codex (default), gemini or its alias antigravity', 'codex')
     .option('--model <model>', 'model id')
     .option('--effort <effort>', 'reasoning effort')
     .option('--account <id>', 'a Codex account other than #0')
     .option('--resume <threadId>', 'a native thread to continue')
     .option('--extra-root <path...>', 'another folder the sandboxed run may write (a linked repo)')
     .action(async (o: { surface: string; prompt?: string; promptFile?: string; tool: string; model?: string; effort?: string; account?: string; resume?: string; extraRoot?: string[] }) => {
+      o.tool = bridgeToolOf(o.tool);
       let prompt = o.prompt;
-      if (o.promptFile) { try { prompt = readFileSync(o.promptFile, 'utf-8'); } catch { prompt = undefined; } }
+      if (o.promptFile) {
+        const read = readPromptFile(o.promptFile);
+        if ('error' in read) {
+          process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: read.error, num_turns: 0, total_cost_usd: 0 }) + '\n');
+          process.exit(2);
+        }
+        prompt = read.prompt;
+      }
       if (!prompt) {
         process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 't3-run: no turn (--prompt or a readable --prompt-file)', num_turns: 0, total_cost_usd: 0 }) + '\n');
         process.exit(2);
@@ -108,6 +140,8 @@ export function registerT3ChatCommand(program: Command): void {
         process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: `${label} could not load: ${String(err).slice(0, 300)}`, num_turns: 0, total_cost_usd: 0, dc_tool: o.tool }) + '\n');
         process.exit(1);
       }
+      // The surface policy is t3-run's own to compute from these flags (run.ts `runPolicy`): an
+      // inherited DREAMCONTEXT_SURFACE is never read here, and the bridge overwrites it.
       process.exit(await bridge.runT3Headless({ ...o, prompt, tool: o.tool, surface: o.surface as never, cwd: process.cwd() }));
     });
 

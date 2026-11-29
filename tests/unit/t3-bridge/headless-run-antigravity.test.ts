@@ -43,18 +43,24 @@ describe.skipIf(nodeMajor < 22)('headless Antigravity run (fake ACP agent)', () 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('read-only: the plain read it asked for runs, nothing is denied, one parseable document', async () => {
+  // Plan gemini-esitlik D18: `light` runs under SHORT_READ_POLICY (shell: none), so the command the
+  // fake asks for is declined with the reason; the turn still ends in one parseable document.
+  it('read-only: a light run declines the command it asked for, and prints one parseable document', async () => {
     const cwd = join(dir, 'project');
     mkdirSync(cwd, { recursive: true });
     const lines: string[] = [];
+    const receipts: string[] = [];
     const code = await runT3Headless(
       { cwd, prompt: 'Read the package name.', surface: 'light', tool: 'antigravity' },
-      { write: (l) => lines.push(l), env: process.env, home: dir, brain: null },
+      { write: (l) => lines.push(l), writeErr: (l) => receipts.push(l), env: process.env, home: dir, brain: null },
     );
     expect(lines).toHaveLength(1);
-    const doc = JSON.parse(lines[0]!) as { dc_tool: string; permission_denials: unknown[] };
+    const doc = JSON.parse(lines[0]!) as { dc_tool: string; permission_denials: Array<{ tool_name: string }>; session_id: string; dc_ran_tools: string[] };
     expect(doc.dc_tool).toBe('antigravity');
-    expect(doc.permission_denials).toEqual([]);
+    expect(doc.permission_denials.map((d) => d.tool_name)).toContain('Bash');
+    expect(Array.isArray(doc.dc_ran_tools)).toBe(true);
+    // D12: the thread id went to stderr as the start receipt, the same id the document names.
+    expect(receipts.map((l) => JSON.parse(l).dc_receipt)).toEqual([doc.session_id]);
     const parsed = parseClaudeJson(lines[0]!);
     expect(parsed.parsed).toBe(true);
     expect(code).toBe(parsed.isError ? 1 : 0);
