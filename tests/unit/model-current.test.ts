@@ -3,7 +3,7 @@
  * ve isimleri dinamik olmalı mesela bu 5.6 olmalı opus yine de opus 5.5 gösteriyor").
  */
 import { describe, expect, it } from 'vitest';
-import { BASE_MODEL_OPTIONS, modelLabelFromId, modelOptionsFrom, modelPickerId, parseClaudeModelId } from '../../src/lib/model-list';
+import { BASE_MODEL_OPTIONS, modelLabelFromId, modelOptionsFrom, modelPickerId, modelPickerIdIn, parseClaudeModelId } from '../../src/lib/model-list';
 import { claudeRowsFromInit } from '../../src/lib/model-probes/claude';
 import { MODEL_FACTS, priceForModelId } from '../../src/lib/model-facts';
 
@@ -67,6 +67,19 @@ describe('alias -> the real current model (the tool names it, model-catalog.ts)'
     // An exact id the account no longer lists stays itself, never the family alias.
     expect(modelPickerId('claude-opus-4-5', rows)).toBe('claude-opus-4-5');
     expect(modelPickerId('claude-sonnet-4-5', [])).toBe('claude-sonnet-4-5');
+  });
+
+  it('the deciding account wins as a whole: another account on the build floor never outranks its Legacy row (review r2)', () => {
+    const a = [
+      { id: 'opus', resolvedId: 'claude-opus-5-6', legacy: false },
+      { id: 'claude-opus-5-5', resolvedId: null, legacy: true },
+    ];
+    const floorB = [{ id: 'opus', resolvedId: 'claude-opus-5-5', legacy: false }];
+    expect(modelPickerIdIn('claude-opus-5-5', [a, floorB])).toBe('claude-opus-5-5');
+    expect(modelPickerIdIn('claude-opus-5-6', [a, floorB])).toBe('opus');
+    // An id the deciding account does not name at all: the next account's list is asked.
+    expect(modelPickerIdIn('claude-opus-5-5', [[{ id: 'sonnet', resolvedId: 'claude-sonnet-5-5', legacy: false }], floorB])).toBe('opus');
+    expect(modelPickerIdIn('claude-opus-4-1', [a, floorB])).toBe('claude-opus-4-1');
   });
 
   it('a new current id is not priced as the old Opus 5 / Sonnet 5', () => {

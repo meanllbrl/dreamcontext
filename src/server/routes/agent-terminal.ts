@@ -23,7 +23,7 @@ import { hasFullDiskAccess, openFullDiskAccessPane } from '../../lib/full-disk-a
 import { isAgentHost, isAgentRequest, isDesktop } from '../desktop.js';
 import { cutProcessGroups, pathUnderAny } from '../../lib/automations/runner.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
-import { modelOptionsFrom, modelPickerId, type PickerRow } from '../../lib/model-list.js';
+import { modelOptionsFrom, modelPickerId, modelPickerIdIn, type PickerRow } from '../../lib/model-list.js';
 import { allEntries, isCatalogAccount, kickStale, modelsFor, type CatalogEntry } from '../../lib/model-catalog.js';
 import { priceForModelId, SMALL_WINDOW_MODEL, type TokenPrice } from '../../lib/model-facts.js';
 import { foldJsonl } from '../../lib/jsonl-fold.js';
@@ -904,13 +904,14 @@ interface ModelConfig {
 // are read live: a `/model` or `/effort` switch persists to `~/.claude/settings.json`.
 let effortsCache: string[] | null = null;
 
-/** The picker id of a reported model against every signed-in account's rows (the start
- *  account's first): a transcript does not say which account ran it, and once
- *  `claude-opus-5-6` is current a chat still on an older exact id keeps its own Legacy row. */
+/** The picker id of a reported model. A transcript does not say which account ran it, so the
+ *  start account's list decides; another account's list only for an id the start account does
+ *  not name at all (`modelPickerIdIn`). Once `claude-opus-5-6` is current, a chat still on an
+ *  older exact id keeps its own Legacy row, whatever another account's alias resolves to. */
 function pickerIdOf(full: string): string {
-  let rows: PickerRow[] | undefined;
-  try { rows = [...modelsFor('claude').models, ...allEntries('claude').flatMap((e) => e.models)]; } catch { rows = undefined; }
-  return modelPickerId(full, rows);
+  let lists: PickerRow[][];
+  try { lists = [modelsFor('claude').models, ...allEntries('claude').map((e) => e.models)]; } catch { return modelPickerId(full); }
+  return modelPickerIdIn(full, lists);
 }
 
 /** Read a JSON file in the user's HOME. */

@@ -43,14 +43,32 @@ const STATIC_PICKER_ROWS: readonly PickerRow[] = Object.freeze([
  *   - an alias or a non-Claude value -> its family alias, as before.
  */
 export function modelPickerId(full: string, rows: readonly PickerRow[] = STATIC_PICKER_ROWS): string {
-  const raw = (full || '').trim();
-  const id = parseClaudeModelId(raw)?.id;
-  if (!id) return modelAlias(raw);
+  return modelPickerIdIn(full, [rows]);
+}
+
+/** The row of ONE account's list that names this exact Claude id, or null when it names none. */
+function namedIn(id: string, rows: readonly PickerRow[]): string | null {
   const canon = (v: string | null): string | null => (v ? parseClaudeModelId(v)?.id ?? null : null);
   const current = rows.find((r) => !r.legacy && canon(r.resolvedId) === id);
   if (current) return current.id;
-  const legacy = rows.find((r) => r.legacy && (canon(r.id) === id || canon(r.resolvedId) === id));
-  return legacy ? legacy.id : id;
+  return rows.find((r) => r.legacy && (canon(r.id) === id || canon(r.resolvedId) === id))?.id ?? null;
+}
+
+/**
+ * {@link modelPickerId} over several accounts' lists, in order of authority (the account that
+ * ran it, or the start account, first). The FIRST list that names the id decides, as a whole:
+ * another account's alias resolving to an older id (a failed probe left it on the build's
+ * floor) never outranks the deciding account's own Legacy row.
+ */
+export function modelPickerIdIn(full: string, lists: readonly (readonly PickerRow[])[]): string {
+  const raw = (full || '').trim();
+  const id = parseClaudeModelId(raw)?.id;
+  if (!id) return modelAlias(raw);
+  for (const rows of lists) {
+    const hit = namedIn(id, rows);
+    if (hit) return hit;
+  }
+  return id;
 }
 
 // ── Claude ids taken apart ────────────────────────────────────────────────────────────────
