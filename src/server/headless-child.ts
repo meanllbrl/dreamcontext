@@ -21,6 +21,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { appendOpenLog } from '../lib/window-open-log.js';
 import { HEADLESS_START_MS, HeadlessSocket } from './headless-super.js';
 import { findLiveChat } from './routes/agent-chat-live.js';
+import { reapBeforeResume } from './orphan-chats.js';
 import { rosterPermissionMode } from './routes/agent-sessions.js';
 
 export interface HeadlessChildOpts {
@@ -69,6 +70,12 @@ export async function startChildHeadless(o: HeadlessChildOpts): Promise<Headless
   const projectRoot = dirname(contextRoot);
   const sessionId = o.resumeId ?? randomUUID();
   if (o.resumeId && findLiveChat(o.resumeId)) return { ok: true, sessionId };
+  if (o.resumeId) {
+    // A copy an earlier server left running this conversation is ended first, as a window's
+    // resume does (orphan-chats.ts): one conversation never has two writers.
+    await reapBeforeResume(contextRoot, o.resumeId);
+    if (findLiveChat(o.resumeId)) return { ok: true, sessionId };
+  }
   const { startChatSession } = await import('./routes/agent-chat.js');
   const sock = new HeadlessSocket();
   const short = sessionId.slice(0, 8);

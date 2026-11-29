@@ -24,6 +24,7 @@ import { setSuperOwnerLineSink, setSuperWaker, superVaultName, type SuperWakeCau
 import { appendOpenLog } from '../lib/window-open-log.js';
 import { claudeConversationExists } from './routes/agent-spawn-shared.js';
 import { findLiveChat, stopLiveChat } from './routes/agent-chat-live.js';
+import { reapBeforeResume } from './orphan-chats.js';
 import { readAgentUiSettings } from './routes/launcher.js';
 import { rosterPermissionMode } from './routes/agent-sessions.js';
 
@@ -180,6 +181,11 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
   }
   // A record whose first turn never ran has no transcript yet: started under its id, never resumed.
   const resumed = claudeConversationExists(o.sessionId);
+  // A copy an earlier server left running this conversation is ended first, as a window's
+  // resume does (orphan-chats.ts): one conversation never has two writers.
+  // A first turn still running elsewhere has no transcript yet: its `--session-id` is looked for too.
+  await reapBeforeResume(contextRoot, resumed ? o.sessionId : '', resumed ? '' : o.sessionId);
+  if (findLiveChat(o.sessionId)) return chatInjector(o.sessionId) ? 'live' : 'busy';
   const sock = new HeadlessSocket();
   const asked = Date.now();
   appendOpenLog('telegram_headless_start', { session: short, member: o.member ?? 'main', resumed, cause }, o.home);

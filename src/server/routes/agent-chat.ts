@@ -28,7 +28,7 @@ import { sniffImageType } from '../../lib/image-sniff.js';
 import { listVaults } from '../../lib/vaults.js';
 import { HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
 import { cutProcessGroups } from '../../lib/automations/runner.js';
-import { reapOrphanCopies } from '../orphan-chats.js';
+import { reapBeforeResume } from '../orphan-chats.js';
 import { trackChild } from '../lifecycle.js';
 import { recordAgentSession as recordTabSession, resolveAgentSession, resolveAgentSessionAccount } from '../../lib/agent-session-map.js';
 import { writeTabHandoff, readTabHandoff, resolveTabSeed, paneHandoffState, contextTokensFromUsage, ecoModeDefault, applyPaneHandoffToggle, readHandoffRecord, shouldRotateForHandoff, ecoPlusDefault, appendLowered } from '../../lib/context-watch.js';
@@ -1934,10 +1934,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
       if (!adoptable) await awaitResumeHandoff(join(projectRoot, '_dream_context'), resumeId);
       // A conversation this server does not hold may still be running in a child a previous
       // server left behind (ppid 1): end it first, so the spawn below is its only writer.
-      if (!adoptable && (resumeId || sessionId)) {
-        const ctxRoot = join(projectRoot, '_dream_context');
-        await reapOrphanCopies([resumeId, resumeId ? resolveAgentSession(ctxRoot, resumeId) : '', sessionId]).catch(() => []);
-      }
+      if (!adoptable && (resumeId || sessionId)) await reapBeforeResume(join(projectRoot, '_dream_context'), resumeId, sessionId);
 
       const wss = new WebSocketServer({ noServer: true });
       // A Mac-mode phone socket: the device this socket proved (its id's hash) owns whatever it

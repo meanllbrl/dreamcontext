@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { spawn } from 'node:child_process';
-import { orphanCopies, reapOrphanCopies } from '../../src/server/orphan-chats.js';
-import { parseProcTable } from '../../src/lib/orphan-processes.js';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { orphanCopies, reapBeforeResume, reapOrphanCopies } from '../../src/server/orphan-chats.js';
+import { parseEnvLines, parseProcTable } from '../../src/lib/orphan-processes.js';
 
 const SID = '120b32cb-4a92-420e-82fd-364656a99687';
 const OTHER = '06802bc7-e950-4225-bd1d-a2e0ebf41d90';
@@ -67,7 +70,7 @@ describe('reapOrphanCopies', () => {
     const alive = (p: number) => { try { process.kill(p, 0); return true; } catch { return false; } };
     const groupAlive = () => { try { process.kill(-pid, 0); return true; } catch { return false; } };
     expect(alive(pid)).toBe(true);
-    const runPs = async () => row(UID, pid, 1, chat('--resume', SID));
+    const runPs = async (args: readonly string[]) => (args.includes('-wwE') ? '' : row(UID, pid, 1, chat('--resume', SID)));
     try {
       const r = await reapOrphanCopies([SID], { platform: 'darwin', runPs, uid: UID, log: () => {} });
       expect(r).toEqual([pid]);
@@ -78,4 +81,80 @@ describe('reapOrphanCopies', () => {
       try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
     }
   }, 15_000);
+});
+
+// Field 2026-11-29 (child 2f2215d4): after handoffs the tab ran d2403a44 while its old process still
+// carried the tab's first id; the old server (pid 92569) was still on its way out at the relaunch;
+// `ps` at load ~120 failed once. Every one of those let a second copy spawn beside the first.
+describe('a copy the relaunch left behind', () => {
+  const TAB = '2f2215d4-b83a-4927-8d79-256dd5f4cee7';
+  const NOW = 'd2403a44-e8d3-43ad-b23c-c0c0e32c0a4b';
+  const OLDER = '94724354-3ef1-4be8-95e7-434eecd3786e';
+  const SELF = 52358;
+  const OLD_SERVER = 92569;
+  const envLine = (pid: number, args: string, server: number, tab: string) => `${pid} ${args} HOME=/Users/x DREAMCONTEXT_SERVER_PID=${server} DREAMCONTEXT_TAB_SESSION=${tab}`;
+  const procs: Array<[number, number, string, number, string]> = [
+    // pid, ppid, args, env server, env tab
+    [61761, OLD_SERVER, chat('--resume', OLDER), OLD_SERVER, TAB], // old copy, its server not dead yet, argv on an older rotation
+    [61762, 1, chat('--resume', OLDER), OLD_SERVER, TAB], // the same, already reparented
+    [79650, SELF, chat('--resume', NOW), SELF, TAB], // this server's own child: never touched
+    [79651, 4242, chat('--resume', NOW), SELF, TAB], // under this server (a tool spawned it): never touched
+    [79652, 4243, chat('--resume', NOW), 0, TAB], // no server in its env, parent alive: not provably a twin
+    [79653, 1, `claude -p --input-format stream-json --output-format stream-json --resume ${NOW} --fork-session --session-id ${OTHER}`, OLD_SERVER, OTHER], // a fork: its own conversation
+    [79654, OLD_SERVER, chat('--resume', OTHER), OLD_SERVER, OTHER], // another tab's copy
+  ];
+  const table = procs.map(([pid, ppid, args]) => row(UID, pid, ppid, args)).join('\n');
+  const envOut = procs.map(([pid, , args, server, tab]) => (server ? envLine(pid, args, server, tab) : `${pid} ${args} HOME=/Users/x DREAMCONTEXT_TAB_SESSION=${tab}`)).join('\n');
+  const parsed = () => parseProcTable(table)!;
+
+  it('finds the tab by its env whatever its argv names, and an old live server\'s copy too', () => {
+    const rows = parsed();
+    expect(orphanCopies(rows.values(), [TAB, NOW], UID, SELF, parseEnvLines(envOut, rows))).toEqual([61761, 61762]);
+  });
+  it('without readable env only a ppid-1 copy whose argv names the conversation counts, as before', () => {
+    expect(orphanCopies(parsed().values(), [TAB, NOW, OLDER], UID, SELF)).toEqual([61762]);
+  });
+  it('reaps them end to end, reading env only for the candidates', async () => {
+    const asked: string[][] = [];
+    const runPs = async (args: readonly string[]) => { asked.push([...args]); return args.includes('-wwE') ? envOut : table; };
+    const cuts: number[][] = [];
+    const r = await reapOrphanCopies([TAB, NOW], { platform: 'darwin', runPs, uid: UID, selfPid: SELF, cut: async (p) => { cuts.push(p); }, log: () => {} });
+    expect(r).toEqual([61761, 61762]);
+    expect(cuts).toEqual([[61761, 61762]]);
+    const envAsk = asked.find((a) => a.includes('-wwE'))!;
+    expect(envAsk[envAsk.length - 1].split(',').map(Number)).not.toContain(SELF);
+    expect(envAsk[envAsk.length - 1].split(',').map(Number)).not.toContain(79650);
+  });
+  it('one failed ps is asked again before the check gives up', async () => {
+    let calls = 0;
+    const runPs = async (args: readonly string[]) => {
+      if (args.includes('-wwE')) return envOut;
+      calls += 1;
+      if (calls === 1) throw new Error('timed out');
+      return table;
+    };
+    const r = await reapOrphanCopies([TAB], { platform: 'darwin', runPs, uid: UID, selfPid: SELF, cut: async () => {}, log: () => {} });
+    expect(calls).toBe(2);
+    expect(r).toEqual([61761, 61762]);
+  });
+  it('an unreadable env still reaps the ppid-1 copy its argv names', async () => {
+    const runPs = async (args: readonly string[]) => { if (args.includes('-wwE')) throw new Error('env'); return table; };
+    const r = await reapOrphanCopies([OLDER], { platform: 'darwin', runPs, uid: UID, selfPid: SELF, cut: async () => {}, log: () => {} });
+    expect(r).toEqual([61762]);
+  });
+  it('a resume asks for the tab, the conversation it rotated to, and a fresh pin', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dc-orphan-'));
+    try {
+      mkdirSync(join(root, 'state', '.agent-session-map'), { recursive: true });
+      writeFileSync(join(root, 'state', '.agent-session-map', `${TAB}.json`), JSON.stringify({ current: NOW, updated: '2026-11-29T20:36:14.348Z' }));
+      // Only the rotated id is in argv here, and no env: the map is what finds it.
+      const t = row(UID, 61763, 1, chat('--resume', NOW));
+      const runPs = async (args: readonly string[]) => (args.includes('-wwE') ? '' : t);
+      const r = await reapBeforeResume(root, TAB, '', { platform: 'darwin', runPs, uid: UID, selfPid: SELF, cut: async () => {}, log: () => {} });
+      expect(r).toEqual([61763]);
+      expect(await reapBeforeResume(root, '', '', { platform: 'darwin', runPs, uid: UID, selfPid: SELF, cut: async () => {} })).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
