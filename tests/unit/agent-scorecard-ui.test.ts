@@ -485,10 +485,11 @@ describe('All work: filter chips and the row lessons (plan ai-team-alt-ekranlar,
 });
 
 describe('ratingRows (the head chip list)', () => {
-  it('lists only rated runs, newest rating first', () => {
-    const mk = (key: string, at?: string) => ({ key, rating: at ? { stars: 3, at } : null }) as never;
-    const rows = ratingRows([mk('a', '2026-11-01T10:00:00Z'), mk('b'), mk('c', '2026-11-05T10:00:00Z')]);
-    expect(rows.map((r) => r.run.key)).toEqual(['c', 'a']);
-    expect(ratingRows([])).toEqual([]);
+  it('lists every rating of the card, newest first, even one with no run in the list', () => {
+    const rows = ratingRows({
+      a: { stars: 3, at: '2026-11-01T10:00:00Z' }, b: { stars: 5, at: '2026-11-05T10:00:00Z' }, c: { stars: 2, at: 'bad' },
+    } as never);
+    expect(rows.map((r) => r.key)).toEqual(['b', 'a', 'c']);
+    expect(ratingRows({})).toEqual([]);
   });
 });
