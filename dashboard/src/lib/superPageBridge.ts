@@ -126,6 +126,13 @@ export function publishSuperPresence(
   notify(s);
 }
 
+/** Follow the bus's store outside React (the own-window relay, superWindowRelay.ts). */
+export function subscribeSuperPresence(bus: EventTarget, cb: () => void): () => void {
+  const s = storeOf(bus);
+  s.listeners.add(cb);
+  return () => { s.listeners.delete(cb); };
+}
+
 export function readSuperPresence(bus: EventTarget): SuperPresence | null {
   return storeOf(bus).presence;
 }

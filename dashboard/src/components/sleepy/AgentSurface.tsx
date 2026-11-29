@@ -195,6 +195,7 @@ import { HandoverButton } from './super/HandoverButton';
 import { SuperCentreHead, SuperSurface, jobLookOf, prefersReducedMotion, runFlights, type FlightRun, type StageShowChild } from './super/SuperSurface';
 import { SuperDock } from './super/SuperDock';
 import { SUPER_PAGE_OPEN_EVENT, SUPER_PAGE_SEND_EVENT, answerPageSend, publishSuperPresence, useFieldBox, type SuperPageSendDetail } from '../../lib/superPageBridge';
+import { hostSuperRelay } from '../../lib/superWindowRelay';
 import { chatWindowPanes, pageCorner, sessionHome, superLanding, superOwnedIds, superPaneReattach, superRowMarks, busyChildren } from './super/sessionHome';
 import { JobBar } from './super/JobBar';
 import { ownerRowKind, publishSessionGrantItems, type SessionGrantItems } from './super/ownerAnswer';
@@ -7277,6 +7278,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     });
   });
   useEffect(() => () => publishSuperPresence(bus, null), [bus]);
+  // A board in its own window asks this project's Super through the relay (superWindowRelay.ts).
+  useEffect(() => (vault ? hostSuperRelay(bus, vault) : undefined), [bus, vault]);
   // A ready whiteboard: the corner pill rises clear of the board's writing field (its painted
   // box, published by the field; task tahtada-ajanla-calisma C3). Re-read on a window resize.
   const fieldBox = useFieldBox(bus);
