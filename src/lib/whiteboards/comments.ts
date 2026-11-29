@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
+import { agentText } from './text-guard.js';
 import { safeChildPath } from '../../server/safe-path.js';
 import { realPath } from '../real-path.js';
 import { readWhiteboard, resolveWhiteboardPath, withBoardLock } from './store.js';
@@ -255,6 +257,20 @@ export interface AddCommentInput {
   oy?: unknown;
   author: string;
   by: CommentBy;
+  /** Where the global `.secrets.json` is looked for (tests point it away from the real one). */
+  home?: string;
+}
+
+/**
+ * An agent's words leave the brain (a live-link guest reads every comment, boards sync by git):
+ * its text and its name are secret-masked and cleaned before they are written (tahta-yorum-ajana
+ * G3). The owner's and a guest's words pass as they are.
+ */
+function outward<T extends { text: unknown; author: string; by: CommentBy; home?: string }>(root: string, input: T): T {
+  if (input.by !== 'agent') return input;
+  const home = input.home ?? homedir();
+  const text = typeof input.text === 'string' ? agentText(root, input.text, home) : input.text;
+  return { ...input, text, author: agentText(root, input.author, home) };
 }
 
 /**
@@ -262,7 +278,8 @@ export interface AddCommentInput {
  * has no such element); x, y default to the element's top-right corner. Without one, x and y
  * are required.
  */
-export async function addComment(root: string, slug: string, input: AddCommentInput): Promise<BoardComment> {
+export async function addComment(root: string, slug: string, raw: AddCommentInput): Promise<BoardComment> {
+  const input = outward(root, raw);
   const text = needText(input.text);
   let x = num(input.x);
   let y = num(input.y);
@@ -292,7 +309,13 @@ export async function addComment(root: string, slug: string, input: AddCommentIn
   return mutateComments(root, slug, (list) => ({ list: [...list, comment], out: comment }));
 }
 
-export async function replyToComment(root: string, slug: string, id: unknown, input: { text: unknown; author: string; by: CommentBy }): Promise<BoardComment> {
+export async function replyToComment(
+  root: string,
+  slug: string,
+  id: unknown,
+  raw: { text: unknown; author: string; by: CommentBy; home?: string },
+): Promise<BoardComment> {
+  const input = outward(root, raw);
   const text = needText(input.text);
   return mutateComments(root, slug, (list) => {
     const c = find(list, id);

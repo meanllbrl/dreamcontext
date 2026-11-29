@@ -19,6 +19,7 @@ import {
 } from '../../lib/whiteboards/store.js';
 import { WhiteboardError, WhiteboardValidationError } from '../../lib/whiteboards/errors.js';
 import { addComment, deleteComment, listComments, replyToComment, setCommentResolved, type BoardComment } from '../../lib/whiteboards/comments.js';
+import { commentsForAgent, renderCommentsForAgent } from '../../lib/whiteboards/comments-ask.js';
 import { pageExists, widgetBox, widgetElementAt, widgetPayloadFor, widgetRefExists } from '../../lib/whiteboards/widget-add.js';
 import { AGENT_BOARD_ENV, AGENT_SCRATCH_ENV, AGENT_SELF_ENV } from '../../lib/automations/types.js';
 import { agentsOnElements } from '../../lib/whiteboards/agents.js';
@@ -853,9 +854,16 @@ export function registerWhiteboardCommand(program: Command): void {
   comments.command('list <slug>', { isDefault: true })
     .description('List a board\'s comments, numbered like their pins (open ones; --all adds the resolved)')
     .option('--all', 'Show resolved comments too')
+    .option('--ids <ids>', 'Only these comments (comma-separated ids, open or resolved), with the rules for answering them')
     .option('--json', 'Machine-readable output')
-    .action(run((slug: string, opts: { all?: boolean; json?: boolean }) => {
+    .action(run((slug: string, opts: { all?: boolean; ids?: string; json?: boolean }) => {
       assertBoardInScope(slug);
+      if (opts.ids !== undefined) {
+        const ids = opts.ids.split(',').map((s) => s.trim()).filter(Boolean);
+        const list = commentsForAgent(ensureContextRoot(), slug, ids);
+        console.log(opts.json ? JSON.stringify(list, null, 2) : renderCommentsForAgent(list));
+        return;
+      }
       const rows = numbered(listComments(ensureContextRoot(), slug)).filter((c) => opts.all || !c.resolvedAt);
       if (opts.json) { console.log(JSON.stringify(rows, null, 2)); return; }
       if (rows.length === 0) { info(opts.all ? 'No comments on this board.' : 'No open comments on this board.'); return; }

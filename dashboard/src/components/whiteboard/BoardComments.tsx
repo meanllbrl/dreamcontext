@@ -1,14 +1,28 @@
-import type { RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import { useI18n } from '../../context/I18nContext';
 import { useBoardComments } from '../../hooks/useBoardComments';
+import { useAgents } from '../../hooks/useAgents';
+import { openSuperFromPage, showMemberFromPage, useSuperPresence } from '../../lib/superPageBridge';
+import type { AgentFace } from '../../../../src/lib/agents/figure.js';
+import { AgentAvatar } from '../agents/AgentAvatar';
 import { useWbText, useWhiteboardHost } from './whiteboardHost';
 import { CommentsLayer, type CommentsCanvasApi } from './CommentsLayer';
+import { memberRows, type MemberRow } from './boardMembers';
+import { readFieldMember, readFieldMode } from './quickEditLogic';
+import {
+  answeredComments, askState, commentsLive, presenceFor, sameTarget, targetBusyOf, waitingComments,
+  type AskRefusal, type AskState, type AskTarget,
+} from './commentsAskLogic';
+import type { CommentsAskHost } from './useBoardChatRunner';
+import type { BoardComment } from './commentsLogic';
 
 /**
  * The owner's board comments (whiteboard Tur 2, rapor §R2): the presentational
  * {@link CommentsLayer} fed by the dashboard's comments route, words and toast. A live link's
  * guest page runs the same layer with its own `/__share/comments` writes (wb-paylasim-yetki W2).
+ * Only here does the panel get the "Send N to <agent>" bar (tahta-yorum-ajana G2): the guest
+ * page never passes one.
  */
 interface Props {
   slug: string;
@@ -20,13 +34,15 @@ interface Props {
   /** Turn the tool on from outside (the phone's Add › Comment, a card bar's comment button):
    *  each new `n` is one ask; with `elementId` the write box opens pinned to that element. */
   ask?: { n: number; elementId?: string } | null;
+  /** The board editor's runner: the comments can go to an agent. Absent: no bar. */
+  agent?: CommentsAskHost;
 }
 
-export function BoardComments({ slug, api, wrapRef, toolSlot, phone, ask }: Props) {
+export function BoardComments({ slug, api, wrapRef, toolSlot, phone, ask, agent }: Props) {
   const tx = useWbText();
   const { locale } = useI18n();
   const host = useWhiteboardHost();
-  const { comments, add, act } = useBoardComments(slug);
+  const { comments, loaded, add, act, fresh } = useBoardComments(slug);
   return (
     <CommentsLayer
       slug={slug}
@@ -42,6 +58,235 @@ export function BoardComments({ slug, api, wrapRef, toolSlot, phone, ask }: Prop
       locale={locale}
       toast={host.toast}
       wheelBoard={host.wheelBoard}
+      agentAsk={agent ? <CommentsAskBar host={agent} comments={comments} loaded={loaded} fresh={fresh} tx={tx} /> : undefined}
     />
   );
 }
+
+const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
+
+function storage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
+
+/** The target the box already remembers (Decision 2): its member in member mode, else the Super. */
+function defaultTarget(rows: readonly MemberRow[] | undefined, membersOn: boolean): AskTarget {
+  if (readFieldMode(storage()) !== 'member' || !membersOn) return { kind: 'super' };
+  const slug = readFieldMember(storage());
+  const row = slug ? rows?.find((r) => r.slug === slug) : undefined;
+  return row && row.state === 'ready' ? { kind: 'member', slug: row.slug, name: row.title } : { kind: 'super' };
+}
+
+function refusalKey(target: AskTarget, reason: AskRefusal): string {
+  if (reason === 'deleted') return 'board.comments.refused.deleted';
+  if (target.kind === 'super') return `board.comments.refused.${reason === 'connecting' || reason === 'closed' ? reason : 'off'}`;
+  switch (reason) {
+    case 'off': return 'board.comments.refused.memberOff';
+    case 'unapproved': return 'board.comments.refused.waiting';
+    case 'missing':
+    case 'not_owner': return 'board.comments.refused.gone';
+    case 'unavailable': return 'board.comments.refused.unavailable';
+    case 'connecting': return 'board.comments.refused.connecting';
+    default: return 'board.comments.refused.closed';
+  }
+}
+
+/**
+ * "✦ Send 11 to Super ▾" (tahta-yorum-ajana): the waiting comments, by id, to the Super or an AI
+ * Team member in one message; the button follows the comments track until each is answered.
+ */
+function CommentsAskBar({ host, comments, loaded, fresh, tx }: {
+  host: CommentsAskHost;
+  comments: readonly BoardComment[];
+  loaded: boolean;
+  fresh: () => Promise<BoardComment[]>;
+  tx: (key: string, fallback: string) => string;
+}) {
+  const presence = useSuperPresence(host.bus);
+  const membersOn = !!presence?.membersOn;
+  const roster = useAgents().data;
+  const rows = useMemo(() => (roster ? memberRows(roster) : undefined), [roster]);
+  // A pick from the menu lasts this page; it never writes the box's mode (Decision 2).
+  const [picked, setPicked] = useState<AskTarget | null>(null);
+  const target = picked ?? defaultTarget(rows, membersOn);
+  const superName = tx('board.members.super', 'Super');
+  const nameOf = (tg: AskTarget) => (tg.kind === 'super' ? superName : tg.name);
+  const [menu, setMenu] = useState(false);
+  const wrap = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!menu) return undefined;
+    const away = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) setMenu(false); };
+    window.addEventListener('pointerdown', away, true);
+    return () => window.removeEventListener('pointerdown', away, true);
+  }, [menu]);
+
+  // Re-read every second while a track runs: its early end and its 15 minutes are about time.
+  const [now, setNow] = useState(() => Date.now());
+  const track = host.track;
+  useEffect(() => {
+    if (!track) return undefined;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [track]);
+
+  const waiting = useMemo(() => waitingComments(comments), [comments]);
+  const answered = useMemo(() => answeredComments(comments), [comments]);
+  const trackPresence = track ? presenceFor(track.target, presence) : null;
+  // C3: the decision to drop a kept track is taken only once the comments arrived.
+  const live = !!track && (!loaded || commentsLive(track, waiting.map((c) => c.id), trackPresence, now));
+  const report = host.report;
+  useEffect(() => { if (track && loaded) report(live); }, [track, loaded, live, report]);
+
+  const state: AskState = track && !loaded
+    ? { kind: 'working', target: track.target, left: track.ids.length }
+    : askState({
+      waiting,
+      answered: answered.length,
+      target,
+      commentsTrack: track,
+      trackPresence,
+      targetBusy: targetBusyOf(target, presence, host.boxWorking),
+      refusal: host.refusal,
+      now,
+    });
+
+  const send = async () => {
+    if (host.sending) return;
+    setMenu(false);
+    // The ids from the list read now (just-answered comments never go twice).
+    let list: readonly BoardComment[] = comments;
+    try { list = await fresh(); } catch { /* the held list */ }
+    const ids = waitingComments(list).map((c) => c.id);
+    if (ids.length) await host.send(target, ids);
+  };
+  const pick = (tg: AskTarget) => {
+    setMenu(false);
+    if (!sameTarget(tg, target)) host.clearRefusal();
+    setPicked(tg);
+  };
+  const openChat = (tg: AskTarget) => (tg.kind === 'super' ? openSuperFromPage(host.bus) : showMemberFromPage(host.bus, tg.slug));
+
+  if (state.kind === 'none') return null;
+  if (state.kind === 'working') {
+    const nm = nameOf(state.target);
+    return (
+      <div className="wbc-ask" data-testid="wb-comments-ask" data-state="working">
+        <div className="wbc-ask-btn wbc-ask-btn--ghost" role="status" data-testid="wb-comments-ask-status">
+          <span className="wbc-ask-spin" aria-hidden />
+          {fill(tx('board.comments.answering', '{name} is answering {n}'), { name: nm, n: state.left })}
+        </div>
+        <p className="wbc-ask-note">
+          {tx('board.comments.noteWorking', 'Replies appear here as they come.')}{' '}
+          <button type="button" className="wbc-ask-link" data-testid="wb-comments-open-chat" onClick={() => openChat(state.target)}>
+            {fill(tx('board.comments.openChat', 'Open {name}\'s chat'), { name: nm })}
+          </button>
+        </p>
+      </div>
+    );
+  }
+  if (state.kind === 'all-answered') {
+    return (
+      <div className="wbc-ask" data-testid="wb-comments-ask" data-state="all-answered">
+        <button type="button" className="wbc-ask-btn wbc-ask-btn--off" disabled data-testid="wb-comments-ask-status">
+          {fill(tx('board.comments.allAnswered', 'All {n} answered'), { n: state.n })}
+        </button>
+        <p className="wbc-ask-note">{tx('board.comments.noteAnswered', 'Write in a thread and it is waiting again.')}</p>
+      </div>
+    );
+  }
+  const n = waiting.length;
+  const busy = state.kind === 'busy';
+  const label = busy
+    ? fill(tx('board.comments.busy', '{name} is busy'), { name: nameOf(target) })
+    : fill(tx('board.comments.send', 'Send {n} to {name}'), { n, name: nameOf(target) });
+  return (
+    <div className="wbc-ask" ref={wrap} data-testid="wb-comments-ask" data-state={state.kind}>
+      {state.kind === 'refused' && (
+        <p className="wbc-ask-note wbc-ask-note--bad" role="alert" data-testid="wb-comments-ask-refused">
+          {fill(tx(refusalKey(state.target, state.reason), 'Nothing was sent.'), { name: nameOf(state.target) })}
+        </p>
+      )}
+      <div className="wbc-ask-split">
+        <button
+          type="button"
+          className="wbc-ask-btn wbc-ask-btn--primary wbc-ask-main"
+          data-testid="wb-comments-send"
+          disabled={busy || host.sending}
+          onClick={() => void send()}
+        >
+          {!busy && <span aria-hidden>✦</span>}
+          {label}
+        </button>
+        <button
+          type="button"
+          className="wbc-ask-btn wbc-ask-btn--primary wbc-ask-caret"
+          data-testid="wb-comments-target"
+          aria-haspopup="menu"
+          aria-expanded={menu}
+          aria-label={tx('board.comments.pick', 'Choose who answers')}
+          title={tx('board.comments.pick', 'Choose who answers')}
+          onClick={() => setMenu((m) => !m)}
+        >
+          <CaretIcon />
+        </button>
+      </div>
+      {menu && (
+        <div className="wbc-ask-menu" role="menu" data-testid="wb-comments-target-menu">
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={target.kind === 'super'}
+            className="wbc-ask-mi"
+            data-testid="wb-comments-target-super"
+            onClick={() => pick({ kind: 'super' })}
+          >
+            <span className="wbc-ask-gem" aria-hidden>✦</span>
+            <span className="wbc-ask-mi-text"><b>{superName}</b><span className="wbc-muted">{tx('board.comments.lead', 'Your lead agent')}</span></span>
+            {target.kind === 'super' && <span className="wbc-ask-check" aria-hidden><CheckIcon /></span>}
+          </button>
+          <div className="wbc-ask-mh" aria-hidden>{tx('board.members.team', 'AI Team')}</div>
+          {!membersOn ? (
+            <div className="wbc-ask-mi wbc-ask-mi--off" role="menuitem" aria-disabled="true" data-testid="wb-comments-target-members-off">
+              <span className="wbc-ask-mi-text"><span className="wbc-muted">{tx(presence?.on ? 'board.members.ownWindow' : 'board.members.needSuper', 'Members need the Super Agent on')}</span></span>
+            </div>
+          ) : (rows ?? []).map((row) => {
+            const ready = row.state === 'ready';
+            const on = target.kind === 'member' && target.slug === row.slug;
+            return (
+              <button
+                key={row.slug}
+                type="button"
+                role="menuitemradio"
+                aria-checked={on}
+                aria-disabled={!ready}
+                disabled={!ready}
+                className="wbc-ask-mi"
+                data-testid={`wb-comments-target-${row.slug}`}
+                data-state={row.state}
+                onClick={() => pick({ kind: 'member', slug: row.slug, name: row.title })}
+              >
+                <AgentAvatar of="agent" slug={row.slug} title={row.title} hasPhoto={row.hasPhoto} size={24} face={(row.face ?? null) as AgentFace | null} />
+                <span className="wbc-ask-mi-text">
+                  <b>{row.title}</b>
+                  <span className="wbc-muted">{ready ? row.field : tx(row.state === 'off' ? 'board.members.off' : 'board.members.waiting', 'Off')}</span>
+                </span>
+                {on && <span className="wbc-ask-check" aria-hidden><CheckIcon /></span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {state.kind !== 'refused' && (
+        <p className="wbc-ask-note">
+          {busy
+            ? fill(tx('board.comments.noteBusy', '{name} is in the middle of something. Send when it is free.'), { name: nameOf(target) })
+            : tx('board.comments.noteReady', 'Each answer goes under its comment. Only you resolve them.')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const svg = { width: 12, height: 12, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
+function CaretIcon() { return <svg {...svg}><path d="m4 6 4 4 4-4" /></svg>; }
+function CheckIcon() { return <svg {...svg} width={14} height={14}><path d="m3.5 8.5 3 3 6-7" /></svg>; }

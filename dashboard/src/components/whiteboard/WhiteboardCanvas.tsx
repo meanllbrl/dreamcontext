@@ -1,6 +1,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { BoardComments } from './BoardComments';
+import type { CommentsAskHost } from './useBoardChatRunner';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import {
   CaptureUpdateAction, Excalidraw, convertToExcalidrawElements, getCommonBounds, getSceneVersion, newElementWith,
@@ -121,6 +122,8 @@ export interface WhiteboardCanvasProps {
   /** AI Team members working on a message sent from this board: a face mark at each spot (plan
    *  tahta-uye-sohbet Decision 10); a click shows that member in the dock window. */
   memberMarks?: ReadonlyArray<{ slug: string; name: string; box: [number, number, number, number] }>;
+  /** The owner's board: the Comments panel can send its waiting comments to an agent (tahta-yorum-ajana). */
+  commentsAsk?: CommentsAskHost;
   onMemberMark?: (slug: string) => void;
   /** The empty region the owner dragged out (Decision 12), drawn dashed over the canvas. */
   region?: Region | null;
@@ -170,7 +173,7 @@ const UI_OPTIONS = {
  * Lazy-loaded through `LazyWhiteboardCanvas`, which points Excalidraw at the self-hosted fonts
  * before this module (and the Excalidraw bundle) is imported.
  */
-export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView }: WhiteboardCanvasProps) {
+export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, commentsAsk, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView }: WhiteboardCanvasProps) {
   const tx = useWbText();
   const theme = useDataTheme();
   const phone = useIsMobile();
@@ -723,7 +726,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           </button>,
           toolbarSlot,
         )}
-        <BoardComments slug={boardSlug} api={readyApi} wrapRef={wrapRef} toolSlot={commentSlot} phone={phone} ask={commentAsk} />
+        <BoardComments slug={boardSlug} api={readyApi} wrapRef={wrapRef} toolSlot={commentSlot} phone={phone} ask={commentAsk} agent={commentsAsk} />
         {view && (quickBox || region) && (
           <RegionOutline
             box={(quickBox ?? region) as Region}

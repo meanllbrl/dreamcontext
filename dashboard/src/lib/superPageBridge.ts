@@ -31,21 +31,30 @@ export interface SuperPageSendDetail {
   /** An answerer that only knows later (the board's own window, superWindowRelay.ts): the result,
    *  awaited by sendFromPageAwait. Neither accepted nor refused until it settles. */
   pending?: Promise<SuperPageSendResult>;
+  /** `false`: the answerer leaves the dock window as it is (a board comments send, tahta-yorum-ajana
+   *  C6). Absent, or anything but boolean false, is today's behaviour. */
+  show?: false;
 }
+
+/** A page send's options: `show: false` leaves the dock window where it is. */
+export interface PageSendOptions { show?: boolean }
+
+/** Only a boolean `false` means "do not show"; every other value is the default. */
+export const hideOf = (opts: PageSendOptions | undefined | null): { show?: false } => (opts && opts.show === false ? { show: false } : {});
 
 export type SuperPageSendResult = { accepted: true } | { accepted: false; reason: SuperPageRefusal };
 
 /** Hand a message to this project's Super chat. At most one write per call. */
-export function sendFromPage(bus: EventTarget, text: string): SuperPageSendResult {
-  const detail: SuperPageSendDetail = { text, accepted: false };
+export function sendFromPage(bus: EventTarget, text: string, opts?: PageSendOptions): SuperPageSendResult {
+  const detail: SuperPageSendDetail = { text, accepted: false, ...hideOf(opts) };
   bus.dispatchEvent(new CustomEvent<SuperPageSendDetail>(SUPER_PAGE_SEND_EVENT, { detail }));
   if (detail.accepted) return { accepted: true };
   return { accepted: false, reason: detail.reason ?? 'off' };
 }
 
 /** sendFromPage for a caller that can wait: a relayed answer (the board's own window) is awaited. */
-export async function sendFromPageAwait(bus: EventTarget, text: string): Promise<SuperPageSendResult> {
-  const detail: SuperPageSendDetail = { text, accepted: false };
+export async function sendFromPageAwait(bus: EventTarget, text: string, opts?: PageSendOptions): Promise<SuperPageSendResult> {
+  const detail: SuperPageSendDetail = { text, accepted: false, ...hideOf(opts) };
   bus.dispatchEvent(new CustomEvent<SuperPageSendDetail>(SUPER_PAGE_SEND_EVENT, { detail }));
   if (detail.pending) return detail.pending;
   if (detail.accepted) return { accepted: true };
@@ -76,6 +85,8 @@ export interface SuperPageMemberDetail {
   taken: boolean;
   /** The answer, once: every later call is ignored. */
   settle: (result: { accepted: true } | { accepted: false; reason: MemberSendRefusal }) => void;
+  /** `false`: the answerer does not open the dock on this member (C6). */
+  show?: false;
 }
 
 /**
@@ -83,7 +94,7 @@ export interface SuperPageMemberDetail {
  * tick → `unavailable` at once; else whenever the answerer knows (the chat may be born and
  * spawned first, up to {@link MEMBER_OPEN_MS}).
  */
-export function sendToMemberFromPage(bus: EventTarget, member: string, text: string): Promise<MemberSendResult> {
+export function sendToMemberFromPage(bus: EventTarget, member: string, text: string, opts?: PageSendOptions): Promise<MemberSendResult> {
   return new Promise<MemberSendResult>((resolve) => {
     let done = false;
     const settle: SuperPageMemberDetail['settle'] = (r) => {
@@ -91,7 +102,7 @@ export function sendToMemberFromPage(bus: EventTarget, member: string, text: str
       done = true;
       resolve(r.accepted ? { accepted: true, ref: msgRef(text) } : { accepted: false, reason: r.reason });
     };
-    const detail: SuperPageMemberDetail = { member, text, taken: false, settle };
+    const detail: SuperPageMemberDetail = { member, text, taken: false, settle, ...hideOf(opts) };
     bus.dispatchEvent(new CustomEvent<SuperPageMemberDetail>(SUPER_PAGE_MEMBER_EVENT, { detail }));
     if (!detail.taken) settle({ accepted: false, reason: 'unavailable' });
   });
@@ -217,11 +228,17 @@ export interface WorkPresence {
 /** One member chat this window holds. */
 export interface MemberPresence extends WorkPresence {
   connected: boolean;
+  /** When it was first seen connected (ms), null while not: a chat that just (re)opened reads
+   *  idle until the server says otherwise, so "idle" is trusted only after a while. Stamped ONLY
+   *  by {@link publishSuperPresence}. */
+  connectedSince?: number | null;
 }
 
 export interface SuperPresence extends WorkPresence {
   on: boolean;
   connected: boolean;
+  /** As {@link MemberPresence.connectedSince}, for main. */
+  connectedSince?: number | null;
   /** The corner pill's model: the field's mark draws the same state. */
   mark: SuperDockPill | null;
   /** The dock window is open (on main or on a member): the board's field moves clear of it. */
@@ -235,8 +252,8 @@ export interface SuperPresence extends WorkPresence {
 }
 
 /** What AgentSurface publishes: everything but the `busySince` stamps. */
-export type SuperPresenceInput = Omit<SuperPresence, 'busySince' | 'members'> & {
-  members?: Record<string, Omit<MemberPresence, 'busySince'>>;
+export type SuperPresenceInput = Omit<SuperPresence, 'busySince' | 'connectedSince' | 'members'> & {
+  members?: Record<string, Omit<MemberPresence, 'busySince' | 'connectedSince'>>;
 };
 
 /** A page field's painted box in window px (left, right, top): the pill keeps clear of it. */
@@ -270,6 +287,12 @@ function stampSince(busy: boolean, prev: { busy: boolean; busySince: number | nu
   return prev?.busy && prev.busySince !== null ? prev.busySince : now;
 }
 
+/** The connection's stamp, by the same rule: kept while connected, `now` on the edge, null while not. */
+function stampConnected(connected: boolean, prev: { connected: boolean; connectedSince?: number | null } | undefined | null, now: number): number | null {
+  if (!connected) return null;
+  return prev?.connected && typeof prev.connectedSince === 'number' ? prev.connectedSince : now;
+}
+
 /** AgentSurface: the Super's state (null when it unmounts). `busySince` (main's and each
  *  member's) is kept across publishes of the same turn and stamped `now` on the idle→busy edge. */
 export function publishSuperPresence(
@@ -282,11 +305,12 @@ export function publishSuperPresence(
   let value: SuperPresence | null = null;
   if (next) {
     const { members: inMembers, ...rest } = next;
-    value = { ...rest, busySince: stampSince(next.busy, prev, now) };
+    value = { ...rest, busySince: stampSince(next.busy, prev, now), connectedSince: stampConnected(next.connected, prev, now) };
     if (inMembers) {
       const members: Record<string, MemberPresence> = {};
       for (const [slug, m] of Object.entries(inMembers)) {
-        members[slug] = { ...m, busySince: stampSince(m.busy, prev?.members?.[slug], now) };
+        const was = prev?.members?.[slug];
+        members[slug] = { ...m, busySince: stampSince(m.busy, was, now), connectedSince: stampConnected(m.connected, was, now) };
       }
       value.members = members;
     }

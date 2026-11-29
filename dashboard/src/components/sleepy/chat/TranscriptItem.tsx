@@ -7,7 +7,7 @@ import { agentFileUrl, type ApiClient } from '../../../api/client';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import {
   useCopyableCodeBlocks, useInlineMedia, useClickablePaths, estimateTokens,
-  inlineMediaKind, inlineRuns, splitUserBoardRefs, splitUserMediaAndPictures, revealPath,
+  inlineMediaKind, inlineRuns, splitCommentsTag, splitUserBoardRefs, splitUserMediaAndPictures, revealPath,
 } from './chatEntities';
 import { parseChatActions, type ChatAction, type ChatSegment } from './chatActions';
 import type { ReplyHead } from './replyLinks';
@@ -144,21 +144,24 @@ function UserMessage({
   const superView = !!session && (session.mode === 'super' || session.superMirror);
   // What was attached is drawn; what was typed stays in the bubble. Copy/quote/rewind all
   // keep `item.text` — the real message, paths and all, is what was sent.
-  const { text, media, refs, about, parts, page } = useMemo(() => {
+  const { text, media, refs, about, parts, page, boardComments } = useMemo(() => {
     // Several references in one message (owner 2026-10-24, the Super view only): his words
     // with each part's chip inline where he put it; the files at the top are the preamble's.
     const multi = superView ? splitAboutParts(splitPageContext(item.text).text) : null;
     if (multi && multi.parts.length >= 2) {
-      const board = splitUserBoardRefs(multi.preamble);
-      return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: null, parts: multi.parts, page: splitPageContext(item.text).page };
+      const tagged = splitCommentsTag(multi.preamble);
+      const board = splitUserBoardRefs(tagged ? tagged.text : multi.preamble);
+      return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: null, parts: multi.parts, page: splitPageContext(item.text).page, boardComments: tagged?.ids.length ?? 0 };
     }
     // A message written about an agenda line, or replying to one message (owner 2026-10-23),
     // opens with its block: drawn as a strip above the bubble, the bubble keeps only his words.
     // One sent from the Super dock ends with the page it was written from (2026-10-25).
     const paged = splitPageContext(item.text);
     const split = splitAbout(paged.text);
-    const board = splitUserBoardRefs(split.text);
-    return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page };
+    // A board's comments sent in one press: a "💬 N comments" chip (tahta-yorum-ajana C4).
+    const tagged = splitCommentsTag(split.text);
+    const board = splitUserBoardRefs(tagged ? tagged.text : split.text);
+    return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged?.ids.length ?? 0 };
   }, [item.text, superView]);
   return (
     <div className="chat-msg-user-row" data-item-id={item.id} tabIndex={-1}>
@@ -177,6 +180,11 @@ function UserMessage({
       {media.length > 0 && (
         <div className="chat-msg-user-media">
           {media.map((p) => <UserMediaItem key={p} path={p} onOpenFile={onOpenFile} />)}
+        </div>
+      )}
+      {boardComments > 0 && (
+        <div className="chat-msg-user-media">
+          <span className="chat-msg-user-ref" data-testid="chat-board-comments">💬 {t(boardComments === 1 ? 'board.comments.chip1' : 'board.comments.chip').replace('{n}', String(boardComments))}</span>
         </div>
       )}
       {refs > 0 && (

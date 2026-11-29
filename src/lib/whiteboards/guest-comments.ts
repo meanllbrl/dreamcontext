@@ -20,6 +20,7 @@
  */
 import { readWhiteboard } from './store.js';
 import { guestScene, type GuestAccess } from './guest-view.js';
+import { textOk } from './text-guard.js';
 import { mutateComments, newCommentId, type BoardComment, type CommentReply } from './comments.js';
 
 export const GUEST_COMMENT_TEXT_MAX = 2_000;
@@ -28,19 +29,6 @@ export const GUEST_COMMENTS_MAX_BYTES = 1024 * 1024;
 const COMMENT_ID_RE = /^c[0-9a-z]{6,24}$/;
 const ELEMENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const COORD_MAX = 1e7;
-/** Code point ranges taken out of a guest's words: C0 but tab and newline, DEL, C1, the line and
- *  paragraph separators, bidi marks (the Arabic letter mark too), overrides and isolates, and the
- *  invisible zero-width space, word joiner and BOM (by number, so no editor eats them). ZWJ and
- *  ZWNJ stay: emoji and some scripts need them. */
-const TEXT_BAD: ReadonlyArray<readonly [number, number]> = [
-  [0x00, 0x08], [0x0b, 0x1f], [0x7f, 0x9f], [0x061c, 0x061c], [0x200b, 0x200b], [0x200e, 0x200f], [0x2028, 0x2029],
-  [0x202a, 0x202e], [0x2060, 0x2064], [0x2066, 0x2069], [0xfeff, 0xfeff],
-];
-const textOk = (ch: string): boolean => {
-  const cp = ch.codePointAt(0)!;
-  return !TEXT_BAD.some(([a, b]) => cp >= a && cp <= b);
-};
-
 /** A guest comment's words, cleaned; null when nothing is left or it is over the cap. */
 export function cleanGuestText(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
