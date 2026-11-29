@@ -23,16 +23,18 @@
  * Any failure (no Chromium, a refused page, a timeout, a bad file, over the upload cap) → null:
  * the caller sends the card's text line.
  */
-import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SANDBOX_CSP, buildReportSrcdocServer } from '../../lib/telegram/chat-kit.js';
 import { reportTokens } from '../../lib/telegram/kit-tokens.js';
 import { authoredSecretHit } from '../../lib/telegram/render.js';
 import { REQUEST_MAX_BYTES } from './pictures.js';
+import { findChromium, runChromium } from '../../lib/chromium-shot.js';
+
+export { findChromium, runChromium };
 
 export const PDF_TIMEOUT_MS = 30_000;
 export const SMALL_PDF_BYTES = 1024 * 1024;
@@ -119,40 +121,6 @@ export function printablePage(html: string, opts: { downsample?: boolean } = {})
   return `${doc.slice(0, i)}<style data-dc-host>${PRINT_CSS}</style>\n<script>${printScript(!!opts.downsample)}</script>\n${doc.slice(i)}`;
 }
 
-/** The Chromium to print with: `DREAMCONTEXT_CHROMIUM`, the Playwright build the repo's verify
- *  scripts use, then an installed Chrome/Chromium/Edge. */
-export function findChromium(env: NodeJS.ProcessEnv = process.env, home = homedir()): string | null {
-  const explicit = env.DREAMCONTEXT_CHROMIUM;
-  if (explicit) return existsSync(explicit) ? explicit : null;
-  const out: string[] = [];
-  const caches = [env.PLAYWRIGHT_BROWSERS_PATH, join(home, 'Library', 'Caches', 'ms-playwright'), join(home, '.cache', 'ms-playwright'), env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'ms-playwright') : undefined];
-  for (const dir of caches) {
-    if (!dir) continue;
-    let names: string[] = [];
-    try { names = readdirSync(dir).filter((n) => /^chromium(_headless_shell)?-\d+$/.test(n)).sort((a, b) => Number(b.split('-').pop()) - Number(a.split('-').pop())); } catch { continue; }
-    for (const n of names) {
-      const base = join(dir, n);
-      out.push(
-        join(base, 'chrome-headless-shell-mac-arm64', 'chrome-headless-shell'),
-        join(base, 'chrome-headless-shell-mac-x64', 'chrome-headless-shell'),
-        join(base, 'chrome-headless-shell-linux64', 'chrome-headless-shell'),
-        join(base, 'chrome-headless-shell-win64', 'chrome-headless-shell.exe'),
-        join(base, 'chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
-        join(base, 'chrome-linux', 'chrome'),
-        join(base, 'chrome-win', 'chrome.exe'),
-      );
-    }
-  }
-  out.push(
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  );
-  return out.find((p) => { try { return statSync(p).isFile(); } catch { return false; } }) ?? null;
-}
-
 /**
  * Chromium flags: headless print, no network, a throwaway profile inside `dir`. The page is
  * served over loopback http (`pageUrl`), never `file://`: a page on a file origin may navigate
@@ -189,20 +157,6 @@ export function servePage(page: string): Promise<{ url: string; close: () => voi
       if (!a || typeof a === 'string') { server.close(); fail(new Error('no port')); return; }
       done({ url: `http://127.0.0.1:${a.port}${path}`, close: () => { server.closeAllConnections?.(); server.close(); } });
     });
-  });
-}
-
-export function runChromium(bin: string, args: string[], timeoutMs: number): Promise<boolean> {
-  return new Promise((done) => {
-    let settled = false;
-    const finish = (ok: boolean) => { if (!settled) { settled = true; clearTimeout(t); done(ok); } };
-    const child = spawn(bin, args, { stdio: 'ignore', detached: process.platform !== 'win32' });
-    const t = setTimeout(() => {
-      try { if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* gone */ }
-      finish(false);
-    }, timeoutMs);
-    child.on('error', () => finish(false));
-    child.on('exit', (code) => finish(code === 0));
   });
 }
 

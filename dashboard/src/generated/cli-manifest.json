@@ -5706,7 +5706,8 @@
         "--below",
         "--right-of",
         "--align-left",
-        "--tag"
+        "--tag",
+        "--replace"
       ]
     },
     {
@@ -5719,6 +5720,18 @@
         "--out",
         "--split",
         "--tag"
+      ]
+    },
+    {
+      "path": "whiteboard focus",
+      "desc": "What the owner pointed at, and nothing more: each id in full, the section it sits in, what else touches the box or area (at most 12 ids). Never counts as a show",
+      "args": [
+        "<slug>"
+      ],
+      "valueFlags": [
+        "--ids",
+        "--box",
+        "--area"
       ]
     },
     {
@@ -5768,7 +5781,10 @@
     {
       "path": "whiteboard kit",
       "desc": "How to draw on a whiteboard: the `draw` kit's spec types, what goes where, a worked example, for `draw --spec`",
-      "args": []
+      "args": [],
+      "valueFlags": [
+        "--topic"
+      ]
     },
     {
       "path": "whiteboard list",
@@ -5777,6 +5793,26 @@
       "valueFlags": [
         "-f",
         "--folder"
+      ]
+    },
+    {
+      "path": "whiteboard mockup",
+      "desc": "Draw HTML screens onto a board as pictures in one step (no browser script of your own): stores each source under whiteboards/<slug>/mockups/<section>/, shoots it, places it (or swaps a picture in place with --replace / --refresh) and prints each PNG path to Read",
+      "args": [
+        "<slug>",
+        "[sources...]"
+      ],
+      "valueFlags": [
+        "--section",
+        "--kit",
+        "--width",
+        "--height",
+        "--at",
+        "--below",
+        "--right-of",
+        "--align-left",
+        "--replace",
+        "--refresh"
       ]
     },
     {
@@ -5887,6 +5923,7 @@
       "valueFlags": [
         "--out",
         "--tag",
+        "--section",
         "--region",
         "--band",
         "--file",
@@ -5895,10 +5932,13 @@
     },
     {
       "path": "whiteboard show",
-      "desc": "Show a board's live elements (or one element with --full); the board form opens with each tag's count and box, and what changed since this session last ran show",
+      "desc": "Show a board: its whole listing when it fits 6 KB, else an outline of its sections (--section <id> for one, --all for everything); one element with <id>. Opens with what changed since this session last ran show",
       "args": [
         "<slug>",
         "[id]"
+      ],
+      "valueFlags": [
+        "--section"
       ]
     },
     {
@@ -5919,7 +5959,8 @@
         "--uncheck",
         "--at",
         "--size",
-        "--color"
+        "--color",
+        "--image"
       ]
     },
     {

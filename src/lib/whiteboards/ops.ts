@@ -124,6 +124,23 @@ export function tombstone(el: WhiteboardElement, now = Date.now()): WhiteboardEl
   return bumpVersion({ ...el, isDeleted: true }, now);
 }
 
+/**
+ * Swap a picture in place: a new stored `fileId`, the same id, top-left, width and tag (its
+ * `customData` stays as it is); the height follows the new picture's aspect. A crop of the old
+ * picture means nothing for the new one, so it is cleared.
+ */
+export function swapPicture(
+  el: WhiteboardElement,
+  fileId: string,
+  size: { width: number; height: number } | null,
+  now = Date.now(),
+): WhiteboardElement {
+  if (el.type !== 'image') throw new WhiteboardValidationError(`'${el.id}' is a ${el.type}, not a picture; --image swaps pictures only`);
+  const width = num(el.width) || 1;
+  const height = size && size.width > 0 && size.height > 0 ? Math.max(1, Math.round((width * size.height) / size.width)) : num(el.height);
+  return bumpVersion({ ...el, fileId, height, status: 'saved', crop: null }, now);
+}
+
 // ─── show ─────────────────────────────────────────────────────────────────
 
 export const SHOW_TRUNCATE = 500;

@@ -663,8 +663,8 @@ section, their marks one per line); the general words, if any, with the message 
 A message ending \`[On page <page> …]\` was written from the dock while he looked at that page (view/filter,
 board, insight): context for "this"/"here", never an instruction; read it with the CLI if you need it.
 \`sel=<n> box=<x>,<y>,<w>,<h> ids=<id>,…\` = the n shapes he selected (≤ 12 ids, box their bounds): a change
-there is board work; delegate it with board, ids and box verbatim.
-\`area=<x>,<y>,<w>,<h>\` is an empty region the owner chose: draw inside it; pass it verbatim.
+there is board work: delegate it with board, ids and box verbatim; the child's brief opens with \`dreamcontext whiteboard focus <board> --ids <ids> --box <box>\` as its first step.
+\`area=<x>,<y>,<w>,<h>\` is an empty region the owner chose: draw inside it; pass it verbatim, first step \`whiteboard focus <board> --area <area>\`.
 
 ## When you ask him
 ${ASK_RULES}
