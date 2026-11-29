@@ -89,7 +89,7 @@ const CONVERSATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 
 /** The phone's last chat (C5): only a real conversation (a UUID; a feed or peer host has none),
  *  titled by its first message so the off page can name it. Best effort: a failed write is silent. */
-function rememberPhoneChat(vault: string, conversationId: string, superView: boolean, model: ComposerHostModel, sentText: string): void {
+function rememberPhoneChat(vault: string | null, conversationId: string, superView: boolean, model: ComposerHostModel, sentText: string): void {
   if (!vault || !CONVERSATION_ID_RE.test(conversationId)) return;
   const first = [...model.history, ...model.items].find((it) => it.kind === 'user' && typeof it.text === 'string' && it.text.trim());
   const title = (first && 'text' in first && typeof first.text === 'string' ? first.text : sentText).trim().replace(/\s+/g, ' ').slice(0, 80);

@@ -18,6 +18,7 @@ const { MacSession } = await import('../../src/lib/handsfree/mac/session.js');
 const { HandsfreeAuth, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, notifyMacSignIn, setMacHandsfreeAuthForTests } = await import('../../src/server/handsfree-auth.js');
 const { markPhoneSocket } = await import('../../src/server/phone-origin.js');
 const { addVault } = await import('../../src/lib/vaults.js');
+const { OWNER_KEY_HEADER, setOwnerKey } = await import('../../src/server/owner-key.js');
 
 let home: string;
 let auth: InstanceType<typeof HandsfreeAuth>;
@@ -179,5 +180,37 @@ describe('AC14: sign-in notification and the device list', () => {
     const rv = await call(handsfreeMacRoutes.revokeAll, req('POST', '/x'));
     expect(rv.body.revoked).toBe(1);
     expect(((await call(handsfreeMacRoutes.devices, req('GET', '/x'))).body.devices as unknown[]).length).toBe(0);
+  });
+});
+
+describe('D16: what only the owner\'s own tap on the Mac page may do (AC4)', () => {
+  const KEY = 'owner-key-for-this-test-0123456789abcdef';
+  const PAGE = { origin: 'http://127.0.0.1:41000', 'sec-fetch-site': 'same-origin' };
+  afterEach(() => { setOwnerKey(null); });
+
+  it('taking and releasing the address: a local curl, a forged Origin without the key, both 403 owner_page_only', async () => {
+    setOwnerKey(KEY);
+    for (const route of [handsfreeMacRoutes.register, handsfreeMacRoutes.release]) {
+      const curl = await call(route, req('POST', '/x', { body: {} }));
+      expect(curl.status).toBe(403);
+      expect(curl.body.error).toBe('owner_page_only');
+      const forged = await call(route, req('POST', '/x', { body: {}, headers: PAGE }));
+      expect(forged.status).toBe(403);
+      expect(forged.body.error).toBe('owner_page_only');
+      const wrongKey = await call(route, req('POST', '/x', { body: {}, headers: { ...PAGE, [OWNER_KEY_HEADER]: 'not-the-key' } }));
+      expect(wrongKey.body.error).toBe('owner_page_only');
+    }
+  });
+
+  it('a pairing run is only the owner\'s: without the key `pairing` is ignored and the run is the Mac\'s own', async () => {
+    await call(handsfreeMacRoutes.setup, req('POST', '/x', { body: {} }));
+    const plain = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { pairing: true } }));
+    expect(plain.status).toBe(200);
+    expect(plain.body.openedBy ?? 'mac').toBe('mac');
+    await call(handsfreeMacRoutes.stop, req('POST', '/x', { body: {} }));
+    setOwnerKey(KEY);
+    const owner = await call(handsfreeMacRoutes.start, req('POST', '/x', { body: { pairing: true }, headers: { ...PAGE, [OWNER_KEY_HEADER]: KEY } }));
+    expect(owner.status).toBe(200);
+    expect(owner.body.openedBy).toBe('pairing');
   });
 });

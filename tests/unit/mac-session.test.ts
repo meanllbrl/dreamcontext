@@ -843,3 +843,126 @@ describe('the verify thermal seam (the heat task, AC8)', () => {
     }
   });
 });
+
+describe('AC27: the automatic close when the owner writes on the Mac (C7)', () => {
+  beforeEach(async () => { auth.store.setPassphrase(await hashPassphrase('a b c d e f')); });
+  const endedWith = (s: MacSession) => {
+    const ends: string[] = [];
+    s.onEvent((e) => { if (e.type === 'ended') ends.push(e.reason); });
+    return ends;
+  };
+
+  it('a phone-opened run ends with `back`; kept devices stay signed in, session devices are signed out', async () => {
+    const s = new MacSession(deps());
+    const ends = endedWith(s);
+    await s.start({ openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } });
+    expect(s.status()).toMatchObject({ phase: 'on', openedBy: 'phone' });
+    const kept = auth.store.createDevice('iPhone app', { kept: true, pairedVia: 'qr' });
+    const session = auth.store.createDevice('Safari');
+    s.ownerAtMac();
+    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
+    expect(ends).toEqual(['back']);
+    expect(auth.store.isValidDevice(kept)).toBe(true);
+    expect(auth.store.isValidDevice(session)).toBe(false);
+  });
+
+  it('a run the owner opened himself (panel, CLI, Telegram button) never ends on it', async () => {
+    const s = new MacSession(deps());
+    await s.start({ vaults: ['proj'] });
+    expect(s.status().openedBy ?? 'mac').toBe('mac');
+    s.ownerAtMac();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(s.status().phase).toBe('on');
+    await s.stop();
+  });
+
+  it('a fire while a phone-opened run is still starting is held and ends it ONCE it is on', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const s = new MacSession(deps({ startListener: async () => { await gate; events.push('listener:start'); return { port: 41234 }; } }));
+    const ends = endedWith(s);
+    const starting = s.start({ openedBy: 'phone' });
+    s.ownerAtMac();
+    s.ownerAtMac();
+    expect(s.status().phase).not.toBe('on');
+    release();
+    await starting;
+    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
+    expect(ends).toEqual(['back']);
+  });
+
+  it('a pairing run holds the fire while its QR token is live, and ends once the token is spent', async () => {
+    const s = new MacSession(deps());
+    const ends = endedWith(s);
+    await s.start({ openedBy: 'pairing' });
+    s.mintQr({ ownerMinted: true });
+    expect(auth.hasLiveLoginToken()).toBe(true);
+    s.ownerAtMac();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(s.status().phase).toBe('on');
+    auth.clearLoginToken();
+    await vi.waitFor(() => expect(s.status().phase).toBe('off'), { timeout: 5_000 });
+    expect(ends).toEqual(['back']);
+  });
+
+  it('off: nothing happens', () => {
+    const s = new MacSession(deps());
+    expect(() => s.ownerAtMac()).not.toThrow();
+    expect(s.status().phase).toBe('off');
+  });
+});
+
+describe('the in-place upgrade of a power-only run (D19)', () => {
+  const VIA = { scope: 'ba9e7119eaab8c22', target: 'super' } as const;
+  beforeEach(async () => { auth.store.setPassphrase(await hashPassphrase('a b c d e f')); });
+
+  it('a Telegram power-only run becomes a full phone run without stopping; `auto` is dropped so Telegram never ends it', async () => {
+    const s = new MacSession(deps({ listProjects: () => ['proj'] }));
+    await s.startPowerOnly({ ...VIA, auto: true } as never);
+    expect(s.status().channel).toBe('telegram');
+    expect(s.startedVia).toMatchObject({ auto: true });
+    const ends: string[] = [];
+    s.onEvent((e) => { if (e.type === 'ended') ends.push(e.reason); });
+    expect(await s.upgrade({ openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } })).toBe('starting');
+    expect(s.status()).toMatchObject({ phase: 'on', channel: 'full', openedBy: 'phone', exposedVaults: ['proj'] });
+    expect(s.startedVia).toEqual({ scope: VIA.scope, target: VIA.target });
+    expect(readMacState(home)).toMatchObject({ channel: 'full', openedBy: 'phone', wokenBy: { deviceLabel: 'iPhone' } });
+    expect(ends).toEqual([]);
+    await s.stop();
+  });
+
+  it('a failed upgrade leaves the power-only run exactly as it was, `auto` restored', async () => {
+    const s = new MacSession(deps({ probe: async () => false }));
+    await s.startPowerOnly({ ...VIA, auto: true } as never);
+    const out = await s.upgrade({ openedBy: 'phone' });
+    expect(out).toMatch(/^refused:/);
+    expect(s.status()).toMatchObject({ phase: 'on', channel: 'telegram' });
+    expect(s.startedVia).toMatchObject({ auto: true });
+    expect(events).not.toContain('/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0');
+    await s.stop();
+  });
+
+  it('only a power-only run upgrades; two taps share one upgrade', async () => {
+    const s = new MacSession(deps());
+    expect(await s.upgrade({ openedBy: 'phone' })).toBe('refused:mac_not_on');
+    await s.startPowerOnly(VIA as never);
+    const a = s.upgrade({ openedBy: 'phone' });
+    const b = s.upgrade({ openedBy: 'phone' });
+    expect(a).toBe(b);
+    expect(await a).toBe('starting');
+    expect(await s.upgrade({ openedBy: 'phone' })).toBe('refused:mac_not_on');
+    await s.stop();
+  });
+
+  it('a Mac message during the upgrade ends the run once it settled', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const s = new MacSession(deps({ startListener: async () => { await gate; return { port: 41234 }; } }));
+    await s.startPowerOnly(VIA as never);
+    const up = s.upgrade({ openedBy: 'phone' });
+    s.ownerAtMac();
+    release();
+    expect(await up).toBe('starting');
+    await vi.waitFor(() => expect(s.status().phase).toBe('off'));
+  });
+});
