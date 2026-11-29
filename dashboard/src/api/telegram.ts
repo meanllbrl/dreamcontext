@@ -31,7 +31,8 @@ export interface TelegramManagerStatus {
   manager: TelegramStatusRow | null;
   bots: { projectName: string; target: string; label: string; botUsername: string; state: TelegramStatusRow['state'] }[];
   alarm?: 'conflict' | 'unauthorized' | 'tamper';
-  /** The one notice the manager has for the owner (C5): an old binding's key is still in use. */
+  /** The one notice the manager has for the owner (C5): a bot was made from a voided (older)
+   *  creation link and was not bound. Cleared by the next creation request. */
   notice?: string;
 }
 

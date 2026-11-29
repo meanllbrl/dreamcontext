@@ -16,7 +16,7 @@ vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
 }));
 
 const {
-  ConfirmStep, GuideBody, MAC_QUESTION, WAITING_STEPS, botStartLink, guideDots, introLine, pendingSince, resolveGuideStep,
+  ConfirmStep, GuideBody, MAC_QUESTION, WAITING_STEPS, botStartLink, guideDots, introLine, isPastedToken, pendingSince, resolveGuideStep,
   safeTelegramUrl, whoseName,
 } = await import('../../dashboard/src/components/telegram/TelegramGuide.js');
 type GuideLocal = import('../../dashboard/src/components/telegram/TelegramGuide.js').GuideLocal;
@@ -76,9 +76,26 @@ describe('resolveGuideStep walks the approved steps', () => {
     expect(settings(pairing({ asked: true, confirmed: true }), mgr())).toBe('ready');
   });
 
+  it('a manager in alarm shows the alarm and re-keys the same bot, never step 1 (a second manager)', () => {
+    const alarmed = mgr({ state: 'disabled' });
+    expect(sheet({ step: 'auto' }, alarmed)).toBe('alarm');
+    expect(sheet({ step: 'create' }, alarmed)).toBe('alarm');
+    expect(sheet({ step: 'paste' }, alarmed)).toBe('paste');
+    expect(sheet(pairing(), alarmed)).toBe('start');
+    expect(sheet(pairing({ asked: true, confirmed: true }), mgr())).toBe('newbot');
+    expect(guideDots('alarm')).toEqual({ a: 2, b: -1 });
+    expect(WAITING_STEPS).not.toContain('alarm');
+  });
+
+  it('"Bu ben değilim" goes back to paste with its reason, even with the stranger''s pending row still read', () => {
+    const stranger = mgr({ state: 'pending', userLabel: '@yabanci' });
+    expect(sheet({ step: 'paste', reason: 'notMe' }, stranger)).toBe('paste');
+    expect(settings({ step: 'paste', reason: 'notMe' }, stranger)).toBe('paste');
+  });
+
   it('polls while a step waits on Telegram, never on the steps the owner acts on', () => {
     for (const s of ['start', 'confirm', 'modeWait', 'newbot', 'creating', 'newbotStart'] as GuideStep[]) expect(WAITING_STEPS).toContain(s);
-    for (const s of ['create', 'mode', 'paste', 'done', 'ready'] as GuideStep[]) expect(WAITING_STEPS).not.toContain(s);
+    for (const s of ['alarm', 'create', 'mode', 'paste', 'done', 'ready'] as GuideStep[]) expect(WAITING_STEPS).not.toContain(s);
   });
 });
 
@@ -106,11 +123,33 @@ describe('the guide\'s helpers', () => {
     expect(safeTelegramUrl('https://t.me/BotFather?startapp')).toBe('https://t.me/BotFather?startapp');
     expect(safeTelegramUrl('https://evil.example/t.me')).toBeNull();
     expect(safeTelegramUrl('javascript:alert(1)')).toBeNull();
-    expect(safeTelegramUrl('https://t.me/x"onload')).toBeNull();
+    expect(safeTelegramUrl('http://t.me/BotFather')).toBeNull();
+    expect(safeTelegramUrl('https://t.me.evil.example/x')).toBeNull();
+    expect(safeTelegramUrl('https://user@t.me/x')).toBeNull();
+    expect(safeTelegramUrl('https://t.me:8443/x')).toBeNull();
+    expect(safeTelegramUrl('not a url')).toBeNull();
+    // A quote is percent-encoded, never passed through raw.
+    expect(safeTelegramUrl('https://t.me/x"onload')).toBe('https://t.me/x%22onload');
     expect(safeTelegramUrl(undefined)).toBeNull();
     expect(botStartLink('@pusula_7k_bot')).toBe('https://t.me/pusula_7k_bot?start=dc');
     expect(botStartLink('a/b')).toBeNull();
     expect(botStartLink(undefined)).toBeNull();
+  });
+
+  it('every creation link the server builds opens, whatever the member is called', () => {
+    // Built exactly like manager.ts creationStart: encodeURIComponent leaves ' ( ) ! * ~ as they are.
+    const link = (name: string) => `https://t.me/newbot/kestane_dc_bot/pusula_7k_bot?name=${encodeURIComponent(name).replace(/%20/g, '+')}`;
+    for (const name of ['Doc (Ops)', "Mehmet'in Asistanı", 'Atlas · Growth lead', 'Super · orbit', 'Wow! *~']) {
+      expect(safeTelegramUrl(link(name)), name).not.toBeNull();
+    }
+  });
+
+  it('a token submits by itself only when it arrives in one paste, never while it is typed', async () => {
+    const tok = '123456789:' + 'A'.repeat(35);
+    const { TELEGRAM_TOKEN_RE: re } = await import('../../src/lib/telegram/contract.js');
+    expect(isPastedToken('', tok, re)).toBe(true);
+    expect(isPastedToken(tok.slice(0, -1), tok, re)).toBe(false);
+    expect(isPastedToken('', 'not a token at all, pasted', re)).toBe(false);
   });
 
   it('the intro line is the one the bot sends', () => {
@@ -163,6 +202,7 @@ describe('every step: one drawing, one primary button, at most one link', () => 
   const count = (html: string, needle: string) => html.split(needle).length - 1;
 
   const cases: [GuideStep, GuideLocal, number][] = [
+    ['alarm', { step: 'auto' }, 1],
     ['create', { step: 'create' }, 1],
     ['mode', { step: 'mode' }, 1],
     ['paste', { step: 'paste' }, 0],

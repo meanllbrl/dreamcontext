@@ -71,12 +71,13 @@ const VIEWS = [
   { view: 'menu-unbound', act: async (p) => { await p.getByTestId('super-head-more').click(); await p.getByTestId('super-head-telegram').waitFor(); } },
   { view: 'menu-bound', act: async (p) => { await p.getByTestId('super-head-more').click(); await p.locator('[data-testid="super-head-telegram"][data-bound]').waitFor(); } },
   { view: 'sheet-manager', act: async (p) => { await p.getByTestId('tg-create').waitFor(); await p.getByTestId('tg-readopt').waitFor(); } },
-  { view: 'sheet-nomanager', act: async (p) => { await p.getByTestId('tg-open-settings').waitFor(); } },
-  { view: 'sheet-token', url: 'sheet-nomanager', act: async (p) => { await p.getByTestId('tg-own-token').click(); await p.getByTestId('tg-token-next').waitFor(); } },
+  // No manager: the sheet walks the guide in place (telegram-rehber D2), from step 1. The own-token
+  // link lives on steps 5 and the mode wait now; telegram-manager-real.ts walks the whole guide.
+  { view: 'sheet-nomanager', act: async (p) => { await p.locator('[data-testid="tg-guide"][data-step="create"]').waitFor(); } },
   { view: 'sheet-connected', act: async (p) => { await p.getByTestId('tg-connected').waitFor(); await p.locator('.tg-sees summary').click(); } },
   { view: 'member-unbound', act: async (p) => { await p.getByTestId('tg-member-bind').waitFor(); } },
   { view: 'member-bound', act: async (p) => { await p.getByTestId('tg-forward-list').waitFor(); } },
-  { view: 'settings-none', act: async (p) => { await p.getByTestId('tg-manager-next').waitFor(); } },
+  { view: 'settings-none', act: async (p) => { await p.locator('[data-testid="tg-guide"][data-step="create"]').waitFor(); } },
   { view: 'settings-ready', act: async (p) => { await p.getByTestId('tg-manager-bots').waitFor(); } },
   { view: 'settings-alarm', act: async (p) => { await p.getByTestId('tg-manager-alarm').waitFor(); } },
   { view: 'settings-browser', url: 'settings-none&browser=1', act: async (p) => { await p.getByTestId('tg-settings-browser').waitFor(); } },

@@ -74,7 +74,13 @@ export function TelegramSettings() {
   const ready = manager?.state === 'active' && !manager.managementOff;
   let body;
   if (rekey) {
-    body = <TelegramGuide target={null} name={null} settings startAt="paste" onReady={onReady} />;
+    body = (
+      <>
+        <TelegramGuide target={null} name={null} settings startAt="paste" onReady={onReady} />
+        {/* Back to the alarm view, as the old token form's Vazgeç did. */}
+        <button type="button" className="tg-link tg-link--center" onClick={() => setRekey(false)} data-testid="tg-rekey-cancel">{t('telegram.cancel')}</button>
+      </>
+    );
   } else if (alarm) {
     body = (
       <>

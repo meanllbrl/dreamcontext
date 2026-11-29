@@ -94,6 +94,10 @@ export class TelegramManager {
    * pairing's getMe, by start and by every creation request; re-read in the background while OFF.
    */
   private mode: { off: boolean | null; at: number; reading: boolean } = { off: null, at: 0, reading: false };
+  /** Reads are numbered as they start; an answer older than one already applied is dropped, so a
+   *  slow background read never overwrites a newer creation read (or the reverse). */
+  private modeSeq = 0;
+  private modeApplied = 0;
 
   constructor(private readonly hub: TelegramHub) {}
 
@@ -119,12 +123,15 @@ export class TelegramManager {
   private async readMode(): Promise<boolean | null> {
     const t = this.transport;
     if (!t) return null;
+    const seq = ++this.modeSeq;
+    const current = () => this.transport === t && seq > this.modeApplied;
     try {
       const me = await t.call<{ can_manage_bots?: unknown }>('getMe', {}, { timeoutMs: 5_000 });
-      if (this.transport !== t) return this.mode.off;
+      if (!current()) return this.mode.off;
+      this.modeApplied = seq;
       return this.setMode(me?.can_manage_bots);
     } catch {
-      if (this.transport === t) this.setMode(undefined);
+      if (current()) { this.modeApplied = seq; this.setMode(undefined); }
       return null;
     }
   }
@@ -405,6 +412,8 @@ export class TelegramManager {
     if (this.alarm) throw new HubError(409, 'manager_alarm', 'The manager key is in use elsewhere.');
     // A fresh read (C3): with the mode off Telegram's create window would open and nothing would
     // ever arrive. Unknown proceeds (D9).
+    // A new creation replaces the old voided-link notice: it was about the previous attempt.
+    this.notice = null;
     if (await this.readMode() === true) throw new HubError(409, 'management_off', 'Bot Management Mode is off in BotFather.');
     const name = displayNameFor({ scope, target, contextRoot, projectName: basename(dirname(contextRoot)) }, this.hub.home);
     const r = this.mint({

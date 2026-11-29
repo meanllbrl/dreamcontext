@@ -241,7 +241,7 @@
   font-family: var(--font-display, inherit);
   font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);
-  line-height: 1.25;
+  line-height: 1.2;
   overflow-wrap: anywhere;
 }
 .tg-progress {
@@ -255,13 +255,13 @@
 }
 .tg-dots { display: inline-flex; align-items: center; gap: var(--space-1); }
 .tg-dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--color-bg-tertiary); }
-.tg-dot.is-past { background: var(--color-accent-strong); opacity: 0.45; }
-.tg-dot.is-now { width: 18px; background: var(--color-accent-strong); }
+.tg-dot.is-past { background: var(--color-accent); }
+.tg-dot.is-now { width: 16px; background: var(--color-accent); }
 .tg-ok { margin: 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium, 500); line-height: 1.5; color: var(--color-success-ink); }
 .tg-bad { margin: 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium, 500); line-height: 1.5; color: var(--color-error-ink); }
-.tg-link--center { align-self: center; color: var(--color-accent-strong); text-decoration: none; font-weight: var(--font-weight-medium, 500); }
+.tg-link--center { align-self: center; color: var(--color-accent-ink); text-decoration: none; font-weight: var(--font-weight-medium, 500); }
 .tg-link--center:hover { text-decoration: underline; }
-.tg-guide .tg-wait-dot { background: var(--color-accent-strong); }
+.tg-guide .tg-wait-dot { background: var(--color-accent); }
 
 /* The drawings: a grey stage, a phone (200px, 6px bezel), the place to press ringed and numbered. */
 .tg-art-stage {

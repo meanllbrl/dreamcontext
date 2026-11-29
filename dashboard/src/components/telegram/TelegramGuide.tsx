@@ -7,11 +7,20 @@ import { MaskedSecretInput } from '../core/MaskedSecretInput';
 import { HandsfreeQr } from '../handsfree/HandsfreeParts';
 import {
   TelegramShellError, atName, telegramRoutes, telegramShell, useInvalidateTelegram, useTelegramManager, useTelegramStatus,
-  type PairingStart, type ShellRefusal, type TelegramStatusRow,
+  type ShellRefusal, type TelegramStatusRow,
 } from '../../api/telegram';
 import { CREATION_TTL_MS, TELEGRAM_TOKEN_RE } from '../../../../src/lib/telegram/contract.js';
 import { ArtCreate, ArtDone, ArtMacConfirm, ArtMode, ArtModeToggle, ArtNewBot, ArtStart, ArtToken } from './guide-art';
+import {
+  BOTFATHER, BOTFATHER_APP, DELETE_BOT, MAC_QUESTION, WAITING_STEPS, botStartLink, guideDots, introLine, isPastedToken,
+  pendingSince, resolveGuideStep, safeTelegramUrl, whoseName, type GuideLocal, type GuideStep,
+} from './guide-steps';
 import './telegram.css';
+
+export {
+  MAC_QUESTION, WAITING_STEPS, botStartLink, guideDots, introLine, isPastedToken, pendingSince, resolveGuideStep, safeTelegramUrl, whoseName,
+} from './guide-steps';
+export type { GuideLocal, GuideStep } from './guide-steps';
 
 /**
  * The Telegram guide (telegram-rehber C6; owner's pick 29 Nov: "Adım adım, her seferinde tek
@@ -29,91 +38,6 @@ import './telegram.css';
  * shows) and offers "Bu ben değilim", which drops that pairing for good and starts a new one; only
  * the native confirm, with the owner key, makes a binding live.
  */
-
-/** What this guide itself is doing (the rest is read from the server). */
-export type GuideLocal =
-  | { step: 'auto' }
-  | { step: 'create' }
-  | { step: 'mode' }
-  | { step: 'paste'; reason?: 'expired' | 'notMe' }
-  /** The manager pairing: `since` = when it began (an older status read is about another pairing);
-   *  `who` = the asker drawn when the confirm was raised (re-asked only with that same name). */
-  | { step: 'pairing'; start: PairingStart; since: number; asked: boolean; cancelled: boolean; who: string | null; confirmed?: boolean }
-  | { step: 'creating'; link: string; until: number };
-
-export type GuideStep =
-  | 'create' | 'mode' | 'paste' | 'start' | 'confirm' | 'modeWait' | 'newbot' | 'creating' | 'newbotStart' | 'done' | 'ready';
-
-/** Steps that wait on Telegram: the status poll runs while one is shown (C6, widened `waiting`). */
-export const WAITING_STEPS: readonly GuideStep[] = ['start', 'confirm', 'modeWait', 'newbot', 'creating', 'newbotStart'];
-
-/** A row that says Telegram's /start arrived for THIS pairing: pending, with a user, and read after
- *  the pairing began (the status cache may still hold an earlier pairing's pending row). */
-export function pendingSince(row: TelegramStatusRow | null, readAt: number, since: number): boolean {
-  return !!row && row.state === 'pending' && !!row.userLabel && readAt > since;
-}
-
-/**
- * The step to show, from the guide's own state and the latest status read (C6). Pure: the
- * component tests walk it step by step.
- */
-export function resolveGuideStep(local: GuideLocal, s: {
-  manager: TelegramStatusRow | null;
-  /** The target's own row (the sheet); null in Settings. */
-  row: TelegramStatusRow | null;
-  readAt: number;
-  settings: boolean;
-}): GuideStep {
-  if (!s.settings && s.row?.state === 'active') return s.row.awaitingStart ? 'newbotStart' : 'done';
-  const active = s.manager?.state === 'active';
-  // A pairing holds the screen until the owner's confirm made it live: an active manager row read
-  // before that is the OLD manager (Settings' "Yeni anahtarı gir" re-keys a live one).
-  if (local.step === 'pairing' && !(local.confirmed && active)) {
-    return local.asked || pendingSince(s.manager, s.readAt, local.since) ? 'confirm' : 'start';
-  }
-  if (active) {
-    if (s.manager!.managementOff) return 'modeWait';
-    if (s.settings) return 'ready';
-    return local.step === 'creating' ? 'creating' : 'newbot';
-  }
-  if (local.step === 'create' || local.step === 'mode' || local.step === 'paste') return local.step;
-  return 'create';
-}
-
-/** The progress dots: phase A (1-4, once), phase B (5-6, this bot). -1 = not reached, n = current. */
-export function guideDots(step: GuideStep): { a: number; b: number } {
-  const A: Partial<Record<GuideStep, number>> = { create: 0, mode: 1, paste: 2, start: 3, confirm: 3 };
-  const B: Partial<Record<GuideStep, number>> = { newbot: 0, creating: 0, newbotStart: 1 };
-  if (step in A) return { a: A[step]!, b: -1 };
-  if (step === 'done') return { a: 4, b: 2 };
-  return { a: 4, b: step in B ? B[step]! : -1 };
-}
-
-/** Telegram's own links only: the guide opens nothing else (D8). */
-export function safeTelegramUrl(url: string | null | undefined): string | null {
-  return typeof url === 'string' && /^https:\/\/t\.me\/[A-Za-z0-9_/?=&+%.-]*$/.test(url) ? url : null;
-}
-
-const BOTFATHER = 'https://t.me/BotFather';
-const BOTFATHER_APP = 'https://t.me/BotFather?startapp';
-const DELETE_BOT = 'https://t.me/BotFather?start=deletebot';
-
-/** `https://t.me/<bot>?start=dc` for a username Telegram could have issued, else null. */
-export function botStartLink(botUsername: string | undefined): string | null {
-  const n = (botUsername ?? '').replace(/^@/, '');
-  return /^[A-Za-z0-9_]{1,64}$/.test(n) ? `https://t.me/${n}?start=dc` : null;
-}
-
-/** Turkish genitive for a name ("Atlas'ın", "Ege'nin", "Doc'un", "Super'in"); `{name}'s` in English. */
-export function whoseName(name: string, locale: string): string {
-  if (!locale.startsWith('tr')) return /s$/i.test(name) ? `${name}'` : `${name}'s`;
-  const lower = name.toLocaleLowerCase('tr');
-  const vowels = [...lower].filter((c) => 'aeıioöuü'.includes(c));
-  const last = vowels[vowels.length - 1];
-  if (!last) return `${name}'in`;
-  const v = 'aı'.includes(last) ? 'ı' : 'ei'.includes(last) ? 'i' : 'ou'.includes(last) ? 'u' : 'ü';
-  return `${name}'${'aeıioöuü'.includes(lower[lower.length - 1]) ? 'n' : ''}${v}n`;
-}
 
 /** Puts nodes into a translated sentence's `{key}` slots (a bold name, a button word). */
 function fill(text: string, slots: Record<string, ReactNode>): ReactNode[] {
@@ -204,7 +128,13 @@ export function TelegramGuide({ target, name, settings = false, startAt, onOwnTo
     return () => clearTimeout(timer);
   }, [local]);
 
-  const open = (url: string | null) => { const u = safeTelegramUrl(url); if (u) void openExternalUrl(u); };
+  /** Opens a Telegram link; false when the link is refused (nothing opened, the caller says so). */
+  const open = (url: string | null): boolean => {
+    const u = safeTelegramUrl(url);
+    if (!u) { setError(t('telegram.error.generic')); return false; }
+    void openExternalUrl(u);
+    return true;
+  };
 
   const submit = (value: string) => {
     const v = value.trim();
@@ -225,9 +155,10 @@ export function TelegramGuide({ target, name, settings = false, startAt, onOwnTo
   };
 
   const onToken = (value: string) => {
+    const prev = token;
     setToken(value);
     // A pasted key submits by itself (D7); a typed one on Enter or "Devam".
-    if (TELEGRAM_TOKEN_RE.test(value.trim())) submit(value);
+    if (isPastedToken(prev, value, TELEGRAM_TOKEN_RE)) submit(value);
   };
 
   const notMe = () => {
@@ -246,13 +177,13 @@ export function TelegramGuide({ target, name, settings = false, startAt, onOwnTo
       .then(({ creationId }) => telegramShell.startCreation(creationId))
       .then((r) => {
         setBusy(false);
-        setLocal({ step: 'creating', link: r.link, until: Date.now() + CREATION_TTL_MS });
-        open(r.link);
+        // A refused link opened nothing: say so (open sets the error), never a silent 10-minute wait.
+        if (open(r.link)) setLocal({ step: 'creating', link: r.link, until: Date.now() + CREATION_TTL_MS });
       })
       .catch((e) => {
         setBusy(false);
-        // Mode off (C3) or no manager: the next status read draws the right step.
-        if (e instanceof RequestError && (e.code === 'management_off' || e.code === 'no_manager')) { invalidate(); return; }
+        // Mode off (C3), no manager or an alarm: the next status read draws the right step.
+        if (e instanceof RequestError && (e.code === 'management_off' || e.code === 'no_manager' || e.code === 'manager_alarm')) { invalidate(); return; }
         setError(e instanceof TelegramShellError ? refusalText(t, e) : t('telegram.error.generic'));
       });
   };
@@ -324,6 +255,16 @@ export function GuideBody(p: {
   const bad = (text: string) => <p className="tg-bad">✕ {text}</p>;
 
   switch (step) {
+    case 'alarm':
+      // The manager bot is still this Mac's; only its key must be renewed (same bot, never a second one).
+      return (
+        <>
+          <h3 className="tg-guide-title">{t('telegram.guide.alarm.title')}</h3>
+          <ArtToken myBot={p.myBot} />
+          <p className="tg-warn" role="alert" data-testid="tg-manager-alarm">{t('telegram.manager.alarm')}</p>
+          {primary(t('telegram.manager.newKey'), () => p.goto('paste'), 'tg-guide-primary')}
+        </>
+      );
     case 'create':
       return (
         <>
@@ -396,6 +337,8 @@ export function GuideBody(p: {
           {bad(t('telegram.guide.modeWait.off'))}
           {primary(t('telegram.guide.mode.cta'), () => p.open(BOTFATHER_APP), 'tg-guide-primary')}
           {wait('telegram.guide.modeWait.auto')}
+          {/* A mode that cannot be turned on still leaves a way out: the member's own bot (D11). */}
+          {p.onOwnToken && link(t('telegram.ownToken'), p.onOwnToken, 'tg-own-token')}
         </>
       );
     case 'newbot':
@@ -457,17 +400,6 @@ export function GuideBody(p: {
   }
 }
 
-/** The bot's first line as hub/manager.ts sends it (C4): Turkish, like the bot. */
-export function introLine(name: string, project: string): string {
-  return project ? `Ben ${name} (${project} projesi). Buradan yazabilirsin.` : `Ben ${name}. Buradan yazabilirsin.`;
-}
-
-/** What the native confirm asks, per target (telegram_confirm.rs `binding_text`, Turkish always). */
-export const MAC_QUESTION = {
-  manager: "bu Mac'in Telegram yöneticisi olsun mu?",
-  super: "bu projenin Super'ine bağlansın mı?",
-  member: (name: string) => `${name} üyesine bağlansın mı?`,
-};
 
 /**
  * "The Mac asks: is <name> you?" (G3): the native confirm drawn with the asker's name, the
