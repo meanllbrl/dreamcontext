@@ -162,11 +162,14 @@ export const REQUEST_DEADLINE_MS = 25_000;
 export const REQUEST_TIMEOUT = 'timeout';
 
 /**
- * Routes the server itself holds open past its 30 s cut (`holdOpen` in src/server/hold-open.ts):
- * an app's launch, build, call or install, the Assistant's long verbs, an account refresh. These
- * answer when their work does, so no deadline applies to them.
+ * Routes the server itself keeps open past its 30 s cut, by either door: `holdOpen` (an app's
+ * launch, build, call or install, the Assistant's long verbs, an account refresh) or a longer
+ * socket time of their own (Mac mode's setup and start, its fixed address's browser sign-in, its
+ * uninstall: `guarded(…, longMs)` in src/server/routes/handsfree-mac.ts). These answer when their
+ * work does, so no deadline applies to them. tests/unit/api-request-deadline.test.ts fails when a
+ * server file starts lifting the cut and is not accounted for here.
  */
-const HELD_ROUTE = /^\/(apps|assistant)\/|^\/agent\/accounts\//;
+const HELD_ROUTE = /^\/(apps|assistant)\/|^\/agent\/accounts\/|^\/handsfree\/mac\/(setup|start|tunnel\/fixed|uninstall)\b/;
 
 /** The deadline a request to `path` gets: none for a held route, else {@link REQUEST_DEADLINE_MS}. */
 export function requestDeadlineMs(path: string): number {

@@ -11,8 +11,8 @@
  *
  * `fetch` is stubbed: a promise that settles only when its signal aborts, like a stalled socket.
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { ApiClient, RequestError, REQUEST_DEADLINE_MS, REQUEST_TIMEOUT, requestDeadlineMs } from '../../dashboard/src/api/client.js';
 import { memberOpenRefusal, openMemberSuper } from '../../dashboard/src/components/sleepy/super/memberStageModel.js';
@@ -85,12 +85,26 @@ describe('ApiClient request deadline', () => {
   });
 
   it("the server's held routes get no deadline; every other route does", () => {
-    for (const p of ['/apps/requests/abc?wait=110', '/apps/x/launch', '/apps/x/call', '/apps/install', '/assistant/watch?session=a', '/agent/accounts/codex/refresh']) {
-      expect(requestDeadlineMs(p)).toBe(0);
+    for (const p of ['/apps/requests/abc?wait=110', '/apps/x/launch', '/apps/x/call', '/apps/install', '/assistant/watch?session=a', '/agent/accounts/codex/refresh',
+      '/handsfree/mac/setup', '/handsfree/mac/start', '/handsfree/mac/tunnel/fixed', '/handsfree/mac/uninstall']) {
+      expect(requestDeadlineMs(p), p).toBe(0);
     }
-    for (const p of ['/agents', '/super/member', '/super/state', '/agent/capabilities', '/agent/sessions', '/automations/x/thread']) {
-      expect(requestDeadlineMs(p)).toBe(REQUEST_DEADLINE_MS);
+    for (const p of ['/agents', '/super/member', '/super/state', '/agent/capabilities', '/agent/sessions', '/automations/x/thread',
+      '/handsfree/mac/status', '/handsfree/mac/stop', '/handsfree/mac/qr', '/handsfree/mac/devices', '/handsfree/mac/startx']) {
+      expect(requestDeadlineMs(p), p).toBe(REQUEST_DEADLINE_MS);
     }
+  });
+
+  it('every server file that lifts the 30 s cut is one the held list accounts for', () => {
+    // A route the server keeps open longer (holdOpen, or a socket time of its own) and the
+    // dashboard calls must be exempt in HELD_ROUTE, or its long work reports a false timeout.
+    // super.ts's delegate socket is the CLI's (`super delegate`), never the dashboard's.
+    const known = ['agent-tool-accounts.ts', 'apps-requests.ts', 'apps-share.ts', 'apps.ts', 'assistant.ts', 'handsfree-mac.ts', 'super.ts'];
+    const dir = resolve(__dirname, '../../src/server/routes');
+    const lifts = readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+      .filter((f) => /\bholdOpen\(req\)|\b(req|res)\.setTimeout\(/.test(readFileSync(join(dir, f), 'utf-8')))
+      .sort();
+    expect(lifts).toEqual(known);
   });
 
   it('a held route still waits past the deadline', async () => {

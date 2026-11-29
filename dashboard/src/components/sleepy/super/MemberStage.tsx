@@ -145,8 +145,6 @@ export function MemberApprovalBand({ slug }: { slug: string }) {
   );
 }
 
-/** What the stage says instead of a chat when the open was refused (an unapproved member also
- *  shows its approval band above this line). */
 /** While a member's conversation is being opened on the desktop stage: its name, never a blank
  *  stage (owner 2026-11-29). The open's request ends in the chat or a {@link MemberRefusalLine}. */
 export function MemberOpeningLine({ slug }: { slug: string }) {
@@ -158,6 +156,8 @@ export function MemberOpeningLine({ slug }: { slug: string }) {
   );
 }
 
+/** What the stage says instead of a chat when the open was refused (an unapproved member also
+ *  shows its approval band above this line). */
 export function MemberRefusalLine({ slug, refusal, onRetry }: { slug: string; refusal: MemberRefusal; onRetry?: () => void }) {
   const { t } = useI18n();
   const { data: agents } = useAgents();
