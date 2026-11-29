@@ -484,7 +484,7 @@ const PLAIN_SELECTORS = [
   '.quest-map', '.quest-victory', '.quest-receipt', '.goal-live-popup',
   '.chat-subagents .chat-m-cardhead', '.chat-subagents-stage', '.chat-subagents-why',
   '.chat-subagents-row-role', '.chat-subagents-row-head', '.chat-subagents-rail',
-  '.chat-m-toolhead-action', '.chat-m-thinking-label', '.chat-toolrun > .chat-m-cardhead',
+  '.chat-m-toolhead-action', '.chat-m-thinking-label', '.super-steps-line',
 ];
 const JARGON = /fork|session|resume|--/i;
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -1128,12 +1128,13 @@ async function runThemeIn(browser, base, theme, report) {
   ok('no visible header shows a bare tool name',
     lines.length > 0 && lines.every((t) => !RAW.test(t)), JSON.stringify(lines.filter((t) => RAW.test(t))));
 
-  // The work beat, collapsed, then opened.
-  const beat = vis('.chat-toolrun').filter({ hasText: 'Looked around' }).first();
-  ok('"Looked around: 4 steps · 2 files read · 1 command"',
-    ((await beat.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').includes('Looked around: 4 steps · 2 files read · 1 command'),
-    await vis('.chat-toolrun').allInnerTexts().then((a) => a.join(' | ')).catch(() => ''));
-  await beat.locator('.chat-m-cardhead-hit').first().click().catch(() => {});
+  // The work beat is the quiet steps line since 2026-11-28 (owner, "bu olabilir"): its landed
+  // chip counts the real steps only (the quest-map bookkeeping is not one), then it opens.
+  const beat = vis('.chat-scroll-inner > .super-steps').filter({ has: page.locator('.super-steps-pill-text', { hasText: /^4 steps · / }) }).first();
+  ok('the work beat lands as one chip: "4 steps · N s" (the quest-map call is not counted)',
+    /^4 steps · \d+ s/.test(((await beat.locator('.super-steps-pill-text').innerText().catch(() => '')) || '').replace(/\s+/g, ' ')),
+    await vis('.super-steps-line').allInnerTexts().then((a) => a.join(' | ')).catch(() => ''));
+  await beat.locator('.super-steps-line').first().click().catch(() => {});
   await page.waitForTimeout(400);
   ok('inside it, "Searched for" and "Read" with a file chip',
     (await beat.locator('.chat-m-toolhead-action').allInnerTexts()).some((t) => t.startsWith('Searched for'))
@@ -1150,9 +1151,11 @@ async function runThemeIn(browser, base, theme, report) {
     const at = kids.findIndex((e) => (e.textContent || '').includes('One last look'));
     return kids.slice(at + 1).map((e) => ({ cls: e.className, tool: e.getAttribute('data-tool'), text: (e.textContent || '').trim().slice(0, 40) }));
   });
-  const tailRows = tail.filter((e) => /chat-toolcard|chat-toolrun/.test(e.cls));
-  ok('the lone [Read, Read, goal-live] shows 2 rows, no work beat and no quest row',
-    tailRows.length === 2 && tailRows.every((e) => e.tool === 'Read') && !tail.some((e) => /chat-toolrun/.test(e.cls)),
+  // One step already folds (2026-11-28): the two Reads are one "2 steps" line; the goal-live
+  // bookkeeping rides inside it, never as a row or a line of its own.
+  const tailLines = tail.filter((e) => /super-steps/.test(e.cls));
+  ok('the lone [Read, Read, goal-live] is ONE "2 steps" line, no loose row and no quest row',
+    tailLines.length === 1 && /^2 steps/.test(tailLines[0].text) && !tail.some((e) => /chat-toolcard/.test(e.cls)),
     JSON.stringify(tail));
   ok('no quest row outside a work beat',
     (await page.locator('.chat-scroll-inner > .chat-toolcard[data-quiet]:visible').count()) === 0);
@@ -1182,7 +1185,7 @@ async function runThemeIn(browser, base, theme, report) {
   for (const width of [1500, 720]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.waitForTimeout(500);
-    for (const sel of ['.quest-map', '.chat-subagents', '.chat-toolrun']) {
+    for (const sel of ['.quest-map', '.chat-subagents', '.super-steps']) {
       const over = await overflowOf(page, sel);
       ok(`layout @${width}px: no horizontal overflow on ${sel}`, over.every((d) => d <= 1), JSON.stringify(over));
     }
@@ -1495,7 +1498,7 @@ async function runThemeIn(browser, base, theme, report) {
       const host = document.createElement('div');
       host.id = 'dcq-failrow';
       host.style.cssText = 'position:fixed;left:40px;top:40px;width:600px;z-index:99999;';
-      host.innerHTML = `<div class="chat-toolrun"><div class="chat-toolrun-rows"><div class="chat-toolcard chat-step" data-status="error"${st === 'open' ? ' data-open="true"' : ''}>`
+      host.innerHTML = `<div class="super-steps" data-open><div class="super-steps-rows"><div class="chat-toolcard chat-step" data-status="error"${st === 'open' ? ' data-open="true"' : ''}>`
         + '<div class="chat-m-toolhead"><span class="chat-m-toolhead-action">Couldn\'t edit</span></div></div></div></div>';
       document.body.appendChild(host);
     }, state);
