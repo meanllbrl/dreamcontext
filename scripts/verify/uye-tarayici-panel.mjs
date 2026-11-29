@@ -15,6 +15,7 @@
  *   (2) the globe opens a Browser tab: the member's browser, idle ("ask it to open a page");
  *   (3) asked for the site, the member's browser goes live in that tab: its page title in the tab,
  *       a picture of the page in the body;
+ *   (3b) "Pick element" shows beside Smooth; a pick drops an element chip in the member's composer, the sent bubble shows it;
  *   (4) its ⋯ menu offers Open in Chrome, Copy link, Reload; ✕ closes the tab.
  * Console errors and failed requests are a FAIL. Shots: <outDir>/result-<n>.png at 1800 x 1169, 2x.
  */
@@ -164,6 +165,45 @@ async function desk(browser, base) {
   ok('(3) the member spawn carried its own browser (an override port)', !!cfg?.config?.port, JSON.stringify(cfg));
   await until(page, async () => /Giriş Yap duruyor/.test(await st.innerText()), 15000);
   await calm(1500); await shot(3);
+
+  // (3b) Inspect on the member's browser (2026-11-29: "Pick element" was missing on a member's
+  // stage): the button shows beside Smooth, a click on the page puts the element chip in the
+  // MEMBER's composer, and the sent bubble shows that chip.
+  const pickBtn = st.locator('[data-testid="panel-browser-inspect"]:visible');
+  ok('(3b) the member\'s toolbar has "Pick element" beside Smooth', await until(page, async () => (await pickBtn.count()) === 1 && !(await pickBtn.isDisabled()), 10000)
+    && (await st.locator('[data-testid="panel-browser-fluid"]:visible').count()) === 1, `pick ${await pickBtn.count()}`);
+  await pickBtn.click();
+  ok('(3b) …pressed, Inspect is on', (await pickBtn.getAttribute('aria-pressed')) === 'true');
+  const pic = st.locator('.panel-browser-picture:visible').first();
+  const before = await pic.getAttribute('src');
+  // The page's CSS viewport follows the tab body (D10), so the drawn picture is ~1:1 with the page:
+  // the first coloured box sits 28 px in and ~120-260 px down.
+  const bar = await pic.evaluate((img) => {
+    const r = img.getBoundingClientRect();
+    const s = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+    const w = img.naturalWidth * s, h = img.naturalHeight * s;
+    const left = r.left + (r.width - w) / 2, top = r.top + (r.height - h) / 2;
+    return { x: left + Math.min(128, w * 0.2), y: top + Math.min(200, h * 0.4) };
+  });
+  await page.mouse.move(bar.x - 30, bar.y + 10);
+  await page.mouse.move(bar.x, bar.y, { steps: 4 });
+  ok('(3b) hovering outlines an element in the live page (a new frame arrives)', await until(page, async () => (await pic.getAttribute('src')) !== before, 10000));
+  await page.waitForTimeout(1200);
+  await shot(4);
+  const chips = st.locator('mark[data-ref-id]');
+  const n0 = await chips.count();
+  await page.mouse.down(); await page.mouse.up();
+  ok('(3b) a click puts one element chip in the member\'s composer', await until(page, async () => (await chips.count()) === n0 + 1, 15000), await chips.count());
+  await page.waitForTimeout(1000);
+  await shot(5);
+  await page.keyboard.press('Escape');
+  ok('(3b) Esc leaves Inspect', await until(page, async () => (await pickBtn.getAttribute('aria-pressed')) === 'false', 5000));
+  const composer = await stageComposer(page, `m:${SLUG}`);
+  await composer.click(); await page.keyboard.press('End');
+  await page.keyboard.type(' bu ne?');
+  await page.keyboard.press('Enter');
+  ok('(3b) the sent bubble shows the element chip', await until(page, async () => (await st.locator('[data-testid="chat-msg-element"]').count()) > 0, 15000));
+  await calm(1500); await shot(6);
 
   // (4) Its ⋯ menu and ✕.
   await st.locator('[data-testid="super-panel-tab-more"]').click();
