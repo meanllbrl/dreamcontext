@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join, posix, win32 } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { acquireHeavy, fastSlotPaths, heavySlotPaths, heavyLockPath } from '../../src/lib/builder-tools.js';
@@ -144,7 +144,7 @@ describe('the line', () => {
   afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
   it('a parked ticket keeps its age and blocks nobody; the same job takes the place back', () => {
-    writeFileSync(join(dir, 'gone.json'), JSON.stringify({ ...t('gone', 1, NOW - 5000), pid: 2_147_483_000 }));
+    writeFileSync(join(dir, 'gone.json'), JSON.stringify({ ...t('gone', 1, NOW - 5000), pid: 2_147_483_000, parked: true }));
     const mine = QueuePlace.enter(dir, { key: 'mine', size: 5, label: 'mine' }, NOW);
     expect(mine.spot(NOW).position).toBe(1); // the dead waiter's ticket is parked, not ahead
     const back = QueuePlace.enter(dir, { key: 'gone', size: 1, label: 'gone' }, NOW);
@@ -154,9 +154,34 @@ describe('the line', () => {
   });
 
   it('a place is not kept for ever', () => {
-    writeFileSync(join(dir, 'gone.json'), JSON.stringify({ ...t('gone', 1, NOW - 5000), pid: 2_147_483_000 }));
+    writeFileSync(join(dir, 'gone.json'), JSON.stringify({ ...t('gone', 1, NOW - 5000), pid: 2_147_483_000, parked: true }));
     expect(readTickets(dir, NOW - 5000 + QUEUE_KEEP_MS).map((x) => x.key)).toEqual(['gone']);
     expect(readTickets(dir, NOW - 5000 + QUEUE_KEEP_MS + 1)).toEqual([]);
+  });
+
+  it('a ticket of a dead waiter that never parked is a ghost: dropped, ahead of nobody', () => {
+    const dead = { pid: 2_147_483_000, host: hostname() };
+    writeFileSync(join(dir, 'ghost.json'), JSON.stringify({ ...t('ghost', 1, NOW - QUEUE_AGE_MS - 1000), ...dead, seen: NOW - 1000 }));
+    expect(readTickets(dir, NOW)).toEqual([]);
+    const mine = QueuePlace.enter(dir, { key: 'mine', size: 5, label: 'mine' }, NOW);
+    expect(mine.myTurn(NOW)).toBe(true);
+    // the killed waiter's retry takes its old age back
+    QueuePlace.enter(dir, { key: 'ghost', size: 1, label: 'ghost' }, NOW);
+    expect(readTickets(dir, NOW).find((x) => x.key === 'ghost')!.at).toBe(NOW - QUEUE_AGE_MS - 1000);
+  });
+
+  it('a live pid stays, and a pid from another host is not judged', () => {
+    writeFileSync(join(dir, 'live.json'), JSON.stringify(t('live', 1, NOW)));
+    writeFileSync(join(dir, 'far.json'), JSON.stringify({ ...t('far', 1, NOW), pid: 2_147_483_000, host: 'some-other-host' }));
+    expect(readTickets(dir, NOW).map((x) => x.key).sort()).toEqual(['far', 'live']);
+  });
+
+  it('park marks the ticket, so it survives its waiter and keeps the place', () => {
+    const place = QueuePlace.enter(dir, { key: 'p', size: 1, label: 'p' }, NOW);
+    place.park(NOW);
+    const raw = JSON.parse(readFileSync(join(dir, 'p.json'), 'utf-8'));
+    writeFileSync(join(dir, 'p.json'), JSON.stringify({ ...raw, pid: 2_147_483_000 }));
+    expect(readTickets(dir, NOW + 1000).map((x) => x.key)).toEqual(['p']);
   });
 
   it('a torn ticket is dropped and no ticket at all reads as first in line', () => {
