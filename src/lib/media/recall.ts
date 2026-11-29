@@ -45,11 +45,32 @@ const APPROVAL = [
 /** A negation or a question anywhere in the turn: "bu final değil", "bu güncel mi?", "not approved". */
 const NOT_APPROVAL = /\?|(^|[\s,.!])(değil|degil|hayır|hayir|yok|olmasın|olmasin|olmamış|olmamis|mı|mi|mu|mü|mısın|misin|not|never|no)([\s,.!]|$)|n't\b/iu;
 
+/** May the agent be ASKED whether this is an approval (the per-prompt nudge; the agent decides)? */
 export function approvalPhrase(text: string): boolean {
   const t = text.trim();
   if (!t || t.length > 400) return false;
   if (NOT_APPROVAL.test(t)) return false;
   return APPROVAL.some((re) => re.test(t));
+}
+
+/**
+ * The approvals the sleep scan may apply UNATTENDED: the WHOLE turn is one short approval utterance,
+ * an allow-list, never a phrase found inside a longer turn. Turkish negates and qualifies with
+ * suffixes and extra words ("değildi", "olmaz", "dedim ama vazgeçtim"), which no list of negations
+ * can cover; any word beyond the utterance makes it not clear, and it is left to the agent.
+ */
+const LEAD = '(?:(?:tamam|evet|süper|harika|güzel|ok|okey|oldu|yes)[\\s,.!]+)*';
+const CLEAR_APPROVAL = [
+  new RegExp(`^${LEAD}(?:bu\\s+)?(?:güncel|final|son\\s+hali?)(?:\\s+(?:olan\\s+)?(?:bu|budur|bu\\s+olsun|olsun))?[\\s.!]*$`, 'iu'),
+  new RegExp(`^${LEAD}bu(?:nu)?\\s+(?:olsun|seçtim|onaylıyorum|kullanalım)[\\s.!]*$`, 'iu'),
+  new RegExp(`^${LEAD}(?:this|that)(?:'s|\\s+is)\\s+(?:the\\s+)?(?:final|current)(?:\\s+one|\\s+version)?[\\s.!]*$`, 'iu'),
+  new RegExp(`^${LEAD}(?:approved|onaylıyorum|go\\s+with\\s+this(?:\\s+one)?)[\\s.!]*$`, 'iu'),
+];
+
+export function clearApproval(text: string): boolean {
+  const t = text.trim().replace(/\s+/g, ' ');
+  if (!t || t.length > 60) return false;
+  return CLEAR_APPROVAL.some((re) => re.test(t));
 }
 
 function firstSentence(s: string): string {

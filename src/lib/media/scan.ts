@@ -14,7 +14,7 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { humanTurnText } from '../transcript-records.js';
-import { approvalPhrase } from './recall.js';
+import { clearApproval } from './recall.js';
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/i;
 const PICTURE_LINE = /^\[Picture (\d+): ('(?:[^']|'\\'')*'|[^\n\]]+)\]$/gm;
@@ -112,7 +112,7 @@ export function parseTranscriptPictures(jsonl: string, fallbackCwd: string): Tra
       const pics = ownerPictureRefs(human, cwd);
       const words = ownerWords(human);
       for (const p of pics) sightings.push({ kind: 'owner', path: p, words, at, turn });
-      if (approvalPhrase(words || human)) {
+      if (clearApproval(words || human)) {
         const pictures = pics.length ? pics : [...sinceOwner];
         const earlier = [...new Set(sightings.filter((s) => !pictures.includes(s.path)).map((s) => s.path))];
         approvals.push({ text: (words || human).slice(0, 400), at, pictures, earlier });

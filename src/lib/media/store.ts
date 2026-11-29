@@ -390,11 +390,10 @@ export function markCurrent(
   const superseded: MediaRecord[] = [];
   for (const r of listRecords(contextRoot)) {
     if (r.id === cur.id) continue;
-    // A draft of the subject, or the previous final OF THIS subject (its own first, most specific
-    // subject). A current picture that only shares a generic subject ("paywall") is another
-    // product's final and stays, unless the agent named it in --drafts.
-    const ofSubject = r.status === 'current' ? r.subjects[0] === subject : r.subjects.includes(subject);
-    if (!ofSubject && !draftIds.has(r.id)) continue;
+    // Only the records that BELONG to this subject (ownsSubject), whatever their status, and the
+    // drafts the agent named. Another product's pictures, its final and its superseded drafts (and
+    // their pointers) stay as they are.
+    if (!ownsSubject(r, subject) && !draftIds.has(r.id)) continue;
     // A superseded picture keeps pointing at the newest current one of this subject.
     const s: MediaRecord = {
       ...r,
@@ -407,6 +406,20 @@ export function markCurrent(
     superseded.push(s);
   }
   return { current: next, superseded, subject };
+}
+
+/**
+ * The subject a record BELONGS to: its first, most specific one. Status is per subject, so an
+ * approval touches only the records that belong to its subject; a record that merely also carries
+ * it (a generic "paywall" on another product's picture) is never stamped, unless named in --drafts.
+ */
+export function ownsSubject(r: MediaRecord, subject: string): boolean {
+  return r.subjects[0] === subject;
+}
+
+/** True for a one-word subject ("paywall"): too generic to be applied without someone deciding. */
+export function genericSubject(subject: string): boolean {
+  return !subject.includes('-');
 }
 
 /** The current record a superseded one points to, following the chain (bounded), or null. */

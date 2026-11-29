@@ -130,3 +130,50 @@ describe('records survive text that looks like a heading', () => {
     expect(back.context).toBe('ctx');
   });
 });
+
+describe('round 2 redesign: the unattended scan applies only a whole-turn approval', () => {
+  it('Turkish suffixed and qualified rejections are never clear approvals', async () => {
+    const { clearApproval } = await import('../../src/lib/media/recall.js');
+    for (const t of ['bu final değildi', 'final bu değildi', 'bu güncel değilmiş, eskisi daha iyi', 'bu final olmaz', 'bu final olmadı', 'bu olsun dedim ama vazgeçtim', 'bu final değil', 'bu güncel mi?', 'bu final, logoyu büyütür müsün?']) {
+      expect(clearApproval(t), t).toBe(false);
+    }
+    for (const t of ['tamam güncel bu', 'final bu', 'bu final', 'bu olsun', 'tamam, son hali bu', 'güncel olan bu', 'evet bu olsun!', 'this is the final one', 'approved', 'go with this one']) {
+      expect(clearApproval(t), t).toBe(true);
+    }
+  });
+});
+
+describe('round 2 redesign: status belongs to a record\'s own subject', () => {
+  it('approving under a generic subject leaves another product\'s drafts and their pointers alone', () => {
+    w = mediaWorld();
+    const iqFinal = w.pic('iq-final.png');
+    const iqDraft = w.pic('iq-draft.png');
+    recordPicture(w.root, { path: iqDraft, subjects: ['iq-paywall', 'paywall'] });
+    recordPicture(w.root, { path: iqFinal, subjects: ['iq-paywall', 'paywall'] });
+    markCurrent(w.root, iqFinal, 'iq-paywall');
+    const iqOther = w.pic('iq-other.png');
+    recordPicture(w.root, { path: iqOther, subjects: ['iq-paywall', 'paywall'] });
+    const kit = w.pic('kitup.png');
+    recordPicture(w.root, { path: kit, subjects: ['paywall'] });
+    markCurrent(w.root, kit, 'paywall');
+    const by = new Map(listRecords(w.root).map((r) => [r.picture, r]));
+    const iqId = by.get(iqFinal)!.id;
+    expect(by.get(iqFinal)!.status).toBe('current');
+    expect(by.get(iqDraft)!.supersededBy).toBe(iqId);
+    expect(by.get(iqOther)!.status).toBe('draft');
+  });
+
+  it('the scan never applies an approval whose subject is a single generic word', async () => {
+    w = mediaWorld();
+    const p = w.pic('mock.png');
+    recordPicture(w.root, { path: p, subjects: ['paywall'], caption: 'A paywall mock-up.', captionBy: 'agent' });
+    const tr = join(w.project, 's.jsonl');
+    writeFileSync(tr, [
+      JSON.stringify({ type: 'assistant', timestamp: '2026-11-29T10:00:00Z', message: { content: [{ type: 'text', text: `![m](${p})` }] } }),
+      JSON.stringify({ type: 'user', timestamp: '2026-11-29T10:01:00Z', message: { role: 'user', content: 'final bu' } }),
+    ].join('\n'));
+    const r = await ingestSessions(w.root, [{ sessionId: 's', transcriptPath: tr }], { captionAllowed: false });
+    expect(r.applied).toEqual([]);
+    expect(r.candidates[0]!.why).toMatch(/too generic/);
+  });
+});
