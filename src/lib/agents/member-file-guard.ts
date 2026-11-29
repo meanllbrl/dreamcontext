@@ -337,17 +337,25 @@ function realish(p: string): string {
   return slashes(resolve(p));
 }
 
-/** Is `abs` inside the grant store, or the approval registry itself? Both spellings count: the
- *  path as written and its real path. */
-export function isOwnerStorePath(abs: string, home: string = homedir()): boolean {
-  const base = (h: string) => `${slashes(h).replace(/\/+$/, '')}/.dreamcontext`;
-  const hit = (p: string, h: string): boolean => {
-    const b = base(h);
-    return p === `${b}/grants` || p.startsWith(`${b}/grants/`) || p === `${b}/automations.json`;
-  };
+const dcBase = (h: string): string => `${slashes(h).replace(/\/+$/, '')}/.dreamcontext`;
+
+/** Both spellings count: the path as written and its real path. */
+function underOwnerPath(abs: string, home: string, hit: (p: string, b: string) => boolean): boolean {
   const written = slashes(resolve(abs));
-  if (hit(written, home)) return true;
-  return hit(realish(written), realish(home));
+  if (hit(written, dcBase(home))) return true;
+  return hit(realish(written), dcBase(realish(home)));
+}
+
+/** Is `abs` inside the hands-free Mac store (the Mac's identity, its address, the lease
+ *  credentials, the phones' device store; D12)? */
+export function isHandsfreeStorePath(abs: string, home: string = homedir()): boolean {
+  return underOwnerPath(abs, home, (p, b) => p === `${b}/handsfree-mac` || p.startsWith(`${b}/handsfree-mac/`));
+}
+
+/** Is `abs` inside the grant store, the approval registry itself, or the hands-free Mac store? */
+export function isOwnerStorePath(abs: string, home: string = homedir()): boolean {
+  return underOwnerPath(abs, home, (p, b) => p === `${b}/grants` || p.startsWith(`${b}/grants/`) || p === `${b}/automations.json`)
+    || isHandsfreeStorePath(abs, home);
 }
 
 /** The owner's store this tool call would write, or null (Edit, Write, MultiEdit, NotebookEdit, Bash). */
@@ -372,7 +380,14 @@ export function ownerStoreWriteTarget(
 }
 
 /** The refusal the hook gives for a write to the owner's stores: why, and what to do instead. */
-export function ownerStoreRefusal(file: string): string {
+export function ownerStoreRefusal(file: string, home: string = homedir()): string {
+  if (isHandsfreeStorePath(file, home)) {
+    return [
+      `Blocked: ${file} is the hands-free store on this Mac (its permanent address, the keys that lease it, and the paired phones).`,
+      'Agents never write it: a session that could would sign a phone in or take the owner\'s address elsewhere.',
+      'Hands-free is run by the owner from the Hands-free panel, or with `dreamcontext handsfree mac …`; if something there needs changing, say so in your report.',
+    ].join(' ');
+  }
   return [
     `Blocked: ${file} is the owner's permission store on this Mac (what may run without asking, and which AI Team member is approved).`,
     'Agents never write it: a session that could would allow itself.',

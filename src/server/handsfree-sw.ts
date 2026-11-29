@@ -18,6 +18,8 @@ import { MAC_SURFACE_HEADER } from '../lib/handsfree/mac/contract.js';
 export const SURFACE_HEADER = MAC_SURFACE_HEADER;
 export const OFFLINE_PATH = '/handsfree-offline.html';
 export const SW_PATH = '/handsfree-sw.js';
+/** Answered by the phone listener itself (a fixed host's install carries the token, C5). */
+export const MANIFEST_PATH = '/manifest.webmanifest';
 /** Per-attempt timeouts: one try plus two retries. */
 export const ATTEMPT_TIMEOUTS_MS: readonly number[] = [8000, 5000, 5000];
 

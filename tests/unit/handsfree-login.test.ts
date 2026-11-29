@@ -3,11 +3,14 @@
 // covered through the real listener in phone-listener-gate.test.ts.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { markPhoneSocket } from '../../src/server/phone-origin.js';
+import { markPhoneSocket, setMacHostMode } from '../../src/server/phone-origin.js';
 import {
   handleHandsfreePhone,
   handlePhonePages,
+  phoneManifest,
   pickLang,
   renderOfflinePage,
   resetPhonePagesForTests,
@@ -47,16 +50,17 @@ function page(url: string, socket: object = phoneSocket(), method = 'GET'): Res 
   return { ...m, handled };
 }
 
-/** Every inline executable script and style is allowed by the CSP hash, and nothing else. */
-function expectCspMatches(html: string, csp: string) {
+/** Every inline executable script and style is allowed by the CSP hash, and nothing else. The
+ *  off page may also reach exactly one origin, the edge (C5). */
+function expectCspMatches(html: string, csp: string, edge: string | null = null) {
   const b64 = (s: string) => createHash('sha256').update(s, 'utf8').digest('base64');
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
   const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
   for (const s of scripts) expect(csp).toContain(`'sha256-${b64(s)}'`);
   for (const s of styles) expect(csp).toContain(`'sha256-${b64(s)}'`);
   expect(csp).toContain("default-src 'none'");
-  expect(csp).toContain("connect-src 'self'");
-  expect(csp).not.toMatch(/unsafe-inline|unsafe-eval|https?:/);
+  expect(csp).toContain(edge ? `connect-src 'self' ${edge};` : "connect-src 'self';");
+  expect(csp.replace(edge ?? '\0', '')).not.toMatch(/unsafe-inline|unsafe-eval|https?:/);
 }
 
 describe('pickLang', () => {
@@ -87,10 +91,38 @@ describe('service worker and offline page on the phone listener', () => {
     expect(html).toContain("fetch('/api/health'");
     expect(html).toContain("cache:'no-store'");
     expect(html).toContain('Reaching your Mac…');
-    expect(html).toContain('Your Mac is not reachable');
-    expect(html).toContain('Mac\'ine ulaşılamıyor');
+    expect(html).toContain('Your Mac is off right now');
+    for (const t of ['Mac\'in şu an kapalı', 'Mesajsız aç (Uyandır)', 'Mac açılıyor…', 'Mac\'e ulaşılamadı', 'Mac yanıt vermedi',
+      'Bağlı cihazın uyuyor: Mac kapalı ya da şarjda değil.', 'Mac açık, ama bu adreste değil', 'Telefonunun saati yanlış']) {
+      expect(html).toContain(t);
+    }
     expect(html).toContain('X-Dreamcontext-Surface');
-    expectCspMatches(html, off.headers['content-security-policy']);
+    expectCspMatches(html, off.headers['content-security-policy'], 'https://edge.dreamcontext.app');
+  });
+
+  it('the off page wakes through the edge with the wake string, keeps the text on the phone and writes no HTML from data', () => {
+    const { html } = renderOfflinePage('en');
+    const data = JSON.parse(/<script type="application\/json" id="dc-data">([\s\S]*?)<\/script>/.exec(html)![1]);
+    expect(data.edge).toBe('https://edge.dreamcontext.app');
+    expect(data.slug).toBeNull();
+    expect(data.wakePrefix).toBe('dc-wake/v1');
+    expect(data.db).toEqual({ name: 'dreamcontext-handsfree', version: 1, store: 'phone', key: 'record' });
+    expect(data.max).toBe(4000);
+    expect([data.poll, data.resend, data.giveUp]).toEqual([3000, 65000, 180000]);
+    const js = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
+    // The chat title and the text are agent-writable or the owner's: textContent only.
+    expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    // The wake carries exactly C1's five fields, never the text, and no cookie.
+    expect(js).toContain("body:JSON.stringify({slug:slug,kid:k.kid,ts:ts,nonce:nonce,sig:b64u(sig)})");
+    expect(js).toContain("credentials:'omit'");
+    // The slug comes from the page's own dreamcontext.app host.
+    expect(js).toContain('dreamcontext\\.app$/');
+  });
+
+  it('the verify seam puts its own edge (and the slug) on the off page', () => {
+    const { html, csp } = renderOfflinePage('en', { edge: 'http://127.0.0.1:8787', slug: 'abcdefghij' });
+    expect(csp).toContain("connect-src 'self' http://127.0.0.1:8787;");
+    expect(html).toContain('"slug":"abcdefghij"');
   });
 
   it('the SW cache version follows the offline page', () => {
@@ -116,6 +148,68 @@ describe('service worker and offline page on the phone listener', () => {
   it('leave every other path alone', () => {
     expect(page('/').handled).toBe(false);
     expect(page('/assets/x.js').handled).toBe(false);
+  });
+});
+
+describe('GET /login?t= and the manifest (D6, C5)', () => {
+  const TOKEN = 'AbCdEfGhIjKlMnOpQrStUvWxYz012345_-';
+  afterEach(() => { setMacHostMode(null); });
+  const dataOf = (html: string) => JSON.parse(/<script type="application\/json" id="dc-data">([\s\S]*?)<\/script>/.exec(html)![1]);
+
+  it('never spends the token: the page carries it and no session cookie is set', () => {
+    setMacHostMode('quick');
+    const r = page(`/login?t=${TOKEN}`);
+    expect(r.status()).toBe(200);
+    expect(r.headers['set-cookie']).toBeUndefined();
+    expect(r.headers['referrer-policy']).toBe('no-referrer');
+    expect(dataOf(r.body())).toMatchObject({ token: TOKEN, fixed: false });
+  });
+
+  it('a quick host links the plain manifest; a fixed host links the token manifest and the iOS install tags', () => {
+    setMacHostMode('quick');
+    expect(page(`/login?t=${TOKEN}`).body()).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+    for (const mode of ['lease', 'fixed'] as const) {
+      setMacHostMode(mode);
+      const html = page(`/login?t=${TOKEN}`).body();
+      expect(html).toContain(`<link rel="manifest" href="/manifest.webmanifest?t=${TOKEN}">`);
+      expect(html).toContain('apple-touch-icon');
+      expect(html).toContain('apple-mobile-web-app-capable');
+      expect(dataOf(html).fixed).toBe(true);
+      expect(html).toContain('Open in Safari without installing');
+    }
+  });
+
+  it('a malformed token is no token', () => {
+    setMacHostMode('lease');
+    for (const bad of ['short', 'has space in it 1234567', `${'a'.repeat(129)}`, '<script>alert(1)</script>xxxxxxx']) {
+      const html = page(`/login?t=${encodeURIComponent(bad)}`).body();
+      expect(dataOf(html).token).toBeNull();
+      expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+    }
+  });
+
+  it('the manifest: start_url carries the token only on a fixed host with a well-formed token', () => {
+    const start = (url: string) => JSON.parse(page(url).body()).start_url;
+    setMacHostMode('lease');
+    const r = page(`/manifest.webmanifest?t=${TOKEN}`);
+    expect(r.status()).toBe(200);
+    expect(r.headers['cache-control']).toBe('no-store');
+    expect(r.headers['referrer-policy']).toBe('no-referrer');
+    expect(r.headers['content-type']).toMatch(/^application\/manifest\+json/);
+    const m = JSON.parse(r.body());
+    expect(m.start_url).toBe(`/login?t=${TOKEN}`);
+    expect(m).toMatchObject({ id: '/', scope: '/', display: 'standalone' });
+    expect(m.icons).toHaveLength(3);
+    expect(start('/manifest.webmanifest?t=bad')).toBe('/');
+    expect(start('/manifest.webmanifest')).toBe('/');
+    setMacHostMode('quick');
+    expect(start(`/manifest.webmanifest?t=${TOKEN}`)).toBe('/');
+  });
+
+  it('the manifest matches the static file apart from start_url, and off the phone listener it is the static file', () => {
+    const file = JSON.parse(readFileSync(join(process.cwd(), 'dashboard/public/manifest.webmanifest'), 'utf8'));
+    expect(JSON.parse(phoneManifest(null, false))).toEqual(file);
+    expect(page('/manifest.webmanifest', {}).handled).toBe(false);
   });
 });
 

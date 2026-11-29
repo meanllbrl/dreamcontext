@@ -73,9 +73,18 @@ export interface PhoneRecord {
   wakeKey?: { kid: string; key: unknown };
   /** The conversation the phone last sent in, with that conversation's own project. */
   lastChat?: { vault: string; conversationId: string; kind: 'chat' | 'super'; title: string };
-  /** The text the off page saved, sent once the Mac is up (D19). */
-  pending?: { id: string; text: string; savedAt: number };
+  /** The text the off page saved, sent once the Mac is up (D19). `armedAt` is set only when a
+   *  wake for it answered `starting` or `already_on`: the app delivers only an armed text, and
+   *  only within {@link PHONE_PENDING_ARM_MS}, so a text left after "Mac'e ulaşılamadı" never
+   *  goes to an agent on a later, unrelated open. */
+  pending?: { id: string; text: string; savedAt: number; armedAt?: number };
 }
+/** How long after its wake answered an armed pending text may still be delivered. */
+export const PHONE_PENDING_ARM_MS = 10 * 60 * 1000;
+/** The pending text's ceiling (characters). */
+export const PHONE_PENDING_MAX = 4000;
+/** The IndexedDB version the phone's database opens with (one store, out-of-line key). */
+export const PHONE_DB_VERSION = 1;
 
 export interface MacBattery {
   /** 0-100, null when the machine reports no battery (a desktop Mac). */

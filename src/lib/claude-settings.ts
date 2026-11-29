@@ -26,6 +26,48 @@ export function applyClaudeAutoMemory(projectRoot: string, disable: boolean): bo
   return true;
 }
 
+// ─── The hands-free store's deny rules (D12) ───────────────────────────────
+
+/** Claude Code permission rules that keep every session in a dreamcontext project out of the
+ *  hands-free Mac store (the Mac's identity, the lease credentials, the paired phones). The
+ *  PreToolUse write gate covers writes too; these add the Read floor without a hook per Read. */
+export const HANDSFREE_DENY_RULES = [
+  'Read(~/.dreamcontext/handsfree-mac/**)',
+  'Edit(~/.dreamcontext/handsfree-mac/**)',
+] as const;
+
+export type DenyRulesResult = 'added' | 'unchanged' | 'unparseable';
+
+/**
+ * Merge {@link HANDSFREE_DENY_RULES} into `permissions.deny` of `<projectRoot>/.claude/settings.json`.
+ * Never removes the user's own entries, keeps every other key, and REFUSES (writes nothing) when
+ * the file exists but does not parse or its `permissions`/`deny` have the wrong shape: writing
+ * over a hand-edited file would lose it.
+ */
+export function applyHandsfreeDenyRules(projectRoot: string): DenyRulesResult {
+  const settingsPath = join(projectRoot, '.claude', 'settings.json');
+  let settings: Record<string, unknown> = {};
+  if (existsSync(settingsPath)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'unparseable';
+      settings = parsed as Record<string, unknown>;
+    } catch {
+      return 'unparseable';
+    }
+  }
+  const perms = settings.permissions;
+  if (perms !== undefined && (!perms || typeof perms !== 'object' || Array.isArray(perms))) return 'unparseable';
+  const p = (perms ?? {}) as Record<string, unknown>;
+  if (p.deny !== undefined && (!Array.isArray(p.deny) || !p.deny.every((r) => typeof r === 'string'))) return 'unparseable';
+  const deny = (p.deny ?? []) as string[];
+  const missing = HANDSFREE_DENY_RULES.filter((r) => !deny.includes(r));
+  if (!missing.length) return 'unchanged';
+  settings.permissions = { ...p, deny: [...deny, ...missing] };
+  writeClaudeSettings(settingsPath, settings);
+  return 'added';
+}
+
 // ─── Shared read/write ──────────────────────────────────────────────────────
 
 function readClaudeSettings(settingsPath: string): Record<string, unknown> {

@@ -24,8 +24,37 @@ export const HOLDER_PROBE_MS = 3000;
  *  the agent surface re-reads its roster, where Return put the tabs the phone had open. */
 export const MAC_MODE_ENDED_EVENT = 'dc:mac-mode-ended';
 
-export type MacTunnelMode = 'quick' | 'fixed';
+/** `fixed` = the owner's own domain ("Gelişmiş"); `lease` = the dreamcontext.app address. */
+export type MacTunnelMode = 'quick' | 'fixed' | 'lease';
 export type MacPhase = 'off' | 'starting' | 'on' | 'stopping';
+
+/** Who opened the running run: `phone` (a verified wake), `pairing` ("Telefonu bağla"), `mac`. */
+export const MAC_OPENED_BY = ['mac', 'phone', 'pairing'] as const;
+export type MacOpenedBy = typeof MAC_OPENED_BY[number];
+
+/** Why a start that should have used the dreamcontext.app address ran on a quick tunnel. */
+export type MacAddressReason =
+  | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error';
+
+/** GET /api/handsfree/mac/address. */
+export interface MacAddressInfo { registered: boolean; slug?: string; hostname?: string; offer: boolean }
+
+/** The phone's pinned IndexedDB record (one database and store on the origin). */
+export const PHONE_DB_NAME = 'dreamcontext-handsfree';
+export const PHONE_DB_STORE = 'phone';
+export const PHONE_DB_KEY = 'record';
+export const PHONE_DB_VERSION = 1;
+export const PHONE_PENDING_ARM_MS = 10 * 60 * 1000;
+export const PHONE_PENDING_MAX = 4000;
+export interface PhoneRecord {
+  v: 1;
+  /** The device's wake key: a non-extractable P-256 CryptoKeyPair; `kid` as posted. */
+  wakeKey?: { kid: string; key: unknown };
+  /** The conversation the phone last sent in, with that conversation's own project. */
+  lastChat?: { vault: string; conversationId: string; kind: 'chat' | 'super'; title: string };
+  /** The off page's text; delivered only when `armedAt` is set and recent. */
+  pending?: { id: string; text: string; savedAt: number; armedAt?: number };
+}
 
 export interface MacBattery { percent: number | null; charging: boolean }
 
@@ -51,8 +80,15 @@ export interface MacStatus {
   /** Mac mode can run on this machine (macOS); the server decides. Absent from an older server. */
   supported?: boolean;
   phase: MacPhase;
-  setup: { sudoers: boolean; passphrase: boolean };
+  setup: { sudoers: boolean; passphrase: boolean; passphraseKept?: boolean };
   mode: MacTunnelMode;
+  /** Who opened the running run; null while off. Absent from an older server. */
+  openedBy?: MacOpenedBy | null;
+  wokenBy?: { deviceLabel: string };
+  /** This Mac's dreamcontext.app address, when registered. */
+  address?: { slug: string; hostname: string } | null;
+  /** The running run fell back to a quick tunnel for this reason; null otherwise. */
+  addressReason?: MacAddressReason | null;
   fixedHostname: string | null;
   url: string | null;
   startedAt: string | null;
@@ -67,7 +103,17 @@ export interface MacStatus {
   bagMode: boolean;
 }
 
-export interface MacDevice { id: string; label: string; createdAt: string }
+export interface MacDevice {
+  id: string;
+  label: string;
+  createdAt: string;
+  /** Stays paired across Returns (owner-minted pairing). Absent from an older server. */
+  kept?: boolean;
+  pairedVia?: 'qr' | 'passphrase';
+  lastSeen?: string;
+  /** Holds a wake key: can open hands-free from the phone. */
+  wake?: boolean;
+}
 
 export interface MacPhonePayload { mode: 'mac'; battery: MacBattery; sleepAllowed: boolean; thermal: MacThermal; bagMode: boolean; startedAt: string | null }
 
@@ -111,6 +157,10 @@ export const MAC_ROUTES = {
   password: 'POST /api/handsfree/mac/password',
   devices: 'GET /api/handsfree/mac/devices',
   revokeAll: 'POST /api/handsfree/mac/devices/revoke-all',
+  revokeDevice: 'POST /api/handsfree/mac/devices/:id/revoke',
+  address: 'GET /api/handsfree/mac/address',
+  register: 'POST /api/handsfree/mac/address',
+  release: 'DELETE /api/handsfree/mac/address',
   fixedSetup: 'POST /api/handsfree/mac/tunnel/fixed',
   fixedRemove: 'DELETE /api/handsfree/mac/tunnel/fixed',
   uninstall: 'POST /api/handsfree/mac/uninstall',
