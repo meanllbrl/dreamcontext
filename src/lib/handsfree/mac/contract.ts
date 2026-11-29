@@ -65,7 +65,7 @@ export type MacAddressReason =
 
 /** GET /api/handsfree/mac/address. `offer`: no address, no own domain, and the edge's health
  *  answered within ~3 s (D13): only then does "Telefonu bağla" register. */
-export interface MacAddressInfo { registered: boolean; slug?: string; hostname?: string; offer: boolean }
+export interface MacAddressInfo { registered: boolean; slug?: string; hostname?: string; offer: boolean; /** No address yet and the edge did not answer its health in ~3 s: the pairing goes on a quick tunnel and says so (D9). */ edgeDown?: boolean }
 
 /** The phone's pinned IndexedDB record (C5): one database and store on the origin. */
 export const PHONE_DB_NAME = 'dreamcontext-handsfree';

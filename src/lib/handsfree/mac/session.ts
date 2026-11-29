@@ -962,7 +962,8 @@ export class MacSession {
     const edge = readEdgeRecord(this.home);
     if (edge && readIdentity(this.home)) return { registered: true, slug: edge.slug, hostname: edge.hostname, offer: false };
     if (!this.supported || tunnel.readFixedRecord(this.macDir)) return { registered: false, offer: false };
-    return { registered: false, offer: await this.client().health(3_000) };
+    const up = await this.client().health(3_000);
+    return up ? { registered: false, offer: true } : { registered: false, offer: false, edgeDown: true };
   }
 
   /**

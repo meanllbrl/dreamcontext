@@ -16,9 +16,15 @@ export interface CfTunnel {
   status?: string;
   connections?: unknown[];
   deleted_at?: string | null;
+  created_at?: string;
 }
 
+export interface CfRecord { id: string; name: string; comment?: string | null }
+
 const base = (env: Env): string => (env.CF_API_BASE || 'https://api.cloudflare.com/client/v4').replace(/\/+$/, '');
+
+/** One Cloudflare call never hangs a request: well under the Mac's 15 s client timeout. */
+export const CF_CALL_TIMEOUT_MS = 6000;
 
 async function call<T>(env: Env, op: string, method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -26,6 +32,7 @@ async function call<T>(env: Env, op: string, method: string, path: string, body?
     res = await fetch(`${base(env)}${path}`, {
       method,
       headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(CF_CALL_TIMEOUT_MS),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch {
@@ -59,6 +66,12 @@ export async function createCname(env: Env, name: string, target: string, commen
   const r = await call<{ id: string }>(env, 'dns_create', 'POST', `/zones/${env.ZONE_ID}/dns_records`, { type: 'CNAME', name, content: target, proxied: true, comment, ttl: 1 });
   if (!r || typeof r.id !== 'string') throw new CfError(500, 'dns_create');
   return { id: r.id };
+}
+
+/** The zone's records with exactly this name (a slug's one hostname). */
+export async function listRecordsByName(env: Env, name: string): Promise<CfRecord[]> {
+  const r = await call<CfRecord[]>(env, 'dns_list', 'GET', `/zones/${env.ZONE_ID}/dns_records?name=${encodeURIComponent(name)}&per_page=50`);
+  return Array.isArray(r) ? r : [];
 }
 
 export async function deleteRecord(env: Env, id: string): Promise<void> {

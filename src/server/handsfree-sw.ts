@@ -10,7 +10,8 @@ import { MAC_SURFACE_HEADER } from '../lib/handsfree/mac/contract.js';
  *  - Only a 404/502/503/504/530 or a network error WITHOUT our header means "the Mac is not
  *    reachable" (the tunnel's edge answers those when the Mac is off), and only after retries.
  *  - Only the offline page is cached (install time, versioned, old caches deleted).
- *  - Never /api/*, /login, the WebSocket or assets: only top-level navigations.
+ *  - Never /api/*, the WebSocket or assets: only top-level navigations (/login too: it is the
+ *    installed app's launch URL).
  *  - A push is always shown (iOS revokes a subscription whose pushes show nothing); a tap opens
  *    the push's own chat link, same-origin paths only.
  */
@@ -54,7 +55,9 @@ export function swIntercepts(mode: string, url: string, origin: string): boolean
   if (u.origin !== origin) return false;
   const p = u.pathname;
   if (p === '/api' || p.startsWith('/api/')) return false;
-  if (p === '/login' || p.startsWith('/login/')) return false;
+  // /login IS taken: the installed app's launch URL is /login?t=<token> (its install carried
+  // the token, C5), so a launch while the Mac is off must also land on the off page. The Mac's
+  // own answer (its surface header) still passes untouched, so pairing is unchanged.
   if (p === '/handsfree-sw.js' || p === '/handsfree-offline.html' || p === '/manifest.webmanifest') return false;
   return true;
 }

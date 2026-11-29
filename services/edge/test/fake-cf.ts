@@ -7,7 +7,7 @@
  */
 export const FAKE_CF_HOST = 'fake-cf.test';
 
-interface Tunnel { id: string; name: string; secret: string; config_src: string; connections: Array<{ id: string }>; deleted: boolean }
+interface Tunnel { id: string; name: string; secret: string; config_src: string; connections: Array<{ id: string }>; deleted: boolean; created_at: string }
 interface Rec { id: string; type: string; name: string; content: string; proxied: boolean; comment: string }
 
 export interface FakeCfState {
@@ -61,8 +61,8 @@ export async function fakeCf(req: Request): Promise<Response> {
     return ok(!!t);
   }
   if (p === '/__seed') {
-    if (body.kind === 'tunnel') state.tunnels.push({ id: uuid(), name: String(body.name), secret: 'seeded', config_src: 'local', connections: [], deleted: false });
-    if (body.kind === 'record') state.records.push({ id: uuid(), type: 'CNAME', name: String(body.name), content: String(body.content ?? 'x'), proxied: true, comment: 'seeded' });
+    if (body.kind === 'tunnel') state.tunnels.push({ id: uuid(), name: String(body.name), secret: 'seeded', config_src: 'local', connections: [], deleted: false, created_at: typeof body.created_at === 'string' ? body.created_at : new Date().toISOString() });
+    if (body.kind === 'record') state.records.push({ id: uuid(), type: 'CNAME', name: String(body.name), content: String(body.content ?? 'x'), proxied: true, comment: typeof body.comment === 'string' ? body.comment : 'seeded' });
     return ok(true);
   }
 
@@ -72,7 +72,7 @@ export async function fakeCf(req: Request): Promise<Response> {
   let mm: RegExpExecArray | null;
   if (m === 'POST' && /^\/client\/v4\/accounts\/[^/]+\/cfd_tunnel$/.test(p)) {
     const f = takeFailure('tunnel_create'); if (f) return err(f);
-    const t: Tunnel = { id: uuid(), name: String(body.name), secret: String(body.tunnel_secret), config_src: String(body.config_src), connections: [], deleted: false };
+    const t: Tunnel = { id: uuid(), name: String(body.name), secret: String(body.tunnel_secret), config_src: String(body.config_src), connections: [], deleted: false, created_at: new Date().toISOString() };
     state.tunnels.push(t);
     return ok({ id: t.id, name: t.name });
   }
@@ -80,7 +80,7 @@ export async function fakeCf(req: Request): Promise<Response> {
     const f = takeFailure('tunnel_list'); if (f) return err(f);
     const page = Number(url.searchParams.get('page') ?? '1');
     const live = state.tunnels.filter((t) => !t.deleted).slice((page - 1) * 100, page * 100);
-    return ok(live.map((t) => ({ id: t.id, name: t.name, status: t.connections.length ? 'healthy' : 'inactive', connections: t.connections })));
+    return ok(live.map((t) => ({ id: t.id, name: t.name, status: t.connections.length ? 'healthy' : 'inactive', connections: t.connections, created_at: t.created_at })));
   }
   if (m === 'DELETE' && (mm = /^\/client\/v4\/accounts\/[^/]+\/cfd_tunnel\/([^/]+)\/connections$/.exec(p))) {
     const t = state.tunnels.find((x) => x.id === mm![1] && !x.deleted);

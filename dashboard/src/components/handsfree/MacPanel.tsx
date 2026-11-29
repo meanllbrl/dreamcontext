@@ -82,6 +82,7 @@ export function MacPanel() {
 
   /** "Telefonu bağla" and "Telefon ekle": one flow (D20), stopping at the first failure. */
   const pair = async () => {
+    shownAtCount.current = null;
     setBusy('pair');
     setError(null);
     setNotice(null);
@@ -98,6 +99,9 @@ export function MacPanel() {
       // Registration's passphrase replaces setup's (only one is shown, D13).
       if (r.ok) { if (r.value.passphrase) shown = r.value.passphrase; }
       else setNotice(t('handsfree.mac.registerFailed'));
+    } else if (offer?.edgeDown) {
+      // The edge did not answer: this pairing goes on a changing address, and the owner is told (D9).
+      setNotice(t('handsfree.mac.registerFailed'));
     }
     const now = await refreshMacStatus();
     if ((now?.phase ?? 'off') === 'off') {
@@ -107,8 +111,10 @@ export function MacPanel() {
     const q = await macAction<{ url: string }>('post', 'qr', {}, { owner: true });
     if (shown) setPassphrase(shown);
     if (!q.ok) { fail(q.message); return; }
-    setQr(q.value.url);
+    // The baseline is fixed BEFORE the QR shows: set after it, the effect would compare the new
+    // count with an earlier pairing's baseline and hide the new QR at once (a second phone).
     shownAtCount.current = (await refreshMacStatus())?.deviceCount ?? deviceCount;
+    setQr(q.value.url);
     if (qrTimer.current) clearTimeout(qrTimer.current);
     qrTimer.current = setTimeout(() => setQr(null), QR_SHOWN_MS);
     setBusy(null);

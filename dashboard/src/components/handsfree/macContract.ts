@@ -39,7 +39,7 @@ export type MacAddressReason =
   | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error';
 
 /** GET /api/handsfree/mac/address. */
-export interface MacAddressInfo { registered: boolean; slug?: string; hostname?: string; offer: boolean }
+export interface MacAddressInfo { registered: boolean; slug?: string; hostname?: string; offer: boolean; /** No address yet and the edge did not answer its health in ~3 s: the pairing goes on a quick tunnel and says so (D9). */ edgeDown?: boolean }
 
 /** The phone's pinned IndexedDB record (one database and store on the origin). */
 export const PHONE_DB_NAME = 'dreamcontext-handsfree';

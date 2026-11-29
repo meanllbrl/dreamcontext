@@ -123,6 +123,26 @@ describe('lease (AC2, AC10, AC11)', () => {
     expect(s.tunnels.filter((t) => t.name.startsWith(`dc-${mac.slug}-`)).every((t) => t.deleted)).toBe(true);
     expect(await env.DB.prepare('SELECT 1 FROM leases WHERE slug = ?1').bind(mac.slug).first()).toBeNull();
   });
+
+  it('a record a cut lease left on the slug\'s hostname never blocks the slug: the next lease clears it (a non-lease record there is never deleted)', async () => {
+    const mac = await registeredMac();
+    const host = `${mac.slug}.dreamcontext.app`;
+    // A run cut after its CNAME landed but before its row: a lease record with no row.
+    await cfControl('__seed', { kind: 'record', name: host, comment: 'dc-lease:0123456789abcdef' });
+    const r = await takeLease(mac);
+    expect(r.status).toBe(200);
+    const g = await r.json<Grant>();
+    const recs = (await cfState()).records.filter((x) => x.name === host);
+    expect(recs).toHaveLength(1);
+    expect(recs[0].comment).toBe(`dc-lease:${g.leaseId}`);
+
+    // Something that is not a lease record on that name is left alone (the create then fails closed).
+    const other = await registeredMac();
+    const otherHost = `${other.slug}.dreamcontext.app`;
+    await cfControl('__seed', { kind: 'record', name: otherHost, comment: 'owner record' });
+    expect((await takeLease(other)).status).toBe(502);
+    expect((await cfState()).records.find((x) => x.name === otherHost)?.comment).toBe('owner record');
+  });
 });
 
 describe('the cron and G1 (AC10, AC17)', () => {
@@ -153,6 +173,27 @@ describe('the cron and G1 (AC10, AC17)', () => {
     for (const w of writes) {
       if (w.method === 'POST' && w.path.endsWith('/dns_records')) expect(w.body?.name).toBe(g.hostname);
     }
+  });
+
+  it('a tunnel a cut lease left behind (no row) is reaped once old enough, only for a registered slug, never a young or connected one', async () => {
+    const mac = await registeredMac();
+    const old = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+    const young = new Date().toISOString();
+    await cfControl('__seed', { kind: 'tunnel', name: `dc-${mac.slug}-aaaaaaaaaaaaaaaa`, created_at: old });
+    await cfControl('__seed', { kind: 'tunnel', name: `dc-${mac.slug}-bbbbbbbbbbbbbbbb`, created_at: young });
+    await cfControl('__seed', { kind: 'tunnel', name: `dc-${mac.slug}-cccccccccccccccc`, created_at: old });
+    await cfControl('__connect', { name: `dc-${mac.slug}-cccccccccccccccc`, n: 1 });
+    await cfControl('__seed', { kind: 'tunnel', name: 'dc-zzzzzzzzzz-dddddddddddddddd', created_at: old });
+    const g = await (await takeLease(mac)).json<Grant>();
+    await reapOrphans(env);
+    const s = await cfState();
+    const deleted = (name: string) => s.tunnels.find((t) => t.name === name)?.deleted;
+    expect(deleted(`dc-${mac.slug}-aaaaaaaaaaaaaaaa`)).toBe(true);
+    expect(deleted(`dc-${mac.slug}-bbbbbbbbbbbbbbbb`)).toBe(false);
+    expect(deleted(`dc-${mac.slug}-cccccccccccccccc`)).toBe(false);
+    expect(deleted('dc-zzzzzzzzzz-dddddddddddddddd')).toBe(false);
+    // The live lease (held by its row) is untouched by the leftover sweep.
+    expect(s.tunnels.find((t) => t.id === g.tunnelId)?.deleted).toBe(false);
   });
 
   it('reaps only after zero connections on two checks 15 minutes apart, and a connection resets it', async () => {
