@@ -68,7 +68,6 @@ import { quotePath, FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { CHAT_MODE_ROWS, DEFAULT_CHAT_MODE, type ChatMode } from '../../lib/chatModes';
 import { bindChatAgent, chatAgentFor } from '../../lib/chatAgentBinding';
 import { bindChatTool, chatToolFor, OPEN_TOOL_CHAT_EVENT, type ChatTool, type OpenToolChatDetail } from '../../lib/chatToolBinding';
-import { TALK_TO_AGENT_EVENT, type TalkToAgentDetail } from '../../lib/talkToAgent';
 import { useAgents, findAgent } from '../../hooks/useAgents';
 import { preparePrompt, promptFitsInline, developKickoffPrompt, trainKickoffPrompt, initializerKickoffPrompt } from '../../lib/agentPrompt';
 import { agentCanSpawn } from '../../lib/agentReady';
@@ -2551,65 +2550,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   }, [spawn, modelForSession, effortForSession]);
 
   /**
-   * The composer's agent picker: talk to one of this project's agents (`/api/agents`) in a Chat tab.
-   *
-   * A NEW conversation, never a respawn of this one. An agent is a system prompt, and a resumed
-   * conversation keeps the system prompt it was born with (see `changeChatMode`'s server note),
-   * so "this conversation, now as the Funnel agent" would be a label over plain Claude. So the
-   * pick opens a fresh conversation bound to the agent (`chatAgentBinding.ts`): in THIS tab when
-   * nothing has been said in it yet, beside it in the same pane otherwise, so a conversation
-   * with history is never closed by a menu click. `agent` empty = back to plain Claude, the same
-   * way. Mode, permission, model, effort and account carry over; the draft does when the tab is reused.
-   */
-  const pickChatAgent = useCallback((sid: string, agent: { slug: string; title: string } | null) => {
-    const cs = sessions.current.get(sid);
-    if (!cs || cs.kind !== 'chat') return;
-    const chat = cs as ChatSession;
-    const slug = agent?.slug ?? '';
-    if (chat.agent === slug) return;
-    const fresh = !chat.busy && chat.getModel().items.length === 0;
-    // Not fresh = a NEW tab beside this one.
-    if (!fresh && !admitTab()) return;
-    const carried = fresh ? chat.getModel().draft : '';
-    const claudeId = newClaudeId();
-    bindChatAgent(claudeId, slug);
-    if (fresh) {
-      try { chat.dispose(); } catch { /* best-effort */ }
-      sessions.current.delete(chat.id);
-    }
-    // An agent speaks on Claude: from a Codex pane, Codex's model, effort and account stay behind.
-    const sameTool = !chat.tool;
-    // The carried model is the owner's only if the old conversation's was (its pick record).
-    if (sameTool) carryChatModelPick(chat.claudeId, claudeId);
-    const s = spawn(chat.bypass, claudeId, false, 'chat', '', sameTool ? modelForSession(chat) : '', true, '', false, sameTool ? effortForSession(chat) : '', true, chat.mode, sameTool ? chat.accountId : '') as ChatSession;
-    carryDraftInto(s, carried);
-    // The box moved to the new conversation; its kept copy under the old id would be orphaned.
-    if (carried) clearDraft(vault, chat.claudeId);
-    const meta: SessionMeta = {
-      id: s.id, title: agent ? agent.title : titleFor(s), titleByAgent: true, kind: 'chat', bypass: s.bypass, claudeId,
-      ...(chat.mode !== DEFAULT_CHAT_MODE ? { mode: chat.mode } : {}),
-      ...(slug ? { agent: slug } : {}),
-    };
-    if (fresh) {
-      setSessionList((prev) => prev.map((m) => (m.id === chat.id ? meta : m)));
-      setPanes((prev) => prev.map((p) => ({
-        ...p,
-        tabs: p.tabs.map((t) => (t === chat.id ? s.id : t)),
-        active: p.active === chat.id ? s.id : p.active,
-      })));
-      return;
-    }
-    setSessionList((prev) => [...prev, meta]);
-    setPanes((prev) => prev.map((p) => {
-      const at = p.tabs.indexOf(chat.id);
-      if (at < 0) return p;
-      const tabs = [...p.tabs];
-      tabs.splice(at + 1, 0, s.id);
-      return { ...p, tabs, active: s.id };
-    }));
-  }, [spawn, modelForSession, effortForSession]);
-
-  /**
    * The model picker's cross-tool pick (Track T W4): a NEW conversation on the other tool, in THIS
    * tab when nothing has been said in it yet, beside it otherwise, so the old one keeps running.
    * With history, the owner confirms once that its text goes to the other vendor; the server then
@@ -3534,70 +3474,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
   useInstanceEvent<TrainChatDetail>(TRAIN_CHAT_EVENT, (detail) => {
     if (detail?.slug && openTrainSession(detail)) detail.accepted = true;
   });
-
-  // ── Talk to an agent (the Agents page's "Talk to it") ─────────────────────────────
-  //
-  // `requestTalkToAgent` rings the window; the visible `ProjectInstance` re-emits it on THIS
-  // bus (`lib/talkToAgent.ts`), so exactly one surface hears it. The act is the composer's
-  // agent pick started from outside the composer: a NEW conversation bound to the agent
-  // (`chatAgentBinding.ts`), never a respawn of one that exists, and never a chat mode (an agent
-  // is who you talk to, the mode is how it works). The server decides approval and briefing
-  // from the slug at spawn (`prepareAgentChat`), exactly as for a pick.
-  //
-  // TAKEN AT ONCE, ACTED ON WHEN READY, like the session link above: the ACK is written in the
-  // listener so the sender stops asking, and the chat opens once caps, settings, the saved
-  // roster and the agent list have loaded (bounded). The one refusal is a surface already known
-  // unable to start Claude here: it leaves `accepted` false, so the sender says so instead of a
-  // silent no-op.
-  const [talkRequest, setTalkRequest] = useState<{ slug: string; since: number } | null>(null);
-  const [talkWaitTick, bumpTalkWait] = useReducer((x: number) => x + 1, 0);
-  const agentRoster = useAgents({ enabled: talkRequest !== null });
-  useInstanceEvent<TalkToAgentDetail>(TALK_TO_AGENT_EVENT, (detail) => {
-    if (!detail || typeof detail.slug !== 'string' || !detail.slug) return;
-    if (caps !== null && settingsReady && !canSpawn) return;
-    setTalkRequest({ slug: detail.slug, since: Date.now() });
-    detail.accepted = true;
-  });
-
-  /** Open a new Chat tab speaking as `slug`, in the focused pane, and show it. */
-  const openAgentChat = useCallback((slug: string, title: string): boolean => {
-    if (!canSpawn) return false;
-    if (!admitTab()) return false;
-    const claudeId = newClaudeId();
-    bindChatAgent(claudeId, slug);
-    const s = spawn(false, claudeId, false, 'chat') as ChatSession;
-    setSessionList((prev) => [...prev, {
-      id: s.id, title, titleByAgent: true, kind: 'chat', bypass: s.bypass, claudeId, agent: slug,
-    }]);
-    if (panes.length === 0) {
-      const pid = nextPaneId();
-      setPanes([{ id: pid, tabs: [s.id], active: s.id }]);
-      setActivePaneId(pid);
-    } else {
-      const apid = panes.some((p) => p.id === activePaneId) ? activePaneId : panes[0].id;
-      setPanes((prev) => prev.map((p) => (p.id === apid ? { ...p, tabs: [...p.tabs, s.id], active: s.id } : p)));
-      setActivePaneId(apid);
-    }
-    setExpanded(true);
-    return true;
-  }, [canSpawn, spawn, panes, activePaneId]);
-
-  useEffect(() => {
-    if (talkRequest === null) return undefined;
-    const loaded = caps !== null && settingsReady;
-    const ready = loaded && hydratedRef.current && !agentRoster.isLoading;
-    if (!ready && !(loaded && !canSpawn) && Date.now() - talkRequest.since < START_INTENT_WAIT_MS) {
-      const timer = window.setTimeout(bumpTalkWait, LINKED_SESSION_POLL_MS);
-      return () => window.clearTimeout(timer);
-    }
-    setTalkRequest(null);
-    // A name the roster does not know still opens: the chat then says why the server refused.
-    const title = findAgent(agentRoster.data, talkRequest.slug)?.title ?? talkRequest.slug;
-    if (!openAgentChat(talkRequest.slug, title)) {
-      console.warn('[talk-to-agent] cannot open a chat with', talkRequest.slug, 'here: the agent surface is unavailable');
-    }
-    return undefined;
-  }, [talkRequest, talkWaitTick, caps, settingsReady, canSpawn, agentRoster.isLoading, agentRoster.data, openAgentChat]);
 
   // ── Checklist submit bridge (T8, plan §1.11/§1.12) ────────────────────────────────
   // The pinned checklist window is a SEPARATE OS window with no WebSocket of its own; its
@@ -5593,7 +5469,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     resumeChat: resumeChatSession,
     changePermissionMode: changeChatPermissionMode,
     changeMode: changeChatMode,
-    pickAgent: pickChatAgent,
     pickTool: pickChatTool,
     changeAccount: changeChatAccountFor,
     handoffToDevelop,
@@ -5609,7 +5484,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
     resumeChat: (cs) => chatActionsRef.current.resumeChat(cs),
     changePermissionMode: (sid, mode) => chatActionsRef.current.changePermissionMode(sid, mode),
     changeMode: (sid, mode) => chatActionsRef.current.changeMode(sid, mode),
-    pickAgent: (sid, agent) => chatActionsRef.current.pickAgent?.(sid, agent),
     pickTool: (sid, tool, model) => chatActionsRef.current.pickTool?.(sid, tool, model),
     changeAccount: (sid, accountId) => chatActionsRef.current.changeAccount(sid, accountId),
     handoffToDevelop: (cs, taskSlug) => chatActionsRef.current.handoffToDevelop(cs, taskSlug),
@@ -5628,8 +5502,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
       changeEffort: (sid, level) => { if (level) setParked(sid, { effort: level }); },
       changeAccount: (sid, accountId) => setParked(sid, { account: accountId }),
       changeMode: (sid, mode) => setParked(sid, {}, { mode: mode === DEFAULT_CHAT_MODE ? undefined : mode }),
-      // A new conversation on another agent or tool needs a live one to start from: wake first.
-      pickAgent: undefined,
+      // A new conversation on another tool needs a live one to start from: wake first.
       pickTool: undefined,
     };
   }, [chatActions]);
@@ -7654,6 +7527,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null }: {
                     effort={activeMeta.parked.effort || activeMeta.launch?.effort || modelConfig.defaultEffort}
                     mode={activeMeta.mode ?? DEFAULT_CHAT_MODE}
                     permissionMode={chatPermissionMode}
+                    bypass={activeMeta.bypass}
                     canSignInInApp={canSignInInApp}
                     signInCommand={signInCommand}
                     onSend={onParkedSend}

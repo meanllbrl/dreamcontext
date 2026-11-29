@@ -12,9 +12,7 @@ import {
   type AgentSummary,
   type AgentUsageAutomation,
 } from '../../hooks/useAgents';
-import { openAgentSurface } from '../../lib/agentSettings';
 import { DELETE_ARM_MS, deleteAction } from '../../lib/agentDraft';
-import { requestTalkToAgent } from '../../lib/talkToAgent';
 import { AgentAvatar } from './AgentAvatar';
 import { TelegramMemberSection } from '../telegram/TelegramMemberSection';
 import { APPROVAL_STATE_KEY, approvalChips, stateHasDot, tx } from './AgentRosterCard';
@@ -143,9 +141,13 @@ function automationWhen(a: AgentUsageAutomation, t: (k: string) => string, local
  * dialog anywhere (they are silent no-ops in the desktop app). No Run now.
  */
 export function AgentProfilePanel({
-  slug, onClose, onEdit, onDeleted, onToast, placement = null,
+  slug, onClose, onEdit, onDeleted, onToast, onTalk, placement = null,
 }: {
   slug: string;
+  /** Talk: opens the member's OWN conversation on its stage (the host's `openChat`, the same as
+   *  the modal's footer "Sohbeti aç"), never a normal chat tab. Ungated: the stage applies its own
+   *  rules (enabled, approved to run) and shows its refusal there. */
+  onTalk: (slug: string) => void;
   onClose: () => void;
   onEdit: (slug: string) => void;
   onDeleted: (slug: string) => void;
@@ -162,8 +164,6 @@ export function AgentProfilePanel({
 
   const [armed, setArmed] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [talkError, setTalkError] = useState<string | null>(null);
-  const [talking, setTalking] = useState(false);
   const [lessonsOpen, setLessonsOpen] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
 
@@ -171,7 +171,6 @@ export function AgentProfilePanel({
   useEffect(() => {
     setArmed(false);
     setDeleteError(null);
-    setTalkError(null);
     setLessonsOpen(false);
     // A different agent is read from the top, not from where the last one was scrolled to.
     if (panelRef.current) panelRef.current.scrollTop = 0;
@@ -205,14 +204,7 @@ export function AgentProfilePanel({
   const changedFields = (detail.data as { changedFields?: string[] | null } | undefined)?.changedFields ?? null;
 
   const talk = () => {
-    if (talking) return;
-    setTalkError(null);
-    setTalking(true);
-    void requestTalkToAgent(slug).then((accepted) => {
-      setTalking(false);
-      if (accepted) openAgentSurface(bus);
-      else setTalkError(t('agents.profile.talkFailed'));
-    });
+    onTalk(slug);
   };
 
   const doDelete = () => {
@@ -280,14 +272,12 @@ export function AgentProfilePanel({
           type="button"
           className="agp-btn agp-btn--primary"
           onClick={talk}
-          disabled={!agent.approvedForChat || talking}
-          title={agent.approvedForChat ? t('agents.profile.talkHint').replace('{name}', name) : t('agents.approval.chatNo')}
+          title={t('agents.profile.talkHint').replace('{name}', name)}
         >
           {t('agents.profile.talk')}
         </button>
         <button type="button" className="agp-btn" onClick={() => onEdit(slug)}>{t('agents.profile.edit')}</button>
       </div>}
-      {talkError && <p className="agp-error" role="alert">{talkError}</p>}
 
       {placement}
 

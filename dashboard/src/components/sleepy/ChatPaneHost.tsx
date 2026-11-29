@@ -4,7 +4,7 @@ import type { ModelConfig } from '../../lib/agentComposer';
 import type { AutomationRunRef } from '../../lib/automationRunChat';
 import type { ChatMode } from '../../lib/chatModes';
 import type { ChatSession } from './chatSession';
-import type { ChatAgentPick, ToolPick } from './chat/ComposerMenus';
+import type { ToolPick } from './chat/ComposerMenus';
 import { claudeState, codexState } from './chat/model-picker/pickerModel';
 import type { ChatTool } from '../../lib/chatToolBinding';
 import { useI18n } from '../../context/I18nContext';
@@ -55,13 +55,8 @@ export interface ChatSurfaceActions {
    *  this RESPAWNS the session under the new brief (same conversation UUID, transcript kept)
    *  rather than switching anything live — see AgentSurface's `changeChatMode`. */
   changeMode: (sid: string, mode: ChatMode) => void;
-  /** Talk to one of this project's automation agents (null = plain Claude). Opens a NEW
-   *  conversation bound to it — see AgentSurface's `pickChatAgent` for why never a respawn.
-   *  Optional: a host whose agent is fixed (the Assistant's notch, a whiteboard card) has no
-   *  picker, so the menu draws no Agent section there. */
-  pickAgent?: (sid: string, agent: ChatAgentPick | null) => void;
   /** Open a NEW chat on another tool (Track T W1): a conversation lives on one tool, so this
-   *  never moves this one; see AgentSurface's `pickChatTool`. Optional like `pickAgent`. */
+   *  never moves this one; see AgentSurface's `pickChatTool`. Optional: a host with no tool choice omits it. */
   pickTool?: (sid: string, tool: ChatTool, model?: string) => void;
   /** Move a RUNNING conversation to another Claude account. RESPAWNS at the turn boundary —
    *  an account is `CLAUDE_CONFIG_DIR`, read once at spawn, so there is nothing to switch
@@ -80,7 +75,7 @@ export interface ChatSurfaceActions {
 
 function ChatPaneHostInner({
   session, actions, modelConfig, model, effort, mode, automation, permissionMode, canSignInInApp,
-  signInCommand, bare, agentBound, idlePlaceholder, emptyHero, superMember, readOnly, aboveComposer, endSlot, feed, sendVia, quietResume,
+  signInCommand, bare, agentBound, idlePlaceholder, emptyHero, superMember, readOnly, aboveComposer, endSlot, feed, sendVia, quietResume, idleBypass,
 }: {
   session: ChatSession;
   actions: ChatSurfaceActions;
@@ -117,6 +112,8 @@ function ChatPaneHostInner({
   sendVia?: (message: string) => boolean;
   /** See ChatPane's `quietResume`. */
   quietResume?: boolean;
+  /** See ChatPane's `idleBypass`. A primitive, so the memo boundary holds. */
+  idleBypass?: boolean;
   /** An agent's past sessions above the conversation (the AI Team stage). Its identity changes
    *  only when the feed does (the stage entry's snapshot), so the memo boundary holds. */
   feed?: ChatFeed;
@@ -131,7 +128,6 @@ function ChatPaneHostInner({
     (next: 'auto' | 'bypass') => actions.changePermissionMode(session.id, next), [actions, session],
   );
   const onModeChange = useCallback((next: ChatMode) => actions.changeMode(session.id, next), [actions, session]);
-  const onAgentPick = useCallback((agent: ChatAgentPick | null) => actions.pickAgent?.(session.id, agent), [actions, session]);
   const onHandoffToDevelop = useCallback(
     (taskSlug: string) => actions.handoffToDevelop(session, taskSlug), [actions, session],
   );
@@ -172,7 +168,6 @@ function ChatPaneHostInner({
     onPermissionModeChange,
     mode,
     onModeChange,
-    onAgentPick: actions.pickAgent ? onAgentPick : undefined,
     toolPick,
     onHandoffToDevelop,
     onResume,
@@ -191,6 +186,7 @@ function ChatPaneHostInner({
     endSlot,
     sendVia,
     quietResume,
+    idleBypass,
     feed,
   };
   // A member's Super chat (mode super, bound to its member): that member's routine runs, live and

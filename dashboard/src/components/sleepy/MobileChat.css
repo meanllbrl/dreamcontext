@@ -259,7 +259,7 @@
    miss-every-other-tap on glass. */
 .agent-surface[data-mobile] :is(
   .chat-cmp-send, .chat-cmp-mic, .chat-cmp-iconbtn, .chat-cmp-usagebtn,
-  .chat-cmp-modeltrigger, .chat-cmp-compact-btn
+  .chat-cmp-modeltrigger, .chat-cmp-compact-btn, .chat-cmp-bypassrow
 ) {
   min-width: 44px;
   min-height: 44px;

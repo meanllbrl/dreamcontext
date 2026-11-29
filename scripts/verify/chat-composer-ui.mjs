@@ -254,9 +254,26 @@ async function run(chromium, base, report) {
   };
   const paneText = async () => (await vis('.chat-pane').first().innerText()).replace(/\s+/g, ' ');
   const waitText = (s, ms = 30000) => until(async () => (await paneText()).includes(s), ms);
-  /** The permission word on the composer's LEFT trigger — the security indicator itself. */
-  const permWord = async () => (await vis('.chat-cmp-modeltrigger').first()
-    .locator('.chat-cmp-modeltrigger-effort').innerText()).trim();
+  /** THIS session's permission as the composer's LEFT trigger states it — the security
+   *  indicator itself. The chip says one word now (owner 2026-11-29), so the permission is read
+   *  from its aria-label ("…, permission bypass") and cross-checked against the bolt: a label
+   *  and a mark that disagree return 'mismatch', which no assertion below accepts. */
+  const permOf = async (trigger) => {
+    const label = (await trigger.getAttribute('aria-label')) ?? '';
+    const word = (label.match(/permission (auto|bypass)$/) ?? [])[1] ?? '';
+    const bolt = (await trigger.locator('.chat-cmp-modetrigger-bypass').count()) > 0;
+    if (!word) return '';
+    return (word === 'bypass') === bolt ? word : 'mismatch';
+  };
+  const permWord = async () => permOf(vis('.chat-cmp-modeltrigger').first());
+  /** Click the mode menu's Bypass switch only if it is not already in the wanted state: a
+   *  click toggles now, so clicking blindly could flip it the wrong way. */
+  const setBypassSwitch = async (want) => {
+    const sw = vis('.chat-cmp-modemenu [role="menuitemcheckbox"]').first();
+    const on = (await sw.getAttribute('aria-checked')) === 'true';
+    if (on !== (want === 'bypass')) await sw.click();
+    else await page.keyboard.press('Escape');
+  };
   const modeWord = async () => (await vis('.chat-cmp-modeltrigger').first()
     .locator('.chat-cmp-modeltrigger-model').innerText()).trim();
   const sockets = () => page.evaluate(() => window.__dcChatSockets ?? []);
@@ -308,19 +325,55 @@ async function run(chromium, base, report) {
   ok('the mode menu opens', (await vis('.chat-cmp-modemenu').count()) === 1);
   // Three checks, not one `&&`: a compound assertion that fails tells you nothing about
   // which half broke, which is exactly the debugging cost a verify script exists to remove.
-  // The mode GRID only: the Agent section below it draws rows of the same class.
+  // Plan criterion 1: the four modes and one switch; no Agents section, no Claude row, no
+  // Manage agents, no "Modes" heading.
   ok('…with one row per mode',
     (await vis('.chat-cmp-modemenu .chat-cmp-pickrow.is-mode').count()) === 4,
     `rows=${await vis('.chat-cmp-modemenu .chat-cmp-pickrow.is-mode').count()}`);
-  ok('…J.A.R.V.I.S is rendered but unpickable',
-    (await page.locator('.chat-cmp-modemenu .chat-cmp-pickrow.is-mode[disabled]').count()) === 1,
-    `disabled=${await page.locator('.chat-cmp-modemenu .chat-cmp-pickrow.is-mode[disabled]').count()}`);
-  // Case-INSENSITIVE on purpose: `.chat-cmp-badge` is `text-transform: uppercase`, so
-  // `innerText` returns "SOON" while the source says "Soon". Asserting the rendered casing
-  // would pin a style rule from a test that is about the CONTENT of the badge.
-  ok('…and badged "Soon"',
-    (await page.locator('.chat-cmp-modemenu .chat-cmp-badge').first().innerText()).trim().toLowerCase() === 'soon',
+  ok('…and exactly one Bypass permissions switch',
+    (await vis('.chat-cmp-modemenu [role="menuitemcheckbox"]').count()) === 1
+    && /Bypass permissions/.test(await vis('.chat-cmp-modemenu [role="menuitemcheckbox"]').first().innerText()));
+  const menuText = await vis('.chat-cmp-modemenu').first().innerText();
+  ok('…and no agents: no Agents heading, no Claude row, no Manage agents, no "Modes" heading',
+    !/\bAgents\b|Manage agents|\bClaude\b|^Modes$/m.test(menuText)
+    && (await page.locator('.chat-cmp-modemenu [data-agent]').count()) === 0, menuText.replace(/\s+/g, ' '));
+  // Plan criterion 2: every row says what it does, and one check marks the chosen row.
+  ok('…every mode row carries its one line',
+    (await vis('.chat-cmp-modemenu .chat-cmp-pickrow.is-mode .chat-cmp-pickrow-insight').count()) === 4);
+  ok('…and one check, on the chosen row',
+    (await vis('.chat-cmp-modemenu .chat-cmp-pickrow-check').count()) === 1
+    && (await vis('.chat-cmp-modemenu .chat-cmp-pickrow.is-active .chat-cmp-pickrow-check').count()) === 1);
+  // Case-INSENSITIVE on purpose: `.chat-cmp-badge` is `text-transform: uppercase`.
+  ok('…Train Me is badged ALPHA',
+    (await page.locator('.chat-cmp-modemenu .chat-cmp-badge').first().innerText()).trim().toLowerCase() === 'alpha',
     await page.locator('.chat-cmp-modemenu .chat-cmp-badge').first().innerText().catch(() => '<none>'));
+  // A short window: the list scrolls and the switch stays whole. The height is MEASURED down
+  // until the list overflows, never assumed.
+  {
+    const vp = page.viewportSize();
+    let overflowed = false;
+    for (let h = 560; h >= 300 && !overflowed; h -= 40) {
+      await page.setViewportSize({ width: vp.width, height: h });
+      await page.waitForTimeout(200);
+      overflowed = await page.evaluate(() => {
+        const el = [...document.querySelectorAll('.chat-cmp-modemenu-scroll')].find((e) => e.offsetParent);
+        return !!el && el.scrollHeight > el.clientHeight + 1;
+      });
+    }
+    const geo = await page.evaluate(() => {
+      const menu = [...document.querySelectorAll('.chat-cmp-modemenu')].find((e) => e.offsetParent);
+      const sw = menu?.querySelector('[role="menuitemcheckbox"]');
+      const scroll = menu?.querySelector('.chat-cmp-modemenu-scroll');
+      if (!menu || !sw || !scroll) return null;
+      const m = menu.getBoundingClientRect(); const r = sw.getBoundingClientRect();
+      return { inside: r.top >= m.top && r.bottom <= m.bottom + 0.5, hscroll: scroll.scrollWidth > scroll.clientWidth + 1 || menu.scrollWidth > menu.clientWidth + 1, top: r.top >= 0 };
+    });
+    ok('…a short window scrolls the list (measured overflow)', overflowed);
+    ok('…while the switch stays fully visible', !!geo && geo.inside && geo.top, JSON.stringify(geo));
+    ok('…and no horizontal scrollbar appears', !!geo && !geo.hscroll, JSON.stringify(geo));
+    await page.setViewportSize(vp);
+    await page.waitForTimeout(200);
+  }
   ok('…and NO "Set as default" — a mode is a per-session choice (owner call)',
     (await page.locator('.chat-cmp-modemenu .chat-cmp-setdefault').count()) === 0);
 
@@ -427,7 +480,7 @@ async function run(chromium, base, report) {
   const preBypassSockets = (await sockets()).length;
   await modeTrigger().click();
   await page.waitForTimeout(250);
-  await vis('.chat-cmp-segment-opt.is-bypass').first().click();
+  await setBypassSwitch('bypass');
   await page.waitForTimeout(600);
   // The CLI REFUSED the live switch (the stand-in mirrors 2.1.220), so the only route to
   // Bypass is the respawn fallback. All three of these have to hold, and the last one is the
@@ -481,17 +534,23 @@ async function run(chromium, base, report) {
   // The note used to read "applies to every chat in this project", and it was telling the
   // truth about a genuine defect: one click respawned every open conversation. The write is
   // now session-scoped (see §9c), so the copy had to move with it.
-  console.log('\n── §9b the permission segment names BOTH scopes');
+  console.log('\n── §9b the Bypass switch says what a click does (plan D6)');
   await modeTrigger().click();
   await page.waitForTimeout(300);
   const notes = (await vis('.chat-cmp-modemenu .chat-cmp-permnote').allInnerTexts()).join(' | ');
-  ok('the menu states that a permission change applies to THIS chat',
-    /applies to this chat/i.test(notes) && !/every chat in this project/i.test(notes), notes);
-  ok('…and names the REMEMBERED default (bypass) …', /currently:\s*bypass/i.test(notes), notes);
-  ok('…while the segment still shows THIS session (auto) — the scopes are named, not merged',
-    (await vis('.chat-cmp-segment-opt.is-auto.is-active').count()) === 1
-    && (await page.locator('.chat-cmp-segment-opt.is-bypass.is-active').count()) === 0,
-    `auto-active=${await vis('.chat-cmp-segment-opt.is-auto.is-active').count()} bypass-active=${await page.locator('.chat-cmp-segment-opt.is-bypass.is-active').count()}`);
+  // Session auto, project default bypass, Claude: the click reloads THIS chat and leaves the
+  // default alone (it is already bypass), so the "new chats" clause drops and the "already"
+  // line says it.
+  ok('the note says what turning it on does to THIS chat (a reload, on Claude)',
+    /^Turning it on reloads this chat\.( \||$)/.test(notes) && !/every chat in this project/i.test(notes), notes);
+  ok('…and that new chats ALREADY start in bypass (the click leaves the default alone)',
+    /New chats already start in bypass\./.test(notes) && !/, and new chats start in bypass/.test(notes), notes);
+  ok('…while the switch still shows THIS session (off) — the scopes are named, not merged',
+    (await vis('.chat-cmp-modemenu [role="menuitemcheckbox"]').first().getAttribute('aria-checked')) === 'false'
+    && (await permWord()) === 'auto', `${await permWord()}`);
+  const describedBy = await vis('.chat-cmp-modemenu [role="menuitemcheckbox"]').first().getAttribute('aria-describedby');
+  ok('…and the note is the switch\'s description',
+    !!describedBy && (await page.locator(`[id="${describedBy}"] .chat-cmp-permnote`).count()) === 2, describedBy ?? '<none>');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(250);
 
@@ -643,13 +702,11 @@ async function run(chromium, base, report) {
   } else {
     const paneIds = await page.$$eval('.agent-pane-slot[data-pane]', (els) => els.map((e) => e.dataset.pane));
     const [paneA, paneB] = paneIds;
-    const permIn = async (pane) => (await page.locator(
-      `.agent-pane-slot[data-pane="${pane}"] .chat-cmp-modeltrigger .chat-cmp-modeltrigger-effort`,
-    ).first().innerText()).trim();
+    const permIn = async (pane) => permOf(page.locator(`.agent-pane-slot[data-pane="${pane}"] .chat-cmp-modetrigger`).first());
     const pickIn = async (pane, which) => {
-      await page.locator(`.agent-pane-slot[data-pane="${pane}"] .chat-cmp-modeltrigger`).first().click();
+      await page.locator(`.agent-pane-slot[data-pane="${pane}"] .chat-cmp-modetrigger`).first().click();
       await page.waitForTimeout(300);
-      await vis(`.chat-cmp-segment-opt.is-${which}`).first().click();
+      await setBypassSwitch(which);
       await page.waitForTimeout(700);
     };
     // The REMEMBERED half, in passing: the fresh split inherits the project default, while the

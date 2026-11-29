@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The Chat composer's AGENT picker, end to end.
+ * Agents in Chat after the mode-menu redesign (2026-11-29, plan D1-D3), end to end.
  *
  *   npm run build && node scripts/verify/chat-agent-picker.mjs
  *
@@ -14,16 +14,13 @@
  *      ahead of the tab's mode brief, under the tab's own permission mode.
  *   §1b server: every chat gets `--agents` for the approved agents (never an unapproved one,
  *      never the tab's own agent) and a roster in its briefing saying it can call them.
- *   §2 browser: the mode menu lists every agent of the ROSTER (`/api/agents`) under the modes,
- *      each with its face; the one not approved for chat says so and offers its Agents page
- *      instead of a pick; picking an agent in an EMPTY chat reuses the tab, the trigger names
- *      the agent, and the socket carries `chatAgent`; the agent answers from its identity.
- *   §3 browser: picking Claude in a chat WITH history opens a new tab beside it, without
- *      `chatAgent`, and the agent's tab survives.
- *   §4 browser: a reload restores the agent's tab as that agent (`chatAgent` + `resume`).
- *   §5 browser: "Talk to it" (the window request the Agents page rings) is ACKed at once and
- *      opens a NEW chat tab as that agent; `agent` is never a chat mode.
- *   §6 browser: picking the unapproved agent opens the Agents page, and no chat starts.
+ *   §4 browser: a chat saved while bound to an agent (seeded in the roster before load, as a
+ *      pre-change install left it) restores as that agent (`chatAgent` + `resume`), its chip
+ *      shows the agent's face and name, it answers as itself, and its menu shows modes only.
+ *   §2 browser: a plain chat's mode menu lists four modes and the Bypass switch, no agents.
+ *   §5 browser: Manage members → member → Profile → Talk opens the member's OWN stage: one
+ *      socket with `chatAgent` + `mode=super`, no normal chat tab, the session list unchanged;
+ *      for a member not approved, no socket carries it (the stage refuses on its own rules).
  *
  * Isolated fake HOME, always; collect, don't fail fast. Exit 0 iff everything passed.
  * `VERIFY_SHOTS=<dir>` saves the open menu, the agent's chat and the final pane.
@@ -43,6 +40,8 @@ const PROJ = join(SCRATCH, 'proj');
 const ECHO = '<<<DC-SPAWN-ECHO>>>';
 const AGENT = 'funnel-watch';
 const DRAFT = 'draft-agent';
+const LEGACY_AGENT_SID = '3f0c9a52-7a1e-4c8e-9a43-1f5d2b7e6a01';
+const LEGACY_PLAIN_SID = '7b2d4e18-5c3a-4f6b-8d91-0a6e3c4f2b77';
 
 const STANDIN = `#!${process.execPath}
 import { readFileSync } from 'node:fs';
@@ -110,12 +109,28 @@ function setupScratch() {
   const promptFile = join(SCRATCH, 'prompt.md');
   writeFileSync(promptFile, 'Watch the signup funnel and flag any step that drops.');
   for (const [slug, title] of [[AGENT, 'Funnel watch'], [DRAFT, 'Draft agent'], ['weekly-brief', 'Weekly brief']]) {
-    const r = cli(['automations', 'create', slug, '--title', title, '--mode', 'call', '--prompt-file', promptFile]);
+    const r = cli(['automations', 'create', slug, '--new-member', '--title', title, '--mode', 'call', '--prompt-file', promptFile]);
     if (r.status !== 0) throw new Error(`automations create ${slug} failed: ${r.stderr || r.stdout}`);
   }
-  // An edit after approval: the draft agent is no longer approved on this machine.
-  const manifest = join(PROJ, '_dream_context', 'automations', `${DRAFT}.md`);
-  writeFileSync(manifest, readFileSync(manifest, 'utf-8').replace('flag any step that drops.', 'flag any step that drops, then email it.'));
+  // The draft agent was never approved on this machine: `create` stamps a member made here, so
+  // its grant is taken back out of the machine registry. (An edit after approval no longer
+  // refuses: the member talks on its last approved text, `approvedTarget`.)
+  const regPath = join(HOME, '.dreamcontext', 'automations.json');
+  const reg = JSON.parse(readFileSync(regPath, 'utf-8'));
+  for (const entry of Object.values(reg.projects ?? {})) {
+    if (entry?.agentApprovals) delete entry.agentApprovals[DRAFT];
+    if (entry?.approvals) delete entry.approvals[DRAFT];
+  }
+  writeFileSync(regPath, `${JSON.stringify(reg, null, 2)}\n`);
+  // A pre-change install's roster: one chat bound to an agent (made with the old mode-menu
+  // pick, which no longer exists) and one plain chat, both with a conversation to resume.
+  writeFileSync(join(PROJ, '_dream_context', 'state', '.agent-sessions.json'), JSON.stringify({
+    sessions: [
+      { title: 'Funnel watch', bypass: false, minimized: false, size: 1, kind: 'chat', sessionId: LEGACY_AGENT_SID, agent: AGENT },
+      { title: 'Plain chat', bypass: false, minimized: false, size: 1, kind: 'chat', sessionId: LEGACY_PLAIN_SID },
+    ],
+    chatPermissionMode: 'auto',
+  }, null, 2));
 }
 
 async function startServer(port) {
@@ -214,7 +229,6 @@ async function browserLeg(chromium, base) {
     return false;
   };
   const sockets = () => page.evaluate(() => window.__dcChatSockets ?? []);
-  const lastSocket = async () => (await sockets()).at(-1) ?? '';
   const tabCount = () => page.locator('.agent-tab').count();
   const openSurface = async () => {
     for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(200); }
@@ -232,114 +246,111 @@ async function browserLeg(chromium, base) {
     await page.keyboard.press('Enter');
   };
   const paneText = async () => (await vis('.chat-pane').first().innerText()).replace(/\s+/g, ' ');
-  const modeTrigger = () => vis('.chat-cmp-perm-wrap .chat-cmp-modeltrigger').first();
+  const modeTrigger = () => vis('.chat-cmp-perm-wrap .chat-cmp-modetrigger').first();
   const shots = process.env.VERIFY_SHOTS;
+  const sessionList = async () => {
+    const r = await page.evaluate(async () => (await fetch('/api/agent/sessions?vault=proj')).json()).catch(() => null);
+    return (r?.sessions ?? []).filter((s) => s.kind === 'chat' && !s.agent).map((s) => s.sessionId ?? s.title).sort().join('|');
+  };
 
   await page.goto(`${base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(3500);
+  await page.waitForTimeout(4000);
   await openSurface();
-  if (!(await vis('.chat-cmp-input').count())) await page.getByRole('button', { name: /Start chat/ }).click().catch(() => {});
-  ok('a chat opens', await until(async () => (await vis('.chat-cmp-input').count()) > 0));
-  await page.waitForTimeout(600);
 
-  console.log('\n── §2 the menu, and an agent picked in an empty chat');
+  // ── §4 a chat saved while bound to an agent (before agents left the mode menu) ──────
+  console.log('\n── §4 a legacy agent-bound chat restores and answers as its agent');
+  const restored = await sockets();
+  ok('the legacy agent tab resumes as the agent (chatAgent + resume)',
+    await until(async () => (await sockets()).some((u) => u.includes(`chatAgent=${AGENT}`) && u.includes(`resume=${LEGACY_AGENT_SID}`)), 20000),
+    (await sockets()).join('\n      ') || restored.join('\n      '));
+  // Bring the agent's tab forward and talk to it.
+  const agentTab = page.locator('.agent-tab').filter({ hasText: 'Funnel watch' }).first();
+  if (await agentTab.count()) await agentTab.click().catch(() => {});
+  await page.waitForTimeout(800);
+  ok('…its chip shows the agent\'s face and name, no bolt',
+    await until(async () => (await modeTrigger().innerText()).includes('Funnel watch')
+      && (await modeTrigger().locator('.agent-av, img, [class*="avatar"]').count()) > 0
+      && (await modeTrigger().locator('.chat-cmp-modetrigger-bypass').count()) === 0),
+    await modeTrigger().innerText().catch(() => '<none>'));
+  await say('Who are you?');
+  ok('…and the agent answers as itself', await until(async () => (await paneText()).includes('I am Funnel watch'), 25000), (await paneText()).slice(-200));
   await modeTrigger().click();
   await page.waitForTimeout(400);
-  const rows = vis('.chat-cmp-modemenu .chat-cmp-picklist.is-agents .chat-cmp-pickrow[role="menuitemradio"]');
-  const chip = (name) => rows.filter({ hasText: name }).first();
-  const modes = await vis('.chat-cmp-modemenu .chat-cmp-picklist:not(.is-agents)').first().boundingBox();
-  const agentsBox = await vis('.chat-cmp-modemenu .chat-cmp-picklist.is-agents').first().boundingBox();
-  ok('the agents are listed under the modes', !!modes && !!agentsBox && agentsBox.y > modes.y + modes.height,
-    `modes=${JSON.stringify(modes)} agents=${JSON.stringify(agentsBox)}`);
-  const names = (await rows.locator('.chat-cmp-pickrow-name').allInnerTexts()).map((t) => t.trim());
-  ok('…every agent by name, and no Claude row while Claude holds the chat',
-    !names.includes('Claude') && [...names].sort().join('|') === 'Draft agent|Funnel watch|Weekly brief', names.join('|'));
-  // No photo was uploaded, so the face is initials; any <img> there must read the AGENTS route.
-  const faceSrcs = await rows.locator('.chat-cmp-agentface img').evaluateAll((els) => els.map((e) => e.getAttribute('src') ?? ''));
-  ok('…each agent shows its face, read from the agents route',
-    (await rows.locator('.chat-cmp-agentface').count()) === 3 && faceSrcs.every((src) => src.includes('/api/agents/')), faceSrcs.join(' '));
-  ok('…the unapproved agent says so and offers its Agents page, never an approve command',
-    !(await chip('Draft agent').isDisabled())
-    && (await chip('Draft agent').innerText()).includes('Not approved for chat on this Mac')
-    && ((await chip('Draft agent').getAttribute('title')) ?? '').includes('Open Draft agent')
-    && !/approve/i.test((await chip('Draft agent').getAttribute('title')) ?? ''));
-  ok('…and the list ends with Manage agents',
-    (await vis('.chat-cmp-modemenu .chat-cmp-picklist.is-agents .chat-cmp-pickrow[role="menuitem"]').filter({ hasText: 'Manage agents' }).count()) === 1);
+  ok('…its menu shows the modes only: no agents, no permission switch',
+    (await vis('.chat-cmp-modemenu .chat-cmp-pickrow.is-mode').count()) === 4
+    && (await vis('.chat-cmp-modemenu [role="menuitemcheckbox"]').count()) === 0
+    && (await vis('.chat-cmp-modemenu [data-agent]').count()) === 0);
+  if (shots) await page.screenshot({ path: `${shots}/chat-agent-picker-legacy.png` });
+  await page.keyboard.press('Escape');
+
+  // ── §2 a plain chat's mode menu lists no agents (plan criterion 1) ─────────────────
+  console.log('\n── §2 the mode menu of a plain chat lists no agents');
+  const plainTab = page.locator('.agent-tab').filter({ hasText: 'Plain chat' }).first();
+  if (await plainTab.count()) await plainTab.click().catch(() => {});
+  await page.waitForTimeout(800);
+  await modeTrigger().click();
+  await page.waitForTimeout(400);
+  const menuText = await vis('.chat-cmp-modemenu').first().innerText().catch(() => '');
+  ok('four modes and one Bypass permissions switch',
+    (await vis('.chat-cmp-modemenu .chat-cmp-pickrow.is-mode').count()) === 4
+    && (await vis('.chat-cmp-modemenu [role="menuitemcheckbox"]').count()) === 1, menuText.replace(/\s+/g, ' '));
+  ok('…no Agents section, no agent by name, no Claude row, no Manage agents',
+    !/\bAgents\b|Funnel watch|Draft agent|Weekly brief|Manage agents|\bClaude\b/.test(menuText)
+    && (await page.locator('.chat-cmp-modemenu [data-agent]').count()) === 0, menuText.replace(/\s+/g, ' '));
   if (shots) await page.screenshot({ path: `${shots}/chat-agent-picker-menu.png` });
-  const tabsBefore = await tabCount();
-  const socketsBefore = (await sockets()).length;
-  await chip('Funnel watch').click();
-  ok('picking the agent opens a socket with chatAgent', await until(async () => (await sockets()).length > socketsBefore
-    && (await lastSocket()).includes(`chatAgent=${AGENT}`)), await lastSocket());
-  ok('…as a NEW conversation (sessionId, not resume)', /[?&]sessionId=/.test(await lastSocket()) && !/[?&]resume=/.test(await lastSocket()));
-  ok('…in the same tab, since nothing had been said in it', (await tabCount()) === tabsBefore, `${tabsBefore} → ${await tabCount()}`);
-  ok('…and the trigger names the agent', await until(async () => (await modeTrigger().innerText()).includes('Funnel watch')), await modeTrigger().innerText());
-  await say('Who are you?');
-  ok('the agent answers as itself', await until(async () => (await paneText()).includes('I am Funnel watch'), 25000), (await paneText()).slice(-200));
-  if (shots) await page.screenshot({ path: `${shots}/chat-agent-picker-agent.png` });
+  await page.keyboard.press('Escape');
 
-  console.log('\n── §3 back to Claude from a chat with history');
-  const tabsMid = await tabCount();
-  await modeTrigger().click();
-  await page.waitForTimeout(300);
-  ok('…the agent is the checked one in the list', (await chip('Funnel watch').getAttribute('aria-checked')) === 'true');
-  ok('…and Claude is listed first, as the way back', (await rows.first().innerText()).includes('Claude'));
-  await chip('Claude').click();
-  ok('picking Claude opens a new tab beside it', await until(async () => (await tabCount()) === tabsMid + 1), `${tabsMid} → ${await tabCount()}`);
-  ok('…on a socket without chatAgent', !(await lastSocket()).includes('chatAgent='), await lastSocket());
-  await say('And you?');
-  ok('…where plain Claude answers', await until(async () => (await paneText()).includes('I am Claude'), 25000));
-
-  console.log('\n── §4 a relaunch restores the agent tab');
-  await page.waitForTimeout(1500); // the roster PUT is debounced
-  await page.evaluate(() => { window.__dcChatSockets = []; });
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(4000);
-  const restored = await sockets();
-  ok('the agent tab resumes as the agent (chatAgent + resume)',
-    restored.some((u) => u.includes(`chatAgent=${AGENT}`) && /[?&]resume=/.test(u)), restored.join('\n      '));
-  ok('…and the plain tab resumes without it', restored.some((u) => !u.includes('chatAgent=') && /[?&]resume=/.test(u)));
-  if (shots) { await openSurface(); await page.waitForTimeout(800); await page.screenshot({ path: `${shots}/chat-agent-picker-final.png` }); }
-
-  console.log('\n── §5 Talk to it opens a new chat as the agent');
-  await openSurface();
-  await page.waitForTimeout(600);
-  const tabsTalk = await tabCount();
-  await page.evaluate(() => { window.__dcChatSockets = []; });
-  // The same window request `requestTalkToAgent` rings; the visible project forwards it to its bus.
-  const accepted = await page.evaluate((slug) => {
-    const detail = { slug, accepted: false };
-    window.dispatchEvent(new CustomEvent('dreamcontext-talk-to-agent-request', { detail }));
-    return detail.accepted;
-  }, AGENT);
-  ok('the request is ACKed at once', accepted === true);
-  ok('…a NEW conversation opens as the agent (chatAgent, sessionId, no resume)',
-    await until(async () => (await sockets()).some((u) => u.includes(`chatAgent=${AGENT}`) && /[?&]sessionId=/.test(u) && !/[?&]resume=/.test(u))),
-    (await sockets()).join('\n      '));
-  ok('…in a tab of its own, beside the others', await until(async () => (await tabCount()) === tabsTalk + 1), `${tabsTalk} → ${await tabCount()}`);
-  ok('…shown, with the trigger naming the agent', await until(async () => (await page.locator('.agent-surface.expanded').count()) > 0
-    && (await modeTrigger().innerText()).includes('Funnel watch')));
-  ok('…and no chat-mode URL carries an agent mode', !(await sockets()).some((u) => /[?&]mode=agent\b/.test(u)));
-  const badTalk = await page.evaluate(() => {
-    const detail = { slug: '../etc', accepted: false };
-    window.dispatchEvent(new CustomEvent('dreamcontext-talk-to-agent-request', { detail }));
-    return detail.accepted;
-  });
-  ok('a malformed slug is never accepted', badTalk === false);
+  // ── §5 Talk on a member's profile opens its own stage, never a chat tab (plan D2) ──
+  console.log('\n── §5 Talk opens the member\'s stage, never a normal chat tab');
+  const talkFrom = async (slug) => {
+    await page.evaluate((s) => window.dispatchEvent(new CustomEvent('dreamcontext-manage-members', { detail: { slug: s } })), slug);
+    const modal = page.locator('[data-testid="manage-members-modal"]');
+    if (!(await until(async () => (await modal.count()) > 0, 10000))) return 'no-modal';
+    const member = modal.locator(`[data-testid="manage-members-member"][data-slug="${slug}"]`).first();
+    if (await member.count()) await member.click().catch(() => {});
+    await page.waitForTimeout(400);
+    const profileTab = modal.locator('[data-panel-tab="profile"]').first();
+    if (await profileTab.count()) await profileTab.click().catch(() => {});
+    await page.waitForTimeout(400);
+    const talk = modal.locator('.agp-actions .agp-btn--primary').first();
+    if (!(await talk.count())) return 'no-talk';
+    if (await talk.isDisabled()) return 'disabled';
+    await talk.click();
+    return 'clicked';
+  };
+  const runTalk = async (slug, expectStage) => {
+    const tabsBefore = await tabCount();
+    const listBefore = await sessionList();
+    const before = (await sockets()).length;
+    const how = await talkFrom(slug);
+    ok(`${slug}: Talk is offered and clickable (ungated)`, how === 'clicked', how);
+    ok(`${slug}: …the modal closes`, await until(async () => (await page.locator('[data-testid="manage-members-modal"]').count()) === 0, 10000));
+    if (expectStage) {
+      ok(`${slug}: …its own Super conversation opens (chatAgent + mode=super)`,
+        await until(async () => (await sockets()).slice(before).some((u) => u.includes(`chatAgent=${slug}`) && /[?&]mode=super\b/.test(u)), 25000),
+        (await sockets()).slice(before).join('\n      '));
+      ok(`${slug}: …exactly one new socket carries the member`,
+        (await sockets()).slice(before).filter((u) => u.includes(`chatAgent=${slug}`)).length === 1,
+        (await sockets()).slice(before).join('\n      '));
+    } else {
+      await page.waitForTimeout(4000);
+      ok(`${slug}: …no socket carries the member (the stage refuses on its own rules)`,
+        !(await sockets()).slice(before).some((u) => u.includes(`chatAgent=${slug}`)), (await sockets()).slice(before).join('\n      '));
+    }
+    ok(`${slug}: …no new socket anywhere carries chatAgent without mode=super`,
+      !(await sockets()).slice(before).some((u) => u.includes('chatAgent=') && !/[?&]mode=super\b/.test(u)),
+      (await sockets()).slice(before).join('\n      '));
+    await page.waitForTimeout(1500); // the roster PUT is debounced
+    // Talk navigates to the member's own stage, where the Chat tab strip is not drawn, so the
+    // tab count is not a measure here; the saved plain session list is.
+    ok(`${slug}: …the plain session list does not change`,
+      (await sessionList()) === listBefore,
+      `list ${listBefore} → ${await sessionList()} (tabs ${tabsBefore} → ${await tabCount()})`);
+  };
+  await runTalk(AGENT, true);
   if (shots) await page.screenshot({ path: `${shots}/chat-agent-picker-talk.png` });
-
-  console.log('\n── §6 the unapproved agent opens its Agents page');
-  const socketsUnapproved = (await sockets()).length;
-  await modeTrigger().click();
-  await page.waitForTimeout(300);
-  await chip('Draft agent').click();
-  // The Agents page became the AI Team (its rail item is named so).
-  ok('picking it lands on the AI Team page', await until(async () => {
-    const current = page.locator('.sidebar-item[aria-current="page"]');
-    return (await current.count()) > 0 && /^(AI Team|Agents)/.test((await current.first().innerText()).trim());
-  }), await page.locator('.sidebar-item[aria-current="page"]').first().innerText().catch(() => '(none)'));
-  ok('…and no chat starts for it', !(await sockets()).slice(socketsUnapproved).some((u) => u.includes(`chatAgent=${DRAFT}`)));
-  if (shots) await page.screenshot({ path: `${shots}/chat-agent-picker-agents-page.png` });
+  await runTalk(DRAFT, false);
+  ok('no chat-mode URL carries an agent mode', !(await sockets()).some((u) => /[?&]mode=agent\b/.test(u)));
   await browser.close();
 }
 

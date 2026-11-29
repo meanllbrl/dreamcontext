@@ -41,7 +41,7 @@ import {
 } from '../../../lib/agentComposer';
 import { agentFileUrl, peerLogoUrl } from '../../../api/client';
 import { usePeerMentions } from '../../../hooks/usePeerMentions';
-import { chatModeRow, DEFAULT_CHAT_MODE, type ChatMode } from '../../../lib/chatModes';
+import { DEFAULT_CHAT_MODE, type ChatMode } from '../../../lib/chatModes';
 import { onAgentSettings, patchAgentSettings, readAgentSettings } from '../../../lib/agentSettings';
 import { useIsNewShell } from '../../../lib/uxMode';
 import { savedDefaultReceipt } from './defaultReceipt';
@@ -69,7 +69,7 @@ import { usePicturePeek } from './PicturePeek';
 import { persistDraft, readDraft, restoreDraftBody, subscribeDraft, type SavedDraft } from './composerDrafts';
 import { Popover } from '../SkillPickerPopover';
 import { ComposerModelPicker } from './model-picker/ComposerModelPicker';
-import { AgentTriggerName, ModeMenu, ModelMenu, UsageMenu, type AccountOption, type ChatAgentPick, type ToolPick } from './ComposerMenus';
+import { Chevron, ModeMenu, ModeTrigger, ModelMenu, UsageMenu, type AccountOption, type ToolPick } from './ComposerMenus';
 import { useAnchoredMenu, MENU_TRIGGER_ATTR } from './useAnchoredMenu';
 import { ConcentricRings } from './UsageRings';
 import type { ComposerHost } from './composerHost';
@@ -168,15 +168,6 @@ function PlusIcon() {
 
 // The voice line icons (mic, speaker, hush) live in `voiceIcons.tsx`, shared with the mic split.
 
-/** A trigger's small chevron: "tap to change it", quieter than the words beside it. */
-function Chevron() {
-  return (
-    <svg className="chat-cmp-ic chat-cmp-caret" viewBox="0 0 24 24" aria-hidden>
-      <path d="M6 9l6 6 6-6" />
-    </svg>
-  );
-}
-
 // ── Memoized pieces: a keystroke re-renders the field row, not the whole card ─────────
 //
 // Every key is a `setDraft`, and the composer is ~2k lines of render: the toolbar, the
@@ -225,52 +216,6 @@ function PageChipName({ name }: { name: string }) {
     </span>
   );
 }
-
-/** The leading mode + permission trigger (the mascot is the costly part of it). */
-const ModeTrigger = memo(function ModeTrigger({ mode, agent, agentName, hasPhoto, permissionMode, memberLabel, open, onToggle }: {
-  mode: ChatMode;
-  agent: string;
-  agentName: string;
-  hasPhoto: boolean;
-  permissionMode: 'auto' | 'bypass';
-  /** A member's chat: its autonomy label (MemberAutonomy) stands where the permission word was,
-   *  because this session's permission is not what the member runs under. */
-  memberLabel?: ReactNode;
-  open: boolean;
-  onToggle: () => void;
-}) {
-  const modeRow = chatModeRow(mode);
-  return (
-    <div className="chat-cmp-perm-wrap">
-      <button
-        type="button"
-        {...{ [MENU_TRIGGER_ATTR]: '' }}
-        className="chat-cmp-modeltrigger chat-cmp-modetrigger"
-        onClick={onToggle}
-        title={`${agent ? `Agent: ${agentName} · ` : ''}Mode: ${modeRow.name} ${modeRow.version}${memberLabel ? '' : ` · Permission: ${permissionMode}`}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        {/* Who you are talking to comes first when the chat is bound to an agent: its face
-            and name. Otherwise the mode's name leads, as plain text (owner 2026-10-30: no
-            glyph on a calm text button). The mode and the version of its brief follow, the
-            way a model picker names a model; for an agent only when the mode is not the
-            default. */}
-        {agent && <AgentTriggerName slug={agent} title={agentName} hasPhoto={hasPhoto} />}
-        {(!agent || mode !== DEFAULT_CHAT_MODE) && (
-          <>
-            <span className="chat-cmp-modeltrigger-model">{agent ? `· ${modeRow.name}` : modeRow.name}</span>
-            <span className="chat-cmp-modetrigger-version">{modeRow.version}</span>
-          </>
-        )}
-        {/* THIS SESSION's permission, handed down already resolved — see the prop's doc. */}
-        {!memberLabel && <span className="chat-cmp-modeltrigger-effort">{permissionMode}</span>}
-        <Chevron />
-      </button>
-      {memberLabel}
-    </div>
-  );
-});
 
 /** The Attach `+` and its menu: files and folders, on the app's frosted glass. */
 const AttachButton = memo(function AttachButton({ onPick }: {
@@ -442,7 +387,7 @@ export function Composer({
   session, model, effort, modelConfig, onModelChange, onEffortChange, busy, connected,
   quote, onClearQuote, permissionMode = 'auto', projectPermissionMode,
   onPermissionModeChange, onSignIn, mcpPicker, onPeerMessage,
-  mode = DEFAULT_CHAT_MODE, onModeChange, agent = '', onAgentPick, toolPick, onSetModelDefault, shelved = false, checkoutChip,
+  mode = DEFAULT_CHAT_MODE, onModeChange, agent = '', hidePermission = false, idle = false, toolPick, onSetModelDefault, shelved = false, checkoutChip,
   mentions, renderMentionFace, mentionsLabel = 'Connected projects',
   idlePlaceholder, unavailable, sendVia,
   showModel = true,
@@ -540,8 +485,12 @@ export function Composer({
   onModeChange?: (mode: ChatMode) => void;
   /** The agent this chat speaks as (`''` = Claude), shown on the trigger. */
   agent?: string;
-  /** The mode menu's Agent section. Absent = no section (see ModeMenu). */
-  onAgentPick?: (agent: ChatAgentPick | null) => void;
+  /** No permission switch in the mode menu: a surface whose permission handler does nothing
+   *  (the peer session card). Agent and member chats hide it on their own. */
+  hidePermission?: boolean;
+  /** Nothing runs yet (the landing, a parked tab): a permission change waits for the start,
+   *  so the switch's note never says it reloads a chat. */
+  idle?: boolean;
   /** Claude / Codex in the model menu (Track T W1). Absent = no tool choice on this composer. */
   toolPick?: ToolPick;
   /**
@@ -2324,7 +2273,6 @@ export function Composer({
   const toggleUsage = useStableHandler(() => menu.toggle('usage'));
   const stableModeChange = useStableHandler((m: ChatMode) => onModeChange?.(m));
   const stablePermissionChange = useStableHandler((m: 'auto' | 'bypass') => onPermissionModeChange?.(m));
-  const stableAgentPick = useStableHandler((a: ChatAgentPick | null) => onAgentPick?.(a));
   const stableModelChange = useStableHandler((id: string) => { onModelChange(id); setSavedDefault(false); });
   const stableEffortChange = useStableHandler((lvl: string) => { onEffortChange(lvl); setSavedDefault(false); });
   const stableSaveDefault = useStableHandler(() => saveModelDefault());
@@ -2428,12 +2376,11 @@ export function Composer({
           <MemoModeMenu
             mode={mode}
             onModeChange={stableModeChange}
-            agent={agent}
-            onAgentPick={onAgentPick ? stableAgentPick : undefined}
             permission={permissionMode}
             projectPermission={projectPermissionMode}
             onPermissionChange={stablePermissionChange}
-            hidePermission={!!memberLabel}
+            bypassReloads={!session.tool && !idle}
+            hidePermission={hidePermission || !!agent}
             close={menu.close}
           />
         </div>
