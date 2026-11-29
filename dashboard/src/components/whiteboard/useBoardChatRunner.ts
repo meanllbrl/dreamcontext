@@ -19,7 +19,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { msgRef } from '../../lib/superTypes';
-import { openSuperFromPage, sendFromPage, startTrack, useSuperPresence, workGoing, type SuperPageRefusal, type WorkTrack } from '../../lib/superPageBridge';
+import { openSuperFromPage, sendFromPageAwait, startTrack, useSuperPresence, workGoing, type SuperPageRefusal, type WorkTrack } from '../../lib/superPageBridge';
 import { useQuickEdit } from '../../hooks/useQuickEdit';
 import { composeFieldMessage, selectionSendable, settleSave, type SaveKind } from './superFieldLogic';
 import { QUICK_SCOPE_MAX, addedIds, areaOf, quickEditScope, startRefusalKey, undoRefusalKey, type QuickJobView, type QuickModel, type Region, type ScopeElement } from './quickEditLogic';
@@ -190,7 +190,7 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     // The selection read at Enter rides as its structured tail (every id and its box).
     const text = composeFieldMessage(h.text, board, h.sel, h.area);
     if (!text) return false;
-    const res = sendFromPage(bus, text);
+    const res = await sendFromPageAwait(bus, text);
     if (!res.accepted) { setNote({ text: refusal(res.reason), bad: true }); restore(h); return false; }
     if (saved === 'unsaved') setNote({ text: t('whiteboard.field.unsaved'), bad: false });
     // Accepted: the Super's own window opens on the right and shows the answer (criterion 7).

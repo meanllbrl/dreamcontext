@@ -15,6 +15,10 @@
 .present-window-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr; gap: var(--space-4); padding: var(--space-4); }
 .present-window-body[data-pair='true'] { grid-template-columns: 1fr 1fr; }
 .present-window-slide { min-width: 0; min-height: 0; overflow: auto; border-radius: var(--radius-md); background: var(--color-bg-secondary); }
+/* A whiteboard fills the window, edge to edge, as on the Whiteboard page. */
+.present-window-body[data-board='true'] { padding: 0; gap: 1px; background: var(--color-border); }
+.present-window-slide--board { overflow: hidden; border-radius: 0; background: var(--color-bg); display: flex; flex-direction: column; }
+.present-window-slide--board > .wbp-editor { flex: 1 1 auto; }
 .present-window-strip { flex: 0 0 auto; display: flex; gap: var(--space-2); justify-content: center; padding: var(--space-3); border-top: 1px solid var(--color-border); overflow-x: auto; }
 .present-window-strip button {
   border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); color: var(--color-text-secondary);
