@@ -12,23 +12,36 @@
  * clean up after a crash (an orphaned cloudflared, sleep still disabled, LPM still forced).
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   HEAT_HOT, MAC_BATTERY_FLOOR_PERCENT, MAC_BATTERY_POLL_MS, MAC_LOGIN_TOKEN_PARAM, MAC_PROBE_HEADER,
-  type MacBattery, type MacDevice, type MacErrorCode, type MacPhase, type MacPhonePayload, type MacStatus, type MacThermal, type MacThermalState,
+  type MacAddressInfo, type MacAddressReason, type MacBattery, type MacDevice, type MacErrorCode, type MacOpenedBy, type MacPhase, type MacPhonePayload,
+  type MacStatus, type MacThermal, type MacThermalState, type MacTunnelMode,
 } from './contract.js';
+import { chooseAddress, reasonOfEdgeCode, type FallbackReason } from './address.js';
+import { EdgeClient, EdgeError, type WakeKeyPublic } from './edge-client.js';
+import { deleteEdgeRecord, deleteIdentity, EDGE_FILE, ensureIdentity, IDENTITY_FILE, readEdgeRecord, readIdentity, removeStoreFile, writeEdgeRecord } from './identity.js';
+import { acquireLease, dropLease, readLeaseRecord, removeLeaseFiles, type LeaseTunnel } from './lease.js';
 import * as power from './power.js';
 import { readMacPrefs, writeMacPrefs } from './prefs.js';
+import { StandbySocket, type StandbyOptions } from './standby.js';
 import * as thermal from './thermal.js';
 import * as tunnel from './tunnel.js';
+import { checkWake, WAKE_NONCES_FILE } from './wake.js';
 import type { HandsfreeChannel, HandsfreeEvent, StartedVia } from '../../telegram/contract.js';
 
 export class MacModeError extends Error {
-  constructor(readonly code: MacErrorCode, message: string) { super(message); this.name = 'MacModeError'; }
+  /** `detail`: the edge's own code on a register/release refusal (never shown raw). */
+  constructor(readonly code: MacErrorCode, message: string, readonly detail?: string) { super(message); this.name = 'MacModeError'; }
 }
+
+/** The lease tunnel must reach the phone listener within this (D9 `lease_unreachable`). */
+export const LEASE_PROBE_BUDGET_MS = 30_000;
+/** How often a `pairing` run whose Mac-message fire is held looks at its QR token (C7). */
+export const PAIRING_HOLD_POLL_MS = 2_000;
 
 export interface MacState {
   on: boolean;
@@ -39,9 +52,15 @@ export interface MacState {
   priorLpm: power.LpmBySource | null;
   sleepDisabledByUs: boolean;
   url: string | null;
-  mode: 'quick' | 'fixed';
-  /** The chosen projects, for REPORTING (`status`) and for boot recovery to land their phone
-   *  tabs on the desktop. Never re-exposed: a crash ends Mac mode. */
+  mode: MacTunnelMode;
+  /** Who opened the run (G12); absent = `mac` (a state written before this field). */
+  openedBy?: MacOpenedBy;
+  /** A phone-opened run: the device that woke it. */
+  wokenBy?: { deviceLabel: string };
+  /** The dreamcontext.app path failed in this start and it runs on quick (D9). */
+  addressReason?: FallbackReason;
+  /** The exposed projects (every registered one at start, D18), for REPORTING (`status`) and for
+   *  boot recovery to land their phone tabs on the desktop. Never re-exposed: a crash ends it. */
   exposedVaults?: string[];
   /** The thermal governor's ledger: a crash leaves it here and boot recovery releases it. */
   clamped?: thermal.LedgerEntry[];
@@ -65,19 +84,39 @@ export const MAC_SHUTDOWN_RELEASE_DEADLINE_MS = 800;
 export interface MacAuthLike {
   store: {
     passphraseVerifier: unknown;
-    setPassphrase(v: never): { generation: number };
-    revokeAllLocal(): number;
-    listDevices(): Array<{ id: string; label: string; createdAt: number }>;
+    /** The passphrase was minted by the owner's tap (C4): a device it pairs is kept. */
+    passphraseOwnerMinted: boolean;
+    setPassphrase(v: never, o?: { ownerMinted?: boolean }): { generation: number };
+    /** Every device (release, registration, "Hepsini çıkar", a passphrase change). */
+    revokeAll(): number;
+    /** Session devices only (every Return, boot recovery): kept devices stay paired (C4). */
+    revokeSessionDevices(): number;
+    revokeDeviceByListId(listId: string): number;
+    listDevices(): Array<{ id: string; label: string; createdAt: number; lastSeen: number; kept: boolean; pairedVia: 'qr' | 'passphrase'; wake: boolean }>;
     deviceCount(): number;
+    wakeKeys(): WakeKeyPublic[];
+    wakeKeyByKid(kid: string): { jwk: WakeKeyPublic['jwk']; label: string } | null;
   };
-  issueLoginToken(): string;
+  issueLoginToken(o?: { ownerMinted?: boolean }): string;
+  /** A QR token is outstanding (unspent, unexpired): a `pairing` run holds its auto-close. */
+  hasLiveLoginToken(): boolean;
   clearLoginToken(): void;
 }
+
+/** The standby socket as the session drives it (standby.ts). */
+export type StandbyLike = Pick<StandbySocket, 'start' | 'stop' | 'running'>;
 
 export interface MacSessionDeps {
   home?: string;
   serverPid?: number;
   auth: () => MacAuthLike;
+  /** Every registered project whose folder exists, read at start (D18). */
+  listProjects?: () => string[];
+  /** The edge client (edge-client.ts); the verify seam points it at a local fake edge. */
+  edgeClient?: () => EdgeClient;
+  makeStandby?: (o: StandbyOptions) => StandbyLike;
+  /** The phone listener's host mode (the login page's branch, C5): null while off. */
+  setHostMode?: (mode: MacTunnelMode | null) => void;
   hashPassphrase: (p: string) => Promise<unknown>;
   generatePassphrase: () => string;
   startListener: () => Promise<{ port: number }>;
@@ -109,7 +148,7 @@ export interface MacSessionDeps {
   ensureBinary?: () => Promise<string>;
   setupFixedTunnel?: typeof tunnel.setupFixedTunnel;
   makeSupervisor?: (o: ConstructorParameters<typeof tunnel.TunnelSupervisor>[0], e: tunnel.SupervisorEvents) => Pick<tunnel.TunnelSupervisor, 'start' | 'stop' | 'pid' | 'url'>;
-  probe?: (url: string, nonce: string) => Promise<boolean>;
+  probe?: (url: string, nonce: string, o?: { mode: MacTunnelMode }) => Promise<boolean>;
   installSudoers?: (user: string) => Promise<'ok' | 'cancelled' | 'failed'>;
   removeSudoers?: () => Promise<'ok' | 'cancelled' | 'failed'>;
   sudoersInstalled?: () => boolean;
@@ -206,12 +245,12 @@ function writePowerPending(home: string, priorLpm: power.LpmBySource | null): vo
 }
 
 /** What an end did: a step that failed is said, never claimed. */
-export interface MacEnd { revoked: boolean; powerRestored: boolean }
+export interface MacEnd { revoked: boolean; powerRestored: boolean; /** Kept devices stay paired (C4). */ keptStay?: boolean }
 
 export function endedBody(lead: string, end: MacEnd): string {
   const done = ['the tunnel is closed'];
   const failed: string[] = [];
-  if (end.revoked) done.push('every phone is signed out');
+  if (end.revoked) done.push(end.keptStay ? 'phones paired for this session only are signed out (the installed app stays paired)' : 'every phone is signed out');
   else failed.push('the phones could not be signed out: open Hands-free on this Mac and press Revoke all');
   if (end.powerRestored) done.push('sleep is allowed again');
   else failed.push('sleep could not be allowed again yet: dreamcontext retries the next time it starts');
@@ -251,9 +290,28 @@ export class MacSession {
   private heldEvents: HandsfreeEvent[] = [];
   /** Why the next stop happens, and whether it carried the owner key (set by the caller). */
   private stopWhy: { reason: string; keyed: boolean } | null = null;
+  /** Who is opening the run being started (G12), before its state exists. */
+  private openingBy: MacOpenedBy | null = null;
+  /** A power-only run is being upgraded in place to a phone-opened one (C7). */
+  private upgrading: Promise<string> | null = null;
+  /** The `startedVia` a running upgrade replaced (auto dropped): restored if it fails, and
+   *  what a give-up of the upgraded run falls back to (a power-only run again). */
+  private upgradedFrom: StartedVia | null = null;
+  /** An `onOwnerAtMac` fire held while the run was starting, upgrading or pairing (C7). */
+  private heldFire = false;
+  private pairingPoll: NodeJS.Timeout | null = null;
+  private standby: StandbyLike | null = null;
+  private edge: EdgeClient | null = null;
+  /** The phone listener's port (the lease re-lease writes its config for it). */
+  private phonePort: number | null = null;
 
   constructor(private readonly d: MacSessionDeps) {
     this.home = d.home ?? homedir();
+  }
+
+  private client(): EdgeClient {
+    if (!this.edge) this.edge = this.d.edgeClient ? this.d.edgeClient() : new EdgeClient({});
+    return this.edge;
   }
 
   get macDir(): string { return macDirOf(this.home); }
@@ -298,12 +356,19 @@ export class MacSession {
 
   status(): MacStatus {
     const fixed = tunnel.readFixedRecord(this.macDir);
+    const edge = readEdgeRecord(this.home);
     const b = this.battery?.last ?? { percent: null, charging: true };
+    const store = this.d.auth().store;
+    const on = this.phase !== 'off' && this.state;
     return {
       supported: this.supported,
       phase: this.phase,
-      setup: { sudoers: this.sudoersInstalled(), passphrase: !!this.d.auth().store.passphraseVerifier },
-      mode: this.state?.mode ?? (fixed ? 'fixed' : 'quick'),
+      setup: { sudoers: this.sudoersInstalled(), passphrase: !!store.passphraseVerifier, passphraseKept: !!store.passphraseVerifier && store.passphraseOwnerMinted === true },
+      mode: this.state?.mode ?? (fixed ? 'fixed' : edge ? 'lease' : 'quick'),
+      openedBy: on ? this.state!.openedBy ?? 'mac' : this.phase === 'starting' ? this.openingBy : null,
+      ...(on && this.state!.wokenBy ? { wokenBy: { ...this.state!.wokenBy } } : {}),
+      address: edge ? { slug: edge.slug, hostname: edge.hostname } : null,
+      addressReason: on ? (this.state!.addressReason ?? null) as MacAddressReason | null : null,
       fixedHostname: fixed?.hostname ?? null,
       url: this.state?.url ?? null,
       startedAt: this.state?.startedAt ?? null,
@@ -393,7 +458,15 @@ export class MacSession {
   }
 
   devices(): MacDevice[] {
-    return this.d.auth().store.listDevices().map((x) => ({ id: x.id, label: x.label, createdAt: new Date(x.createdAt).toISOString() }));
+    return this.d.auth().store.listDevices().map((x) => ({
+      id: x.id, label: x.label, createdAt: new Date(x.createdAt).toISOString(),
+      kept: x.kept, pairedVia: x.pairedVia, lastSeen: new Date(x.lastSeen).toISOString(), wake: x.wake,
+    }));
+  }
+
+  /** "Çıkar" on one device (by the list's short id). How many went. */
+  revokeDevice(listId: string): number {
+    return this.d.auth().store.revokeDeviceByListId(listId);
   }
 
   /**
@@ -401,7 +474,7 @@ export class MacSession {
    * exists or `newPassphrase`, a fresh passphrase. Returns the passphrase ONCE (only its scrypt
    * verifier is stored), or null when an existing one was kept.
    */
-  async setup(o: { newPassphrase?: boolean } = {}): Promise<{ passphrase: string | null }> {
+  async setup(o: { newPassphrase?: boolean; ownerMinted?: boolean } = {}): Promise<{ passphrase: string | null }> {
     this.assertMacOs();
     if (!this.sudoersInstalled()) {
       const user = userInfo().username;
@@ -410,41 +483,58 @@ export class MacSession {
       if (r !== 'ok') throw new MacModeError('mac_sudo_missing', 'Could not install the sleep permission.');
     }
     let passphrase: string | null = null;
-    if (o.newPassphrase || !this.d.auth().store.passphraseVerifier) passphrase = await this.setPassword();
+    if (o.newPassphrase || !this.d.auth().store.passphraseVerifier) passphrase = await this.setPassword({ ownerMinted: o.ownerMinted === true });
     return { passphrase };
   }
 
-  /** A new passphrase (shown once): bumps the generation and signs every Mac device out. */
-  async setPassword(): Promise<string> {
+  /** A new passphrase (shown once): bumps the generation and signs every Mac device out.
+   *  `ownerMinted` only from the owner's tap (the route's D16 gate): a device it pairs is kept. */
+  async setPassword(o: { ownerMinted?: boolean } = {}): Promise<string> {
     const p = this.d.generatePassphrase();
-    this.d.auth().store.setPassphrase(await this.d.hashPassphrase(p) as never);
+    this.d.auth().store.setPassphrase(await this.d.hashPassphrase(p) as never, { ownerMinted: o.ownerMinted === true });
     return p;
   }
 
   /** The QR's URL: the tunnel address + a fresh one-time token (older tokens die). */
-  mintQr(): string {
+  mintQr(o: { ownerMinted?: boolean } = {}): string {
     const url = this.state?.url;
     if (this.phase !== 'on' || !url) throw new MacModeError('mac_not_on', 'Mac mode is not on.');
-    return `${url}/login?${MAC_LOGIN_TOKEN_PARAM}=${this.d.auth().issueLoginToken()}`;
+    return `${url}/login?${MAC_LOGIN_TOKEN_PARAM}=${this.d.auth().issueLoginToken({ ownerMinted: o.ownerMinted === true })}`;
   }
 
   /** "Hepsini çıkar": every Mac device signed out (phone sockets 4401, phone-held turns cut). */
   revokeAll(): number {
     this.d.auth().clearLoginToken();
-    return this.d.auth().store.revokeAllLocal();
+    return this.d.auth().store.revokeAll();
   }
 
-  /** Start Mac mode for the chosen projects (`vaults`, registered names): the phone sees only
-   *  those. The route validates the names against the registry; changing the set = stop + start.
-   *  `bagMode` (omitted = the remembered choice) is remembered once the preflight passes, even
-   *  when the tunnel then fails; changing it = stop + start. */
-  async start(opts: { vaults: string[]; bagMode?: boolean; startedVia?: StartedVia }): Promise<MacStatus> {
-    if (this.phase !== 'off') throw new MacModeError('mac_already_on', 'Mac mode is already on.');
+  /** Start Mac mode. `vaults` omitted = every registered project whose folder exists, read now
+   *  (D18); given = a narrowing the route already checked against the registry. `bagMode`
+   *  (omitted = the remembered choice) is remembered once the preflight passes, even when the
+   *  tunnel then fails. `openedBy` is `mac` unless the caller is the wake (`phone`) or the owner's
+   *  pairing tap (`pairing`) (G12). The gate is synchronous: a second start (a re-sent wake, two
+   *  taps) while one is still in its preflight is refused, never run twice. */
+  async start(opts: { vaults?: string[]; bagMode?: boolean; startedVia?: StartedVia; openedBy?: MacOpenedBy; wokenBy?: { deviceLabel: string } } = {}): Promise<MacStatus> {
+    if (this.phase !== 'off' || this.openingBy) throw new MacModeError('mac_already_on', 'Mac mode is already on.');
+    const openedBy: MacOpenedBy = opts.openedBy === 'phone' || opts.openedBy === 'pairing' ? opts.openedBy : 'mac';
+    this.openingBy = openedBy;
+    let started = false;
+    try {
+      const s = await this.startRun(opts, openedBy);
+      started = true;
+      return s;
+    } finally {
+      this.openingBy = null;
+      if (started) this.settleHeldFire();
+      else { this.heldFire = false; this.clearPairingPoll(); }
+    }
+  }
+
+  private async startRun(opts: { vaults?: string[]; bagMode?: boolean; startedVia?: StartedVia; wokenBy?: { deviceLabel: string } }, openedBy: MacOpenedBy): Promise<MacStatus> {
     await this.releasePendingThermal();
     await this.releasePendingPower();
     this.gaveUpWhileStarting = false;
-    const vaults = [...new Set((opts?.vaults ?? []).filter((v) => typeof v === 'string' && v))];
-    if (!vaults.length) throw new MacModeError('mac_no_project', 'Choose at least one project.');
+    const vaults = this.exposedList(opts.vaults);
     this.assertMacOs();
     if (!this.d.auth().store.passphraseVerifier || !this.sudoersInstalled()) throw new MacModeError('mac_not_setup', 'Set Mac mode up first.');
     const run = this.d.powerRun;
@@ -459,59 +549,21 @@ export class MacSession {
     try {
       this.vaults = vaults;
       this.bagMode = bagMode;
-      this.d.setExposedVaults?.(vaults);
-      this.d.setProbeNonce(nonce);
-      const { port } = await this.d.startListener();
-      let bin: string;
-      try { bin = await (this.d.ensureBinary ?? (() => tunnel.ensureCloudflared({ home: this.home })))(); }
-      catch (e) { throw new MacModeError('mac_binary_failed', `Could not get cloudflared: ${(e as Error).message}`); }
-      const fixed = tunnel.readFixedRecord(this.macDir);
-      const make = this.d.makeSupervisor ?? ((o, e) => new tunnel.TunnelSupervisor(o, e));
-      this.supervisor = make(
-        { bin, macDir: this.macDir, phonePort: port, fixed, serverPid: this.d.serverPid ?? process.pid },
-        {
-          onUrl: (url, restarted) => {
-            this.d.setPublicOrigin(new URL(url).origin);
-            if (this.state) { this.state = { ...this.state, url, tunnelPid: this.supervisor?.pid ?? null }; writeState(this.home, this.state); }
-            // The BARE origin, never a login token (plan "Telegram + link").
-            if (restarted && this.state?.startedVia) this.emit({ type: 'url', origin: new URL(url).origin, startedVia: this.state.startedVia });
-            if (restarted) this.d.notify('Hands-free: new address', 'The tunnel restarted. Show the new QR on your Mac to sign the phone in again.');
-          },
-          onGiveUp: () => {
-            this.lastError = 'mac_tunnel_failed';
-            this.d.setPublicOrigin(null);
-            if (this.state) { this.state = { ...this.state, url: null, tunnelPid: null }; writeState(this.home, this.state); }
-            // Left armed, the Mac would stay sleepless with Low Power Mode forced and the
-            // governor running, and the phone that could press Return can no longer reach it.
-            if (this.phase === 'on') this.endAfterGiveUp();
-            else if (this.phase === 'starting') this.gaveUpWhileStarting = true;
-          },
-        },
-      );
-      let url: string;
-      try { url = (await this.supervisor.start()).url; }
-      catch (e) { throw new MacModeError('mac_tunnel_failed', `The tunnel did not start: ${(e as Error).message}`); }
-      // A fixed hostname's record exists since setup; a quick one appears seconds after its URL.
-      const quick = { firstAskAfterMs: tunnel.QUICK_DNS_GRACE_MS, budgetMs: tunnel.QUICK_PROBE_BUDGET_MS };
-      const ok = await (this.d.probe ?? ((u, n) => tunnel.probeReachable(u, n, { header: MAC_PROBE_HEADER, ...(fixed ? {} : quick) })))(url, nonce);
-      if (!ok) throw new MacModeError('mac_probe_failed', 'The tunnel did not reach the phone listener.');
+      const up = await this.bringUpPhone(nonce, vaults);
+      this.d.setHostMode?.(up.mode);
       this.heatPushed = false;
       this.heatWarned = false;
       // State BEFORE power, so a crash right after arming is still repaired at the next boot.
       this.state = {
-        on: true, serverPid: this.d.serverPid ?? process.pid, tunnelPid: this.supervisor.pid, tunnelBin: bin,
-        startedAt: new Date().toISOString(), priorLpm: null, sleepDisabledByUs: true, url, mode: fixed ? 'fixed' : 'quick',
+        on: true, serverPid: this.d.serverPid ?? process.pid, tunnelPid: this.supervisor?.pid ?? null, tunnelBin: up.bin,
+        startedAt: new Date().toISOString(), priorLpm: null, sleepDisabledByUs: true, url: up.url, mode: up.mode,
+        openedBy, ...(openedBy === 'phone' && opts.wokenBy ? { wokenBy: { deviceLabel: opts.wokenBy.deviceLabel } } : {}),
+        ...(up.reason ? { addressReason: up.reason } : {}),
         exposedVaults: [...vaults], bagMode, channel: 'full',
         ...(opts.startedVia ? { startedVia: { scope: opts.startedVia.scope, target: opts.startedVia.target } } : {}),
       };
       writeState(this.home, this.state);
-      this.governor = new thermal.ThermalGovernor({
-        serverPid: this.d.serverPid ?? process.pid, home: this.home, run: this.d.thermalRun,
-        readThermal: this.d.readThermal, pollMs: this.d.thermalPollMs, filter: this.d.thermalFilter,
-        clamp: bagMode,
-        onState: (level) => this.onHeatReading(level),
-        onChange: (clamped) => { if (this.state) { this.state = { ...this.state, clamped }; writeState(this.home, this.state); } },
-      });
+      this.governor = this.fullGovernor(bagMode);
       this.governor.start();
       sleepDisabled = true;
       armed = await power.armPower(run);
@@ -526,11 +578,7 @@ export class MacSession {
         },
       });
       this.battery.start();
-      this.d.setPhoneSource(() => ({
-        mode: 'mac', battery: { ...this.battery!.last }, sleepAllowed: this.battery!.sleepAllowed,
-        thermal: this.governor?.snapshot() ?? { state: null, slowed: 0 },
-        bagMode, startedAt: this.state?.startedAt ?? null,
-      }));
+      this.setPhoneSource(bagMode);
       this.phase = 'on';
       if (this.gaveUpWhileStarting) {
         this.gaveUpWhileStarting = false;
@@ -544,13 +592,431 @@ export class MacSession {
     }
   }
 
+  /** The projects a run exposes: the given narrowing, else every registered project (D18). */
+  private exposedList(given?: string[]): string[] {
+    const src = Array.isArray(given) ? given : (this.d.listProjects?.() ?? []);
+    return [...new Set(src.filter((v) => typeof v === 'string' && v))];
+  }
+
+  /** The full run's thermal governor (Bag mode clamps; Normal only reads). */
+  private fullGovernor(bagMode: boolean): thermal.ThermalGovernor {
+    return new thermal.ThermalGovernor({
+      serverPid: this.d.serverPid ?? process.pid, home: this.home, run: this.d.thermalRun,
+      readThermal: this.d.readThermal, pollMs: this.d.thermalPollMs, filter: this.d.thermalFilter,
+      clamp: bagMode,
+      onState: (level) => this.onHeatReading(level),
+      onChange: (clamped) => { if (this.state) { this.state = { ...this.state, clamped }; writeState(this.home, this.state); } },
+    });
+  }
+
+  private setPhoneSource(bagMode: boolean): void {
+    this.d.setPhoneSource(() => ({
+      mode: 'mac', battery: { ...(this.battery?.last ?? { percent: null, charging: true }) }, sleepAllowed: this.battery?.sleepAllowed ?? false,
+      thermal: this.governor?.snapshot() ?? { state: null, slowed: 0 },
+      bagMode, startedAt: this.state?.startedAt ?? null,
+    }));
+  }
+
+  /** The supervisor's events, the same for every run (a start, an upgrade, a re-lease). */
+  private supervisorEvents(): tunnel.SupervisorEvents {
+    return {
+      onUrl: (url, restarted) => {
+        this.d.setPublicOrigin(new URL(url).origin);
+        if (this.state) { this.state = { ...this.state, url, tunnelPid: this.supervisor?.pid ?? null }; writeState(this.home, this.state); }
+        // The BARE origin, never a login token (plan "Telegram + link").
+        if (restarted && this.state?.startedVia) this.emit({ type: 'url', origin: new URL(url).origin, startedVia: this.state.startedVia });
+        // A lease or an own domain keeps its hostname across a restart: nothing to sign in again.
+        if (restarted && this.state?.mode === 'quick') this.d.notify('Hands-free: new address', 'The tunnel restarted. Show the new QR on your Mac to sign the phone in again.');
+      },
+      onGiveUp: () => {
+        this.lastError = 'mac_tunnel_failed';
+        this.d.setPublicOrigin(null);
+        if (this.state) { this.state = { ...this.state, url: null, tunnelPid: null }; writeState(this.home, this.state); }
+        // Left armed, the Mac would stay sleepless with Low Power Mode forced and the
+        // governor running, and the phone that could press Return can no longer reach it.
+        // An upgraded run falls back to the power-only run it was (C7 build note).
+        if (this.upgrading || this.phase === 'starting') this.gaveUpWhileStarting = true;
+        else if (this.phase === 'on') {
+          if (this.upgradedFrom) this.fallBackToPowerOnly();
+          else this.endAfterGiveUp();
+        }
+      },
+    };
+  }
+
+  /**
+   * The phone half of a run (shared by `start` and `upgrade`): the listener, cloudflared, then
+   * the address D9 picks. The dreamcontext.app path's failure (any edge refusal, the lease tunnel
+   * not up and reachable within {@link LEASE_PROBE_BUDGET_MS}) falls back to quick inside the
+   * same call, with its reason; an own domain or quick failure throws as today.
+   */
+  private async bringUpPhone(nonce: string, vaults: string[]): Promise<{ url: string; mode: MacTunnelMode; bin: string; reason: FallbackReason | null }> {
+    this.d.setExposedVaults?.(vaults);
+    this.d.setProbeNonce(nonce);
+    const { port } = await this.d.startListener();
+    this.phonePort = port;
+    let bin: string;
+    try { bin = await (this.d.ensureBinary ?? (() => tunnel.ensureCloudflared({ home: this.home })))(); }
+    catch (e) { throw new MacModeError('mac_binary_failed', `Could not get cloudflared: ${(e as Error).message}`); }
+    const fixed = tunnel.readFixedRecord(this.macDir);
+    const identity = fixed ? null : readIdentity(this.home);
+    const edge = identity ? readEdgeRecord(this.home) : null;
+    let choice = chooseAddress({ fixed, edge });
+    let reason: FallbackReason | null = null;
+    if (choice.kind === 'lease' && identity) {
+      try {
+        const lease = await acquireLease({ home: this.home, client: this.client(), identity, edge: choice.edge, phonePort: port });
+        const url = await this.runTunnel({ bin, port, fixed: null, lease }, nonce, 'lease');
+        return { url, mode: 'lease', bin, reason: null };
+      } catch (e) {
+        reason = e instanceof EdgeError ? reasonOfEdgeCode(e.code, e.status) : 'lease_unreachable';
+        // The edge's code is logged, never shown raw (address.ts).
+        console.warn(`[handsfree-mac] the dreamcontext.app address did not open (${e instanceof EdgeError ? e.code : (e as Error).message}); a quick tunnel instead`);
+        await this.stopSupervisor();
+        await this.dropLeaseNow();
+        this.gaveUpWhileStarting = false;
+        choice = chooseAddress({ fixed, edge, failed: reason });
+      }
+    }
+    const own = choice.kind === 'own' ? choice.fixed : null;
+    const mode: MacTunnelMode = own ? 'fixed' : 'quick';
+    const url = await this.runTunnel({ bin, port, fixed: own, lease: null }, nonce, mode);
+    return { url, mode, bin, reason };
+  }
+
+  /** One supervised cloudflared and the reachability probe; throws a {@link MacModeError}. */
+  private async runTunnel(o: { bin: string; port: number; fixed: tunnel.FixedTunnelRecord | null; lease: LeaseTunnel | null }, nonce: string, mode: MacTunnelMode): Promise<string> {
+    const make = this.d.makeSupervisor ?? ((so, e) => new tunnel.TunnelSupervisor(so, e));
+    this.supervisor = make({
+      bin: o.bin, macDir: this.macDir, phonePort: o.port, fixed: o.fixed, lease: o.lease, serverPid: this.d.serverPid ?? process.pid,
+      ...(o.lease ? { refreshLease: () => this.refreshLease() } : {}),
+    }, this.supervisorEvents());
+    let url: string;
+    try { url = (await this.supervisor.start()).url; }
+    catch (e) { throw new MacModeError('mac_tunnel_failed', `The tunnel did not start: ${(e as Error).message}`); }
+    // An own domain's record exists since setup; a quick one appears seconds after its URL; a
+    // lease's name always resolves (the wildcard) and must answer within the lease budget.
+    const quick = { firstAskAfterMs: tunnel.QUICK_DNS_GRACE_MS, budgetMs: tunnel.QUICK_PROBE_BUDGET_MS };
+    const budget = mode === 'quick' ? quick : mode === 'lease' ? { budgetMs: LEASE_PROBE_BUDGET_MS } : {};
+    const probe = this.d.probe ?? ((u: string, n: string) => tunnel.probeReachable(u, n, { header: MAC_PROBE_HEADER, ...budget }));
+    if (!(await probe(url, nonce, { mode }))) throw new MacModeError('mac_probe_failed', 'The tunnel did not reach the phone listener.');
+    return url;
+  }
+
+  /** The supervisor's one re-lease of a run (D2): a fresh lease for the same address, or null. */
+  private async refreshLease(): Promise<LeaseTunnel | null> {
+    const identity = readIdentity(this.home);
+    const edge = readEdgeRecord(this.home);
+    if (!identity || !edge || this.phonePort === null) return null;
+    try { return await acquireLease({ home: this.home, client: this.client(), identity, edge, phonePort: this.phonePort }); }
+    catch (e) { console.warn(`[handsfree-mac] re-lease failed (${e instanceof EdgeError ? e.code : (e as Error).message})`); return null; }
+  }
+
+  private async stopSupervisor(): Promise<void> {
+    try { await this.supervisor?.stop(); } catch { /* gone */ }
+    this.supervisor = null;
+  }
+
+  /** The lease, if any, ended at the edge (bounded, best effort) and its files gone. Never rejects. */
+  private async dropLeaseNow(): Promise<void> {
+    if (!readLeaseRecord(this.home)) return;
+    try { await dropLease({ home: this.home, client: this.client(), identity: readIdentity(this.home), edge: readEdgeRecord(this.home) }); }
+    catch { try { removeLeaseFiles(this.home); } catch { /* the next boot retries */ } }
+  }
+
+  /** What `bringUpPhone` added (the power half untouched): the listener, the tunnel, the exposure. */
+  private async teardownPhone(): Promise<void> {
+    this.d.setPhoneSource(null);
+    await this.stopSupervisor();
+    try { await this.d.stopListener(); } catch { /* gone */ }
+    this.phonePort = null;
+    this.d.setPublicOrigin(null);
+    this.d.setProbeNonce(null);
+    this.d.setHostMode?.(null);
+    this.d.setExposedVaults?.([]);
+    this.vaults = [];
+  }
+
+  // ─── The power-only run upgraded in place (C7) ────────────────────────────────
+
+  /**
+   * A wake while a Telegram power-only run is on: the SAME run becomes a full phone-opened one.
+   * No stop, no teardown, no `restorePower` (G14): the power stays armed, the battery watch runs.
+   * Resolves to the wake's ack (`starting`, or `refused:<code>` when the upgrade failed, the
+   * power-only run then exactly as it was, `auto` restored). Awaited only by tests: the wake
+   * acks `starting` at once.
+   */
+  upgrade(o: { openedBy: 'phone'; wokenBy?: { deviceLabel: string } }): Promise<string> {
+    if (this.upgrading) return this.upgrading;
+    if (this.phase !== 'on' || this.state?.channel !== 'telegram') return Promise.resolve('refused:mac_not_on');
+    const p = this.runUpgrade(o).finally(() => {
+      this.upgrading = null;
+      // A Mac message during the upgrade ends the run once it settled, whichever way it went.
+      if (this.heldFire) { this.heldFire = false; if (this.phase === 'on') void this.stop({ reason: 'back', keyed: true }).catch(() => {}); }
+    });
+    this.upgrading = p;
+    return p;
+  }
+
+  private async runUpgrade(o: { wokenBy?: { deviceLabel: string } }): Promise<string> {
+    const via = this.state?.startedVia ?? null;
+    this.upgradedFrom = via;
+    // First: Telegram's own auto rule (autoRun) no longer applies to this run.
+    if (this.state && via) { this.state = { ...this.state, startedVia: { scope: via.scope, target: via.target } }; writeState(this.home, this.state); }
+    this.gaveUpWhileStarting = false;
+    const nonce = randomBytes(16).toString('hex');
+    try {
+      if (!this.d.auth().store.passphraseVerifier) throw new MacModeError('mac_not_setup', 'Set Mac mode up first.');
+      const vaults = this.exposedList();
+      const bagMode = readMacPrefs(this.home).bagMode;
+      this.vaults = vaults;
+      const up = await this.bringUpPhone(nonce, vaults);
+      if (this.phase !== 'on' || !this.state) throw new MacModeError('mac_not_on', 'The run ended during the upgrade.');
+      this.d.setHostMode?.(up.mode);
+      if (bagMode) {
+        // The power-only governor only reads; Bag mode's clamping governor replaces it.
+        const old = this.governor;
+        this.governor = this.fullGovernor(true);
+        old?.halt();
+        if (old) void old.releaseAll({}).then((left) => thermal.addPendingThermal(thermal.thermalPendingPathOf(this.home), left), () => {});
+        this.governor.start();
+      }
+      this.bagMode = bagMode;
+      const { addressReason: _r, wokenBy: _w, ...rest } = this.state;
+      this.state = {
+        ...rest, channel: 'full', url: up.url, mode: up.mode, tunnelPid: this.supervisor?.pid ?? null, tunnelBin: up.bin,
+        exposedVaults: [...vaults], bagMode, openedBy: 'phone',
+        ...(o.wokenBy ? { wokenBy: { deviceLabel: o.wokenBy.deviceLabel } } : {}),
+        ...(up.reason ? { addressReason: up.reason } : {}),
+      };
+      writeState(this.home, this.state);
+      this.setPhoneSource(bagMode);
+      this.emit({ type: 'started', channel: 'full', ...(this.state.startedVia ? { startedVia: this.state.startedVia } : {}) });
+      if (this.gaveUpWhileStarting) { this.gaveUpWhileStarting = false; this.fallBackToPowerOnly(); }
+      return 'starting';
+    } catch (e) {
+      const code = e instanceof MacModeError ? e.code : 'mac_tunnel_failed';
+      await this.teardownPhone();
+      await this.dropLeaseNow();
+      this.upgradedFrom = null;
+      this.lastError = code;
+      // The power-only run stays exactly as it was, `auto` restored.
+      if (this.state) {
+        const { startedVia: _s, ...rest } = this.state;
+        this.state = { ...rest, ...(via ? { startedVia: via } : {}) };
+        writeState(this.home, this.state);
+      }
+      return `refused:${code}`;
+    }
+  }
+
+  /** An upgraded run's tunnel gave up: back to the power-only run it was (never a full end). */
+  private fallBackToPowerOnly(): void {
+    void (async () => {
+      try { this.d.releasePhoneSessions(); } catch { /* best-effort */ }
+      try { this.d.auth().clearLoginToken(); this.d.auth().store.revokeSessionDevices(); } catch { /* best-effort */ }
+      try { await this.d.landPhoneTabs?.(this.vaults, { waitMs: 2_000 }); } catch { /* best-effort */ }
+      await this.teardownPhone();
+      await this.dropLeaseNow();
+      const via = this.upgradedFrom;
+      this.upgradedFrom = null;
+      if (this.state) {
+        const { openedBy: _o, wokenBy: _w, addressReason: _r, startedVia: _s, ...rest } = this.state;
+        this.state = { ...rest, channel: 'telegram', url: null, tunnelPid: null, tunnelBin: null, mode: 'quick', exposedVaults: [], ...(via ? { startedVia: via } : {}) };
+        writeState(this.home, this.state);
+      }
+      this.d.notify('Hands-free: phone link closed', 'The tunnel stopped, so the phone link closed. This Mac stays awake for Telegram as before.');
+    })().catch((err: unknown) => {
+      console.warn(`[handsfree-mac] falling back to the power-only run failed: ${(err as Error)?.message ?? String(err)}`);
+      this.endAfterGiveUp();
+    });
+  }
+
+  // ─── The automatic close (C7) ─────────────────────────────────────────────────
+
+  /**
+   * The owner wrote on the Mac (`onOwnerAtMac`, subscribed once by the route module): a run the
+   * phone or the pairing tap opened closes with `back`. While such a run is starting or
+   * upgrading the fire is held and acted on once it settles; a `pairing` run holds it while its
+   * QR token is live. A run the owner opened himself (`mac`) never listens to it.
+   */
+  ownerAtMac(): void {
+    if (this.upgrading) { this.heldFire = true; return; }
+    if (this.openingBy) { if (this.openingBy === 'phone' || this.openingBy === 'pairing') this.heldFire = true; return; }
+    if (this.phase !== 'on') return;
+    const by = this.state?.openedBy ?? 'mac';
+    if (by !== 'phone' && by !== 'pairing') return;
+    if (by === 'pairing' && this.d.auth().hasLiveLoginToken()) { this.holdForPairing(); return; }
+    void this.stop({ reason: 'back', keyed: true }).catch(() => {});
+  }
+
+  private settleHeldFire(): void {
+    if (!this.heldFire) return;
+    this.heldFire = false;
+    this.ownerAtMac();
+  }
+
+  private holdForPairing(): void {
+    this.heldFire = true;
+    if (this.pairingPoll) return;
+    this.pairingPoll = setInterval(() => {
+      if (this.phase !== 'on' || !this.heldFire) { this.clearPairingPoll(); return; }
+      if (this.d.auth().hasLiveLoginToken()) return;
+      this.clearPairingPoll();
+      this.settleHeldFire();
+    }, PAIRING_HOLD_POLL_MS);
+    this.pairingPoll.unref?.();
+  }
+
+  private clearPairingPoll(): void {
+    if (this.pairingPoll) clearInterval(this.pairingPoll);
+    this.pairingPoll = null;
+  }
+
+  // ─── Wake, standby, the address (D7, D13) ─────────────────────────────────────
+
+  /**
+   * A wake frame from the standby socket: the Mac's own checks first (wake.ts, never trusting
+   * the edge), then by state. Resolves to the ack's `result`.
+   */
+  async handleWake(raw: unknown): Promise<string> {
+    const edge = readEdgeRecord(this.home);
+    if (!edge) return 'refused:wake_foreign_slug';
+    const store = this.d.auth().store;
+    const nowS = this.d.now ? Math.floor(this.d.now() / 1000) : undefined;
+    const v = checkWake(raw, { home: this.home, slug: edge.slug, lookup: (kid) => store.wakeKeyByKid(kid), nowS });
+    if (!v.ok) return `refused:${v.code}`;
+    if (!this.supported || !store.passphraseVerifier || !this.sudoersInstalled()) return 'refused:wake_not_setup';
+    const wokenBy = { deviceLabel: v.label };
+    if (this.stopping) { try { await this.stopping; } catch { /* ended either way */ } }
+    if (this.upgrading || this.openingBy || this.phase === 'starting') return 'starting';
+    if (this.phase === 'on') {
+      if (this.state?.channel === 'telegram') {
+        this.notifyPhoneOpened(v.label);
+        void this.upgrade({ openedBy: 'phone', wokenBy });
+        return 'starting';
+      }
+      return this.state?.mode === 'lease' ? 'already_on' : 'on_quick';
+    }
+    if (this.phase !== 'off') return 'starting';
+    this.notifyPhoneOpened(v.label);
+    void this.start({ openedBy: 'phone', wokenBy }).catch((e: unknown) => {
+      console.warn(`[handsfree-mac] a phone-opened start failed: ${e instanceof MacModeError ? e.code : (e as Error)?.message ?? String(e)}`);
+    });
+    return 'starting';
+  }
+
+  /** Every phone open is told on the Mac (D7). */
+  private notifyPhoneOpened(label: string): void {
+    try { this.d.notify(`Hands-free telefondan açıldı: ${label}`, "Mac'te bir mesaj yazınca kendiliğinden kapanır."); } catch { /* best-effort */ }
+  }
+
+  /**
+   * The standby socket (D7): on while this Mac has an address, no own domain, and at least one
+   * kept device with a wake key; off otherwise. Called at boot, after register/release, and
+   * whenever the wake keys change.
+   */
+  syncStandby(): void {
+    const identity = readIdentity(this.home);
+    const edge = readEdgeRecord(this.home);
+    const want = !!identity && !!edge && !tunnel.readFixedRecord(this.macDir) && this.d.auth().store.wakeKeys().length > 0;
+    if (!want || !identity || !edge) { this.shutdownStandby(); return; }
+    if (this.standby?.running) return;
+    const o: StandbyOptions = {
+      url: this.client().boxUrl(edge.slug), slug: edge.slug, identity,
+      onWake: (frame) => this.handleWake(frame),
+      onReady: () => { void this.publishDevices(); },
+    };
+    this.standby = (this.d.makeStandby ?? ((so: StandbyOptions) => new StandbySocket(so)))(o);
+    this.standby.start();
+  }
+
+  shutdownStandby(): void {
+    try { this.standby?.stop(); } catch { /* gone */ }
+    this.standby = null;
+  }
+
+  /** The kept devices' wake keys to the edge (the whole list; an empty one clears it). */
+  async publishDevices(): Promise<boolean> {
+    const identity = readIdentity(this.home);
+    const edge = readEdgeRecord(this.home);
+    if (!identity || !edge) return false;
+    try { await this.client().publishDevices(identity, edge.slug, Date.now(), this.d.auth().store.wakeKeys()); return true; }
+    catch (e) { console.warn(`[handsfree-mac] publishing the wake keys failed (${e instanceof EdgeError ? e.code : (e as Error).message})`); return false; }
+  }
+
+  /** A wake key was set or a device holding one went: publish, then decide the standby again. */
+  wakeKeysChanged(): void {
+    void this.publishDevices();
+    this.syncStandby();
+  }
+
+  /** GET address: registered, and the registration offer (D13). */
+  async address(): Promise<MacAddressInfo> {
+    const edge = readEdgeRecord(this.home);
+    if (edge && readIdentity(this.home)) return { registered: true, slug: edge.slug, hostname: edge.hostname, offer: false };
+    if (!this.supported || tunnel.readFixedRecord(this.macDir)) return { registered: false, offer: false };
+    return { registered: false, offer: await this.client().health(3_000) };
+  }
+
+  /**
+   * Register this Mac (D13, an owner act the route gates): the identity, `register`, `edge.json`,
+   * every earlier device out, a new owner-minted passphrase shown once. A repeat returns the
+   * existing address without a passphrase. A refusal keeps no new identity and leaves the
+   * passphrase alone (`mac_register_failed`, `detail` = the edge's code).
+   */
+  async register(): Promise<{ slug: string; hostname: string; passphrase: string | null }> {
+    this.assertMacOs();
+    const existing = readEdgeRecord(this.home);
+    if (existing && readIdentity(this.home)) return { slug: existing.slug, hostname: existing.hostname, passphrase: null };
+    if (tunnel.readFixedRecord(this.macDir)) throw new MacModeError('mac_register_failed', 'An own domain is set up: remove it under "Gelişmiş" first.', 'own_domain');
+    const hadIdentity = !!readIdentity(this.home);
+    const identity = ensureIdentity(this.home);
+    let r: { slug: string; hostname: string };
+    try { r = await this.client().register(identity); }
+    catch (e) {
+      if (!hadIdentity) deleteIdentity(this.home);
+      const code = e instanceof EdgeError ? e.code : 'edge_error';
+      throw new MacModeError('mac_register_failed', 'The permanent address could not be had right now.', code);
+    }
+    writeEdgeRecord(this.home, r.slug, r.hostname);
+    // Their cookies belong to a quick host and are dead anyway.
+    try { this.d.auth().clearLoginToken(); this.d.auth().store.revokeAll(); } catch { /* the passphrase change below signs them out too */ }
+    // Once the edge answered 201 the address stays even if this step fails (its own error).
+    const passphrase = await this.setPassword({ ownerMinted: true });
+    this.syncStandby();
+    return { slug: r.slug, hostname: r.hostname, passphrase };
+  }
+
+  /** "Adresi bırak" (an owner act): the edge releases the slug (tombstoned), then the identity,
+   *  `edge.json`, the lease files, the nonces and every device go. The edge must confirm. */
+  async release(): Promise<void> {
+    if (this.phase !== 'off' || this.openingBy) throw new MacModeError('mac_already_on', 'Press Return before changing the address.');
+    const identity = readIdentity(this.home);
+    const edge = readEdgeRecord(this.home);
+    if (identity && edge) {
+      try { await this.client().release(identity, edge.slug); }
+      catch (e) {
+        const code = e instanceof EdgeError ? e.code : 'edge_error';
+        // Already gone at the edge (released or banned): nothing left to release there.
+        if (code !== 'banned' && code !== 'not_found') throw new MacModeError('mac_release_failed', 'The address could not be released right now.', code);
+      }
+    }
+    this.shutdownStandby();
+    removeLeaseFiles(this.home);
+    removeStoreFile(this.home, WAKE_NONCES_FILE);
+    deleteEdgeRecord(this.home);
+    deleteIdentity(this.home);
+    try { this.d.auth().clearLoginToken(); this.d.auth().store.revokeAll(); } catch { /* best-effort */ }
+  }
+
   /**
    * Telegram-only hands-free (W2): power only, started after an authorized Telegram tap. Needs the
    * sleep permission (not the passphrase); no listener, no tunnel, nothing exposed. State BEFORE
    * power, like `start`; thermal and battery watch as usual; `isOn()` consumers stay correct.
    */
   async startPowerOnly(startedVia: StartedVia): Promise<MacStatus> {
-    if (this.phase !== 'off') throw new MacModeError('mac_already_on', 'Mac mode is already on.');
+    if (this.phase !== 'off' || this.openingBy) throw new MacModeError('mac_already_on', 'Mac mode is already on.');
     await this.releasePendingThermal();
     await this.releasePendingPower();
     this.assertMacOs();
@@ -614,15 +1080,23 @@ export class MacSession {
     // The shutdown budget counts from here (SIGTERM), not from the release itself.
     const releaseDeadlineAt = o.shutdown ? Date.now() + MAC_SHUTDOWN_RELEASE_DEADLINE_MS : undefined;
     this.phase = 'stopping';
+    this.heldFire = false;
+    this.clearPairingPoll();
     this.stopping = (async () => {
       // Planned: phone-held chats let go FIRST (4401, detach), so the revocation cuts nothing.
       try { this.d.releasePhoneSessions(); } catch { /* best-effort */ }
       let revoked = true;
-      try { this.d.auth().clearLoginToken(); this.d.auth().store.revokeAllLocal(); } catch { revoked = false; }
+      let keptStay = false;
+      // Session devices only (C4): a kept device (the installed app) stays paired across Returns.
+      try {
+        this.d.auth().clearLoginToken();
+        this.d.auth().store.revokeSessionDevices();
+        keptStay = this.d.auth().store.listDevices().some((x) => x.kept);
+      } catch { revoked = false; }
       // Signed out, so no phone save can race it: what the phone had open lands on the desktop.
       try { await this.d.landPhoneTabs?.(this.vaults, { waitMs: o.shutdown ? 200 : 2_000 }); } catch { /* best-effort */ }
       const powerRestored = await this.teardown(this.state?.priorLpm ?? null, this.state?.sleepDisabledByUs ?? false, releaseDeadlineAt);
-      this.lastEnd = { revoked, powerRestored };
+      this.lastEnd = { revoked, powerRestored, keptStay };
     })().finally(() => { this.stopping = null; });
     return this.stopping;
   }
@@ -635,14 +1109,11 @@ export class MacSession {
     governor?.halt();
     this.battery?.stop();
     this.battery = null;
-    this.d.setPhoneSource(null);
-    try { await this.supervisor?.stop(); } catch { /* gone */ }
-    this.supervisor = null;
-    try { await this.d.stopListener(); } catch { /* gone */ }
-    this.d.setPublicOrigin(null);
-    this.d.setProbeNonce(null);
-    this.d.setExposedVaults?.([]);
-    this.vaults = [];
+    await this.teardownPhone();
+    this.upgradedFrom = null;
+    // The lease ends at the edge beside the power restore, never ahead of it: a shutdown does
+    // not wait for it (the next boot, or the edge's cron, ends what is left).
+    const leaseDrop = this.dropLeaseNow();
     this.bagMode = null;
     let powerRestored = true;
     if (sleepDisabled || prior) {
@@ -660,6 +1131,7 @@ export class MacSession {
       // BEFORE clearState: a kill between the two still leaves state.clamped for boot recovery.
       thermal.addPendingThermal(thermal.thermalPendingPathOf(this.home), leftover);
     }
+    if (releaseDeadlineAt === undefined) await leaseDrop;
     const ended = this.state;
     clearState(this.home);
     this.state = null;
@@ -689,7 +1161,13 @@ export class MacSession {
       try { (this.d.kill ?? ((p, sig) => process.kill(p, sig)))(s.tunnelPid, 'SIGTERM'); } catch { /* gone */ }
     }
     let revoked = true;
-    try { this.d.auth().store.revokeAllLocal(); } catch { revoked = false; }
+    let keptStay = false;
+    try {
+      this.d.auth().store.revokeSessionDevices();
+      keptStay = this.d.auth().store.listDevices().some((x) => x.kept);
+    } catch { revoked = false; }
+    // The crashed run's lease: ended at the edge (best effort, bounded), its files gone.
+    await this.dropLeaseNow();
     // The crashed run's phone tabs land too: the next launch resumes them on the desktop.
     try { await this.d.landPhoneTabs?.(s.exposedVaults ?? [], { waitMs: 2_000 }); } catch { /* best-effort */ }
     let powerRestored = true;
@@ -707,7 +1185,7 @@ export class MacSession {
     if (s.startedVia && !announced) {
       this.emit({ type: 'ended', channel: s.channel ?? 'full', reason: 'crash', keyed: true, startedVia: s.startedVia });
     }
-    this.d.notify('Hands-free ended', endedBody('dreamcontext closed while Mac mode was on.', { revoked, powerRestored }));
+    this.d.notify('Hands-free ended', endedBody('dreamcontext closed while Mac mode was on.', { revoked, powerRestored, keptStay }));
     return true;
   }
 
@@ -718,7 +1196,10 @@ export class MacSession {
     if (this.phase !== 'off') throw new MacModeError('mac_already_on', 'Press Return before changing the address.');
     const bin = await (this.d.ensureBinary ?? (() => tunnel.ensureCloudflared({ home: this.home })))();
     try {
-      return await (this.d.setupFixedTunnel ?? tunnel.setupFixedTunnel)({ bin, macDir: this.macDir, hostname, onLoginUrl, overwriteDns: opts.overwriteDns === true });
+      const rec = await (this.d.setupFixedTunnel ?? tunnel.setupFixedTunnel)({ bin, macDir: this.macDir, hostname, onLoginUrl, overwriteDns: opts.overwriteDns === true });
+      // An own domain has no Wake (D7): the standby goes.
+      this.syncStandby();
+      return rec;
     } catch (e) {
       if (e instanceof tunnel.HostnameInUseError) throw new MacModeError('mac_hostname_in_use', `${e.hostname} already points somewhere. Setting it up would replace that DNS record.`);
       throw e;
@@ -728,9 +1209,12 @@ export class MacSession {
   removeFixed(): void {
     if (this.phase !== 'off') throw new MacModeError('mac_already_on', 'Press Return before changing the address.');
     tunnel.removeFixedTunnel(this.macDir);
+    this.syncStandby();
   }
 
-  /** Uninstall: Return if on, remove the drop-in (one admin prompt), then the Mac dir. */
+  /** Uninstall: Return if on, remove the drop-in (one admin prompt), then the Mac dir, sparing
+   *  the identity and the address (`identity.json`, `edge.json`, D13): only "Adresi bırak"
+   *  ends those. The device store and `push.json` go, so every phone pairs again. */
   async uninstall(): Promise<void> {
     await this.stop();
     // While the sleep permission still exists: the Mac folder (and its pending file) goes below.
@@ -740,8 +1224,13 @@ export class MacSession {
       if (r === 'cancelled') throw new MacModeError('mac_admin_cancelled', 'The administrator prompt was cancelled.');
       if (r !== 'ok') throw new MacModeError('mac_sudo_missing', 'Could not remove the sleep permission.');
     }
-    try { this.d.auth().store.revokeAllLocal(); } catch { /* gone */ }
+    try { this.d.auth().clearLoginToken(); this.d.auth().store.revokeAll(); } catch { /* gone */ }
     await this.releasePendingThermal();
-    rmSync(this.macDir, { recursive: true, force: true });
+    this.shutdownStandby();
+    let names: string[] = [];
+    try { names = readdirSync(this.macDir); } catch { return; }
+    const keep = new Set([IDENTITY_FILE, EDGE_FILE]);
+    // rmSync on a symlink removes the link itself, never what it points at.
+    for (const name of names) if (!keep.has(name)) rmSync(join(this.macDir, name), { recursive: true, force: true });
   }
 }

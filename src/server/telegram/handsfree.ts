@@ -30,10 +30,10 @@ export interface HandsfreeSessionLike {
   readonly startedVia: StartedVia | null;
   readonly channel: 'telegram' | 'full' | null;
   startPowerOnly(v: StartedVia): Promise<MacStatus>;
-  start(o: { vaults: string[]; startedVia?: StartedVia }): Promise<MacStatus>;
+  start(o: { vaults?: string[]; startedVia?: StartedVia }): Promise<MacStatus>;
   stop(o?: { reason?: string; keyed?: boolean }): Promise<void>;
   onEvent(fn: (e: HandsfreeEvent) => void): () => void;
-  status(): { url: string | null };
+  status(): { url: string | null; openedBy?: 'mac' | 'phone' | 'pairing' | null };
 }
 
 /** Ends the owner caused himself: no line. */
@@ -54,6 +54,7 @@ const REASONS: Record<string, string> = {
 export const HF_LINES = {
   offer: 'Hands-free nasıl açılsın?',
   macOn: "Hands-free Mac'ten açık, cevaplar Telegram'a gelmiyor; Telegram'a almak için önce Mac'te kapatıp /handsfree yaz.",
+  phoneOn: "Hands-free telefondaki uygulamadan açıldı; Mac'te bir mesaj yazınca kendiliğinden kapanır.",
   notSetup: "Hands-free için önce Mac'te bir kez kurulum gerekli; Mac'te hands-free ayarlarını aç.",
   telegramOn: "Hands-free açık: Mac kapağı kapalıyken de çalışır, bütün cevaplar buraya gelir.",
   linkOn: (origin: string) => `Hands-free açık, cevaplar buraya da gelir. Telefon linki: ${origin} (şifreni yalnız bu adrese yaz).`,
@@ -138,7 +139,7 @@ export function handsfreeAdapter(session: () => HandsfreeSessionLike, opts: Hand
         else await hub.notice(ab, 'info', HF_LINES.notOn);
         return true;
       }
-      if (s.isOn() && !s.startedVia) { await hub.notice(ab, 'phone', HF_LINES.macOn); return true; }
+      if (s.isOn() && !s.startedVia) { await hub.notice(ab, 'phone', s.status().openedBy === 'phone' ? HF_LINES.phoneOn : HF_LINES.macOn); return true; }
       await hub.sendButtons(ab, HF_LINES.offer, [['Yalnız Telegram'], ['Telegram + telefon linki']], { kind: 'handsfree', singleUse: true });
       return true;
     },
@@ -155,8 +156,8 @@ export function handsfreeAdapter(session: () => HandsfreeSessionLike, opts: Hand
           await hub.notice(ab, 'info', HF_LINES.telegramOn);
           return '✓ Yalnız Telegram';
         }
-        if (!ab.projectName) return LINES.stale;
-        const st = await s.start({ vaults: [ab.projectName], startedVia: via });
+        // Every registered project (D18), as the panel's start.
+        const st = await s.start({ startedVia: via });
         const origin = st.url ? new URL(st.url).origin : null;
         if (origin) await hub.notice(ab, 'phone', HF_LINES.linkOn(origin));
         return '✓ Telegram + telefon linki';

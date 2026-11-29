@@ -19,7 +19,7 @@
  * `sandboxed` (any other body, always with `Content-Security-Policy: default-src 'none';
  * sandbox`). A test asserts every `sandboxed` row's handler really sends that header.
  *
- * `scope` says which project an allowed route acts on (AC16, the projects chosen at start):
+ * `scope` says which project an allowed route acts on (AC16, the projects exposed at start: every registered project, D18):
  * `request` = the project the gate resolved (header / `?vault=`, checked against the chosen
  * set); `none` = no project (the phone's own session, push, health, display preferences);
  * `cross:filter` = it reads several projects and the handler itself narrows the answer to the
@@ -59,7 +59,7 @@ const SECRET = 'laptop-only: writes or reveals a secret, key or token';
 const SIGN_IN = 'laptop-only: signs an account in or out on this Mac';
 const SCORECARD_SETUP = 'laptop-only: criteria, goal and adopting a held lesson are set at the machine';
 const SCORECARD_RETRY = 'laptop-only: re-running a check or a lesson draft is started at the machine; a note rated from the phone still drafts its lesson';
-const OTHER_PROJECTS = 'laptop-only: lists, opens, registers or changes other projects on this Mac (the phone reaches only the projects chosen at start)';
+const OTHER_PROJECTS = 'laptop-only: lists, opens, registers or changes other projects on this Mac (the phone reaches only the projects exposed at start)';
 const LAUNCHER = 'laptop-only: launcher administration (projects, logos, app updates, its settings)';
 const SETTINGS = 'laptop-only: Settings (the phone shows no Settings page)';
 const VOICE = 'laptop-only: this Mac\'s microphone, speaker and voice setup';
@@ -94,6 +94,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/handsfree/mac/password': deny(MAC_ADMIN),
   'GET /api/handsfree/mac/devices': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/devices/revoke-all': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/devices/:id/revoke': deny(MAC_ADMIN),
+  'GET /api/handsfree/mac/address': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/address': deny(MAC_ADMIN),
+  'DELETE /api/handsfree/mac/address': deny(MAC_ADMIN),
+  'POST /api/handsfree/device-key': agnostic('the installed app posts its own wake key once (kept device only, from its cookie, never the body; set once, 409 after)'),
   'POST /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'DELETE /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/uninstall': deny(MAC_ADMIN),
@@ -392,13 +397,13 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/agent/slash-commands': allow(`${CHAT}: the slash command list; side-effect free`),
   'GET /api/agent/chat-sessions': allow(`${CHAT}: this project's past chats; side-effect free`),
   'GET /api/agent/bg-output': allow(`${CHAT}: a background shell's output; side-effect free`),
-  'GET /api/agent/file': allow(`${CHAT}: a file inside this project: JSON, or (raw=1) media from a fixed type table, an SVG sandboxed. Outside the project the phone reads MEDIA only (raster image, audio, video), decided on the real path: under this project's own linked repos and their worktrees without asking, anywhere else after a one-tap phone grant; a file inside a project not chosen at start is refused. Desktop grants never count here`, 'media'),
+  'GET /api/agent/file': allow(`${CHAT}: a file inside this project: JSON, or (raw=1) media from a fixed type table, an SVG sandboxed. Outside the project the phone reads MEDIA only (raster image, audio, video), decided on the real path: under this project's own linked repos and their worktrees without asking, anywhere else after a one-tap phone grant; a file inside a project not exposed at start is refused. Desktop grants never count here`, 'media'),
   'GET /api/agent/board-assets': allow(`${CHAT}: a board's images inside this project; side-effect free`),
   'POST /api/agent/reveal': deny(DESKTOP),
   'POST /api/agent/grant': deny(DESKTOP),
   // The phone's own one-tap consent for ONE outside media file (task hands-free-phone-shows-every-
   // picture…): held in memory for that device only, never written to the desktop's grant file,
-  // and refused for a file inside a project not chosen at start.
+  // and refused for a file inside a project not exposed at start.
   'POST /api/agent/phone-grant': allow(`${CHAT}: the phone allows one media file outside the project for this device only (in memory, ends with its session); other projects refused`),
   'GET /api/agent/loopback-grants': deny(DESKTOP),
   'POST /api/agent/loopback-grant': deny(DESKTOP),

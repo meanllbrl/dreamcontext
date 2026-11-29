@@ -14,8 +14,11 @@ import { AUTH_COOKIE } from '../network-auth.js';
 import { notifyViaBundle } from '../../lib/automations/notifier.js';
 import { listVaults } from '../../lib/vaults.js';
 import { isHandedOverChild, superEntry } from '../../lib/super/store.js';
-import { deviceIdHash, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, macHandsfreeAuth, onDeviceSessionsChanged, onMacSignIn } from '../handsfree-auth.js';
-import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
+import { deviceIdHash, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, macHandsfreeAuth, onDeviceRevoked, onDeviceSessionsChanged, onMacSignIn, onWakeKeysChanged } from '../handsfree-auth.js';
+import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, setMacHostMode, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
+import { fromOwnerPage } from './assistant.js';
+import { onOwnerAtMac } from '../../lib/telegram/back-at-mac.js';
+import { EdgeClient, edgeOrigin } from '../../lib/handsfree/mac/edge-client.js';
 import { setMacPhoneSource } from '../handsfree-login.js';
 import { phoneDeviceShowing, releasePhoneSessions } from './agent-chat.js';
 import { landPhoneRosterOnDesktop } from './agent-sessions.js';
@@ -206,6 +209,10 @@ export function macSession(): MacSession {
       setProbeNonce: setMacProbeNonce,
       setPhoneSource: setMacPhoneSource,
       setExposedVaults: setMacExposedVaults,
+      setHostMode: setMacHostMode,
+      // D18: every registered project whose folder exists, read at each start.
+      listProjects: () => listVaults().filter((v) => existsSync(v.path)).map((v) => v.name),
+      edgeClient: () => new EdgeClient({ origin: edgeOrigin() }),
       releasePhoneSessions,
       landPhoneTabs,
       notify,
@@ -228,9 +235,17 @@ export function macSession(): MacSession {
       },
       ...verifyPowerSeam(),
     };
-    session = new MacSession(deps);
+    const s = new MacSession(deps);
+    session = s;
     // AC14: every new phone sign-in posts a notification on the Mac.
     onMacSignIn((label) => notify('Hands-free: a phone signed in', `${label} signed in to this Mac. Not you? Open Hands-free and press "Hepsini çıkar".`));
+    // C7: the owner writing on the Mac closes a phone- or pairing-opened run (subscribed once).
+    onOwnerAtMac(() => { if (session === s) s.ownerAtMac(); });
+    // D7: the wake keys reach the edge on every change; the standby follows them.
+    onWakeKeysChanged(() => { if (session === s) s.wakeKeysChanged(); });
+    // A revoked device loses its push subscription at once (not only at the next prune).
+    onDeviceRevoked((h) => { try { macPushStore().remove(h); } catch { /* the prune catches it */ } });
+    s.syncStandby();
   }
   return session;
 }
@@ -260,60 +275,100 @@ export function writeMacServerHint(port: number, home: string = homedir()): void
 const STATUS: Record<MacErrorCode, number> = {
   mac_not_setup: 409, mac_sudo_missing: 409, mac_already_on: 409, mac_not_on: 409,
   mac_tunnel_failed: 502, mac_probe_failed: 502, mac_binary_failed: 502, mac_admin_cancelled: 409,
-  mac_fixed_not_setup: 409, mac_unsupported_platform: 400, mac_hostname_in_use: 409, mac_no_project: 400, mac_unknown_project: 400,
+  mac_fixed_not_setup: 409, mac_unsupported_platform: 400, mac_hostname_in_use: 409, mac_unknown_project: 400,
+  mac_register_failed: 502, mac_release_failed: 502, owner_page_only: 403,
 };
 
 function fail(res: ServerResponse, err: unknown): void {
-  if (err instanceof MacModeError) { sendError(res, STATUS[err.code] ?? 409, err.code, err.message); return; }
+  if (err instanceof MacModeError) {
+    // A register/release refusal names the edge's code as `reason` (the panel's one line).
+    if (err.detail) { sendJson(res, STATUS[err.code] ?? 409, { error: err.code, message: err.message, reason: err.detail }); return; }
+    sendError(res, STATUS[err.code] ?? 409, err.code, err.message);
+    return;
+  }
   console.error('[handsfree-mac] failed:', (err as Error)?.message ?? err);
   sendError(res, 500, 'internal_error', 'Mac mode failed.');
 }
 
-type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+type Handler = (req: IncomingMessage, res: ServerResponse, params?: Record<string, string>) => Promise<void>;
 
 /** Every Mac route: the laptop gate first; nothing reaches a handler from a tunnel or a page.
  *  `longMs`: a route that may outlive the server's 30 s socket timeout (start downloads the
  *  pinned binary the first time; setup waits on the admin prompt; the fixed address on a
  *  browser login) extends ITS request's timeout only. */
 function guarded(fn: Handler, longMs = 0): Handler {
-  return async (req, res) => {
+  return async (req, res, params) => {
     const r = laptopRouteRefusal(req);
     if (r) { sendError(res, r.status, r.code, r.message); return; }
     if (longMs) { try { req.setTimeout(longMs); res.setTimeout(longMs); } catch { /* a test double */ } }
     res.setHeader('Cache-Control', 'no-store');
-    try { await fn(req, res); } catch (err) { fail(res, err); }
+    try { await fn(req, res, params); } catch (err) { fail(res, err); }
   };
+}
+
+/**
+ * D16: what only the owner's own tap on the Mac page may do (register, release, a pairing run,
+ * an owner-minted QR or passphrase). Today's `fromOwnerPage`: the app's own Origin,
+ * `Sec-Fetch-Site: same-origin`, and the owner key only the desktop shell holds. An agent's
+ * `curl`, the CLI and a script never hold the key.
+ */
+export function ownerAct(req: IncomingMessage): boolean {
+  return fromOwnerPage(req);
+}
+
+/** The `owner_page_only` refusal (403). */
+function refuseNotOwner(res: ServerResponse): void {
+  sendError(res, 403, 'owner_page_only', 'Only your own tap in the dreamcontext app on this Mac can do this.');
 }
 
 export const handsfreeMacRoutes = {
   status: guarded(async (_req, res) => { sendJson(res, 200, macSession().status()); }),
   setup: guarded(async (req, res) => {
     const b = await parseJsonBody(req);
-    const out = await macSession().setup({ newPassphrase: b?.newPassphrase === true });
+    const out = await macSession().setup({ newPassphrase: b?.newPassphrase === true, ownerMinted: ownerAct(req) });
     sendJson(res, 200, { ...macSession().status(), passphrase: out.passphrase });
   }, 5 * 60_000),
   start: guarded(async (req, res) => {
-    // The start names the projects it exposes (registered vault names whose folder exists).
+    // Omitted `vaults` = every registered project (D18); given = a narrowing, checked here.
     const b = await parseJsonBody(req);
-    const raw: unknown[] = Array.isArray(b?.vaults) ? b.vaults : [];
-    const vaults = [...new Set(raw.filter((v): v is string => typeof v === 'string').map((v) => v.trim()).filter(Boolean))];
-    if (!vaults.length) {
-      sendError(res, 400, 'mac_no_project', 'Choose at least one project (body: { vaults: [name, ...] }).');
-      return;
-    }
-    const registered = new Map(listVaults().map((v) => [v.name, v.path]));
-    const unknown = vaults.filter((v) => !registered.has(v) || !existsSync(registered.get(v)!));
-    if (unknown.length) {
-      sendError(res, 400, 'mac_unknown_project', `Not a registered project: ${unknown.join(', ')}.`);
-      return;
+    let vaults: string[] | undefined;
+    if (b?.vaults !== undefined) {
+      const raw: unknown[] = Array.isArray(b.vaults) ? b.vaults : [];
+      vaults = [...new Set(raw.filter((v): v is string => typeof v === 'string').map((v) => v.trim()).filter(Boolean))];
+      const registered = new Map(listVaults().map((v) => [v.name, v.path]));
+      const unknown = vaults.filter((v) => !registered.has(v) || !existsSync(registered.get(v)!));
+      if (unknown.length) {
+        sendError(res, 400, 'mac_unknown_project', `Not a registered project: ${unknown.join(', ')}.`);
+        return;
+      }
+      if (!vaults.length) vaults = undefined;
     }
     // Bag mode: true / false, or omitted = the remembered choice.
     if (b?.bagMode !== undefined && typeof b.bagMode !== 'boolean') {
       sendError(res, 400, 'invalid_bag_mode', 'bagMode must be true or false.');
       return;
     }
-    sendJson(res, 200, await macSession().start({ vaults, ...(typeof b?.bagMode === 'boolean' ? { bagMode: b.bagMode } : {}) }));
+    // `pairing` only with the owner act (G9, G12); otherwise ignored (a `mac` run).
+    const openedBy = b?.pairing === true && ownerAct(req) ? 'pairing' as const : 'mac' as const;
+    sendJson(res, 200, await macSession().start({ ...(vaults ? { vaults } : {}), openedBy, ...(typeof b?.bagMode === 'boolean' ? { bagMode: b.bagMode } : {}) }));
   }, 5 * 60_000),
+  address: guarded(async (_req, res) => { sendJson(res, 200, await macSession().address()); }),
+  register: guarded(async (req, res) => {
+    if (!ownerAct(req)) { refuseNotOwner(res); return; }
+    sendJson(res, 200, await macSession().register());
+  }, 60_000),
+  release: guarded(async (req, res) => {
+    if (!ownerAct(req)) { refuseNotOwner(res); return; }
+    await macSession().release();
+    sendJson(res, 200, macSession().status());
+  }, 60_000),
+  revokeDevice: guarded(async (_req, res, params) => {
+    const id = params?.id ?? '';
+    if (!/^[0-9a-f]{8}$/.test(id)) { sendError(res, 400, 'invalid_device', 'Unknown device.'); return; }
+    const n = macSession().revokeDevice(id);
+    if (!n) { sendError(res, 404, 'not_found', 'No such device.'); return; }
+    sendJson(res, 200, { revoked: n });
+  }),
   // Every end is announced to the bot that started it (E3): the Mac panel's own page says
   // "Mac'ten kapatıldı"; a request with no Origin is an HTTP stop, keyed only with the owner key.
   stop: guarded(async (req, res) => {
@@ -321,8 +376,9 @@ export const handsfreeMacRoutes = {
     await macSession().stop({ reason: fromPanel ? 'mac' : 'http', keyed: fromPanel || hasOwnerKey(req) });
     sendJson(res, 200, macSession().status());
   }),
-  qr: guarded(async (_req, res) => { sendJson(res, 200, { url: macSession().mintQr() }); }),
-  password: guarded(async (_req, res) => { sendJson(res, 200, { passphrase: await macSession().setPassword() }); }),
+  // `ownerMinted` (C4): only the owner's own tap mints what pairs a KEPT device.
+  qr: guarded(async (req, res) => { sendJson(res, 200, { url: macSession().mintQr({ ownerMinted: ownerAct(req) }) }); }),
+  password: guarded(async (req, res) => { sendJson(res, 200, { passphrase: await macSession().setPassword({ ownerMinted: ownerAct(req) }) }); }),
   devices: guarded(async (_req, res) => { sendJson(res, 200, { devices: macSession().devices() }); }),
   revokeAll: guarded(async (_req, res) => { sendJson(res, 200, { revoked: macSession().revokeAll() }); }),
   fixedSetup: guarded(async (req, res) => {
@@ -469,6 +525,21 @@ export const handsfreePushRoutes = {
   unsubscribe: phoneOnly(async (_req, res, device) => { sendJson(res, 200, { ok: true, removed: macPushStore().remove(device) }); }),
 };
 
+/**
+ * `POST /api/handsfree/device-key` (C5, D7): a KEPT device's wake key, set once. The device is
+ * the cookie's; the body is `{kid, jwk}` (P-256 public JWK, no `d`). `409 wake_key_set` when the
+ * record has one (a copied cookie never installs its own key), `403 not_kept` for a session device.
+ */
+export const handsfreeDeviceKeyRoute = phoneOnly(async (req, res, device) => {
+  const body = await readSmallJson(req, 2048);
+  const r = macHandsfreeAuth().store.setWakeKey(device, body);
+  if (r === 'ok') { sendJson(res, 200, { ok: true }); return; }
+  if (r === 'wake_key_set') { sendError(res, 409, 'wake_key_set', 'This device already has a wake key; pair it again for a new one.'); return; }
+  if (r === 'not_kept') { sendError(res, 403, 'not_kept', 'Only an installed, paired app can open hands-free from the phone.'); return; }
+  if (r === 'bad_key') { sendError(res, 400, 'invalid_key', 'The body must be {kid, jwk} with a P-256 public key.'); return; }
+  sendError(res, 404, 'not_found', 'Unknown device.');
+});
+
 /** When each device last sent its log (device hash → epoch ms). */
 const phoneLogStamps = new Map<string, number>();
 
@@ -505,6 +576,11 @@ export function registerHandsfreeMacRoutes(router: Router): void {
   router.put('/api/handsfree/push/subscription', handsfreePushRoutes.subscribe);
   router.delete('/api/handsfree/push/subscription', handsfreePushRoutes.unsubscribe);
   router.post('/api/handsfree/phone-log', handsfreePhoneLogRoute);
+  router.post('/api/handsfree/device-key', handsfreeDeviceKeyRoute);
+  router.get('/api/handsfree/mac/address', handsfreeMacRoutes.address);
+  router.post('/api/handsfree/mac/address', handsfreeMacRoutes.register);
+  router.delete('/api/handsfree/mac/address', handsfreeMacRoutes.release);
+  router.post('/api/handsfree/mac/devices/:id/revoke', handsfreeMacRoutes.revokeDevice);
   router.get('/api/handsfree/mac/status', handsfreeMacRoutes.status);
   router.post('/api/handsfree/mac/setup', handsfreeMacRoutes.setup);
   router.post('/api/handsfree/mac/start', handsfreeMacRoutes.start);
