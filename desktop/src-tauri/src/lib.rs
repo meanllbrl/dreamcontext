@@ -809,24 +809,91 @@ fn pick_free_port() -> Result<u16, String> {
         .map_err(|e| format!("Could not read assigned port: {e}"))
 }
 
-fn poll_health(port: u16, timeout: Duration) -> Result<(), String> {
-    let deadline = Instant::now() + timeout;
+/// How long a server that is still ALIVE may take to answer before boot gives up. A Mac under
+/// heavy disk or CPU load (a simulator booting, test suites, many agent sessions) can push a
+/// healthy server's start well past the usual few seconds; killing it at the usual budget turned
+/// "slow" into "couldn't start". A server that dies is reported at once, whatever the budget.
+const SERVER_ALIVE_CAP: Duration = Duration::from_secs(120);
+/// One health request may take this long: a server that accepted the connection but is
+/// stalled must not hold the loop (and so the cap and the exit check) hostage.
+const HEALTH_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The boot's slow-server lines go to the desktop log; the tests keep them off the real one.
+#[cfg(not(test))]
+fn boot_log(line: &str) {
+    applog::log(line);
+}
+#[cfg(test)]
+fn boot_log(line: &str) {
+    eprintln!("{line}");
+}
+
+/// One GET /api/health. True only for an HTTP 200 status line.
+fn health_ok(port: u16, budget: Duration) -> bool {
+    use std::io::{Read, Write};
+    let budget = budget.clamp(Duration::from_millis(100), HEALTH_REQUEST_TIMEOUT);
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, budget) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(budget));
+    let _ = stream.set_write_timeout(Some(budget));
+    let req = format!("GET /api/health HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    let status = resp.lines().next().unwrap_or("");
+    status.starts_with("HTTP/1") && status.split_whitespace().nth(1) == Some("200")
+}
+
+/// Wait for the server's /api/health. `expected` is the normal budget: past it `on_slow` runs
+/// once (the splash says the Mac is busy, the applog records it) and boot keeps waiting while
+/// the child process lives, up to `cap`. A child that exits fails at once with its status.
+fn poll_health(
+    port: u16,
+    child: &ChildHandle,
+    expected: Duration,
+    cap: Duration,
+    on_slow: impl FnOnce(),
+) -> Result<(), String> {
+    let started = Instant::now();
+    let cap = cap.max(expected);
+    let mut on_slow = Some(on_slow);
     loop {
-        if let Ok(mut stream) = std::net::TcpStream::connect(format!("127.0.0.1:{port}")) {
-            use std::io::{Read, Write};
-            let req = format!("GET /api/health HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-            if stream.write_all(req.as_bytes()).is_ok() {
-                let mut resp = String::new();
-                let _ = stream.read_to_string(&mut resp);
-                if resp.starts_with("HTTP/1") && resp.contains("200") {
-                    return Ok(());
-                }
+        let left = cap.saturating_sub(started.elapsed());
+        if health_ok(port, left) {
+            if on_slow.is_none() {
+                boot_log(&format!(
+                    "[boot] the dashboard server answered after {}s",
+                    started.elapsed().as_secs()
+                ));
+            }
+            return Ok(());
+        }
+        let exited = child
+            .lock()
+            .ok()
+            .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()));
+        if let Some(status) = exited {
+            return Err(format!("The dashboard server stopped while starting ({status})."));
+        }
+        let waited = started.elapsed();
+        if waited >= expected {
+            if let Some(f) = on_slow.take() {
+                boot_log(&format!(
+                    "[boot] the dashboard server has not answered in {}s but is still running: waiting up to {}s",
+                    expected.as_secs(),
+                    cap.as_secs()
+                ));
+                f();
             }
         }
-        if Instant::now() >= deadline {
+        if waited >= cap {
             return Err(format!(
                 "The dashboard server did not become ready within {}s.",
-                timeout.as_secs()
+                waited.as_secs()
             ));
         }
         std::thread::sleep(Duration::from_millis(150));
@@ -950,7 +1017,11 @@ fn host_dashboard(app: AppHandle) -> Result<(), String> {
     let health_timeout = Duration::from_secs(45);
     #[cfg(not(windows))]
     let health_timeout = Duration::from_secs(if fresh_install { 30 } else { 15 });
-    if let Err(e) = poll_health(port, health_timeout) {
+    // Past the normal budget a living server is waited for (a busy Mac), never killed; the
+    // opening screen says so instead of looking frozen.
+    let slow_app = app.clone();
+    let on_slow = move || splash::still_starting(&slow_app);
+    if let Err(e) = poll_health(port, &child_handle, health_timeout, SERVER_ALIVE_CAP, on_slow) {
         // Tear down the (possibly half-started) child before surfacing the error.
         if let Ok(mut g) = child_handle.lock() {
             if let Some(mut c) = g.take() {
@@ -1189,5 +1260,115 @@ mod apps_running_tests {
         assert_eq!(parse_running_count(b"HTTP/1.1 404 Not Found\r\n\r\n{\"error\":\"No route\"}"), None);
         assert_eq!(parse_running_count(b"HTTP/1.1 200 OK\r\n\r\n{\"count\":\"2\"}"), None);
         assert_eq!(parse_running_count(b"garbage"), None);
+    }
+}
+
+/// Boot waits for a slow server that is alive, fails at once on one that died, and is never
+/// held by a server that accepts and then stalls (owner, 2026-11-29: a busy Mac turned "slow"
+/// into "couldn't start" and the server was killed).
+#[cfg(all(test, unix))]
+mod poll_health_tests {
+    use super::{poll_health, ChildHandle};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    fn child(cmd: &str) -> ChildHandle {
+        Arc::new(Mutex::new(Some(Command::new("/bin/sh").args(["-c", cmd]).spawn().unwrap())))
+    }
+
+    fn reap(h: &ChildHandle) {
+        if let Some(mut c) = h.lock().unwrap().take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    fn free_port() -> u16 {
+        TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    #[test]
+    fn a_server_that_exits_fails_at_once_with_its_status() {
+        let h = child("exit 3");
+        let t = Instant::now();
+        let err = poll_health(free_port(), &h, Duration::from_secs(15), Duration::from_secs(120), || {}).unwrap_err();
+        assert!(t.elapsed() < Duration::from_secs(3), "waited {:?}", t.elapsed());
+        assert!(err.contains("stopped while starting"), "{err}");
+        assert!(err.contains('3'), "{err}");
+        reap(&h);
+    }
+
+    #[test]
+    fn a_living_server_past_the_normal_budget_is_waited_for_and_the_notice_runs_once() {
+        let h = child("sleep 30");
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        // A stalled start on a busy Mac: for 1.5s every request is dropped unanswered, then 200.
+        let server = thread::spawn(move || {
+            let ready_at = Instant::now() + Duration::from_millis(1500);
+            for s in l.incoming() {
+                let Ok(mut s) = s else { continue };
+                if Instant::now() < ready_at {
+                    drop(s);
+                    continue;
+                }
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                return;
+            }
+        });
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&calls);
+        let res = poll_health(port, &h, Duration::from_millis(400), Duration::from_secs(20), move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        });
+        server.join().unwrap();
+        assert!(res.is_ok(), "{res:?}");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        reap(&h);
+    }
+
+    #[test]
+    fn a_server_that_accepts_and_stalls_cannot_hold_the_loop_past_the_cap() {
+        let h = child("sleep 30");
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        // Accept every connection and never answer.
+        thread::spawn(move || {
+            let mut held = Vec::new();
+            for s in l.incoming() {
+                held.push(s);
+            }
+        });
+        let t = Instant::now();
+        let err = poll_health(port, &h, Duration::from_millis(300), Duration::from_secs(2), || {}).unwrap_err();
+        assert!(t.elapsed() < Duration::from_secs(4), "waited {:?}", t.elapsed());
+        assert!(err.contains("did not become ready"), "{err}");
+        reap(&h);
+    }
+
+    #[test]
+    fn a_non_200_answer_is_not_ready() {
+        let h = child("sleep 30");
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for s in l.incoming() {
+                if let Ok(mut s) = s {
+                    let mut buf = [0u8; 512];
+                    let _ = s.read(&mut buf);
+                    let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nX-Code: 200\r\n\r\n");
+                }
+            }
+        });
+        let err = poll_health(port, &h, Duration::from_millis(200), Duration::from_secs(1), || {}).unwrap_err();
+        assert!(err.contains("did not become ready"), "{err}");
+        reap(&h);
     }
 }

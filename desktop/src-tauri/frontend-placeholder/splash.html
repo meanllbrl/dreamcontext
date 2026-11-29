@@ -76,9 +76,21 @@
     try { clip.pause(); } catch (e) { /* nothing is playing */ }
     setTimeout(done, 1100);
   }
+  // The page follows the system language (Turkish or English), like the shell's own dialogs.
+  var lang = ((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase();
+  var COPY = lang.indexOf('tr') === 0
+    ? { starting: 'Açılıyor…', slow: 'Hâlâ açılıyor, Mac şu an yoğun' }
+    : { starting: 'Starting…', slow: 'Still starting, your Mac is busy right now' };
+  hint.textContent = COPY.starting;
   function waitingHint() {
     setTimeout(function () { hint.classList.add('on'); }, 1500);
   }
+  // Called by the shell when the server is slower than usual but still alive: say so at once,
+  // so a long wait on a busy Mac never looks like a frozen screen.
+  window.__dcSplashSlow = function () {
+    hint.textContent = COPY.slow;
+    hint.classList.add('on');
+  };
   function finished() {
     done();
     waitingHint();
