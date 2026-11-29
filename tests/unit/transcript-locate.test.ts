@@ -8,6 +8,15 @@ import {
   subagentIdFromPath,
   SUBAGENT_HARVEST_CAP,
   DIR_LAYOUT_MAIN_CANDIDATES,
+  findInProjectsBase,
+  locateStats,
+  resetTranscriptLocateMemo,
+  TRANSCRIPT_COLD_SCAN_SPACING_MS,
+  TRANSCRIPT_FREE_SCAN_DIRS,
+  TRANSCRIPT_HOT_HITS_MAX,
+  TRANSCRIPT_MISS_RESCAN_MAX_MS,
+  TRANSCRIPT_MISS_RESCAN_MS,
+  TRANSCRIPT_NEW_DIR_HOT_MS,
 } from '../../src/lib/transcript-locate.js';
 
 let projectDir: string;
@@ -201,5 +210,106 @@ describe('subagentIdFromPath', () => {
 
   it('falls back to the basename when the pattern does not match', () => {
     expect(subagentIdFromPath('/a/b/not-an-agent.jsonl')).toBe('not-an-agent.jsonl');
+  });
+});
+// ── findInProjectsBase: the same answers as probing every folder, without paying per poll ──
+
+describe('findInProjectsBase', () => {
+  const ID = '9b2f6c1e-0d4a-4e7b-9a55-3c1f0e2d7a10';
+  const MISSING = '00000000-0000-4000-8000-000000000000';
+  const many = () => { for (let i = 0; i <= TRANSCRIPT_FREE_SCAN_DIRS; i++) mkdirSync(join(projectDir, `-private-var-folders-x-T-${i}`)); };
+
+  beforeEach(() => resetTranscriptLocateMemo());
+
+  it('finds a transcript, answers it again without a listing, and lets it go once it is deleted', () => {
+    mkdirSync(join(projectDir, '-Users-a-proj'));
+    const p = writeFlat(ID, join(projectDir, '-Users-a-proj'));
+    expect(findInProjectsBase(projectDir, ID)).toBe(p);
+    expect(findInProjectsBase(projectDir, ID)).toBe(p);
+    expect(locateStats.listings).toBe(1);
+    rmSync(p);
+    expect(findInProjectsBase(projectDir, ID)).toBeNull();
+  });
+
+  it('exact mode (every decision) probes every folder on every miss, however many folders', () => {
+    many();
+    expect(findInProjectsBase(projectDir, ID, { now: 1_000 })).toBeNull();
+    const p = writeFlat(ID, join(projectDir, '-private-var-folders-x-T-5'));
+    expect(findInProjectsBase(projectDir, ID, { now: 1_001 })).toBe(p);
+    expect(findInProjectsBase(projectDir, '../../etc/passwd')).toBeNull();
+  });
+
+  it('display mode, a small projects folder: rescanned on every miss', () => {
+    mkdirSync(join(projectDir, '-private-var-folders-x-T-old'));
+    expect(findInProjectsBase(projectDir, ID, { mode: 'display', now: 1_000 })).toBeNull();
+    const p = writeFlat(ID, join(projectDir, '-private-var-folders-x-T-old'));
+    expect(findInProjectsBase(projectDir, ID, { mode: 'display', now: 1_001 })).toBe(p);
+  });
+
+  it(`display mode, past ${TRANSCRIPT_FREE_SCAN_DIRS} folders: real projects every time, temp folders after a doubling gap`, () => {
+    many();
+    mkdirSync(join(projectDir, '-Users-a-proj'));
+    const g = TRANSCRIPT_MISS_RESCAN_MS;
+    const d = (now: number, id = MISSING) => findInProjectsBase(projectDir, id, { mode: 'display', now });
+    expect(d(10_000, ID)).toBeNull();
+    const real = writeFlat(ID, join(projectDir, '-Users-a-proj'));
+    expect(d(10_001, ID)).toBe(real);
+    expect(d(20_000)).toBeNull(); // scan, next gap g
+    expect(d(20_000 + g)).toBeNull(); // scan, next gap 2g
+    const temp = writeFlat(MISSING, join(projectDir, '-private-var-folders-x-T-7'));
+    expect(d(20_000 + 3 * g - 1)).toBeNull();
+    expect(d(20_000 + 3 * g)).toBe(temp);
+    expect(TRANSCRIPT_MISS_RESCAN_MAX_MS).toBeGreaterThan(g);
+  });
+
+  it('display misses of different ids share one full-scan budget per base', () => {
+    many();
+    const other = '11111111-0000-4000-8000-000000000000';
+    expect(findInProjectsBase(projectDir, MISSING, { mode: 'display', now: 50_000 })).toBeNull();
+    const before = locateStats.fullScans;
+    expect(findInProjectsBase(projectDir, other, { mode: 'display', now: 50_000 + TRANSCRIPT_COLD_SCAN_SPACING_MS - 1 })).toBeNull();
+    expect(locateStats.fullScans).toBe(before);
+    findInProjectsBase(projectDir, other, { mode: 'display', now: 50_000 + TRANSCRIPT_COLD_SCAN_SPACING_MS });
+    expect(locateStats.fullScans).toBe(before + 1);
+  });
+
+  it('a temp folder made after the first listing is hot while new, then cold again', () => {
+    many();
+    expect(findInProjectsBase(projectDir, ID, { mode: 'display', now: 1_000 })).toBeNull();
+    mkdirSync(join(projectDir, '-private-tmp-new'));
+    expect(findInProjectsBase(projectDir, MISSING, { mode: 'display', now: 2_000 })).toBeNull(); // relists: -private-tmp-new is new
+    const p = writeFlat(ID, join(projectDir, '-private-tmp-new'));
+    expect(findInProjectsBase(projectDir, ID, { mode: 'display', now: 2_001 })).toBe(p); // hot, inside ID's gap
+    // Aged out: a new id there waits for its scan again (a hit keeps the folder hot, so use a fresh folder).
+    mkdirSync(join(projectDir, '-private-tmp-newer'));
+    const late = '22222222-0000-4000-8000-000000000000';
+    expect(findInProjectsBase(projectDir, late, { mode: 'display', now: 3_000 })).toBeNull();
+    const t = 3_000 + TRANSCRIPT_NEW_DIR_HOT_MS;
+    expect(findInProjectsBase(projectDir, late, { mode: 'display', now: t })).toBeNull(); // aged out; its gap passed: scanned
+    writeFlat(late, join(projectDir, '-private-tmp-newer'));
+    expect(findInProjectsBase(projectDir, late, { mode: 'display', now: t + 1 })).toBeNull(); // cold now: waits for its gap
+    expect(findInProjectsBase(projectDir, late, { mode: 'display', now: t + TRANSCRIPT_MISS_RESCAN_MS * 2 })).not.toBeNull();
+  });
+
+  it(`at most ${TRANSCRIPT_HOT_HITS_MAX} temp folders stay hot after a hit`, () => {
+    many();
+    for (let i = 0; i <= TRANSCRIPT_HOT_HITS_MAX; i++) {
+      const id = `${String(i).padStart(8, '0')}-1111-4000-8000-000000000000`;
+      writeFlat(id, join(projectDir, `-private-var-folders-x-T-${i}`));
+      expect(findInProjectsBase(projectDir, id)).not.toBeNull();
+    }
+    // The oldest hit's folder (T-0) went cold: a new id there is not found inside its gap.
+    const id2 = '33333333-0000-4000-8000-000000000000';
+    expect(findInProjectsBase(projectDir, id2, { mode: 'display', now: 1 })).toBeNull();
+    writeFlat(id2, join(projectDir, '-private-var-folders-x-T-0'));
+    expect(findInProjectsBase(projectDir, id2, { mode: 'display', now: 2 })).toBeNull();
+    // T-1 is still hot.
+    const id3 = '44444444-0000-4000-8000-000000000000';
+    writeFlat(id3, join(projectDir, '-private-var-folders-x-T-1'));
+    expect(findInProjectsBase(projectDir, id3, { mode: 'display', now: 3 })).not.toBeNull();
+  });
+
+  it('an unreadable or absent base is a miss, never a throw', () => {
+    expect(findInProjectsBase(join(projectDir, 'nope'), ID)).toBeNull();
   });
 });
