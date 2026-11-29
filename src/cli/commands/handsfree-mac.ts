@@ -191,7 +191,7 @@ export function registerHandsfreeMacCommand(hf: Command, io: () => MacCliIo = re
     });
 
   mac.command('stop')
-    .description('Return: close the tunnel, sign every phone out, allow sleep again')
+    .description('Return: close the tunnel, sign session phones out (kept ones stay paired), allow sleep again')
     .action(async () => {
       try { await callMac('POST', 'stop'); success('Mac mode is off; sleep and Low Power Mode are restored'); } catch (err) { failCli(err); }
     });
