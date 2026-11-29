@@ -542,7 +542,7 @@ Wave execution rules (mirrors the dependency map exactly):
   into the gate of the wave before it.
 - **A wait never outlives one Bash call.** `builder heavy` stands in line for 100 s at most per call
   (a Bash call is cut at 120 s). If the line is still full it goes on by itself as a detached runner
-  and prints `dreamcontext builder heavy --wait <id>`: run exactly that line (each call waits up to
+  and prints `dreamcontext builder heavy --wait <id>` (exit 78 = not passed yet, never treat it as green): run exactly that line (each call waits up to
   100 s; repeat it until it prints the exit). Never retry the original command and never wrap it
   in your own timeout: the place in line is kept and a retry only adds a second waiter.
 - **The full suite is the release cut's, not a goal's.** The full suite runs once per release cut, after its build, started with `builder heavy --detach` and followed with `--wait <id>`; a red full run is never run again: its red files are kept, and `dreamcontext builder test --failed` (no task needed) reruns only them plus the tests related to what changed since. A failing

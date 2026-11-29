@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { builderHeavy, checksDir, HEAVY_DIED_EXIT, HEAVY_NOT_RUN_EXIT, type BuilderDeps } from '../../src/cli/commands/builder.js';
+import { builderHeavy, checksDir, HEAVY_DIED_EXIT, HEAVY_HANDED_OVER_EXIT, HEAVY_NOT_RUN_EXIT, type BuilderDeps } from '../../src/cli/commands/builder.js';
 import { HEAVY_LOCK_BUSY_EXIT, heavyLockPath, heavySlotPaths } from '../../src/lib/builder-tools.js';
 import { acquireFileLock, releaseFileLock } from '../../src/lib/file-lock.js';
 import { readSuiteRecord, suiteRecordId, writeSuiteRecord } from '../../src/lib/suite-record.js';
@@ -107,6 +107,16 @@ describe('builder heavy --detach / --wait', () => {
     writeFileSync(join(root, 'self.sh'), `#!/bin/sh\necho "$@" > ${rec}\nexit 0\n`, { mode: 0o755 });
     await builderHeavy({ ...deps(), selfArgv: () => [join(root, 'self.sh')] }, [process.execPath, '-e', 'process.exit(0)'], { detach: true });
     expect(readFileSync(rec, 'utf-8')).toMatch(/--max-wait 1500 /);
+  });
+
+  it('a hand-over is exit 78, never 0: the check has not passed yet, and --wait follows it', async () => {
+    expect(acquireFileLock(heavyLockPath(repo), Date.now(), 60_000)).toBe(true);
+    try {
+      expect(await builderHeavy({ ...deps(), firstWaitS: 0 }, ['true'], {})).toBe(HEAVY_HANDED_OVER_EXIT);
+    } finally { releaseFileLock(heavyLockPath(repo)); }
+    expect(out.join('\n')).toMatch(/detached as h\w+/);
+    expect(err.join('\n')).toMatch(/goes on by itself/);
+    expect(await builderHeavy(deps(), [], { wait: idOf(), maxWait: '5' })).toBe(0);
   });
 
   it('the runner half: --run-id writes its state before the line and its exit at the end', async () => {
