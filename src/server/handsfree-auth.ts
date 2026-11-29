@@ -110,21 +110,83 @@ function writeJsonAtomic(path: string, data: unknown): void {
 
 // ─── Verifier + device store ────────────────────────────────────────────────
 
+/** A published wake key (D7): a P-256 public JWK (never `d`) and its id. */
+export interface WakeKey { kid: string; jwk: { kty: 'EC'; crv: 'P-256'; x: string; y: string } }
+
+/**
+ * A device record (store v2, C4). `kept`: signed in with a secret the owner's own page minted
+ * (D5): it survives Return and boot recovery, its expiry slides (`lastSeen + 30 d`), and only it
+ * may register a wake key. A session device (`kept: false`) is signed out at Return, as before.
+ */
 export interface DeviceRecord {
   idSha256: string;
   createdAt: number;
   expiresAt: number;
   /** A coarse device label from the signing-in browser ("iPhone · Safari"); Mac store only. */
   label?: string;
+  pairedVia?: 'qr' | 'passphrase';
+  kept?: boolean;
+  lastSeen?: number;
+  wakeKey?: WakeKey;
 }
 
 interface AuthState {
   generation: number;
   passphrase: ScryptVerifier | null;
+  /** The current passphrase was set by the owner's own page (D5); its own field, absent = false. */
+  passphraseOwnerMinted?: boolean;
   devices: DeviceRecord[];
 }
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const B64URL_RE = /^[A-Za-z0-9_-]+$/;
+/** A kept device's expiry and cookie are refreshed at most this often. */
+export const KEPT_REFRESH_MS = 24 * 60 * 60 * 1000;
+
+/** A P-256 public JWK of the expected shape (32-byte coordinates), or null. Never keeps `d`. */
+export function cleanWakeKey(v: unknown): WakeKey | null {
+  if (!v || typeof v !== 'object') return null;
+  const { kid, jwk } = v as { kid?: unknown; jwk?: unknown };
+  if (typeof kid !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(kid) || !jwk || typeof jwk !== 'object') return null;
+  const j = jwk as Record<string, unknown>;
+  if (j.kty !== 'EC' || j.crv !== 'P-256' || 'd' in j || typeof j.x !== 'string' || typeof j.y !== 'string') return null;
+  if (!B64URL_RE.test(j.x) || !B64URL_RE.test(j.y) || Buffer.from(j.x, 'base64url').length !== 32 || Buffer.from(j.y, 'base64url').length !== 32) return null;
+  return { kid, jwk: { kty: 'EC', crv: 'P-256', x: j.x, y: j.y } };
+}
+
+/** One device as the Mac lists it (never the session id). */
+export interface DeviceListing { id: string; label: string; createdAt: number; lastSeen: number; kept: boolean; pairedVia: 'qr' | 'passphrase'; wake: boolean }
+
+// ─── Device revocation side effects (G6) ────────────────────────────────────
+//
+// `revokeDevice` is THE one path that signs one device out: its sockets are cut (the sessions
+// listener below), and these listeners delete its push subscription and republish the edge's
+// wake-key list. Module-level, like the sessions listeners.
+
+const revokedListeners = new Set<(idSha256: string) => void>();
+
+export function onDeviceRevoked(listener: (idSha256: string) => void): () => void {
+  revokedListeners.add(listener);
+  return () => { revokedListeners.delete(listener); };
+}
+
+function notifyDeviceRevoked(idSha256: string): void {
+  for (const l of revokedListeners) {
+    try { l(idSha256); } catch (err) { console.warn(`[handsfree-auth] revoke listener failed: ${(err as Error).message}`); }
+  }
+}
+
+/** A kept device's wake key changed (set or gone): the Mac republishes the edge list. */
+const wakeKeyListeners = new Set<() => void>();
+export function onWakeKeysChanged(listener: () => void): () => void {
+  wakeKeyListeners.add(listener);
+  return () => { wakeKeyListeners.delete(listener); };
+}
+function notifyWakeKeysChanged(): void {
+  for (const l of wakeKeyListeners) {
+    try { l(); } catch (err) { console.warn(`[handsfree-auth] wake-key listener failed: ${(err as Error).message}`); }
+  }
+}
 
 export interface AuthStoreOptions {
   dir: string;
@@ -142,18 +204,34 @@ export class HandsfreeAuthStore {
     this.state = HandsfreeAuthStore.load(this.file);
   }
 
-  /** A corrupt or missing file reads as "no verifiers": nothing logs in (fail closed). */
+  /** A corrupt or missing file reads as "no verifiers": nothing logs in (fail closed). v1
+   *  records read as v2 session devices (`kept: false`, `pairedVia: 'qr'`, `lastSeen = createdAt`). */
   private static load(file: string): AuthState {
     const raw = readJson(file) as Partial<AuthState> | null;
-    const empty: AuthState = { generation: 0, passphrase: null, devices: [] };
+    const empty: AuthState = { generation: 0, passphrase: null, passphraseOwnerMinted: false, devices: [] };
     if (!raw || typeof raw !== 'object') return empty;
+    const passphrase = isValidVerifier(raw.passphrase) ? raw.passphrase : null;
     return {
       generation: Number.isInteger(raw.generation) && (raw.generation as number) >= 0 ? raw.generation as number : 0,
-      passphrase: isValidVerifier(raw.passphrase) ? raw.passphrase : null,
+      passphrase,
+      // Its own field beside the verifier, never inside the object isValidVerifier checks.
+      passphraseOwnerMinted: !!passphrase && raw.passphraseOwnerMinted === true,
       devices: Array.isArray(raw.devices)
         ? raw.devices.filter((d): d is DeviceRecord => !!d && typeof d.idSha256 === 'string' && SHA256_HEX_RE.test(d.idSha256)
           && typeof d.createdAt === 'number' && typeof d.expiresAt === 'number'
           && (d.label === undefined || (typeof d.label === 'string' && d.label.length <= 64)))
+          .map((d) => {
+            const kept = d.kept === true;
+            const wakeKey = kept ? cleanWakeKey(d.wakeKey) : null;
+            return {
+              idSha256: d.idSha256, createdAt: d.createdAt, expiresAt: d.expiresAt,
+              ...(d.label !== undefined ? { label: d.label } : {}),
+              pairedVia: d.pairedVia === 'passphrase' ? 'passphrase' as const : 'qr' as const,
+              kept,
+              lastSeen: typeof d.lastSeen === 'number' ? d.lastSeen : d.createdAt,
+              ...(wakeKey ? { wakeKey } : {}),
+            };
+          })
         : [],
     };
   }
@@ -170,49 +248,145 @@ export class HandsfreeAuthStore {
     return this.state.passphrase;
   }
 
+  /** The current passphrase was set by the owner's own page (`status().setup.passphraseKept`). */
+  get passphraseOwnerMinted(): boolean {
+    return !!this.state.passphrase && this.state.passphraseOwnerMinted === true;
+  }
+
   /**
-   * A new passphrase (POST /api/handsfree/mac/password, setup). Bumps the generation and signs
-   * every device out.
+   * A new passphrase (POST /api/handsfree/mac/password, setup, registration). Bumps the
+   * generation and signs every device out, each through {@link revokeDevice} (G6).
    */
-  setPassphrase(verifier: ScryptVerifier): { generation: number } {
+  setPassphrase(verifier: ScryptVerifier, o: { ownerMinted?: boolean } = {}): { generation: number } {
     if (!isValidVerifier(verifier)) throw new Error('setPassphrase: invalid verifier');
+    for (const h of this.state.devices.map((d) => d.idSha256)) this.revokeDeviceHash(h);
     const generation = this.state.generation + 1;
-    this.state = { generation, passphrase: verifier, devices: [] };
+    this.state = { generation, passphrase: verifier, passphraseOwnerMinted: o.ownerMinted === true, devices: [] };
     this.save();
     notifyDeviceSessionsChanged();
     return { generation };
   }
 
-  /** Revoke-all and Return: every device signed out, the generation bumped. */
+  /** Every device signed out, each through {@link revokeDevice}; the generation bumped. */
+  revokeAll(): number {
+    return this.revokeWhere(() => true);
+  }
+
+  /** Return and boot recovery (C4): only SESSION devices are signed out; kept ones stay. */
+  revokeSessionDevices(): number {
+    return this.revokeWhere((d) => d.kept !== true);
+  }
+
+  /** @deprecated the old name of {@link revokeAll}. */
   revokeAllLocal(): number {
-    const n = this.state.devices.length;
-    this.state = { ...this.state, generation: this.state.generation + 1, devices: [] };
+    return this.revokeAll();
+  }
+
+  private revokeWhere(pick: (d: DeviceRecord) => boolean): number {
+    const gone = this.state.devices.filter(pick).map((d) => d.idSha256);
+    for (const h of gone) this.revokeDeviceHash(h);
+    this.state = { ...this.state, generation: this.state.generation + 1 };
     this.save();
     notifyDeviceSessionsChanged();
-    return n;
+    return gone.length;
+  }
+
+  private live(d: DeviceRecord, now: number): boolean {
+    return d.expiresAt > now;
   }
 
   /** The live devices, newest first (the sheet's list; never an id). */
-  listDevices(): Array<{ id: string; label: string; createdAt: number }> {
+  listDevices(): DeviceListing[] {
     const now = this.now();
     return this.state.devices
-      .filter((d) => d.expiresAt > now)
+      .filter((d) => this.live(d, now))
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map((d) => ({ id: d.idSha256.slice(0, 8), label: d.label ?? 'device', createdAt: d.createdAt }));
+      .map((d) => ({
+        id: d.idSha256.slice(0, 8), label: d.label ?? 'device', createdAt: d.createdAt, lastSeen: d.lastSeen ?? d.createdAt,
+        kept: d.kept === true, pairedVia: d.pairedVia ?? 'qr', wake: !!d.wakeKey,
+      }));
   }
 
   /** Mint a device session; returns the raw id (cookie value), only its sha256 is kept. */
-  createDevice(label?: string): string {
+  createDevice(label?: string, o: { kept?: boolean; pairedVia?: 'qr' | 'passphrase' } = {}): string {
     const id = randomBytes(32).toString('base64url');
     const now = this.now();
-    const live = this.state.devices.filter((d) => d.expiresAt > now);
-    live.push({ idSha256: sha256Hex(id), createdAt: now, expiresAt: now + DEVICE_TTL_MS, ...(label ? { label: label.slice(0, 64) } : {}) });
-    const evicted = live.length > MAX_DEVICES;
-    while (live.length > MAX_DEVICES) live.shift();
+    const live = this.state.devices.filter((d) => this.live(d, now));
+    live.push({
+      idSha256: sha256Hex(id), createdAt: now, expiresAt: now + DEVICE_TTL_MS, ...(label ? { label: label.slice(0, 64) } : {}),
+      pairedVia: o.pairedVia ?? 'qr', kept: o.kept === true, lastSeen: now,
+    });
+    const evicted: DeviceRecord[] = [];
+    while (live.length > MAX_DEVICES) evicted.push(live.shift()!);
     this.state = { ...this.state, devices: live };
     this.save();
-    if (evicted) notifyDeviceSessionsChanged(); // the oldest device was signed out
+    if (evicted.length) {
+      for (const d of evicted) notifyDeviceRevoked(d.idSha256);
+      if (evicted.some((d) => d.wakeKey)) notifyWakeKeysChanged();
+      notifyDeviceSessionsChanged(); // the oldest device was signed out
+    }
     return id;
+  }
+
+  private findByHash(idSha256: string): DeviceRecord | null {
+    if (!SHA256_HEX_RE.test(idSha256)) return null;
+    const h = Buffer.from(idSha256, 'hex');
+    const now = this.now();
+    let found: DeviceRecord | null = null;
+    for (const d of this.state.devices) {
+      if (!this.live(d, now)) continue;
+      if (timingSafeEqual(h, Buffer.from(d.idSha256, 'hex'))) found = d;
+    }
+    return found;
+  }
+
+  /** Is this device kept (D5)? False for an unknown or expired one. */
+  isKeptDeviceHash(idSha256: string | null | undefined): boolean {
+    return typeof idSha256 === 'string' && this.findByHash(idSha256)?.kept === true;
+  }
+
+  /**
+   * A device-session request was seen: a kept device's `lastSeen` and expiry slide, at most once
+   * a day. True when they moved (the caller then sends a fresh cookie with the new Max-Age).
+   * A wake never calls this (C4).
+   */
+  touchDevice(idSha256: string | null | undefined): boolean {
+    if (typeof idSha256 !== 'string') return false;
+    const d = this.findByHash(idSha256);
+    const now = this.now();
+    if (!d || d.kept !== true || now - (d.lastSeen ?? d.createdAt) < KEPT_REFRESH_MS) return false;
+    const devices = this.state.devices.map((x) => x === d ? { ...x, lastSeen: now, expiresAt: now + DEVICE_TTL_MS } : x);
+    this.state = { ...this.state, devices };
+    this.save();
+    return true;
+  }
+
+  /** A kept device's wake key, set ONCE (G10). */
+  setWakeKey(idSha256: string, key: unknown): 'ok' | 'wake_key_set' | 'not_kept' | 'unknown' | 'bad_key' {
+    const d = this.findByHash(idSha256);
+    if (!d) return 'unknown';
+    if (d.kept !== true) return 'not_kept';
+    if (d.wakeKey) return 'wake_key_set';
+    const clean = cleanWakeKey(key);
+    if (!clean) return 'bad_key';
+    if (this.state.devices.some((x) => x.wakeKey?.kid === clean.kid)) return 'wake_key_set';
+    this.state = { ...this.state, devices: this.state.devices.map((x) => x === d ? { ...x, wakeKey: clean } : x) };
+    this.save();
+    notifyWakeKeysChanged();
+    return 'ok';
+  }
+
+  /** The unexpired kept devices' wake keys (what the Mac publishes to the edge). */
+  wakeKeys(): WakeKey[] {
+    const now = this.now();
+    return this.state.devices.filter((d) => d.kept === true && d.wakeKey && this.live(d, now)).map((d) => d.wakeKey!);
+  }
+
+  /** The wake key of an unexpired kept device by kid, with its label (wake.ts G3); else null. */
+  wakeKeyByKid(kid: string): { jwk: WakeKey['jwk']; label: string } | null {
+    const now = this.now();
+    const d = this.state.devices.find((x) => x.kept === true && x.wakeKey?.kid === kid && this.live(x, now));
+    return d ? { jwk: d.wakeKey!.jwk, label: d.label ?? 'device' } : null;
   }
 
   isValidDevice(id: string | null | undefined): boolean {
@@ -222,24 +396,34 @@ export class HandsfreeAuthStore {
 
   /** The same check by the id's sha256 (what a live socket keeps; never the raw cookie). */
   isValidDeviceHash(idSha256: string | null | undefined): boolean {
-    if (typeof idSha256 !== 'string' || !SHA256_HEX_RE.test(idSha256)) return false;
-    const h = Buffer.from(idSha256, 'hex');
-    const now = this.now();
-    let found = false;
-    for (const d of this.state.devices) {
-      if (d.expiresAt <= now) continue;
-      if (timingSafeEqual(h, Buffer.from(d.idSha256, 'hex'))) found = true;
-    }
-    return found;
+    return typeof idSha256 === 'string' && this.findByHash(idSha256) !== null;
   }
 
+  /**
+   * THE one path that signs ONE device out (G6): the record and its wake key go, its sockets are
+   * cut (sessions listener), its push subscription is deleted and the edge list republished
+   * (revoked listeners). `id` is the raw cookie value (a phone's own logout).
+   */
   revokeDevice(id: string): void {
-    const h = sha256Hex(id);
-    const devices = this.state.devices.filter((d) => d.idSha256 !== h);
-    if (devices.length === this.state.devices.length) return;
-    this.state = { ...this.state, devices };
+    this.revokeDeviceHash(sha256Hex(id));
+  }
+
+  /** "Çıkar": by the list's short id (the first 8 hex of the hash). How many went. */
+  revokeDeviceByListId(listId: string): number {
+    if (!/^[0-9a-f]{8}$/.test(listId)) return 0;
+    const hits = this.state.devices.filter((d) => d.idSha256.startsWith(listId)).map((d) => d.idSha256);
+    for (const h of hits) this.revokeDeviceHash(h);
+    return hits.length;
+  }
+
+  private revokeDeviceHash(h: string): void {
+    const gone = this.state.devices.find((d) => d.idSha256 === h);
+    if (!gone) return;
+    this.state = { ...this.state, devices: this.state.devices.filter((d) => d !== gone) };
     this.save();
     notifyDeviceSessionsChanged();
+    notifyDeviceRevoked(h);
+    if (gone.wakeKey) notifyWakeKeysChanged();
   }
 
   deviceCount(): number {
@@ -400,7 +584,7 @@ class Semaphore {
 
 export type LoginOutcome =
   | { ok: true; deviceId: string }
-  | { ok: false; status: 401 | 429 | 503; error: 'invalid_passphrase' | 'rate_limited' | 'busy' | 'not_configured'; retryAfterMs?: number };
+  | { ok: false; status: 401 | 429 | 503; error: 'invalid_passphrase' | 'invalid_token' | 'rate_limited' | 'busy' | 'not_configured'; retryAfterMs?: number };
 
 export interface HandsfreeAuthOptions extends AuthStoreOptions {
   sleep?: (ms: number) => Promise<void>;
@@ -417,8 +601,9 @@ export class HandsfreeAuth {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly scryptGate = new Semaphore(MAX_SCRYPT, MAX_SCRYPT_QUEUE);
   private readonly verify: (passphrase: string, v: ScryptVerifier) => Promise<boolean>;
-  /** The one outstanding QR login token (Mac mode): its sha256 and expiry, never the token. */
-  private loginToken: { sha256: string; expiresAt: number } | null = null;
+  /** The one outstanding QR login token (Mac mode): its sha256 and expiry, never the token, and
+   *  whether the owner's own page minted it (D5: decides kept vs session). */
+  private loginToken: { sha256: string; expiresAt: number; ownerMinted: boolean } | null = null;
 
   constructor(opts: HandsfreeAuthOptions) {
     this.store = new HandsfreeAuthStore(opts);
@@ -432,9 +617,9 @@ export class HandsfreeAuth {
    * Mac mode's QR: a 256-bit single-use login token, valid {@link MAC_LOGIN_TOKEN_TTL_MS}.
    * Only its sha256 is kept, in memory. Minting a new one invalidates every older one.
    */
-  issueLoginToken(): string {
+  issueLoginToken(o: { ownerMinted?: boolean } = {}): string {
     const token = randomBytes(32).toString('base64url');
-    this.loginToken = { sha256: sha256Hex(token), expiresAt: this.now() + MAC_LOGIN_TOKEN_TTL_MS };
+    this.loginToken = { sha256: sha256Hex(token), expiresAt: this.now() + MAC_LOGIN_TOKEN_TTL_MS, ownerMinted: o.ownerMinted === true };
     return token;
   }
 
@@ -453,13 +638,35 @@ export class HandsfreeAuth {
    * two requests racing with the same token yield exactly one 'ok'.
    */
   consumeLoginToken(token: string | null | undefined): LoginTokenOutcome {
+    return this.consumeLoginTokenFor(token).outcome;
+  }
+
+  /** {@link consumeLoginToken} plus whether the spent token was owner-minted. */
+  consumeLoginTokenFor(token: string | null | undefined): { outcome: LoginTokenOutcome; ownerMinted: boolean } {
     const cur = this.loginToken;
-    if (!cur || typeof token !== 'string' || token.length < 16 || token.length > 128) return 'invalid';
+    if (!cur || typeof token !== 'string' || token.length < 16 || token.length > 128) return { outcome: 'invalid', ownerMinted: false };
     const a = Buffer.from(sha256Hex(token), 'hex');
     const b = Buffer.from(cur.sha256, 'hex');
-    if (!timingSafeEqual(a, b)) return 'invalid';
+    if (!timingSafeEqual(a, b)) return { outcome: 'invalid', ownerMinted: false };
     this.loginToken = null;
-    return cur.expiresAt > this.now() ? 'ok' : 'expired';
+    return { outcome: cur.expiresAt > this.now() ? 'ok' : 'expired', ownerMinted: cur.ownerMinted };
+  }
+
+  /**
+   * `POST /api/handsfree/login {token}` (D6): THE one path that consumes a QR token. A failure
+   * counts toward the per-client limiter like a wrong passphrase. The device is kept when the
+   * token was owner-minted (D5).
+   */
+  loginWithToken(token: string, clientKey: string, label?: string): LoginOutcome {
+    const verdict = this.limiter.check(clientKey);
+    if (!verdict.allowed) return { ok: false, status: 429, error: 'rate_limited', retryAfterMs: verdict.retryAfterMs };
+    const r = this.consumeLoginTokenFor(token);
+    if (r.outcome !== 'ok') {
+      this.limiter.recordFailure(clientKey);
+      return { ok: false, status: 401, error: 'invalid_token' };
+    }
+    this.limiter.recordSuccess(clientKey);
+    return { ok: true, deviceId: this.store.createDevice(label, { kept: r.ownerMinted, pairedVia: 'qr' }) };
   }
 
   async attemptLogin(passphrase: string, clientKey: string, label?: string): Promise<LoginOutcome> {
@@ -481,7 +688,7 @@ export class HandsfreeAuth {
       return { ok: false, status: 401, error: 'invalid_passphrase' };
     }
     this.limiter.recordSuccess(clientKey);
-    return { ok: true, deviceId: this.store.createDevice(label) };
+    return { ok: true, deviceId: this.store.createDevice(label, { kept: this.store.passphraseOwnerMinted, pairedVia: 'passphrase' }) };
   }
 }
 
@@ -579,10 +786,14 @@ export async function handleHandsfreeLogin(req: IncomingMessage, res: ServerResp
   const auth = authFor(req);
   if (!auth) { sendJson(res, 404, { error: 'not_found', message: 'No route: POST /api/handsfree/login' }); return; }
   const body = await parseJsonBody(req);
-  const passphrase = body && typeof body.passphrase === 'string' ? body.passphrase : '';
   const mac = isPhoneSocket(req);
   const label = mac ? deviceLabel(req) : undefined;
-  const outcome = await auth.attemptLogin(passphrase, loginClientKey(req), label);
+  // `{token}` (the QR, D6) or `{passphrase}`; the token path is the one place a token is spent.
+  const token = body && typeof body.token === 'string' ? body.token : null;
+  const passphrase = body && typeof body.passphrase === 'string' ? body.passphrase : '';
+  const outcome = token !== null && mac
+    ? auth.loginWithToken(token, loginClientKey(req), label)
+    : await auth.attemptLogin(passphrase, loginClientKey(req), label);
   if (outcome.ok) {
     if (mac) notifyMacSignIn(label ?? 'device');
     res.setHeader('Set-Cookie', deviceCookieHeader(outcome.deviceId));
