@@ -12,7 +12,8 @@
 // Exports (stable):
 //   RECORDED_LIVE, transcriptIndex(store), matchTurn(turns, case), recordedLiveRows(cases, turnsOf)
 //   buildOfIdentity(identity, id)      a result row's build, rebuilt from its identity (for scoring)
-//   scoreDirs(store, names, cases)     every build and run of those result dirs, scored per kind
+//   scoreDirs(store, names, cases, paired?)  every build and run of those result dirs, scored per kind
+//                                      (paired: only cases every run of every replayed build answered)
 //   buildBaseline(store, scored, rows) baseline.json + BASELINE.md (compare.writeBaseline) and the stdout table
 //   fidelity(cases, runs, live, since) criterion 17's numbers and every judge-free mismatch with its cause
 //   problemCause(problem)              a problem row's cause class (no stderr, no text)
@@ -27,7 +28,7 @@ import { linesOfFile, sessionTurns, type SessionTurn } from './evidence.js';
 import { parseDelivery } from './parse-delivery.js';
 import { storeRoot } from './paths.js';
 import { buildIdentity, isProblem, isTreeBuild, readCases, type Build, type Case, type Delivered, type KindName, type ScoreRow } from './schema.js';
-import { rate, scoreBuild } from './score.js';
+import { rate, scoreBuild, unpaired } from './score.js';
 import { readGateSliceFile, setShaOf, slicePath } from './gate.js';
 import type { ReplayRow } from './replay.js';
 
@@ -155,7 +156,7 @@ export interface ScoredBuild {
 }
 
 /** Every build and run in those result dirs, scored per kind on the train cases its rows cover. */
-export function scoreDirs(store: string, names: readonly string[], cases: readonly Case[]): ScoredBuild[] {
+export function scoreDirs(store: string, names: readonly string[], cases: readonly Case[], paired = false): ScoredBuild[] {
   const known = new Map(cases.map((c) => [c.id, c]));
   const groups = new Map<string, { identity: string; id: string; dirs: Set<string>; rows: ReplayRow[] }>();
   const dropped = new Map<string, number>();
@@ -170,6 +171,12 @@ export function scoreDirs(store: string, names: readonly string[], cases: readon
       g.rows.push(r);
     }
   }
+  // Paired (a keep-or-revert read): a case a hook failed on in any run of any replayed build leaves every
+  // build's metrics, so one side's problem row never shrinks only its own denominators (score.ts).
+  const replayed = [...groups.values()].filter((g) => g.identity !== RECORDED_LIVE);
+  const skip = paired
+    ? unpaired([...new Set(replayed.flatMap((g) => g.rows.map((r) => r.caseId)))].map((x) => known.get(x)!), replayed.flatMap((g) => [...new Set(g.rows.map((r) => r.run))].map((run) => g.rows.filter((r) => r.run === run))))
+    : undefined;
   const out: ScoredBuild[] = [];
   for (const [key, g] of groups) {
     const build = buildOfIdentity(g.identity, g.id);
@@ -177,7 +184,7 @@ export function scoreDirs(store: string, names: readonly string[], cases: readon
     const rows = g.rows.map((r) => ({ ...r, identity: id }));
     const caseSet = [...new Set(rows.map((r) => r.caseId))].map((x) => known.get(x)!);
     const runs = [...new Set(rows.map((r) => r.run))].sort((a, b) => a - b);
-    const scored = runs.flatMap((run) => scoreBuild({ build, half: 'train', run, cases: caseSet, rows: rows.filter((r) => r.run === run) }));
+    const scored = runs.flatMap((run) => scoreBuild({ build, half: 'train', run, cases: caseSet, rows: rows.filter((r) => r.run === run), ...(skip ? { skip } : {}) }));
     assertIdentity(scored, build);
     const unl = scored.filter((r) => r.kind === 'all').map((r) => rate(r.unlabelledShare)).filter((x): x is number => x !== null);
     const problems: Record<string, number> = {};
@@ -351,7 +358,7 @@ export function sliceSpread(store: string, name: string, cases: readonly Case[])
 export function compareStep(store: string, names: string | readonly string[], cases: readonly Case[], candidateId: string, referenceId?: string): { cand: ScoredBuild; ref: ScoredBuild; comparison: Comparison } {
   const list = typeof names === 'string' ? names.split(',').map((x) => x.trim()).filter(Boolean) : names;
   const name = list.join('+');
-  const scored = scoreDirs(store, list, cases).filter((s) => s.role !== RECORDED_LIVE);
+  const scored = scoreDirs(store, list, cases, true).filter((s) => s.role !== RECORDED_LIVE);
   const cand = scored.find((s) => s.build.id === candidateId);
   const ref = scored.find((s) => s !== cand && (referenceId ? s.build.id === referenceId : true));
   if (!cand || !ref) throw new Error(`${name}: need the candidate ${candidateId} and a reference${referenceId ? ` ${referenceId}` : ''}; found ${scored.map((s) => s.build.id).join(', ') || 'none'}`);

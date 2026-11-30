@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { sealCase, validateScoreRow, type Case, type Delivered, type ExpectFile, type TreeBuild } from '../../scripts/memory-eval/bench/schema.js';
 import { IdentityMismatch, gradeKey, gradesOf, kindsOf, loadPooledGrades, scoreBuild, strata, unpaired } from '../../scripts/memory-eval/bench/score.js';
 import type { ReplayRow } from '../../scripts/memory-eval/bench/replay.js';
+import { compareRuns } from '../../scripts/memory-eval/bench/compare.js';
 
 const B: TreeBuild = { id: 'tree-acme0001', dist: '/tmp/acme/dist/index.js', commit: 'a'.repeat(40), memoryHash: 'b'.repeat(64) };
 const OTHER: TreeBuild = { ...B, id: 'tree-acme0002', commit: 'c'.repeat(40) };
@@ -139,6 +140,35 @@ describe('paired cases (skip = unpaired)', () => {
     const other = scoreBuild({ build: B, half: 'train', run: 0, cases, rows: otherRows, grades, skip }).find((r) => r.kind === 'all')!;
     expect(other.problems).toBe(2);
     expect(other.mustArrive).toEqual(all.mustArrive); // same denominators on both sides
+  });
+});
+
+describe('paired cases through the gate comparison (the 0.41.24 false fail)', () => {
+  // Same skill hits on both builds; the reference's second run failed on sk3.
+  const sk = (id: string) => mk(id, { kinds: ['skill'], expect: { files: [], skills: [{ name: 'video-edit', source: 'incident' }], rules: [], silence: false, never: { modelCall: false, peerFiles: true } } });
+  const sc = [sk('sk1'), sk('sk2'), sk('sk3')];
+  const runOf = (b: TreeBuild, run: number, fail: string[] = []) => sc.map((c) => row(c.id, fail.includes(c.id) ? null : dl({ skills: c.id === 'sk1' ? ['video-edit'] : [] }), { run }, b));
+  const cand = [runOf(B, 0), runOf(B, 1)];
+  const score = (b: TreeBuild, sets: ReplayRow[][], skip?: Set<string>) => sets.flatMap((rs, run) => scoreBuild({ build: b, half: 'train', run, cases: sc, rows: rs, ...(skip ? { skip } : {}) }));
+
+  it('unpaired, a reference problem reads as a skill-named drop; paired, it is the same', () => {
+    const ref = [runOf(OTHER, 0), runOf(OTHER, 1, ['sk3'])];
+    const before = compareRuns({ build: B, rows: score(B, cand) }, { build: OTHER, rows: score(OTHER, ref) }, {});
+    const v = (c: typeof before) => c.verdicts.find((x) => x.kind === 'all' && x.metric === 'skillNamed')!.verdict; // low sample: read the verdict
+    expect(v(before)).toBe('worse');
+    const skip = unpaired(sc, [...cand, ...ref]);
+    expect([...skip]).toEqual(['sk3']);
+    const after = compareRuns({ build: B, rows: score(B, cand, skip) }, { build: OTHER, rows: score(OTHER, ref, skip) }, {});
+    expect(v(after)).toBe('same');
+    expect(after.failures).toEqual([]);
+  });
+
+  it('a candidate with more problem rows still fails once the skip applies', () => {
+    const ref = [runOf(OTHER, 0), runOf(OTHER, 1)];
+    const bad = [runOf(B, 0, ['sk2']), runOf(B, 1, ['sk2', 'sk3'])];
+    const skip = unpaired(sc, [...bad, ...ref]);
+    const c = compareRuns({ build: B, rows: score(B, bad, skip) }, { build: OTHER, rows: score(OTHER, ref, skip) }, {});
+    expect(c.failures).toContain('problem rows: candidate 3, reference 0');
   });
 });
 
