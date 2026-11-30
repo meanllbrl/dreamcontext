@@ -155,6 +155,8 @@ export function SubAgentCard({
   const { open, onToggle } = useGroupCollapse(runs);
   // A superseded round was answered by the next one: its reports are history, folded until asked.
   const [showReports, setShowReports] = useState(false);
+  /** The run whose greyed Stop shows its reason in words (tap or focus). */
+  const [stopWhyOpen, setStopWhyOpen] = useState<string | null>(null);
   // Self-ticking elapsed readout while any run is still going — cleared once none are.
   const [tick, setTick] = useState(() => Date.now());
   useEffect(() => {
@@ -288,15 +290,27 @@ export function SubAgentCard({
               >Stop</button>
             )}
             {!onStop && stopMissing && run.status === 'running' && (
-              <button
-                type="button"
-                className="chat-bgshells-btn chat-subagents-stop is-missing"
-                data-subagent-stop-missing={run.taskId}
-                aria-disabled="true"
-                aria-label={stopMissing}
-                title={stopMissing}
-                onClick={(e) => e.preventDefault()}
-              >Stop</button>
+              <>
+                {/* D16: "Stop" stays the accessible name; the reason is its description, and a
+                    tap or focus shows it in words (a title never shows on touch or keyboard). */}
+                <button
+                  type="button"
+                  className="chat-bgshells-btn chat-subagents-stop is-missing"
+                  data-subagent-stop-missing={run.taskId}
+                  aria-disabled="true"
+                  aria-describedby={`subagent-stop-why-${run.taskId}`}
+                  aria-expanded={stopWhyOpen === run.taskId}
+                  title={stopMissing}
+                  onClick={(e) => { e.preventDefault(); setStopWhyOpen((v) => (v === run.taskId ? null : run.taskId)); }}
+                  onFocus={() => setStopWhyOpen(run.taskId)}
+                  onBlur={() => setStopWhyOpen((v) => (v === run.taskId ? null : v))}
+                >Stop</button>
+                <span
+                  id={`subagent-stop-why-${run.taskId}`}
+                  className={`chat-subagents-stop-why${stopWhyOpen === run.taskId ? ' is-open' : ''}`}
+                  data-testid="subagent-stop-why"
+                >{stopMissing}</span>
+              </>
             )}
             </div>
             {reportIds.has(run.taskId) && conversationId && !foldReports && (

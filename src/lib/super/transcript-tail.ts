@@ -213,9 +213,10 @@ export async function turnEndedInTranscript(path: string | null): Promise<number
  * `super read` of a child whose transcript is not a Claude file (a Gemini or Codex child, plan
  * gemini-esitlik D15): the neutral reader's JSONL (core/history.ts `readSession`, which checks the
  * id, the path and the project before it reads, and redacts), rendered the way a Claude tail is.
- * `reply`: the newest main-thread assistant reply, whole; else the dialogue lines of the end.
+ * `reply`: the newest main-thread assistant reply, whole; else the dialogue lines of the end, from
+ * the last `bytes` of the transcript (DEFAULT_READ_BYTES unless given), like a Claude tail.
  */
-export function renderNeutralRead(jsonl: string, o: { reply: boolean }): { text: string; reply: boolean; stoppedBy?: 'banner' } {
+export function renderNeutralRead(jsonl: string, o: { reply: boolean; bytes?: number }): { text: string; reply: boolean; stoppedBy?: 'banner' } {
   if (o.reply) {
     const lines = jsonl.split('\n');
     let stopped = false;
@@ -228,5 +229,8 @@ export function renderNeutralRead(jsonl: string, o: { reply: boolean }): { text:
       if (r.text) return { text: r.text, reply: true, ...(stopped ? { stoppedBy: 'banner' as const } : {}) };
     }
   }
-  return { text: renderTail({ text: jsonl, truncated: false }), reply: false };
+  const cap = o.bytes && o.bytes > 0 ? o.bytes : DEFAULT_READ_BYTES;
+  const buf = Buffer.from(jsonl, 'utf8');
+  if (buf.length <= cap) return { text: renderTail({ text: jsonl, truncated: false }), reply: false };
+  return { text: renderTail({ text: buf.subarray(buf.length - cap).toString('utf8'), truncated: true }), reply: false };
 }

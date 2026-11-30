@@ -62,7 +62,8 @@ export interface ModelPickerProps {
   accounts: AccountOption[];
   activeAccountId: string;
   onAccountChange?: (id: string) => void;
-  autoSwitch?: { enabled: boolean; onToggle: () => void };
+  /** The limit rule this chat's tool follows; `error` = the last change the server refused. */
+  autoSwitch?: { enabled: boolean; onToggle: () => void; error?: string };
   /** "New chats: Opus · High": what a new chat starts with. */
   newChatsLine?: string;
   onSetDefault?: () => void;
@@ -341,6 +342,7 @@ export function ModelPicker(p: ModelPickerProps) {
                     <span>Auto-switch near a limit</span>
                   </label>
                 )}
+                {p.autoSwitch?.error && <span className="mp-switch-error" role="alert" data-testid="model-picker-autoswitch-error">{p.autoSwitch.error}</span>}
                 <button type="button" className="mp-link mp-link--quiet" onClick={() => { p.onOpenSettings(accountsTarget(p.currentTool)); p.close(); }}>Add ›</button>
               </div>
             </div>

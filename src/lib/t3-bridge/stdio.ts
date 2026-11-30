@@ -46,6 +46,58 @@ export type AppContext = { key: string; text: string };
 export const CHAT_LADDER_MAX = 6;
 
 /**
+ * One owner turn's ladder bookkeeping in a chat (D6; end review r1, class fallback-outlives-its-turn).
+ * A rung the ladder took answers THIS turn only, as the grey line says: the model the owner's turn
+ * began on is remembered when the ladder first moves off it, and the next owner turn is sent on it
+ * again (`beginOwnerTurn` returns it, the bridge sets it back before the turn starts, so that turn's
+ * `system/init` names the owner's model). The owner's own `set_model` always wins and forgets it. A
+ * turn the owner stopped is never sent again on another rung.
+ */
+export class ChatLadderTurn<P = unknown> {
+  /** The owner's words of this turn, sent again on the next rung; null = nothing to repeat. */
+  prompt: P | null = null;
+  /** The tools this turn ran (a refused turn that ran one is never retried). */
+  tools: string[] = [];
+  /** The exact ids tried in this turn. */
+  tried = new Set<string>();
+  rungs = 0;
+  /** The model the owner's turn began on, once the ladder moved off it; null = not moved. */
+  private ownerModel: string | null = null;
+  private stopped = false;
+
+  /** A new owner turn: its bookkeeping starts over; returns the owner's model to set back, if the ladder moved it. */
+  beginOwnerTurn(prompt: P): string | null {
+    const back = this.ownerModel;
+    this.ownerModel = null;
+    this.stopped = false;
+    this.prompt = prompt;
+    this.tools = [];
+    this.tried = new Set();
+    this.rungs = 0;
+    return back;
+  }
+
+  /** The owner picked a model himself: his pick stands, nothing is set back. */
+  ownerSetModel(): void { this.ownerModel = null; }
+
+  /** The owner pressed Stop in this turn. */
+  ownerStopped(): void { this.stopped = true; }
+
+  /** May this turn's capacity result go again on another rung? Never after a Stop, never an aborted end. */
+  mayRetry(frame: { terminal_reason?: unknown }): boolean {
+    return !this.stopped && frame.terminal_reason !== 'aborted';
+  }
+
+  /** The ladder moves the session from `current` (the model in force) to `next` for the rest of this turn. */
+  moved(current: string, next: string): void {
+    if (this.ownerModel === null && current) this.ownerModel = current;
+    this.rungs += 1;
+    this.tried.add(next);
+    this.tools = [];
+  }
+}
+
+/**
  * One capacity refusal in a chat (D6, C5): the next rung on the same account, as the exact model id
  * to send, and the frame the pane draws as the grey line. The refused id is matched against the
  * account's models (a model alone, or a model at one of its efforts). A turn that ran a tool, a
@@ -467,41 +519,40 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
    * the grey line as the C5 frame. A refusal after a tool ran, or with no rung left, ends the turn
    * with the frame's `to: null` (and its `ranTools`). Never another account.
    */
-  let turnPrompt: { text: string; context: AppContext[] } | null = null;
-  let turnTools: string[] = [];
-  let ladderTried = new Set<string>();
-  let ladderRungs = 0;
+  const ladder = new ChatLadderTurn<{ text: string; context: AppContext[] }>();
   const ladderTakes = (frame: WireFrame): boolean => {
     if (frame.type === 'assistant' && !frame.parent_tool_use_id) {
       const content = (frame.message as { content?: unknown } | undefined)?.content;
-      if (Array.isArray(content)) for (const b of content as Array<Record<string, unknown>>) if (b?.type === 'tool_use' && typeof b.name === 'string') turnTools.push(b.name);
+      if (Array.isArray(content)) for (const b of content as Array<Record<string, unknown>>) if (b?.type === 'tool_use' && typeof b.name === 'string') ladder.tools.push(b.name);
       return false;
     }
     if (!isInstanceTool(args.tool) || frame.type !== 'result' || frame.parent_tool_use_id || frame.dc_synthetic || !frame.dc_capacity || typeof frame.dc_capacity !== 'object') return false;
+    // A turn the owner stopped ends as it ended: never sent again on another rung.
+    if (!ladder.mayRetry(frame)) return false;
     const adapter = getAdapter(args.tool);
     if (!adapter) return false;
     const named = (frame.dc_capacity as { model?: unknown }).model;
     const refused = typeof named === 'string' && named ? named : currentModel;
     const account = instanceAccount ?? INSTANCE_PRIMARY_ID;
-    const ranTools = [...new Set(turnTools)];
-    const prompt = turnPrompt;
-    ladderTried.add(refused);
+    const ranTools = [...new Set(ladder.tools)];
+    const prompt = ladder.prompt;
+    ladder.tried.add(refused);
     // A turn that ran a tool, or one we cannot repeat, stops here: the frame says so, then the result.
-    if (!prompt || ranTools.length || ladderRungs >= CHAT_LADDER_MAX) {
-      emit(chatCapacityStep({ tool: adapter.id, account, refused, models: [], familyOrder: adapter.familyOrder, ranTools, tried: ladderTried, home }).frame as unknown as WireFrame);
+    if (!prompt || ranTools.length || ladder.rungs >= CHAT_LADDER_MAX) {
+      emit(chatCapacityStep({ tool: adapter.id, account, refused, models: [], familyOrder: adapter.familyOrder, ranTools, tried: ladder.tried, home }).frame as unknown as WireFrame);
       return false;
     }
     if (refused) markCapacity(adapter.id, account, refused, { home });
     void (async () => {
       const models = await adapter.models(account).catch(() => [] as ModelInfo[]);
-      const step = chatCapacityStep({ tool: adapter.id, account, refused, models, familyOrder: adapter.familyOrder, ranTools, tried: ladderTried, home });
+      // A Stop that came while the rungs were read: the turn ends as it is.
+      if (!ladder.mayRetry(frame)) { onSessionFrame(frame, true); return; }
+      const step = chatCapacityStep({ tool: adapter.id, account, refused, models, familyOrder: adapter.familyOrder, ranTools, tried: ladder.tried, home });
       emit(step.frame as unknown as WireFrame);
       if (!step.next) { onSessionFrame(frame, true); return; }
-      ladderRungs += 1;
-      ladderTried.add(step.next);
+      ladder.moved(currentModel, step.next);
       session.setModel(step.next);
       currentModel = step.next;
-      turnTools = [];
       chain = chain.then(() => session.send(prompt.text, prompt.context)).catch((err) => {
         emit({ type: 'system', subtype: 'bridge_error', message: String(err).slice(0, 400), dc_tool: args.tool });
         onSessionFrame(frame, true);
@@ -749,7 +800,12 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       if (keepsThread && !isInjectedUserText(text)) recordThreadTurn(session.nativeThreadId, args.cwd, 'user', text, home, args.account);
       const context = session.busy || nativeCommand ? [] : [...titler.nudge(), ...pending.splice(0), ...onceAThread(brain)];
       // A new owner turn (never a steer into a running one) is what the ladder repeats on capacity.
-      if (!session.busy) { turnPrompt = { text: expanded ?? text, context }; turnTools = []; ladderTried = new Set(); ladderRungs = 0; }
+      // The rung a capacity refusal took answered that turn only (the grey line says so): this turn
+      // goes on the owner's own model again, so its `system/init` names it (D6).
+      if (!session.busy) {
+        const back = ladder.beginOwnerTurn({ text: expanded ?? text, context });
+        if (back && back !== currentModel) { session.setModel(back); currentModel = back; }
+      }
       await session.send(expanded ?? text, args.tool === 'codex' ? fitCodexContext(context) : context);
       return;
     }
@@ -774,6 +830,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           // Always acked, and within a second: the server's watchdog kills a child whose Stop is
           // not answered in 5 s, and an ACP agent's cancel can take 15 s to come back. The turn's
           // end still follows: the agent's own, or the bridge's after STOP_CONFIRM_MS.
+          ladder.ownerStopped();
           const stopping = session.interrupt().then(() => undefined, (err: unknown) => String(err).slice(0, 200));
           const early = await Promise.race([stopping, new Promise<'pending'>((r) => { setTimeout(() => r('pending'), ACK_STOP_MS).unref(); })]);
           // A late refusal is not the owner's news: the turn ends either way (the agent's own end,
@@ -782,7 +839,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           return;
         }
         case 'set_model':
-          if (typeof req.model === 'string' && req.model) { session.setModel(req.model); currentModel = req.model; }
+          // The owner's pick always wins over a model the ladder put in: nothing is set back.
+          if (typeof req.model === 'string' && req.model) { session.setModel(req.model); currentModel = req.model; ladder.ownerSetModel(); }
           ack(frame.request_id);
           return;
         case 'stop_task': {

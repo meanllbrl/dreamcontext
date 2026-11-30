@@ -2,11 +2,10 @@
  * The r29 picker in the composer (Track T W4): the part that reads the machine. Mounted only
  * while the menu is open, so the auto-switch flag costs nothing otherwise.
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useApi, useVaultId, emitInstance } from '../../../../context/VaultContext';
-import { useClaudeAccounts } from '../../../../hooks/useAgentCapabilities';
+import { useVaultId, emitInstance } from '../../../../context/VaultContext';
 import { OPEN_TOOL_CHAT_EVENT, type OpenToolChatDetail } from '../../../../lib/chatToolBinding';
 import { defaultToolId, isDefaultTool } from '../../../../lib/runtimeTools';
+import { useToolRule } from '../../../../lib/toolRules';
 import { useEmbed } from '../../../embed/embedMode';
 import type { AccountOption, ToolPick } from '../ComposerMenus';
 import { ModelPicker, type SettingsTarget } from './ModelPicker';
@@ -26,30 +25,14 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
   savedDefault: boolean;
   close: () => void;
 }) {
-  const api = useApi();
   const { bus } = useVaultId();
   // An embed has no chat surface to open a new chat in.
   const embedded = !!useEmbed();
-  const res = useClaudeAccounts(true);
-  // Each tool keeps its own limit rules (account-rules.ts), keyed by its wire id: a Codex chat's
-  // switch is Codex's. A tool the rules file has no entry for draws no switch at all.
   const current = pick.current || defaultToolId();
-  const ownRules = !isDefaultTool(current);
-  const qc = useQueryClient();
-  const rules = useQuery({
-    queryKey: ['agent-account-rules'],
-    queryFn: () => api.get<Record<string, { autoSwitch?: boolean } | undefined>>('/agent/accounts/rules'),
-    enabled: ownRules,
-  });
-  const autoSwitch = ownRules ? rules.data?.[current]?.autoSwitch : res.data?.autoSwitch;
-  const toggleAutoSwitch = (): void => {
-    if (ownRules) {
-      void api.post('/agent/accounts/rules', { tool: current, patch: { autoSwitch: !autoSwitch } })
-        .then(() => qc.invalidateQueries({ queryKey: ['agent-account-rules'] }));
-      return;
-    }
-    void api.post('/agent/accounts/auto-switch', { enabled: !autoSwitch }).then(() => res.refetch());
-  };
+  // The switch is the rule the server applies to this chat's tool (lib/toolRules.ts): its own
+  // entry when it has one (Codex), else the default tool's (Gemini today). Never another tool's.
+  const rule = useToolRule(current);
+  const toggleAutoSwitch = (): void => { if (rule.on !== undefined) void rule.set(!rule.on); };
   const openSettings = (target: SettingsTarget): void => emitInstance(bus, 'dreamcontext-agent-open-page', { page: 'settings', id: target });
 
   // A version without this chat's effort lands on one it has: the CLI would take the old value
@@ -78,9 +61,10 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
       accounts={accounts}
       activeAccountId={activeAccountId}
       onAccountChange={onAccountChange}
-      autoSwitch={autoSwitch === undefined || embedded ? undefined : {
-        enabled: autoSwitch,
+      autoSwitch={rule.on === undefined || embedded ? undefined : {
+        enabled: rule.on,
         onToggle: toggleAutoSwitch,
+        ...(rule.error ? { error: rule.error } : {}),
       }}
       newChatsLine={newChatsLine}
       onSetDefault={onSetDefault}

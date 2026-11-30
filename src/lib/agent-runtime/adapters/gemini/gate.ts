@@ -28,7 +28,7 @@ import { plainCommands } from '../../../t3-bridge/headless-envelope.js';
 import { SUPER_CREW_SURFACES, geminiWriteRoots as bridgeWriteRoots, isUnderDreamcontextHome, shellAllowMatch } from '../../../t3-bridge/policy.js';
 // The light core only: the gate hook loads this module on every tool call (never `agent-runtime/index.js`).
 import type { DeniedKind, SurfacePolicy } from '../../contract.js';
-import { agentPlaces, isCodeConfigPath, isGeminiRead, pathValuesOf, readDeniedPath, treeHoldsDenied } from '../../core/surface-policy.js';
+import { agentPlaces, isCodeConfigPath, isGeminiRead, pathValuesOf, readDeniedPath, runFolderInScope, treeHoldsDenied, writeAllowForms } from '../../core/surface-policy.js';
 
 export const ANTIGRAVITY_GATE_NAME = 'dreamcontext-gate';
 /** The hook touches this file each time it runs, so a child can prove it did. */
@@ -577,7 +577,9 @@ function writeAdmitted(spelled: string, call: GeminiGateCall, g: GeminiGateEnv):
   const abs = expandAt(spelled, call.cwd, home);
   const real = realOf(abs);
   if (isUnderDreamcontextHome(real, home) || isUnderDreamcontextHome(abs, home) || isUnderDreamcontextHome(real, realOf(home))) return false;
-  if (g.policy.write.allow.some((glob) => globRe(glob).test(real) || globRe(glob).test(abs))) {
+  // Where the edit really lands, as the roots below: a link under an allowed folder that points
+  // outside it never admits the write (end review r1, path judged by its spelling).
+  if (g.policy.write.allow.some((glob) => writeAllowForms(glob).some((form) => globRe(form).test(real)))) {
     // A glob names its own place; the code-config rule holds on the whole path inside it (a
     // `.git`, `.agent` or `.antigravity` segment anywhere, as the answerer's rule in policy.ts).
     return !isCodeConfigPath(real) && !isCodeConfigPath(abs);
@@ -694,7 +696,9 @@ function verdictOf(call: GeminiGateCall, g: GeminiGateEnv): GeminiVerdict {
       if (p.shell.base === 'reads' && isGeminiRead(command, g.env, placesOf())) {
         return operandsClean(command, call, p, home) ? { kind: 'admit' } : hard('this command reads a path this surface may not read');
       }
-      if (allowedPrefix(command, p.shell.allow, g.env, placesOf)) return { kind: 'admit' };
+      // S6: a prefix rule admits the command only where it runs inside the session's folders (the
+      // CLI it starts finds its vault from its `Cwd`): any other folder follows `unlisted`.
+      if (allowedPrefix(command, p.shell.allow, g.env, placesOf) && runFolderInScope(call.args.Cwd, call.workspace, geminiWriteRoots(call, g))) return { kind: 'admit' };
     } else if (p.shell.base === 'all') {
       return { kind: 'admit' };
     }

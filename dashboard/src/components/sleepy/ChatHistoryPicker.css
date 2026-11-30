@@ -337,3 +337,8 @@
   text-transform: none;
   letter-spacing: 0;
 }
+
+/* A row whose tool this Mac does not have (D16): shown, greyed, never resumed; its reason is the
+   row's own second line, so touch and keyboard read it too. */
+.chp-row--missing { opacity: 0.55; cursor: default; }
+.chp-row--missing .chp-row-missing-note { color: var(--color-text-secondary); font-style: italic; }

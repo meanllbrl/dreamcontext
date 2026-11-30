@@ -66,14 +66,14 @@ describe('every read site goes through it', () => {
 
 describe('a Codex chat never flips Claude\'s switch', () => {
   it('the composer picker and the limit card write the pane\'s own tool', () => {
-    // Tools as data (gemini-esitlik W3): any tool but the default posts ITS OWN rule under the
-    // pane's wire id; only the default tool reaches Claude's own auto-switch route.
+    // One answer to "whose limit rule does this tool follow" (lib/toolRules.ts, end review r1):
+    // the picker toggle and the limit card both use it, and neither posts a rule by hand.
     const picker = read('components/sleepy/chat/model-picker/ComposerModelPicker.tsx');
-    expect(picker).toMatch(/const current = pick\.current \|\| defaultToolId\(\);\s+const ownRules = !isDefaultTool\(current\);/);
-    expect(picker).toMatch(/if \(ownRules\) \{\s+void api\.post\('\/agent\/accounts\/rules', \{ tool: current, patch: \{ autoSwitch: !autoSwitch \} \}\)/);
+    expect(picker).toMatch(/const rule = useToolRule\(current\);/);
+    expect(picker).not.toMatch(/api\.post\('\/agent\/accounts\/(rules|auto-switch)'/);
     const banners = read('components/sleepy/chat/Banners.tsx');
-    expect(banners).toMatch(/const ownRules = !isDefaultTool\(tool\);/);
-    expect(banners).toMatch(/ownRules\s+\? api\.post\('\/agent\/accounts\/rules', \{ tool, patch: \{ autoSwitch: true \} \}\)\s+: api\.post\('\/agent\/accounts\/auto-switch', \{ enabled: true \}\)/);
+    expect(banners).toMatch(/const rule = useToolRule\(tool\);/);
+    expect(banners).not.toMatch(/api\.post\('\/agent\/accounts\/(rules|auto-switch)'/);
     // The limit card gets the pane's own tool, never a default.
     expect(read('components/sleepy/ChatPane.tsx')).toMatch(/<AccountSwitchBanner [^>]*tool=\{session\.tool\} \/>/);
   });

@@ -87,9 +87,21 @@ export function pastChatTool(tool: string | null | undefined, tools: readonly Ru
   if (!tool || isDefaultTool(tool, tools)) return { wire: '', tag: '', missing: false };
   const known = findRuntimeTool(tool, tools);
   if (known) return { wire: wireIdOf(known), tag: known.label, missing: false };
-  // Before the list arrives nothing is missing: the row resumes on the id it carries.
-  return { wire: tool, tag: toolLabel(tool, tools), missing: tools.length > 0 };
+  // Before the list arrives nothing is missing, and a registry id resumes under the wire id the
+  // server's adapters store (a chat socket never gets `gemini`).
+  if (tools.length === 0) {
+    const wire = BOOT_WIRE_IDS[tool] ?? tool;
+    return { wire, tag: toolLabel(tool, tools), missing: false };
+  }
+  return { wire: tool, tag: toolLabel(tool, tools), missing: true };
 }
+
+/**
+ * The registry ids the server sends whose wire id differs (D2: `gemini` is stored as
+ * `antigravity`), read only until `/api/agent-runtime/tools` answers; afterwards the list's
+ * `storedIds` decide. MIRRORED from the adapters' `storedIds` (gemini/index.ts).
+ */
+const BOOT_WIRE_IDS: Readonly<Record<string, string>> = { gemini: 'antigravity' };
 
 /** D16: the greyed row's note ("Gemini'de yok: bu Mac'te kurulu değil"). */
 export function pastChatMissingNote(tag: string, t: (key: string) => string): string {
@@ -423,11 +435,10 @@ export function ChatHistoryPicker({ open, onClose, onPick, openIds, projects, cu
                 role="option"
                 aria-selected={isFocused}
                 aria-disabled={own.missing || undefined}
-                title={missingNote}
+                aria-describedby={own.missing ? `chp-missing-${i}` : undefined}
                 data-row-index={i}
                 data-tool-missing={own.missing ? 'true' : undefined}
                 className={`chp-row${isFocused ? ' chp-row--focused' : ''}${isOpen ? ' chp-row--open' : ''}${own.missing ? ' chp-row--missing' : ''}`}
-                style={own.missing ? { opacity: 0.5, cursor: 'default' } : undefined}
                 data-testid={s.superCount !== undefined ? 'chp-super-group' : undefined}
                 onClick={() => pick(s)}
                 onMouseEnter={() => setFocused(i)}
@@ -435,9 +446,12 @@ export function ChatHistoryPicker({ open, onClose, onPick, openIds, projects, cu
                 <span className="chp-row-glyph" aria-hidden="true">◆</span>
                 <span className="chp-row-main">
                   <span className="chp-row-title"><Marked text={s.title} tokens={tokens} /></span>
-                  {matchLine
-                    ? <span className="chp-row-preview chp-row-match" data-testid="chp-match"><Marked text={matchLine} tokens={tokens} /></span>
-                    : s.preview && <span className="chp-row-preview">{s.preview}</span>}
+                  {missingNote
+                    // D16, visible on touch and keyboard focus too: the reason in the row itself.
+                    ? <span className="chp-row-preview chp-row-missing-note" id={`chp-missing-${i}`} data-testid="chp-tool-missing">{missingNote}</span>
+                    : matchLine
+                      ? <span className="chp-row-preview chp-row-match" data-testid="chp-match"><Marked text={matchLine} tokens={tokens} /></span>
+                      : s.preview && <span className="chp-row-preview">{s.preview}</span>}
                 </span>
                 <span className="chp-row-meta">
                   <span className="chp-row-when">{whenLabel(s.updatedAt, now)}</span>

@@ -36,7 +36,8 @@ const TR: Record<string, string> = {
   'runtime.fallback.limit': '{from} hesabının sınırı doldu; bu tur {to} ile cevaplandı.',
   'runtime.fallback.limitStopped': '{from} hesabının sınırı doldu; tur durdu.',
   'runtime.fallback.ran': 'Önce çalışan: {tools}.',
-  'runtime.fallback.thisAccount': 'Bu',
+  // Fills the genitive slot of the limit sentence: "Bu sohbetin hesabının sınırı doldu" (end review r1).
+  'runtime.fallback.thisAccount': 'Bu sohbetin',
 };
 const t = (k: string): string => TR[k] ?? k;
 

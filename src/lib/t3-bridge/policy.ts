@@ -20,7 +20,7 @@ import { memberFileWriteTarget, ownerStoreWriteTarget } from '../agents/member-f
 import { movesGuardedPlace } from '../agent-runtime/adapters/gemini/gate.js';
 import { isMarketingEnvPath } from '../marketing/path-guards.js';
 import type { SurfacePolicy } from '../agent-runtime/contract.js';
-import { isCodeConfigPath, isGeminiRead, pathValuesOf, treeHoldsDenied } from '../agent-runtime/core/surface-policy.js';
+import { isCodeConfigPath, isGeminiRead, pathValuesOf, readDeniedPath, runFolderInScope, treeHoldsDenied, writeAllowForms } from '../agent-runtime/core/surface-policy.js';
 import { plainCommands } from './headless-envelope.js';
 
 export type ChatPermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
@@ -244,7 +244,9 @@ export function geminiBridgeVerdict(policy: SurfacePolicy, tool: string, input: 
       if (isUnderDreamcontextHome(real, ctx.home) || isUnderDreamcontextHome(path, ctx.home)) return unlisted('An edit inside ~/.dreamcontext is never automatic.');
       if (isCodeConfigPath(real) || isCodeConfigPath(path)) return unlisted('An edit of a repository\'s config (.git, .gitattributes, .gitmodules, the agent\'s own config) is never automatic.');
       const inRoots = policy.write.scope === 'roots' && ctx.roots.some((r) => inside(real, r));
-      const inAllow = policy.write.allow.some((g) => absGlobMatch(g, real) || absGlobMatch(g, path));
+      // Where the edit really lands, as `inRoots`: a link under an allowed folder that points
+      // outside it never admits the write (end review r1, path judged by its spelling).
+      const inAllow = policy.write.allow.some((g) => writeAllowForms(g).some((form) => absGlobMatch(form, real)));
       if (!inRoots && !inAllow) return unlisted('This edit is outside the folders this session may change on its own.');
     }
     return admitted();
@@ -254,7 +256,9 @@ export function geminiBridgeVerdict(policy: SurfacePolicy, tool: string, input: 
     const command = typeof rec.command === 'string' ? rec.command : '';
     if (policy.shell.base === 'all') return admitted();
     if (command && policy.shell.base === 'reads' && isGeminiRead(command, ctx.env, ctx.places)) return admitted();
-    if (command && shellAllowMatch(command, policy.shell.allow, ctx.env, ctx.places)) return admitted();
+    // S6: a prefix rule admits the command only where it runs inside the session's folders (the
+    // CLI it starts finds its vault from that folder): any other `cwd` follows `unlisted`.
+    if (command && shellAllowMatch(command, policy.shell.allow, ctx.env, ctx.places) && runFolderInScope(rec.cwd ?? rec.Cwd, ctx.cwd, ctx.roots)) return admitted();
     return unlisted('This command is not one this session runs on its own (git included, on Gemini).');
   }
   if (NETWORK_TOOLS.has(tool)) {
@@ -272,19 +276,22 @@ export function geminiBridgeVerdict(policy: SurfacePolicy, tool: string, input: 
   if (READ_TOOLS.has(tool)) {
     // P3: every path value is judged; a search or listing with none is never judged as the workspace.
     const search = tool !== 'Read';
-    const paths = callPaths(input, ctx.cwd, ctx.home).map(nearestRealPath);
-    if (!paths.length) {
+    const spelledPaths = callPaths(input, ctx.cwd, ctx.home);
+    if (!spelledPaths.length) {
       if (search) return { kind: 'refuse', why: 'This search names no folder that can be judged: name one.' };
       return unlisted('This read names no file that can be judged.');
     }
     const d = policy.readDeny;
     const reach = [realOrSelf(ctx.cwd), ...policy.extraRoots.map(realOrSelf)];
-    for (const path of paths) {
-      if (d && (d.homeDirs.some((h) => inside(path, h)) || d.homeFiles.includes(path) || d.anywhere.some((g) => absGlobMatch(g.startsWith('/') ? g : `/${g}`, path)))) {
+    for (const spelled of spelledPaths) {
+      const path = nearestRealPath(spelled);
+      // Core's one rule (`readDeniedPath`): the spelled path AND its real place, each against the
+      // deny list's spelled and real forms (a `~/.aws` linked elsewhere is still `~/.aws`).
+      if (d && readDeniedPath(spelled, d)) {
         return { kind: 'refuse', why: 'This file holds credentials: it is never read on this run.' };
       }
       if (search && d) {
-        const tree = treeHoldsDenied(path, d, ctx.home ? { home: ctx.home } : {});
+        const tree = treeHoldsDenied(spelled, d, ctx.home ? { home: ctx.home } : {});
         if (tree === 'denied') return { kind: 'refuse', why: 'This folder holds credentials: it is never searched on this run.' };
         if (tree === 'too-big') return { kind: 'refuse', why: 'This folder is too big to check: search a narrower folder.' };
       }

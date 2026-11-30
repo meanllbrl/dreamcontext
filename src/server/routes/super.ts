@@ -462,7 +462,7 @@ const hasChild = (state: SuperState, id: string): boolean =>
  * not a Claude file. Its pane's tab map names its native thread; the reader takes that, else the
  * child's own id. Null when the reader finds nothing it may serve (S3: id, path, project checked).
  */
-export function neutralChildRead(root: string, child: string, reply: boolean, o: { home?: string } = {}): ReturnType<typeof renderNeutralRead> | null {
+export function neutralChildRead(root: string, child: string, reply: boolean, o: { home?: string; bytes?: number } = {}): ReturnType<typeof renderNeutralRead> | null {
   const projectRoot = dirname(root);
   let linkedRoots: string[] = [];
   try { linkedRoots = resolveLinkedRepos(projectRoot, o.home).filter((r) => r.present && r.path).map((r) => r.path as string); } catch { linkedRoots = []; }
@@ -472,7 +472,7 @@ export function neutralChildRead(root: string, child: string, reply: boolean, o:
     let read: ReturnType<typeof readSession> = null;
     // S3 step 2: the same known secret values `history read` redacts (criterion 11).
     try { read = readSession(id, { projectRoot, linkedRoots, secrets: knownSecretValues(), ...(o.home ? { home: o.home } : {}) }); } catch { read = null; }
-    if (read) return renderNeutralRead(read.text, { reply });
+    if (read) return renderNeutralRead(read.text, { reply, ...(o.bytes ? { bytes: o.bytes } : {}) });
   }
   return null;
 }
@@ -3046,7 +3046,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       // A child on another tool (Gemini, Codex): its transcript through the neutral reader (D15),
       // by the native thread its pane's tab map recorded, else its own id. The reader checks the id,
       // the path and that the session ran in this project or a linked repo, and redacts.
-      const neutral = neutralChildRead(root, child, !raw);
+      const neutral = neutralChildRead(root, child, !raw, { bytes: want });
       if (neutral) {
         ok(res, {
           child, reply: neutral.reply, status: childStatus(child),

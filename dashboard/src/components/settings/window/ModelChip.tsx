@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { createPortal } from 'react-dom';
 import { usePickerTools } from '../../../hooks/usePickerTools';
 import { effortLabel } from '../../../lib/agentComposer';
-import { isDefaultTool } from '../../../lib/runtimeTools';
+import { isDefaultTool, sameTool } from '../../../lib/runtimeTools';
 import { ModelPicker, ToolMark, type PickerTarget, type SettingsTarget } from '../../sleepy/chat/model-picker/ModelPicker';
 import { rowLabelFor, type PickerTool, type PickerToolState } from '../../sleepy/chat/model-picker/pickerModel';
 import './ModelChip.css';
@@ -56,7 +56,14 @@ export function ModelChip<T extends string = PickerTool>({ value, fallback, inhe
   const chipRef = useRef<HTMLButtonElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<CSSProperties>({ visibility: 'hidden' });
-  const tools = usePickerTools(isDefaultTool(value.tool) ? value.model : '', { surface: surface ?? null });
+  const listed = usePickerTools(isDefaultTool(value.tool) ? value.model : '', { surface: surface ?? null });
+  // D16: a tool the job names as locked (Sleep, Assistant: "runs on Claude Code only") is shown,
+  // greyed with that reason, never hidden, even when it cannot run the job's surface.
+  const every = usePickerTools(isDefaultTool(value.tool) ? value.model : '');
+  const lockedIds = Object.keys(target?.lockedTools ?? {});
+  const tools = lockedIds.length
+    ? [...listed, ...every.filter((x) => !listed.some((l) => l.tool === x.tool) && lockedIds.some((k) => sameTool(k, x.tool)))]
+    : listed;
 
   const shownModel = value.model || fallback?.model || '';
   const shownEffort = value.effort || fallback?.effort || '';

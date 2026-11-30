@@ -130,13 +130,16 @@
 /* A live capacity mark (plan gemini-esitlik D6): the row stays pickable and says so at its end,
    in the warning ink (a tinted word, not a filled chip); the footer says when it is tried again. */
 .mp-row-note {
-  flex: 0 0 auto; margin-left: auto; padding-left: 8px;
-  color: var(--color-warning-ink, var(--color-warning)); font-size: 12px; white-space: nowrap;
+  flex: 0 0 auto; margin-left: auto; padding-left: var(--space-2);
+  color: var(--color-warning-ink, var(--color-warning)); font-size: var(--font-size-xs); white-space: nowrap;
 }
 .mp-capacity-foot {
-  padding: 7px 12px; border-top: 1px solid var(--color-border);
-  font-size: 12.5px; color: var(--color-text-secondary); overflow-wrap: anywhere;
+  padding: var(--space-2) var(--space-3); border-top: 1px solid var(--color-border);
+  font-size: var(--font-size-xs); color: var(--color-text-secondary); overflow-wrap: anywhere;
 }
+/* A refused auto-switch change says so beside the switch (end review r1): never swallowed. */
+.mp-acct-foot:has(.mp-switch-error) { flex-wrap: wrap; }
+.mp-switch-error { flex-basis: 100%; order: 3; color: var(--color-danger); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
 
 /* A grouped row's effort chips (approved drawings 1 and 2): always under the list for the model
    the chat is on; each picks its own sent id, and a chip whose id has a live mark says so in ink. */

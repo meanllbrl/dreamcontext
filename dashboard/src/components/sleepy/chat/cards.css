@@ -2565,7 +2565,16 @@ video.chat-msg-user-media-el { cursor: default; }
   --answer-list-indent: 1.6em;
 }
 
-/* A Stop the tool cannot do (D16): the control stays on screen, greyed, and its tooltip says why. */
+/* A Stop the tool cannot do (D16): the control stays on screen, greyed, and says why: as its
+   description for assistive tech always, and in words beside it on tap or focus. */
+.chat-subagents-stop-why {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+.chat-subagents-stop-why.is-open {
+  position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal;
+  flex: 1 1 100%; margin: var(--space-1) var(--space-4) 0 0;
+  color: var(--color-text-secondary); font-size: var(--font-size-xs); overflow-wrap: anywhere;
+}
 .chat-subagents-stop.is-missing,
 .chat-subagents-stop.is-missing:hover {
   opacity: 1;

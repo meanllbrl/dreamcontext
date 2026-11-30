@@ -2,10 +2,11 @@ import { useEmbed } from '../../embed/embedMode';
 import { Orb } from '../../core/Orb';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { BotMark } from '../AgentSetup';
-import { useClaudeAccounts, useRuntimeTools, useToolAccounts, type ClaudeAccountWire } from '../../../hooks/useAgentCapabilities';
-import { fallbackLine, isDefaultTool, type FallbackWire } from '../../../lib/runtimeTools';
+import { useClaudeAccounts, useRuntimeTools, type ClaudeAccountWire } from '../../../hooks/useAgentCapabilities';
+import { fallbackLine, type FallbackWire } from '../../../lib/runtimeTools';
+import { useToolRule } from '../../../lib/toolRules';
 import { useApi } from '../../../context/VaultContext';
 import { fmtTokens } from '../../../lib/agentComposer';
 import type { HandoffProgress } from '../../../lib/chatProtocol';
@@ -392,8 +393,8 @@ function moveSentence(move: AccountMove, who: string, when: string): string {
 export function AccountSwitchBanner({ move, onDismiss, tool = '' }: {
   move: AccountMove;
   onDismiss: () => void;
-  /** The pane's tool wire id ('' = the default tool). Another tool's "Turn on auto-switch" is
-   *  its own rule (account-rules.ts), never the default tool's. */
+  /** The pane's tool wire id ('' = the default tool). Its "Turn on auto-switch" is the rule the
+   *  server applies to that tool (lib/toolRules.ts). */
   tool?: string;
 }) {
   const accountsQ = useClaudeAccounts(true);
@@ -509,56 +510,37 @@ export function AccountSwitchBanner({ move, onDismiss, tool = '' }: {
     );
   }
 
-  return <AutoSwitchOffNotice move={move} detail={detail} when={when} onDismiss={onDismiss} tool={tool} claudeOn={accountsQ.data?.autoSwitch === true} claudeCount={accounts.length} />;
+  return <AutoSwitchOffNotice move={move} detail={detail} when={when} onDismiss={onDismiss} tool={tool} />;
 }
 
 /**
  * auto_switch_disabled: the limit is close (or hit) and the setting is OFF. Reporting without
- * acting is what "off" means, so the card carries the switch that would act: the pane's OWN
- * tool's (account-rules.ts), so a Codex chat never flips Claude's rule.
+ * acting is what "off" means, so the card carries the switch that would act: the rule the server
+ * applies to this pane's tool (lib/toolRules.ts): its own entry when it has one (Codex), else the
+ * default tool's (Gemini today). A Codex chat never flips Claude's rule, and a refused write says so.
  */
-function AutoSwitchOffNotice({ move, detail, when, onDismiss, tool, claudeOn, claudeCount }: {
+function AutoSwitchOffNotice({ move, detail, when, onDismiss, tool }: {
   move: AccountMove;
   detail: string;
   when: string;
   onDismiss: () => void;
   tool: string;
-  claudeOn: boolean;
-  claudeCount: number;
 }) {
-  const api = useApi();
-  const qc = useQueryClient();
-  // Another tool's rule lives in account-rules.ts under its wire id; the default tool's is its own.
-  const ownRules = !isDefaultTool(tool);
-  const toolCount = useToolAccounts(tool, ownRules).data?.accounts?.length ?? 0;
-  const rules = useQuery({
-    queryKey: ['agent-account-rules'],
-    queryFn: () => api.get<Record<string, { autoSwitch?: boolean } | undefined>>('/agent/accounts/rules'),
-    enabled: ownRules,
-  });
-  const count = ownRules ? toolCount : claudeCount;
-  const enable = () => {
-    const done = ownRules
-      ? api.post('/agent/accounts/rules', { tool, patch: { autoSwitch: true } })
-      : api.post('/agent/accounts/auto-switch', { enabled: true });
-    void done.finally(() => {
-      void qc.invalidateQueries({ queryKey: [ownRules ? 'agent-account-rules' : 'agent-claude-accounts'] });
-    });
-  };
-  const autoOn = (ownRules ? rules.data?.[tool]?.autoSwitch === true : claudeOn) && count > 0;
-  const accounts = { length: count };
+  const rule = useToolRule(tool);
+  const autoOn = rule.on === true && rule.count > 0;
+  const enable = () => { void rule.set(true); };
   return (
     <Notice
       tone="warn"
       slim
       icon={<Glyph.clock />}
       title={when ? `At the limit until ${when}` : 'Near the limit'}
-      detail={detail}
+      detail={rule.error ? `${detail} ${rule.error}`.trim() : detail}
       meta={move.sessionPercent !== undefined ? <UsageMeter label="5h" percent={move.sessionPercent} showValue /> : undefined}
-      actions={accounts.length > 1 ? (
+      actions={rule.owner.kind !== 'unknown' && rule.count > 1 ? (
         autoOn
           ? <NoticeChip tone="good"><Glyph.check />auto-switch on</NoticeChip>
-          : <NoticeButton primary onClick={enable}>Turn on auto-switch</NoticeButton>
+          : <NoticeButton primary disabled={rule.busy} onClick={enable}>{rule.error ? 'Try again' : 'Turn on auto-switch'}</NoticeButton>
       ) : undefined}
       onDismiss={onDismiss}
       testId="account-switch"

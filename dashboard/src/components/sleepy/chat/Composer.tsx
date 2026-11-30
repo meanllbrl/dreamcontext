@@ -2643,6 +2643,7 @@ export function Composer({
                 onRemove={() => removeRef(att.id)}
                 onGoTo={onRefJump}
                 onClose={closeRefPop}
+                {...(isDefaultTool(session.tool) ? {} : { toolName: toolLabel(session.tool) })}
               />
             ) : null;
           })()}

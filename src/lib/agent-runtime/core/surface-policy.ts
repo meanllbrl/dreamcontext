@@ -446,6 +446,44 @@ export function pathValuesOf(args: unknown): string[] {
   return out;
 }
 
+/**
+ * S6, the run folder of a command a `shell.allow` prefix admits (end review r1, class
+ * gemini-command-cwd-escapes-scope). A prefix rule is judged on the command's words, but the CLI
+ * it starts finds its vault from the folder it runs in, so the folder is judged too: the command is
+ * admitted only when its run folder, by its real path, is the session's working folder or inside
+ * one of the policy's roots (each compared by its real path as well). A missing or empty run folder
+ * is the working folder; a relative one is resolved against it; any other value is never in scope.
+ * The caller sends an out-of-scope command to `unlisted`, exactly as an unlisted command.
+ * One rule for the bridge's answerer (`geminiBridgeVerdict`), the gate hook (`verdictOf`) and the
+ * headless read-only answerer (`readOnlyAllows`).
+ */
+export function runFolderInScope(runAt: unknown, workspace: string, roots: readonly string[]): boolean {
+  if (runAt !== undefined && runAt !== null && typeof runAt !== 'string') return false;
+  if (typeof workspace !== 'string' || !isAbsolute(workspace)) return false;
+  const spelled = typeof runAt === 'string' ? runAt.trim() : '';
+  const at = nearestReal(spelled ? resolve(workspace, spelled) : workspace);
+  return [workspace, ...roots]
+    .filter((r): r is string => typeof r === 'string' && isAbsolute(r))
+    .some((r) => within(at, nearestReal(r)));
+}
+
+/**
+ * A `write.allow` glob in the forms a REAL target path is matched against: as written, and with its
+ * literal folder (the part before the first glob character) resolved to its real path. An edit is
+ * judged by where it really lands (end review r1: a link under an allowed folder that points
+ * outside admits nothing), while an allowed folder spelled through a link (`/tmp` is `/private/tmp`
+ * on macOS) still names itself.
+ */
+export function writeAllowForms(glob: string): string[] {
+  if (typeof glob !== 'string' || !isAbsolute(glob)) return [];
+  const cut = glob.search(/[*?[\]{}]/);
+  const head = cut < 0 ? glob : glob.slice(0, cut);
+  const folder = cut < 0 ? glob : head.endsWith('/') || head.endsWith('\\') ? head.slice(0, -1) || '/' : dirname(head);
+  const realFolder = nearestReal(folder);
+  const real = realFolder === folder ? glob : realFolder + glob.slice(folder.length);
+  return real === glob ? [glob] : [glob, real];
+}
+
 /** Entries the tree check looks at, and how long it may take (well inside the gate hook's 15 s). */
 export const TREE_CHECK_MAX_ENTRIES = 20_000;
 export const TREE_CHECK_MAX_MS = 3_000;

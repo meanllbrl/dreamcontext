@@ -167,8 +167,10 @@ const MEDIA_SOURCE_KEY: Partial<Record<Attachment['kind'], string>> = {
  * Esc closes it from here and from the textarea (the composer's own keydown, which stops the
  * surface's Esc from collapsing the overlay in the same keystroke).
  */
-export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose }: {
+export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose, toolName }: {
   att: Attachment;
+  /** The chat's tool, when it is not the default one: a quoted reply names it ("Gemini mesajı"). */
+  toolName?: string;
   slot: number;
   left: number;
   bottom: number;
@@ -182,7 +184,7 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose 
   const d = refDetail(att);
   const picture = isMediaRef(att);
   const source = picture ? t(MEDIA_SOURCE_KEY[att.kind] ?? 'chat.photo.chip')
-    : d.from === 'agent' ? t('chat.ref.fromClaude') : d.from === 'card' ? t('super.ref.fromCard') : d.from === 'agenda' ? t('super.ref.fromAgenda') : d.from === 'super' ? t('super.ref.fromSuper') : t('super.ref.fromOwn');
+    : d.from === 'agent' ? (toolName ? t('chat.ref.fromTool').replace('{tool}', toolName) : t('chat.ref.fromClaude')) : d.from === 'card' ? t('super.ref.fromCard') : d.from === 'agenda' ? t('super.ref.fromAgenda') : d.from === 'super' ? t('super.ref.fromSuper') : t('super.ref.fromOwn');
   return createPortal(
     <div
       ref={ref}

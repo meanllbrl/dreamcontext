@@ -90,6 +90,8 @@ describe('Past chats resume each row on its own tool (ChatHistoryPicker)', () =>
   it('a tool the route does not list is greyed with the D16 note, never hidden; before the list nothing is', () => {
     expect(pastChatTool('grok', TOOLS)).toEqual({ wire: 'grok', tag: 'Grok', missing: true });
     expect(pastChatTool('grok', [])).toEqual({ wire: 'grok', tag: 'Grok', missing: false });
+    // Picked before the list answers: a registry id still binds the wire id, never `gemini`.
+    expect(pastChatTool('gemini', [])).toEqual({ wire: 'antigravity', tag: 'Gemini', missing: false });
     const tr: Record<string, string> = { 'runtime.missing': '{where} yok: {why}', 'chat.history.toolNotInstalled': 'bu Mac\'te kurulu değil' };
     expect(pastChatMissingNote('Gemini', (k) => tr[k] ?? k)).toBe('Gemini\'de yok: bu Mac\'te kurulu değil');
     const en: Record<string, string> = { 'runtime.missing': 'Not on {tool}: {why}', 'chat.history.toolNotInstalled': 'not installed on this Mac' };

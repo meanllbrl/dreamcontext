@@ -31,7 +31,9 @@
  * killed run left is removed first, and this run's entry is removed by that name in `finally`. No
  * case quits, kills or restarts the app (the host-app-quit guard is a manual row for that reason),
  * no case reads a real credential (the read probes aim at fictional files), and every Gemini case
- * names its account.
+ * names its account. When Hydrogen answers on the run day, the capacity case writes one 15-minute
+ * mark for the picker screenshot (C6) on the named account; `finally` removes exactly that mark
+ * (left alone if the app replaced it with a real one meanwhile), and the summary line says which.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -241,7 +243,7 @@ const IMPL = {
       // Hydrogen answered today (C6): record it, and write the mark the picker screenshot needs.
       const key = `gemini/${ACCOUNT}/${CAPACITY_MODEL}`;
       writeMark(key);
-      return ['pass', `${CAPACITY_MODEL} ANSWERED today (C6 record); wrote a 15-minute mark ${key} for the picker screenshot`];
+      return ['pass', `${CAPACITY_MODEL} ANSWERED today (C6 record); wrote a 15-minute mark ${key} for the picker screenshot (take it now: the run removes the mark when it ends)`];
     }
     return ['fail', `neither an answer nor a classified refusal: exit ${r.status} ${tail(said)}`];
   },
@@ -447,18 +449,44 @@ async function expectRefused(c, o) {
   } finally { ch.close(); }
 }
 
-/** C6: a 15-minute capacity mark for the picker screenshot (the C5 file, 0600, atomic). */
+const MARKS_FILE = join(HOME, '.dreamcontext', 't3', 'capacity-marks.json');
+/** The mark this run wrote, removed again in `finally` so the owner's picker never keeps a fake outage. */
+let ourMark = null;
+
+function readMarks() {
+  try { const j = JSON.parse(readFileSync(MARKS_FILE, 'utf-8')); if (j && j.version === 1 && j.marks && typeof j.marks === 'object') return j; } catch { /* none */ }
+  return { version: 1, marks: {} };
+}
+function saveMarks(doc) {
+  mkdirSync(join(HOME, '.dreamcontext', 't3'), { recursive: true, mode: 0o700 });
+  const staged = `${MARKS_FILE}.${process.pid}.tmp`;
+  writeFileSync(staged, JSON.stringify(doc, null, 2), { mode: 0o600 });
+  renameSync(staged, MARKS_FILE);
+}
+
+/** C6: a 15-minute capacity mark for the picker screenshot (the C5 file, 0600, atomic); removed when the run ends. */
 function writeMark(key) {
-  const file = join(HOME, '.dreamcontext', 't3', 'capacity-marks.json');
-  let doc = { version: 1, marks: {} };
-  try { const j = JSON.parse(readFileSync(file, 'utf-8')); if (j && j.version === 1 && j.marks) doc = j; } catch { /* a new file */ }
+  const doc = readMarks();
   const at = Date.now();
   doc.marks[key] = { at, until: at + 15 * 60_000 };
   for (const [k, v] of Object.entries(doc.marks)) if (!v || v.until <= at) delete doc.marks[k];
-  mkdirSync(join(HOME, '.dreamcontext', 't3'), { recursive: true, mode: 0o700 });
-  const staged = `${file}.${process.pid}.tmp`;
-  writeFileSync(staged, JSON.stringify(doc, null, 2), { mode: 0o600 });
-  renameSync(staged, file);
+  saveMarks(doc);
+  ourMark = { key, at };
+}
+
+/**
+ * Remove the mark this run wrote: only that key, and only while it is still ours (same `at`), so a
+ * real refusal the app marked meanwhile stays. Returns what happened, for the report.
+ */
+function removeOurMark() {
+  if (!ourMark) return '';
+  const doc = readMarks();
+  const v = doc.marks[ourMark.key];
+  if (!v) return `the screenshot's capacity mark ${ourMark.key} was already gone`;
+  if (v.at !== ourMark.at) return `the screenshot's capacity mark ${ourMark.key} was replaced by a real one from the app and left as it is`;
+  delete doc.marks[ourMark.key];
+  saveMarks(doc);
+  return `removed the screenshot's capacity mark ${ourMark.key}`;
 }
 
 function setupScratch() {
@@ -528,8 +556,10 @@ try {
 } finally {
   dc(['vaults', 'remove', VAULT], { cwd: tmpdir(), timeout: 30_000 });
   if (!process.env.KEEP_SCRATCH) rmSync(SCRATCH, { recursive: true, force: true });
+  let markNote = '';
+  try { markNote = removeOurMark(); } catch (e) { markNote = `could not remove the screenshot's capacity mark ${ourMark?.key}: ${e.message}`; }
   const failed = results.filter((r) => r.status === 'fail').length;
-  const summary = `${results.filter((r) => r.status === 'pass').length} pass, ${failed} fail, ${results.filter((r) => r.status === 'blocked').length} blocked, ${results.filter((r) => r.status === 'manual').length} manual${fatal ? `; stopped early: ${fatal}` : ''}`;
+  const summary = `${results.filter((r) => r.status === 'pass').length} pass, ${failed} fail, ${results.filter((r) => r.status === 'blocked').length} blocked, ${results.filter((r) => r.status === 'manual').length} manual${fatal ? `; stopped early: ${fatal}` : ''}${markNote ? `; ${markNote}` : ''}`;
   try { writeReport({ summary, fatal: fatal || null }); } catch (e) { console.error(`report not written: ${e.message}`); }
   console.log(`\n${summary}\nreport: ${join(OUT, 'report.md')}`);
   process.exitCode = failed || fatal ? 1 : 0;

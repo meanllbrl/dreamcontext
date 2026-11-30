@@ -34,7 +34,7 @@ import { writeGeminiTranscript as writeAntigravityTranscript } from '../agent-ru
 import { codexCachedModels, codexDefaultModel } from './registry.js';
 import { runBridgeStdio, type StdioDeps } from './stdio.js';
 import type { WireFrame } from './to-wire.js';
-import { agentPlaces, getAdapter, isGeminiRead, markCapacity, pathValuesOf, policyForSpec, readDeniedPath, treeHoldsDenied, type SurfacePolicy } from '../agent-runtime/index.js';
+import { agentPlaces, getAdapter, isGeminiRead, markCapacity, pathValuesOf, policyForSpec, readDeniedPath, runFolderInScope, treeHoldsDenied, type SurfacePolicy } from '../agent-runtime/index.js';
 
 export interface T3RunOptions {
   cwd: string;
@@ -185,7 +185,9 @@ export function readOnlyAllows(toolName: string, input: unknown, scope?: ReadOnl
     // P3: judged on EVERY place the call names, by the core's one path and tree rule.
     const paths = readPathsOf(toolName, input, cwd, !!policy.readDeny || policy.read === 'cwd');
     if (!paths) return false;
-    const tree = toolName === 'Grep' || toolName === 'Glob';
+    // A listing returns the names in a folder: it takes the tree check, like a search, so a
+    // denied folder's file names never come back (end review r1).
+    const tree = toolName === 'Grep' || toolName === 'Glob' || toolName === 'LS';
     return paths.every((spelled) => {
       if (policy.readDeny) {
         if (tree ? treeHoldsDenied(spelled, policy.readDeny) !== 'clean' : readDeniedPath(spelled, policy.readDeny)) return false;
@@ -197,7 +199,10 @@ export function readOnlyAllows(toolName: string, input: unknown, scope?: ReadOnl
   if (policy.denied.includes('shell')) return false;
   if (policy.shell.base === 'all') return true;
   if (policy.shell.base === 'reads' && isGeminiRead(command, env, places)) return true;
-  return allowedPrefix(command, policy.shell.allow, env, places);
+  // S6: a prefix rule admits the command only where it runs inside the session's folders
+  // (`runFolderInScope`, the gate's and the answerer's one rule); any other folder is refused here.
+  const rec = input as { cwd?: unknown; Cwd?: unknown };
+  return allowedPrefix(command, policy.shell.allow, env, places) && runFolderInScope(rec.cwd ?? rec.Cwd, cwd, policy.extraRoots);
 }
 
 /** `write` and the fakes stand in for stdout and Codex in tests. */
