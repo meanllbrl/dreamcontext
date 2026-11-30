@@ -1,3 +1,4 @@
+import { DESIGN_KIND, DESIGN_KIND_KEY, isDesignBoard } from './design.js';
 import { createHash } from 'node:crypto';
 import {
   existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
@@ -194,6 +195,8 @@ export interface WhiteboardSummary {
   isDefault?: true;
   /** The explorer group the board sits in (frontmatter `group`, read with `readGroup`). */
   group?: string;
+  /** `design` on a design board (frontmatter `kind: design`, C11); absent on a plain board. */
+  kind?: 'design';
 }
 
 export interface ReadWhiteboard {
@@ -278,6 +281,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
         description: typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '',
         elements: board.elements.filter((e) => e.isDeleted !== true).length,
         ...(readGroup(board.frontmatter.group) ? { group: readGroup(board.frontmatter.group) as string } : {}),
+        ...(isDesignBoard(board.frontmatter) ? { kind: 'design' as const } : {}),
       };
     } catch (err) {
       summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message };
@@ -295,7 +299,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
 }
 
 /** What a list row reads out of the board's bytes; the rest comes from the folder and a stat. */
-type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elements' | 'corrupt' | 'group'>;
+type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elements' | 'corrupt' | 'group' | 'kind'>;
 
 /**
  * A board's list row, cached by mtime + size like {@link whiteboardRev}: the dashboard re-pulls
@@ -319,7 +323,7 @@ export function createWhiteboard(
   root: string,
   name: string,
   description = '',
-  opts: { group?: string | null; by?: GroupAuthor } = {},
+  opts: { group?: string | null; by?: GroupAuthor; design?: boolean } = {},
 ): { slug: string; path: string } {
   const display = name.trim();
   if (!display) throw new WhiteboardValidationError('a whiteboard needs a name');
@@ -344,6 +348,7 @@ export function createWhiteboard(
     const file = join(dir, `${slug}${BOARD_SUFFIX}`);
     const board = emptyWhiteboard(display, description);
     if (group) board.frontmatter = { ...board.frontmatter, group, [GROUP_BY_KEY]: opts.by ?? 'owner' };
+    if (opts.design) board.frontmatter = { ...board.frontmatter, [DESIGN_KIND_KEY]: DESIGN_KIND };
     writeFileSync(file, serializeWhiteboard(board), { encoding: 'utf-8', flag: 'wx' });
     return { slug, path: file };
   }

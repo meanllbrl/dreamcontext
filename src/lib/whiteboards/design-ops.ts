@@ -1,0 +1,524 @@
+/**
+ * Design mode's board edits (C8): init, theme and master upserts, token sets, instance placement,
+ * the mark, and the sections a change reaches. Every function edits a board IN PLACE inside one
+ * `mutateWhiteboard` callback (one lock per CLI call); none reads or writes a file.
+ */
+
+import {
+  DESIGN_FOOT_H,
+  DESIGN_HEAD_H,
+  DESIGN_STATES,
+  MASTER_NAME_RE,
+  THEME_NAME_RE,
+  TOKEN_NAME_RE,
+  affectedBy,
+  boardDesignOf,
+  cleanUx,
+  designFieldsProblem,
+  designRoleOf,
+  instanceBox,
+  isDesignBoard,
+  DESIGN_KIND,
+  DESIGN_KIND_KEY,
+  problemsOf,
+  tokenValueProblem,
+  type BoardDesign,
+  type DesignChange,
+  type DesignLevel,
+  type DesignMaster,
+  type DesignProblem,
+  type DesignTheme,
+  type DesignUse,
+} from './design.js';
+import {
+  PRESET_ATOMS,
+  PRESET_FRAMES,
+  PRESET_SHARED_CSS,
+  SECTION_TITLES,
+  STANDARD_TOKENS,
+  howItWorksNote,
+  presetTheme,
+  presetTokens,
+  type PresetMaster,
+} from './design-presets.js';
+import { WhiteboardValidationError } from './errors.js';
+import type { Whiteboard } from './format.js';
+import { boxesOverlap } from './layout.js';
+import { bumpVersion, elementBBox, liveElements, unionBBox, type BBox } from './ops.js';
+import { boardSections, sectionOf, type BoardSection } from './sections.js';
+import { nextIndices } from './store.js';
+import { elementTag, makeWidgetElement, newElementId, randomInteger, widgetPayloadOf, type WhiteboardElement, type WidgetPayload } from './widgets.js';
+
+// ─── the mark (C11) ─────────────────────────────────────────────────────────
+
+export { DESIGN_KIND, DESIGN_KIND_KEY, isDesignBoard };
+
+/** Set the mark; true when it was not there yet. */
+export function markDesign(board: Whiteboard): boolean {
+  if (isDesignBoard(board.frontmatter)) return false;
+  board.frontmatter = { ...board.frontmatter, [DESIGN_KIND_KEY]: DESIGN_KIND };
+  return true;
+}
+
+export const notDesignBoard = (slug: string): string =>
+  `not a design board: run \`dreamcontext whiteboard design init ${slug}\` first`;
+
+/** The preset tokens a board without any theme draws with. */
+export const PRESET_FALLBACK = { scheme: 'light' as const, tokens: presetTokens('light') };
+
+export function designOf(board: Whiteboard): BoardDesign {
+  return boardDesignOf(board.elements);
+}
+
+export function designProblems(board: Whiteboard): DesignProblem[] {
+  return problemsOf(designOf(board), PRESET_FALLBACK);
+}
+
+// ─── sections and placement ─────────────────────────────────────────────────
+
+export const SECTION_ORDER = ['theme', 'frames', 'atoms', 'components', 'screens'] as const;
+export type DesignSection = (typeof SECTION_ORDER)[number];
+
+export function sectionForLevel(level: DesignLevel | undefined): DesignSection {
+  return level === 'atom' ? 'atoms' : level === 'frame' ? 'frames' : level === 'screen' ? 'screens' : 'components';
+}
+
+const GAP = 40;
+const SECTION_GAP = 200;
+const TITLE_SIZE = 36;
+/** How wide a section grows before a new row starts. */
+const ROW_MAX = 4600;
+
+/** A section title: an Excalidraw text element carrying the section's tag. */
+export function makeTitleElement(text: string, tag: string, pos: { x: number; y: number }, index: string, now = Date.now()): WhiteboardElement {
+  const width = Math.max(40, Math.round(text.length * TITLE_SIZE * 0.6));
+  return {
+    id: newElementId(),
+    type: 'text',
+    x: pos.x,
+    y: pos.y,
+    width,
+    height: Math.round(TITLE_SIZE * 1.2),
+    angle: 0,
+    strokeColor: '#1e1e1e',
+    backgroundColor: 'transparent',
+    fillStyle: 'solid',
+    strokeWidth: 2,
+    strokeStyle: 'solid',
+    roughness: 0,
+    opacity: 100,
+    groupIds: [],
+    frameId: null,
+    index,
+    roundness: null,
+    seed: randomInteger(),
+    version: 1,
+    versionNonce: randomInteger(),
+    isDeleted: false,
+    boundElements: null,
+    updated: now,
+    link: null,
+    locked: false,
+    text,
+    fontSize: TITLE_SIZE,
+    fontFamily: 6,
+    textAlign: 'left',
+    verticalAlign: 'top',
+    containerId: null,
+    originalText: text,
+    autoResize: true,
+    lineHeight: 1.2,
+    customData: { dcTag: tag },
+  };
+}
+
+function taggedLive(elements: readonly WhiteboardElement[], tag: string): WhiteboardElement[] {
+  return liveElements(elements).filter((e) => elementTag(e) === tag);
+}
+
+/** Make sure a section titled `title` exists for `tag`: a title under everything when it does not. */
+export function ensureSection(board: Whiteboard, tag: string, title: string): boolean {
+  if (taggedLive(board.elements, tag).length > 0) return false;
+  const content = unionBBox(liveElements(board.elements).map(elementBBox));
+  const pos = content ? { x: Math.round(content.x), y: Math.round(content.y + content.h + SECTION_GAP) } : { x: 0, y: 0 };
+  const [index] = nextIndices(board.elements, 1);
+  board.elements.push(makeTitleElement(title, tag, pos, index));
+  return true;
+}
+
+/**
+ * A free top-left for a `w`×`h` block inside section `tag`: the first slot, row by row, beside or
+ * under what the section holds, at most {@link ROW_MAX} wide, overlapping nothing on the board.
+ * A section boxed in by the next one continues under the whole board's content.
+ */
+export function placeInSection(elements: readonly WhiteboardElement[], tag: string, size: { w: number; h: number }): { x: number; y: number } {
+  const live = liveElements(elements);
+  const all = live.map(elementBBox);
+  const own = taggedLive(elements, tag).map(elementBBox);
+  const sec = unionBBox(own);
+  const clear = (x: number, y: number) => {
+    const padded = { x: x - GAP / 2, y: y - GAP / 2, w: size.w + GAP, h: size.h + GAP };
+    return !all.some((b) => boxesOverlap(padded, b));
+  };
+  if (!sec) {
+    const content = unionBBox(all);
+    return content ? { x: Math.round(content.x), y: Math.round(content.y + content.h + SECTION_GAP) } : { x: 0, y: 0 };
+  }
+  const left = sec.x;
+  const xs = [left, ...own.map((b) => b.x + b.w + GAP)].filter((x) => x + size.w <= left + Math.max(ROW_MAX, size.w));
+  const ys = [...new Set([sec.y + TITLE_SIZE * 1.2 + GAP, ...own.map((b) => b.y), ...own.map((b) => b.y + b.h + GAP)])].sort((a, b) => a - b);
+  for (const y of ys) {
+    if (y < sec.y + TITLE_SIZE) continue;
+    for (const x of [...new Set(xs)].sort((a, b) => a - b)) if (clear(x, y)) return { x: Math.round(x), y: Math.round(y) };
+  }
+  // Under the section; when the next section is in the way, under everything.
+  const under = { x: Math.round(left), y: Math.round(sec.y + sec.h + GAP) };
+  if (clear(under.x, under.y)) return under;
+  const content = unionBBox(all)!;
+  return { x: Math.round(left), y: Math.round(content.y + content.h + GAP) };
+}
+
+function pushCard(board: Whiteboard, payload: Omit<WidgetPayload, 'v' | 'kind'>, box: { x: number; y: number; w: number; h: number }): WhiteboardElement {
+  const [index] = nextIndices(board.elements, 1);
+  const el = makeWidgetElement('html', payload, box, index);
+  board.elements.push(el);
+  return el;
+}
+
+function replaceAt(board: Whiteboard, id: string, edit: (el: WhiteboardElement, dc: WidgetPayload) => WhiteboardElement): WhiteboardElement {
+  const i = board.elements.findIndex((e) => e.id === id && e.isDeleted !== true);
+  if (i < 0) throw new WhiteboardValidationError(`no live element '${id}'`);
+  const el = board.elements[i];
+  const dc = widgetPayloadOf(el);
+  if (!dc) throw new WhiteboardValidationError(`'${id}' is not a card`);
+  const next = bumpVersion(edit(structuredClone(el), structuredClone(dc)));
+  board.elements[i] = next;
+  return next;
+}
+
+const withDc = (el: WhiteboardElement, dc: WidgetPayload): WhiteboardElement => ({ ...el, customData: { ...(el.customData as Record<string, unknown>), dc } });
+
+function check(dc: Record<string, unknown>): void {
+  const p = designFieldsProblem({ kind: 'html', ...dc });
+  if (p) throw new WhiteboardValidationError(p);
+}
+
+// ─── themes ─────────────────────────────────────────────────────────────────
+
+/** A theme file (C2): `{ scheme?, extends?, default?, tokens }`. */
+export function parseThemeFile(text: string, name: string): DesignTheme {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch (err) { throw new WhiteboardValidationError(`the theme file is not valid JSON: ${(err as Error).message}`); }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new WhiteboardValidationError('a theme file is a JSON object { "scheme", "extends", "default", "tokens" }');
+  const o = raw as Record<string, unknown>;
+  const unknown = Object.keys(o).filter((k) => !['scheme', 'extends', 'default', 'tokens', 'name'].includes(k));
+  if (unknown.length) throw new WhiteboardValidationError(`the theme file has unknown keys: ${unknown.join(', ')}`);
+  const theme: DesignTheme = { name, tokens: (o.tokens ?? {}) as Record<string, string> };
+  if (o.scheme !== undefined) theme.scheme = o.scheme as 'light' | 'dark';
+  if (o.extends !== undefined) theme.extends = o.extends as string;
+  if (o.default !== undefined) theme.default = o.default as boolean;
+  check({ theme });
+  return theme;
+}
+
+/**
+ * Fill every standard-vocabulary key a theme leaves out and does not inherit, from the preset of
+ * its scheme; returns the keys filled.
+ */
+export function fillStandardKeys(theme: DesignTheme, inherited: ReadonlySet<string>): string[] {
+  const preset = presetTokens(theme.scheme ?? 'light');
+  const filled: string[] = [];
+  for (const k of STANDARD_TOKENS) {
+    if (theme.tokens[k] !== undefined || inherited.has(k)) continue;
+    theme.tokens[k] = preset[k];
+    filled.push(k);
+  }
+  return filled;
+}
+
+/** The token keys a theme would inherit through `extends` on this board. */
+export function inheritedKeys(design: BoardDesign, theme: DesignTheme): Set<string> {
+  const out = new Set<string>();
+  const seen = new Set<string>([theme.name]);
+  let cur = theme.extends;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const t = design.themes.get(cur);
+    if (!t) break;
+    for (const k of Object.keys(t.theme.tokens ?? {})) out.add(k);
+    cur = t.theme.extends;
+  }
+  return out;
+}
+
+const THEME_BOX = { w: 600, h: 1000 };
+
+/** Upsert a theme by name (D10): the winning card is replaced in place; a new one goes to the theme section. */
+export function upsertTheme(board: Whiteboard, theme: DesignTheme, css: string | undefined, lang: 'en' | 'tr' = 'en'): { id: string; created: boolean } {
+  if (!THEME_NAME_RE.test(theme.name)) throw new WhiteboardValidationError(`invalid theme name '${theme.name}'`);
+  check({ theme, ...(css !== undefined ? { css } : {}) });
+  const existing = designOf(board).themes.get(theme.name);
+  if (existing) {
+    replaceAt(board, existing.id, (el, dc) => withDc(el, { ...dc, theme, ...(css !== undefined ? { css } : {}) }));
+    return { id: existing.id, created: false };
+  }
+  ensureSection(board, 'theme', SECTION_TITLES[lang].theme);
+  const pos = placeInSection(board.elements, 'theme', THEME_BOX);
+  const el = pushCard(board, { html: '', theme, ...(css !== undefined ? { css } : {}), tag: 'theme', title: theme.name }, { ...pos, ...THEME_BOX });
+  return { id: el.id, created: true };
+}
+
+/**
+ * Set or remove tokens on one theme (the default when `name` is absent). `null` removes the key so
+ * it inherits again; a removed key on a theme with no `extends` leaves it undefined (reported).
+ */
+export function setTokens(board: Whiteboard, name: string | undefined, pairs: readonly [string, string | null][]): { id: string; theme: string; missingBase: string[] } {
+  const design = designOf(board);
+  const target = name ?? design.defaultTheme;
+  if (!target) throw new WhiteboardValidationError('this board has no theme yet: run `dreamcontext whiteboard design init <board>` or `design theme`');
+  const entry = design.themes.get(target);
+  if (!entry) throw new WhiteboardValidationError(`no theme named '${target}' on this board (themes: ${[...design.themes.keys()].join(', ') || 'none'})`);
+  for (const [k, v] of pairs) {
+    if (!TOKEN_NAME_RE.test(k)) throw new WhiteboardValidationError(`invalid token name '${k}' (a-z, 0-9, -, starting with a letter)`);
+    if (v !== null) {
+      const p = tokenValueProblem(v);
+      if (p) throw new WhiteboardValidationError(`token ${k}: ${p}`);
+    }
+  }
+  const missingBase: string[] = [];
+  replaceAt(board, entry.id, (el, dc) => {
+    const theme = { ...(dc.theme as DesignTheme), tokens: { ...(dc.theme as DesignTheme).tokens } };
+    for (const [k, v] of pairs) {
+      if (v === null) {
+        delete theme.tokens[k];
+        if (!theme.extends) missingBase.push(k);
+      } else theme.tokens[k] = v;
+    }
+    check({ theme });
+    return withDc(el, { ...dc, theme });
+  });
+  return { id: entry.id, theme: target, missingBase };
+}
+
+// ─── masters ────────────────────────────────────────────────────────────────
+
+const hasFooter = (m: DesignMaster | undefined): boolean => !!m?.ux && (m.level === 'atom' || m.level === 'component' || !m.level);
+
+/** Upsert a master by name (D10): same id, position and width; the height follows a UX footer added or dropped. */
+export function upsertMaster(
+  board: Whiteboard,
+  master: DesignMaster,
+  html: string,
+  opts: { title?: string; tag?: string; lang?: 'en' | 'tr' } = {},
+): { id: string; created: boolean; oldBox: BBox | null; box: BBox } {
+  if (!MASTER_NAME_RE.test(master.name)) throw new WhiteboardValidationError(`invalid master name '${master.name}' (a-z, 0-9, -, at most 64)`);
+  const clean: DesignMaster = { ...master, ...(master.ux !== undefined ? { ux: cleanUx(master.ux) } : {}) };
+  if (clean.ux === '') delete clean.ux;
+  check({ master: clean, html });
+  const existing = designOf(board).masters.get(master.name);
+  if (existing) {
+    const oldEl = board.elements.find((e) => e.id === existing.id)!;
+    const oldBox = elementBBox(oldEl);
+    const delta = (hasFooter(clean) ? DESIGN_FOOT_H : 0) - (hasFooter(existing.master) ? DESIGN_FOOT_H : 0);
+    const next = replaceAt(board, existing.id, (el, dc) => {
+      const out: WidgetPayload = { ...dc, master: clean, html };
+      if (opts.title !== undefined) out.title = opts.title;
+      if (opts.tag !== undefined) out.tag = opts.tag;
+      const h = typeof el.height === 'number' ? el.height : 0;
+      return { ...withDc(el, out), height: Math.max(40, h + delta) };
+    });
+    return { id: existing.id, created: false, oldBox, box: elementBBox(next) };
+  }
+  const lang = opts.lang ?? 'en';
+  const tag = opts.tag ?? sectionForLevel(clean.level);
+  const title = (SECTION_TITLES[lang] as Record<string, string>)[tag] ?? tag;
+  ensureSection(board, tag, title);
+  const size = instanceBox(clean);
+  const pos = placeInSection(board.elements, tag, size);
+  const el = pushCard(board, { html, master: clean, tag, title: opts.title ?? master.name }, { ...pos, ...size });
+  return { id: el.id, created: true, oldBox: null, box: elementBBox(el) };
+}
+
+// ─── instances ──────────────────────────────────────────────────────────────
+
+export interface UseRequest {
+  master: string;
+  variant?: string;
+  /** One instance row per theme; `[undefined]` = the default theme. */
+  themes: (string | undefined)[];
+  /** One column per entry: the states that instance is frozen in (`[]` = live). */
+  states: string[][];
+  props?: Record<string, string>;
+  /** Element size override (the body; the header is added). */
+  size?: { w: number; h: number };
+  tag?: string;
+  at?: { x: number; y: number };
+  replace?: string;
+  lang?: 'en' | 'tr';
+}
+
+/** Place instance(s) of a master: a grid of a row per theme and a column per state. */
+export function placeUses(board: Whiteboard, req: UseRequest): { ids: string[]; replaced: boolean } {
+  const design = designOf(board);
+  const entry = design.masters.get(req.master);
+  if (!entry) throw new WhiteboardValidationError(`no master named '${req.master}' on this board (design list shows the masters)`);
+  const declared = new Set(['default', ...(entry.master.states ?? [])]);
+  for (const col of req.states) {
+    for (const s of col) {
+      if (!(DESIGN_STATES as readonly string[]).includes(s)) throw new WhiteboardValidationError(`unknown state '${s}' (one of ${DESIGN_STATES.join(', ')})`);
+      if (!declared.has(s)) throw new WhiteboardValidationError(`master '${req.master}' does not declare state '${s}' (it declares: ${[...declared].join(', ')})`);
+    }
+  }
+  for (const t of req.themes) if (t !== undefined && !design.themes.has(t)) throw new WhiteboardValidationError(`no theme named '${t}' on this board (themes: ${[...design.themes.keys()].join(', ') || 'none'})`);
+  if (req.variant !== undefined && !entry.master.variants?.[req.variant]) {
+    throw new WhiteboardValidationError(`master '${req.master}' has no variant '${req.variant}' (variants: ${Object.keys(entry.master.variants ?? {}).join(', ') || 'none'})`);
+  }
+  const useOf = (theme: string | undefined, state: string[]): DesignUse => ({
+    master: req.master,
+    ...(req.variant ? { variant: req.variant } : {}),
+    ...(theme ? { theme } : {}),
+    ...(state.length ? { state } : {}),
+    ...(req.props && Object.keys(req.props).length ? { props: req.props } : {}),
+  });
+  if (req.replace !== undefined) {
+    if (req.themes.length > 1 || req.states.length > 1) throw new WhiteboardValidationError('--replace swaps ONE instance: give one theme and at most one state list');
+    const el = board.elements.find((e) => e.id === req.replace && e.isDeleted !== true);
+    if (!el) throw new WhiteboardValidationError(`no live element '${req.replace}' on this board`);
+    if (designRoleOf(el) !== 'use') throw new WhiteboardValidationError(`'${req.replace}' is not an instance; --replace swaps instances only`);
+    const use = useOf(req.themes[0], req.states[0] ?? []);
+    check({ use });
+    replaceAt(board, req.replace, (e, dc) => {
+      const next: WidgetPayload = { ...dc, use };
+      delete next.html;
+      return withDc(e, next);
+    });
+    return { ids: [req.replace], replaced: true };
+  }
+  const box = req.size ? { w: req.size.w, h: req.size.h + DESIGN_HEAD_H } : instanceBox(entry.master);
+  const cols = Math.max(1, req.states.length);
+  const rows = Math.max(1, req.themes.length);
+  const block = { w: cols * box.w + (cols - 1) * GAP, h: rows * box.h + (rows - 1) * GAP };
+  const tag = req.tag ?? sectionForLevel(entry.master.level);
+  const lang = req.lang ?? 'en';
+  ensureSection(board, tag, (SECTION_TITLES[lang] as Record<string, string>)[tag] ?? tag);
+  const origin = req.at ?? placeInSection(board.elements, tag, block);
+  const ids: string[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const use = useOf(req.themes[r], req.states[c] ?? []);
+      check({ use });
+      const el = pushCard(board, { use, tag }, { x: origin.x + c * (box.w + GAP), y: origin.y + r * (box.h + GAP), w: box.w, h: box.h });
+      ids.push(el.id);
+    }
+  }
+  return { ids, replaced: false };
+}
+
+// ─── init ───────────────────────────────────────────────────────────────────
+
+export interface InitOptions {
+  preset: 'starter' | 'none';
+  lang: 'en' | 'tr';
+  light?: DesignTheme;
+  dark?: DesignTheme;
+}
+
+export interface InitResult {
+  marked: boolean;
+  created: string[];
+  filled: Record<string, string[]>;
+}
+
+/**
+ * `design init` (C8, C11): the mark, the five sections, the themes, the "how this board works"
+ * note and (starter) every preset frame and atom. Idempotent: a re-run only fills what is missing,
+ * never overwrites a master or a theme; nothing missing = the board's bytes do not change.
+ */
+export function initDesign(board: Whiteboard, opts: InitOptions): InitResult {
+  const created: string[] = [];
+  const filled: Record<string, string[]> = {};
+  const marked = markDesign(board);
+  const titles = SECTION_TITLES[opts.lang];
+  for (const tag of SECTION_ORDER) ensureSection(board, tag, titles[tag]);
+
+  let design = designOf(board);
+  const themes: DesignTheme[] = [];
+  if (opts.light || opts.dark) {
+    if (opts.light) themes.push({ ...opts.light, scheme: opts.light.scheme ?? 'light', ...(opts.light.default === undefined ? { default: true } : {}) });
+    if (opts.dark) {
+      const base = opts.light?.name ?? design.defaultTheme ?? undefined;
+      themes.push({ ...opts.dark, scheme: opts.dark.scheme ?? 'dark', ...(opts.dark.extends === undefined && base ? { extends: base } : {}) });
+    }
+  } else if (design.themes.size === 0) {
+    themes.push(presetTheme('light'), presetTheme('dark'));
+  }
+  for (const t of themes) {
+    if (design.themes.has(t.name)) continue;
+    const theme = { ...t, tokens: { ...t.tokens } };
+    const fromBoard = inheritedKeys(design, theme);
+    // A dark file extending the light file given in the same call inherits what that file holds.
+    const sibling = themes.find((o) => o.name === theme.extends);
+    if (sibling) for (const k of [...Object.keys(sibling.tokens), ...STANDARD_TOKENS]) fromBoard.add(k);
+    const f = fillStandardKeys(theme, fromBoard);
+    if (f.length) filled[theme.name] = f;
+    const isDefault = theme.default === true || (!design.defaultTheme && themes[0] === t);
+    const { id } = upsertTheme(board, theme, isDefault && !design.css ? PRESET_SHARED_CSS : undefined, opts.lang);
+    created.push(id);
+    design = designOf(board);
+  }
+
+  const note = howItWorksNote(opts.lang);
+  const hasNote = liveElements(board.elements).some((e) => {
+    const dc = widgetPayloadOf(e);
+    return dc?.kind === 'note' && dc.tag === 'theme' && dc.title === note.title;
+  });
+  if (!hasNote) {
+    const size = { w: 560, h: 300 };
+    const pos = placeInSection(board.elements, 'theme', size);
+    const [index] = nextIndices(board.elements, 1);
+    const el = makeWidgetElement('note', { title: note.title, markdown: note.markdown, tag: 'theme' }, { ...pos, ...size }, index);
+    board.elements.push(el);
+    created.push(el.id);
+  }
+
+  if (opts.preset === 'starter') {
+    const place = (list: readonly PresetMaster[]) => {
+      for (const p of list) {
+        if (designOf(board).masters.has(p.master.name)) continue;
+        created.push(upsertMaster(board, p.master, p.html, { lang: opts.lang }).id);
+      }
+    };
+    place(PRESET_FRAMES);
+    place(PRESET_ATOMS);
+  }
+  return { marked, created, filled };
+}
+
+// ─── what a change reaches (C5 → sections) ─────────────────────────────────
+
+/** The sections holding any card a change reaches (the `--shot` plan, D11). */
+export function affectedSections(board: Whiteboard, change: DesignChange | { ids: string[] }): { ids: string[]; sections: BoardSection[] } {
+  const design = designOf(board);
+  const ids = 'ids' in change ? change.ids : affectedBy(design, change);
+  const live = liveElements(board.elements);
+  const sections = boardSections(live);
+  const out: BoardSection[] = [];
+  for (const id of ids) {
+    const s = sectionOf(sections, id);
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return { ids, sections: out };
+}
+
+/** How many instances render a master (directly or through nesting), and in which sections. */
+export function masterUsage(design: BoardDesign, board: Whiteboard): Map<string, { uses: number; sections: string[] }> {
+  const live = liveElements(board.elements);
+  const sections = boardSections(live);
+  const out = new Map<string, { uses: number; sections: string[] }>();
+  for (const name of design.masters.keys()) {
+    const ids = affectedBy(design, { master: name }).filter((id) => design.uses.some((u) => u.id === id));
+    const secs = [...new Set(ids.map((id) => sectionOf(sections, id)?.title ?? '?'))];
+    out.set(name, { uses: ids.length, sections: secs });
+  }
+  return out;
+}

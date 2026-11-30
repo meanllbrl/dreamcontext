@@ -1,3 +1,4 @@
+import { DESIGN_POINTER, isDesignBoard } from './design.js';
 import { basename, join } from 'node:path';
 import { boardName, readWhiteboard } from './store.js';
 import { boardFileRelPath } from './files.js';
@@ -233,7 +234,7 @@ export function renderBoardContext(root: string, slug: string, nonce: string): s
       return rel ? `${basename(root)}/${rel}` : null;
     };
     const json = JSON.stringify(boundBoardSnapshot(board, slug, BOARD_CONTEXT_MAX_CHARS - frame, fileOf));
-    return [...head, json, ...tail].join('\n');
+    return [...head, json, ...tail, ...(isDesignBoard(board.frontmatter) ? [DESIGN_POINTER] : [])].join('\n');
   } catch (err) {
     return unreadable(slug, err, false);
   }
@@ -273,6 +274,7 @@ export function renderBoardIndex(root: string, slug: string, nonce: string): str
       `--- END WHITEBOARD INDEX ${nonce} ---`,
       CLAUSE,
       `Given ids: dreamcontext whiteboard focus ${slug} --ids <a,b>; one part: show ${slug} --section <id>; the board (an outline when big): dreamcontext whiteboard show ${slug} --json`,
+      ...(isDesignBoard(board.frontmatter) ? [DESIGN_POINTER] : []),
     ].join('\n');
   } catch (err) {
     return unreadable(slug, err, true);

@@ -11,6 +11,8 @@
  * No React, no CSS: root vitest imports this file.
  */
 
+import type { DesignTheme, DesignMaster, DesignUse } from './whiteboardDesign.js';
+
 export const WIDGET_KINDS = ['insight', 'knowledge', 'task', 'todo', 'note', 'html', 'web', 'wiki', 'lab-card', 'agent', 'board'] as const;
 
 export const WIDGET_LINK_PREFIX = 'dreamcontext://';
@@ -111,6 +113,12 @@ export type WidgetPayload = {
   sections?: WikiSection[];
   /** The card's tint (one of {@link CARD_COLORS}). Absent: the plain card. */
   color?: CardColor;
+  /** Design mode (html cards only, `design.ts`): a theme card's tokens, the board's shared CSS
+   *  (default theme), a master's meta, an instance's reference. */
+  theme?: DesignTheme;
+  css?: string;
+  master?: DesignMaster;
+  use?: DesignUse;
 };
 
 /**

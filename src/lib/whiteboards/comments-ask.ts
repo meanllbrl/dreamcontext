@@ -2,6 +2,9 @@ import { listComments, type BoardComment, type CommentBy } from './comments.js';
 import { boardFileRelPath } from './files.js';
 import { readWhiteboard } from './store.js';
 import { cleanName } from './text-guard.js';
+import { DESIGN_POINTER, boardDesignOf, designRoleOf, directUses, isDesignBoard, resolveTheme, type BoardDesign } from './design.js';
+
+export { DESIGN_POINTER };
 
 /**
  * What an agent reads when the owner sends a board's comments to it (tahta-yorum-ajana C5):
@@ -29,7 +32,15 @@ export function quotedLines(text: string, indent: string): string {
 export const askReplyLine = (slug: string): string =>
   `Reply: dreamcontext whiteboard comments reply ${slug} <id> --as "<your name>" "<text>". Never resolve; the owner does.`;
 
-export interface AskOn { type: string; title: string | null; file?: string }
+export interface AskOn {
+  type: string;
+  title: string | null;
+  file?: string;
+  /** A design card's role line (C9): `instance of lesson-card/done, theme light`, `master button (atom, used by 4)`, `theme light`. */
+  design?: string;
+  /** For an instance whose master nests others: the `design pick` command that names the part under the pin. */
+  pick?: string;
+}
 export interface AskReply { author: string; guest: boolean; by: CommentBy; at: string; text: string }
 export interface AskComment {
   id: string;
@@ -43,7 +54,7 @@ export interface AskComment {
   text: string;
   replies: AskReply[];
 }
-export interface AskList { rules: string[]; comments: AskComment[]; unknown: string[]; reply: string }
+export interface AskList { rules: string[]; comments: AskComment[]; unknown: string[]; reply: string; pointer?: string }
 
 interface El {
   id: string;
@@ -79,13 +90,38 @@ export function commentsForAgent(root: string, slug: string, ids: readonly strin
   const picked = all.filter((c) => want.has(c.id));
   const unknown = [...want].filter((id) => !n.has(id));
   let elements: El[] = [];
-  try { elements = readWhiteboard(root, slug).board.elements as unknown as El[]; } catch { /* comments without a readable board */ }
+  let marked = false;
+  try {
+    const { board } = readWhiteboard(root, slug);
+    elements = board.elements as unknown as El[];
+    marked = isDesignBoard(board.frontmatter);
+  } catch { /* comments without a readable board */ }
+  let design: BoardDesign | null = null;
+  const designOf = () => (design ??= boardDesignOf(elements as never));
   const byId = new Map(elements.map((e) => [e.id, e]));
   const onOf = (c: BoardComment): AskOn | null => {
     const el = c.elementId ? byId.get(c.elementId) : undefined;
     if (!el || el.isDeleted === true) return null;
     const type = typeof el.type === 'string' ? el.type : 'element';
     const on: AskOn = { type, title: titleOf(el, byId) };
+    const role = designRoleOf(el);
+    if (role) {
+      const d = designOf();
+      const dc = (el.customData as { dc: Record<string, unknown> }).dc;
+      if (role === 'theme') on.design = `theme ${String((dc.theme as { name: string }).name)}`;
+      else if (role === 'master') {
+        const name = String((dc.master as { name: string }).name);
+        const level = d.masters.get(name)?.master.level ?? 'component';
+        const used = d.uses.filter((u) => u.use.master === name).length;
+        on.design = `master ${name} (${level}, used by ${used})`;
+      } else {
+        const use = dc.use as { master: string; variant?: string; theme?: string };
+        const theme = resolveTheme(d, use.theme).name ?? 'preset';
+        on.design = `instance of ${use.master}${use.variant ? `/${use.variant}` : ''}, theme ${theme}`;
+        const html = d.masters.get(use.master)?.html ?? '';
+        if (directUses(html).length > 0) on.pick = `inside a screen: run dreamcontext whiteboard design pick ${slug} ${c.id}`;
+      }
+    }
     if (type === 'image' && typeof el.fileId === 'string') {
       const file = boardFileRelPath(root, slug, el.fileId);
       if (file) on.file = file;
@@ -105,17 +141,19 @@ export function commentsForAgent(root: string, slug: string, ids: readonly strin
     replies: c.replies.map((r) => ({ author: cleanName(r.author) || 'Someone', guest: r.by === 'guest', by: r.by, at: r.at, text: r.text })),
   }));
   const anyGuest = comments.some((c) => c.guest || c.replies.some((r) => r.guest));
-  return { rules: [ASK_RULES, ...(anyGuest ? ASK_GUEST_RULES : [])], comments, unknown, reply: askReplyLine(slug) };
+  return { rules: [ASK_RULES, ...(anyGuest ? ASK_GUEST_RULES : [])], comments, unknown, reply: askReplyLine(slug), ...(marked ? { pointer: DESIGN_POINTER } : {}) };
 }
 
 /** The same list as plain lines (no colour: an agent reads it). */
 export function renderCommentsForAgent(list: AskList): string {
   const who = (a: { author: string; guest: boolean }) => (a.guest ? `${a.author} (guest)` : a.author);
-  const lines: string[] = [...list.rules, ''];
+  const lines: string[] = [...list.rules, ...(list.pointer ? [list.pointer] : []), ''];
   for (const id of list.unknown) lines.push(`warning: this board has no comment ${id}`);
   for (const c of list.comments) {
     const on = c.on ? ` on ${c.on.type}${c.on.title ? ` "${c.on.title}"` : ''}${c.on.file ? ` (${c.on.file})` : ''}` : '';
     lines.push(`#${c.n} ${c.id} ${c.resolved ? 'resolved' : 'open'}${on}  ${who(c)} ${c.at}`);
+    if (c.on?.design) lines.push(`   design: ${c.on.design}`);
+    if (c.on?.pick) lines.push(`   ${c.on.pick}`);
     lines.push(quotedLines(c.text, '   '));
     for (const r of c.replies) lines.push(`   ↳ ${who(r)} ${r.at}:`, quotedLines(r.text, '     '));
   }

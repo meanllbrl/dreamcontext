@@ -72,6 +72,7 @@ import { FOCUS_MAX_IDS, focusBlock, focusLines } from '../../lib/whiteboards/foc
 import { MOCKUP_DEFAULT_WIDTH, runMockup, type MockupFile, type MockupPlace } from '../../lib/whiteboards/mockup.js';
 import { contentRegion, fitScale, MAX_SIDE, renderScene } from '../../lib/whiteboards/render.js';
 import { shootBoard } from '../../lib/whiteboards/board-shots.js';
+import { registerDesignCommands } from './whiteboard-design.js';
 import { exportShots, SPLIT_MODES, splitBoard, type Section, type SplitMode } from '../../lib/whiteboards/split.js';
 import { auditWarning, buildSpecDrawing, kitTopics, loadBuilder, noteWarning, readKitReference, readKitTopic } from '../../lib/whiteboards/spec-draw.js';
 import type { MutateResult } from '../../lib/whiteboards/store.js';
@@ -834,7 +835,7 @@ export function registerWhiteboardCommand(program: Command): void {
           lastGroup = g;
         }
         const note = b.corrupt ? chalk.red(`  (does not parse: ${b.corrupt})`) : chalk.dim(`  ${b.elements} element${b.elements === 1 ? '' : 's'}`);
-        const mark = b.isDefault ? chalk.cyan('  (default)') : '';
+        const mark = (b.isDefault ? chalk.cyan('  (default)') : '') + (b.kind === 'design' ? chalk.magenta('  [design]') : '');
         console.log(`${sub ? '    ' : '  '}${chalk.bold(b.name)}  ${chalk.dim(b.slug)}${mark}${note}`);
       }
       if (!boards.some((b) => b.isDefault) && opts.folder === undefined) {
@@ -848,13 +849,14 @@ export function registerWhiteboardCommand(program: Command): void {
     .option('-d, --description <text>', 'One-line description', '')
     .option('-f, --folder <path>', 'Put it in this folder: "Folder", "Folder/Sub-folder" or deeper (an existing folder\'s spelling wins)')
     .option('-g, --group <name>', 'The same as --folder (the older name)')
+    .option('--design', 'Make it a design board (themes, masters, instances: `whiteboard design init` next)')
     .option('--json', 'Machine-readable output')
-    .action(run((name: string, opts: { description: string; folder?: string; group?: string; json?: boolean }) => {
+    .action(run((name: string, opts: { description: string; folder?: string; group?: string; design?: boolean; json?: boolean }) => {
       if (opts.folder !== undefined && opts.group !== undefined) throw new WhiteboardValidationError('give --folder or --group, not both');
       // A new board is "another board" by definition.
       const home = scopedBoard();
       if (home !== null) throw new WhiteboardValidationError(`this agent acts only on its own board '${home}' and cannot create boards`);
-      const created = createWhiteboard(ensureContextRoot(), name, opts.description, { group: opts.folder ?? opts.group, by: 'agent' });
+      const created = createWhiteboard(ensureContextRoot(), name, opts.description, { group: opts.folder ?? opts.group, by: 'agent', design: opts.design === true });
       if (opts.json) {
         console.log(JSON.stringify(created, null, 2));
         return;
@@ -1546,6 +1548,8 @@ export function registerWhiteboardCommand(program: Command): void {
   registerNavCommands(wb);
 
   // --- kit ---
+  registerDesignCommands(wb, { run, assertBoardInScope, assertFileInScope, assertOutDirInScope, noteOwnWrite });
+
   wb.command('kit')
     .description('How to draw on a whiteboard: the `draw` kit\'s spec types, what goes where, a worked example, for `draw --spec`')
     .option('--json', 'Machine-readable output: the type list and the reference')

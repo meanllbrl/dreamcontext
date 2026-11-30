@@ -143,6 +143,10 @@ export const BOARD_AGENT_READ_VERBS = [
   'whiteboard kit',
   'whiteboard nav list',
   'whiteboard group list',
+  // Design mode (D19): reads on any board; `pick` writes its crop only inside scratch/output, like `render`.
+  'whiteboard design list',
+  'whiteboard design show',
+  'whiteboard design pick',
   'automations list',
   'automations show',
   'automations thread',
@@ -173,6 +177,12 @@ export const BOARD_AGENT_BOARD_VERBS = [
   // Its own board's explorer group; `group rename` (every board) is not a scoped verb.
   'whiteboard group set',
   'whiteboard group clear',
+  // Design mode (D19): the design write verbs, the same scope asserts as `add`.
+  'whiteboard design init',
+  'whiteboard design theme',
+  'whiteboard design token',
+  'whiteboard design master',
+  'whiteboard design use',
 ] as const;
 
 /** Verbs that act as the agent itself; its own slug is part of each rule. */
