@@ -985,7 +985,7 @@ export async function handleAgentModelConfig(req: IncomingMessage, res: ServerRe
  * and an appended turn costs only its own bytes.
  */
 async function transcriptFoldFor(contextRoot: string | null, id: string, req?: IncomingMessage): Promise<TranscriptFold | null | typeof REFUSED> {
-  const path = liveTranscriptPath(contextRoot, id);
+  const path = liveTranscriptPath(contextRoot, id, undefined, 'display');
   if (!path) return null;
   // AC16: a phone reads only the chosen projects' conversations.
   if (req && phoneTranscriptRefused(req, contextRoot, path)) return REFUSED;

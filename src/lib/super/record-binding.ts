@@ -25,12 +25,12 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { readMachineIdentity } from '../machine-id.js';
 import * as git from '../git-sync/git.js';
-import { findTranscriptBySessionId, isSafeSessionId } from '../transcript-locate.js';
+import { findInProjectsBase, findTranscriptBySessionId, isSafeSessionId } from '../transcript-locate.js';
 import { listClaudeAccounts } from '../claude-accounts.js';
 import { findCodexRollout } from '../t3-bridge/codex-threads.js';
 
@@ -106,10 +106,7 @@ export function sessionIsHere(session: unknown, home: string = homedir()): boole
   try { accounts = listClaudeAccounts(home); } catch { /* no register */ }
   for (const a of accounts) {
     if (!a.configDir) continue;
-    const base = join(a.configDir, 'projects');
-    let dirs: string[] = [];
-    try { dirs = readdirSync(base); } catch { continue; }
-    if (dirs.some((d) => existsSync(join(base, d, `${session}.jsonl`)))) return true;
+    if (findInProjectsBase(join(a.configDir, 'projects'), session) !== null) return true;
   }
   try { return findCodexRollout(session, join(home, '.codex')) !== null; } catch { return false; }
 }

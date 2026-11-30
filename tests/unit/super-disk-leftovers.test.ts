@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { TEST_TMP_PREFIXES } from '../../src/lib/super/test-tmp-prefixes.js';
-import { isOurTestTmp, measureLeftovers, oldTestTmp } from '../../src/lib/super/disk-leftovers.js';
+import { forgetLeftovers, isOurTestTmp, measureLeftovers, memoDiskUsage, oldTestTmp, shapeOf, SIZE_TRUST_MS } from '../../src/lib/super/disk-leftovers.js';
 import { linkedReposFilePath } from '../../src/lib/linked-repos.js';
 import { canonicalRemote } from '../../src/lib/git-sync/origin-setup.js';
 import { createChildWorktree } from '../../src/lib/super/worktrees.js';
@@ -97,6 +97,65 @@ describe('measureLeftovers', () => {
     // Largest first; the fresh test folder and someone else's are not leftovers of ours.
     expect(rows.map((r) => r.bytes)).toEqual([...rows.map((r) => r.bytes)].sort((a, b) => b - a));
     expect(await oldTestTmp(tmp)).toEqual([oldOne]);
+  });
+
+  it('re-measures only a folder whose shape moved, and every folder once its size is older than SIZE_TRUST_MS', async () => {
+    forgetLeftovers();
+    const a = join(base, 'wt-a');
+    const b = join(base, 'wt-b');
+    fill(join(a, 'src'), 100);
+    fill(join(b, 'src'), 100);
+    const t0 = 1_000_000;
+    const first = await memoDiskUsage([a, b], t0);
+    expect(first.get(a)).toBeGreaterThan(90 * 1024);
+    // Growth deep inside moves no top-level mtime: trusted until SIZE_TRUST_MS.
+    writeFileSync(join(a, 'src', 'blob'), Buffer.alloc(400 * 1024, 1));
+    expect((await memoDiskUsage([a, b], t0 + 1)).get(a)).toBe(first.get(a));
+    expect((await memoDiskUsage([a, b], t0 + SIZE_TRUST_MS)).get(a)).toBeGreaterThan(390 * 1024);
+    // A new top-level entry (a `node_modules` appearing) is measured at once; the other is not.
+    fill(join(b, 'node_modules'), 300);
+    const third = await memoDiskUsage([a, b], t0 + SIZE_TRUST_MS + 1);
+    expect(third.get(b)).toBeGreaterThan(390 * 1024);
+    // A folder that is gone is not reported.
+    rmSync(b, { recursive: true, force: true });
+    expect((await memoDiskUsage([a, b], t0 + SIZE_TRUST_MS + 2)).has(b)).toBe(false);
+    forgetLeftovers();
+  });
+
+  it('a fresh-measured inner path (a Tauri target built deep in a worktree) re-measures the worktree too', async () => {
+    forgetLeftovers();
+    const wt = join(base, 'wt');
+    fill(join(wt, 'desktop', 'src-tauri'), 10);
+    const t0 = 2_000_000;
+    const deep = (Date.now() - 120_000) / 1000;
+    utimesSync(join(wt, 'desktop'), deep, deep);
+    const before = await memoDiskUsage([wt], t0);
+    const shape = await shapeOf(wt);
+    // The build: only src-tauri's mtime moves, the worktree's direct entries do not.
+    fill(join(wt, 'desktop', 'src-tauri', 'target'), 500);
+    utimesSync(join(wt, 'desktop'), deep, deep);
+    expect(await shapeOf(wt)).toBe(shape);
+    const target = join(wt, 'desktop', 'src-tauri', 'target');
+    const after = await memoDiskUsage([wt, target], t0 + 1);
+    expect(after.get(target)).toBeGreaterThan(490 * 1024);
+    expect(after.get(wt)).toBeGreaterThan((before.get(wt) ?? 0) + 490 * 1024);
+    forgetLeftovers();
+  });
+
+  it('the shape of a folder moves with its direct entries and not with deep files', async () => {
+    const d = join(base, 'shape');
+    fill(join(d, 'src'), 1);
+    const s1 = await shapeOf(d);
+    writeFileSync(join(d, 'src', 'deep'), 'x');
+    const t = (Date.now() - 60_000) / 1000;
+    utimesSync(join(d, 'src'), t, t);
+    const s2 = await shapeOf(d);
+    expect(s2).not.toBe(s1); // src's own mtime moved (a file was added in it)
+    mkdirSync(join(d, 'src', 'nested', 'deeper'), { recursive: true });
+    utimesSync(join(d, 'src'), t, t);
+    writeFileSync(join(d, 'src', 'nested', 'deeper', 'f'), 'y');
+    expect(await shapeOf(d)).toBe(s2);
+    expect(await shapeOf(join(base, 'absent'))).toBeNull();
   });
 });
 

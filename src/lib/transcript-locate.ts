@@ -175,18 +175,165 @@ export function resolveTranscript(
 export function isSafeSessionId(id: string | null | undefined): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
 }
+/**
+ * How a lookup may answer a miss. `exact` (the default): every project folder is probed, so a
+ * null is the same answer a full probe gives; every yes/no decision (resume or start fresh, a
+ * record's owner, an automation's auto-open) uses it. `display`: for a screen's poll only (a
+ * pane's stats and model, a member's talk history); a miss probes the hot folders every time and
+ * every folder only once its backed-off gap has passed, so a transcript in a cold temp folder can
+ * show up to {@link TRANSCRIPT_MISS_RESCAN_MAX_MS} late there, never in a decision.
+ */
+export type TranscriptLookupMode = 'exact' | 'display';
 
-export function findTranscriptBySessionId(ids: string[], home: string = homedir()): string | null {
+/**
+ * A display miss rescans every project folder after this long, the gap doubling with each miss
+ * in a row up to {@link TRANSCRIPT_MISS_RESCAN_MAX_MS}. Polled endpoints ask for ids that have no
+ * transcript yet (a pane before its first turn, polled every 5 s); measured on the owner's Mac
+ * (13,518 project folders, 2026-11-29) one full scan is ~77 ms of the server's only thread.
+ */
+export const TRANSCRIPT_MISS_RESCAN_MS = 5_000;
+export const TRANSCRIPT_MISS_RESCAN_MAX_MS = 60_000;
+/** Display misses of different ids share one budget: one full scan per base this often at most. */
+export const TRANSCRIPT_COLD_SCAN_SPACING_MS = 1_000;
+/** Up to this many project folders a full scan is cheap (~5 ms) and is never throttled. */
+export const TRANSCRIPT_FREE_SCAN_DIRS = 1_000;
+/** A temp project folder stays hot this long after it first appears (a run's first turns). */
+export const TRANSCRIPT_NEW_DIR_HOT_MS = 10 * 60_000;
+/** Temp project folders that held a found transcript stay hot, the most recent this many. */
+export const TRANSCRIPT_HOT_HITS_MAX = 64;
+/** Past this many remembered ids the memo starts over (a server lives for days). */
+const LOCATE_MEMO_MAX = 4_096;
+
+interface ProjectsIndex {
+  /** The `projects` folder's mtime the listing was taken at: a new project folder moves it. */
+  mtimeMs: number;
+  dirs: string[];
+  /** Real projects' folders (not a temp cwd): bounded by the projects on this Mac. */
+  real: Set<string>;
+  /** Temp folders that appeared after the first listing, with when: hot until they age out. */
+  fresh: Map<string, number>;
+  /** Temp folders a transcript was found in, oldest first, at most TRANSCRIPT_HOT_HITS_MAX. */
+  hits: Map<string, true>;
+  lastColdScan: number;
+}
+/** A project folder Claude Code named after a temp cwd (`/private/var/folders/…`, `/tmp/…`). */
+const TEMP_PROJECT_DIR = /^-(private-)?(var-folders|tmp)-/;
+const projectIndexes = new Map<string, ProjectsIndex>();
+const foundAt = new Map<string, string>();
+const missScannedAt = new Map<string, { at: number; gap: number }>();
+
+/** Counters the tests read: how often the projects folder was listed and fully probed. */
+export const locateStats = { listings: 0, fullScans: 0 };
+
+/** Forget every remembered listing and answer (tests; nothing else needs to). */
+export function resetTranscriptLocateMemo(): void {
+  projectIndexes.clear();
+  foundAt.clear();
+  missScannedAt.clear();
+  locateStats.listings = 0;
+  locateStats.fullScans = 0;
+}
+
+function projectsIndex(base: string, now: number): ProjectsIndex | null {
+  let mtimeMs: number;
+  try {
+    const st = statSync(base);
+    if (!st.isDirectory()) return null;
+    mtimeMs = st.mtimeMs;
+  } catch { return null; }
+  const had = projectIndexes.get(base);
+  if (had && had.mtimeMs === mtimeMs) return had;
+  let dirs: string[];
+  try { dirs = readdirSync(base); } catch { return null; }
+  locateStats.listings++;
+  // Temp folders were 13,214 of 13,518 on the owner's Mac (test and eval runs): only the real
+  // projects' folders are hot for good; a temp one while it is new or after a recent hit.
+  const real = new Set<string>();
+  for (const d of dirs) if (!TEMP_PROJECT_DIR.test(d)) real.add(d);
+  const fresh = new Map<string, number>();
+  const hits = new Map<string, true>();
+  if (had) {
+    const live = new Set(dirs);
+    for (const [d, at] of had.fresh) if (live.has(d)) fresh.set(d, at);
+    for (const d of had.hits.keys()) if (live.has(d)) hits.set(d, true);
+    const known = new Set(had.dirs);
+    for (const d of dirs) if (!known.has(d) && !real.has(d)) fresh.set(d, now);
+  }
+  const idx: ProjectsIndex = { mtimeMs, dirs, real, fresh, hits, lastColdScan: had?.lastColdScan ?? Number.NEGATIVE_INFINITY };
+  projectIndexes.set(base, idx);
+  return idx;
+}
+
+/** The hot folders now: real projects, temp folders still new, recent temp hits. */
+function hotDirs(idx: ProjectsIndex, now: number): Set<string> {
+  for (const [d, at] of idx.fresh) if (now - at >= TRANSCRIPT_NEW_DIR_HOT_MS || now < at) idx.fresh.delete(d);
+  const hot = new Set(idx.real);
+  for (const d of idx.fresh.keys()) hot.add(d);
+  for (const d of idx.hits.keys()) hot.add(d);
+  return hot;
+}
+
+/**
+ * `<base>/<some project folder>/<id>.jsonl`, or null. The listing is re-read only when `base`
+ * changes and a found path is re-checked with one `existsSync`, so a found id costs two syscalls
+ * instead of a listing of every folder. A miss probes the hot folders first; in `exact` mode it
+ * then probes every other folder (the answer a full probe gives), in `display` mode only when its
+ * backed-off gap and the base's shared budget allow. Never throws.
+ */
+export function findInProjectsBase(base: string, id: string, opts: { mode?: TranscriptLookupMode; now?: number } = {}): string | null {
+  // The id becomes a path segment: the same rule every caller already applies, kept here too.
+  if (!isSafeSessionId(id)) return null;
+  const now = opts.now ?? Date.now();
+  const key = `${base}\0${id}`;
+  const known = foundAt.get(key);
+  if (known !== undefined) {
+    if (existsSync(known)) return known;
+    foundAt.delete(key);
+  }
+  const idx = projectsIndex(base, now);
+  if (!idx) return null;
+  const hit = (dir: string, p: string): string => {
+    if (!idx.real.has(dir)) {
+      idx.hits.delete(dir);
+      idx.hits.set(dir, true);
+      if (idx.hits.size > TRANSCRIPT_HOT_HITS_MAX) idx.hits.delete(idx.hits.keys().next().value as string);
+    }
+    if (foundAt.size >= LOCATE_MEMO_MAX) foundAt.clear();
+    foundAt.set(key, p);
+    missScannedAt.delete(key);
+    return p;
+  };
+  const hot = hotDirs(idx, now);
+  for (const dir of hot) {
+    const p = join(base, dir, `${id}.jsonl`);
+    if (existsSync(p)) return hit(dir, p);
+  }
+  const last = missScannedAt.get(key);
+  if (opts.mode === 'display' && idx.dirs.length > TRANSCRIPT_FREE_SCAN_DIRS) {
+    const waiting = last !== undefined && now >= last.at && now - last.at < last.gap;
+    const budget = now >= idx.lastColdScan && now - idx.lastColdScan < TRANSCRIPT_COLD_SCAN_SPACING_MS;
+    if (waiting || budget) return null;
+  }
+  idx.lastColdScan = now;
+  locateStats.fullScans++;
+  for (const dir of idx.dirs) {
+    if (hot.has(dir)) continue;
+    const p = join(base, dir, `${id}.jsonl`);
+    if (existsSync(p)) return hit(dir, p);
+  }
+  if (missScannedAt.size >= LOCATE_MEMO_MAX) missScannedAt.clear();
+  missScannedAt.set(key, { at: now, gap: last ? Math.min(last.gap * 2, TRANSCRIPT_MISS_RESCAN_MAX_MS) : TRANSCRIPT_MISS_RESCAN_MS });
+  return null;
+}
+
+export function findTranscriptBySessionId(ids: string[], home: string = homedir(), mode: TranscriptLookupMode = 'exact'): string | null {
   const wanted = ids.filter((id) => isSafeSessionId(id));
   if (wanted.length === 0) return null;
   try {
     const base = join(home, '.claude', 'projects');
-    const dirs = existsSync(base) ? readdirSync(base) : [];
     for (const id of wanted) {
-      for (const dir of dirs) {
-        const p = join(base, dir, `${id}.jsonl`);
-        if (existsSync(p)) return p;
-      }
+      const p = findInProjectsBase(base, id, { mode });
+      if (p) return p;
     }
   } catch {
     /* an unreadable projects dir is a "not found", never a throw */
@@ -212,9 +359,9 @@ export function findTranscriptBySessionId(ids: string[], home: string = homedir(
  *
  * `contextRoot` may be null, which means "no map — pinned transcript only".
  */
-export function liveTranscriptPath(contextRoot: string | null, id: string, home?: string): string | null {
+export function liveTranscriptPath(contextRoot: string | null, id: string, home?: string, mode: TranscriptLookupMode = 'exact'): string | null {
   const liveId = contextRoot ? resolveAgentSession(contextRoot, id) : '';
-  return findTranscriptBySessionId([liveId, id], home ?? homedir());
+  return findTranscriptBySessionId([liveId, id], home ?? homedir(), mode);
 }
 
 /** Cap on subagent transcripts harvested per session. */

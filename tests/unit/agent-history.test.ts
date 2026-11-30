@@ -29,6 +29,7 @@ import {
   type HistorySession, lastTalkAt,
 } from '../../src/lib/agents/history.js';
 import { resetTalkStats, talkStats, TALK_MAX_ROWS } from '../../src/lib/agents/talks.js';
+import { locateStats } from '../../src/lib/transcript-locate.js';
 import {
   forgetAgentLocal, listAgentSessions, markSessionHadTurns, recordAgentSession, renameAgentStage,
 } from '../../src/lib/local-store.js';
@@ -55,6 +56,7 @@ beforeEach(() => {
   here.fn = null;
   resetHistoryStats();
   resetTalkStats();
+  locateStats.listings = 0;
 });
 
 afterEach(() => {
@@ -243,13 +245,15 @@ describe('AC2 costs', () => {
       talk(uuid(100 + i), at, at, [['user', `question ${i}`], ['text', `answer ${i}`]]);
     }
     resetTalkStats();
+    locateStats.listings = 0;
     const p1 = listAgentHistory(contextRoot, 'herodot', { audience: 'owner', home });
-    expect(talkStats.projectListings).toBeLessThanOrEqual(1);
+    expect(locateStats.listings).toBeLessThanOrEqual(1);
     resetTalkStats();
+    locateStats.listings = 0;
     const p2 = listAgentHistory(contextRoot, 'herodot', { audience: 'owner', home, before: p1.nextBefore });
     expect(p2.sessions.length).toBeGreaterThan(0);
     expect(talkStats.talkParses).toBeLessThanOrEqual(p2.sessions.length);
-    expect(talkStats.projectListings).toBeLessThanOrEqual(1);
+    expect(locateStats.listings).toBeLessThanOrEqual(1);
   });
 });
 

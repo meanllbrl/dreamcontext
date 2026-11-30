@@ -152,6 +152,80 @@ export async function oldTestTmp(tmp: string, now = Date.now()): Promise<string[
   return out;
 }
 
+/**
+ * A path's size is trusted this long while its {@link shapeOf} stays the same; past it the path is
+ * measured again whatever its shape (growth deep inside a folder moves no top-level mtime). An
+ * hour, against the ten-minute `du` of every path this replaces.
+ */
+export const SIZE_TRUST_MS = 3_600_000;
+/** Bounded by the paths asked: an entry whose path is no longer asked leaves at the same call. */
+const sizeMemo = new Map<string, { shape: string; bytes: number; at: number }>();
+
+/**
+ * A cheap fingerprint of a folder: its own mtime and each direct entry's name and mtime. A
+ * `node_modules`, `dist` or `target` that appears, goes or is rebuilt moves it; `du` of the whole
+ * tree is what it saves (75 worktrees, measured 2026-11-29: `du` was the Mac's second busiest
+ * process every ten minutes). Null when the path cannot be read.
+ */
+export async function shapeOf(path: string): Promise<string | null> {
+  try {
+    const st = await fsp.lstat(path);
+    if (!st.isDirectory()) return `f${st.mtimeMs}:${st.size}`;
+    const names = (await fsp.readdir(path)).sort();
+    const parts = await Promise.all(names.map(async (n) => {
+      try { return `${n}:${(await fsp.lstat(join(path, n))).mtimeMs}`; } catch { return `${n}:-`; }
+    }));
+    return `d${st.mtimeMs}|${parts.join('|')}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * {@link diskUsage} that measures only the paths whose shape moved or whose size is older than
+ * {@link SIZE_TRUST_MS}, plus every asked path that holds one of those (a worktree whose new
+ * `desktop/src-tauri/target` is measured fresh is measured fresh too: its own shape does not see
+ * a folder that deep). The rest answer from the last measurement.
+ */
+export async function memoDiskUsage(paths: readonly string[], now: number = Date.now()): Promise<Map<string, number>> {
+  const unique = [...new Set(paths)];
+  const shapes = await Promise.all(unique.map((p) => shapeOf(p)));
+  const shapeAt = new Map(unique.map((p, i) => [p, shapes[i]]));
+  const trim = (p: string) => (p.length > 1 && p.endsWith(sep) ? p.slice(0, -1) : p);
+  const stale = new Set<string>();
+  for (const p of unique) {
+    const m = sizeMemo.get(p);
+    const shape = shapeAt.get(p);
+    if (!(m && shape && m.shape === shape && now >= m.at && now - m.at < SIZE_TRUST_MS)) stale.add(p);
+  }
+  // A stale path makes every asked path above it stale.
+  const askedTrimmed = new Map(unique.map((p) => [trim(p), p]));
+  for (const p of [...stale]) {
+    for (let d = dirname(trim(p)); ; d = dirname(d)) {
+      const up = askedTrimmed.get(d);
+      if (up !== undefined) stale.add(up);
+      if (dirname(d) === d) break;
+    }
+  }
+  const out = new Map<string, number>();
+  for (const p of unique) if (!stale.has(p)) out.set(p, (sizeMemo.get(p) as { bytes: number }).bytes);
+  if (stale.size) {
+    const fresh = await diskUsage([...stale]);
+    for (const p of stale) {
+      const bytes = fresh.get(p);
+      if (bytes === undefined) { sizeMemo.delete(p); continue; }
+      out.set(p, bytes);
+      const shape = shapeAt.get(p);
+      if (shape) sizeMemo.set(p, { shape, bytes, at: now });
+      else sizeMemo.delete(p);
+    }
+  }
+  // A folder that is gone, or no longer asked about, leaves the memo with it.
+  const asked = new Set(unique);
+  for (const p of [...sizeMemo.keys()]) if (!asked.has(p)) sizeMemo.delete(p);
+  return out;
+}
+
 /** Every leftover, largest first. */
 export async function measureLeftovers(p: LeftoverPlaces): Promise<Leftover[]> {
   const now = p.now ?? Date.now();
@@ -161,7 +235,7 @@ export async function measureLeftovers(p: LeftoverPlaces): Promise<Leftover[]> {
   const chrome = tmpDirs.filter((d) => /\/com\.google\.Chrome\.[^/]*$/.test(d));
   const tests = await oldTestTmp(p.tmp, now);
   const develop = p.projects.map((r) => join(r, 'tmp', 'develop'));
-  const sizes = await diskUsage([...worktrees, ...targets, ...chrome, ...tests, ...develop]);
+  const sizes = await memoDiskUsage([...worktrees, ...targets, ...chrome, ...tests, ...develop], now);
   const size = (x: string) => sizes.get(x) ?? 0;
   const rows: Leftover[] = [
     ...worktrees.map((w) => ({ kind: 'worktree' as const, path: w, bytes: size(w), removable: !!p.removableWorktrees?.has(w) })),
@@ -191,4 +265,5 @@ export function cachedLeftovers(places: () => LeftoverPlaces, now = Date.now()):
 /** Forget the last measurement (after a clean, and in tests). */
 export function forgetLeftovers(): void {
   cache = null;
+  sizeMemo.clear();
 }
