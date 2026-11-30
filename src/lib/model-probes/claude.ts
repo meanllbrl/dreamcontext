@@ -18,7 +18,8 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { accountEnvFor, isRealHomeConfigDir, listClaudeAccounts, preferredClaudeAccount, resolveConfigDir } from '../claude-accounts.js';
-import { claudeAwarePath, findClaudeBin } from '../claude-path.js';
+import { claudeAwarePath } from '../claude-path.js';
+import { claudeBinForDisplay } from '../claude-launch.js';
 import { LEGACY_MODEL_FACTS, MODEL_FACTS } from '../model-facts.js';
 import { modelLabelFromId } from '../model-list.js';
 import { classifyFailure, cleanModels, cleanSubscription, cleanVersion, type CatalogAccount, type CatalogEntry, type CatalogModel, type ProbeResult } from '../model-catalog.js';
@@ -97,7 +98,7 @@ export async function probeClaudeModels(accountId: string, home: string = homedi
   let failure = '';
   const errorFrames: string[] = [];
   const r = await runJsonLines({
-    cmd: findClaudeBin() ?? 'claude',
+    cmd: claudeBinForDisplay() ?? 'claude',
     args: [...CLAUDE_PROBE_ARGS],
     env,
     timeoutMs: o.timeoutMs ?? CLAUDE_PROBE_TIMEOUT_MS,

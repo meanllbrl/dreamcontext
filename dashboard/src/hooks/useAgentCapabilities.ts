@@ -583,7 +583,7 @@ export interface CatalogAccountModels {
   lastErrorAt?: number | null;
 }
 
-export type ModelCatalogResponse = { tools: Partial<Record<'claude' | 'codex' | 'antigravity', CatalogAccountModels[]>> };
+export type ModelCatalogResponse = { tools: Partial<Record<string, CatalogAccountModels[]>> };
 
 /**
  * Each tool's models per signed-in account (model-listesi-abonelik): the one muted line on every

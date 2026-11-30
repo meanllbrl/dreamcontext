@@ -4346,7 +4346,7 @@ export function registerHookCommand(program: Command): void {
                 }
                 // Passed over only when the judge decided: a failed or late judge looked at nothing. What
                 // printed unjudged is never marked delivered: a later judge still has it as a candidate.
-                markSessionRecall(recallSid, r.hits.map((h) => docKey(h.doc)), r.outcome === 'picked' ? r.shown : []);
+                markSessionRecall(recallSid, r.hits.map((h) => h.key), r.outcome === 'picked' ? r.shown : []);
                 markSessionUnjudged(recallSid, unjudged.map((h) => docKey(h.doc)));
                 if (unjudged.length === 0 && failed && (JUDGE_FALLBACK === 'search' || lasting)) judged = null;
               }

@@ -15,14 +15,14 @@ const hhmm = (ms: number): string => {
 /** The words of the line, without React (tests/unit/account-models-line.test.ts). */
 export function accountModelsText(
   entry: CatalogAccountModels,
-  tool: 'claude' | 'codex' | 'antigravity',
+  tool: string,
   t: (key: string) => string,
 ): { models: string; older: string; when: string; offline: boolean } {
   // Every current model by name; "N older" counts the Legacy rows only (a number says what it counts).
   const named = entry.models.filter((m) => !m.legacy).map((m) => m.label);
   const rest = entry.models.filter((m) => m.legacy).length;
   const older = rest > 0 ? t('settings.accountModels.older').replace('{n}', String(rest)) : '';
-  const name = TOOL_NAME[tool];
+  const name = (TOOL_NAME as Record<string, string>)[tool] ?? tool;
   const offline = entry.source !== 'tool';
   if (!offline && entry.asOf) return { models: named.join(' · '), older, when: t('settings.accountModels.from').replace('{tool}', name).replace('{time}', hhmm(entry.asOf)), offline };
   const last = entry.lastErrorAt ?? entry.asOf;
@@ -37,7 +37,7 @@ export function accountModelsText(
  * models this account is offered, as its tool last said, and when. "Offline list" when the tool
  * has not answered for this account and the list is the build's or the tool's old cache.
  */
-export function AccountModelsLine({ tool, accountId }: { tool: 'claude' | 'codex' | 'antigravity'; accountId: string }) {
+export function AccountModelsLine({ tool, accountId }: { tool: string; accountId: string }) {
   const { t } = useI18n();
   const entry = useModelCatalog().data?.tools?.[tool]?.find((e) => e.accountId === accountId);
   if (!entry || !entry.models.length) return null;

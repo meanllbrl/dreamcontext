@@ -41,7 +41,7 @@ import {
 } from '../../../lib/agentComposer';
 import { agentFileUrl, peerLogoUrl } from '../../../api/client';
 import { usePeerMentions } from '../../../hooks/usePeerMentions';
-import { chatModeRow, DEFAULT_CHAT_MODE, type ChatMode } from '../../../lib/chatModes';
+import { DEFAULT_CHAT_MODE, type ChatMode } from '../../../lib/chatModes';
 import { chatDefaultPatch, onAgentSettings, patchAgentSettings, readAgentSettings, savedChatDefault, savesDefault } from '../../../lib/agentSettings';
 import { accountChipName, accountChipOrg } from '../../../lib/optionalTools';
 import { useIsNewShell } from '../../../lib/uxMode';
