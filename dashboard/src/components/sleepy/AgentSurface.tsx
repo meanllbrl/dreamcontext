@@ -4906,7 +4906,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // ── The layout the owner edits: a drop, Others, side by side, minimize, close (F3, §0 C3) ──
   // Applied at once (optimistic) and kept on top of every push until the server's state
   // carries it, so a push that left before the POST landed never snaps the card back.
-  const editSuperLayout = useCallback((patch: LayoutPatch) => {
+  // Answers a promise settled once the server's answer (or, after a failure, the record read again)
+  // is applied: a closing tab is held only until then (usePageTabs).
+  const editSuperLayout = useCallback((patch: LayoutPatch): Promise<void> | undefined => {
     // The super the gesture was made on: its answer is written there, even after a switch.
     const sid = activeSuperIdRef.current;
     // A refused member's stage has no record to write: its placeholder takes the gesture (G-AC1).
@@ -4923,12 +4925,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // A save that did not land never stays on screen as if it had (end review r8): the patch
     // goes and the record is read again, so the card returns to where the server has it. A
     // server that is down pushes the record itself when the socket comes back.
-    const notSaved = (why: unknown) => {
+    const notSaved = (why: unknown): Promise<void> => {
       settle();
       console.warn('[super] the layout was not saved:', why);
       // A remote screen: re-read the stage; a take-back meanwhile ('off') drops it at once.
-      if (isMacPhoneSurface()) { void fetchRemoteStage(scopedApi, sid).then((st) => { if (st === 'off') dropRemoteStage(); else if (st) setSuperState(withPendingEdits(st)); }); return; }
-      void fetchSuperState(api).then((st) => { if (st) setSuperState(withPendingEdits(st)); });
+      if (isMacPhoneSurface()) return fetchRemoteStage(scopedApi, sid).then((st) => { if (st === 'off') dropRemoteStage(); else if (st) setSuperState(withPendingEdits(st)); }, () => undefined);
+      return fetchSuperState(api).then((st) => { if (st) setSuperState(withPendingEdits(st)); }, () => undefined);
     };
     // A look changes nothing on the stage: its answer (read before the server's lock, every 30 s
     // while a panel is open) must never paint over a newer push.
@@ -4937,14 +4939,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // gesture with nothing left for it (a look) is the screen's own and goes nowhere.
     if (isMacPhoneSurface()) {
       if (!remoteLayoutPatch(patch)) { settle(); return; }
-      void postRemoteLayout(scopedApi, patch, sid).then(
-        (st) => { if (!st) { notSaved('no state in the answer'); return; } settle(); setSuperState(withPendingEdits(st)); },
+      return postRemoteLayout(scopedApi, patch, sid).then(
+        (st) => { if (!st) return notSaved('no state in the answer'); settle(); setSuperState(withPendingEdits(st)); return undefined; },
         notSaved,
       );
-      return;
     }
-    void postSuperLayout(api, patch).then(
-      (st) => { if (!st) { notSaved('no state in the answer'); return; } settle(); if (!lookOnly) setSuperState(withPendingEdits(st)); },
+    return postSuperLayout(api, patch).then(
+      (st) => { if (!st) return notSaved('no state in the answer'); settle(); if (!lookOnly) setSuperState(withPendingEdits(st)); return undefined; },
       notSaved,
     );
   }, [scopedApi, dropRemoteStage, setSuperRecordFor]);

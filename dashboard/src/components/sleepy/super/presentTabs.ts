@@ -72,8 +72,12 @@ export function pageTabs(input: {
   kept: readonly (readonly string[])[];
   jobs: readonly string[];
   known: ReadonlySet<string>;
+  /** Presentations he closed whose close is still on its way: no tab at all, neither live nor
+   *  waiting (owner 29 Nov recording: the closed one came back as a waiting tab with a dot, whose
+   *  click and × changed nothing on the server). */
+  closing?: ReadonlySet<string>;
 }): PageTab[] {
-  const { view, queue, jobs, known } = input;
+  const { view, queue, jobs, known, closing } = input;
   const kept = keptAfter(input.kept, view, known);
   const shown = view.mode === 'present' ? (view.cards ?? []).filter((id) => known.has(id)) : [];
   const tabs: PageTab[] = kept.map((cards) => ({
@@ -82,7 +86,7 @@ export function pageTabs(input: {
   }));
   for (const item of queue?.items ?? []) {
     const cards = item.cards.filter((id) => known.has(id));
-    if (!cards.length) continue;
+    if (!cards.length || closing?.has(presentKey(cards))) continue;
     const same = tabs.find((t) => t.kind === 'present' && sameSet(t.cards, cards));
     if (same) {
       // The item on screen is the live tab; one he kept and the Super queued again waits on it.
