@@ -789,6 +789,13 @@ export async function handleAgentSessionsGet(
     return;
   }
   const body = surfaceBody(saved, (id) => isAutomationBoundSession(id, home) !== null);
+  // The member Supers' sessions ride WITH the tabs they decide (field 2026-11-29): a window homed a
+  // restored member child from a separate poll, and while that poll had no answer (a reopen whose
+  // server was still reconnecting) every member helper sat in a chat window as a plain tab.
+  body.memberHeld = [...await memberSuperSessions(contextRoot, superSanitizeOpts()).catch((err: unknown) => {
+    console.warn("[agent-sessions] member records unread: member helpers may show as chat tabs", err);
+    return new Set<string>();
+  })];
   for (const m of body.sessions as SessionRosterEntry[]) {
     const hold = m.sessionId ? superRestoreHold(superState, m.sessionId, parkedSince(m.sessionId) !== null) : null;
     if (hold) m.superHold = hold;

@@ -40,8 +40,20 @@ export function useMemberSummaries(api: ApiClient, vault: string | null, enabled
  * Every session the project's member Supers hold (their own chats, their children, former ones),
  * from the server's records. A window reads only main's record at load and a member's only when it
  * opens it, so without this a restored tab of a member's helper is homed in a chat window (field
- * 2026-11-18). The same array until the poll answers something new.
+ * 2026-11-18). The same array until the poll answers something new; null until it first answers.
  */
-export function useMemberHeldSessions(api: ApiClient, vault: string | null, enabled: boolean): readonly string[] {
-  return useMemberFacts(api, vault, enabled)?.held ?? NO_HELD;
+export function useMemberHeldSessions(api: ApiClient, vault: string | null, enabled: boolean): readonly string[] | null {
+  return useMemberFacts(api, vault, enabled)?.held ?? null;
+}
+
+/** An empty held list that keeps its identity across renders. */
+export const NO_HELD_IDS: readonly string[] = NO_HELD;
+
+/**
+ * Which member-held list homes the sessions: the poll's once it has answered (it follows members
+ * coming and going), else the one the roster read carried with the tabs. A poll that fails keeps
+ * its last answer, so a reconnect never empties the list a window already had.
+ */
+export function heldUntilPolled(polled: readonly string[] | null, fromRoster: readonly string[]): readonly string[] {
+  return polled ?? fromRoster;
 }

@@ -109,8 +109,8 @@ import { isLightMode } from '../../lib/lightMode';
 import { onWindowActivity, useWindowActivity } from '../../lib/windowActivity';
 import { MAX_FILMSTRIP, groupPresentCards, readSuperStateView, type MemberCardRef, type PadStatus, type SuperDigestWire, type SuperId, type SuperQueueItem, type SuperStateView } from '../../lib/superTypes';
 import { MAIN_SUPER, dropSuperRecords, readSuperRecord, subscribeSuperRecords, superIdOf, useVaultSuperRecords, writeSuperRecord, type SuperRecordUpdate } from './super/superRecordStore';
-import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMemberOpen, memberOf, memberOpenRefusal, memberPlaceholderState, withMissingMemberCards, newRoutineCardId, memberSuperId, memberSuperSpawn, openMemberSuper, superIdOfIntent, unionSuperView, type MemberRefusal } from './super/memberStageModel';
-import { useMemberHeldSessions, useMemberSummaries } from './super/useMemberSummaries';
+import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMemberOpen, memberOf, memberOpenRefusal, memberPlaceholderState, withMissingMemberCards, newRoutineCardId, memberSuperId, memberSuperSpawn, openMemberSuper, readMemberHeld, superIdOfIntent, unionSuperView, type MemberRefusal } from './super/memberStageModel';
+import { heldUntilPolled, NO_HELD_IDS, useMemberHeldSessions, useMemberSummaries } from './super/useMemberSummaries';
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
@@ -446,6 +446,8 @@ interface SavedSurface {
   drafts?: Record<string, SavedDraft>;
   /** The project's named chat windows (W3, D8); absent from a server before windows. */
   windows?: SavedWindowMeta[];
+  /** Every session a member Super holds, read with the tabs (absent from an older server). */
+  memberHeld?: string[];
 }
 
 /**
@@ -976,7 +978,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // window holds a member's record only once it opens that member, so the server's list of what
   // every member Super holds joins in: a restored tab of a member's helper is never a chat-window
   // tab (field 2026-11-18, a global member's helper after a reload).
-  const memberHeld = useMemberHeldSessions(scopedApi, vault, !!caps?.desktop && !isMacPhoneSurface());
+  const memberHeldPolled = useMemberHeldSessions(scopedApi, vault, !!caps?.desktop && !isMacPhoneSurface());
+  // The same list as the roster read brought it, set in the batch that restores the tabs: until
+  // the poll first answers (a reopen whose server is still reconnecting) it is the only one there
+  // is, and without it every restored member helper drew in a chat window (field 2026-11-29).
+  const [rosterHeld, setRosterHeld] = useState<readonly string[]>(NO_HELD_IDS);
+  const memberHeld = heldUntilPolled(memberHeldPolled, rosterHeld);
   const superOwned = useMemo(() => {
     const ids = superOwnedIds(null, superDelegated);
     for (const r of vaultSupers) for (const id of superOwnedIds(r.record)) ids.add(id);
@@ -1511,6 +1518,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       try {
         const res = await scopedApi.get<SavedSurface>('/agent/sessions');
         if (!cancelled) rosterGenRef.current = generationOf(res);
+        // The phone keeps its own rule (no poll either): a member mirror it opens is its tab.
+        if (!cancelled && !isMacPhoneSurface()) setRosterHeld(readMemberHeld(res));
         // Saved drafts come back REGARDLESS of "Reopen past tabs", like the permission mode: a
         // draft is text the user wrote, keyed by conversation and never by tab, so a chat
         // reopened later from Past chats (or the Super Agent) finds it waiting — and every PUT

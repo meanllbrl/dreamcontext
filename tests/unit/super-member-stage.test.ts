@@ -18,6 +18,7 @@ import { applyLayoutPatch } from '../../dashboard/src/components/sleepy/super/su
 import { memberHelpersOf, teamChainOf, teamRequestsOf } from '../../dashboard/src/lib/superTypes';
 import { helperMeta, helperStatusKind, shortModel } from '../../dashboard/src/components/sleepy/super/TeamHelpers';
 import { COLD_RETRY_MS, PHONE_MIRROR_WAIT_MS, coldRetryAt, coldWaiting, memberMirrorVerdict, memberPlaceholderState, memberRoutineQuestions, newRoutineCardId, phoneMemberOpen } from '../../dashboard/src/components/sleepy/super/memberStageModel';
+import { heldUntilPolled } from '../../dashboard/src/components/sleepy/super/useMemberSummaries';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', '..', p), 'utf-8');
 const surface = src('dashboard/src/components/sleepy/AgentSurface.tsx');
@@ -719,7 +720,22 @@ describe("main's member card shows the member's helpers for ITS job (owner 2026-
 
 describe('a member\'s sessions are never a chat-window tab (field 2026-11-18)', () => {
   it('the window homes every session the server says a member Super holds', () => {
-    expect(surface).toMatch(/const memberHeld = useMemberHeldSessions\(scopedApi, vault,/);
+    expect(surface).toMatch(/const memberHeldPolled = useMemberHeldSessions\(scopedApi, vault,/);
+    expect(surface).toMatch(/const memberHeld = heldUntilPolled\(memberHeldPolled, rosterHeld\);/);
     expect(surface).toMatch(/for \(const id of memberHeld\) ids\.add\(id\);/);
+  });
+
+  // Field 2026-11-29: a reopen restored the tabs while the summary poll had no answer yet (the
+  // server was reconnecting): the roster read's own list homes them until the poll answers.
+  it('the roster read seeds the held list in the same pass that restores the tabs', () => {
+    expect(surface).toMatch(/rosterGenRef\.current = generationOf\(res\);\n(?:\s+\/\/.*\n)*\s+if \(!cancelled && !isMacPhoneSurface\(\)\) setRosterHeld\(readMemberHeld\(res\)\);/);
+  });
+
+  it('the poll wins once it answers; before that the roster\'s list holds', () => {
+    const roster = ['a', 'b'];
+    expect(heldUntilPolled(null, roster)).toBe(roster);
+    const polled = ['c'];
+    expect(heldUntilPolled(polled, roster)).toBe(polled);
+    expect(heldUntilPolled([], roster)).toEqual([]);
   });
 });
