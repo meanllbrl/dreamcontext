@@ -54,15 +54,57 @@ export interface ShortlistOpts {
   questions?: QuestionField;
 }
 
+/**
+ * What the judge and the hook read of one candidate: no body, no tokens. The same object whether the
+ * shortlist was built in this process or by the dashboard server (POST /api/recall/prompt `kind: 'shortlist'`),
+ * so the judge's prompt and the delivered block cannot tell the two apart.
+ */
+export interface ShortlistDoc {
+  type: CorpusDoc['type'];
+  path: string;
+  relPath: string;
+  slug: string;
+  title: string;
+  description: string;
+  tags: string[];
+  /** The body's length in UTF-16 code units (what `body.length` was). */
+  bodyChars: number;
+  /** The passage the judge reads ({@link passageOf}). */
+  section: { heading: string; text: string };
+}
+
 export interface Shortlist {
   /** Candidate keys in judge order: dense turn top 25, BM25 turn top 25, dense prev top 10, BM25 prev top 10. */
   keys: string[];
   /** Strong candidates (each channel's top 3, turn and turn + previous). */
   strong: string[];
   channel: DenseChannel;
-  /** Best dense chunk per key (e5 when available), for the passage. */
-  seq: Map<string, number>;
+  /** Every key's doc and passage, in `keys` order (pairs, so it survives JSON with its order). */
+  docs: [string, ShortlistDoc][];
   ms: number;
+}
+
+/** Parse a shortlist that came over the wire; null when anything is off (the caller then builds its own). */
+export function shortlistFromWire(raw: unknown): Shortlist | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as Record<string, unknown>;
+  const strs = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+  if (!strs(s.keys) || !strs(s.strong) || !Array.isArray(s.docs)) return null;
+  if (s.channel !== 'e5' && s.channel !== 'voyage' && s.channel !== 'none') return null;
+  const docs: [string, ShortlistDoc][] = [];
+  for (const pair of s.docs) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string') return null;
+    const d = pair[1] as Record<string, unknown> | null;
+    const sec = d?.section as Record<string, unknown> | undefined;
+    if (!d || typeof d.type !== 'string' || typeof d.path !== 'string' || typeof d.relPath !== 'string'
+      || typeof d.slug !== 'string' || typeof d.title !== 'string' || typeof d.description !== 'string'
+      || !strs(d.tags) || typeof d.bodyChars !== 'number' || !sec || typeof sec.heading !== 'string' || typeof sec.text !== 'string') return null;
+    docs.push([pair[0], {
+      type: d.type as CorpusDoc['type'], path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
+      description: d.description, tags: d.tags, bodyChars: d.bodyChars, section: { heading: sec.heading, text: sec.text },
+    }]);
+  }
+  return { keys: s.keys, strong: s.strong, channel: s.channel, docs, ms: typeof s.ms === 'number' ? s.ms : 0 };
 }
 
 /** Best-section similarity per doc over one dense index. */
@@ -108,7 +150,7 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
   const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
   const now = o.now ?? new Date();
 
-  const words = (q: string): string[] => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, ...(o.questions ? { questions: o.questions } : {}) })
+  const words = (q: string): string[] => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, snippets: false, ...(o.questions ? { questions: o.questions } : {}) })
     .filter((h) => ok(h.doc)).map((h) => docKey(h.doc));
   const bm25 = words(query);
   const bm25p = q2 ? words(q2) : [];
@@ -159,7 +201,23 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
 
   const keys = [...new Set([...dense.slice(0, LIST_MAIN), ...bm25.slice(0, LIST_MAIN), ...densep.slice(0, LIST_PREV), ...bm25p.slice(0, LIST_PREV)])];
   const strong = [...new Set([dense, bm25, densep, bm25p].flatMap((l) => l.slice(0, STRONG_PER_CHANNEL)))];
-  return { keys, strong, channel, seq, ms: Date.now() - t0 };
+  const docs: [string, ShortlistDoc][] = [];
+  for (const k of keys) {
+    const d = byKey.get(k);
+    if (!d) continue;
+    docs.push([k, {
+      type: d.type, path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
+      description: d.description ?? '', tags: d.tags, bodyChars: d.body.length,
+      section: passageOf(d, query, seq.get(k) ?? null),
+    }]);
+  }
+  return { keys, strong, channel, docs, ms: Date.now() - t0 };
+}
+
+/** The search text of a turn: his words, then the subject the turn points at (judgedRecall's rule). */
+export function judgedSearchOf(query: string, about: string | null | undefined): { search: string; about: string | null } {
+  const a = about && about.trim() ? about.trim() : null;
+  return { search: a ? (query.trim() ? `${query}\n${a}` : a) : query, about: a };
 }
 
 /** The section of `doc` the judge reads: the chunk at `seq` when given, else the query's best word match. */
@@ -184,7 +242,9 @@ export function passageOf(doc: CorpusDoc, query: string, seq: number | null): { 
 
 /** One delivered file. */
 export interface JudgedHit {
-  doc: CorpusDoc;
+  /** The candidate's key (`docKey` of its corpus doc). */
+  key: string;
+  doc: ShortlistDoc;
   level: PickLevel;
   reason: string;
   section: { heading: string; text: string };
@@ -222,6 +282,8 @@ export interface JudgedRecallOpts extends ShortlistOpts {
   forceJudge?: boolean;
   /** What the turn points at (team-roster.ts `recallTurn`): searched with the turn, shown to the judge as `<about>`. */
   about?: string | null;
+  /** The shortlist of this search, already built (by the dashboard server): `corpus` is then not read. */
+  shortlist?: Shortlist;
 }
 
 /**
@@ -238,21 +300,21 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
   const inContext = o.inContext ?? new Set<string>();
   const passedOver = o.passedOver ?? new Set<string>();
   // The local search runs on his words, then the subject the turn points at; the judge reads them apart.
-  const about = o.about && o.about.trim() ? o.about.trim() : null;
-  const search = about ? (query.trim() ? `${query}\n${about}` : about) : query;
-  const sl = await judgeShortlist(search, prev, corpus, root, o);
+  const { search, about } = judgedSearchOf(query, o.about);
+  // A shortlist the dashboard server built for this very search (the hook's warm path), else our own.
+  const sl = o.shortlist ?? await judgeShortlist(search, prev, corpus, root, o);
   const base = { channel: sl.channel, usd: 0, searchMs: sl.ms, judgeMs: 0 };
   const wouldSkip = nothingNew(sl.strong, inContext, passedOver);
   const keys = sl.keys.filter((k) => !inContext.has(k));
   if (keys.length === 0) return { ...base, outcome: sl.keys.length ? 'nothing_new' : 'no_candidates', hits: [], shown: [], wouldSkip: sl.keys.length > 0 };
   if (wouldSkip && !o.forceJudge) return { ...base, outcome: 'nothing_new', hits: [], shown: [], wouldSkip };
 
-  const byKey = new Map(corpus.map((d) => [docKey(d), d]));
+  const byKey = new Map(sl.docs);
   const cands: JudgeCandidate[] = [];
   for (const k of keys) {
     const doc = byKey.get(k);
     if (!doc) continue;
-    cands.push({ key: k, relPath: doc.relPath, title: doc.title, description: doc.description ?? '', section: passageOf(doc, search, sl.seq.get(k) ?? null) });
+    cands.push({ key: k, relPath: doc.relPath, title: doc.title, description: doc.description, section: doc.section });
   }
   const prompt = pickPrompt({ text: query, prev, about }, cands, o.whenLines ?? (() => null));
   const d = await decide(prompt, cands, o.deadlineAt ?? Date.now() + JUDGE_TIMEOUT_MS, o.judge ?? {});
@@ -262,7 +324,7 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
     .sort((a, b) => (b[1] - a[1]) || (order.get(a[0])! - order.get(b[0])!))
     .map(([k, level]) => {
       const c = cands[order.get(k)!]!;
-      return { doc: byKey.get(k)!, level, reason: d.reasons[k] ?? '', section: c.section };
+      return { key: k, doc: byKey.get(k)!, level, reason: d.reasons[k] ?? '', section: c.section };
     });
   return { ...base, outcome: d.outcome, hits, shown: cands.map((c) => c.key), wouldSkip, usd: d.usd, judgeMs: d.ms, ...(d.cause ? { cause: d.cause } : {}) };
 }

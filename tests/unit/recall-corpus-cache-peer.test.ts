@@ -8,9 +8,10 @@ import { buildCorpusCached, peerCacheDir } from '../../src/lib/recall-corpus-cac
 import { crossVaultRecall } from '../../src/lib/federation-recall.js';
 import { addVault } from '../../src/lib/vaults.js';
 import { writeSetupConfig, type SetupConfig } from '../../src/lib/setup-config.js';
+import { rewriteBuckets } from './_shard-fixture.js';
 
 // A connected peer is READ, never written. Its corpus cache lives under the reader's home
-// (`<home>/.dreamcontext/recall-cache/<hash>/corpus.json`); the current vault keeps its own
+// (`<home>/.dreamcontext/recall-cache/<hash>/v9/`); the current vault keeps its own
 // `<root>/.recall-cache/`. Federation filtering must stay exactly as it was.
 
 const BASE: SetupConfig = {
@@ -81,8 +82,8 @@ describe('buildCorpusCached with a cacheDir', () => {
 
     const cold = buildCorpusCached(root, { cacheDir });
     expect(cold).toEqual(buildCorpus(root));
-    expect(existsSync(join(cacheDir, 'corpus.json'))).toBe(true);
-    expect(readFileSync(join(cacheDir, '.gitignore'), 'utf-8')).toBe('*\n');
+    expect(existsSync(join(cacheDir, 'v9', 'manifest.json'))).toBe(true);
+    expect(readFileSync(join(cacheDir, 'v9', '.gitignore'), 'utf-8')).toBe('*\n');
     expect(treeEntries(root)).toEqual(before);
     expect(existsSync(join(root, '.recall-cache'))).toBe(false);
   });
@@ -93,10 +94,10 @@ describe('buildCorpusCached with a cacheDir', () => {
     const cacheDir = peerCacheDir(root, home);
     buildCorpusCached(root, { cacheDir });
 
-    const file = join(cacheDir, 'corpus.json');
-    const parsed = JSON.parse(readFileSync(file, 'utf-8')) as { entries: Array<{ docs: Array<Record<string, unknown>> }> };
-    for (const entry of parsed.entries) for (const doc of entry.docs) doc.title = 'FROM-PEER-CACHE';
-    writeFileSync(file, JSON.stringify(parsed));
+    rewriteBuckets<{ docs: Array<Record<string, unknown>> }>(join(cacheDir, 'v9'), (entries) => {
+      for (const [, entry] of entries) for (const doc of entry.docs) doc.title = 'FROM-PEER-CACHE';
+      return entries.length > 0;
+    });
     expect(buildCorpusCached(root, { cacheDir }).map((d) => d.title)).toContain('FROM-PEER-CACHE');
 
     writeDoc(root, 'knowledge/gateway.md', 'Gateway routing notes, rewritten with a lot more text now.');
@@ -130,9 +131,9 @@ describe('crossVaultRecall through the cache', () => {
 
     expect(treeEntries(peer)).toEqual(peerBefore);
     expect(existsSync(join(peer, '.recall-cache'))).toBe(false);
-    expect(existsSync(join(peerCacheDir(peer, home), 'corpus.json'))).toBe(true);
-    expect(existsSync(join(cur, '.recall-cache', 'corpus.json'))).toBe(true);
-    expect(existsSync(join(peerCacheDir(cur, home), 'corpus.json'))).toBe(false);
+    expect(existsSync(join(peerCacheDir(peer, home), 'v9', 'manifest.json'))).toBe(true);
+    expect(existsSync(join(cur, '.recall-cache', 'v9', 'manifest.json'))).toBe(true);
+    expect(existsSync(join(peerCacheDir(cur, home), 'v9'))).toBe(false);
     expect(cold.hits.map((h) => h.vault).sort()).toEqual(['cur', 'peer']);
     expect(warm.hits.map((h) => [h.key, h.score, h.rankScore, h.snippet]))
       .toEqual(cold.hits.map((h) => [h.key, h.score, h.rankScore, h.snippet]));

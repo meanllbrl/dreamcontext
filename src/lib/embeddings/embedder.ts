@@ -34,6 +34,52 @@ type Extractor = (
 
 let extractorPromise: Promise<Extractor | null> | null = null;
 
+// ─── Idle release (a long-lived server lets go of the model after a quiet spell) ───
+//
+// Every call that uses the pipeline counts itself in `inFlight` from before it awaits the load
+// until its last batch, so `releaseModel` can never dispose a pipeline a caller is about to run
+// (the index build, the panel search, the task path and the hook's shortlist share this counter).
+let inFlight = 0;
+let lastUsedAt = 0;
+let onModelLoaded: (() => void) | null = null;
+
+/** Called once each time the model finishes loading (the server starts its idle timer there). */
+export function setEmbedModelLoadListener(fn: (() => void) | null): void {
+  onModelLoaded = fn;
+}
+
+/** Epoch ms of the last finished model call (0 = never). */
+export function embedModelLastUsedAt(): number {
+  return lastUsedAt;
+}
+
+async function withExtractor<T>(fn: (e: Extractor) => Promise<T>): Promise<T | null> {
+  inFlight++;
+  try {
+    const extractor = await getExtractor();
+    if (extractor === null) return null;
+    return await fn(extractor);
+  } finally {
+    inFlight--;
+    lastUsedAt = Date.now();
+  }
+}
+
+/**
+ * Dispose the loaded pipeline so its memory goes back to the OS; the next call loads it again (what a
+ * fresh process does on every call). Does nothing and returns false while a call is running or a
+ * download is in progress. True when nothing is loaded or it was released.
+ */
+export function releaseModel(): boolean {
+  if (inFlight > 0 || modelStatus.state === 'downloading') return false;
+  const p = extractorPromise;
+  if (p === null) return true;
+  extractorPromise = null;
+  if (modelStatus.state === 'ready') modelStatus.state = 'not_downloaded';
+  void p.then((e) => (e as unknown as { dispose?: () => unknown } | null)?.dispose?.()).catch(() => undefined);
+  return true;
+}
+
 // ─── Model download / readiness status (drives the Settings "Hybrid" card) ────
 //
 // The model is a one-time ~113 MB download shared across every process via the
@@ -214,6 +260,7 @@ async function getExtractor(): Promise<Extractor | null> {
         });
         modelStatus.state = 'ready';
         modelStatus.endedAt = Date.now();
+        try { onModelLoaded?.(); } catch { /* a listener never breaks a load */ }
         return pipe as unknown as Extractor;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -273,25 +320,25 @@ export async function embedPassages(
   texts: string[],
   onProgress?: (done: number, total: number) => void,
 ): Promise<Float32Array[] | null> {
-  const extractor = await getExtractor();
-  if (extractor === null) return null;
-  const out: Float32Array[] = [];
-  for (let i = 0; i < texts.length; i += BATCH_SIZE) {
-    const batch = texts.slice(i, i + BATCH_SIZE).map((t) => `passage: ${modelHead(t)}`);
-    const res = await extractor(batch, { pooling: 'mean', normalize: true });
-    const dims = res.dims[res.dims.length - 1];
-    for (let j = 0; j < batch.length; j++) {
-      out.push(res.data.slice(j * dims, (j + 1) * dims));
+  return withExtractor(async (extractor) => {
+    const out: Float32Array[] = [];
+    for (let i = 0; i < texts.length; i += BATCH_SIZE) {
+      const batch = texts.slice(i, i + BATCH_SIZE).map((t) => `passage: ${modelHead(t)}`);
+      const res = await extractor(batch, { pooling: 'mean', normalize: true });
+      const dims = res.dims[res.dims.length - 1];
+      for (let j = 0; j < batch.length; j++) {
+        out.push(res.data.slice(j * dims, (j + 1) * dims));
+      }
+      onProgress?.(Math.min(i + BATCH_SIZE, texts.length), texts.length);
     }
-    onProgress?.(Math.min(i + BATCH_SIZE, texts.length), texts.length);
-  }
-  return out;
+    return out;
+  });
 }
 
 /** Embed a search query (`query: ` prefix). Null when the model is unavailable. */
 export async function embedQuery(text: string): Promise<Float32Array | null> {
-  const extractor = await getExtractor();
-  if (extractor === null) return null;
-  const res = await extractor(`query: ${modelHead(text)}`, { pooling: 'mean', normalize: true });
-  return res.data.slice(0, res.dims[res.dims.length - 1]);
+  return withExtractor(async (extractor) => {
+    const res = await extractor(`query: ${modelHead(text)}`, { pooling: 'mean', normalize: true });
+    return res.data.slice(0, res.dims[res.dims.length - 1]);
+  });
 }

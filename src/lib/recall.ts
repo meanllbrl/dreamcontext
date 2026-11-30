@@ -1305,7 +1305,7 @@ function loadDigestDocsMemo(contextRoot: string, memo?: CorpusSourceMemo): Corpu
   if (!memo || !existsSync(dir)) return loadDigestDocs(contextRoot);
   const files = fg.sync('*.md', { cwd: dir, absolute: true }).sort();
   const sig = createHash('sha1')
-    .update(files.map((file) => `${file}:${fileSignature(file) ?? 'unreadable'}`).join('\n'))
+    .update(files.map((file) => `${basename(file)}:${fileSignature(file) ?? 'unreadable'}`).join('\n'))
     .digest('hex');
   const key = sourceKey('task', join(dir, '*.md'));
   const cached = memo.lookup(key, sig);
@@ -1612,6 +1612,9 @@ export interface Bm25Options {
    *  default: only a surface that prints the folded count asks for it (the prompt hook, `memory
    *  recall`), so no other list ever loses a matching file without a trace. */
   collapseFamilies?: boolean;
+  /** Skip the per-hit `snippet` (the best line of each body, the costliest part of a search): for callers that
+   *  read only the ranked docs. The hits then carry an empty snippet. */
+  snippets?: false;
   /**
    * The question field (doc2query): per doc, the questions it answers (sleep's Haiku "needed when"
    * lines), scored as a field of its own and added to `rankScore` only, times its weight. A doc that
@@ -1850,7 +1853,7 @@ export function bm25Search(
   const hits = scored.map((s) => s.hit);
   hits.sort((a, b) => b.rankScore - a.rankScore);
   const top = opts.collapseFamilies === true ? collapseTaskFamilies(hits, topK) : hits.slice(0, topK);
-  for (const hit of top) lazySnippet(hit, queryTerms);
+  if (opts.snippets !== false) for (const hit of top) lazySnippet(hit, queryTerms);
   return top;
 }
 

@@ -7,6 +7,7 @@ import { chunkDoc } from '../../src/lib/embeddings/chunker.js';
 import { refreshEmbeddings, embeddingCacheExists } from '../../src/lib/embeddings/store.js';
 import { hybridSearch } from '../../src/lib/embeddings/hybrid.js';
 import { buildFields, type CorpusDoc } from '../../src/lib/recall.js';
+import { rewriteE5 } from './_shard-fixture.js';
 
 // Never load the real ONNX model in unit tests.
 vi.mock('../../src/lib/embeddings/embedder.js', () => ({
@@ -134,21 +135,23 @@ describe('store freshness + corruption edge cases', () => {
     expect(embeddingCacheExists(root)).toBe(true);
   });
 
-  it('corrupted cache.json rebuilds from scratch without throwing', async () => {
-    mkdirSync(join(root, '.embeddings'), { recursive: true });
+  it('a corrupted e5 manifest (and a corrupted cache.json) rebuild from scratch without throwing', async () => {
+    mkdirSync(join(root, '.embeddings', 'e5'), { recursive: true });
     writeFileSync(join(root, '.embeddings', 'cache.json'), '{not json!!!');
+    writeFileSync(join(root, '.embeddings', 'e5', 'manifest.json'), '{not json!!!');
     const p = writeDocFile('a', 'alpha '.repeat(150));
     const res = await refreshEmbeddings(root, [makeDoc({ slug: 'a', path: p, body: 'alpha '.repeat(150) })], fakeEmbed);
     expect(res).not.toBeNull();
     expect(res!.stats.embedded).toBeGreaterThan(0);
     // And the rebuilt cache is valid JSON.
-    expect(() => JSON.parse(readFileSync(join(root, '.embeddings', 'cache.json'), 'utf-8'))).not.toThrow();
+    expect(() => JSON.parse(readFileSync(join(root, '.embeddings', 'e5', 'manifest.json'), 'utf-8'))).not.toThrow();
+    expect(readFileSync(join(root, '.embeddings', 'cache.json'), 'utf-8')).toBe('{not json!!!'); // never written again
   });
 
   it('no .tmp file is left behind by the atomic write', async () => {
     const p = writeDocFile('a', 'alpha '.repeat(150));
     await refreshEmbeddings(root, [makeDoc({ slug: 'a', path: p, body: 'alpha '.repeat(150) })], fakeEmbed);
-    const files = readdirSync(join(root, '.embeddings'));
+    const files = [...readdirSync(join(root, '.embeddings')), ...readdirSync(join(root, '.embeddings', 'e5'))];
     expect(files.some((f) => f.endsWith('.tmp'))).toBe(false);
   });
 
@@ -157,10 +160,7 @@ describe('store freshness + corruption edge cases', () => {
     const doc = makeDoc({ slug: 'a', path: p, body: 'alpha '.repeat(150) });
     const first = await refreshEmbeddings(root, [doc], fakeEmbed);
     // Rewrite the cache as if produced by a different model.
-    const cachePath = join(root, '.embeddings', 'cache.json');
-    const cache = JSON.parse(readFileSync(cachePath, 'utf-8'));
-    cache.model = 'some-other-model';
-    writeFileSync(cachePath, JSON.stringify(cache));
+    rewriteE5(root, () => false, (m) => { (m.meta as { model: string }).model = 'some-other-model'; });
     const second = await refreshEmbeddings(root, [doc], fakeEmbed);
     expect(second!.stats.embedded).toBe(first!.stats.embedded); // fully re-embedded
   });
@@ -169,10 +169,8 @@ describe('store freshness + corruption edge cases', () => {
     const p = writeDocFile('a', 'alpha '.repeat(150));
     const doc = makeDoc({ slug: 'a', path: p, body: 'alpha '.repeat(150) });
     await refreshEmbeddings(root, [doc], fakeEmbed);
-    const cachePath = join(root, '.embeddings', 'cache.json');
-    const cache = JSON.parse(readFileSync(cachePath, 'utf-8'));
-    cache.vectors = {}; // partial corruption: doc entries intact, vectors gone
-    writeFileSync(cachePath, JSON.stringify(cache));
+    // partial corruption: doc entries intact, vectors gone
+    rewriteE5(root, (entries) => { for (const [, rec] of entries) rec.v = rec.v.map(() => -1); return entries.length > 0; });
     const res = await refreshEmbeddings(root, [doc], fakeEmbed);
     expect(res!.stats.embedded).toBeGreaterThan(0);
     expect(res!.index.chunks.length).toBeGreaterThan(0);

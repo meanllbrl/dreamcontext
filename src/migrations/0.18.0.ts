@@ -48,10 +48,10 @@ export const migration0180: Migration = {
         };
       }
 
-      // A torn ledger needs no handling here: the ledger's own reader contracts
-      // "unreadable → fresh default", so the whole sync already treats it as
-      // having no watermark — i.e. it full-re-reads anyway, which is exactly what
-      // this migration is for. Nothing to reset, nothing hidden.
+      // A ledger that does not parse (0 bytes included) is never read as empty: changed in the last
+      // minute, the read waits for its writer and then throws `corrupt_ledger` (this step fails and the
+      // next `update` runs it again); older, the read moves it aside under state/.conflicts/ and starts
+      // fresh, with no watermark: the full re-read this migration is for. Nothing hidden either way.
       const changed = new SyncLedger(root).resetPullWatermark();
 
       return {

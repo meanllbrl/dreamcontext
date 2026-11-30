@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
+import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, realpathSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -9,6 +9,7 @@ import { ClickUpTaskBackend } from '../../src/lib/task-backend/clickup.js';
 import { ApiAdapter } from '../../src/lib/task-backend/api-adapter.js';
 import { makeFakeClickUp, type FakeClickUp } from './clickup-fake.js';
 import type { SetupConfig } from '../../src/lib/setup-config.js';
+import { movedCorruptLedgers, setLedgerWaitForTests } from '../../src/lib/task-backend/sync-state.js';
 
 /**
  * Migration 0.18.0 — heal a pull watermark poisoned by our own pushes (#185).
@@ -84,18 +85,30 @@ describe('migration 0.18.0 — reset the poisoned pull watermark', () => {
     expect(existsSync(ledgerPath())).toBe(false);
   });
 
-  it('a torn ledger needs no heal — it already reads as having no watermark', () => {
+  it('a ledger being written (fresh and unparseable) fails the step, writes nothing, and the next update retries', () => {
     mkdirSync(join(root, 'state'), { recursive: true });
     writeFileSync(ledgerPath(), '{ not json');
+    setLedgerWaitForTests(() => {});
+    try {
+      expect(() => step(root)).toThrow(/being written by another dreamcontext/);
+    } finally {
+      setLedgerWaitForTests(null);
+    }
+    expect(readFileSync(ledgerPath(), 'utf-8')).toBe('{ not json');
+  });
 
-    // The ledger's reader contracts "unreadable → fresh default", so the sync
-    // already behaves as if there were no watermark and re-reads in full. There
-    // is nothing poisoned left to clear, and the migration must not rewrite a
-    // file it cannot parse.
+  it('a long-broken ledger is moved aside with its bytes kept, and reads as having no watermark', () => {
+    mkdirSync(join(root, 'state'), { recursive: true });
+    writeFileSync(ledgerPath(), '{ not json');
+    const old = new Date(Date.now() - 5 * 60_000);
+    utimesSync(ledgerPath(), old, old);
     const r = step(root);
     expect(r.detected).toBe(true);
     expect(r.filesTouched).toEqual([]);
-    expect(readFileSync(ledgerPath(), 'utf-8')).toBe('{ not json');
+    expect(existsSync(ledgerPath())).toBe(false);
+    const moved = movedCorruptLedgers(root);
+    expect(moved).toHaveLength(1);
+    expect(readFileSync(join(root, 'state', '.conflicts', moved[0]), 'utf-8')).toBe('{ not json');
   });
 });
 

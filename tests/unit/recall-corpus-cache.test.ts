@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -8,13 +8,18 @@ import {
 } from '../../src/lib/recall.js';
 import { buildCorpusCached, resetCorpusCacheMemo } from '../../src/lib/recall-corpus-cache.js';
 import { writeDigest } from '../../src/lib/session-digest.js';
+import { manifestPath, readBuckets, readManifest, rewriteBuckets, writeManifest } from './_shard-fixture.js';
 
 // The corpus cache may only ever make buildCorpus FASTER. Every test here pins that: the
 // cached corpus is deep-equal to a plain build, whatever happened to the vault since the
 // cache was written.
 
 const NOW = new Date('2026-10-07T00:00:00Z');
-const CACHE_FILE = (root: string): string => join(root, '.recall-cache', 'corpus.json');
+/** The format-6 shard store (perf sweep K4, C2). */
+const STORE = (root: string): string => join(root, '.recall-cache', 'v9');
+const CACHE_FILE = (root: string): string => manifestPath(STORE(root));
+type Doc = Record<string, unknown>;
+type Entry = { s: string; ix: boolean; docs: Doc[] };
 
 let tmp: string;
 let root: string;
@@ -58,16 +63,21 @@ function expectSameAsPlain(): void {
 }
 
 /** Rewrite one stored doc's title in the cache file — the only way to tell "served from the cache" from "rebuilt". */
-function tamperTitle(slug: string, sentinel: string): void {
-  const file = CACHE_FILE(root);
-  const parsed = JSON.parse(readFileSync(file, 'utf-8')) as { entries: Array<{ docs: Array<Record<string, unknown>> }> };
+function tamperTitle(slug: string, sentinel: string, manifestEdit?: (m: ReturnType<typeof readManifest>) => void): void {
   let hit = false;
-  for (const entry of parsed.entries) for (const doc of entry.docs) {
-    if (doc.slug === slug) { doc.title = sentinel; hit = true; }
-  }
+  rewriteBuckets<Entry>(STORE(root), (entries) => {
+    let mine = false;
+    for (const [, entry] of entries) for (const doc of entry.docs) {
+      if (doc.slug === slug) { doc.title = sentinel; mine = true; }
+    }
+    if (mine) hit = true;
+    return mine;
+  }, manifestEdit);
   expect(hit).toBe(true);
-  writeFileSync(file, JSON.stringify(parsed));
 }
+
+/** Every bucket file name the manifest names right now. */
+const named = (): string[] => readManifest(STORE(root)).shards.filter((s): s is string => s !== null);
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'recall-corpus-cache-'));
@@ -85,7 +95,7 @@ describe('buildCorpusCached: equivalent to buildCorpus', () => {
     expect(existsSync(CACHE_FILE(root))).toBe(false);
     expectSameAsPlain();
     expect(existsSync(CACHE_FILE(root))).toBe(true);
-    expect(readFileSync(join(root, '.recall-cache', '.gitignore'), 'utf-8')).toBe('*\n');
+    expect(readFileSync(join(STORE(root), '.gitignore'), 'utf-8')).toBe('*\n');
   });
 
   it('warm build (served from the cache) equals a plain build', () => {
@@ -178,12 +188,9 @@ describe('buildCorpusCached: invalidation', () => {
 
   it('discards a cache written by a different build of the tokenizer or loaders', () => {
     buildCorpusCached(root);
-    const file = CACHE_FILE(root);
-    const parsed = JSON.parse(readFileSync(file, 'utf-8')) as { fp: string };
-    parsed.fp = 'a-different-build';
-    writeFileSync(file, JSON.stringify(parsed));
-    tamperTitle('scheduler', 'FROM-OTHER-BUILD');
-    // tamperTitle rewrote the file with the stale fingerprint kept, so it must be ignored.
+    resetCorpusCacheMemo();
+    tamperTitle('scheduler', 'FROM-OTHER-BUILD', (m) => { (m.meta as { fp: string }).fp = 'a-different-build'; });
+    // The manifest now names another build's fingerprint, so it must be ignored.
     expect(buildCorpusCached(root).map((d) => d.title)).not.toContain('FROM-OTHER-BUILD');
     expectSameAsPlain();
   });
@@ -198,7 +205,7 @@ describe('buildCorpusCached: invalidation', () => {
 
   it('survives a corrupt cache file and heals it', () => {
     buildCorpusCached(root);
-    writeFileSync(CACHE_FILE(root), '{ not json');
+    writeManifest(STORE(root), '{ not json');
     expectSameAsPlain();
     expect(() => JSON.parse(readFileSync(CACHE_FILE(root), 'utf-8'))).not.toThrow();
   });
@@ -242,24 +249,27 @@ describe.skipIf(!existsSync(FROZEN_DC))('buildCorpusCached on a copy of the real
   }, 120_000);
 });
 
-describe('buildCorpusCached: the lazy on-disk shape (format 8)', () => {
-  it('writes a pure-ASCII file whose non-ASCII text (and astral characters) survive the round trip', () => {
+
+
+describe('buildCorpusCached: the lazy on-disk shape (format 9, sharded)', () => {
+  it('writes pure-ASCII bucket JSON whose non-ASCII text (and astral characters) survive the round trip', () => {
     write('knowledge/emoji.md', md('Emoji', 'Zamanlayıcı notları — «quoted» 🚀 and café.'));
     buildCorpusCached(root);
-    const raw = readFileSync(CACHE_FILE(root));
-    expect(raw.every((byte) => byte < 0x80)).toBe(true);
+    expect(readFileSync(CACHE_FILE(root)).every((byte) => byte < 0x80)).toBe(true);
+    for (const name of named()) expect(readFileSync(join(STORE(root), name)).every((byte) => byte < 0x80)).toBe(true);
+    resetCorpusCacheMemo();
     const warm = buildCorpusCached(root);
     expect(warm).toEqual(buildCorpus(root));
     expect(warm.find((d) => d.slug === 'emoji')!.body).toContain('Zamanlayıcı notları — «quoted» 🚀 and café.');
   });
 
-  it('stores each doc\'s term columns sorted, in step with each other', () => {
+  it('stores each doc\'s term columns sorted, in step with each other, under format 9 and 32 buckets', () => {
     buildCorpusCached(root);
-    const parsed = JSON.parse(readFileSync(CACHE_FILE(root), 'utf-8')) as {
-      v: number; entries: Array<{ docs: Array<{ terms: string[]; tf: number[]; ff: number[] }> }>;
-    };
-    expect(parsed.v).toBe(8);
-    for (const entry of parsed.entries) for (const doc of entry.docs) {
+    const m = readManifest(STORE(root));
+    expect(m.v).toBe(9);
+    expect(m.buckets).toBe(32);
+    expect(m.shards).toHaveLength(32);
+    for (const { entries } of readBuckets<Entry>(STORE(root))) for (const [, entry] of entries) for (const doc of entry.docs as Array<{ terms: string[]; tf: number[]; ff: number[] }>) {
       expect(doc.terms).toEqual([...doc.terms].sort());
       expect(doc.tf).toHaveLength(doc.terms.length);
       expect(doc.ff).toHaveLength(doc.terms.length);
@@ -268,6 +278,7 @@ describe('buildCorpusCached: the lazy on-disk shape (format 8)', () => {
 
   it('answers has / tf / field-tf from the columns, without materialising the collections, and matches the maps', () => {
     buildCorpusCached(root);
+    resetCorpusCacheMemo();
     const revived = buildCorpusCached(root).find((d) => d.slug === 'scheduler')!;
     const plain = buildCorpus(root).find((d) => d.slug === 'scheduler')!;
     expect(revived.termColumns).toBeDefined();
@@ -279,26 +290,28 @@ describe('buildCorpusCached: the lazy on-disk shape (format 8)', () => {
       expect(docTermFreq(revived, term)).toBe(plain.termFreq.get(term) ?? 0);
       expect(docFieldTermFreq(revived, term)).toBe(plain.fieldFreq?.get(term) ?? plain.termFreq.get(term) ?? 0);
     }
-    // searching never forced the collections
     search([revived], 'scheduler jobs retries');
     for (const key of ['tokenSet', 'termFreq', 'fieldFreq']) expect(own(key).get).toBeTypeOf('function');
-
-    // reading one materialises it, equal to the plain one
     expect(revived.termFreq).toEqual(plain.termFreq);
     expect(own('termFreq').get).toBeUndefined();
   });
 
-  it('keeps bodies and token lists out of the JSON, in one named text file', () => {
+  it('keeps bodies and token lists out of the JSON, in the bucket\'s own bytes file', () => {
     buildCorpusCached(root);
-    const json = readFileSync(CACHE_FILE(root), 'utf-8');
-    const parsed = JSON.parse(json) as { text: string; entries: Array<{ docs: Array<Record<string, unknown>> }> };
-    expect(json).not.toContain('The scheduler runs jobs every morning.');
-    expect(parsed.text).toMatch(/^corpus-[A-Za-z0-9_-]+\.text$/);
-    for (const entry of parsed.entries) for (const doc of entry.docs) {
-      expect(doc).not.toHaveProperty('body');
-      expect(doc).not.toHaveProperty('tk');
+    const buckets = readBuckets<Entry>(STORE(root));
+    let found = false;
+    for (const { name, entries, bin } of buckets) {
+      expect(readFileSync(join(STORE(root), name), 'utf-8')).not.toContain('The scheduler runs jobs every morning.');
+      for (const [, entry] of entries) for (const doc of entry.docs) {
+        expect(doc).not.toHaveProperty('body');
+        expect(doc).not.toHaveProperty('tk');
+        if (doc.slug === 'scheduler') {
+          found = true;
+          expect(bin.toString('utf-8', doc.bo as number, (doc.bo as number) + (doc.bl as number))).toContain('The scheduler runs jobs every morning.');
+        }
+      }
     }
-    expect(readFileSync(join(root, '.recall-cache', parsed.text), 'utf-8')).toContain('The scheduler runs jobs every morning.');
+    expect(found).toBe(true);
   });
 
   it('decodes a body only when it is read', () => {
@@ -310,70 +323,93 @@ describe('buildCorpusCached: the lazy on-disk shape (format 8)', () => {
     expect(Object.getOwnPropertyDescriptor(revived, 'body')!.get).toBeUndefined();
   });
 
-  it('removes the text file a rewrite replaced, and keeps exactly one', () => {
+  it('an edit to one file rewrites only that file\'s bucket and the manifest; an unchanged build writes nothing', () => {
     buildCorpusCached(root);
-    const first = (JSON.parse(readFileSync(CACHE_FILE(root), 'utf-8')) as { text: string }).text;
+    const before = readManifest(STORE(root));
+    const stampBefore = readFileSync(CACHE_FILE(root), 'utf-8');
+    buildCorpusCached(root);
+    expect(readFileSync(CACHE_FILE(root), 'utf-8')).toBe(stampBefore);
+
     write('knowledge/gateway.md', md('Gateway', 'Gateway routing rewritten.'));
     expect(buildCorpusCached(root)).toEqual(buildCorpus(root));
-    const texts = readdirSync(join(root, '.recall-cache')).filter((n) => n.endsWith('.text'));
-    expect(texts).toHaveLength(1);
-    expect(texts[0]).not.toBe(first);
+    const after = readManifest(STORE(root));
+    const moved = after.shards.map((s, b) => (s !== before.shards[b] ? b : -1)).filter((b) => b >= 0);
+    expect(moved).toHaveLength(1);
+    const old = before.shards[moved[0]]!;
+    // The replaced bucket is dropped, not deleted: a reader of the old manifest still finds it for 10 minutes.
+    expect(after.dropped?.[old]).toBeTypeOf('number');
+    expect(existsSync(join(STORE(root), old))).toBe(true);
   });
 
-  it('sweeps an unnamed text file left by a lost race once it is old, never a fresh one', () => {
+  it('sweeps an unnamed bucket file left by a dead writer once it is old, never a fresh one or a foreign name', () => {
     buildCorpusCached(root);
-    const dir = join(root, '.recall-cache');
-    writeFileSync(join(dir, 'corpus-old-race.text'), 'x');
-    writeFileSync(join(dir, 'corpus-new-race.text'), 'x');
+    const dir = STORE(root);
+    writeFileSync(join(dir, 's3-dead-old1-0000aaaa.json'), 'x');
+    writeFileSync(join(dir, 's3-dead-new1-0000bbbb.json'), 'x');
+    writeFileSync(join(dir, 'notes.txt'), 'x');
     const old = new Date(Date.now() - 60 * 60_000);
-    utimesSync(join(dir, 'corpus-old-race.text'), old, old);
+    utimesSync(join(dir, 's3-dead-old1-0000aaaa.json'), old, old);
+    utimesSync(join(dir, 'notes.txt'), old, old);
     write('knowledge/gateway.md', md('Gateway', 'Gateway routing rewritten again.'));
     buildCorpusCached(root);
-    expect(existsSync(join(dir, 'corpus-old-race.text'))).toBe(false);
-    expect(existsSync(join(dir, 'corpus-new-race.text'))).toBe(true);
+    expect(existsSync(join(dir, 's3-dead-old1-0000aaaa.json'))).toBe(false);
+    expect(existsSync(join(dir, 's3-dead-new1-0000bbbb.json'))).toBe(true);
+    expect(existsSync(join(dir, 'notes.txt'))).toBe(true);
   });
 
-  it('rebuilds correctly when the text file the JSON names is gone', () => {
+  it('rebuilds correctly when a bucket file the manifest names is gone', () => {
     buildCorpusCached(root);
-    const name = (JSON.parse(readFileSync(CACHE_FILE(root), 'utf-8')) as { text: string }).text;
-    unlinkSync(join(root, '.recall-cache', name));
+    for (const name of named()) unlinkSync(join(STORE(root), name));
     resetCorpusCacheMemo();
     expectSameAsPlain();
   });
 
-  it('ignores a text name that would leave the cache directory', () => {
+  it('ignores a manifest naming a file outside the bucket pattern', () => {
     buildCorpusCached(root);
-    const parsed = JSON.parse(readFileSync(CACHE_FILE(root), 'utf-8')) as { text: string; entries: Array<{ docs: Array<Record<string, unknown>> }> };
-    parsed.text = '../../knowledge/scheduler.md';
-    for (const entry of parsed.entries) for (const doc of entry.docs) doc.title = 'MUST-NOT-SERVE';
-    writeFileSync(CACHE_FILE(root), JSON.stringify(parsed));
+    tamperTitle('scheduler', 'MUST-NOT-SERVE', (m) => { m.shards[m.shards.findIndex((s) => s === null)] = '../../knowledge/scheduler.md'; });
     expect(buildCorpusCached(root).map((d) => d.title)).not.toContain('MUST-NOT-SERVE');
+    expectSameAsPlain();
   });
 
-  it('drops a doc whose offsets run past the text file', () => {
+  it('drops a doc whose offsets run past its bucket\'s bytes', () => {
     buildCorpusCached(root);
-    const parsed = JSON.parse(readFileSync(CACHE_FILE(root), 'utf-8')) as { entries: Array<{ docs: Array<Record<string, unknown>> }> };
-    for (const entry of parsed.entries) for (const doc of entry.docs) {
-      if (doc.slug === 'scheduler') { doc.bl = 10_000_000; doc.title = 'MUST-NOT-SERVE'; }
-    }
-    writeFileSync(CACHE_FILE(root), JSON.stringify(parsed));
+    rewriteBuckets<Entry>(STORE(root), (entries) => {
+      let mine = false;
+      for (const [, entry] of entries) for (const doc of entry.docs) {
+        if (doc.slug === 'scheduler') { doc.bl = 10_000_000; doc.title = 'MUST-NOT-SERVE'; mine = true; }
+      }
+      return mine;
+    });
     const corpus = buildCorpusCached(root);
     expect(corpus.map((d) => d.title)).not.toContain('MUST-NOT-SERVE');
     expect(corpus).toEqual(buildCorpus(root));
   });
 
-  it('a long-lived process parses the file once and follows a rewrite of it', () => {
+  it('a long-lived process follows another writer\'s new manifest, and two revives never share a doc', () => {
     buildCorpusCached(root);
     resetCorpusCacheMemo();
     buildCorpusCached(root); // parsed and memoised
     tamperTitle('scheduler', 'AFTER-REWRITE');
     expect(buildCorpusCached(root).map((d) => d.title)).toContain('AFTER-REWRITE');
-    // Two revives of the memoised file never share a doc object.
     const a = buildCorpusCached(root).find((d) => d.slug === 'gateway')!;
     const b = buildCorpusCached(root).find((d) => d.slug === 'gateway')!;
     expect(a).not.toBe(b);
     a.title = 'MUTATED';
     expect(b.title).toBe('Gateway');
+  });
+
+  it('a format-5 corpus.json beside it is never read, changed or removed', () => {
+    const legacy = join(root, '.recall-cache', 'corpus.json');
+    mkdirSync(dirname(legacy), { recursive: true });
+    const bytes = JSON.stringify({ v: 5, fp: 'x', root, text: 'corpus-a.text', entries: [] });
+    writeFileSync(legacy, bytes);
+    writeFileSync(join(root, '.recall-cache', 'corpus-a.text'), 'old text');
+    expectSameAsPlain();
+    write('knowledge/gateway.md', md('Gateway', 'Edited after the legacy file.'));
+    expectSameAsPlain();
+    expect(readFileSync(legacy, 'utf-8')).toBe(bytes);
+    expect(readFileSync(join(root, '.recall-cache', 'corpus-a.text'), 'utf-8')).toBe('old text');
+    expect(readdirSync(join(root, '.recall-cache')).sort()).toEqual(['corpus-a.text', 'corpus.json', 'v9']);
   });
 
   it('assigning a term collection drops the columns, so the helpers follow the new value', () => {
@@ -383,5 +419,60 @@ describe('buildCorpusCached: the lazy on-disk shape (format 8)', () => {
     expect(revived.termColumns).toBeUndefined();
     expect(docTermFreq(revived, 'onlyterm')).toBe(7);
     expect(docTermFreq(revived, 'scheduler')).toBe(0);
+  });
+});
+
+describe('buildCorpusCached: one store for every spelling of the vault', () => {
+  // The app's server opens the vault by its registered path, a hook by the session's folder: two
+  // spellings of one folder (/var vs /private/var, a symlinked project) must not rewrite each other's cache.
+  it('a symlinked spelling is served from the same store, writes nothing, and spells paths its own way', () => {
+    writeDigest(root, 'sess-one', '## Decisions\n\nWe moved the scheduler to a queue.\n');
+    const aliasTmp = `${tmp}-alias`;
+    symlinkSync(tmp, aliasTmp);
+    const alias = join(aliasTmp, '_dream_context');
+    try {
+      buildCorpusCached(root);
+      const st = statSync(CACHE_FILE(root));
+      resetCorpusCacheMemo();
+      tamperTitle('scheduler', 'FROM-THE-CACHE');
+      const tampered = statSync(CACHE_FILE(root));
+      resetCorpusCacheMemo();
+
+      const viaAlias = buildCorpusCached(alias);
+      expect(viaAlias.map((d) => d.title)).toContain('FROM-THE-CACHE'); // served, not rebuilt
+      expect(statSync(CACHE_FILE(root)).ino).toBe(tampered.ino);         // and nothing written
+      expect(tampered.ino).not.toBe(st.ino);
+
+      // Apart from the tampered title, equal to a plain build under the alias spelling.
+      const plain = buildCorpus(alias);
+      const fixed = viaAlias.map((d) => (d.title === 'FROM-THE-CACHE' ? { ...d, title: 'Scheduler' } : d));
+      expect(fixed.map((d) => d.path)).toEqual(plain.map((d) => d.path));
+      expect(viaAlias.every((d) => !d.path || d.path.startsWith(alias))).toBe(true);
+    } finally {
+      unlinkSync(aliasTmp);
+    }
+  });
+
+  it('stores source keys and doc paths relative to the vault', () => {
+    buildCorpusCached(root);
+    for (const { entries } of readBuckets<Entry>(STORE(root))) {
+      for (const [key, entry] of entries) {
+        expect(key.includes(root)).toBe(false);
+        for (const doc of entry.docs) if (typeof doc.path === 'string') expect(doc.path.includes(root)).toBe(false);
+      }
+    }
+  });
+});
+
+describe('bm25Search: snippets: false', () => {
+  it('ranks exactly the same hits, only without the snippet', () => {
+    const corpus = buildCorpus(root);
+    for (const query of ['scheduler jobs', 'gateway routing', 'login bug cookies', 'billing invoices']) {
+      const full = bm25Search(query, corpus, 5, { now: NOW, collapseFamilies: true });
+      const bare = bm25Search(query, corpus, 5, { now: NOW, collapseFamilies: true, snippets: false });
+      expect(bare.map((h) => [h.doc.relPath, h.score, h.rankScore])).toEqual(full.map((h) => [h.doc.relPath, h.score, h.rankScore]));
+      expect(bare.every((h) => h.snippet === '')).toBe(true);
+      expect(full.some((h) => h.snippet !== '')).toBe(true);
+    }
   });
 });

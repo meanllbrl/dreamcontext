@@ -1,11 +1,11 @@
 import { Command } from 'commander';
-import { existsSync, statSync, readFileSync, readSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { header, info, success, warn, error } from '../../lib/format.js';
 import { buildCorpus, type CorpusType } from '../../lib/recall.js';
-import { refreshEmbeddings, embeddingCacheUsable, EmbeddingLockBusyError } from '../../lib/embeddings/store.js';
+import { refreshEmbeddings, embeddingCacheUsable, embeddingCacheExists, embeddingCacheSummary, EmbeddingLockBusyError } from '../../lib/embeddings/store.js';
 import { EMBED_MODEL, embeddingsAvailable } from '../../lib/embeddings/embedder.js';
 import {
   dedupCandidate,
@@ -321,27 +321,33 @@ export function registerEmbedCommand(program: Command): void {
     .action(() => {
       const root = ensureContextRoot();
       console.log(header('Embedding Index'));
-      const path = join(root, '.embeddings', 'cache.json');
-      if (!existsSync(path)) {
+      if (!embeddingCacheExists(root)) {
         info('No embedding cache — hybrid recall has not been used in this vault.');
         info(`Enable: ${chalk.cyan('dreamcontext recall hybrid')} (or DREAMCONTEXT_RECALL_MODE=hybrid), then run ${chalk.cyan('dreamcontext embed refresh')} to prewarm.`);
         return;
       }
-      try {
-        const raw = statSync(path);
-        // Cheap structural read: count docs/vectors without keeping the blob.
-        const parsed = JSON.parse(readFileSync(path, 'utf-8')) as {
-          model?: string;
-          docs?: Record<string, unknown>;
-          vectors?: Record<string, unknown>;
-        };
-        console.log(`  Model:   ${parsed.model ?? 'unknown'}`);
-        console.log(`  Docs:    ${Object.keys(parsed.docs ?? {}).length}`);
-        console.log(`  Vectors: ${Object.keys(parsed.vectors ?? {}).length}`);
-        console.log(`  Size:    ${(raw.size / 1024 / 1024).toFixed(1)} MB`);
-        console.log(`  Updated: ${new Date(raw.mtimeMs).toISOString()}`);
-      } catch {
-        warn('Cache file exists but could not be read — it will be rebuilt on the next refresh.');
+      const summary = embeddingCacheSummary(root);
+      if (!summary) {
+        warn('An embedding cache exists but does not match this build (or could not be read) — it will be rebuilt on the next refresh.');
+        return;
       }
+      // The shard store's files (manifest + buckets), or the old single cache.json until the first refresh imports it.
+      const dir = join(root, '.embeddings', summary.source === 'e5' ? 'e5' : '');
+      const files = summary.source === 'e5' ? readdirSync(dir).map((f) => join(dir, f)) : [join(root, '.embeddings', 'cache.json')];
+      let size = 0;
+      let updated = 0;
+      for (const f of files) {
+        try {
+          const st = lstatSync(f);
+          if (!st.isFile()) continue;
+          size += st.size;
+          updated = Math.max(updated, st.mtimeMs);
+        } catch { /* swept meanwhile */ }
+      }
+      console.log(`  Model:   ${summary.model}`);
+      console.log(`  Docs:    ${summary.docs}`);
+      console.log(`  Vectors: ${summary.vectors}`);
+      console.log(`  Size:    ${(size / 1024 / 1024).toFixed(1)} MB${summary.source === 'legacy' ? ' (old single file; the next refresh moves it to .embeddings/e5)' : ''}`);
+      if (updated > 0) console.log(`  Updated: ${new Date(updated).toISOString()}`);
     });
 }
