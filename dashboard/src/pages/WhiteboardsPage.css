@@ -376,3 +376,12 @@
 .wbp-canvas .wbp-guest-undo { gap: var(--space-1); height: var(--space-9, 36px); }
 .wbp-canvas[data-two-rows] .wbp-guest-undo { width: var(--space-9, 36px); padding: 0; justify-content: center; }
 .wbp-canvas[data-two-rows] .wbp-guest-undo__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wbp-title-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+}

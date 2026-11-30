@@ -18,6 +18,7 @@
  */
 import { buildSandboxSrcdoc } from '../../lib/sandboxHtml';
 import { CHAT_HTML_KIT_CSS, HEIGHT_BRIDGE, readHeightMessage } from '../sleepy/chat/chatHtmlKit';
+import { escapeHtml, styleText, type DesignPage } from '../../lib/whiteboardDesign';
 
 /** The only sandbox grant. Scripts yes; same-origin, popups, navigation and forms never. */
 export const BOARD_HTML_SANDBOX = 'allow-scripts';
@@ -219,6 +220,25 @@ export function buildBoardHtmlSrcdoc(input: {
     css: CHAT_HTML_KIT_CSS + BOARD_HTML_CSS,
     tokens: input.tokens,
     scheme: input.scheme,
+    headScript: `${HEIGHT_BRIDGE}\n${BOARD_WHEEL_BRIDGE}`,
+  });
+}
+
+/**
+ * A design card's document (C7): the same sandbox, CSP and bridges as an HTML block, but the
+ * page draws ONLY with the board's own theme: no app tokens (`:root` gets just the theme's
+ * `color-scheme`), no kit CSS, no board frame reset. Each CSS part sits in its own `<style>`
+ * (`styleText` keeps it from closing the element), so one broken part never breaks another.
+ * A page a bound stopped draws the missing box with the reason, escaped.
+ */
+export function buildDesignSrcdoc(page: Pick<DesignPage, 'css' | 'body' | 'scheme' | 'notice'>): string {
+  const styles = page.css.map((c) => `<style>${styleText(c)}</style>`).join('\n');
+  const body = page.notice ? `<div class="dc-use-missing">${escapeHtml(page.notice)}</div>` : page.body;
+  return buildSandboxSrcdoc({
+    html: `${styles}\n${body}`,
+    css: '',
+    tokens: {},
+    scheme: page.scheme,
     headScript: `${HEIGHT_BRIDGE}\n${BOARD_WHEEL_BRIDGE}`,
   });
 }

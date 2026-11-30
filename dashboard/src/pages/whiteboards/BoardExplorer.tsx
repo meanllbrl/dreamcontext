@@ -22,7 +22,7 @@ import { useIsMutating } from '@tanstack/react-query';
 import { useI18n } from '../../context/I18nContext';
 import { useDismissOnOutside } from '../../lib/useDismissOnOutside';
 import {
-  useCreateWhiteboard, useDeleteWhiteboard, useEditEmptyFolder, useRenameWhiteboard, useRenameWhiteboardGroup, useSetWhiteboardGroup,
+  showsDesignBadge, useCreateWhiteboard, useDeleteWhiteboard, useEditEmptyFolder, useRenameWhiteboard, useRenameWhiteboardGroup, useSetWhiteboardGroup,
   useSetWhiteboardGroupOrder, useWhiteboardEmptyFolders, useWhiteboardGroupOrder, useWhiteboardList, type GroupMoveNote, type WhiteboardSummary,
 } from '../../hooks/useWhiteboards';
 import { BoardGlyph, ChevronRightGlyph, ClockGlyph, DotsGlyph, FolderGlyph, PinGlyph, PlusGlyph, SearchGlyph, SidebarGlyph, TrashGlyph, GridGlyph } from './boardGlyphs';
@@ -601,6 +601,7 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
               {b.comments}
             </span>
           )}
+          {showsDesignBadge(b) && <span className="wbx-badge" data-testid="wbx-design" title={t('whiteboard.design.badgeTitle')}>{t('whiteboard.design.badge')}</span>}
           {isDefaultBoard(b.slug) && where !== 'recent' && <span className="wbx-badge">{t('whiteboard.switcher.default')}</span>}
           {b.corrupt && <span className="wbx-badge wbx-badge--bad">{t('whiteboard.page.corruptBadge')}</span>}
         </button>

@@ -9,6 +9,8 @@ import {
 import { useDataTheme, useWbText, useWhiteboardHost } from '../whiteboardHost';
 import { WidgetButton, WidgetFrame, WidgetNotice, useOpenEditorWhenEmpty } from './WidgetFrame';
 import type { WidgetProps } from './types';
+import { DesignCard } from './DesignCard';
+import { designRoleOf } from '../../../lib/whiteboardDesign';
 
 /**
  * An HTML block on the board (D6). The security argument lives in `htmlWidgetFrame.ts`: the
@@ -21,7 +23,13 @@ import type { WidgetProps } from './types';
  * `load` can only be the document navigating itself (`location.href = …`). The frame is torn
  * down on the spot and a card says why.
  */
-export function HtmlWidget({ elementId, payload, active, size }: WidgetProps) {
+export function HtmlWidget(props: WidgetProps) {
+  // A design card (theme, master, instance) is its own component: no empty-html editor, its
+  // page resolved against the board's design. Switching role remounts, so hooks never mix.
+  return designRoleOf({ customData: { dc: props.payload } }) ? <DesignCard {...props} /> : <PlainHtmlWidget {...props} />;
+}
+
+function PlainHtmlWidget({ elementId, payload, active, size }: WidgetProps) {
   const tx = useWbText();
   const host = useWhiteboardHost();
   const html = payload.html ?? '';

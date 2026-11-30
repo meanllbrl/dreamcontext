@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
@@ -10,6 +10,9 @@ import { installImageThemeShim } from '../../lib/excalidrawImageTheme';
 import { downloadBoardPicture } from '../sleepy/chat/BoardEmbed';
 import { ensureExcalidrawAssetPath } from './LazyWhiteboardCanvas';
 import { READ_EMBEDS } from './WhiteboardReadCanvas';
+import { BoardDesignContext } from './BoardDesignContext';
+import { nextBoardDesign } from './boardDesign';
+import type { DesignElementLike } from '../../lib/whiteboardDesign';
 import '../core/ExcalidrawCanvas.css';
 import '../core/ExcalidrawPreview.css';
 import './BoardPrint.css';
@@ -51,6 +54,8 @@ type LoadState =
   | { kind: 'ready'; elements: readonly unknown[]; files: Record<string, unknown>; missing: string[]; pictures: number };
 
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+/** A design card's frame has not reported its first height yet (C8: a shot waits for it). */
+const designPending = () => document.querySelector('iframe[data-dc-design]:not([data-dc-ready])') !== null;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Decode a data URL once, so the canvas has the pixels when it draws (a failure is the canvas's to show). */
@@ -67,6 +72,12 @@ export function BoardPrint({ slug }: { slug: string }) {
   const [load, setLoad] = useState<LoadState>({ kind: 'loading' });
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const allRef = useRef<readonly unknown[]>([]);
+  // The design from the WHOLE board: a print of one section (`show` with ids) still resolves its
+  // instances against themes and masters drawn elsewhere.
+  const design = useMemo(
+    () => nextBoardDesign(null, (load.kind === 'ready' ? load.elements : []) as readonly DesignElementLike[]),
+    [load],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -108,7 +119,7 @@ export function BoardPrint({ slug }: { slug: string }) {
       for (let i = 0; i < 2; i++) {
         await document.fonts?.ready;
         const deadline = Date.now() + 8000;
-        while (Date.now() < deadline && (queryClient.isFetching() > 0 || [...document.images].some((im) => !im.complete))) await sleep(50);
+        while (Date.now() < deadline && (queryClient.isFetching() > 0 || [...document.images].some((im) => !im.complete) || designPending())) await sleep(50);
         await frame(); await frame();
         await sleep(120);
       }
@@ -151,6 +162,7 @@ export function BoardPrint({ slug }: { slug: string }) {
   return (
     <div className="board-print excalidraw-preview" data-theme="light">
       <div className="excalidraw-canvas-wrap">
+        <BoardDesignContext.Provider value={design}>
         <Excalidraw
           excalidrawAPI={(a) => { apiRef.current = a; }}
           initialData={{ elements: load.elements as never, files: load.files as never, appState: { viewBackgroundColor: '#ffffff' } }}
@@ -161,6 +173,7 @@ export function BoardPrint({ slug }: { slug: string }) {
           renderEmbeddable={READ_EMBEDS.renderEmbeddable as never}
           UIOptions={{ canvasActions: { changeViewBackgroundColor: false, clearCanvas: false, export: false, loadScene: false, saveToActiveFile: false, saveAsImage: false, toggleTheme: false } }}
         />
+        </BoardDesignContext.Provider>
       </div>
     </div>
   );

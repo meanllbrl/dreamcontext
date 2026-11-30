@@ -536,6 +536,69 @@
   transform-origin: 0 0;
 }
 
+/* A design card (C7): the frame owns the whole body, so a comment pin maps back exactly. The
+   header is DESIGN_HEAD_H (28px) and the UX footer DESIGN_FOOT_H (36px) in whiteboardDesign.ts:
+   change them together. No border (it would shift the body by a pixel). */
+.wb-widget.wb-widget--design {
+  border: none;
+}
+
+.wb-widget.wb-widget--design .wb-widget-head {
+  height: 28px;
+  min-height: 0;
+  padding: 0 var(--space-2);
+}
+
+.wb-widget.wb-widget--design .wb-widget-body,
+.wb-widget.wb-widget--design.is-active .wb-widget-body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.wb-design-col {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.wb-design-fit {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-design-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.wb-design-ux {
+  flex: none;
+  height: 36px;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: var(--font-size-2xs);
+  line-height: 18px;
+  color: var(--color-text-secondary);
+  border-top: 1px solid var(--color-border);
+  box-sizing: border-box;
+}
+
+.wb-design-problems {
+  flex: none;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-2xs);
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
+}
+
 .wb-html-body {
   padding: 0;
 }

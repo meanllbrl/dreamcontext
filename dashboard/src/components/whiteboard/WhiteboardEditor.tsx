@@ -3,7 +3,7 @@ import { useI18n } from '../../context/I18nContext';
 import { useApi, useVault, useVaultId } from '../../context/VaultContext';
 import { hydrateBoardChats, isBoardChatsRead, setBoardChatWords } from './boardChatsStore';
 import { hydrateWhiteboardPrefs, isWhiteboardPrefsHydrated } from './whiteboardPrefs';
-import { useRenameWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../../hooks/useWhiteboards';
+import { showsDesignBadge, useRenameWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../../hooks/useWhiteboards';
 import type { SaveState } from '../../hooks/whiteboardSaveLoop';
 import type { ExportNote } from '../../lib/exportDownload';
 import { LazyWhiteboardCanvas } from './LazyWhiteboardCanvas';
@@ -154,6 +154,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   // The list first: a rename patches it, never the loaded board.
   const listed = boards.data?.find((b) => b.slug === slug)?.name;
   const group = boards.data?.find((b) => b.slug === slug)?.group ?? null;
+  const design = showsDesignBadge(boards.data?.find((b) => b.slug === slug));
   const name = listed || (load.kind === 'ready' ? load.name : slug);
 
   // The open board went from disk (the CLI, an agent, another window; useWhiteboardEditor): the
@@ -256,7 +257,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
             {!compact && (
               <div className="wbp-float-left">
                 {explorerToggle}
-                <BoardTitle slug={slug} name={name} group={group} />
+                <BoardTitle slug={slug} name={name} group={group} design={design} />
               </div>
             )}
             {empty && placed && !compact && (
@@ -296,7 +297,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
 }
 
 /** The board's name in the top strip: its folder path, then the name; a click renames it. */
-function BoardTitle({ slug, name, group }: { slug: string; name: string; group: string | null }) {
+function BoardTitle({ slug, name, group, design }: { slug: string; name: string; group: string | null; design?: boolean }) {
   const { t } = useI18n();
   const rename = useRenameWhiteboard();
   const [editing, setEditing] = useState(false);
@@ -335,6 +336,7 @@ function BoardTitle({ slug, name, group }: { slug: string; name: string; group: 
     >
       {group && <span className="wbp-title-path">{group.split('/').join(' / ')} /&nbsp;</span>}
       <span className="wbp-title-name">{name}</span>
+      {design && <span className="wbp-title-badge" data-testid="wb-design-badge" title={t('whiteboard.design.badgeTitle')}>{t('whiteboard.design.badge')}</span>}
       <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m4 6 4 4 4-4" /></svg>
       {rename.isError && <span className="wbp-title-error" role="alert" data-testid="wb-top-name-error">{t('whiteboard.top.renameError')}</span>}
     </button>
