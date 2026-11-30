@@ -30,7 +30,7 @@ import { BrainContext } from './context.js';
 import { findCodexRollout } from './codex-threads.js';
 import { NO_ENV_GATE, codexEnvGateReady } from './env-gate.js';
 import { HEADLESS_ENVELOPES, envelopeMode, envelopeRefusal, isPlainReadCommand, type HeadlessSurface, type HeadlessTool } from './headless-envelope.js';
-import { writeAntigravityTranscript } from '../antigravity-conversation.js';
+import { writeGeminiTranscript as writeAntigravityTranscript } from '../agent-runtime/adapters/gemini/history.js';
 import { codexCachedModels, codexDefaultModel } from './registry.js';
 import { runBridgeStdio, type StdioDeps } from './stdio.js';
 import type { WireFrame } from './to-wire.js';

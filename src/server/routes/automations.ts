@@ -1,5 +1,6 @@
 import { syncRoutineNeeds } from '../../lib/super/inbox.js';
 import { isCodexAccountId } from '../../lib/t3-bridge/accounts.js';
+import { defaultToolId, getAdapter } from '../../lib/agent-runtime/index.js';
 import { telegramHub } from '../telegram/hub.js';
 import { deleteRoutine } from '../member-delete.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
@@ -1101,14 +1102,19 @@ function readMode(v: unknown): AutomationMode | undefined {
 }
 
 /** The tool and account a save asks for. Absent stays; `''` or null is Claude / no pin. */
-function readToolChoice(body: Record<string, unknown>): { tool: 'codex' | 'antigravity' | null | undefined; account: string | null | undefined } {
+function readToolChoice(body: Record<string, unknown>): { tool: string | null | undefined; account: string | null | undefined } {
   const t = body.tool;
-  if (t !== undefined && t !== null && t !== '' && t !== 'claude' && t !== 'codex' && t !== 'antigravity') throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
+  // Any registered tool (plan gemini-esitlik D2): the default one (Claude) saves as null, every other
+  // one by its stored id (`gemini` as `antigravity`).
+  const adapter = typeof t === 'string' && t ? getAdapter(t) : null;
+  if (t !== undefined && t !== null && t !== '' && !adapter) throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
+  const stored = adapter && adapter.id !== defaultToolId() ? adapter.storedIds[0] ?? adapter.id : null;
   const a = body.account;
-  const accountTool = t === 'antigravity' ? 'antigravity' : 'codex';
+  // No tool (or Claude): a pinned account is read as a Codex account id, as before.
+  const accountTool = stored ?? 'codex';
   if (a !== undefined && a !== null && a !== '' && !(typeof a === 'string' && runAccountIdOk(accountTool, a))) throw new AutomationError('Invalid account.');
   return {
-    tool: t === undefined ? undefined : t === 'codex' || t === 'antigravity' ? t : null,
+    tool: t === undefined ? undefined : stored,
     account: a === undefined ? undefined : (a as string) || null,
   };
 }
@@ -1489,7 +1495,7 @@ function updateSplitTarget(
     effort: EffortLevel | null | undefined;
     prompt: string | undefined;
     job: string | null | undefined;
-    tool: 'codex' | 'antigravity' | null | undefined;
+    tool: string | null | undefined;
     account: string | null | undefined;
   },
   /** The automation target as read before this save, or null. */

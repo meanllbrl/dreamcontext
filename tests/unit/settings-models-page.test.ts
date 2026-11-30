@@ -17,10 +17,10 @@ const win = read('components/settings/window/SettingsWindow.tsx');
 
 describe('one chip per job', () => {
   it('every job writes its existing key', () => {
-    // Chat: the tool and that tool's own default.
-    expect(jobs).toMatch(/\{ chatDefaultTool: 'codex', codexDefaultModel: model \}/);
-    expect(jobs).toMatch(/\{ chatDefaultTool: '', chatDefaultModel: model \}/);
-    expect(jobs).toMatch(/onCodex \? \{ codexDefaultEffort: effort \} : \{ chatDefaultEffort: effort \}/);
+    // Chat: the tool and that tool's own default, through the settings' one patch rule
+    // (agentSettings.ts `chatDefaultPatch`, pinned in dashboard-tools-as-data.test.ts).
+    expect(jobs).toMatch(/onPick=\{\(tool, model\) => write\(chatDefaultPatch\(tool, model\)\)\}/);
+    expect(jobs).toMatch(/onEffort=\{\(effort\) => write\(chatDefaultEffortPatch\(cfg, effort\)\)\}/);
     expect(jobs).toMatch(/write\(\{ superModel: model \}\)/);
     expect(jobs).toMatch(/write\(\{ superEffort: effort \}\)/);
     expect(jobs).toMatch(/saveProfile\(patch\)/);
@@ -29,7 +29,8 @@ describe('one chip per job', () => {
   });
 
   it('Super, Assistant and Sleep show Codex passive with the reason', () => {
-    expect(jobs).toMatch(/lockedTools: \{ codex: t\('shell\.sw\.locked\.super'\) \}/);
+    // The Super chip writes no tool: every other tool is passive there too (`...others`).
+    expect(jobs).toMatch(/lockedTools: \{ codex: t\('shell\.sw\.locked\.super'\), \.\.\.others \}/);
     expect(jobs).toMatch(/lockedTools: \{ codex: t\('shell\.sw\.locked\.assistant'\) \}/);
     expect(jobs.match(/lockedTools: \{ codex: t\('shell\.sw\.locked\.sleep'\) \}/g)?.length).toBe(2);
     expect(jobs).toMatch(/efforts: \[\.\.\.SLEEP_EFFORT_OPTIONS\]/);

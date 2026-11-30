@@ -8,7 +8,7 @@ import { tabWantsAgentTitle } from '../chat-tab-title-nudge.js';
 import { ecoJoins } from './eco.js';
 import { BrainContext } from './context.js';
 import { findCodexRollout } from './codex-threads.js';
-import { writeAntigravityTranscript } from '../antigravity-conversation.js';
+import { writeGeminiTranscript as writeAntigravityTranscript } from '../agent-runtime/adapters/gemini/history.js';
 import { codexStartModel } from './registry.js';
 import { runBridgeStdio } from './stdio.js';
 import type { BridgeSessionOptions } from './session.js';

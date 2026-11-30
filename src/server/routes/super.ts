@@ -82,7 +82,6 @@ import { serverProbeContext } from '../install-runs.js';
 import { readUsageLimits, type UsageLimitsResponse } from '../../lib/claude-usage.js';
 import { resolveConfigDir } from '../../lib/claude-accounts.js';
 import { childDefaultEffort } from '../../lib/model-facts.js';
-import { codexStartModel } from '../../lib/t3-bridge/registry.js';
 import { JOB_EFFORTS as EFFORTS, JOB_MODES as MODES, firstLine, oneLine, parseJob, promptHash, type Job } from '../../lib/super/jobs.js';
 import { checkMigrationDue, clearMigrationStarting, isMigrationStarting, migrationChildBrief, migrationChildPrompt, noteMigrationStarting, openMigrationWork, readDueMigrations } from '../../lib/super/migration-event.js';
 import { adoptChat, adoptableChats, disableSuper, enableSuper } from '../../lib/super/handover.js';
@@ -107,7 +106,7 @@ import { pendingReturns } from '../../lib/super/returns.js';
 import { renderReturnsPage } from '../../lib/super/returns-page.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
 import { DEFAULT_READ_BYTES, readLastReply, readTail, renderNeutralRead, renderTail } from '../../lib/super/transcript-tail.js';
-import { readSession } from '../../lib/agent-runtime/index.js';
+import { capability, codexStartModel, defaultToolId, getAdapter, readSession, resolveToolId } from '../../lib/agent-runtime/index.js';
 import { resolveAgentSession } from '../../lib/agent-session-map.js';
 import { knownSecretValues } from '../../cli/commands/history.js';
 import { expandChildRefs } from '../../lib/super/child-ref.js';
@@ -879,7 +878,7 @@ function mcpRefused(root: string, job: Job, res: ServerResponse): boolean {
   const claudeOnly = job.tool ? job.mcp.filter((n) => connectors.has(n) && !local.has(n)) : [];
   if (claudeOnly.length) {
     const one = claudeOnly.length === 1;
-    refuse(res, 400, 'claude_only_mcp', `${claudeOnly.join(', ')} ${one ? 'is a claude.ai connector' : 'are claude.ai connectors'}: only a Claude child can use ${one ? 'it' : 'them'}, not ${job.tool === 'codex' ? 'Codex' : 'Antigravity'}. Delegate this job without --tool, or without ${one ? 'it' : 'them'}`);
+    refuse(res, 400, 'claude_only_mcp', `${claudeOnly.join(', ')} ${one ? 'is a claude.ai connector' : 'are claude.ai connectors'}: only a Claude child can use ${one ? 'it' : 'them'}, not ${getAdapter(job.tool)?.label ?? job.tool}. Delegate this job without --tool, or without ${one ? 'it' : 'them'}`);
     return true;
   }
   const missing = unknownMcpNames(job.mcp, known);
@@ -1325,10 +1324,11 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
   const ruleGone = checked.gone === true;
   // No effort named: a default by mode, never the owner's global one (often xhigh). It is
   // recorded on the pool row and the child, so `super state` and `resume` show the real value.
-  // Antigravity names its effort in the model id (`-high`), so it gets none of ours.
+  // A tool whose effort rides in the model id (its `effort` capability is `emulated`: Gemini's
+  // `-high`) gets none of ours.
   // No --model: the tool's own default (an Antigravity account's choice included); the model it
   // really runs on reaches the record from its first `system/init` (agent-chat.ts noteChildModel).
-  const job: Job = jobIn.effort || jobIn.tool === 'antigravity' ? jobIn : { ...jobIn, effort: childDefaultEffort(jobIn.mode) };
+  const job: Job = jobIn.effort || (!!jobIn.tool && capability(jobIn.tool, 'effort').state === 'emulated') ? jobIn : { ...jobIn, effort: childDefaultEffort(jobIn.mode) };
   // One worktree, one live session: refused before anything is made, pooled or counted.
   if (job.worktree) {
     const planned = plannedChildWorktree({ projectRoot: dirname(root), repo: job.worktree, slug: job.slug });
@@ -1547,7 +1547,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // A Codex child with no --model runs the account's default (the bridge starts it on exactly
     // this, main.ts): named in the record now, so its card says the model before any turn.
     // Its own `system/init` corrects it if Codex reports another (agent-chat.ts noteChildModel).
-    const recordModel = job.model || (job.tool === 'codex' ? safeCodexStartModel() : '');
+    const recordModel = job.model || (job.tool && resolveToolId(job.tool) === resolveToolId('codex') ? safeCodexStartModel() : '');
     // The window opened a child that was told about the worktree: it is that child's now, even if
     // the record below fails (a store error never takes a running child's folder away).
     handedOver = true;
@@ -2600,7 +2600,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         ...(live === 'background' ? { background: { count: e?.backgroundTasks ?? 0, ...(Number.isFinite(bgSince) ? { since: owedClock(bgSince) } : {}) } } : {}),
         // What it runs on: the tool (absent in the record = Claude) and the model its own
         // `system/init` reported, else the one it was started with (`default`: not known yet).
-        tool: ch.tool ?? 'claude',
+        tool: ch.tool ?? defaultToolId(),
         model: ch.model ?? 'default',
         ...(ch.endedAt !== undefined ? { endedAt: ch.endedAt } : {}),
         elapsedMs: Math.max(0, now - ch.startedAt),
@@ -4593,8 +4593,8 @@ export function childLastLine(texts: readonly string[], status: string): { line:
 export function sendLeadFor(contextRoot: string, child: string, ch: { tool?: string; task?: string } | undefined, keep: boolean): string | null {
   try {
     if (keep) return null;
-    const tool = ch?.tool ?? 'claude';
-    if (tool !== 'claude') return null;
+    const tool = ch?.tool ?? defaultToolId();
+    if (resolveToolId(tool) !== defaultToolId()) return null;
     const ladder = resolveHandoffFor(contextRoot, dirname(contextRoot), child, { child: true });
     if (!ladder.enabled) return null;
     const path = liveTranscriptPath(contextRoot, child);

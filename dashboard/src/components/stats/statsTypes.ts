@@ -3,7 +3,9 @@ export type StatsRange = '24h' | '7d' | '30d' | '90d';
 export type StatsTab = 'cost' | 'tokens' | 'limits' | 'dc';
 
 export interface SpendRow {
-  alias?: string; key: string; label: string; tool: 'claude' | 'codex' | 'antigravity' | null; sub?: string; tokens: number; cost: number | null;
+  alias?: string; key: string; label: string;
+  /** The usage record's stored tool id (`claude`, `codex`, and `antigravity` for Gemini, D2), or null for a project row. */
+  tool: string | null; sub?: string; tokens: number; cost: number | null;
   trend?: number[]; cacheHit?: number; priceSource?: 'yours' | 'list' | 'none'; price?: number[] | null;
 }
 export interface SleepSpecialist { name: string; model: string; effort: string | null; tokens: number; cost: number }
@@ -30,7 +32,8 @@ export interface EcoPlusRow {
 }
 export interface ToolWindow { id: string; kind: string; label: string; usedPercent: number; resetsAt: number | null; durationMins: number | null; estSleepPercent: number | null }
 export interface ToolAccount { id: string; label: string; plan: string; fetchedAt: number | null; windows: ToolWindow[]; signedIn: boolean }
-export interface ToolLimits { id: 'claude' | 'codex'; name: string; accounts: ToolAccount[] }
+/** `id`: the stored tool id the server reports limits for (today `claude` and `codex`). */
+export interface ToolLimits { id: string; name: string; accounts: ToolAccount[] }
 
 /** Mirrors `src/lib/usage-super-effect.ts` `SuperEffect` (the server's shape). */
 export type SuperVerdict = 'reduces' | 'increases' | 'same' | 'unknown' | 'noSuper';

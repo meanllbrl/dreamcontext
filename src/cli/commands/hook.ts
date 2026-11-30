@@ -13,7 +13,8 @@ import { classifyBash, gateHookOutput, parseGateContext, type BashGateContext } 
 import { classifyFileTool } from '../../lib/apps/write-gate.js';
 import { appToolsBlock } from '../../lib/apps/tool-index.js';
 import { AGENT_CHAT_ENV } from '../../lib/automations/types.js';
-import { antigravityTranscriptsDir } from '../../lib/antigravity-conversation.js';
+// The Gemini adapter's transcript folder, read directly: the hook stays light (never the registry).
+import { antigravityTranscriptsDir } from '../../lib/agent-runtime/adapters/gemini/history.js';
 import { SESSION_START_PARTS } from '../../lib/snapshot-budget.js';
 import { Command } from 'commander';
 import {
@@ -2443,7 +2444,7 @@ function spawnDashboard(port: number): void {
  * The tool the turn that just ended ran on, so its background sleep runs there too (TABLO row 6).
  * A Claude hook is Claude. A bridge or Codex hook (`--format codex`) is Codex unless the turn says
  * Antigravity: its own `dc_tool`, or a transcript the bridge wrote from an Antigravity
- * conversation (antigravity-conversation.ts).
+ * conversation (agent-runtime/adapters/gemini/history.ts).
  */
 export function stopTurnTool(input: Record<string, unknown>, home: string = homedir()): 'codex' | 'antigravity' | null {
   if (hookTool() === 'antigravity') return 'antigravity';
@@ -3467,7 +3468,7 @@ export function registerHookCommand(program: Command): void {
         try { writeFileSync(process.env[GATE_BEAT_ENV], ''); } catch { /* a child without its beat stops itself */ }
       }
       // A shell in a skills folder instead of the project (a sub-agent's starts there): run it again in
-      // the project (antigravity-gate.ts antigravitySkillsCwd).
+      // the project (agent-runtime/adapters/gemini/gate.ts antigravitySkillsCwd).
       const projectCwd = agy && input ? antigravitySkillsCwd(input) : null;
       if (projectCwd) {
         deny(`Not run: this command would run in a skills folder, not in the project. Run it again with Cwd set to ${projectCwd}.`);

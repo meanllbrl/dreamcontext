@@ -1,8 +1,8 @@
 /**
  * Wave 1 lane G (plan r10 1c), the dashboard's pure half: the review rounds label owner
  * send-back, stuck and fail-at-cap; the job line says who it waits on (mockup r8-11); the board's
- * agent filter and counts find a reviewer; a Codex/Antigravity member is disabled in the menu
- * from a mirror of the envelope's task-step row (drift-pinned); the needs-approval badge only for
+ * agent filter and counts find a reviewer; a member is disabled in the menu
+ * when its tool's task-step capability says no (the envelope agrees); the needs-approval badge only for
  * a member waiting on the approval card; every Wave 1 string exists in both languages.
  */
 import { describe, it, expect } from 'vitest';
@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import type { AgentJob, AgentJobDelivery, StatusHistoryRow, Task } from '../../dashboard/src/hooks/useTasks';
 import { toAssignAgentError } from '../../dashboard/src/hooks/useTasks';
 import {
-  jobWaitKey, jobWaitLine, reviewRounds, taskToolBlocked, TASK_STEP_TOOL_MODES, waitsOnApprovalCard,
+  jobWaitKey, jobWaitLine, reviewRounds, taskToolBlocked, waitsOnApprovalCard,
 } from '../../dashboard/src/lib/taskAgentJob';
 import type { Translate } from '../../dashboard/src/lib/assignToAgent';
 import { emptyFilters, filterTasks, taskAgentKeys, taskReviewer } from '../../dashboard/src/components/tasks/boardModel';
@@ -149,16 +149,32 @@ describe('the board finds a task by its reviewer', () => {
   });
 });
 
-describe('a Codex/Antigravity member in the Give to agent menu', () => {
-  it('the mirror equals the envelope\'s task-step row (drift test)', () => {
-    expect(TASK_STEP_TOOL_MODES).toEqual({ codex: HEADLESS_ENVELOPES['task-step'].codex, antigravity: HEADLESS_ENVELOPES['task-step'].antigravity });
+describe('a member on another tool in the Give to agent menu', () => {
+  // The tool list as `/api/agent-runtime/tools` sends it: each adapter's own capabilities.json
+  // (capabilities and surfaces in one map), the cells the server's refusal reads too.
+  const cellsOf = (tool: string): Record<string, { state: 'yes' | 'partial' | 'emulated' | 'no'; why?: string }> => {
+    const j = JSON.parse(readFileSync(join(__dirname, '..', '..', 'src', 'lib', 'agent-runtime', 'adapters', tool, 'capabilities.json'), 'utf-8'));
+    return { ...j.capabilities, ...j.surfaces };
+  };
+  const tools = [
+    { id: 'claude', label: 'Claude', ready: true, capabilities: cellsOf('claude'), accounts: [], models: [] },
+    { id: 'codex', label: 'Codex', ready: true, capabilities: cellsOf('codex'), accounts: [], models: [] },
+    { id: 'gemini', label: 'Gemini', storedIds: ['antigravity'], ready: true, capabilities: cellsOf('gemini'), accounts: [], models: [] },
+  ];
+
+  it('a member is blocked exactly when its tool\'s task-step cell says no (the envelope agrees)', () => {
+    expect(taskToolBlocked({ tool: 'codex' }, tools)).toBe(HEADLESS_ENVELOPES['task-step'].codex ? null : 'codex');
+    expect(taskToolBlocked({ tool: 'antigravity' }, tools)).toBe(HEADLESS_ENVELOPES['task-step'].antigravity ? null : 'antigravity');
+    expect(taskToolBlocked({ tool: 'gemini' }, tools)).toBe(taskToolBlocked({ tool: 'antigravity' }, tools));
   });
 
-  it('a member on a tool without a task-step mode is blocked; Claude members are not', () => {
-    expect(taskToolBlocked({ tool: 'codex' })).toBe('codex');
-    expect(taskToolBlocked({ tool: 'antigravity' })).toBe('antigravity');
-    expect(taskToolBlocked({ tool: 'claude' })).toBeNull();
-    expect(taskToolBlocked({})).toBeNull();
+  it('a member on a tool without a task-step mode is blocked; default-tool members never are', () => {
+    expect(taskToolBlocked({ tool: 'codex' }, tools)).toBe('codex');
+    expect(taskToolBlocked({ tool: 'antigravity' }, tools)).toBeNull();
+    expect(taskToolBlocked({ tool: 'claude' }, tools)).toBeNull();
+    expect(taskToolBlocked({}, tools)).toBeNull();
+    // Before the list arrives nothing is blocked here: the server refuses with its reason.
+    expect(taskToolBlocked({ tool: 'codex' }, [])).toBeNull();
   });
 
   it('the server\'s tool_unsupported refusal is a typed refusal that keeps the server\'s reason', () => {

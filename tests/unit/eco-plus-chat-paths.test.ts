@@ -15,7 +15,7 @@ type Kind = 'pick' | 'carry' | 'saved';
 const SPAWN_PATHS: Record<string, { kind: Kind; why: string }> = {
   "m.sessionId|launch.model ?? ''": { kind: 'saved', why: 'roster restore: a pick survives in the stored pick record, nothing else does' },
   "meta.claudeId|launch.model ?? ''": { kind: 'saved', why: 'dormant or parked Resume: same' },
-  "codexId|onAntigravity ? '' : defaults.codexDefaultModel": { kind: 'saved', why: 'another tool\'s saved default (never lowered: not Claude)' },
+  "codexId|own.model": { kind: 'saved', why: 'another tool\'s saved default (never lowered: not the default tool)' },
   'cs.claudeId|modelForSession(cs)': { kind: 'saved', why: 'respawn of the same conversation (account, permission): its pick record, if any, still holds' },
   'chat.claudeId|modelForSession(chat)': { kind: 'saved', why: 'mode switch respawn: same' },
   "claudeId|sameTool ? modelForSession(chat) : ''": { kind: 'carry', why: 'agent switch: a NEW conversation; the old one\'s pick record is copied, none = saved (r3 + r4)' },

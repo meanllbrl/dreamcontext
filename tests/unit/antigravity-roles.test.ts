@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import matter from 'gray-matter';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { antigravityProfileDir } from '../../src/lib/antigravity-accounts.js';
-import { ANTIGRAVITY_PLUGIN, antigravityRoleMd, syncAntigravityRoles } from '../../src/lib/antigravity-roles.js';
+import { ANTIGRAVITY_PLUGIN, antigravityRoleMd, syncAntigravityRoles } from '../../src/lib/agent-runtime/adapters/gemini/roles.js';
 import { CLAUDE_ONLY } from '../../src/lib/tool-text.js';
 import { KIT_MAX_AGE_MS, refreshToolKits, toolKitsStampPath } from '../../src/lib/tool-kits-refresh.js';
 

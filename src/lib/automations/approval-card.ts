@@ -7,6 +7,7 @@ import { cadenceLabel, readAutomationCache } from './store.js';
 import { upcomingFire } from './schedule.js';
 import { storeServers } from '../mcp-store.js';
 import type { AutomationCache, AutomationManifest, ReviewMode } from './types.js';
+import { capability, defaultToolId, type SurfaceCap } from '../agent-runtime/index.js';
 
 /**
  * The owner's approval CARD for an automation an agent or the Super Agent set up (owner
@@ -135,8 +136,9 @@ export function approvalCardFacts(
     cadence: cadenceLabel(m),
     mode: m.mode,
     until: m.mode === 'call' ? 'only-when-called' : 'until-turned-off',
-    reach: onBoard ? 'board' : m.tool === 'codex' ? 'project' : 'computer',
-    tool: m.tool ?? 'claude',
+    // A tool whose automation runs in its sandboxed `auto` (Codex: the project and linked repos) reaches the project only.
+    reach: onBoard ? 'board' : (capability(m.tool, 'automation') as SurfaceCap).mode === 'auto' ? 'project' : 'computer',
+    tool: m.tool ?? defaultToolId(),
     board: m.whiteboard ?? null,
     mcp: onBoard ? [] : mcpOf(projectRoot),
     review: m.review,

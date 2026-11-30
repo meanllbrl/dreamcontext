@@ -70,7 +70,7 @@ describe.skipIf(nodeMajor < 22)('headless Antigravity run (fake ACP agent)', () 
 
   // Night lane 2, W5: every unattended surface Antigravity takes, on the fake agent (the only
   // account is out of quota: no real turn). Each prints one parseable document on Antigravity,
-  // and the account profile carries our roles as its sub-agents (antigravity-roles.ts).
+  // and the account profile carries our roles as its sub-agents (adapters/gemini/roles.ts).
   it('every surface with an Antigravity flavour runs on the fake agent, and the roles are in the profile', async () => {
     const cwd = join(dir, 'project');
     mkdirSync(cwd, { recursive: true });

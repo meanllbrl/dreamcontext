@@ -7,7 +7,8 @@ import { useOverlayId } from '../../lib/useOverlayId';
 import { CommandModal, useListKeyboardNav } from '../search/CommandModal';
 import { highlight, queryTokens } from './phoneList';
 import { bindChatTool } from '../../lib/chatToolBinding';
-import { toolLabel } from '../../lib/runtimeTools';
+import { findRuntimeTool, isDefaultTool, toolLabel, trLocative, wireIdOf, type RuntimeTool } from '../../lib/runtimeTools';
+import { useRuntimeTools } from '../../hooks/useAgentCapabilities';
 import './ChatHistoryPicker.css';
 
 /**
@@ -51,7 +52,8 @@ export interface PastSession {
   gitBranch: string;
   /** The new shell's cross-project History: the project this chat belongs to. */
   vault?: string;
-  /** A conversation on another tool (Track T), its wire id. Absent = the default tool. */
+  /** The tool the conversation ran on: its registry id (`gemini`), or a stored id (`antigravity`)
+   *  from an older server. Absent = the default tool. */
   tool?: string;
   /** A Super Agent's session, in a search or its opened entry. */
   super?: boolean;
@@ -69,6 +71,29 @@ interface ChatHistoryResponse {
   superGroup?: { count: number; lastAt: number };
   /** Present while the server is still reading transcripts' content: the list is partial. */
   indexing?: { done: number; total: number };
+}
+
+/**
+ * The tool a past chat resumes on, read as data (`/api/agent-runtime/tools`):
+ *  - `wire`: the id the chat binding and the chat wire hold (`antigravity` for Gemini), '' for the
+ *    default tool. A row resumes on the tool it came from, never on the pane's current tool.
+ *  - `tag`: the tool's name for the row's tag, '' for the default tool (its rows carry no tag).
+ *  - `missing`: the tool list has arrived and does not hold this tool (it is not installed here):
+ *    the row stays, greyed, with the D16 note, and does not resume.
+ */
+export interface PastChatTool { wire: string; tag: string; missing: boolean }
+
+export function pastChatTool(tool: string | null | undefined, tools: readonly RuntimeTool[]): PastChatTool {
+  if (!tool || isDefaultTool(tool, tools)) return { wire: '', tag: '', missing: false };
+  const known = findRuntimeTool(tool, tools);
+  if (known) return { wire: wireIdOf(known), tag: known.label, missing: false };
+  // Before the list arrives nothing is missing: the row resumes on the id it carries.
+  return { wire: tool, tag: toolLabel(tool, tools), missing: tools.length > 0 };
+}
+
+/** D16: the greyed row's note ("Gemini'de yok: bu Mac'te kurulu değil"). */
+export function pastChatMissingNote(tag: string, t: (key: string) => string): string {
+  return t('runtime.missing').replace('{where}', trLocative(tag)).replace('{tool}', tag).replace('{why}', t('chat.history.toolNotInstalled'));
 }
 
 /** How soon a partial (still-indexing) search result is asked for again. */
@@ -120,6 +145,9 @@ interface ChatHistoryPickerProps {
 function BodyWrap({ on, children }: { on: boolean; children: ReactNode }) {
   return on ? <div className="chp-body">{children}</div> : <>{children}</>;
 }
+
+/** No tool list yet (a stable empty one, so the pick callback keeps its identity). */
+const NO_TOOLS: readonly RuntimeTool[] = [];
 
 /** The projects column's "All projects" entry. */
 const ALL = '\u0000all';
@@ -208,6 +236,8 @@ export function ChatHistoryPicker({ open, onClose, onPick, openIds, projects, cu
   const [now, setNow] = useState(() => Date.now());
 
   const openSet = useMemo(() => new Set(openIds), [openIds]);
+  // Every registered tool, as data: a row resumes on its own tool, and a tool not listed greys its row.
+  const runtime = useRuntimeTools().data ?? NO_TOOLS;
 
   // Fetch on open and on every (debounced) query change. The debounce is short because
   // the server's index is memoized — after the first scan a query is a pass over memory.
@@ -268,11 +298,18 @@ export function ChatHistoryPicker({ open, onClose, onPick, openIds, projects, cu
 
   const pick = useCallback((s: PastSession) => {
     if (s.superCount !== undefined) { setSuperOf(s.vault ?? null); setData(null); setRetry(0); return; }
-    // Bound here because a pick can cross projects: only the id travels on that road.
-    if (s.tool) bindChatTool(s.id, s.tool);
-    if (onPickIn && s.vault) onPickIn(s.vault, s);
-    else onPick(s);
-  }, [onPick, onPickIn]);
+    const own = pastChatTool(s.tool, runtime);
+    // A tool this Mac does not have cannot resume it: the row stays, greyed, and says why.
+    if (own.missing) return;
+    // Bound here because a pick can cross projects: only the id travels on that road. The row's
+    // own tool, never the pane's: the wire id the chat binding holds ('' = the default tool).
+    bindChatTool(s.id, own.wire);
+    // The row as the surface reads it: `tool` is the wire id, absent for the default tool.
+    const picked: PastSession = { ...s };
+    if (own.wire) picked.tool = own.wire; else delete picked.tool;
+    if (onPickIn && s.vault) onPickIn(s.vault, picked);
+    else onPick(picked);
+  }, [onPick, onPickIn, runtime]);
 
   // Removed, not tagged: a device shell's running, draining and Super conversations are not
   // History's to open.
@@ -376,6 +413,8 @@ export function ChatHistoryPicker({ open, onClose, onPick, openIds, projects, cu
           // A queried list is ranked by match, not by date, so day headers would lie.
           const showHeader = !trimmed && (i === 0 || groupLabel(sessions[i - 1].updatedAt, now) !== label);
           const matchLine = trimmed && s.match && s.match !== s.title ? leadToHit(s.match, tokens) : '';
+          const own = pastChatTool(s.tool, runtime);
+          const missingNote = own.missing ? pastChatMissingNote(own.tag, t) : undefined;
           return (
             <div key={s.id} className="chp-group">
               {showHeader && <div className="chp-group-label">{label}</div>}
@@ -383,8 +422,12 @@ export function ChatHistoryPicker({ open, onClose, onPick, openIds, projects, cu
                 type="button"
                 role="option"
                 aria-selected={isFocused}
+                aria-disabled={own.missing || undefined}
+                title={missingNote}
                 data-row-index={i}
-                className={`chp-row${isFocused ? ' chp-row--focused' : ''}${isOpen ? ' chp-row--open' : ''}`}
+                data-tool-missing={own.missing ? 'true' : undefined}
+                className={`chp-row${isFocused ? ' chp-row--focused' : ''}${isOpen ? ' chp-row--open' : ''}${own.missing ? ' chp-row--missing' : ''}`}
+                style={own.missing ? { opacity: 0.5, cursor: 'default' } : undefined}
                 data-testid={s.superCount !== undefined ? 'chp-super-group' : undefined}
                 onClick={() => pick(s)}
                 onMouseEnter={() => setFocused(i)}
@@ -402,7 +445,7 @@ export function ChatHistoryPicker({ open, onClose, onPick, openIds, projects, cu
                     {cross && scope === ALL && s.vault && <span className="chp-row-tag chp-row-vault">{s.vault}</span>}
                     {s.superCount !== undefined && <span className="chp-row-tag chp-row-tag--super" data-testid="chp-super-count">{t(s.superCount === 1 ? 'shell.history.superSession' : 'shell.history.superSessions').replace('{n}', String(s.superCount))}</span>}
                     {s.super && !superOf && <span className="chp-row-tag chp-row-tag--super" data-testid="chp-super-tag">{t('shell.history.superAgent')}</span>}
-                    {s.tool && <span className="chp-row-tag chp-row-tag--tool" data-testid="chp-tool-tag">{toolLabel(s.tool)}</span>}
+                    {own.tag && <span className="chp-row-tag chp-row-tag--tool" data-testid="chp-tool-tag">{own.tag}</span>}
                     {isOpen && <span className="chp-row-tag">open</span>}
                     {s.gitBranch && <span className="chp-row-branch" title={s.gitBranch}>{s.gitBranch}</span>}
                     {s.superCount === undefined && <span className="chp-row-size">{sizeLabel(s.sizeBytes)}</span>}

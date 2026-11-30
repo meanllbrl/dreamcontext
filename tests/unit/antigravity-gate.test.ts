@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, win32 } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { antigravityProfileDir } from '../../src/lib/antigravity-accounts.js';
-import { ANTIGRAVITY_GATE_NAME, antigravityCallAsClaude, antigravitySkillsCwd, antigravityGateCommand, antigravityGateGap, antigravityHooksFile, guardedByName, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded, syncAntigravityGate } from '../../src/lib/antigravity-gate.js';
+import { ANTIGRAVITY_GATE_NAME, antigravityCallAsClaude, antigravitySkillsCwd, antigravityGateCommand, antigravityGateGap, antigravityHooksFile, guardedByName, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded, syncAntigravityGate } from '../../src/lib/agent-runtime/adapters/gemini/gate.js';
 import { bypassNeedsOwner } from '../../src/lib/t3-bridge/policy.js';
 import {
   GEMINI_BENIGN_TOOLS, GEMINI_FILE_READ_TOOLS, GEMINI_LIST_TOOLS, GEMINI_NETWORK_TOOLS, GEMINI_READ_PATH_KEYS, GEMINI_SEARCH_TOOLS,

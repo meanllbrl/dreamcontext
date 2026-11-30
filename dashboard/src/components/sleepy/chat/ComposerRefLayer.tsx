@@ -142,8 +142,9 @@ export function refsInOrder(draft: string, staged: readonly Attachment[]): Attac
 }
 
 /** What a ref's popover shows: where it came from and its whole line or quote. */
-function refDetail(att: Attachment): { from: 'agenda' | 'super' | 'owner' | 'claude' | 'card'; text: string; reply: { ref: string; from: 'super' | 'owner' } | null } {
-  if (isChatReply(att)) return { from: 'claude', text: (att.text ?? '').replace(/^> /, ''), reply: null };
+function refDetail(att: Attachment): { from: 'agenda' | 'super' | 'owner' | 'agent' | 'card'; text: string; reply: { ref: string; from: 'super' | 'owner' } | null } {
+  // `agent`: a quote of the chat agent's own message, whichever tool runs the chat.
+  if (isChatReply(att)) return { from: 'agent', text: (att.text ?? '').replace(/^> /, ''), reply: null };
   // A board group chip: every element it carries, by its words, one per line.
   const group = boardGroupItems(att.text ?? '');
   if (group) return { from: 'agenda', text: [...new Set(group.map((x) => x.label))].join('\n'), reply: null };
@@ -181,7 +182,7 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onClose 
   const d = refDetail(att);
   const picture = isMediaRef(att);
   const source = picture ? t(MEDIA_SOURCE_KEY[att.kind] ?? 'chat.photo.chip')
-    : d.from === 'claude' ? t('chat.ref.fromClaude') : d.from === 'card' ? t('super.ref.fromCard') : d.from === 'agenda' ? t('super.ref.fromAgenda') : d.from === 'super' ? t('super.ref.fromSuper') : t('super.ref.fromOwn');
+    : d.from === 'agent' ? t('chat.ref.fromClaude') : d.from === 'card' ? t('super.ref.fromCard') : d.from === 'agenda' ? t('super.ref.fromAgenda') : d.from === 'super' ? t('super.ref.fromSuper') : t('super.ref.fromOwn');
   return createPortal(
     <div
       ref={ref}

@@ -28,6 +28,7 @@ import { isNotedRunSession } from '../../lib/automations/run-session.js';
 import { readAutomationCache } from '../../lib/automations/store.js';
 import { readOwnerTurns } from '../../lib/owner-words.js';
 import { projectKey } from '../../lib/local-store.js';
+import { capability, getAdapter } from '../../lib/agent-runtime/index.js';
 
 const real = (p: string): string | null => { try { return realPath(p); } catch { return null; } };
 
@@ -150,7 +151,9 @@ export function queueDerive(slug: string, projectRoot: string, transcriptId: str
     pending.delete(k);
     void (async () => {
       try {
-        if (tool === 'antigravity') {
+        // A tool whose transcript the bridge writes after the result (its `history` is emulated and
+        // needs no read-time translation: Gemini) is waited for; Claude's and Codex's already exist.
+        if (capability(tool, 'history').state === 'emulated' && !getAdapter(tool)?.history.translate) {
           const deadline = Date.now() + BRIDGE_FILE_WAIT_MS;
           for (;;) {
             const loc = locateTranscript(transcriptId, tool);

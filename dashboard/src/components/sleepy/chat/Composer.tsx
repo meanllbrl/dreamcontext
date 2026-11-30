@@ -31,7 +31,7 @@ import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { enterSends } from '../../../lib/enterKey';
 import { PHONE_PHOTOS_PER_MESSAGE, jpegName, photoUploadSignal, preparePhonePhotoQueued, withPhotoUploadSlot } from '../../../lib/phonePhoto';
 import { PHONE_FILE_UPLOAD_TIMEOUT_MS, splitPhonePicks } from '../../../lib/phoneAttach';
-import { googleAccountLabel, useAgentSessionStats, useClaudeAccounts, useToolAccounts, useUsageLimits, usePhoneDictation } from '../../../hooks/useAgentCapabilities';
+import { useAgentSessionStats, useClaudeAccounts, useToolAccounts, useUsageLimits, usePhoneDictation } from '../../../hooks/useAgentCapabilities';
 import {
   effortLabel, effortsForModel, modelLabelFor, quotePath, isSignInCommand, isMcpCommand, contextLimitFor, usageLimits,
   fmtTokens, CONTEXT_TIGHT_PCT, contextBands, bandEdgesOf,
@@ -42,7 +42,8 @@ import {
 import { agentFileUrl, peerLogoUrl } from '../../../api/client';
 import { usePeerMentions } from '../../../hooks/usePeerMentions';
 import { chatModeRow, DEFAULT_CHAT_MODE, type ChatMode } from '../../../lib/chatModes';
-import { onAgentSettings, patchAgentSettings, readAgentSettings } from '../../../lib/agentSettings';
+import { chatDefaultPatch, onAgentSettings, patchAgentSettings, readAgentSettings, savedChatDefault, savesDefault } from '../../../lib/agentSettings';
+import { accountChipName, accountChipOrg } from '../../../lib/optionalTools';
 import { useIsNewShell } from '../../../lib/uxMode';
 import { savedDefaultReceipt } from './defaultReceipt';
 import { MemberAutonomy } from '../../aiteam/AutonomyChip';
@@ -1545,9 +1546,10 @@ export function Composer({
   // rolled over — so an absent cap draws NO bar rather than an empty one.
   // A Codex pane spends a CODEX account (Track T W2): its chip lists Codex accounts and its bars
   // are that account's 5-hour and weekly windows. Claude's two reads are off for it.
-  const isCodex = session.tool === 'codex' || session.tool === 'antigravity';
+  // Any tool but the default one keeps its own accounts (`/api/agent/accounts/<tool>`).
+  const isCodex = !isDefaultTool(session.tool);
   const claudeUsageRes = useUsageLimits(connected && !isCodex, activeAccountId).data ?? null;
-  const codexRes = useToolAccounts(session.tool === 'antigravity' ? 'antigravity' : 'codex', connected && isCodex).data ?? null;
+  const codexRes = useToolAccounts(session.tool ?? '', connected && isCodex).data ?? null;
   const usageRes = useMemo(() => {
     if (!isCodex) return claudeUsageRes;
     // Only THIS pane's account: another account's bars would read as this chat's room.
@@ -1569,8 +1571,8 @@ export function Composer({
     () => (isCodex
       ? (codexRes?.accounts ?? []).map((a) => ({
         id: a.id,
-        email: a.email || (session.tool === 'antigravity' ? googleAccountLabel(a, t) : a.isPrimary ? '~/.codex' : a.id),
-        organizationName: session.tool === 'antigravity' ? 'Google' : a.planType ? `ChatGPT ${a.planType.charAt(0).toUpperCase()}${a.planType.slice(1)}` : 'ChatGPT',
+        email: accountChipName(session.tool, a, t, '~/.codex'),
+        organizationName: accountChipOrg(session.tool, a),
         preferred: a.preferred,
         state: a.state,
         sessionPercent: a.limits.find((l) => l.key === 'session')?.percent ?? null,
@@ -2356,16 +2358,17 @@ export function Composer({
   const [savedDefault, setSavedDefault] = useState(false);
   const pickRef = useRef({ model, effort: effortValue });
   pickRef.current = { model, effort: effortValue };
+  // "Set as default" is offered where the setting can keep this chat's tool: the default tool, or
+  // a saved tool whose own model list has arrived (a pane still on the fallback list has none).
+  const canSaveDefault = isDefaultTool(session.tool) || (savesDefault(session.tool) && !!modelConfig.isToolList);
   const saveModelDefault = () => {
     if (onSetModelDefault) { onSetModelDefault(); setSavedDefault(true); return; }
     const at = { model, effort: effortValue };
     // The Super Agent keeps its own default (plan r4 D12): "Set as default" there writes it, not the chat's.
     const write = mode === 'super'
       ? patchAgentSettings({ superModel: at.model, superEffort: at.effort, superTool: '' })
-      : session.tool === 'codex'
-        // Codex's pair is its own: Claude's default stays what it was for a Claude chat.
-        ? patchAgentSettings({ chatDefaultTool: 'codex', codexDefaultModel: at.model, codexDefaultEffort: at.effort })
-        : patchAgentSettings({ chatDefaultTool: '', chatDefaultModel: at.model, chatDefaultEffort: at.effort });
+      // A saved tool's pair is its own: the default tool's stays what it was for its chats.
+      : patchAgentSettings(chatDefaultPatch(session.tool, at.model, at.effort));
     void savedDefaultReceipt(write, at, () => pickRef.current).then((show) => { if (show) setSavedDefault(true); });
   };
 
@@ -2406,9 +2409,10 @@ export function Composer({
     const s = readAgentSettings();
     // Eco Plus (plan eco-plus): the Super and new chats run on Sonnet; a pick here is not silent.
     if (s.ecoPlus && !session.tool) return t(mode === 'super' ? 'shell.settings.eco.plus.superLive' : 'shell.settings.eco.plus.chat');
-    const codex = mode !== 'super' && s.chatDefaultTool === 'codex';
-    const [m, e] = mode === 'super' ? [s.superModel, s.superEffort] : codex ? [s.codexDefaultModel, s.codexDefaultEffort] : [s.chatDefaultModel, s.chatDefaultEffort];
-    const value = [codex ? 'Codex' : '', m ? (codex ? m : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), e].filter(Boolean).join(' · ');
+    const saved = savedChatDefault(s);
+    const codex = mode !== 'super' && !!saved.tool;
+    const [m, e] = mode === 'super' ? [s.superModel, s.superEffort] : [saved.model, saved.effort];
+    const value = [codex ? toolLabel(saved.tool) : '', m ? (codex ? m : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), e].filter(Boolean).join(' · ');
     return t('shell.composer.newChats').replace('{value}', value);
   };
   /** Who this box talks to: the agent, else the tool this chat runs on. */
@@ -2525,7 +2529,7 @@ export function Composer({
               onAccountChange={onAccountChange ? stableAccountChange : undefined}
               newChatsLine={newChatsLine()}
               // A Codex pane still on Claude's fallback list has no Codex model to save.
-              onSetDefault={session.tool === 'antigravity' || (session.tool && !modelConfig.isToolList) ? undefined : stableSaveDefault}
+              onSetDefault={canSaveDefault ? stableSaveDefault : undefined}
               savedDefault={savedDefault}
               close={menu.close}
             />
@@ -2536,7 +2540,7 @@ export function Composer({
             onModelChange={stableModelChange}
             onEffortChange={stableEffortChange}
             // A Codex pane still on Claude's fallback list has no Codex model to save.
-            onSetDefault={session.tool === 'antigravity' || (session.tool && !modelConfig.isToolList) ? undefined : stableSaveDefault}
+            onSetDefault={canSaveDefault ? stableSaveDefault : undefined}
             savedDefault={savedDefault}
             close={menu.close}
             head={modelMenu?.head}

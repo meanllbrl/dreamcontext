@@ -274,6 +274,12 @@ export interface HistoryApi {
   dropped?(): string | null;
 }
 
+/**
+ * A process that speaks the chat's stream-json exactly like `dreamcontext t3-chat` does: user
+ * frames in on stdin, system/assistant/result frames out on stdout (P4).
+ */
+export interface ChatProcess { command: string; args: string[]; env?: Record<string, string> }
+
 /** C1: what a new adapter implements. Rows 5, 9, 11-14, 16-17 are optional members here; their STATE lives in `capabilities.json`. */
 export interface AgentAdapter {
   id: ToolId;
@@ -296,7 +302,12 @@ export interface AgentAdapter {
   /** C1 row 18, the Claude adapter only: the argv its launch site's builder produces for this spec. */
   surfaceArgv?(spec: SurfaceSpec): string[];
   // Optional members wired in later waves.
-  startChat?(spec: SurfaceSpec, o?: Record<string, unknown>): unknown;
+  /**
+   * C1 row 5 (P4): the chat pane's child for this tool. A tool with its own `surfaceArgv` (Claude)
+   * or a bridge tool the chat route already starts (`t3-chat`) is never asked. The policy is
+   * core's (`policyForSpec`), handed in; the adapter computes none.
+   */
+  startChat?(spec: SurfaceSpec, o: { cwd: string; policy: SurfacePolicy; model?: string; effort?: string; resume?: string; account?: string }): ChatProcess;
   guards?: unknown;
   cards?: unknown;
   subagents?: unknown;

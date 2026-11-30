@@ -62,6 +62,19 @@ const TOOLS: RuntimeTool[] = [
   tool({ id: 'codex', label: 'Codex', vendor: 'OpenAI' }),
 ];
 
+/** A Gemini tool row with one flat model row per sent id (`<model>-<effort>`), as `/api/agent/tools` lists it; shared by the picker cases. */
+const flat = (): PickerToolState => codexState({
+  tool: 'antigravity', label: 'Antigravity', ready: true, installed: true, signedIn: true, nodeOk: true,
+  models: [
+    { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)', efforts: [] },
+    { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)', efforts: [] },
+    { id: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)', efforts: [] },
+    { id: 'gemini-3.8-flash-medium', label: 'Gemini 3.8 Flash (Medium)', efforts: [] },
+    { id: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash (High)', efforts: [] },
+    { id: 'gpt-oss-120b-medium', label: 'GPT-OSS 120B', efforts: [] },
+  ],
+});
+
 afterEach(() => { rememberRuntimeTools([]); });
 
 describe('a tool is found by its registry id or the id stored data holds', () => {
@@ -152,17 +165,6 @@ describe('capacity marks in the picker (D6, C5: per exact sent id)', () => {
     expect(capacityFooter('Gemini 4 Hydrogen', T0 + 61_000, t, T0)).toBe('Gemini 4 Hydrogen 2 dakika sonra yeniden denenir');
   });
 
-  const flat = (): PickerToolState => codexState({
-    tool: 'antigravity', label: 'Antigravity', ready: true, installed: true, signedIn: true, nodeOk: true,
-    models: [
-      { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)', efforts: [] },
-      { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)', efforts: [] },
-      { id: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)', efforts: [] },
-      { id: 'gemini-3.8-flash-medium', label: 'Gemini 3.8 Flash (Medium)', efforts: [] },
-      { id: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash (High)', efforts: [] },
-      { id: 'gpt-oss-120b-medium', label: 'GPT-OSS 120B', efforts: [] },
-    ],
-  });
 
   it('rows are one per MODEL, each effort a chip with the exact id it sends and its own mark (drawings 1, 2)', () => {
     const [s] = withRuntime([flat()], TOOLS, t, { now: T0 });

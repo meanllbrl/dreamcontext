@@ -34,6 +34,7 @@ import type { ChildProcess } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { approvedTarget } from './registry.js';
 import { pickToolRunAccount, toolRunAccountArg } from './codex-account.js';
+import { getAdapter } from '../agent-runtime/index.js';
 import { codexModelOf, codexRunArgs, type HeadlessTool } from '../t3-bridge/headless-envelope.js';
 import { cliAwarePath } from './cli-path.js';
 import { claudeAwarePath } from '../claude-path.js';
@@ -1014,12 +1015,12 @@ function spawnSessionResume(
   /** The thread lives in the shared `~/.codex`, so any signed-in account resumes it. */
   // Antigravity keeps a conversation in its account's profile: the resume goes to the pinned
   // account, else the first signed-in one, which is where an unpinned run went out too.
-  function spawnCodexResume(tool: 'codex' | 'antigravity'): Promise<ClaudeExecution> {
+  function spawnCodexResume(tool: HeadlessTool): Promise<ClaudeExecution> {
     const at = nowFn();
     const node = bridgeNode();
     const cli = process.env.DREAMCONTEXT_CLI || process.argv[1] || '';
     const pick = pickToolRunAccount(tool, { pinned: m.account, home: opts.home });
-    const name = tool === 'antigravity' ? 'Antigravity' : 'Codex';
+    const name = getAdapter(tool)?.label ?? tool;
     if (resume || !node || !cli || !('account' in pick)) {
       return Promise.resolve({ spawned: false, timedOut: false, exitCode: null, stdout: '', stderrTail: resume ? 'A home board stays on Claude.' : `${name} cannot resume here: no signed-in account or no Node 22.16.`, startedAt: at, finishedAt: at, result: null });
     }
@@ -1027,7 +1028,8 @@ function spawnSessionResume(
     const said = opts.override?.light ? `${LIGHT_JOB_BLOCK}\n\n${prompt}` : prompt;
     return executeClaudeDetached(codexRunArgs({
       surface: opts.override?.light ? 'light' : 'verdict', prompt: sanitizeAutomationPrompt(said), model: codexModelOf(model), effort,
-      ...(tool === 'antigravity' ? { tool: 'antigravity' as const } : {}),
+      // `t3-run --tool` takes the stored id; Codex's is the default and adds no flag.
+      tool,
       account: toolRunAccountArg(tool, pick.account), resume: sessionId, extraRoots: linkedWritableRoots(dirname(contextRoot)),
     }), {
       command: { file: node, prefix: [cli] },

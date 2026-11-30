@@ -17,6 +17,11 @@ import { claudeModeFor } from '../../src/lib/agent-runtime/adapters/claude/index
 import { cardSessionMode, levelChatMode, narrowerMode } from '../../src/lib/agents/permission.js';
 import { HEADLESS_ENVELOPES, codexModelOf, codexRunArgs, envelopeMode, envelopeRefusal, isPlainReadCommand, toolRunArgs, type HeadlessSurface } from '../../src/lib/t3-bridge/headless-envelope.js';
 import { codexRuntimePolicy } from '../../src/lib/t3-bridge/policy.js';
+import geminiCapabilities from '../../src/lib/agent-runtime/adapters/gemini/capabilities.json' with { type: 'json' };
+import codexCapabilities from '../../src/lib/agent-runtime/adapters/codex/capabilities.json' with { type: 'json' };
+
+/** The surfaces Gemini runs under their C7 policy, gate-enforced, where Codex has no sandbox row (criterion 13, W2). */
+const GEMINI_POLICY_SURFACES = ['board-agent', 'builder', 'task-step'];
 
 const CWD = '/tmp/project';
 const SURFACES = Object.keys(HEADLESS_ENVELOPES) as HeadlessSurface[];
@@ -49,9 +54,14 @@ describe('headless envelopes', () => {
     const row = HEADLESS_ENVELOPES[surface];
     if (row.antigravity === null) { expect(row.antigravityWhy).toBeTruthy(); expect(envelopeRefusal(surface, 'antigravity')).toBe(row.antigravityWhy); return; }
     expect(['write', 'read']).toContain(row.antigravity);
-    // No sandbox there: a surface writes on Antigravity only where Codex writes in its sandbox,
-    // and a read-only surface stays read-only.
-    if (row.antigravity === 'write') expect(row.codex).toBe('auto');
+    // No sandbox there: a surface writes on Antigravity where Codex writes in its sandbox, or
+    // (W2, criterion 13) where its C7 surface policy is enforced by the Gemini gate: those cells
+    // say so, `partial` with their reason. A read-only surface stays read-only.
+    if (row.antigravity === 'write' && row.codex !== 'auto') {
+      expect(GEMINI_POLICY_SURFACES).toContain(surface);
+      const cell = (geminiCapabilities as { surfaces: Record<string, { state: string; why?: string; mode?: string }> }).surfaces[surface]!;
+      expect([cell.state, cell.mode, !!cell.why?.trim()]).toEqual(['partial', 'write', true]);
+    }
     if (row.codex === 'default') expect(row.antigravity).toBe('read');
     expect(envelopeRefusal(surface, 'antigravity')).toBe('');
   });
@@ -218,10 +228,18 @@ describe("the façade over the adapters' capabilities.json returns today's value
       automation: 'auto', agent: 'auto', light: 'default', verdict: 'auto', sleep: 'auto', 'super-child': 'auto', 'board-agent': null,
       'task-step': null, 'approval-question': 'default', builder: null, peer: 'auto', ask: 'default', 'ask-write': 'auto', 'board-quick': 'default',
     });
+    // W2 (criterion 13): board-agent, task-step and builder run on Gemini (`partial`, mode write).
     expect(col('antigravity')).toEqual({
-      automation: 'write', agent: 'write', light: 'read', verdict: 'write', sleep: 'write', 'super-child': 'write', 'board-agent': null,
-      'task-step': null, 'approval-question': 'read', builder: null, peer: null, ask: 'read', 'ask-write': null, 'board-quick': 'read',
+      automation: 'write', agent: 'write', light: 'read', verdict: 'write', sleep: 'write', 'super-child': 'write', 'board-agent': 'write',
+      'task-step': 'write', 'approval-question': 'read', builder: 'write', peer: null, ask: 'read', 'ask-write': null, 'board-quick': 'read',
     });
+    // And both columns are exactly what the capabilities files hold: a running cell's mode, else null.
+    const fromFile = (file: unknown) => Object.fromEntries(Object.keys(HEADLESS_ENVELOPES).map((s) => {
+      const c = (file as { surfaces: Record<string, { state: string; mode?: string }> }).surfaces[s];
+      return [s, c && c.state !== 'no' ? c.mode ?? null : null];
+    }));
+    expect(col('codex')).toEqual(fromFile(codexCapabilities));
+    expect(col('antigravity')).toEqual(fromFile(geminiCapabilities));
   });
   it('the brain write path and strict flags stay', () => {
     expect(Object.fromEntries(Object.entries(HEADLESS_ENVELOPES).map(([s, r]) => [s, [r.brain, r.strict === true]]))).toEqual({

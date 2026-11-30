@@ -19,11 +19,11 @@ import { join } from 'node:path';
 import { codexChildEnv, codexCommand } from '../codex-bin.js';
 import { BridgeOpenTimeout, BridgeSession, toolLabel, type BridgeSessionOptions } from './session.js';
 import { syncAntigravitySkills } from '../antigravity-skills.js';
-import { syncAntigravityRoles } from '../antigravity-roles.js';
+import { syncAntigravityRoles } from '../agent-runtime/adapters/gemini/roles.js';
 import { findPackageDir } from '../catalog.js';
 import { codexRoleArgs, prepareCodexKit, type CodexKit, type CodexKitOptions } from '../codex-skills.js';
 import { toolNote, toolText } from '../tool-text.js';
-import { GATE_BEAT_ENV, syncAntigravityGate } from '../antigravity-gate.js';
+import { GATE_BEAT_ENV, syncAntigravityGate } from '../agent-runtime/adapters/gemini/gate.js';
 import { checkAcpServers } from '../antigravity-mcp.js';
 import { INSTANCE_PRIMARY_ID, isInstanceAccountId, isInstanceTool } from '../instance-accounts.js';
 import { carriedText, recordThreadTurn } from './instance-threads.js';
@@ -368,7 +368,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   const instanceAccount = isInstanceTool(args.tool) && args.account && isInstanceAccountId(args.account) ? args.account : null;
   // The skills go in the account's profile as a chat opens, so no project and no sign-in owes a step.
   const skills = isInstanceTool(args.tool) ? syncAntigravitySkills(instanceAccount ?? INSTANCE_PRIMARY_ID, { home }) : null;
-  // Lane 2 seam: Claude's roles as the account's sub-agents (antigravity-roles.ts), same moment.
+  // Lane 2 seam: Claude's roles as the account's sub-agents (adapters/gemini/roles.ts), same moment.
   if (isInstanceTool(args.tool)) syncAntigravityRoles(instanceAccount ?? INSTANCE_PRIMARY_ID, { home });
   // Codex: our skills, the project's and the owner's Claude skills, and Claude's agents as roles,
   // all under ~/.dreamcontext/codex, pointed at for this app-server only (codex-skills.ts).
@@ -377,7 +377,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   const codexKit = args.tool === 'codex' && kitOf ? kitOf({ home, cwd: args.cwd }) : null;
   const toolSkills = skills ?? codexKit?.skills ?? null;
   let skillsLoss = toolSkills && !toolSkills.ok ? `${toolLabel(args.tool)} is running without dreamcontext's skills: ${toolSkills.reason}.` : null;
-  // The gate hook, the same way: per account profile, as a chat opens (antigravity-gate.ts).
+  // The gate hook, the same way: per account profile, as a chat opens (adapters/gemini/gate.ts).
   const gate = isInstanceTool(args.tool) ? syncAntigravityGate(instanceAccount ?? INSTANCE_PRIMARY_ID, { node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '', home }) : null;
   // The surface policy (D18): what the caller computed, else the chat row of this mode.
   const policy = bridgePolicy(args);

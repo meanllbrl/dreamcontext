@@ -7,6 +7,7 @@ import {
 } from '../../hooks/useAutomations';
 import { openAutomationRunChat, openTrainChat, runChatUnavailableReason } from '../../lib/automationRunChat';
 import { useVault } from '../../context/VaultContext';
+import { findRuntimeTool, isDefaultTool, toolLabel } from '../../lib/runtimeTools';
 import { useI18n } from '../../context/I18nContext';
 import { pushOverlay, popOverlay, isTopOverlay } from '../../lib/overlayStack';
 import { useOverlayId } from '../../lib/useOverlayId';
@@ -673,11 +674,11 @@ export function AutomationDetailPanel({ summary, autoOpenLatestRun, onClose, onT
                           so it must be read here; a synced soul is otherwise approved
                           blind. Empty is not hashed, so there is nothing to review. */}
                       {/* Hashed when named: what a light job of this agent may call. */}
-                      {/* Hashed off Claude: which vendor reads this prompt. */}
-                      {automation.tool === 'codex' && (
+                      {/* Hashed off the default tool: which vendor reads this prompt (the registry's label and vendor). */}
+                      {automation.tool && !isDefaultTool(automation.tool) && (
                         <div className="adp-review-row" data-review-tool>
                           <span className="adp-review-label">tool</span>
-                          <span>Codex (OpenAI reads this prompt)</span>
+                          <span>{toolLabel(automation.tool)} ({findRuntimeTool(automation.tool)?.vendor ?? toolLabel(automation.tool)} reads this prompt)</span>
                         </div>
                       )}
                       {!!automation.readTools?.length && (

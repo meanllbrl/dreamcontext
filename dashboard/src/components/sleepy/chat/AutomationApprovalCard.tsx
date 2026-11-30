@@ -21,7 +21,8 @@ export interface ApprovalCardFacts {
   mode: 'sched' | 'call';
   until: 'until-turned-off' | 'only-when-called';
   reach: 'computer' | 'project' | 'board';
-  tool: 'claude' | 'codex' | 'antigravity';
+  /** The tool the run goes out on: a registered tool's stored id (the server's `tool: string`). */
+  tool: string;
   board: string | null;
   mcp: string[];
   review: 'off' | 'agent' | 'output';

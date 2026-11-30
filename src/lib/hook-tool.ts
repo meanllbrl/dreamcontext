@@ -4,7 +4,10 @@
  * environment: a hook's children (a background sleep, a headless Claude run) must not inherit it,
  * or a Claude session would print for Codex.
  */
-let tool: 'codex' | 'antigravity' | null = null;
+import type { ToolId } from './agent-runtime/contract.js';
 
-export function setHookTool(t: 'codex' | 'antigravity' | null): void { tool = t; }
-export function hookTool(): 'codex' | 'antigravity' | null { return tool; }
+/** The `--format` tool (a stored id, `codex` or `antigravity`), or null on Claude. */
+let tool: ToolId | null = null;
+
+export function setHookTool(t: ToolId | null): void { tool = t; }
+export function hookTool(): ToolId | null { return tool; }

@@ -6,7 +6,7 @@
  */
 import type { SelectionRef } from './agentDrop';
 import type { Attachment } from '../sleepy/chat/composerScratch';
-import { QUICK_SCOPE_MAX, type FieldMode, type QuickModel, type QuickScope, type Region } from './quickEditLogic';
+import { QUICK_SCOPE_MAX, quickToolOf, type FieldMode, type QuickModel, type QuickScope, type Region } from './quickEditLogic';
 
 /** One card's stored form, serialised (the server's bound, C5). */
 export const BOARD_CHAT_MAX_BYTES = 64 * 1024;
@@ -433,7 +433,7 @@ export function readCards(raw: unknown): BoardChat[] {
       const anchor = isObj(v.anchor) && typeof v.anchor.x === 'number' && typeof v.anchor.y === 'number' ? { x: v.anchor.x, y: v.anchor.y } : null;
       out.push(reviveOnLoad({
         id: v.id, board: v.board, anchor, area: region(v.area), title: v.title, open: v.open === true,
-        model: { tool: (m.tool === 'codex' || m.tool === 'antigravity' ? m.tool : 'claude'), model: typeof m.model === 'string' ? m.model : '' },
+        model: { tool: quickToolOf(m.tool), model: typeof m.model === 'string' ? m.model : '' },
         turns: turns as Turn[], saved: 'ok',
       }));
     } catch { /* dropped */ }

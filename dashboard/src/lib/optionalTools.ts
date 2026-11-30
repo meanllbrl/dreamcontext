@@ -61,6 +61,25 @@ export function accountSummary(tool: OptionalTool, acc: ToolAccountWire | undefi
   return parts.join(' · ');
 }
 
+/**
+ * How the chat composer's account chip names an account of a tool with accounts of its own (its
+ * sign-in kind: a Google profile or a ChatGPT login). `primary` is the name of this machine's own
+ * ChatGPT sign-in. The sign-in words stay here, beside the install and sign-in rows, so no chat
+ * file compares a tool id.
+ */
+export function accountChipName(tool: string | null | undefined, a: Pick<ToolAccountWire, 'id' | 'isPrimary' | 'email'>, t: (key: string) => string, primary: string): string {
+  if (a.email) return a.email;
+  // The same words as `googleAccountLabel` (hooks/useAgentCapabilities.ts), kept import-free here.
+  if (tool === 'antigravity') return a.isPrimary ? t('settings.antigravityAccounts.thisMachine') : t('settings.antigravityAccounts.named').replace('{id}', a.id.slice(-4));
+  return a.isPrimary ? primary : a.id;
+}
+
+/** The organisation line under that name: Google, or the ChatGPT plan. */
+export function accountChipOrg(tool: string | null | undefined, a: Pick<ToolAccountWire, 'planType'>): string {
+  if (tool === 'antigravity') return 'Google';
+  return a.planType ? `ChatGPT ${a.planType.charAt(0).toUpperCase()}${a.planType.slice(1)}` : 'ChatGPT';
+}
+
 /** The account a summary speaks for: the one the tool uses first. */
 export function primaryAccount(accounts: readonly ToolAccountWire[] | undefined): ToolAccountWire | undefined {
   return accounts?.find((a) => a.isPrimary) ?? accounts?.[0];

@@ -17,7 +17,7 @@ import { homedir, tmpdir } from 'node:os';
 import nodePath, { isAbsolute, join } from 'node:path';
 import { linkedWritableRoots, ownWorktrees } from './roots.js';
 import { memberFileWriteTarget, ownerStoreWriteTarget } from '../agents/member-file-guard.js';
-import { movesGuardedPlace } from '../antigravity-gate.js';
+import { movesGuardedPlace } from '../agent-runtime/adapters/gemini/gate.js';
 import { isMarketingEnvPath } from '../marketing/path-guards.js';
 import type { SurfacePolicy } from '../agent-runtime/contract.js';
 import { isCodeConfigPath, isGeminiRead, pathValuesOf, treeHoldsDenied } from '../agent-runtime/core/surface-policy.js';

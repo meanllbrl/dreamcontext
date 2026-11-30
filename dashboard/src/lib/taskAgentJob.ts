@@ -1,6 +1,7 @@
 import type { AgentJob, AgentJobDelivery, AgentTaskState, StatusHistoryRow, Task, TaskListItem } from '../hooks/useTasks';
 import type { LinkedRepo } from '../hooks/useLinkedRepos';
 import { tr, type Translate } from './assignToAgent';
+import { capOf, capRuns, isDefaultTool, knownRuntimeTools, type RuntimeTool } from './runtimeTools';
 
 /**
  * A task's agent job, as the task surfaces read it (AI Team v2 C2): the drawer's agent row, the
@@ -236,16 +237,16 @@ export function jobWaitLine(job: AgentJob | null | undefined, t: Translate, name
 }
 
 /**
- * Whether a task step can run on each tool: mirrors `HEADLESS_ENVELOPES['task-step']`
- * (`src/lib/t3-bridge/headless-envelope.ts`), pinned by a drift test. `null` = Claude only today.
+ * The member's tool when a task step cannot run on it (it would be refused at assignment), else
+ * null. Read from the tool's own `task-step` capability (`/api/agent-runtime/tools`), the same
+ * cell the server's `taskStepToolRefusal` reads: a tool that says `no` is blocked, the default
+ * tool never is. A tool the list does not hold yet is not blocked here: the server refuses it
+ * with its reason (`tool_unsupported`), which the menu shows.
  */
-export const TASK_STEP_TOOL_MODES: Readonly<Record<'codex' | 'antigravity', string | null>> = { codex: null, antigravity: null };
-
-/** The member's tool when a task step cannot run on it (it would be refused at assignment), else null. */
-export function taskToolBlocked(agent: { tool?: string } | null | undefined): 'codex' | 'antigravity' | null {
+export function taskToolBlocked(agent: { tool?: string } | null | undefined, tools: readonly RuntimeTool[] = knownRuntimeTools()): string | null {
   const tool = agent?.tool;
-  if (tool !== 'codex' && tool !== 'antigravity') return null;
-  return TASK_STEP_TOOL_MODES[tool] === null ? tool : null;
+  if (!tool || isDefaultTool(tool, tools)) return null;
+  return capRuns(capOf(tool, 'task-step', tools)) ? null : tool;
 }
 
 /**
@@ -258,12 +259,18 @@ export function waitsOnApprovalCard(a: { approvedToRun: boolean; approvalReason:
   return a.approvalReason === 'manifest-changed' || a.approvalReason === 'payload-format-changed' || a.approvalReason === 'never-approved';
 }
 
+/** The stored authors of a status change that have their own words (the CLI writes `claude` for a session). */
+const HISTORY_AUTHORS: Readonly<Record<string, readonly [string, string]>> = {
+  owner: ['tasks.history.byOwner', 'you'],
+  claude: ['tasks.history.byClaude', 'a Claude session'],
+  sleep: ['tasks.history.bySleep', 'sleep'],
+};
+
 /** Who made a status change, in words. `nameOf` turns an agent slug into its name. */
 export function authorText(by: string | null, t: Translate, nameOf: (slug: string) => string): string {
   if (!by) return '';
-  if (by === 'owner') return tr(t, 'tasks.history.byOwner', 'you');
-  if (by === 'claude') return tr(t, 'tasks.history.byClaude', 'a Claude session');
-  if (by === 'sleep') return tr(t, 'tasks.history.bySleep', 'sleep');
+  const named = HISTORY_AUTHORS[by];
+  if (named) return tr(t, named[0], named[1]);
   const [kind, slug] = by.split(':');
   if (kind === 'agent' && slug) return nameOf(slug);
   if (kind === 'reviewer' && slug) return tr(t, 'tasks.history.byReviewer', '{name} (reviewer)', { name: nameOf(slug) });
