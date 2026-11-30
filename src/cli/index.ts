@@ -1,4 +1,5 @@
 import './inspector-guard.js';
+import '../lib/frontmatter-cache.js';
 import './hide-windows.js';
 import chalk from 'chalk';
 import { dreamcontextVersion } from '../lib/manifest.js';

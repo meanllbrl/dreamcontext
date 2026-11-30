@@ -29,6 +29,7 @@ import { _assetCacheSize, resolveBoardAssets } from '../../src/server/routes/kno
 import { delegateTeamHint, TEAM_HINT_DEADLINE_MS } from '../../src/server/routes/super.js';
 import { getEmbedModelStatus, isEmbedModelDownloaded, setModelHost } from '../../src/lib/embeddings/embedder.js';
 import { _resetRecallWorker, recallWorkerHost, recallWorkerModelError, recallWorkerState, setRecallWorkerEntry } from '../../src/server/recall-worker/client.js';
+import '../../src/lib/frontmatter-cache.js';
 import { _resetMemoClock, memoClockTick, memoLastUsedAt, registeredMemos } from '../../src/lib/memo-clock.js';
 import { shortlistViaDashboard } from '../../src/cli/commands/hook.js';
 import type { Job } from '../../src/lib/super/jobs.js';
@@ -158,9 +159,9 @@ describe('the server memo clock (C5)', () => {
     expect(_assetCacheSize()).toBe(0);
   });
 
-  it('the registry holds exactly the six memos of the plan', () => {
+  it('the registry holds exactly the six memos of the plan, plus gray-matter\'s bounded cache', () => {
     // corpus-cache and shard-store both end in releaseShardStores (resetCorpusCacheMemo calls it):
     // running it twice is harmless, and the two names are kept on purpose; neither is a copy to delete.
-    expect(registeredMemos()).toEqual(['board-assets', 'corpus-cache', 'e5-store', 'recall-route-corpus', 'shard-store', 'vector-index']);
+    expect(registeredMemos()).toEqual(['board-assets', 'corpus-cache', 'e5-store', 'frontmatter', 'recall-route-corpus', 'shard-store', 'vector-index']);
   });
 });

@@ -4,6 +4,7 @@
  * hook starts dist/index.js, and must not pay to parse them.
  */
 import { join } from 'node:path';
+import '../frontmatter-cache.js';
 import { tabWantsAgentTitle } from '../chat-tab-title-nudge.js';
 import { ecoJoins } from './eco.js';
 import { BrainContext } from './context.js';

@@ -12,6 +12,7 @@
 // The server went away (any way at all, even SIGKILL): never outlive it.
 process.on('disconnect', () => { process.exit(0); });
 
+import '../../lib/frontmatter-cache.js';
 import { describeWorkerFailure, isRecallWorkerOp, recallWorkerBuildId, type FromWorker, type ToWorker } from './protocol.js';
 import { OpError, runRecallOp } from './ops.js';
 

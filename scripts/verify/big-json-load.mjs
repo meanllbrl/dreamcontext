@@ -383,7 +383,7 @@ async function rarePaths(srv, slug, label) {
   await get('taxonomy', '/api/taxonomy');
   await get('recallOptions', '/api/recall/options');
   try {
-    const r = await fetch(`${srv.base}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: `zz bigjson measured task ${label}`, description: 'a task filed from the board by the measurement' }) });
+    const r = await fetch(`${srv.base}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: `zz bigjson measured task ${label}`, description: 'a task filed from the board by the measurement', why: 'the measurement files one task to exercise the similarity check' }) });
     await r.arrayBuffer();
     st.taskFiled = r.status;
   } catch { st.taskFiled = 'error'; }
