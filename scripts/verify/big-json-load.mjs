@@ -502,7 +502,11 @@ function mallocReport(pid, label) {
   const fp = run('footprint', ['-p', String(pid)]).split('\n').filter((l) => /MB|GB/.test(l)).slice(0, 14);
   const hp = run('heap', ['-s', String(pid)]).split('\n');
   const at = hp.findIndex((l) => /COUNT\s+BYTES/.test(l));
-  return [`--- ${label}`, ...fp, ...hp.filter((l) => /^All zones|^Physical/.test(l)).map((l) => l.slice(0, 200)), ...(at >= 0 ? hp.slice(at, at + 16) : []), ''].join('\n');
+  // Resident memory by region: MALLOC_* (freed pages still mapped show as the gap to DIRTY) vs mapped files.
+  const vm = run('vmmap', ['--summary', String(pid)]).split('\n');
+  const vmAt = vm.findIndex((l) => /^REGION TYPE/.test(l));
+  const regions = vmAt < 0 ? [] : vm.slice(vmAt, vmAt + 60).filter((l) => /^REGION|^=|MALLOC|mapped file|__TEXT|__DATA|VM_ALLOCATE|Stack|TOTAL|IOKit|JS|shared memory/.test(l));
+  return [`--- ${label}`, ...fp, ...hp.filter((l) => /^All zones|^Physical/.test(l)).map((l) => l.slice(0, 200)), ...(at >= 0 ? hp.slice(at, at + 16) : []), ...regions.map((l) => l.slice(0, 200)), ''].join('\n');
 }
 
 async function memoryOnly() {
