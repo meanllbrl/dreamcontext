@@ -26,9 +26,9 @@
  * and who wrote it (rules in usage-readers.ts `humanTurn`, `firstTurnKind`). A record's uuid goes
  * in the same key list, so a forked session's copied prompts are counted once.
  */
-import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { listClaudeAccounts } from './claude-accounts.js';
@@ -178,14 +178,16 @@ export function ledgerRoots(home: string = homedir()): ScanRoot[] {
   return roots;
 }
 
-async function walk(dir: string, out: Array<{ path: string; tool: ScanRoot['tool']; size: number; mtime: number }>, tool: ScanRoot['tool']): Promise<void> {
+interface FoundLog { path: string; tool: ScanRoot['tool']; size: number; mtime: number; ino: number }
+
+async function walk(dir: string, out: FoundLog[], tool: ScanRoot['tool']): Promise<void> {
   let entries;
   try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
   for (const e of entries) {
     const p = join(dir, e.name);
     if (e.isDirectory()) await walk(p, out, tool);
     else if (e.isFile() && e.name.endsWith('.jsonl')) {
-      try { const st = await stat(p); out.push({ path: p, tool, size: st.size, mtime: st.mtimeMs }); } catch { /* gone mid-walk */ }
+      try { const st = await stat(p); out.push({ path: p, tool, size: st.size, mtime: st.mtimeMs, ino: st.ino }); } catch { /* gone mid-walk */ }
     }
   }
 }
@@ -249,13 +251,31 @@ const hourOf = (ts: number): number => Math.floor(ts / 3_600_000) * 3_600_000;
 
 interface ScanContext { intern: (m: string) => number; seen: Set<number>; sessions: Map<string, Array<[number, string]>> }
 
-/** Read one log start to end. Yields to the event loop between chunks, so a scan never blocks the server. */
-async function scanFile(path: string, tool: ScanRoot['tool'], size: number, mtime: number, ctx: ScanContext): Promise<LedgerFile | null> {
+/**
+ * One log's scan as a stepper (perf sweep K4, C6): `feed` each line, `result` the entry so far. A full scan
+ * is a fresh stepper fed from byte 0, so the resumed scan of a grown log (fed only the new lines) runs the
+ * same code over the same state. `result` copies what it returns and can be called again after more lines.
+ */
+interface FileScan {
+  feed: (line: Buffer) => void;
+  result: (size: number, mtime: number) => LedgerFile;
+  /** Point the next lines at this scan's context (a resumed scan runs inside a later scan). */
+  use: (ctx: ScanContext) => void;
+  /** The keys counted so far (they join `seen` before a resumed scan's other files). */
+  counted: () => readonly number[];
+  /** Whether `sessions` gives this log the account list its rows were read against (a resume needs the same one). */
+  sameAccounts: (sessions: ScanContext['sessions']) => boolean;
+  /** Rough bytes this state holds, for the cursor pool. */
+  weight: () => number;
+}
+
+function createFileScan(path: string, tool: ScanRoot['tool'], initialCtx: ScanContext): FileScan {
+  let ctx = initialCtx;
   const isSub = /[/\\]subagents[/\\]agent-[^/\\]+\.jsonl$/.test(path);
   const meta = isSub ? readMeta(path) : {};
   const session = isSub ? basename(dirname(dirname(path))) : basename(path, '.jsonl');
   const file: LedgerFile = {
-    s: size, m: mtime, tool, session, cwd: '', first: 0, last: 0, reqs: 0, ctx0: 0, ctx1: 0,
+    s: 0, m: 0, tool, session, cwd: '', first: 0, last: 0, reqs: 0, ctx0: 0, ctx1: 0,
     rows: [], spans: [], hits: [], snapshots: 0, recalls: 0, prompts: [], sends: [], keys: '',
     ...(meta.agentType ? { agent: meta.agentType } : {}), ...(meta.effort ? { effort: meta.effort } : {}),
   };
@@ -385,34 +405,70 @@ async function scanFile(path: string, tool: ScanRoot['tool'], size: number, mtim
   };
 
   const onLine = tool === 'codex' ? codexLine : claudeLine;
-  try {
-    let tail: Buffer = Buffer.alloc(0);
-    for await (const chunk of createReadStream(path, { highWaterMark: 1 << 20 })) {
-      const b = tail.length ? Buffer.concat([tail, chunk as Buffer]) : (chunk as Buffer);
-      let start = 0;
-      let nl: number;
-      while ((nl = b.indexOf(10, start)) >= 0) {
-        onLine(b.subarray(start, nl));
-        start = nl + 1;
+  const heldKey = JSON.stringify(heldBy ?? null);
+
+  return {
+    feed: onLine,
+    use(next: ScanContext) { ctx = next; },
+    counted: () => counted,
+    sameAccounts: (sessions) => JSON.stringify((tool === 'claude' ? sessions.get(session) : undefined) ?? null) === heldKey,
+    weight: () => 200 * rowsByKey.size + 64 * localSeen.size + 16 * counted.length + 32 * (file.prompts.length + file.sends.length + file.spans.length + file.hits.length) + 4096,
+    result(size: number, mtime: number): LedgerFile {
+      const out: LedgerFile = {
+        ...file,
+        s: size,
+        m: mtime,
+        spans: file.spans.map((s) => [s[0], s[1]] as [number, number]),
+        hits: file.hits.map((h) => ({ ...h })),
+        prompts: file.prompts.map((p) => [...p] as LedgerPrompt),
+        sends: file.sends.map((s) => [...s] as [number, string]),
+      };
+      if (tool === 'codex') {
+        if (codex.sessionId) out.session = codex.sessionId;
+        out.cwd = codex.cwd;
+        if (codex.creator) out.account = codex.creator;
       }
-      tail = b.subarray(start);
+      if (origin) out.origin = origin;
+      if (facts) Object.assign(out, facts.result());
+      for (const h of counted) ctx.seen.add(h);
+      out.keys = encodeKeys(counted);
+      // Copies: the stepper keeps adding to its own rows when the log grows again.
+      out.rows = [...rowsByKey.values()].map((r) => [...r] as LedgerRow);
+      return out;
+    },
+  };
+}
+
+/** Feed `scan` the lines of `path` from byte `start`. Null on a read error; `endsWithNewline` false when the last line had none. */
+async function feedFrom(path: string, start: number, scan: FileScan): Promise<{ offset: number; endsWithNewline: boolean } | null> {
+  let read = 0;
+  let tail: Buffer = Buffer.alloc(0);
+  try {
+    for await (const chunk of createReadStream(path, { start, highWaterMark: 1 << 20 })) {
+      const b = tail.length ? Buffer.concat([tail, chunk as Buffer]) : (chunk as Buffer);
+      let from = 0;
+      let nl: number;
+      while ((nl = b.indexOf(10, from)) >= 0) {
+        scan.feed(b.subarray(from, nl));
+        from = nl + 1;
+      }
+      read += (chunk as Buffer).length;
+      bytesRead += (chunk as Buffer).length;
+      tail = b.subarray(from);
     }
-    if (tail.length) onLine(tail);
   } catch {
     return null;
   }
+  const offset = start + read - tail.length;
+  if (tail.length) scan.feed(tail);
+  return { offset, endsWithNewline: tail.length === 0 };
+}
 
-  if (tool === 'codex') {
-    if (codex.sessionId) file.session = codex.sessionId;
-    file.cwd = codex.cwd;
-    if (codex.creator) file.account = codex.creator;
-  }
-  if (origin) file.origin = origin;
-  if (facts) Object.assign(file, facts.result());
-  for (const h of counted) ctx.seen.add(h);
-  file.keys = encodeKeys(counted);
-  file.rows = [...rowsByKey.values()];
-  return file;
+/** Read one log start to end. Yields to the event loop between chunks, so a scan never blocks the server. */
+async function scanFile(path: string, tool: ScanRoot['tool'], size: number, mtime: number, ctx: ScanContext): Promise<LedgerFile | null> {
+  const scan = createFileScan(path, tool, ctx);
+  const r = await feedFrom(path, 0, scan);
+  return r === null ? null : scan.result(size, mtime);
 }
 
 /** The continue prompt's opening (`handoffContinuePrompt`, both kinds). */
@@ -488,7 +544,55 @@ interface LedgerState {
   dirty: boolean;
   /** When the ledger file was last written by this process (0: never). */
   savedAt: number;
+  /** Where each recently scanned log was read up to, so a grown log is read from there (C6). Memory only. */
+  cursors: Map<string, ScanCursor>;
 }
+
+/** A scan stopped at a line end: the next scan of the same file may go on from `offset`. */
+interface ScanCursor { ino: number; offset: number; headHash: string; scan: FileScan }
+
+/** The cursor pool's bound, in the steppers' estimated bytes; the oldest cursor goes first. */
+export const CURSOR_POOL_BYTES = 32 * 1024 * 1024;
+const HEAD_BYTES = 4096;
+
+/** sha1 of the bytes just before `offset` (up to 4 KB), or null when they cannot be read or the last is no line end. */
+function headHashAt(path: string, offset: number): string | null {
+  if (offset <= 0) return null;
+  const len = Math.min(HEAD_BYTES, offset);
+  const buf = Buffer.alloc(len);
+  let fd: number | null = null;
+  try {
+    fd = openSync(path, 'r');
+    let got = 0;
+    while (got < len) {
+      const n = readSync(fd, buf, got, len - got, offset - len + got);
+      if (n <= 0) return null;
+      got += n;
+    }
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) try { closeSync(fd); } catch { /* closed */ }
+  }
+  if (buf[len - 1] !== 10) return null;
+  return createHash('sha1').update(buf).digest('hex');
+}
+
+function poolCursor(cursors: Map<string, ScanCursor>, path: string, cursor: ScanCursor): void {
+  cursors.delete(path);
+  cursors.set(path, cursor);
+  let total = 0;
+  for (const c of cursors.values()) total += c.scan.weight();
+  for (const [p, c] of cursors) {
+    if (total <= CURSOR_POOL_BYTES) break;
+    total -= c.scan.weight();
+    cursors.delete(p);
+  }
+}
+
+/** Test seam: bytes read by scans since the last call (C6 acceptance: a resumed scan reads only the new tail). */
+let bytesRead = 0;
+export function takeScanBytesRead(): number { const n = bytesRead; bytesRead = 0; return n; }
 
 /** The ledger file is written at most this often (plan canli-veri-katmani C10): it is the whole
  *  ledger, megabytes, and a live transcript changes it on every scan. Unsaved changes cost only a
@@ -499,7 +603,7 @@ const states = new Map<string, LedgerState>();
 
 function stateFor(home: string): LedgerState {
   let s = states.get(home);
-  if (!s) { s = { ledger: null, running: null, progress: null, finishedAt: 0, dirty: false, savedAt: 0 }; states.set(home, s); }
+  if (!s) { s = { ledger: null, running: null, progress: null, finishedAt: 0, dirty: false, savedAt: 0, cursors: new Map() }; states.set(home, s); }
   return s;
 }
 
@@ -539,7 +643,7 @@ export function freshenLedger(home: string = homedir()): void {
 
 async function runScan(home: string, roots: ScanRoot[], state: LedgerState): Promise<void> {
   const ledger = currentLedger(home);
-  const found: Array<{ path: string; tool: ScanRoot['tool']; size: number; mtime: number }> = [];
+  const found: FoundLog[] = [];
   for (const root of roots) await walk(root.dir, found, root.tool);
   // Oldest first, so the first copy of a message keeps it, as T3's readdir order does.
   found.sort((a, b) => a.mtime - b.mtime);
@@ -551,6 +655,9 @@ async function runScan(home: string, roots: ScanRoot[], state: LedgerState): Pro
   });
 
   const accounts = sessionAccounts(home);
+  // A cursor of a log no longer on disk (or no longer read) is dropped: the pool holds live logs only.
+  const foundPaths = new Set(found.map((f) => f.path));
+  for (const p of [...state.cursors.keys()]) if (!foundPaths.has(p)) state.cursors.delete(p);
   if (stale.length > 0) {
     state.progress = { done: 0, total: stale.length };
     const staleSet = new Set(stale.map((f) => f.path));
@@ -559,6 +666,18 @@ async function runScan(home: string, roots: ScanRoot[], state: LedgerState): Pro
       if (staleSet.has(path)) continue;
       for (const k of decodeKeys(entry.keys)) seen.add(k);
     }
+    // A grown log goes on from where its last scan stopped: same inode, not shorter, and the 4 KB
+    // before that point unchanged. Its keys so far join `seen` first, like an unchanged file's.
+    const resume = new Map<string, ScanCursor>();
+    for (const f of stale) {
+      const c = state.cursors.get(f.path);
+      if (!c) continue;
+      state.cursors.delete(f.path);
+      if (c.ino !== f.ino || f.size < c.offset || !c.scan.sameAccounts(accounts)) continue;
+      if (headHashAt(f.path, c.offset) !== c.headHash) continue;
+      resume.set(f.path, c);
+      for (const k of c.scan.counted()) seen.add(k);
+    }
     const index = new Map(ledger.models.map((m, i) => [m, i]));
     const intern = (m: string): number => {
       let i = index.get(m);
@@ -566,7 +685,16 @@ async function runScan(home: string, roots: ScanRoot[], state: LedgerState): Pro
       return i;
     };
     for (const f of stale) {
-      const entry = await scanFile(f.path, f.tool, f.size, f.mtime, { intern, seen, sessions: accounts });
+      const ctx: ScanContext = { intern, seen, sessions: accounts };
+      const held = resume.get(f.path);
+      const scan = held ? held.scan : createFileScan(f.path, f.tool, ctx);
+      if (held) scan.use(ctx);
+      const read = await feedFrom(f.path, held ? held.offset : 0, scan);
+      const entry = read === null ? null : scan.result(f.size, f.mtime);
+      if (read && read.endsWithNewline) {
+        const headHash = headHashAt(f.path, read.offset);
+        if (headHash) poolCursor(state.cursors, f.path, { ino: f.ino, offset: read.offset, headHash, scan });
+      }
       if (entry) {
         // Codex lines have no key: a rollout moved to `archived_sessions` is the same requests.
         if (entry.tool === 'codex') {
