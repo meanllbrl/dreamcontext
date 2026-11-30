@@ -9,7 +9,7 @@ import type { EmptyHero } from './chat/Banners';
 import './AgentTerminal.css';
 // The phone layer (`.agent-surface[data-mobile]`): the chat on a phone, in the new shell's frame.
 import './MobileChat.css';
-import { agentFileUrl, api, RequestError } from '../../api/client';
+import { agentFileUrl, api, RequestError, THUMB_LARGE } from '../../api/client';
 import { useVault, useApi, useInstanceEvent, emitInstance } from '../../context/VaultContext';
 import { uploadAgentFile } from '../../lib/agentDrop';
 import {
@@ -5068,7 +5068,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const c = st?.containers.find((x) => x.id === id);
     // `(`, `)` and `'` escaped too: the URL is painted in `url("…")` and a kept draft only takes it
     // without them (a "photo (2).png" keeps its picture).
-    const img = c?.kind === 'image' && c.ref ? agentFileUrl(vault, c.ref, { raw: true }).replace(/[()']/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`) : '';
+    const img = c?.kind === 'image' && c.ref ? agentFileUrl(vault, c.ref, { raw: true, thumb: THUMB_LARGE }).replace(/[()']/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`) : '';
     if (c) return { kind: c.kind, ...(img ? { img } : {}) };
     return st?.groups.some((g) => g.id === id) ? { kind: 'group' } : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the key IS the cards it reads

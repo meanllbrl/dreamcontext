@@ -18,7 +18,8 @@ import { ownedLoopbackPorts } from '../owned-ports.js';
 import { openWebSession, UPSTREAM_HOSTS } from '../web-session-proxy.js';
 import { createSuperSignalObserver } from '../super-signals.js';
 import { readLoopbackGrants, setLoopbackGrant } from '../../lib/loopback-grants.js';
-import { serveMedia } from '../media.js';
+import { serveMedia, etagMatches, fileEtag, REVALIDATE } from '../media.js';
+import { imagePreview, previewSizeFor } from '../image-preview.js';
 import { isAgentHost, isAgentRequest, isDesktop } from '../desktop.js';
 import { authFor, deviceIdHash, macHandsfreeAuth, onDeviceSessionsChanged } from '../handsfree-auth.js';
 import { isMacExposed, isMacOriginAllowed, isPhoneSocket, macExposedEpoch, macExposedVaults, phoneTranscriptRefused } from '../phone-origin.js';
@@ -7543,7 +7544,7 @@ export async function handleAgentFile(
     if (url0.searchParams.get('raw') !== '1') { sendError(res, 403, 'phone_media_only', 'Outside the project the phone shows pictures, audio and video only.'); return; }
     if (st.size > AGENT_MEDIA_MAX_BYTES) { sendTooLarge(res, st.size, AGENT_MEDIA_MAX_BYTES, 'File is too large to stream.'); return; }
     if (url0.searchParams.get('probe') === '1') { sendProbe(res, st.size, AGENT_MEDIA_MAX_BYTES); return; }
-    serveMedia(req, res, abs, st.size, phoneMedia.type);
+    await serveAgentMedia(req, res, abs, st, phoneMedia.type, url0.searchParams.get('thumb'));
     return;
   }
 
@@ -7567,7 +7568,7 @@ export async function handleAgentFile(
     if (probe) { sendProbe(res, st.size, AGENT_FILE_MAX_BYTES, st.mtimeMs); return; }
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
     res.setHeader('Content-Disposition', 'inline');
-    serveMedia(req, res, abs, st.size, 'image/svg+xml');
+    serveMedia(req, res, abs, st.size, 'image/svg+xml', REVALIDATE, fileEtag(st));
     return;
   }
 
@@ -7579,7 +7580,7 @@ export async function handleAgentFile(
     // viewer opened and nothing happened, and now there's a file in Downloads". `nosniff` is
     // already set above, and the type is ours (from the extension), not the client's.
     if (AGENT_FILE_DOC_CONTENT_TYPE[ext]) res.setHeader('Content-Disposition', 'inline');
-    serveMedia(req, res, abs, st.size, rawType);
+    await serveAgentMedia(req, res, abs, st, rawType, url.searchParams.get('thumb'));
     return;
   }
 
@@ -7591,6 +7592,26 @@ export async function handleAgentFile(
   let content: string;
   try { content = readFileSync(abs, 'utf-8'); } catch { sendError(res, 500, 'read_failed', 'Failed to read file.'); return; }
   sendJson(res, 200, { path: rawPath, type: ext === '.md' ? 'markdown' : 'text', content });
+}
+
+/**
+ * The bytes of one servable file, revalidated rather than re-sent (`fileEtag`), and, when the
+ * caller draws a picture small (`thumb=<px>`, a stage tile, a filmstrip slot, a thumbnail), a
+ * downscaled copy instead of the original (`imagePreview`). Only an image ever gets a preview;
+ * anything else, a picture already that small, or a Mac without `sips` serves the original.
+ */
+async function serveAgentMedia(
+  req: IncomingMessage, res: ServerResponse, abs: string, st: { size: number; mtimeMs: number }, type: string, thumb: string | null,
+): Promise<void> {
+  const shortest = type.startsWith('image/') ? previewSizeFor(thumb) : null;
+  // The browser already holds this preview: answer before reading a header or converting.
+  if (shortest) {
+    const tag = fileEtag(st, `t${shortest}`);
+    if (etagMatches(req.headers['if-none-match'], tag)) { res.writeHead(304, { ETag: tag, 'Cache-Control': REVALIDATE }); res.end(); return; }
+  }
+  const preview = shortest ? await imagePreview(abs, st, shortest) : null;
+  if (preview) { serveMedia(req, res, preview.abs, preview.size, preview.type, REVALIDATE, fileEtag(st, `t${shortest}`)); return; }
+  serveMedia(req, res, abs, st.size, type, REVALIDATE, fileEtag(st));
 }
 
 /** One directory's entries (capped), newest-looking first: folders, then files by name. */

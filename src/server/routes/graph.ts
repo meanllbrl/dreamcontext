@@ -4,7 +4,7 @@ import { extname, normalize, resolve, sep } from 'node:path';
 import { buildGraph } from '../../lib/graph.js';
 import { readFrontmatter } from '../../lib/frontmatter.js';
 import { sendJson, sendError } from '../middleware.js';
-import { serveMedia } from '../media.js';
+import { serveMedia, fileEtag, REVALIDATE } from '../media.js';
 import { isPhoneSocket } from '../phone-origin.js';
 import { isInsideAppsData } from '../../lib/apps/data-dir.js';
 
@@ -157,7 +157,7 @@ export async function handleGraphContentGet(
     if (rawType.startsWith('image/')) {
       res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     }
-    serveMedia(req, res, absTarget, st.size, rawType);
+    serveMedia(req, res, absTarget, st.size, rawType, REVALIDATE, fileEtag(st));
     return;
   }
 

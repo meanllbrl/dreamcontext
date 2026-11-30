@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { useVaultId } from '../../../context/VaultContext';
-import { agentFileUrl } from '../../../api/client';
+import { agentFileUrl, THUMB_SMALL } from '../../../api/client';
 import { cardGlyph } from '../../../lib/cardMention';
 import { cardName, isPresentationTile, isProjectFileCard, presentRowCards, turnTiles, type KnownCard, type TurnCards, type TurnTile } from '../../../lib/turnCards';
 import type { SuperContainer as Container } from '../../../lib/superTypes';
@@ -157,7 +157,8 @@ function useGoneFiles(tiles: readonly TurnTile[], vault: string | null): Readonl
     const ctrl = new AbortController();
     void Promise.all(ask.map(async (c) => {
       try {
-        const r = await fetch(agentFileUrl(vault, c.ref, { raw: true }), { signal: ctrl.signal, cache: 'no-store' });
+        // `probe`: the size and nothing else, never a stream of the several-megabyte file.
+        const r = await fetch(`${agentFileUrl(vault, c.ref, { raw: true })}&probe=1`, { signal: ctrl.signal, cache: 'no-store' });
         void r.body?.cancel().catch(() => {});
         return r.status === 404 ? c.id : null;
       } catch { return null; }
@@ -175,7 +176,7 @@ function useGoneFiles(tiles: readonly TurnTile[], vault: string | null): Readonl
 /** The first project picture of these cards, as a small chip picture. */
 function thumbOfCards(cards: readonly KnownCard[], vault: string | null): string | undefined {
   const pic = cards.find((c) => c.kind === 'image' && isProjectFileCard(c));
-  return pic ? agentFileUrl(vault, pic.ref, { raw: true }) : undefined;
+  return pic ? agentFileUrl(vault, pic.ref, { raw: true, thumb: THUMB_SMALL }) : undefined;
 }
 
 /** A card the turn knows, in the shape the stage's full-screen view reads (kind, ref, title). */

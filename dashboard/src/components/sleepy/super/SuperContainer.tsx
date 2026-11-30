@@ -30,6 +30,7 @@ import { useLiveSession } from './liveSession';
 import { cardZIndex, sizeOf, type CardPlan } from './superLayout';
 import { inlineMediaKind } from '../chat/chatEntities';
 import { ZoomPane } from './ZoomPane';
+import { THUMB_LARGE } from '../../../api/client';
 import { useWebDevice } from '../../../lib/webDevice';
 import { WebFrameControl } from '../../../lib/webFrameControl';
 import type { WebPick } from '../../../lib/webPick';
@@ -711,7 +712,7 @@ function FloatBody(p: BodyProps): ReactNode {
     return (
       <div className="super-card-body super-card-large" data-inert="true">
         <CardHead kind={c.kind} title={p.title} container={c} />
-        <div className="super-card-large-body">{viewFor(p)}</div>
+        <div className="super-card-large-body">{viewFor(p, THUMB_LARGE)}</div>
       </div>
     );
   }
@@ -944,8 +945,10 @@ export function isLivePage(c: Container): boolean {
   return c.kind === 'web' && /^https?:\/\//i.test(c.ref);
 }
 
-/** A card's own view. A web card never comes here: it draws through {@link WebCardBody}. */
-function viewFor(p: BodyProps): ReactNode {
+/** A card's own view. A web card never comes here: it draws through {@link WebCardBody}.
+ *  `thumb`: a picture drawn small takes a downscaled copy (DocumentReader's `thumb`): a floating
+ *  card's, which never zooms in place. The large and presented views zoom: the original. */
+function viewFor(p: BodyProps, thumb?: number): ReactNode {
   const c = p.container;
   // The agenda reads the pushed record only (no fetch, no layout of its own): it draws at once.
   if (c.kind === 'agenda') return p.agenda?.(p.plan.where === 'float' ? (p.plan.size ?? 'large') : 'full') ?? null;
@@ -978,7 +981,7 @@ function viewFor(p: BodyProps): ReactNode {
         : <div className="super-card-view"><KnowledgeWidget elementId={`super-${c.id}`} payload={{ v: 1, kind: 'knowledge', ref: c.ref, title: c.title }} active={false} size={size} /></div>;
     }
     case 'image':
-      return <div className="super-card-view"><DocumentReader path={c.ref} onOpen={() => { /* read-only: links stay closed */ }} embedded /></div>;
+      return <div className="super-card-view"><DocumentReader path={c.ref} onOpen={() => { /* read-only: links stay closed */ }} embedded thumb={thumb} /></div>;
     case 'pdf':
     case 'video':
       // The chat's own viewers through the shared reader: a PDF in PdfViewer (embedded), a clip in
