@@ -18,7 +18,7 @@ import { ApiClient, RequestError, REQUEST_DEADLINE_MS, REQUEST_TIMEOUT, requestD
 import { memberOpenRefusal, openMemberSuper } from '../../dashboard/src/components/sleepy/super/memberStageModel.js';
 
 const realFetch = globalThis.fetch;
-const api = new ApiClient('Tilki');
+const api = new ApiClient('Acme');
 
 /** A `fetch` that never answers; it rejects only when its signal aborts, as a browser's does. */
 function stallFetch(): { calls: Array<[string, RequestInit]> } {

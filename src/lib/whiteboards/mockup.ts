@@ -1,6 +1,6 @@
 /**
  * Screen mockups on a board: an agent's HTML screens → pictures, in one command
- * (`dreamcontext whiteboard mockup`), instead of a browser script of its own (Tilki 2026-11-27:
+ * (`dreamcontext whiteboard mockup`), instead of a browser script of its own (Acme 2026-11-27:
  * 73 patched shot scripts, a 123 s median wait in the heavy line).
  *
  * `runMockup` stores the sources and kit files the CLI already read (bytes, never a path an agent

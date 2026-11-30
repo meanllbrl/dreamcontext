@@ -146,15 +146,15 @@ describe('targets', () => {
 
 describe('C3: the message and its kept track', () => {
   it('carries only valid ids on a valid slug, as the tag the chip reads', () => {
-    const m = commentsMessage('tilki-takvim', ['caaaaaa1', 'bad id', 'caaaaaa2'])!;
-    expect(m).toContain('[Board comments board=tilki-takvim ids=caaaaaa1,caaaaaa2 · read: dreamcontext whiteboard comments list tilki-takvim --ids caaaaaa1,caaaaaa2]');
+    const m = commentsMessage('acme-takvim', ['caaaaaa1', 'bad id', 'caaaaaa2'])!;
+    expect(m).toContain('[Board comments board=acme-takvim ids=caaaaaa1,caaaaaa2 · read: dreamcontext whiteboard comments list acme-takvim --ids caaaaaa1,caaaaaa2]');
     expect(m).not.toContain('bad id');
     expect(commentsMessage('Bad Slug', ['caaaaaa1'])).toBeNull();
     expect(commentsMessage('ok', ['nope'])).toBeNull();
   });
   it('the chip parser takes the tag out and keeps the words; a broken tag stays text', () => {
-    const m = commentsMessage('tilki-takvim', ['caaaaaa1', 'caaaaaa2'])!;
-    expect(splitCommentsTag(m)).toEqual({ text: 'Answer these board comments, each under its own thread.', board: 'tilki-takvim', ids: ['caaaaaa1', 'caaaaaa2'] });
+    const m = commentsMessage('acme-takvim', ['caaaaaa1', 'caaaaaa2'])!;
+    expect(splitCommentsTag(m)).toEqual({ text: 'Answer these board comments, each under its own thread.', board: 'acme-takvim', ids: ['caaaaaa1', 'caaaaaa2'] });
     expect(splitCommentsTag('[Board comments board=x ids=nope · read: y]')).toBeNull();
     expect(splitCommentsTag('plain words')).toBeNull();
   });

@@ -7,7 +7,7 @@
  *
  * The field state, rebuilt on a scratch vault: a project with a member (Gantt) whose Super holds two
  * helpers, and the saved roster lists those helpers as tabs of the first window beside the owner's
- * own chat (exactly Tilki's `.agent-sessions.json` after the freeze). The app reopens while its
+ * own chat (exactly the owner's `.agent-sessions.json` after the freeze). The app reopens while its
  * server is still reconnecting, so the member poll (`?summary=1`) gets no answer.
  *
  *   R1  the owner's own chat is a tab of the window;
