@@ -6,6 +6,7 @@ import {
   CORPUS_TYPES,
   buildCorpus,
   buildCorpusWith,
+  bundleNeutralSource,
   corpusBuildFingerprint,
   loadSkillDoc,
   loadSkillDocs,
@@ -457,7 +458,7 @@ export function loadSkillDocsCached(skillsRoot: string, cacheDir: string): Corpu
   let dm: number;
   try { dm = statSync(skillsRoot).mtimeMs; } catch { return []; }
   try {
-    const fp = `${corpusBuildFingerprint()}:${createHash('sha256').update(String(loadSkillDoc)).digest('hex').slice(0, 12)}`;
+    const fp = `${corpusBuildFingerprint()}:${createHash('sha256').update(bundleNeutralSource(loadSkillDoc)).digest('hex').slice(0, 12)}`;
     const path = skillsCachePath(cacheDir, skillsRoot);
     const root = resolve(skillsRoot);
     let prev: SkillsCacheFile | null = null;

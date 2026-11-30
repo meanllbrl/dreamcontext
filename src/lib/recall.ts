@@ -1419,6 +1419,21 @@ export function buildCorpusWith(
 }
 
 /**
+ * A function's source text as every bundle of one build spells it. The CLI (dist/cli.js) and the
+ * recall worker (dist/recall-worker.js) are separate bundles, and the bundler renames an identifier
+ * that collides inside ONE bundle by appending a number (`text` -> `text4`, `tokenize` -> `tokenize2`),
+ * so the raw text differed per bundle: the worker and the hook each saw the other's corpus cache as
+ * stale, rebuilt it from scratch and rewrote it. Trailing digits of identifiers are dropped, and the
+ * `x: x` a renamed shorthand property becomes (`{ tokens }` -> `{ tokens: tokens2 }`) is folded back,
+ * so the fingerprint follows the code, not the bundle it landed in (a build test compares both bundles).
+ */
+export function bundleNeutralSource(fn: (...args: never[]) => unknown): string {
+  return String(fn)
+    .replace(/\b([A-Za-z_$][A-Za-z_$]*?)\d+\b/g, '$1')
+    .replace(/\b([A-Za-z_$][\w$]*): \1\b/g, '$1');
+}
+
+/**
  * Fingerprint of everything that decides what a built CorpusDoc looks like: the
  * tokenizer's tables, the stemmers, the field weights and the source text of the
  * loaders and helpers that assemble a doc. The corpus cache stores it and discards
@@ -1441,7 +1456,7 @@ export function corpusBuildFingerprint(): string {
     loadMarkdownDocs, loadChangelogEntries, loadDigestDocs, readFrontmatter, featureProductFromRelPath,
     extractExcalidrawText, isDarkDiagramSibling, diagramFolderDirs, isExcalidrawPath,
   ];
-  for (const fn of sources) parts.push(String(fn));
+  for (const fn of sources) parts.push(bundleNeutralSource(fn));
   return createHash('sha1').update(parts.join('\u0000')).digest('hex');
 }
 
