@@ -451,7 +451,7 @@ export interface ConversationModel {
   accountSwitch?: {
     switched: boolean;
     reason: 'limit_near' | 'limit_hit' | 'limit_known' | 'needs_relogin' | 'all_exhausted' | 'come_home'
-      | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'resumed_at_reset';
+      | 'stayed_put' | 'switch_stalled' | 'auto_switch_disabled' | 'resumed_at_reset' | 'all_near';
     accountId: string;
     fromAccountId?: string;
     email?: string;
@@ -464,7 +464,7 @@ export interface ConversationModel {
     earliestResetAt?: number;
     /** The winner is signed in but publishes no usage numbers — the banner says so. */
     unmeasured?: boolean;
-    rejected?: Array<{ id: string; why: string }>;
+    rejected?: Array<{ id: string; why: string; until?: number }>;
     pendingText?: string;
     /** Every held owner message, oldest first — see the protocol event. */
     pendingTexts?: string[];
