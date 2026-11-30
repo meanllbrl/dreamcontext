@@ -2,7 +2,7 @@
 // https://<hostname> with our own ingress config) and AC19 (uninstall removes the drop-in).
 import { describe, it, expect, vi } from 'vitest';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -91,7 +91,9 @@ describe('AC19: uninstall removes the sudoers drop-in and the Mac dir', () => {
       await s.uninstall();
       expect(removeSudoers).toHaveBeenCalledTimes(1);
       expect(installed).toBe(false);
-      expect(existsSync(join(home, '.dreamcontext', 'handsfree-mac'))).toBe(false);
+      // D13: the folder is emptied but the Mac identity and its edge record stay (none here).
+      const dir = join(home, '.dreamcontext', 'handsfree-mac');
+      expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
     } finally { rmSync(home, { recursive: true, force: true }); }
   });
 

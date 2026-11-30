@@ -1,0 +1,20 @@
+{
+  "name": "dc-edge",
+  "private": true,
+  "version": "1.0.0",
+  "description": "dreamcontext.app edge: permanent hands-free addresses (registry, leases, wake). Never shipped in the npm package.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run && vitest run --config vitest.node.config.ts",
+    "test:worker": "vitest run",
+    "test:node": "vitest run --config vitest.node.config.ts",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.1",
+    "@cloudflare/workers-types": "5.20261129.1",
+    "vitest": "4.1.10",
+    "wrangler": "4.169.1"
+  }
+}

@@ -79,20 +79,16 @@ export function projectVaultName(cwd: string = process.cwd()): string | null {
 }
 
 /**
- * The projects `start` exposes: every `--project` given (each must be a registered name), else
- * the project the CLI runs in. Throws a listed error when neither names one.
+ * The projects `start` exposes: every `--project` given (each must be a registered name, a
+ * narrowing), else an empty list = every registered project (D18).
  */
-export function startVaults(projects: readonly string[], cwd: string = process.cwd()): string[] {
+export function startVaults(projects: readonly string[]): string[] {
+  if (!projects.length) return [];
   const registered = listVaults().map((v) => v.name);
   const list = `Registered projects: ${registered.length ? registered.join(', ') : '(none)'}.`;
-  if (projects.length) {
-    const unknown = projects.filter((p) => !registered.includes(p));
-    if (unknown.length) throw new MacCliError('mac_unknown_project', `Not a registered project: ${unknown.join(', ')}. ${list}`);
-    return [...new Set(projects)];
-  }
-  const here = projectVaultName(cwd);
-  if (!here) throw new MacCliError('mac_no_project', `Name a project with --project <name> (repeatable), or run this inside a registered project. ${list}`);
-  return [here];
+  const unknown = projects.filter((p) => !registered.includes(p));
+  if (unknown.length) throw new MacCliError('mac_unknown_project', `Not a registered project: ${unknown.join(', ')}. ${list}`);
+  return [...new Set(projects)];
 }
 
 /** Print a secret only to a terminal. Returns whether it was shown. */
@@ -110,9 +106,20 @@ export function thermalLine(s: Pick<MacStatus, 'thermal'>): string {
   return th.slowed > 0 ? `thermal: ${th.state}, ${th.slowed} slowed` : `thermal: ${th.state}`;
 }
 
-/** The start route's body: `bagMode` only when a flag chose it (omitted = the last choice). */
-export function startBody(vaults: string[], bag: boolean | undefined): { vaults: string[]; bagMode?: boolean } {
-  return typeof bag === 'boolean' ? { vaults, bagMode: bag } : { vaults };
+/** The start route's body: `vaults` only when `--project` narrowed it (omitted = every project),
+ *  `bagMode` only when a flag chose it (omitted = the last choice). */
+export function startBody(vaults: string[], bag: boolean | undefined): { vaults?: string[]; bagMode?: boolean } {
+  return { ...(vaults.length ? { vaults } : {}), ...(typeof bag === 'boolean' ? { bagMode: bag } : {}) };
+}
+
+/** The status's address line: own domain, the dreamcontext.app address, or quick. */
+export function addressLine(s: Pick<MacStatus, 'mode' | 'fixedHostname' | 'address' | 'addressReason' | 'phase'>): string {
+  if (s.fixedHostname) return `own domain (${s.fixedHostname})`;
+  if (s.address) {
+    const fell = s.phase !== 'off' && s.mode === 'quick' && s.addressReason ? `, this run on a quick tunnel (${s.addressReason})` : '';
+    return `permanent (https://${s.address.hostname})${fell}`;
+  }
+  return 'quick (a new address every start; open Hands-free in the app to get a permanent one)';
 }
 
 /** While on, the run's Bag mode; while off, what the next start uses. */
@@ -124,7 +131,8 @@ export function bagModeLine(s: Pick<MacStatus, 'phase' | 'bagMode'>): string {
 export function printStatus(s: MacStatus, io: MacCliIo): void {
   io.out(`  Mac mode: ${s.phase}${s.url ? `  ${s.url}` : ''}`);
   io.out(`  setup: sleep permission ${s.setup.sudoers ? 'installed' : 'missing'}, passphrase ${s.setup.passphrase ? 'set' : 'not set'}`);
-  io.out(`  address: ${s.mode === 'fixed' && s.fixedHostname ? `fixed (${s.fixedHostname})` : 'quick (a new address every start)'}`);
+  io.out(`  address: ${addressLine(s)}`);
+  if (s.phase !== 'off' && s.openedBy && s.openedBy !== 'mac') io.out(`  opened ${s.openedBy === 'phone' ? `from the phone${s.wokenBy ? ` (${s.wokenBy.deviceLabel})` : ''}` : 'for pairing'}: closes when you write on the Mac`);
   if (s.exposedVaults?.length) io.out(`  projects on the phone: ${s.exposedVaults.join(', ')}`);
   if (typeof s.bagMode === 'boolean') io.out(`  ${bagModeLine(s)}`);
   if (s.phase === 'on') {
@@ -167,7 +175,7 @@ export function registerHandsfreeMacCommand(hf: Command, io: () => MacCliIo = re
 
   mac.command('start')
     .description('Start Mac mode: tunnel link, phone listener, keep awake + Low Power Mode')
-    .option('--project <name>', 'a registered project the phone may open (repeatable; default: this project)', (v: string, acc: string[]) => [...acc, v], [] as string[])
+    .option('--project <name>', 'narrow to a registered project (repeatable; default: every project)', (v: string, acc: string[]) => [...acc, v], [] as string[])
     // `--bag` first, then `--no-bag`: neither given leaves `bag` undefined (= the last choice).
     .option('--bag', 'Bag mode: heavy processes slow down while the Mac is hot (default: your last choice)')
     .option('--no-bag', 'normal mode: full performance, nothing is slowed')
@@ -183,7 +191,7 @@ export function registerHandsfreeMacCommand(hf: Command, io: () => MacCliIo = re
     });
 
   mac.command('stop')
-    .description('Return: close the tunnel, sign every phone out, allow sleep again')
+    .description('Return: close the tunnel, sign session phones out (kept ones stay paired), allow sleep again')
     .action(async () => {
       try { await callMac('POST', 'stop'); success('Mac mode is off; sleep and Low Power Mode are restored'); } catch (err) { failCli(err); }
     });
@@ -204,13 +212,19 @@ export function registerHandsfreeMacCommand(hf: Command, io: () => MacCliIo = re
       } catch (err) { failCli(err); }
     });
 
-  const devices = mac.command('devices').description('Phones signed in to this Mac')
-    .action(async () => {
-      try {
-        const r = await callMac<{ devices: MacDevice[] }>('GET', 'devices');
-        if (!r.devices.length) { info('no phone is signed in'); return; }
-        for (const d of r.devices) io().out(`  ${d.label}  since ${d.createdAt}`);
-      } catch (err) { failCli(err); }
+  const listDevices = async (): Promise<void> => {
+    try {
+      const r = await callMac<{ devices: MacDevice[] }>('GET', 'devices');
+      if (!r.devices.length) { info('no phone is signed in'); return; }
+      for (const d of r.devices) io().out(`  ${d.id}  ${d.label}  ${d.kept ? 'installed app' : 'this session only'}${d.wake ? ', can open hands-free' : ''}  since ${d.createdAt}`);
+    } catch (err) { failCli(err); }
+  };
+  const devices = mac.command('devices').description('Phones signed in to this Mac').action(listDevices);
+  devices.command('list').description('List the phones signed in to this Mac').action(listDevices);
+  devices.command('revoke <id>')
+    .description('Sign one phone out (the id from "devices list")')
+    .action(async (id: string) => {
+      try { await callMac<{ revoked: number }>('POST', `devices/${encodeURIComponent(id)}/revoke`); success('the phone is signed out'); } catch (err) { failCli(err); }
     });
   devices.command('revoke-all')
     .description('Sign every phone out now (cuts a turn a phone is running)')
@@ -239,7 +253,7 @@ export function registerHandsfreeMacCommand(hf: Command, io: () => MacCliIo = re
     });
 
   mac.command('uninstall')
-    .description('Remove the sleep permission (one admin prompt) and every Mac-mode file')
+    .description('Remove the sleep permission (one admin prompt) and the Mac-mode files; the permanent address stays (phones pair again)')
     .action(async () => {
       try { await callMac('POST', 'uninstall'); success('Mac mode is removed'); } catch (err) { if (err instanceof MacCliError && err.code === 'no_app') warn('open the desktop app to uninstall (the admin prompt comes from it)'); failCli(err); }
     });

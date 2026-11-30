@@ -808,19 +808,27 @@ try {
   await desk.screenshot({ path: join(SHOTS, '1440-tasks.png') });
   report.check(`AC14 desktop: no phone mode, sidebar ${dm.sidebarW}px = ${dm.sidebarToken}, Settings present, window bar shown (${dm.chromeH}px), no phone bar`,
     dm.phone === null && dm.sidebarToken === `${dm.sidebarW}px` && dm.sidebarW === 220 && dm.labels.includes('Settings') && dm.chromeH > 0 && !dm.phoneBar, JSON.stringify(dm));
-  // The Mac panel's project checklist (AC16): Return first, so the panel shows the start screen.
+  // No project choosing (D18, AC26): Return first, so the panel shows its off screen.
   await mac(port, 'POST', 'stop');
   await desk.locator('[data-testid="hf-button"]:visible').first().click();
-  report.check('AC16 the panel lists the registered projects, the current one checked', await until(async () => (await desk.locator('[data-testid="hf-mac-projects"] label').count()) === 4, 10000)
-    && await desk.locator('[data-testid="hf-mac-projects"] label', { hasText: 'proj' }).first().locator('input').isChecked()
-    && !(await desk.locator('[data-testid="hf-mac-projects"] label', { hasText: 'other' }).locator('input').isChecked()));
-  await desk.screenshot({ path: join(SHOTS, '1440-mac-panel-projects.png') });
-  await desk.locator('[data-testid="hf-mac-projects"] label', { hasText: 'proj' }).first().locator('input').uncheck();
-  report.check('AC16 Start is disabled with no project checked', await desk.locator('[data-testid="hf-mac-start"]').isDisabled());
-  await desk.locator('[data-testid="hf-mac-projects"] label', { hasText: 'proj' }).first().locator('input').check();
-  report.check('AC16 …and enabled again with one', !(await desk.locator('[data-testid="hf-mac-start"]').isDisabled()));
+  report.check('AC26 the panel has no project list, and offers "Telefonu bağla" or "Şimdi aç"',
+    await until(async () => (await desk.locator('[data-testid="hf-mac-pair"], [data-testid="hf-mac-open-now"]').count()) > 0, 10000)
+    && (await desk.locator('[data-testid="hf-mac-projects"]').count()) === 0);
+  await desk.screenshot({ path: join(SHOTS, '1440-mac-panel-off.png') });
+  /** Bag mode lives under Gelişmiş (D20): open it when it is folded. */
+  const openAdvanced = async (page) => {
+    const adv = page.locator('[data-testid="hf-mac-advanced"]');
+    await until(async () => (await adv.count()) === 1, 10000);
+    if ((await adv.getAttribute('data-open')) !== 'true') await adv.locator('.hf-mac-advanced-head').click();
+    return until(async () => (await adv.getAttribute('data-open')) === 'true', 3000);
+  };
+  /** A run started the way the panel's own start does, the remembered Bag choice included. */
+  const startRun = async () => {
+    await mac(port, 'POST', 'start', {});
+    return until(async () => (await desk.locator('[data-testid="hf-mac-panel"][data-phase="on"]').count()) > 0, 30000);
+  };
 
-  // ── Bag mode: the switch, Start sends it, remembered after a reload ──────────────
+  // ── Bag mode under Gelişmiş: the switch saves the choice at once (prefs), a start uses it ──
   console.log('\n── desktop 1440x900: Bag mode');
   const bagRow = desk.locator('[data-testid="hf-mac-bag-row"]');
   const bagSwitch = bagRow.locator('input[role="switch"]');
@@ -832,8 +840,6 @@ try {
     const r = (el) => (el ? el.getBoundingClientRect() : null);
     const rs = r(sheet); const rr = r(row); const rw = r(sw);
     return {
-      // The checklist sits in its own card: the row follows that card (or the bare checklist).
-      afterChecklist: !!row?.previousElementSibling && (row.previousElementSibling.getAttribute('data-testid') === 'hf-mac-projects' || !!row.previousElementSibling.querySelector(':scope > [data-testid="hf-mac-projects"]')),
       sheetOverflow: sheet ? sheet.scrollWidth > sheet.clientWidth + 1 : true,
       pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       inSheet: !!(rs && rr && rr.left >= rs.left - 1 && rr.right <= rs.right + 1),
@@ -841,13 +847,13 @@ try {
       switchW: Math.round(rw?.width ?? 0), switchH: Math.round(rw?.height ?? 0),
     };
   });
-  report.check('Bag mode: the row shows before Start', await until(async () => await bagRow.isVisible(), 10000));
+  report.check('Bag mode: Gelişmiş opens and shows the row', await openAdvanced(desk) && await until(async () => await bagRow.isVisible(), 10000));
   const bagText = (await bagRow.textContent().catch(() => '')) ?? '';
   report.check('Bag mode: the row reads "Bag mode" with its one-line hint',
-    bagText.includes('Bag mode') && bagText.includes('Turn on if the lid goes shut in a bag.'), bagText);
-  report.check('Bag mode: the switch is on by default (never chosen, or a start that sent no choice)', await bagSwitch.isChecked().catch(() => false));
+    bagText.includes('Bag mode') && bagText.includes('Turn on if the lid goes shut in a bag. Used from the next start.'), bagText);
+  report.check('Bag mode: the switch is on by default (never chosen)', await bagSwitch.isChecked().catch(() => false));
   const g1440 = await bagGeom(desk);
-  report.check('Bag mode: the row sits directly under the project checklist', g1440.afterChecklist, JSON.stringify(g1440));
+  report.check('Bag mode: the row sits inside Gelişmiş', await desk.evaluate(() => !!document.querySelector('[data-testid="hf-mac-advanced"] [data-testid="hf-mac-bag-row"]')), JSON.stringify(g1440));
 
   // The whole row is the target: its title, the switch itself, then its hint.
   await bagRow.locator('.hf-mac-bag-title').click();
@@ -863,30 +869,34 @@ try {
   await desk.screenshot({ path: join(SHOTS, '1440-mac-panel-bag-off.png') });
 
   if (LOCAL) {
-    // Start sends the choice; the run reports it; Return + reload shows it remembered.
-    const startReq = desk.waitForRequest((r) => r.url().endsWith('/api/handsfree/mac/start') && r.method() === 'POST', { timeout: 15000 });
-    await desk.locator('[data-testid="hf-mac-start"]').click();
-    const sent = await startReq.then((r) => r.postDataJSON()).catch(() => null);
-    report.check('Bag mode: Start sends bagMode: false (with the checked project)', sent?.bagMode === false && JSON.stringify(sent?.vaults) === '["proj"]', JSON.stringify(sent));
-    report.check('Bag mode: Mac mode starts (loopback stand-in for the tunnel)',
-      await until(async () => (await desk.locator('[data-testid="hf-mac-panel"][data-phase="on"]').count()) > 0, 30000),
+    // The switch saved the choice (prefs); a start that sends none uses it; a reload shows it.
+    const prefsReq = desk.waitForRequest((r) => r.url().endsWith('/api/handsfree/mac/prefs') && r.method() === 'POST', { timeout: 15000 });
+    await bagSwitch.click();
+    await until(async () => await bagSwitch.isChecked(), 3000);
+    await prefsReq.catch(() => null);
+    const offReq = desk.waitForRequest((r) => r.url().endsWith('/api/handsfree/mac/prefs') && r.method() === 'POST', { timeout: 15000 });
+    await bagSwitch.click();
+    const sent = await offReq.then((r) => r.postDataJSON()).catch(() => null);
+    report.check('Bag mode: the switch saves bagMode: false at once (POST prefs)', sent?.bagMode === false, JSON.stringify(sent));
+    report.check('Bag mode: a start with no choice runs (loopback stand-in for the tunnel)', await startRun(),
       JSON.stringify((await mac(port, 'GET', 'status')).json).slice(0, 240));
     const bagLine = desk.locator('[data-testid="hf-mac-bag"]');
-    report.check('Bag mode: the running panel says Normal mode (data-bag=off)',
-      await until(async () => (await bagLine.getAttribute('data-bag')) === 'off' && ((await bagLine.textContent()) ?? '').includes('Normal mode'), 10000),
+    report.check('Bag mode: the running panel says bag mode off (data-bag=off)',
+      await until(async () => (await bagLine.getAttribute('data-bag')) === 'off' && ((await bagLine.textContent()) ?? '').includes('bag mode off'), 10000),
       await bagLine.textContent().catch(() => '(no line)'));
     const st = await mac(port, 'GET', 'status');
     report.check('Bag mode: status reports bagMode false while on', st.json.phase === 'on' && st.json.bagMode === false, JSON.stringify({ phase: st.json.phase, bagMode: st.json.bagMode }));
     await desk.screenshot({ path: join(SHOTS, '1440-mac-panel-running-normal.png') });
 
     await desk.locator('[data-testid="hf-mac-return"]').click();
-    report.check('Bag mode: Return goes back to the start screen',
+    report.check('Bag mode: Return goes back to the off screen',
       await until(async () => (await desk.locator('[data-testid="hf-mac-panel"][data-phase="off"]').count()) > 0, 20000));
     await desk.reload({ waitUntil: 'domcontentloaded' });
     await desk.waitForTimeout(3000);
     await dismiss(desk);
     for (let i = 0; i < 3; i++) { await desk.keyboard.press('Escape'); await desk.waitForTimeout(200); }
     await desk.locator('[data-testid="hf-button"]:visible').first().click();
+    await openAdvanced(desk);
     // A fresh page holds no local choice: an unchecked switch can only come from the server.
     report.check('Bag mode: after a reload the switch shows the remembered choice (off)',
       await until(async () => (await bagSwitch.count()) === 1 && !(await bagSwitch.isChecked()), 10000));
@@ -912,9 +922,8 @@ try {
     await bagSwitch.click();
     report.check('Heat: Bag switch off again → the note is gone', await until(async () => (await bagNote.count()) === 0, 3000));
     await bagSwitch.click();
-    await desk.locator('[data-testid="hf-mac-start"]').click();
-    report.check('Heat: Mac mode starts in Bag mode',
-      await until(async () => (await desk.locator('[data-testid="hf-mac-panel"][data-phase="on"]').count()) > 0 && (await mac(port, 'GET', 'status')).json.bagMode === true, 30000));
+    report.check('Heat: Mac mode starts in Bag mode (the remembered choice)', await startRun()
+      && await until(async () => (await mac(port, 'GET', 'status')).json.bagMode === true, 10000));
 
     /** A phone signed in through the run's own QR link, on the phone listener (a real phone socket). */
     const signInPhone = async (tag) => {
@@ -978,8 +987,7 @@ try {
     await desk.locator('[data-testid="hf-mac-return"]').click();
     await until(async () => (await desk.locator('[data-testid="hf-mac-panel"][data-phase="off"]').count()) > 0, 20000);
     await ph.c.close();
-    await desk.locator('[data-testid="hf-mac-start"]').click();
-    await until(async () => (await desk.locator('[data-testid="hf-mac-panel"][data-phase="on"]').count()) > 0, 30000);
+    await startRun();
     ph = await signInPhone('phone-heat-2');
     report.check('Heat: phone: after Return + start the Bag note shows again',
       await until(async () => (await ph.p.locator('[data-testid="phone-bag-note"]:visible').count()) === 1, 20000));
@@ -1003,7 +1011,7 @@ try {
   const narrowBtn = narrow.locator('[data-testid="hf-button"]:visible').first();
   if (await narrowBtn.count()) {
     await narrowBtn.click();
-    const shown = await until(async () => await narrow.locator('[data-testid="hf-mac-bag-row"]').isVisible(), 10000);
+    const shown = await openAdvanced(narrow) && await until(async () => await narrow.locator('[data-testid="hf-mac-bag-row"]').isVisible(), 10000);
     const g390 = await bagGeom(narrow);
     report.check('Bag mode: 390 px: the row shows inside the panel, no horizontal overflow',
       shown && g390.inSheet && !g390.sheetOverflow && !g390.pageOverflow, JSON.stringify(g390));

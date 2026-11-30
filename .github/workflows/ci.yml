@@ -104,6 +104,11 @@ jobs:
         run: npm test -- run
       - name: T3 provider layer tests (vendored adapters, vitest.t3.config.ts)
         run: npm run test:t3
+      # The dreamcontext.app edge Worker (services/edge, never shipped in the npm package): its own
+      # package, its Workers-runtime tests (workerd + a fake Cloudflare API) and its Node tests.
+      - name: Edge service tests (services/edge)
+        working-directory: services/edge
+        run: npm ci --legacy-peer-deps && npm test
 
   # The same gate on Windows (the desktop app and install.ps1 ship there since PR #437), plus a
   # type-check and the full build (dashboard, then CLI) that the Linux job leaves to the release.

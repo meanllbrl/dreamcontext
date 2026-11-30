@@ -102,6 +102,7 @@ import { PhoneBagNote } from '../handsfree/phone/PhoneBagNote';
 import { MAC_MODE_ENDED_EVENT, type LiveChatWire, type LiveChatsWire, type SuperChatWire, type SuperJobWire } from '../handsfree/macContract';
 import { isSuperMirrorId, rememberSuperMirrorIds } from './superMirrorIds';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
+import { clearPending } from '../handsfree/phone/phoneRecord';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
 import { dropSurveyDraftsFor } from './chat/surveyDrafts';
 import { isLightMode } from '../../lib/lightMode';
@@ -539,6 +540,9 @@ function carryQueueInto(next: ChatSession, held: string[], queued: { texts: stri
 /** How long a chat link waits for the surface's capabilities, settings and saved roster
  *  before acting on what it has, and how often it looks. */
 const LINKED_SESSION_WAIT_MS = 8_000;
+/** How long the phone's delivered text waits for its chat to open and go idle (D19). */
+const DELIVER_WAIT_MS = 90_000;
+const DELIVER_POLL_MS = 500;
 /** On top of that wait, the longest a drawer arrival may stand before the wait gives up. */
 const ARRIVAL_SLACK_MS = 12_000;
 /** How long a fresh chat tries to take the keys while its pane lands (about a second). */
@@ -6328,6 +6332,58 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     else focusSession(id);
   }, [revealTab, resumeSession, restoreMinimized, focusSession]);
 
+  // ── The phone's off-page text (D19, C5): the `deliver` intent ─────────────────────────
+  // Only this project's surface gets it (the window chrome queued it for the conversation's own
+  // project). The conversation opens the way a drawer row opens it, then the text goes ONCE on
+  // that tab's own socket when it is open and idle. Not found, or still not sendable at the
+  // deadline: the text waits unsent in a composer, never lost and never sent twice.
+  const deliveredRef = useRef(new Set<string>());
+  const [delivery, setDelivery] = useState<(Extract<DrawerIntent, { kind: 'deliver' }> & { since: number }) | null>(null);
+  const [deliveryTick, setDeliveryTick] = useState(0);
+  const draftInNewChat = useCallback((text: string) => {
+    setSuperView('panes');
+    const id = addSession(claudeKind);
+    if (id) sessions.current.get(id)?.sendText(text);
+  }, [addSession, claudeKind]);
+  const openForDelivery = useCallback((d: Extract<DrawerIntent, { kind: 'deliver' }>) => {
+    // No conversation to go to (its project is not on this phone): the composer of the project on screen.
+    if (!d.conversationId) { draftInNewChat(d.text); void clearPending(d.pendingId); setDelivery(null); return; }
+    const existing = sessionListRef.current.find((m) => m.claudeId === d.conversationId && !m.dormant);
+    if (existing) { openChatTab(existing.id); return; }
+    void scopedApi.get<LiveChatsWire>('/agent/live-chats')
+      .then((r): LiveChatsWire | null => r, () => null)
+      .then((r) => {
+        if (d.chatKind === 'super') {
+          const row = r?.supers?.find((s) => s.conversationId === d.conversationId && s.live);
+          if (row) { openSuperOnPhone(row); return; }
+        }
+        const live = r?.chats.find((c) => c.conversationId === d.conversationId);
+        if (live) { adoptLiveChat(live); return; }
+        // A Super's conversation is never resumed as a tab (it would fork it).
+        if (d.chatKind === 'super') { draftInNewChat(d.text); void clearPending(d.pendingId); setDelivery(null); return; }
+        resumePastSession({ id: d.conversationId, title: '', preview: '', updatedAt: 0, startedAt: null, sizeBytes: 0, gitBranch: '' } as unknown as PastSession);
+      });
+  }, [openChatTab, scopedApi, openSuperOnPhone, adoptLiveChat, draftInNewChat, resumePastSession]);
+  useEffect(() => {
+    if (!delivery) return undefined;
+    const meta = sessionList.find((m) => m.claudeId === delivery.conversationId && !m.dormant);
+    const live = meta ? sessions.current.get(meta.id) : undefined;
+    const chat = live?.kind === 'chat' ? live as ChatSession : null;
+    const usable = !!chat && chat.status === 'open' && !chat.takenOver && !chat.handedOver;
+    const done = () => { void clearPending(delivery.pendingId); setDelivery(null); };
+    if (usable && !chat.busy && chat.send(delivery.text)) { done(); return undefined; }
+    if (Date.now() - delivery.since > DELIVER_WAIT_MS) {
+      // A turn still running: handed to it as a steer when it takes one; else into a composer.
+      if (usable && chat.busy && chat.steer(delivery.text)) { done(); return undefined; }
+      if (chat && chat.status !== 'closed') chat.sendText(delivery.text);
+      else draftInNewChat(delivery.text);
+      done();
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setDeliveryTick((n) => n + 1), DELIVER_POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [delivery, deliveryTick, sessionList, draftInNewChat]);
+
   // ── A member's stage (plan-r10 1): its Super, its one conversation, in this project ──────────
   // The owner verb `member` births the record on this open (or answers it as it stands), then the
   // chat is ensured with that id. A refusal (its approval card, off, gone) is said on the stage.
@@ -6418,6 +6474,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // The member's stage: its Super, its one conversation (never the AI Team page, never a peek).
       if (!target) { setExpanded(true); return; }
       void openMemberStage(intent.slug, intent.task);
+    } else if (intent.kind === 'deliver') {
+      // Once per pending text, whatever queued it twice.
+      if (deliveredRef.current.has(intent.pendingId)) { setExpanded(true); return; }
+      deliveredRef.current.add(intent.pendingId);
+      setSuperView('panes');
+      setDelivery({ ...intent, since: Date.now() });
+      openForDelivery(intent);
+      setExpanded(true);
     } else if (intent.kind === 'open-window') {
       if (intent.windowId) showWindow(intent.windowId);
       setSuperView('panes');

@@ -61,10 +61,15 @@ export function useMacStatus(): MacStatus | null {
 
 export type MacOutcome<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
 
-/** POST/DELETE a Mac route; the status is refreshed after every action. */
-export async function macAction<T>(method: 'post' | 'delete', path: string, body: Record<string, unknown> = {}): Promise<MacOutcome<T>> {
+/** POST/DELETE a Mac route; the status is refreshed after every action. `owner`: the call is
+ *  the owner's own tap (D16) and carries the key only the desktop shell holds, so what it mints
+ *  (a QR token, a passphrase, a `pairing` start, the address) counts as his. */
+export async function macAction<T>(method: 'post' | 'delete', path: string, body: Record<string, unknown> = {}, opts: { owner?: boolean } = {}): Promise<MacOutcome<T>> {
+  const url = `/handsfree/mac/${path}`;
   try {
-    const value = method === 'post' ? await api.post<T>(`/handsfree/mac/${path}`, body) : await api.del<T>(`/handsfree/mac/${path}`);
+    const value = method === 'post'
+      ? await (opts.owner ? api.ownerPost<T>(url, body) : api.post<T>(url, body))
+      : await (opts.owner ? api.ownerDel<T>(url) : api.del<T>(url));
     void refreshMacStatus();
     return { ok: true, value };
   } catch (err) {

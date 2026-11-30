@@ -387,20 +387,22 @@ Here the agent also knows it isn't in a terminal, so it can hand you the thing i
 
 > **In development** — built and under review, not in a release yet.
 
-Leave the laptop and keep working from your phone. The work never leaves the Mac: the desktop app opens a Cloudflare tunnel link to itself, the phone signs in with a one-tap QR or a 6-word passphrase and drives the same chats, and the Mac stays awake with the lid closed (Low Power Mode on) until **Return**.
+Leave the laptop and keep working from your phone. The work never leaves the Mac: the desktop app opens a tunnel to itself, the phone signs in with a one-tap QR or a 6-word passphrase and drives the same chats, and the Mac stays awake with the lid closed (Low Power Mode on) until **Return**.
 
 ```bash
 dreamcontext handsfree mac setup   # one admin prompt (the sleep permission), prints the phone passphrase once
-dreamcontext handsfree mac start   # opens the tunnel for this project (or --project a --project b); prints the phone link
-dreamcontext handsfree mac stop    # Return: phones signed out, tunnel closed, sleep restored
+dreamcontext handsfree mac start   # opens every project to the phone (or narrow: --project a --project b); prints the phone link
+dreamcontext handsfree mac stop    # Return: tunnel closed, sleep restored, session phones signed out
 ```
 
-- **The phone gets a link and a 6-word passphrase** (or the one-tap QR in the app). A device stays signed in for 30 days; `handsfree mac password` issues a new passphrase and `handsfree mac devices revoke-all` signs every phone out.
-- **You choose the projects.** Start lists your projects with the current one checked; the phone sees and reaches only the checked ones. To change them, Return and start again.
+- **Every Mac gets an address that never changes**, `https://<name>.dreamcontext.app`, with no account: the first "Telefonu bağla" in the app takes it for this Mac and shows the passphrase once. It survives Return, restarts and reboots; "Adresi bırak" under Gelişmiş gives it back. If that service cannot be reached, hands-free still opens on a quick address that changes each time, and the panel says why.
+- **Pair once, install it as an app.** Scan the QR: on Android or a computer the tab is paired at once and can be installed; on an iPhone, add it to the Home Screen from the QR page and the app pairs itself on first open (the passphrase works too). A phone paired from your own tap in the app stays paired across Returns for 30 days of use; a phone paired from a CLI link is signed out at Return. `handsfree mac devices revoke <id>` (or "Çıkar" in the panel) signs one phone out.
+- **The phone opens hands-free itself.** With the app running on the Mac and hands-free off, the installed phone app shows "Mac'in şu an kapalı" with a composer: write a message and the Mac opens hands-free and delivers it, once, into the chat you last used on the phone; or tap Uyandır. Writing on the Mac closes a run the phone opened.
+- **Every project is on the phone.** There is no list to pick; `--project` on the CLI narrows a start.
 - **The phone gets the whole dashboard**, not just the chat: tasks, knowledge, Lab, whiteboards, roadmap, automations and the rest. What stays on the Mac: Settings, the launcher, Mac mode itself, windows, the Assistant, installers, secrets and voice.
-- **Install it as an app, and it buzzes when Claude needs you.** On the fixed address, add the page to the Home Screen, sign in once inside the app and turn on notifications in the chat drawer. The phone is notified when Claude asks a question, needs a permission or finishes a turn; a tap opens that chat. A chat already open on the phone's screen does not buzz it.
-- **A fixed address keeps the phone app.** `handsfree mac tunnel fixed <hostname>` puts the link on your own Cloudflare domain, so it is the same every time; a quick address changes on every start, so an installed app and its notifications need the fixed one.
-- In the desktop app: a hands-free button in the window bar opens the Mac panel (setup, the projects to open, start, the QR, battery, signed-in phones, Return), and Settings → Hands-free sets the fixed address.
+- **It buzzes when Claude needs you.** Inside the installed app, turn on notifications in the chat drawer: the phone is notified when Claude asks a question, needs a permission or finishes a turn; a tap opens that chat. A chat already open on the phone's screen does not buzz it.
+- **Your own domain still works.** `handsfree mac tunnel fixed <hostname>` puts the link on a domain in your Cloudflare account instead; the phone cannot open hands-free by itself there.
+- In the desktop app: a hands-free button in the window bar opens the Mac panel ("Telefonu bağla", the address, the phones with "Çıkar", "Şimdi aç", Return, and Gelişmiş: Çanta modu, Yeni şifre, Kendi alan adın, Adresi bırak).
 
 ## Built for Teams
 

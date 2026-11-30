@@ -2270,6 +2270,18 @@
       "group": true
     },
     {
+      "path": "handsfree mac devices list",
+      "desc": "List the phones signed in to this Mac",
+      "args": []
+    },
+    {
+      "path": "handsfree mac devices revoke",
+      "desc": "Sign one phone out (the id from \"devices list\")",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "handsfree mac devices revoke-all",
       "desc": "Sign every phone out now (cuts a turn a phone is running)",
       "args": []
@@ -2299,7 +2311,7 @@
     },
     {
       "path": "handsfree mac stop",
-      "desc": "Return: close the tunnel, sign every phone out, allow sleep again",
+      "desc": "Return: close the tunnel, sign session phones out (kept ones stay paired), allow sleep again",
       "args": []
     },
     {
@@ -2322,7 +2334,7 @@
     },
     {
       "path": "handsfree mac uninstall",
-      "desc": "Remove the sleep permission (one admin prompt) and every Mac-mode file",
+      "desc": "Remove the sleep permission (one admin prompt) and the Mac-mode files; the permanent address stays (phones pair again)",
       "args": []
     },
     {

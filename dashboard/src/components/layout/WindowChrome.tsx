@@ -38,6 +38,7 @@ import { HandsfreeButton } from '../handsfree/HandsfreeButton';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { COARSE_POINTER_QUERY, readIsMobile, useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
 import { PhoneDrawerFoot } from '../handsfree/phone/PhoneDrawerFoot';
+import { PendingSend } from '../handsfree/phone/PendingSend';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { useKeyboardUp } from '../../hooks/useKeyboardUp';
 import { ChromeSlotsProvider, type ChromeSlots } from './chromeSlots';
@@ -2090,6 +2091,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             {...(deviceShell ? { device: { tunnel, remote } } : {})}
           />
           {newProjectOpen && <NewProjectFlow onClose={() => setNewProjectOpen(false)} onLand={landNewProject} />}
+          {/* The phone's pending send (C5): mounted outside the drawer, which unmounts while closed. */}
+          {tunnel && <PendingSend queue={trackedIntent} exposed={launcherStatus ? (launcherStatus.vaults ?? []).filter((v) => v.exists).map((v) => v.name) : null} onScreen={activeVault ?? null} />}
           {/* [rail][drawer (W2)][instances]: each instance starts right of the drawer, so the
               chat overlay bounded to it (D4) never covers the rail or the drawer. */}
           <div className="ns-body" data-drawer={drawerVisible ? 'open' : 'closed'}>

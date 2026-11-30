@@ -30,7 +30,7 @@ export function HandsfreeQr({ value, label }: { value: string; label: string }) 
   );
 }
 
-export function CopyButton({ text, testId }: { text: string; testId?: string }) {
+export function CopyButton({ text, testId, plain }: { text: string; testId?: string; plain?: boolean }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   return (
@@ -46,7 +46,7 @@ export function CopyButton({ text, testId }: { text: string; testId?: string }) 
         });
       }}
     >
-      {copied ? t('handsfree.copied') : t('handsfree.copy')}
+      {copied ? t('handsfree.copied') : t(plain ? 'handsfree.copyText' : 'handsfree.copy')}
     </button>
   );
 }

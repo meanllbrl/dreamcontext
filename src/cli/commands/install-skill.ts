@@ -34,7 +34,7 @@ import {
 } from '../../lib/manifest.js';
 import { readSetupConfig } from '../../lib/setup-config.js';
 import { migrateThenStampSetupVersion } from '../../lib/migrate-and-stamp.js';
-import { applyClaudeAutoMemory, holdsShareEdgeDeny, mergeShareEdgeDeny, mergeShareEdgeDenyFile, userClaudeSettingsPath } from '../../lib/claude-settings.js';
+import { applyClaudeAutoMemory, applyHandsfreeDenyRules, holdsShareEdgeDeny, mergeShareEdgeDeny, mergeShareEdgeDenyFile, userClaudeSettingsPath } from '../../lib/claude-settings.js';
 import { syncPeerAgents } from '../../lib/peer-agent-gen.js';
 import { syncPatternShims } from '../../lib/patterns.js';
 
@@ -897,6 +897,15 @@ export async function installCoreForPlatform(
     const userDeny = mergeShareEdgeDenyFile(userClaudeSettingsPath());
     if (userDeny === 'unparseable' || userDeny === 'unwritable') {
       notes.push(platformPrefixed(platform, `${chalk.yellow('!')} ${chalk.dim(`${userClaudeSettingsPath()} could not be ${userDeny === 'unparseable' ? 'read' : 'written'}: the share-copy deny rules are not in it`)}`));
+    }
+
+    // Hands-free (D12): no session in this project may Read or Edit the Mac store. Merged, never
+    // removing the user's own rules; an unparseable settings.json is left alone and said so.
+    const deny = applyHandsfreeDenyRules(projectRoot);
+    if (deny === 'added') {
+      notes.push(platformPrefixed(platform, chalk.dim('Kept agents out of the hands-free store (permissions.deny)')));
+    } else if (deny === 'unparseable') {
+      notes.push(platformPrefixed(platform, `${chalk.yellow('!')} ${chalk.dim('.claude/settings.json does not parse: hands-free deny rules not added')}`));
     }
 
     // dreamcontext owns project memory: disable Claude's native auto-memory unless

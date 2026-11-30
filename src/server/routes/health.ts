@@ -7,6 +7,7 @@ import { getUpgradeRun } from '../upgrade-job.js';
 import { selfUpdateInFlight } from '../../lib/self-update.js';
 import { isPhoneSocket } from '../phone-origin.js';
 import { countWorkingAgents } from '../chat-park.js';
+import { hasValidDeviceSession } from '../handsfree-auth.js';
 
 /**
  * LEGACY capability list, kept only so OLDER dashboard bundles (which compare
@@ -38,9 +39,11 @@ export async function handleHealthGet(
   contextRoot: string,
 ): Promise<void> {
   if (isPhoneSocket(req)) {
-    // Mac mode's phone listener: public through the tunnel, so the build version only — no
-    // context root, no capabilities, no nonce (the gate stamps the reachability probe value).
-    sendJson(res, 200, { version: dreamcontextVersion() });
+    // Mac mode's phone listener: public through the tunnel. A paired phone gets the build
+    // version only (its stale-server check); anyone else gets `{ok:true}` and nothing that tells
+    // a scanner of a permanent address which build runs there (D10). No context root, no
+    // capabilities; the gate stamps the reachability probe's value as a header either way.
+    sendJson(res, 200, hasValidDeviceSession(req) ? { version: dreamcontextVersion() } : { ok: true });
     return;
   }
   sendJson(res, 200, {

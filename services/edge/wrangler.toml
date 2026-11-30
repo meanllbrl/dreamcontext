@@ -1,0 +1,45 @@
+# dc-edge: deployed by the owner from his Mac (`wrangler deploy`, a run card at go-live).
+# No secret lives here: CF_API_TOKEN, ADMIN_KEY and STATS_KEY are `wrangler secret put` only.
+name = "dc-edge"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+# G8: no Workers Logs, no Logpush, no tail consumers. The Worker logs nothing itself either.
+logpush = false
+tail_consumers = []
+
+routes = [
+  { pattern = "edge.dreamcontext.app", custom_domain = true },
+  { pattern = "dreamcontext.app", custom_domain = true },
+]
+
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+
+[vars]
+ZONE_NAME = "dreamcontext.app"
+# Filled in at go-live (step 1-2 of the runbook); ids, not secrets.
+ZONE_ID = "set-at-go-live"
+ACCOUNT_ID = "set-at-go-live"
+MIN_CLIENT_VERSION = "0.41.0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dc_edge"
+database_id = "set-at-go-live"
+migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "MAC_BOX"
+class_name = "MacBox"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MacBox"]
+
+[triggers]
+crons = ["*/15 * * * *"]

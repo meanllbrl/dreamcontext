@@ -27,7 +27,7 @@ import { phoneMediaRoots, phoneMediaVerdict } from '../../lib/handsfree/mac/phon
 import { addPhoneFileGrant, hasPhoneFileGrant } from '../phone-file-grants.js';
 import { sniffImageType } from '../../lib/image-sniff.js';
 import { listVaults } from '../../lib/vaults.js';
-import { HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
+import { HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
 import { cutProcessGroups } from '../../lib/automations/runner.js';
 import { awaitTwinsGone } from '../orphan-chats.js';
 
@@ -162,7 +162,7 @@ import { remoteViewOf } from './super-remote.js';
 import { ownerLanguageBlock, withOwnerLanguage } from '../../lib/super/owner-language.js';
 import { OWNER_VOICE_TEXT, SUPER_BRIEF_REV, SUPER_FRAME_EVENT, SUPER_NOTE_TEXT, aboutHeads, msgRef, ownerMsgBlock, partRefs } from '../../lib/super/types.js';
 import { noteOwnerWords, waitingCards } from '../../lib/super/owner-consent.js';
-import { childDigestName, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
+import { childDigestName, MIRROR_CLOSE_ENDED, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
 import {
   attachSuperInbox, isOwnerProse, markSuperEventTurn, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
   childHasOpenCard, deliverHeldOwnerReceipts, lookupOwnerCard, noteChildEnding, noteChildParking, ownerCardLiveEdge, ownerItemRecord, retryHeldOwnerCards,
@@ -1487,14 +1487,15 @@ export function revokeStaleDeviceSessions(): number {
 
 /**
  * Mac mode's RETURN (planned, never an incident): every session a phone holds lets go of it —
- * its socket is closed 4401 and the child DETACHES (keeps running, adoptable by the desktop);
+ * its socket (and every Super mirror) is closed 4411 = mode ended, never 4401 = signed out, so a
+ * kept phone reloads into its off page; the child DETACHES (keeps running, adoptable by the desktop);
  * nothing is cut. Run BEFORE the Mac devices are revoked, so the revocation finds no phone-owned
  * session left to cut. Returns how many sessions a phone held.
  */
 export function releasePhoneSessions(): number {
   let n = 0;
   for (const s of [...deviceSessions]) if (s.releasePhone()) n++;
-  for (const m of superMirrorSets) n += m.closeAll(MIRROR_CLOSE_REVOKED, 'mac mode ended');
+  for (const m of superMirrorSets) n += m.closeAll(MAC_CLOSE_MODE_ENDED, 'mac mode ended');
   return n;
 }
 
@@ -3690,11 +3691,11 @@ export function startChatSession(
     try { ws.close(DEVICE_REVOKED_CLOSE, 'device signed out'); } catch { /* gone */ }
     void cutChild().catch(() => { /* already gone */ });
   };
-  /** Return (planned): a phone-held session lets go — 4401, detach, nothing cut. */
+  /** Return (planned): a phone-held session lets go — 4411 (the phone reloads into its off page), detach, nothing cut. */
   const releasePhone = (): boolean => {
     if (ownerDevice?.store !== 'mac') return false;
     ownerDevice = null;
-    dropPhoneSocket('mac mode ended');
+    dropPhoneSocket('mac mode ended', MAC_CLOSE_MODE_ENDED);
     return true;
   };
   /** The phone let go of this chat: a card result held because it had the job open can wake it
@@ -3710,11 +3711,11 @@ export function startChatSession(
    * chat through the closing handshake (`ws` delivers frames until its 30 s close timeout).
    * The child detaches as on any dropped socket; the socket is terminated after 1 s.
    */
-  function dropPhoneSocket(reason: string): void {
+  function dropPhoneSocket(reason: string, code: number = DEVICE_REVOKED_CLOSE): void {
     const sock = ws;
     if (socketDevice.get(sock)?.store !== 'mac') return;
     sock.off('message', onSocketFrame);
-    try { sock.close(DEVICE_REVOKED_CLOSE, reason); } catch { /* gone */ }
+    try { sock.close(code, reason); } catch { /* gone */ }
     onSocketGone();
     phoneLetGo();
     const t = setTimeout(() => { try { if (typeof sock.terminate === 'function') sock.terminate(); } catch { /* gone */ } }, 1000);

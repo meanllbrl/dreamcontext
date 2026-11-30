@@ -86,6 +86,7 @@ const { _resetChatRegistry } = await import('../../src/lib/assistant/chat-regist
 type PhoneSuperRecord = import('../../src/lib/super/phone-mirror.js').PhoneSuperRecord;
 const { SUPER_STATE_REL, readSuperState, resetSuperIndex } = await import('../../src/lib/super/store.js');
 const { emptySuperState } = await import('../../src/lib/super/types.js');
+const { MAC_CLOSE_MODE_ENDED } = await import('../../src/lib/handsfree/mac/contract.js');
 const { _resetSuperInbox, _superInboxFor, isSuperEventTurn, markSuperEventTurn, pushSuperState } = await import('../../src/lib/super/inbox.js');
 const {
   MAX_MIRRORS, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REPLACED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorCarriesLine, mirrorOwnerText, PHONE_JOB_DONE_MS, PHONE_JOBS_MAX, phoneLiveChats, phoneSuperOpen,
@@ -408,7 +409,7 @@ describe('a phone mirror on the live super chat (AC2-AC5)', () => {
     signedIn.add('device-b');
     const b = mirror({ store: 'mac', idHash: 'device-b' });
     releasePhoneSessions();
-    expect(b.close).toHaveBeenCalledWith(MIRROR_CLOSE_REVOKED, expect.any(String));
+    expect(b.close).toHaveBeenCalledWith(MAC_CLOSE_MODE_ENDED, expect.any(String)); // Return: mode ended, never "signed out"
 
     const c = mirror({ store: 'mac', idHash: 'device-b' });
     // A frame from a device signed out meanwhile closes it too, and acts on nothing.

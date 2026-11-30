@@ -643,10 +643,12 @@ describe('phone listener: sockets, sign-in and pages', () => {
     }
   });
 
-  it('/api/health on a phone socket returns only {version} (plus the probe value); the main listener keeps its full body', async () => {
+  it('/api/health on a phone socket: {ok} without a session, {version} to a paired phone (D10), the probe value either way; the main listener keeps its full body', async () => {
     const phone = await request(phonePort, 'GET', '/api/health');
-    expect(Object.keys(JSON.parse(phone.body))).toEqual(['version']);
+    expect(JSON.parse(phone.body)).toEqual({ ok: true });
     expect(phone.headers[MAC_PROBE_HEADER.toLowerCase()]).toBe('probe-nonce-1');
+    const paired = await request(phonePort, 'GET', '/api/health', { cookie });
+    expect(Object.keys(JSON.parse(paired.body))).toEqual(['version']);
     const desk = JSON.parse((await request(mainPort, 'GET', '/api/health')).body);
     expect(desk).toHaveProperty('contextRoot');
     expect(desk).toHaveProperty('capabilities');

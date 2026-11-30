@@ -54,8 +54,8 @@ describe('swIntercepts', () => {
     expect(swIntercepts('no-cors', `${o}/assets/index.js`, o)).toBe(false);
     expect(swIntercepts('navigate', 'https://elsewhere.example/', o)).toBe(false);
   });
-  it('never /api, /login, the WS or its own files', () => {
-    for (const p of ['/api', '/api/health', '/api/agent/chat', '/login', '/login/x', '/handsfree-sw.js', '/handsfree-offline.html', '/manifest.webmanifest']) {
+  it('never /api, the WS or its own files', () => {
+    for (const p of ['/api', '/api/health', '/api/agent/chat', '/handsfree-sw.js', '/handsfree-offline.html', '/manifest.webmanifest']) {
       expect(swIntercepts('navigate', `${o}${p}`, o), p).toBe(false);
     }
   });
@@ -179,10 +179,19 @@ describe('the generated service worker', () => {
     expect(w.calls.length - before).toBe(3);
   });
 
-  it('never touches /api, /login or a non-navigation', async () => {
+  it('the installed app\'s launch URL /login?t= ends on the off page while the Mac is off, and on the Mac\'s own page when it answers', async () => {
+    expect(swIntercepts('navigate', 'https://phone.example.com/login?t=abc', 'https://phone.example.com')).toBe(true);
+    const off = loadWorker([res(530, false), res(530, false), res(530, false)]);
+    await install(off);
+    expect((await navigate(off, '/login?t=abcdefghijklmnop'))?.tag).toBe('offline-page');
+    const on = loadWorker([res(200, true, 'login-page')]);
+    await install(on);
+    expect((await navigate(on, '/login?t=abcdefghijklmnop'))?.tag).toBe('login-page');
+  });
+
+  it('never touches /api or a non-navigation', async () => {
     const w = loadWorker([res(404, false)]);
     expect(await navigate(w, '/api/health')).toBeNull();
-    expect(await navigate(w, '/login')).toBeNull();
     expect(await navigate(w, '/assets/x.js', 'no-cors')).toBeNull();
     expect(w.calls.length).toBe(0);
   });
