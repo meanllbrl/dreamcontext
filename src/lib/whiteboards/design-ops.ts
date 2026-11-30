@@ -166,35 +166,35 @@ export function ensureSection(board: Whiteboard, tag: string, title: string): bo
 }
 
 /**
- * A free top-left for a `w`×`h` block inside section `tag`: the first slot, row by row, beside or
- * under what the section holds, at most {@link ROW_MAX} wide, overlapping nothing on the board and
- * no other section's box (so sections stay apart). A full section grows to the right of its rows;
- * only when that is blocked too does the block go under the whole board's content.
+ * A top-left for a `w`×`h` block inside section `tag`: the first free slot, row by row, beside or
+ * under what the section holds, at most {@link ROW_MAX} wide, overlapping nothing and keeping the
+ * section's box clear of every other section. With no such slot the block goes under the section
+ * and everything below the section moves down to make room: sections are bands that never
+ * interleave. A section that does not exist yet opens under all content.
  */
-export function placeInSection(elements: readonly WhiteboardElement[], tag: string, size: { w: number; h: number }): { x: number; y: number } {
-  const live = liveElements(elements);
+export function placeInSection(board: Whiteboard, tag: string, size: { w: number; h: number }): { x: number; y: number } {
+  const live = liveElements(board.elements);
   const all = live.map(elementBBox);
-  const own = taggedLive(elements, tag).map(elementBBox);
+  const own = taggedLive(board.elements, tag).map(elementBBox);
   const sec = unionBBox(own);
-  const others: BBox[] = [];
+  if (!sec) {
+    const content = unionBBox(all);
+    return content ? { x: Math.round(content.x), y: Math.round(content.y + content.h + SECTION_GAP) } : { x: 0, y: 0 };
+  }
   const byTag = new Map<string, BBox[]>();
   for (const e of live) {
     const t = elementTag(e);
     if (t && t !== tag) byTag.set(t, [...(byTag.get(t) ?? []), elementBBox(e)]);
   }
-  for (const boxes of byTag.values()) { const u = unionBBox(boxes); if (u) others.push(u); }
+  const others = [...byTag.values()].map((boxes) => unionBBox(boxes)!).filter(Boolean);
   const clear = (x: number, y: number) => {
     const padded = { x: x - GAP / 2, y: y - GAP / 2, w: size.w + GAP, h: size.h + GAP };
     if (all.some((b) => boxesOverlap(padded, b))) return false;
-    // The section's box once this block is in it must stay clear of every other section's box.
-    const grown = sec ? unionBBox([sec, { x, y, w: size.w, h: size.h }])! : padded;
+    // The section's box once this block is in it stays clear of every other section's box.
+    const grown = unionBBox([sec, { x, y, w: size.w, h: size.h }])!;
     const pad = { x: grown.x - GAP / 2, y: grown.y - GAP / 2, w: grown.w + GAP, h: grown.h + GAP };
     return !others.some((b) => boxesOverlap(pad, b));
   };
-  if (!sec) {
-    const content = unionBBox(all);
-    return content ? { x: Math.round(content.x), y: Math.round(content.y + content.h + SECTION_GAP) } : { x: 0, y: 0 };
-  }
   const left = sec.x;
   const xs = [left, ...own.map((b) => b.x + b.w + GAP)].filter((x) => x + size.w <= left + Math.max(ROW_MAX, size.w));
   const ys = [...new Set([sec.y + TITLE_SIZE * 1.2 + GAP, ...own.map((b) => b.y), ...own.map((b) => b.y + b.h + GAP)])].sort((a, b) => a - b);
@@ -202,17 +202,20 @@ export function placeInSection(elements: readonly WhiteboardElement[], tag: stri
     if (y < sec.y + TITLE_SIZE) continue;
     for (const x of [...new Set(xs)].sort((a, b) => a - b)) if (clear(x, y)) return { x: Math.round(x), y: Math.round(y) };
   }
-  // Under the section, when the next section leaves room.
-  const under = { x: Math.round(left), y: Math.round(sec.y + sec.h + GAP) };
-  if (clear(under.x, under.y)) return under;
-  // Boxed in: grow the section to the right of its rows.
-  const right = Math.round(sec.x + sec.w + GAP);
-  for (const y of ys) {
-    if (y < sec.y + TITLE_SIZE) continue;
-    if (clear(right, y)) return { x: right, y: Math.round(y) };
+  // Under the section; whatever starts below the section's bottom moves down to make room.
+  const at = { x: Math.round(left), y: Math.round(sec.y + sec.h + GAP) };
+  const bottom = sec.y + sec.h;
+  const ownIds = new Set(taggedLive(board.elements, tag).map((e) => e.id));
+  const below = board.elements.filter((e) => e.isDeleted !== true && !ownIds.has(e.id) && elementBBox(e).y >= bottom);
+  if (below.length) {
+    const top = Math.min(...below.map((e) => elementBBox(e).y));
+    const delta = Math.ceil(at.y + size.h + SECTION_GAP - top);
+    if (delta > 0) {
+      const move = new Set(below.map((e) => e.id));
+      board.elements = board.elements.map((e) => (move.has(e.id) ? bumpVersion({ ...e, y: (typeof e.y === 'number' ? e.y : 0) + delta }) : e));
+    }
   }
-  const content = unionBBox(all)!;
-  return { x: Math.round(left), y: Math.round(content.y + content.h + GAP) };
+  return at;
 }
 
 function pushCard(board: Whiteboard, payload: Omit<WidgetPayload, 'v' | 'kind'>, box: { x: number; y: number; w: number; h: number }): WhiteboardElement {
@@ -300,7 +303,7 @@ export function upsertTheme(board: Whiteboard, theme: DesignTheme, css: string |
     return { id: existing.id, created: false };
   }
   ensureSection(board, 'theme', sectionTitle(board.elements, 'theme', lang));
-  const pos = placeInSection(board.elements, 'theme', THEME_BOX);
+  const pos = placeInSection(board, 'theme', THEME_BOX);
   const el = pushCard(board, { html: '', theme, ...(css !== undefined ? { css } : {}), tag: 'theme', title: theme.name }, { ...pos, ...THEME_BOX });
   return { id: el.id, created: true };
 }
@@ -369,7 +372,7 @@ export function upsertMaster(
   const tag = opts.tag ?? sectionForLevel(clean.level);
   ensureSection(board, tag, sectionTitle(board.elements, tag, opts.lang));
   const size = instanceBox(clean);
-  const pos = placeInSection(board.elements, tag, size);
+  const pos = placeInSection(board, tag, size);
   const el = pushCard(board, { html, master: clean, tag, title: opts.title ?? master.name }, { ...pos, ...size });
   return { id: el.id, created: true, oldBox: null, box: elementBBox(el) };
 }
@@ -435,7 +438,7 @@ export function placeUses(board: Whiteboard, req: UseRequest): { ids: string[]; 
   const block = { w: cols * box.w + (cols - 1) * GAP, h: rows * box.h + (rows - 1) * GAP };
   const tag = req.tag ?? sectionForLevel(entry.master.level);
   ensureSection(board, tag, sectionTitle(board.elements, tag, req.lang));
-  const origin = req.at ?? placeInSection(board.elements, tag, block);
+  const origin = req.at ?? placeInSection(board, tag, block);
   const ids: string[] = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
@@ -508,7 +511,7 @@ export function initDesign(board: Whiteboard, opts: InitOptions): InitResult {
   });
   if (!hasNote) {
     const size = { w: 560, h: 300 };
-    const pos = placeInSection(board.elements, 'theme', size);
+    const pos = placeInSection(board, 'theme', size);
     const [index] = nextIndices(board.elements, 1);
     const el = makeWidgetElement('note', { title: note.title, markdown: note.markdown, tag: 'theme' }, { ...pos, ...size }, index);
     board.elements.push(el);
