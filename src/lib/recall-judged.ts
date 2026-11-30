@@ -136,7 +136,19 @@ export function isRecallNoise(doc: CorpusDoc): boolean {
   const p = doc.relPath.replace(/\\/g, '/');
   return p === 'state/.sleep.json' || p === 'core/CHANGELOG.json' || doc.type === 'changelog'
     || p.startsWith('state/.session-digests/') || doc.slug.startsWith('digest#')
-    || p.startsWith('automations/output/') || doc.slug.startsWith('run#');
+    || p.startsWith('automations/output/') || doc.slug.startsWith('run#')
+    || isKnowledgeArchive(p);
+}
+
+/**
+ * A file under `knowledge/archive/`: a verbatim copy kept from before a split (a pattern's old full
+ * text, whose live rules now arrive through the patterns block) or a moved-out changelog. Its size
+ * and vocabulary let it match almost any turn of its topic, so it took a slot the live file needed:
+ * on 7 days of real turns 81 archive files were delivered and agents opened 2 (live files: 11%).
+ * `memory recall` and `memory search` still find it; only a turn's candidate list leaves it out.
+ */
+export function isKnowledgeArchive(relPath: string): boolean {
+  return /^knowledge\/archive\//.test(relPath.replace(/\\/g, '/'));
 }
 
 /**

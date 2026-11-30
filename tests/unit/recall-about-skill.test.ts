@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bm25Search, buildCorpus, buildFields, loadSkillDocs, namedProjectSkills, SKILL_NAME_MIN_SCORE, type CorpusDoc, type CorpusType } from '../../src/lib/recall.js';
-import { isRecallNoise, judgeShortlist } from '../../src/lib/recall-judged.js';
+import { isKnowledgeArchive, isRecallNoise, judgeShortlist } from '../../src/lib/recall-judged.js';
 import { loadSkillDocsCached } from '../../src/lib/recall-corpus-cache.js';
 import { ABOUT_BLOCK_LEAD, pickPrompt, type JudgeCall, type runJudge } from '../../src/lib/recall-judge.js';
 import { judgedRecall } from '../../src/lib/recall-judged.js';
@@ -357,6 +357,26 @@ describe('(d) bookkeeping files are never recall candidates', () => {
     expect(sl.keys.length).toBe(2);
     expect(sl.keys.some((k) => k.includes('valentine-bundle'))).toBe(true);
     expect(sl.keys.some((k) => /CHANGELOG|sleep|digest|output/.test(k))).toBe(false);
+  });
+
+  it('a knowledge archive copy leaves the shortlist; the live file and an archived task stay', async () => {
+    const text = 'valentine bundle ribbon colour swap pink velvet';
+    const corpus = [
+      doc('knowledge/valentine-bundle.md', 'knowledge', 'valentine-bundle', text),
+      doc('knowledge/archive/valentine-bundle-2026-01-pre-split.md', 'knowledge', 'valentine-bundle-2026-01-pre-split', `${text} ${text}`),
+      doc('knowledge/archive/features/gift-wrap-2026-01.md', 'knowledge', 'gift-wrap-2026-01', text),
+      doc('state/archive/valentine-launch.md', 'task', 'valentine-launch', text),
+    ];
+    expect(isKnowledgeArchive('knowledge/archive/x.md')).toBe(true);
+    expect(isKnowledgeArchive('knowledge\\archive\\x.md')).toBe(true);
+    expect(isKnowledgeArchive('knowledge/archived-notes.md')).toBe(false);
+    expect(isKnowledgeArchive('state/archive/x.md')).toBe(false);
+    expect(isRecallNoise(corpus[1])).toBe(true);
+    expect(isRecallNoise(corpus[2])).toBe(true);
+    expect(isRecallNoise(corpus[3])).toBe(false);
+    const sl = await judgeShortlist('valentine bundle ribbon colour swap', null, corpus, join(dir, 'ctx'), { home: join(dir, 'home') });
+    expect(sl.keys.some((k) => k.endsWith('/valentine-bundle'))).toBe(true);
+    expect(sl.keys.some((k) => /pre-split|gift-wrap/.test(k))).toBe(false);
   });
 });
 
