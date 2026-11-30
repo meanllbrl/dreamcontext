@@ -208,3 +208,25 @@ export async function turnEndedInTranscript(path: string | null): Promise<number
   }
   return null;
 }
+
+/**
+ * `super read` of a child whose transcript is not a Claude file (a Gemini or Codex child, plan
+ * gemini-esitlik D15): the neutral reader's JSONL (core/history.ts `readSession`, which checks the
+ * id, the path and the project before it reads, and redacts), rendered the way a Claude tail is.
+ * `reply`: the newest main-thread assistant reply, whole; else the dialogue lines of the end.
+ */
+export function renderNeutralRead(jsonl: string, o: { reply: boolean }): { text: string; reply: boolean; stoppedBy?: 'banner' } {
+  if (o.reply) {
+    const lines = jsonl.split('\n');
+    let stopped = false;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!;
+      if (!line.trim()) continue;
+      const r = replyBlocks(line);
+      if (!r) continue;
+      if (r.banner) { stopped = true; continue; }
+      if (r.text) return { text: r.text, reply: true, ...(stopped ? { stoppedBy: 'banner' as const } : {}) };
+    }
+  }
+  return { text: renderTail({ text: jsonl, truncated: false }), reply: false };
+}

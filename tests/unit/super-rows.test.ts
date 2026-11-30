@@ -189,7 +189,7 @@ describe('rows, not turns (AC1)', { timeout: 30_000 }, () => {
 });
 
 describe('only decisions reach the super (AC2)', { timeout: 30_000 }, () => {
-  it('an error turn is stuck/error; an owner Stop and a limit switch are done', async () => {
+  it('an error turn is stuck/error; an owner Stop is done; a limit switch keeps working (its job goes on on the next account)', async () => {
     const { hs } = await boot(['err', 'stop', 'lim']);
     hs[0].observe({ type: 'result', is_error: true });
     hs[1].interrupted();
@@ -201,10 +201,12 @@ describe('only decisions reach the super (AC2)', { timeout: 30_000 }, () => {
     const s = await readSuperState(root);
     expect(s.children.err).toMatchObject({ row: 'stuck', stuckReason: 'error' });
     expect(s.children.stop.row).toBe('done');
-    expect(s.children.lim.row).toBe('done');
+    // Plan gemini-esitlik criterion 7: a limit is never `done` (lastTurnOutcome 'limit').
+    expect(s.children.lim.row).toBe('working');
     expect(await items('stuck')).toHaveLength(1);
     expect((await items('stuck'))[0].sessionId).toBe('err');
-    expect(await items('done')).toHaveLength(2);
+    expect(await items('done')).toHaveLength(1);
+    expect((await items('done'))[0].sessionId).toBe('stop');
   });
 
   it('a stale child is stuck once per episode, the sweep stays armed while it is the only row, and it is working again when it moves', async () => {

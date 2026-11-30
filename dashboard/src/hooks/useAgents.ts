@@ -73,8 +73,8 @@ export interface AgentSummary {
   roleLine: string;
   model: string | null;
   effort: AgentEffort | null;
-  /** The tool it runs on, and the Codex account it is pinned to. */
-  tool?: 'claude' | 'codex' | 'antigravity';
+  /** The tool it runs on (its wire id, `/api/agent-runtime/tools`), and the account it is pinned to. */
+  tool?: string;
   account?: string | null;
   /** Its home board, or null: where its work shows and its card lives. */
   whiteboard: string | null;
@@ -167,8 +167,8 @@ export interface AgentIdentityDraft {
   slug?: string;
   model?: string | null;
   effort?: AgentEffort | null;
-  /** A changed tool waits for the owner's approval. */
-  tool?: 'claude' | 'codex' | 'antigravity';
+  /** A changed tool (its wire id) waits for the owner's approval. */
+  tool?: string;
   account?: string | null;
   whiteboard?: string | null;
   /** Limit it to its home board (`scope: board`). Meaningless without a board. */

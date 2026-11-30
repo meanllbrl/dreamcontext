@@ -234,7 +234,7 @@ interface AutomationSummary {
    *  the form flashes a default effort the owner never chose. */
   effort: AutomationManifest['effort'];
   /** Which tool it runs on, and the Codex account it is pinned to (null = chosen per run). */
-  tool: 'claude' | 'codex' | 'antigravity';
+  tool: string;
   account: string | null;
   timeoutMinutes: number;
   catchupHours: number;

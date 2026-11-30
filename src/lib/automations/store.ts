@@ -1,5 +1,6 @@
 import { isCodexAccountId } from '../t3-bridge/accounts.js';
 import { isInstanceAccountId } from '../instance-accounts.js';
+import { getAdapter } from '../agent-runtime/index.js';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { withFileLockSync } from '../file-lock.js';
@@ -210,16 +211,23 @@ export function strOrNull(v: unknown): string | null {
  *  direction is "omit `--effort` and let `claude` pick its own default",
  *  never "guess a level"; strict rejection of a bad value lives only in
  *  `validateAutomationForWrite`, the write-time path. */
-/** `tool` / `account` from a file: anything but a real Codex or Antigravity choice reads as Claude. */
+/**
+ * `tool` / `account` from a file (plan gemini-esitlik D2, criterion 3): any registered tool other
+ * than Claude's own launch site, by its id or a stored id, kept in its STORED form (the adapter's
+ * first stored id, else its id: Gemini stays `antigravity`, so its approval hash is unchanged).
+ * Anything else, Claude included, reads as Claude (no field).
+ */
 export function toolFieldsOf(data: Record<string, unknown>): { tool?: RunTool; account?: string } {
-  if (data.tool !== 'codex' && data.tool !== 'antigravity') return {};
-  const account = typeof data.account === 'string' && runAccountIdOk(data.tool, data.account) ? data.account : '';
-  return { tool: data.tool, ...(account ? { account } : {}) };
+  const adapter = typeof data.tool === 'string' && data.tool ? getAdapter(data.tool) : null;
+  if (!adapter || adapter.surfaceArgv) return {};
+  const tool: RunTool = adapter.storedIds[0] ?? adapter.id;
+  const account = typeof data.account === 'string' && runAccountIdOk(tool, data.account) ? data.account : '';
+  return { tool, ...(account ? { account } : {}) };
 }
 
 /** An account id `tool` could hold (its first account is never pinned by id). */
 export function runAccountIdOk(tool: RunTool, id: string): boolean {
-  return tool === 'codex' ? isCodexAccountId(id) : isInstanceAccountId(id);
+  return getAdapter(tool)?.id === getAdapter('codex')?.id ? isCodexAccountId(id) : isInstanceAccountId(id);
 }
 
 export function parseEffort(v: unknown): EffortLevel | null {

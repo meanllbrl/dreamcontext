@@ -27,6 +27,9 @@ import { TASK_DOER_ALLOWED } from '../../src/lib/agents/permission.js';
 import { BUILDER_ALLOWED_TOOLS } from '../../src/lib/builder-spawn.js';
 import { CLAUDE_LAUNCH_SITES, launchSiteKey } from '../../src/lib/claude-launch-sites.js';
 import { READ_DC, READ_PROGRAMS } from '../../src/lib/t3-bridge/headless-envelope.js';
+// Loading the chat server registers its argv builders (agent-chat.ts `registerChatArgv`), which the
+// chat rows (C7 11-19) derive through.
+import '../../src/server/routes/agent-chat.js';
 
 const P = '/work/fictional-project';
 const BASE: Pick<SurfaceSpec, 'cwd' | 'projectRoot'> = { cwd: P, projectRoot: P };
@@ -123,6 +126,52 @@ const ROWS: Row[] = [
   },
 ];
 
+const CHAT = 'src/server/routes/agent-chat.ts#startChatSession';
+const APP_DIR = '/work/fictional-app';
+/** Row 12's shape: Auto in a chat the owner sits in. */
+const CHAT_AUTO = (surface: string, o: Partial<SurfacePolicy> = {}): SurfacePolicy =>
+  pol({ surface, run: 'interactive', write: { scope: 'roots', allow: [] }, shell: { base: 'reads', allow: [] }, unlisted: 'ask', ...o });
+/** Row 13's shape: Bypass in a chat the owner sits in. */
+const CHAT_BYPASS = (surface: string, run: SurfacePolicy['run'] = 'interactive'): SurfacePolicy =>
+  pol({ surface, run, write: { scope: 'any', allow: [] }, shell: { base: 'all', allow: [] }, network: true, mcp: true, unlisted: 'allow' });
+const BOARD_CARD = (surface: string): SurfacePolicy => ({ ...ROWS.find((r) => r.n === '10')!.expected, surface, run: 'interactive', unlisted: 'ask' });
+
+/** C7 rows 11-19: `chatChildArgs(chatPermissionParts(spec))`, the builders `startChatSession` itself uses. */
+const CHAT_ROWS: Row[] = [
+  {
+    n: '11', key: CHAT,
+    spec: { ...BASE, surface: 'card-chat', extra: { board: 'home', self: 'desk', outputSelf: OUT, scratch: SCRATCH, home: HOME } },
+    expected: BOARD_CARD('card-chat'),
+  },
+  {
+    n: '11 board agent, conversation form', key: CHAT,
+    spec: { ...BASE, surface: 'board-agent', boardForm: 'conversation', extra: { board: 'home', self: 'desk', outputSelf: OUT, scratch: SCRATCH, home: HOME } },
+    expected: BOARD_CARD('board-agent'),
+  },
+  { n: '12', key: CHAT, spec: { ...BASE, surface: 'chat', mode: 'auto' }, expected: CHAT_AUTO('chat') },
+  { n: '12 app roots', key: CHAT, spec: { ...BASE, surface: 'chat', mode: 'auto', addDirs: [APP_DIR] }, expected: CHAT_AUTO('chat', { extraRoots: [APP_DIR] }) },
+  { n: '12 pane default', key: CHAT, spec: { ...BASE, surface: 'chat', paneBypass: false }, expected: CHAT_AUTO('chat') },
+  { n: '13', key: CHAT, spec: { ...BASE, surface: 'chat', mode: 'bypassPermissions', paneBypass: true }, expected: CHAT_BYPASS('chat') },
+  { n: '14 Balanced', key: CHAT, spec: { ...BASE, surface: 'chat', level: 'balanced' }, expected: CHAT_AUTO('chat') },
+  // S4 levels: a member at Balanced opens at Auto, never at the pane's Bypass.
+  { n: '14 Balanced in a Bypass pane', key: CHAT, spec: { ...BASE, surface: 'chat', level: 'balanced', paneBypass: true }, expected: CHAT_AUTO('chat') },
+  { n: '14 Free', key: CHAT, spec: { ...BASE, surface: 'chat', level: 'free' }, expected: CHAT_BYPASS('chat') },
+  // S4 levels: a card capped at Ask never runs at Auto.
+  { n: '15', key: CHAT, spec: { ...BASE, surface: 'chat', mode: 'default', cardLevel: 'default' }, expected: pol({ surface: 'chat', run: 'interactive', read: 'cwd', unlisted: 'ask' }) },
+  { n: '15 app roots', key: CHAT, spec: { ...BASE, surface: 'chat', mode: 'default', addDirs: [APP_DIR] }, expected: pol({ surface: 'chat', run: 'interactive', read: 'cwd', extraRoots: [APP_DIR], unlisted: 'ask' }) },
+  {
+    n: '17', key: CHAT, spec: { ...BASE, surface: 'super', isSuper: true, mode: 'auto' },
+    expected: CHAT_AUTO('super', { shell: { base: 'reads', allow: ['dreamcontext super'] } }),
+  },
+  // Build notes: a member's Super in a Bypass pane, the member at Balanced: `auto` from its level, no super prefix.
+  { n: "17 member's Super, Bypass pane, Balanced", key: CHAT, spec: { ...BASE, surface: 'super', isSuper: true, paneBypass: true, level: 'balanced' }, expected: CHAT_AUTO('super') },
+  { n: '18', key: CHAT, spec: { ...BASE, surface: 'super', isSuper: true, mode: 'bypassPermissions', paneBypass: true }, expected: CHAT_BYPASS('super') },
+  { n: '19 Auto', key: CHAT, spec: { ...BASE, surface: 'super-child', superChild: true, mode: 'auto' }, expected: CHAT_AUTO('super-child', { run: 'supervised' }) },
+  { n: '19 Bypass', key: CHAT, spec: { ...BASE, surface: 'super-child', superChild: true, mode: 'bypassPermissions', paneBypass: true }, expected: CHAT_BYPASS('super-child', 'supervised') },
+  { n: "19 a member's child at Balanced", key: CHAT, spec: { ...BASE, surface: 'super-child', superChild: true, mode: 'auto', paneBypass: true }, expected: CHAT_AUTO('super-child', { run: 'supervised' }) },
+];
+ROWS.push(...CHAT_ROWS);
+
 /** The short rows: never derived, `SHORT_READ_POLICY`. */
 const SHORT_ROWS: { key: string; surface: string }[] = [
   { key: 'src/lib/cross-tool-ask.ts#askCommand', surface: 'ask' },
@@ -131,10 +180,8 @@ const SHORT_ROWS: { key: string; surface: string }[] = [
   { key: RUNNER, surface: 'light' },
 ];
 
-/** C7 rows 11-19: derived in W2 through the chat argv (`chatChildArgs(chatPermissionParts(spec))`). */
-const PENDING_W2: { key: string; why: string }[] = [
-  { key: 'src/server/routes/agent-chat.ts#startChatSession', why: 'chat, member chat, card chat, Super and Super child (C7 rows 11-19): W2 Lane A exports chatPermissionParts' },
-];
+/** Nothing pending: the chat rows (C7 11-19) are derived since W2 (CHAT_ROWS). */
+const PENDING_W2: { key: string; why: string }[] = [];
 
 /** Out of scope (C7), each with its reason. */
 const OUT_OF_SCOPE: { key: string; why: string }[] = [
@@ -209,11 +256,13 @@ describe('C7 part 3: the short rows never derive', () => {
   it('the contract lists exactly these four', () => {
     expect([...SHORT_SURFACES].sort()).toEqual(['approval-question', 'ask', 'board-quick', 'light']);
   });
-  it('a pending chat row, or a spec missing its paths, is SHORT_READ_POLICY too', () => {
-    for (const surface of ['chat', 'super', 'card-chat', 'super-child', 'peer', 'ask-write', 'nonsense']) {
+  it('a surface with no Claude argv, or a spec missing its paths, is SHORT_READ_POLICY too', () => {
+    for (const surface of ['peer', 'ask-write', 'nonsense']) {
       expect(policyForSpec({ ...BASE, surface }), surface).toEqual({ ...SHORT_READ_POLICY, surface });
     }
     expect(policyForSpec({ ...BASE, surface: 'board-agent', boardForm: 'unattended' })).toEqual({ ...SHORT_READ_POLICY, surface: 'board-agent' });
+    // A scoped card that names its board but not its paths is not derived either.
+    expect(policyForSpec({ ...BASE, surface: 'card-chat', extra: { board: 'home' } })).toEqual({ ...SHORT_READ_POLICY, surface: 'card-chat' });
   });
 });
 

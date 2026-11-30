@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../../context/I18nContext';
-import { useAgentModelConfig, useAgentTools, codexModelConfig } from '../../../hooks/useAgentCapabilities';
+import { useAgentModelConfig, useAgentTools, useRuntimeTools, codexModelConfig } from '../../../hooks/useAgentCapabilities';
+import { isDefaultTool, wireIdOf } from '../../../lib/runtimeTools';
 import {
   SLEEP_EFFORT_OPTIONS, useConfig, useSleepSpecialistDefaults, useUpdateConfig, type SleepSpecialist,
 } from '../../../hooks/useConfig';
@@ -44,6 +45,10 @@ function ChatChip({ onOpenTab }: { onOpenTab?: (t: SettingsTarget) => void }) {
   const { cfg, write, state } = useCfgWrite();
   const claude = useAgentModelConfig().data ?? FALLBACK_MODEL_CONFIG;
   const codex = codexModelConfig(useAgentTools().data?.find((x) => x.tool === 'codex'));
+  // The chip lists every tool that runs a chat (surface `chat`); this setting stores only the
+  // default tool and Codex, so any other tool is shown, passive, with the way to use it.
+  const runtime = useRuntimeTools().data ?? [];
+  const unsaved = Object.fromEntries(runtime.map(wireIdOf).filter((id) => !isDefaultTool(id, runtime) && id !== 'codex').map((id) => [id, t('shell.sw.locked.chatTool')]));
   if (!cfg) return null;
   const onCodex = cfg.chatDefaultTool === 'codex';
   return (
@@ -52,6 +57,8 @@ function ChatChip({ onOpenTab }: { onOpenTab?: (t: SettingsTarget) => void }) {
       <ModelChip
         label={t('shell.sw.models.chat')}
         testId="sw-chip-chat"
+        surface="chat"
+        {...(Object.keys(unsaved).length ? { target: { lockedTools: unsaved } } : {})}
         value={{ tool: onCodex ? 'codex' : 'claude', model: onCodex ? cfg.codexDefaultModel : cfg.chatDefaultModel, effort: onCodex ? cfg.codexDefaultEffort : cfg.chatDefaultEffort }}
         fallback={onCodex
           ? { model: codex?.defaultModel ?? '', effort: codex?.defaultEffort ?? '' }
@@ -75,6 +82,7 @@ function SuperChip() {
       <SaveMark state={state} />
       <ModelChip
         label={t('shell.sw.models.super')}
+        surface="super"
         testId="sw-chip-super"
         value={{ tool: 'claude', model: cfg.superModel, effort: cfg.superEffort }}
         target={{ lockedTools: { codex: t('shell.sw.locked.super') }, efforts: [...SUPER_EFFORT_CHOICES] }}

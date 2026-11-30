@@ -23,6 +23,7 @@
  */
 import { PassThrough } from 'node:stream';
 import { realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { estimateGptCostUsd } from '../model-facts.js';
 import { BrainContext } from './context.js';
@@ -33,7 +34,7 @@ import { writeAntigravityTranscript } from '../antigravity-conversation.js';
 import { codexCachedModels, codexDefaultModel } from './registry.js';
 import { runBridgeStdio, type StdioDeps } from './stdio.js';
 import type { WireFrame } from './to-wire.js';
-import { agentPlaces, getAdapter, isGeminiRead, markCapacity, policyForSpec, type SurfacePolicy } from '../agent-runtime/index.js';
+import { agentPlaces, getAdapter, isGeminiRead, markCapacity, pathValuesOf, policyForSpec, readDeniedPath, treeHoldsDenied, type SurfacePolicy } from '../agent-runtime/index.js';
 
 export interface T3RunOptions {
   cwd: string;
@@ -46,6 +47,11 @@ export interface T3RunOptions {
   account?: string;
   resume?: string;
   extraRoot?: string[];
+  /**
+   * P2: the surface's policy, computed by `t3-run` from the spec it was handed (`--surface-spec`).
+   * When set it is the run's policy as it is, never widened; absent = derived from the flags.
+   */
+  policy?: SurfacePolicy;
 }
 
 const DECLINED = 'This run has nobody to approve that. Finish without it, and say what you could not do.';
@@ -75,19 +81,6 @@ const inside = (child: string, parent: string): boolean => {
   return r === '' || (!!r && !r.startsWith('..') && !isAbsolute(r) && !r.startsWith(`..${sep}`));
 };
 
-/** A Claude-style glob as a regex over a path (`**` any depth, `*` and `?` inside one segment). */
-function globRe(glob: string): RegExp {
-  let out = '';
-  for (let i = 0; i < glob.length; i += 1) {
-    const ch = glob[i]!;
-    if (ch === '*' && glob[i + 1] === '*') { out += '.*'; i += 1; if (glob[i + 1] === '/') i += 1; continue; }
-    if (ch === '*') { out += '[^/]*'; continue; }
-    if (ch === '?') { out += '[^/]'; continue; }
-    out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  }
-  return new RegExp(`^${out}$`);
-}
-
 /**
  * The real location of `p`: its nearest existing ancestor resolved through every link, the rest
  * joined on (a path not created yet still lands where its folder really is). Every read check
@@ -107,39 +100,51 @@ export function realOf(p: string): string {
 
 const GLOB_CHARS = /[*?[\]{}]/;
 
-/** Is a read of `real` (already real) refused by the policy's read denies? `spelled` is checked too. */
-function readDenied(real: string, spelled: string, policy: SurfacePolicy): boolean {
-  const d = policy.readDeny;
-  if (!d) return false;
-  const forms = [real, spelled];
-  if (d.homeDirs.some((dir) => forms.some((f) => inside(f, dir) || inside(f, realOf(dir))))) return true;
-  if (d.homeFiles.some((file) => forms.some((f) => f === file || f === realOf(file)))) return true;
-  return d.anywhere.some((g) => forms.some((f) => (g.startsWith('**/') ? globRe(g.slice(3)).test(f.split(/[\\/]/).pop() ?? '') || globRe(g).test(f) : globRe(g).test(f))));
-}
-
-/** The folder an absolute glob reads under (`/a/b/**\/*.ts` → `/a/b`), or null when it is not absolute. */
-function absGlobRoot(glob: unknown): string | null {
-  if (typeof glob !== 'string' || !isAbsolute(glob)) return null;
-  const cut = glob.search(GLOB_CHARS);
-  if (cut < 0) return glob;
-  const head = glob.slice(0, cut);
+/** A path's folder when it holds a glob (`/a/b/**\/*.ts` → `/a/b`); a plain path is itself. */
+function globFolder(p: string): string {
+  const cut = p.search(GLOB_CHARS);
+  if (cut < 0) return p;
+  const head = p.slice(0, cut);
   return head.endsWith('/') || head.endsWith('\\') ? head.slice(0, -1) || sep : dirname(head);
 }
 
+/** The keys a read-only call may carry: Claude's read tools' own, and the Gemini names a bridged call keeps. */
+const READ_PATH_KEYS = ['file_path', 'path', 'AbsolutePath', 'SearchPath', 'DirectoryPath', 'SearchDirectory', 'TargetDirectories'] as const;
+const READ_OPTION_KEYS = new Set([
+  'pattern', 'glob', 'output_mode', '-A', '-B', '-C', '-n', '-i', 'type', 'head_limit', 'offset', 'limit', 'multiline', 'pages', 'ignore',
+  'Query', 'Pattern', 'Includes', 'Recursive', 'MatchPerLine', 'CaseInsensitive', 'IsRegex', 'StartLine', 'EndLine',
+]);
+
 /**
- * The paths a read tool reads (spelled, resolved from the working folder), or null when it names
- * none it must (S9: a read tool whose path cannot be found is refused). A search with no root
- * searches the working folder; an absolute glob in its `pattern` or `glob` is a root too.
+ * Every place a read-only call reads (P3, `pathValuesOf`): each path-like value under any key, each
+ * string under a path key (relative ones from the working folder), and a glob in `pattern`/`glob`
+ * resolved from the folder it searches (`../other/**` reads the sibling folder); each cut to its
+ * folder when it holds a glob. Null when the call names none it must, or holds a value the check
+ * cannot read: a Read with no file, a non-string under a path key, or (scoped) a key the check does
+ * not know, where a folder could hide. A Grep, Glob or LS with no folder searches the working
+ * folder, as on Claude.
  */
-function readPathsOf(toolName: string, input: unknown, cwd: string): string[] | null {
-  if (!input || typeof input !== 'object') return null;
+function readPathsOf(toolName: string, input: unknown, cwd: string, scoped: boolean): string[] | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const rec = input as Record<string, unknown>;
-  const keys = ['file_path', 'path', 'AbsolutePath', 'SearchPath', 'DirectoryPath'] as const;
-  if (keys.some((k) => rec[k] !== undefined && (typeof rec[k] !== 'string' || !rec[k]))) return null;
-  const named = keys.map((k) => rec[k]).filter((v): v is string => typeof v === 'string' && !!v).map((v) => resolve(cwd, v));
-  const globs = [rec.pattern, rec.glob].map(absGlobRoot).filter((v): v is string => !!v);
+  if (scoped && Object.keys(rec).some((k) => !(READ_PATH_KEYS as readonly string[]).includes(k) && !READ_OPTION_KEYS.has(k))) return null;
+  const keyed: string[] = [];
+  for (const k of READ_PATH_KEYS) {
+    const v = rec[k];
+    if (v === undefined) continue;
+    for (const x of Array.isArray(v) ? v : [v]) {
+      if (typeof x !== 'string' || !x) return null;
+      keyed.push(x);
+    }
+  }
+  const expand = (v: string, base: string): string => resolve(base, v === '~' ? homedir() : v.startsWith('~/') ? join(homedir(), v.slice(2)) : v);
+  const named = [...new Set([...pathValuesOf(rec), ...keyed])].map((v) => expand(v, cwd));
   if (toolName === 'Read' && !named.length) return null;
-  const out = [...named, ...globs];
+  const bases = named.length ? named : [resolve(cwd)];
+  const globs = [rec.pattern, rec.glob]
+    .filter((g): g is string => typeof g === 'string' && !!g && (isAbsolute(g) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(g)))
+    .flatMap((g) => (isAbsolute(g) ? [g] : bases.map((b) => resolve(b, g))));
+  const out = [...new Set([...named, ...globs].map(globFolder))];
   return out.length ? out : [resolve(cwd)];
 }
 
@@ -177,12 +182,15 @@ export function readOnlyAllows(toolName: string, input: unknown, scope?: ReadOnl
   }
   const { policy, env, places, cwd } = scope;
   if (toolName === 'Read' || toolName === 'Grep' || toolName === 'Glob' || toolName === 'LS') {
-    const paths = readPathsOf(toolName, input, cwd);
+    // P3: judged on EVERY place the call names, by the core's one path and tree rule.
+    const paths = readPathsOf(toolName, input, cwd, !!policy.readDeny || policy.read === 'cwd');
     if (!paths) return false;
+    const tree = toolName === 'Grep' || toolName === 'Glob';
     return paths.every((spelled) => {
-      const real = realOf(spelled);
-      if (readDenied(real, spelled, policy)) return false;
-      return policy.read === 'anywhere' || insideRoots(real, cwd, policy.extraRoots);
+      if (policy.readDeny) {
+        if (tree ? treeHoldsDenied(spelled, policy.readDeny) !== 'clean' : readDeniedPath(spelled, policy.readDeny)) return false;
+      }
+      return policy.read === 'anywhere' || insideRoots(realOf(spelled), cwd, policy.extraRoots);
     });
   }
   if (toolName !== 'Bash' || typeof command !== 'string') return false;
@@ -223,7 +231,8 @@ export function antigravityQuotaReply(text: unknown, now: number = Date.now()): 
 const CLOSE_LIMIT_MS = 10_000;
 
 /** The run's surface policy, from its own flags: never an inherited env value (D18). */
-export function runPolicy(o: Pick<T3RunOptions, 'surface' | 'cwd' | 'extraRoot'>): SurfacePolicy {
+export function runPolicy(o: Pick<T3RunOptions, 'surface' | 'cwd' | 'extraRoot' | 'policy'>): SurfacePolicy {
+  if (o.policy) return o.policy;
   return policyForSpec({ surface: o.surface, cwd: o.cwd, projectRoot: o.cwd, ...(o.extraRoot?.length ? { addDirs: o.extraRoot } : {}) });
 }
 

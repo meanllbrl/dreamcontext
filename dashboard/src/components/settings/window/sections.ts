@@ -3,6 +3,7 @@
  * (task settings-konuya-gore-…, 2026-11-01). GitHub has its own page, first in Connections
  * (owner, 2026-11-13: the plan github-baglanti r4). Classic Settings keeps its own menu.
  */
+import { defaultToolId } from '../../../lib/runtimeTools';
 
 export type SwPageId =
   | 'general' | 'chat' | 'voice'
@@ -12,8 +13,8 @@ export type SwPageId =
   | 'github' | 'teamsync' | 'mirror' | 'connected' | 'handsfree' | 'telegram'
   | 'system';
 
-/** The tabs of the Models page: Defaults, then one per tool. */
-export type SwModelsTab = 'defaults' | 'claude' | 'codex' | 'antigravity';
+/** The tabs of the Models page: Defaults, then one per tool, by its wire id (`/api/agent-runtime/tools`). */
+export type SwModelsTab = 'defaults' | (string & {});
 
 export interface SwGroup {
   id: 'top' | 'agents' | 'memory' | 'project' | 'connections' | 'end';
@@ -56,10 +57,10 @@ export function swTarget(focusId: string | null | undefined): SwTarget {
     case 'system': return { page: 'system' };
     case 'mcp': return { page: 'mcp' };
     case 'models': return { page: 'models', tab: 'defaults' };
-    case 'accounts': return { page: 'models', tab: 'claude' };
-    case 'accounts-codex': return { page: 'models', tab: 'codex' };
-    case 'accounts-antigravity': return { page: 'models', tab: 'antigravity' };
+    case 'accounts': return { page: 'models', tab: defaultToolId() };
     default: {
+      // `accounts-<wire id>`: that tool's tab on Models.
+      if (focusId?.startsWith('accounts-')) return { page: 'models', tab: focusId.slice('accounts-'.length) };
       if (focusId && (SW_PAGES as readonly string[]).includes(focusId)) return { page: focusId as SwPageId };
       return { page: 'general' };
     }

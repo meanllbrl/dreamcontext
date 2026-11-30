@@ -83,6 +83,7 @@ import { useMicPermission } from '../../../lib/voice/micPermission';
 import { REPLY_TO_RE } from '../../../lib/superTypes';
 import { useStageCards } from '../super/stageCards';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
+import { isDefaultTool, toolLabel } from '../../../lib/runtimeTools';
 import { useChatPanelBus } from './ChatSidePanel';
 import { GlobeGlyph } from '../super/PagePanelView';
 
@@ -462,7 +463,7 @@ export function Composer({
   onPermissionModeChange, onSignIn, mcpPicker, onPeerMessage,
   mode = DEFAULT_CHAT_MODE, onModeChange, agent = '', onAgentPick, toolPick, onSetModelDefault, shelved = false, checkoutChip,
   mentions, renderMentionFace, mentionsLabel = 'Connected projects',
-  idlePlaceholder, unavailable, sendVia,
+  idlePlaceholder, busyPlaceholder, unavailable, sendVia,
   showModel = true,
   modelMenu,
   activeAccountId = '', onAccountChange, superView = false, onRefJump,
@@ -630,6 +631,9 @@ export function Composer({
    * menu that never opens.
    */
   idlePlaceholder?: string;
+  /** Replaces the BUSY placeholder: a tool that takes no message inside a turn says the message
+   *  waits for the turn's end (D16: "Tur bitince gönderilir (tur içinde mesaj Gemini'de yok)"). */
+  busyPlaceholder?: string;
   /** A host's own delivery: nothing reaches the session. False = refused, the box keeps it all. */
   sendVia?: (message: string) => boolean;
   /**
@@ -2412,7 +2416,8 @@ export function Composer({
   // permission control; not-yet-loaded keeps today's trigger rather than guessing a level.
   const memberKnown = !!agentSummary;
   const memberLabel = useMemo(() => (memberKnown ? <MemberAutonomy slug={agent} variant="composer" /> : undefined), [memberKnown, agent]);
-  const speaker = agent ? agentName : session.tool === 'codex' ? 'Codex' : session.tool === 'antigravity' ? 'Antigravity' : 'Claude';
+  // The tool's own name from the registry (`/api/agent-runtime/tools`): "Gemini is working…".
+  const speaker = agent ? agentName : toolLabel(isDefaultTool(session.tool) ? '' : session.tool);
   const stableAccountChange = useStableHandler((id: string) => { onAccountChange?.(id); menu.close(); });
   const stableHandoffChange = useStableHandler((enabled: boolean) => onContextHandoffChange?.(enabled));
   const stablePick = useStableHandler((kind: 'files' | 'folders', close: () => void) => { void pickPaths(kind, close); });
@@ -2663,7 +2668,7 @@ export function Composer({
             // two are saying something more urgent than where to find a feature.
             // Blank while the meter has the slot: two things in one place, one of them a
             // sentence about how to start something that has already started.
-            placeholder={meterPhase ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy ? `${speaker} is working — ⏎ queues your next message…` : idlePlaceholder ?? `Message ${speaker}…   ·   "/" for skills`}
+            placeholder={meterPhase ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy ? busyPlaceholder ?? `${speaker} is working — ⏎ queues your next message…` : idlePlaceholder ?? `Message ${speaker}…   ·   "/" for skills`}
             value={draft}
             disabled={disabled}
             onChange={(e) => {

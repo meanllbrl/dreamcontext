@@ -221,13 +221,38 @@ export interface NeutralResult {
   outcome: Outcome;
   fallback?: FallbackFrame;
   exitCode?: number | null;
+  /** The tools the turn ran, read off the wire by the adapter (D6: such a turn is never retried). */
+  ranTools?: string[];
+  /** What the turn cost, when the adapter knows (an estimate at list prices on a plan login). */
+  costUsd?: number | null;
+  /** The calls the run refused (its `permission_denials`), when the adapter saw them. */
+  denials?: Array<{ tool: string; input: unknown }>;
+  /** The model replies the run wrote, when the adapter knows: more than one means it did work. */
+  turns?: number | null;
 }
 
-/** D12: the receipt resolves as soon as the session id is known; the registry records on it. */
+/** The headless run's own process: its pid, and its process group when it leads one. */
+export interface HeadlessChild { pid: number; pgid: number | null }
+
+/**
+ * D12: the receipt resolves as soon as the session id is known; the registry records on it.
+ * P1 (class adapter-run-outlives-its-timeout-and-stop): the adapter starts its process detached in
+ * its own process group; `child` resolves once that process exists (null if it never started), and
+ * `stop()` kills the whole group (SIGTERM, then SIGKILL after {@link STOP_GRACE_MS}). `stop` is
+ * idempotent; after it, `result` resolves with `ok: false` and `outcome: error{'stopped: <reason>'}`.
+ */
 export interface HeadlessRun {
   receipt: Promise<{ sessionId: string }>;
   result: Promise<NeutralResult>;
+  child: Promise<HeadlessChild | null>;
+  stop(reason?: string): void;
 }
+
+/** P1: how long a stopped run's group has between SIGTERM and SIGKILL. */
+export const STOP_GRACE_MS = 3_000;
+
+/** P1: the outcome text of a stopped run. */
+export const stoppedText = (reason?: string): string => `stopped: ${reason || 'stopped'}`;
 
 /** Where an adapter's transcripts live, in the neutral history shape (D4). */
 export interface HistoryApi {
@@ -245,6 +270,8 @@ export interface HistoryApi {
    * transcripts of one source, each with its session id. Core still checks every id and path (S3).
    */
   list?(source: string): Array<{ id: string; path: string }>;
+  /** Transcripts a capped listing left out, as one note for `history list` (Codex), or null. */
+  dropped?(): string | null;
 }
 
 /** C1: what a new adapter implements. Rows 5, 9, 11-14, 16-17 are optional members here; their STATE lives in `capabilities.json`. */

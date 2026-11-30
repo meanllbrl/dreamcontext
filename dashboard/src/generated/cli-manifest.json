@@ -644,7 +644,7 @@
     },
     {
       "path": "ask",
-      "desc": "Run a prompt or an agent role on another tool (claude, codex, antigravity) and print the answer. Read-only unless --write",
+      "desc": "Run a prompt or an agent role on another tool (claude, codex, gemini) and print the answer. Read-only unless --write",
       "args": [
         "<prompt...>"
       ],
@@ -1296,7 +1296,8 @@
       "valueFlags": [
         "--owns",
         "--prompt-file",
-        "--name"
+        "--name",
+        "--tool"
       ]
     },
     {
@@ -1483,6 +1484,7 @@
         "--owns",
         "--prompt-file",
         "--name",
+        "--tool",
         "--effort"
       ]
     },
@@ -1503,6 +1505,20 @@
         "--wave",
         "--related",
         "--also"
+      ]
+    },
+    {
+      "path": "builder tool-run",
+      "desc": "INTERNAL: one builder turn on another tool through its adapter (started detached by spawn, fork, resume)",
+      "args": [
+        "<slug>",
+        "<id>"
+      ],
+      "valueFlags": [
+        "--tool",
+        "--run",
+        "--prompt-file",
+        "--resume"
       ]
     },
     {
@@ -2324,6 +2340,33 @@
       "args": []
     },
     {
+      "path": "history",
+      "desc": "Read any session of this project, whichever tool ran it (Claude, Gemini, Codex): list, then read one with its tool calls, redacted",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "history list",
+      "desc": "This project's sessions on every tool, newest first",
+      "args": [],
+      "valueFlags": [
+        "--tool",
+        "--since",
+        "--limit"
+      ]
+    },
+    {
+      "path": "history read",
+      "desc": "One session of this project with its tool calls, redacted",
+      "args": [
+        "<session>"
+      ],
+      "valueFlags": [
+        "--tail",
+        "--tool"
+      ]
+    },
+    {
       "path": "hook",
       "desc": "Hook handlers for Claude Code (stop, session-start, subagent-start, pre-tool-use, user-prompt-submit, post-tool-use, pre-compact)",
       "args": [],
@@ -2420,6 +2463,7 @@
       "desc": "Inject context briefing into sub-agents (called by Claude Code SubagentStart hook)",
       "args": [],
       "valueFlags": [
+        "--agent-type",
         "--format"
       ]
     },
@@ -4940,7 +4984,8 @@
         "--extra-root",
         "--account",
         "--carry",
-        "--mcp-config"
+        "--mcp-config",
+        "--surface-spec"
       ]
     },
     {
@@ -4956,6 +5001,7 @@
         "--effort",
         "--account",
         "--resume",
+        "--surface-spec",
         "--extra-root"
       ]
     },

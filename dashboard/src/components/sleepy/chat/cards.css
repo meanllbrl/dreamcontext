@@ -2564,3 +2564,13 @@ video.chat-msg-user-media-el { cursor: default; }
   --answer-gap: var(--space-4);
   --answer-list-indent: 1.6em;
 }
+
+/* A Stop the tool cannot do (D16): the control stays on screen, greyed, and its tooltip says why. */
+.chat-subagents-stop.is-missing,
+.chat-subagents-stop.is-missing:hover {
+  opacity: 1;
+  color: var(--color-text-tertiary, var(--color-text-secondary));
+  background: var(--color-bg-tertiary);
+  font-weight: 600;
+  cursor: not-allowed;
+}

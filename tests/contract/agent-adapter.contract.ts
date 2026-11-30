@@ -15,6 +15,9 @@
  *  - `policy`: the adapter RECEIVES its policy (`permissions.map`) and computes none: the policy
  *    it is handed is frozen, and it answers with a mode or a refusal.
  *  - `text`: `text()` is a pure string map that leaves tool-neutral text alone.
+ *  - `stop`: P1. A headless run has `child` and an idempotent `stop()`; a run refused before any
+ *    process starts resolves `child` with null and a result that is never ok. (That a started
+ *    run's whole group dies on `stop` is proven on a real process in `adapter-run-stop.test.ts`.)
  *
  * `mode: 'live'` runs the same cases against the real adapter in the installed app (C6); the
  * cases touch only a temp home, never the owner's state.
@@ -42,7 +45,7 @@ import {
   type SurfacePolicy,
 } from '../../src/lib/agent-runtime/index.js';
 
-export const CONTRACT_CASES = ['identity', 'capabilities', 'outcome', 'ladder', 'history', 'policy', 'text'] as const;
+export const CONTRACT_CASES = ['identity', 'capabilities', 'outcome', 'ladder', 'history', 'policy', 'text', 'stop'] as const;
 export type ContractCase = (typeof CONTRACT_CASES)[number];
 
 export interface ContractOptions {
@@ -253,6 +256,20 @@ export function runAdapterContract(
       it('answers the same for the same policy (no hidden state)', () => {
         const policy = deepFreeze(JSON.parse(JSON.stringify(SHORT_READ_POLICY)) as SurfacePolicy);
         expect(a.permissions.map(policy)).toEqual(a.permissions.map(policy));
+      });
+    });
+
+    its('stop')('a headless run can be stopped (P1)', () => {
+      it('a run refused before it starts: child null, stop idempotent, never ok', async () => {
+        const run = a.runHeadless({ spec: { surface: 'not-a-surface', cwd: home, projectRoot: home }, prompt: 'x', cwd: home });
+        expect(typeof run.stop).toBe('function');
+        run.stop('test');
+        run.stop('test again');
+        expect(await run.child).toBeNull();
+        const r = await run.result;
+        expect(r.ok).toBe(false);
+        expect(r.outcome.kind).not.toBe('success');
+        await run.receipt.catch(() => undefined);
       });
     });
 

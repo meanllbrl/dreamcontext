@@ -23,6 +23,7 @@ import { registerAutomationsCommand } from './commands/automations.js';
 import { registerAgentsCommand } from './commands/agents.js';
 import { registerTriggerCommand } from './commands/trigger.js';
 import { registerTranscriptCommand } from './commands/transcript.js';
+import { registerHistoryCommand } from './commands/history.js';
 import { registerGoalLiveCommand } from './commands/goal-live.js';
 import { registerPlanCommand } from './commands/plan.js';
 import { registerBuilderCommand } from './commands/builder.js';
@@ -119,6 +120,7 @@ export function createProgram(): Command {
   registerAgentsCommand(program);
   registerTriggerCommand(program);
   registerTranscriptCommand(program);
+  registerHistoryCommand(program);
   registerGoalLiveCommand(program);
   registerPlanCommand(program);
   registerBuilderCommand(program);

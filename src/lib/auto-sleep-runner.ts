@@ -1,15 +1,15 @@
 import { ECO_PLUS_KEEP_ENV, resolveSpawnModel } from './eco-plus.js';
 import { appendLowered, ecoPlusDefault } from './context-watch.js';
-import { toolRunArgs, type HeadlessTool } from './t3-bridge/headless-envelope.js';
-import { toolText } from './tool-text.js';
-import { bridgeNode } from './t3-bridge/node-floor.js';
 import { linkedWritableRoots } from './t3-bridge/roots.js';
+import { getAdapter } from './agent-runtime/index.js';
+import { cliAwarePath } from './automations/cli-path.js';
+import { claudeAwarePath } from './claude-path.js';
 import { noteSleepRunCost } from './usage-records.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { killPortable, recordedChildIsOurs } from './proc.js';
 import { acquireFileLock, releaseFileLock } from './file-lock.js';
-import { executeClaudeDetached, sanitizeAutomationPrompt } from './automations/runner.js';
+import { executeClaudeDetached, executeOnAdapter, sanitizeAutomationPrompt, surfaceRefusal } from './automations/runner.js';
 import { notifyViaBundle } from './automations/notifier.js';
 import { appLinkForContextRoot } from './app-link.js';
 import { buildAutoSleepPrompt } from './sleep-prompt.js';
@@ -90,9 +90,10 @@ function readEpoch(contextRoot: string): string | null {
 }
 
 export interface RunAutoSleepOptions {
-  /** `codex` or `antigravity` runs the cycle there (`sleep auto-run --tool <tool>`), the tool the
-   *  chat that triggered it ran on. Absent = Claude, unchanged. */
-  tool?: HeadlessTool;
+  /** A registered tool id or stored id (`gemini`, `antigravity`, `codex`) runs the cycle there
+   *  through its adapter (`sleep auto-run --tool <tool>`), the tool the chat that triggered it ran
+   *  on. Absent, or Claude = Claude's own launch site, unchanged. */
+  tool?: string;
   /** Injected in tests so nothing actually spawns. */
   execImpl?: typeof executeClaudeDetached;
   /** `link` is the `dreamcontext://` link to this project's Sleep page, or null when the
@@ -155,85 +156,122 @@ export async function runAutoSleep(
     // The hands-off list is captured NOW, at dispatch — the set of tasks the
     // user is holding as the cycle begins.
     const handsOff = activeTaskSet(contextRoot, Date.now());
+    // The tool's adapter. Claude (the adapter with its own argv) keeps its launch site below; any
+    // other registered tool runs the cycle through `runHeadless` (plan gemini-esitlik D12, C7 row 9).
+    const adapter = opts.tool ? getAdapter(opts.tool) : null;
+    if (opts.tool && !adapter) {
+      return { started: false, status: 'refused', detail: `${opts.tool} is not a registered tool.` };
+    }
+    const onAdapter = adapter && !adapter.surfaceArgv ? adapter : null;
+    const refusal = onAdapter ? surfaceRefusal(onAdapter.id, 'sleep') : '';
+    if (refusal) return { started: false, status: 'refused', detail: `${onAdapter!.label}: ${refusal}` };
     // Our text, in the words of the tool that reads it: its own sub-agent tool, never Claude's.
-    const prompt = sanitizeAutomationPrompt(opts.tool ? toolText(buildAutoSleepPrompt(handsOff), opts.tool) : buildAutoSleepPrompt(handsOff));
+    const prompt = sanitizeAutomationPrompt(onAdapter ? onAdapter.text(buildAutoSleepPrompt(handsOff)) : buildAutoSleepPrompt(handsOff));
 
     const startedAt = now();
     const epochAtSpawn = readEpoch(contextRoot);
+    // DREAMCONTEXT_AUTO_SLEEP is the guard that stops this session's own
+    // Stop hooks chaining a second background sleep, AND switches the
+    // task-filing bar on for everything it runs.
+    // A sleep is its project's own work, never part of the session that fired it: an
+    // escalated session's kept-heavy marker (eco-plus.ts) does not reach it.
+    const sleepEnv = { DREAMCONTEXT_AUTO_SLEEP: '1', [ECO_PLUS_KEEP_ENV]: undefined };
 
-    // Another tool (docs/tool-parity.md): one turn, its own sub-agents (Codex roles, Antigravity
-    // roles), and the brain's MCP verbs as the write path outside the project. Codex runs in its
-    // sandbox; Antigravity's bridge answers each request once its write gate has run.
-    const codexNode = opts.tool ? bridgeNode() : null;
-    const codexCli = process.env.DREAMCONTEXT_CLI || process.argv[1] || '';
-    if (opts.tool && (!codexNode || !codexCli)) {
-      return { started: false, status: 'refused', detail: `${opts.tool === 'antigravity' ? 'Antigravity' : 'Codex'} needs Node 22.16 or newer on this Mac.` };
-    }
-    const execution = await exec(
-      codexNode && opts.tool
-        ? toolRunArgs({ tool: opts.tool, surface: 'sleep', prompt, extraRoots: linkedWritableRoots(projectRoot) })
-        : autoSleepClaudeArgs(prompt),
-      {
-        ...(codexNode ? { command: { file: codexNode, prefix: [codexCli] } } : {}),
-        guard: codexNode ? 'not-claude' : 'flag',
-        cwd: projectRoot,
-        timeoutMs: AUTO_SLEEP_TIMEOUT_MS,
-        // DREAMCONTEXT_AUTO_SLEEP is the guard that stops this session's own
-        // Stop hooks chaining a second background sleep, AND switches the
-        // task-filing bar on for everything it runs.
-        // A sleep is its project's own work, never part of the session that fired it: an
-        // escalated session's kept-heavy marker (eco-plus.ts) does not reach it.
-        env: { DREAMCONTEXT_AUTO_SLEEP: '1', [ECO_PLUS_KEEP_ENV]: undefined },
-        // Written SYNCHRONOUSLY at spawn: a sidecar written after an await can
-        // be missed by a dispatcher that dies in between, leaving an orphaned
-        // process group with no record — the one failure with no recovery.
-        onSpawned: (child, at) => {
-          writeAutoSleepSidecar(contextRoot, {
-            pid: child.pid as number,
-            pgid: child.pid as number,   // detached ⇒ the child leads its own group
-            runnerPid: process.pid,
-            startedAt: at.toISOString(),
-            status: 'running',
-            epoch: epochAtSpawn,
-            heartbeatAt: at.toISOString(),
-          });
-          let lastTick = Date.now();
-          // The epoch is stamped by the CYCLE (its own `sleep start`), seconds
-          // AFTER we spawn — so `epochAtSpawn` is null for every cycle that was
-          // not already in progress. Learn it on the first tick that sees one,
-          // and from then on that is the epoch this run owns.
-          let ownedEpoch: string | null = epochAtSpawn;
-          heartbeat = setInterval(() => {
-            const tick = Date.now();
-            const gap = tick - lastTick;
-            lastTick = tick;
-            if (ownedEpoch === null) {
-              const seen = readEpoch(contextRoot);
-              if (seen) {
-                ownedEpoch = seen;
-                patchAutoSleepSidecar(contextRoot, { epoch: seen });
-              }
-            }
-            // GAP DETECTION — the machine slept. Re-verify ownership instead of
-            // resuming writes into a brain something else may now own.
-            if (gap > SUSPEND_GAP_MS) {
-              // Ownership = the sidecar still names OUR pid, and the epoch is
-              // still the one we spawned against. Either changing means another
-              // process took the brain over while this machine was suspended.
-              const mine = readAutoSleepSidecar(contextRoot);
-              const stillOurs = mine?.pid === child.pid && readEpoch(contextRoot) === ownedEpoch;
-              if (!stillOurs) {
-                patchAutoSleepSidecar(contextRoot, { status: 'aborted', finishedAt: new Date(tick).toISOString(), error: 'ownership lost across a machine suspend' });
-                try { killPortable(-(child.pid as number), 'SIGKILL'); } catch { /* already gone */ }
-                return;
-              }
-            }
-            patchAutoSleepSidecar(contextRoot, { heartbeatAt: new Date(tick).toISOString() });
-          }, opts.heartbeatMs ?? HEARTBEAT_MS);
-          heartbeat.unref?.();
-        },
-      },
-    );
+    /**
+     * The sidecar and its heartbeat. `track` is read at every tick: an adapter run's process
+     * arrives after the sidecar is written, and its pid and kill replace the placeholders then.
+     * `kill` stops the cycle when ownership is lost across a machine suspend.
+     */
+    const startTracking = (track: { pid: number; kill: (() => void) | null }, pgid: number, at: Date): void => {
+      writeAutoSleepSidecar(contextRoot, {
+        pid: track.pid,
+        pgid,
+        runnerPid: process.pid,
+        startedAt: at.toISOString(),
+        status: 'running',
+        epoch: epochAtSpawn,
+        heartbeatAt: at.toISOString(),
+      });
+      let lastTick = Date.now();
+      // The epoch is stamped by the CYCLE (its own `sleep start`), seconds
+      // AFTER we spawn — so `epochAtSpawn` is null for every cycle that was
+      // not already in progress. Learn it on the first tick that sees one,
+      // and from then on that is the epoch this run owns.
+      let ownedEpoch: string | null = epochAtSpawn;
+      heartbeat = setInterval(() => {
+        const tick = Date.now();
+        const gap = tick - lastTick;
+        lastTick = tick;
+        if (ownedEpoch === null) {
+          const seen = readEpoch(contextRoot);
+          if (seen) {
+            ownedEpoch = seen;
+            patchAutoSleepSidecar(contextRoot, { epoch: seen });
+          }
+        }
+        // GAP DETECTION — the machine slept. Re-verify ownership instead of
+        // resuming writes into a brain something else may now own.
+        if (gap > SUSPEND_GAP_MS) {
+          // Ownership = the sidecar still names OUR pid, and the epoch is
+          // still the one we spawned against. Either changing means another
+          // process took the brain over while this machine was suspended.
+          const mine = readAutoSleepSidecar(contextRoot);
+          const stillOurs = mine?.pid === track.pid && readEpoch(contextRoot) === ownedEpoch;
+          if (!stillOurs) {
+            patchAutoSleepSidecar(contextRoot, { status: 'aborted', finishedAt: new Date(tick).toISOString(), error: 'ownership lost across a machine suspend' });
+            if (track.kill) { try { track.kill(); } catch { /* already gone */ } }
+            return;
+          }
+        }
+        patchAutoSleepSidecar(contextRoot, { heartbeatAt: new Date(tick).toISOString() });
+      }, opts.heartbeatMs ?? HEARTBEAT_MS);
+      heartbeat.unref?.();
+    };
+
+    const execution = onAdapter
+      ? await (async () => {
+        // Another tool: one turn, its own sub-agents, and the brain's MCP verbs as the write path
+        // outside the project. Its policy is C7 row 9's, from core: web and MCP denied, and no MCP
+        // server offered (the bridge offers servers only on a policy with `mcp: true`).
+        // P1: the sidecar is written first (the dispatcher, no group yet, so a cancel before the
+        // process exists refuses), then names the adapter's own process group the moment it exists:
+        // `sleep cancel` and the heartbeat's ownership check stop the cycle itself, and the
+        // timeout stops it for real (`executeOnAdapter`).
+        const track: { pid: number; kill: (() => void) | null } = { pid: process.pid, kill: null };
+        startTracking(track, 0, now());
+        return executeOnAdapter(onAdapter.id, {
+          spec: { surface: 'sleep', cwd: projectRoot, projectRoot, addDirs: linkedWritableRoots(projectRoot) },
+          prompt,
+          cwd: projectRoot,
+          env: { ...process.env, PATH: cliAwarePath(claudeAwarePath()), ...sleepEnv },
+        }, {
+          timeoutMs: AUTO_SLEEP_TIMEOUT_MS, now,
+          onChild: (c, stop) => {
+            track.pid = c.pid;
+            track.kill = () => { stop('ownership lost across a machine suspend'); };
+            patchAutoSleepSidecar(contextRoot, { pid: c.pid, pgid: c.pgid ?? 0 });
+          },
+        });
+      })()
+      : await (() => {
+        // Eco Plus's record is written by the run that is lowered, never by the argv builder:
+        // deriving the sleep surface's policy builds this argv too, and must leave no record.
+        const lowered = autoSleepModelArgs();
+        if (lowered.length) appendLowered({ site: 'auto-sleep', from: '', to: lowered[1]! });
+        return exec(autoSleepClaudeArgs(prompt), {
+          guard: 'flag',
+          cwd: projectRoot,
+          timeoutMs: AUTO_SLEEP_TIMEOUT_MS,
+          env: sleepEnv,
+          // Written SYNCHRONOUSLY at spawn: a sidecar written after an await can
+          // be missed by a dispatcher that dies in between, leaving an orphaned
+          // process group with no record — the one failure with no recovery.
+          onSpawned: (child, at) => {
+            const pid = child.pid as number;
+            startTracking({ pid, kill: () => { killPortable(-pid, 'SIGKILL'); } }, pid /* detached ⇒ the child leads its own group */, at);
+          },
+        });
+      })();
 
     if (heartbeat) clearInterval(heartbeat);
 
@@ -393,8 +431,9 @@ export function recordAutoSleepChangelog(
  * fingerprint never reads this. Exported for the spawn-site test.
  */
 export function autoSleepModelArgs(on: boolean = ecoPlusDefault()): string[] {
+  // Pure: the lowering is recorded by `runAutoSleep`, the run it lowers. The surface policy
+  // derivation (C7 row 9) builds this argv as well, and a derivation lowers nothing.
   const r = resolveSpawnModel({ model: '', source: 'default', tool: 'claude', on });
   if (!r.lowered) return [];
-  appendLowered({ site: 'auto-sleep', from: '', to: r.model });
   return ['--model', r.model];
 }

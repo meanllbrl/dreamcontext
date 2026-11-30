@@ -49,7 +49,7 @@ From each adapter's `capabilities.json`: **yes** (with its native mode), **partl
 | Surface | On Claude | On Codex | On Gemini (Antigravity) |
 |---|---|---|---|
 | chat | yes | yes | yes |
-| super | yes | no: The Super leader runs on Claude only today (D7). | no: Super lideri bugün yalnız Claude'da çalışır; W2'de Gemini'ye açılır. |
+| super | yes | no: The Super leader runs on Claude only today (D7). | partly: Gemini'de sınıflandırıcı yok: Super Auto'da kendi super komutlarını ve okuma komutlarını kart açmadan çalıştırır; öteki komutlar sana sorulur, web ve MCP Auto'da yok, Bypass'ta var. |
 | card-chat | yes | – | – |
 | automation | yes | yes (`auto`) | yes (`write`) |
 | agent | yes | yes (`auto`) | yes (`write`) |
@@ -57,10 +57,10 @@ From each adapter's `capabilities.json`: **yes** (with its native mode), **partl
 | verdict | yes | yes (`auto`) | yes (`write`) |
 | sleep | yes | yes (`auto`) | yes (`write`) |
 | super-child | yes | yes (`auto`) | yes (`write`) |
-| board-agent | yes | no: Codex proved no read-denies (S3). | no: Not built yet: the agent reads files without asking the bridge, so the read denies would have to live in its gate hook, which only guards writes today. |
-| task-step | yes | no: A task step pins a Claude session id before its first turn. | no: A task step pins a Claude session id before its first turn. |
+| board-agent | yes | no: Codex proved no read-denies (S3). | partly (`write`): Pano ajanı --setting-sources project ile çalışır; projenin kendi ayar reddleri Gemini'de okunmaz, kimlik bilgisi okuma reddleri yine geçerlidir. |
+| task-step | yes | no: A task step pins a Claude session id before its first turn. | partly (`write`): Gemini'de sınıflandırıcı yok: Dengeli adımda okuma dışındaki komutlar gerekçeyle reddedilir; inceleme adımı değişiklikleri dosyalardan ve görev kaydından okur, git diff çalıştırmaz. |
 | approval-question | yes | yes (`default`) | yes (`read`) |
-| builder | yes | no: Not built yet: Codex threads do fork (thread/fork, a real turn on 0.164.0 kept the parent's words), but the builder runner starts Claude sessions only. A Codex lead builds its waves itself, its reviewers as spawn_agent sub-agents. | no: Not built yet: the builder runner starts Claude sessions only, and forking an Antigravity conversation was never tried. An Antigravity lead builds its waves itself, its reviewers as invoke_subagent sub-agents. |
+| builder | yes | no: Not built yet: Codex threads do fork (thread/fork, a real turn on 0.164.0 kept the parent's words), but the builder runner starts Claude sessions only. A Codex lead builds its waves itself, its reviewers as spawn_agent sub-agents. | partly (`write`): Gemini'de builder çatallanamaz (prompt cache yok); builder fork taze bir builder başlatır. |
 | peer | yes | yes (`auto`) | no: Not built yet: Antigravity has no classifier-gated mode like Claude's auto, and its write bridge would let a peer's message run any command in another project. |
 | ask | yes | yes (`default`) | yes (`read`) |
 | board-quick | yes | partly (`default`): Codex and Antigravity run it in their headless read-only mode, started in an empty temp folder; they get the same recalled memory in the message but do not search the brain, since neither can deny a read by path (the brain holds machine-local secrets) and a Codex run inside a project runs its hooks. The server applies the one JSON answer exactly as for Claude (owner, 2026-11-12: no sandbox beyond that). | partly (`read`): Codex and Antigravity run it in their headless read-only mode, started in an empty temp folder; they get the same recalled memory in the message but do not search the brain, since neither can deny a read by path (the brain holds machine-local secrets) and a Codex run inside a project runs its hooks. The server applies the one JSON answer exactly as for Claude (owner, 2026-11-12: no sandbox beyond that). |

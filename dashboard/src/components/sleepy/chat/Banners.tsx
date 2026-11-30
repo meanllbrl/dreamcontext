@@ -4,7 +4,8 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BotMark } from '../AgentSetup';
-import { useClaudeAccounts, useCodexAccounts, type ClaudeAccountWire } from '../../../hooks/useAgentCapabilities';
+import { useClaudeAccounts, useRuntimeTools, useToolAccounts, type ClaudeAccountWire } from '../../../hooks/useAgentCapabilities';
+import { fallbackLine, isDefaultTool, type FallbackWire } from '../../../lib/runtimeTools';
 import { useApi } from '../../../context/VaultContext';
 import { fmtTokens } from '../../../lib/agentComposer';
 import type { HandoffProgress } from '../../../lib/chatProtocol';
@@ -391,8 +392,9 @@ function moveSentence(move: AccountMove, who: string, when: string): string {
 export function AccountSwitchBanner({ move, onDismiss, tool = '' }: {
   move: AccountMove;
   onDismiss: () => void;
-  /** The pane's tool. A Codex chat's "Turn on auto-switch" is Codex's own rule, never Claude's. */
-  tool?: '' | 'codex';
+  /** The pane's tool wire id ('' = the default tool). Another tool's "Turn on auto-switch" is
+   *  its own rule (account-rules.ts), never the default tool's. */
+  tool?: string;
 }) {
   const accountsQ = useClaudeAccounts(true);
   const accounts = accountsQ.data?.accounts ?? [];
@@ -520,29 +522,30 @@ function AutoSwitchOffNotice({ move, detail, when, onDismiss, tool, claudeOn, cl
   detail: string;
   when: string;
   onDismiss: () => void;
-  tool: '' | 'codex';
+  tool: string;
   claudeOn: boolean;
   claudeCount: number;
 }) {
   const api = useApi();
   const qc = useQueryClient();
-  const codex = tool === 'codex';
-  const codexCount = useCodexAccounts(codex).data?.accounts?.length ?? 0;
+  // Another tool's rule lives in account-rules.ts under its wire id; the default tool's is its own.
+  const ownRules = !isDefaultTool(tool);
+  const toolCount = useToolAccounts(tool, ownRules).data?.accounts?.length ?? 0;
   const rules = useQuery({
     queryKey: ['agent-account-rules'],
-    queryFn: () => api.get<{ codex: { autoSwitch: boolean } }>('/agent/accounts/rules'),
-    enabled: codex,
+    queryFn: () => api.get<Record<string, { autoSwitch?: boolean } | undefined>>('/agent/accounts/rules'),
+    enabled: ownRules,
   });
-  const count = codex ? codexCount : claudeCount;
+  const count = ownRules ? toolCount : claudeCount;
   const enable = () => {
-    const done = codex
-      ? api.post('/agent/accounts/rules', { tool: 'codex', patch: { autoSwitch: true } })
+    const done = ownRules
+      ? api.post('/agent/accounts/rules', { tool, patch: { autoSwitch: true } })
       : api.post('/agent/accounts/auto-switch', { enabled: true });
     void done.finally(() => {
-      void qc.invalidateQueries({ queryKey: [codex ? 'agent-account-rules' : 'agent-claude-accounts'] });
+      void qc.invalidateQueries({ queryKey: [ownRules ? 'agent-account-rules' : 'agent-claude-accounts'] });
     });
   };
-  const autoOn = (codex ? rules.data?.codex.autoSwitch === true : claudeOn) && count > 0;
+  const autoOn = (ownRules ? rules.data?.[tool]?.autoSwitch === true : claudeOn) && count > 0;
   const accounts = { length: count };
   return (
     <Notice
@@ -748,5 +751,27 @@ export function SessionEndedBanner({ onResume }: { onResume: () => void }) {
       meta={<NoticeChip><Glyph.check />saved</NoticeChip>}
       actions={<NoticeButton primary onClick={onResume}>Resume session</NoticeButton>}
     />
+  );
+}
+
+/**
+ * The grey fallback line (plan gemini-esitlik C5, D6; approved drawing 3): where a turn moved to
+ * another model because the vendor had no capacity, or to another account at a limit, or where
+ * that move stopped. One quiet line, never a card: the answer under it is the news. The words come
+ * from the frame when the adapter wrote them, else from the tool's own facts (its name, its
+ * vendor, its models' labels) on `/api/agent-runtime/tools`.
+ */
+export function FallbackLine({ frame, tool }: { frame: FallbackWire; tool: string }) {
+  const { t } = useI18n();
+  const runtime = useRuntimeTools().data;
+  const text = fallbackLine(frame, tool, t, runtime ?? undefined);
+  return (
+    <div className="chat-fallback-line" role="note" data-testid="chat-fallback-line" data-reason={frame.reason}>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.3" />
+        <path d="M3.2 2.6v2.6h2.6" />
+      </svg>
+      <span>{text}</span>
+    </div>
   );
 }

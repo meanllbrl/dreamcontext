@@ -125,7 +125,7 @@ export interface AgentSummary {
   roleLine: string;
   model: string | null;
   effort: EffortLevel | null;
-  tool: 'claude' | 'codex' | 'antigravity';
+  tool: string;
   account: string | null;
   whiteboard: string | null;
   /** `scope: board`: limited to its home board by its own file. */

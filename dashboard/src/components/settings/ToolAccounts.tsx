@@ -34,7 +34,8 @@ function planLabel(plan: string): string {
   return p.charAt(0).toUpperCase() + p.slice(1);
 }
 
-export function CodexAccounts({ tool = 'codex' }: { tool?: 'codex' | 'antigravity' } = {}) {
+/** Any tool with accounts of its own, by its wire id (`/api/agent-runtime/tools`). */
+export function CodexAccounts({ tool = 'codex' }: { tool?: string } = {}) {
   const api = useApi();
   const qc = useQueryClient();
   const { t: translate } = useI18n();

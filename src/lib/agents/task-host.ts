@@ -315,6 +315,8 @@ export async function runTaskJob(contextRoot: string, slug: string, runId: strin
     ...(meta.workspace === 'code' ? { [TASK_CONTEXT_ROOT_ENV]: contextRoot, [TASK_WORKTREE_ENV]: ws.cwd } : {}),
   };
 
+  // The step's session: the pinned id, or (D12) the one a tool that cannot pin received.
+  let session = claim.sessionId!;
   // The stall watcher: no transcript growth for STALL_MS stops the run.
   let childPid: number | null = null;
   let stalled = false;
@@ -323,7 +325,7 @@ export async function runTaskJob(contextRoot: string, slug: string, runId: strin
   const stopStallWatch = startStallWatch({
     stallMs,
     pollMs: deps.stallPollMs ?? 60_000,
-    size: () => sizeOf(claim.sessionId!),
+    size: () => sizeOf(session),
     onStall: () => {
       if (!childPid || stalled) return false;
       stalled = true;
@@ -351,6 +353,8 @@ export async function runTaskJob(contextRoot: string, slug: string, runId: strin
         cwd: ws.cwd,
         permissionArgs: levelPermissionArgs(level, claim.step),
         env,
+        // A rework or an answer resumes the session the last step of this role ran in: for a tool
+        // that cannot pin one, the id it received (`onReceipt` below, `taskSessionFor`).
         sessionId: claim.sessionId!,
         resume: claim.resume,
         resumePrompt: claim.resume ? resumePrompt(note, contract) : null,
@@ -360,8 +364,17 @@ export async function runTaskJob(contextRoot: string, slug: string, runId: strin
           claimPatch(projectRoot, runId, { childPid: pid }, home);
           // The session exists from this moment (fresh `--session-id`, or the one resumed): only
           // now may a later step resume it, and only now is the note spent.
-          registerTaskSession(projectRoot, { sessionId: claim.sessionId!, taskId: claim.taskId, role: claim.role, agent: claim.agent }, home);
+          registerTaskSession(projectRoot, { sessionId: session, taskId: claim.taskId, role: claim.role, agent: claim.agent }, home);
           if (note) takeResumeNote(projectRoot, claim.taskId, home);
+        },
+        // D12 (criterion 13): a tool with no pinned id names its session on the first frame. It is
+        // recorded as this role's session, so the next rework or answer resumes it, and the claim
+        // carries it (an answer finds its waiting claim by it).
+        onReceipt: (sid) => {
+          if (sid === session) return;
+          session = sid;
+          claimPatch(projectRoot, runId, { sessionId: sid }, home);
+          registerTaskSession(projectRoot, { sessionId: sid, taskId: claim.taskId, role: claim.role, agent: claim.agent }, home);
         },
       },
     });

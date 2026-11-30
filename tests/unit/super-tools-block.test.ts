@@ -165,13 +165,14 @@ describe('the card chip names a Codex or Antigravity model', () => {
   it('the card and the tile draw the tool mark always, also before the model is known, and say it in words', () => {
     const src = readFileSync(join(__dirname, '../../dashboard/src/components/sleepy/super/AgentCard.tsx'), 'utf-8');
     expect(src.match(/<ChildModelChip session=\{session\} child=\{child\} \/>/g)?.length).toBe(2);
-    expect(src).toContain("{chip || tool !== 'claude'");
-    // The name comes from the model picker's own rows, never a second map.
+    // Tools are data (plan gemini-esitlik W3): "another tool" is asked of the registry, never an id compared.
+    expect(src).toContain('{chip || !isDefaultTool(tool)');
+    // The name comes from the model picker's own rows, built by the picker's one builder, never a second map.
     expect(src).toContain('activeRow(own, model)');
-    expect(src).toContain('[claudeState(modelConfig), ...(codexInfo ? [codexState(codexInfo)] : []), ...(antigravityInfo ? [codexState(antigravityInfo)] : [])]');
-    expect(src).toContain("{tool !== 'claude' && <ToolMark tool={tool} />}");
+    expect(src).toContain('usePickerTools(undefined, true, { addUnlisted: true })');
+    expect(src).toContain('{otherTool && <ToolMark tool={tool} />}');
     expect(src).toContain('title={words} aria-label={words}');
-    expect(src).toMatch(/return session\?\.tool \|\| child\?\.tool \|\| 'claude';/);
+    expect(src).toMatch(/return session\?\.tool \|\| child\?\.tool \|\| defaultToolId\(\);/);
   });
 });
 

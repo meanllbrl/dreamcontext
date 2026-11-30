@@ -242,7 +242,7 @@ export function jobWaitLine(job: AgentJob | null | undefined, t: Translate, name
 export const TASK_STEP_TOOL_MODES: Readonly<Record<'codex' | 'antigravity', string | null>> = { codex: null, antigravity: null };
 
 /** The member's tool when a task step cannot run on it (it would be refused at assignment), else null. */
-export function taskToolBlocked(agent: { tool?: 'claude' | 'codex' | 'antigravity' } | null | undefined): 'codex' | 'antigravity' | null {
+export function taskToolBlocked(agent: { tool?: string } | null | undefined): 'codex' | 'antigravity' | null {
   const tool = agent?.tool;
   if (tool !== 'codex' && tool !== 'antigravity') return null;
   return TASK_STEP_TOOL_MODES[tool] === null ? tool : null;

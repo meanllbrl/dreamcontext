@@ -57,7 +57,7 @@ describe('Codex adapter: relocated, not upgraded (D7)', () => {
 
   it('reads the t3-run document after shell noise, its limit included', () => {
     const doc = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'OK', session_id: '0b7f6c1e-1111-4222-8333-444455556666', dc_tool: 'codex' });
-    expect(readRunDocument(`hello from zsh\n${doc}\n`)).toEqual({ result: 'OK', isError: false, sessionId: '0b7f6c1e-1111-4222-8333-444455556666', dcLimit: null });
+    expect(readRunDocument(`hello from zsh\n${doc}\n`)).toMatchObject({ result: 'OK', isError: false, sessionId: '0b7f6c1e-1111-4222-8333-444455556666', dcLimit: null });
     const limited = JSON.stringify({ type: 'result', is_error: true, result: LIMIT, session_id: null, dc_limit: { resetsAtMs: 5 } });
     expect(readRunDocument(limited)?.dcLimit).toEqual({ resetsAtMs: 5 });
   });

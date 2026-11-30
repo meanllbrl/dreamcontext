@@ -88,8 +88,8 @@ describe('the bridge policy and its MCP offer', () => {
     expect(instanceOffersMcp({ surface: SHORT_READ_POLICY }, SHORT_READ_POLICY)).toBe(false);
     const sleep = runPolicy({ surface: 'sleep', cwd: '/tmp/project' });
     expect(instanceOffersMcp({ surface: sleep }, sleep)).toBe(false);
-    // No policy handed in (a chat before W2): today's offer stands.
-    expect(instanceOffersMcp({}, SHORT_READ_POLICY)).toBe(true);
+    // No policy handed in (an older server's line): the short policy, so no MCP (W2).
+    expect(instanceOffersMcp({}, SHORT_READ_POLICY)).toBe(false);
   });
 });
 
@@ -195,7 +195,14 @@ describe('Gemini read-only runs enforce their policy (D18)', () => {
       expect(readOnlyAllows('LS', { path: join(project, 'out-link') }, s)).toBe(false);
       // An absolute glob is the search's root.
       expect(readOnlyAllows('Glob', { pattern: `${join(fakeHome, '.aws')}/**` }, s)).toBe(false);
-      expect(readOnlyAllows('Glob', { pattern: `${project}/**/*.md` }, s)).toBe(true);
+      // P3: a search over a folder holding a link into a denied place is refused (the one tree
+      // check counts the link as denied, whatever the pattern); a clean folder is searched.
+      expect(readOnlyAllows('Glob', { pattern: `${project}/**/*.md` }, s)).toBe(false);
+      mkdirSync(join(project, 'docs'));
+      writeFileSync(join(project, 'docs', 'a.md'), 'x');
+      expect(readOnlyAllows('Glob', { pattern: `${join(project, 'docs')}/**/*.md` }, s)).toBe(true);
+      // Every place the call names is judged, not only its first key.
+      expect(readOnlyAllows('Grep', { pattern: 'x', path: join(project, 'docs'), SearchPath: join(fakeHome, '.aws') }, s)).toBe(false);
       expect(readOnlyAllows('Grep', { pattern: 'x', glob: `${join(root, 'elsewhere')}/*.md` }, s)).toBe(false);
       // A read tool whose path cannot be found is refused (S9).
       expect(readOnlyAllows('Read', {}, s)).toBe(false);

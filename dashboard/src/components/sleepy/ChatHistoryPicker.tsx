@@ -7,6 +7,7 @@ import { useOverlayId } from '../../lib/useOverlayId';
 import { CommandModal, useListKeyboardNav } from '../search/CommandModal';
 import { highlight, queryTokens } from './phoneList';
 import { bindChatTool } from '../../lib/chatToolBinding';
+import { toolLabel } from '../../lib/runtimeTools';
 import './ChatHistoryPicker.css';
 
 /**
@@ -50,8 +51,8 @@ export interface PastSession {
   gitBranch: string;
   /** The new shell's cross-project History: the project this chat belongs to. */
   vault?: string;
-  /** A conversation on another tool (Track T). Absent = Claude. */
-  tool?: 'codex' | 'antigravity';
+  /** A conversation on another tool (Track T), its wire id. Absent = the default tool. */
+  tool?: string;
   /** A Super Agent's session, in a search or its opened entry. */
   super?: boolean;
   /** This row is a project's Super Agent entry, standing for this many sessions. */
@@ -401,7 +402,7 @@ export function ChatHistoryPicker({ open, onClose, onPick, openIds, projects, cu
                     {cross && scope === ALL && s.vault && <span className="chp-row-tag chp-row-vault">{s.vault}</span>}
                     {s.superCount !== undefined && <span className="chp-row-tag chp-row-tag--super" data-testid="chp-super-count">{t(s.superCount === 1 ? 'shell.history.superSession' : 'shell.history.superSessions').replace('{n}', String(s.superCount))}</span>}
                     {s.super && !superOf && <span className="chp-row-tag chp-row-tag--super" data-testid="chp-super-tag">{t('shell.history.superAgent')}</span>}
-                    {s.tool && <span className="chp-row-tag chp-row-tag--tool" data-testid="chp-tool-tag">{s.tool === 'antigravity' ? 'Antigravity' : 'Codex'}</span>}
+                    {s.tool && <span className="chp-row-tag chp-row-tag--tool" data-testid="chp-tool-tag">{toolLabel(s.tool)}</span>}
                     {isOpen && <span className="chp-row-tag">open</span>}
                     {s.gitBranch && <span className="chp-row-branch" title={s.gitBranch}>{s.gitBranch}</span>}
                     {s.superCount === undefined && <span className="chp-row-size">{sizeLabel(s.sizeBytes)}</span>}

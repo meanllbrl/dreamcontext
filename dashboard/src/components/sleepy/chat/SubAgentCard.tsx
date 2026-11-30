@@ -106,7 +106,7 @@ function PartySeal({ outcome }: { outcome: PartyOutcome }) {
 }
 
 export function SubAgentCard({
-  runs: allRuns, party: partyProp, explain = false, onDrillIn, onStop, rootRef, highlightRunId, peers = [], conversationId,
+  runs: allRuns, party: partyProp, explain = false, onDrillIn, onStop, stopMissing, rootRef, highlightRunId, peers = [], conversationId,
 }: {
   runs: SubAgentRun[];
   /** The dispatch batch these runs are, from `partyBatches`: its stage and round name the
@@ -120,6 +120,10 @@ export function SubAgentCard({
   /** Stop this one sub-agent and leave the rest of the turn running. Given only where the tool can
    *  (Claude's `stop_task`): a running row then wears a Stop beside it. Absent, no Stop is drawn. */
   onStop?: (run: SubAgentRun) => void;
+  /** The tool cannot stop one sub-agent alone: why, in the owner's words ("Gemini'de yok: …").
+   *  A running row then wears the Stop anyway, greyed and inert, with this as its tooltip (D16):
+   *  a control the tool lacks is shown, never hidden. Ignored when `onStop` is given. */
+  stopMissing?: string;
   /** The parent conversation's claude id, forwarded to each landed run's {@link SubAgentReport}
    *  so it can fetch that run's own transcript for the report text. Absent for a card
    *  rendered outside a live session — the report cards then stay on whatever the run itself
@@ -281,6 +285,17 @@ export function SubAgentCard({
                 data-subagent-stop={run.taskId}
                 aria-label={`Stop ${name || AGENT_ROLES[role].label}`}
                 onClick={() => onStop(run)}
+              >Stop</button>
+            )}
+            {!onStop && stopMissing && run.status === 'running' && (
+              <button
+                type="button"
+                className="chat-bgshells-btn chat-subagents-stop is-missing"
+                data-subagent-stop-missing={run.taskId}
+                aria-disabled="true"
+                aria-label={stopMissing}
+                title={stopMissing}
+                onClick={(e) => e.preventDefault()}
               >Stop</button>
             )}
             </div>

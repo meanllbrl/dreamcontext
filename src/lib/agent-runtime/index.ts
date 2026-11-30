@@ -9,7 +9,7 @@ export * from './core/outcome.js';
 export * from './core/capacity.js';
 export * from './core/fallback.js';
 export * from './core/history.js';
-// Every surface-policy export; `policyForSpec` lives in its own file so the gate hook can load
+// Every surface-policy export (`pathValuesOf`, `treeHoldsDenied` included); `policyForSpec` lives in its own file so the gate hook can load
 // surface-policy.ts without the Claude argv builders (runner, verdict) behind it.
 export * from './core/surface-policy.js';
-export { policyForSpec } from './core/policy-for-spec.js';
+export { decodeSurfaceSpec, encodeSurfaceSpec, policyForSpec, registerChatArgv, type ChatArgvBuilders } from './core/policy-for-spec.js';

@@ -5,10 +5,11 @@ import type { AutomationRunRef } from '../../lib/automationRunChat';
 import type { ChatMode } from '../../lib/chatModes';
 import type { ChatSession } from './chatSession';
 import type { ChatAgentPick, ToolPick } from './chat/ComposerMenus';
-import { claudeState, codexState } from './chat/model-picker/pickerModel';
 import type { ChatTool } from '../../lib/chatToolBinding';
 import { useI18n } from '../../context/I18nContext';
-import { codexModelConfig, useAgentTools } from '../../hooks/useAgentCapabilities';
+import { codexModelConfig, useAgentTools, useRuntimeTools } from '../../hooks/useAgentCapabilities';
+import { usePickerTools } from '../../hooks/usePickerTools';
+import { capOf, isDefaultTool, sameTool } from '../../lib/runtimeTools';
 import type { ChatFeed } from './chat/chatFeed';
 import { chatAgentFor } from '../../lib/chatAgentBinding';
 import { useMemberRunFeed } from './super/useMemberRunFeed';
@@ -140,25 +141,38 @@ function ChatPaneHostInner({
     (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'apps', id: string, vault?: string) => actions.openAppPage(page, id, vault), [actions],
   );
   const onSignIn = useCallback(() => actions.signIn(session), [actions, session]);
-  // A Codex chat reads Codex's own models and efforts; a Claude chat is unchanged.
+  // A chat on another tool reads that tool's own models and efforts; a default-tool chat is unchanged.
   const tools = useAgentTools().data;
-  const codexInfo = tools?.find((t) => t.tool === 'codex');
-  const antigravityInfo = tools?.find((t) => t.tool === 'antigravity');
-  const codexConfig = session.tool === 'codex' ? codexModelConfig(codexInfo) : session.tool === 'antigravity' ? codexModelConfig(antigravityInfo) : null;
+  const runtime = useRuntimeTools().data;
+  const ownInfo = isDefaultTool(session.tool) ? undefined : tools?.find((x) => sameTool(x.tool, session.tool));
+  const codexConfig = ownInfo ? codexModelConfig(ownInfo) : null;
   const paneConfig = codexConfig ?? modelConfig;
   const paneModel = codexConfig && !codexConfig.models.some((m) => m.id === model) ? codexConfig.defaultModel : model;
   const paneEffort = codexConfig && !codexConfig.efforts.includes(effort) ? codexConfig.defaultEffort : effort;
   const pickTool = actions.pickTool;
-  // The Super Agent is always Claude in the cape, and an agent's chat has no surface that could
-  // move it: both draw the same picker, with the other tools locked.
-  const lockNote = mode === 'super' ? t('chat.modelPicker.lock.super') : agentBound ? t('chat.modelPicker.lock.agent') : '';
+  // An agent's chat has no surface that could move it: its picker draws the other tools locked.
+  // The Super Agent moves to any tool whose `super` surface runs (a new Super chat there, like any
+  // tool switch); a tool whose surface does not run says why in the rail, never hidden (D16).
+  const lockNote = agentBound ? t('chat.modelPicker.lock.agent') : mode === 'super' && !pickTool ? t('chat.modelPicker.lock.super') : '';
   const lockOpen = t('chat.modelPicker.lock.open');
+  const pickerTools = usePickerTools(undefined, { addUnlisted: true, effort });
+  const unavailable = useMemo<Record<string, string> | undefined>(() => {
+    if (mode !== 'super') return undefined;
+    const out: Record<string, string> = {};
+    for (const x of pickerTools) {
+      if (sameTool(x.tool, session.tool, runtime ?? undefined)) continue;
+      const cap = capOf(x.tool, 'super', runtime ?? undefined);
+      if (cap.state === 'no') out[x.tool] = cap.why || t('chat.modelPicker.lock.super');
+    }
+    return Object.keys(out).length ? out : undefined;
+  }, [mode, pickerTools, session, runtime, t]);
   const toolPick = useMemo<ToolPick | undefined>(() => (pickTool || lockNote ? {
     current: session.tool,
-    tools: [claudeState(modelConfig), ...(codexInfo ? [codexState(codexInfo)] : []), ...(antigravityInfo ? [codexState(antigravityInfo)] : [])],
+    tools: pickerTools,
     onPick: (tool, picked) => pickTool?.(session.id, tool, picked),
     ...(lockNote ? { lock: { note: lockNote, openLabel: lockOpen } } : {}),
-  } : undefined), [pickTool, codexInfo, antigravityInfo, session, modelConfig, lockNote, lockOpen]);
+    ...(unavailable ? { unavailable } : {}),
+  } : undefined), [pickTool, pickerTools, session, lockNote, lockOpen, unavailable]);
 
   const paneProps: ComponentProps<typeof ChatPane> = {
     session,

@@ -31,7 +31,9 @@ describe('antigravityRoleMd', () => {
     expect(Object.keys(fm.data).sort()).toEqual(['description', 'name']);
     expect(fm.data.name).toBe('cart-auditor');
     expect(fm.data.description).toBe('The cart-auditor: of a fictional shop.');
-    expect(fm.content).toContain('dreamcontext snapshot');
+    // D13: the per-type briefing a Claude sub-agent of this type gets, never a full snapshot.
+    expect(fm.content).toContain('dreamcontext hook subagent-start --agent-type cart-auditor');
+    expect(fm.content).not.toContain('dreamcontext snapshot');
     expect(fm.content).toContain('dreamcontext-agent-core (/pkg/skill-agent-core/SKILL.md)');
     expect(fm.content).toContain('it never edits a file');
     expect(fm.content).toContain('invoke_subagent with subagent_name reviewer');

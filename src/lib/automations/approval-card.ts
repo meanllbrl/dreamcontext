@@ -52,7 +52,7 @@ export interface ApprovalCardFacts {
    *  `board`: only its home board. */
   reach: 'computer' | 'project' | 'board';
   /** The tool the run goes out on. */
-  tool: 'claude' | 'codex' | 'antigravity';
+  tool: string;
   board: string | null;
   /** The MCP servers the run is handed (none on a board). */
   mcp: string[];

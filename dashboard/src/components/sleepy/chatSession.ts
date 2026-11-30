@@ -14,7 +14,7 @@ import { chatToolFor, chatToolParam, type ChatTool } from '../../lib/chatToolBin
 import { raiseAskAttention } from '../../lib/attention';
 import {
   parseChatLine, BROWSER_FRAME_PREFIX, buildQuestionAnswer, isUrgentChatEvent, settledToolUseIds, parseTelegramClaim, TG_REF_SHAPE, TG_SENTINEL_CHAR,
-  type ChatEvent, type QuestionSpec, type ClientControl, type HandoffProgress,
+  type ChatEvent, type QuestionSpec, type ClientControl, type HandoffProgress, type FallbackWire,
 } from '../../lib/chatProtocol';
 import { isHubVerb, planHubAnswer, runHtmlSnapshot, runHubHandover, runHubRenderCard } from '../../lib/hubCommands';
 import { applyCardsFrame } from '../../lib/cardRecords';
@@ -492,6 +492,12 @@ export interface ConversationModel {
    * closed and a genuinely different one (another account, another reason) still shows.
    */
   accountSwitchDismissed?: string;
+  /**
+   * Each time a turn moved to another model (no capacity) or another account (a limit), or the
+   * move stopped (plan gemini-esitlik C5, D6), with where it happened (`items.length` when its
+   * frame arrived). Drawn as one grey line in place, never a card: the answer under it is the news.
+   */
+  fallbacks?: Array<{ at: number; frame: FallbackWire }>;
   /**
    * The account this process REALLY runs on, as the server spawned it. A session that asked
    * for none (`accountId === ''`) does not necessarily get the preferred one: the default
@@ -2372,6 +2378,15 @@ export function createChatSession(
         if (at >= 0) items[at] = { ...(items[at] as ChatCompactItem), status: 'done', summary };
         else items.push({ kind: 'compact', id: nextItemId(), status: 'done', ts: Date.now(), summary });
         conv = { ...conv, items };
+        return;
+      }
+      case 'fallback': {
+        const prior = conv.fallbacks ?? [];
+        const at = conv.items.length;
+        // A reattach can replay the frame: the same step at the same place is drawn once.
+        const key = JSON.stringify(ev.frame);
+        if (prior.some((f) => f.at === at && JSON.stringify(f.frame) === key)) return;
+        conv = { ...conv, fallbacks: [...prior, { at, frame: ev.frame }] };
         return;
       }
       case 'ignored':

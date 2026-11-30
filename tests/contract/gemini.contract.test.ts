@@ -35,6 +35,22 @@ runAdapterContract('gemini', () => geminiAdapter, 'fake', {
 
 const spec = (surface: string): SurfaceSpec => ({ surface, cwd: '/tmp/project', projectRoot: '/tmp/project' });
 
+describe('Gemini adapter: W2 chat capabilities (C7 rows 11-19)', () => {
+  it('leads a Super, opens a member tab and a card chat; the Super surface runs', () => {
+    const caps = geminiAdapter.capabilities.capabilities;
+    for (const name of ['superLeader', 'memberChat', 'cardChat'] as const) expect(caps[name]?.state, name).not.toBe('no');
+    expect(geminiAdapter.capabilities.surfaces.super?.state).not.toBe('no');
+    // The Auto note names the missing classifier (Build notes), in Turkish.
+    expect((caps.superLeader as { why?: string }).why).toMatch(/sınıflandırıcı yok/);
+  });
+  it('maps a Super at Auto to its native asking mode and a full Bypass to Bypass', () => {
+    const auto = { ...baselineOf('auto', 'interactive', 'super'), shell: { base: 'reads' as const, allow: ['dreamcontext super'] } };
+    expect(geminiModeFor(auto)).toEqual({ mode: 'default' });
+    expect(geminiModeFor(baselineOf('bypassPermissions', 'interactive', 'super'))).toEqual({ mode: 'bypassPermissions' });
+    expect(isPlainInteractiveBypass(baselineOf('bypassPermissions', 'supervised', 'super-child'))).toBe(false);
+  });
+});
+
 describe('Gemini adapter: identity and cells', () => {
   it('is gemini, stores as antigravity, and climbs Hydrogen then Flash', () => {
     expect([geminiAdapter.id, geminiAdapter.label, geminiAdapter.vendor, geminiAdapter.storedIds]).toEqual(['gemini', 'Gemini', 'Google', ['antigravity']]);
@@ -51,8 +67,15 @@ describe('Gemini adapter: identity and cells', () => {
       expect(envelopeMode(s, 'antigravity'), s).toBe(cell.state === 'no' ? null : cell.mode);
       if (cell.state === 'no') expect(cell.why?.trim().length, s).toBeGreaterThan(0);
     }
-    // No surface flipped from null in W1.
-    for (const s of ['board-agent', 'task-step', 'builder', 'peer', 'ask-write'] as const) expect(geminiAdapter.capabilities.surfaces[s]!.state, s).toBe('no');
+    // W2 flipped the builder, the task step and the board agent (C7 rows 1-3, 10), each with its
+    // Turkish note; peer and ask-write stay Claude's.
+    for (const s of ['peer', 'ask-write'] as const) expect(geminiAdapter.capabilities.surfaces[s]!.state, s).toBe('no');
+    for (const s of ['board-agent', 'task-step', 'builder'] as const) {
+      const cell = geminiAdapter.capabilities.surfaces[s] as { state: string; mode?: string; why?: string };
+      expect(cell.state, s).toBe('partial');
+      expect(cell.mode, s).toBe('write');
+      expect(cell.why?.trim().length, s).toBeGreaterThan(0);
+    }
     expect(geminiAdapter.capabilities.capabilities.fork).toEqual({ state: 'no', why: 'prompt cache yok; taze builder' });
   });
 
@@ -243,7 +266,12 @@ describe('Gemini adapter: headless receipt and the D6 ladder (fake t3-run)', () 
   it('refuses a surface Gemini cannot hold and a fork, before anything starts', async () => {
     let runs = 0;
     const runOnce = async () => { runs += 1; return { stdout: '', stderr: '', code: 0 }; };
-    expect((await runGeminiHeadless({ spec: spec('board-agent'), prompt: 'x', cwd: '/tmp' }, { runOnce }).result).outcome).toMatchObject({ kind: 'error' });
+    // Peer and ask-write stay Claude's on Gemini (the builder, task step and board agent run since W2).
+    for (const surface of ['peer', 'ask-write'] as const) {
+      const cell = geminiAdapter.capabilities.surfaces[surface] as { state: string; why?: string };
+      expect(cell.state, surface).toBe('no');
+      expect((await runGeminiHeadless({ spec: spec(surface), prompt: 'x', cwd: '/tmp' }, { runOnce }).result).outcome, surface).toEqual({ kind: 'error', text: cell.why });
+    }
     expect((await runGeminiHeadless({ spec: spec('automation'), prompt: 'x', cwd: '/tmp', fork: true }, { runOnce }).result).outcome).toEqual({ kind: 'error', text: 'prompt cache yok; taze builder' });
     expect(runs).toBe(0);
   });

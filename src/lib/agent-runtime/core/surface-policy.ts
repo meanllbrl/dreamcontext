@@ -18,7 +18,7 @@
  * Also here, the one source of Gemini's read set (`isGeminiRead`, S6/S9) and of the code-running
  * config paths no auto-allowed edit may touch (`CODE_CONFIG`).
  */
-import { realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { FIND_RUNS_OR_WRITES, READ_DC, READ_PROGRAMS, SYSTEM_BIN, isSedPrint, plainCommands } from '../../t3-bridge/headless-envelope.js';
@@ -333,6 +333,20 @@ export const READ_SET = Object.freeze({
 /** `READ_DC` verbs Gemini does not take (see `READ_SET`). */
 const GEMINI_DC_DROPPED = /^agents\b/;
 
+/**
+ * The one more `dreamcontext` read Gemini takes, exactly this shape: a Gemini sub-agent's first
+ * step, its type's SubagentStart briefing (D13, `roles.ts`). Pinned by its own test until the
+ * `READ_SET` pin is next edited. Checked on this build base (W2 fix round): the command reads no
+ * stdin, `enterHookProject` only `chdir`s to the env's `CLAUDE_PROJECT_DIR` (an env the agent's
+ * shell cannot set for its parent: a `VAR=` prefix is never a read), `generateSubagentBriefing`
+ * and `deliverForTurn` read brain files and print, and nothing on the path imports
+ * `child_process` or calls the recall judge (`snapshot.ts`, `rules-delivery.ts`, `hook-delivery.ts`
+ * import none; `version-check.ts` is read through its cache only). It writes nothing.
+ */
+export const GEMINI_BRIEFING_READ = Object.freeze({ verb: 'hook subagent-start --agent-type <role>', role: /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/ });
+const isBriefingRead = (rest: readonly string[]): boolean =>
+  rest.length === 4 && rest[0] === 'hook' && rest[1] === 'subagent-start' && rest[2] === '--agent-type' && GEMINI_BRIEFING_READ.role.test(rest[3]!);
+
 function geminiReadsOnly(words: readonly string[]): boolean {
   const first = words[0]!;
   // `X=/bin/cat rm -rf ~`: a first word with `=` is an assignment, never a program.
@@ -345,6 +359,7 @@ function geminiReadsOnly(words: readonly string[]): boolean {
   if (READ_SET.programs.includes(prog) && READ_PROGRAMS.has(prog)) return !(prog === 'find' && words.some((w) => FIND_RUNS_OR_WRITES.test(w)));
   if (prog === 'sed') return isSedPrint(words);
   if (prog === 'dreamcontext') {
+    if (isBriefingRead(words.slice(1))) return true;
     const rest = words.slice(1).join(' ');
     return READ_DC.test(rest) && !GEMINI_DC_DROPPED.test(rest);
   }
@@ -389,6 +404,122 @@ export function isGeminiRead(command: string, env: NodeJS.ProcessEnv, places: re
   if (!pathIsSafe(env.PATH, places)) return false;
   const commands = plainCommands(c);
   return !!commands && commands.length > 0 && commands.length <= 8 && commands.every(geminiReadsOnly);
+}
+
+// ─── Which paths a call touches (P3, class gate-judges-a-path-other-than-the-one-the-tool-reads) ─
+
+/** Keys whose value is content, never a place: skipped by {@link pathValuesOf}. */
+export const CONTENT_KEYS: readonly string[] = Object.freeze([
+  'CodeContent', 'ReplacementContent', 'ReplacementChunks', 'Content', 'Query', 'Instruction', 'Description', 'CommandLine',
+]);
+
+/** A value spelled like a path: absolute, `~`, `./`, `../`, or a `file://` URI. */
+const PATH_LIKE = /^(?:\/|~(?:\/|$)|\.\.?(?:\/|$)|file:\/\/)/i;
+
+/** `file:///a%20b` → `/a b`; anything unreadable as a URI is kept as written (and judged so). */
+function decodeFileUri(v: string): string {
+  if (!/^file:\/\//i.test(v)) return v;
+  try {
+    const u = new URL(v);
+    return u.host && u.host !== 'localhost' ? v : decodeURIComponent(u.pathname);
+  } catch { return v; }
+}
+
+/**
+ * Every string value, and every string inside an array value, under ANY key at any depth (up to
+ * 8 levels), that looks like a path, `file://` URIs decoded. The content keys
+ * ({@link CONTENT_KEYS}) are skipped. Order kept, duplicates dropped. A caller judges a call on
+ * EVERY value this returns, never on the first key it happens to know.
+ */
+export function pathValuesOf(args: unknown): string[] {
+  const out: string[] = [];
+  const add = (v: string): void => { const d = decodeFileUri(v.trim()); if (d && !out.includes(d)) out.push(d); };
+  const walk = (v: unknown, depth: number): void => {
+    if (depth > 8 || v === null || v === undefined) return;
+    if (typeof v === 'string') { if (PATH_LIKE.test(v.trim())) add(v); return; }
+    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
+    if (typeof v === 'object') {
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (!CONTENT_KEYS.includes(k)) walk(x, depth + 1);
+    }
+  };
+  walk(args, 0);
+  return out;
+}
+
+/** Entries the tree check looks at, and how long it may take (well inside the gate hook's 15 s). */
+export const TREE_CHECK_MAX_ENTRIES = 20_000;
+export const TREE_CHECK_MAX_MS = 3_000;
+/** Folders the tree check does not descend into; the check itself is never dropped. */
+const TREE_SKIP: ReadonlySet<string> = new Set(['node_modules', '.git']);
+
+/** A Claude-style glob as a regex over a path (`**` any depth, `*` and `?` inside one segment). */
+function globRe(glob: string): RegExp {
+  let out = '';
+  for (let i = 0; i < glob.length; i += 1) {
+    const ch = glob[i]!;
+    if (ch === '*' && glob[i + 1] === '*') { out += '.*'; i += 1; if (glob[i + 1] === '/') i += 1; continue; }
+    if (ch === '*') { out += '[^/]*'; continue; }
+    if (ch === '?') { out += '[^/]'; continue; }
+    out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${out}$`);
+}
+
+/** One path against the `anywhere` patterns: `**` + `/x` by its name, anything else by its whole path. */
+export function anywhereDenied(path: string, patterns: readonly string[]): boolean {
+  const name = path.split(/[\\/]/).pop() ?? '';
+  return patterns.some((g) => (g.startsWith('**/') && !g.slice(3).includes('/') ? globRe(g.slice(3)).test(name) : globRe(g).test(path)));
+}
+
+/** Is a read of `p` refused by the read denies? Its spelling and its real place are both judged. */
+export function readDeniedPath(p: string, deny: ReadDeny | null): boolean {
+  if (!deny) return false;
+  const forms = [resolve(p), nearestReal(p)];
+  if (deny.homeDirs.some((d) => forms.some((f) => within(f, resolve(d)) || within(f, nearestReal(d))))) return true;
+  if (deny.homeFiles.some((h) => forms.some((f) => f === resolve(h) || f === nearestReal(h)))) return true;
+  return forms.some((f) => anywhereDenied(f, deny.anywhere));
+}
+
+/**
+ * The one bounded tree check for a search or a recursive listing under read denies (S9): `denied`
+ * when the root itself is denied, when a denied folder or file lies at or under it, when the tree
+ * holds a name an `anywhere` pattern matches, or a link into a denied place; `too-big` past the
+ * bound (the caller refuses: "search a narrower folder"); else `clean`. `node_modules` and `.git`
+ * are not descended into. `~` in `root` is `home`.
+ */
+export function treeHoldsDenied(
+  root: string,
+  deny: ReadDeny,
+  o: { home?: string; maxEntries?: number; maxMs?: number; now?: () => number } = {},
+): 'clean' | 'denied' | 'too-big' {
+  const home = o.home ?? process.env.HOME ?? '';
+  const start = root === '~' ? home : root.startsWith('~/') ? join(home, root.slice(2)) : root;
+  const rootSpelled = resolve(start);
+  const rootReal = nearestReal(start);
+  if (readDeniedPath(start, deny)) return 'denied';
+  for (const d of [...deny.homeDirs, ...deny.homeFiles]) {
+    if ([resolve(d), nearestReal(d)].some((x) => within(x, rootReal) || within(x, rootSpelled))) return 'denied';
+  }
+  const max = o.maxEntries ?? TREE_CHECK_MAX_ENTRIES;
+  const now = o.now ?? Date.now;
+  const until = now() + (o.maxMs ?? TREE_CHECK_MAX_MS);
+  let seen = 0;
+  const stack = [rootReal];
+  while (stack.length) {
+    const dir = stack.pop()!;
+    let names: string[];
+    try { names = readdirSync(dir); } catch { continue; }
+    for (const n of names) {
+      if (++seen > max || now() > until) return 'too-big';
+      const p = join(dir, n);
+      let st;
+      try { st = lstatSync(p); } catch { continue; }
+      if (st.isSymbolicLink()) { if (readDeniedPath(p, deny)) return 'denied'; continue; }
+      if (anywhereDenied(p, deny.anywhere)) return 'denied';
+      if (st.isDirectory() && !TREE_SKIP.has(n)) stack.push(p);
+    }
+  }
+  return 'clean';
 }
 
 /** The folder a `write.allow` glob writes under (`/out/**` → `/out`). */

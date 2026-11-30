@@ -26,6 +26,7 @@ import { claudeConversationExists } from './routes/agent-spawn-shared.js';
 import { findLiveChat, stopLiveChat } from './routes/agent-chat-live.js';
 import { readAgentUiSettings } from './routes/launcher.js';
 import { rosterPermissionMode } from './routes/agent-sessions.js';
+import { capRuns, capability, defaultToolId, resolveToolId } from '../lib/agent-runtime/index.js';
 
 /** What a wake did. `live`: the Super already runs (its injector is there). `started`: a process
  *  was spawned and registered its injector. `refused`: no Super may run for this session now (off,
@@ -165,21 +166,29 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
   let model: string;
   let effort: string;
   let bypass = false;
+  /** The Super's own tool (plan gemini-esitlik D11): the member's, or main's saved one, when that
+   *  tool can lead a Super; otherwise Claude, as before. Asked of the tool, never of its id. */
+  let tool: string | null = null;
   if (o.member) {
     let agent: ReturnType<typeof getAgent> = null;
     try { agent = getAgent(contextRoot, o.member, o.home); } catch { agent = null; }
+    tool = superToolOf(agent?.tool ?? null);
     const claude = !agent?.tool;
-    model = (claude && agent?.model) || MEMBER_FALLBACK.model;
-    effort = (claude && agent?.effort) || MEMBER_FALLBACK.effort;
+    // A member on another tool runs on its own model, or that tool's default: never a Claude alias.
+    model = tool ? agent?.model || '' : (claude && agent?.model) || MEMBER_FALLBACK.model;
+    effort = tool ? agent?.effort || '' : (claude && agent?.effort) || MEMBER_FALLBACK.effort;
   } else {
     const s = readAgentUiSettings();
-    model = s.superModel;
-    effort = s.superEffort;
+    // Forward-compatible read (no setting names it yet): main's Super on a tool the owner saved.
+    tool = superToolOf((s as unknown as { superTool?: unknown }).superTool);
+    model = tool ? '' : s.superModel;
+    effort = tool ? '' : s.superEffort;
     // The window spawns main's Super under the project's chat permission mode (its roster's).
     bypass = rosterPermissionMode(contextRoot) === 'bypass';
   }
   // A record whose first turn never ran has no transcript yet: started under its id, never resumed.
-  const resumed = claudeConversationExists(o.sessionId);
+  // A bridge Super always names its pane: the bridge resumes the thread its tab map recorded.
+  const resumed = tool ? true : claudeConversationExists(o.sessionId);
   const sock = new HeadlessSocket();
   const asked = Date.now();
   appendOpenLog('telegram_headless_start', { session: short, member: o.member ?? 'main', resumed, cause }, o.home);
@@ -188,6 +197,7 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
       bypass, serverStarted: true, sessionId: resumed ? '' : o.sessionId, resumeId: resumed ? o.sessionId : '', model, effort, mode: 'super',
       account: '', initialPrompt: '', deferPrompt: false, vault: o.vault,
       ...(o.member ? { agent: o.member } : {}),
+      ...(tool ? { tool: tool as never } : {}),
       // A wake, never a respawn: the Global team's G1 refuses it (plan ekip-penceresi-v2 C5).
       cause: 'wake',
     });
@@ -207,6 +217,13 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
   const t = setTimeout(() => sock.close(), 0);
   t.unref?.();
   return 'started';
+}
+
+/** The tool a headless Super starts on: one whose capabilities say it can lead a Super, else null (Claude). */
+export function superToolOf(stored: unknown): string | null {
+  // The default tool (Claude) is today's path: no `tool` at all.
+  if (typeof stored !== 'string' || !stored || resolveToolId(stored) === defaultToolId()) return null;
+  return capRuns(capability(stored, 'superLeader')) ? stored : null;
 }
 
 /** Tests only. */

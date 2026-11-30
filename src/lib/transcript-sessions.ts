@@ -28,12 +28,17 @@
  * shapes are the norm, never an error.
  */
 
-import { closeSync, existsSync, fstatSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { userPromptOf } from './transcript-history.js';
 import { listClaudeAccounts } from './claude-accounts.js';
 import { realPath } from './real-path.js';
+import { geminiHistory } from './agent-runtime/adapters/gemini/history.js';
+import type { HistoryApi } from './agent-runtime/contract.js';
+
+/** The Gemini adapter's registry id (data, never compared here). */
+const geminiAdapterId = 'gemini';
 
 /** One past conversation, as the history picker shows it. */
 export interface PastSession {
@@ -63,6 +68,9 @@ export interface PastSession {
   /** This conversation was opened BY a machine, not typed into by a person — see
    *  {@link isAgentRun}. Hidden from the picker unless it is deliberately asked for. */
   agentRun: boolean;
+  /** The registry id of the tool that ran it, when it is not Claude's own folder (plan
+   *  gemini-esitlik D15: Past chats read the neutral history). Absent = a Claude session. */
+  tool?: string;
 }
 
 /** A {@link PastSession} plus the lowercased search haystack, which stays server-side —
@@ -589,7 +597,38 @@ export interface TranscriptFile {
   id: string;
   mtimeMs: number;
   size: number;
+  /** The registry id of the tool whose neutral transcript this is; absent = Claude's. */
+  tool?: string;
 }
+
+/** The other tools whose transcripts are neutral JSONL in one flat folder (D4), with their registry id. */
+const OTHER_NEUTRAL: ReadonlyArray<{ tool: string; api: HistoryApi }> = [{ tool: geminiAdapterId, api: geminiHistory }];
+const CWD_HEAD_BYTES = 16 * 1024;
+
+/** The first `cwd` a transcript's head records, else its adapter's own record (D4), else ''. */
+function neutralCwdOf(path: string, id: string, api: HistoryApi, home: string): string {
+  let fd: number | null = null;
+  try {
+    fd = openSync(path, 'r');
+    const buf = Buffer.alloc(CWD_HEAD_BYTES);
+    const n = readSync(fd, buf, 0, CWD_HEAD_BYTES, 0);
+    for (const line of buf.subarray(0, n).toString('utf-8').split('\n')) {
+      if (!line.trim()) continue;
+      try { const r = JSON.parse(line) as { cwd?: unknown }; if (typeof r.cwd === 'string' && r.cwd) return r.cwd; } catch { /* a cut line */ }
+    }
+  } catch { /* unreadable: the adapter may still know */ } finally {
+    if (fd !== null) try { closeSync(fd); } catch { /* closed */ }
+  }
+  try { return api.cwdOf?.(id, path, home) ?? ''; } catch { return ''; }
+}
+
+const underRoot = (cwd: string, root: string): boolean => {
+  let real = cwd;
+  try { real = realPath(cwd); } catch { /* compare as spelled */ }
+  let r = root;
+  try { r = realPath(root); } catch { /* as spelled */ }
+  return [cwd, real].some((c) => c === r || c.startsWith(r.endsWith(sep) ? r : r + sep) || c === root || c.startsWith(root + sep));
+};
 
 /**
  * The project's transcript files across every account dir ({@link resolveProjectDirs}),
@@ -599,8 +638,38 @@ export interface TranscriptFile {
 export function listTranscriptFiles(
   projectRoot: string,
   home: string = homedir(),
+  o: {
+    /** Also the other tools' neutral transcripts whose `cwd` is this project (D15). Off by
+     *  default: a picker that resumes with `claude` must not offer a Gemini session. */
+    otherTools?: boolean;
+  } = {},
 ): { files: TranscriptFile[]; truncated: boolean } {
   const byId = new Map<string, TranscriptFile>();
+  if (o.otherTools) {
+    for (const { tool, api } of OTHER_NEUTRAL) {
+      let sources: string[] = [];
+      try { sources = api.sources(home); } catch { sources = []; }
+      for (const dir of sources) {
+        let names: string[];
+        try { names = readdirSync(dir); } catch { continue; }
+        for (const name of names) {
+          const m = JSONL_RE.exec(name);
+          if (!m) continue;
+          const path = join(dir, name);
+          try {
+            const st = lstatSync(path);
+            if (!st.isFile() || st.size === 0) continue;
+            const cwd = neutralCwdOf(path, m[1], api, home);
+            // Only this project's: a transcript with no known folder is excluded (D4).
+            if (!cwd || !underRoot(cwd, projectRoot)) continue;
+            byId.set(`${tool}/${m[1]}`, { path, id: m[1], mtimeMs: st.mtimeMs, size: st.size, tool });
+          } catch {
+            /* vanished between readdir and stat */
+          }
+        }
+      }
+    }
+  }
   for (const dir of resolveProjectDirs(projectRoot, home)) {
     let names: string[];
     try { names = readdirSync(dir); } catch { continue; }
@@ -712,11 +781,13 @@ export function listPastSessions(
     files?: { files: TranscriptFile[]; truncated: boolean };
     /** Only these conversations, judged before `limit` (an app's window lists its own). */
     onlyIds?: ReadonlySet<string>;
+    /** Also the other tools' sessions of this project, each row carrying its `tool` (D15). */
+    otherTools?: boolean;
   } = {},
 ): ListPastSessionsResult {
   const home = opts.home ?? homedir();
   const limit = Math.min(MAX_LIMIT, Math.max(1, opts.limit ?? DEFAULT_LIMIT));
-  const { files: scanned, truncated } = opts.files ?? listTranscriptFiles(projectRoot, home);
+  const { files: scanned, truncated } = opts.files ?? listTranscriptFiles(projectRoot, home, { otherTools: opts.otherTools === true });
 
   const all: Array<IndexedSession & { path: string }> = [];
   for (const c of scanned) {
@@ -748,6 +819,7 @@ export function listPastSessions(
         lines: [named, ...summary.lines],
       }
       : { ...summary, path: c.path });
+    if (c.tool) all[all.length - 1]!.tool = c.tool;
   }
 
   const folded = foldCase(opts.query ?? '').trim();

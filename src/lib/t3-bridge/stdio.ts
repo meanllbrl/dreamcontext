@@ -38,9 +38,42 @@ import { isInjectedUserText } from './codex-history.js';
 import { isCardFeedbackText } from '../chat-view-spec.js';
 import { expandSlash, slashCommandNames } from './slash.js';
 import { codexStorePlan, planLaunchArgs } from '../codex-mcp.js';
-import { SURFACE_ENV, getAdapter, markCapacity, policyForSpec, type SurfacePolicy } from '../agent-runtime/index.js';
+import { SURFACE_ENV, capacityStep, defaultSentId, getAdapter, markCapacity, shortPolicy, type FallbackFrame, type ModelInfo, type SurfacePolicy } from '../agent-runtime/index.js';
 
 export type AppContext = { key: string; text: string };
+
+/** How many times one owner turn climbs the capacity ladder before it stops (D6). */
+export const CHAT_LADDER_MAX = 6;
+
+/**
+ * One capacity refusal in a chat (D6, C5): the next rung on the same account, as the exact model id
+ * to send, and the frame the pane draws as the grey line. The refused id is matched against the
+ * account's models (a model alone, or a model at one of its efforts). A turn that ran a tool, a
+ * model not in the list, or no rung left: `next` null, the frame's `to` null (stopped). Never
+ * another account (S5), never a rung already tried in this turn.
+ */
+export function chatCapacityStep(i: {
+  tool: string; account: string; refused: string; models: ModelInfo[]; familyOrder: string[];
+  ranTools: readonly string[]; tried?: ReadonlySet<string>; home?: string;
+}): { next: string | null; frame: FallbackFrame } {
+  let model = i.refused;
+  let effort: string | null = null;
+  for (const m of i.models) {
+    if (m.id === i.refused) { model = m.id; effort = null; break; }
+    const e = m.efforts.find((x) => defaultSentId(m.id, x.id) === i.refused);
+    if (e) { model = m.id; effort = e.id; break; }
+  }
+  const tried = i.tried ?? new Set<string>();
+  // A rung this turn already tried counts as marked, whether or not its mark reached the file.
+  const models = i.models.map((m) => ({ ...m, efforts: m.efforts.map((e) => (tried.has(defaultSentId(m.id, e.id)) ? { ...e, capacityUntil: Number.MAX_SAFE_INTEGER } : e)) }));
+  const step = capacityStep({ tool: i.tool, account: i.account, model, effort, models, familyOrder: i.familyOrder, ranTools: i.ranTools, ...(i.home ? { home: i.home } : {}) });
+  const next = step.next ? defaultSentId(step.next.model, step.next.effort) : null;
+  if (next && tried.has(next)) return { next: null, frame: { ...step.frame, to: null } };
+  return { next, frame: step.frame };
+}
+
+/** The ack of a live mode switch on a tool whose policy rides its process env (D10). */
+export const MODE_SWITCH_REOPENS = 'The permission mode changes on a fresh process: this conversation reopens with the new mode.';
 
 /** S1's one degraded start: an interactive Bypass whose gate hook could not be set up. */
 export const GEMINI_GATE_LOSS_NOTICE = "Gemini'nin kapısı kurulamadı: okumalar ve web serbest, her düzenleme ve komut sana sorulur.";
@@ -64,20 +97,19 @@ export function gateStartRule(o: {
 }
 
 /**
- * The surface policy a bridge start runs under (D18): the one the caller computed, else the chat
- * row of `mode`. Until W2 derives the chat rows, a chat with no policy given is `SHORT_READ_POLICY`
- * (`policyForSpec` reads the pending derivation as the narrowest value).
+ * The surface policy a bridge start runs under (D18): the one `t3-chat` or `t3-run` computed from
+ * the start's spec. A start that names none (an older server's line) is `SHORT_READ_POLICY`,
+ * narrowest: the bridge never derives a policy itself.
  */
 export function bridgePolicy(args: Pick<StdioArgs, 'surface' | 'mode' | 'cwd'>): SurfacePolicy {
-  return args.surface ?? policyForSpec({ surface: 'chat', mode: args.mode, cwd: args.cwd, projectRoot: args.cwd });
+  return args.surface ?? shortPolicy('chat');
 }
 
 /**
  * Whether a Gemini start offers MCP servers (the brain, the owner's stores, a child's lean set):
- * only when its policy has `mcp: true` (D18). A start with no policy given keeps today's offer
- * until W2 hands every chat its policy; `t3-run` always hands one.
+ * only when its policy has `mcp: true` (D18).
  */
-export const instanceOffersMcp = (args: Pick<StdioArgs, 'surface'>, policy: SurfacePolicy): boolean => (args.surface ? policy.mcp : true);
+export const instanceOffersMcp = (_args: Pick<StdioArgs, 'surface'>, policy: SurfacePolicy): boolean => policy.mcp;
 
 export interface StdioArgs {
   readonly tool: BridgeSessionOptions['tool'];
@@ -428,6 +460,77 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       args.mcpConfig ? codexLeanMcpArgs(args.mcpConfig, { node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '' }) : '',
       storePlan ? planLaunchArgs(storePlan) : '',
     ].filter(Boolean).join(' ');
+  /**
+   * The capacity ladder in a chat (plan gemini-esitlik D6, C5, criterion 16): a turn the tool
+   * refused for lack of server capacity (to-wire.ts `dc_capacity`) that ran no tool goes again,
+   * the same words in the same conversation, on the next rung of the same account; the pane gets
+   * the grey line as the C5 frame. A refusal after a tool ran, or with no rung left, ends the turn
+   * with the frame's `to: null` (and its `ranTools`). Never another account.
+   */
+  let turnPrompt: { text: string; context: AppContext[] } | null = null;
+  let turnTools: string[] = [];
+  let ladderTried = new Set<string>();
+  let ladderRungs = 0;
+  const ladderTakes = (frame: WireFrame): boolean => {
+    if (frame.type === 'assistant' && !frame.parent_tool_use_id) {
+      const content = (frame.message as { content?: unknown } | undefined)?.content;
+      if (Array.isArray(content)) for (const b of content as Array<Record<string, unknown>>) if (b?.type === 'tool_use' && typeof b.name === 'string') turnTools.push(b.name);
+      return false;
+    }
+    if (!isInstanceTool(args.tool) || frame.type !== 'result' || frame.parent_tool_use_id || frame.dc_synthetic || !frame.dc_capacity || typeof frame.dc_capacity !== 'object') return false;
+    const adapter = getAdapter(args.tool);
+    if (!adapter) return false;
+    const named = (frame.dc_capacity as { model?: unknown }).model;
+    const refused = typeof named === 'string' && named ? named : currentModel;
+    const account = instanceAccount ?? INSTANCE_PRIMARY_ID;
+    const ranTools = [...new Set(turnTools)];
+    const prompt = turnPrompt;
+    ladderTried.add(refused);
+    // A turn that ran a tool, or one we cannot repeat, stops here: the frame says so, then the result.
+    if (!prompt || ranTools.length || ladderRungs >= CHAT_LADDER_MAX) {
+      emit(chatCapacityStep({ tool: adapter.id, account, refused, models: [], familyOrder: adapter.familyOrder, ranTools, tried: ladderTried, home }).frame as unknown as WireFrame);
+      return false;
+    }
+    if (refused) markCapacity(adapter.id, account, refused, { home });
+    void (async () => {
+      const models = await adapter.models(account).catch(() => [] as ModelInfo[]);
+      const step = chatCapacityStep({ tool: adapter.id, account, refused, models, familyOrder: adapter.familyOrder, ranTools, tried: ladderTried, home });
+      emit(step.frame as unknown as WireFrame);
+      if (!step.next) { onSessionFrame(frame, true); return; }
+      ladderRungs += 1;
+      ladderTried.add(step.next);
+      session.setModel(step.next);
+      currentModel = step.next;
+      turnTools = [];
+      chain = chain.then(() => session.send(prompt.text, prompt.context)).catch((err) => {
+        emit({ type: 'system', subtype: 'bridge_error', message: String(err).slice(0, 400), dc_tool: args.tool });
+        onSessionFrame(frame, true);
+      });
+    })();
+    return true;
+  };
+  /** Every frame the session emits, in order (the ladder may hold a capacity result back). */
+  function onSessionFrame(frame: WireFrame, skipLadder = false): void {
+    if (!skipLadder && ladderTakes(frame)) return;
+    emit(frame);
+    noteEdit(frame);
+    if (keepsThread && frame.type === 'assistant' && (frame.message as { model?: unknown } | undefined)?.model !== '<synthetic>') {
+      const content = (frame.message as { content?: unknown } | undefined)?.content;
+      const said = Array.isArray(content) ? content.map((b) => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('') : '';
+      recordThreadTurn(session?.nativeThreadId ?? '', args.cwd, 'assistant', said, home, args.account);
+    }
+    // A refused or failed turn may never have put the snapshot in the thread: the next one carries it.
+    if (frame.type === 'result' && frame.is_error) brainSent = false;
+    // A synthetic result (the /clear or /effort answer) is not a turn Codex ran: it records nothing.
+    if (frame.type === 'result' && !frame.dc_synthetic) owe(deps.onResult?.(session, frame));
+    // A local answer held behind a running turn goes out after that turn's own result.
+    if (frame.type === 'result' && !frame.dc_synthetic && heldAnswers.length) for (const f of heldAnswers.splice(0)) emit(f);
+    // Messages that waited for this turn go in now, as one turn, the way a steer joins one.
+    if (frame.type === 'result' && !frame.dc_synthetic && heldMessages.length) {
+      const text = heldMessages.splice(0).join('\n\n');
+      setImmediate(() => { chain = chain.then(() => handle({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })).catch(() => undefined); });
+    }
+  }
   // Before the open: a pane closed during a stuck start must still end the agent T3 started.
   const opening = new AbortController();
   let opened = false;
@@ -455,11 +558,19 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       ...(instanceServers.length ? { mcpServers: instanceServers } : {}),
       ...(deps.openLimitMs ? { openLimitMs: deps.openLimitMs } : {}),
       ...(gateBeat ? { gateBeat } : {}),
+      // D10: the agent asks the bridge for every edit and command, answered under the policy. A
+      // degraded start (S1) has none: every ask is the owner's card, as the notice says.
+      ...(isInstanceTool(args.tool) && !gateLoss && args.surface ? { surface: policy } : {}),
       // The account's live windows, for the server's switch and the Settings bars (never a secret).
       onUsageLimits: (u) => emit({ type: 'system', subtype: 'dc_usage', dc_tool: args.tool, windows: u.windows, checked_at: u.checkedAt }),
       // DREAMCONTEXT_CONTEXT_BY: the bridge injects the brain, so a project's opt-in `.codex/hooks.json`
       // stays quiet in this session (its `.env` gate still runs; hook.ts beginCodexHookFormat).
       // DREAMCONTEXT_AGENT_TOOL: a dreamcontext command the agent runs prints in its words (tool-text.ts).
+      // S2 (plan gemini-esitlik D11): the window's key rides this env and nothing else. The chat
+      // server put DREAMCONTEXT_WINDOW_TOKEN and DREAMCONTEXT_WINDOW_URL in this bridge's own env
+      // (agent-chat.ts `mintWindowToken`); they pass on to the agent and so to its shell, where
+      // `dreamcontext super <verb>` sends the token as a header. Never argv. A headless run
+      // (`t3-run`) strips both before it starts (gemini adapter `runGeminiHeadless`).
       env: { ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson },
       stateRoot: join(home, '.dreamcontext', 't3'),
       extraRoots: args.extraRoots ?? [],
@@ -476,26 +587,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       onSidechain: (taskId, frame) => { if (session) appendSubagentStep(home, session.nativeThreadId, args.cwd, taskId, frame); },
       // Codex announces a compaction as it starts: the PreCompact hook digests the thread first.
       onCompacting: () => { if (session) deps.brain?.compacting?.(session.nativeThreadId, deps.transcriptFor?.(session.nativeThreadId) ?? null); },
-      emit: (frame) => {
-        emit(frame);
-        noteEdit(frame);
-        if (keepsThread && frame.type === 'assistant' && (frame.message as { model?: unknown } | undefined)?.model !== '<synthetic>') {
-          const content = (frame.message as { content?: unknown } | undefined)?.content;
-          const said = Array.isArray(content) ? content.map((b) => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('') : '';
-          recordThreadTurn(session?.nativeThreadId ?? '', args.cwd, 'assistant', said, home, args.account);
-        }
-        // A refused or failed turn may never have put the snapshot in the thread: the next one carries it.
-        if (frame.type === 'result' && frame.is_error) brainSent = false;
-        // A synthetic result (the /clear or /effort answer) is not a turn Codex ran: it records nothing.
-        if (frame.type === 'result' && !frame.dc_synthetic) owe(deps.onResult?.(session, frame));
-        // A local answer held behind a running turn goes out after that turn's own result.
-        if (frame.type === 'result' && !frame.dc_synthetic && heldAnswers.length) for (const f of heldAnswers.splice(0)) emit(f);
-        // Messages that waited for this turn go in now, as one turn, the way a steer joins one.
-        if (frame.type === 'result' && !frame.dc_synthetic && heldMessages.length) {
-          const text = heldMessages.splice(0).join('\n\n');
-          setImmediate(() => { chain = chain.then(() => handle({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })).catch(() => undefined); });
-        }
-      },
+      emit: (frame) => { onSessionFrame(frame); },
     });
   } catch (err) {
     // A timeout measured nothing about the sign-in: its text must not read as a refusal from the tool.
@@ -656,6 +748,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // A hidden turn the server wrote (a skipped card told back, card-feedback.ts) is no owner text.
       if (keepsThread && !isInjectedUserText(text)) recordThreadTurn(session.nativeThreadId, args.cwd, 'user', text, home, args.account);
       const context = session.busy || nativeCommand ? [] : [...titler.nudge(), ...pending.splice(0), ...onceAThread(brain)];
+      // A new owner turn (never a steer into a running one) is what the ladder repeats on capacity.
+      if (!session.busy) { turnPrompt = { text: expanded ?? text, context }; turnTools = []; ladderTried = new Set(); ladderRungs = 0; }
       await session.send(expanded ?? text, args.tool === 'codex' ? fitCodexContext(context) : context);
       return;
     }
@@ -698,6 +792,13 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           return;
         }
         case 'set_permission_mode':
+          // D10: the policy lives in this process's env (the agent's gate reads it), so a switch on
+          // a tool that takes it is refused here: the pane's fallback reopens the same conversation
+          // (`session/load`) on a fresh process that carries the new policy.
+          if (isInstanceTool(args.tool) && args.surface) {
+            ack(frame.request_id, MODE_SWITCH_REOPENS);
+            return;
+          }
           // No gate: Bypass stays off, whatever the composer sends.
           if (typeof req.mode === 'string' && !gateLoss) session.setMode(req.mode);
           ack(frame.request_id);

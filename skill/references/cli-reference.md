@@ -816,6 +816,19 @@ Every posted banner is appended to `~/.dreamcontext/notifications.jsonl` (`{id, 
 
 ---
 
+## History
+
+Read any session of this project, whichever tool ran it: Claude, Gemini (the Antigravity agent) or Codex. A Claude agent reads a Gemini session and a Gemini agent reads a Claude one through the same commands; use them to see what another agent (a Super child, a builder, a teammate, a sleep cycle) did, with its tool calls.
+
+| Command | Description |
+|---|---|
+| `history list [--tool <id>] [--since <when>] [--limit <n>] [--json]` | This project's sessions on every tool, newest first: time, tool, session id, folder. `--tool claude\|gemini\|codex` (`antigravity` = `gemini`); `--since` takes an ISO date or a span back from now (`30m`, `12h`, `3d`, `2w`); `--limit` defaults to 50. A Gemini session whose folder is not known is left out and counted ("yerini bilmediğim N Gemini oturumu"), and so is what a tool's own listing cap leaves out. |
+| `history read <session> [--tail <n>] [--tool <id>] [--json]` | One session with who said what and every tool call (and result, where the tool records one). `--tail N` keeps its last N records; `--json` prints the neutral JSONL records (`type`, `sessionId`, `uuid`, `timestamp`, `cwd`, `tool`, `message`). |
+
+What it serves and hides: only a session whose folder is this project, one of its linked repos or one of their worktrees; the id is checked before any path is read, and a file reached through a link or outside its tool's folder is never read. Output is redacted: credential shapes (GitHub, AWS, Google, Slack, Anthropic, Stripe and OpenAI keys, private-key blocks, JWTs, `Bearer` values, `password`/`secret`/`token`/`api_key` assignments), then the token values this process holds; a commit SHA survives. `history` is refused on the surfaces that deny credential reads (`ask`, `light`, a board quick edit, an approval question, a board agent, a Gemini run with no surface set).
+
+---
+
 ## Other
 
 | Command | Description |
@@ -836,7 +849,7 @@ Every posted banner is appended to `~/.dreamcontext/notifications.jsonl` (`{id, 
 | `snapshot` | Output the context snapshot (used by SessionStart). `--tokens`, `--vault <name>`. Budget-bounded — see [Snapshot budget](#snapshot-budget--the-harness-limit). |
 | `migrations pending\|apply-diagrams\|record` | Inspect/apply brain-structure migrations. `record --files --summary`. |
 | `feedback` | File a gap/bug upstream as a GitHub issue. See [improving-dreamcontext.md](improving-dreamcontext.md). |
-| `hook <name>` | Hook handlers (called by the platform, not you): `session-start`, `stop`, `subagent-start`, `pre-tool-use`, `user-prompt-submit`, `post-tool-use`, `pre-compact`, `ensure-dashboard`, `refresh-asset-drift`. |
+| `hook <name>` | Hook handlers (called by the platform, not you): `session-start`, `stop`, `subagent-start`, `pre-tool-use`, `user-prompt-submit`, `post-tool-use`, `pre-compact`, `ensure-dashboard`, `refresh-asset-drift`. `hook subagent-start --agent-type <role>` prints the same briefing as plain text and reads no stdin: a Gemini sub-agent's first step. |
 
 ---
 
@@ -910,7 +923,7 @@ The chain **ends at `people-roster`**. Objectives and theses give way before tas
 
 ## Sub-agent briefing budget
 
-Every sub-agent starts with a briefing from the SubagentStart hook (`hook subagent-start`), picked by the hook input's `agent_type`. Since 2026-11-12 the default is the **lean** form, about 1,200 tokens: the recall directive and where features, knowledge and tasks live; a one-line pointer to an active task-format override (`_dream_context/overrides/task.md`); the project line with linked repos; every **pinned** knowledge file with its path; the pattern banner with a count and `dreamcontext patterns match "<your job>"`; and the task rule (a sub-agent reports to its dispatcher, there is no user to ask, it opens a task only when its instructions say so). There are no feature, knowledge, objective, core-file or task rosters: `dreamcontext memory recall` finds them.
+Every sub-agent starts with a briefing from the SubagentStart hook (`hook subagent-start`), picked by the hook input's `agent_type`. A Gemini sub-agent gets the same briefing: its role's first step runs `dreamcontext hook subagent-start --agent-type <role>` (plain text, no stdin). Since 2026-11-12 the default is the **lean** form, about 1,200 tokens: the recall directive and where features, knowledge and tasks live; a one-line pointer to an active task-format override (`_dream_context/overrides/task.md`); the project line with linked repos; every **pinned** knowledge file with its path; the pattern banner with a count and `dreamcontext patterns match "<your job>"`; and the task rule (a sub-agent reports to its dispatcher, there is no user to ask, it opens a task only when its instructions say so). There are no feature, knowledge, objective, core-file or task rosters: `dreamcontext memory recall` finds them.
 
 - **Budget:** at most 9,500 chars in total on Claude (12,000 on Codex), the budget note included, with a ladder body budget of 2,200 tokens. The lean form fits far under it; only a very large pinned block demotes (descriptions drop, every pin stays named with its path).
 - **Hard cap:** the 9,500 chars hold even when the never-demoted blocks alone are too big: the linked-repos list is clipped at a line boundary with a pointer to `dreamcontext link ls`.

@@ -335,8 +335,12 @@ export type AutomationSlot = 'absent' | 'legacy-call' | 'automation' | 'unreadab
  *  client-supplied filename. */
 export const AUTOMATION_PHOTOS_DIR = 'automations/photos';
 
-/** A tool an automation or agent runs on when it is not Claude. */
-export type RunTool = 'codex' | 'antigravity';
+/**
+ * A tool an automation or agent runs on when it is not Claude: a registered tool's STORED id
+ * (plan gemini-esitlik D2, criterion 3), read through the registry (`getAdapter`), so a third
+ * adapter can be stored on a manifest. Gemini stays stored as `antigravity`, Codex as `codex`.
+ */
+export type RunTool = string;
 
 export interface AutomationManifest {
   slug: string;

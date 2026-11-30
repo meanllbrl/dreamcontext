@@ -390,7 +390,7 @@ function CardComposer({ card, live, runner, vault, t }: {
             target={{ efforts: [] }}
             onPick={(tool, m) => pickModel(tool as QuickTool, m)}
             onEffort={() => undefined}
-            withAntigravity
+            surface="board-quick"
             className="bsf-model"
             label={t('whiteboard.quick.model')}
             testId="board-chat-model"

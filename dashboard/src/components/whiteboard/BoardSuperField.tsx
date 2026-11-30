@@ -411,7 +411,7 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
       target={{ efforts: [] }}
       onPick={(tool, model) => pickModel(tool, model)}
       onEffort={() => undefined}
-      withAntigravity
+      surface="board-quick"
       className="bsf-model"
       label={t('whiteboard.quick.model')}
       testId="board-quick-model"

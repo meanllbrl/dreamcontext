@@ -3,10 +3,12 @@
  * one spec, produced by that entry's own exported builder, unchanged (plan gemini-esitlik D18).
  * `core/surface-policy.ts` reads it with `policyOf`; no other adapter restates a surface's limits.
  *
- * W1 holds the headless rows (C7 rows 1-10) and the short rows. The chat rows (11-19: chat,
- * `super`, card chat, the Super child, the board agent's conversation form) come in W2 through
- * `chatChildArgs(chatPermissionParts(spec))`; until then they throw, and `policyForSpec` reads a
- * throw as `SHORT_READ_POLICY` (narrowest).
+ * The headless rows (C7 rows 1-10) and the short rows call their builders here. The chat rows
+ * (11-19: chat, `super`, card chat, the Super child, the board agent's conversation form) run
+ * `chatChildArgs(chatPermissionParts(spec))`, the very builders `startChatSession` uses. Those
+ * live in the chat server (`server/routes/agent-chat.ts`), which registers them here when it loads
+ * ({@link registerChatArgv}): the bridge bundle and the gate hook never load the server. A process
+ * that has not loaded it gets a throw, which `policyForSpec` reads as `SHORT_READ_POLICY`.
  *
  * The prompt and session id are placeholders by default: `policyOf` consumes a flag's value, so a
  * prompt word never reads as a token. The manifest carries no model, so no Eco Plus lowering
@@ -22,13 +24,58 @@ import { builderArgv } from '../../../builder-spawn.js';
 import { askCommand } from '../../../cross-tool-ask.js';
 import { quickEditArgs } from '../../../whiteboards/quick-edit.js';
 import type { SurfaceSpec } from '../../contract.js';
+import type { ChatChildArgParts, ChatPermissionParts } from '../../../../server/routes/agent-chat.js';
 
 export const SURFACE_PROMPT = 'PROMPT';
 export const SURFACE_SESSION = '00000000-0000-4000-8000-000000000000';
 export const SURFACE_FORK_FROM = '00000000-0000-4000-8000-000000000001';
 
-/** The surfaces W2 derives through the chat argv (C7 rows 11-19). */
+/** The surfaces derived through the chat argv (C7 rows 11-19). */
 export const CHAT_SURFACES: readonly string[] = ['chat', 'super', 'card-chat', 'super-child'];
+
+/** The chat server's own argv builders (agent-chat.ts), registered when that module loads. */
+export interface ChatArgvBuilders {
+  chatChildArgs(p: ChatChildArgParts): string[];
+  chatPermissionParts(spec: SurfaceSpec): ChatPermissionParts;
+}
+
+/**
+ * The registered builders, held on a function declaration (hoisted), never a `let`: agent-chat.ts
+ * may register while this module is still being evaluated (an import cycle through the runner),
+ * and a `let` would then be in its temporal dead zone.
+ */
+function chatSlot(): { b: ChatArgvBuilders | null } {
+  const f = chatSlot as unknown as { slot?: { b: ChatArgvBuilders | null } };
+  f.slot ??= { b: null };
+  return f.slot;
+}
+
+/** Called once by `server/routes/agent-chat.ts` at load (and by tests that load it). */
+export function registerChatArgv(b: ChatArgvBuilders): void {
+  chatSlot().b = b;
+}
+
+/** MCP flags that grant nothing under D18: the derivation never reads live store or browser state. */
+export const CHAT_MCP_PLACEHOLDER: readonly string[] = ['--mcp-config', '/dev/null'];
+
+/** C7 rows 11-19: the chat argv `startChatSession` builds for this spec, with placeholders for the parts that carry no permission. */
+function chatArgv(spec: SurfaceSpec, session: string): string[] {
+  const b = chatSlot().b;
+  if (!b) throw new SurfaceArgvPending(spec.surface, 'the chat argv builders are not loaded in this process');
+  let s = spec;
+  // A scoped card (row 11) named by its board: its board's rules at `default` (card-chat.ts).
+  if (spec.surface === 'card-chat' && !Array.isArray(spec.extra?.permissionArgs) && typeof spec.extra?.board === 'string') {
+    const home = str(spec.extra?.home) ?? undefined;
+    const scope = { board: need(spec, 'board'), self: need(spec, 'self') };
+    const paths = { outputSelf: need(spec, 'outputSelf'), scratch: need(spec, 'scratch'), ...(home ? { userHome: home } : {}) };
+    s = { ...spec, extra: { ...spec.extra, permissionArgs: boardScopeArgs(scope, paths, 'default'), scopedCard: true } };
+  }
+  return b.chatChildArgs({
+    ...b.chatPermissionParts(s),
+    briefingArg: [], agentsArg: [], idArg: ['--session-id', session], model: '', effort: '',
+    mcpArgs: (s.extra?.scopedCard === true) ? [] : [...CHAT_MCP_PLACEHOLDER],
+  });
+}
 
 /** A manifest with nothing that changes the permission argv: no model, no effort, no read tools. */
 const MANIFEST = {
@@ -93,7 +140,8 @@ export function claudeSurfaceArgv(spec: SurfaceSpec, o: { prompt?: string; sessi
       return autoSleepClaudeArgs(prompt);
     // Row 10: runner.ts#runOn @ board agent, unattended → buildClaudeArgs(boardScopeArgs(…, 'dontAsk')).
     case 'board-agent': {
-      if (spec.boardForm === 'conversation') throw new SurfaceArgvPending(spec.surface, 'the conversation form is the card chat argv (C7 row 11, W2)');
+      // Row 11: the conversation form is the card chat's argv.
+      if (spec.boardForm === 'conversation') return chatArgv({ ...spec, surface: 'card-chat' }, session);
       const scope = { board: need(spec, 'board'), self: need(spec, 'self') };
       const paths = { outputSelf: need(spec, 'outputSelf'), scratch: need(spec, 'scratch'), ...(home ? { userHome: home } : {}) };
       return buildClaudeArgs(MANIFEST, prompt, boardScopeArgs(scope, paths, 'dontAsk'));
@@ -118,8 +166,13 @@ export function claudeSurfaceArgv(spec: SurfaceSpec, o: { prompt?: string; sessi
       const i = cmd.args.indexOf('--settings');
       return i >= 0 ? [...cmd.args.slice(0, i), ...cmd.args.slice(i + 2)] : [...cmd.args];
     }
+    // Rows 11-19: agent-chat.ts#startChatSession → chatChildArgs(chatPermissionParts(spec)).
+    case 'chat':
+    case 'super':
+    case 'super-child':
+    case 'card-chat':
+      return chatArgv(spec, session);
     default:
-      if (CHAT_SURFACES.includes(spec.surface)) throw new SurfaceArgvPending(spec.surface, 'the chat rows (C7 11-19) are derived in W2 through chatChildArgs(chatPermissionParts(spec))');
       throw new SurfaceArgvPending(spec.surface, 'no Claude argv is derived for this surface');
   }
 }

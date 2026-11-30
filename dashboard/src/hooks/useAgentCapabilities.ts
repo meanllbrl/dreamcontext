@@ -10,6 +10,7 @@ import {
 import type { GoalLiveResponse } from '../lib/goalLive';
 import type { TeammatesResponse } from '../components/sleepy/chat/teammates';
 import type { CouncilLiveResponse } from '../lib/councilLive';
+import { isDefaultTool, rememberRuntimeTools, type RuntimeTool, type RuntimeToolsResponse } from '../lib/runtimeTools';
 
 /**
  * Every query below pins its own `refetchInterval` rather than inheriting one. That's
@@ -257,7 +258,8 @@ export interface ToolUsageWindow {
 
 export interface ToolAccountWire {
   id: string;
-  tool: 'codex' | 'antigravity';
+  /** The tool's wire id (`/api/agent-runtime/tools`). */
+  tool: string;
   email: string;
   planType: string;
   isPrimary: boolean;
@@ -271,7 +273,7 @@ export interface ToolAccountWire {
 }
 
 export interface ToolAccountsResponse {
-  tool: 'codex' | 'antigravity';
+  tool: string;
   accounts: ToolAccountWire[];
   nextSessionAccountId?: string | null;
   autoSwitch?: boolean;
@@ -287,15 +289,15 @@ export function googleAccountLabel(a: Pick<ToolAccountWire, 'id' | 'isPrimary'>,
   return a.isPrimary ? t('settings.antigravityAccounts.thisMachine') : t('settings.antigravityAccounts.named').replace('{id}', a.id.slice(-4));
 }
 
-const NO_TOOL_ACCOUNTS: ToolAccountsResponse = { tool: 'codex', accounts: [] };
+const NO_TOOL_ACCOUNTS: ToolAccountsResponse = { tool: '', accounts: [] };
 
 /** Every Codex account with its cached windows. The route never probes; Refresh does. */
 export function useCodexAccounts(enabled: boolean) {
   return useToolAccounts('codex', enabled);
 }
 
-/** The same, for any tool with accounts of its own. */
-export function useToolAccounts(tool: 'codex' | 'antigravity', enabled: boolean) {
+/** The same, for any tool with accounts of its own (its wire id). */
+export function useToolAccounts(tool: string, enabled: boolean) {
   const api = useApi();
   return useQuery({
     queryKey: [`agent-${tool}-accounts`],
@@ -513,7 +515,8 @@ export function useAgentCouncilLive(claudeId: string | undefined, enabled: boole
 
 /** One tool a chat can run on (`GET /api/agent/tools`, src/lib/t3-bridge/registry.ts). */
 export interface AgentToolInfo {
-  tool: 'claude' | 'codex' | 'antigravity';
+  /** The tool's wire id (`/api/agent-runtime/tools` `storedIds[0] ?? id`). */
+  tool: string;
   label: string;
   ready: boolean;
   installed: boolean;
@@ -547,7 +550,7 @@ export function useAgentTools() {
 
 /** Codex's models as the composer's model menu reads them (its efforts are its own). */
 export function codexModelConfig(info: AgentToolInfo | undefined): ModelConfig | null {
-  if (!info || info.tool === 'claude' || info.models.length === 0) return null;
+  if (!info || isDefaultTool(info.tool) || info.models.length === 0) return null;
   const efforts = [...new Set(info.models.flatMap((m) => m.efforts))];
   const def = info.models.find((m) => m.id === info.defaultModel) ?? info.models[0]!;
   return {
@@ -557,4 +560,33 @@ export function codexModelConfig(info: AgentToolInfo | undefined): ModelConfig |
     defaultEffort: def.defaultEffort ?? efforts[0] ?? '',
     isToolList: true,
   };
+}
+
+const NO_RUNTIME_TOOLS: RuntimeTool[] = [];
+
+/**
+ * Every registered tool as data (`GET /api/agent-runtime/tools`, plan gemini-esitlik C5): label,
+ * readiness, capability states, accounts and models with their live capacity marks. The one read
+ * the pickers, the grey fallback line and the greyed "not on this tool" controls take their facts
+ * from, so a tool the dashboard never heard of appears without an edit here.
+ *
+ * Shared key, so every pane subscribes to one cache entry. 30 s like `/agent/tools` (marks last
+ * 15 minutes, so a minute's lag never shows a model wrongly). The newest list is also kept in
+ * `lib/runtimeTools.ts` for the plain functions that read it outside a hook. An unreachable route
+ * (an older server) is an empty list: every control then stays as it always was.
+ */
+export function useRuntimeTools() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['agent-runtime-tools'],
+    queryFn: () => api.get<RuntimeToolsResponse>('/agent-runtime/tools').then((r) => {
+      const tools = Array.isArray(r?.tools) ? r.tools : [];
+      rememberRuntimeTools(tools);
+      return tools;
+    }),
+    staleTime: 10_000,
+    refetchInterval: () => pollMs(30_000),
+    retry: false,
+    placeholderData: NO_RUNTIME_TOOLS,
+  });
 }

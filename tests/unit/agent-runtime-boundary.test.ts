@@ -6,8 +6,7 @@
  *
  * Every file that still does is a row of {@link ALLOWLIST} with its one-line reason, seeded from
  * the build base (d581a3b22). The list only shrinks: each wave removes its rows once, at the
- * wave's end, and a row whose file no longer offends is red (except the rows W1's other lanes are
- * editing right now, {@link W1_TOUCHED}, which the lead prunes at the wave's end).
+ * wave's end, and a row whose file no longer offends is red.
  *
  * The scan reads code with its comments stripped, so prose naming a tool is never a hit.
  */
@@ -57,21 +56,10 @@ function judgedFiles(): string[] {
     .filter((f) => !f.startsWith('src/vendor/') && !f.startsWith('src/lib/agent-runtime/adapters/'));
 }
 
-/** Files W1's Lanes B and C are editing in this wave: a row of theirs going stale is the lead's to prune. */
-const W1_TOUCHED = new Set([
-  'src/lib/tool-text.ts',
-  'src/lib/t3-bridge/to-wire.ts',
-  'src/lib/t3-bridge/run.ts',
-  'src/lib/t3-bridge/stdio.ts',
-  'src/lib/t3-bridge/headless-envelope.ts',
-  'src/cli/commands/t3-chat.ts',
-]);
 
 /** file → why it may still name a tool (D17). Seeded from the build base; only ever shrinks. */
 export const ALLOWLIST: Readonly<Record<string, string>> = {
   'dashboard/src/components/agents/AutomationDialog.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/agents/identityFields.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/aiteam/member/MemberProfile.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/aiteam/member/ProfileBody.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/apps/InstallSheet.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/automations/AutomationDetailPanel.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
@@ -81,25 +69,11 @@ export const ALLOWLIST: Readonly<Record<string, string>> = {
   'dashboard/src/components/settings/SystemDependencies.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/settings/ToolAccounts.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/settings/window/JobChip.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/settings/window/ModelChip.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/settings/window/ToolRules.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/settings/window/pages/ModelsPage.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/settings/window/sections.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/sleepy/AgentSurface.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/sleepy/ChatHistoryPicker.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/sleepy/ChatPane.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/sleepy/ChatPaneHost.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/sleepy/chat/AutomationApprovalCard.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/sleepy/chat/Banners.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/sleepy/chat/Composer.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/sleepy/chat/ComposerRefLayer.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/sleepy/chat/chatEntities.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/sleepy/chat/model-picker/ComposerModelPicker.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/sleepy/chat/model-picker/ModelPicker.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/sleepy/chat/model-picker/pickerModel.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/sleepy/super/AgentCard.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/sleepy/super/MemberPanel.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/components/sleepy/super/memberStageModel.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/sleepy/super/superHandover.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/stats/StatsSheets.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/stats/statsTypes.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
@@ -107,20 +81,15 @@ export const ALLOWLIST: Readonly<Record<string, string>> = {
   'dashboard/src/components/whiteboard/BoardChats.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/whiteboard/boardChatsLogic.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/components/whiteboard/quickEditLogic.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/hooks/useAgentCapabilities.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/hooks/useAgents.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/hooks/useAutomations.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/hooks/useOnboarding.ts': 'onboarding: setup checks and fixes per installed tool (D17)',
   'dashboard/src/lib/agentSettings.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
-  'dashboard/src/lib/chatToolBinding.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/lib/optionalTools.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/lib/setupStatus.ts': 'onboarding: setup checks and fixes per installed tool (D17)',
-  'dashboard/src/lib/superTypes.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/lib/taskAgentJob.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/pages/knowledge/PageProps.tsx': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/pages/knowledge/knowledgeModel.ts': 'in scope: W3 moves it (the dashboard reads tools as data from /api/agent-runtime/tools)',
   'dashboard/src/pages/onboarding/Onboarding.tsx': 'onboarding: setup checks and fixes per installed tool (D17)',
-  'src/cli/commands/ask.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
   'src/cli/commands/builder-sessions.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
   'src/cli/commands/hook.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
   'src/cli/commands/install-tool.ts': 'install platform ids: which tool to install, not a tool choice inside a feature',
@@ -136,15 +105,10 @@ export const ALLOWLIST: Readonly<Record<string, string>> = {
   'src/lib/account-switch.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
   'src/lib/agent-filing-guard.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
   'src/lib/agent-pick.ts': "stored pick ids (D2: the stored id 'antigravity' stays); its gap states are read from the registry",
-  'src/lib/agents/task-assignment.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
-  'src/lib/agents/types.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
   'src/lib/agents/work-trace.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
-  'src/lib/auto-sleep-runner.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
   'src/lib/automations/approval-card.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
   'src/lib/automations/codex-account.ts': 'in scope: W2 moves it (Codex account rules behind adapters/codex)',
   'src/lib/automations/runner.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
-  'src/lib/automations/store.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
-  'src/lib/automations/types.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
   'src/lib/automations/verdict.ts': 'in scope: W2 moves it (a tool choice inside a feature)',
   'src/lib/claude-auth.ts': 'auth: `claude auth status` probe (out-of-scope launch site, C7)',
   'src/lib/claude-launch.ts': 'the Claude launcher itself (CLAUDE_LAUNCH_SITES); its in-scope callers move behind adapters/claude in W2',
@@ -242,7 +206,7 @@ describe('agent-runtime boundary (C3)', () => {
   });
 
   it('keeps no row whose file is gone or no longer offends (the list only shrinks)', () => {
-    const stale = Object.keys(ALLOWLIST).filter((f) => !W1_TOUCHED.has(f) && !hits.has(f));
+    const stale = Object.keys(ALLOWLIST).filter((f) => !hits.has(f));
     expect(stale).toEqual([]);
   });
 });

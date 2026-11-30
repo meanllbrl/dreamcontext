@@ -350,7 +350,8 @@ export function AutomationDialog({
   const [rows, setRows] = useState<SlotRow[]>(() =>
     initialSlotRows(agent?.schedule?.slots, agent ? undefined : start, new Date()));
   const [model, setModel] = useState(agent?.model ?? 'opus');
-  const [tool, setTool] = useState<'claude' | 'codex' | 'antigravity'>(agent?.tool ?? 'claude');
+  // `agent.tool` is a wire id (string); this dialog still offers its three tools by name.
+  const [tool, setTool] = useState<'claude' | 'codex' | 'antigravity'>((agent?.tool ?? 'claude') as 'claude' | 'codex' | 'antigravity');
   const [account, setAccount] = useState(agent?.account ?? '');
   // A home board's read denies stay on Claude (Track T W4), and a Codex run cannot hold them.
   const hasBoard = !!(start?.whiteboard || agent?.whiteboard);

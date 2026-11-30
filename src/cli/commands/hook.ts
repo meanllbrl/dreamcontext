@@ -5,7 +5,10 @@ import { browserAny, chatBrowserRefusal, ciWaitAny, ciWatchIn, directHeavy, heav
 import { suiteRedOpen } from '../../lib/suite-record.js';
 import { isCodexRollout, readTranscriptText } from '../../lib/codex-rollout.js';
 import { hookTool, setHookTool } from '../../lib/hook-tool.js';
-import { GATE_BEAT_ENV, antigravityCallAsClaude, antigravitySkillsCwd, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded } from '../../lib/antigravity-gate.js';
+import { GATE_BEAT_ENV, antigravityCallAsClaude, antigravitySkillsCwd, geminiPolicyVerdict, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded } from '../../lib/agent-runtime/adapters/gemini/gate.js';
+// The light core only (never `agent-runtime/index.js`, which loads every builder on each hook call).
+import { SURFACE_ENV } from '../../lib/agent-runtime/contract.js';
+import { parseSurfacePolicy } from '../../lib/agent-runtime/core/surface-policy.js';
 import { classifyBash, gateHookOutput, parseGateContext, type BashGateContext } from '../../lib/apps/bash-gate.js';
 import { classifyFileTool } from '../../lib/apps/write-gate.js';
 import { appToolsBlock } from '../../lib/apps/tool-index.js';
@@ -2451,6 +2454,11 @@ export function stopTurnTool(input: Record<string, unknown>, home: string = home
   return transcript && transcript.startsWith(agTranscripts + sep) ? 'antigravity' : 'codex';
 }
 
+/** The registry id recorded for a stopped session: a stored `antigravity` is the Gemini adapter (D2). */
+export function stopRegistryTool(tool: ReturnType<typeof stopTurnTool>): string {
+  return tool === 'antigravity' ? 'gemini' : tool ?? 'claude';
+}
+
 function spawnAutoSleep(tool: 'codex' | 'antigravity' | null = null): void {
   const cliEntry = process.argv[1];
   if (!cliEntry) return;
@@ -2965,6 +2973,8 @@ export function registerHookCommand(program: Command): void {
           ? { novel_tokens: analysis.novelTokens, scoring_version: SCORING_VERSION }
           : {}),
         ...(spawn ? { spawn } : {}),
+        // D15: which tool ran it, by registry id, so sleep reads it through the neutral history.
+        tool: stopRegistryTool(stopTurnTool(input)),
       };
       const nextState = upsertSessionOnStop(state, upsertInput);
       const stopSession = nextState.sessions.find(s => s.session_id === sessionId);
@@ -3539,6 +3549,20 @@ export function registerHookCommand(program: Command): void {
           deny('Blocked: this file holds Meta access tokens, or this command touches dreamcontext\'s gate or its own program files. Agents never write them: setup is `mk init`, and rotation is the owner\'s. To verify config, run `dreamcontext mk config check`.');
           return;
         }
+        // S9 (plan gemini-esitlik D10, D18): the surface's own policy, from the env the bridge or
+        // `t3-run` set. Missing, malformed or out of schema = SHORT_READ_POLICY (history refused).
+        // A call the policy admits, or hands to the bridge, still passes every gate below.
+        const workspaces = Array.isArray(input?.workspacePaths) ? input.workspacePaths : [];
+        const workspace = typeof workspaces[0] === 'string' && workspaces[0] ? workspaces[0] : process.cwd();
+        const verdict = geminiPolicyVerdict(
+          // The other workspaces: only the profile's own skills folders among them are readable (gate.ts).
+          { name: call.name, args: raw, workspace, cwd: agy.cwd, skills: workspaces.slice(1).filter((w): w is string => typeof w === 'string') },
+          { policy: parseSurfacePolicy(process.env[SURFACE_ENV]), env: process.env },
+        );
+        if (verdict.kind === 'deny') {
+          deny(verdict.reason);
+          return;
+        }
       }
 
       // Gate 0 (incident 2026-11-25): a shell command that could wipe a home folder, one directly under it or root, or a
@@ -3602,10 +3626,11 @@ export function registerHookCommand(program: Command): void {
         return;
       }
 
-      // Gate 1e: a hand-written Excalidraw scene goes back to the `draw` skill's builder. Claude
-      // only: a Codex or Antigravity hook sees a file path, never the content, and runs Mac-wide.
-      // Only inside a dreamcontext project; anything unreadable is allowed (guidance, not safety).
-      if (hookTool() === null && !agy && (toolName === 'Edit' || toolName === 'Write' || toolName === 'MultiEdit')) {
+      // Gate 1e: a hand-written Excalidraw scene goes back to the `draw` skill's builder. Every
+      // tool: a Gemini write carries its content (`antigravityCallAsClaude`); a Codex patch carries
+      // a path only, which the gate lets through. Only inside a dreamcontext project, so a Mac-wide
+      // hook never judges a folder that is not one; anything unreadable is allowed (guidance, not safety).
+      if (toolName === 'Edit' || toolName === 'Write' || toolName === 'MultiEdit') {
         try {
           const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
           const refusal = resolveContextRoot(cwd) ? excalidrawHandWriteRefusal(toolName, toolInput) : null;
@@ -3809,7 +3834,16 @@ export function registerHookCommand(program: Command): void {
   hook
     .command('subagent-start')
     .description('Inject context briefing into sub-agents (called by Claude Code SubagentStart hook)')
-    .action(() => {
+    .option('--agent-type <type>', 'plain-text form for a sub-agent that runs it itself (a Gemini role\'s first step): the briefing of this agent type, no stdin read')
+    .action((opts: { agentType?: string }) => {
+      // D13: a Gemini sub-agent runs this from its own shell as its first step, so it gets the
+      // same per-type briefing a Claude sub-agent gets. Its stdin is the agent's, never a hook
+      // payload, so nothing is read from it, and the answer is plain text.
+      const plain = typeof opts.agentType === 'string';
+      if (plain && !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(opts.agentType!)) {
+        console.error('dreamcontext hook subagent-start: --agent-type takes a role name (letters, digits, - _ . :).');
+        process.exit(1);
+      }
       const brainNote = hookTool() === 'codex' ? null : enterHookProject();
       const root = resolveContextRoot();
       if (!root) process.exit(0);
@@ -3817,8 +3851,8 @@ export function registerHookCommand(program: Command): void {
       // The dispatched agent's type picks the briefing: the brain's own agents
       // (sleep, explore, curator, initializer) get the inventory, every other
       // one the lean form. No stdin or no type is lean (audit MM-11).
-      const input = readStdin();
-      const agentType = input?.agent_type ?? input?.subagent_type;
+      const input = plain ? { agent_type: opts.agentType } : readStdin();
+      const agentType = input?.agent_type ?? (input as Record<string, unknown> | null)?.subagent_type;
       const briefing = generateSubagentBriefing({ form: briefingFormForAgent(agentType) });
       // His always and hot rules ride every sub-agent's start (learning loop C7), inside the one
       // addition's host limit: what does not fit folds into one "more" line, never cut mid-rule.
@@ -3829,6 +3863,10 @@ export function registerHookCommand(program: Command): void {
       } catch { rules = null; }
       const body = [briefing, rules].filter(Boolean).join('\n\n');
       if (!body) process.exit(0);
+      if (plain) {
+        console.log(brainNote ? `${brainNote}\n\n${body}` : body);
+        return;
+      }
 
       // SubagentStart hooks must output JSON with hookSpecificOutput.additionalContext
       console.log(JSON.stringify({

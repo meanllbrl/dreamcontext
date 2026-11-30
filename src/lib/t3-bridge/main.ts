@@ -13,6 +13,7 @@ import { codexStartModel } from './registry.js';
 import { runBridgeStdio } from './stdio.js';
 import type { BridgeSessionOptions } from './session.js';
 import type { ClaudeKit } from './claude-kit.js';
+import type { SurfacePolicy } from '../agent-runtime/contract.js';
 
 export interface T3ChatOptions {
   tool: BridgeSessionOptions['tool'];
@@ -30,6 +31,8 @@ export interface T3ChatOptions {
   strictMcp?: boolean;
   storeMcp?: boolean;
   unattended?: boolean;
+  /** The surface policy `t3-chat` computed from the chat's spec (D18); never read from argv or env. */
+  surface?: SurfacePolicy;
 }
 
 export const runT3Chat = (o: T3ChatOptions): Promise<number> => runBridgeChat(o);
@@ -60,6 +63,7 @@ export async function runBridgeChat(o: T3ChatOptions, claudeKit?: ClaudeKit): Pr
       ...(o.strictMcp ? { strictMcp: true } : {}),
       ...(o.storeMcp ? { storeMcp: true } : {}),
       ...(o.unattended ? { unattended: true } : {}),
+      ...(o.surface ? { surface: o.surface } : {}),
     },
     {
       ...(claudeKit ? { claudeKit } : {}),

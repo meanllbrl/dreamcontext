@@ -106,7 +106,10 @@ import {
 import { pendingReturns } from '../../lib/super/returns.js';
 import { renderReturnsPage } from '../../lib/super/returns-page.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
-import { DEFAULT_READ_BYTES, readLastReply, readTail, renderTail } from '../../lib/super/transcript-tail.js';
+import { DEFAULT_READ_BYTES, readLastReply, readTail, renderNeutralRead, renderTail } from '../../lib/super/transcript-tail.js';
+import { readSession } from '../../lib/agent-runtime/index.js';
+import { resolveAgentSession } from '../../lib/agent-session-map.js';
+import { knownSecretValues } from '../../cli/commands/history.js';
 import { expandChildRefs } from '../../lib/super/child-ref.js';
 import { validateSuperWebUrl } from '../../lib/super/web-url.js';
 import { IMAGE_EXT_RE, PDF_EXT_RE, VIDEO_EXT_RE, ownerFileTarget } from '../../lib/super/owner-file.js';
@@ -405,6 +408,10 @@ export async function authorizeSuperAgent(req: IncomingMessage, res: ServerRespo
   try {
     state = await readSuperState(who.contextRoot, superId, superSanitizeOpts());
   } catch (err) { storeRefusal(res, err); return null; }
+  // `state.session` is the window's PIN id (plan gemini-esitlik D11), and so is the token's
+  // `sessionId` (agent-chat.ts mints it with `chatRegistryId`, the pin): one rule for every tool. A
+  // Claude Super's pin is its first conversation id; a Gemini Super's is its pane id, whose native
+  // thread the bridge's tab map holds. This stays the only gate for every Super verb.
   if (!state.session || state.session !== who.sessionId) {
     sendError(res, 403, 'not_the_super_agent', member === null ? 'this chat is not the project\'s recorded Super Agent' : 'this chat is not that member\'s recorded Super');
     return null;
@@ -450,6 +457,26 @@ export function callerOwnsSuper(c: Pick<SuperCaller, 'superId'>, body: Record<st
 /** Own keys only: a caller-given id never reaches Object.prototype (`__proto__`, `constructor`). */
 const hasChild = (state: SuperState, id: string): boolean =>
   !isReservedId(id) && Object.prototype.hasOwnProperty.call(state.children, id);
+
+/**
+ * `super read` through the neutral reader (plan gemini-esitlik D15): a child whose transcript is
+ * not a Claude file. Its pane's tab map names its native thread; the reader takes that, else the
+ * child's own id. Null when the reader finds nothing it may serve (S3: id, path, project checked).
+ */
+export function neutralChildRead(root: string, child: string, reply: boolean, o: { home?: string } = {}): ReturnType<typeof renderNeutralRead> | null {
+  const projectRoot = dirname(root);
+  let linkedRoots: string[] = [];
+  try { linkedRoots = resolveLinkedRepos(projectRoot, o.home).filter((r) => r.present && r.path).map((r) => r.path as string); } catch { linkedRoots = []; }
+  let thread = '';
+  try { thread = resolveAgentSession(root, child); } catch { thread = ''; }
+  for (const id of [...new Set([thread, child].filter(Boolean))]) {
+    let read: ReturnType<typeof readSession> = null;
+    // S3 step 2: the same known secret values `history read` redacts (criterion 11).
+    try { read = readSession(id, { projectRoot, linkedRoots, secrets: knownSecretValues(), ...(o.home ? { home: o.home } : {}) }); } catch { read = null; }
+    if (read) return renderNeutralRead(read.text, { reply });
+  }
+  return null;
+}
 
 function childArg(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse): string | null {
   const child = str(b.child);
@@ -3016,6 +3043,18 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const want = raw ? Math.min(b.bytes as number, MAX_READ_BYTES) : DEFAULT_READ_BYTES;
     const path = liveTranscriptPath(root, child);
     if (!path) {
+      // A child on another tool (Gemini, Codex): its transcript through the neutral reader (D15),
+      // by the native thread its pane's tab map recorded, else its own id. The reader checks the id,
+      // the path and that the session ran in this project or a linked repo, and redacts.
+      const neutral = neutralChildRead(root, child, !raw);
+      if (neutral) {
+        ok(res, {
+          child, reply: neutral.reply, status: childStatus(child),
+          ...(neutral.stoppedBy ? { stoppedAfter: 'usage limit or API error' } : {}),
+          text: wrapUntrusted(vaultNameOf(root), neutral.text || '(nothing readable at the end of this transcript)'),
+        });
+        return;
+      }
       const never = c.state.children[child]?.startError;
       refuse(res, 404, 'no_transcript', never ? wrapUntrusted(vaultNameOf(root), `that child never started: ${never}`) : 'that child has no transcript yet');
       return;

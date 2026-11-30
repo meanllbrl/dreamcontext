@@ -4913,6 +4913,20 @@ function errorTurn(e: ChatEntry | null): boolean {
   return !!lt && lt.isError === true && !lt.interrupted && !lt.limited;
 }
 
+/**
+ * A child's last top-level turn as the adapter-neutral outcome (plan gemini-esitlik D5), from what
+ * the registry stamped off the turn's own `result`: every adapter's classifier already folded its
+ * refusals into that frame (a Gemini capacity or quota reply is `is_error` with `dc_capacity` /
+ * `dc_limit`, to-wire.ts). Interrupted = null (the owner did it: neither done nor stuck by itself).
+ */
+export function lastTurnOutcome(e: Pick<ChatEntry, 'lastTurn'> | null): 'success' | 'limit' | 'error' | null {
+  const lt = e?.lastTurn;
+  if (!lt) return null;
+  if (lt.limited) return 'limit';
+  if (lt.interrupted) return null;
+  return lt.isError === true ? 'error' : 'success';
+}
+
 /** Push one `done`/`stuck` item for a child unless one is already pending. */
 function pushRowItem(s: SuperState, sid: string, kind: 'done' | 'stuck', now: number): boolean {
   if (s.queue.some((q) => q.sessionId === sid && q.kind === kind && q.state === 'pending')) return false;
@@ -4972,7 +4986,18 @@ function settleDraft(s: SuperState, sid: string, now: number, root?: string, gat
   // He pressed ▶ Run on its card and the run still goes (run-bildirim-hemen): no longer his,
   // not done either; its result reaches the child at the exit.
   if (ownerRunGoing(s, sid)) { if (setRow(ch, 'working', undefined, now)) changed = true; return { added: false, changed }; }
-  const stuck = errorTurn(e);
+  // The turn's classified outcome (plan gemini-esitlik D5, criterion 7): only a success settles
+  // `done`. A capacity refusal or any other failure is an error turn (`stuck`); a limit moved to
+  // another account still owes the rest of the job there, so it keeps working a while, then reads
+  // `stuck`. Never `done`: the 24 Nov Gemini child that settled done on a capacity reply.
+  const outcome = lastTurnOutcome(e);
+  if (outcome === 'limit') {
+    const ended = e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
+    if (Number.isFinite(ended) && now - ended < RESUME_MAX_MS) { if (setRow(ch, 'working', undefined, now)) changed = true; return { added: false, changed }; }
+    setRow(ch, 'stuck', 'error', now);
+    return { added: pushRowItem(s, sid, 'stuck', now), changed: true };
+  }
+  const stuck = outcome === 'error' || errorTurn(e);
   // A reviewer FAILed, commits followed, no PASS on the final commit (review-gate.ts): asked
   // once to re-run it before done; still flagged after that, the done says so.
   const stale = !stuck && !!gate && gate.stale(sid);

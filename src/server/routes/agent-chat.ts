@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { appendOpenLog } from '../../lib/window-open-log.js';
+import { capRuns, capability, encodeSurfaceSpec, getAdapter, policyForSpec, registerChatArgv, type CapState, type SurfaceSpec } from '../../lib/agent-runtime/index.js';
+import type { AgentAutonomy } from '../../lib/automations/types.js';
 import { ownerPicturePaths } from '../../lib/t3-bridge/pictures.js';
 import { appRuntimePath } from '../../lib/app-cli-path.js';
 import { bindTake, voiceTakeBlock, type TakeRecord } from '../../lib/voice/voiceLog.js';
@@ -844,6 +846,103 @@ export interface ChatChildArgParts {
   assistantSettingArgs: readonly string[];
   mcpArgs: readonly string[];
 }
+
+/** The parts of a chat child's argv that carry permission (plan gemini-esitlik D18, C7 rows 11-19). */
+export type ChatPermissionParts = Pick<ChatChildArgParts,
+  'permissionArgs' | 'extraArgs' | 'allowed' | 'settingSources' | 'addDirs' | 'assistantTools' | 'superTools' | 'deniedArgs' | 'assistantSettingArgs'>;
+
+/** What an app conversation's envelope sets in the argv (`AppChatEnvelope`'s permission half). */
+export interface ChatSpecApp {
+  permissionMode: string;
+  allowed?: readonly string[];
+  settingSources?: string | null;
+  denied?: readonly string[];
+}
+
+/** The chat-surface keys a spec's `extra` may carry, each resolved by `startChatSession` from disk. */
+export interface ChatSpecExtra {
+  /** An envelope's own permission argv: a scoped card's board rules, a member tab's level argv. */
+  permissionArgs?: readonly string[];
+  extraArgs?: readonly string[];
+  app?: ChatSpecApp;
+  /** The Assistant's autonomy (only its own chat). */
+  assistantAutonomy?: Autonomy;
+  /** A board-only card: no chat denies, no MCP. */
+  scopedCard?: boolean;
+}
+
+/**
+ * The permission-carrying parts of a chat child's argv for `spec`: what `startChatSession` itself
+ * builds, and what the Claude adapter's `surfaceArgv` derives the Gemini policy from, so the two
+ * can never differ. Pure: every disk read (a card's board, a member's level, an app's envelope)
+ * is done by the caller and rides `spec.extra` (`ChatSpecExtra`) or `spec.mode`, the mode a chat
+ * with no envelope runs in (the pane's, capped by a card's level or a member crew's).
+ */
+export function chatPermissionParts(spec: SurfaceSpec): ChatPermissionParts {
+  const x = (spec.extra ?? {}) as ChatSpecExtra;
+  const app = x.app;
+  const paneBypass = spec.paneBypass === true;
+  const mode = typeof spec.mode === 'string' && spec.mode ? spec.mode : permissionModeFor(paneBypass);
+  const levelArgs = spec.level ? levelPermissionArgs(spec.level as AgentAutonomy, 'chat') : null;
+  return {
+    permissionArgs: app ? ['--permission-mode', app.permissionMode] : x.permissionArgs ? [...x.permissionArgs] : levelArgs ?? ['--permission-mode', mode],
+    extraArgs: app ? [] : x.extraArgs ? [...x.extraArgs] : [],
+    allowed: app?.allowed ? [...app.allowed] : [],
+    settingSources: app?.settingSources ?? null,
+    addDirs: [...(spec.addDirs ?? [])],
+    assistantTools: x.assistantAutonomy ? assistantAllowedTools(x.assistantAutonomy) : [],
+    superTools: superAllowedTools(spec.isSuper === true, paneBypass),
+    deniedArgs: chatDeniedToolArgs(x.scopedCard === true, app?.denied),
+    assistantSettingArgs: assistantSettingArgs(!!x.assistantAutonomy),
+  };
+}
+
+/**
+ * Who may open a chat on a tool other than Claude (plan gemini-esitlik D2, D16): asked of the tool's
+ * capabilities, never of its id. The Assistant stays on Claude (out of scope); the Super leader,
+ * a member's own tab and a card chat each need their capability. Null = it may open.
+ */
+export function bridgeOpenRefusal(o: {
+  tool: string; assistant: boolean; card: boolean; chatAgent: boolean; mode: string;
+  capability?: (tool: string, name: string) => CapState;
+}): string | null {
+  const cap = o.capability ?? capability;
+  if (o.assistant) return 'The Assistant runs on Claude only.';
+  const need = (name: string): string | null => {
+    const c = cap(o.tool, name);
+    return capRuns(c) ? null : (c as { why?: string }).why ?? `${name} is not available on ${o.tool}.`;
+  };
+  if (o.mode === 'super') { const why = need('superLeader'); if (why) return why; }
+  if (o.chatAgent) { const why = need('memberChat'); if (why) return why; }
+  if (o.card) { const why = need('cardChat'); if (why) return why; }
+  return null;
+}
+
+/**
+ * The `--mode` a bridge chat under a surface policy starts with: the adapter's mapping decides
+ * whether it is Bypass; otherwise the mode Claude would launch this chat at (its argv), never
+ * Bypass. The policy, not this mode, answers every ask (session.ts `policyAnswer`); the mode is
+ * what the pane and the crew seat show.
+ */
+export function policyBridgeMode(mapped: string, argv: readonly string[]): string {
+  if (mapped === 'bypassPermissions') return 'bypassPermissions';
+  const at = argv.indexOf('--permission-mode');
+  const claudeMode = at >= 0 ? argv[at + 1] ?? 'default' : 'default';
+  return claudeMode === 'bypassPermissions' ? 'auto' : claudeMode;
+}
+
+/**
+ * The bridge child's command with the chat's spec added (`--surface-spec`, base64url, shell-inert),
+ * before the variadic `--extra-root` that must stay last. `t3-chat` computes the policy from it.
+ */
+export function withSurfaceSpec(cmd: { file: string; args: string[] }, spec: SurfaceSpec): { file: string; args: string[] } {
+  const at = cmd.args.indexOf('--extra-root');
+  const add = ['--surface-spec', encodeSurfaceSpec(spec)];
+  return { file: cmd.file, args: at >= 0 ? [...cmd.args.slice(0, at), ...add, ...cmd.args.slice(at)] : [...cmd.args, ...add] };
+}
+
+// The Claude adapter derives the chat rows' policy (C7 11-19) from these very builders.
+registerChatArgv({ chatChildArgs, chatPermissionParts });
 
 /**
  * A chat child's Claude argv, before the launcher (plan tahta-uyku-kopya D12) adds its one
@@ -1928,14 +2027,15 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
     // the stage's home session, recorded once in the machine-local store (lib/local-store.ts).
     const stageAgent = chatAgent && url.searchParams.get('stage') === '1' ? chatAgent : null;
     // Which tool this pane runs on (Track T W1). Absent or `claude` = today's path. A bridge tool
-    // runs ordinary project chats and a Super Agent's lean children (W4). The Assistant, a card, an
-    // agent's tab and the Super Agent itself stay on Claude: their verbs are off the brain MCP
-    // allowlist on purpose, so they are refused rather than opened half-wired.
+    // runs ordinary project chats and a Super Agent's lean children (W4). The Super leader, a
+    // member's own tab and a card chat open on it when its capabilities say so (plan
+    // gemini-esitlik: each then runs under its surface policy); the Assistant stays on Claude.
+    // A tool that lacks one is refused rather than opened half-wired.
     const toolAsked = url.searchParams.get('tool');
     const toolParsed = sanitizeTool(toolAsked);
     if (toolAsked !== null && !toolParsed) { rejectUpgrade(socket, 400); return; }
     const bridgeTool = toolParsed && (BRIDGE_TOOLS as readonly string[]).includes(toolParsed) ? toolParsed as Exclude<ToolId, 'claude'> : null;
-    if (bridgeTool && (assistant || card || chatAgent || mode === 'super')) {
+    if (bridgeTool && bridgeOpenRefusal({ tool: bridgeTool, assistant, card: !!card, chatAgent: !!chatAgent, mode })) {
       rejectUpgrade(socket, 400); return;
     }
     // The T3 Claude engine (plan r5 §5) is shut until Wave 4: the server does not keep T3's thread
@@ -3140,22 +3240,38 @@ export function startChatSession(
   // installs). Never downloads the model, never blocks, one build per vault.
   if (isAssistant) ensureIndexBuilt(contextRoot);
 
+  // The spec this launch runs under (plan gemini-esitlik D10, D18): every part of the argv that
+  // carries permission is `chatPermissionParts(chatSpec)`, the same function the Claude adapter
+  // derives a Gemini chat's policy from, so a chat on Gemini is never wider than this one on Claude.
+  // Every disk read (a card's board, a member's level, an app's envelope) is done above.
+  const envelopeArgs = envelope?.permissionArgs ?? agentChat?.levelArgs ?? null;
+  const chatSpec: SurfaceSpec = {
+    surface: isSuper ? 'super' : opts.leanMcp ? 'super-child' : scopedCard ? 'card-chat' : 'chat',
+    // The mode a chat with no envelope of its own runs in: the pane's, capped by a card's level or a member crew's.
+    mode: card ? narrowerMode(permissionModeFor(bypass), card.levelMode) : assistantConfig ? assistantPermissionMode(assistantConfig.autonomy) : opts.memberCrew ? memberCrewPermissionMode(contextRoot, [opts.memberCrew, ...(opts.memberCrewCap ?? [])], bypass) : permissionModeFor(bypass),
+    cwd: projectRoot,
+    projectRoot,
+    addDirs: [...(app?.addDirs ?? [])],
+    isSuper,
+    paneBypass: bypass,
+    ...(opts.leanMcp ? { superChild: true } : {}),
+    ...(card ? { cardLevel: card.levelMode } : {}),
+    extra: {
+      ...(envelopeArgs ? { permissionArgs: [...envelopeArgs] } : {}),
+      ...(!app && envelope?.extraArgs?.length ? { extraArgs: [...envelope.extraArgs] } : {}),
+      ...(app ? { app: { permissionMode: app.permissionMode, allowed: app.allowed, settingSources: app.settingSources, denied: app.denied } } : {}),
+      ...(assistantConfig ? { assistantAutonomy: assistantConfig.autonomy } : {}),
+      ...(scopedCard ? { scopedCard: true } : {}),
+    } satisfies ChatSpecExtra,
+  };
   // The argv's order and every piece are the builder's (`chatChildArgs`); the comments live there.
   const argv = chatChildArgs({
-    permissionArgs: app ? ['--permission-mode', app.permissionMode] : envelope?.permissionArgs ?? agentChat?.levelArgs ?? ['--permission-mode', card ? narrowerMode(permissionModeFor(bypass), card.levelMode) : assistantConfig ? assistantPermissionMode(assistantConfig.autonomy) : opts.memberCrew ? memberCrewPermissionMode(contextRoot, [opts.memberCrew, ...(opts.memberCrewCap ?? [])], bypass) : permissionModeFor(bypass)],
-    extraArgs: app ? [] : envelope?.extraArgs ?? [],
-    allowed: app?.allowed ?? [],
-    settingSources: app?.settingSources ?? null,
-    addDirs: app?.addDirs ?? [],
+    ...chatPermissionParts(chatSpec),
     briefingArg,
     agentsArg,
     idArg,
     model: spawnModel,
     effort: spawnEffort,
-    assistantTools: assistantConfig ? assistantAllowedTools(assistantConfig.autonomy) : [],
-    superTools: superAllowedTools(isSuper, bypass),
-    deniedArgs: chatDeniedToolArgs(scopedCard, app?.denied),
-    assistantSettingArgs: assistantSettingArgs(isAssistant),
     mcpArgs: scopedCard ? [] : leanChildMcpArgs(app?.own ? { leanMcpPath: app.mcpConfig, projectMcp: null, browser: null } : narrowMcp ? { leanMcpPath, projectMcp: leanProjectMcpSafe, browser: browserOverride?.configPath ?? null, allowlisted: leanAllowlisted && !scopedCard } : null, [...storeMcp.refs, computerMcpPath, browserOverride?.configPath ?? null]),
   });
   // Quoted for the login-shell script string exactly like the terminal/title/capture
@@ -3180,9 +3296,18 @@ export function startChatSession(
   // One command, two spellings: win32 spawns it as an argv array, POSIX quotes it into the script.
   // A member's child on a bridge tool runs at the member's level (security, end review): Codex
   // its row for the level (never `default`: no member runs at Ask); a tool with no such mode is refused.
-  const crewBridge = opts.memberCrew && bridgeTool ? crewBridgeMode(bridgeTool, memberCrewPermissionMode(contextRoot, [opts.memberCrew, ...(opts.memberCrewCap ?? [])], bypass)) : undefined;
+  // A tool whose agent asks the bridge for every edit and command (Gemini) runs under the surface
+  // policy core computes from `chatSpec` (D10, D18); the adapter maps it to an equal-or-narrower
+  // native mode or refuses (row 19 for a Super child: the chat row of the mode it is given). The
+  // bridge child computes the same policy itself from the spec (`t3-chat --surface-spec`).
+  const takesPolicy = !!bridgeTool && isInstanceTool(bridgeTool);
+  const chatPolicy = takesPolicy ? policyForSpec(chatSpec) : null;
+  const mapped = chatPolicy ? getAdapter(bridgeTool)?.permissions.map(chatPolicy) ?? { refused: `${bridgeTool} is not a registered tool.` } : null;
+  const crewBridge = takesPolicy
+    ? (mapped && 'mode' in mapped ? policyBridgeMode(mapped.mode, argv) : null)
+    : opts.memberCrew && bridgeTool ? crewBridgeMode(bridgeTool, memberCrewPermissionMode(contextRoot, [opts.memberCrew, ...(opts.memberCrewCap ?? [])], bypass)) : undefined;
   if (crewBridge === null) {
-    const why = crewToolRefusal(bridgeTool ?? undefined, 'default') ?? 'This child cannot run on that tool within its member\'s level.';
+    const why = (mapped && 'refused' in mapped ? mapped.refused : null) ?? crewToolRefusal(bridgeTool ?? undefined, 'default') ?? 'This child cannot run on that tool within its member\'s level.';
     noteLeanChildFailed(why);
     try { ws.send(JSON.stringify({ type: '_meta', subtype: 'error', code: 'tool_refused', message: why })); } catch { /* gone */ }
     try { ws.close(); } catch { /* already closed */ }
@@ -3192,9 +3317,14 @@ export function startChatSession(
     return;
   }
   const bridgeMode = assistantConfig ? 'default' : crewBridge ?? (opts.leanMcp ? HEADLESS_ENVELOPES['super-child'].codex ?? 'default' : permissionModeFor(bypass));
-  const bridgeCommand = bridgeTool && bridgeNodePath && !noEnvGate && !codexMissing
-    ? bridgeChatCommand({ tool: bridgeTool, model: spawnModel, effort: spawnEffort, mode: bridgeMode, pane: pinId, resume: resumeTarget, briefingArg, node: bridgeNodePath, extraRoots: linkedWritableRoots(projectRoot), ...(carryThread ? { carry: carryThread } : {}), ...(leanMcpPath ? { mcpConfig: leanMcpPath } : {}), ...(narrowMcp ? { strictMcp: true } : {}), ...(opts.leanMcp ? { unattended: true } : {}), ...(!assistantConfig && !narrowMcp && !scopedCard ? { storeMcp: true } : {}), ...(toolAccountId ? { account: toolAccountId } : {}) })
+  // Codex keeps its linked repos as sandbox roots on every bridge chat (D7). A tool under the
+  // policy takes its roots from it: the `--add-dir` roots, and linked repos only on the Super
+  // crew surfaces, which the bridge's answerer adds itself (`geminiWriteRoots`).
+  const bridgeRoots = chatPolicy ? chatPolicy.extraRoots : linkedWritableRoots(projectRoot);
+  const bridgeBase = bridgeTool && bridgeNodePath && !noEnvGate && !codexMissing
+    ? bridgeChatCommand({ tool: bridgeTool, model: spawnModel, effort: spawnEffort, mode: bridgeMode, pane: pinId, resume: resumeTarget, briefingArg, node: bridgeNodePath, extraRoots: bridgeRoots, ...(carryThread ? { carry: carryThread } : {}), ...(leanMcpPath ? { mcpConfig: leanMcpPath } : {}), ...(narrowMcp ? { strictMcp: true } : {}), ...(opts.leanMcp ? { unattended: true } : {}), ...(!assistantConfig && !narrowMcp && !scopedCard ? { storeMcp: true } : {}), ...(toolAccountId ? { account: toolAccountId } : {}) })
     : null;
+  const bridgeCommand = bridgeBase && chatPolicy ? withSurfaceSpec(bridgeBase, chatSpec) : bridgeBase;
   const bridgeScript = bridgeCommand ? `exec ${[bridgeCommand.file, ...bridgeCommand.args].map((a) => `"${a}"`).join(' ')}` : null;
   if (bridgeTool && !bridgeScript) {
     const why = noEnvGate ? `${envGateGap} ${bridgeTool === 'antigravity' ? NO_ANTIGRAVITY_GATE : NO_ENV_GATE}` : bridgeNodePath && codexMissing ? codexMissing : bridgeNodePath ? `${bridgeTool} could not start: the dreamcontext install path is not shell-safe.` : nodeTooOldMessage(bridgeTool === 'codex' ? 'Codex' : bridgeTool === 'antigravity' ? 'Antigravity' : 'The T3 Claude engine');

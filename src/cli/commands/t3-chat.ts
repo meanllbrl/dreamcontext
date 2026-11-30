@@ -1,9 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import { nodeTooOldMessage } from '../../lib/t3-bridge/node-floor.js';
+import type { SurfacePolicy, SurfaceSpec } from '../../lib/agent-runtime/contract.js';
 import { runOnBridgeNode } from './t3-node-hop.js';
 
 /**
@@ -39,6 +40,41 @@ export function readPromptFile(path: string, o: { cwd?: string; home?: string } 
 }
 
 /**
+ * The policy a bridge start runs under (plan gemini-esitlik D18), computed HERE from the spec its
+ * starter passed (`--surface-spec`): never a policy from argv, never the inherited
+ * DREAMCONTEXT_SURFACE (the bridge overwrites it). A spec that does not parse, or names another
+ * folder than this process's, is null (the caller then runs the short policy, narrowest). A chat
+ * spec derives through the chat server's own argv builders, which register when that module loads.
+ */
+export async function specSurfacePolicy(raw: string | undefined, cwd: string, o: { chat: boolean; log?: (line: string) => void }): Promise<SurfacePolicy | null> {
+  const { decodeSurfaceSpec, policyForSpec } = await import('../../lib/agent-runtime/core/policy-for-spec.js');
+  const { shortPolicy } = await import('../../lib/agent-runtime/core/surface-policy.js');
+  const log = o.log ?? ((line: string) => { process.stderr.write(`${line}\n`); });
+  const spec: SurfaceSpec | null = decodeSurfaceSpec(raw);
+  const real = (p: string): string => { try { return realpathSync.native(p); } catch { return resolve(p); } };
+  if (!spec) { if (raw) log('surface spec: not a valid spec, running under the short read-only policy'); return null; }
+  if (real(spec.cwd) !== real(cwd)) { log('surface spec: it names another folder than this run, running under the short read-only policy'); return shortPolicy(spec.surface); }
+  if (o.chat) {
+    try {
+      // Registers `chatChildArgs` / `chatPermissionParts` (agent-chat.ts `registerChatArgv`).
+      await import('../../server/routes/agent-chat.js');
+    } catch (err) {
+      log(`surface spec: the chat argv builders did not load (${String((err as Error)?.message ?? err).slice(0, 200)}), running under the short read-only policy`);
+      return shortPolicy(spec.surface);
+    }
+  }
+  return policyForSpec(spec);
+}
+
+/** A chat's policy: {@link specSurfacePolicy}, the short policy when the spec is missing or bad. */
+export async function chatSurfacePolicy(raw: string | undefined, cwd: string, log?: (line: string) => void): Promise<SurfacePolicy> {
+  const got = await specSurfacePolicy(raw, cwd, { chat: true, ...(log ? { log } : {}) });
+  if (got) return got;
+  const { shortPolicy } = await import('../../lib/agent-runtime/core/surface-policy.js');
+  return shortPolicy('chat');
+}
+
+/**
  * `dreamcontext t3-chat` — the bridge child the chat server spawns for a non-Claude tool
  * (plan r5 §3). It speaks Claude's stream-json on stdin/stdout, so the chat server relays it
  * exactly like a `claude` child; inside, T3's provider adapter drives the tool. Hidden: only the
@@ -63,10 +99,12 @@ export function registerT3ChatCommand(program: Command): void {
     .option('--strict-mcp', 'nothing from the Codex config: no MCP servers, no web search')
     .option('--store-mcp', "the owner's MCP servers from the app's stores")
     .option('--unattended', 'nobody is watching this run: no card, and no write gate means no run')
+    .option('--surface-spec <spec>', "the chat's surface spec (base64url JSON); the policy is computed from it here")
     .option('--mcp-probe', 'no chat: open a live session, print what it reports for each tool server, and leave')
     .action(async (o: {
       tool: string; cwd?: string; model?: string; effort?: string; mode: string; pane?: string;
       resume?: string; briefingFile?: string; extraRoot?: string[]; account?: string; carry?: string; mcpConfig?: string; strictMcp?: boolean; storeMcp?: boolean; unattended?: boolean; mcpProbe?: boolean;
+      surfaceSpec?: string;
     }) => {
       o.tool = bridgeToolOf(o.tool);
       if (o.tool !== 'codex' && o.tool !== 'claude' && o.tool !== 'antigravity') {
@@ -91,7 +129,11 @@ export function registerT3ChatCommand(program: Command): void {
         process.exit(1);
       }
       if (o.mcpProbe) process.exit(await bridge.runAntigravityMcpProbe({ cwd: o.cwd ?? process.cwd(), ...(o.account ? { account: o.account } : {}) }));
-      process.exit(await bridge.runT3Chat({ ...o, tool: o.tool, cwd: o.cwd ?? process.cwd() }));
+      const cwd = o.cwd ?? process.cwd();
+      // Only a tool whose agent asks the bridge for everything takes the policy (Gemini, D10).
+      const surface = o.tool === 'antigravity' ? await chatSurfacePolicy(o.surfaceSpec, cwd) : undefined;
+      const { surfaceSpec: _spec, ...rest } = o;
+      process.exit(await bridge.runT3Chat({ ...rest, tool: o.tool, cwd, ...(surface ? { surface } : {}) }));
     });
 
   // One unattended turn on Codex or Antigravity (plan r5 §6, W4): the runner reads its stdout as `claude -p`'s.
@@ -106,8 +148,9 @@ export function registerT3ChatCommand(program: Command): void {
     .option('--effort <effort>', 'reasoning effort')
     .option('--account <id>', 'a Codex account other than #0')
     .option('--resume <threadId>', 'a native thread to continue')
+    .option('--surface-spec <spec>', "the run's surface spec (base64url JSON); the policy is computed from it here")
     .option('--extra-root <path...>', 'another folder the sandboxed run may write (a linked repo)')
-    .action(async (o: { surface: string; prompt?: string; promptFile?: string; tool: string; model?: string; effort?: string; account?: string; resume?: string; extraRoot?: string[] }) => {
+    .action(async (o: { surface: string; prompt?: string; promptFile?: string; tool: string; model?: string; effort?: string; account?: string; resume?: string; extraRoot?: string[]; surfaceSpec?: string }) => {
       o.tool = bridgeToolOf(o.tool);
       let prompt = o.prompt;
       if (o.promptFile) {
@@ -142,7 +185,17 @@ export function registerT3ChatCommand(program: Command): void {
       }
       // The surface policy is t3-run's own to compute from these flags (run.ts `runPolicy`): an
       // inherited DREAMCONTEXT_SURFACE is never read here, and the bridge overwrites it.
-      process.exit(await bridge.runT3Headless({ ...o, prompt, tool: o.tool, surface: o.surface as never, cwd: process.cwd() }));
+      // P2: a run that names its spec runs under the policy computed from it here; without one,
+      // `runPolicy` derives it from the flags as before. Never widened by run.ts.
+      const cwd = process.cwd();
+      const policy = o.surfaceSpec ? await specSurfacePolicy(o.surfaceSpec, cwd, { chat: false }) : null;
+      const { surfaceSpec: _spec, ...runFlags } = o;
+      const { shortPolicy } = await import('../../lib/agent-runtime/core/surface-policy.js');
+      process.exit(await bridge.runT3Headless({
+        ...runFlags, prompt, tool: o.tool, surface: o.surface as never, cwd,
+        // A spec that was given but did not parse is never "no spec": the short policy, narrowest.
+        ...(o.surfaceSpec ? { policy: policy ?? shortPolicy(o.surface) } : {}),
+      }));
     });
 
   // The account jobs that need T3's own code (plan r5 §4b, W2): a shadow home laid out before a

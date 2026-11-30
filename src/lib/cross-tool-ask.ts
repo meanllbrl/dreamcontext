@@ -27,13 +27,23 @@ import { claudeAwarePath } from './claude-path.js';
 import { claudeCommand } from './claude-launch.js';
 import { SPAWNED_ENV } from './session-origin.js';
 import { sessionTool } from './session-id.js';
-import { codexModelOf, codexRunArgs, envelopeRefusal, type HeadlessTool } from './t3-bridge/headless-envelope.js';
+import { codexModelOf, codexRunArgs } from './t3-bridge/headless-envelope.js';
 import { bridgeNode } from './t3-bridge/node-floor.js';
 import { SAFE_SKILL_NAME } from './tool-skills.js';
-import { toolText } from './tool-text.js';
+import { capability, capRuns, getAdapter, outcomeOk, type AgentAdapter } from './agent-runtime/index.js';
 
-export type AskTool = 'claude' | HeadlessTool;
-export const ASK_TOOLS: readonly AskTool[] = ['claude', 'codex', 'antigravity'];
+/** A registry id or a stored id (plan gemini-esitlik D2): `gemini` and its stored `antigravity` alike. */
+export type AskTool = string;
+/** True when an adapter answers to `tool` (its id or a stored id). */
+export function isAskTool(tool: string): boolean {
+  return !!getAdapter(tool);
+}
+
+/** The adapter for a tool that is not Claude's own launch site, or null (Claude, or unknown). */
+function otherToolAdapter(tool: string): AgentAdapter | null {
+  const a = getAdapter(tool);
+  return a && !a.surfaceArgv ? a : null;
+}
 export const MAX_ASK_DEPTH = 2;
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,63}$/;
@@ -81,23 +91,27 @@ export function composeAskPrompt(i: Pick<AskInput, 'tool' | 'prompt' | 'agent' |
   let body = '';
   try { body = matter(readFileSync(file, 'utf-8')).content.trim(); } catch { /* empty below */ }
   if (!body) return { error: `The agent file for "${i.agent}" has no instructions.` };
-  const role = i.tool === 'claude' ? body : toolText(body, i.tool);
+  // Our text in the words of the tool that reads it (the adapter's `text`; Claude's is the identity).
+  const role = getAdapter(i.tool)?.text(body) ?? body;
   return { prompt: `You are acting as the ${i.agent} role. Its instructions:\n\n${role}\n\n---\n\nYour task:\n${i.prompt}` };
 }
 
 /** Why this ask may not run from here, or null. */
 export function askRefusal(i: Pick<AskInput, 'tool' | 'write' | 'model'>, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (!ASK_TOOLS.includes(i.tool)) return `Unknown tool "${String(i.tool)}": claude, codex or antigravity.`;
+  if (!isAskTool(i.tool)) return `Unknown tool "${String(i.tool)}": claude, codex, gemini or antigravity.`;
   if (i.model && !SAFE_MODEL.test(i.model)) return `"${i.model}" is not a model name.`;
   const depth = Number(env.DREAMCONTEXT_ASK_DEPTH ?? '0') || 0;
   if (depth >= MAX_ASK_DEPTH) return `An ask inside an ask inside an ask is refused: answer from here.`;
   // Codex's sandbox holds its own children; Claude and Antigravity have none to hold them in.
-  if (i.write && sessionTool(env) === 'codex' && env.CODEX_SANDBOX && i.tool !== 'codex') {
-    return `This Codex chat runs sandboxed: it cannot hand a write to ${i.tool === 'claude' ? 'Claude' : 'Antigravity'}, which has no sandbox. Ask read-only, or ask Codex.`;
+  const target = getAdapter(i.tool)!;
+  if (i.write && sessionTool(env) === 'codex' && env.CODEX_SANDBOX && target.id !== getAdapter('codex')?.id) {
+    return `This Codex chat runs sandboxed: it cannot hand a write to ${target.label}, which has no sandbox. Ask read-only, or ask Codex.`;
   }
-  if (i.tool !== 'claude') {
-    const why = envelopeRefusal(i.write ? 'ask-write' : 'ask', i.tool);
-    if (why) return why;
+  // Another tool runs the `ask` short surface (SHORT_READ_POLICY, never derived) or `ask-write`,
+  // only where its adapter declares it.
+  if (!target.surfaceArgv) {
+    const cap = capability(target.id, i.write ? 'ask-write' : 'ask');
+    if (!capRuns(cap)) return cap.state === 'no' ? cap.why : `${target.label} cannot run this ask.`;
   }
   return null;
 }
@@ -119,7 +133,7 @@ export function askCommand(i: AskInput, prompt: string, o: { node?: string | nul
   if (!node || !cli) return { error: `${i.tool === 'codex' ? 'Codex' : 'Antigravity'} needs Node 22.16 or newer on this Mac.` };
   return {
     file: node,
-    args: [cli, ...codexRunArgs({ surface: i.write ? 'ask-write' : 'ask', prompt, ...(i.tool === 'antigravity' ? { tool: 'antigravity' as const } : {}), model: codexModelOf(i.model) })],
+    args: [cli, ...codexRunArgs({ surface: i.write ? 'ask-write' : 'ask', prompt, ...(i.tool === 'antigravity' || i.tool === 'gemini' ? { tool: 'antigravity' as const } : {}), model: codexModelOf(i.model) })],
   };
 }
 
@@ -144,14 +158,16 @@ export function runAsk(i: AskInput, o: { env?: NodeJS.ProcessEnv; home?: string 
   if (!existsSync(i.cwd)) return fail(`${i.cwd} does not exist.`);
   const composed = composeAskPrompt(i, o.home);
   if ('error' in composed) return fail(composed.error);
-  const cmd = askCommand(i, composed.prompt);
-  if ('error' in cmd) return fail(cmd.error);
   const depth = (Number(env.DREAMCONTEXT_ASK_DEPTH ?? '0') || 0) + 1;
   // The other tool is a session of its own: no Claude id and no bridge tool of the caller rides in.
   const childEnv: NodeJS.ProcessEnv = { ...env, PATH: claudeAwarePath(env.PATH ?? ''), DREAMCONTEXT_ASK_DEPTH: String(depth), [SPAWNED_ENV]: 'other' };
   delete childEnv.CLAUDE_CODE_SESSION_ID;
   delete childEnv.DREAMCONTEXT_AGENT_TOOL;
   delete childEnv.DREAMCONTEXT_TAB_SESSION;
+  const other = otherToolAdapter(i.tool);
+  if (other) return askOnAdapter(other, i, composed.prompt, childEnv, mode);
+  const cmd = askCommand(i, composed.prompt);
+  if ('error' in cmd) return fail(cmd.error);
   return new Promise((resolve) => {
     const child = spawn(cmd.file, cmd.args, { cwd: i.cwd, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
@@ -169,6 +185,42 @@ export function runAsk(i: AskInput, o: { env?: NodeJS.ProcessEnv; home?: string 
       const doc = readAskOutput(out);
       if (!doc) return finish({ ok: false, text: '', tool: i.tool, mode, sessionId: null, error: `the ${i.tool} run printed no answer (exit ${code})${err.trim() ? `: ${err.trim().slice(-300)}` : ''}` });
       finish({ ok: !doc.isError && !!doc.text, text: doc.text, tool: i.tool, mode, sessionId: doc.sessionId, ...(doc.isError || !doc.text ? { error: doc.text || 'the run reported an error' } : {}) });
+    });
+  });
+}
+
+/**
+ * The ask on a tool that is not Claude's own launch site, through its adapter's `runHeadless`
+ * (plan gemini-esitlik D12). `ask` is a short surface: the adapter receives SHORT_READ_POLICY
+ * from core and computes none. A capacity or limit refusal is never an answer (`outcomeOk`).
+ */
+function askOnAdapter(adapter: AgentAdapter, i: AskInput, prompt: string, env: NodeJS.ProcessEnv, mode: 'read' | 'write'): Promise<AskResult> {
+  const run = adapter.runHeadless({
+    spec: { surface: i.write ? 'ask-write' : 'ask', cwd: i.cwd, projectRoot: i.cwd },
+    prompt,
+    cwd: i.cwd,
+    ...(i.model ? { model: i.model } : {}),
+    env,
+  });
+  const ms = i.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (r: AskResult) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
+    const timer = setTimeout(() => {
+      // P1: as the Claude path kills its child, the adapter's whole process group is stopped.
+      run.stop('timeout');
+      finish({ ok: false, text: '', tool: i.tool, mode, sessionId: null, error: `no answer after ${Math.round(ms / 1000)}s` });
+    }, ms);
+    run.result.then((r) => {
+      const ok = outcomeOk(r.outcome) && !!r.text.trim();
+      const why = r.outcome.kind === 'error' ? r.outcome.text
+        : r.outcome.kind === 'capacity' ? `${r.outcome.model} şu an ${adapter.vendor} tarafında kapasite vermiyor.`
+          : r.outcome.kind === 'limit' ? `${adapter.label} hesabının kullanım sınırı doldu.`
+            : r.outcome.kind === 'signed-out' ? `${adapter.label} hesabında oturum açık değil.`
+              : 'the run gave no answer';
+      finish({ ok, text: ok ? r.text.trim() : '', tool: i.tool, mode, sessionId: r.sessionId, ...(ok ? {} : { error: why }) });
+    }, (e: unknown) => {
+      finish({ ok: false, text: '', tool: i.tool, mode, sessionId: null, error: e instanceof Error ? e.message : String(e) });
     });
   });
 }

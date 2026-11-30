@@ -31,9 +31,14 @@ import type { ProbeOutcome } from '../claude-usage-probe.js';
 import { levelBrief } from '../agents/permission.js';
 import { LIGHT_JOB_BLOCK, lightRunArgs, runLeavesNoSession } from './light-run.js';
 import { pickToolRunAccount, toolRunAccountArg, type CodexPick } from './codex-account.js';
-import { codexModelOf, codexRunArgs, envelopeRefusal } from '../t3-bridge/headless-envelope.js';
-import { bridgeNode } from '../t3-bridge/node-floor.js';
+import type { HeadlessTool } from '../t3-bridge/headless-envelope.js';
 import { linkedWritableRoots } from '../t3-bridge/roots.js';
+import {
+  capability, capRuns, defaultToolId, getAdapter, outcomeOk,
+  STOP_GRACE_MS,
+  type AgentAdapter, type FallbackFrame, type HeadlessChild, type HeadlessRequest, type HeadlessRun, type NeutralResult, type Outcome, type SurfaceSpec,
+} from '../agent-runtime/index.js';
+import type { TranscriptTool } from '../agents/work-trace.js';
 import { recordToolRejection } from '../account-switch.js';
 import {
   automationAccountWithoutProbe, heldAccountWait, pickAutomationAccount, protectedAutomationAccount, recordAccountWait, waitKindOf,
@@ -1929,6 +1934,204 @@ export async function executeClaudeDetached(args: string[], opts: ClaudeExecOpti
   };
 }
 
+// ─── A headless turn on a non-Claude adapter (plan gemini-esitlik D12, D5, D6) ─────────────────
+//
+// Claude keeps its own launch site above (`executeClaudeDetached`, its argv byte-identical: D8).
+// Every other registered tool runs through its adapter's `runHeadless`, with the run's full
+// surface spec: the adapter receives its policy from core (`policyForSpec`) and computes none. Its
+// neutral result is read back into the `ClaudeExecution` shape the gates below already read, so a
+// capacity or limit outcome is never an `ok` run (`outcomeOk`), and a fallback the ladder took is
+// carried out to be recorded.
+
+/** True when `tool` runs on Claude's own launch site: no tool stored, or the adapter that derives argv. */
+export function runsOnOwnLaunchSite(tool: string | null | undefined): boolean {
+  if (!tool) return true;
+  return !!getAdapter(tool)?.surfaceArgv;
+}
+
+/** The registered adapter for a stored tool that is not Claude's own launch site; null otherwise. */
+export function headlessAdapterOf(tool: string | null | undefined): AgentAdapter | null {
+  if (!tool) return null;
+  const a = getAdapter(tool);
+  return a && !a.surfaceArgv ? a : null;
+}
+
+/**
+ * The account chooser's own tools (`codex-account.ts`, `account-switch.ts`: D6's existing chooser):
+ * Codex and Gemini, resolved through the registry. Any other registered tool runs on its own
+ * default account (no pin, no switch): the chooser has no accounts of it to choose between.
+ */
+export function chooserToolOf(tool: string | null | undefined): HeadlessTool | null {
+  const id = getAdapter(tool)?.id;
+  if (!id) return null;
+  if (id === getAdapter('codex')?.id) return 'codex';
+  if (id === getAdapter('antigravity')?.id) return 'antigravity';
+  return null;
+}
+
+/** The chooser's pick for `tool`, or the tool's own default account (`''`) when the chooser has none of it. */
+export function pickRunAccount(tool: string | null | undefined, o: Parameters<typeof pickToolRunAccount>[1]): CodexPick {
+  const c = chooserToolOf(tool);
+  return c ? pickToolRunAccount(c, o) : { account: '' };
+}
+
+/** The `account` a request carries for that pick (null = the tool's default). */
+export function runAccountArg(tool: string | null | undefined, id: string): string | null {
+  const c = chooserToolOf(tool);
+  return c && id ? toolRunAccountArg(c, id) : null;
+}
+
+/** Why `surface` cannot run on `tool`, or '' when it can (the adapter's `capabilities.json`). */
+export function surfaceRefusal(tool: string, surface: string): string {
+  const cap = capability(tool, surface);
+  return capRuns(cap) ? '' : cap.state === 'no' ? cap.why : '';
+}
+
+/** A model at an effort, as the owner reads it. */
+const modelAt = (s: { model: string; effort: string | null }): string => (s.effort ? `${s.model} (${s.effort})` : s.model);
+
+/** The D6 line for one fallback the ladder took or stopped at (the shape is core's, the vendor the adapter's). */
+export function fallbackLine(frame: FallbackFrame, vendor: string): string {
+  if (frame.reason === 'limit') {
+    const from = frame.from.account ? `${frame.from.account} hesabının` : 'Hesabın';
+    return frame.to ? `${from} sınırı doldu; bu tur ${frame.to.account ?? frame.to.model} ile cevaplandı.` : `${from} sınırı doldu; tur durdu.`;
+  }
+  const head = `${modelAt(frame.from)} şu an ${vendor} tarafında kapasite vermiyor`;
+  if (frame.to) return `${head}; bu tur ${modelAt(frame.to)} ile cevaplandı.`;
+  return frame.ranTools.length
+    ? `${head}; tur araç çalıştırdığı için yeniden denenmedi (çalışanlar: ${frame.ranTools.join(', ')}).`
+    : `${head}; denenecek başka model kalmadı.`;
+}
+
+/** The reason a non-success outcome gives the run's record (a limit has its own gate and wording). */
+export function outcomeReason(outcome: Outcome, adapter: Pick<AgentAdapter, 'label' | 'vendor'>, fallback?: FallbackFrame | null): string {
+  switch (outcome.kind) {
+    case 'success': return '';
+    case 'limit': return `${adapter.label} hesabının kullanım sınırı doldu.`;
+    case 'capacity': return fallback ? fallbackLine(fallback, adapter.vendor) : `${outcome.model} şu an ${adapter.vendor} tarafında kapasite vermiyor.`;
+    case 'signed-out': return `${adapter.label} hesabında oturum açık değil.`;
+    case 'error': return outcome.text;
+  }
+}
+
+/** A neutral result in the `claude -p` envelope shape the runner's gates read. Never `ok` unless the outcome is success. */
+export function neutralToClaudeResult(r: NeutralResult): ClaudeResult {
+  const ok = outcomeOk(r.outcome);
+  const denials = r.denials ?? [];
+  return {
+    raw: r.text,
+    parsed: true,
+    result: r.text || null,
+    isError: !ok,
+    sessionId: r.sessionId,
+    costUsd: typeof r.costUsd === 'number' ? r.costUsd : null,
+    numTurns: typeof r.turns === 'number' ? r.turns : null,
+    durationMs: null,
+    permissionDenials: denials.length,
+    // Spelled as a Claude envelope's refused calls are (`deniedCallsOf`), so the owner reads them the same.
+    deniedCalls: deniedCallsOf(denials.map((d) => ({ tool_name: d.tool, tool_input: d.input }))),
+    subtype: ok ? 'success' : 'error_during_execution',
+    limit: r.outcome.kind === 'limit' ? { window: 'unknown', resetsAtMs: r.outcome.resetsAt, via: 'syntheticText' } : null,
+  };
+}
+
+export interface AdapterExecution extends ClaudeExecution {
+  /** The adapter's own verdict on the turn (D5); null when nothing ran. */
+  outcome: Outcome | null;
+  /** The ladder's C5 frame, when it took (or stopped at) a rung. */
+  fallback: FallbackFrame | null;
+  /** The tools the turn ran (`NeutralResult.ranTools`): a refused turn that ran any is never run again. */
+  ranTools: string[];
+}
+
+export interface AdapterExecOptions {
+  /** The awake-time budget; past it the run is a timeout (its result is no longer waited for). */
+  timeoutMs: number;
+  /** D12: called once, as soon as the adapter knows the session id. */
+  onReceipt?: (sessionId: string) => void;
+  log?: (line: string) => void;
+  now?: () => Date;
+  /** Tests stand in for the adapter's `runHeadless` (the registry adapter is still the one asked). */
+  run?: (tool: string, req: HeadlessRequest) => HeadlessRun;
+  /**
+   * P1: called once, the moment the adapter's process exists, with the way to stop it. The caller
+   * writes its sidecar (so `automations kill` and the previous-run check find the group) and wires
+   * the owner's stop here, exactly as `executeClaudeDetached`'s `onSpawned`.
+   */
+  onChild?: (child: HeadlessChild, stop: (reason?: string) => void, at: Date) => void;
+}
+
+/** How long a stopped run may take to close before the caller stops waiting for it (past the SIGKILL).
+ *  A function, not a const: the agent-runtime import cycle must never be read at module load. */
+export const stoppedCloseWaitMs = (): number => STOP_GRACE_MS + 5_000;
+
+/**
+ * One headless turn of `tool` through its adapter, read back as an execution. An unregistered
+ * tool starts nothing and says so. The adapter's refusal or failure reason rides `stderrTail`,
+ * which is what the run's error line leads with.
+ */
+export async function executeOnAdapter(tool: string, req: HeadlessRequest, o: AdapterExecOptions): Promise<AdapterExecution> {
+  const nowFn = o.now ?? (() => new Date());
+  const startedAt = nowFn();
+  const adapter = getAdapter(tool);
+  if (!adapter) {
+    return { spawned: false, timedOut: false, exitCode: null, stdout: '', stderrTail: `${tool} is not a registered tool.`, startedAt, finishedAt: nowFn(), result: null, outcome: null, fallback: null, ranTools: [] };
+  }
+  const run = o.run ? o.run(adapter.id, req) : adapter.runHeadless(req);
+  run.receipt.then((r) => { o.onReceipt?.(r.sessionId); }, () => undefined);
+  void run.child.then((c) => {
+    if (!c) return;
+    o.onChild?.(c, (reason) => run.stop(reason), nowFn());
+  }, () => undefined);
+  let timedOut = false;
+  let sleptMs = 0;
+  let stopTimer: () => void = () => undefined;
+  const timeout = new Promise<null>((resolve) => {
+    const t = setAwakeTimeout(() => { timedOut = true; resolve(null); }, o.timeoutMs, { onSleep: (ms) => { sleptMs += ms; } });
+    stopTimer = () => { t.cancel(); };
+  });
+  let r = await Promise.race([run.result, timeout]);
+  stopTimer();
+  if (timedOut) {
+    // P1: past its budget the run is STOPPED (its whole group), not merely no longer waited for.
+    o.log?.(`${adapter.label} run exceeded its timeout; stopping its process group`);
+    run.stop('timeout');
+    await Promise.race([run.result.catch(() => null), new Promise((res) => { setTimeout(res, stoppedCloseWaitMs()).unref?.(); })]);
+    r = null;
+  }
+  const finishedAt = nowFn();
+  if (timedOut || !r) {
+    return { spawned: true, timedOut: true, exitCode: null, stdout: '', stderrTail: '', startedAt, finishedAt, sleptMs, result: null, outcome: null, fallback: null, ranTools: [] };
+  }
+  const reason = outcomeOk(r.outcome) || r.outcome.kind === 'limit' ? '' : outcomeReason(r.outcome, adapter, r.fallback ?? null);
+  return {
+    // A run that never got a process still produced a result (a refusal): it counts as run.
+    spawned: true,
+    timedOut: false,
+    // An adapter that reports no exit code: success reads as 0, anything else as 1.
+    exitCode: r.exitCode ?? (outcomeOk(r.outcome) ? 0 : 1),
+    stdout: r.text,
+    stderrTail: reason,
+    startedAt,
+    finishedAt,
+    sleptMs,
+    result: neutralToClaudeResult(r),
+    outcome: r.outcome,
+    fallback: r.fallback ?? null,
+    ranTools: [...(r.ranTools ?? r.fallback?.ranTools ?? [])],
+  };
+}
+
+/**
+ * A task step's step and level, read off the level argv the task host built
+ * (`levelPermissionArgs`): Free runs `bypassPermissions`, a reviewer has its edit tools removed.
+ */
+export function taskStepSpecOf(permissionArgs: readonly string[], resume: boolean): Pick<SurfaceSpec, 'step' | 'level'> {
+  const level = permissionArgs.includes('bypassPermissions') ? 'free' : 'balanced';
+  const step = permissionArgs.includes('--disallowedTools') ? 'review' : resume ? 'rework' : 'work';
+  return { step, level };
+}
+
 // ─── The approval question (a changed manifest asks about its own diff) ────
 //
 // When `checkApproval` says the manifest CHANGED since it was last approved,
@@ -2083,6 +2286,8 @@ interface RunOptionsBase extends BoardTurnInput {
   /** One step of a task job (AI Team v2 C1), set only by the task host. Absent ⇒ every spawn is
    *  byte-for-byte what it always was. */
   taskStep?: TaskStepSpawn | null;
+  /** Tests only: stands in for the adapter's `runHeadless` on a tool that is not Claude's launch site. */
+  adapterRun?: (tool: string, req: HeadlessRequest) => HeadlessRun;
 }
 
 /**
@@ -2103,6 +2308,12 @@ export interface TaskStepSpawn {
   timeoutMs: number;
   /** Called with the child's pid the moment it exists (the host records it in its claim). */
   onChild?: (pid: number) => void;
+  /**
+   * D12: on a tool that cannot pin a session id before its first turn (no `surfaceArgv`), the
+   * session the adapter received, as soon as it is known. A later rework or answer resumes THIS
+   * id, never the pinned one. Claude never calls it: its pinned id is the session.
+   */
+  onReceipt?: (sessionId: string) => void;
 }
 
 type RunHostOpts =
@@ -2740,8 +2951,15 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
   // the job never started, so a still-due fire writes no thread entry and sends no Telegram
   // message on every tick; the sentence stays the run's error.
   if (!jobAgentPicked(manifest.tool ?? null, pickedAgents(accountsHome))) {
-    const tool = manifest.tool === 'codex' || manifest.tool === 'antigravity' ? manifest.tool : 'claude';
-    return shortCircuit('blocked', agentNotPickedMessage(tool));
+    // The stored tool as the pick names it (absent = the default tool, Claude).
+    return shortCircuit('blocked', agentNotPickedMessage((manifest.tool ?? defaultToolId()) as Parameters<typeof agentNotPickedMessage>[0]));
+  }
+
+  // THE TOOL'S ADAPTER (plan gemini-esitlik D12). A stored tool no adapter answers to is refused
+  // with the reason, never run on Claude in its place. `runAdapter` null = Claude's own launch site.
+  const runAdapter = headlessAdapterOf(manifest.tool ?? null);
+  if (manifest.tool && !runAdapter && !runsOnOwnLaunchSite(manifest.tool)) {
+    return shortCircuit('blocked', `"${manifest.title}" names the tool ${manifest.tool}, which is not registered on this Mac.`);
   }
 
   // Step 4.6 — ACCOUNT PROTECTION, for an unattended start only (owner, 2026-10-24): the first
@@ -2751,12 +2969,12 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
   // start until then instead of probing a full machine every five minutes.
   let protectedAccount: AutomationAccount | null = null;
   // A Codex or Antigravity run spends that tool's accounts: Claude's windows do not decide it.
-  const runTool = manifest.tool ?? null;
-  const onCodex = runTool !== null;
-  const toolName = runTool === 'antigravity' ? 'Antigravity' : 'Codex';
+  const runTool = runAdapter ? manifest.tool ?? null : null;
+  const onCodex = runAdapter !== null;
+  const toolName = runAdapter?.label ?? '';
   let codexPick: CodexPick | null = null;
   if (opts.unattended && onCodex) {
-    const pick = codexPick = pickToolRunAccount(runTool!, { pinned: manifest.account, unattended: true, home: accountsHome, now: nowFn().getTime() });
+    const pick = codexPick = pickRunAccount(runTool, { pinned: manifest.account, unattended: true, home: accountsHome, now: nowFn().getTime() });
     if ('waitUntil' in pick) {
       // Queued only: `recordAccountWait` is the machine-wide pause for CLAUDE's accounts, and a
       // full Codex account must not stop every Claude automation with it.
@@ -2903,35 +3121,38 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       const questionPrompt = sanitizeAutomationPrompt(buildApprovalQuestionPrompt(manifest, review));
       // On Codex or Antigravity the question is asked there too, read-only, on the job's own
       // account: a Codex job never spends Claude's. No account or no Node: the fixed question.
-      const qPick = onCodex ? (codexPick ??= pickToolRunAccount(runTool!, { pinned: manifest.account, home: accountsHome })) : null;
-      const qNode = onCodex ? bridgeNode() : null;
-      const qCli = process.env.DREAMCONTEXT_CLI || process.argv[1] || '';
-      const toolQuestion = onCodex && qPick && 'account' in qPick && qNode && qCli
-        ? codexRunArgs({
-          surface: 'approval-question', prompt: `${QUESTION_GUARD_PROMPT}\n\n${questionPrompt}`,
-          ...(runTool === 'antigravity' ? { tool: 'antigravity' as const } : {}),
-          account: toolRunAccountArg(runTool!, qPick.account),
-        })
-        : null;
-      const questionExecution = onCodex && !toolQuestion ? { result: null } : await executeClaudeDetached(
-        toolQuestion ?? buildApprovalQuestionArgs(questionPrompt),
-        {
-          cwd: projectRoot,
-          // Same account as the job itself — this child is part of the same automation.
-          env: accountEnvFor(account.configDir, accountsHome),
-          ...(toolQuestion && qNode ? { command: { file: qNode, prefix: [qCli] } } : {}),
-          guard: toolQuestion && qNode ? 'not-claude' : 'flag',
-          timeoutMs: APPROVAL_QUESTION_TIMEOUT_MS,
-          spawnImpl: spawnFn,
-          killImpl: killFn,
-          log: logFn,
-          now: nowFn,
-          // NO sidecar and NO host wiring: this child is bounded at two minutes,
-          // holds the lock for its whole life, and is never resumed. Registering
-          // it would suggest there is something to reconnect to.
-        },
-      );
-      const asked = questionExecution.result?.parsed ? (questionExecution.result.result ?? '').trim() : '';
+      // On another tool it is a short surface (`approval-question`: SHORT_READ_POLICY, never derived),
+      // through the adapter. No account: the fixed question.
+      const qPick = runAdapter ? (codexPick ??= pickRunAccount(runTool, { pinned: manifest.account, home: accountsHome })) : null;
+      const qAccount = qPick && 'account' in qPick ? runAccountArg(runTool, qPick.account) : null;
+      const questionExecution = runAdapter
+        ? (qPick && 'account' in qPick
+          ? await executeOnAdapter(runAdapter.id, {
+            spec: { surface: 'approval-question', cwd: projectRoot, projectRoot },
+            prompt: `${QUESTION_GUARD_PROMPT}\n\n${questionPrompt}`,
+            cwd: projectRoot,
+            ...(qAccount ? { account: qAccount } : {}),
+          }, { timeoutMs: APPROVAL_QUESTION_TIMEOUT_MS, log: logFn, now: nowFn, ...(opts.adapterRun ? { run: opts.adapterRun } : {}) })
+          : { result: null })
+        : await executeClaudeDetached(
+          buildApprovalQuestionArgs(questionPrompt),
+          {
+            cwd: projectRoot,
+            // Same account as the job itself — this child is part of the same automation.
+            env: accountEnvFor(account.configDir, accountsHome),
+            guard: 'flag',
+            timeoutMs: APPROVAL_QUESTION_TIMEOUT_MS,
+            spawnImpl: spawnFn,
+            killImpl: killFn,
+            log: logFn,
+            now: nowFn,
+            // NO sidecar and NO host wiring: this child is bounded at two minutes,
+            // holds the lock for its whole life, and is never resumed. Registering
+            // it would suggest there is something to reconnect to.
+          },
+        );
+      // On another tool a refused or failed question (capacity, limit) asks the fixed question instead.
+      const asked = questionExecution.result?.parsed && !(runAdapter && questionExecution.result.isError) ? (questionExecution.result.result ?? '').trim() : '';
       // The duplicate-run note rides the question itself, so it reaches every
       // answer surface (chat, `automations answer`) — the asking
       // session can't know this, only this machine's binding store can.
@@ -3044,12 +3265,14 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     // What Codex cannot hold stays refused, never widened (headless-envelope.ts): a home board's
     // read denies and a task step's pinned session. Said plainly, and the fire is consumed.
     // A pinned account that is gone ends the run: another login must not send this prompt.
-    if (onCodex) codexPick ??= pickToolRunAccount(runTool!, { pinned: manifest.account, home: accountsHome });
-    const codexRefusal = !onCodex ? '' : scope ? envelopeRefusal('board-agent', runTool!) : taskStep ? envelopeRefusal('task-step', runTool!) : '';
-    const codexNode = onCodex ? bridgeNode() : null;
-    const codexCli = process.env.DREAMCONTEXT_CLI || process.argv[1] || '';
+    // The surface this run is on another tool (C7 rows 2-7 and 10, the light short row): its
+    // adapter's `capabilities.json` says whether it runs there, and core derives its policy.
+    const runSurface = opts.override?.light ? 'light' : opts.target === 'agent' ? 'agent' : 'automation';
+    const adapterSurface = scope ? 'board-agent' : taskStep ? 'task-step' : runSurface;
+    if (runAdapter) codexPick ??= pickRunAccount(runTool, { pinned: manifest.account, home: accountsHome });
+    const codexRefusal = runAdapter ? surfaceRefusal(runAdapter.id, adapterSurface) : '';
     const noCodexAccount = onCodex && !(codexPick && 'account' in codexPick);
-    if (codexRefusal || noCodexAccount || (onCodex && (!codexNode || !codexCli))) {
+    if (codexRefusal || noCodexAccount) {
       const n = nowFn();
       // A task step its tool cannot hold is `blocked` (the task host asks the owner instead of
       // queueing it again). Only that refusal: the home board's, the account's and Node's stay
@@ -3059,9 +3282,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         status: toolBlocksTask ? 'blocked' : 'failed',
         error: codexRefusal
           ? `"${manifest.title}" cannot run on ${toolName}. ${codexRefusal} Set its tool back to Claude.`
-          : noCodexAccount
-            ? (manifest.account ? `The ${toolName} account this is pinned to is not signed in on this Mac.` : `No ${toolName} account is signed in on this Mac.`)
-            : `${toolName} needs Node 22.16 or newer on this Mac.`,
+          : manifest.account ? `The ${toolName} account this is pinned to is not signed in on this Mac.` : `No ${toolName} account is signed in on this Mac.`,
         outputPath: null, exitCode: null, sessionId: null, costUsd: null, numTurns: null, permissionDenials: 0,
         startedAt: n, finishedAt: n, durationMs: 0,
         advanceWatermark: consumesFire,
@@ -3129,17 +3350,32 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     const permissionArgs = scopeArgs ?? (taskStep
       ? (!scope && homeView ? withOpenBoardDenies(taskStep.permissionArgs) : [...taskStep.permissionArgs])
       : homeArgs);
-    const runSurface = opts.override?.light ? 'light' : opts.target === 'agent' ? 'agent' : 'automation';
-    const codexArgs = (accountId: string, resume: string | null, text: string): string[] => {
+    // On another tool: one request through its adapter, with the run's full surface spec (D10, D18).
+    // The adapter receives its policy from core and computes none; a Claude name never reaches it.
+    const runCwd = taskStep ? taskStep.cwd : projectRoot;
+    const adapterSpec: SurfaceSpec = {
+      surface: adapterSurface,
+      cwd: runCwd,
+      projectRoot,
+      addDirs: linkedWritableRoots(projectRoot),
+      ...(taskStep ? taskStepSpecOf(taskStep.permissionArgs, taskStep.resume) : {}),
+      ...(scope && scopePaths ? { boardForm: 'unattended' as const } : {}),
+      extra: {
+        ...(scope && scopePaths ? { board: scope.board, self: scope.self, outputSelf: scopePaths.outputSelf, scratch: scopePaths.scratch, home: scopePaths.userHome } : {}),
+        ...(homeView && !scope ? { homeBoard: true } : {}),
+        ...(taskStep?.resume ? { resume: true } : {}),
+      },
+    };
+    const adapterRequest = (accountId: string, resume: string | null, text: string): HeadlessRequest => {
       const { model, effort } = spawnModel(manifest, opts.override, { tool: runTool });
-      return codexRunArgs({
-        surface: runSurface, prompt: text, ...(runTool === 'antigravity' ? { tool: 'antigravity' as const } : {}),
-        model: codexModelOf(model), effort, account: toolRunAccountArg(runTool!, accountId), resume,
-        extraRoots: linkedWritableRoots(projectRoot),
-      });
+      const account = runAccountArg(runTool, accountId);
+      return {
+        spec: adapterSpec, prompt: text, cwd: runCwd,
+        ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(account ? { account } : {}), ...(resume ? { resume } : {}),
+      };
     };
     let codexAccount = codexPick && 'account' in codexPick ? codexPick.account : '';
-    const claudeArgs = onCodex ? codexArgs(codexAccount, null, sanitizeAutomationPrompt(prompt)) : taskStep
+    const claudeArgs = onCodex ? [] : taskStep
       ? taskStep.resume
         ? ['--resume', assertNotAppChat(taskStep.sessionId), ...buildClaudeArgs(manifest, sanitizeAutomationPrompt(taskStep.resumePrompt ?? prompt), permissionArgs, opts.override)]
         : [...buildClaudeArgs(manifest, prompt, permissionArgs, opts.override), '--session-id', taskStep.sessionId]
@@ -3161,14 +3397,11 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       const identity: BrowserIdentity | null = runMember ? identityOfMember(runMember, projectRoot, accountsHome) : { kind: 'project' };
       try { runBrowser = identity ? prepareBrowserOverride(projectRoot, accountsHome, undefined, { identity, port: false }) : null; } catch { runBrowser = null; }
     }
-    const runOn = (acct: AutomationAccount, args: string[], budgetMs: number): Promise<ClaudeExecution> => executeClaudeDetached(args, {
-      cwd: taskStep ? taskStep.cwd : projectRoot,
-      // The two thread vars are HINTS, not capabilities. `automations post`
-      // still requires the slug as a positional and validates it, so a leaked
-      // or forged env var grants nothing it did not already have — it only
-      // spares the run from having to know its own fire time to post.
-      env: {
-        ...accountEnvFor(acct.configDir, accountsHome),
+    // The two thread vars are HINTS, not capabilities. `automations post`
+    // still requires the slug as a positional and validates it, so a leaked
+    // or forged env var grants nothing it did not already have — it only
+    // spares the run from having to know its own fire time to post.
+    const runVars: Record<string, string | undefined> = {
         DREAMCONTEXT_AUTOMATION_SLUG: slug,
         DREAMCONTEXT_AUTOMATION_RUN: fireAt.toISOString(),
         DREAMCONTEXT_AUTOMATION_SLOT: fireSlotEnv(manifest, fireAt),
@@ -3185,26 +3418,20 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         // A task step's brain root, run id and token (set by the task host, never a caller).
         ...(taskStep ? taskStep.env : {}),
         ...keepEnv,
-      },
-      timeoutMs: budgetMs,
-      // A light job's envelope names its MCP tools, on a home board too.
-      sharedMcpHome: onCodex || (scopeArgs && !opts.override?.light) ? undefined : accountsHome,
-      ...(runBrowser ? { browserMcpFile: runBrowser.configPath } : {}),
-      ...(onCodex && codexNode ? { command: { file: codexNode, prefix: [codexCli] } } : {}),
-      guard: onCodex && codexNode ? 'not-claude' : 'flag',
-      spawnImpl: spawnFn,
-      killImpl: killFn,
-      log: logFn,
-      now: nowFn,
-      onSpawned: (child, spawnedAt) => {
+    };
+    /**
+     * Steps 9-10 for one started process, Claude's or an adapter's (P1): the sidecar before anything
+     * can await, so an orphan stays findable (`automations kill`, the previous-run check) no matter
+     * how soon afterward the runner itself might die; the task host's pid; the thread's root entry;
+     * and the owner's stop wired to `killGroup`.
+     */
+    const wireChild = (pid: number, pgid: number, spawnedAt: Date, budgetMs: number, killGroup: () => void): void => {
         spawnedAny = true;
-        // Step 9 — the sidecar, before anything can await, so an orphan stays
-        // findable no matter how soon afterward the runner itself might die.
         writeRunSidecar(contextRoot, slug, {
           slug,
           runnerPid: process.pid,
-          childPid: child.pid as number,
-          childPgid: child.pid as number, // detached ⇒ setsid() ⇒ pgid === pid
+          childPid: pid,
+          childPgid: pgid,
           fireAt: fireAt.toISOString(),
           startedAt: spawnedAt.toISOString(),
           timeoutAt: new Date(spawnedAt.getTime() + budgetMs).toISOString(),
@@ -3213,7 +3440,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
           ...(opts.override?.light ? { light: true as const } : {}),
           ...(runLeavesNoSession(manifest, opts.override) ? { noSession: true as const } : {}),
         });
-        taskStep?.onChild?.(child.pid as number);
+        taskStep?.onChild?.(pid);
 
         // The thread's ROOT entry. It is written here, next to the sidecar,
         // rather than before the spawn, because the thread should only claim a
@@ -3229,23 +3456,12 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         // one that is actually running.
         if (opts.host === 'server') {
           untrackFn();
-          const killGroup = (): void => {
-            try {
-              killFn(-(child.pid as number), 'SIGKILL');
-            } catch {
-              /* ESRCH — already gone */
-            }
-          };
           untrackFn = opts.registerChild(killGroup);
         } else {
           if (sigintHandler) process.off('SIGINT', sigintHandler);
           if (sigtermHandler) process.off('SIGTERM', sigtermHandler);
           const killThisGroup = (): void => {
-            try {
-              killFn(-(child.pid as number), 'SIGKILL');
-            } catch {
-              /* ESRCH */
-            }
+            killGroup();
             releaseFileLock(lockPath);
           };
           sigintHandler = signalCleanup(killThisGroup, 130);
@@ -3253,11 +3469,80 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
           process.on('SIGINT', sigintHandler);
           process.on('SIGTERM', sigtermHandler);
         }
+    };
+    const runOn = (acct: AutomationAccount, args: string[], budgetMs: number): Promise<ClaudeExecution> => executeClaudeDetached(args, {
+      cwd: runCwd,
+      env: { ...accountEnvFor(acct.configDir, accountsHome), ...runVars },
+      timeoutMs: budgetMs,
+      // A light job's envelope names its MCP tools, on a home board too.
+      sharedMcpHome: scopeArgs && !opts.override?.light ? undefined : accountsHome,
+      ...(runBrowser ? { browserMcpFile: runBrowser.configPath } : {}),
+      guard: 'flag',
+      spawnImpl: spawnFn,
+      killImpl: killFn,
+      log: logFn,
+      now: nowFn,
+      onSpawned: (child, spawnedAt) => {
+        const pid = child.pid as number;
+        wireChild(pid, pid /* detached ⇒ setsid() ⇒ pgid === pid */, spawnedAt, budgetMs, () => {
+          try {
+            killFn(-pid, 'SIGKILL');
+          } catch {
+            /* ESRCH — already gone */
+          }
+        });
       },
     });
 
 
-    let execution = await runOn(account, claudeArgs, timeoutMs);
+    // The same run on another tool, through its adapter (P1): its process group gets the run's
+    // sidecar and the owner's stop (`wireChild`), and the timeout stops the group for real.
+    // D12: the received session is recorded the moment it is known, not only at the end.
+    /** The tools the last refused turn already ran (D6: such a turn is never retried). */
+    let lastRanTools: readonly string[] = [];
+    const runOnTool = async (accountId: string, resume: string | null, text: string, budgetMs: number): Promise<AdapterExecution> => {
+      const ex = await executeOnAdapter(runAdapter!.id, {
+        ...adapterRequest(accountId, resume, text),
+        env: { ...process.env, PATH: cliAwarePath(claudeAwarePath()), ...runVars },
+      }, {
+        timeoutMs: budgetMs,
+        log: logFn,
+        now: nowFn,
+        ...(opts.adapterRun ? { run: opts.adapterRun } : {}),
+        // P1: the adapter's own group gets the same sidecar and the same owner's stop as Claude's.
+        onChild: (c, stop, at) => {
+          wireChild(c.pid, c.pgid ?? c.pid, at, budgetMs, () => {
+            stop('stopped by the owner');
+            try { killFn(-(c.pgid ?? c.pid), 'SIGKILL'); } catch { /* ESRCH — already gone */ }
+          });
+        },
+        onReceipt: (sid) => {
+          if (runLeavesNoSession(manifest, opts.override)) return;
+          recordAutomationSession(slug, sid, home, Date.now(), taskStep ? { kind: 'task', taskId: taskStep.taskId } : undefined, fireIso);
+          taskStep?.onReceipt?.(sid);
+        },
+      });
+      // A refusal before any process existed still claims the run once, as before.
+      if (ex.spawned && firstSpawn) {
+        spawnedAny = true;
+        postSystemEntry(contextRoot, slug, fireAt.toISOString(), 'started', 'Run started.', logFn);
+        firstSpawn = false;
+      }
+      // Every tool the refused turn ran, whatever refused it (capacity or limit).
+      lastRanTools = ex.ranTools;
+      if (ex.fallback) {
+        const line = fallbackLine(ex.fallback, runAdapter!.vendor);
+        logFn(`automation "${slug}": ${line}`);
+        postSystemEntry(contextRoot, slug, fireAt.toISOString(), 'started', line, logFn);
+      }
+      return ex;
+    };
+
+    // A task step on another tool resumes the session it RECEIVED (its host recorded it from
+    // `onReceipt`); a fresh step has no session to pin before its first turn.
+    let execution = onCodex
+      ? await runOnTool(codexAccount, taskStep?.resume ? assertNotAppChat(taskStep.sessionId) : null, sanitizeAutomationPrompt(taskStep?.resume ? taskStep.resumePrompt ?? prompt : prompt), timeoutMs)
+      : await runOn(account, claudeArgs, timeoutMs);
     const startedAt = execution.startedAt;
     // The ONE timeout is spent by awake time only: a Mac asleep between the refusal and the
     // switch must not use up the budget the next account gets.
@@ -3273,20 +3558,29 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       const limit = execution.result.limit;
       codexTried.push(codexAccount);
       try {
-        recordToolRejection(runTool!, codexAccount, limit, accountsHome);
+        const chooser = chooserToolOf(runTool);
+        if (chooser) recordToolRejection(chooser, codexAccount, limit, accountsHome);
       } catch (err) {
         logFn(`automation "${slug}": could not record the account refusal: ${(err as Error).message}`);
       }
       if (manifest.account) break;
-      const nextPick = pickToolRunAccount(runTool!, { unattended: opts.unattended, exclude: codexTried, home: accountsHome, now: nowFn().getTime() });
+      if (lastRanTools.length) {
+        logFn(`automation "${slug}": the refused turn already ran ${lastRanTools.join(', ')}; it is not run again`);
+        break;
+      }
+      const nextPick = pickRunAccount(runTool, { unattended: opts.unattended, exclude: codexTried, home: accountsHome, now: nowFn().getTime() });
       if (!('account' in nextPick)) break;
       const budgetMs = timeoutMs - spentMs;
       if (budgetMs < MIN_SWITCH_BUDGET_MS) break;
       postSystemEntry(contextRoot, slug, fireAt.toISOString(), 'started', `The ${limitWindowLabel(limit)} usage limit stopped it on one ${toolName} account. Continuing on the next.`, logFn);
       codexAccount = nextPick.account;
       // An Antigravity conversation lives in its account's profile: the next account starts fresh.
-      const thread = runTool === 'codex' && (execution.result.numTurns ?? 0) > 1 ? execution.result.sessionId : null;
-      execution = await runOn(account, thread ? codexArgs(codexAccount, thread, CONTINUE_AFTER_SWITCH_PROMPT) : codexArgs(codexAccount, null, sanitizeAutomationPrompt(prompt)), budgetMs);
+      // Only a tool whose sessions every account shares continues the thread (Codex's `~/.codex`),
+      // and only a run that already did work (more than one reply), as before the adapters.
+      const thread = capRuns(capability(runAdapter!.id, 'resumeAcrossAccounts')) && (execution.result.numTurns ?? 0) > 1 ? execution.result.sessionId : null;
+      execution = thread
+        ? await runOnTool(codexAccount, thread, CONTINUE_AFTER_SWITCH_PROMPT, budgetMs)
+        : await runOnTool(codexAccount, null, sanitizeAutomationPrompt(prompt), budgetMs);
       spentMs += spentOf(execution);
       sleptMs += execution.sleptMs ?? 0;
     }
@@ -3672,7 +3966,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         ask: { by: runAppSlug ? 'app' : opts.ask ? 'owner' : opts.task ? 'owner' : 'schedule', text: runAskText },
         result: claudeResult?.result ?? null, document: finalOutputPath && !reviewCardId ? claudeResult?.result ?? null : null,
         status, refused: !!claudeResult?.limit, sessionId: claudeResult?.sessionId ?? null,
-        tool: runTool === 'codex' ? 'codex' : runTool === 'antigravity' ? 'antigravity' : 'claude',
+        tool: (runTool ?? defaultToolId()) as TranscriptTool,
         app: runAppSlug, ...(opts.home ? { home: opts.home } : {}),
       }).catch(() => false);
     }

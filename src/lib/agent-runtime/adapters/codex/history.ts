@@ -33,13 +33,31 @@ export const CODEX_LIST_MAX = 2000;
 const DATE_PART = /^\d{2,4}$/;
 const ROLLOUT_FILE = /^rollout-.+-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 
+/** Rollouts past {@link CODEX_LIST_MAX} at each source's last listing, by source: counted, never silently dropped. */
+const droppedBySource = new Map<string, number>();
+
+/** How many rollouts the last listing of every source left out (past the cap), summed. */
+export function codexRolloutsDropped(): number {
+  let n = 0;
+  for (const v of droppedBySource.values()) n += v;
+  return n;
+}
+
+/** The owner's words for what the cap left out, or null when nothing was (shown beside `excludedNote`). */
+export function codexDroppedNote(): string | null {
+  const n = codexRolloutsDropped();
+  return n > 0 ? `listelenmeyen ${n} eski Codex oturumu (her hesapta en yeni ${CODEX_LIST_MAX} okunur)` : null;
+}
+
 /**
  * The rollouts under one `sessions/` source: `YYYY/MM/DD/rollout-<ts>-<thread>.jsonl`, newest day
  * first, each with its thread id (lower case). Real folders and files only (a symlink is never
- * followed), bounded by {@link CODEX_LIST_MAX}; core still checks every id and path (S3).
+ * followed), bounded by {@link CODEX_LIST_MAX}; what the bound leaves out is counted
+ * ({@link codexRolloutsDropped}). Core still checks every id and path (S3).
  */
 export function listCodexRollouts(source: string, max: number = CODEX_LIST_MAX): Array<{ id: string; path: string }> {
   const out: Array<{ id: string; path: string }> = [];
+  let dropped = 0;
   const dirs = (p: string): string[] => {
     try {
       return readdirSync(p, { withFileTypes: true }).filter((d) => d.isDirectory() && DATE_PART.test(d.name)).map((d) => d.name).sort().reverse();
@@ -53,14 +71,20 @@ export function listCodexRollouts(source: string, max: number = CODEX_LIST_MAX):
     for (const name of files) {
       const hit = ROLLOUT_FILE.exec(name);
       if (!hit || !CODEX_THREAD_RE.test(hit[1]!)) continue;
+      if (out.length >= max) { dropped += 1; continue; }
       out.push({ id: hit[1]!.toLowerCase(), path: join(source, y, m, d, name) });
-      if (out.length >= max) return out;
     }
   }
+  droppedBySource.set(source, dropped);
   return out;
 }
 
-export const codexHistory: HistoryApi = {
+/**
+ * `dropped`: an extra member beside the contract's, read by duck type (`history list` shows it);
+ * a candidate for `HistoryApi` itself.
+ */
+export const codexHistory: HistoryApi & { dropped(): string | null } = {
+  dropped: () => codexDroppedNote(),
   sources: (home) => codexHistorySources(home),
   list: (source) => listCodexRollouts(source),
   cwdOf: (sessionId, file) => codexCwdOf(sessionId, file),

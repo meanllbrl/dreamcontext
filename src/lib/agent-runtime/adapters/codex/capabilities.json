@@ -17,7 +17,8 @@
     "price": { "state": "partial", "why": "An estimate at list prices: a ChatGPT login pays by its plan." },
     "effort": { "state": "yes" },
     "compact": { "state": "no", "why": "Codex compacts on its own; dreamcontext has no compact control for it." },
-    "superLeader": { "state": "no", "why": "The Super leader runs on Claude only today (D7)." }
+    "superLeader": { "state": "no", "why": "The Super leader runs on Claude only today (D7)." },
+    "resumeAcrossAccounts": { "state": "yes" }
   },
   "surfaces": {
     "chat": { "state": "yes" },

@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useVaultId, emitInstance } from '../../../../context/VaultContext';
 import { useClaudeAccounts } from '../../../../hooks/useAgentCapabilities';
 import { OPEN_TOOL_CHAT_EVENT, type OpenToolChatDetail } from '../../../../lib/chatToolBinding';
+import { defaultToolId, isDefaultTool } from '../../../../lib/runtimeTools';
 import { useEmbed } from '../../../embed/embedMode';
 import type { AccountOption, ToolPick } from '../ComposerMenus';
 import { ModelPicker, type SettingsTarget } from './ModelPicker';
@@ -30,18 +31,20 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
   // An embed has no chat surface to open a new chat in.
   const embedded = !!useEmbed();
   const res = useClaudeAccounts(true);
-  // Each tool keeps its own limit rules (account-rules.ts): a Codex chat's switch is Codex's.
-  const codex = pick.current === 'codex';
+  // Each tool keeps its own limit rules (account-rules.ts), keyed by its wire id: a Codex chat's
+  // switch is Codex's. A tool the rules file has no entry for draws no switch at all.
+  const current = pick.current || defaultToolId();
+  const ownRules = !isDefaultTool(current);
   const qc = useQueryClient();
   const rules = useQuery({
     queryKey: ['agent-account-rules'],
-    queryFn: () => api.get<{ codex: { autoSwitch: boolean } }>('/agent/accounts/rules'),
-    enabled: codex,
+    queryFn: () => api.get<Record<string, { autoSwitch?: boolean } | undefined>>('/agent/accounts/rules'),
+    enabled: ownRules,
   });
-  const autoSwitch = codex ? rules.data?.codex.autoSwitch : res.data?.autoSwitch;
+  const autoSwitch = ownRules ? rules.data?.[current]?.autoSwitch : res.data?.autoSwitch;
   const toggleAutoSwitch = (): void => {
-    if (codex) {
-      void api.post('/agent/accounts/rules', { tool: 'codex', patch: { autoSwitch: !autoSwitch } })
+    if (ownRules) {
+      void api.post('/agent/accounts/rules', { tool: current, patch: { autoSwitch: !autoSwitch } })
         .then(() => qc.invalidateQueries({ queryKey: ['agent-account-rules'] }));
       return;
     }
@@ -52,7 +55,7 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
   // A version without this chat's effort lands on one it has: the CLI would take the old value
   // silently, and the chip would name a level that model does not run.
   const changeModel = (id: string): void => {
-    const own = pick.tools.find((t) => t.tool === (pick.current || 'claude'));
+    const own = pick.tools.find((t) => t.tool === current);
     const levels = own ? effortsFor(own, id) : [];
     if (levels.length > 0 && !levels.includes(effort)) onEffortChange(levels.includes('high') ? 'high' : levels[levels.length - 1]!);
     onModelChange(id);
@@ -61,16 +64,17 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
   return (
     <ModelPicker
       tools={pick.tools}
-      currentTool={pick.current || 'claude'}
+      currentTool={current}
       model={model}
       effort={effort}
       onModelChange={changeModel}
       onEffortChange={onEffortChange}
-      onCrossTool={(m) => pick.onPick(m.tool === 'claude' ? '' : m.tool, m.id)}
+      onCrossTool={(m) => pick.onPick(isDefaultTool(m.tool) ? '' : m.tool, m.id)}
       lock={pick.lock && {
         ...pick.lock,
-        onOpen: embedded ? undefined : (tool) => { if (tool !== 'claude') emitInstance<OpenToolChatDetail>(bus, OPEN_TOOL_CHAT_EVENT, { tool }); },
+        onOpen: embedded ? undefined : (tool) => { if (!isDefaultTool(tool)) emitInstance<OpenToolChatDetail>(bus, OPEN_TOOL_CHAT_EVENT, { tool }); },
       }}
+      unavailable={pick.unavailable}
       accounts={accounts}
       activeAccountId={activeAccountId}
       onAccountChange={onAccountChange}
