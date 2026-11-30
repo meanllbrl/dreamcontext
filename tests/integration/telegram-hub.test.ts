@@ -346,6 +346,18 @@ describe('the Super target', () => {
       await vi.waitFor(() => expect(tg.texts()).toContain('Bugünün özeti hazır.'));
     });
 
+    // Owner 2026-11-30: "otomasyon çalışınca var olan pencereden ayrı pencere açıyor". Work nobody
+    // at the Mac asked for never opens the project's window; only his own message may.
+    it('a schedule or a run report with no Super running opens no window; his own message still may', async () => {
+      const ab = [...hub.active.values()][0];
+      expect(await hub.injectText(ab, hub.syntheticUpdateId(), '[super schedule] automation=s at=18:00', SID, { kind: 'schedule' })).toBe(false);
+      expect(await hub.injectText(ab, hub.syntheticUpdateId(), '[ran in chat] ok', SID, { kind: 'run-report', cardRef: 'r1' })).toBe(false);
+      expect(opened).toEqual([]);
+      expect(await hub.injectText(ab, hub.syntheticUpdateId(), 'Selam', SID)).toBe(false);
+      expect(opened).toHaveLength(1);
+      expect(opened[0]).toContain(SID);
+    });
+
     it('a Mac message in a session the hub has not mapped yet (a fresh Super session) ends it too', async () => {
       await onTelegram();
       const NEW = '99999999-2222-4333-8444-555555555555';

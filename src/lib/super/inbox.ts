@@ -4559,7 +4559,7 @@ export async function noteMemberToMain(contextRoot: string, slug: string, text: 
  *  run for this session (off, unapproved, not the recorded one: never a start try); `busy` =
  *  something holds the session that may give it up (retried on the backoff, never counted). */
 export type SuperWakeOutcome = 'live' | 'started' | 'gate' | 'start_failed' | 'busy';
-export type SuperWakeCause = 'telegram' | 'team' | 'child' | 'reset';
+export type SuperWakeCause = 'telegram' | 'team' | 'child' | 'reset' | 'schedule';
 export interface SuperWakeCall { root: string; superId: SuperId; sessionId: string; member: string | null; cause: SuperWakeCause }
 let superWaker: ((o: SuperWakeCall) => Promise<SuperWakeOutcome>) | null = null;
 /** The server's waker (headless-super.ts `wireSuperWake`), or a test's. null = no wake (the window starts it). */
@@ -4588,6 +4588,10 @@ function wakeMail(s: SuperState, q: SuperQueueItem, questionOpen = ownerQuestion
   if (q.state !== 'pending') return false;
   if (q.kind === 'question' && questionOpen) return false;
   if (q.kind === 'request' || q.kind === 'reply') return true;
+  // A scheduled job that fired (super-schedule.ts): the server wakes the Super for it with no
+  // window (owner 2026-11-30: "otomasyon çalışınca var olan pencereden ayrı pencere açıyor").
+  // Opening the project's window for it used to pop a second app window over his work.
+  if (q.kind === 'schedule') return true;
   if (q.team) return q.kind === 'done' || q.kind === 'stuck' || q.kind === 'question';
   return childMail(s, q);
 }
@@ -4614,6 +4618,8 @@ function childMail(s: SuperState, q: SuperQueueItem): boolean {
 
 /** Team mail (a request, a reply, a team job's event): wakes at once, never waits a grace. */
 const isTeamMail = (q: SuperQueueItem): boolean => !!q.team || q.kind === 'request' || q.kind === 'reply';
+/** Mail that wakes at once, never after a child's grace: team mail and a fired schedule. */
+const wakesAtOnce = (q: SuperQueueItem): boolean => isTeamMail(q) || q.kind === 'schedule';
 
 /** Why this record should wake its Super now, or null: `team` for team mail (at once), `child`
  *  for its own child's event once older than {@link CHILD_WAKE_GRACE_MS} (`now` omitted: at once). */
@@ -4622,6 +4628,7 @@ export function wakeCause(s: SuperState, now = Number.POSITIVE_INFINITY): SuperW
   const questionOpen = ownerQuestionOpen(s);
   const due = s.queue.filter((q) => wakeMail(s, q, questionOpen));
   if (due.some(isTeamMail)) return 'team';
+  if (due.some((q) => q.kind === 'schedule')) return 'schedule';
   return due.some((q) => now - q.createdAt >= CHILD_WAKE_GRACE_MS) ? 'child' : null;
 }
 
@@ -4631,7 +4638,7 @@ function childGraceEnds(s: SuperState, now: number): number | null {
   const questionOpen = ownerQuestionOpen(s);
   let at: number | null = null;
   for (const q of s.queue) {
-    if (isTeamMail(q) || !wakeMail(s, q, questionOpen)) continue;
+    if (wakesAtOnce(q) || !wakeMail(s, q, questionOpen)) continue;
     const end = q.createdAt + CHILD_WAKE_GRACE_MS;
     if (end > now && (at === null || end < at)) at = end;
   }
