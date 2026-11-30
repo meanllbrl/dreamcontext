@@ -20,7 +20,7 @@ import { createTranscriptSession } from './transcriptSession';
  * moment it was parked, so a later park reads the transcript again.
  */
 function ParkedChatInner({
-  sessionId, claudeId, parkedAt, tool, actions, modelConfig, model, effort, mode, permissionMode,
+  sessionId, claudeId, parkedAt, tool, actions, modelConfig, model, effort, mode, permissionMode, bypass,
   canSignInInApp, signInCommand, onSend,
 }: {
   /** The parked tab's roster id: what the composer's pickers act on. */
@@ -35,6 +35,9 @@ function ParkedChatInner({
   effort: string;
   mode: ChatMode;
   permissionMode: 'auto' | 'bypass';
+  /** The parked tab's own permission (its roster entry): what the resume starts under and what
+   *  its Bypass switch writes, which can differ from the project default. */
+  bypass: boolean;
   canSignInInApp: boolean;
   signInCommand: string;
   /** The owner's message: resume and deliver it. False = it did not go, the text stays. */
@@ -74,7 +77,6 @@ function ParkedChatInner({
     changePermissionMode: (_sid, m) => actions.changePermissionMode(sessionId, m),
     changeMode: (_sid, m) => actions.changeMode(sessionId, m),
     changeAccount: (_sid, accountId) => actions.changeAccount(sessionId, accountId),
-    pickAgent: (_sid, agent) => actions.pickAgent?.(sessionId, agent),
     pickTool: (_sid, t, m) => actions.pickTool?.(sessionId, t, m),
     // Nothing runs: these have nothing to act on until the first message wakes it.
     continueInTerminal: () => { /* parked */ },
@@ -91,6 +93,7 @@ function ParkedChatInner({
       effort={effort}
       mode={mode}
       permissionMode={permissionMode}
+      idleBypass={bypass}
       canSignInInApp={canSignInInApp}
       signInCommand={signInCommand}
       sendVia={sendVia}

@@ -2,8 +2,8 @@
  * Wave 4a, lane T6: the dashboard's agent data and its two "go there" requests, driven directly
  * (no React, no DOM). The hooks are thin `useQuery`/`useMutation` wrappers; what is tested here
  * is everything they hand a caller that is NOT react-query's: the typed assignment refusal, the
- * roster helpers, the photo URL, and the two window-to-instance bridges (`requestOpenAgents`,
- * `requestTalkToAgent`) the four W4b lanes call.
+ * roster helpers, the photo URL, and the window-to-instance bridge (`requestOpenAgents`) the W4b
+ * lanes call. (`requestTalkToAgent` is gone since 2026-11-29: Talk opens the member's stage.)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,10 +16,6 @@ import type { AutomationDraft } from '../../dashboard/src/hooks/useAutomations';
 import {
   OPEN_AGENTS_EVENT, readOpenAgentsDetail, requestOpenAgents, type OpenAgentsDetail,
 } from '../../dashboard/src/lib/openAgents';
-import {
-  TALK_ATTEMPTS, TALK_TO_AGENT_EVENT, TALK_TO_AGENT_REQUEST_EVENT, forwardTalkToAgent,
-  requestTalkToAgent, type TalkToAgentDetail,
-} from '../../dashboard/src/lib/talkToAgent';
 
 function agent(slug: string, over: Partial<AgentSummary> = {}): AgentSummary {
   return {
@@ -134,72 +130,5 @@ describe('requestOpenAgents', () => {
     requestOpenAgents({ create: true });
     expect(heard).toEqual([{ slug: 'researcher' }, { create: true }]);
     expect(heard.every((d) => !('nonce' in d))).toBe(true);
-  });
-});
-
-describe('requestTalkToAgent: window, then the active instance\'s bus', () => {
-  let w: ReturnType<typeof stubWindow>;
-  let bus: EventTarget;
-  beforeEach(() => {
-    w = stubWindow();
-    bus = new EventTarget();
-  });
-
-  /** What `ProjectInstance`'s TalkToAgentBridge does in the active instance. */
-  function mountBridge(): () => void {
-    const listener = (e: Event) => forwardTalkToAgent(bus, (e as CustomEvent<unknown>).detail);
-    w.addEventListener(TALK_TO_AGENT_REQUEST_EVENT, listener);
-    return () => w.removeEventListener(TALK_TO_AGENT_REQUEST_EVENT, listener);
-  }
-
-  it('resolves true once the surface on the bus ACKs, and the surface hears the slug', async () => {
-    mountBridge();
-    const heard: string[] = [];
-    bus.addEventListener(TALK_TO_AGENT_EVENT, (e) => {
-      const d = (e as CustomEvent<TalkToAgentDetail>).detail;
-      heard.push(d.slug);
-      d.accepted = true;
-    });
-    await expect(requestTalkToAgent('researcher')).resolves.toBe(true);
-    expect(heard).toEqual(['researcher']);
-  });
-
-  it('keeps asking while the surface is not subscribed yet, then lands', async () => {
-    vi.useFakeTimers();
-    mountBridge();
-    const pending = requestTalkToAgent('researcher');
-    await vi.advanceTimersByTimeAsync(300);
-    bus.addEventListener(TALK_TO_AGENT_EVENT, (e) => { (e as CustomEvent<TalkToAgentDetail>).detail.accepted = true; });
-    await vi.advanceTimersByTimeAsync(300);
-    await expect(pending).resolves.toBe(true);
-  });
-
-  it('resolves false when nothing takes it within the bound (no surface, Chat off)', async () => {
-    vi.useFakeTimers();
-    mountBridge();
-    let asks = 0;
-    bus.addEventListener(TALK_TO_AGENT_EVENT, () => { asks += 1; });
-    const pending = requestTalkToAgent('researcher');
-    await vi.advanceTimersByTimeAsync(10_000);
-    await expect(pending).resolves.toBe(false);
-    expect(asks).toBe(TALK_ATTEMPTS);
-  });
-
-  it('refuses an invalid slug without ringing anything', async () => {
-    let rung = 0;
-    w.addEventListener(TALK_TO_AGENT_REQUEST_EVENT, () => { rung += 1; });
-    await expect(requestTalkToAgent('Not A Slug')).resolves.toBe(false);
-    await expect(requestTalkToAgent('')).resolves.toBe(false);
-    expect(rung).toBe(0);
-  });
-
-  it('the forwarder ignores a malformed or already-taken request', () => {
-    let heard = 0;
-    bus.addEventListener(TALK_TO_AGENT_EVENT, () => { heard += 1; });
-    forwardTalkToAgent(bus, null);
-    forwardTalkToAgent(bus, { slug: 'Bad Slug', accepted: false });
-    // Taken already: a second mounted instance must not start a second chat.
-    forwardTalkToAgent(bus, { slug: 'researcher', accepted: true });
-    expect(heard).toBe(0);
   });
 });

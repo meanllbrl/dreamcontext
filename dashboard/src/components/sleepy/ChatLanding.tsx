@@ -70,8 +70,7 @@ function ChatLandingInner({
     changeMode: (_sid, m) => setMode(m),
     changeAccount: (_sid, id) => setAccountId(id),
     changePermissionMode: (_sid, m) => actions.changePermissionMode('', m),
-    // A new conversation on another agent or tool starts from a live one: not offered here.
-    pickAgent: undefined,
+    // A new conversation on another tool starts from a live one: not offered here.
     pickTool: undefined,
     continueInTerminal: () => { /* nothing runs yet */ },
     resumeChat: () => { /* nothing runs yet */ },
@@ -90,6 +89,7 @@ function ChatLandingInner({
       effort={pick.effort}
       mode={mode}
       permissionMode={permissionMode}
+      idleBypass={permissionMode === 'bypass'}
       canSignInInApp={canSignInInApp}
       signInCommand={signInCommand}
       idlePlaceholder={placeholder}

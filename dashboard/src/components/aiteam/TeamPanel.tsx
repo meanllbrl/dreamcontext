@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AgentProfilePanel } from '../agents/AgentProfilePanel';
 import { findAgent, useAgents } from '../../hooks/useAgents';
+import { requestOpenAgents } from '../../lib/openAgents';
 import { SlotRowEditor } from '../agents/AutomationDialog';
 import { useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
@@ -106,6 +107,7 @@ export function TeamPanel({
       )}
       {tab === 'profile' && (
         <AgentProfilePanel slug={slug} onClose={onClose} onEdit={onEdit} onDeleted={onDeleted} onToast={onToast}
+          onTalk={team?.onTalk ?? ((s) => requestOpenAgents({ slug: s }))}
           placement={readOnly || global ? null : <PlaceInTeam slug={slug} onOpen={onSelectAgent} onToast={onToast} />} />
       )}
       {tab === 'team' && team && (

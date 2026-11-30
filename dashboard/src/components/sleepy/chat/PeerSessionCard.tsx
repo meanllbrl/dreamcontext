@@ -394,6 +394,8 @@ function PeerSessionPanel({
             // as it has been since this panel shipped.
             onModeChange={() => {}}
             onPermissionModeChange={() => {}}
+            // The menu's Bypass switch would do nothing here: no switch at all.
+            hidePermission
             onSignIn={chrome.onSignIn}
           />
         </div>

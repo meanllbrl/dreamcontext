@@ -36,7 +36,6 @@ import { MemberEditProvider } from './components/aiteam/member/MemberEditProvide
 import { intentCloses, placeKey, type ShownPlace } from './components/aiteam/teamWindowModel';
 import { useAgents } from './hooks/useAgents';
 import { isMacPhoneSurface } from './lib/phoneSurface';
-import { TALK_TO_AGENT_REQUEST_EVENT, forwardTalkToAgent } from './lib/talkToAgent';
 import { OPEN_SESSION_EVENT, type OpenSessionDetail } from './lib/openSession';
 import {
   START_CHAT_INTENT_EVENT, START_CHAT_REFUSED_EVENT, type StartChatIntentDetail,
@@ -248,22 +247,6 @@ function NavFocusAgentsBridge({
     const focus = readOpenAgentsDetail({ slug: focusId });
     if (focus.slug) onAgentsFocus(focus);
   }, [page, focusId, nonce, onAgentsFocus]);
-  return null;
-}
-
-/**
- * The instance hop of `requestTalkToAgent` (`lib/talkToAgent.ts`): heard on the window, answered
- * only by the ACTIVE instance, which re-emits it on its own bus for its `AgentSurface` and hands
- * the surface's ACK back. Renders nothing.
- */
-function TalkToAgentBridge() {
-  const { isActive, bus } = useVault();
-  useEffect(() => {
-    if (!isActive) return;
-    const listener = (event: Event) => forwardTalkToAgent(bus, (event as CustomEvent<unknown>).detail);
-    window.addEventListener(TALK_TO_AGENT_REQUEST_EVENT, listener);
-    return () => window.removeEventListener(TALK_TO_AGENT_REQUEST_EVENT, listener);
-  }, [isActive, bus]);
   return null;
 }
 
@@ -751,7 +734,6 @@ export function ProjectInstance({
                     <OpenAgentsBridge onManage={openManage} onTeamListOpen={onTeamListOpen} />
                     <OpenStatsBridge nav={nav} />
                     <NavFocusAgentsBridge nav={nav} onAgentsFocus={focusAgents} />
-                    <TalkToAgentBridge />
                     <AppLinkBridge
                       nav={nav}
                       link={pendingLink}

@@ -16,7 +16,7 @@ import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
 import type { ModelConfig } from '../../lib/agentComposer';
 import type { ChatMode } from '../../lib/chatModes';
-import type { ChatAgentPick, ToolPick } from './chat/ComposerMenus';
+import type { ToolPick } from './chat/ComposerMenus';
 import { isJudgeRole } from '../../lib/agentRoles';
 import type { QuestLineage, QuestView } from '../../lib/quest';
 import {
@@ -692,9 +692,9 @@ interface PdfState { path: string; label?: string }
 export function ChatPane({
   session, modelConfig, model, effort, onModelChange, onEffortChange, onAccountChange,
   taskSlug, onContinueInTerminal,
-  permissionMode, onPermissionModeChange, mode, onModeChange, onAgentPick, toolPick, onHandoffToDevelop,
+  permissionMode, onPermissionModeChange, mode, onModeChange, toolPick, onHandoffToDevelop,
   onResume, automation, onOpenAppPage, onSignIn,
-  canSignInInApp, signInCommand, bare = false, agentBound = false, idlePlaceholder, emptyHero, superMember, readOnly = false, aboveComposer, endSlot, feed, sendVia, quietResume = false,
+  canSignInInApp, signInCommand, bare = false, agentBound = false, idlePlaceholder, emptyHero, superMember, readOnly = false, aboveComposer, endSlot, feed, sendVia, quietResume = false, idleBypass,
 }: {
   session: ChatSession;
   modelConfig: ModelConfig;
@@ -729,9 +729,6 @@ export function ChatPane({
   /** Re-brief it. Respawns the session under the new brief — see AgentSurface's
    *  `changeChatMode`; the composer's mode menu says so before the reconnect happens. */
   onModeChange: (mode: ChatMode) => void;
-  /** The composer's agent picker. Optional: a host that fixes the agent (a whiteboard card)
-   *  or has none to offer omits it, and the menu draws no Agent section. */
-  onAgentPick?: (agent: ChatAgentPick | null) => void;
   /** Claude / Codex in the composer's model menu (Track T W1). */
   toolPick?: ToolPick;
   /** A `develop` action button asked to hand this plan off. Opens a NEW Develop session
@@ -795,6 +792,11 @@ export function ChatPane({
   sendVia?: (message: string) => boolean;
   /** Woken from a park: the replayed history carries no "resumed" divider (parking is never shown). */
   quietResume?: boolean;
+  /** A pane with NO process behind it (the chat landing, a parked tab): the permission its
+   *  next start runs under, i.e. exactly what its Bypass switch writes. A transcript stub has no
+   *  CLI report and a fixed `bypass: false`, so without this the switch read off and every click
+   *  sent `bypass`. Absent (a live chat): the session's own report, as before. */
+  idleBypass?: boolean;
   /** An agent's PAST sessions drawn above this conversation (the AI Team stage, chatFeed.ts):
    *  read-only rows at the head of the window. Absent (every Chat tab): exactly as before. */
   feed?: ChatFeed;
@@ -1406,7 +1408,7 @@ export function ChatPane({
   // (init frame, or a successful mid-session `set_permission_mode`) — NOT the remembered
   // `permissionMode` prop, which is only the default for the NEXT session and would
   // mislabel a session the user switched after it started.
-  const inBypass = conv.permissionMode ? conv.permissionMode === 'bypassPermissions' : session.bypass;
+  const inBypass = conv.permissionMode ? conv.permissionMode === 'bypassPermissions' : (idleBypass ?? session.bypass);
 
   // Tool RUNS (owner report 08-01): a contiguous stretch of tool calls renders as ONE
   // collapsing card instead of N. What may join a run is exactly "what renders as a plain tool
@@ -3628,6 +3630,7 @@ export function ChatPane({
         {session.takenOver && <TakenOverBanner onPhone writeTakes onTakeBack={() => void session.takeBack()} />}
         <Composer
           session={session}
+          idle={idleBypass !== undefined}
           folded={isPhone && composerFolded}
           onFieldTap={isPhone ? goToLatest : undefined}
           onQueued={onQueued}
@@ -3652,27 +3655,20 @@ export function ChatPane({
           // remembered default is `bypass`, so passing the prop straight through would print
           // "bypass" over a process running `--permission-mode auto`. A security indicator
           // that can disagree with the running process is worse than no indicator, so the
-          // trigger and the mode menu's segment both read the session's own truth.
-          // `onPermissionModeChange` is unchanged and still the PROJECT-wide setter: changing
-          // it pushes `set_permission_mode` into every live chat, whose ack moves
-          // `conv.permissionMode` — so the display follows the write rather than predicting it.
-          //
-          // Which leaves one control READING per-session and WRITING per-project. That
-          // asymmetry is deliberate on both ends — the display must be this session's truth,
-          // and the write must stay project-wide because this segment is the vault default's
-          // ONLY control — so the fix is to NAME both scopes rather than to merge them or to
-          // add a second control (which the menu's no-set-default rule forbids). The remembered
-          // value goes down beside the session's, and the menu's note states the scope.
+          // trigger's bolt and the mode menu's Bypass switch both read the session's own truth.
+          // `onPermissionModeChange` acts on THIS session (AgentSurface's
+          // `changeChatPermissionMode`) and also remembers the choice as the project default
+          // for new chats. The remembered value goes down beside the session's, so the
+          // switch's note can say whether the click changes that default too.
           permissionMode={inBypass ? 'bypass' : 'auto'}
           projectPermissionMode={permissionMode}
           onPermissionModeChange={bare || agentBound ? undefined : onPermissionModeChange}
           mode={mode}
-          // The Super Agent's own chat has no mode menu and no agent picker: only the owner's
+          // The Super Agent's own chat has no mode menu: only the owner's
           // Take it back leaves the mode (plan-r7 D4b). It is always Claude in the cape: the
           // model picker stays, with the other tools locked (ChatPaneHost's `toolPick`).
           onModeChange={bare || agentBound || mode === 'super' ? undefined : onModeChange}
           agent={session.agent}
-          onAgentPick={bare || agentBound || mode === 'super' ? undefined : onAgentPick}
           toolPick={bare ? undefined : toolPick}
           showModel={!bare}
           idlePlaceholder={idlePlaceholder}

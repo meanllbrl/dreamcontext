@@ -212,8 +212,8 @@ async function setupScratch(chromium) {
   cli(['vaults', 'add', 'proj', PROJ]);
   // Real manifests from the real CLI — one that learns (the default), one created with
   // --no-learning, which `automations learn` refuses and so the Train button must too.
-  cli(['automations', 'create', LEARN_SLUG, '--title', LEARN_TITLE, '--days', 'daily', '--at', '09:00']);
-  cli(['automations', 'create', NOLEARN_SLUG, '--title', NOLEARN_TITLE, '--days', 'daily', '--at', '10:00', '--no-learning']);
+  cli(['automations', 'create', LEARN_SLUG, '--new-member', '--title', LEARN_TITLE, '--days', 'daily', '--at', '09:00']);
+  cli(['automations', 'create', NOLEARN_SLUG, '--new-member', '--title', NOLEARN_TITLE, '--days', 'daily', '--at', '10:00', '--no-learning']);
 }
 
 async function startServer(port) {
@@ -472,8 +472,10 @@ async function runTheme(chromium, base, theme, report) {
     fp.includes(`dreamcontext automations learn ${LEARN_SLUG} --playbook-file`), fp.slice(0, 400));
   ok('…served by a process carrying the Train Me briefing', (kick?.briefing ?? '').includes('# Mode: Train Me'));
   ok('…spawned under auto, not an escalated permission mode', kick?.permissionMode === 'auto', kick?.permissionMode);
-  const permWord = (await modeTrigger().locator('.chat-cmp-modeltrigger-effort').innerText().catch(() => '')).trim();
-  ok('…and the composer says the same', permWord === 'auto', permWord);
+  // The chip says one word now: the permission is in its aria-label, and a bolt shows only in bypass.
+  const permLabel = (await modeTrigger().getAttribute('aria-label').catch(() => '')) ?? '';
+  const bolt = await modeTrigger().locator('.chat-cmp-modetrigger-bypass').count().catch(() => -1);
+  ok('…and the composer says the same', /permission auto$/.test(permLabel) && bolt === 0, `${permLabel} · bolt ${bolt}`);
   await until(async () => (await page.getByText('What should I learn first?').count()) > 0, 10000);
   await page.waitForTimeout(600);
   await shotPage('train-tab');

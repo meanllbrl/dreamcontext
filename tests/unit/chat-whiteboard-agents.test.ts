@@ -1,6 +1,7 @@
 /**
- * Wave 4b, lane T9: Chat and the whiteboard read ONE roster, the agents (`/api/agents`), and
- * "Talk to it" lands in Chat as a new conversation with that agent (S3, S1).
+ * Wave 4b, lane T9: Chat and the whiteboard read ONE roster, the agents (`/api/agents`). Since
+ * 2026-11-29 (mode-menu redesign, plan D1/D2) no normal chat starts a conversation with an agent:
+ * the mode menu lists no agents, and the profile's Talk opens the member's own stage.
  *
  * The React surfaces are dashboard TSX that root vitest cannot mount (plain Node, no DOM), so they are pinned by a
  * source scan with comments stripped (prose explaining a rule never satisfies it); what renders
@@ -37,13 +38,13 @@ describe('Chat and the whiteboard read /api/agents, never the automations list (
   });
 
   it('every surface that lists agents reads useAgents', () => {
-    for (const path of [FILES.menus, FILES.composer, FILES.pickers, FILES.widget]) {
+    for (const path of [FILES.composer, FILES.pickers, FILES.widget]) {
       expect(code(path), path).toMatch(/\buseAgents\(/);
     }
   });
 
   it('conversation asks the CHAT verdict, never the old automation approval', () => {
-    for (const path of [FILES.menus, FILES.pickers, FILES.widget]) {
+    for (const path of [FILES.pickers, FILES.widget]) {
       const src = code(path);
       expect(src, path).toMatch(/approvedForChat/);
       expect(src, path).not.toMatch(/\.approved\b(?!For)/);
@@ -60,7 +61,7 @@ describe('Chat and the whiteboard read /api/agents, never the automations list (
   });
 
   it('an unapproved agent offers its Agents page, never an approve command or the Automations page', () => {
-    for (const path of [FILES.menus, FILES.pickers, FILES.widget]) {
+    for (const path of [FILES.pickers, FILES.widget]) {
       const src = code(path);
       expect(src, path).toMatch(/requestOpenAgents\(\{\s*slug/);
       expect(src, path).not.toMatch(/kind:\s*'automation'/);
@@ -69,12 +70,11 @@ describe('Chat and the whiteboard read /api/agents, never the automations list (
     }
   });
 
-  it('the chat picker no longer disables the unapproved row; it routes it to the Agents page', () => {
+  it('the mode menu lists no agents: no roster read, no Agents section, no Manage agents (plan D1)', () => {
     const src = code(FILES.menus);
-    expect(src).not.toMatch(/disabled:\s*!a\./);
-    expect(src).toMatch(/if \(slug && opts\.unapproved\) openOnAgentsPage\(slug\)/);
-    expect(src).toMatch(/agents\.picker\.unapproved/);
-    expect(src).toMatch(/agents\.picker\.manage/);
+    expect(src).not.toMatch(/\buseAgents\(|AgentList|onAgentPick|ChatAgentPick|agents\.picker\.manage|requestOpenAgents/);
+    // The whiteboard picker still names an unapproved agent (the key is kept for it).
+    expect(code(FILES.pickers)).toMatch(/agents\.picker\.unapproved/);
   });
 
   it('the board makes no agent of its own: New agent and Edit go to the Agents page', () => {
@@ -85,38 +85,30 @@ describe('Chat and the whiteboard read /api/agents, never the automations list (
   });
 });
 
-describe('Talk to it lands in Chat as a new conversation (S1), never as a chat mode (S3)', () => {
-  const src = code(FILES.surface);
-  const listener = src.slice(src.indexOf('useInstanceEvent<TalkToAgentDetail>(TALK_TO_AGENT_EVENT'));
-  // The listener's own close (`  });` at its indent), not the first `});` inside it: the body's
-  // `setTalkRequest({ … });` ends in the same three characters.
-  const handler = listener.slice(0, listener.indexOf('\n  });'));
+describe('Talk opens the member\'s own stage, never a normal chat tab (plan D2, C4)', () => {
+  const surface = code(FILES.surface);
+  const profile = code('dashboard/src/components/agents/AgentProfilePanel.tsx');
+  const team = code('dashboard/src/components/aiteam/TeamPanel.tsx');
 
-  it('AgentSurface listens on its own bus and ACKs in the listener', () => {
-    expect(src).toMatch(/import \{ TALK_TO_AGENT_EVENT, type TalkToAgentDetail \} from '\.\.\/\.\.\/lib\/talkToAgent'/);
-    expect(handler).toMatch(/setTalkRequest\(\{ slug: detail\.slug, since: Date\.now\(\) \}\);/);
-    expect(handler).toMatch(/detail\.accepted = true;/);
-    // The ACK is written synchronously, before any await or timer could defer it.
-    expect(handler).not.toMatch(/await|setTimeout|then\(/);
-    // Only a surface already known unable to start Claude refuses, so the sender can say so:
-    // that return comes BEFORE the ACK, so the off path never reaches it.
-    const refuse = handler.indexOf('caps !== null && settingsReady && !canSpawn) return;');
-    const ack = handler.indexOf('detail.accepted = true;');
-    expect(refuse).toBeGreaterThan(-1);
-    expect(ack).toBeGreaterThan(refuse);
-    // The ACK is the listener's last statement: nothing after it can un-set or defer it.
-    expect(handler.slice(ack + 'detail.accepted = true;'.length).trim()).toBe('');
+  it('AgentSurface no longer listens for a talk request nor opens an agent chat tab', () => {
+    expect(surface).not.toMatch(/TALK_TO_AGENT|talkToAgent|openAgentChat|pickChatAgent|talkRequest/);
   });
 
-  it('it opens a NEW chat bound to the agent, through the same binding the composer pick uses', () => {
-    const open = src.slice(src.indexOf('const openAgentChat = useCallback'), src.indexOf('}, [canSpawn, spawn, panes, activePaneId]);'));
-    expect(open).toMatch(/const claudeId = newClaudeId\(\);/);
-    expect(open).toMatch(/bindChatAgent\(claudeId, slug\);/);
-    expect(open).toMatch(/spawn\(false, claudeId, false, 'chat'\)/);
-    expect(open).toMatch(/agent: slug/);
-    expect(open).toMatch(/setExpanded\(true\)/);
-    // No chat mode is named: the agent is who it talks to, the mode stays the project default.
-    expect(open).not.toMatch(/mode:/);
+  it('the only new agent bindings left are the member stage and restore/resume of a saved one', () => {
+    const binds = surface.match(/bindChatAgent\([^)]*\)/g) ?? [];
+    // restore (savedAgent), resume (meta.agent), the member stage (ensureSuperSession), and a
+    // plain chat clearing its binding ('').
+    expect(binds.length).toBeGreaterThan(0);
+    for (const b of binds) expect(b).toMatch(/bindChatAgent\((m\.sessionId, savedAgent|meta\.claudeId, meta\.agent \?\? ''|session, member|claudeId, '')\)/);
+  });
+
+  it('the profile\'s Talk calls the host\'s onTalk, ungated, and the team panel hands it team.onTalk', () => {
+    expect(profile).toMatch(/onTalk: \(slug: string\) => void;/);
+    expect(profile).toMatch(/const talk = \(\) => \{\s*onTalk\(slug\);\s*\};/);
+    expect(profile).not.toMatch(/requestTalkToAgent|talkFailed|setTalking|openAgentSurface/);
+    const btn = profile.slice(profile.indexOf('onClick={talk}'), profile.indexOf('</button>', profile.indexOf('onClick={talk}')));
+    expect(btn).not.toMatch(/disabled=/);
+    expect(team).toMatch(/onTalk=\{team\?\.onTalk \?\? \(\(s\) => requestOpenAgents\(\{ slug: s \}\)\)\}/);
   });
 
   it('`agent` is not a chat mode', () => {

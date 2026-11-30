@@ -1,20 +1,18 @@
 import type { ChatTool } from '../../../lib/chatToolBinding';
 import type { PickerToolState } from './model-picker/pickerModel';
 import { requestOpenStats } from '../../../lib/openStats';
-import { useState, type ReactNode } from 'react';
+import { memo, useId, useState, type ReactNode } from 'react';
 import {
   CONTEXT_TIGHT_PCT,
   contextBands, bandEdgesOf,
   effortAt, effortIndex, effortLabel, fmtClock, fmtCost, fmtResetIn, fmtTokens, modelNoteFor, splitModels,
   type ModelConfig, type ModelOption, type UsageLimit,
 } from '../../../lib/agentComposer';
-import { CHAT_MODE_ROWS, type ChatMode } from '../../../lib/chatModes';
+import { CHAT_MODE_ROWS, DEFAULT_CHAT_MODE, chatModeRow, type ChatMode } from '../../../lib/chatModes';
+import { MENU_TRIGGER_ATTR } from './useAnchoredMenu';
 import { MaturityTag } from '../../common/MaturityTag';
 import { SleepyMascot } from '../SleepyMascot';
 import { AgentAvatar } from '../../agents/AgentAvatar';
-import { useAgents } from '../../../hooks/useAgents';
-import { requestOpenAgents } from '../../../lib/openAgents';
-import { useI18n } from '../../../context/I18nContext';
 
 /**
  * The three panels behind the redesigned composer toolbar: mode+permission (left trigger),
@@ -31,25 +29,6 @@ import { useI18n } from '../../../context/I18nContext';
 
 export type PermissionMode = 'auto' | 'bypass';
 
-/** Copy preserved verbatim from the `PermissionModeMenu` this menu replaces — the wording is
- *  the same setting, and a redesign is not a reason to re-litigate what "bypass" means. */
-const PERMISSIONS: Array<{ id: PermissionMode; label: string; glyph: string; desc: string }> = [
-  { id: 'auto', label: 'Auto', glyph: '🛡', desc: 'Edits auto-approved, risky commands still ask.' },
-  // "Reloads" is not a hedge: CLI 2.1.220 refuses every LIVE switch into bypass (a session not
-  // launched with --dangerously-skip-permissions cannot acquire it), so AgentSurface's fallback
-  // respawn is how this setting is actually delivered — and the user watching their pane
-  // reconnect deserves to have been told. The draft rides along (`carryDraftInto`).
-  { id: 'bypass', label: 'Bypass', glyph: '⚡', desc: 'Everything auto-approved — reloads this conversation. Use with care.' },
-];
-
-// ── Agent (who this chat talks to) ───────────────────────────────────────────────────
-
-/** An agent picked in the composer: what the surface needs to open its chat. */
-export interface ChatAgentPick {
-  slug: string;
-  title: string;
-}
-
 const Check = () => (
   <svg className="chat-cmp-pickrow-check" width="16" height="16" viewBox="0 0 16 16" aria-hidden>
     <path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -57,96 +36,20 @@ const Check = () => (
 );
 
 /**
- * WHO this chat talks to, listed under the modes the way a model picker lists models (owner,
- * 2026-10-12). The rows are the AGENT roster (`/api/agents`, the list the whiteboard reads), not
- * the automations: an agent is who does the work, and one you only ever talk to has no
- * automation at all.
- *
- * Conversation asks the CHAT verdict (`approvedForChat`), never the run one. An agent approved
- * for chat is one row, picked as is. One that is not is still listed, with a note, and picking
- * it opens it on the AI Team page, where approval happens in place: the composer never approves.
- *
- * Picking an agent opens a NEW conversation with it (AgentSurface's `pickChatAgent`). "Claude"
- * is the way back, so it is only listed while an agent holds the chat: otherwise the modes
- * above already ARE Claude, and a row repeating them would be a second answer to one question.
+ * The bypass mark: a line bolt from the composer's icon set, drawn in `currentColor`.
+ * Not the ⚡ emoji: WebKit paints the emoji in its own colour and ignores `color`, so the
+ * warning ink the chip and the switch row ask for would never reach it.
  */
-function AgentList({ agent, onPick, close }: {
-  agent: string;
-  onPick: (agent: ChatAgentPick | null) => void;
-  close: () => void;
-}) {
-  const { t } = useI18n();
-  const tx = (k: string, fallback: string) => { const v = t(k); return v === k ? fallback : v; };
-  const { data: roster = [] } = useAgents();
-  // A teammate's agent is read-only here (B1-4): nobody but its owner talks to it.
-  const agents = roster.filter((a) => !a.readOnly);
-  if (agents.length === 0 && !agent) return null;
-  const pick = (next: ChatAgentPick | null) => { onPick(next); close(); };
-  const openOnAgentsPage = (slug: string) => { requestOpenAgents({ slug }); close(); };
-  const row = (slug: string | null, title: string, hasPhoto: boolean, opts: { unapproved?: boolean; tip?: string } = {}) => {
-    const selected = (slug ?? '') === agent;
-    return (
-      <button
-        key={slug ?? 'claude'}
-        type="button"
-        role="menuitemradio"
-        aria-checked={selected}
-        title={opts.tip}
-        className={`chat-cmp-pickrow${selected ? ' is-active' : ''}${opts.unapproved ? ' is-unapproved' : ''}`}
-        data-agent={slug ?? ''}
-        onClick={() => {
-          if (slug && opts.unapproved) openOnAgentsPage(slug);
-          else pick(slug ? { slug, title } : null);
-        }}
-      >
-        <span className={`chat-cmp-agentface${slug ? '' : ' is-claude'}`} aria-hidden>
-          {slug
-            ? <AgentAvatar slug={slug} title={title} hasPhoto={hasPhoto} size={24} of="agent" />
-            : <SleepyMascot size={24} mood="idle" compact mode="basic" />}
-        </span>
-        <span className="chat-cmp-pickrow-body">
-          <span className="chat-cmp-pickrow-name">{title}</span>
-          {opts.unapproved && (
-            <span className="chat-cmp-pickrow-insight">{tx('agents.picker.unapproved', 'Not approved for chat on this Mac')}</span>
-          )}
-        </span>
-        {selected && <Check />}
-      </button>
-    );
-  };
-  const openHint = tx('agents.roster.open', 'Open {name}');
+export function BoltMark({ className, size = 12 }: { className?: string; size?: number }) {
   return (
-    <>
-      <div className="chat-cmp-menu-divider" />
-      <span className="chat-cmp-grouplabel">{tx('agents.page.title', 'Agents')}</span>
-      <div className="chat-cmp-picklist is-agents">
-        {agent && row(null, 'Claude', false, { tip: 'Back to Claude, in a new chat' })}
-        {agents.map((a) => row(a.slug, a.title, a.hasPhoto, a.approvedForChat
-          ? { tip: oneLineAbout(a.description) }
-          : { unapproved: true, tip: openHint.replace('{name}', a.title) }))}
-        <button
-          type="button"
-          role="menuitem"
-          className="chat-cmp-pickrow"
-          onClick={() => { requestOpenAgents({}); close(); }}
-        >
-          <span className="chat-cmp-pickrow-body">
-            <span className="chat-cmp-pickrow-name">{tx('agents.picker.manage', 'Manage agents')}</span>
-          </span>
-        </button>
-      </div>
-    </>
+    <svg className={className} width={size} height={size} viewBox="0 0 16 16" aria-hidden focusable="false">
+      <path d="M9.2 1.5 3.5 9h4l-.9 5.5L12.5 7h-4l.7-5.5Z" fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
+    </svg>
   );
 }
 
-/** An agent's prompt as a one-line tooltip: who it is, in the owner's words, never a wall. */
-function oneLineAbout(description: string): string | undefined {
-  const line = description.replace(/\s+/g, ' ').trim();
-  if (!line) return undefined;
-  return line.length > 140 ? `${line.slice(0, 139)}…` : line;
-}
-
-/** The trigger's name for a chat bound to an agent: its face and title. */
+/** The trigger's name for a chat bound to an agent (a chat saved before agents left the
+ *  normal chat, or a member's own conversation): its face and title. */
 export function AgentTriggerName({ slug, title, hasPhoto }: { slug: string; title: string; hasPhoto: boolean }) {
   return (
     <>
@@ -156,125 +59,189 @@ export function AgentTriggerName({ slug, title, hasPhoto }: { slug: string; titl
   );
 }
 
+/**
+ * What a click on the Bypass switch will do, in words (plan D6). Every click also writes the
+ * project default (`changeChatPermissionMode` → `writeChatPermissionMode`), so the note says
+ * that too, unless the default already equals the target, in which case it says THAT instead.
+ * Exported for the unit test, which pins every case.
+ */
+export function bypassNoteLines({ permission, projectPermission, bypassReloads }: {
+  permission: PermissionMode;
+  projectPermission?: PermissionMode;
+  bypassReloads: boolean;
+}): string[] {
+  const target: PermissionMode = permission === 'bypass' ? 'auto' : 'bypass';
+  // Absent = a unit render with no project value: state only what happens to this chat.
+  // Equal to the target = the default is already there: the click leaves it alone.
+  const writesDefault = projectPermission !== undefined && projectPermission !== target;
+  const alreadyLine = projectPermission !== undefined && projectPermission === target
+    ? (target === 'bypass' ? 'New chats already start in bypass.' : 'New chats already start without bypass.')
+    : null;
+  let first: string;
+  if (permission === 'bypass') {
+    first = writesDefault ? 'Turning it off applies now; new chats start without bypass.' : 'Turning it off applies now.';
+  } else if (bypassReloads) {
+    first = writesDefault ? 'Turning it on reloads this chat, and new chats start in bypass.' : 'Turning it on reloads this chat.';
+  } else {
+    first = writesDefault ? 'Turning it on applies now, and new chats start in bypass.' : 'Turning it on applies now.';
+  }
+  return alreadyLine ? [first, alreadyLine] : [first];
+}
+
+/** A trigger's small chevron: "tap to change it", quieter than the words beside it. */
+export function Chevron() {
+  return (
+    <svg className="chat-cmp-ic chat-cmp-caret" viewBox="0 0 24 24" aria-hidden>
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  );
+}
+
+/** The leading mode + permission trigger. One word (owner, 2026-11-29): the mode's name, a
+ *  bolt before it while THIS session runs in bypass. The version and the permission word live
+ *  in the menu and the tooltip, not on the chip. */
+export const ModeTrigger = memo(function ModeTrigger({ mode, agent, agentName, hasPhoto, permissionMode, memberLabel, open, onToggle }: {
+  mode: ChatMode;
+  agent: string;
+  agentName: string;
+  hasPhoto: boolean;
+  permissionMode: 'auto' | 'bypass';
+  /** A member's chat: its autonomy label (MemberAutonomy) stands beside the chip, because this
+   *  session's permission is not what the member runs under. */
+  memberLabel?: ReactNode;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const modeRow = chatModeRow(mode);
+  // The bolt shows THIS session's permission, never the project default, and only where the
+  // switch acts on the session: not on an agent or member chat (plan C2, C3).
+  const bolt = permissionMode === 'bypass' && !agent && !memberLabel;
+  const visible = agent
+    ? `${agentName}${mode !== DEFAULT_CHAT_MODE ? ` · ${modeRow.name}` : ''}`
+    : modeRow.name;
+  const readout = `${visible}. ${agent ? `Agent ${agentName}, mode` : 'Mode'} ${modeRow.name} ${modeRow.version}${agent || memberLabel ? '' : `, permission ${permissionMode}`}`;
+  return (
+    <div className="chat-cmp-perm-wrap">
+      <button
+        type="button"
+        {...{ [MENU_TRIGGER_ATTR]: '' }}
+        className={`chat-cmp-modeltrigger chat-cmp-modetrigger${bolt ? ' is-bypass' : ''}`}
+        onClick={onToggle}
+        title={readout}
+        aria-label={readout}
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
+        {/* A chat bound to an agent (saved before agents left the normal chat, or a member's
+            own) leads with its face and name; the mode follows only when it is not Basic. */}
+        {bolt && <BoltMark className="chat-cmp-modetrigger-bypass" />}
+        {agent && <AgentTriggerName slug={agent} title={agentName} hasPhoto={hasPhoto} />}
+        {(!agent || mode !== DEFAULT_CHAT_MODE) && (
+          <span className="chat-cmp-modeltrigger-model">{agent ? `· ${modeRow.name}` : modeRow.name}</span>
+        )}
+        <Chevron />
+      </button>
+      {memberLabel}
+    </div>
+  );
+});
+
+/**
+ * The mode menu: one list, the way Claude's model menu and Cursor's Agent menu read (owner,
+ * 2026-11-29, direction A). Every row says what it does in one line; a check marks the chosen
+ * one. Below the list, one switch: "Bypass permissions". Agents are not here: a member is
+ * talked to on its own stage (the Team row), and every chat can still call approved agents as
+ * sub-agents.
+ */
 export function ModeMenu({
-  mode, onModeChange, agent = '', onAgentPick, permission, projectPermission, onPermissionChange, hidePermission = false, close,
+  mode, onModeChange, permission, projectPermission, onPermissionChange, bypassReloads, hidePermission = false, close,
 }: {
   mode: ChatMode;
   onModeChange: (mode: ChatMode) => void;
-  /** The agent this chat speaks as, `''` for Claude. */
-  agent?: string;
-  /** Absent = no Agent section (a surface whose agent is fixed, or that has none to offer). */
-  onAgentPick?: (agent: ChatAgentPick | null) => void;
   /** THIS SESSION's permission mode, not the remembered vault default — see Composer.tsx's
    *  prop doc. Rendered verbatim; a security indicator that can disagree with the running
    *  process is worse than none. */
   permission: PermissionMode;
-  /**
-   * The PROJECT's remembered default — what a NEW chat in this project will open under.
-   *
-   * The segment used to read per-session and write per-project, and this prop existed to name
-   * that asymmetry out loud. The write has since been narrowed to the session (one click was
-   * respawning every pane in the vault — see AgentSurface's `changeChatPermissionMode`), so
-   * the two scopes no longer disagree about what the click does. The prop survives because the
-   * click still has a SECOND effect worth stating: the mode is remembered, so the next chat
-   * opens under it.
-   *
-   * Optional: a caller with no project value to show gets the plain per-mode description it
-   * always had.
-   */
+  /** The PROJECT's remembered default — what a NEW chat in this project will open under. The
+   *  switch's note uses it to say whether the click also changes that default. Optional: a
+   *  caller with no project value gets a note about this chat only. */
   projectPermission?: PermissionMode;
   onPermissionChange: (mode: PermissionMode) => void;
-  /** A member's chat: its level is set in its Edit dialog (the autonomy label), so this menu
-   *  offers no permission control of its own. */
+  /** Turning bypass ON reloads the conversation (Claude: the CLI refuses a live switch into
+   *  bypass, so the surface respawns with the draft kept). Codex and Antigravity switch live.
+   *  The caller knows the tool, so it decides the copy. */
+  bypassReloads: boolean;
+  /** No permission control: a member or agent chat (its level is set in its own dialog, and
+   *  the server ignores a switch there) or a peer card whose handler does nothing. */
   hidePermission?: boolean;
   close: () => void;
 }) {
-  const note = (PERMISSIONS.find((p) => p.id === permission) ?? PERMISSIONS[0]).desc;
-  // ALWAYS stated, not only when the two diverge. A scope line that appears exactly when
-  // something is unusual teaches the user to read its ABSENCE as "this applies everywhere",
-  // which is the misreading it exists to prevent — and both halves of the sentence are true
-  // on every click.
-  const scopeNote = projectPermission
-    ? `Applies to this chat, and becomes the default for new chats (currently: ${projectPermission}).`
-    : null;
+  const noteId = useId();
+  const on = permission === 'bypass';
+  const lines = bypassNoteLines({ permission, projectPermission, bypassReloads });
   return (
     <div className="chat-cmp-modemenu chat-cmp-modelmenu" role="menu" aria-label="Mode and permission">
-      <span className="chat-cmp-grouplabel">Modes</span>
-      {/* One row per mode, the way a model picker lists models: face, name, the version of
-          its brief. Only the CHOSEN row says what it does; the rest say it on hover, so the
-          list reads at a glance and the sentence you need is the one under your pick.
-
-          A mode is a system-prompt append, applied when the process starts, so switching
-          restarts the conversation under the new brief. The transcript survives (`--resume`)
-          and so does a half-typed draft (AgentSurface's `carryDraftInto`). That used to be a
-          paragraph under the grid; it is now each row's tooltip, beside the click it is
-          about. */}
-      <div className="chat-cmp-picklist">
-        {CHAT_MODE_ROWS.map((row) => {
-          const active = row.id === mode;
-          return (
-            <button
-              key={row.id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={active}
-              disabled={row.disabled}
-              title={active ? undefined : `${row.insight} Switching reloads this conversation; the transcript and your draft are kept.`}
-              className={`chat-cmp-pickrow is-mode${active ? ' is-active' : ''}`}
-              onClick={() => { if (!active) onModeChange(row.id); close(); }}
-            >
-              <span className="chat-cmp-pickrow-face" aria-hidden>
-                <SleepyMascot size={28} mood="idle" compact mode={row.id} />
-              </span>
-              <span className="chat-cmp-pickrow-body">
-                <span className="chat-cmp-pickrow-line">
-                  <span className="chat-cmp-pickrow-name">{row.name}</span>
-                  <span className="chat-cmp-pickrow-version">{row.version}</span>
-                  {/* `label`, so the chip is MUTED whichever field it came from: `badge` is a
-                      mode you cannot pick, `maturity` one that is not finished, and neither
-                      is a recommendation. chatModes.ts owns the distinction. */}
-                  <MaturityTag label={row.badge ?? row.maturity} className="chat-cmp-badge" />
-                </span>
-                {active && <span className="chat-cmp-pickrow-insight">{row.insight}</span>}
-              </span>
-              {active && <Check />}
-            </button>
-          );
-        })}
-      </div>
-
-      {onAgentPick && <AgentList agent={agent} onPick={onAgentPick} close={close} />}
-
-      {!hidePermission && (
-        <>
-        <div className="chat-cmp-menu-divider" />
-
-
-        <div className="chat-cmp-permrow">
-          <span className="chat-cmp-grouplabel">Permission</span>
-          <span className="chat-cmp-segment">
-            {PERMISSIONS.map((p) => (
+      {/* One row per mode: face, name, the version of its brief, one line on what it does.
+          A mode is a system-prompt append applied when the process starts, so switching
+          restarts the conversation under the new brief; the transcript (`--resume`) and a
+          half-typed draft (AgentSurface's `carryDraftInto`) survive, as each row's tooltip
+          says. The list scrolls on a short window; the switch below stays pinned. */}
+      <div className="chat-cmp-scroll chat-cmp-modemenu-scroll">
+        <div className="chat-cmp-picklist">
+          {CHAT_MODE_ROWS.map((row) => {
+            const active = row.id === mode;
+            return (
               <button
-                key={p.id}
+                key={row.id}
                 type="button"
                 role="menuitemradio"
-                aria-checked={p.id === permission}
-                className={`chat-cmp-segment-opt is-${p.id}${p.id === permission ? ' is-active' : ''}`}
-                onClick={() => { onPermissionChange(p.id); close(); }}
+                aria-checked={active}
+                disabled={row.disabled}
+                title={active ? undefined : 'Switching reloads this conversation; the transcript and your draft are kept.'}
+                className={`chat-cmp-pickrow is-mode${active ? ' is-active' : ''}`}
+                onClick={() => { if (!active) onModeChange(row.id); close(); }}
               >
-                <span aria-hidden>{p.glyph}</span>
-                <span>{p.label}</span>
+                <span className="chat-cmp-pickrow-face" aria-hidden>
+                  <SleepyMascot size={28} mood="idle" compact mode={row.id} />
+                </span>
+                <span className="chat-cmp-pickrow-body">
+                  <span className="chat-cmp-pickrow-line">
+                    <span className="chat-cmp-pickrow-name">{row.name}</span>
+                    <span className="chat-cmp-pickrow-version">{row.version}</span>
+                    {/* `label`, so the chip is MUTED whichever field it came from: `badge` is a
+                        mode you cannot pick, `maturity` one that is not finished, and neither
+                        is a recommendation. chatModes.ts owns the distinction. */}
+                    <MaturityTag label={row.badge ?? row.maturity} className="chat-cmp-badge" />
+                  </span>
+                  <span className="chat-cmp-pickrow-insight">{row.insight}</span>
+                </span>
+                <span className="chat-cmp-pickrow-checkslot" aria-hidden>{active && <Check />}</span>
               </button>
-            ))}
-          </span>
+            );
+          })}
         </div>
-        {/* Two lines, deliberately: what the mode DOES, then how far a change REACHES. The
-            segment above shows this session's own mode while a click rewrites the project's —
-            so the scope is spelled out rather than left to be inferred from a chip. */}
-        <p className="chat-cmp-permnote">{note}</p>
-        {scopeNote && <p className="chat-cmp-permnote">{scopeNote}</p>}
+      </div>
 
-        </>
+      {!hidePermission && (
+        <div className="chat-cmp-bypass">
+          <div className="chat-cmp-menu-divider" />
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={on}
+            aria-describedby={noteId}
+            className={`chat-cmp-bypassrow${on ? ' is-on' : ''}`}
+            onClick={() => { onPermissionChange(on ? 'auto' : 'bypass'); close(); }}
+          >
+            <BoltMark className="chat-cmp-bypassrow-bolt" />
+            <span className="chat-cmp-bypassrow-label">Bypass permissions</span>
+            <span className={`chat-cmp-micmenu-switch chat-cmp-bypassrow-switch${on ? ' is-on' : ''}`} aria-hidden />
+          </button>
+          {/* One wrapper carries the id, so both lines are read as the switch's description. */}
+          <div id={noteId} className="chat-cmp-bypassnote">
+            {lines.map((line) => <p key={line} className="chat-cmp-permnote">{line}</p>)}
+          </div>
+        </div>
       )}
 
       {/* NO "Set as default" here, deliberately (owner call). A permission default is
