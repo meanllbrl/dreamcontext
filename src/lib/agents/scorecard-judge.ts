@@ -290,15 +290,15 @@ export interface ModelWorkOpts {
 }
 
 /** The note a slot names on a rating (its own text, fold and draft state), or null. */
-function slotNote(r: Rating | undefined, slot: string | undefined): { note: string; noteFold: string; draft?: Rating['draft']; set: (d: NonNullable<Rating['draft']>) => void } | null {
+function slotNote(r: Rating | undefined, slot: string | undefined): { note: string; noteFold: string; draft?: Rating['draft']; incident?: Rating['incident']; set: (d: NonNullable<Rating['draft']>) => void } | null {
   if (!r) return null;
   if (slot === undefined) {
     if (!r.note || !r.noteFold) return null;
-    return { note: r.note, noteFold: r.noteFold, draft: r.draft, set: (d) => { r.draft = d; } };
+    return { note: r.note, noteFold: r.noteFold, draft: r.draft, incident: r.incident, set: (d) => { r.draft = d; } };
   }
   const c = slot.startsWith('c:') ? r.corrections?.find((x) => x.id === slot.slice(2)) : undefined;
   if (!c) return null;
-  return { note: c.note, noteFold: c.noteFold, draft: c.draft, set: (d) => { c.draft = d; } };
+  return { note: c.note, noteFold: c.noteFold, draft: c.draft, incident: c.incident, set: (d) => { c.draft = d; } };
 }
 
 export type CheckOutcome = 'done' | 'no_text' | 'failed' | 'no_criteria' | 'moved';
@@ -429,7 +429,8 @@ export async function draftLesson(projectRoot: string, member: string, sessionKe
       }
       sn.set({ state: 'done', attempts, at: now().toISOString(), noteFold: fold });
       if (r.value) {
-        commitLesson(card, runKey, r.value, fold, now(), slot);
+        // The lesson keeps the incident line of the words it came from (shown beside it, never in it).
+        commitLesson(card, runKey, r.value, fold, now(), slot, sn.incident);
         outcome = 'lesson';
       } else {
         outcome = 'nothing';

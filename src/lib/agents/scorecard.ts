@@ -35,6 +35,9 @@ export const SCORECARD_LIMITS = {
   criterionChars: 200,
   noteChars: 2_000,
   lessonChars: 300,
+  /** The recorder's incident line (plan puan-olay-satiri). */
+  incidentChars: 600,
+  jobChars: 120,
   /** Over this the card shows the length line; everything is still injected (D8). */
   blockWarnChars: 4_000,
 } as const;
@@ -94,6 +97,24 @@ export interface Rating {
   viaSuper?: true;
   /** His words an agent recorded on a run that already had his note (E13): kept beside it. */
   corrections?: Correction[];
+  /** What happened, in the recording agent's words, beside his note (never his words). */
+  incident?: Incident;
+}
+
+/**
+ * The incident line (plan puan-olay-satiri): the agent that recorded his rating says what the job
+ * was, what happened and what the member did not do. Shown next to his verbatim words and labelled
+ * as that agent's; it never counts as his words and never feeds the lesson's text.
+ */
+export interface Incident {
+  text: string;
+  /** The job(s) it refers to; a general rating names them here (it has no job link). */
+  jobs?: string[];
+  /** The recorder: a member slug, or `super`. */
+  by: string;
+  /** The recorder's display name at the time it wrote this. */
+  byName: string;
+  at: string;
 }
 
 /** E13: his verbatim words, added by an agent beside his own note, with their own lesson slot. */
@@ -104,6 +125,7 @@ export interface Correction {
   quoteTurn: string;
   at: string;
   draft?: ModelState & { noteFold: string };
+  incident?: Incident;
 }
 
 /** W3 C10: the one Telegram message that carries a run's stars. */
@@ -147,6 +169,8 @@ export interface Lesson {
   undoneAt?: string;
   /** Absent: the rating's note; `c:<id>`: a correction's (W3 C17). */
   slot?: string;
+  /** The incident line of the words it came from, copied when it was written. */
+  incident?: Incident;
 }
 
 export interface Goal {
@@ -174,7 +198,7 @@ interface ScorecardFile {
 }
 
 export type ScorecardRefusalCode =
-  | 'unknown_member' | 'unknown_run' | 'run_not_rateable' | 'rate_needs_owner_words' | 'quote_used'
+  | 'unknown_member' | 'unknown_run' | 'run_not_rateable' | 'rate_needs_owner_words' | 'rate_needs_incident' | 'quote_used'
   | 'check_running' | 'scorecard_unreadable' | 'invalid_args' | 'unknown_lesson' | 'unknown_criterion';
 
 /** A named refusal; nothing was written. */
@@ -330,6 +354,7 @@ export function normalizeCard(raw: unknown): MemberCard {
   };
   for (const r of Object.values(card.ratings)) cleanRating(r);
   for (const l of card.lessons) if (l.slot !== undefined && !(isStr(l.slot) && /^c:[a-z]{2}_[0-9a-f]{8}$/.test(l.slot))) delete l.slot;
+  for (const l of card.lessons) cleanIncidentOf(l);
   return card;
 }
 
@@ -344,9 +369,19 @@ function cleanRating(r: Rating): void {
   if (r.viaSuper !== undefined && r.viaSuper !== true) delete r.viaSuper;
   if (r.corrections !== undefined) {
     const list = Array.isArray(r.corrections) ? r.corrections.filter((x) => x && isStr(x.id) && isStr(x.note) && isStr(x.noteFold) && isStr(x.quoteTurn) && isStr(x.at)) : [];
-    for (const x of list) x.note = x.note.slice(0, SCORECARD_LIMITS.noteChars);
+    for (const x of list) { x.note = x.note.slice(0, SCORECARD_LIMITS.noteChars); cleanIncidentOf(x); }
     if (list.length) r.corrections = list; else delete r.corrections;
   }
+  cleanIncidentOf(r);
+}
+
+/** An incident line kept only in its written shape (strings, a string list of jobs), else dropped. */
+function cleanIncidentOf(o: { incident?: Incident }): void {
+  const i = o.incident as Partial<Incident> | undefined;
+  if (i === undefined) return;
+  const ok = !!i && typeof i === 'object' && isStr(i.text) && isStr(i.by) && isStr(i.byName) && isStr(i.at)
+    && (i.jobs === undefined || (Array.isArray(i.jobs) && i.jobs.every(isStr)));
+  if (!ok) delete o.incident;
 }
 
 function cleanAsks(raw: Record<string, unknown>): Record<string, TgAsk> {

@@ -209,13 +209,13 @@ describe('the Super rates a job it handed the member (C16)', () => {
     const key = superJob(JOB);
     record([{ runId: JOB, toldEndAt: ASKED }]);
     const early = [turn('3, CTA eksikti', '2026-11-20T08:04:00.000Z', 't-early')];
-    expect(() => rateRun(projectRoot, 'herodot', { run: key, stars: 3, by: 'super', quote: '3, CTA eksikti', note: 'CTA eksikti', home, now: NOW, env, turns: early }))
+    expect(() => rateRun(projectRoot, 'herodot', { run: key, stars: 3, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, quote: '3, CTA eksikti', note: 'CTA eksikti', home, now: NOW, env, turns: early }))
       .toThrow(/after you asked/);
     const turns = [turn('3, CTA eksikti', '2026-11-20T08:07:00.000Z', 't-3')];
     // A note cut inside a word is not his words (whole words only).
-    expect(() => rateRun(projectRoot, 'herodot', { run: key, stars: 3, by: 'super', quote: '3, CTA eksikti', note: 'CTA eksik', home, now: NOW, env, turns }))
+    expect(() => rateRun(projectRoot, 'herodot', { run: key, stars: 3, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, quote: '3, CTA eksikti', note: 'CTA eksik', home, now: NOW, env, turns }))
       .toThrow(/his own words/);
-    const r = rateRun(projectRoot, 'herodot', { run: key, stars: 3, by: 'super', quote: '3, CTA eksikti', note: 'CTA eksikti', home, now: NOW, env, turns });
+    const r = rateRun(projectRoot, 'herodot', { run: key, stars: 3, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, quote: '3, CTA eksikti', note: 'CTA eksikti', home, now: NOW, env, turns });
     expect(r.rating).toMatchObject({ stars: 3, note: 'CTA eksikti' });
     expect(r.draft).toBe(true);
   });
@@ -266,7 +266,7 @@ describe('--judged: the Super\'s own reading of his words (E12)', () => {
     expect(() => rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', judged: true, home, now: NOW, env, turns })).toThrow(/--quote/);
     expect(() => rateRun(projectRoot, 'herodot', { last: true, stars: 2, by: 'super', judged: true, quote: said, home, now: NOW, env, turns })).toThrow(/--run/);
     expect(() => rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'owner', judged: true, quote: said, home, now: NOW })).toThrow(/agent session/);
-    const j = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', judged: true, quote: said, note: 'bütçeyi bana sormadan artırmamalıydı', home, now: NOW, env, turns });
+    const j = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, judged: true, quote: said, note: 'bütçeyi bana sormadan artırmamalıydı', home, now: NOW, env, turns });
     expect(j.rating).toMatchObject({ stars: 2, by: 'super', judged: true, via: 'super' });
     const later = new Date(NOW.getTime() + H);
     const mine = rateRun(projectRoot, 'herodot', { run: key, stars: 3, by: 'owner', home, now: later });
@@ -293,7 +293,7 @@ describe('an agent never takes his words away (E13, review w3 r1)', () => {
       rateRun(projectRoot, 'herodot', { run: key, stars: 3, note: 'CTA eksikti', by: 'owner', home, now: NOW });
       const said = 'bütçeyi sormadan artırmamalıydı';
       const turns = [turn(said, '2026-11-19T12:00:00.000Z', `t-r${judged ? 'j' : 'p'}`)];
-      const call = () => rateRun(projectRoot, 'herodot', { run: key, stars: 4, by: 'super', ...(judged ? { judged: true } : {}), quote: said, note: said, home, now: NOW, env, turns });
+      const call = () => rateRun(projectRoot, 'herodot', { run: key, stars: 4, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, ...(judged ? { judged: true } : {}), quote: said, note: said, home, now: NOW, env, turns });
       const one = call();
       expect(one.rating).toMatchObject({ note: 'CTA eksikti' });
       expect(one.rating?.corrections).toHaveLength(1);
@@ -314,7 +314,7 @@ describe('an agent never takes his words away (E13, review w3 r1)', () => {
     const turns = [turn(said, '2026-11-19T12:00:00.000Z', 't-dr')];
     for (const judged of [false, true]) {
       for (let i = 0; i < 2; i++) {
-        const r = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', ...(judged ? { judged: true } : {}), quote: said, note: said, home, now: NOW, env, turns });
+        const r = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, ...(judged ? { judged: true } : {}), quote: said, note: said, home, now: NOW, env, turns });
         expect(r.rating).toMatchObject({ note: 'CTA eksikti', draft: { state: 'failed', attempts: 1 } });
         expect(r.rating?.corrections).toHaveLength(1);
       }
@@ -326,9 +326,9 @@ describe('an agent never takes his words away (E13, review w3 r1)', () => {
     const a = 'Hayır, bütçeyi bana sormadan artırmamalıydı.';
     const b = 'kitleyi de daraltmamalıydı';
     const turns = [turn(a, '2026-11-19T12:00:00.000Z', 't-ja'), turn(b, '2026-11-19T12:10:00.000Z', 't-jb')];
-    rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', judged: true, quote: a, note: 'bütçeyi bana sormadan artırmamalıydı', home, now: NOW, env, turns });
+    rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, judged: true, quote: a, note: 'bütçeyi bana sormadan artırmamalıydı', home, now: NOW, env, turns });
     for (let i = 0; i < 2; i++) {
-      const r = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', judged: true, quote: b, note: b, home, now: NOW, env, turns });
+      const r = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, judged: true, quote: b, note: b, home, now: NOW, env, turns });
       expect(r.rating).toMatchObject({ note: 'bütçeyi bana sormadan artırmamalıydı', quote: a, judged: true });
       expect(r.rating?.corrections?.map((c) => c.note)).toEqual([b]);
     }
@@ -354,17 +354,17 @@ describe('corrections: his words never overwritten by an agent (E13)', () => {
     withScorecard(projectRoot, 'herodot', (c) => { commitLesson(c, first.runKey, 'Always end with a clear CTA.', first.rating!.noteFold!, NOW); }, { home });
     const said = 'bütçeyi sormadan artırmamalıydı';
     const turns = [turn(said, '2026-11-19T12:00:00.000Z', 't-c1'), turn('ve kitleyi de daraltmamalıydı', '2026-11-19T12:10:00.000Z', 't-c2')];
-    const c1 = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', judged: true, quote: said, note: said, home, now: NOW, env, turns });
+    const c1 = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, judged: true, quote: said, note: said, home, now: NOW, env, turns });
     expect(c1.keptOwnerStars).toBe(true);
     expect(c1.rating).toMatchObject({ stars: 3, note: 'CTA eksikti' });
     expect(c1.rating?.corrections).toHaveLength(1);
     expect(c1.draft).toBe(true);
     expect(c1.slot).toBe(`c:${c1.rating!.corrections![0].id}`);
     // Resent: no second correction, no second draft.
-    const again = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', judged: true, quote: said, note: said, home, now: NOW, env, turns });
+    const again = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, judged: true, quote: said, note: said, home, now: NOW, env, turns });
     expect(again.rating?.corrections).toHaveLength(1);
     expect(again.draft).toBe(false);
-    const c2 = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', judged: true, quote: 've kitleyi de daraltmamalıydı', note: 've kitleyi de daraltmamalıydı', home, now: NOW, env, turns });
+    const c2 = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, judged: true, quote: 've kitleyi de daraltmamalıydı', note: 've kitleyi de daraltmamalıydı', home, now: NOW, env, turns });
     expect(c2.rating?.corrections).toHaveLength(2);
     // Each correction's lesson in its own slot; the note's lesson stays active.
     withScorecard(projectRoot, 'herodot', (c) => {

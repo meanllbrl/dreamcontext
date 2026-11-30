@@ -257,6 +257,7 @@ export function ownerRatingLine(member: string): string {
     'The owner may rate you here in words ("4 stars for this deck, the CTA was good"). Only then, record HIS rating:',
     `\`dreamcontext agents rate ${member} --chat this --stars <his number> --quote "<his exact words>"\` (the reply he means: your answer before his rating message),`,
     `or \`--general\` instead of \`--chat this\` when he rates you as a whole, not one reply; \`--note "<his words, verbatim>"\` only for words beyond the number.`,
+    `With a note, add \`--incident "<the job, what happened, what you did not do>"\` (your own account, shown as yours beside his words); with \`--general\`, also \`--job "<the job it refers to>"\`.`,
     'Never rate yourself and never guess a number he did not say; then tell him in one sentence what you recorded.',
   ].join('\n');
 }

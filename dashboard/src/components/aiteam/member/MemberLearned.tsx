@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { findAgent, useAgents, useRevertAmendment, useRuleWrite, type AgentAmendment, type MemberRule } from '../../../hooks/useAgents';
-import type { ScorecardData } from '../../../lib/scorecardModel';
+import { lessonIncidentOf, lessonWordsOf, type ScorecardData } from '../../../lib/scorecardModel';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
-import { ctxOf, LessonActions, NoteUndo, Stars, useSend, WriteError, runDay } from '../../sleepy/super/ScorecardCard';
+import { ctxOf, IncidentLine, LessonActions, NoteUndo, Stars, useSend, WriteError, runDay } from '../../sleepy/super/ScorecardCard';
 import { memberNameParts } from '../../sleepy/super/MemberPanel';
 import { amendmentDiff, amendmentFieldKey } from '../teamModel';
 import { amendmentSource, amendmentText, filterLearned, LEARNED_FILTERS, liveLearned, useLearned, type LearnedFilter, type LearnedItem } from './learnedModel';
@@ -78,7 +78,8 @@ function LearnedRow({ item, slug, name, score, phone, locale }: { item: LearnedI
         </div>
       );
     case 'amendment': return <AmendmentRow a={item.amendment} slug={slug} name={name} head={head} phone={phone} />;
-    case 'lesson':
+    case 'lesson': {
+      const words = score ? lessonWordsOf(item.lesson, score.card.ratings) : undefined;
       return (
         <div className="ml-row" data-testid="ml-row" data-kind="lesson" data-status={item.lesson.status}>
           {head(t('superStage.member.learned.src.lesson'))}
@@ -86,10 +87,14 @@ function LearnedRow({ item, slug, name, score, phone, locale }: { item: LearnedI
           {score?.card.ratings[item.run] && (
             <p className="ml-why">{t('superStage.member.learned.ratedRun').replace('{title}', score.card.ratings[item.run].title).replace('{n}', String(score.card.ratings[item.run].stars))}</p>
           )}
+          {/* His words verbatim, then the recorder's incident line, each labelled (plan puan-olay-satiri). */}
+          {words && <p className="ml-why" data-testid="ml-lesson-words">{t('superStage.member.learned.youSaid')} <q>{words}</q></p>}
+          {score && <IncidentLine inc={lessonIncidentOf(item.lesson, score.card.ratings)} className="ml-why" />}
           {item.lesson.status === 'held' && <p className="ml-why">{t('scorecard.held')}</p>}
           {score && <div className="ml-acts"><LessonActions ctx={ctxOf(slug, score, phone)} l={item.lesson} /></div>}
         </div>
       );
+    }
     case 'rating': return <RatingRow slug={slug} name={name} run={item.run} title={item.title} stars={item.stars} head={head(t('superStage.member.learned.src.rating'))} phone={phone} />;
     default: return null;
   }

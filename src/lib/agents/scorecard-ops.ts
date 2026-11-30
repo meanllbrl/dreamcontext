@@ -12,7 +12,7 @@ import { amendmentRisks } from './amendments.js';
 import {
   NO_WRITE, SCORECARD_LIMITS, ScorecardRefused, TERMINAL_RUN_STATUSES, activeCriteria, askState, foldNote, isLiveRunning,
   newId, projectKeyOfRun, readScorecard, subjectOfKey, resolveScorecard, runKeyFor, sessionKeyOf, splitSessionKey, withScorecard,
-  type Check, type Correction, type Goal, type Lesson, type MemberCard, type ProjectRef, type RatedBy, type Rating, type ScorecardScope,
+  type Check, type Correction, type Incident, type Goal, type Lesson, type MemberCard, type ProjectRef, type RatedBy, type Rating, type ScorecardScope,
 } from './scorecard.js';
 import { projectKey } from '../local-store.js';
 import { findChatReply, type ChatReply } from './scorecard-subjects.js';
@@ -146,6 +146,27 @@ export interface RateInput {
   env?: NodeJS.ProcessEnv;
   /** Turns to resolve a quote against (tests); default the owner-words ledger. */
   turns?: ReturnType<typeof readOwnerTurns>;
+  /** The recording agent's account of what happened (plan puan-olay-satiri): never his words.
+   *  Required from an agent that passes a note; a general rating also names its job(s). */
+  incident?: IncidentInput;
+}
+
+export interface IncidentInput {
+  text: string;
+  jobs?: string[];
+  /** The recorder: a member slug, or `super`. */
+  by: string;
+  byName: string;
+}
+
+/** The incident line as stored: one paragraph, bounded; null when it says nothing. */
+export function cleanIncident(input: IncidentInput | undefined, at: string): Incident | null {
+  if (!input) return null;
+  const text = input.text.replace(/\s+/g, ' ').trim().slice(0, SCORECARD_LIMITS.incidentChars);
+  if (!text) return null;
+  const jobs = [...new Set((input.jobs ?? []).map((j) => j.replace(/\s+/g, ' ').trim().slice(0, SCORECARD_LIMITS.jobChars)).filter(Boolean))];
+  const by = input.by.trim() || 'super';
+  return { text, ...(jobs.length ? { jobs } : {}), by, byName: input.byName.trim() || by, at };
 }
 
 export interface RateResult {
@@ -209,7 +230,7 @@ function askedWindowTurn(
 }
 
 /** The fields that make up his note: kept together whenever an agent's write leaves it standing (E13). */
-const HIS_NOTE_FIELDS = ['note', 'noteFold', 'quote', 'quoteTurn', 'draft'] as const satisfies readonly (keyof Rating)[];
+const HIS_NOTE_FIELDS = ['note', 'noteFold', 'quote', 'quoteTurn', 'draft', 'incident'] as const satisfies readonly (keyof Rating)[];
 
 export function rateRun(projectRoot: string, member: string, input: RateInput): RateResult {
   const now = input.now ?? new Date();
@@ -326,6 +347,18 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
     const covered = windowed ? answerFold(given) !== '' && ` ${answerFold(quoteOwn)} `.includes(` ${answerFold(given)} `) : quoteCovers(given, quoteOwn);
     if (!covered) throw new ScorecardRefused('rate_needs_owner_words', 403, 'The note must be his own words from that message: pass them as he said them, or rate without a note.');
   }
+  // The incident line is the recorder's (plan puan-olay-satiri): his note alone never says what
+  // happened, so an agent that passes his words also says the job, what happened and what the
+  // member did not do; a general rating has no job link, so it names the job(s) it means.
+  const incident = cleanIncident(input.incident, now.toISOString());
+  if (input.incident && input.by === 'owner') throw new ScorecardRefused('invalid_args', 400, 'The incident line is written by the agent that records his rating, not on his own card.');
+  if (input.incident && !incident) throw new ScorecardRefused('rate_needs_incident', 400, '--incident is empty: write the job, what happened and what the member did not do.');
+  if (input.by !== 'owner' && given && !incident) {
+    throw new ScorecardRefused('rate_needs_incident', 400, 'His note needs the incident beside it: add --incident "<the job, what happened, what the member did not do>" (your words, shown as yours).');
+  }
+  if (incident && subject === 'general' && !incident.jobs?.length) {
+    throw new ScorecardRefused('rate_needs_incident', 400, 'A general rating has no job link: name the job(s) it refers to with --job "<job>".');
+  }
   const project = projectRefOf(projectRoot, input.home);
   return withScorecard(projectRoot, member, (card, scope) => {
     const runKey = runKeyFor(scope, sessionKey);
@@ -351,9 +384,11 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
     if (correcting && !sameCorrection) {
       const fold = foldNote(given!);
       if (!prev!.corrections?.some((c) => c.noteFold === fold)) {
-        correction = { id: newId('co'), note: given!, noteFold: fold, quoteTurn: quoteTurn!, at };
+        correction = { id: newId('co'), note: given!, noteFold: fold, quoteTurn: quoteTurn!, at, ...(incident ? { incident } : {}) };
       }
     }
+    // His same words sent again with a new account: that correction's incident line is the new one.
+    if (sameCorrection && incident) sameCorrection.incident = incident;
     const note = keepsNote ? prev!.note! : given ?? prev?.note ?? '';
     const fold = note ? foldNote(note) : '';
     // E12: a judged rating never replaces his own stars.
@@ -380,6 +415,11 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
     if (!keepOwner) delete rating.draft;
     if (note) { rating.note = note; rating.noteFold = fold; }
     if (corrections.length) rating.corrections = corrections;
+    // The note's incident line: a new one replaces it, a cleared note takes it away, else it stays.
+    // Words that went to a correction leave the note's line as it is (HIS_NOTE_FIELDS below).
+    delete rating.incident;
+    const noteIncident = !keepsNote && !sameCorrection && incident ? incident : prev?.incident;
+    if (noteIncident && given !== '') rating.incident = noteIncident;
     let draft = false;
     let slot: string | undefined;
     if (correction) {
@@ -643,13 +683,27 @@ export function ownerBlockChars(card: MemberCard): number {
 
 // ─── The lesson commit (shared by the drafter) ────────────────────────────────────
 
+/** The incident line a lesson shows: its words' current one on the card (the note's, or its
+ *  correction's), else the one it was written with. */
+export function lessonIncident(card: Pick<MemberCard, 'ratings'>, l: Pick<Lesson, 'run' | 'slot' | 'incident'>): Incident | undefined {
+  const r = card.ratings[l.run];
+  const live = !r ? undefined : l.slot?.startsWith('c:') ? r.corrections?.find((c) => c.id === l.slot!.slice(2))?.incident : r.incident;
+  return live ?? l.incident;
+}
+
+/** One line of an incident: the job(s), then what happened (its writer is labelled apart). */
+export function incidentLine(i: Incident): string {
+  return `${i.jobs?.length ? `${i.jobs.join(', ')} · ` : ''}${i.text}`;
+}
+
 /** D5 + D7 in one: the run's previous lesson replaced, the new one active or held. */
-export function commitLesson(card: MemberCard, runKey: string, text: string, noteFold: string, now: Date, slot?: string): Lesson {
+export function commitLesson(card: MemberCard, runKey: string, text: string, noteFold: string, now: Date, slot?: string, incident?: Incident): Lesson {
   retireRunLessons(card, runKey, slot);
   const flags = amendmentRisks('', text);
   const lesson: Lesson = {
     id: newId('le'), text, run: runKey, noteFold, at: now.toISOString(),
     status: flags.length ? 'held' : 'active', ...(flags.length ? { flags } : {}), ...(slot ? { slot } : {}),
+    ...(incident ? { incident } : {}),
   };
   card.lessons.push(lesson);
   return lesson;
