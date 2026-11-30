@@ -684,7 +684,9 @@ export function designResetCss(level: DesignLevel | 'theme'): string {
     'html,body{margin:0;padding:0;height:100%}',
     'body{background:var(--bg,#fff);color:var(--text,#111);font:var(--text-body,14px/1.5 Inter,system-ui,sans-serif);-webkit-font-smoothing:antialiased}',
     fill
-      ? 'body>[data-dc-use]{min-height:100%}'
+      // A definite height down the wrapper chain (screen > frame > slot) so a master's
+      // `height:100%` and flex/grid `1fr` rows fill the frame instead of sizing to content.
+      ? 'body>[data-dc-use],[data-dc-use]>[data-dc-use]:only-child{height:100%}'
       : 'body{display:flex;align-items:center;justify-content:center;padding:12px}body>[data-dc-use]{width:fit-content;max-width:100%}',
     '.dc-use-missing{display:block;border:2px dashed #d33;color:#b00;background:#fff4f4;padding:6px 8px;font:600 12px/1.3 system-ui,sans-serif;border-radius:6px}',
     '@media (prefers-reduced-motion: reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}',
