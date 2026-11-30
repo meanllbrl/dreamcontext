@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { LEAN_SESSION_OPTIONS, compactUnigramTrie, mappedModelFileName } from './lean-model.js';
 
 /**
  * Local embedding model wrapper — pure Node, offline after first download,
@@ -253,11 +254,18 @@ async function getExtractor(): Promise<Extractor | null> {
         // the model ABSENT — the explicit download door, POST /api/embeddings/download — may
         // fetch. Set right before EVERY pipeline call because tf.env is process-global; this
         // pipeline is memoized per process, so a later download attempt re-sets it.
-        tf.env.allowRemoteModels = !isEmbedModelDownloaded();
-        const pipe = await tf.pipeline('feature-extraction', EMBED_MODEL, {
+        const downloaded = isEmbedModelDownloaded();
+        tf.env.allowRemoteModels = !downloaded;
+        const load = (modelFileName: string | null) => tf.pipeline('feature-extraction', EMBED_MODEL, {
           dtype: 'q8',
           progress_callback: recordProgress,
+          session_options: LEAN_SESSION_OPTIONS,
+          ...(modelFileName ? { model_file_name: modelFileName } : {}),
         });
+        // The weights mapped from the downloaded file instead of copied (lean-model.ts); any failure loads it as is.
+        const mapped = downloaded ? mappedModelFileName(join(EMBED_MODEL_CACHE_DIR, EMBED_MODEL)) : null;
+        const pipe = mapped ? await load(mapped).catch(() => load(null)) : await load(null);
+        compactUnigramTrie((pipe as unknown as { tokenizer?: unknown }).tokenizer);
         modelStatus.state = 'ready';
         modelStatus.endedAt = Date.now();
         try { onModelLoaded?.(); } catch { /* a listener never breaks a load */ }

@@ -293,7 +293,11 @@ describe('buildCorpusCached: the lazy on-disk shape (format 9, sharded)', () => 
     search([revived], 'scheduler jobs retries');
     for (const key of ['tokenSet', 'termFreq', 'fieldFreq']) expect(own(key).get).toBeTypeOf('function');
     expect(revived.termFreq).toEqual(plain.termFreq);
+    // A read leaves nothing behind: the doc is shared by every build that finds its bucket unchanged.
+    expect(own('termFreq').get).toBeTypeOf('function');
+    revived.termFreq = new Map([['x', 1]]);
     expect(own('termFreq').get).toBeUndefined();
+    expect(revived.termColumns).toBeUndefined();
   });
 
   it('keeps bodies and token lists out of the JSON, in the bucket\'s own bytes file', () => {
@@ -314,13 +318,28 @@ describe('buildCorpusCached: the lazy on-disk shape (format 9, sharded)', () => 
     expect(found).toBe(true);
   });
 
-  it('decodes a body only when it is read', () => {
+  it('decodes a body only when it is read, and never keeps it on the doc', () => {
     buildCorpusCached(root);
     const revived = buildCorpusCached(root).find((d) => d.slug === 'scheduler')!;
     expect(Object.getOwnPropertyDescriptor(revived, 'body')!.get).toBeTypeOf('function');
     expect(Object.keys(revived)).toContain('body');
     expect(revived.body).toBe(buildCorpus(root).find((d) => d.slug === 'scheduler')!.body);
-    expect(Object.getOwnPropertyDescriptor(revived, 'body')!.get).toBeUndefined();
+    expect(Object.getOwnPropertyDescriptor(revived, 'body')!.get).toBeTypeOf('function');
+    expect(revived.tokens).toEqual(buildCorpus(root).find((d) => d.slug === 'scheduler')!.tokens);
+    expect(Object.getOwnPropertyDescriptor(revived, 'tokens')!.get).toBeTypeOf('function');
+  });
+
+  it('revives an unchanged file once: later builds share its docs until its bucket changes', () => {
+    buildCorpusCached(root);
+    const first = buildCorpusCached(root);
+    const second = buildCorpusCached(root);
+    expect(second).not.toBe(first);
+    const pick = (docs: typeof first) => docs.find((d) => d.slug === 'scheduler')!;
+    expect(pick(second)).toBe(pick(first));
+    expect(second).toEqual(buildCorpus(root));
+
+    resetCorpusCacheMemo();
+    expect(pick(buildCorpusCached(root))).not.toBe(pick(first));
   });
 
   it('an edit to one file rewrites only that file\'s bucket and the manifest; an unchanged build writes nothing', () => {
@@ -385,17 +404,16 @@ describe('buildCorpusCached: the lazy on-disk shape (format 9, sharded)', () => 
     expect(corpus).toEqual(buildCorpus(root));
   });
 
-  it('a long-lived process follows another writer\'s new manifest, and two revives never share a doc', () => {
+  it('a long-lived process follows another writer\'s new manifest, and never serves a revival of the old bucket', () => {
     buildCorpusCached(root);
     resetCorpusCacheMemo();
-    buildCorpusCached(root); // parsed and memoised
+    const before = buildCorpusCached(root).find((d) => d.slug === 'scheduler')!; // parsed and memoised
     tamperTitle('scheduler', 'AFTER-REWRITE');
-    expect(buildCorpusCached(root).map((d) => d.title)).toContain('AFTER-REWRITE');
-    const a = buildCorpusCached(root).find((d) => d.slug === 'gateway')!;
-    const b = buildCorpusCached(root).find((d) => d.slug === 'gateway')!;
-    expect(a).not.toBe(b);
-    a.title = 'MUTATED';
-    expect(b.title).toBe('Gateway');
+    const after = buildCorpusCached(root).find((d) => d.slug === 'scheduler')!;
+    expect(after.title).toBe('AFTER-REWRITE');
+    expect(after).not.toBe(before);
+    expect(before.title).toBe('Scheduler');
+    expect(buildCorpusCached(root).find((d) => d.slug === 'scheduler')).toBe(after);
   });
 
   it('a format-5 corpus.json beside it is never read, changed or removed', () => {

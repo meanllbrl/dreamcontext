@@ -372,6 +372,7 @@ async function main() {
   if (process.env.BIG_JSON_ENFORCE_ONLY === '1') return enforce();
   if (process.env.BIG_JSON_EDITS_ONLY === '1') return editsOnly();
   if (process.env.BIG_JSON_PROFILE === '1') return profileServer();
+  if (process.env.BIG_JSON_MEMORY === '1') return memoryOnly();
   if (!existsSync(DIST)) throw new Error(`no build at ${DIST}`);
   mkdirSync(OUT, { recursive: true });
   const brain = ensureFixture();
@@ -487,6 +488,54 @@ async function profileServer() {
   }
   for (const [k, ms] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 30)) log(`${r1(ms).toString().padStart(8)} ms  ${k}`);
   log(`profile: ${join(profDir, file)}`);
+  return 0;
+}
+
+/**
+ * BIG_JSON_MEMORY=1: only K4-3's memory half, with the server's own breakdown (rss, heap, external, buffers)
+ * logged every 2 s to <scratch>/server-mem.log: one hook to build the caches, the server, a warm-up hook, the
+ * shortlists, then the idle wait. Prints the same warm/idle numbers the full run judges; writes no numbers.json.
+ */
+/** BIG_JSON_MALLOC=1: footprint categories and the live malloc summary (`heap -s`) of `pid`, for the memory log. */
+function mallocReport(pid, label) {
+  const run = (cmd, args) => { try { return execFileSync(cmd, args, { encoding: 'utf-8', maxBuffer: 1e9, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ''; } };
+  const fp = run('footprint', ['-p', String(pid)]).split('\n').filter((l) => /MB|GB/.test(l)).slice(0, 14);
+  const hp = run('heap', ['-s', String(pid)]).split('\n');
+  const at = hp.findIndex((l) => /COUNT\s+BYTES/.test(l));
+  // Resident memory by region: MALLOC_* (freed pages still mapped show as the gap to DIRTY) vs mapped files.
+  const vm = run('vmmap', ['--summary', String(pid)]).split('\n');
+  const vmAt = vm.findIndex((l) => /^REGION TYPE/.test(l));
+  const regions = vmAt < 0 ? [] : vm.slice(vmAt, vmAt + 60).filter((l) => /^REGION|^=|MALLOC|mapped file|__TEXT|__DATA|VM_ALLOCATE|Stack|TOTAL|IOKit|JS|shared memory/.test(l));
+  return [`--- ${label}`, ...fp, ...hp.filter((l) => /^All zones|^Physical/.test(l)).map((l) => l.slice(0, 200)), ...(at >= 0 ? hp.slice(at, at + 16) : []), ...regions.map((l) => l.slice(0, 200)), ''].join('\n');
+}
+
+async function memoryOnly() {
+  const s = setupScratch(ensureFixture());
+  const memLog = join(SCRATCH, 'server-mem.log');
+  const pre = join(SCRATCH, 'mem-preload.mjs');
+  writeFileSync(pre, `import { appendFileSync } from 'node:fs';\nconst t0 = Date.now();\nconst mb = (x) => Math.round(x / 1048576);\nsetInterval(() => { const m = process.memoryUsage(); appendFileSync(${JSON.stringify(memLog)}, \`\${Math.round((Date.now() - t0) / 1000)}s rss \${mb(m.rss)} heap \${mb(m.heapUsed)}/\${mb(m.heapTotal)} ext \${mb(m.external)} ab \${mb(m.arrayBuffers)}\\n\`); }, 2000).unref();\n`);
+  await runHook(s, s.env, PROMPT);
+  s.serverNodeArgs = ['--import', pathToFileURL(pre).href];
+  const srv = await startServer(s);
+  const base = psOf(srv.pid).rssMB;
+  const env = { ...s.env, DREAMCONTEXT_DASHBOARD_PORT: String(srv.port) };
+  await runHook(s, env, PROMPT);
+  const hooks = await measureHooks('hook, server up', s, env, Math.min(RUNS, 5));
+  const probe = await withLoopProbe(srv, async () => {
+    const xs = [];
+    for (let i = 0; i < RUNS; i++) xs.push(await shortlistOnce(srv, s, `${PROMPT} ${i % 4}`));
+    return xs;
+  });
+  const warm = psOf(srv.pid).rssMB;
+  if (process.env.BIG_JSON_MALLOC === '1') appendFileSync(memLog, mallocReport(srv.pid, 'warm'));
+  log(`server: base ${base} MB, warm ${warm} MB (limit ${r1(base + 800)}), footprint ${footprintOf(srv.pid)} MB, shortlist p95 ${r1(pct(probe.result.map((x) => x.ms), 95))} ms (status ${[...new Set(probe.result.map((x) => x.status))]}), loop max ${probe.loopMaxMs} ms, hook rss max ${hooks.rssMB.max} MB`);
+  const t0 = Date.now();
+  let rss = NaN;
+  while (Date.now() - t0 < IDLE_WAIT_S * 1000) { await sleep(10_000); rss = psOf(srv.pid).rssMB; }
+  log(`server after ${IDLE_WAIT_S} s idle: ${rss} MB rss (limit ${r1(base + 120)}), footprint ${footprintOf(srv.pid)} MB`);
+  if (process.env.BIG_JSON_MALLOC === '1') appendFileSync(memLog, mallocReport(srv.pid, 'after idle'));
+  await srv.stop();
+  log(`breakdown: ${memLog}`);
   return 0;
 }
 

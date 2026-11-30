@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { EmbedModelStatus, EmbedModelFileProgress } from './embedder.js';
+import { LEAN_SESSION_OPTIONS } from './lean-model.js';
 
 /**
  * voyage-4-nano: the LOCAL query encoder of the `cloud-index` tier. Documents are embedded in the
@@ -81,7 +82,7 @@ const defaultLoader: NanoLoader = async ({ home, allowRemote, onProgress }) => {
   tf.env.cacheDir = join(home, '.dreamcontext', 'models');
   tf.env.allowRemoteModels = allowRemote;
   const tokenizer = await tf.AutoTokenizer.from_pretrained(NANO_MODEL, { progress_callback: onProgress });
-  const model = await tf.AutoModel.from_pretrained(NANO_MODEL, { dtype: NANO_DTYPE, progress_callback: onProgress });
+  const model = await tf.AutoModel.from_pretrained(NANO_MODEL, { dtype: NANO_DTYPE, progress_callback: onProgress, session_options: LEAN_SESSION_OPTIONS });
   return {
     async run(prompt: string) {
       const inputs = tokenizer([prompt], { padding: true, truncation: true, max_length: MAX_QUERY_TOKENS });
