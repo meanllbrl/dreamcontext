@@ -11,9 +11,10 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { antigravityProfileDir } from '../../../src/lib/antigravity-accounts.js';
 import {
-  _resetAntigravityRefresh, CATALOG_TTL_MS, catalogFile, catalogFromSession, managedRuntime, readAntigravityCatalog,
-  refreshAntigravityModels, removeProbeFiles, sweepStaleProbes, writeAntigravityCatalog, type Spawner,
+  catalogFile, catalogFromSession, managedRuntime, probeAntigravity, readAntigravityCatalog,
+  removeProbeFiles, sweepStaleProbes, type AntigravityCatalog, type Spawner,
 } from '../../../src/lib/antigravity-models.js';
+import { _resetCatalog, modelsFor } from '../../../src/lib/model-catalog.js';
 import { antigravityInfo, manifestModels } from '../../../src/lib/t3-bridge/registry.js';
 import { renderToolsBlock } from '../../../src/lib/super/tools-block.js';
 import { codexState } from '../../../dashboard/src/components/sleepy/chat/model-picker/pickerModel';
@@ -46,7 +47,13 @@ const RUNTIME_141 = {
 };
 
 let home: string;
-beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'dc-agy-models-')); _resetAntigravityRefresh(); });
+beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'dc-agy-models-')); _resetCatalog(); });
+
+/** The list a runtime answered before the catalog existed (`t3/antigravity-models.json`). */
+function seedOldCache(c: AntigravityCatalog): void {
+  mkdirSync(join(home, '.dreamcontext', 't3'), { recursive: true });
+  writeFileSync(catalogFile(home), JSON.stringify(c));
+}
 afterEach(() => { rmSync(home, { recursive: true, force: true }); });
 
 function signIn(id = 'primary'): string {
@@ -133,8 +140,11 @@ describe('reading the runtime\'s answer', () => {
 describe('every surface reads the runtime\'s list', () => {
   it('the registry offers the cached answer, and the bundled manifest only before any answer', () => {
     expect(antigravityInfo({ home, path: '', node: '/usr/bin/node' }).models.map((m) => m.id)).toEqual(manifestModels('antigravity').map((m) => m.id));
+    signIn();
     const c = catalogFromSession(RUNTIME_141);
-    writeAntigravityCatalog({ checkedAt: Date.now(), version: '1.4.1', ...c }, home);
+    seedOldCache({ checkedAt: Date.now(), version: '1.4.1', ...c });
+    // The old answer seeds the signed-in account's catalog entry (D2).
+    expect(modelsFor('antigravity', null, home).source).toBe('tool');
     const info = antigravityInfo({ home, path: '', node: '/usr/bin/node' });
     expect(info.models.map((m) => m.id)).toContain('claude-opus-4-6-thinking');
     expect(info.models.map((m) => m.id)).not.toContain('gemini-3.7-flash-high');
@@ -164,42 +174,14 @@ describe('every surface reads the runtime\'s list', () => {
   });
 });
 
-describe('refresh: asked, cached, re-asked when stale', () => {
-  it('asks the runtime, caches its answer and removes the probe\'s session files', async () => {
+describe('the probe: asked once, nothing left behind (the catalog caches and re-asks, model-catalog.ts)', () => {
+  it('asks the runtime and removes the probe\'s session files', async () => {
     const profile = signIn();
     const n = { starts: 0 };
-    const c = await refreshAntigravityModels({ home, runtime: RUNTIME, spawn: fakeAgent(RUNTIME_141, n) });
+    const got = await probeAntigravity({ runtime: RUNTIME, profileDir: profile, spawn: fakeAgent(RUNTIME_141, n) });
     expect(n.starts).toBe(1);
-    expect(c?.models.map((m) => m.id)).toContain('gpt-oss-120b-medium');
-    expect(readAntigravityCatalog(home)?.version).toBe('1.4.1');
+    expect(got?.models.map((m) => m.id)).toContain('gpt-oss-120b-medium');
     expect(readdirSync(join(profile, 'antigravity-acp', 'conversations'))).toEqual([]);
-  });
-
-  it('a fresh list is not re-asked; a stale one picks up a model the runtime added, with no release', async () => {
-    signIn();
-    const n = { starts: 0 };
-    await refreshAntigravityModels({ home, runtime: RUNTIME, spawn: fakeAgent(RUNTIME_141, n) });
-    await refreshAntigravityModels({ home, runtime: RUNTIME, spawn: fakeAgent(RUNTIME_141, n) });
-    expect(n.starts).toBe(1);
-    const added = { ...RUNTIME_141, models: { ...RUNTIME_141.models, availableModels: [{ modelId: 'gemini-4-pro-high', name: 'Gemini 4 Pro (High)' }, ...RUNTIME_141.models.availableModels] } };
-    const later = Date.now() + CATALOG_TTL_MS + 1;
-    const c = await refreshAntigravityModels({ home, now: later, runtime: RUNTIME, spawn: fakeAgent(added, n) });
-    expect(n.starts).toBe(2);
-    expect(c?.models[0]).toEqual({ id: 'gemini-4-pro-high', label: 'Gemini 4 Pro (High)' });
-    expect(antigravityInfo({ home, path: '', node: '/usr/bin/node' }).models[0]!.id).toBe('gemini-4-pro-high');
-  });
-
-  it('another account or another runtime version re-asks before the list is old', async () => {
-    signIn();
-    const n = { starts: 0 };
-    await refreshAntigravityModels({ home, runtime: RUNTIME, spawn: fakeAgent(RUNTIME_141, n) });
-    expect(readAntigravityCatalog(home)?.account).toBe('primary');
-    await refreshAntigravityModels({ home, runtime: { ...RUNTIME, version: '1.5.0' }, spawn: fakeAgent(RUNTIME_141, n) });
-    expect(n.starts).toBe(2);
-    expect(readAntigravityCatalog(home)?.version).toBe('1.5.0');
-    writeAntigravityCatalog({ ...readAntigravityCatalog(home)!, account: 'acct-other' }, home);
-    await refreshAntigravityModels({ home, runtime: { ...RUNTIME, version: '1.5.0' }, spawn: fakeAgent(RUNTIME_141, n) });
-    expect(n.starts).toBe(3);
   });
 
   it('sweeps probe workspaces a dead server left, never a young one', async () => {
@@ -214,17 +196,11 @@ describe('refresh: asked, cached, re-asked when stale', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('asks nothing with no signed-in account or no managed runtime; a failed probe keeps the last list', async () => {
+  it('a runtime that dies before answering is no answer', async () => {
+    const profile = signIn();
     const n = { starts: 0 };
-    expect(await refreshAntigravityModels({ home, runtime: RUNTIME, spawn: fakeAgent(RUNTIME_141, n) })).toBeNull();
-    signIn();
-    expect(await refreshAntigravityModels({ home, runtime: null, spawn: fakeAgent(RUNTIME_141, n) })).toBeNull();
-    expect(n.starts).toBe(0);
-    writeAntigravityCatalog({ checkedAt: 0, version: '1.4.1', defaultModel: 'a-1', models: [{ id: 'a-1', label: 'A 1' }] }, home);
     const dead: Spawner = (_c, _a, o) => { n.starts++; return spawn(process.execPath, ['-e', 'process.exit(3)'], { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'] }); };
-    expect((await refreshAntigravityModels({ home, runtime: RUNTIME, spawn: dead }))?.models[0]!.id).toBe('a-1');
-    // Not retried at once after a failure.
-    await refreshAntigravityModels({ home, runtime: RUNTIME, spawn: dead });
+    expect(await probeAntigravity({ runtime: RUNTIME, profileDir: profile, spawn: dead })).toBeNull();
     expect(n.starts).toBe(1);
   });
 

@@ -59,6 +59,7 @@ import { registerBrainCommand } from './commands/brain.js';
 import { registerLinkCommand } from './commands/link.js';
 import { registerPatternsCommand } from './commands/patterns.js';
 import { registerLearnCommand } from './commands/learn.js';
+import { registerModelsCommand } from './commands/models.js';
 import { registerWhiteboardCommand } from './commands/whiteboard.js';
 import { registerNotifyCommand } from './commands/notify.js';
 import { registerAppsCommand } from './commands/apps.js';
@@ -90,6 +91,7 @@ export function createProgram(): Command {
   registerKnowledgeCommand(program);
   registerPatternsCommand(program);
   registerLearnCommand(program);
+  registerModelsCommand(program);
   registerTasksCommand(program);
   registerWhiteboardCommand(program);
   registerRoadmapCommand(program);

@@ -24,6 +24,7 @@ import { superRestoreHold, type SuperRestoreHold } from '../../lib/super/restore
 import { emptySuperState, queueCounter, type SuperState } from '../../lib/super/types.js';
 import { parkedSince } from '../chat-park.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
+import { sanitizeEffort } from './agent-spawn-shared.js';
 import { getClaudeAccount, isSafeAccountId } from '../../lib/claude-accounts.js';
 import { childDefaultEffort } from '../../lib/model-facts.js';
 
@@ -136,7 +137,8 @@ export interface SavedMeta {
    * running on, so a relaunch resumes it on them. Without these a restored chat fell back to
    * the owner's Chat default (often xhigh): a Super child started at medium came back at xhigh
    * after every app restart (owner, 2026-10-24). Each is gated like its spawn parameter
-   * (`sanitizeModel`, {@link EFFORT_LEVELS}, `isSafeAccountId`); the spawn gates them again.
+   * (`sanitizeModel`, `sanitizeEffort` with the saved tool and model, `isSafeAccountId`); the spawn
+   * gates them again.
    */
   model?: string;
   effort?: string;
@@ -150,9 +152,6 @@ export interface SavedMeta {
    */
   window?: string;
 }
-
-/** `claude --effort`'s documented set, the same list `agent-spawn-shared.ts` gates a spawn by. */
-const EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /** A conversation's unsent composer content, kept across restarts (the dashboard's
  *  `chat/composerDrafts.ts`; mirrors its `SavedDraft`). Text the user wrote: coerced to the
@@ -339,7 +338,8 @@ function coerceMeta(raw: unknown): SavedMeta {
   const tool = kind === 'chat' && (o.tool === 'codex' || o.tool === 'antigravity') ? o.tool : undefined;
   // What the chat was running on: chat only, like `mode`, and each through its spawn gate.
   const model = kind === 'chat' && typeof o.model === 'string' ? sanitizeModel(o.model) : '';
-  const effort = kind === 'chat' && typeof o.effort === 'string' && EFFORT_LEVELS.includes(o.effort) ? o.effort : '';
+  // D10: the spawn's own gate, with the tool and model saved beside it.
+  const effort = kind === 'chat' && typeof o.effort === 'string' ? sanitizeEffort(o.effort, { tool: tool ?? 'claude', model }) : '';
   const account = kind === 'chat' && typeof o.account === 'string' && o.account.length <= 64 && isSafeAccountId(o.account) ? o.account : '';
   // A pane index is clamped into range rather than dropped: it is a layout hint, and the
   // worst a clamped value can do is put a tab in the nearest real pane. MAX_SESSIONS is the
@@ -383,7 +383,8 @@ export function restoredLaunch(m: SavedMeta, superState: SuperState, hasAccount:
   // own, but may come back as a chat: its record still answers. Any other non-chat tab: nothing.
   if (m.kind !== 'chat' && !child) return {};
   const model = m.model || (child?.model ? sanitizeModel(child.model) : '');
-  const effort = m.effort || (child ? (child.effort && EFFORT_LEVELS.includes(child.effort) ? child.effort : childDefaultEffort(child.mode ?? 'basic')) : '');
+  const childEffort = child?.effort ? sanitizeEffort(child.effort, { tool: child.tool ?? 'claude', model: child.model ?? model }) : '';
+  const effort = m.effort || (child ? (childEffort || childDefaultEffort(child.mode ?? 'basic')) : '');
   const account = m.account && hasAccount(m.account) ? m.account : '';
   return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(account ? { account } : {}) };
 }

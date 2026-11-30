@@ -1,4 +1,4 @@
-import { handleAgentTools } from './routes/agent-tools.js';
+import { handleAgentModelCatalog, handleAgentTools } from './routes/agent-tools.js';
 import { ensureAppCliOnShellPath } from '../lib/app-cli-path.js';
 import { handleAgentToolHandoff } from './routes/agent-tool-handoff.js';
 import {
@@ -12,7 +12,8 @@ import { networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exec } from 'node:child_process';
-import { Router } from './router.js';
+import { Router, type RouteHandler } from './router.js';
+import { refreshAll, type CatalogTool } from '../lib/model-catalog.js';
 import { handleCors, isCrossSiteWrite, isOwnerCardWrite, refuseForeignFrame, sendError, macPhoneGate, macUpgradeRefusal, rejectMacUpgrade } from './middleware.js';
 import { carriesCloudflareHeaders, isPhoneSocket, macExposedVaults, markPhoneSocket } from './phone-origin.js';
 import { checkNetworkAuth, generateNetworkToken } from './network-auth.js';
@@ -807,6 +808,8 @@ export function buildRouter(): Router {
   router.get('/api/agent/model-config', handleAgentModelConfig);
   // The tools a chat can run on (Track T): read from disk, agnostic like model-config.
   router.get('/api/agent/tools', handleAgentTools);
+  // Each tool's models per account (Settings > Models): agnostic like model-config.
+  router.get('/api/agent/model-catalog', handleAgentModelCatalog);
   router.post('/api/agent/tool-handoff', handleAgentToolHandoff);
   // The account's 5-hour + weekly caps, from Claude Code's own cache. Vault-agnostic for
   // the same reason model-config is: it reads the user's install, not a project.
@@ -816,13 +819,13 @@ export function buildRouter(): Router {
   // Multi-account. Vault-agnostic for the same reason usage-limits is: these read and write
   // the user's Claude installs, not any project's brain.
   router.get('/api/agent/accounts', handleAgentAccountsList);
-  router.post('/api/agent/accounts/adopt', handleAgentAccountsAdopt);
-  router.post('/api/agent/accounts/login', handleAgentAccountsLogin);
-  router.post('/api/agent/accounts/relogin', handleAgentAccountsRelogin);
+  router.post('/api/agent/accounts/adopt', withModelRefresh('claude', handleAgentAccountsAdopt));
+  router.post('/api/agent/accounts/login', withModelRefresh('claude', handleAgentAccountsLogin));
+  router.post('/api/agent/accounts/relogin', withModelRefresh('claude', handleAgentAccountsRelogin));
   router.post('/api/agent/accounts/preferred', handleAgentAccountsPreferred);
   router.post('/api/agent/accounts/reorder', handleAgentAccountsReorder);
   router.post('/api/agent/accounts/refresh', handleAgentAccountsRefresh);
-  router.post('/api/agent/accounts/remove', handleAgentAccountsRemove);
+  router.post('/api/agent/accounts/remove', withModelRefresh('claude', handleAgentAccountsRemove));
   router.post('/api/agent/accounts/auto-switch', handleAgentAccountsAutoSwitch);
   router.post('/api/agent/accounts/switch-policy', handleAgentAccountsSwitchPolicy);
   router.post('/api/agent/accounts/owner-only', handleAgentAccountsOwnerOnly);
@@ -831,14 +834,14 @@ export function buildRouter(): Router {
   router.post('/api/agent/accounts/rules', handleAgentAccountsRulesSet);
   // Per-tool accounts (Track T W2): Codex's, each route with its Claude twin's guard.
   router.get('/api/agent/accounts/codex', handleCodexAccountsList);
-  router.post('/api/agent/accounts/codex/login', handleCodexAccountsLogin);
-  router.post('/api/agent/accounts/codex/adopt', handleCodexAccountsAdopt);
-  router.post('/api/agent/accounts/codex/remove', handleCodexAccountsRemove);
+  router.post('/api/agent/accounts/codex/login', withModelRefresh('codex', handleCodexAccountsLogin));
+  router.post('/api/agent/accounts/codex/adopt', withModelRefresh('codex', handleCodexAccountsAdopt));
+  router.post('/api/agent/accounts/codex/remove', withModelRefresh('codex', handleCodexAccountsRemove));
   router.post('/api/agent/accounts/codex/reorder', handleCodexAccountsReorder);
   router.post('/api/agent/accounts/codex/refresh', handleCodexAccountsRefresh);
   router.get('/api/agent/accounts/antigravity', instanceAccountsList('antigravity'));
-  router.post('/api/agent/accounts/antigravity/login', instanceAccountsLogin('antigravity'));
-  router.post('/api/agent/accounts/antigravity/remove', instanceAccountsRemove('antigravity'));
+  router.post('/api/agent/accounts/antigravity/login', withModelRefresh('antigravity', instanceAccountsLogin('antigravity')));
+  router.post('/api/agent/accounts/antigravity/remove', withModelRefresh('antigravity', instanceAccountsRemove('antigravity')));
   router.post('/api/agent/accounts/antigravity/reorder', instanceAccountsReorder('antigravity'));
   router.post('/api/agent/accounts/antigravity/refresh', instanceAccountsRefresh('antigravity'));
   // Settings → MCP (task mcp-management): every server × every Claude account, the probes that
@@ -1309,7 +1312,21 @@ export function buildRouter(): Router {
  * `/api/super/v` (the Super Agent's verbs) is here for the same reason; the owner's
  * `/api/super/*` routes are not — the window names its vault.
  */
-const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team'];
+const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team'];
+
+/**
+ * D4: adding, signing in or removing an account re-asks that tool's model lists right after the
+ * handler answered (forced, in the background), so the pickers follow the new account at once.
+ */
+function withModelRefresh(tool: CatalogTool, handler: RouteHandler): RouteHandler {
+  return async (req, res, params, contextRoot) => {
+    try { await handler(req, res, params, contextRoot); } finally {
+      // Only an account change the handler accepted re-asks the lists: a refused request
+      // (its guard answered 4xx) changes no account and may not force probes past RETRY_MS.
+      if (res.statusCode < 400) refreshAll([tool]).catch(() => { /* the earlier lists stand */ });
+    }
+  };
+}
 
 export function isVaultAgnostic(pathname: string): boolean {
   return VAULT_AGNOSTIC_PREFIXES.some(

@@ -45,6 +45,7 @@ const LOADERS = new Map<string, Loader>([
   ['knowledge', async () => (await import('./commands/knowledge.js')).registerKnowledgeCommand],
   ['patterns', async () => (await import('./commands/patterns.js')).registerPatternsCommand],
   ['learn', async () => (await import('./commands/learn.js')).registerLearnCommand],
+  ['models', async () => (await import('./commands/models.js')).registerModelsCommand],
   ['tasks', async () => (await import('./commands/tasks.js')).registerTasksCommand],
   ['whiteboard', async () => (await import('./commands/whiteboard.js')).registerWhiteboardCommand],
   ['roadmap', async () => (await import('./commands/roadmap.js')).registerRoadmapCommand],

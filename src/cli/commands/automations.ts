@@ -1115,7 +1115,7 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--at <HH:MM>', 'One-slot shorthand: time, 24h local (e.g. 18:00) (with --days)')
     .option('--mode <sched|call>', 'sched = runs on its schedule (default); call = no schedule, runs only when you call it')
     .option('--photo <path>', `Agent photo, brain-relative under ${AUTOMATION_PHOTOS_DIR}/ (default: initials)`)
-    .option('--model <model>', 'Model override (default: let claude pick)')
+    .option('--model <model>', 'Model override (default: let claude pick; the list: dreamcontext models)')
     .option('--effort <level>', `Reasoning effort: ${EFFORT_LEVELS.join('|')} (default: let claude pick)`)
     .option('--timeout <minutes>', `Timeout in minutes, 1-${MAX_TIMEOUT_MINUTES} (default ${DEFAULT_TIMEOUT_MINUTES})`)
     .option('--catchup <hours>', `Catch-up window in hours, 1-${MAX_CATCHUP_HOURS} (default ${DEFAULT_CATCHUP_HOURS})`)

@@ -13,7 +13,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { codexHealth, codexTooOld, type CodexRunner } from '../codex-bin.js';
 import { antigravityInstalled } from '../antigravity-accounts.js';
-import { readAntigravityCatalog } from '../antigravity-models.js';
+import { isCatalogAccount, modelsFor, type CatalogEntry } from '../model-catalog.js';
 import { listInstanceAccounts } from '../instance-accounts.js';
 import { bridgeNode } from './node-floor.js';
 import manifest from '../../vendor/t3/apps/server/src/provider/model-manifest.json' with { type: 'json' };
@@ -45,6 +45,11 @@ export interface ToolInfo {
   readonly version?: string;
   readonly defaultModel: string | null;
   readonly models: readonly ToolModel[];
+  /** C4: the account this list is of, when the tool last named it (ms, null = offline list) and
+   *  where it came from (`model-catalog.ts`). Absent on Claude, whose list is model-config's. */
+  readonly account?: string;
+  readonly asOf?: number | null;
+  readonly source?: CatalogEntry['source'];
 }
 
 /** `?tool=` from a socket URL: a known tool, or null (absent = today's Claude path). */
@@ -108,6 +113,23 @@ export interface ToolLookup {
   system?: readonly string[];
   /** Tests stand in for `codex --version`. */
   run?: CodexRunner;
+  /** C4: whose list (Codex and Antigravity); none = the account new chats start on. */
+  account?: string;
+}
+
+/** One account's catalog entry as the tool list's rows, plus where and when it came from. */
+function catalogRows(tool: 'codex' | 'antigravity', o: ToolLookup, home: string): { entry: CatalogEntry | null; models: ToolModel[] } {
+  let entry: CatalogEntry | null = null;
+  // `account` is one tool's id: the other tool serves its start account's list.
+  const account = o.account && isCatalogAccount(tool, o.account, home) ? o.account : null;
+  try { entry = modelsFor(tool, account, home); } catch { entry = null; }
+  const models = (entry?.models ?? []).map((m) => ({ id: m.id, label: m.label, efforts: [...m.efforts], defaultEffort: m.defaultEffort }));
+  return { entry, models };
+}
+
+function catalogMeta(entry: CatalogEntry | null): Pick<ToolInfo, 'account' | 'asOf' | 'source'> {
+  if (!entry) return {};
+  return { account: entry.accountId, asOf: entry.source === 'build' ? null : entry.checkedAt, source: entry.source };
 }
 
 export function codexInfo(o: ToolLookup = {}): ToolInfo {
@@ -115,11 +137,18 @@ export function codexInfo(o: ToolLookup = {}): ToolInfo {
   const h = codexHealth(o);
   const installed = h.bin !== null;
   const signedIn = existsSync(join(home, '.codex', 'auth.json'));
-  const models = codexCachedModels(home);
-  const defaultModel = codexDefaultModel(home) ?? models[0]?.id ?? null;
+  // The account's list as Codex itself names it (`model/list`, model-catalog.ts); offline, its
+  // own `models_cache.json`; the build's one default only when neither exists.
+  const { entry, models: listed } = catalogRows('codex', o, home);
+  const cached = entry?.source === 'build' ? codexCachedModels(home) : [];
+  const models = cached.length ? cached : listed;
+  const own = codexDefaultModel(home);
+  const defaultModel = (own && models.some((m) => m.id === own) ? own : null)
+    ?? entry?.models.find((m) => m.isDefault)?.id ?? own ?? models[0]?.id ?? null;
   const nodeOk = (o.node === undefined ? bridgeNode() : o.node) !== null;
   return {
     tool: 'codex', label: 'Codex', installed, signedIn, nodeOk, ready: installed && h.runs && !codexTooOld(h) && signedIn && nodeOk, defaultModel, models,
+    ...catalogMeta(entry),
     runs: h.runs,
     outdated: codexTooOld(h),
     ...(h.version ? { version: h.version } : {}),
@@ -137,20 +166,18 @@ export function manifestModels(driver: 'antigravity'): ToolModel[] {
 
 /**
  * Antigravity's readiness, from disk: T3 manages its install, the token file says signed in. Its
- * models are what the runtime last reported (`antigravity-models.ts`, refreshed in the
- * background); the bundled manifest only until the first answer ever lands.
+ * models are what the runtime last reported for the account (`model-catalog.ts`, refreshed in
+ * the background); the bundled manifest only until the first answer ever lands.
  */
 export function antigravityInfo(o: ToolLookup = {}): ToolInfo {
   const home = o.home ?? homedir();
   const installed = antigravityInstalled({ home, ...(o.path === undefined ? {} : { path: o.path }) });
   const signedIn = listInstanceAccounts('antigravity', home).some((a) => a.signedIn);
   const nodeOk = (o.node === undefined ? bridgeNode() : o.node) !== null;
-  const live = readAntigravityCatalog(home);
-  const models: ToolModel[] = live
-    ? live.models.map((m) => ({ id: m.id, label: m.label, efforts: [], defaultEffort: null }))
-    : manifestModels('antigravity');
-  const defaultModel = live ? live.defaultModel : models[0]?.id ?? null;
-  return { tool: 'antigravity', label: 'Antigravity', installed, signedIn, nodeOk, ready: installed && signedIn && nodeOk, defaultModel, models };
+  const { entry, models: listed } = catalogRows('antigravity', o, home);
+  const models: ToolModel[] = listed.length ? listed : manifestModels('antigravity');
+  const defaultModel = entry?.models.find((m) => m.isDefault)?.id ?? models[0]?.id ?? null;
+  return { tool: 'antigravity', label: 'Antigravity', installed, signedIn, nodeOk, ready: installed && signedIn && nodeOk, defaultModel, models, ...catalogMeta(entry) };
 }
 
 export function listTools(o: ToolLookup = {}): ToolInfo[] {

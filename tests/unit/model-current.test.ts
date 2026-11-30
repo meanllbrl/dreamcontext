@@ -2,14 +2,9 @@
  * Model names follow the model Claude Code really runs (owner, 2026-11-26: "bu model numaraları
  * ve isimleri dinamik olmalı mesela bu 5.6 olmalı opus yine de opus 5.5 gösteriyor").
  */
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import {
-  claudeCachedModelIds, modelLabelFromId, modelOptionsFrom, modelPickerId, parseClaudeModelId, resolveClaudeModels,
-} from '../../src/lib/model-list';
-import { noteSeenModel, resetSeenModelsForTest, seenModelIds, seenModelsFile, seenModelsRev } from '../../src/lib/model-seen';
+import { describe, expect, it } from 'vitest';
+import { BASE_MODEL_OPTIONS, modelLabelFromId, modelOptionsFrom, modelPickerId, modelPickerIdIn, parseClaudeModelId } from '../../src/lib/model-list';
+import { claudeRowsFromInit } from '../../src/lib/model-probes/claude';
 import { MODEL_FACTS, priceForModelId } from '../../src/lib/model-facts';
 
 describe('id -> label', () => {
@@ -31,57 +26,60 @@ describe('id -> label', () => {
   });
 });
 
-describe('alias -> the real current model', () => {
-  const opusRow = (ids: string[]) => resolveClaudeModels(ids).current.find((m) => m.id === 'opus')!;
+describe('alias -> the real current model (the tool names it, model-catalog.ts)', () => {
+  // What Claude Code's `initialize` answers once Opus 5.6 is current (the shape seen on 2.1.332).
+  const INIT = [
+    { value: 'default', resolvedModel: 'claude-opus-5-6', displayName: 'Default (recommended)' },
+    { value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', supportedEffortLevels: ['low', 'medium', 'high'] },
+    { value: 'claude-opus-5-5', displayName: 'Opus 5.5' },
+  ];
 
-  it('with nothing known, the build table stands', () => {
-    const r = resolveClaudeModels([]);
-    expect(r.current.map((m) => [m.id, m.label])).toEqual(MODEL_FACTS.map((f) => [f.alias, f.label]));
-    expect(r.legacy.map((m) => m.id)).toEqual([
-      'claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-opus-4-5',
-      'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-sonnet-4-5', 'claude-haiku-4-5',
-    ]);
+  it('the picker rows are the tool\'s own aliases and names; the former current is a Legacy row', () => {
+    const rows = claudeRowsFromInit(INIT);
+    expect(modelOptionsFrom(rows)).toEqual([{ id: 'opus', label: 'Opus 5.6' }, { id: 'sonnet', label: 'Sonnet 5.5' }]);
+    expect(rows.find((r) => r.id === 'claude-opus-5-5')).toMatchObject({ legacy: true, label: 'Opus 5.5' });
+    // A family the tool no longer lists (fable here) is not a row.
+    expect(modelOptionsFrom(rows).some((m) => m.id === 'fable')).toBe(false);
   });
 
-  it('a newer version becomes the row and the old current moves to Legacy by itself', () => {
-    const r = resolveClaudeModels(['claude-opus-5-6[1m]', 'claude-opus-4-8']);
-    expect(opusRow(['claude-opus-5-6']).label).toBe('Opus 5.6');
-    expect(r.current.find((m) => m.id === 'opus')).toMatchObject({ label: 'Opus 5.6', modelId: 'claude-opus-5-6' });
-    const legacy = r.legacy.map((m) => m.id);
-    expect(legacy.slice(0, 2)).toEqual(['claude-opus-5-5', 'claude-opus-5']);
-    expect(r.legacy[0]).toMatchObject({ label: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] });
-    expect(legacy.filter((id) => id === 'claude-opus-4-8')).toHaveLength(1);
-    // Other families are untouched.
-    expect(r.current.find((m) => m.id === 'sonnet')?.label).toBe('Sonnet 5.5');
+  it('with no rows at all the build\'s aliases stand', () => {
+    expect(modelOptionsFrom([])).toEqual(BASE_MODEL_OPTIONS.map((m) => ({ ...m })));
   });
 
-  it('versions compare as numbers, not text, and an older id never wins', () => {
-    expect(opusRow(['claude-opus-5-10', 'claude-opus-5-9']).label).toBe('Opus 5.10');
-    expect(opusRow(['claude-opus-6']).label).toBe('Opus 6');
-    expect(opusRow(['claude-opus-4-8', 'claude-opus-5']).label).toBe('Opus 5.5');
+  it('a transcript on the former current keeps its Legacy row once the list says so', () => {
+    const rows = claudeRowsFromInit(INIT);
+    expect(modelPickerId('claude-opus-5-5', rows)).toBe('claude-opus-5-5');
+    expect(modelPickerId('claude-opus-5-6', rows)).toBe('opus');
+    expect(modelPickerId('claude-opus-5-6[1m]', rows)).toBe('opus');
+    expect(modelPickerId('opus', rows)).toBe('opus');
   });
 
-  it('reads the CLI caches in ~/.claude.json', () => {
-    const json = {
-      additionalModelCostsCache: { 'claude-opus-5-6': {}, 'claude-haiku-4-5-20251001': {} },
-      additionalModelOptionsCache: [{ value: 'claude-fable-5-3[1m]', label: 'Fable' }],
-    };
-    expect(claudeCachedModelIds(json)).toEqual(['claude-opus-5-6', 'claude-haiku-4-5-20251001', 'claude-fable-5-3[1m]']);
-    const labels = Object.fromEntries(modelOptionsFrom(json).map((m) => [m.id, m.label]));
-    expect(labels).toMatchObject({ opus: 'Opus 5.6', fable: 'Fable 5.3', sonnet: 'Sonnet 5.5', haiku: 'Haiku 5.5' });
-    expect(claudeCachedModelIds(null)).toEqual([]);
-    expect(claudeCachedModelIds({ additionalModelCostsCache: [1, 2] })).toEqual([]);
+  it('an older exact id is never shown as the current model of its family (review r1)', () => {
+    const rows = [
+      { id: 'haiku', resolvedId: 'claude-haiku-5-5', legacy: false },
+      { id: 'claude-haiku-4-5-20251001', resolvedId: null, legacy: true },
+      { id: 'opus', resolvedId: 'claude-opus-5-6', legacy: false },
+    ];
+    // A dated Legacy row is found from the undated transcript id, and keeps its own listed id.
+    expect(modelPickerId('claude-haiku-4-5-20251001', rows)).toBe('claude-haiku-4-5-20251001');
+    expect(modelPickerId('claude-haiku-4-5', rows)).toBe('claude-haiku-4-5-20251001');
+    // An exact id the account no longer lists stays itself, never the family alias.
+    expect(modelPickerId('claude-opus-4-5', rows)).toBe('claude-opus-4-5');
+    expect(modelPickerId('claude-sonnet-4-5', [])).toBe('claude-sonnet-4-5');
   });
 
-  it('a seen session id counts like a cached one', () => {
-    expect(modelOptionsFrom(null, ['claude-sonnet-5-6']).find((m) => m.id === 'sonnet')?.label).toBe('Sonnet 5.6');
-  });
-
-  it('a transcript on the former current keeps its Legacy row once the resolved list says so', () => {
-    const legacy = resolveClaudeModels(['claude-opus-5-6']).legacy.map((m) => m.id);
-    expect(modelPickerId('claude-opus-5-5', legacy)).toBe('claude-opus-5-5');
-    expect(modelPickerId('claude-opus-5-6', legacy)).toBe('opus');
-    expect(modelPickerId('claude-opus-5-5')).toBe('opus');
+  it('the deciding account wins as a whole: another account on the build floor never outranks its Legacy row (review r2)', () => {
+    const a = [
+      { id: 'opus', resolvedId: 'claude-opus-5-6', legacy: false },
+      { id: 'claude-opus-5-5', resolvedId: null, legacy: true },
+    ];
+    const floorB = [{ id: 'opus', resolvedId: 'claude-opus-5-5', legacy: false }];
+    expect(modelPickerIdIn('claude-opus-5-5', [a, floorB])).toBe('claude-opus-5-5');
+    expect(modelPickerIdIn('claude-opus-5-6', [a, floorB])).toBe('opus');
+    // An id the deciding account does not name at all: the next account's list is asked.
+    expect(modelPickerIdIn('claude-opus-5-5', [[{ id: 'sonnet', resolvedId: 'claude-sonnet-5-5', legacy: false }], floorB])).toBe('opus');
+    expect(modelPickerIdIn('claude-opus-4-1', [a, floorB])).toBe('claude-opus-4-1');
   });
 
   it('a new current id is not priced as the old Opus 5 / Sonnet 5', () => {
@@ -92,44 +90,5 @@ describe('alias -> the real current model', () => {
     expect(priceForModelId('claude-opus-5[1m]').in).toBe(5);
     expect(priceForModelId('claude-sonnet-5').in).toBe(2);
     expect(priceForModelId('claude-sonnet-5-6')).toEqual(MODEL_FACTS.find((f) => f.family === 'sonnet')!.price);
-  });
-});
-
-describe('seen ids store', () => {
-  let home = '';
-  afterEach(() => { resetSeenModelsForTest(); if (home) rmSync(home, { recursive: true, force: true }); home = ''; });
-
-  it('keeps canonical real ids, persists only new ones, ignores junk', () => {
-    home = mkdtempSync(join(tmpdir(), 'dc-seen-'));
-    const r0 = seenModelsRev();
-    expect(noteSeenModel('claude-opus-5-6[1m]', home)).toBe(true);
-    expect(noteSeenModel('claude-opus-5-6', home)).toBe(false);
-    expect(noteSeenModel('<synthetic>', home)).toBe(false);
-    expect(noteSeenModel('gpt-5.5', home)).toBe(false);
-    expect(seenModelsRev()).toBe(r0 + 1);
-    expect(JSON.parse(readFileSync(seenModelsFile(home), 'utf-8'))).toEqual({ ids: ['claude-opus-5-6'] });
-    resetSeenModelsForTest();
-    expect(seenModelIds(home)).toEqual(['claude-opus-5-6']);
-  });
-
-  it('an unreadable file leaves an empty list', () => {
-    home = mkdtempSync(join(tmpdir(), 'dc-seen-'));
-    expect(existsSync(seenModelsFile(home))).toBe(false);
-    expect(seenModelIds(home)).toEqual([]);
-  });
-});
-
-describe('seen ids store across processes', () => {
-  let home = '';
-  afterEach(() => { resetSeenModelsForTest(); if (home) rmSync(home, { recursive: true, force: true }); home = ''; });
-
-  it('merges an id another process wrote before writing its own', async () => {
-    home = mkdtempSync(join(tmpdir(), 'dc-seen-'));
-    expect(seenModelIds(home)).toEqual([]);
-    const { mkdirSync, writeFileSync } = await import('node:fs');
-    mkdirSync(join(home, '.dreamcontext'), { recursive: true });
-    writeFileSync(seenModelsFile(home), JSON.stringify({ ids: ['claude-sonnet-5-6'] }));
-    noteSeenModel('claude-opus-5-6', home);
-    expect(JSON.parse(readFileSync(seenModelsFile(home), 'utf-8')).ids).toEqual(['claude-opus-5-6', 'claude-sonnet-5-6']);
   });
 });

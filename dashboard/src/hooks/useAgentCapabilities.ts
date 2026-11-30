@@ -87,11 +87,13 @@ export function isSleepAgentReady(caps: Capabilities | undefined, chatView = fal
  * minimal known set if the endpoint isn't reachable (e.g. non-desktop). Consumed by the
  * composer strip's model/effort pickers.
  */
-export function useAgentModelConfig() {
+export function useAgentModelConfig(account = '') {
   const api = useApi();
+  // C4: the list of the account the chat runs on; '' = the account new chats start on.
+  const path = account ? `/agent/model-config?account=${encodeURIComponent(account)}` : '/agent/model-config';
   return useQuery({
-    queryKey: ['agent-model-config'],
-    queryFn: () => api.get<ModelConfig>('/agent/model-config'),
+    queryKey: ['agent-model-config', account],
+    queryFn: () => api.get<ModelConfig>(path),
     staleTime: 10_000,
     refetchInterval: () => pollMs(30_000),
     refetchOnWindowFocus: true,
@@ -526,6 +528,10 @@ export interface AgentToolInfo {
   outdated?: boolean;
   defaultModel: string | null;
   models: { id: string; label: string; efforts: string[]; defaultEffort: string | null }[];
+  /** The account this list is of, when and where it came from (model-catalog.ts). */
+  account?: string;
+  asOf?: number | null;
+  source?: 'tool' | 'tool-cache' | 'build';
 }
 
 /**
@@ -533,11 +539,13 @@ export interface AgentToolInfo {
  * Read from disk on the server (no process, no model call), so a 30 s poll is cheap; an
  * unreachable endpoint (an older server) is an empty list, and the menu then shows Claude only.
  */
-export function useAgentTools() {
+export function useAgentTools(account = '') {
   const api = useApi();
+  // C4: Codex's and Antigravity's lists of the account the chat runs on; '' = the start account.
+  const path = account ? `/agent/tools?account=${encodeURIComponent(account)}` : '/agent/tools';
   return useQuery({
-    queryKey: ['agent-tools'],
-    queryFn: () => api.get<{ tools: AgentToolInfo[] }>('/agent/tools').then((r) => r.tools),
+    queryKey: ['agent-tools', account],
+    queryFn: () => api.get<{ tools: AgentToolInfo[] }>(path).then((r) => r.tools),
     staleTime: 10_000,
     refetchInterval: () => pollMs(30_000),
     retry: false,
@@ -557,4 +565,36 @@ export function codexModelConfig(info: AgentToolInfo | undefined): ModelConfig |
     defaultEffort: def.defaultEffort ?? efforts[0] ?? '',
     isToolList: true,
   };
+}
+
+/** One account's models as `GET /api/agent/model-catalog` serves them (Settings > Models). */
+export interface CatalogAccountModels {
+  accountId: string;
+  /** When the tool last named this list (ms); null = it never has. */
+  asOf: number | null;
+  source: 'tool' | 'tool-cache' | 'build';
+  subscription: string | null;
+  models: { id: string; label: string; legacy: boolean; isDefault: boolean }[];
+  /** The last probe failed (the list shown is the earlier one, or the offline floor). */
+  lastError: boolean;
+  lastErrorAt?: number | null;
+}
+
+export type ModelCatalogResponse = { tools: Partial<Record<'claude' | 'codex' | 'antigravity', CatalogAccountModels[]>> };
+
+/**
+ * Each tool's models per signed-in account (model-listesi-abonelik): the one muted line on every
+ * account card in Settings > Models. Read from the server's catalog file; a stale entry is
+ * re-asked in the background there, so a 60 s poll picks up a new answer.
+ */
+export function useModelCatalog(enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['agent-model-catalog'],
+    queryFn: () => api.get<ModelCatalogResponse>('/agent/model-catalog'),
+    enabled,
+    staleTime: 15_000,
+    refetchInterval: () => pollMs(60_000),
+    retry: false,
+  });
 }

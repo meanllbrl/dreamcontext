@@ -127,6 +127,7 @@ import { liveTranscriptPath } from '../../lib/transcript-locate.js';
 import { lastMainChainContext, readHandoffRecord, resolveHandoffFor } from '../../lib/context-watch.js';
 import { newWorkLead } from '../../lib/super/send-rotation.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
+import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
 import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome } from '../chat-park.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
 import { SUCCESSOR_STOP_TEXT, ownershipWarnings, succeedChild } from '../../lib/super/succession.js';
@@ -1696,6 +1697,7 @@ async function delegateMigration(c: SuperCaller, b: Record<string, unknown>, res
   }
   const parsed = parseJob({ prompt: migrationChildPrompt(due), brief: migrationChildBrief(due), mode: 'develop', model: b.model, effort: b.effort });
   if ('error' in parsed) { refuse(res, 400, 'invalid_args', parsed.error); return; }
+  if (jobModelRefused(parsed.job, res)) return;
   const job: Job = { ...parsed.job, migration: due.map((d) => d.id) };
   const note = b.note === undefined ? undefined : cleanPadText(b.note);
   if (note === '') { refuse(res, 400, 'invalid_args', '--note is one line of text'); return; }
@@ -2664,6 +2666,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     }
     const parsed = parseJob(fromRow ? { ...fromRow, brief: fromRow.title } : b);
     if ('error' in parsed) { refuse(res, 400, 'invalid_args', parsed.error); return; }
+    // D6: a model no signed-in account of the tool offers is refused at the ask; a pooled row
+    // was checked when it was added, and a saved value is never refused later (D9).
+    if (!fromRow && jobModelRefused(parsed.job, res)) return;
     // A held migration job keeps its marker onto the child (the server wrote it on the row).
     const job: Job = fromRow?.migration?.length ? { ...parsed.job, migration: fromRow.migration } : parsed.job;
     if (job.task && !(await taskFileOk(root, job.task))) { refuse(res, 404, 'unknown_task', `no task "${job.task}" in this project (state/<slug>.md)`); return; }
@@ -3385,6 +3390,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const parsed = parseJob(b);
     if ('error' in parsed) { refuse(res, 400, 'invalid_args', parsed.error); return; }
     const job = parsed.job;
+    if (jobModelRefused(job, res)) return;
     if (Buffer.byteLength(job.prompt, 'utf-8') > MAX_POOL_PROMPT) { refuse(res, 400, 'too_large', `a pooled prompt is at most ${MAX_POOL_PROMPT} bytes`); return; }
     if (job.task && !(await taskFileOk(root, job.task))) { refuse(res, 404, 'unknown_task', `no task "${job.task}" in this project (state/<slug>.md)`); return; }
     if (mcpRefused(root, job, res)) return;
@@ -3802,6 +3808,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!(MODES as readonly string[]).includes(mode)) { refuse(res, 400, 'invalid_args', `mode must be one of ${MODES.join(' | ')}`); return; }
     const model = str(b.model) ?? ch.model;
     if (model && !sanitizeModel(model)) { refuse(res, 400, 'invalid_args', 'model is not a model id'); return; }
+    // D6 on a model the call names; the child's own saved model is never refused (D9).
+    const askedModel = str(b.model);
+    if (askedModel && modelRefusedFor(ch.tool, askedModel, res)) return;
     let effort = str(b.effort) ?? ch.effort;
     if (effort && !(EFFORTS as readonly string[]).includes(effort)) { refuse(res, 400, 'invalid_args', `effort must be one of ${EFFORTS.join(' | ')}`); return; }
     // C10 when the call changes a setting (a child made before this build, resumed as it was, never).
@@ -3917,6 +3926,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (mode && !(MODES as readonly string[]).includes(mode)) { refuse(res, 400, 'invalid_args', `mode must be one of ${MODES.join(' | ')}`); return; }
     const model = str(b.model);
     if (model && !sanitizeModel(model)) { refuse(res, 400, 'invalid_args', 'model is not a model id'); return; }
+    if (model && modelRefusedFor(ch?.tool, model, res)) return;
     const effort = str(b.effort);
     if (effort && !(EFFORTS as readonly string[]).includes(effort)) { refuse(res, 400, 'invalid_args', `effort must be one of ${EFFORTS.join(' | ')}`); return; }
     if (!mode && !model && !effort) { refuse(res, 400, 'invalid_args', 'name what changes: --mode, --model or --effort'); return; }
@@ -4608,6 +4618,19 @@ function isLiveChat(sid: string): boolean {
  *  caught up). Ending, changing, reopening or adopting it takes his word (`--force`). */
 function ownersChat(sid: string, ch: SuperChild): boolean {
   return ch.adopted || (ch.endedAt !== undefined && isLiveChat(sid));
+}
+
+/** D6/C2: refuse (400 `unknown_model`, naming the offered ids) a model no signed-in account of
+ *  the child's tool offers. With no good answer yet only the shape check ran. */
+function modelRefusedFor(tool: string | undefined, model: string, res: ServerResponse): boolean {
+  const why = modelRefusal(asCatalogTool(tool) ?? 'claude', model);
+  if (!why) return false;
+  refuse(res, 400, 'unknown_model', why);
+  return true;
+}
+
+function jobModelRefused(job: Job, res: ServerResponse): boolean {
+  return job.model ? modelRefusedFor(job.tool, job.model, res) : false;
 }
 
 /** The mode, model and effort a window's `resume` answer says it used, else the request. */

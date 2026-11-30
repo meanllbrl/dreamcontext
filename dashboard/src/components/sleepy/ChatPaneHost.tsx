@@ -1,6 +1,6 @@
 import { memo, type ComponentProps, type ReactNode, useCallback, useMemo } from 'react';
 import { ChatPane } from './ChatPane';
-import type { ModelConfig } from '../../lib/agentComposer';
+import { FALLBACK_MODEL_CONFIG, type ModelConfig } from '../../lib/agentComposer';
 import type { AutomationRunRef } from '../../lib/automationRunChat';
 import type { ChatMode } from '../../lib/chatModes';
 import type { ChatSession } from './chatSession';
@@ -8,7 +8,7 @@ import type { ChatAgentPick, ToolPick } from './chat/ComposerMenus';
 import { claudeState, codexState } from './chat/model-picker/pickerModel';
 import type { ChatTool } from '../../lib/chatToolBinding';
 import { useI18n } from '../../context/I18nContext';
-import { codexModelConfig, useAgentTools } from '../../hooks/useAgentCapabilities';
+import { codexModelConfig, useAgentModelConfig, useAgentTools } from '../../hooks/useAgentCapabilities';
 import type { ChatFeed } from './chat/chatFeed';
 import { chatAgentFor } from '../../lib/chatAgentBinding';
 import { useMemberRunFeed } from './super/useMemberRunFeed';
@@ -140,14 +140,21 @@ function ChatPaneHostInner({
     (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'apps', id: string, vault?: string) => actions.openAppPage(page, id, vault), [actions],
   );
   const onSignIn = useCallback(() => actions.signIn(session), [actions, session]);
-  // A Codex chat reads Codex's own models and efforts; a Claude chat is unchanged.
-  const tools = useAgentTools().data;
+  // D6: an open chat shows the list of the account its process runs on (C4 `?account=`); a new
+  // chat ('' account) the list of the account new chats start on. Each tool reads its own list.
+  const account = session.accountId || '';
+  const tools = useAgentTools(session.tool ? account : '').data;
+  const ownClaude = useAgentModelConfig(!session.tool ? account : '').data;
+  // The placeholder (the build list) is not this account's answer: until it lands, keep the surface's own list.
+  const claudeConfig = account && ownClaude && ownClaude !== FALLBACK_MODEL_CONFIG && ownClaude.models.length ? ownClaude : modelConfig;
   const codexInfo = tools?.find((t) => t.tool === 'codex');
   const antigravityInfo = tools?.find((t) => t.tool === 'antigravity');
   const codexConfig = session.tool === 'codex' ? codexModelConfig(codexInfo) : session.tool === 'antigravity' ? codexModelConfig(antigravityInfo) : null;
-  const paneConfig = codexConfig ?? modelConfig;
-  const paneModel = codexConfig && !codexConfig.models.some((m) => m.id === model) ? codexConfig.defaultModel : model;
-  const paneEffort = codexConfig && !codexConfig.efforts.includes(effort) ? codexConfig.defaultEffort : effort;
+  const paneConfig = codexConfig ?? claudeConfig;
+  // D9: a model or effort the list no longer offers is KEPT and shown by name; the menu simply
+  // does not offer it. Only an empty value falls to the tool's default.
+  const paneModel = codexConfig && !model ? codexConfig.defaultModel : model;
+  const paneEffort = codexConfig && !effort ? codexConfig.defaultEffort : effort;
   const pickTool = actions.pickTool;
   // The Super Agent is always Claude in the cape, and an agent's chat has no surface that could
   // move it: both draw the same picker, with the other tools locked.
@@ -155,10 +162,10 @@ function ChatPaneHostInner({
   const lockOpen = t('chat.modelPicker.lock.open');
   const toolPick = useMemo<ToolPick | undefined>(() => (pickTool || lockNote ? {
     current: session.tool,
-    tools: [claudeState(modelConfig), ...(codexInfo ? [codexState(codexInfo)] : []), ...(antigravityInfo ? [codexState(antigravityInfo)] : [])],
+    tools: [claudeState(claudeConfig), ...(codexInfo ? [codexState(codexInfo)] : []), ...(antigravityInfo ? [codexState(antigravityInfo)] : [])],
     onPick: (tool, picked) => pickTool?.(session.id, tool, picked),
     ...(lockNote ? { lock: { note: lockNote, openLabel: lockOpen } } : {}),
-  } : undefined), [pickTool, codexInfo, antigravityInfo, session, modelConfig, lockNote, lockOpen]);
+  } : undefined), [pickTool, codexInfo, antigravityInfo, session, claudeConfig, lockNote, lockOpen]);
 
   const paneProps: ComponentProps<typeof ChatPane> = {
     session,

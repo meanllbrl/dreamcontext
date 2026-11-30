@@ -16,12 +16,16 @@
  * `legacyAntigravityFamily`). The picker and `super delegate --model` keep one id per choice.
  */
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { antigravityProfileDir, t3StateRoot } from './antigravity-accounts.js';
 import { listInstanceAccounts } from './instance-accounts.js';
+import { CATALOG_TTL_MS, clean, MAX_MODELS, RETRY_MS, SAFE_ID, type CatalogAccount, type CatalogEntry, type ProbeResult } from './model-catalog.js';
+import manifest from '../vendor/t3/apps/server/src/provider/model-manifest.json' with { type: 'json' };
+
+export { CATALOG_TTL_MS, RETRY_MS };
 
 export interface AntigravityModel {
   readonly id: string;
@@ -37,19 +41,10 @@ export interface AntigravityCatalog {
   readonly models: readonly AntigravityModel[];
 }
 
-/** A fresh list is trusted this long; after it the next read starts a background refresh. */
-export const CATALOG_TTL_MS = 6 * 60 * 60 * 1000;
-/** A probe that failed is not retried before this. */
-export const RETRY_MS = 30 * 60 * 1000;
 /** The agent unpacks itself on start (~8 s measured); give up well before a stuck one matters. */
 const PROBE_TIMEOUT_MS = 90_000;
-/** A model id that may reach a prompt or a picker: one token, never a line of text. */
-const SAFE_ID = /^[A-Za-z0-9._[\]-]{1,80}$/;
-const MAX_MODELS = 64;
 
 export const catalogFile = (home: string = homedir()): string => join(t3StateRoot(home), 'antigravity-models.json');
-
-const clean = (s: unknown, max: number): string => (typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '');
 
 // ─── Reading the runtime's answer ────────────────────────────────────────────────────────
 
@@ -105,9 +100,10 @@ export function catalogFromSession(result: unknown): { defaultModel: string | nu
   return { defaultModel: guess ?? out[0]?.id ?? null, models: out };
 }
 
-// ─── The cache ───────────────────────────────────────────────────────────────────────────
+// ─── The old cache (read only) ───────────────────────────────────────────────────────────
 
-/** The cached catalogue, or null when there is none or it does not parse. Never throws. */
+/** The list the runtime gave before the catalog existed (`t3/antigravity-models.json`), or null.
+ *  Only {@link antigravityFloor} reads it, to seed its account's entry; nothing writes it now. */
 export function readAntigravityCatalog(home: string = homedir()): AntigravityCatalog | null {
   try {
     const j = JSON.parse(readFileSync(catalogFile(home), 'utf-8')) as Partial<AntigravityCatalog>;
@@ -123,14 +119,6 @@ export function readAntigravityCatalog(home: string = homedir()): AntigravityCat
   } catch {
     return null;
   }
-}
-
-export function writeAntigravityCatalog(c: AntigravityCatalog, home: string = homedir()): void {
-  const file = catalogFile(home);
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, file);
 }
 
 // ─── The probe ───────────────────────────────────────────────────────────────────────────
@@ -283,46 +271,53 @@ export async function sweepStaleProbes(dir: string = tmpdir(), now: number = Dat
   }
 }
 
-// ─── Refresh ─────────────────────────────────────────────────────────────────────────────
+// ─── The catalog adapter (model-catalog.ts): every signed-in Google account ───────────────
 
-let inFlight: Promise<AntigravityCatalog | null> | null = null;
-let failedAt = 0;
+export function antigravityAccountsForCatalog(home: string = homedir()): CatalogAccount[] {
+  const accts = listInstanceAccounts('antigravity', home);
+  const start = accts.find((a) => a.preferred && a.signedIn) ?? accts.find((a) => a.signedIn);
+  return accts.map((a) => ({ id: a.id, signedIn: a.signedIn, start: a.id === start?.id }));
+}
 
-/** Tests only: forget the in-process refresh state. */
-export function _resetAntigravityRefresh(): void { inFlight = null; failedAt = 0; }
+/** Ask the runtime for one account. Never throws; a runtime that is not installed is an 'exit'. */
+export async function probeAntigravityModels(accountId: string, home: string = homedir()): Promise<ProbeResult> {
+  const runtime = managedRuntime(home);
+  if (!runtime) return { ok: false, error: 'exit' };
+  await sweepStaleProbes();
+  const got = await probeAntigravity({ runtime, profileDir: antigravityProfileDir(accountId, home) });
+  if (!got) return { ok: false, error: 'exit' };
+  return {
+    ok: true,
+    models: got.models.map((m) => ({ id: m.id, label: m.label, resolvedId: null, efforts: [], defaultEffort: null, isDefault: m.id === got.defaultModel, legacy: false })),
+    toolVersion: runtime.version,
+    subscription: null,
+  };
+}
+
+/** The models T3 ships for Antigravity (`model-manifest.json`), current ones first. */
+export function antigravityManifestRows(): { id: string; label: string }[] {
+  const rows = (manifest as { providers: Record<string, { models: { slug: string; name: string; status: string }[] }> }).providers.antigravity?.models ?? [];
+  return [...rows]
+    .sort((a, b) => Number(b.status === 'current') - Number(a.status === 'current'))
+    .map((m) => ({ id: m.slug, label: m.name }));
+}
 
 /**
- * Re-ask the runtime when the cached list is missing or older than {@link CATALOG_TTL_MS} (or
- * `force`), at most one probe at a time, not again within {@link RETRY_MS} of a failure. Only a
- * signed-in account on T3's managed runtime is asked. Never throws; resolves what the cache holds after.
+ * D7: the account's earlier runtime answer (`t3/antigravity-models.json`, written before the
+ * catalog existed) seeds its entry; else T3's manifest.
  */
-export function refreshAntigravityModels(o: { home?: string; force?: boolean; now?: number; spawn?: Spawner; runtime?: ManagedRuntime | null } = {}): Promise<AntigravityCatalog | null> {
-  const home = o.home ?? homedir();
-  const now = o.now ?? Date.now();
-  const cached = readAntigravityCatalog(home);
-  const runtime = o.runtime === undefined ? managedRuntime(home) : o.runtime;
-  const account = listInstanceAccounts('antigravity', home).find((a) => a.signedIn);
-  // Stale = old, or answered by another account or another runtime than the one here now.
-  const same = !!cached && (!account || cached.account === undefined || cached.account === account.id) && (!runtime || cached.version === runtime.version);
-  if (!o.force && cached && same && now - cached.checkedAt < CATALOG_TTL_MS) return Promise.resolve(cached);
-  if (inFlight) return inFlight;
-  if (!o.force && failedAt && now - failedAt < RETRY_MS) return Promise.resolve(cached);
-  if (!runtime || !account) return Promise.resolve(cached);
-  inFlight = (async () => {
-    try {
-      await sweepStaleProbes();
-      const got = await probeAntigravity({ runtime, profileDir: antigravityProfileDir(account.id, home), ...(o.spawn ? { spawn: o.spawn } : {}) });
-      if (!got) { failedAt = Date.now(); return cached; }
-      const c: AntigravityCatalog = { checkedAt: Date.now(), version: runtime.version, account: account.id, defaultModel: got.defaultModel, models: got.models };
-      writeAntigravityCatalog(c, home);
-      failedAt = 0;
-      return c;
-    } catch {
-      failedAt = Date.now();
-      return cached;
-    } finally {
-      inFlight = null;
-    }
-  })();
-  return inFlight;
+export function antigravityFloor(accountId: string, home: string = homedir()): Omit<CatalogEntry, 'lastError' | 'lastErrorAt'> {
+  const old = readAntigravityCatalog(home);
+  const first = listInstanceAccounts('antigravity', home).find((a) => a.signedIn)?.id;
+  if (old && (old.account === accountId || (old.account === undefined && accountId === first))) {
+    return {
+      tool: 'antigravity', accountId, checkedAt: old.checkedAt, source: 'tool', toolVersion: old.version, subscription: null,
+      models: old.models.map((m) => ({ id: m.id, label: m.label, resolvedId: null, efforts: [], defaultEffort: null, isDefault: m.id === old.defaultModel, legacy: false })),
+    };
+  }
+  const rows = antigravityManifestRows();
+  return {
+    tool: 'antigravity', accountId, checkedAt: null, source: 'build', toolVersion: null, subscription: null,
+    models: rows.map((m, i) => ({ id: m.id, label: m.label, resolvedId: null, efforts: [], defaultEffort: null, isDefault: i === 0, legacy: false })),
+  };
 }
