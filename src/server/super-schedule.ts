@@ -26,10 +26,9 @@ import { checkApproval, registerProject } from '../lib/automations/registry.js';
 import { formatLocalFire, formatSchedule, nextFire, parseSlot } from '../lib/automations/schedule.js';
 import { AUTOMATION_REPLIES, effectiveReply, type AutomationManifest, type AutomationReply, type Weekday } from '../lib/automations/types.js';
 import { defaultNotify } from '../lib/automations/runner.js';
-import { appLinkForContextRoot } from '../lib/app-link.js';
 import { scopeOfContextRoot } from '../lib/telegram/config.js';
 import { readSuperState } from '../lib/super/store.js';
-import { countEvent, deliveryBlocker, newQueueId, pumpSuper, superVaultName, writeSuper } from '../lib/super/inbox.js';
+import { countEvent, newQueueId, pumpSuper, superVaultName, writeSuper } from '../lib/super/inbox.js';
 import { isRotating } from '../lib/super/fresh-session.js';
 import {
   claimScheduleFire, listScheduleItems, markTold, releaseScheduleFire, removeScheduleItem, toldKey, type ScheduleItem, type ToldWhat,
@@ -40,7 +39,7 @@ import {
   ONCE_CATCHUP_HOURS, SCHEDULE_SLUG_PREFIX, localDate, onceSlot, readRunLimit, resolveOnceDate, runsLeft, type RunLimit,
 } from '../lib/super/schedule-limit.js';
 import { DEFAULT_CATCHUP_HOURS } from '../lib/automations/types.js';
-import { openInBackground, telegramHub, type TelegramHub } from './telegram/hub.js';
+import { telegramHub, type TelegramHub } from './telegram/hub.js';
 import { addPadNote } from './routes/super.js';
 
 export const SCHEDULE_SWEEP_MS = 60_000;
@@ -62,8 +61,6 @@ export interface ScheduleDeps {
   hub?: () => Pick<TelegramHub, 'superBindingOfVault' | 'ownerAway' | 'injectText' | 'syntheticUpdateId' | 'notice'> | null;
   /** A macOS banner (tests inject one). */
   banner?: (title: string, body: string) => void;
-  /** Opens the Super window in the background (tests inject one). */
-  open?: (url: string) => void;
   log?: (line: string) => void;
   /** The Super's on/off and session (tests inject one). */
   superState?: (contextRoot: string) => Promise<{ enabled: boolean; session: string | null }>;
@@ -191,14 +188,14 @@ async function deliver(contextRoot: string, scope: string, item: ScheduleItem, r
     const ref = await hub!.injectText(ab!, hub!.syntheticUpdateId(), scheduleTurnText(item.slug, item.fireIso, job, item.data), session, { kind: 'schedule' });
     if (ref) { removeScheduleItem(scope, item, home); return; }
   }
-  const queued = await (deps.enqueue ?? ((root, slug, fireIso, data) => enqueueSchedule(root, slug, fireIso, session, deps, data)))(contextRoot, item.slug, item.fireIso, item.data);
+  const queued = await (deps.enqueue ?? ((root, slug, fireIso, data) => enqueueSchedule(root, slug, fireIso, deps, data)))(contextRoot, item.slug, item.fireIso, item.data);
   // The Super went off between the check and the queue: the item stays and waits for it.
   if (!queued) { releaseScheduleFire(scope, item.slug, item.fireIso, home); return; }
   removeScheduleItem(scope, item, home);
 }
 
 /** The Mac door: a `schedule` item in the Super inbox, delivered when the Super is idle. */
-async function enqueueSchedule(contextRoot: string, slug: string, fireIso: string, session: string, deps: ScheduleDeps, data?: string): Promise<boolean> {
+async function enqueueSchedule(contextRoot: string, slug: string, fireIso: string, deps: ScheduleDeps, data?: string): Promise<boolean> {
   let queued = false;
   await writeSuper(contextRoot, (s) => {
     if (!s.enabled || !s.session) return;
@@ -207,12 +204,9 @@ async function enqueueSchedule(contextRoot: string, slug: string, fireIso: strin
     countEvent(s);
   });
   if (!queued) return false;
-  // The Super window is closed: opened in the background, so the turn does not wait for him.
-  const blocker = deliveryBlocker(contextRoot);
-  if (blocker === 'no_socket' || blocker === 'no_chat') {
-    const link = appLinkForContextRoot(contextRoot, { kind: 'session', claudeId: session }, deps.home);
-    if (link) try { (deps.open ?? openInBackground)(link); } catch { /* it waits for the window */ }
-  }
+  // No window is ever opened for it (owner 2026-11-30: "otomasyon çalışınca var olan pencereden
+  // ayrı pencere açıyor"). A closed Super is woken by the pump with no window (inbox.ts
+  // `wakeMail`: a fired schedule is wake mail), and the result waits in the project's entry.
   void pumpSuper(contextRoot);
   return true;
 }

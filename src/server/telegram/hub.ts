@@ -1671,7 +1671,9 @@ export class TelegramHub implements TelegramHubApi {
       if (r === 'expired') return false;
       inj = r;
     } else {
-      inj = await this.waitInjector(ab, sessionId);
+      // Only his own message may reopen the Super's window; a run report or a schedule never
+      // opens one (owner 2026-11-30: an automation popped a second app window over his work).
+      inj = await this.waitInjector(ab, sessionId, { window: as === null });
       if (!inj) { await this.notice(ab, 'warn', LINES.cannotOpen, true); return false; }
     }
     const ref = this.mintRef(ab);
@@ -1784,8 +1786,9 @@ export class TelegramHub implements TelegramHubApi {
   /** The live injector; else the Super started by the server itself, with no window (owner
    *  2026-11-16: a slept or closed Super never woke from Telegram, because only a window could
    *  start it); else, when the server may not start it, the window reopened through its session
-   *  link and awaited (A3). */
-  private async waitInjector(ab: ActiveBinding, sessionId: string) {
+   *  link and awaited (A3). `window: false` (work nobody at the Mac asked for: a run report, a
+   *  schedule) stops before that last step: it never opens a window. */
+  private async waitInjector(ab: ActiveBinding, sessionId: string, opts: { window: boolean } = { window: true }) {
     const have = chatInjector(sessionId);
     if (have) return have;
     const root = this.rootOf(ab);
@@ -1797,6 +1800,7 @@ export class TelegramHub implements TelegramHubApi {
         if (inj) return inj;
       }
     }
+    if (!opts.window) return null;
     // A member's own Super opens on its stage through the same session link (AgentSurface).
     const link = root ? appLinkForContextRoot(root, { kind: 'session', claudeId: sessionId } as never, this.home) : null;
     if (!link) return null;
