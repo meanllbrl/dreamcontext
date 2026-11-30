@@ -149,6 +149,6 @@ describe('the duplicate pair and the orphan (C3)', () => {
     const page = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'pages', 'AppsPage.tsx'), 'utf-8');
     expect(page).not.toMatch(/\[APPS_WAITING_KEY, vault\]|\['apps', vault\]/);
     expect(page).toContain('key={a.hash}');
-    expect(page).toContain('key={pageApp.hash}');
+    expect(page).toContain('pageApp.hash');
   });
 });

@@ -1,6 +1,7 @@
 {
   "_doc": "plan tahta-uyku-kopya D12. literals: today's strings naming the claude binary in a start position outside src/lib/claude-launch.ts, each with why it starts nothing. baseNotStarts: base-commit (fcf536490) hits no registry entry claims, each with why it was not a start. notReached: vendor files that start Claude but no dreamcontext bundle reaches (proved by the esbuild metafile check). sdkQuery: the only files that may import the Agent SDK's query.",
   "literals": [
+    { "file": "src/lib/media/caption.ts", "within": "commandFor", "text": "claude", "reason": "the picture-description judge: the same scoped Haiku call the recall judge makes, with the bench-overridable binary; not yet on the launcher (open item for the next cut)" },
     { "file": "src/lib/claude-auth.ts", "within": "CLAUDE_LOGIN_COMMAND", "text": "claude auth login", "reason": "shown text: the command the owner is told to run" },
     { "file": "src/lib/claude-auth.ts", "within": "parseAuthStatus", "text": "claude auth status exited with code", "reason": "an error message" },
     { "file": "src/lib/claude-update.ts", "within": "checkOnce", "text": "claude update exited with code", "reason": "an error message" },

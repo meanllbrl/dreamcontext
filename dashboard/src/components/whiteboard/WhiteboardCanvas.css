@@ -370,7 +370,7 @@
 .wbc-member-mark-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wbc-member-mark-dot {
   flex: none; width: 8px; height: 8px; border-radius: var(--radius-full);
-  background: var(--color-accent-strong);
+  background: var(--color-accent-strong); color: var(--color-accent-text);
   animation: var(--dc-motion-status-name, wbc-pulse) 1.6s ease-in-out infinite;
   animation-play-state: var(--dc-motion-play, running);
 }

@@ -454,7 +454,8 @@
 .wbc-cask-spin {
   width: 13px; height: 13px; border-radius: 50%;
   border: 2px solid color-mix(in srgb, var(--color-accent-ink) 25%, transparent); border-top-color: var(--color-accent-ink);
-  animation: wbc-cask-spin 0.9s linear infinite;
+  animation: var(--dc-motion-status-name, wbc-cask-spin) 0.9s linear infinite;
+  animation-play-state: var(--dc-motion-play, running);
 }
 @keyframes wbc-cask-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .wbc-cask-spin { animation: none; } }

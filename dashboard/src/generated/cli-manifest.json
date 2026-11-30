@@ -332,6 +332,9 @@
       "args": [
         "<slug>",
         "[agent]"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -339,6 +342,9 @@
       "desc": "Back up the app's data folder now, outside every repo (~/.dreamcontext/apps/backup/)",
       "args": [
         "<slug>"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -350,7 +356,8 @@
         "<path>"
       ],
       "valueFlags": [
-        "--body"
+        "--body",
+        "--project"
       ]
     },
     {
@@ -373,7 +380,8 @@
         "<slug>"
       ],
       "valueFlags": [
-        "--set"
+        "--set",
+        "--project"
       ]
     },
     {
@@ -382,7 +390,10 @@
       "args": [
         "<slug>"
       ],
-      "group": true
+      "group": true,
+      "valueFlags": [
+        "--project"
+      ]
     },
     {
       "path": "apps data deletes",
@@ -391,7 +402,8 @@
         "<slug>"
       ],
       "valueFlags": [
-        "--approve"
+        "--approve",
+        "--project"
       ]
     },
     {
@@ -400,6 +412,9 @@
       "args": [
         "<slug>",
         "<path>"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -407,6 +422,9 @@
       "desc": "Make your own copy (no more updates from the original): the owner's click on the Apps page",
       "args": [
         "<slug>"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -417,7 +435,8 @@
         "<action>"
       ],
       "valueFlags": [
-        "--input"
+        "--input",
+        "--project"
       ]
     },
     {
@@ -449,7 +468,8 @@
         "<slug>"
       ],
       "valueFlags": [
-        "--grant"
+        "--grant",
+        "--project"
       ]
     },
     {
@@ -479,7 +499,7 @@
     },
     {
       "path": "apps list",
-      "desc": "List this project's apps",
+      "desc": "List the apps on this Mac, each with the project it works in",
       "args": []
     },
     {
@@ -491,7 +511,8 @@
       ],
       "valueFlags": [
         "--wait",
-        "--grant"
+        "--grant",
+        "--project"
       ]
     },
     {
@@ -502,7 +523,8 @@
       ],
       "valueFlags": [
         "-n",
-        "--lines"
+        "--lines",
+        "--project"
       ]
     },
     {
@@ -520,6 +542,9 @@
       "desc": "Open the app window (or bring it forward); clears an owner Stop",
       "args": [
         "<slug>"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -536,7 +561,8 @@
         "--note",
         "--tagline",
         "--confirm-name",
-        "--wait"
+        "--wait",
+        "--project"
       ]
     },
     {
@@ -544,6 +570,9 @@
       "desc": "Unregister the app (its window bundle and data pins go; the code folder stays)",
       "args": [
         "<slug>"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -553,7 +582,8 @@
         "<slug>"
       ],
       "valueFlags": [
-        "--at"
+        "--at",
+        "--project"
       ]
     },
     {
@@ -571,7 +601,8 @@
         "<slug>"
       ],
       "valueFlags": [
-        "--out"
+        "--out",
+        "--project"
       ]
     },
     {
@@ -580,6 +611,9 @@
       "args": [
         "<slug>",
         "<key>"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -592,6 +626,9 @@
       "desc": "Same as open: start the app and open its window",
       "args": [
         "<slug>"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -599,6 +636,9 @@
       "desc": "State, last error and warnings",
       "args": [
         "<slug>"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -606,16 +646,22 @@
       "desc": "Stop the backend (stays stopped until opened again by the owner)",
       "args": [
         "<slug>"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
       "path": "apps tools",
-      "desc": "The app tools of this project on THIS Mac: what each installed app can do (`apps do`), and the project's apps not installed here",
+      "desc": "The app tools on THIS Mac, every project's: what each app can do (`apps do`), and this project's apps not installed here",
       "args": [
         "[slug]"
       ],
       "aliases": [
         "actions"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -623,6 +669,9 @@
       "desc": "Remove an installed app (to the trash, restorable): the owner's click on the Apps page",
       "args": [
         "<slug>"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -634,7 +683,8 @@
       "valueFlags": [
         "--how",
         "--wait",
-        "--grant"
+        "--grant",
+        "--project"
       ]
     },
     {
@@ -642,6 +692,9 @@
       "desc": "Check an app manifest and say how to fix each problem (no server needed)",
       "args": [
         "[slug]"
+      ],
+      "valueFlags": [
+        "--project"
       ]
     },
     {
@@ -1304,7 +1357,7 @@
     },
     {
       "path": "builder heavy",
-      "desc": "Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's steps (every repo together, the fast line counted in: at most 2 at once, fewer when its cores or memory are short, 1 at serious or critical heat, critical memory pressure or a load past the cores), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, 75 = the wait ran out, nothing ran, the place is kept, or 77 = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, 5 = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's 78 = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files",
+      "desc": "Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's steps (every repo together, the fast line counted in: at most 2 at once, fewer when its cores or memory are short, 1 at serious or critical heat, critical memory pressure or a load past the cores), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, 75 = the wait ran out, nothing ran, the place is kept, 78 = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or 77 = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, 5 = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's 78 = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files",
       "args": [
         "[command...]"
       ],
@@ -3630,6 +3683,15 @@
       ]
     },
     {
+      "path": "models",
+      "desc": "The models each tool offers each signed-in account, as the tool itself lists them",
+      "args": [],
+      "valueFlags": [
+        "--tool",
+        "--account"
+      ]
+    },
+    {
       "path": "notify",
       "desc": "Post a macOS banner whose click opens the exact place in the dreamcontext app",
       "args": [
@@ -5949,6 +6011,9 @@
       "desc": "List a board's comments, numbered like their pins (open ones; --all adds the resolved)",
       "args": [
         "<slug>"
+      ],
+      "valueFlags": [
+        "--ids"
       ]
     },
     {

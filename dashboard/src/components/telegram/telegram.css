@@ -323,7 +323,8 @@
   color: #fff;
   font: 700 12px/22px system-ui, -apple-system, sans-serif;
   text-align: center;
-  animation: tg-ring-pulse 1.6s ease-in-out infinite;
+  animation: var(--dc-motion-status-name, tg-ring-pulse) 1.6s ease-in-out infinite;
+  animation-play-state: var(--dc-motion-play, running);
 }
 @keyframes tg-ring-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
 @media (prefers-reduced-motion: reduce) { .tg-art-ring-badge { animation: none; } }

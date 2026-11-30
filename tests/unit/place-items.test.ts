@@ -18,7 +18,7 @@ describe('place items: each page publishes what its focus target opens', () => {
     ['pages/WhiteboardsPage.tsx', 'useFocusTarget(focus, setOpenSlug)', "usePublishOpenItem(bus, 'whiteboards', boardSlug,"],
     ['components/tasks/KanbanBoard.tsx', 'useFocusTarget(focus, (slug) => setSelectedSlug(slug))', "usePublishOpenItem(bus, 'tasks', selectedTask ? selectedTask.slug : null,"],
     ['pages/KnowledgePage.tsx', 'setSelected(slug);', "usePublishOpenItem(bus, 'knowledge', selectedEntry ? selectedEntry.slug : null,"],
-    ['pages/AppsPage.tsx', 'if (action === \'open\') openPage(wantSlug.slug, wantSlug.sheet);', "usePublishOpenItem(bus, 'apps', pageApp ? pageApp.slug : null,"],
+    ['pages/AppsPage.tsx', 'if (action === \'open\') openPageSlug(wantSlug.slug, wantSlug.sheet);', "usePublishOpenItem(bus, 'apps', pageApp ? pageApp.slug : null,"],
   ])('%s', (file, opens, publishes) => {
     const s = src(file);
     expect(s).toContain(opens);

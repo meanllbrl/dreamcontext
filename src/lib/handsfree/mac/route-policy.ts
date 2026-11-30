@@ -356,6 +356,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // Agent surface (chat)
   'GET /api/agent/capabilities': agnostic(`${CHAT}: what this host offers; side-effect free`),
   'GET /api/agent/model-config': agnostic(`${CHAT}: models and efforts; side-effect free`),
+  'GET /api/agent/model-catalog': agnostic(`${CHAT}: each tool's models per signed-in account (Settings > Models); read from a catalog file, side-effect free`),
   'GET /api/agent/tools': agnostic(`${CHAT}: which tools a chat can run on, their readiness and models; asks codex --version once per installed file; side-effect free`),
   'GET /api/agent-runtime/tools': agnostic(`${CHAT}: every registered tool as data: label, readiness, capability states, accounts by id and label, models with live capacity marks; no emails, no tokens; side-effect free`),
   'GET /api/agent/usage-limits': agnostic(`${CHAT}: the cached usage reading; side-effect free`),

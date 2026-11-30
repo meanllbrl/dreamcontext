@@ -25,9 +25,10 @@ vi.mock('node:child_process', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:child_process')>();
   return {
     ...real,
-    spawn: vi.fn(() => {
+    spawn: vi.fn((_file: unknown, _args: unknown, opts?: { cwd?: string }) => {
       const child = new FakeChild();
-      spawned.push(child);
+      // The model-list probe (dc-claude-models, model-listesi) is not a chat child.
+      if (!String(opts?.cwd ?? '').includes('dc-claude-models')) spawned.push(child);
       return child as unknown as import('node:child_process').ChildProcess;
     }),
   };

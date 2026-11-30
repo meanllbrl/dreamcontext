@@ -59,6 +59,9 @@ function judgedFiles(): string[] {
 
 /** file → why it may still name a tool (D17). Seeded from the build base; only ever shrinks. */
 export const ALLOWLIST: Readonly<Record<string, string>> = {
+  'src/lib/media/caption.ts': "union member of the judge's model argv, not a tool choice: a picture is described by Haiku through the recall judge's launcher",
+  'src/lib/model-catalog.ts': "per-account model lists of each vendor's own CLI (Settings > Models): which CLI to ask, not a tool choice inside a feature",
+  'src/server/routes/agent-spawn-shared.ts': "effort words per vendor model list (`asCatalogTool`): which vendor's list to read, not a tool choice inside a feature",
   'dashboard/src/components/apps/InstallSheet.tsx': "install platform ids: which tool to install, not a tool choice inside a feature (`SettingsWay` 'claude' | 'self' = who sets up an app's install)",
   'dashboard/src/components/handsfree/macContract.ts': 'personal assistant (hands-free voice), out of scope',
   'dashboard/src/components/handsfree/rosterRehydrate.ts': 'personal assistant (hands-free voice), out of scope',

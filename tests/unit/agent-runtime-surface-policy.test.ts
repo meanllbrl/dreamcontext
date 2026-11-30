@@ -49,11 +49,11 @@ const ENV_ANYWHERE = { homeDirs: [], homeFiles: [], anywhere: ['**/.env*'] };
 
 const BOARD_READ_VERBS = [
   'snapshot', 'memory recall', 'tasks list', 'knowledge index', 'lab list', 'lab show', 'whiteboard list', 'whiteboard show',
-  'whiteboard place', 'whiteboard kit', 'whiteboard nav list', 'whiteboard group list', 'automations list', 'automations show',
+  'whiteboard focus', 'whiteboard place', 'whiteboard kit', 'whiteboard nav list', 'whiteboard group list', 'automations list', 'automations show',
   'automations thread', 'automations pattern', 'automations flow', 'agents list', 'agents show', 'apps list', 'apps tools', 'apps status',
 ];
 const BOARD_BOARD_VERBS = [
-  'whiteboard add', 'whiteboard update', 'whiteboard remove', 'whiteboard draw', 'whiteboard render', 'whiteboard nav add',
+  'whiteboard add', 'whiteboard update', 'whiteboard remove', 'whiteboard draw', 'whiteboard render', 'whiteboard mockup', 'whiteboard nav add',
   'whiteboard nav remove', 'whiteboard nav move', 'whiteboard group set', 'whiteboard group clear',
 ];
 const BOARD_SELF_VERBS = ['automations post', 'automations learn', 'automations propose'];

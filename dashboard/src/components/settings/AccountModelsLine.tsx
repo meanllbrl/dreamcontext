@@ -1,7 +1,7 @@
 import { useI18n } from '../../context/I18nContext';
 import { useModelCatalog, type CatalogAccountModels } from '../../hooks/useAgentCapabilities';
 
-const TOOL_NAME: Record<'claude' | 'codex' | 'antigravity', string> = {
+const TOOL_NAME: Record<string, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   antigravity: 'Antigravity',
@@ -22,7 +22,7 @@ export function accountModelsText(
   const named = entry.models.filter((m) => !m.legacy).map((m) => m.label);
   const rest = entry.models.filter((m) => m.legacy).length;
   const older = rest > 0 ? t('settings.accountModels.older').replace('{n}', String(rest)) : '';
-  const name = (TOOL_NAME as Record<string, string>)[tool] ?? tool;
+  const name = TOOL_NAME[tool] ?? tool;
   const offline = entry.source !== 'tool';
   if (!offline && entry.asOf) return { models: named.join(' · '), older, when: t('settings.accountModels.from').replace('{tool}', name).replace('{time}', hhmm(entry.asOf)), offline };
   const last = entry.lastErrorAt ?? entry.asOf;

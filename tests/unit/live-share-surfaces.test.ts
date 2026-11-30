@@ -89,7 +89,7 @@ describe('the live links pill in every shell face', () => {
 
 describe('a share form opened again keeps the owner\'s choices', () => {
   const seedApp = (qc: QueryClient) => {
-    qc.setQueryData(['apps', 'acme'], { apps: [{ slug: 'crm', agent: 'atlas', stoppedByOwner: false }] });
+    qc.setQueryData(['apps', 'mac'], { apps: [{ slug: 'crm', vault: 'acme', agent: 'atlas', stoppedByOwner: false }] });
     qc.setQueryData(['app-store', 'acme', 'crm'], { can: [{ kind: 'settings', text: 'HubSpot key' }] });
   };
 

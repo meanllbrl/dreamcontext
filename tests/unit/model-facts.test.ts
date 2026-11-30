@@ -102,7 +102,7 @@ describe('the served list wins; a constant is only first paint (model-listesi-ab
   it('every settings picker reads the served list, never its constant alone', () => {
     for (const rel of [
       'dashboard/src/components/agents/AutomationDialog.tsx',
-      'dashboard/src/components/agents/AgentIdentityDialog.tsx',
+      'dashboard/src/components/agents/identityFields.tsx',
       'dashboard/src/components/settings/SleepSettings.tsx',
       'dashboard/src/pages/SettingsPage.tsx',
     ]) expect(read(rel), rel).toMatch(/servedModelChoices\(/);

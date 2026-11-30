@@ -13,7 +13,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { acquireFileLock, releaseFileLock } from '../file-lock.js';
 import { APP_SLUG_RE, appHash } from './bundle.js';
 import { realPath } from '../real-path.js';
@@ -199,9 +199,17 @@ function shareFields(r: Record<string, unknown>): Partial<AppRecord> {
   };
 }
 
+/** Test seam (the suite's setup file): a corpus or tool-list test that does not fake HOME would list the
+ *  developer's REAL installed apps now that every app on the Mac shows (apps-tek-yer); reads aimed at
+ *  that home go to a throwaway dir. Production never sets it. */
+let readRedirect: { from: string; to: string } | null = null;
+export function setAppsReadRedirectForTests(from: string | null, to?: string): void {
+  readRedirect = from && to ? { from: resolve(from), to } : null;
+}
+
 export function readRegistry(home: string = homedir()): AppRecord[] {
   try {
-    return readRegistryStrict(home);
+    return readRegistryStrict(readRedirect && resolve(home) === readRedirect.from ? readRedirect.to : home);
   } catch {
     return [];
   }

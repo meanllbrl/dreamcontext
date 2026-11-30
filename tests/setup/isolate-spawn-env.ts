@@ -5,6 +5,7 @@ import {
 import { setCapacityFactsForTests } from '../../src/lib/super/capacity.js';
 import { setMcpHomeRedirectForTests } from '../../src/lib/mcp-store.js';
 import { setBrowsersHomeRedirectForTests } from '../../src/lib/browser-profiles.js';
+import { setAppsReadRedirectForTests } from '../../src/lib/apps/registry.js';
 import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,6 +60,9 @@ setMcpHomeRedirectForTests(homedir(), mkdtempSync(join(tmpdir(), 'dc-test-mcp-ho
 //    Likewise every chat spawn makes its identity's kept browser profile (owner 2026-11-28): one
 //    aimed at the real home lands in a throwaway dir, never in the developer's ~/.dreamcontext/browsers.
 setBrowsersHomeRedirectForTests(homedir(), mkdtempSync(join(tmpdir(), 'dc-test-browsers-home-')));
+//    The apps registry likewise: every app on the Mac is a recall doc and a tool now, so a test that does not
+//    fake HOME must not see the developer's installed apps.
+setAppsReadRedirectForTests(homedir(), mkdtempSync(join(tmpdir(), 'dc-test-apps-home-')));
 
 // 5. The prompt hook prints its long blocks in full once per session, keyed by session id under
 //    HOME (hook-delivery.ts firstInSession). Hook processes spawned with the real HOME and a reused

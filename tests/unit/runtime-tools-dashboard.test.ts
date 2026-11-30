@@ -327,7 +327,7 @@ describe('the dashboard reads the route through one hook', () => {
 
   it('the picker, the Super cards and the settings chip share one builder over it', () => {
     expect(read('hooks/usePickerTools.ts')).toMatch(/return withRuntime\(states, rt, t, \{ effort, addUnlisted \}\);/);
-    expect(read('components/sleepy/ChatPaneHost.tsx')).toMatch(/usePickerTools\(undefined, \{ addUnlisted: true, effort \}\)/);
+    expect(read('components/sleepy/ChatPaneHost.tsx')).toMatch(/usePickerTools\(undefined, \{ addUnlisted: true, effort, modelConfig: claudeConfig, tools \}\)/);
     expect(read('components/sleepy/ChatPaneHost.tsx')).toMatch(/capOf\(x\.tool, 'super', /);
   });
 });

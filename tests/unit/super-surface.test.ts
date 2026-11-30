@@ -448,9 +448,9 @@ describe('the window rules (D10, AC12)', () => {
     expect(edit).toMatch(/postSuperLayout\(api, patch\)/);
     // A save that did not land (refused, or no state answered) drops the patch and re-reads
     // the record: the screen never keeps an edit the server does not have (end review r8).
-    expect(edit).toMatch(/const notSaved = \(why: unknown\) => \{\n\s*settle\(\);/);
-    expect(edit).toMatch(/fetchSuperState\(api\)\.then\(\(st\) => \{ if \(st\) setSuperState\(withPendingEdits\(st\)\); \}\)/);
-    expect(edit).toMatch(/if \(!st\) \{ notSaved\('no state in the answer'\); return; \}/);
+    expect(edit).toMatch(/const notSaved = \(why: unknown\)(?:: Promise<void>)? => \{\n\s*settle\(\);/);
+    expect(edit).toMatch(/fetchSuperState\(api\)\.then\(\(st\) => \{ if \(st\) setSuperState\(withPendingEdits\(st\)\); \}, \(\) => undefined\)/);
+    expect(edit).toMatch(/if \(!st\) return notSaved\('no state in the answer'\);/);
     expect(edit).toMatch(/\n\s*notSaved,\n\s*\);/);
     expect(surface).toMatch(/if \(st\) setSuperState\(withPendingEdits\(st\)\);\n\s*\};/);
     // Each pending edit is read against the push with the earlier ones applied (withPendingPatches,
