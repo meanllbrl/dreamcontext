@@ -65,6 +65,7 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
         enabled: rule.on,
         onToggle: toggleAutoSwitch,
         ...(rule.error ? { error: rule.error } : {}),
+        ...(rule.shared ? { shared: rule.shared } : {}),
       }}
       newChatsLine={newChatsLine}
       onSetDefault={onSetDefault}

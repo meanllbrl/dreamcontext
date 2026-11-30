@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { credentialReadDeny, type SurfacePolicy } from '../../src/lib/agent-runtime/contract.js';
-import { runFolderInScope, writeAllowForms } from '../../src/lib/agent-runtime/core/surface-policy.js';
+import { callRunFoldersInScope, runFolderInScope, writeAllowForms } from '../../src/lib/agent-runtime/core/surface-policy.js';
 import { geminiPolicyVerdict, type GeminiGateCall } from '../../src/lib/agent-runtime/adapters/gemini/gate.js';
 import { geminiBridgeVerdict, type BridgeVerdictCtx } from '../../src/lib/t3-bridge/policy.js';
 import { readOnlyAllows } from '../../src/lib/t3-bridge/run.js';
@@ -99,6 +99,20 @@ describe('a prefix-admitted command whose Cwd is another project is not admitted
     expect(readOnlyAllows('Bash', { command: COMMAND }, scope)).toBe(true);
     expect(readOnlyAllows('Bash', { command: COMMAND, cwd: ws }, scope)).toBe(true);
     expect(readOnlyAllows('Bash', { command: COMMAND, cwd: sibling }, scope)).toBe(false);
+  });
+
+  it('every run-folder field the call carries is judged: a harmless cwd never covers a Cwd naming another project', () => {
+    expect(callRunFoldersInScope({ cwd: ws, Cwd: sibling }, ws, [])).toBe(false);
+    expect(callRunFoldersInScope({ cwd: '', Cwd: sibling }, ws, [])).toBe(false);
+    expect(callRunFoldersInScope({ Cwd: ws, cwd: sibling }, ws, [])).toBe(false);
+    expect(callRunFoldersInScope({ cwd: ws, Cwd: 7 }, ws, [])).toBe(false);
+    expect(callRunFoldersInScope({ cwd: ws, Cwd: ws }, ws, [])).toBe(true);
+    expect(callRunFoldersInScope({}, ws, [])).toBe(true);
+    expect(geminiBridgeVerdict(cardPolicy(), 'Bash', { command: COMMAND, cwd: ws, Cwd: sibling }, ctx()).kind).toBe('unlisted');
+    expect(gate({ CommandLine: COMMAND, Cwd: sibling, cwd: ws })).toEqual({ kind: 'defer' });
+    expect(gate({ CommandLine: COMMAND, Cwd: ws, cwd: sibling })).toEqual({ kind: 'defer' });
+    const scope = { tool: 'antigravity' as const, policy: { ...cardPolicy('deny'), run: 'headless' as const }, env: ENV, places: [ws], cwd: ws };
+    expect(readOnlyAllows('Bash', { command: COMMAND, cwd: ws, Cwd: sibling }, scope)).toBe(false);
   });
 
   it('a command no prefix admits is unchanged: still unlisted wherever it runs', () => {

@@ -28,7 +28,7 @@ import { plainCommands } from '../../../t3-bridge/headless-envelope.js';
 import { SUPER_CREW_SURFACES, geminiWriteRoots as bridgeWriteRoots, isUnderDreamcontextHome, shellAllowMatch } from '../../../t3-bridge/policy.js';
 // The light core only: the gate hook loads this module on every tool call (never `agent-runtime/index.js`).
 import type { DeniedKind, SurfacePolicy } from '../../contract.js';
-import { agentPlaces, isCodeConfigPath, isGeminiRead, pathValuesOf, readDeniedPath, runFolderInScope, treeHoldsDenied, writeAllowForms } from '../../core/surface-policy.js';
+import { agentPlaces, isCodeConfigPath, isGeminiRead, pathValuesOf, readDeniedPath, callRunFoldersInScope, treeHoldsDenied, writeAllowForms } from '../../core/surface-policy.js';
 
 export const ANTIGRAVITY_GATE_NAME = 'dreamcontext-gate';
 /** The hook touches this file each time it runs, so a child can prove it did. */
@@ -698,7 +698,7 @@ function verdictOf(call: GeminiGateCall, g: GeminiGateEnv): GeminiVerdict {
       }
       // S6: a prefix rule admits the command only where it runs inside the session's folders (the
       // CLI it starts finds its vault from its `Cwd`): any other folder follows `unlisted`.
-      if (allowedPrefix(command, p.shell.allow, g.env, placesOf) && runFolderInScope(call.args.Cwd, call.workspace, geminiWriteRoots(call, g))) return { kind: 'admit' };
+      if (allowedPrefix(command, p.shell.allow, g.env, placesOf) && callRunFoldersInScope(call.args, call.workspace, geminiWriteRoots(call, g))) return { kind: 'admit' };
     } else if (p.shell.base === 'all') {
       return { kind: 'admit' };
     }

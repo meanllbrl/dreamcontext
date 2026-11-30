@@ -232,5 +232,7 @@ export function renderNeutralRead(jsonl: string, o: { reply: boolean; bytes?: nu
   const cap = o.bytes && o.bytes > 0 ? o.bytes : DEFAULT_READ_BYTES;
   const buf = Buffer.from(jsonl, 'utf8');
   if (buf.length <= cap) return { text: renderTail({ text: jsonl, truncated: false }), reply: false };
-  return { text: renderTail({ text: buf.subarray(buf.length - cap).toString('utf8'), truncated: true }), reply: false };
+  const text = renderTail({ text: buf.subarray(buf.length - cap).toString('utf8'), truncated: true });
+  // One entry larger than the cap leaves nothing whole to render: say so instead of an empty read.
+  return { text: text || `(the newest transcript entry is larger than the ${cap}-byte read limit; read with a larger --bytes)`, reply: false };
 }

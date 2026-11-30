@@ -63,7 +63,7 @@ export interface ModelPickerProps {
   activeAccountId: string;
   onAccountChange?: (id: string) => void;
   /** The limit rule this chat's tool follows; `error` = the last change the server refused. */
-  autoSwitch?: { enabled: boolean; onToggle: () => void; error?: string };
+  autoSwitch?: { enabled: boolean; onToggle: () => void; error?: string; /** The default tool's name when the switch is its (shared). */ shared?: string };
   /** "New chats: Opus · High": what a new chat starts with. */
   newChatsLine?: string;
   onSetDefault?: () => void;
@@ -339,7 +339,7 @@ export function ModelPicker(p: ModelPickerProps) {
                 {p.autoSwitch && (
                   <label className="mp-switch">
                     <input type="checkbox" checked={p.autoSwitch.enabled} onChange={p.autoSwitch.onToggle} />
-                    <span>Auto-switch near a limit</span>
+                    <span>Auto-switch near a limit{p.autoSwitch.shared ? ` ${tx('chat.autoSwitch.sharedNote').replace('{tool}', p.autoSwitch.shared)}` : ''}</span>
                   </label>
                 )}
                 {p.autoSwitch?.error && <span className="mp-switch-error" role="alert" data-testid="model-picker-autoswitch-error">{p.autoSwitch.error}</span>}

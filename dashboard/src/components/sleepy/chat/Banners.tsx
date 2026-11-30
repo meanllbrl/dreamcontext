@@ -526,8 +526,11 @@ function AutoSwitchOffNotice({ move, detail, when, onDismiss, tool }: {
   onDismiss: () => void;
   tool: string;
 }) {
+  const { t } = useI18n();
   const rule = useToolRule(tool);
   const autoOn = rule.on === true && rule.count > 0;
+  // A pane that follows the default tool's switch says that turning it on reaches those chats too.
+  const onLabel = rule.shared ? t('chat.autoSwitch.onShared').replace('{tool}', rule.shared) : 'auto-switch on';
   const enable = () => { void rule.set(true); };
   return (
     <Notice
@@ -535,16 +538,18 @@ function AutoSwitchOffNotice({ move, detail, when, onDismiss, tool }: {
       slim
       icon={<Glyph.clock />}
       title={when ? `At the limit until ${when}` : 'Near the limit'}
-      detail={rule.error ? `${detail} ${rule.error}`.trim() : detail}
+      detail={detail}
       meta={move.sessionPercent !== undefined ? <UsageMeter label="5h" percent={move.sessionPercent} showValue /> : undefined}
       actions={rule.owner.kind !== 'unknown' && rule.count > 1 ? (
         autoOn
-          ? <NoticeChip tone="good"><Glyph.check />auto-switch on</NoticeChip>
+          ? <NoticeChip tone="good"><Glyph.check />{onLabel}</NoticeChip>
           : <NoticeButton primary disabled={rule.busy} onClick={enable}>{rule.error ? 'Try again' : 'Turn on auto-switch'}</NoticeButton>
       ) : undefined}
       onDismiss={onDismiss}
       testId="account-switch"
-    />
+    >
+      {rule.error && <NoticeRow className="chat-notice-error"><span role="alert" data-testid="account-switch-error">{rule.error}</span></NoticeRow>}
+    </Notice>
   );
 }
 

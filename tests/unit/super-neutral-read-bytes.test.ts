@@ -23,6 +23,12 @@ describe('renderNeutralRead byte cap', () => {
     expect(out.text.length).toBeLessThan(400);
   });
 
+  it('says so when the newest single entry is larger than the cap', () => {
+    const huge = line('assistant', `HUGE ${'z'.repeat(5000)}`);
+    const out = renderNeutralRead([line('user', 'ask'), huge].join('\n'), { reply: false, bytes: 300 });
+    expect(out.text).toContain('larger than the 300-byte read limit');
+  });
+
   it('defaults to DEFAULT_READ_BYTES without a bytes value', () => {
     const big = Array.from({ length: 2000 }, (_, i) => line('assistant', `turn ${i} ${'y'.repeat(100)}`)).join('\n');
     expect(Buffer.byteLength(big)).toBeGreaterThan(DEFAULT_READ_BYTES);

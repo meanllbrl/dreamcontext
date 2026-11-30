@@ -467,6 +467,21 @@ export function runFolderInScope(runAt: unknown, workspace: string, roots: reado
     .some((r) => within(at, nearestReal(r)));
 }
 
+/** The keys a command call may name its run folder by (the bridge wire's `cwd`, the agent's own `Cwd`). */
+export const RUN_FOLDER_KEYS: readonly string[] = Object.freeze(['cwd', 'Cwd']);
+
+/**
+ * {@link runFolderInScope} over EVERY run-folder field a call carries (end review r2): each of
+ * {@link RUN_FOLDER_KEYS} present in `input`, whatever its type, must be in scope, so a harmless
+ * `cwd` cannot cover a `Cwd` that names another project. A call with none runs in the workspace.
+ */
+export function callRunFoldersInScope(input: unknown, workspace: string, roots: readonly string[]): boolean {
+  const rec = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  const named = RUN_FOLDER_KEYS.filter((k) => Object.prototype.hasOwnProperty.call(rec, k));
+  if (!named.length) return runFolderInScope(undefined, workspace, roots);
+  return named.every((k) => runFolderInScope(rec[k], workspace, roots));
+}
+
 /**
  * A `write.allow` glob in the forms a REAL target path is matched against: as written, and with its
  * literal folder (the part before the first glob character) resolved to its real path. An edit is

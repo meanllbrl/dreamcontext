@@ -496,3 +496,6 @@ button.chat-notice-chip:hover { filter: brightness(0.97); }
   overflow-wrap: anywhere;
 }
 .chat-fallback-line svg { flex: 0 0 auto; width: 12px; height: 12px; position: relative; top: 1px; }
+
+/* A refused auto-switch change (lib/toolRules.ts): its own announced line under the headline. */
+.chat-notice-error { color: var(--color-danger); font-size: var(--font-size-xs); overflow-wrap: anywhere; }

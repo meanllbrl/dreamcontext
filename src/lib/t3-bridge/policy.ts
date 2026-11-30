@@ -20,7 +20,7 @@ import { memberFileWriteTarget, ownerStoreWriteTarget } from '../agents/member-f
 import { movesGuardedPlace } from '../agent-runtime/adapters/gemini/gate.js';
 import { isMarketingEnvPath } from '../marketing/path-guards.js';
 import type { SurfacePolicy } from '../agent-runtime/contract.js';
-import { isCodeConfigPath, isGeminiRead, pathValuesOf, readDeniedPath, runFolderInScope, treeHoldsDenied, writeAllowForms } from '../agent-runtime/core/surface-policy.js';
+import { isCodeConfigPath, isGeminiRead, pathValuesOf, readDeniedPath, callRunFoldersInScope, treeHoldsDenied, writeAllowForms } from '../agent-runtime/core/surface-policy.js';
 import { plainCommands } from './headless-envelope.js';
 
 export type ChatPermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
@@ -258,7 +258,7 @@ export function geminiBridgeVerdict(policy: SurfacePolicy, tool: string, input: 
     if (command && policy.shell.base === 'reads' && isGeminiRead(command, ctx.env, ctx.places)) return admitted();
     // S6: a prefix rule admits the command only where it runs inside the session's folders (the
     // CLI it starts finds its vault from that folder): any other `cwd` follows `unlisted`.
-    if (command && shellAllowMatch(command, policy.shell.allow, ctx.env, ctx.places) && runFolderInScope(rec.cwd ?? rec.Cwd, ctx.cwd, ctx.roots)) return admitted();
+    if (command && shellAllowMatch(command, policy.shell.allow, ctx.env, ctx.places) && callRunFoldersInScope(rec, ctx.cwd, ctx.roots)) return admitted();
     return unlisted('This command is not one this session runs on its own (git included, on Gemini).');
   }
   if (NETWORK_TOOLS.has(tool)) {

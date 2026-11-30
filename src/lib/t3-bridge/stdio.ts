@@ -38,7 +38,7 @@ import { isInjectedUserText } from './codex-history.js';
 import { isCardFeedbackText } from '../chat-view-spec.js';
 import { expandSlash, slashCommandNames } from './slash.js';
 import { codexStorePlan, planLaunchArgs } from '../codex-mcp.js';
-import { SURFACE_ENV, capacityStep, defaultSentId, getAdapter, markCapacity, shortPolicy, type FallbackFrame, type ModelInfo, type SurfacePolicy } from '../agent-runtime/index.js';
+import { SURFACE_ENV, capacityStep, capacityUntil, defaultSentId, getAdapter, markCapacity, shortPolicy, type FallbackFrame, type ModelInfo, type SurfacePolicy } from '../agent-runtime/index.js';
 
 export type AppContext = { key: string; text: string };
 
@@ -46,12 +46,18 @@ export type AppContext = { key: string; text: string };
 export const CHAT_LADDER_MAX = 6;
 
 /**
- * One owner turn's ladder bookkeeping in a chat (D6; end review r1, class fallback-outlives-its-turn).
- * A rung the ladder took answers THIS turn only, as the grey line says: the model the owner's turn
- * began on is remembered when the ladder first moves off it, and the next owner turn is sent on it
- * again (`beginOwnerTurn` returns it, the bridge sets it back before the turn starts, so that turn's
- * `system/init` names the owner's model). The owner's own `set_model` always wins and forgets it. A
- * turn the owner stopped is never sent again on another rung.
+ * One owner turn's ladder bookkeeping in a chat (D6; end review r1+r2, class fallback-outlives-its-turn).
+ *
+ * A rung the ladder took answers for as long as the grey line and the picker say, never longer:
+ *  - When the ladder first moves off the owner's choice, that choice is remembered, `''` (the
+ *    account's default, a pane started with no `--model`) included, with the id that was refused.
+ *  - At each later owner turn the choice comes back only once the refused id's capacity mark (the
+ *    one the picker reads, 15 minutes) has expired: while it is live the chat stays on the fallback
+ *    (the footer "… 15 dakika sonra yeniden denenir" is then exactly true, and no turn pays a known
+ *    refusal again); the check repeats at every owner turn until it restores.
+ *  - The owner's own `set_model` always wins and drops the pending restore.
+ *  - A turn the owner stopped is never sent again on another rung, and an attempt that belongs to
+ *    an earlier turn (it was waiting on the model list when the owner sent a new message) is dropped.
  */
 export class ChatLadderTurn<P = unknown> {
   /** The owner's words of this turn, sent again on the next rung; null = nothing to repeat. */
@@ -61,24 +67,36 @@ export class ChatLadderTurn<P = unknown> {
   /** The exact ids tried in this turn. */
   tried = new Set<string>();
   rungs = 0;
-  /** The model the owner's turn began on, once the ladder moved off it; null = not moved. */
-  private ownerModel: string | null = null;
+  /** Bumped at every owner turn: a ladder attempt carries the turn it belongs to. */
+  turn = 0;
+  /** The owner's choice the ladder moved off (`''` = the account default) and the id refused; null = none pending. */
+  private pending: { choice: string; refused: string } | null = null;
   private stopped = false;
 
-  /** A new owner turn: its bookkeeping starts over; returns the owner's model to set back, if the ladder moved it. */
-  beginOwnerTurn(prompt: P): string | null {
-    const back = this.ownerModel;
-    this.ownerModel = null;
+  /** `isMarked(model)`: a live capacity mark for that exact id on this account (injectable: tests pass a clock). */
+  constructor(private readonly isMarked: (model: string) => boolean = () => false) {}
+
+  /**
+   * A new owner turn: its bookkeeping starts over. Returns the owner's choice to set back before
+   * the turn is sent (`{ model: '' }` = the account default), or null: nothing moved, or the
+   * refused id's mark is still live (then it stays pending and is asked again next turn).
+   */
+  beginOwnerTurn(prompt: P): { model: string } | null {
+    this.turn += 1;
     this.stopped = false;
     this.prompt = prompt;
     this.tools = [];
     this.tried = new Set();
     this.rungs = 0;
+    if (!this.pending) return null;
+    if (this.pending.refused && this.isMarked(this.pending.refused)) return null;
+    const back = { model: this.pending.choice };
+    this.pending = null;
     return back;
   }
 
   /** The owner picked a model himself: his pick stands, nothing is set back. */
-  ownerSetModel(): void { this.ownerModel = null; }
+  ownerSetModel(): void { this.pending = null; }
 
   /** The owner pressed Stop in this turn. */
   ownerStopped(): void { this.stopped = true; }
@@ -88,9 +106,16 @@ export class ChatLadderTurn<P = unknown> {
     return !this.stopped && frame.terminal_reason !== 'aborted';
   }
 
-  /** The ladder moves the session from `current` (the model in force) to `next` for the rest of this turn. */
-  moved(current: string, next: string): void {
-    if (this.ownerModel === null && current) this.ownerModel = current;
+  /** Is an attempt started in `turn` still this turn's (no owner message came since)? */
+  current(turn: number): boolean { return turn === this.turn; }
+
+  /**
+   * The ladder moves the session off `current` (the model in force, `''` = the account default,
+   * refused as `refused`) to `next`. The first move away from the owner's choice is the one
+   * remembered; later rungs, in this turn or while the restore waits, never overwrite it.
+   */
+  moved(current: string, next: string, refused: string = current): void {
+    if (!this.pending) this.pending = { choice: current, refused };
     this.rungs += 1;
     this.tried.add(next);
     this.tools = [];
@@ -519,7 +544,11 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
    * the grey line as the C5 frame. A refusal after a tool ran, or with no rung left, ends the turn
    * with the frame's `to: null` (and its `ranTools`). Never another account.
    */
-  const ladder = new ChatLadderTurn<{ text: string; context: AppContext[] }>();
+  // The refused id's capacity mark decides when the owner's choice comes back (the same mark the picker reads).
+  const ladder = new ChatLadderTurn<{ text: string; context: AppContext[] }>((model) => {
+    const id = getAdapter(args.tool)?.id;
+    return !!id && capacityUntil(id, instanceAccount ?? INSTANCE_PRIMARY_ID, model, { home }) !== null;
+  });
   const ladderTakes = (frame: WireFrame): boolean => {
     if (frame.type === 'assistant' && !frame.parent_tool_use_id) {
       const content = (frame.message as { content?: unknown } | undefined)?.content;
@@ -543,14 +572,18 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       return false;
     }
     if (refused) markCapacity(adapter.id, account, refused, { home });
+    const attemptTurn = ladder.turn;
     void (async () => {
       const models = await adapter.models(account).catch(() => [] as ModelInfo[]);
+      // The owner sent a new message while the rungs were read: this attempt is the old turn's and
+      // is dropped (no move, no send), so the old words never run behind the new turn.
+      if (!ladder.current(attemptTurn)) return;
       // A Stop that came while the rungs were read: the turn ends as it is.
       if (!ladder.mayRetry(frame)) { onSessionFrame(frame, true); return; }
       const step = chatCapacityStep({ tool: adapter.id, account, refused, models, familyOrder: adapter.familyOrder, ranTools, tried: ladder.tried, home });
       emit(step.frame as unknown as WireFrame);
       if (!step.next) { onSessionFrame(frame, true); return; }
-      ladder.moved(currentModel, step.next);
+      ladder.moved(currentModel, step.next, refused);
       session.setModel(step.next);
       currentModel = step.next;
       chain = chain.then(() => session.send(prompt.text, prompt.context)).catch((err) => {
@@ -800,11 +833,14 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       if (keepsThread && !isInjectedUserText(text)) recordThreadTurn(session.nativeThreadId, args.cwd, 'user', text, home, args.account);
       const context = session.busy || nativeCommand ? [] : [...titler.nudge(), ...pending.splice(0), ...onceAThread(brain)];
       // A new owner turn (never a steer into a running one) is what the ladder repeats on capacity.
-      // The rung a capacity refusal took answered that turn only (the grey line says so): this turn
-      // goes on the owner's own model again, so its `system/init` names it (D6).
+      // A rung a capacity refusal took stays only while the refused model's 15-minute mark is live
+      // (the picker's footer says so); once it has expired this turn goes on the owner's own choice
+      // again, so its `system/init` names it (D6).
       if (!session.busy) {
         const back = ladder.beginOwnerTurn({ text: expanded ?? text, context });
-        if (back && back !== currentModel) { session.setModel(back); currentModel = back; }
+        // `back.model` may be '' (the account default): set exactly that; the session reads '' as
+        // its default model, as it did at start (session.ts `modelSelection`).
+        if (back && back.model !== currentModel) { session.setModel(back.model); currentModel = back.model; }
       }
       await session.send(expanded ?? text, args.tool === 'codex' ? fitCodexContext(context) : context);
       return;

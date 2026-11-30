@@ -34,7 +34,7 @@ import { writeGeminiTranscript as writeAntigravityTranscript } from '../agent-ru
 import { codexCachedModels, codexDefaultModel } from './registry.js';
 import { runBridgeStdio, type StdioDeps } from './stdio.js';
 import type { WireFrame } from './to-wire.js';
-import { agentPlaces, getAdapter, isGeminiRead, markCapacity, pathValuesOf, policyForSpec, readDeniedPath, runFolderInScope, treeHoldsDenied, type SurfacePolicy } from '../agent-runtime/index.js';
+import { agentPlaces, getAdapter, isGeminiRead, markCapacity, pathValuesOf, policyForSpec, readDeniedPath, callRunFoldersInScope, treeHoldsDenied, type SurfacePolicy } from '../agent-runtime/index.js';
 
 export interface T3RunOptions {
   cwd: string;
@@ -201,8 +201,7 @@ export function readOnlyAllows(toolName: string, input: unknown, scope?: ReadOnl
   if (policy.shell.base === 'reads' && isGeminiRead(command, env, places)) return true;
   // S6: a prefix rule admits the command only where it runs inside the session's folders
   // (`runFolderInScope`, the gate's and the answerer's one rule); any other folder is refused here.
-  const rec = input as { cwd?: unknown; Cwd?: unknown };
-  return allowedPrefix(command, policy.shell.allow, env, places) && runFolderInScope(rec.cwd ?? rec.Cwd, cwd, policy.extraRoots);
+  return allowedPrefix(command, policy.shell.allow, env, places) && callRunFoldersInScope(input, cwd, policy.extraRoots);
 }
 
 /** `write` and the fakes stand in for stdout and Codex in tests. */

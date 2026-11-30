@@ -208,7 +208,8 @@ describe('capacity marks in the picker (D6, C5: per exact sent id)', () => {
     expect(runsSurface('codex', 'super', TOOLS)).toBe(false);
     const hook = read('hooks/usePickerTools.ts');
     expect(hook).not.toMatch(/antigravity|OPT_IN/);
-    expect(read('components/settings/window/ModelChip.tsx')).toMatch(/usePickerTools\(isDefaultTool\(value\.tool\) \? value\.model : '', \{ surface: surface \?\? null \}\)/);
+    // One read per chip: its surface's list, or every tool filtered to the surface plus its locked ones (D16).
+    expect(read('components/settings/window/ModelChip.tsx')).toMatch(/usePickerTools\(isDefaultTool\(value\.tool\) \? value\.model : '', \{ surface: lockedIds\.length \? undefined : surface \?\? null \}\)/);
     expect(read('components/whiteboard/BoardChats.tsx')).toContain('surface="board-quick"');
     expect(read('components/whiteboard/BoardSuperField.tsx')).toContain('surface="board-quick"');
   });
