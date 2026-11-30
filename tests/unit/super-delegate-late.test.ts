@@ -308,6 +308,25 @@ describe('super delegate answered late', () => {
       expect((await readSuperState(root)).children[CHILD]).toMatchObject({ sleep: true, jobKey: 'sleep' });
     });
 
+    it('a second sleep in other words while the first is pending is refused `starting` (the job, not its wording)', async () => {
+      expect((await delegate({ job: 'sleep', prompt: 'Sleep now.', brief: 'sleep' })).json.result).toMatchObject({ pending: true });
+      expect((await delegate({ job: 'sleep', prompt: 'Run the consolidation, please.', brief: 'sleep' })).json.error).toBe('starting');
+      expect(commands()).toHaveLength(1);
+    });
+
+    it('still `starting` while the late answer is handled: past the agent\'s clock, until the child is recorded', async () => {
+      _setHeadlessChildStartForTests(startsUp as never);
+      const r = await delegate({ prompt: 'Slow landing.', brief: 'slow' });
+      const told = (r.json.result as { until: number }).until;
+      // Past the clock the agent was told, the late wait has ended and its handling begins.
+      await until(() => Date.now() > told + 5);
+      const again = await delegate({ prompt: 'Slow landing.', brief: 'slow' });
+      expect(['starting', 'already_running']).toContain(again.json.error);
+      await until(async () => Object.keys((await readSuperState(root)).children).length === 1, 2_000);
+      expect(commands()).toHaveLength(1);
+      expect(headless).toHaveLength(1);
+    });
+
     it('any job kind: two delegates of the same prompt in flight at once start one child', async () => {
       const [a, b] = await Promise.all([delegate({ prompt: 'Same job.', brief: 'same' }), delegate({ prompt: 'Same job.', brief: 'same' })]);
       expect([a.json.error, b.json.error].filter((e) => e === 'starting')).toHaveLength(1);

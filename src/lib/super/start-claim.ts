@@ -6,7 +6,8 @@
  *
  *  - the JOB (`jobKey`: `sleep` for a sleep job, else a hash of its prompt): held in memory from
  *    the call's check until the call ends (by then the child is recorded with the same key, or
- *    the start is pending in `startingJobs`); the recorded key keeps it while the child runs.
+ *    the start is pending in `startingJobs`, matched by the same key until its late answer is
+ *    handled); the recorded key keeps it while the child runs.
  *  - the CHILD's conversation id the server names (`childId`): exactly one of the window's spawn
  *    or the server's own start without a window takes it, whichever comes first; the other one
  *    is refused (a late window never opens a second copy, the fallback never twins the window's).

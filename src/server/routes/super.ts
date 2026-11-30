@@ -218,21 +218,24 @@ export function _setDelegateWaitsForTests(w: { answerMs: number; graceMs: number
 }
 
 /** A start the window has not answered yet but may still open (`delegate_pending`). */
-interface StartingJob { prompt: string; fromRow?: string; since: number; until: number; migration?: string[] }
+/** `until`: the clock the agent is told; `holdUntil`: how long it really blocks the same job (it
+ *  outlasts the late answer's handling, a headless start included, and goes when that ends:
+ *  dropStarting). `jobKey`: the job however it is worded (start-claim.ts). */
+interface StartingJob { prompt: string; jobKey: string; fromRow?: string; since: number; until: number; holdUntil: number; migration?: string[] }
 /** Per super (superKey): the starts still pending. In memory: they live as long as the wait does. */
 const startingJobs = new Map<string, StartingJob[]>();
-function startingOf(key: string, prompt: string, fromRow: string | undefined, now = Date.now()): StartingJob | null {
-  return (startingJobs.get(key) ?? []).find((j) => j.until > now && (j.prompt === prompt || (!!fromRow && j.fromRow === fromRow))) ?? null;
+function startingOf(key: string, prompt: string, fromRow: string | undefined, now = Date.now(), jobKey?: string): StartingJob | null {
+  return (startingJobs.get(key) ?? []).find((j) => j.holdUntil > now && (j.prompt === prompt || (!!jobKey && j.jobKey === jobKey) || (!!fromRow && j.fromRow === fromRow))) ?? null;
 }
 /** The pending starts of one super (they count against its cap while they wait). */
 function startingCount(key: string, now = Date.now()): number {
-  return (startingJobs.get(key) ?? []).filter((j) => j.until > now).length;
+  return (startingJobs.get(key) ?? []).filter((j) => j.holdUntil > now).length;
 }
 /** Every super's pending starts in one vault (main's key is the vault root). */
 function vaultStarting(root: string, now = Date.now()): number {
   const main = superKey(root);
   let n = 0;
-  for (const [k, list] of startingJobs) if (k === main || k.startsWith(`${main}\u0000`)) n += list.filter((j) => j.until > now).length;
+  for (const [k, list] of startingJobs) if (k === main || k.startsWith(`${main}\u0000`)) n += list.filter((j) => j.holdUntil > now).length;
   return n;
 }
 function dropStarting(key: string, j: StartingJob): void {
@@ -1428,8 +1431,9 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       // told so in plain words, never asked to delegate it again.
       // Until the late wait ends (deadline + 2 graces + the margin): no gap in which the same job
       // could be delegated again while this one may still open.
-      pending = { prompt: job.prompt, ...(fromRow ? { fromRow: fromRow.id } : {}), since: sentAt, until: deadline + 2 * delegateGraceMs + delegateMarginMs, ...(job.migration?.length ? { migration: job.migration } : {}) };
-      if (job.migration?.length) noteMigrationStarting(root, pending.until);
+      const until = deadline + 2 * delegateGraceMs + delegateMarginMs;
+      pending = { prompt: job.prompt, jobKey: jobKeyOf(job), ...(fromRow ? { fromRow: fromRow.id } : {}), since: sentAt, until, holdUntil: until + HEADLESS_START_MS + 3 * delegateGraceMs, ...(job.migration?.length ? { migration: job.migration } : {}) };
+      if (job.migration?.length) noteMigrationStarting(root, pending.holdUntil);
       startingJobs.set(dKey, [...(startingJobs.get(dKey) ?? []), pending]);
       // From here the start counts against the cap as a pending start (startingCount), and no
       // longer as a delegate in flight: that count marks every lean child spawned meanwhile.
@@ -1639,8 +1643,8 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         if (!job.tool && !extra.firstRead) {
           // Still "starting" while it comes up: it counts against the cap, and the same job
           // delegated meanwhile is refused `starting`, never started twice.
-          if (p) p.until = Date.now() + HEADLESS_START_MS + delegateGraceMs;
-          if (p && job.migration?.length) noteMigrationStarting(root, p.until);
+          if (p) { p.until = Date.now() + HEADLESS_START_MS + delegateGraceMs; p.holdUntil = Math.max(p.holdUntil, p.until); }
+          if (p && job.migration?.length) noteMigrationStarting(root, p.holdUntil);
           triedHeadless = true;
           const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
           appendOpenLog('delegate_late_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
@@ -1715,7 +1719,7 @@ async function delegateMigration(c: SuperCaller, b: Record<string, unknown>, res
     await delegateJob(c, res, root, job, undefined, undefined, note, origin.ref, undefined, undefined);
   } finally {
     // Still pending in the window (landLate clears it), else the record or the pool covers it now.
-    if (!(startingJobs.get(superKey(root, c.superId)) ?? []).some((j) => j.migration?.length && j.until > Date.now())) clearMigrationStarting(root);
+    if (!(startingJobs.get(superKey(root, c.superId)) ?? []).some((j) => j.migration?.length && j.holdUntil > Date.now())) clearMigrationStarting(root);
   }
 }
 
@@ -2715,7 +2719,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // later started a twin.
     const jobKey = jobKeyOf(job);
     if (fromId && claimed.has(fromId)) { refuse(res, 409, 'claimed', 'that pool job is being started right now'); return; }
-    const pendingNow = b.force === true ? null : startingOf(claimKey, startingPrompt, fromRow?.id);
+    const pendingNow = b.force === true ? null : startingOf(claimKey, startingPrompt, fromRow?.id, Date.now(), jobKey);
     if (pendingNow || !claimJob(claimKey, jobKey)) {
       refuse(res, 409, 'starting', `this job is already starting${pendingNow ? `: the window is slow to open it and it is recorded by itself when it does, by ${clock(pendingNow.until)}` : ' (another delegate for it is in flight)'}. Wait and check \`dreamcontext super state\`; do not delegate it again`, pendingNow ? { until: pendingNow.until } : {});
       return;
@@ -2727,7 +2731,8 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     try {
       if (b.force !== true) {
         // Read fresh: the call's snapshot may predate a start that just landed (the record is
-        // written before the pending entry goes, so one of the two always shows it).
+        // written before the pending entry is dropped, and that entry outlasts the late answer's
+        // handling, so one of the two always shows it).
         const fresh = await readSuperState(root, c.superId, superSanitizeOpts());
         const twin = Object.entries(fresh.children).find(([sid, ch]) => sid !== succeeds && (ch.jobKey ?? (ch.sleep ? 'sleep' : undefined)) === jobKey && (isLiveChat(sid) || childIsLive(fresh, sid)));
         if (twin) {
