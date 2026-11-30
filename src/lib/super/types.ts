@@ -904,6 +904,8 @@ export interface SuperChild {
   outward?: OutwardGrant;
   /** Started with `delegate --job sleep`: the one delegated child that may run `sleep start`. */
   sleep?: true;
+  /** The job it runs (start-claim.ts `jobKeyOf`): the same job is not delegated again while it lives. */
+  jobKey?: string;
   /** C3 (plan iyilesme-360 D3): the conversation keys of the Super chat that delegated it (its pin
    *  id and the record's session), stamped at delegate, copied on `--succeeds`. `learn` in this
    *  child treats a quote of that chat as "here" (owner-quote.ts delegatingKeys). At most 8. */

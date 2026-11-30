@@ -37,6 +37,7 @@ import { consumeCrewTicket, membersDelegating, mintCrewTicket, noteDelegating } 
 import { superKey } from '../../src/lib/super/store.js';
 import { _setHeadlessChildStartForTests } from '../../src/server/headless-child.js';
 import { registerLiveChat, unregisterLiveChat, type LiveChatEntry } from '../../src/server/routes/agent-chat-live.js';
+import { _resetStartClaimsForTests, claimDelegatedChild } from '../../src/lib/super/start-claim.js';
 
 const CHILD = 'late-child';
 const until = async (cond: () => Promise<boolean> | boolean, ms = 3_000) => {
@@ -280,5 +281,86 @@ describe('super delegate answered late', () => {
     deliverSuperResult(token, commands()[0].id, { ok: true, result: { sessionId: CHILD } });
     await until(async () => (await readSuperState(root)).pool.length === 0);
     expect((await readSuperState(root)).children[CHILD]).toBeTruthy();
+  });
+
+  // Field 2026-11-30 02:45: one sleep delegate answered `pending`; the window opened it late
+  // (23:46:41Z), which dropped its `starting` entry, and the same job delegated one second later
+  // started a twin. A pending delegate starts exactly once, whichever way it lands.
+  describe('a pending delegate starts exactly once', () => {
+    beforeEach(() => _resetStartClaimsForTests());
+
+    it('the window opens it late and the same job is delegated again at once: refused, one child', async () => {
+      const job = { job: 'sleep', prompt: 'Run the sleep consolidation now.', brief: 'sleep' };
+      expect((await delegate(job)).json.result).toMatchObject({ pending: true, started: false });
+      // The late answer and the second delegate race (the field's 1 s gap, here none).
+      const [, again] = await Promise.all([
+        Promise.resolve().then(() => deliverSuperResult(token, commands()[0].id, { ok: true, result: { sessionId: CHILD } })),
+        delegate(job),
+      ]);
+      expect(again.status).toBe(409);
+      expect(['starting', 'already_running']).toContain(again.json.error);
+      await until(async () => !!(await readSuperState(root)).children[CHILD]);
+      // Landed and running: still refused, by the record now, whatever the words of the next one.
+      const later = await delegate({ ...job, prompt: 'Sleep again please.' });
+      expect(later.json).toMatchObject({ error: 'already_running', child: CHILD });
+      expect(commands()).toHaveLength(1);
+      expect(Object.keys((await readSuperState(root)).children)).toEqual([CHILD]);
+      expect((await readSuperState(root)).children[CHILD]).toMatchObject({ sleep: true, jobKey: 'sleep' });
+    });
+
+    it('a second sleep in other words while the first is pending is refused `starting` (the job, not its wording)', async () => {
+      expect((await delegate({ job: 'sleep', prompt: 'Sleep now.', brief: 'sleep' })).json.result).toMatchObject({ pending: true });
+      expect((await delegate({ job: 'sleep', prompt: 'Run the consolidation, please.', brief: 'sleep' })).json.error).toBe('starting');
+      expect(commands()).toHaveLength(1);
+    });
+
+    it('still `starting` while the late answer is handled: past the agent\'s clock, until the child is recorded', async () => {
+      _setHeadlessChildStartForTests(startsUp as never);
+      const r = await delegate({ prompt: 'Slow landing.', brief: 'slow' });
+      const told = (r.json.result as { until: number }).until;
+      // Past the clock the agent was told, the late wait has ended and its handling begins.
+      await until(() => Date.now() > told + 5);
+      const again = await delegate({ prompt: 'Slow landing.', brief: 'slow' });
+      expect(['starting', 'already_running']).toContain(again.json.error);
+      await until(async () => Object.keys((await readSuperState(root)).children).length === 1, 2_000);
+      expect(commands()).toHaveLength(1);
+      expect(headless).toHaveLength(1);
+    });
+
+    it('any job kind: two delegates of the same prompt in flight at once start one child', async () => {
+      const [a, b] = await Promise.all([delegate({ prompt: 'Same job.', brief: 'same' }), delegate({ prompt: 'Same job.', brief: 'same' })]);
+      expect([a.json.error, b.json.error].filter((e) => e === 'starting')).toHaveLength(1);
+      expect(commands()).toHaveLength(1);
+      // --force still runs the same job twice on purpose once nothing is in flight.
+      deliverSuperResult(token, commands()[0].id, { ok: true, result: { sessionId: CHILD } });
+      await until(async () => !!(await readSuperState(root)).children[CHILD]);
+      expect((await delegate({ prompt: 'Same job.' })).json.error).toBe('already_running');
+      await delegate({ prompt: 'Same job.', force: true });
+      expect(commands()).toHaveLength(2);
+    });
+
+    it('the window begins opening it as the late wait ends: the server records that child, never starts its own', async () => {
+      _setHeadlessChildStartForTests(startsUp as never);
+      await delegate({ prompt: 'Race the window.', brief: 'race' });
+      const childId = String((commands()[0].args as { childId: string }).childId);
+      // The window's spawn took the id (its socket upgraded) but its process is not up yet.
+      expect(claimDelegatedChild(childId, 'window')).toBe(true);
+      await until(async () => !!(await readSuperState(root)).children[childId], 2_000);
+      expect(headless).toHaveLength(0);
+      expect(log()).toMatch(/"event":"delegate_late_found"/);
+    });
+
+    it('the server started it itself: a window that opens it later is refused, the child runs under the named id', async () => {
+      _setHeadlessChildStartForTests(startsUp as never);
+      await delegate({ prompt: 'Late window.', brief: 'late' });
+      const childId = String((commands()[0].args as { childId: string }).childId);
+      await until(async () => !!(await readSuperState(root)).children[childId], 2_000);
+      expect(headless).toHaveLength(1);
+      expect(headless[0].sessionId).toBe(childId);
+      // The late window's spawn of the same id: refused, so no second copy.
+      expect(claimDelegatedChild(childId, 'window')).toBe(false);
+      expect(claimDelegatedChild(childId, 'headless')).toBe(true);
+      expect((await delegate({ prompt: 'Late window.' })).json.error).toBe('already_running');
+    });
   });
 });

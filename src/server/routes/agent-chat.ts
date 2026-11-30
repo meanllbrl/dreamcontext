@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { appendOpenLog } from '../../lib/window-open-log.js';
+import { claimDelegatedChild } from '../../lib/super/start-claim.js';
 import { ownerPicturePaths } from '../../lib/t3-bridge/pictures.js';
 import { appRuntimePath } from '../../lib/app-cli-path.js';
 import { bindTake, voiceTakeBlock, type TakeRecord } from '../../lib/voice/voiceLog.js';
@@ -1116,6 +1117,9 @@ export function shouldRejectAutomationResume(
 
 /** WS close code for "your device was signed out". */
 export const DEVICE_REVOKED_CLOSE = 4401;
+/** WS close code for "the server already started this delegated child itself": the client's
+ *  ordinary reconnect (a reattach with `resume`) then adopts that child. */
+export const DELEGATED_ELSEWHERE_CLOSE = 4420;
 
 /**
  * The device a phone chat socket authenticated with: which store judged it, and the sha256 of
@@ -2091,6 +2095,16 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
         const assistantEnv = assistant
           ? { DREAMCONTEXT_ASSISTANT_URL: `http://127.0.0.1:${port}`, DREAMCONTEXT_ASSISTANT_TOKEN: assistantToken() }
           : undefined;
+        // A delegated child's id the server already started itself (no window answered in time):
+        // a late window never opens a second copy (start-claim.ts). Its reconnect, a reattach
+        // with `resume`, adopts the server's child instead (above).
+        if (sessionId && !resumeId && !claimDelegatedChild(sessionId, 'window')) {
+          appendOpenLog('delegate_window_refused', { child: sessionId.slice(0, 8), why: 'started_headless' });
+          try { ws.close(DELEGATED_ELSEWHERE_CLOSE, 'started_without_window'); } catch { /* gone */ }
+          settleSupersede(false);
+          releaseOpening();
+          return;
+        }
         let accepted = false;
         const onAccepted = (): void => {
           accepted = true;

@@ -29,6 +29,7 @@ import { asOwnerLanguage } from './owner-language.js';
 import { bindingVerdict, currentBinding, noteOwnWrite } from './record-binding.js';
 import { archiveDoneLines } from './pad-archive.js';
 import { cleanPadRefs } from './pad.js';
+import { JOB_KEY_RE } from './start-claim.js';
 
 /**
  * The Super Agent's state file — `state/.super-agent.json`, one per vault (plan-r7 D2).
@@ -353,6 +354,7 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     if (child.row === 'stuck' && typeof c.startError === 'string') child.startError = c.startError.slice(0, MAX_START_ERROR);
     if (c.awaited === true) child.awaited = true;
     if (c.sleep === true) child.sleep = true;
+    if (typeof c.jobKey === 'string' && JOB_KEY_RE.test(c.jobKey)) child.jobKey = c.jobKey;
     if (c.firstRead === true) child.firstRead = true;
     if (typeof c.firstReadAnnounced === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(c.firstReadAnnounced)) child.firstReadAnnounced = c.firstReadAnnounced;
     if (typeof c.origin === 'string' && MSG_REF_RE.test(c.origin)) child.origin = c.origin;
