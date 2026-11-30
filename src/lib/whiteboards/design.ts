@@ -86,14 +86,21 @@ const TOKEN_CHARS_RE = /^[A-Za-z0-9 #%.,()+\-/_*]+$/;
 /**
  * Why a token value is refused, or null when it is fine. One allowed-character class (letters,
  * digits, space, `# % . , ( ) + - / _` and `*` not next to `/`), 1-200 chars, no `url(` and no
- * `var(` in any case: a value can never end, comment out or escape its declaration, and never
- * reaches the network.
+ * `var(` in any case, parentheses balanced (an open `(` would carry the rest of the theme's
+ * `:root` block into this one value): a value can never end, comment out or escape its
+ * declaration, and never reaches the network.
  */
 export function tokenValueProblem(v: unknown): string | null {
   if (typeof v !== 'string') return 'a token value is a string';
   if (v.length < 1 || v.length > MAX_TOKEN_VALUE) return `a token value is 1-${MAX_TOKEN_VALUE} characters`;
   if (!TOKEN_CHARS_RE.test(v)) return 'a token value holds only letters, digits, spaces and # % . , ( ) + - / _ * (no quotes, backslash, ; or braces)';
   if (v.includes('/*') || v.includes('*/')) return 'a token value cannot hold a CSS comment (/* or */)';
+  let depth = 0;
+  for (const ch of v) {
+    if (ch === '(') depth++;
+    else if (ch === ')' && --depth < 0) break;
+  }
+  if (depth !== 0) return 'a token value needs balanced parentheses: every ( closed by a )';
   const lower = v.toLowerCase();
   if (lower.includes('url(')) return 'a token value cannot hold url(';
   if (lower.includes('var(')) return 'a token value cannot reference another token (var(); themes inherit with extends';

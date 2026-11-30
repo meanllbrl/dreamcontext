@@ -46,8 +46,8 @@ const use = (u: DesignUse, extra: Partial<DesignElementLike> = {}) => card({ use
 
 describe('token values (C1)', () => {
   it('accepts ordinary values, calc with *, and refuses every escape form', () => {
-    for (const ok of ['#0055FF', '12px', '600 14px/1.5 Inter, system-ui', 'calc(4px * 2)', 'rgba(0,0,0,.2)', '0 1px 2px rgba(0,0,0,.1)']) expect(tokenValueProblem(ok)).toBeNull();
-    for (const bad of ['/* x', 'a */', 'a\\b', '"x"', "'x'", 'a\nb', 'red;', '}', 'URL(x)', 'url(x)', 'var(--x)', '', 'x'.repeat(201)]) {
+    for (const ok of ['#0055FF', '12px', '600 14px/1.5 Inter, system-ui', 'calc(4px * 2)', 'rgba(0,0,0,.2)', '0 1px 2px rgba(0,0,0,.1)', 'color-mix(in srgb, #fff 40%, rgb(0,0,0))']) expect(tokenValueProblem(ok)).toBeNull();
+    for (const bad of ['/* x', 'a */', 'a\\b', '"x"', "'x'", 'a\nb', 'red;', '}', 'URL(x)', 'url(x)', 'var(--x)', 'rgb(0,85,255', 'calc((4px * 2)', 'a)', ')(', '', 'x'.repeat(201)]) {
       expect(tokenValueProblem(bad), bad).not.toBeNull();
     }
   });
