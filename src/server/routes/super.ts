@@ -1814,7 +1814,7 @@ export const TEAM_HINT_DEADLINE_MS = 1_500;
  * server asks its recall worker (the corpus lives there, plan hafiza-sureci C4) and never waits
  * longer than {@link TEAM_HINT_DEADLINE_MS}: no answer is no hint.
  */
-async function delegateTeamHint(root: string, job: Job, child: string): Promise<string | null> {
+export async function delegateTeamHint(root: string, job: Job, child: string): Promise<string | null> {
   const text = `${job.brief}\n${job.prompt.slice(0, 2_000)}`;
   let fit: { slug: string; title: string; role: string } | null;
   if (modelHost() !== null) {

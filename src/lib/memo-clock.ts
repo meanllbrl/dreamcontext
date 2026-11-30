@@ -63,7 +63,8 @@ export function memoClockTick(at: number = performance.now()): boolean {
   if (lastUsedAt <= lastReleaseAt) return false;
   if (at - lastUsedAt < idleMs()) return false;
   releaseAllMemos();
-  lastReleaseAt = at;
+  // Everything used up to the last stamp is released; a stamp after this one starts a new spell.
+  lastReleaseAt = lastUsedAt;
   collectSoon();
   return true;
 }

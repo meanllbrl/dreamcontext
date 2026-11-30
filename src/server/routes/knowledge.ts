@@ -74,6 +74,8 @@ const ASSET_CACHE_MAX = 256;
 const assetCache = new Map<string, { mimeType: string; dataURL: string; bytes: number }>();
 // Released after the server's quiet window with every other memo (memo-clock.ts).
 registerMemo('board-assets', () => { assetCache.clear(); });
+/** Test seam: how many board images the server holds. */
+export function _assetCacheSize(): number { return assetCache.size; }
 
 function cacheGet(key: string): { mimeType: string; dataURL: string; bytes: number } | undefined {
   touchMemo();

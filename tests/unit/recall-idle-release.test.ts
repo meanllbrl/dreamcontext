@@ -1,33 +1,16 @@
 /**
- * Plan dev-json-bolme C4: a warm dashboard server lets go of the recall models and the parsed recall data
- * after a quiet spell (30 min by default), never while a model call is running, and the next request loads
- * them again and answers the same. The model runtime is a counting fake here (no download, no ONNX).
+ * Plan hafiza-sureci C5 (was dev-json-bolme C4): the dashboard server lets go of its parsed recall data
+ * after a quiet spell through the one memo clock, and the next build reads the disk again and gives the
+ * same corpus. The models no longer live in the server: they sit in the recall worker, which exits when
+ * idle (tests/unit/recall-worker-lifecycle.test.ts).
  */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const fake = vi.hoisted(() => ({ loads: 0, disposed: 0, gate: null as Promise<void> | null }));
-
-vi.mock('@huggingface/transformers', () => ({
-  env: {},
-  pipeline: async () => {
-    fake.loads++;
-    const extractor = async (text: string | string[]) => {
-      if (fake.gate) await fake.gate;
-      const t = Array.isArray(text) ? text.join('|') : text;
-      const v = new Float32Array(4);
-      for (let i = 0; i < t.length; i++) v[i % 4] += t.charCodeAt(i) / 1000;
-      return { data: v, dims: [1, 4] };
-    };
-    return Object.assign(extractor, { dispose: async () => { fake.disposed++; } });
-  },
-}));
-
-import { embedQuery } from '../../src/lib/embeddings/embedder.js';
 import { buildCorpusCached } from '../../src/lib/recall-corpus-cache.js';
-import { releaseRecallIfIdle } from '../../src/server/routes/recall.js';
+import { _resetMemoClock, memoClockTick, memoLastUsedAt, releaseAllMemos } from '../../src/lib/memo-clock.js';
 
 const MIN = 60_000;
 let dir: string;
@@ -39,53 +22,16 @@ beforeAll(() => {
   mkdirSync(join(root, 'knowledge'), { recursive: true });
   writeFileSync(join(root, 'knowledge', 'orbit.md'), '---\nname: orbit\ndescription: orbit tiles\n---\n## Tiles\nsquare orbit tiles\n');
 });
-afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
+afterAll(() => { _resetMemoClock(); rmSync(dir, { recursive: true, force: true }); });
 
-describe('idle release (C4)', () => {
-  it('releases nothing inside the window; after it, the model is disposed and reloads with the same answer', async () => {
-    const first = await embedQuery('orbit tiles');
-    expect(fake.loads).toBe(1);
-    expect(releaseRecallIfIdle(Date.now())).toBe(false);
-    expect(releaseRecallIfIdle(Date.now() + 29 * MIN)).toBe(false);
-    expect(fake.disposed).toBe(0);
-
-    expect(releaseRecallIfIdle(Date.now() + 31 * MIN)).toBe(true);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(fake.disposed).toBe(1);
-
-    const again = await embedQuery('orbit tiles');
-    expect(fake.loads).toBe(2);
-    expect(Array.from(again!)).toEqual(Array.from(first!));
-  });
-
-  it('never releases the model while a call of its own is running; the next tick does', async () => {
-    await embedQuery('warm');
-    const loads = fake.loads;
-    const disposed = fake.disposed;
-    let open!: () => void;
-    fake.gate = new Promise<void>((r) => { open = r; });
-    const running = embedQuery('a long index build');
-    await new Promise((r) => setTimeout(r, 0));
-
-    expect(releaseRecallIfIdle(Date.now() + 31 * MIN)).toBe(false);
-    expect(fake.disposed).toBe(disposed);
-
-    open();
-    fake.gate = null;
-    expect(await running).not.toBeNull();
-    expect(fake.loads).toBe(loads);
-    expect(releaseRecallIfIdle(Date.now() + 31 * MIN)).toBe(true);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(fake.disposed).toBe(disposed + 1);
-  });
-
-  it('drops the parsed corpus too: the next build reads the disk again and gives the same corpus', () => {
+describe('idle release (C5)', () => {
+  it('drops the parsed corpus: the next build reads the disk again and gives the same corpus', () => {
     buildCorpusCached(root);
     const a = buildCorpusCached(root);
     const parse = vi.spyOn(JSON, 'parse');
     buildCorpusCached(root);
     const warm = parse.mock.calls.length;
-    releaseRecallIfIdle(Date.now() + 31 * MIN);
+    releaseAllMemos();
     parse.mockClear();
     const b = buildCorpusCached(root);
     const cold = parse.mock.calls.length;
@@ -93,5 +39,16 @@ describe('idle release (C4)', () => {
     // Warm: only the small per-call reads (config); cold: the cache manifest and buckets are parsed again.
     expect(cold).toBeGreaterThan(warm);
     expect(b.map((d) => [d.relPath, d.title, d.body])).toEqual(a.map((d) => [d.relPath, d.title, d.body]));
+  });
+
+  it('a corpus build stamps the clock, and the tick releases it only after the quiet window', () => {
+    _resetMemoClock();
+    buildCorpusCached(root);
+    const used = memoLastUsedAt();
+    expect(used).toBeGreaterThan(0);
+    expect(memoClockTick(used + 29 * MIN)).toBe(false);
+    expect(memoClockTick(used + 31 * MIN)).toBe(true);
+    // Released once: a second tick with nothing used since does nothing.
+    expect(memoClockTick(used + 62 * MIN)).toBe(false);
   });
 });

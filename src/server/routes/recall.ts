@@ -105,6 +105,8 @@ const corpusCache = new Map<string, CacheEntry>();
 // The server's copy (the Haiku search's BM25 fallback, a search with the worker down) is released
 // after the quiet window (memo-clock.ts); the worker keeps its own, gone when it exits.
 registerMemo('recall-route-corpus', () => { corpusCache.clear(); });
+/** Test seam: how many corpora the route holds. */
+export function _routeCorpusCacheSize(): number { return corpusCache.size; }
 
 export function corpusFor(contextRoot: string, types: CorpusType[], minLevel: number | null): CorpusDoc[] {
   touchMemo();

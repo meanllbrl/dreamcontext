@@ -1,7 +1,8 @@
 // A stand-in recall worker for the lifecycle tests: speaks the real protocol (C1) with scripted
 // behaviour per call. `args.do`: 'echo' (answer the pid), 'hang' (never answer), 'slow' (answer
 // after args.ms), 'crash' (exit 1 now), 'long' (a long job reporting progress every args.beat ms
-// for args.ms). FAKE_BUILD_ID sets the build id it reports; FAKE_NO_READY never says ready.
+// for args.ms). FAKE_BUILD_ID sets the build id it reports; FAKE_NO_READY never says ready;
+// FAKE_HANG_ALL never answers any call.
 process.on('disconnect', () => { process.exit(0); });
 
 const send = (m) => { if (process.connected) process.send(m); };
@@ -10,6 +11,7 @@ process.on('message', (m) => {
   if (m.t === 'shutdown') process.exit(0);
   if (m.t !== 'call') return;
   const a = m.args ?? {};
+  if (process.env.FAKE_HANG_ALL) return; // a hung worker: no call ever answers
   switch (a.do) {
     case 'hang':
       return;

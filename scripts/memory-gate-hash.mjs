@@ -98,6 +98,7 @@ export const IGNORE = Object.freeze({
   'src/server/routes/recall-cloud.ts': 'dashboard route (cloud-index settings)',
   'src/server/routes/recall-options.ts': 'dashboard route (recall settings page)',
   'src/server/routes/recall.ts': 'dashboard route; it runs the same hybridPromptRecall the hook runs, which is hashed',
+  'src/server/recall-worker/ops.ts': 'the dashboard server\'s recall worker; it runs the same hybridPromptRecall and judgeShortlist the hook runs (hashed), and the measured hooks never ask a live server',
   'src/server/index.ts': 'wires the dashboard routes (recall via the live server); the measured hooks never ask a live server',
 });
 
