@@ -33,6 +33,8 @@ export interface HeadlessChildOpts {
   prompt?: string;
   /** Resume this recorded child's conversation instead of a new one. */
   resumeId?: string;
+  /** A new child's conversation id (the one its delegate named, start-claim.ts); else a fresh one. */
+  sessionId?: string;
   mode: string;
   model?: string;
   effort?: string;
@@ -72,7 +74,7 @@ export async function startChildHeadless(o: HeadlessChildOpts): Promise<Headless
   if (!o.resumeId && !o.prompt) return { ok: false, why: 'no first prompt' };
   const contextRoot = resolve(o.contextRoot);
   const projectRoot = dirname(contextRoot);
-  const sessionId = o.resumeId ?? randomUUID();
+  const sessionId = o.resumeId ?? o.sessionId ?? randomUUID();
   if (o.resumeId && findLiveChat(o.resumeId)) return { ok: true, sessionId };
   const { startChatSession } = await import('./routes/agent-chat.js');
   const sock = new HeadlessSocket();

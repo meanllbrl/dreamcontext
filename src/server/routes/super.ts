@@ -52,6 +52,7 @@ import { boardFactLine, opsBlock, readOpsCard } from '../../lib/ops-card.js';
 import { cardKey, REPEATED_NOTE, shellAteField, shellAteMessage } from '../../lib/super/ask-card.js';
 import { LaterError, laterKeyOf, laterKeys, setLater } from '../../lib/super/later.js';
 import { startChildHeadless } from '../headless-child.js';
+import { claimDelegatedChild, claimJob, expectDelegatedChild, jobKeyOf, releaseJob } from '../../lib/super/start-claim.js';
 import { HEADLESS_START_MS } from '../headless-super.js';
 import {
   agendaMissing, backgroundBusy, containerIdFor, ensureAgendaCard, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
@@ -1402,6 +1403,9 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // D8, D9: his reference pictures, copied for this child (S3 checked again at the copy).
     const refs = extra.context?.pictures.length ? copyRefPictures(root, job.slug && /^[a-z0-9][a-z0-9-]{0,60}$/.test(job.slug) ? job.slug : fromRow?.id ?? sid0, extra.context.pictures) : null;
     firstPrompt = `${wt ? `${worktreePreamble(wt, outward)}\n\n` : ''}${outward ? `${outwardLine(outward)}\n\n` : ruleGone ? `${RULE_GONE_LINE}\n\n` : ''}${refs ? referenceLines(refs) : ''}${DEV_SERVER_LINE}\n\n${childFacts(root, wt?.path, job.laneIntent)}${job.prompt}`;
+    // From here exactly one of the window's spawn and the server's own start takes `childId`
+    // (start-claim.ts), until past the last moment the server could still start it itself.
+    expectDelegatedChild(childId, deadline + 3 * delegateGraceMs + delegateMarginMs + HEADLESS_START_MS);
     const r = await sendSuperCommand(c.token, 'delegate', {
       prompt: firstPrompt,
       mode: job.mode, model: job.model ?? '', effort: job.effort ?? '', brief: job.brief, title: job.title, deadline, childId,
@@ -1457,8 +1461,8 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // child itself, with the same fields (plan sirket-yavaslik D12). Not a hand-over: its old
     // child keeps the work until a window is there.
     // Only a window that is really gone: one reconnecting opens the tab itself (AC14).
-    if (!r.ok && r.error === 'no_window' && r.sent === false && !succeeds && windowGone(c.token)) {
-      const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), ...(extra.firstRead ? { firstRead: true } : {}) });
+    if (!r.ok && r.error === 'no_window' && r.sent === false && !succeeds && windowGone(c.token) && claimDelegatedChild(childId, 'headless')) {
+      const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), ...(extra.firstRead ? { firstRead: true } : {}) });
       appendOpenLog('delegate_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
       if (h.ok && SESSION_ID_RE.test(h.sessionId)) { const rec = await recordStart(h.sessionId); ok(res, { ...rec, ...(rec.started === false ? {} : { started: true }), headless: true }); return; }
     }
@@ -1534,6 +1538,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         ...(wt ? { worktree: wt.path, branch: wt.branch, repo: wt.repo } : {}),
         ...(job.task ? { task: job.task } : {}),
         ...(job.sleep ? { sleep: true as const } : {}),
+        jobKey: jobKeyOf(job),
         ...(awaited ? { awaited: true as const } : {}),
         ...(awaited && origin ? { origin } : {}),
         ...(workOrigin ? { workOrigin } : {}),
@@ -1622,8 +1627,11 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       // whose answer was lost runs under the id the server named (`childId`): recorded, never a twin.
       let triedHeadless = false;
       if (!lr.ok && (lr.error === 'late_timeout' || lr.error === 'expired')) {
-        if (findLiveChat(childId)) {
-          appendOpenLog('delegate_late_found', { superId: c.superId, child: childId, error: lr.error });
+        // One check-and-take, no await between (start-claim.ts): a window that began opening the
+        // child (its spawn took `childId`) owns it, even before its process is up; then the
+        // server never starts a second one, and a window later than this is refused its spawn.
+        if (findLiveChat(childId) || !claimDelegatedChild(childId, 'headless')) {
+          appendOpenLog('delegate_late_found', { superId: c.superId, child: childId, error: lr.error, live: !!findLiveChat(childId) });
           await recordStart(childId);
           return;
         }
@@ -1634,7 +1642,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
           if (p) p.until = Date.now() + HEADLESS_START_MS + delegateGraceMs;
           if (p && job.migration?.length) noteMigrationStarting(root, p.until);
           triedHeadless = true;
-          const h = await startChildHeadless({ contextRoot: root, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+          const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
           appendOpenLog('delegate_late_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
           if (h.ok && SESSION_ID_RE.test(h.sessionId)) { await recordStart(h.sessionId); return; }
         }
@@ -2700,12 +2708,33 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (succeeds && !job.brief && c.state.children[succeeds].brief) job.title = c.state.children[succeeds].brief.slice(0, MAX_TITLE);
     const claimKey = superKey(root, c.superId);
     const claimed = claims.get(claimKey) ?? new Set<string>();
+    // One start per job (start-claim.ts), checked and taken with no await between: a call for the
+    // same job in flight, a start still pending (re-read here: the check above came before awaits)
+    // or, below, a child of the record that still runs it. Field 2026-11-30: a pending start that
+    // the window opened late dropped its `starting` entry, and the same job delegated a second
+    // later started a twin.
+    const jobKey = jobKeyOf(job);
+    if (fromId && claimed.has(fromId)) { refuse(res, 409, 'claimed', 'that pool job is being started right now'); return; }
+    const pendingNow = b.force === true ? null : startingOf(claimKey, startingPrompt, fromRow?.id);
+    if (pendingNow || !claimJob(claimKey, jobKey)) {
+      refuse(res, 409, 'starting', `this job is already starting${pendingNow ? `: the window is slow to open it and it is recorded by itself when it does, by ${clock(pendingNow.until)}` : ' (another delegate for it is in flight)'}. Wait and check \`dreamcontext super state\`; do not delegate it again`, pendingNow ? { until: pendingNow.until } : {});
+      return;
+    }
     if (fromId) {
-      if (claimed.has(fromId)) { refuse(res, 409, 'claimed', 'that pool job is being started right now'); return; }
       claimed.add(fromId);
       claims.set(claimKey, claimed);
     }
     try {
+      if (b.force !== true) {
+        // Read fresh: the call's snapshot may predate a start that just landed (the record is
+        // written before the pending entry goes, so one of the two always shows it).
+        const fresh = await readSuperState(root, c.superId, superSanitizeOpts());
+        const twin = Object.entries(fresh.children).find(([sid, ch]) => sid !== succeeds && (ch.jobKey ?? (ch.sleep ? 'sleep' : undefined)) === jobKey && (isLiveChat(sid) || childIsLive(fresh, sid)));
+        if (twin) {
+          refuse(res, 409, 'already_running', `child ${twin[0]} already runs this job${job.sleep ? ' (one sleep at a time)' : ''}: message it with \`dreamcontext super send ${twin[0]} "<text>"\`, or wait for it; pass --force only to run the same job twice on purpose`, { child: twin[0] });
+          return;
+        }
+      }
       // A member's child does the work of the turn that started it unless `--for` names another.
       const childOrigin = startOrigin(workFor.origin, fromRow, c.superId !== 'main' && c.state.session ? superTurnOrigin(c.state.session) : undefined);
       // C11: an explicit --origin resolves anew; else the row's or the predecessor's; else this turn's.
@@ -2733,6 +2762,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       await delegateJob(c, res, root, job, fromRow, succeeds, note, origin.ref, childOrigin, outward, { context });
     } finally {
       // Released whatever happened (r2-E5): a refusal leaves the row for the next try.
+      releaseJob(claimKey, jobKey);
       if (fromId) { claimed.delete(fromId); if (!claimed.size) claims.delete(claimKey); }
     }
   },
