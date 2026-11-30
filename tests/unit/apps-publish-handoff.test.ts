@@ -68,7 +68,8 @@ describe('the update publish (Güncellemeyi yayınla)', () => {
 
   it('a publish handoff never lands in another chat: it is always a new named chat, sent and shown', () => {
     const card = read('dashboard/src/components/apps/AppCard.tsx');
-    expect(card).toMatch(/handOff\(bus, vault, ts\('handoff\.publishTab'/);
+    // `here` = the window's vault: the hand-off chat opens where the owner is (apps-tek-yer).
+    expect(card).toMatch(/handOff\(bus, here, ts\('handoff\.publishTab'/);
     expect(card).not.toMatch(/askAgent\(bus, prompt/);
     const ask = read('dashboard/src/components/apps/askAgent.ts');
     expect(ask).toMatch(/requestDelegateAgent\(bus, \{ title, prompt: pp\.inline, promptToken: pp\.token, bypass: false, reveal: true,/);

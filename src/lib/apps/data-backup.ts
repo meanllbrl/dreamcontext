@@ -14,7 +14,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { cp, mkdir, readdir, lstat, rename, rm } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { acquireFileLock, releaseFileLock } from '../file-lock.js';
-import { appsHome } from './registry.js';
+import { appRef, appsHome } from './registry.js';
 import { ensureAppDataDir, isEmptyDir } from './data-dir.js';
 
 export const BACKUP_KEEP = 5;
@@ -173,7 +173,7 @@ export async function restoreAppData(home: string, rec: { hash: string; projectR
   const all = listBackups(home, rec.hash);
   if (!all.length) return { ok: false, code: 'no_backup', message: 'this app has no backup yet' };
   const pick = opts.at ? all.find((b) => b.stamp === opts.at) : all[0];
-  if (!pick) return { ok: false, code: 'backup_not_found', message: `no backup ${opts.at}; see dreamcontext apps restore ${rec.slug} --list` };
+  if (!pick) return { ok: false, code: 'backup_not_found', message: `no backup ${opts.at}; see dreamcontext apps restore ${appRef(home, rec)} --list` };
   let dataDir: string;
   try { dataDir = ensureAppDataDir(rec.projectRoot, rec.slug); } catch (e) {
     return { ok: false, code: 'restore_failed', message: (e as Error).message };

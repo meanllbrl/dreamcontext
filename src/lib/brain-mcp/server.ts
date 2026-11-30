@@ -6,8 +6,8 @@
  * like a Claude chat's.
  *
  * Three tools: `recall` (a query), `dreamcontext` (an allowlisted verb, verbs.ts) and `app` (one
- * tool of an app installed on this Mac, app-araclari plan r3 §3f; its gate is the server's
- * `gateAppCall`, never this file). Each call runs this CLI as a child — argv, never a shell — in
+ * tool of any app on this Mac, whatever project it works in, app-araclari plan r3 §3f and
+ * apps-tek-yer C7; its gate is the server's `gateAppCall`, never this file). Each call runs this CLI as a child — argv, never a shell — in
  * the project folder, bounded in time and output. The root is realpath'd ONCE at start; nothing
  * outside its vault is named or reached.
  */
@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { BrainVerbError, checkBrainArgs } from './verbs.js';
 import { callClaim } from '../apps/call-claim.js';
-import { projectAppTools } from '../apps/tools.js';
+import { macAppTools } from '../apps/tools.js';
 import { realPath } from '../real-path.js';
 
 export const BRAIN_SERVER_NAME = 'dreamcontext';
@@ -71,6 +71,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'The app, as `apps tools` names it.' },
+        project: { type: 'string', description: 'Only when two apps on this Mac share the slug: the project `apps tools` names for the one you mean.' },
         tool: { type: 'string', description: 'The tool id.' },
         input: { type: 'object', description: 'The tool\'s input fields (see its params in `apps tools`).' },
         confirm: { type: 'boolean', description: 'Only for a tool that changes something, only after the owner said yes.' },
@@ -111,11 +112,15 @@ async function callAppTool(input: Record<string, unknown>, roots: BrainRoots, ru
   const tool = typeof input.tool === 'string' ? input.tool.trim() : '';
   if (!APP_SLUG.test(slug) || !TOOL_ID.test(tool)) return text('slug and tool are required (as `apps tools` names them).', true);
   if (input.input !== undefined && (input.input === null || typeof input.input !== 'object' || Array.isArray(input.input))) return text('input must be a JSON object.', true);
-  const app = projectAppTools(home, roots.project, roots.vault).installed.find((a) => a.slug === slug);
+  const project = typeof input.project === 'string' ? input.project.trim() : '';
+  if (project && (project.length > 64 || /[\u0000-\u001f/\\]/.test(project))) return text('project must be a project name as `apps tools` prints it.', true);
+  const apps = macAppTools(home, roots.vault, env).installed.filter((a) => a.slug === slug && (!project || a.project === project));
+  if (apps.length > 1) return text(`${slug} is an app in more than one project (${apps.map((a) => a.project ?? '?').join(', ')}): name one as "project".`, true);
+  const app = apps[0];
   const t = app?.tools.find((x) => x.id === tool);
-  if (!app || !t) return text(`${slug} › ${tool} is not a tool of an app installed on this Mac. List them: ["apps","tools"].`, true);
+  if (!app || !t) return text(`${slug} › ${tool} is not a tool of an app on this Mac. List them: ["apps","tools"].`, true);
   // The input is a JSON value, never a path: PATH_OPTIONS (verbs.ts) does not apply here.
-  const args = ['apps', 'do', slug, tool, '--json', ...(input.input !== undefined ? ['--input', JSON.stringify(input.input)] : []), ...(input.confirm === true ? ['--confirm'] : [])];
+  const args = ['apps', 'do', slug, tool, ...(project ? ['--project', project] : []), '--json', ...(input.input !== undefined ? ['--input', JSON.stringify(input.input)] : []), ...(input.confirm === true ? ['--confirm'] : [])];
   const r = await run(args, roots.project, { timeoutMs: Math.min(t.timeoutSec * 1000 + APP_MARGIN_MS, APP_MAX_MS), env: appCallEnv(env) });
   if (r.killed) return text(t.effect === 'change' ? APP_UNKNOWN : `${app.name} › ${t.title} did not answer in time.`, true);
   return text(r.output.trim() || (r.code === 0 ? 'Done.' : `Exited with ${r.code}.`), r.code !== 0);

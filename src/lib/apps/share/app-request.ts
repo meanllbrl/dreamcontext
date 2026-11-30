@@ -99,6 +99,8 @@ export interface ActionPlan {
   warn?: string;
   renewal?: boolean;
   body: ActionBody;
+  /** The app's command words (`appRef`): its slug, plus its project for a duplicate slug. */
+  appRef?: string;
 }
 
 /** `running` and `failed` come from the run itself (K4): the grant was taken, or its spend ended
@@ -247,10 +249,11 @@ function stateOf(r: AppRequest, now: number): RequestState {
 /** The exact spend command, the only thing the agent runs after Onayla. */
 export function spendCommand(plan: ActionPlan, grant: string): string {
   const b = plan.body;
-  if (b.action === 'publish') return `dreamcontext apps publish ${b.slug} --go --grant ${grant}`;
-  if (b.action === 'update') return `dreamcontext apps update ${b.slug} --apply --grant ${grant}`;
+  const a = plan.appRef ?? ('slug' in b ? b.slug : '');
+  if (b.action === 'publish') return `dreamcontext apps publish ${a} --go --grant ${grant}`;
+  if (b.action === 'update') return `dreamcontext apps update ${a} --apply --grant ${grant}`;
   if (b.action === 'install' || b.action === 'install-invite') return `dreamcontext apps install ${b.fullName} --go --grant ${grant}`;
-  return `dreamcontext apps logo ${b.slug} --grant ${grant}`;
+  return `dreamcontext apps logo ${a} --grant ${grant}`;
 }
 
 export class AppRequestError extends Error {

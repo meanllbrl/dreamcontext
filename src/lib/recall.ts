@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, basename, dirname, relative } from 'node:path';
 import { homedir } from 'node:os';
-import { projectAppTools } from './apps/tools.js';
+import { appArgs, macAppTools, toolDocId } from './apps/tools.js';
 import { relPosix } from './paths.js';
 import fg from './glob.js';
 import { readFrontmatter } from './frontmatter.js';
@@ -1240,10 +1240,10 @@ export function namedProjectSkills(query: string, docs: readonly CorpusDoc[], ow
   return out;
 }
 
-/** One doc per installed app tool (`app:<slug>/<id>`), one per catalog app not installed here. */
+/** One doc per tool of every app on this Mac (`app:<slug>/<id>`; a duplicate slug `app:<vault>/<slug>/<id>`), one per catalog app not on this Mac. An app chat sees only its own project's (tools.ts). */
 function loadAppDocs(contextRoot: string): CorpusDoc[] {
   try {
-    const list = projectAppTools(homedir(), dirname(contextRoot), contextRoot);
+    const list = macAppTools(homedir(), contextRoot);
     const out: CorpusDoc[] = [];
     const push = (id: string, title: string, description: string, tags: string[], body: string) => {
       const f = buildFields({ slug: id, title, description, tags, body });
@@ -1255,7 +1255,7 @@ function loadAppDocs(contextRoot: string): CorpusDoc[] {
     };
     for (const a of list.installed) {
       for (const t of a.tools) {
-        push(`${a.slug}/${t.id}`, `${a.name} › ${t.title}`, t.does ?? '', [...(t.topics ?? []), a.slug], `${t.effect === 'read' ? 'Reads' : 'Changes'}: dreamcontext apps do ${a.slug} ${t.id}${t.effect === 'change' ? ' --confirm (after the owner says yes)' : ''}. ${t.output ?? ''}`);
+        push(toolDocId(a, t.id), `${a.name} › ${t.title}${a.project ? ` (project ${a.project})` : ''}`, t.does ?? '', [...(t.topics ?? []), a.slug], `${t.effect === 'read' ? 'Reads' : 'Changes'}: dreamcontext apps do ${appArgs(a)} ${t.id}${t.effect === 'change' ? ' --confirm (after the owner says yes)' : ''}. ${t.output ?? ''}`);
       }
     }
     for (const a of list.notInstalled) {

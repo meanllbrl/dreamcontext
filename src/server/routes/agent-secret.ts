@@ -9,7 +9,7 @@ import { cardOwnerProof, sendCardOwnerOnly } from './card-actions.js';
 import { deliverOwnerReceipt, holdOwnerReceipt, newSubmitId, owedUnverified, type OwnerCardLookup, type OwnerDeliverOutcome } from '../owner-receipts.js';
 import { homedir } from 'node:os';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
-import { getApp } from '../../lib/apps/registry.js';
+import { findAppAt, isResolved, projectOfRecord, type AppRecord } from '../../lib/apps/registry.js';
 import { APP_SLUG_RE } from '../../lib/apps/bundle.js';
 import { existingRuntime } from '../../lib/apps/supervisor.js';
 import {
@@ -130,6 +130,7 @@ export async function handleAgentSecret(
     body.file = spec.file;
     body.title = spec.title;
     if (spec.app) body.app = spec.app; else delete body.app;
+    if (spec.app && spec.project) body.project = spec.project; else delete body.project;
     record = rec;
   }
 
@@ -137,18 +138,26 @@ export async function handleAgentSecret(
   // up. That is the only place in this file that knows the difference, and the writer is
   // given the project root so its containment check is anchored where the user means.
   let projectRoot = writeRoot ?? dirname(contextRoot);
-  // A dreamcontext App's secret (dreamcontext-apps plan r19): `app` names an app OF THIS
-  // PROJECT (registry lookup by this project's root, never a path from the body), and its
-  // `.env` lives at the app's own root. Every env-secrets guard below runs unchanged there.
+  // A dreamcontext App's secret (dreamcontext-apps plan r19, apps-tek-yer): `app` (+ `project`)
+  // is an app ADDRESS, resolved on this Mac by the one resolver the CLI uses (registry lookup,
+  // never a path from the body; without a project this project's copy first). Its `.env` lives at
+  // the app's own root, and every env-secrets guard below runs unchanged there. The phone reaches
+  // only an app of a project it is exposed to (G1); an orphan's app is not reached.
   let appName: string | null = null;
+  let appRec: AppRecord | null = null;
   if (body.app !== undefined) {
-    const rec = typeof body.app === 'string' && APP_SLUG_RE.test(body.app) ? getApp(homedir(), dirname(contextRoot), body.app) : null;
-    if (!rec) {
-      sendError(res, 404, 'app_not_found', 'That app does not belong to this project.');
+    const project = typeof body.project === 'string' ? body.project : undefined;
+    const found = typeof body.app === 'string' && APP_SLUG_RE.test(body.app)
+      ? findAppAt(homedir(), body.app, { project, callerProjectRoot: dirname(contextRoot) }) : null;
+    const rec = found && isResolved(found) ? found : null;
+    const appVault = rec ? projectOfRecord(homedir(), rec)?.vault : undefined;
+    if (!rec || !appVault || (phone && !isMacExposed(appVault))) {
+      sendError(res, 404, 'app_not_found', 'That app is not one this card can reach on this Mac.');
       return;
     }
     projectRoot = rec.root;
     appName = rec.name;
+    appRec = rec;
   }
 
   try {
@@ -160,10 +169,9 @@ export async function handleAgentSecret(
     // typo away from interpolating a value into the sentence that exists to keep values
     // out — so the surface that HAS the value never gets to write the sentence about it.
     const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
-    if (appName !== null && typeof body.app === 'string') {
+    if (appRec) {
       // A new key reaches the running backend through a rolling restart, and the sink learns it.
-      const rec = getApp(homedir(), dirname(contextRoot), body.app);
-      const rt = rec ? existingRuntime(rec.hash) : null;
+      const rt = existingRuntime(appRec.hash);
       if (rt) { rt.refreshSecrets(); if (rt.state === 'running') void rt.update(); }
     }
     const receipt = secretReceipt(result, title || undefined);

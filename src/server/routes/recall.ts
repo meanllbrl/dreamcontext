@@ -17,6 +17,7 @@ import { minTier, resolvePromptTier, type RecallTier } from '../../lib/recall-cl
 import { sendJson, sendError, parseJsonBody } from '../middleware.js';
 import { isLoopback } from './agent-spawn-shared.js';
 import { realPath } from '../../lib/real-path.js';
+import { withAppChat } from '../../lib/apps/tools.js';
 
 
 // Every channel the engine can produce — derived from CORPUS_TYPES, never
@@ -192,6 +193,8 @@ export async function handleRecallPromptPost(
   const body = await parseJsonBody(req);
   const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
   const root = typeof body?.root === 'string' ? body.root : '';
+  // The asking chat is an app's own (`app-<slug>`): its app tools stay its own project's (C6).
+  const appChat = typeof body?.appChat === 'string' ? body.appChat : null;
   if (!prompt.trim() || !root || !contextRoot) {
     sendError(res, 400, 'bad_request', 'prompt and root are required');
     return;
@@ -215,11 +218,11 @@ export async function handleRecallPromptPost(
       const topRaw = typeof body.topK === 'number' ? body.topK : 10;
       const topK = Number.isFinite(topRaw) ? Math.max(1, Math.min(50, Math.floor(topRaw))) : 10;
       const minLevel = body.minLevel === 1 || body.minLevel === 2 || body.minLevel === 3 ? body.minLevel : undefined;
-      const r = await hybridVaultSearch(contextRoot, prompt, topK, bodyTypes(body.types), minLevel, tier);
+      const r = await withAppChat(appChat, () => hybridVaultSearch(contextRoot, prompt, topK, bodyTypes(body.types), minLevel, tier));
       sendJson(res, 200, { kind: 'query', corpusSize: r.corpusSize, timing: r.timing, hits: r.hits.map(toWireQueryHit) });
       return;
     }
-    const r = await hybridPromptRecall(prompt, contextRoot, tier);
+    const r = await withAppChat(appChat, () => hybridPromptRecall(prompt, contextRoot, tier));
     sendJson(res, 200, { label: r.label, timing: r.timing, hits: r.hits.map(toWirePromptHit) });
   } catch (err) {
     sendError(res, 500, 'recall_failed', err instanceof Error ? err.message : 'Recall failed');

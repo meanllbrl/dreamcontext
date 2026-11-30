@@ -102,7 +102,7 @@ function realRoot(p: string): string {
 
 function sendFailure(res: ServerResponse, e: unknown): void {
   if (e instanceof PublishError) { sendJson(res, e.code === 'gate_blocked' ? 422 : 409, { error: e.code, message: e.message, ...(e.report ? { report: e.report } : {}) }); return; }
-  if (e instanceof InstallError) { sendJson(res, 409, { error: e.code, message: e.message, ...(e.report ? { report: e.report } : {}) }); return; }
+  if (e instanceof InstallError) { sendJson(res, 409, { error: e.code, message: e.message, ...(e.report ? { report: e.report } : {}), ...(e.detail ?? {}) }); return; }
   if (e instanceof HostError) {
     // C5: a GitHub sign-in problem carries its kind and whether one Reconnect click fixes it.
     const gh = e.code === 'github_auth' ? githubErrorPayload('auth', 'global')
@@ -637,16 +637,18 @@ export async function handleUninstall(req: IncomingMessage, res: ServerResponse,
   } catch (e) { sendFailure(res, e); }
 }
 
-export async function handleTrashList(req: IncomingMessage, res: ServerResponse, _p: Params, contextRoot: string): Promise<void> {
+export async function handleTrashList(req: IncomingMessage, res: ServerResponse, _p: Params, _contextRoot: string): Promise<void> {
   if (!requireLocalDesktop(req, res)) return;
-  sendJson(res, 200, { trash: listTrash(appsHomeDir(), realRoot(projectRootOf(contextRoot))) });
+  // Mac-wide (apps-tek-yer D9): each entry names the project it goes back to.
+  sendJson(res, 200, { trash: listTrash(appsHomeDir()) });
 }
 
-export async function handleTrashRestore(req: IncomingMessage, res: ServerResponse, _p: Params, contextRoot: string): Promise<void> {
+export async function handleTrashRestore(req: IncomingMessage, res: ServerResponse, _p: Params, _contextRoot: string): Promise<void> {
   if (!ownerOnly(req, res)) return;
   const b = (await parseJsonBody(req)) ?? {};
   const id = String(b.id ?? '');
-  const mine = listTrash(appsHomeDir(), realRoot(projectRootOf(contextRoot))).some((t) => t.id === id);
-  if (!mine) { sendError(res, 404, 'not_in_trash', 'No such app in this project\'s trash.'); return; }
-  try { const rec = restoreFromTrash(appsHomeDir(), id); clearSharedCache(); sendJson(res, 200, { ok: true, slug: rec.slug }); } catch (e) { sendFailure(res, e); }
+  // Any entry from the owner's page: it goes back to its own project (C9).
+  const known = listTrash(appsHomeDir()).some((t) => t.id === id);
+  if (!known) { sendError(res, 404, 'not_in_trash', 'No such app in the trash.'); return; }
+  try { const rec = restoreFromTrash(appsHomeDir(), id); clearSharedCache(); sendJson(res, 200, { ok: true, slug: rec.slug, vault: rec.vault }); } catch (e) { sendFailure(res, e); }
 }

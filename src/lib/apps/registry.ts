@@ -17,6 +17,8 @@ import { basename, dirname, join, sep } from 'node:path';
 import { acquireFileLock, releaseFileLock } from '../file-lock.js';
 import { APP_SLUG_RE, appHash } from './bundle.js';
 import { realPath } from '../real-path.js';
+import { vaultNameForContextRoot } from '../app-link.js';
+import { listVaults } from '../vaults.js';
 
 export interface AppRecord {
   slug: string;
@@ -281,6 +283,116 @@ export function getApp(home: string, projectRoot: string, slug: string): AppReco
   return readRegistry(home).find((a) => same(a, projectRoot, slug)) ?? null;
 }
 
+// ─── The Mac-wide address (apps-tek-yer C1, D3, D10) ───────────────────────────────
+
+/** The `x-dc-app-id` shape: an app's stored hash. */
+export const APP_ID_RE = /^[0-9a-f]{16}$/;
+/** The header a tool call names its app by (D5b): the app's stored hash. */
+export const APP_ID_HEADER = 'x-dc-app-id';
+
+/** The app whose stored hash is `hash`: its one address on this Mac. */
+export function getAppById(home: string, hash: string): AppRecord | null {
+  if (!APP_ID_RE.test(hash)) return null;
+  return readRegistry(home).find((a) => a.hash === hash) ?? null;
+}
+
+/**
+ * A caller's project folder (D10): the realpath of its `_dream_context`, then its parent. A code
+ * repo whose `_dream_context` is a symlink to a brain calls as that brain's project.
+ */
+export function callerProjectRoot(contextRoot: string): string {
+  return basename(contextRoot) === '_dream_context' ? dirname(real(contextRoot)) : real(contextRoot);
+}
+
+/** The project an app works in, as the vault registry names it NOW (realpath), or null: an orphan. */
+export interface RecordProject { vault: string; projectName: string }
+
+/**
+ * The app's project resolved from `rec.projectRoot` through the vault registry by realpath,
+ * never from the stored `vault` name (a removed and re-added project may carry another name, and
+ * a new project may have taken the old one). Null: no registered project is there (an orphan).
+ */
+export function projectOfRecord(home: string, rec: Pick<AppRecord, 'projectRoot'>): RecordProject | null {
+  const name = vaultNameForContextRoot(rec.projectRoot, home);
+  return name ? { vault: name, projectName: name } : null;
+}
+
+export type ResolveResult =
+  | AppRecord
+  | { error: 'not_found' | 'ambiguous' | 'project_not_found'; candidates: Array<{ slug: string; vault: string; projectName: string }> };
+
+/**
+ * One app by slug, Mac-wide: the only record with that slug; else the one whose project is the
+ * hint (realpath); else `ambiguous` with every candidate. `not_found` when no record has it.
+ */
+export function resolveApp(home: string, q: { slug: string; projectRoot?: string }): ResolveResult {
+  const hits = readRegistry(home).filter((a) => a.slug === q.slug);
+  if (hits.length === 1) return hits[0];
+  if (q.projectRoot) {
+    const r = real(q.projectRoot);
+    const mine = hits.find((a) => a.projectRoot === r);
+    if (mine) return mine;
+  }
+  const candidates = hits.map((a) => {
+    const p = projectOfRecord(home, a);
+    return { slug: a.slug, vault: p?.vault ?? a.vault, projectName: p?.projectName ?? a.vault };
+  });
+  return { error: hits.length ? 'ambiguous' : 'not_found', candidates };
+}
+
+export const isResolved = (r: ResolveResult): r is AppRecord => !('error' in r);
+
+/**
+ * An app's ADDRESS (apps-tek-yer): its slug, plus its project when the caller names one. The one
+ * resolver every consumer of an address uses (the CLI, a secret card): with a project the record
+ * must be that project's (strict); without one, `resolveApp` with the caller's project as hint.
+ */
+export function findAppAt(home: string, slug: string, q: { project?: string; callerProjectRoot?: string }): ResolveResult {
+  if (q.project !== undefined) {
+    const v = listVaults(home).find((x) => x.name === q.project);
+    if (!v) return { error: 'project_not_found', candidates: [] };
+    const root = real(v.path);
+    return readRegistry(home).find((a) => a.slug === slug && a.projectRoot === root) ?? { error: 'not_found', candidates: [] };
+  }
+  return resolveApp(home, { slug, projectRoot: q.callerProjectRoot });
+}
+
+/** A project name as one shell word (it may hold a space or a quote); control characters dropped. */
+export function shellProjectWord(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  const clean = name.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, '');
+  return /^[A-Za-z0-9._-]+$/.test(clean) ? clean : `'${clean.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The command words for an app: `<slug>`, or `<slug> --project <its project>` when given one. */
+export function appCliWords(slug: string, project?: string | null): string {
+  return project ? `${slug} --project ${shellProjectWord(project)}` : slug;
+}
+
+/**
+ * The project a printed command must name for this record: its project's current name when
+ * another app on this Mac holds the same slug (a bare slug would resolve to the caller's copy),
+ * else nothing. Every command printed for an agent to run about one app is built on this.
+ */
+export function addressProject(home: string, rec: Pick<AppRecord, 'slug' | 'projectRoot'> & { vault?: string }): string | undefined {
+  if (readRegistry(home).filter((a) => a.slug === rec.slug).length <= 1) return undefined;
+  return projectOfRecord(home, rec)?.vault ?? rec.vault;
+}
+
+/** `appCliWords` for a record: the words that resolve to THIS record from any project. */
+export function appRef(home: string, rec: Pick<AppRecord, 'slug' | 'projectRoot'> & { vault?: string }): string {
+  return appCliWords(rec.slug, addressProject(home, rec));
+}
+
+/** A new app's slug is held by an app of another project on this Mac (D3). */
+export class SlugTakenError extends Error {
+  readonly code = 'slug_taken';
+  constructor(readonly slug: string, readonly projectName: string) {
+    super(`"${slug}" is already an app on this Mac (project ${projectName}); pick another name.`);
+    this.name = 'SlugTakenError';
+  }
+}
+
 /** Register a new app (or refresh the name/root of an existing one). */
 export function registerApp(home: string, input: { projectRoot: string; vault: string; slug: string; name: string; root: string }): AppRecord {
   if (!APP_SLUG_RE.test(input.slug)) throw new Error(`bad app slug: ${input.slug}`);
@@ -290,6 +402,9 @@ export function registerApp(home: string, input: { projectRoot: string; vault: s
   return mutateRegistry(home, (apps) => {
     const existing = apps.find((a) => same(a, projectRoot, input.slug));
     if (existing?.origin === 'installed') throw new Error(`"${input.slug}" is an installed app; it cannot become your own`);
+    // One slug, one app on this Mac (apps-tek-yer D3): a NEW app never takes a slug another project holds.
+    const elsewhere = existing ? undefined : apps.find((a) => a.slug === input.slug);
+    if (elsewhere) throw new SlugTakenError(input.slug, projectOfRecord(home, elsewhere)?.projectName ?? elsewhere.vault);
     const rec: AppRecord = existing
       ? { ...existing, name: input.name, root: real(input.root), vault: input.vault }
       : { slug: input.slug, vault: input.vault, projectRoot, root: real(input.root), hash: appHash(projectRoot, input.slug), name: input.name, createdAt: new Date().toISOString() };
@@ -304,6 +419,8 @@ export function registerInstalledApp(home: string, input: Omit<AppRecord, 'hash'
   const projectRoot = real(input.projectRoot);
   return mutateRegistry(home, (apps) => {
     if (apps.some((a) => same(a, projectRoot, input.slug))) throw new Error(`an app "${input.slug}" already exists in this project`);
+    const elsewhere = apps.find((a) => a.slug === input.slug);
+    if (elsewhere) throw new SlugTakenError(input.slug, projectOfRecord(home, elsewhere)?.projectName ?? elsewhere.vault);
     const rec: AppRecord = { ...input, projectRoot, root: real(input.root), origin: 'installed', hash: appHash(projectRoot, input.slug, input.installId), createdAt: new Date().toISOString() };
     return { apps: [...apps, rec], result: rec };
   });

@@ -50,8 +50,8 @@ function useAppFacts(kind: ShareKind, vault: string, slug: string, given: Pick<S
   const needRow = kind === 'app' && (given.agent === undefined || given.stopped === undefined);
   const needStore = kind === 'app' && given.settingsLine === undefined;
   const apps = useQuery({
-    queryKey: ['apps', vault],
-    queryFn: () => vapi.get<{ apps: Array<{ slug: string; agent?: string | null; stoppedByOwner?: boolean }> }>('/apps'),
+    queryKey: ['apps', 'mac'],
+    queryFn: () => vapi.get<{ apps: Array<{ slug: string; vault?: string; agent?: string | null; stoppedByOwner?: boolean }> }>('/apps'),
     enabled: needRow,
     staleTime: 3000,
   });
@@ -61,7 +61,8 @@ function useAppFacts(kind: ShareKind, vault: string, slug: string, given: Pick<S
     enabled: needStore,
     staleTime: 10_000,
   });
-  const row = apps.data?.apps.find((a) => a.slug === slug);
+  // The list is every app on this Mac (apps-tek-yer C2): the one of THIS project, never a namesake.
+  const row = apps.data?.apps.find((a) => a.slug === slug && (a.vault ?? vault) === vault);
   return {
     agent: given.agent !== undefined ? given.agent : (row?.agent ?? null),
     stopped: given.stopped !== undefined ? given.stopped : !!row?.stoppedByOwner,

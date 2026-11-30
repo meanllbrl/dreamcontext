@@ -3,6 +3,7 @@ import { QUICK_RECALL_SCOPE, QUICK_RECALL_SCOPE_ENV, quickReadable } from '../..
 import { Command } from 'commander';
 import { request as httpRequest } from 'node:http';
 import { listVaults } from '../../lib/vaults.js';
+import { appChatField } from '../../lib/apps/tools.js';
 import { resolveRecallServerPort } from './hook.js';
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join, dirname, resolve as resolvePath } from 'node:path';
@@ -386,6 +387,7 @@ export function queryViaServer(
     kind: 'query', prompt: query, root, tier, topK,
     ...(types ? { types } : {}),
     ...(minLevel ? { minLevel } : {}),
+    ...appChatField(),
   });
   return new Promise((resolveQuery) => {
     let settled = false;

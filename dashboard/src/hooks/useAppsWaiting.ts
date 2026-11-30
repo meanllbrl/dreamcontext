@@ -1,11 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
-import { useApi, useVault } from '../context/VaultContext';
+import { useApi } from '../context/VaultContext';
 import { isDesktop } from '../lib/desktop';
 import { isPhoneSurface } from '../lib/phoneSurface';
 
 /** `GET /api/apps/shared/waiting` (app-ux-genel K1): what waits for this GitHub account. */
 export interface AppsWaiting { known: number; unknown: number; notInstalled: number; signedIn?: boolean }
 export const APPS_WAITING_KEY = 'apps-waiting';
+/** Invitations are per GitHub account, never per project (apps-tek-yer C8): one count, one key. */
+export const APPS_WAITING_QUERY = [APPS_WAITING_KEY, 'mac'] as const;
+/** GET /api/apps lists every app on this Mac, whichever window asks (apps-tek-yer C2): one cache. */
+export const APPS_LIST_KEY = ['apps', 'mac'] as const;
 
 /**
  * The Apps row's dot: something from a person this account works with waits (an invitation or a
@@ -15,9 +19,8 @@ export const APPS_WAITING_KEY = 'apps-waiting';
  */
 export function useAppsWaiting(): number {
   const api = useApi();
-  const { vault } = useVault();
   const { data } = useQuery({
-    queryKey: [APPS_WAITING_KEY, vault],
+    queryKey: APPS_WAITING_QUERY,
     queryFn: () => api.get<AppsWaiting>('/apps/shared/waiting'),
     enabled: typeof window !== 'undefined' && isDesktop() && !isPhoneSurface(),
     staleTime: Infinity,

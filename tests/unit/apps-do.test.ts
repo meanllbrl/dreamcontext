@@ -148,7 +148,8 @@ describe('dreamcontext apps do (the real CLI)', () => {
   it('tools lists the installed app with reads and changes', async () => {
     const r = await cli(['apps', 'tools']);
     expect(r.code).toBe(0);
-    expect(r.out).toContain('echo (Echo App) · installed here · 6 tools, 2 change');
+    // apps-tek-yer: every app on the Mac names its project instead of "installed here".
+    expect(r.out).toMatch(/echo \(Echo App\) · project \S+ · 6 tools, 2 change/);
     expect(r.out).toMatch(/hit · Count one hit · CHANGES · input: note:string, mode\?:a\|b/);
     const j = await cli(['apps', 'tools', 'echo', '--json']);
     const body = JSON.parse(j.out.slice(j.out.indexOf('{'), j.out.lastIndexOf('}') + 1));
@@ -163,7 +164,7 @@ describe('dreamcontext apps do (the real CLI)', () => {
     expect(r.out).toContain('Echo App › How many hits (reads)');
     const j = await cli(['apps', 'do', 'echo', 'hits', '--json']);
     const body = JSON.parse(j.out.slice(j.out.indexOf('{'), j.out.lastIndexOf('}') + 1));
-    expect(Object.keys(body).sort()).toEqual(['app', 'appName', 'body', 'bytes', 'effect', 'ms', 'ok', 'status', 'tool', 'toolTitle', 'truncated'].sort());
+    expect(Object.keys(body).sort()).toEqual(['app', 'appName', 'body', 'bytes', 'effect', 'ms', 'ok', 'project', 'status', 'tool', 'toolTitle', 'truncated'].sort());
     expect(body).toMatchObject({ ok: true, app: 'echo', appName: 'Echo App', tool: 'hits', effect: 'read', status: 200, truncated: false });
   }, 120_000);
 

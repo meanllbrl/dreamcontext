@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import type { AppRecord } from '../registry.js';
-import { getApp } from '../registry.js';
+import { appRef, getApp } from '../registry.js';
 import { cleanText } from '../manifest.js';
 import { parseStoreReadme } from '../store-readme.js';
 import { readCatalog } from '../catalog.js';
@@ -124,7 +124,7 @@ export async function buildPublishPlan(ctx: PlanContext & { host: AppHost }, rec
   lines.push({ label: 'Beyin listesi', value: catalog ? 'Listelenir' : 'Listelenmez' });
 
   const plan: ActionPlan = {
-    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appName: v(rec.name, 80),
+    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appRef: appRef(ctx.home, rec), appName: v(rec.name, 80),
     title: !prev ? (visibility === 'public' ? 'Herkese açık yayınla' : 'Yayınla') : turningPublic ? 'Herkese açık yayınla' : 'Yeni sürümü yayınla',
     lines,
     ...(visibility === 'public' ? { warn: 'Herkese açık yayın geri alınamaz.' } : {}),
@@ -166,7 +166,7 @@ export async function buildUpdatePlan(ctx: PlanContext, rec: AppRecord, input: {
   const facts = (x: NonNullable<ReturnType<typeof localUpdateFacts>>) => JSON.stringify([x.manifestChanges, x.edited?.files ?? [], x.edited?.commits ?? 0, x.wouldLose]);
   const bound = facts(f);
   const plan: ActionPlan = {
-    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appName: v(rec.name, 80),
+    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appRef: appRef(ctx.home, rec), appName: v(rec.name, 80),
     title: 'Güncellemeyi uygula', lines,
     ...(f.manifestChanges.length ? { warn: 'Bu güncelleme app\'in yapabileceklerini değiştiriyor.' } : {}),
     body: { action: 'update', slug: rec.slug, sha: c.sha, how, approveManifest: f.manifestChanges.length > 0, manifestChanges: f.manifestChanges, edited: f.edited?.files ?? [], wouldLose: f.wouldLose },
@@ -299,7 +299,7 @@ export function buildLogoPlan(ctx: PlanContext, rec: AppRecord, path: string, op
   const img = readAgentLogoFile(path, roots);
   const sha256 = createHash('sha256').update(img.data).digest('hex');
   const plan: ActionPlan = {
-    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appName: v(rec.name, 80),
+    vault: ctx.vault, projectRoot: rec.projectRoot, key: rec.slug, appRef: appRef(ctx.home, rec), appName: v(rec.name, 80),
     title: 'Logoyu değiştir',
     lines: [
       { label: 'Dosya', value: v(basename(path), 120) },

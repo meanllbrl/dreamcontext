@@ -7,16 +7,16 @@ import { findPackageDir } from '../../lib/catalog.js';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { error, info, success } from '../../lib/format.js';
-import { AppsClientError, appsApi, bundleRunning, resolveProject, runHeader, type ProjectRef } from '../../lib/apps/client.js';
+import { AppsClientError, appsApi, bundleRunning, resolveAppTarget, resolveProject, runHeader, type AppTarget, type ProjectRef } from '../../lib/apps/client.js';
 import { runnerBundleId, APP_SLUG_RE } from '../../lib/apps/bundle.js';
 import { iconIssue, iconShapeWarnings, isDefaultIcon, writeDefaultIcon } from '../../lib/apps/icon.js';
 import { readmeSkeleton, storeWarnings } from '../../lib/apps/store-readme.js';
 import { MANIFEST_FILE, ROLE_FILE, readManifest, roleFileProblem, checkToolInput, effectOf, toolTimeoutSec, type AppManifest } from '../../lib/apps/manifest.js';
-import { projectAppTools, type ToolList } from '../../lib/apps/tools.js';
+import { appArgs, currentAppChat, macAppTools, visibleApps, type ToolList } from '../../lib/apps/tools.js';
 import { INLINE_MAX_BYTES, pruneAppOut, writeAppOut } from '../../lib/apps/out-files.js';
 import { readCatalog, removeCatalogEntry } from '../../lib/apps/catalog.js';
 import { createNeedsOwner } from '../../lib/automations/types.js';
-import { appRootFor, getApp, listApps, registerApp } from '../../lib/apps/registry.js';
+import { APP_ID_HEADER, appRef, appRootFor, getApp, listApps, projectOfRecord, real, registerApp } from '../../lib/apps/registry.js';
 import { copyShotTo, copyShotToProject } from '../../lib/apps/shots.js';
 import { notifierIconPath, NOTIFY_SOUND_FAILED } from '../../lib/automations/notifier.js';
 import { notifyFromApp } from '../../lib/apps/app-notify.js';
@@ -103,7 +103,7 @@ export function toolListLines(list: ToolList): string[] {
   const lines: string[] = [];
   for (const a of list.installed) {
     const change = a.tools.filter((t) => t.effect === 'change').length;
-    lines.push(`${a.slug} (${a.name}) · installed here · ${a.tools.length} tools, ${change} change`);
+    lines.push(`${appArgs(a)} (${a.name}) · project ${a.project ?? '(not on this Mac)'} · ${a.tools.length} tools, ${change} change`);
     for (const t of a.tools) {
       const params = t.params
         ? Object.entries(t.params).map(([k, v]) => `${k}${v.required ? '' : '?'}:${v.type === 'enum' ? (v.choices ?? []).join('|') : v.type}`).join(', ')
@@ -136,16 +136,28 @@ function project(): ProjectRef {
   return resolveProject();
 }
 
-function manifestOf(p: ProjectRef, slug: string): { rec: NonNullable<ReturnType<typeof getApp>>; manifest: AppManifest } {
-  const rec = getApp(homedir(), p.projectRoot, slug);
-  if (!rec) {
-    const listed = readCatalog(p.contextRoot).find((e) => e.slug === slug);
-    if (listed) throw new AppsClientError('not_installed_here', `${listed.name} is this project's app but it is not installed on this Mac. The owner installs it from the Apps page (dreamcontext apps tools lists it).`);
-    throw new AppsClientError('app_not_found', `No app "${slug}" in this project (dreamcontext apps list).`);
+/** `--project` on every `<slug>` verb: only needed when two apps on this Mac share the slug (C5). */
+const PROJECT_FLAG = '--project <name>';
+const PROJECT_HELP = 'Only when two apps on this Mac share the slug: the project of the one you mean';
+
+/** The app `<slug>` names, from any project on this Mac (C1, C5), and the ref acting on it carries (D5a). */
+function target(p: ProjectRef, slug: string, project?: string): AppTarget {
+  return resolveAppTarget(p, slug, { project });
+}
+
+function manifestOf(p: ProjectRef, slug: string, project?: string): { rec: AppTarget['rec']; ref: ProjectRef; manifest: AppManifest } {
+  let t: AppTarget;
+  try { t = target(p, slug, project); } catch (e) {
+    if (e instanceof AppsClientError && e.code === 'app_not_found' && project === undefined) {
+      const listed = readCatalog(p.contextRoot).find((x) => x.slug === slug);
+      if (listed) throw new AppsClientError('not_installed_here', `${listed.name} is this project's app but it is not installed on this Mac. The owner installs it from the Apps page (dreamcontext apps tools lists it).`);
+    }
+    throw e;
   }
+  const { rec, ref } = t;
   const m = readManifest(rec.root);
-  if (!m.ok) throw new AppsClientError('manifest_invalid', `${slug}: ${m.errors.map((e) => `${e.field}: ${e.problem}`).join('; ')} (dreamcontext apps validate ${slug})`);
-  return { rec, manifest: m.manifest };
+  if (!m.ok) throw new AppsClientError('manifest_invalid', `${slug}: ${m.errors.map((e) => `${e.field}: ${e.problem}`).join('; ')} (dreamcontext apps validate ${appRef(homedir(), rec)})`);
+  return { rec, ref, manifest: m.manifest };
 }
 
 function starterManifest(slug: string, name: string): string {
@@ -329,6 +341,8 @@ export function registerAppsCommand(program: Command): void {
         const p = project();
         if (!APP_SLUG_RE.test(slug)) throw new AppsClientError('bad_slug', 'Use lowercase letters, digits and dashes, starting with a letter.');
         if (slug === 'installed') throw new AppsClientError('bad_slug', '"installed" is the folder of apps installed from others; pick another name.');
+        const held = listApps(homedir()).find((a) => a.slug === slug && a.projectRoot !== real(p.projectRoot));
+        if (held) throw new AppsClientError('slug_taken', `"${slug}" is already an app on this Mac (project ${projectOfRecord(homedir(), held)?.projectName ?? held.vault}); pick another name.`);
         const root = appRootFor(p.projectRoot, slug);
         const name = opts.name?.trim() || slug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
         if (existsSync(join(root, MANIFEST_FILE))) {
@@ -384,21 +398,23 @@ export function registerAppsCommand(program: Command): void {
 
   apps
     .command('list')
-    .description("List this project's apps")
+    .description('List the apps on this Mac, each with the project it works in')
     .option('--json', 'JSON output')
     .action(async (opts: { json?: boolean }) => {
       try {
         const p = project();
+        const own = currentAppChat() !== null;
         let rows: Array<Record<string, unknown>>;
         try {
           const r = await appsApi(p, 'GET', '/api/apps', undefined, { launch: false });
           rows = (r.apps as Array<Record<string, unknown>>) ?? [];
+          if (own) rows = rows.filter((x) => x.vault === p.vault);
         } catch {
-          rows = listApps(homedir(), p.projectRoot).map((a) => ({ slug: a.slug, name: a.name, state: 'unknown (dreamcontext not running)' }));
+          rows = visibleApps(homedir(), p.contextRoot).map((a) => ({ slug: a.slug, name: a.name, state: 'unknown (dreamcontext not running)', vault: projectOfRecord(homedir(), a)?.vault ?? null }));
         }
-        if (opts.json) { console.log(JSON.stringify(rows.map((r) => ({ slug: r.slug, name: r.name, state: r.state, agent: r.agent ?? null, actions: Array.isArray(r.actions) ? r.actions.length : undefined })), null, 2)); return; }
+        if (opts.json) { console.log(JSON.stringify(rows.map((r) => ({ slug: r.slug, name: r.name, state: r.state, agent: r.agent ?? null, project: r.vault ?? null, actions: Array.isArray(r.actions) ? r.actions.length : undefined })), null, 2)); return; }
         if (!rows.length) { info('No apps yet. Ask your agent: /apps'); return; }
-        for (const r of rows) console.log(`${r.slug}  ${r.name}  [${r.state}]${r.agent ? `  agent: ${r.agent}` : ''}`);
+        for (const r of rows) console.log(`${r.slug}  ${r.name}  [${r.state}]  project: ${r.vault ?? '(not on this Mac)'}${r.agent ? `  agent: ${r.agent}` : ''}`);
         info('Tools an agent can run: dreamcontext apps tools <slug>');
       } catch (e) { fail(e); }
     });
@@ -407,12 +423,13 @@ export function registerAppsCommand(program: Command): void {
     apps
       .command(`${verb} <slug>`)
       .description(verb === 'open' ? 'Open the app window (or bring it forward); clears an owner Stop' : 'Same as open: start the app and open its window')
-      .action(async (slug: string) => {
+      .option(PROJECT_FLAG, PROJECT_HELP)
+      .action(async (slug: string, opts: { project?: string }) => {
         try {
-          const p = project();
+          const { rec, ref: p } = target(project(), slug, opts.project);
           const r = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/launch`, { owner: true }, { timeoutMs: 40_000 });
           const word = r.focused ? 'brought forward' : 'opening';
-          success(r.state === 'running' ? `${slug}: ${word} (running)` : `${slug}: ${word} (${r.state}; check: dreamcontext apps status ${slug})`);
+          success(r.state === 'running' ? `${slug}: ${word} (running)` : `${slug}: ${word} (${r.state}; check: dreamcontext apps status ${appRef(homedir(), rec)})`);
         } catch (e) { fail(e); }
       });
   }
@@ -420,9 +437,10 @@ export function registerAppsCommand(program: Command): void {
   apps
     .command('stop <slug>')
     .description('Stop the backend (stays stopped until opened again by the owner)')
-    .action(async (slug: string) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action(async (slug: string, opts: { project?: string }) => {
       try {
-        const p = project();
+        const { ref: p } = target(project(), slug, opts.project);
         await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/stop`, {}, { launch: false });
         success(`${slug} stopped`);
       } catch (e) { fail(e); }
@@ -431,9 +449,10 @@ export function registerAppsCommand(program: Command): void {
   apps
     .command('status <slug>')
     .description('State, last error and warnings')
-    .action(async (slug: string) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action(async (slug: string, opts: { project?: string }) => {
       try {
-        const p = project();
+        const { ref: p } = target(project(), slug, opts.project);
         const r = await appsApi(p, 'GET', `/api/apps/${encodeURIComponent(slug)}/status`, undefined, { launch: false });
         console.log(fenced('status', pretty(r)));
       } catch (e) { fail(e); }
@@ -443,9 +462,10 @@ export function registerAppsCommand(program: Command): void {
     .command('logs <slug>')
     .description('The redacted backend/build log tail')
     .option('-n, --lines <n>', 'Lines', '200')
-    .action(async (slug: string, opts: { lines: string }) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action(async (slug: string, opts: { lines: string; project?: string }) => {
       try {
-        const p = project();
+        const { ref: p } = target(project(), slug, opts.project);
         const r = await appsApi(p, 'GET', `/api/apps/${encodeURIComponent(slug)}/logs?n=${Number(opts.lines) || 200}`, undefined, { launch: false });
         console.log(fenced('logs', ((r.lines as string[]) ?? []).join('\n')));
       } catch (e) { fail(e); }
@@ -455,14 +475,15 @@ export function registerAppsCommand(program: Command): void {
     .command('validate [slug]')
     .description('Check an app manifest and say how to fix each problem (no server needed)')
     .option('--fix-sdk', "Replace the app's lib/dc.mjs with this install's SDK (only a file that is the SDK)")
-    .action((slug: string | undefined, opts: { fixSdk?: boolean }) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action((slug: string | undefined, opts: { fixSdk?: boolean; project?: string }) => {
       try {
         let root: string;
-        const p = project();
+        let p = project();
         if (slug) {
-          const rec = getApp(homedir(), p.projectRoot, slug);
-          if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in this project.`);
-          root = rec.root;
+          const t = target(p, slug, opts.project);
+          root = t.rec.root;
+          p = t.ref;
         } else if (p.app) root = p.app.root;
         else throw new AppsClientError('which_app', 'Name the app, or run this inside its folder.');
         const m = readManifest(root);
@@ -524,12 +545,11 @@ export function registerAppsCommand(program: Command): void {
     .description("The app's data and the team: what is shared, what stays on this Mac and why (read only)")
     .argument('<slug>', 'the app')
     .option('--json', 'JSON output: {mode, files, goes, held, pending, conflicts}')
-    .action((slug: string, opts: { json?: boolean }) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action((slug: string, opts: { json?: boolean; project?: string }) => {
       try {
-        const p = project();
         const home = homedir();
-        const rec = getApp(home, p.projectRoot, slug);
-        if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in this project (dreamcontext apps list).`);
+        const { rec } = target(project(), slug, opts.project);
         const tracked = trackedAppFiles(rec.projectRoot).get(rec.slug) ?? [];
         const s = appDataStatus(home, rec, { tracked });
         const files = s.dataDir ? listDataFiles(s.dataDir).map((f) => ({ rel: f.rel, size: f.st.size, mtimeMs: f.st.mtimeMs })) : [];
@@ -568,16 +588,16 @@ export function registerAppsCommand(program: Command): void {
     .option('--theirs', "Put the team's stored version in place")
     .option('--mine', "Keep this Mac's version (the team's stored copy is dropped)")
     .option('--confirm', 'The owner said which one in this chat')
-    .action((slug: string, path: string, opts: { theirs?: boolean; mine?: boolean; confirm?: boolean }) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action((slug: string, path: string, opts: { theirs?: boolean; mine?: boolean; confirm?: boolean; project?: string }) => {
       try {
         const p = project();
         const home = homedir();
         if (!!opts.theirs === !!opts.mine) throw new AppsClientError('bad_side', 'Say --theirs or --mine (one of them).');
         const side = opts.theirs ? 'theirs' : 'mine';
-        const rec = getApp(home, p.projectRoot, slug);
-        if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in this project (dreamcontext apps list).`);
+        const { rec } = target(p, slug, opts.project);
         const hit = listConflicts(home, rec.hash).find((c) => c.path === path);
-        if (!hit) throw new AppsClientError('no_conflict', `${slug} has no stored second version of ${path} (dreamcontext apps data ${slug}).`);
+        if (!hit) throw new AppsClientError('no_conflict', `${slug} has no stored second version of ${path} (dreamcontext apps data ${appRef(home, rec)}).`);
         const m = readManifest(rec.root);
         const s = appDataStatus(home, rec);
         const local = !sharedMember(m.ok ? m.manifest.data : null, s.consent, path);
@@ -606,12 +626,11 @@ export function registerAppsCommand(program: Command): void {
     .description("The deletes of shared files that wait for the owner; --approve <N> --confirm sends exactly the N the list showed, after the owner said yes")
     .option('--approve <count>', 'Send the waiting deletes: the count the list showed (refused when the set changed since)')
     .option('--confirm', 'The owner said yes to these deletes in this chat')
-    .action((slug: string, opts: { approve?: string; confirm?: boolean }) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action((slug: string, opts: { approve?: string; confirm?: boolean; project?: string }) => {
       try {
-        const p = project();
         const home = homedir();
-        const rec = getApp(home, p.projectRoot, slug);
-        if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in this project (dreamcontext apps list).`);
+        const { rec } = target(project(), slug, opts.project);
         const r = runDataDeletes({ home, hash: rec.hash, slug, approve: opts.approve, confirm: opts.confirm });
         if (r.code) { for (const l of r.lines) error(l); process.exit(1); }
         console.log(r.lines.join('\n'));
@@ -621,26 +640,30 @@ export function registerAppsCommand(program: Command): void {
   apps
     .command('tools [slug]')
     .alias('actions')
-    .description("The app tools of this project on THIS Mac: what each installed app can do (`apps do`), and the project's apps not installed here")
+    .description("The app tools on THIS Mac, every project's: what each app can do (`apps do`), and this project's apps not installed here")
     .option('--json', 'JSON output: {installed: [...], notInstalled: [...]}')
-    .action((slug: string | undefined, opts: { json?: boolean }) => {
+    .option(PROJECT_FLAG, 'Only the apps of this project')
+    .action((slug: string | undefined, opts: { json?: boolean; project?: string }) => {
       try {
         const p = project();
-        const list = projectAppTools(homedir(), p.projectRoot, p.contextRoot);
+        const list = macAppTools(homedir(), p.contextRoot);
+        if (opts.project !== undefined) list.installed = list.installed.filter((a) => a.project === opts.project);
         if (slug) {
-          const one = list.installed.find((a) => a.slug === slug);
+          const some = list.installed.filter((a) => a.slug === slug);
           const missing = list.notInstalled.find((a) => a.slug === slug);
-          if (!one && !missing) throw new AppsClientError('app_not_found', `No app "${slug}" in this project (dreamcontext apps tools).`);
-          list.installed = one ? [one] : [];
+          if (!some.length && !missing) throw new AppsClientError('app_not_found', `No app "${slug}" on this Mac (dreamcontext apps tools).`);
+          list.installed = some;
           list.notInstalled = missing ? [missing] : [];
         }
         if (opts.json) { console.log(fenced('tools', JSON.stringify(list, null, 2))); return; }
         const lines = toolListLines(list);
-        const unread = slug ? [] : listApps(homedir(), p.projectRoot).filter((r) => !list.installed.some((a) => a.slug === r.slug));
-        for (const r of unread) info(`${r.slug}: installed here but its manifest cannot be read, so its tools are not listed. Check: dreamcontext apps validate ${r.slug}`);
-        if (!lines.length) { if (!unread.length) info('This project has no apps on this Mac and none on its list.'); return; }
+        const unread = slug ? [] : visibleApps(homedir(), p.contextRoot)
+          .filter((r) => !list.installed.some((a) => a.slug === r.slug && a.project === (projectOfRecord(homedir(), r)?.vault ?? null)))
+          .filter((r) => opts.project === undefined || projectOfRecord(homedir(), r)?.vault === opts.project);
+        for (const r of unread) info(`${r.slug}: on this Mac but its manifest cannot be read, so its tools are not listed. Check: dreamcontext apps validate ${appRef(homedir(), r)}`);
+        if (!lines.length) { if (!unread.length) info('No apps on this Mac and none on this project\'s list.'); return; }
         console.log(fenced('tools', lines.join('\n')));
-        if (list.installed.length) info("Run one: dreamcontext apps do <app> <tool> [--input '<json>'] [--json]. A tool that CHANGES runs only with --confirm, after the owner says yes in this chat.");
+        if (list.installed.length) info("Run one: dreamcontext apps do <app> <tool> [--input '<json>'] [--json] (an app another project shares the name of also takes --project <project>). A tool that CHANGES runs only with --confirm, after the owner says yes in this chat.");
         if (list.notInstalled.length) info('Not installed: the owner installs it (Apps page). Without it, say the answer will take longer or be approximate, and offer a Lab insight.');
       } catch (e) { fail(e); }
     });
@@ -650,14 +673,15 @@ export function registerAppsCommand(program: Command): void {
     .description("Run one of an installed app's tools and take its own answer (no Claude turn, no usage limit)")
     .option('--input <json>', "Input: query for GET, JSON body otherwise (checked against the tool's params)")
     .option('--confirm', 'The owner said yes to this CHANGE in this chat (a tool that changes refuses without it)')
-    .option('--json', 'JSON output: {ok, app, appName, tool, toolTitle, effect, status, body, bodyFile?, bytes, truncated, ms}; over 16 KB body is null and the answer is in bodyFile')
-    .action(async (slug: string, action: string, opts: { input?: string; confirm?: boolean; json?: boolean }) => {
+    .option('--json', 'JSON output: {ok, app, appName, project, tool, toolTitle, effect, status, body, bodyFile?, bytes, truncated, ms}; over 16 KB body is null and the answer is in bodyFile')
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action(async (slug: string, action: string, opts: { input?: string; confirm?: boolean; json?: boolean; project?: string }) => {
       try {
         const p = project();
         pruneAppOut(homedir());
-        const { rec, manifest } = manifestOf(p, slug);
+        const { rec, ref, manifest } = manifestOf(p, slug, opts.project);
         const a = manifest.actions.find((x) => x.id === action);
-        if (!a) throw new AppsClientError('unknown_action', `${slug} has no tool "${action}" (dreamcontext apps tools ${slug}).`);
+        if (!a) throw new AppsClientError('unknown_action', `${slug} has no tool "${action}" (dreamcontext apps tools ${appRef(homedir(), rec)}).`);
         let input: unknown;
         if (opts.input !== undefined) {
           try { input = JSON.parse(opts.input); } catch { throw new AppsClientError('bad_input', '--input must be JSON.'); }
@@ -674,7 +698,7 @@ export function registerAppsCommand(program: Command): void {
         const timeoutSec = toolTimeoutSec(a);
         let r: Record<string, unknown>;
         try {
-          r = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/call`, { method: a.method, path, tool: a.id, ...(body !== undefined ? { body } : {}), ...(opts.confirm ? { confirm: true } : {}) }, { timeoutMs: (timeoutSec + 30) * 1000, headers: runHeader() });
+          r = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/call`, { method: a.method, path, tool: a.id, ...(body !== undefined ? { body } : {}), ...(opts.confirm ? { confirm: true } : {}) }, { timeoutMs: (timeoutSec + 30) * 1000, headers: { ...runHeader(), [APP_ID_HEADER]: rec.hash } });
         } catch (e) {
           // A change that may have happened is never repeated blind.
           if (effect === 'change' && mayHaveRun(e)) throw new AppsClientError('unknown', `${manifest.name} › ${a.title}: no answer. It may have run: do not repeat it; check with a tool that reads first.`);
@@ -682,6 +706,8 @@ export function registerAppsCommand(program: Command): void {
         }
         const text = String(r.body ?? '');
         const bytes = Buffer.byteLength(text, 'utf-8');
+        // The app's project, named whenever it is not the caller's (D11): a cross-project answer stays visible.
+        const appProject = typeof r.project === 'string' ? r.project : ref.vault;
         // The app already answered: a failed file write never turns a done change into a failure.
         let bodyFile: string | null = null;
         let shown = text;
@@ -691,14 +717,16 @@ export function registerAppsCommand(program: Command): void {
         }
         if (opts.json) {
           console.log(fenced(`do ${action}`, JSON.stringify({
-            ok: Number(r.status) < 400, app: slug, appName: manifest.name, tool: a.id, toolTitle: a.title, effect, status: r.status,
+            ok: Number(r.status) < 400, app: slug, appName: manifest.name, project: appProject, tool: a.id, toolTitle: a.title, effect, status: r.status,
             // `body` is always there (no shape change for a parser): the answer up to 16 KB, null
             // over it, with the whole answer in `bodyFile` (app-arac-izin, Kitup 2026-11-11).
             body: bodyFile ? null : shown, ...(bodyFile ? { bodyFile } : {}), bytes, truncated: text.endsWith('…[truncated at 256 KB]'), ms: typeof r.ms === 'number' ? r.ms : null,
           }, null, 2)));
         } else if (bodyFile) {
+          if (appProject !== p.vault) console.log(`${manifest.name} (${appProject}):`);
           console.log(fenced(`do ${action} status=${r.status}`, `${bytes} bytes, written to ${bodyFile} (data from the app; read only the part you need)`));
         } else {
+          if (appProject !== p.vault) console.log(`${manifest.name} (${appProject}):`);
           console.log(fenced(`do ${action} status=${r.status}`, shown));
         }
         if (Number(r.status) >= 400) {
@@ -716,9 +744,11 @@ export function registerAppsCommand(program: Command): void {
     .description('One raw request to the app backend (prefer `apps do`); anything but a GET is a change and needs --confirm')
     .option('--body <json>', 'JSON body')
     .option('--confirm', 'The owner said yes to this CHANGE in this chat')
-    .action(async (slug: string, method: string, path: string, opts: { body?: string; confirm?: boolean }) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action(async (slug: string, method: string, path: string, opts: { body?: string; confirm?: boolean; project?: string }) => {
       try {
         const p = project();
+        const { rec } = target(p, slug, opts.project);
         let body: unknown;
         if (opts.body !== undefined) {
           try { body = JSON.parse(opts.body); } catch { throw new AppsClientError('bad_body', '--body must be JSON.'); }
@@ -726,12 +756,13 @@ export function registerAppsCommand(program: Command): void {
         const m = method.toUpperCase();
         let r: Record<string, unknown>;
         try {
-          r = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/call`, { method: m, path, ...(body !== undefined ? { body } : {}), ...(opts.confirm ? { confirm: true } : {}) }, { timeoutMs: 6 * 60_000, headers: runHeader() });
+          r = await appsApi(p, 'POST', `/api/apps/${encodeURIComponent(slug)}/call`, { method: m, path, ...(body !== undefined ? { body } : {}), ...(opts.confirm ? { confirm: true } : {}) }, { timeoutMs: 6 * 60_000, headers: { ...runHeader(), [APP_ID_HEADER]: rec.hash } });
         } catch (e) {
           // Anything but a GET may have changed something: never report it as plainly failed.
           if (m !== 'GET' && mayHaveRun(e)) throw new AppsClientError('unknown', `${m} ${path}: no answer. It may have run: do not repeat it; check with a tool that reads first.`);
           throw e;
         }
+        if (typeof r.project === 'string' && r.project !== p.vault) console.log(`${rec.name} (${r.project}):`);
         console.log(fenced(`call status=${r.status}`, String(r.body ?? '')));
       } catch (e) { fail(e); }
     });
@@ -761,14 +792,14 @@ export function registerAppsCommand(program: Command): void {
     .command('screenshot <slug>')
     .description('A PNG of the OPEN app window as it is now (never opens or moves it)')
     .option('--out <png>', 'Write the PNG here (default: _dream_context/tmp/apps/<id>.png)')
-    .action(async (slug: string, opts: { out?: string }) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action(async (slug: string, opts: { out?: string; project?: string }) => {
       try {
-        const p = project();
-        const rec = getApp(homedir(), p.projectRoot, slug);
-        if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in this project.`);
+        const caller = project();
+        const { rec, ref: p } = target(caller, slug, opts.project);
         // No window, no picture: never open one for this (and never start dreamcontext for it).
         if (!bundleRunning(runnerBundleId(rec.hash))) {
-          throw new AppsClientError('app_not_open', `The app window is not open. Open it with: dreamcontext apps open ${slug}`);
+          throw new AppsClientError('app_not_open', `The app window is not open. Open it with: dreamcontext apps open ${appRef(homedir(), rec)}`);
         }
         let r: Record<string, unknown>;
         try {
@@ -781,7 +812,7 @@ export function registerAppsCommand(program: Command): void {
         }
         const src = String(r.file);
         const id = String(r.id);
-        const copied = opts.out ? copyShotTo(src, resolve(opts.out)) : copyShotToProject(src, p.contextRoot, id);
+        const copied = opts.out ? copyShotTo(src, resolve(opts.out)) : copyShotToProject(src, caller.contextRoot, id);
         if (!copied.ok) {
           info(`Could not copy into the project (${copied.reason}); the shot is at ${src} for 30 minutes.`);
           return;
@@ -794,11 +825,11 @@ export function registerAppsCommand(program: Command): void {
     .command('assign <slug> [agent]')
     .description("Assign an AI Team agent to the app, or `--own` to give it its own assistant (written to its manifest)")
     .option('--own', 'The app\'s own assistant: its role in ASSISTANT.md, no team member')
-    .action((slug: string, agent: string | undefined, opts: { own?: boolean }) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action((slug: string, agent: string | undefined, opts: { own?: boolean; project?: string }) => {
       try {
-        const p = project();
-        const rec = getApp(homedir(), p.projectRoot, slug);
-        if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in this project.`);
+        // A member is one of the APP's project's team: that project is where it is looked up.
+        const { rec, ref: p } = target(project(), slug, opts.project);
         if (opts.own) {
           if (agent) throw new AppsClientError('bad_agent', 'Either --own or an agent, not both.');
           const file = join(rec.root, MANIFEST_FILE);
@@ -871,11 +902,10 @@ export function registerAppsCommand(program: Command): void {
   apps
     .command('backup <slug>')
     .description("Back up the app's data folder now, outside every repo (~/.dreamcontext/apps/backup/)")
-    .action(async (slug: string) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action(async (slug: string, opts: { project?: string }) => {
       try {
-        const p = project();
-        const rec = getApp(homedir(), p.projectRoot, slug);
-        if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in this project.`);
+        const { rec, ref: p } = target(project(), slug, opts.project);
         const r = await backupAppData(homedir(), rec.hash, appDataDir(p.projectRoot, slug), { reason: 'manual' });
         if (r.ok) success(`${slug}: backed up ${r.files} files as ${r.stamp}`);
         else if ('skipped' in r) info(`${slug}: no backup made (${r.skipped})`);
@@ -888,11 +918,10 @@ export function registerAppsCommand(program: Command): void {
     .description("Put a backup back as the app's data folder (the current data is backed up first)")
     .option('--at <stamp>', 'Which backup (default: the newest)')
     .option('--list', 'List the backups and change nothing')
-    .action(async (slug: string, opts: { at?: string; list?: boolean }) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action(async (slug: string, opts: { at?: string; list?: boolean; project?: string }) => {
       try {
-        const p = project();
-        const rec = getApp(homedir(), p.projectRoot, slug);
-        if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in this project.`);
+        const { rec, ref: p } = target(project(), slug, opts.project);
         const all = listBackups(homedir(), rec.hash);
         if (opts.list) {
           if (!all.length) { info(`${slug}: no backup yet`); return; }
@@ -900,12 +929,12 @@ export function registerAppsCommand(program: Command): void {
           return;
         }
         if (appPullHeld(homedir(), rec.hash)) throw new AppsClientError('paused_for_sync', 'Team data is landing for this app right now; try again in a moment.');
-        if (await backendRunning(p, slug)) throw new AppsClientError('app_running', `Stop it first: dreamcontext apps stop ${slug}`);
+        if (await backendRunning(p, slug)) throw new AppsClientError('app_running', `Stop it first: dreamcontext apps stop ${appRef(homedir(), rec)}`);
         const r = await restoreAppData(homedir(), rec, { at: opts.at });
         if (!r.ok) throw new AppsClientError(r.code, r.message);
         success(`${slug}: data restored from ${r.stamp} (${r.files} files) into ${ensureAppDataDir(p.projectRoot, slug)}`);
         if (appDataStatus(homedir(), rec).mode === 'shared') info('This app shares data with the team: the restored copies of its shared files go back to the team at the next sync, replacing newer ones.');
-        if (r.previous) info(`What was there is backup ${r.previous}: dreamcontext apps restore ${slug} --at ${r.previous}`);
+        if (r.previous) info(`What was there is backup ${r.previous}: dreamcontext apps restore ${appRef(homedir(), rec)} --at ${r.previous}`);
       } catch (e) { fail(e); }
     });
 
@@ -949,7 +978,7 @@ export function registerAppsCommand(program: Command): void {
         if (!rec) throw new AppsClientError('app_not_found', `No app "${slug}" in this project.`);
         const hit = listFindings(homedir(), rec.hash).find((f) => f.id === opts.through);
         if (!hit) throw new AppsClientError('finding_not_found', `No queued finding ${opts.through}.`);
-        const note = join(p.projectRoot, '_dream_context', 'knowledge', 'apps', `${slug}.md`);
+        const note = join(rec.projectRoot, '_dream_context', 'knowledge', 'apps', `${slug}.md`);
         let mtime = 0;
         try { const st = lstatSync(note); if (st.isFile() && !st.isSymbolicLink()) mtime = statSync(note).mtimeMs; } catch { /* missing */ }
         if (!mtime) throw new AppsClientError('note_missing', `Write ${note} first; the queue empties only after the note holds the findings.`);
@@ -962,9 +991,10 @@ export function registerAppsCommand(program: Command): void {
   apps
     .command('remove <slug>')
     .description('Unregister the app (its window bundle and data pins go; the code folder stays)')
-    .action(async (slug: string) => {
+    .option(PROJECT_FLAG, PROJECT_HELP)
+    .action(async (slug: string, opts: { project?: string }) => {
       try {
-        const p = project();
+        const { ref: p } = target(project(), slug, opts.project);
         const r = await appsApi(p, 'DELETE', `/api/apps/${encodeURIComponent(slug)}`, undefined, { launch: false });
         success(`${slug} removed; code kept at ${String(r.kept)}`);
       } catch (e) { fail(e); }

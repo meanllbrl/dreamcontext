@@ -150,6 +150,18 @@ describe('queryViaServer (memory recall through the app)', () => {
     expect(seen[0]).not.toContain('the body never travels');
   });
 
+  it("an app's own chat says so, so the server keeps its app docs to that app's project (apps-tek-yer review r1)", async () => {
+    const was = process.env.DREAMCONTEXT_AGENT_CHAT;
+    process.env.DREAMCONTEXT_AGENT_CHAT = 'app-yuk';
+    try {
+      const { port, seen } = await fakeServer(() => ({ status: 200, json: { kind: 'query', corpusSize: 0, timing, hits: [] } }));
+      await queryViaServer('/v/_dream_context', 'q', 5, undefined, undefined, 'local', { port, home });
+      expect(JSON.parse(seen[0])).toMatchObject({ kind: 'query', appChat: 'app-yuk' });
+    } finally {
+      if (was === undefined) delete process.env.DREAMCONTEXT_AGENT_CHAT; else process.env.DREAMCONTEXT_AGENT_CHAT = was;
+    }
+  });
+
   it('an older server answering with a prompt-recall body is a miss', async () => {
     const { port } = await fakeServer(() => ({ status: 200, json: { label: 'Hybrid · local', timing, hits: [] } }));
     expect(await queryViaServer('/v/_dream_context', 'q', 5, undefined, undefined, 'local', { port, home })).toBeNull();
