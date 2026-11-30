@@ -31,6 +31,13 @@ export interface WhiteboardSummary {
   group?: string;
   /** Open comments on the board (absent = none): the explorer row's badge. */
   comments?: number;
+  /** `design` on a design board (frontmatter `kind`, C11): the "Design" badge. */
+  kind?: string;
+}
+
+/** The "Design" badge shows only on a board marked `kind: design`. */
+export function showsDesignBadge(board: { kind?: unknown } | null | undefined): boolean {
+  return board?.kind === 'design';
 }
 
 interface WhiteboardDoc {

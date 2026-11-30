@@ -37,6 +37,9 @@ A number (MRR, signups, a trend) is a live `insight` widget (`whiteboard add <bo
    editing its stored copy. A board agent edits a screen in its scratch folder, then `--replace`.
 5. Look: `whiteboard render <board> --section <id> --out look.png`, READ it, fix, redraw.
 
+A design board (themes, masters, copies): `skill-design/design-board.md` and
+`kit --topic design-mode`; its cards change only through `whiteboard design`.
+
 ## 3. Five design rules
 
 1. Use a builder; never hand-roll rectangles and text when one fits.

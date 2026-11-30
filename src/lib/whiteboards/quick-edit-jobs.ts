@@ -10,6 +10,7 @@
  * Stop: before the apply starts, the child's process group is killed and the board is never
  * touched; once `applying`, the edit stands (one short locked write) and "Geri al" undoes it.
  */
+import { isDesignBoard } from './design.js';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -421,7 +422,7 @@ async function run(job: Job): Promise<void> {
     const pick: QuickPick = job.req.pick ?? { tool: 'claude', model: QUICK_MODEL };
     const onClaude = onDefaultTool(pick);
     const brain = !onClaude ? null : deps.brain ? deps.brain(job.root) : quickBrainRoot(job.root);
-    const message = quickEditUserMessage(job.req.text, input, undefined, catalog, memory || undefined, brain ?? undefined, job.req.thread ?? null);
+    const message = quickEditUserMessage(job.req.text, input, undefined, catalog, memory || undefined, brain ?? undefined, job.req.thread ?? null, isDesignBoard(board.frontmatter));
     // Every run works in an EMPTY folder, never in the brain: under `dontAsk` the working folder is
     // readable whatever the allow rules say (quick-memory.ts `quickRunDir`).
     const runDir = onClaude ? quickRunDir(cwd) : cwd;

@@ -407,7 +407,7 @@ export function readThread(raw: unknown): { ok: true; thread: QuickThreadTurn[] 
   return { ok: true, thread: out.length ? out : null };
 }
 
-export function quickEditUserMessage(request: string, input: string, nonce = randomBytes(8).toString('hex'), catalog?: string, memory?: string, brain?: string, thread?: readonly QuickThreadTurn[] | null): string {
+export function quickEditUserMessage(request: string, input: string, nonce = randomBytes(8).toString('hex'), catalog?: string, memory?: string, brain?: string, thread?: readonly QuickThreadTurn[] | null, design = false): string {
   const words = request.replace(/\u0000/g, '').trim();
   const clean = (v: string) => v.replace(/\u0000/g, '');
   return [
@@ -439,8 +439,15 @@ export function quickEditUserMessage(request: string, input: string, nonce = ran
       `</memory-${nonce}>`,
     ] : []),
     ...(brain ? ['', `The brain folder (read its files by their full path under it): ${brain}`] : []),
+    ...(design ? ['', QUICK_DESIGN_RULE] : []),
   ].join('\n');
 }
+
+/**
+ * A design board's rule (C11): its theme, master and instance cards are written by the design CLI
+ * (they resolve each other at render time), so a quick edit leaves them as they are.
+ */
+export const QUICK_DESIGN_RULE = 'This is a design board: cards whose customData.dc carries theme, master or use are design definitions. Leave them exactly as they are (never edit their html, tokens or use); a change to a colour, a component or a screen goes through `dreamcontext whiteboard design` (theme, token, master, use), so say in your reply that the board agent makes it.';
 
 /** What the run knows of the project and how it searches it (quick-memory.ts). Shared by every tool. */
 export const QUICK_MEMORY_RULES = `## The project's memory

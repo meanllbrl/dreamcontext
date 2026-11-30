@@ -15,6 +15,7 @@ import {
 } from './widgets.js';
 import { WhiteboardValidationError } from './errors.js';
 import { validateNav } from './nav.js';
+import { designFieldsProblem } from './design.js';
 
 /**
  * The one validator every whiteboard write goes through — the CLI, the store's changed-element
@@ -214,6 +215,8 @@ export function validateWidgetPayload(raw: unknown, opts: { selfOrigin?: string 
       throw new WhiteboardValidationError(`wiki card: ${(err as Error).message}`);
     }
   }
+  const designProblem = designFieldsProblem(dc);
+  if (designProblem) throw new WhiteboardValidationError(designProblem);
   return dc as unknown as WidgetPayload;
 }
 

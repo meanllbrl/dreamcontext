@@ -12,6 +12,8 @@ import type {
 } from '@excalidraw/excalidraw/element/types';
 import { isCardColor, type CardColor, type WidgetPayload, type WidgetSize } from '../../lib/whiteboardWidgets';
 import { readWidgetPayload } from './widgetModel';
+import { designPresetBox } from './boardDesign';
+import type { DesignElementLike } from '../../lib/whiteboardDesign';
 import { isPresetBox, placeSizePicker, resizeInPlace, snapAfterGesture, widgetSizeOf, type WidgetGeometry } from './widgetSize';
 
 export interface SizePickerState {
@@ -205,7 +207,9 @@ function patchWidget(
 export function setWidgetSize(api: ExcalidrawImperativeAPI, elementId: string, size: WidgetSize): void {
   patchWidget(api, elementId, (cur, payload) => {
     const { size: _size, ...box } = resizeInPlace(cur, size);
-    return { ...box, customData: { ...(cur.customData ?? {}), dc: { ...payload, size } } };
+    // A screen or frame design card keeps its design's aspect at every preset width.
+    const aspect = designPresetBox(api.getSceneElements() as unknown as readonly DesignElementLike[], elementId, box.width);
+    return { ...box, ...(aspect ?? {}), customData: { ...(cur.customData ?? {}), dc: { ...payload, size } } };
   });
 }
 

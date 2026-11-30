@@ -72,6 +72,28 @@ import { FOCUS_MAX_IDS, focusBlock, focusLines } from '../../lib/whiteboards/foc
 import { MOCKUP_DEFAULT_WIDTH, runMockup, type MockupFile, type MockupPlace } from '../../lib/whiteboards/mockup.js';
 import { contentRegion, fitScale, MAX_SIDE, renderScene } from '../../lib/whiteboards/render.js';
 import { shootBoard } from '../../lib/whiteboards/board-shots.js';
+import { registerDesignCommands } from './whiteboard-design.js';
+import { affectedBy, boardDesignOf, type BoardDesign } from '../../lib/whiteboards/design.js';
+
+/** Who loses a removed master or theme (C8): the instances still rendering it, by id. */
+function designLosses(before: BoardDesign, removed: readonly string[]): string[] {
+  const gone = new Set(removed);
+  const out: string[] = [];
+  for (const [name, m] of before.masters) {
+    if (!gone.has(m.id)) continue;
+    const left = affectedBy(before, { master: name }).filter((id) => !gone.has(id) && before.uses.some((u) => u.id === id));
+    if (left.length) out.push(`master '${name}' removed: ${left.length} instance${left.length === 1 ? '' : 's'} now draw a missing box (${left.slice(0, 6).join(', ')}${left.length > 6 ? ', …' : ''})`);
+  }
+  for (const [name, t] of before.themes) {
+    if (!gone.has(t.id)) continue;
+    const users = before.uses.filter((u) => u.use.theme === name && !gone.has(u.id)).map((u) => u.id);
+    const kids = [...before.themes.values()].filter((o) => o.theme.extends === name && !gone.has(o.id)).map((o) => o.theme.name);
+    if (users.length || kids.length || name === before.defaultTheme) {
+      out.push(`theme '${name}' removed: ${users.length} instance${users.length === 1 ? '' : 's'} fall back to the default theme${kids.length ? `; ${kids.join(', ')} extended it` : ''}${name === before.defaultTheme ? '; it was the default theme' : ''}`);
+    }
+  }
+  return out;
+}
 import { exportShots, SPLIT_MODES, splitBoard, type Section, type SplitMode } from '../../lib/whiteboards/split.js';
 import { auditWarning, buildSpecDrawing, kitTopics, loadBuilder, noteWarning, readKitReference, readKitTopic } from '../../lib/whiteboards/spec-draw.js';
 import type { MutateResult } from '../../lib/whiteboards/store.js';
@@ -282,7 +304,7 @@ function run<A extends unknown[]>(fn: (...args: A) => Promise<void> | void): (..
 }
 
 function viewLines(v: ElementView): string[] {
-  const what = v.kind ? `${v.kind}${v.ref ? `:${v.ref}` : ''}` : v.type;
+  const what = v.kind ? `${v.kind}${v.ref ? `:${v.ref}` : ''}${v.design ? ` ${v.design}` : ''}` : v.type;
   const label = v.title ?? v.text ?? v.url ?? '';
   const tag = v.tag ? chalk.cyan(` #${v.tag}`) : '';
   const color = v.color ? chalk.dim(` color:${v.color}`) : '';
@@ -834,7 +856,7 @@ export function registerWhiteboardCommand(program: Command): void {
           lastGroup = g;
         }
         const note = b.corrupt ? chalk.red(`  (does not parse: ${b.corrupt})`) : chalk.dim(`  ${b.elements} element${b.elements === 1 ? '' : 's'}`);
-        const mark = b.isDefault ? chalk.cyan('  (default)') : '';
+        const mark = (b.isDefault ? chalk.cyan('  (default)') : '') + (b.kind === 'design' ? chalk.magenta('  [design]') : '');
         console.log(`${sub ? '    ' : '  '}${chalk.bold(b.name)}  ${chalk.dim(b.slug)}${mark}${note}`);
       }
       if (!boards.some((b) => b.isDefault) && opts.folder === undefined) {
@@ -848,13 +870,14 @@ export function registerWhiteboardCommand(program: Command): void {
     .option('-d, --description <text>', 'One-line description', '')
     .option('-f, --folder <path>', 'Put it in this folder: "Folder", "Folder/Sub-folder" or deeper (an existing folder\'s spelling wins)')
     .option('-g, --group <name>', 'The same as --folder (the older name)')
+    .option('--design', 'Make it a design board (themes, masters, instances: `whiteboard design init` next)')
     .option('--json', 'Machine-readable output')
-    .action(run((name: string, opts: { description: string; folder?: string; group?: string; json?: boolean }) => {
+    .action(run((name: string, opts: { description: string; folder?: string; group?: string; design?: boolean; json?: boolean }) => {
       if (opts.folder !== undefined && opts.group !== undefined) throw new WhiteboardValidationError('give --folder or --group, not both');
       // A new board is "another board" by definition.
       const home = scopedBoard();
       if (home !== null) throw new WhiteboardValidationError(`this agent acts only on its own board '${home}' and cannot create boards`);
-      const created = createWhiteboard(ensureContextRoot(), name, opts.description, { group: opts.folder ?? opts.group, by: 'agent' });
+      const created = createWhiteboard(ensureContextRoot(), name, opts.description, { group: opts.folder ?? opts.group, by: 'agent', design: opts.design === true });
       if (opts.json) {
         console.log(JSON.stringify(created, null, 2));
         return;
@@ -1093,6 +1116,16 @@ export function registerWhiteboardCommand(program: Command): void {
       // Resolved before the show is noted, so a wrong id leaves this session's "last show" alone.
       const picked = opts.section.map((ref) => resolveSection(sections, ref, board.elements));
       const views = live.map((e) => describeElement(e, !!opts.full));
+      // A master's line carries how many instances render it (C8).
+      if (views.some((v) => v.design?.startsWith('master '))) {
+        const d = boardDesignOf(live);
+        for (const v of views) {
+          const name = v.design?.startsWith('master ') ? /^master (\S+)/.exec(v.design)?.[1] : undefined;
+          if (!name) continue;
+          const uses = affectedBy(d, { master: name }).filter((x) => d.uses.some((u) => u.id === x)).length;
+          v.design = v.design!.replace(/\)$/, `, ${uses} use${uses === 1 ? '' : 's'})`);
+        }
+      }
       const wikis = wikiCards(live).map((el) => ({ ...wikiCardView(el), size: describeElement(el).size }));
       const groups = tagGroups(live);
       const content = unionBBox(live.map(elementBBox));
@@ -1451,17 +1484,21 @@ export function registerWhiteboardCommand(program: Command): void {
       assertBoardInScope(slug);
       if (ids.length === 0 && opts.tag === undefined) throw new WhiteboardValidationError('name element ids or --tag <tag>');
       let result: ReturnType<typeof removeElements> | null = null;
+      let losers: string[] = [];
       const root = ensureContextRoot();
       const res = await mutateWhiteboard(root, slug, (board) => {
+        const before = boardDesignOf(board.elements);
         result = removeElements(board.elements, { ids, tag: opts.tag });
         board.elements = result.elements;
+        losers = designLosses(before, result.removed);
       });
       const r = result as unknown as ReturnType<typeof removeElements>;
       noteOwnWrite(root, slug, res, r.removed);
       if (opts.json) {
-        console.log(JSON.stringify({ removed: r.removed, bbox: r.bbox }, null, 2));
+        console.log(JSON.stringify({ removed: r.removed, bbox: r.bbox, ...(losers.length ? { designLosses: losers } : {}) }, null, 2));
         return;
       }
+      for (const l of losers) console.log(chalk.yellow('⚠') + ` ${l}`);
       if (r.removed.length === 0) {
         info(`Nothing to remove on ${slug}${opts.tag ? ` tagged '${opts.tag}'` : ''}.`);
         return;
@@ -1546,6 +1583,8 @@ export function registerWhiteboardCommand(program: Command): void {
   registerNavCommands(wb);
 
   // --- kit ---
+  registerDesignCommands(wb, { run, assertBoardInScope, assertFileInScope, assertOutDirInScope, noteOwnWrite });
+
   wb.command('kit')
     .description('How to draw on a whiteboard: the `draw` kit\'s spec types, what goes where, a worked example, for `draw --spec`')
     .option('--json', 'Machine-readable output: the type list and the reference')

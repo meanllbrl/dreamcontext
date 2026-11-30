@@ -90,6 +90,8 @@ class Cdp {
   private framer = new PipeFramer();
   private closed: Error | null = null;
   readonly events: CdpReply[] = [];
+  /** Called for every event (auto-attached child sessions, design mode). */
+  onEvent: ((msg: CdpReply) => void) | null = null;
 
   constructor(private readonly out: Writable, input: Readable) {
     input.setEncoding('utf8');
@@ -105,6 +107,7 @@ class Cdp {
           else p.resolve(msg.result);
         } else if (msg.method) {
           if (this.events.length < 200) this.events.push(msg);
+          this.onEvent?.(msg);
         }
       }
     });
@@ -207,6 +210,11 @@ export interface ShootOptions {
   chromium?: string | null;
   /** Called after each shot (progress). */
   onShot?: (i: number, total: number) => void;
+  /**
+   * Emulate `prefers-reduced-motion: reduce` on the page and on every frame the browser runs out
+   * of process (design mode, D20): a picture shows a state's end, never a mid-transition frame.
+   */
+  reducedMotion?: boolean;
 }
 
 export async function shootBoard(opts: ShootOptions): Promise<BoardShots> {
@@ -238,6 +246,7 @@ export async function shootBoard(opts: ShootOptions): Promise<BoardShots> {
       const { sessionId } = await c.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
       await c.send('Page.enable', {}, sessionId);
       await c.send('Runtime.enable', {}, sessionId);
+      if (opts.reducedMotion) await emulateReducedMotion(c, sessionId);
       const metrics = (w: number, h: number) => c.send('Emulation.setDeviceMetricsOverride', {
         width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)), deviceScaleFactor: SHOT_DPR, mobile: false,
       }, sessionId);
@@ -291,6 +300,103 @@ export async function shootBoard(opts: ShootOptions): Promise<BoardShots> {
     }
     server.closeAllConnections?.();
     server.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+}
+
+
+// ─── design mode (D20, C10) ─────────────────────────────────────────────────────────────
+
+const REDUCED_MOTION = { media: '', features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] };
+
+/**
+ * `prefers-reduced-motion: reduce` on a page session and, through auto-attach (flattened child
+ * sessions), on every out-of-process frame it opens: a sandboxed srcdoc frame may run in its own
+ * process, and an emulation set on the page does not reach it.
+ */
+async function emulateReducedMotion(c: Cdp, sessionId: string): Promise<void> {
+  await c.send('Emulation.setEmulatedMedia', REDUCED_MOTION, sessionId);
+  const prev = c.onEvent;
+  c.onEvent = (msg) => {
+    prev?.(msg);
+    if (msg.method !== 'Target.attachedToTarget') return;
+    const child = (msg.params as { sessionId?: string } | undefined)?.sessionId;
+    if (!child) return;
+    void c.send('Emulation.setEmulatedMedia', REDUCED_MOTION, child).catch(() => { /* frame gone */ });
+    void c.send('Runtime.runIfWaitingForDebugger', {}, child).catch(() => { /* not paused */ });
+  };
+  await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId).catch(() => { /* older browser: page-level emulation only */ });
+}
+
+export interface PickResult {
+  /** The `data-dc-path` chain of the innermost `[data-dc-use]` under the point, outermost first. */
+  path: string[];
+  /** `master/variant` labels along the same chain. */
+  uses: string[];
+  /** A crop around the point, with a marker, PNG. */
+  crop: Buffer;
+}
+
+/**
+ * `design pick` (C10): a design page drawn alone in a headless page at its layout size, the
+ * element under a point in its own layout px, and a marked crop around it. The page is the
+ * design card's own document (no app, no server, no network: `about:blank` + setDocumentContent),
+ * so the point maps 1:1 and no frame boundary has to be crossed.
+ */
+export async function pickInDesignPage(opts: { html: string; width: number; height: number; x: number; y: number; chromium?: string | null }): Promise<PickResult> {
+  const bin = opts.chromium !== undefined ? opts.chromium : (await import('../../server/telegram/page-pdf.js')).findChromium();
+  if (!bin) throw new BoardShotError('design pick draws the card in a browser and found none: install Google Chrome (or Chromium), or point DREAMCONTEXT_CHROMIUM at one.');
+  const profile = mkdtempSync(join(tmpdir(), 'dc-design-pick-'));
+  let child: ChildProcess | null = null;
+  let cdp: Cdp | null = null;
+  try {
+    child = spawn(bin, shotArgs(profile, 9), { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+    const spawned = child;
+    const startFail = new Promise<never>((_, reject) => {
+      spawned.once('error', (err) => reject(new BoardShotError(`the browser did not start (${bin}): ${err.message}`)));
+      spawned.once('exit', (code) => reject(new BoardShotError(`the browser exited (${code}) before the card was drawn`)));
+    });
+    startFail.catch(() => { /* observed through the race below */ });
+    cdp = new Cdp(child.stdio[3] as Writable, child.stdio[4] as Readable);
+    const c = cdp;
+    const run = async (): Promise<PickResult> => {
+      const { targetId } = await c.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' });
+      const { sessionId } = await c.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
+      await c.send('Page.enable', {}, sessionId);
+      await c.send('Runtime.enable', {}, sessionId);
+      await c.send('Emulation.setEmulatedMedia', REDUCED_MOTION, sessionId);
+      const w = Math.max(1, Math.round(opts.width));
+      const h = Math.max(1, Math.round(opts.height));
+      await c.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: SHOT_DPR, mobile: false }, sessionId);
+      const { frameTree } = await c.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree', {}, sessionId);
+      await c.send('Page.setDocumentContent', { frameId: frameTree.frame.id, html: opts.html }, sessionId);
+      await sleep(120);
+      const pt = JSON.stringify({ x: opts.x, y: opts.y });
+      const r = await c.send<{ result?: { value?: { path: string[]; uses: string[] } } }>('Runtime.evaluate', {
+        expression: `(() => { const p = ${pt}; const out = { path: [], uses: [] };
+          let el = document.elementFromPoint(p.x, p.y);
+          while (el) { if (el.hasAttribute && el.hasAttribute('data-dc-use')) { out.path.unshift(el.getAttribute('data-dc-path') || ''); out.uses.unshift(el.getAttribute('data-dc-use') || ''); } el = el.parentElement; }
+          const m = document.createElement('div'); m.setAttribute('style', 'position:fixed;left:' + (p.x - 14) + 'px;top:' + (p.y - 14) + 'px;width:28px;height:28px;border-radius:50%;border:3px solid #e11d48;box-shadow:0 0 0 3px #fff;pointer-events:none;z-index:2147483647');
+          document.body.appendChild(m); return out; })()`,
+        returnByValue: true,
+      }, sessionId);
+      const found = r.result?.value ?? { path: [], uses: [] };
+      const cw = Math.min(w, 520);
+      const ch = Math.min(h, 360);
+      const cx = Math.max(0, Math.min(w - cw, opts.x - cw / 2));
+      const cy = Math.max(0, Math.min(h - ch, opts.y - ch / 2));
+      const shot = await c.send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { x: cx, y: cy, width: cw, height: ch, scale: 1 } }, sessionId);
+      return { path: found.path, uses: found.uses, crop: Buffer.from(shot.data, 'base64') };
+    };
+    return await Promise.race([run(), startFail]);
+  } finally {
+    try { await cdp?.send('Browser.close', {}, undefined, 2000); } catch { /* already gone */ }
+    cdp?.fail(new Error('closed'));
+    if (child && child.exitCode === null) {
+      const ch = child;
+      await Promise.race([new Promise<void>((r) => ch.once('exit', () => r())), sleep(2000)]);
+      if (ch.exitCode === null) { try { ch.kill('SIGKILL'); } catch { /* gone */ } }
+    }
     rmSync(profile, { recursive: true, force: true });
   }
 }

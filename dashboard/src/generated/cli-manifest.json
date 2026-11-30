@@ -6052,6 +6052,122 @@
       ]
     },
     {
+      "path": "whiteboard design",
+      "desc": "Design mode: themes (tokens), masters (agent-written HTML) and instances that change with their master; `design list <board>` first",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "whiteboard design init",
+      "desc": "Mark a board as a design board and lay out its sections (theme, frames, atoms, components, screens) with the starter themes, frames and atoms; a re-run only fills what is missing, never overwrites",
+      "args": [
+        "<slug>"
+      ],
+      "valueFlags": [
+        "--preset",
+        "--theme-file",
+        "--dark-file",
+        "--theme-name",
+        "--dark-name",
+        "--lang",
+        "--out"
+      ]
+    },
+    {
+      "path": "whiteboard design list",
+      "desc": "The board's design: themes, masters by level (props, variants, states, uses, sections) and every problem",
+      "args": [
+        "<slug>"
+      ]
+    },
+    {
+      "path": "whiteboard design master",
+      "desc": "Upsert a master from an HTML file (an optional first <script type=\"application/json\" data-dc-master> block holds level, props, variants, size, states, ux); every instance changes with it",
+      "args": [
+        "<slug>",
+        "<name>"
+      ],
+      "valueFlags": [
+        "--file",
+        "--level",
+        "--ux",
+        "--title",
+        "--tag",
+        "--lang",
+        "--out"
+      ]
+    },
+    {
+      "path": "whiteboard design pick",
+      "desc": "Which part of a design card a comment's pin sits on: the master chain under it (e.g. screen > week-grid > lesson-card/done) and a marked crop",
+      "args": [
+        "<slug>",
+        "<comment>"
+      ],
+      "valueFlags": [
+        "--out"
+      ]
+    },
+    {
+      "path": "whiteboard design show",
+      "desc": "One master or theme: its meta and UX note; --raw prints the source file (edit it, then `design master --file`); --expanded prints the page an instance draws",
+      "args": [
+        "<slug>",
+        "<name>"
+      ],
+      "valueFlags": [
+        "--variant",
+        "--theme",
+        "--prop",
+        "--state"
+      ]
+    },
+    {
+      "path": "whiteboard design theme",
+      "desc": "Upsert a theme from a JSON file { \"scheme\", \"extends\", \"default\", \"tokens\" }; missing standard keys it does not inherit are filled from the preset of its scheme",
+      "args": [
+        "<slug>",
+        "<name>"
+      ],
+      "valueFlags": [
+        "--file",
+        "--css",
+        "--out"
+      ]
+    },
+    {
+      "path": "whiteboard design token",
+      "desc": "Set tokens on a theme: key=value … (key= removes it, so it inherits again); the default theme unless --theme",
+      "args": [
+        "<slug>",
+        "<pairs...>"
+      ],
+      "valueFlags": [
+        "--theme",
+        "--out"
+      ]
+    },
+    {
+      "path": "whiteboard design use",
+      "desc": "Place instance(s) of a master: --theme light,dark places both side by side; --state hover,pressed places one frozen instance per state (a states sheet)",
+      "args": [
+        "<slug>",
+        "<master>"
+      ],
+      "valueFlags": [
+        "--variant",
+        "--theme",
+        "--prop",
+        "--state",
+        "--size",
+        "--tag",
+        "--at",
+        "--replace",
+        "--lang",
+        "--out"
+      ]
+    },
+    {
       "path": "whiteboard draw",
       "desc": "Draw onto a board with the `draw` kit: a JSON spec (--spec; `whiteboard kit` lists the types) or a file the `draw` skill built (--file); refused where it would cover live elements",
       "args": [

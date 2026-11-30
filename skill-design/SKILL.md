@@ -19,6 +19,7 @@ version: "2.0"
 | Design websites, landing pages, responsive web layout, promo or print output | `design-web.md` |
 | Design mobile apps (iOS/Android), keyboard and safe-area layout, haptics, transitions, widgets, store screenshots | `design-mobile.md` |
 | Design onboarding flows, paywalls, signup funnels, first-run UX, rating prompts | `onboarding-design.md` |
+| Work on a design board (themes, masters, copies that follow them; "like Figma") | `design-board.md` |
 
 ---
 

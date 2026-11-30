@@ -1,9 +1,12 @@
-import type { ComponentProps } from 'react';
+import { useMemo, type ComponentProps } from 'react';
 import type { ExcalidrawEmbeddableElement, NonDeleted } from '@excalidraw/excalidraw/element/types';
 import ExcalidrawCanvas from '../core/ExcalidrawCanvas';
 import { WidgetSlot } from './WhiteboardCanvas';
 import { isWidgetLink } from './widgetModel';
 import { widgetSlotProps } from './widgetSlot';
+import { BoardDesignContext } from './BoardDesignContext';
+import { nextBoardDesign } from './boardDesign';
+import type { DesignElementLike } from '../../lib/whiteboardDesign';
 
 /**
  * A whiteboard drawn read-only (a Super stage card, a board in the chat, its full screen): the
@@ -22,5 +25,11 @@ export const READ_EMBEDS = {
 };
 
 export default function WhiteboardReadCanvas(props: Omit<ComponentProps<typeof ExcalidrawCanvas>, 'embeds'>) {
-  return <ExcalidrawCanvas {...props} embeds={READ_EMBEDS as ComponentProps<typeof ExcalidrawCanvas>['embeds']} />;
+  // The board's design (C6) from the elements it draws: a read view never edits, so once per scene.
+  const design = useMemo(() => nextBoardDesign(null, props.elements as readonly DesignElementLike[]), [props.elements]);
+  return (
+    <BoardDesignContext.Provider value={design}>
+      <ExcalidrawCanvas {...props} embeds={READ_EMBEDS as ComponentProps<typeof ExcalidrawCanvas>['embeds']} />
+    </BoardDesignContext.Provider>
+  );
 }

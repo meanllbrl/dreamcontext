@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid';
+import type { DesignTheme, DesignMaster, DesignUse } from './design.js';
 
 /**
  * Whiteboard widgets (D3): an Excalidraw `embeddable` element whose `link` starts with
@@ -122,6 +123,12 @@ export interface WidgetPayload {
   sections?: WikiSection[];
   /** The card's tint (one of {@link CARD_COLORS}). Absent: the plain card. */
   color?: CardColor;
+  /** Design mode (html cards only, `design.ts`): a theme card's tokens, the board's shared CSS
+   *  (default theme), a master's meta, an instance's reference. */
+  theme?: DesignTheme;
+  css?: string;
+  master?: DesignMaster;
+  use?: DesignUse;
 }
 
 /**

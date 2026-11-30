@@ -1,6 +1,8 @@
 import { describe, it, expect, expectTypeOf } from 'vitest';
 import * as lib from '../../src/lib/whiteboards/widgets.js';
 import * as dash from '../../dashboard/src/lib/whiteboardWidgets.js';
+import * as libDesign from '../../src/lib/whiteboards/design.js';
+import * as dashDesign from '../../dashboard/src/lib/whiteboardDesign.js';
 
 /**
  * Mirror-with-drift test: `src/lib/whiteboards/widgets.ts` (CLI/server) and
@@ -77,5 +79,21 @@ describe('whiteboard widget contract mirror', () => {
     expect(lib.DEFAULT_WIDGET_BOXES).toEqual({ agent: [376, 572] });
     // Three cells and two gaps: it sits on the grid like a preset does.
     expect(572).toBe(3 * lib.WIDGET_GRID.cell + 2 * lib.WIDGET_GRID.gap);
+  });
+
+  it('design mode: the payload fields and the design contract are the same both ways (C1)', () => {
+    expectTypeOf<dash.WidgetPayload['theme']>().toEqualTypeOf<lib.WidgetPayload['theme']>();
+    expectTypeOf<dash.WidgetPayload['master']>().toEqualTypeOf<lib.WidgetPayload['master']>();
+    expectTypeOf<dash.WidgetPayload['use']>().toEqualTypeOf<lib.WidgetPayload['use']>();
+    expect(dashDesign.DESIGN_HEAD_H).toBe(libDesign.DESIGN_HEAD_H);
+    expect([...dashDesign.DESIGN_STATES]).toEqual([...libDesign.DESIGN_STATES]);
+    const cases: Record<string, unknown>[] = [
+      { kind: 'html', html: '', theme: { name: 'light', tokens: { primary: '#05f' } } },
+      { kind: 'html', html: '', theme: { name: 'light', tokens: { primary: 'url(x)' } } },
+      { kind: 'html', html: '', master: { name: 'button', level: 'atom', states: ['hover'] } },
+      { kind: 'note', markdown: '', use: { master: 'x' } },
+      { kind: 'html', use: { master: 'x', state: ['bogus'] } },
+    ];
+    for (const c of cases) expect(dashDesign.designFieldsProblem(c)).toBe(libDesign.designFieldsProblem(c));
   });
 });
