@@ -22,7 +22,13 @@
  *   BIG_JSON_GOLD    the parity turn set (default ~/.dreamcontext/eval-frozen/dc-202611/gold/train.jsonl);
  *                    BIG_JSON_PARITY=0 skips parity
  *   BIG_JSON_IDLE_WAIT_S  how long to watch the server let go after its last request (default 150)
- *   BIG_JSON_ENFORCE_ONLY=1  re-judge the recorded numbers (no measuring)
+$1 *
+ * Plan hafiza-sureci (C8), PHASE=after: warm memory is the server plus its recall worker; the idle wait
+ * runs three times: (a) after shortlist traffic, (b1) after the server's own rare paths (taxonomy,
+ * recall options, a filed task, the Haiku fallback, a 20-image board), (b2) on a second server whose
+ * worker can never start (DC_VERIFY + DC_RECALL_WORKER_ENTRY); each wants no worker and the server
+ * <= base + 120 MB. lsof shows the server never maps onnxruntime or libvips. The first shortlist after
+ * the worker left and a SIGKILL mid-call (503, the hook recalls itself, the next is 200) are judged too.
  *
  * Output: tmp/verify-big-json-load/<phase>/numbers.json and parity.json. PHASE=after exits 1 on a failed threshold.
  */
@@ -30,6 +36,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { deflateSync } from 'node:zlib';
 import { homedir, loadavg, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -243,11 +250,165 @@ function footprintOf(pid) {
   } catch { return NaN; }
 }
 
-async function startServer(s) {
+// ─── The recall worker (plan hafiza-sureci C8) ────────────────────────────────
+
+/** Every process: pid → { ppid, rssMB, command }. */
+function psAll() {
+  const out = new Map();
+  try {
+    for (const line of execFileSync('ps', ['-A', '-o', 'pid=,ppid=,rss=,command='], { encoding: 'utf-8', maxBuffer: 1 << 26 }).split('\n')) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+      if (m) out.set(Number(m[1]), { ppid: Number(m[2]), rssMB: r1(Number(m[3]) / 1024), command: m[4] });
+    }
+  } catch { /* no ps: empty */ }
+  return out;
+}
+
+/** The server's recall worker (its child running recall-worker.js), or null. */
+function workerOf(serverPid) {
+  for (const [pid, p] of psAll()) if (p.ppid === serverPid && /recall-worker\.js/.test(p.command)) return { pid, rssMB: p.rssMB };
+  return null;
+}
+
+/** RSS of the server and of its worker, apart and summed (C8: warm memory is the tree). */
+function treeRss(serverPid) {
+  const server = psOf(serverPid).rssMB;
+  const w = workerOf(serverPid);
+  return { serverMB: server, workerMB: w ? w.rssMB : 0, workerPid: w ? w.pid : null, totalMB: r1(server + (w ? w.rssMB : 0)) };
+}
+
+/** Native model or image libraries the process maps (criterion 4: the server never does). */
+function nativesOf(pid) {
+  try {
+    const out = execFileSync('lsof', ['-p', String(pid)], { encoding: 'utf-8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] });
+    return [...new Set(out.split('\n').filter((l) => /onnxruntime|libvips/i.test(l)).map((l) => basename(l.trim().split(/\s+/).pop())))];
+  } catch { return ['lsof failed']; }
+}
+
+/** CPU seconds of `pid` so far (ps `time`), NaN when gone. */
+const cpuOf = (pid) => psOf(pid).cpuSec;
+
+/**
+ * Kill the worker while it is busy with `work` (a request or a hook started here): SIGKILL by pid
+ * as soon as its CPU time moves (nothing else talks to it). Returns what `work` resolved to and
+ * whether the kill landed mid-call.
+ */
+async function killWorkerDuring(serverPid, work) {
+  const w = workerOf(serverPid);
+  if (!w) return { result: await work(), killed: false, reason: 'no worker' };
+  const cpu0 = cpuOf(w.pid);
+  let killed = false;
+  let stop = false;
+  const watch = (async () => {
+    const end = Date.now() + 15_000;
+    while (!stop && Date.now() < end) {
+      const c = cpuOf(w.pid);
+      if (!Number.isFinite(c)) return;
+      if (c > cpu0) { try { process.kill(w.pid, 'SIGKILL'); killed = true; } catch { /* gone */ } return; }
+      await sleep(5);
+    }
+  })();
+  const result = await work();
+  stop = true;
+  await watch;
+  return { result, killed };
+}
+
+/** Wait (up to `ms`) until the server has no worker; how long that took, or null. */
+async function workerGone(serverPid, ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (!workerOf(serverPid)) return Date.now() - t0; await sleep(1000); }
+  return workerOf(serverPid) ? null : Date.now() - t0;
+}
+
+/**
+ * The idle wait after the last request (DC_RECALL_IDLE_MS=60000): the server RSS every 10 s for
+ * IDLE_WAIT_S, then the last value, the footprint beside it, and whether a worker is still there.
+ */
+async function idleWatch(srv, label) {
+  const t0 = Date.now();
+  const trail = [];
+  while (Date.now() - t0 < IDLE_WAIT_S * 1000) {
+    await sleep(10_000);
+    trail.push(psOf(srv.pid).rssMB);
+  }
+  const w = workerOf(srv.pid);
+  const out = { rssMB: trail[trail.length - 1], footprintMB: footprintOf(srv.pid), trail, worker: w ? { pid: w.pid, rssMB: w.rssMB } : null };
+  log(`idle (${label}) after ${IDLE_WAIT_S} s: server ${out.rssMB} MB rss, ${out.footprintMB} MB footprint, worker ${w ? `still up (${w.rssMB} MB)` : 'gone'}`);
+  return out;
+}
+
+/** A width x height RGB PNG of noise (sharp has real work to do); no image library here. */
+function noisePng(width, height, seed) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const c = Buffer.alloc(4); c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  let x = seed * 2654435761 >>> 0;
+  for (let i = 0; i < raw.length; i++) { if (i % (width * 3 + 1) === 0) { raw[i] = 0; continue; } x = (x * 1103515245 + 12345) >>> 0; raw[i] = x >>> 24; }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** A knowledge page holding `n` embedded images (Excalidraw's `fileId: [[path]]` lines); its slug. */
+function writeBoard(s, n) {
+  const dir = join(s.proj, 'bigjson-board-assets');
+  mkdirSync(dir, { recursive: true });
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    writeFileSync(join(dir, `shot-${i}.png`), noisePng(640, 480, i + 1));
+    lines.push(`${(0xabcdef00 + i).toString(16)}: [[bigjson-board-assets/shot-${i}.png]]`);
+  }
+  writeFileSync(join(s.ctx, 'knowledge', 'zz-bigjson-board.md'), `---\nname: zz-bigjson-board\ndescription: a measured board with ${n} images\n---\n## Embedded Files\n${lines.join('\n')}\n`);
+  return 'zz-bigjson-board';
+}
+
+/**
+ * C8(b): the server's own rare recall paths (they build corpora in the server, not the worker):
+ * the taxonomy, the Settings recall options, a task filed from the board (its similarity check),
+ * the Haiku search (no claude here: its keyword fallback), and a 20-image board. The Assistant's
+ * cross-vault search is not asked: its route takes a per-boot token the server hands only to the
+ * Assistant chat; its corpus comes from buildCorpusCached (the corpus-cache and shard-store memos).
+ */
+async function rarePaths(srv, slug, label) {
+  const st = {};
+  const get = async (k, path) => { try { const r = await fetch(`${srv.base}${path}`); await r.arrayBuffer(); st[k] = r.status; } catch { st[k] = 'error'; } };
+  await get('taxonomy', '/api/taxonomy');
+  await get('recallOptions', '/api/recall/options');
+  try {
+    const r = await fetch(`${srv.base}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: `zz bigjson measured task ${label}`, description: 'a task filed from the board by the measurement' }) });
+    await r.arrayBuffer();
+    st.taskFiled = r.status;
+  } catch { st.taskFiled = 'error'; }
+  try {
+    const r = await fetch(`${srv.base}/api/recall/haiku?q=${encodeURIComponent('recall cache buckets')}`);
+    const j = await r.json();
+    st.haiku = `${r.status} ${j.mode}`;
+  } catch { st.haiku = 'error'; }
+  try {
+    const r = await fetch(`${srv.base}/api/knowledge-assets/${slug}`);
+    const j = await r.json();
+    st.board = `${r.status} ${Object.keys(j.files ?? {}).length} files`;
+  } catch { st.board = 'error'; }
+  return st;
+}
+
+async function startServer(s, extraEnv = {}) {
   const port = await freePort();
   mkdirSync(join(s.home, '.dreamcontext'), { recursive: true });
   writeFileSync(join(s.home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'bigjson', path: s.proj }] }, null, 2));
-  const env = { ...s.env, NODE_OPTIONS: '', DC_RECALL_IDLE_MS: '60000' };
+  // A `claude` that always fails, first on the server's PATH: the Haiku search never reaches a model.
+  const fakeBin = join(SCRATCH, 'fakebin');
+  mkdirSync(fakeBin, { recursive: true });
+  writeFileSync(join(fakeBin, 'claude'), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(fakeBin, 'claude'), 0o755);
+  const env = { ...s.env, PATH: `${fakeBin}:${s.env.PATH}`, NODE_OPTIONS: '', DC_RECALL_IDLE_MS: '60000', ...extraEnv };
   const child = spawn(process.execPath, [...(s.serverNodeArgs ?? []), DIST, 'dashboard', '--port', String(port), '--no-open', '--vault', 'bigjson'], { cwd: s.proj, env, stdio: ['ignore', 'ignore', 'ignore'] });
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 300; i++) {
@@ -389,6 +550,7 @@ async function main() {
   // K4-1 / K4-3: with the app's server.
   const srv = await startServer(s);
   numbers.server = { idleBaseRssMB: psOf(srv.pid).rssMB, idleBaseFootprintMB: footprintOf(srv.pid) };
+  numbers.natives = { base: nativesOf(srv.pid) };
   const env = { ...s.env, DREAMCONTEXT_DASHBOARD_PORT: String(srv.port) };
   const w0 = performance.now();
   await runHook(s, env, PROMPT);
@@ -406,24 +568,79 @@ async function main() {
     statuses: [...new Set(probe.result.map((x) => x.status))],
     p50Ms: r1(pct(probe.result.map((x) => x.ms), 50)), p95Ms: r1(pct(probe.result.map((x) => x.ms), 95)), loopMaxMs: probe.loopMaxMs,
   };
-  numbers.server.warmRssMB = psOf(srv.pid).rssMB;
+  // C8: warm memory is the server and its recall worker together; each is reported too.
+  const warm = treeRss(srv.pid);
+  numbers.server.warmRssMB = warm.totalMB;
+  numbers.server.warmServerRssMB = warm.serverMB;
+  numbers.server.warmWorkerRssMB = warm.workerMB;
   numbers.server.warmFootprintMB = footprintOf(srv.pid);
-  log(`server: idle ${numbers.server.idleBaseRssMB} MB, warm ${numbers.server.warmRssMB} MB, shortlist p95 ${numbers.server.shortlist.p95Ms} ms (status ${numbers.server.shortlist.statuses}), loop max ${probe.loopMaxMs} ms`);
+  numbers.natives.warm = nativesOf(srv.pid);
+  log(`server: idle ${numbers.server.idleBaseRssMB} MB, warm ${warm.totalMB} MB (server ${warm.serverMB} + worker ${warm.workerMB}), shortlist p95 ${numbers.server.shortlist.p95Ms} ms (status ${numbers.server.shortlist.statuses}), loop max ${probe.loopMaxMs} ms`);
 
   // BEFORE has no shortlist route: its hook builds the list itself with or without a server.
   const parityRows = await parity(s, PHASE === 'before' ? null : srv);
-  // Idle release: DC_RECALL_IDLE_MS=60000; watch the RSS after the last request.
-  const idleT0 = Date.now();
-  const rssTrail = [];
-  while (Date.now() - idleT0 < IDLE_WAIT_S * 1000) {
-    await sleep(10_000);
-    rssTrail.push(psOf(srv.pid).rssMB);
+  // Idle (a), shortlist traffic only: DC_RECALL_IDLE_MS=60000; watch the RSS after the last request.
+  const idleA = await idleWatch(srv, 'a');
+  numbers.server.afterIdleRssMB = idleA.rssMB;
+  numbers.server.afterIdleFootprintMB = idleA.footprintMB;
+  numbers.server.idleTrailMB = idleA.trail;
+  numbers.server.afterIdleWorker = idleA.worker;
+  numbers.natives.idle = nativesOf(srv.pid);
+
+  if (PHASE === 'after') {
+    // C8: the first shortlist after the worker left forks a new one; then a crash mid-call.
+    const back = await shortlistOnce(srv, s, `${PROMPT} back`);
+    numbers.server.afterExitShortlist = { status: back.status, ms: r1(back.ms) };
+    log(`first shortlist after the worker left: ${back.status} in ${r1(back.ms)} ms`);
+    const crashReq = await killWorkerDuring(srv.pid, () => shortlistOnce(srv, s, `${PROMPT} crash`));
+    const crashHook = await killWorkerDuring(srv.pid, () => runHook(s, env, PROMPT));
+    const next = await shortlistOnce(srv, s, `${PROMPT} next`);
+    numbers.server.crash = {
+      requestKilled: crashReq.killed, requestStatus: crashReq.result.status,
+      hookKilled: crashHook.killed, hookExit: crashHook.result.code, hookPrintedRecall: /— Memory recall/.test(crashHook.result.stdout),
+      nextStatus: next.status,
+    };
+    log(`crash: request ${crashReq.result.status} (killed ${crashReq.killed}), hook exit ${crashHook.result.code} printed recall ${numbers.server.crash.hookPrintedRecall} (killed ${crashHook.killed}), next ${next.status}`);
+
+    // Idle (b1): the server's own rare paths, worker up, then the same idle wait.
+    const slug = writeBoard(s, 20);
+    numbers.rareB1 = await rarePaths(srv, slug, 'b1');
+    numbers.natives.afterB = nativesOf(srv.pid);
+    log(`(b1) rare paths: ${JSON.stringify(numbers.rareB1)}`);
+    const idleB1 = await idleWatch(srv, 'b1');
+    numbers.server.afterIdleB1RssMB = idleB1.rssMB;
+    numbers.server.afterIdleB1Worker = idleB1.worker;
+    numbers.server.idleB1TrailMB = idleB1.trail;
+    numbers.natives.idleB1 = nativesOf(srv.pid);
   }
-  numbers.server.afterIdleRssMB = rssTrail[rssTrail.length - 1];
-  numbers.server.afterIdleFootprintMB = footprintOf(srv.pid);
-  numbers.server.idleTrailMB = rssTrail;
-  log(`server after ${IDLE_WAIT_S} s idle: ${numbers.server.afterIdleRssMB} MB rss, ${numbers.server.afterIdleFootprintMB} MB footprint (warm ${numbers.server.warmFootprintMB}, base ${numbers.server.idleBaseFootprintMB})`);
   await srv.stop();
+
+  if (PHASE === 'after') {
+    // Idle (b2): a server whose worker can never start (verify-only entry override): the panel
+    // search, the Haiku fallback and the board all run their server-side fallbacks.
+    const down = await startServer(s, { DC_VERIFY: '1', DC_RECALL_WORKER_ENTRY: join(SCRATCH, 'no-such-recall-worker.js') });
+    numbers.serverDown = { idleBaseRssMB: psOf(down.pid).rssMB };
+    const search = [];
+    for (const q of ['recall cache buckets', 'embedding cache import', 'task filing similarity', 'board images']) {
+      const r = await fetch(`${down.base}/api/recall?q=${encodeURIComponent(q)}`);
+      const j = await r.json();
+      search.push(`${r.status} ${j.mode}`);
+    }
+    numbers.serverDown.search = [...new Set(search)];
+    numbers.serverDown.rare = await rarePaths(down, 'zz-bigjson-board', 'b2');
+    numbers.serverDown.natives = nativesOf(down.pid);
+    numbers.serverDown.health = await (await fetch(`${down.base}/api/health`)).json().then((h) => h.recallWorkerDown ?? null, () => 'error');
+    log(`(b2) worker down (${numbers.serverDown.health}): search ${numbers.serverDown.search}, rare ${JSON.stringify(numbers.serverDown.rare)}`);
+    const idleB2 = await idleWatch(down, 'b2');
+    numbers.serverDown.afterIdleRssMB = idleB2.rssMB;
+    numbers.serverDown.afterIdleWorker = idleB2.worker;
+    numbers.serverDown.idleTrailMB = idleB2.trail;
+    numbers.serverDown.nativesIdle = nativesOf(down.pid);
+    await down.stop();
+    // The board page and the filed tasks changed the corpus: one hook settles the caches, so the
+    // edit measurement below sees its own edit alone.
+    await runHook(s, s.env, PROMPT);
+  }
   await measureEdits(s, numbers);
 
   writeFileSync(join(OUT, 'numbers.json'), JSON.stringify(numbers, null, 2));
@@ -526,13 +743,14 @@ async function memoryOnly() {
     for (let i = 0; i < RUNS; i++) xs.push(await shortlistOnce(srv, s, `${PROMPT} ${i % 4}`));
     return xs;
   });
-  const warm = psOf(srv.pid).rssMB;
+  const warmTree = treeRss(srv.pid);
+  const warm = warmTree.totalMB;
   if (process.env.BIG_JSON_MALLOC === '1') appendFileSync(memLog, mallocReport(srv.pid, 'warm'));
-  log(`server: base ${base} MB, warm ${warm} MB (limit ${r1(base + 800)}), footprint ${footprintOf(srv.pid)} MB, shortlist p95 ${r1(pct(probe.result.map((x) => x.ms), 95))} ms (status ${[...new Set(probe.result.map((x) => x.status))]}), loop max ${probe.loopMaxMs} ms, hook rss max ${hooks.rssMB.max} MB`);
+  log(`server: base ${base} MB, warm ${warm} MB (server ${warmTree.serverMB} + worker ${warmTree.workerMB}; limit ${r1(base + 800)}), footprint ${footprintOf(srv.pid)} MB, shortlist p95 ${r1(pct(probe.result.map((x) => x.ms), 95))} ms (status ${[...new Set(probe.result.map((x) => x.status))]}), loop max ${probe.loopMaxMs} ms, hook rss max ${hooks.rssMB.max} MB`);
   const t0 = Date.now();
   let rss = NaN;
   while (Date.now() - t0 < IDLE_WAIT_S * 1000) { await sleep(10_000); rss = psOf(srv.pid).rssMB; }
-  log(`server after ${IDLE_WAIT_S} s idle: ${rss} MB rss (limit ${r1(base + 120)}), footprint ${footprintOf(srv.pid)} MB`);
+  log(`server after ${IDLE_WAIT_S} s idle: ${rss} MB rss (limit ${r1(base + 120)}), footprint ${footprintOf(srv.pid)} MB, worker ${workerOf(srv.pid) ? 'still up' : 'gone'}`);
   if (process.env.BIG_JSON_MALLOC === '1') appendFileSync(memLog, mallocReport(srv.pid, 'after idle'));
   await srv.stop();
   log(`breakdown: ${memLog}`);
@@ -574,6 +792,20 @@ function enforce() {
   check('K4-3 loop gap <= 250 ms', sv.shortlist.loopMaxMs <= 250, `${sv.shortlist.loopMaxMs} ms`);
   check('K4-3 warm RSS <= idle + 800 MB', sv.warmRssMB <= sv.idleBaseRssMB + 800, `${sv.warmRssMB} vs ${sv.idleBaseRssMB} MB`);
   check('K4-3 after idle <= idle + 120 MB', sv.afterIdleRssMB <= sv.idleBaseRssMB + 120, `${sv.afterIdleRssMB} vs ${sv.idleBaseRssMB} MB`);
+  // Plan hafiza-sureci (C8): the recall worker leaves when idle, the server never maps the native libraries.
+  if (after.natives) {
+    check('W1-1 idle (a): no worker after the wait', sv.afterIdleWorker === null, sv.afterIdleWorker ? `worker ${sv.afterIdleWorker.pid} ${sv.afterIdleWorker.rssMB} MB` : 'gone');
+    check('W1-2 idle (b1): rare paths, then no worker and server <= idle + 120 MB', sv.afterIdleB1Worker === null && sv.afterIdleB1RssMB <= sv.idleBaseRssMB + 120, `${sv.afterIdleB1RssMB} vs ${sv.idleBaseRssMB} MB, worker ${sv.afterIdleB1Worker ? 'up' : 'gone'}; ${JSON.stringify(after.rareB1)}`);
+    const d = after.serverDown;
+    check('W1-2 idle (b2): worker down, fallbacks, then server <= idle + 120 MB', d && d.afterIdleWorker === null && d.afterIdleRssMB <= d.idleBaseRssMB + 120 && d.search.every((x) => x === '200 bm25'), d ? `${d.afterIdleRssMB} vs ${d.idleBaseRssMB} MB, search ${d.search}, ${JSON.stringify(d.rare)}` : 'not measured');
+    const nat = Object.entries(after.natives).filter(([, v]) => v.length > 0);
+    const natDown = d ? [...d.natives, ...d.nativesIdle] : [];
+    check('W1-4 the server maps no onnxruntime or libvips (base, warm, after b, idle)', nat.length === 0 && natDown.length === 0, nat.length || natDown.length ? JSON.stringify({ ...Object.fromEntries(nat), down: natDown }) : 'none');
+    const back = sv.afterExitShortlist;
+    check('W1-5 first shortlist after the worker left: 200 in <= 5 s', back && back.status === 200 && back.ms <= 5000, back ? `${back.status} in ${back.ms} ms` : 'not measured');
+    const c = sv.crash;
+    check('W1-5 crash mid-call: 503, the hook prints its own recall, the next is 200', c && c.requestKilled && c.requestStatus === 503 && c.hookKilled && c.hookExit === 0 && c.hookPrintedRecall && c.nextStatus === 200, c ? JSON.stringify(c) : 'not measured');
+  }
   const fullCache = before?.taskEdit?.bytes || 57e6;
   check('K4-4 task edit writes <= 1/8 of the full cache', after.taskEdit.bytes <= fullCache / 8, `${after.taskEdit.mb} MB vs ${r3(fullCache / 1e6)} MB, ${after.taskEdit.buckets} buckets`);
   check('K4-5 8 new chunks: <= 4 MB, one bucket', after.embedRefresh.bytes <= 4e6 && after.embedRefresh.buckets === 1, `${after.embedRefresh.mb} MB, ${after.embedRefresh.buckets} buckets`);
