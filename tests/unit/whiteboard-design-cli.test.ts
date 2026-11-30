@@ -218,17 +218,17 @@ describe('design init', () => {
   });
 
   it('theme files: standard keys filled from the preset and printed; the dark file extends the light', async () => {
-    const { slug } = createWhiteboard(root, 'Tilki', '', { design: true });
+    const { slug } = createWhiteboard(root, 'Acme', '', { design: true });
     const light = file('l.json', '{"tokens":{"primary":"#FF6B00","edge-w":"3px"}}');
     const dark = file('d.json', '{"tokens":{"bg":"#101010"}}');
-    const r = await run(['whiteboard', 'design', 'init', slug, '--preset', 'none', '--theme-file', light, '--dark-file', dark, '--theme-name', 'tilki', '--dark-name', 'tilki-dark']);
+    const r = await run(['whiteboard', 'design', 'init', slug, '--preset', 'none', '--theme-file', light, '--dark-file', dark, '--theme-name', 'acme', '--dark-name', 'acme-dark']);
     expect(r.code, r.err).toBe(0);
-    expect(r.out).toMatch(/theme tilki: filled \d+ standard keys/);
+    expect(r.out).toMatch(/theme acme: filled \d+ standard keys/);
     const d = design(slug);
-    expect(d.defaultTheme).toBe('tilki');
-    expect(d.themes.get('tilki-dark')!.theme.extends).toBe('tilki');
-    expect(d.themes.get('tilki-dark')!.theme.tokens.primary).toBeUndefined();
-    expect(d.themes.get('tilki')!.theme.tokens['edge-w']).toBe('3px');
+    expect(d.defaultTheme).toBe('acme');
+    expect(d.themes.get('acme-dark')!.theme.extends).toBe('acme');
+    expect(d.themes.get('acme-dark')!.theme.tokens.primary).toBeUndefined();
+    expect(d.themes.get('acme')!.theme.tokens['edge-w']).toBe('3px');
   });
 });
 

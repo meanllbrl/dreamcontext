@@ -179,4 +179,6 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: npm test -- run --shard=${{ matrix.shard }}/8
+          SHARD: ${{ matrix.shard }}
+        shell: bash
+        run: npm test -- run --shard=$SHARD/8

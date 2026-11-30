@@ -118,12 +118,12 @@ describe('themes (C3)', () => {
 
   it('standard keys are filled from the preset, except what the theme inherits', () => {
     const d = boardDesignOf([theme({ name: 'light', tokens: { primary: '#111', bg: '#fff' } })]);
-    const t: DesignTheme = { name: 'tilki', tokens: { primary: '#f60' } };
+    const t: DesignTheme = { name: 'acme', tokens: { primary: '#f60' } };
     const filled = fillStandardKeys(t, inheritedKeys(d, t));
     expect(filled).not.toContain('primary');
     expect(filled).toContain('bg');
     expect(t.tokens.bg).toBe(presetTokens('light').bg);
-    const child: DesignTheme = { name: 'tilki-dark', scheme: 'dark', extends: 'light', tokens: {} };
+    const child: DesignTheme = { name: 'acme-dark', scheme: 'dark', extends: 'light', tokens: {} };
     const f2 = fillStandardKeys(child, inheritedKeys(d, child));
     expect(f2).not.toContain('bg');
     expect(f2).not.toContain('primary');
