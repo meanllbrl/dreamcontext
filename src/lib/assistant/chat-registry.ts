@@ -258,6 +258,10 @@ export function setOutwardSink(fn: OutwardSink | null): OutwardSink | null { con
 const MAX_OUTWARD_OPEN = 64;
 /** Calls already told, per chat (bounded): a frame seen twice counts once. */
 const MAX_OUTWARD_TOLD = 256;
+/** Background shell commands remembered per chat (by tool call, then by roster task id). */
+const MAX_BACKGROUND_COMMANDS = 64;
+/** The CLI's answer to a background shell call names its roster id (`... with ID: bemk19veo.`). */
+const BACKGROUND_ID = /running in background with ID:\s*([\w-]+)/;
 
 const entries = new Map<string, ChatEntry>();
 /** Process-wide turn counter for {@link ChatEntry.lastTurn}. */
@@ -432,7 +436,7 @@ export interface OwnerReceiptMark { kind: OwnerCardKind; id: string }
  * `builder heavy --tail 80 -- node scripts/verify/…` read as a `tail`, the row went done 10 min
  * into a running browser check, and the owner was told a result that did not exist).
  */
-const SERVER_START = /(?:\bdev[- ]?server\b|\b(?:start|run|launch|boot)s?\s+(?:the\s+|a\s+|an\s+)?(?:[\w-]+\s+)?server\b(?!\s+(?:tests?|checks?|build|specs?)\b)|\bserver\.(?:m?js|ts|py)\b|\bhttp[-.]server\b|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)\b|\bvite\s+(?:dev|preview|--port)\b|\bnext\s+(?:dev|start)\b|\btail\s+-[fF]\b|--watch\b|\bwatch\s+mode\b|\bdaemon\b|\btunnel\b|\bngrok\b|\bkeep[- ]alive\b)/i;
+const SERVER_START = /(?:\bdev[- ]?server\b|\b(?:start|run|launch|boot)s?\s+(?:the\s+|a\s+|an\s+)?(?:[\w-]+\s+)?server\b(?!\s+(?:tests?|checks?|build|specs?)\b)|\bserver\.(?:m?js|ts|py)\b|\bhttp[-.]server\b|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)(?=\s|$|[;&|)])|\bvite\s+(?:dev|preview|--port)\b|\bnext\s+(?:dev|start)\b|\btail\s+-[fF]\b|--watch\b|\bwatch\s+mode\b|\bdaemon\b|\btunnel\b|\bngrok\b|\bkeep[- ]alive\b)/i;
 
 /**
  * A background roster entry that reads as a server or a follow left running: it has no end the
@@ -442,13 +446,23 @@ const SERVER_START = /(?:\bdev[- ]?server\b|\b(?:start|run|launch|boot)s?\s+(?:t
  * owner 2026-11-23, a child that said "bekliyorum" over a Monitor was reported done). A job holds
  * the row up to BACKGROUND_JOB_MAX_MS.
  */
-export function persistentBackground(t: { task_type?: unknown; description?: unknown; persistent?: unknown }): boolean {
+export function persistentBackground(t: { task_type?: unknown; description?: unknown; persistent?: unknown; command?: unknown }): boolean {
   if (t.persistent === true) return true;
   const type = typeof t.task_type === 'string' ? t.task_type : '';
   if (/agent/i.test(type)) return false;
   const desc = typeof t.description === 'string' ? t.description : '';
-  return SERVER_START.test(desc);
+  // The shell's own command can say "server" where the prose did not (ask the subject): field
+  // 2026-11-29, child 87d96b5e, "Restart the local server for the mockup" over `python3 -m
+  // http.server` held a finished child's row as a job for 3 hours and its `done` never came.
+  // Only the PROGRAM a command segment runs counts, never a path or flag in it (a test file named
+  // `share-tunnel.test.ts` is a job), so a job is never read as a server and told done early.
+  const command = typeof t.command === 'string' ? t.command : '';
+  return SERVER_START.test(desc) || (!!command && SERVER_PROGRAM.test(command));
 }
+
+/** A command segment (start, or after `&&`, `;`, `|`, `nohup`/`exec`, env assignments) whose
+ *  program is a server or a follow. */
+const SERVER_PROGRAM = /(?:^|[;&|(]\s*|\b(?:nohup|exec)\s+)\s*(?:[A-Za-z_][\w]*=\S*\s+)*(?:python3?\s+-m\s+http\.server\b|(?:npx\s+)?(?:http-server|serve|live-server)(?:\s|$)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)(?=\s|$|[;&|)])|(?:npx\s+)?vite(?:\s+(?:dev|preview|serve)\b|\s+--|\s*(?:$|[;&|]))|(?:npx\s+)?next\s+(?:dev|start)\b|tail\s+-[fF]\b|ngrok\b|cloudflared\s+tunnel\b)/;
 
 /** Be told of every {@link ChatChange}. Returns the unsubscribe. A listener that throws is
  *  isolated — it never stops the registry or the other listeners. */
@@ -879,6 +893,51 @@ export function registerChat(init: {
       }
     }
   };
+  /** A background shell's command, so its roster entry is judged by what it runs: tool call id ->
+   *  command from the call, then roster task id -> command from the CLI's answer or `task_started`. */
+  const bgByCall = new Map<string, string>();
+  const bgByTask = new Map<string, string>();
+  const remember = (m: Map<string, string>, k: string, v: string): void => {
+    m.set(k, v);
+    if (m.size > MAX_BACKGROUND_COMMANDS) m.delete(m.keys().next().value as string);
+  };
+  /** The last roster the CLI sent: its jobs are counted again when a command is learned after it
+   *  (the roster level usually arrives before the call's answer that names the task id). */
+  let roster: unknown[] | null = null;
+  const countJobs = (): void => {
+    if (!roster) return;
+    const jobs = roster.filter((t) => {
+      if (!t || typeof t !== 'object') return true;
+      const r = t as Record<string, unknown>;
+      return !persistentBackground({ ...r, command: typeof r.task_id === 'string' ? bgByTask.get(r.task_id) : undefined });
+    }).length;
+    if (jobs > 0) e.backgroundJobs = jobs; else delete e.backgroundJobs;
+  };
+  const noteBackgroundCommand = (frame: Record<string, unknown>): void => {
+    if (frame.type === 'system' && frame.subtype === 'task_started') {
+      const cmd = typeof frame.tool_use_id === 'string' ? bgByCall.get(frame.tool_use_id) : undefined;
+      if (cmd && typeof frame.task_id === 'string') { remember(bgByTask, frame.task_id, cmd); countJobs(); }
+      return;
+    }
+    const content = (frame.message as { content?: unknown } | undefined)?.content;
+    if (!Array.isArray(content)) return;
+    for (const b of content) {
+      if (!b || typeof b !== 'object') continue;
+      const blk = b as Record<string, unknown>;
+      const input = blk.input as Record<string, unknown> | undefined;
+      if (frame.type === 'assistant' && blk.type === 'tool_use' && typeof blk.id === 'string'
+        && input && input.run_in_background === true && typeof input.command === 'string') {
+        remember(bgByCall, blk.id, input.command);
+      } else if (frame.type === 'user' && blk.type === 'tool_result' && typeof blk.tool_use_id === 'string') {
+        const cmd = bgByCall.get(blk.tool_use_id);
+        if (!cmd) continue;
+        const raw = blk.content;
+        const text = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : '';
+        const id = BACKGROUND_ID.exec(text)?.[1];
+        if (id) { remember(bgByTask, id, cmd); countJobs(); }
+      }
+    }
+  };
   const alive = () => { e.lastFrameAt = new Date().toISOString(); };
   const syncTools = () => { e.toolsInFlight = openTools.size; };
   const refusals = newTurnRefusals();
@@ -916,14 +975,14 @@ export function registerChat(init: {
       if (frame.type === 'system' && frame.subtype === 'background_tasks_changed') {
         const tasks = Array.isArray(frame.tasks) ? frame.tasks as unknown[] : [];
         const n = tasks.length;
-        const jobs = tasks.filter((t) => !t || typeof t !== 'object' || !persistentBackground(t as Record<string, unknown>)).length;
+        roster = tasks;
         if (n !== (e.backgroundTasks ?? 0) || e.backgroundAt === undefined) {
           const at = new Date().toISOString();
           if (n < (e.backgroundTasks ?? 0)) e.wakeOwedAt = at;
           e.backgroundTasks = n;
           e.backgroundAt = at;
         }
-        if (jobs > 0) e.backgroundJobs = jobs; else delete e.backgroundJobs;
+        countJobs();
         return;
       }
       // The CLI took a request back itself: it waits on it no more, whoever still shows it.
@@ -932,6 +991,7 @@ export function registerChat(init: {
         return;
       }
       if (frame.type === 'assistant' || frame.type === 'user') noteOutward(frame);
+      if (frame.type === 'assistant' || frame.type === 'user' || (frame.type === 'system' && frame.subtype === 'task_started')) noteBackgroundCommand(frame);
       const q = readPendingQuestion(frame);
       if (q) {
         const prevRequestId = e.pendingQuestion?.requestId;

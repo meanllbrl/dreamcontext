@@ -159,6 +159,25 @@ describe('owner-wait: what a child leaves for the owner, and his answer', () => 
     expect(persistentBackground({ task_type: 'local_bash', description: FIELD_SOL_PANEL })).toBe(false);
   });
 
+  it('a roster entry\'s command counts by the program it runs, never by a word in a path or flag', () => {
+    const job = (command: string) => persistentBackground({ task_type: 'local_bash', description: 'Restart the local thing', command });
+    expect(job('cd _dream_context/tmp/super && python3 -m http.server 5188 --bind 127.0.0.1')).toBe(true);
+    expect(job('PORT=5173 npm run dev')).toBe(true);
+    expect(job('npx vite --port 5173')).toBe(true);
+    expect(job('nohup npx http-server dist -p 8080')).toBe(true);
+    expect(job('tail -f logs/app.log | grep --line-buffered ERROR')).toBe(true);
+    // Field 2026-11-29 review: a server word inside a path or flag is a job.
+    expect(job('npx vitest run tests/unit/share-tunnel.test.ts')).toBe(false);
+    expect(job('node scripts/verify/fixtures/fake-desktop-server.mjs')).toBe(false);
+    expect(job('npx vitest --watch=false tests/unit')).toBe(false);
+    expect(job('npx vite build')).toBe(false);
+    // A one-shot script whose name only starts like a server's is a job (round-2 review).
+    expect(job('npm run dev:migrate')).toBe(false);
+    expect(job('yarn start-test')).toBe(false);
+    expect(job('npm run dev && echo up')).toBe(true);
+    expect(job(FIELD_SOL_PANEL)).toBe(false);
+  });
+
   it('an mcp card is an owner wait; its own report clears only it, never a run or secret wait (task mcp-management)', async () => {
     const { mcpReport } = await import('../../dashboard/src/components/sleepy/chat/mcpRows.js');
     const MCP = { type: 'mcp', id: 'report-sources', why: 'PostHog numbers for the weekly report', servers: ['posthog', 'claude.ai Gmail'] };
@@ -582,6 +601,53 @@ describe('a background JOB holds the row for as long as the CLI runs it', { time
     roster(hs[0], []);
     await advance(BACKGROUND_WAKE_MS + STALE_SWEEP_MS + 5_000, 5_000);
     expect(await ofKind('done', 'c1')).toHaveLength(1);
+  });
+
+  // Field 2026-11-29 (Conor's child 87d96b5e): the mockup's `python3 -m http.server` ran in the
+  // background under the description "Restart the local server for the mockup"; the prose read as
+  // a job, the finished child's row stayed working for 3 hours and its `done` never came. The
+  // command decides: a server left running never holds the row past the quiet bar. The CLI's real
+  // order: the call, the roster level, then the call's answer naming the roster id.
+  it('a server judged by its command, not its prose: a finished child left serving a mockup is done', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    const cmd = 'cd _dream_context/tmp/super && python3 -m http.server 5188 --bind 127.0.0.1';
+    hs[0].observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: cmd, description: 'Restart the local server for the mockup', run_in_background: true, timeout: 7200000 } }] } });
+    hs[0].observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b4r2fewsf', task_type: 'local_bash', description: 'Restart the local server for the mockup' }] });
+    expect(getChat('c1')?.backgroundJobs).toBe(1);
+    hs[0].observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'Command running in background with ID: b4r2fewsf. Output is being written to: /tmp/x/tasks/b4r2fewsf.output.' }] } });
+    expect(getChat('c1')?.backgroundJobs).toBeUndefined();
+    expect(getChat('c1')?.backgroundTasks).toBe(1);
+    say(hs[0], 'Maket hazır. Reviewer PASS.');
+    hs[0].observe({ type: 'result' });
+    await advance(BACKGROUND_QUIET_MS + DONE_SETTLE_MS + STALE_SWEEP_MS + 30_000, 30_000);
+    expect(await ofKind('done', 'c1')).toHaveLength(1);
+    expect(delivered.map((d) => d.text).join('\n')).toMatch(/child=c1[^\n]*event=done/);
+  });
+
+  // The other side, kept: a background job whose prose says nothing of a server is still a job
+  // when its command is one too (a test run): no false done while it runs.
+  it('a background job judged by its command stays a job: no false done while it runs', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    hs[0].observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu2', name: 'Bash', input: { command: 'npx vitest run tests/unit', description: 'Run the unit tests', run_in_background: true } }] } });
+    hs[0].observe({ type: 'system', subtype: 'task_started', task_id: 'bt1', tool_use_id: 'tu2', description: 'Run the unit tests', task_type: 'local_bash' });
+    hs[0].observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bt1', task_type: 'local_bash', description: 'Run the unit tests' }] });
+    expect(getChat('c1')?.backgroundJobs).toBe(1);
+    say(hs[0], 'Testler arka planda koşuyor, bekliyorum.');
+    hs[0].observe({ type: 'result' });
+    await advance(BACKGROUND_QUIET_MS + 15 * 60_000, 30_000);
+    expect(await ofKind('done', 'c1')).toHaveLength(0);
+    expect(delivered).toHaveLength(0);
+  });
+
+  // The roster id learned only from `task_started` (no answer line naming it): the same verdict.
+  it('a server whose roster id comes only from task_started is not held as a job', () => {
+    const h = reg('c9');
+    h.userSent('go');
+    h.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu3', name: 'Bash', input: { command: 'python3 -m http.server 8000', description: 'Serve the mockup folder locally', run_in_background: true } }] } });
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bt9', task_type: 'local_bash', description: 'Serve the mockup folder locally' }] });
+    expect(getChat('c9')?.backgroundJobs).toBe(1);
+    h.observe({ type: 'system', subtype: 'task_started', task_id: 'bt9', tool_use_id: 'tu3', description: 'Serve the mockup folder locally', task_type: 'local_bash' });
+    expect(getChat('c9')?.backgroundJobs).toBeUndefined();
   });
 
   // Every tool: a Codex child's background terminal and an Antigravity sub-agent that runs on
