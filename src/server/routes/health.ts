@@ -8,6 +8,7 @@ import { selfUpdateInFlight } from '../../lib/self-update.js';
 import { isPhoneSocket } from '../phone-origin.js';
 import { countWorkingAgents } from '../chat-park.js';
 import { hasValidDeviceSession } from '../handsfree-auth.js';
+import { recallWorkerState } from '../recall-worker/client.js';
 
 /**
  * LEGACY capability list, kept only so OLDER dashboard bundles (which compare
@@ -62,6 +63,9 @@ export async function handleHealthGet(
     // Live tabs mid-work (a turn, a question, background tasks). A Relaunch click while
     // this is above zero asks the owner first, so an update never cuts an agent off unseen.
     agentsWorking: countWorkingAgents(),
+    // Why the recall worker is held down (`version_mismatch`, `crash_loop`, `entry_missing`), else null:
+    // recall then runs its fallbacks (the hook's own list, a keyword search, original images).
+    recallWorkerDown: recallWorkerState().down,
   });
 }
 

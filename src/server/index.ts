@@ -51,6 +51,9 @@ import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSupe
 import { closeAllPanelBrowsers, startPanelEndpoint, stopPanelEndpoint } from './panel-browser.js';
 import { serveStatic } from './static.js';
 import { handleHealthGet } from './routes/health.js';
+import { setModelHost } from '../lib/embeddings/embedder.js';
+import { startMemoClock } from '../lib/memo-clock.js';
+import { recallWorkerHost, recallWorkerModelError, shutdownRecallWorker } from './recall-worker/client.js';
 import { handleTasksList, handleTasksCreate, handleTasksGet, handleTasksReadiness, handleTasksObjection, handleTasksFilingApproval, handleTasksUpdate, handleTasksChangelog, handleTasksAssignAgent, handleTasksAgentAction, handleTasksInsert, handleTasksSyncStatus, handleTasksSync, handleTasksSyncJobStart, handleTasksSyncJobStatus, handleTasksSyncTest, handleTasksDelete, handleTasksMembers, handleTasksContainers, handleTasksProvision, handleTasksTokenStatus, handleTasksSetToken, handleTaskOverrides, handleTaskOverrideDocGet, handleTaskOverrideDocSave, handleTaskOverrideAddField, handleTaskOverrideRemoveField, handleTaskOverrideAddStatus, handleTaskOverrideRemoveStatus } from './routes/tasks.js';
 import { handleTaskAssetsList, handleTaskAssetRaw, handleTaskAssetUpload } from './routes/task-assets.js';
 import { handleSleepEvalLabelsGet, handleSleepEvalLabelsPost } from './routes/sleep-eval.js';
@@ -1831,6 +1834,8 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         // `reapOrphanCopies` (orphan-chats.ts) ends such a leftover before its conversation
         // is resumed.
         killTrackedChildren();
+        // The recall worker goes too (its `disconnect` and the shell's group signal back this up).
+        shutdownRecallWorker();
         // The Super panel's Chrome: its own process group only (C2).
         closeAllPanelBrowsers();
         stopPanelEndpoint();
@@ -1938,6 +1943,10 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     // 2026-11-22): the desktop server only, the same server the Telegram wake runs in.
     // Wired before the inbox boots, so team mail held from before a restart is woken by its first pump.
     wireSuperWake({ wake: isDesktop() });
+    // Recall's models, sharp and the warm recall data run in the recall worker, which exits when
+    // idle (plan hafiza-sureci C6); the server's own recall memos go on one release clock (C5).
+    setModelHost(recallWorkerHost, recallWorkerModelError);
+    startMemoClock();
     // The panel browser's lazy door (super-sag-panel C3): up before any Super spawn writes its argv.
     void startPanelEndpoint().catch(() => { /* the Super then spawns without the panel attach */ });
     void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null })

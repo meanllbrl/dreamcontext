@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { EmbedModelStatus, EmbedModelFileProgress } from './embedder.js';
+import { modelHost, modelHostViolation, type EmbedModelStatus, type EmbedModelFileProgress } from './embedder.js';
 import { LEAN_SESSION_OPTIONS } from './lean-model.js';
 
 /**
@@ -78,6 +78,7 @@ export function setNanoLoader(loader: NanoLoader | null): void {
 }
 
 const defaultLoader: NanoLoader = async ({ home, allowRemote, onProgress }) => {
+  if (modelHost() !== null) throw modelHostViolation();
   const tf = await import('@huggingface/transformers');
   tf.env.cacheDir = join(home, '.dreamcontext', 'models');
   tf.env.allowRemoteModels = allowRemote;
@@ -120,13 +121,13 @@ function recordProgress(p: TfProgress): void {
 }
 
 function loadRunner(home: string, allowRemote: boolean): Promise<NanoRunner | null> {
+  if (modelHost() !== null) throw modelHostViolation();
   if (runnerPromise === null) {
     status.state = 'downloading';
     runnerPromise = (async () => {
       try {
         const runner = await (loaderOverride ?? defaultLoader)({ home, allowRemote, onProgress: recordProgress });
         status.state = 'ready';
-        try { onModelLoaded?.(); } catch { /* a listener never breaks a load */ }
         return runner;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -180,45 +181,10 @@ export function startNanoDownload(home: string = homedir()): EmbedModelStatus {
 export async function nanoEmbedQuery(text: string, opts: { home?: string } = {}): Promise<Float32Array | null> {
   const home = opts.home ?? homedir();
   if (!isNanoDownloaded(home)) return null;
-  inFlight++;
-  try {
-    const runner = await loadRunner(home, false);
-    if (runner === null) return null;
-    const { hidden, mask, tokens, width } = await runner.run(VOYAGE_QUERY_PROMPT + text);
-    return poolAndNormalize(hidden, mask, tokens, width, VOYAGE_DIMS);
-  } finally {
-    inFlight--;
-    lastUsedAt = Date.now();
-  }
-}
-
-// ── idle release (the server lets go of the model after a quiet spell) ─────────
-
-let inFlight = 0;
-let lastUsedAt = 0;
-let onModelLoaded: (() => void) | null = null;
-
-/** Called once each time the model finishes loading (the server starts its idle timer there). */
-export function setNanoLoadListener(fn: (() => void) | null): void {
-  onModelLoaded = fn;
-}
-
-/** Epoch ms of the last finished query (0 = never). */
-export function nanoLastUsedAt(): number {
-  return lastUsedAt;
-}
-
-/**
- * Dispose the loaded model so its memory goes back to the OS; the next query loads it again. Does nothing
- * and returns false while a query is running or a download is in progress. True when nothing is loaded or
- * it was released.
- */
-export function releaseNanoModel(): boolean {
-  if (inFlight > 0 || status.state === 'downloading') return false;
-  const p = runnerPromise;
-  if (p === null) return true;
-  runnerPromise = null;
-  if (status.state === 'ready') status.state = 'not_downloaded';
-  void p.then((r) => r?.dispose?.()).catch(() => undefined);
-  return true;
+  const host = modelHost();
+  if (host !== null) return host.nanoEmbedQuery(text, opts.home);
+  const runner = await loadRunner(home, false);
+  if (runner === null) return null;
+  const { hidden, mask, tokens, width } = await runner.run(VOYAGE_QUERY_PROMPT + text);
+  return poolAndNormalize(hidden, mask, tokens, width, VOYAGE_DIMS);
 }

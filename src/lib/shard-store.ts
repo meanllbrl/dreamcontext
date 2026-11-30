@@ -4,6 +4,7 @@ import {
   realpathSync, renameSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { join, relative, isAbsolute } from 'node:path';
+import { registerMemo, touchMemo } from './memo-clock.js';
 
 /**
  * A keyed cache split into a fixed number of bucket files, so changing one record rewrites one bucket and a
@@ -58,6 +59,8 @@ interface DirState {
 
 /** Per directory: the manifest and the buckets this process has parsed. */
 const dirs = new Map<string, DirState>();
+// The dashboard server releases every parsed manifest and bucket after its quiet window (memo-clock.ts).
+registerMemo('shard-store', () => { releaseShardStores(); });
 
 function debug(message: string, err?: unknown): void {
   if (process.env.DREAMCONTEXT_DEBUG) console.error(`[shard-store] ${message}`, err instanceof Error ? err.message : err ?? '');
@@ -165,6 +168,7 @@ export class ShardStore<R> {
     this.metaJson = JSON.stringify(opts.meta);
     this.validatedFor = `${opts.version}:${this.metaJson}`;
     this.bucketFn = opts.bucketOf ?? ((k) => fnv1a32(k) % SHARD_BUCKETS);
+    touchMemo();
     let st = dirs.get(opts.dir);
     if (!st) {
       st = { stamp: null, manifest: null, validatedFor: '', parsed: new Map() };
@@ -265,6 +269,7 @@ export class ShardStore<R> {
 
   /** One bucket's records (empty when it has none, or its file is gone after one manifest re-read). */
   bucket(b: number): ShardBucket<R> {
+    touchMemo();
     for (let attempt = 0; attempt < 2; attempt++) {
       const name = this.state.manifest?.shards[b] ?? null;
       if (name === null) return { entries: new Map(), bin: Buffer.alloc(0) };

@@ -30,6 +30,8 @@ import {
 } from '../../lib/super/types.js';
 import { armTeamJobWatches, askOwnerToApprove, cancelTeamJob, chainPreamble, chainTurns, closeSettledApprovals, memberRoot, newTeamJobId, waitingFollowUps, noteTeamJobEnd, noteTeamJobPosts, recordTeamFollowUp, recordTeamJob, setTeamFollowUpNote, setTeamJobWatcher, setTeamLiveSource, settleTeamJob, teamJobAnswer, teamJobEnding, teamJobOwed, teamJobStatus, teamJobTrailing, teamJobUnsaid, teamPostsDue, teamProgressRead, type RequestChildFact, type LiveSayJob, type TeamFollowUpNote } from '../../lib/super/team.js';
 import { collectTeam, memberCallState, teamFit, type TeamMember } from '../../lib/agents/team-roster.js';
+import { modelHost } from '../../lib/embeddings/embedder.js';
+import { callRecallWorker } from '../recall-worker/client.js';
 import { ensureMemberSuper } from '../../lib/super/member-birth.js';
 import { agentModelChoices, parseModelOverride } from '../../lib/agents/model-choices.js';
 import { LIGHT_DEFAULT_EFFORT, LIGHT_DEFAULT_MODEL, wouldStickToSession } from '../../lib/automations/light-run.js';
@@ -1626,7 +1628,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     const predecessor = succeeds && !startError ? await retirePredecessor(c, succeeds) : null;
     // A job that looks like a ready AI Team member's field: a warning, never a block (owner,
     // 2026-10-29). Not for a pool job: it was judged when it was kept.
-    const hint = fromRow ? null : delegateTeamHint(root, job, sid);
+    const hint = fromRow ? null : await delegateTeamHint(root, job, sid);
     // A named server that needs the owner's sign-in: a warning, never a block (the child may
     // still do the rest of the job), so the agent asks him instead of delegating it again.
     let signIn: string[] = [];
@@ -1804,9 +1806,26 @@ function teamMembersRow(root: string, vault: string): { members?: Array<Record<s
   return { members: members.map((m) => ({ slug: m.slug, title: wrapUntrusted(vault, m.title), state: m.state, role: wrapUntrusted(vault, m.role) })) };
 }
 
-/** The `delegate` answer's warning when the job falls in a ready member's field (`teamFit`). */
-function delegateTeamHint(root: string, job: Job, child: string): string | null {
-  const fit = teamFit(root, `${job.brief}\n${job.prompt.slice(0, 2_000)}`);
+/** How long the `delegate` answer waits for the worker's `teamFit` before it goes without a hint. */
+export const TEAM_HINT_DEADLINE_MS = 1_500;
+
+/**
+ * The `delegate` answer's warning when the job falls in a ready member's field (`teamFit`). The
+ * server asks its recall worker (the corpus lives there, plan hafiza-sureci C4) and never waits
+ * longer than {@link TEAM_HINT_DEADLINE_MS}: no answer is no hint.
+ */
+async function delegateTeamHint(root: string, job: Job, child: string): Promise<string | null> {
+  const text = `${job.brief}\n${job.prompt.slice(0, 2_000)}`;
+  let fit: { slug: string; title: string; role: string } | null;
+  if (modelHost() !== null) {
+    try {
+      fit = await callRecallWorker('teamFit', { root, text }, { deadlineMs: TEAM_HINT_DEADLINE_MS }) as typeof fit;
+    } catch {
+      fit = null;
+    }
+  } else {
+    fit = teamFit(root, text);
+  }
   if (!fit) return null;
   return `${wrapUntrusted(vaultNameOf(root), `${fit.title}: ${fit.role}`)} (\`${fit.slug}\`) may own this field. A small read of one source is yours, not a member's; a diagnosis, draft, send or several sources is its job: then \`dreamcontext super end ${child}\` and \`dreamcontext super team ask ${fit.slug} "<the job>"\``;
 }

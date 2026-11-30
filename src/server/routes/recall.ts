@@ -1,6 +1,4 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
 import {
   buildCorpus,
   bm25Search,
@@ -20,14 +18,12 @@ import { sendJson, sendError, parseJsonBody } from '../middleware.js';
 import { isLoopback, isLoopbackHostHeader } from './agent-spawn-shared.js';
 import { realPath } from '../../lib/real-path.js';
 import { withAppChat } from '../../lib/apps/tools.js';
-import { buildCorpusCached, resetCorpusCacheMemo } from '../../lib/recall-corpus-cache.js';
+import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
 import { judgeShortlist } from '../../lib/recall-judged.js';
 import { teamHitsOf, FIT_QUERY_CHARS } from '../../lib/agents/team-roster.js';
-import { releaseShardStores } from '../../lib/shard-store.js';
-import { releaseEmbeddingMemos } from '../../lib/embeddings/store.js';
-import { releaseVectorIndexMemo } from '../../lib/embeddings/vector-store.js';
-import { embedModelLastUsedAt, releaseModel, setEmbedModelLoadListener } from '../../lib/embeddings/embedder.js';
-import { nanoLastUsedAt, releaseNanoModel, setNanoLoadListener } from '../../lib/embeddings/nano.js';
+import { modelHost } from '../../lib/embeddings/embedder.js';
+import { registerMemo, touchMemo } from '../../lib/memo-clock.js';
+import { callRecallWorker, RecallWorkerError } from '../recall-worker/client.js';
 
 
 // Every channel the engine can produce — derived from CORPUS_TYPES, never
@@ -38,8 +34,32 @@ import { nanoLastUsedAt, releaseNanoModel, setNanoLoadListener } from '../../lib
 // types" — so asking for objectives specifically returned everything BUT them.
 const ALL_TYPES: CorpusType[] = [...CORPUS_TYPES];
 
+/**
+ * The server runs recall in its worker (plan hafiza-sureci) once the boot installed the model host:
+ * the one switch. Without it (route tests, no server) the routes run in-process as before.
+ */
+function workerOn(): boolean {
+  return modelHost() !== null;
+}
+
+/** The worker deadlines (C2): each under its caller's own budget. */
+const SEARCH_DEADLINE_MS = 8_000;
+const PROMPT_DEADLINE_MS = 5_000;
+
+/**
+ * A worker call that did not answer: its own failure is the route's 500 as before; no worker, an
+ * exit or a deadline is 503 `recall_unavailable`, and the hook recalls itself.
+ */
+function sendWorkerFailure(res: ServerResponse, err: unknown): void {
+  if (err instanceof RecallWorkerError && (err.code === 'op_failed' || err.code === 'bad_args' || err.code === 'unknown_op')) {
+    sendError(res, 500, 'recall_failed', 'Recall failed');
+    return;
+  }
+  sendError(res, 503, 'recall_unavailable', 'The recall worker is not available right now.');
+}
+
 /** Serialize a recall hit to the wire shape the dashboard's `RecallHit` expects. */
-function serializeHit(h: RecallHit) {
+export function serializeHit(h: RecallHit) {
   return {
     type: h.doc.type,
     slug: h.doc.slug,
@@ -82,8 +102,12 @@ function parseLevel(levelParam: string | null): number | null {
 interface CacheEntry { corpus: CorpusDoc[]; builtAt: number }
 const CORPUS_TTL_MS = 8_000;
 const corpusCache = new Map<string, CacheEntry>();
+// The server's copy (the Haiku search's BM25 fallback, a search with the worker down) is released
+// after the quiet window (memo-clock.ts); the worker keeps its own, gone when it exits.
+registerMemo('recall-route-corpus', () => { corpusCache.clear(); });
 
-function corpusFor(contextRoot: string, types: CorpusType[], minLevel: number | null): CorpusDoc[] {
+export function corpusFor(contextRoot: string, types: CorpusType[], minLevel: number | null): CorpusDoc[] {
+  touchMemo();
   // minLevel is part of the cache key: a level-scoped corpus is a DIFFERENT
   // corpus, and sharing one entry would serve level-3-only results to an
   // unfiltered search (or vice versa) for up to the TTL.
@@ -136,6 +160,24 @@ export async function handleRecallGet(
 
   const topRaw = Number.parseInt(url.searchParams.get('top') ?? '12', 10);
   const topK = Number.isFinite(topRaw) ? Math.max(1, Math.min(50, topRaw)) : 12;
+
+  if (workerOn()) {
+    const started = Date.now();
+    try {
+      const hits = await callRecallWorker('search', { root: contextRoot, query, types, minLevel, topK, useHybrid }, { deadlineMs: SEARCH_DEADLINE_MS });
+      sendJson(res, 200, { query, mode, tier, tookMs: Date.now() - started, hits });
+      return;
+    } catch {
+      // The worker is down, late or failed: the keyword search here, labelled as what ran.
+      try {
+        const hits = bm25Search(query, corpusFor(contextRoot, types, minLevel), topK);
+        sendJson(res, 200, { query, mode: 'bm25', tier, tookMs: Date.now() - started, hits: hits.map(serializeHit) });
+      } catch (err) {
+        sendError(res, 500, 'recall_failed', err instanceof Error ? err.message : 'Recall failed');
+      }
+      return;
+    }
+  }
 
   try {
     const started = Date.now();
@@ -227,6 +269,21 @@ export async function handleRecallPromptPost(
     sendError(res, 409, 'not_ready', 'The recall model or index is not ready here.');
     return;
   }
+  if (workerOn()) {
+    try {
+      if (body?.kind === 'query') {
+        const topRaw = typeof body.topK === 'number' ? body.topK : 10;
+        const topK = Number.isFinite(topRaw) ? Math.max(1, Math.min(50, Math.floor(topRaw))) : 10;
+        const minLevel = body.minLevel === 1 || body.minLevel === 2 || body.minLevel === 3 ? body.minLevel : undefined;
+        sendJson(res, 200, await callRecallWorker('queryRecall', { root: contextRoot, prompt, topK, types: bodyTypes(body.types), minLevel, tier, appChat }, { deadlineMs: PROMPT_DEADLINE_MS }));
+        return;
+      }
+      sendJson(res, 200, await callRecallWorker('promptRecall', { root: contextRoot, prompt, tier, appChat }, { deadlineMs: PROMPT_DEADLINE_MS }));
+    } catch (err) {
+      sendWorkerFailure(res, err);
+    }
+    return;
+  }
   try {
     if (body?.kind === 'query') {
       const topRaw = typeof body.topK === 'number' ? body.topK : 10;
@@ -245,78 +302,6 @@ export async function handleRecallPromptPost(
 
 /** A shortlist search or previous turn longer than this is refused (400): the hook then builds its own list. */
 export const SHORTLIST_MAX_CHARS = 64_000;
-
-// ─── Idle release (C4) ────────────────────────────────────────────────────────
-//
-// A warm server holds the two query models (~+650 MB) and the parsed recall data (~+390 MB). After a quiet
-// spell (30 min; DC_RECALL_IDLE_MS for verify) it lets all of it go; the next request loads it again, which
-// is what every hook process did on every prompt before. Data first (plain caches: dropping a map entry is
-// always safe, a caller holding the object finishes with it), then the models (each refuses while a call of
-// its own runs, so an index build or a panel search is never cut off; a refused one is retried next tick).
-const IDLE_TICK_MS = 60_000;
-let routeLastUsedAt = 0;
-let idleTimer: ReturnType<typeof setInterval> | null = null;
-
-function recallIdleMs(): number {
-  const raw = Number(process.env.DC_RECALL_IDLE_MS);
-  return Number.isFinite(raw) && raw > 0 ? raw : 30 * 60_000;
-}
-
-/** Release everything recall keeps warm when nothing used it for the idle window. Exported for tests. */
-export function releaseRecallIfIdle(now: number = Date.now()): boolean {
-  const last = Math.max(routeLastUsedAt, embedModelLastUsedAt(), nanoLastUsedAt());
-  if (now - last < recallIdleMs()) return false;
-  resetCorpusCacheMemo();
-  releaseEmbeddingMemos();
-  releaseVectorIndexMemo();
-  releaseShardStores();
-  corpusCache.clear();
-  const e5 = releaseModel();
-  const nano = releaseNanoModel();
-  const models = e5 && nano;
-  collectSoon();
-  if (models && idleTimer !== null) {
-    clearInterval(idleTimer);
-    idleTimer = null;
-  }
-  return models;
-}
-
-/**
- * One full collection once the released memos and model sessions are unreachable. An idle server allocates
- * nothing, so V8 would never collect on its own and the freed gigabyte would stay resident (measured: 962 MB
- * flat for minutes after release). Dispose is async, so it waits a moment; never throws.
- */
-function collectSoon(): void {
-  const t = setTimeout(() => {
-    try {
-      setFlagsFromString('--expose-gc');
-      (runInNewContext('gc') as () => void)();
-      if (process.env.DREAMCONTEXT_DEBUG) {
-        const m = process.memoryUsage();
-        const mb = (x: number) => Math.round(x / 1048576);
-        console.error(`[recall-idle] released: rss ${mb(m.rss)} heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} external ${mb(m.external)} buffers ${mb(m.arrayBuffers)} MB`);
-      }
-    } catch { /* no collector hook: the memory is still freed on the next allocation burst */ }
-  }, 2000);
-  t.unref?.();
-}
-
-function startIdleTimer(): void {
-  if (idleTimer !== null) return;
-  idleTimer = setInterval(() => { releaseRecallIfIdle(); }, Math.min(IDLE_TICK_MS, recallIdleMs()));
-  idleTimer.unref?.();
-}
-
-/** Mark recall as used now and make sure the idle timer runs. */
-function touchRecallIdle(): void {
-  routeLastUsedAt = Date.now();
-  startIdleTimer();
-}
-
-// A model loaded by any other path (the index build, the panel search) is released on the same clock.
-setEmbedModelLoadListener(startIdleTimer);
-setNanoLoadListener(startIdleTimer);
 
 /**
  * POST /api/recall/prompt `{ kind: 'shortlist', search, prev, root, tier, now, teamQuery? }`: the judged recall's
@@ -353,7 +338,14 @@ async function handleShortlist(req: IncomingMessage, res: ServerResponse, body: 
     sendError(res, 409, 'not_ready', 'This server cannot serve that recall tier.');
     return;
   }
-  touchRecallIdle();
+  if (workerOn()) {
+    try {
+      sendJson(res, 200, await callRecallWorker('shortlist', { root: contextRoot, search, prev, tier, now: now.toISOString(), teamQuery }, { deadlineMs: PROMPT_DEADLINE_MS }));
+    } catch (err) {
+      sendWorkerFailure(res, err);
+    }
+    return;
+  }
   try {
     const corpus = buildCorpusCached(contextRoot);
     // The corpus walk and the ranking are each ~100 ms of synchronous work: let the loop answer the UI's polls between them.
@@ -363,8 +355,6 @@ async function handleShortlist(req: IncomingMessage, res: ServerResponse, body: 
     sendJson(res, 200, { kind: 'shortlist', tier, shortlist, ...(teamHits ? { teamHits } : {}) });
   } catch (err) {
     sendError(res, 500, 'recall_failed', err instanceof Error ? err.message : 'Recall failed');
-  } finally {
-    touchRecallIdle();
   }
 }
 

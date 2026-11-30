@@ -4,7 +4,9 @@ import {
   getEmbedModelStatus,
   startEmbedModelDownload,
   isEmbedModelDownloaded,
+  modelHost,
 } from '../../lib/embeddings/embedder.js';
+import { callRecallWorker } from '../recall-worker/client.js';
 import { buildCorpus } from '../../lib/recall.js';
 import { refreshEmbeddings, embeddingCacheUsable, embeddingCacheChunkCount } from '../../lib/embeddings/store.js';
 
@@ -56,6 +58,8 @@ export interface IndexBuildRun {
   error: string | null;
   startedAt: number;
   endedAt?: number;
+  /** The worker died under this build: not a failure of the build, so no cooldown holds a retry back. */
+  workerStopped?: boolean;
 }
 
 // One build at a time per vault (keyed by contextRoot). refreshEmbeddings is
@@ -158,7 +162,7 @@ export function startIndexBuild(
     return { started: false, run: existing, done: runFinished.get(contextRoot) ?? Promise.resolve() };
   }
   if (
-    !opts.ignoreCooldown && existing?.state === 'error'
+    !opts.ignoreCooldown && existing?.state === 'error' && !existing.workerStopped
     && existing.endedAt !== undefined && now() - existing.endedAt < INDEX_BUILD_ERROR_COOLDOWN_MS
   ) {
     return { started: false, run: existing, done: Promise.resolve() };
@@ -168,6 +172,36 @@ export function startIndexBuild(
   indexRuns.set(contextRoot, run);
 
   // Fire-and-forget: the caller returns immediately; the client polls status.
+  // The server builds in its recall worker (plan hafiza-sureci C4): the model never loads here.
+  // A worker that dies mid-build leaves an error the cooldown does not hold back (the next
+  // build continues where the atomic bucket writes stopped).
+  if (modelHost() !== null && opts.embed === undefined) {
+    const done = (async () => {
+      try {
+        const r = await callRecallWorker('indexBuild', { root: contextRoot }, {
+          deadlineMs: Number.POSITIVE_INFINITY,
+          long: true,
+          onProgress: (v) => {
+            const p = v as { done?: unknown; total?: unknown };
+            if (typeof p.done === 'number' && typeof p.total === 'number') { run.done = p.done; run.total = p.total; }
+          },
+        }) as { ok: boolean; chunks: number };
+        if (r.ok) { run.state = 'ready'; run.chunks = r.chunks; }
+        else { run.state = 'error'; run.error = 'Embedding model unavailable — could not build the index.'; }
+      } catch (err) {
+        run.state = 'error';
+        const code = (err as { code?: string }).code;
+        run.error = code === 'worker_exited' || code === 'worker_unavailable'
+          ? 'The recall worker stopped during the build; build again to continue.'
+          : 'Index build failed.';
+        if (code === 'worker_exited' || code === 'worker_unavailable') run.workerStopped = true;
+      } finally {
+        run.endedAt = now();
+      }
+    })();
+    runFinished.set(contextRoot, done);
+    return { started: true, run, done };
+  }
   const done = (async () => {
     try {
       const corpus = buildCorpus(contextRoot);

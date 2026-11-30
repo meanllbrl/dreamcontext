@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
+import { registerMemo, touchMemo } from '../memo-clock.js';
 import { docKey, type CorpusDoc } from '../recall.js';
 import {
   CHURN_RULE,
@@ -155,6 +156,8 @@ function readRows(root: string, profile: CloudProfileId, manifest: Manifest): Ma
  * ~100 MB of vectors per prompt; a one-shot hook loads once either way. Callers only read the index.
  */
 const indexMemo = new Map<string, { sig: string; index: DenseIndex }>();
+// The dashboard server releases the loaded cloud indexes after its quiet window (memo-clock.ts).
+registerMemo('vector-index', () => { releaseVectorIndexMemo(); });
 
 function indexSignature(root: string, profile: CloudProfileId): string | null {
   try {
@@ -173,6 +176,7 @@ export function releaseVectorIndexMemo(): void {
 
 /** The dense index of the cloud profile, or null when none was built. */
 export function loadVectorIndex(contextRoot: string, profile: CloudProfileId): DenseIndex | null {
+  touchMemo();
   const key = `${contextRoot}\u0000${profile}`;
   const sig = indexSignature(contextRoot, profile);
   const memo = indexMemo.get(key);

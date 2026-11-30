@@ -17,6 +17,7 @@ import {
   type CorpusType,
 } from './recall.js';
 import { keyPath } from './real-path.js';
+import { registerMemo, touchMemo } from './memo-clock.js';
 import { SHARD_BUCKETS, fromRootRelative, openShardStore, releaseShardStores, toRootRelative, type ShardBucket, type ShardStore } from './shard-store.js';
 
 /**
@@ -243,6 +244,9 @@ function storeFor(cacheDir: string, contextRoot: string, fingerprint: string, gu
 export function resetCorpusCacheMemo(): void {
   releaseShardStores();
 }
+// Released with the shard store's own registration too (the same call twice is harmless): the
+// corpus cache is named on its own so a future memo of its own is released with it.
+registerMemo('corpus-cache', () => { resetCorpusCacheMemo(); });
 
 // ── the memo the loaders consult ─────────────────────────────────────────────
 
@@ -381,6 +385,7 @@ export function buildCorpusCached(contextRoot: string, opts: CachedCorpusOptions
   // The store must sit inside the vault (its own cache) or inside the reader's peer-cache root.
   const guardRoot = given === undefined ? contextRoot : dirname(cacheDir);
   let store: ShardStore<StoredEntry> | null = null;
+  touchMemo();
   try {
     store = storeFor(cacheDir, contextRoot, corpusBuildFingerprint(), guardRoot);
     const memo = new CorpusCacheStore(store, contextRoot);

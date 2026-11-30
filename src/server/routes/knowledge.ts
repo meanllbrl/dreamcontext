@@ -19,6 +19,9 @@ import { migrateKnowledgeAccessKey } from '../../cli/commands/sleep.js';
 import { whiteboardSlugs, readWhiteboard, boardName } from '../../lib/whiteboards/store.js';
 import { widgetPayloadOf } from '../../lib/whiteboards/widgets.js';
 import fg from '../../lib/glob.js';
+import { modelHost } from '../../lib/embeddings/embedder.js';
+import { registerMemo, touchMemo } from '../../lib/memo-clock.js';
+import { callRecallWorker } from '../recall-worker/client.js';
 
 function getKnowledgeDir(contextRoot: string): string {
   return join(contextRoot, 'knowledge');
@@ -69,14 +72,18 @@ function parseEmbeddedFiles(body: string): Array<{ fileId: string; path: string 
 // multi-MB base64 string). Cap the entry count and evict the least-recently-used.
 const ASSET_CACHE_MAX = 256;
 const assetCache = new Map<string, { mimeType: string; dataURL: string; bytes: number }>();
+// Released after the server's quiet window with every other memo (memo-clock.ts).
+registerMemo('board-assets', () => { assetCache.clear(); });
 
 function cacheGet(key: string): { mimeType: string; dataURL: string; bytes: number } | undefined {
+  touchMemo();
   const hit = assetCache.get(key);
   if (hit) { assetCache.delete(key); assetCache.set(key, hit); } // bump recency
   return hit;
 }
 
 function cacheSet(key: string, value: { mimeType: string; dataURL: string; bytes: number }): void {
+  touchMemo();
   assetCache.set(key, value);
   while (assetCache.size > ASSET_CACHE_MAX) {
     const oldest = assetCache.keys().next().value;
@@ -97,10 +104,44 @@ function compressionFor(imageCount: number): { maxDim: number; quality: number }
   return { maxDim: 2400, quality: 93 };
 }
 
+/** The compression deadline (C2): under the asset route's 30 s socket. */
+const COMPRESS_DEADLINE_MS = 10_000;
+
+/**
+ * One request's images. `workerDown` is set at the first image the worker did not compress (it is
+ * down, late or gone): the rest of that request go out as they are, so serial images never stack
+ * deadlines past the socket limit.
+ */
+interface AssetPass { roots: string[]; workerDown: boolean }
+
+/** WebP bytes of one image: the recall worker in the server (sharp never loads here), else in-process. */
+async function compressed(abs: string, maxDim: number, quality: number, pass: AssetPass): Promise<Buffer | 'down' | null> {
+  if (modelHost() !== null) {
+    if (pass.workerDown) return 'down';
+    try {
+      const buf = await callRecallWorker('compressImage', { path: abs, roots: pass.roots, maxDim, quality }, { deadlineMs: COMPRESS_DEADLINE_MS });
+      return Buffer.isBuffer(buf) ? buf : Buffer.from(buf as Uint8Array);
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code === 'timeout' || code === 'worker_exited' || code === 'worker_unavailable') { pass.workerDown = true; return 'down'; }
+      return null; // sharp could not read this one: the original, as before
+    }
+  }
+  try {
+    const { default: sharp } = await import('sharp');
+    return await sharp(abs)
+      .rotate() // honour EXIF orientation
+      .resize(maxDim, maxDim, { fit: 'inside', withoutEnlargement: true })
+      .webp({ quality })
+      .toBuffer();
+  } catch { return null; } /* sharp unavailable / unsupported format — fall back to original */
+}
+
 async function loadAssetDataURL(
   abs: string,
   maxDim: number,
   quality: number,
+  pass: AssetPass,
 ): Promise<{ mimeType: string; dataURL: string; bytes: number } | null> {
   let mtimeMs: number;
   try { mtimeMs = statSync(abs).mtimeMs; } catch { return null; }
@@ -112,14 +153,10 @@ async function loadAssetDataURL(
   const origMime = IMAGE_MIME[ext] ?? 'application/octet-stream';
 
   // SVG is already vector — don't rasterize it.
+  let workerDown = false;
   if (ext !== '.svg') {
-    try {
-      const { default: sharp } = await import('sharp');
-      const buf = await sharp(abs)
-        .rotate() // honour EXIF orientation
-        .resize(maxDim, maxDim, { fit: 'inside', withoutEnlargement: true })
-        .webp({ quality })
-        .toBuffer();
+    const buf = await compressed(abs, maxDim, quality, pass);
+    if (Buffer.isBuffer(buf)) {
       const out = {
         mimeType: 'image/webp',
         dataURL: `data:image/webp;base64,${buf.toString('base64')}`,
@@ -127,7 +164,8 @@ async function loadAssetDataURL(
       };
       cacheSet(key, out);
       return out;
-    } catch { /* sharp unavailable / unsupported format — fall back to original */ }
+    }
+    workerDown = buf === 'down';
   }
   try {
     const raw = readFileSync(abs);
@@ -136,7 +174,8 @@ async function loadAssetDataURL(
       dataURL: `data:${origMime};base64,${raw.toString('base64')}`,
       bytes: raw.length,
     };
-    assetCache.set(key, out);
+    // An original served only because the worker was down is not remembered: the next open compresses it.
+    if (!workerDown) cacheSet(key, out);
     return out;
   } catch { return null; }
 }
@@ -208,6 +247,7 @@ export async function resolveBoardAssets(
   const { maxDim, quality } = compressionFor(imageCount);
 
   const files: Record<string, { mimeType: string; dataURL: string }> = {};
+  const pass: AssetPass = { roots: searchRoots, workerDown: false };
   let total = 0;
   let dropped = 0;
   for (const { fileId, path } of embedded) {
@@ -221,7 +261,7 @@ export async function resolveBoardAssets(
     ]);
     const abs = candidates.find((c): c is string => c !== null && existsSync(c));
     if (!abs) continue;
-    const loaded = await loadAssetDataURL(abs, maxDim, quality);
+    const loaded = await loadAssetDataURL(abs, maxDim, quality, pass);
     if (!loaded) continue;
     if (total + loaded.bytes > MAX_ASSETS_BYTES) { dropped++; continue; }
     total += loaded.bytes;

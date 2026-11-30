@@ -35,50 +35,49 @@ type Extractor = (
 
 let extractorPromise: Promise<Extractor | null> | null = null;
 
-// ─── Idle release (a long-lived server lets go of the model after a quiet spell) ───
+// ─── Model host (the dashboard server runs every model call in its recall worker) ───
 //
-// Every call that uses the pipeline counts itself in `inFlight` from before it awaits the load
-// until its last batch, so `releaseModel` can never dispose a pipeline a caller is about to run
-// (the index build, the panel search, the task path and the hook's shortlist share this counter).
-let inFlight = 0;
-let lastUsedAt = 0;
-let onModelLoaded: (() => void) | null = null;
+// The server never loads a model or the native runtime itself: it installs a host at boot
+// (src/server/index.ts, plan hafiza-sureci C3) and every inference and the download go to the
+// worker process, which exits after a quiet spell and gives all of that memory back. The CLI, the
+// hook and the worker itself install none and load the model in-process as before.
 
-/** Called once each time the model finishes loading (the server starts its idle timer there). */
-export function setEmbedModelLoadListener(fn: (() => void) | null): void {
-  onModelLoaded = fn;
+/** What the server's recall worker answers in place of the in-process model. */
+export interface ModelHost {
+  embedQuery(text: string): Promise<Float32Array | null>;
+  embedPassages(texts: string[], onProgress?: (done: number, total: number) => void): Promise<Float32Array[] | null>;
+  nanoEmbedQuery(text: string, home?: string): Promise<Float32Array | null>;
+  /** Run the e5 download (or load) to its end, reporting the worker's status as it goes. */
+  modelDownload(onProgress: (status: EmbedModelStatus) => void): Promise<EmbedModelStatus>;
 }
 
-/** Epoch ms of the last finished model call (0 = never). */
-export function embedModelLastUsedAt(): number {
-  return lastUsedAt;
+let host: ModelHost | null = null;
+/** The host's running download: its last status, or the error it ended with. */
+const hostDownload: { running: boolean; last: EmbedModelStatus | null; error: string | null; errorCode: EmbedModelStatus['errorCode'] } = {
+  running: false, last: null, error: null, errorCode: null,
+};
+let hostModelError: (() => string | null) | null = null;
+
+/** Install (or with null remove) the host. `modelError` reads the worker's last model-load failure. */
+export function setModelHost(h: ModelHost | null, modelError?: () => string | null): void {
+  host = h;
+  hostModelError = h ? modelError ?? null : null;
+  hostDownload.running = false;
+  hostDownload.last = null;
+  hostDownload.error = null;
+  hostDownload.errorCode = null;
 }
 
-async function withExtractor<T>(fn: (e: Extractor) => Promise<T>): Promise<T | null> {
-  inFlight++;
-  try {
-    const extractor = await getExtractor();
-    if (extractor === null) return null;
-    return await fn(extractor);
-  } finally {
-    inFlight--;
-    lastUsedAt = Date.now();
-  }
+/** The installed host, or null in a process that loads its own model. */
+export function modelHost(): ModelHost | null {
+  return host;
 }
 
-/**
- * Dispose the loaded pipeline so its memory goes back to the OS; the next call loads it again (what a
- * fresh process does on every call). Does nothing and returns false while a call is running or a
- * download is in progress. True when nothing is loaded or it was released.
- */
-export function releaseModel(): boolean {
-  if (inFlight > 0 || modelStatus.state === 'downloading') return false;
-  const p = extractorPromise;
-  if (p === null) return true;
-  extractorPromise = null;
-  if (modelStatus.state === 'ready') modelStatus.state = 'not_downloaded';
-  void p.then((e) => (e as unknown as { dispose?: () => unknown } | null)?.dispose?.()).catch(() => undefined);
-  return true;
+/** Thrown when a process with a host reaches the in-process model loader (plan C3 invariant). */
+export function modelHostViolation(): Error {
+  const err = new Error('model_host_violation: this process runs its models in the recall worker');
+  err.name = 'ModelHostViolation';
+  return err;
 }
 
 // ─── Model download / readiness status (drives the Settings "Hybrid" card) ────
@@ -183,6 +182,7 @@ export function isEmbedModelDownloaded(): boolean {
 /** Snapshot the model download/readiness status for the dashboard. */
 export function getEmbedModelStatus(): EmbedModelStatus {
   const downloaded = isEmbedModelDownloaded();
+  if (host !== null) return hostModelStatus(downloaded);
   const files = [...modelStatus.files.values()];
   const totalBytes = files.reduce((s, f) => s + (f.total || 0), 0);
   const loadedBytes = files.reduce((s, f) => s + (f.loaded || 0), 0);
@@ -216,12 +216,51 @@ export function getEmbedModelStatus(): EmbedModelStatus {
 }
 
 /**
+ * The status in a process with a host: the disk says ready or not, the host's running download
+ * reports its own last status, and a failure (the download's, or the worker's last model load)
+ * is shown so a card that reads `ready` while every call fails says why.
+ */
+function hostModelStatus(downloaded: boolean): EmbedModelStatus {
+  if (hostDownload.running && hostDownload.last) return { ...hostDownload.last, downloaded };
+  const loadError = hostModelError?.() ?? null;
+  const state: EmbedModelState = hostDownload.error !== null ? 'error' : downloaded ? 'ready' : hostDownload.running ? 'downloading' : 'not_downloaded';
+  return {
+    model: EMBED_MODEL,
+    state,
+    downloaded,
+    packageInstalled: isEmbedPackageInstalled(),
+    progress: state === 'ready' ? 100 : 0,
+    loadedBytes: 0,
+    totalBytes: 0,
+    files: [],
+    error: hostDownload.error ?? (loadError ? `The recall worker could not load the model (${loadError}).` : null),
+    errorCode: hostDownload.errorCode ?? null,
+  };
+}
+
+/**
  * Kick off (or resume) the model download and return the current status. Idempotent:
  * a ready or in-flight model is left untouched; a previous failure is reset so the
  * user can retry. The heavy work runs in the background via {@link getExtractor} —
  * the caller polls {@link getEmbedModelStatus} for progress.
  */
 export function startEmbedModelDownload(): EmbedModelStatus {
+  if (host !== null) {
+    if (!hostDownload.running) {
+      hostDownload.running = true;
+      hostDownload.last = null;
+      hostDownload.error = null;
+      hostDownload.errorCode = null;
+      host.modelDownload((s) => { hostDownload.last = s; }).then((final) => {
+        hostDownload.last = final;
+        if (final.state === 'error') { hostDownload.error = final.error; hostDownload.errorCode = final.errorCode; }
+      }, () => {
+        hostDownload.error = 'The recall worker stopped during the download.';
+        hostDownload.errorCode = 'download_failed';
+      }).finally(() => { hostDownload.running = false; });
+    }
+    return getEmbedModelStatus();
+  }
   if (modelStatus.state === 'not_downloaded' || modelStatus.state === 'error') {
     // Fresh start or retry-after-error: clear the memoised (failed/unstarted)
     // promise so getExtractor re-attempts. Never disturb an in-flight or ready load.
@@ -241,6 +280,7 @@ export function startEmbedModelDownload(): EmbedModelStatus {
  * dashboard can surface progress, failures, and the already-downloaded state.
  */
 async function getExtractor(): Promise<Extractor | null> {
+  if (host !== null) throw modelHostViolation();
   if (extractorPromise === null) {
     modelStatus.state = 'downloading';
     modelStatus.startedAt = Date.now();
@@ -268,7 +308,6 @@ async function getExtractor(): Promise<Extractor | null> {
         compactUnigramTrie((pipe as unknown as { tokenizer?: unknown }).tokenizer);
         modelStatus.state = 'ready';
         modelStatus.endedAt = Date.now();
-        try { onModelLoaded?.(); } catch { /* a listener never breaks a load */ }
         return pipe as unknown as Extractor;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -286,6 +325,11 @@ async function getExtractor(): Promise<Extractor | null> {
     })();
   }
   return extractorPromise;
+}
+
+async function withExtractor<T>(fn: (e: Extractor) => Promise<T>): Promise<T | null> {
+  const extractor = await getExtractor();
+  return extractor === null ? null : fn(extractor);
 }
 
 /** True when the embedding model can be loaded on this machine. */
@@ -328,6 +372,7 @@ export async function embedPassages(
   texts: string[],
   onProgress?: (done: number, total: number) => void,
 ): Promise<Float32Array[] | null> {
+  if (host !== null) return host.embedPassages(texts, onProgress);
   return withExtractor(async (extractor) => {
     const out: Float32Array[] = [];
     for (let i = 0; i < texts.length; i += BATCH_SIZE) {
@@ -345,6 +390,7 @@ export async function embedPassages(
 
 /** Embed a search query (`query: ` prefix). Null when the model is unavailable. */
 export async function embedQuery(text: string): Promise<Float32Array | null> {
+  if (host !== null) return host.embedQuery(text);
   return withExtractor(async (extractor) => {
     const res = await extractor(`query: ${modelHead(text)}`, { pooling: 'mean', normalize: true });
     return res.data.slice(0, res.dims[res.dims.length - 1]);

@@ -1,5 +1,6 @@
 import { defineConfig } from 'tsup';
 import { chmodSync, cpSync, existsSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { t3EsbuildPlugin } from './scripts/t3-aliases.mjs';
 import { writeBuildStamp } from './scripts/build-stamp.mjs';
@@ -35,13 +36,23 @@ function versionToStamp(): string {
   return pkg.version;
 }
 
+/**
+ * One random id per build, stamped into EVERY entry (`process.env.DREAMCONTEXT_BUILD_ID`): the
+ * dashboard server refuses a recall worker from another build (an npm update replaced
+ * dist/recall-worker.js under a running server). `tsup --watch` evaluates this file once, so a
+ * dev watch keeps one id; only a full build makes a new one.
+ */
+const BUILD_ID = randomBytes(8).toString('hex');
+
 export default defineConfig({
   // The CLI, and the T3 bridge child (Effect + the vendored provider layer), which only
   // `dreamcontext t3-chat` loads, so the CLI every hook starts stays as small as before. The
   // Claude engine's child is its own bundle: it needs the Agent SDK, which a packaged app lacks.
   // `index` (the bin) is a few-line stub that runs the inspector guard and turns on Node's compile
   // cache, then imports `cli`, the CLI itself (src/cli/bin.ts says why it must come first).
-  entry: { index: 'src/cli/bin.ts', cli: 'src/cli/index.ts', 't3-bridge':'src/lib/t3-bridge/main.ts', 't3-bridge-claude': 'src/lib/t3-bridge/main-claude.ts' },
+  // `recall-worker`: the dashboard server's recall child (models, sharp, warm recall data), forked on
+  // the first recall call and gone when idle (src/server/recall-worker/main.ts).
+  entry: { index: 'src/cli/bin.ts', cli: 'src/cli/index.ts', 't3-bridge':'src/lib/t3-bridge/main.ts', 't3-bridge-claude': 'src/lib/t3-bridge/main-claude.ts', 'recall-worker': 'src/server/recall-worker/main.ts' },
   format: ['esm'],
   target: 'node22',
   // Keep `node:` on builtins: `node:sea` (T3's HostProcess) has no bare-name form.
@@ -55,6 +66,7 @@ export default defineConfig({
   // since the repo-root package.json is always two levels up from src/lib/.
   define: {
     'process.env.DREAMCONTEXT_BUILD_VERSION': JSON.stringify(versionToStamp()),
+    'process.env.DREAMCONTEXT_BUILD_ID': JSON.stringify(BUILD_ID),
   },
   banner: {
     // Shebang + a createRequire shim: bundled CJS deps (commander, gray-matter…)

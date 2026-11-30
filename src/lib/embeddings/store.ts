@@ -5,6 +5,7 @@ import { docKey, type CorpusDoc, type CorpusType } from '../recall.js';
 import { chunkDoc, type Chunk } from './chunker.js';
 import { EMBED_MODEL, embedPassages } from './embedder.js';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
+import { registerMemo, touchMemo } from '../memo-clock.js';
 import { openShardStore, SHARD_BUCKETS, fnv1a32, fromRootRelative, toRootRelative, type ShardBucket, type ShardStore } from '../shard-store.js';
 
 /**
@@ -216,6 +217,8 @@ function storeView(store: ShardStore<StoredDoc>, contextRoot: string): CacheView
 // file, its mtime and size); anything that mutates the result must ask for `fresh` (the locked reload in
 // refreshEmbeddings). Released whole by {@link releaseEmbeddingMemos}.
 const viewMemo = new Map<string, { stamp: string; view: CacheView }>();
+// The dashboard server releases the views, usable and coverage memos after its quiet window (memo-clock.ts).
+registerMemo('e5-store', () => { releaseEmbeddingMemos(); });
 const VIEW_MEMO_MAX = 4;
 
 function remember(key: string, stamp: string, view: CacheView): void {
@@ -228,6 +231,7 @@ function remember(key: string, stamp: string, view: CacheView): void {
 }
 
 function loadCache(contextRoot: string, o: { fresh?: boolean } = {}): CacheView {
+  touchMemo();
   const store = openStore(contextRoot);
   if (store.valid) {
     const stamp = `e5:${store.stamp}`;
@@ -410,6 +414,7 @@ export function embeddingCacheUsable(contextRoot: string): boolean {
     usableMemo.delete(path);
     return false; // no cache file
   }
+  touchMemo();
   const memo = usableMemo.get(path);
   if (memo && memo.mtimeMs === st.mtimeMs) return memo.usable;
   // loadCache returns an EMPTY cache on a version/model mismatch (or parse error),
@@ -521,6 +526,7 @@ export function embeddingCacheCoversType(
       coverageMemo.delete(memoKey);
       return false; // no cache file at all
     }
+    touchMemo();
     const memo = coverageMemo.get(memoKey);
     if (memo && memo.mtimeMs === st.mtimeMs) {
       covered = memo.cached;
