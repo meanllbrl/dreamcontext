@@ -161,8 +161,10 @@ function toStored(doc: CorpusDoc): PendingDoc | null {
 }
 
 /**
- * Define `key` as an own enumerable property computed on first read (then a plain writable value).
- * Assigning to a term collection first also drops the doc's `termColumns`, which would no longer describe it.
+ * Define `key` as an own enumerable property computed on every read: a revived doc is shared by every
+ * build that finds its bucket unchanged, so a read must not leave the decoded value behind on it (the
+ * warm server would slowly hold every body and token list). Assigning turns it into a plain writable
+ * value; assigning to a term collection first also drops the doc's `termColumns`, which would no longer describe it.
  */
 function defineLazy<T>(doc: CorpusDoc, key: 'tokens' | 'tokenSet' | 'termFreq' | 'fieldFreq' | 'body', build: () => T): void {
   const settle = (value: T): T => {
@@ -172,7 +174,7 @@ function defineLazy<T>(doc: CorpusDoc, key: 'tokens' | 'tokenSet' | 'termFreq' |
   Object.defineProperty(doc, key, {
     enumerable: true,
     configurable: true,
-    get: () => settle(build()),
+    get: build,
     set: (value: T) => {
       if (key !== 'tokens' && key !== 'body') {
         Object.defineProperty(doc, 'termColumns', { value: undefined, enumerable: false, writable: true, configurable: true });
@@ -240,6 +242,26 @@ export function resetCorpusCacheMemo(): void {
 
 // ── the memo the loaders consult ─────────────────────────────────────────────
 
+/**
+ * Revived entries, kept as long as their parsed bucket record is: a warm server builds the corpus on
+ * every request, and reviving all of it each time made ~14 MB of garbage per call that the heap
+ * promoted before a full collection. Keyed by the record object itself, so a rewritten or released
+ * bucket drops its revivals with it; the root's spelling is part of the key (doc paths are absolute).
+ * Callers copy `docs` into their own arrays and never change a doc (its lazy fields never settle).
+ */
+const revivals = new WeakMap<StoredEntry, Map<string, CorpusSourceEntry>>();
+
+function sharedRevival(stored: StoredEntry, bin: Buffer, root: string): CorpusSourceEntry {
+  let byRoot = revivals.get(stored);
+  if (!byRoot) { byRoot = new Map(); revivals.set(stored, byRoot); }
+  let entry = byRoot.get(root);
+  if (!entry) {
+    entry = { indexable: stored.ix, docs: stored.docs.map((d) => reviveDoc(d, bin, root)) };
+    byRoot.set(root, entry);
+  }
+  return entry;
+}
+
 class CorpusCacheStore implements CorpusSourceMemo {
   private readonly revived = new Map<string, CorpusSourceEntry>();
   private readonly fresh = new Map<string, { sig: string; entry: CorpusSourceEntry }>();
@@ -261,7 +283,7 @@ class CorpusCacheStore implements CorpusSourceMemo {
     this.touched.add(key);
     let entry = this.revived.get(key);
     if (!entry) {
-      entry = { indexable: stored.ix, docs: stored.docs.map((d) => reviveDoc(d, bucket.bin, this.root)) };
+      entry = sharedRevival(stored, bucket.bin, this.root);
       this.revived.set(key, entry);
     }
     return entry;
