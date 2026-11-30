@@ -218,6 +218,7 @@ import { StageCardsContext, type StageCardInfo, type StageCards } from './super/
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
 import { isVisibleRect, planFlights, relativeTo, type FlightInput, type FlightRole, type FlightStep, type Rect } from './super/handoverMotion';
 import { createActivityLease, disableSuper, enableSuper, fetchSuperState, forSuper, postSuperActivity, postSuperEnd, postSuperFresh, postSuperLayout, postSuperOpen, fetchAgendaDay, fetchAgendaDays, postSuperOwedDrop, postSuperLater, postSuperPadAdd, postSuperPadRemove, postSuperPadStatus, postSuperRecap, postPanelBrowser, remoteSkippedTitles, type SuperOpenBody } from './super/superApi';
+import { panelBrowserWiring } from './super/panelBrowserWiring';
 import { postChatBrowser } from './chat/chatPanelStore';
 import { fetchRemoteStage, postRemoteLayout, remoteLayoutPatch, remoteStageState } from './super/remoteStage';
 import { useRemoteStage } from './super/useRemoteStage';
@@ -7661,6 +7662,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   };
   // ── The member stage's props (plan-r10 1, 1c, 1e, 1f) ──
   const stageMember = memberOf(activeSuperId);
+  // The panel's Browser tab: its route and its Inspect pick, one pair (panelBrowserWiring.ts).
+  const stageBrowser = panelBrowserWiring({
+    phone: isMacPhoneSurface(), desktop: isDesktop(), member: !!stageMember, main: activeSuperId === MAIN_SUPER,
+    memberCall: memberBrowserCall, mainCall: panelBrowserCall, pick: pickElementFromBrowser,
+  });
   // The panel head's switch turning an off member on opens its chat in place: once per off -> on
   // flip of the member on screen (a server that still says off leaves the line, never a loop).
   const stageMemberOn = stageMember ? findAgent(memberRoster.data, stageMember)?.enabled === true : false;
@@ -7918,11 +7924,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             // The panel browser is the Mac's and main's (D12): never the phone or a browser dashboard.
             // A member's stage shows the member's OWN browser in the same tab (owner 28 Nov: a team
             // member is a Super Agent): its chat session's, through that chat's route.
-            onPanelBrowser={isMacPhoneSurface() || !isDesktop() ? undefined
-              : stageMember ? (memberBrowserCall ?? undefined)
-                : activeSuperId !== MAIN_SUPER ? undefined : panelBrowserCall}
+            // Inspect comes with it on every stage that has one, the member's included.
+            onPanelBrowser={stageBrowser.call}
             panelBrowserChat={stageMember && memberBrowserCall && superChatSession ? superChatSession.id : undefined}
-            onPickBrowserElement={stageMember ? undefined : pickElementFromBrowser}
+            onPickBrowserElement={stageBrowser.pick}
             superRunning={!!superChatSession}
             onDropOwed={isMacPhoneSurface() ? undefined : dropOwedLine}
             onOpenCard={isMacPhoneSurface() ? undefined : openCardOnStage}
