@@ -302,9 +302,59 @@ const VK: Record<string, number> = {
   Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ' ': 32, PageUp: 33, PageDown: 34, End: 35, Home: 36,
   ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46,
 };
+/**
+ * The virtual key code of a PHYSICAL key (its `code`), never of the character it typed: a
+ * character's code point read as a key code turns `.` (46) into Delete, `'` (39) into ArrowRight,
+ * `%` into ArrowLeft, so the page ran an editing command instead of typing.
+ */
+const VK_CODE: Record<string, number> = {
+  Semicolon: 186, Equal: 187, Comma: 188, Minus: 189, Period: 190, Slash: 191, Backquote: 192,
+  BracketLeft: 219, Backslash: 220, BracketRight: 221, Quote: 222, IntlBackslash: 226, IntlRo: 193, IntlYen: 220,
+  Space: 32, NumpadDecimal: 110, NumpadAdd: 107, NumpadSubtract: 109, NumpadMultiply: 106, NumpadDivide: 111,
+};
+function vkOf(key: string, code: string): number | undefined {
+  const own = (o: Record<string, number>, k: string) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+  const named = own(VK, key);
+  if (named !== undefined) return named;
+  // A Latin letter or digit the layout typed is its own key code (AZERTY's A is 65 though it
+  // sits where QWERTY has Q), as a Mac Chrome reports it; any other character reads the key.
+  let m = /^Numpad([0-9])$/.exec(code);
+  if (m) return 96 + Number(m[1]);
+  if (/^[a-zA-Z0-9]$/.test(key)) return key.toUpperCase().charCodeAt(0);
+  m = /^Key([A-Z])$/.exec(code);
+  if (m) return m[1].charCodeAt(0);
+  m = /^Digit([0-9])$/.exec(code);
+  if (m) return 48 + Number(m[1]);
+  return own(VK_CODE, code);
+}
 const MOD_ALT = 1;
 const MOD_CTRL = 2;
 const MOD_META = 4;
+
+/**
+ * Whether a key press TYPES its `key`. A character the layout produced (Turkish Q's ⌥Q = @,
+ * ⌥⇧8 = {, Shift+2 = ") is typed whatever the modifiers: on a Mac ⌥ makes characters, and on
+ * Windows AltGr arrives as Ctrl+Alt. Only ⌘, or Ctrl without Alt, is a shortcut and types nothing.
+ */
+function typesKey(key: string, mods: number): boolean {
+  if ([...key].length !== 1 || /\p{Cc}/u.test(key)) return false;
+  if (mods & MOD_META) return false;
+  if ((mods & MOD_CTRL) && !(mods & MOD_ALT)) return false;
+  return true;
+}
+
+/**
+ * ⌘A and ⌘Z/⌘⇧Z as the editing command Chrome needs alongside the key: a Mac Chrome takes these
+ * from the OS key bindings, which a CDP key never passes through, so the bare key did nothing.
+ * ⌘C/⌘X stay without one: they would fill only the hidden Chrome's own clipboard, never his
+ * Mac's, so a cut text would be lost (paste comes from his clipboard through the paste event).
+ */
+function editCommand(key: string, mods: number): string | undefined {
+  if ((mods & ~8) !== MOD_META) return undefined;
+  const letter = key.toLowerCase();
+  if (letter === 'z') return mods & 8 ? 'redo' : 'undo';
+  return letter === 'a' && !(mods & 8) ? 'selectAll' : undefined;
+}
 
 /** One input event as its CDP call (pure, so the mapping is a unit test). */
 export function cdpOf(e: PanelInput, vp: { width: number; height: number } | null): { method: string; params: Record<string, unknown> } {
@@ -316,9 +366,10 @@ export function cdpOf(e: PanelInput, vp: { width: number; height: number } | nul
     case 'wheel':
       return { method: 'Input.dispatchMouseEvent', params: { type: 'mouseWheel', x: clampX(e.x), y: clampY(e.y), deltaX: e.dx, deltaY: e.dy, modifiers: e.mods } };
     case 'key': {
-      const printable = e.key.length === 1 && !(e.mods & (MOD_CTRL | MOD_META | MOD_ALT));
+      const printable = typesKey(e.key, e.mods);
       const text = e.kind === 'down' ? (printable ? e.key : e.key === 'Enter' ? '\r' : undefined) : undefined;
-      const vk = VK[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase().charCodeAt(0) : undefined);
+      const vk = vkOf(e.key, e.code);
+      const command = e.kind === 'down' ? editCommand(e.key, e.mods) : undefined;
       return {
         method: 'Input.dispatchKeyEvent',
         params: {
@@ -326,6 +377,7 @@ export function cdpOf(e: PanelInput, vp: { width: number; height: number } | nul
           key: e.key, code: e.code, modifiers: e.mods,
           ...(text ? { text, unmodifiedText: text } : {}),
           ...(vk !== undefined ? { windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk } : {}),
+          ...(command ? { commands: [command] } : {}),
         },
       };
     }
