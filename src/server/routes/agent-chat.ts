@@ -828,28 +828,8 @@ export function reapChild(
   else child.kill();
 }
 
-/** The pieces of a chat child's argv, each computed by the spawn (`handleAgentChat`). */
-export interface ChatChildArgParts {
-  permissionArgs: readonly string[];
-  extraArgs: readonly string[];
-  allowed: readonly string[];
-  settingSources: string | null;
-  addDirs: readonly string[];
-  briefingArg: readonly string[];
-  agentsArg: readonly string[];
-  idArg: readonly string[];
-  model: string;
-  effort: string;
-  assistantTools: readonly string[];
-  superTools: readonly string[];
-  deniedArgs: readonly string[];
-  assistantSettingArgs: readonly string[];
-  mcpArgs: readonly string[];
-}
-
-/** The parts of a chat child's argv that carry permission (plan gemini-esitlik D18, C7 rows 11-19). */
-export type ChatPermissionParts = Pick<ChatChildArgParts,
-  'permissionArgs' | 'extraArgs' | 'allowed' | 'settingSources' | 'addDirs' | 'assistantTools' | 'superTools' | 'deniedArgs' | 'assistantSettingArgs'>;
+import type { ChatChildArgParts, ChatPermissionParts } from '../../lib/agent-runtime/adapters/claude/chat-argv-parts.js';
+export type { ChatChildArgParts, ChatPermissionParts } from '../../lib/agent-runtime/adapters/claude/chat-argv-parts.js';
 
 /** What an app conversation's envelope sets in the argv (`AppChatEnvelope`'s permission half). */
 export interface ChatSpecApp {

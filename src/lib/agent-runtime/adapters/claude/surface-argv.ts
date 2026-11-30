@@ -24,7 +24,8 @@ import { builderArgv } from '../../../builder-spawn.js';
 import { askCommand } from '../../../cross-tool-ask.js';
 import { quickEditArgs } from '../../../whiteboards/quick-edit.js';
 import type { SurfaceSpec } from '../../contract.js';
-import type { ChatChildArgParts, ChatPermissionParts } from '../../../../server/routes/agent-chat.js';
+import { assertNotAppChat } from '../../../apps/chat-store.js';
+import type { ChatChildArgParts, ChatPermissionParts } from './chat-argv-parts.js';
 
 export const SURFACE_PROMPT = 'PROMPT';
 export const SURFACE_SESSION = '00000000-0000-4000-8000-000000000000';
@@ -125,7 +126,7 @@ export function claudeSurfaceArgv(spec: SurfaceSpec, o: { prompt?: string; sessi
     case 'task-step': {
       const permission = taskStepPermission(spec);
       return spec.extra?.resume === true
-        ? ['--resume', session, ...buildClaudeArgs(MANIFEST, prompt, permission)]
+        ? ['--resume', assertNotAppChat(session), ...buildClaudeArgs(MANIFEST, prompt, permission)]
         : [...buildClaudeArgs(MANIFEST, prompt, permission), '--session-id', session];
     }
     // Rows 6-7: runner.ts#runOn → buildClaudeArgs (a home board that does not limit adds `.env*` read denies).

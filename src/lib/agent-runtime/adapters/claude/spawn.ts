@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import type { HeadlessChild, HeadlessRequest, HeadlessRun, NeutralResult, Outcome } from '../../contract.js';
 import { stoppedText } from '../../contract.js';
+import { assertNotAppChat } from '../../../apps/chat-store.js';
 import { classifyClaude } from './outcome.js';
 import { claudeSurfaceArgv } from './surface-argv.js';
 
@@ -52,6 +53,9 @@ const valueOf = (argv: readonly string[], flag: string): string | null => {
  */
 export function claudeHeadlessArgv(req: HeadlessRequest, newId: () => string = randomUUID): { argv: string[]; sessionId: string } {
   const fresh = newId();
+  // An app conversation runs only in its envelope: a headless resume or fork of one is refused
+  // here, the one place every adapter-run Claude resume passes (runner, builders, verdicts).
+  if (req.resume) assertNotAppChat(req.resume);
   const sessionId = req.fork || !req.resume ? fresh : req.resume;
   const spec = req.fork && req.resume ? { ...req.spec, extra: { ...(req.spec.extra ?? {}), forkFrom: req.resume } } : req.spec;
   const argv = claudeSurfaceArgv(spec, { prompt: req.prompt, sessionId });
