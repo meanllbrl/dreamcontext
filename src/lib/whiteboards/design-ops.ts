@@ -136,6 +136,25 @@ function taggedLive(elements: readonly WhiteboardElement[], tag: string): Whiteb
   return liveElements(elements).filter((e) => elementTag(e) === tag);
 }
 
+/** The language of the board's existing section titles (`tr` or `en`), or null when it has none. */
+export function boardLang(elements: readonly WhiteboardElement[]): 'en' | 'tr' | null {
+  for (const e of liveElements(elements)) {
+    const tag = elementTag(e);
+    const text = (e as { text?: unknown }).text;
+    if (e.type !== 'text' || !tag || typeof text !== 'string') continue;
+    for (const lang of ['tr', 'en'] as const) {
+      if ((SECTION_TITLES[lang] as Record<string, string>)[tag] === text) return lang;
+    }
+  }
+  return null;
+}
+
+/** A section's title: `lang` when given, else the language the board's titles already use, else English. */
+export function sectionTitle(elements: readonly WhiteboardElement[], tag: string, lang?: 'en' | 'tr'): string {
+  const l = lang ?? boardLang(elements) ?? 'en';
+  return (SECTION_TITLES[l] as Record<string, string>)[tag] ?? tag;
+}
+
 /** Make sure a section titled `title` exists for `tag`: a title under everything when it does not. */
 export function ensureSection(board: Whiteboard, tag: string, title: string): boolean {
   if (taggedLive(board.elements, tag).length > 0) return false;
@@ -148,17 +167,29 @@ export function ensureSection(board: Whiteboard, tag: string, title: string): bo
 
 /**
  * A free top-left for a `w`×`h` block inside section `tag`: the first slot, row by row, beside or
- * under what the section holds, at most {@link ROW_MAX} wide, overlapping nothing on the board.
- * A section boxed in by the next one continues under the whole board's content.
+ * under what the section holds, at most {@link ROW_MAX} wide, overlapping nothing on the board and
+ * no other section's box (so sections stay apart). A full section grows to the right of its rows;
+ * only when that is blocked too does the block go under the whole board's content.
  */
 export function placeInSection(elements: readonly WhiteboardElement[], tag: string, size: { w: number; h: number }): { x: number; y: number } {
   const live = liveElements(elements);
   const all = live.map(elementBBox);
   const own = taggedLive(elements, tag).map(elementBBox);
   const sec = unionBBox(own);
+  const others: BBox[] = [];
+  const byTag = new Map<string, BBox[]>();
+  for (const e of live) {
+    const t = elementTag(e);
+    if (t && t !== tag) byTag.set(t, [...(byTag.get(t) ?? []), elementBBox(e)]);
+  }
+  for (const boxes of byTag.values()) { const u = unionBBox(boxes); if (u) others.push(u); }
   const clear = (x: number, y: number) => {
     const padded = { x: x - GAP / 2, y: y - GAP / 2, w: size.w + GAP, h: size.h + GAP };
-    return !all.some((b) => boxesOverlap(padded, b));
+    if (all.some((b) => boxesOverlap(padded, b))) return false;
+    // The section's box once this block is in it must stay clear of every other section's box.
+    const grown = sec ? unionBBox([sec, { x, y, w: size.w, h: size.h }])! : padded;
+    const pad = { x: grown.x - GAP / 2, y: grown.y - GAP / 2, w: grown.w + GAP, h: grown.h + GAP };
+    return !others.some((b) => boxesOverlap(pad, b));
   };
   if (!sec) {
     const content = unionBBox(all);
@@ -171,9 +202,15 @@ export function placeInSection(elements: readonly WhiteboardElement[], tag: stri
     if (y < sec.y + TITLE_SIZE) continue;
     for (const x of [...new Set(xs)].sort((a, b) => a - b)) if (clear(x, y)) return { x: Math.round(x), y: Math.round(y) };
   }
-  // Under the section; when the next section is in the way, under everything.
+  // Under the section, when the next section leaves room.
   const under = { x: Math.round(left), y: Math.round(sec.y + sec.h + GAP) };
   if (clear(under.x, under.y)) return under;
+  // Boxed in: grow the section to the right of its rows.
+  const right = Math.round(sec.x + sec.w + GAP);
+  for (const y of ys) {
+    if (y < sec.y + TITLE_SIZE) continue;
+    if (clear(right, y)) return { x: right, y: Math.round(y) };
+  }
   const content = unionBBox(all)!;
   return { x: Math.round(left), y: Math.round(content.y + content.h + GAP) };
 }
@@ -254,7 +291,7 @@ export function inheritedKeys(design: BoardDesign, theme: DesignTheme): Set<stri
 const THEME_BOX = { w: 600, h: 1000 };
 
 /** Upsert a theme by name (D10): the winning card is replaced in place; a new one goes to the theme section. */
-export function upsertTheme(board: Whiteboard, theme: DesignTheme, css: string | undefined, lang: 'en' | 'tr' = 'en'): { id: string; created: boolean } {
+export function upsertTheme(board: Whiteboard, theme: DesignTheme, css: string | undefined, lang?: 'en' | 'tr'): { id: string; created: boolean } {
   if (!THEME_NAME_RE.test(theme.name)) throw new WhiteboardValidationError(`invalid theme name '${theme.name}'`);
   check({ theme, ...(css !== undefined ? { css } : {}) });
   const existing = designOf(board).themes.get(theme.name);
@@ -262,7 +299,7 @@ export function upsertTheme(board: Whiteboard, theme: DesignTheme, css: string |
     replaceAt(board, existing.id, (el, dc) => withDc(el, { ...dc, theme, ...(css !== undefined ? { css } : {}) }));
     return { id: existing.id, created: false };
   }
-  ensureSection(board, 'theme', SECTION_TITLES[lang].theme);
+  ensureSection(board, 'theme', sectionTitle(board.elements, 'theme', lang));
   const pos = placeInSection(board.elements, 'theme', THEME_BOX);
   const el = pushCard(board, { html: '', theme, ...(css !== undefined ? { css } : {}), tag: 'theme', title: theme.name }, { ...pos, ...THEME_BOX });
   return { id: el.id, created: true };
@@ -329,10 +366,8 @@ export function upsertMaster(
     });
     return { id: existing.id, created: false, oldBox, box: elementBBox(next) };
   }
-  const lang = opts.lang ?? 'en';
   const tag = opts.tag ?? sectionForLevel(clean.level);
-  const title = (SECTION_TITLES[lang] as Record<string, string>)[tag] ?? tag;
-  ensureSection(board, tag, title);
+  ensureSection(board, tag, sectionTitle(board.elements, tag, opts.lang));
   const size = instanceBox(clean);
   const pos = placeInSection(board.elements, tag, size);
   const el = pushCard(board, { html, master: clean, tag, title: opts.title ?? master.name }, { ...pos, ...size });
@@ -399,8 +434,7 @@ export function placeUses(board: Whiteboard, req: UseRequest): { ids: string[]; 
   const rows = Math.max(1, req.themes.length);
   const block = { w: cols * box.w + (cols - 1) * GAP, h: rows * box.h + (rows - 1) * GAP };
   const tag = req.tag ?? sectionForLevel(entry.master.level);
-  const lang = req.lang ?? 'en';
-  ensureSection(board, tag, (SECTION_TITLES[lang] as Record<string, string>)[tag] ?? tag);
+  ensureSection(board, tag, sectionTitle(board.elements, tag, req.lang));
   const origin = req.at ?? placeInSection(board.elements, tag, block);
   const ids: string[] = [];
   for (let r = 0; r < rows; r++) {

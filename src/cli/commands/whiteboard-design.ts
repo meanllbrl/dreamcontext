@@ -106,6 +106,11 @@ function parseLang(raw: string | undefined): 'en' | 'tr' {
   throw new WhiteboardValidationError(`--lang is en or tr (got '${raw}')`);
 }
 
+/** --lang for a new section's title; absent = the board's own title language. */
+function optionalLang(raw: string | undefined): 'en' | 'tr' | undefined {
+  return raw === undefined ? undefined : parseLang(raw);
+}
+
 function parseLevel(raw: string | undefined): DesignLevel | undefined {
   if (raw === undefined) return undefined;
   if (!(DESIGN_LEVELS as readonly string[]).includes(raw)) throw new WhiteboardValidationError(`--level is one of ${DESIGN_LEVELS.join(', ')} (got '${raw}')`);
@@ -302,7 +307,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
     .option('--ux <text>', 'How it should feel when used: timing, feedback (atoms and components; overrides the meta block)')
     .option('--title <text>', 'Card title')
     .option('--tag <tag>', 'The section it sits in (default: by level)')
-    .option('--lang <en|tr>', 'A new section\'s title language', 'en')
+    .option('--lang <en|tr>', 'A new section\'s title language (default: the board\'s titles, else en)')
     .option('--shot', 'Photograph every section the master reaches and print the PNG paths')
     .option('--out <dir>', 'Where --shot writes')
     .option('--json', 'Machine-readable output')
@@ -316,7 +321,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
       }
       const level = parseLevel(opts.level);
       const master: DesignMaster = { name, ...parsed.meta, ...(level ? { level } : {}), ...(opts.ux !== undefined ? { ux: opts.ux } : {}) };
-      const lang = parseLang(opts.lang);
+      const lang = optionalLang(opts.lang);
       assertMarked(readWhiteboard(root, slug).board, slug);
       let out: ReturnType<typeof upsertMaster> | null = null;
       const res = await mutateWhiteboard(root, slug, (board) => {
@@ -341,7 +346,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
     .option('--tag <tag>', 'The section it sits in (default: by the master\'s level)')
     .option('--at <x,y>', 'Top-left of the first instance')
     .option('--replace <id>', 'Swap this instance in place (same id, position and size; one theme, one state list)')
-    .option('--lang <en|tr>', 'A new section\'s title language', 'en')
+    .option('--lang <en|tr>', 'A new section\'s title language (default: the board\'s titles, else en)')
     .option('--shot', 'Photograph the section(s) and print the PNG paths')
     .option('--out <dir>', 'Where --shot writes')
     .option('--json', 'Machine-readable output')
@@ -366,7 +371,7 @@ export function registerDesignCommands(wb: Command, h: DesignCliHelpers): void {
         out = placeUses(board, {
           master, variant: opts.variant, themes, states, props: parseProps(opts.prop),
           ...(size ? { size: { w: size[0], h: size[1] } } : {}), tag: opts.tag, ...(at ? { at: { x: at[0], y: at[1] } } : {}),
-          replace: opts.replace, lang: parseLang(opts.lang),
+          replace: opts.replace, lang: optionalLang(opts.lang),
         });
       });
       const o = out as unknown as ReturnType<typeof placeUses>;

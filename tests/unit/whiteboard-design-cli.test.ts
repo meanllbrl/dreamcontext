@@ -196,6 +196,13 @@ describe('design init', () => {
     expect((await run(['whiteboard', 'design', 'master', slug, 'panel', '--file', file('c.html', comp)])).code).toBe(0);
     expect((await run(['whiteboard', 'design', 'master', slug, 'week', '--file', file('s.html', scr)])).code).toBe(0);
     expect((await run(['whiteboard', 'design', 'use', slug, 'week', '--theme', 'light,dark'])).code).toBe(0);
+    // A full atoms row boxed in by the components section grows right, never into components.
+    const atom = (n: string) => `<script type="application/json" data-dc-master>{"level":"atom"}</script><div>${n}</div>`;
+    for (let i = 0; i < 14; i++) expect((await run(['whiteboard', 'design', 'master', slug, `a${i}`, '--file', file(`a${i}.html`, atom(`a${i}`))])).code).toBe(0);
+    const text = bytes(slug);
+    // New sections take the board's title language when --lang is not given.
+    expect(text).toContain('Ekranlar');
+    expect(text).not.toContain('"Screens"');
     const secs = boardSections(readWhiteboard(root, slug).board.elements).filter((s) => s.kind === 'tag');
     expect(secs.map((s) => s.tag).sort()).toEqual(['atoms', 'components', 'frames', 'screens', 'theme']);
     for (const a of secs) for (const b of secs) {
