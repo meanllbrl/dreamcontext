@@ -4,7 +4,8 @@ import { claudeAwarePath } from './claude-path.js';
 import { claudeCommand, settingsByEnvRef, shellWord } from './claude-launch.js';
 import { treeKillRealChild } from './proc.js';
 import { SPAWNED_ENV } from './session-origin.js';
-import { codexModelOf, codexRunArgs, envelopeMode, envelopeRefusal, type HeadlessTool } from './t3-bridge/headless-envelope.js';
+import { codexModelOf, codexRunArgs, type HeadlessTool } from './t3-bridge/headless-envelope.js';
+import { capability, capRuns, getAdapter } from './agent-runtime/index.js';
 import { bridgeNode } from './t3-bridge/node-floor.js';
 import { envTextTool } from './tool-text.js';
 import { listConnections } from './connections.js';
@@ -256,11 +257,14 @@ export function runPeerHeadless(
   const onTool = opts.tool ?? null;
   const node = onTool ? bridgeNode() : null;
   const cli = process.env.DREAMCONTEXT_CLI || process.argv[1] || '';
-  if (onTool && envelopeRefusal('peer', onTool)) {
-    return Promise.resolve({ ok: false, reply: '', sessionId: null, error: envelopeRefusal('peer', onTool) });
+  // Whether the tool runs the peer surface is its adapter's to say (`capabilities.json`); on Gemini
+  // it stays `no`, with today's reason.
+  const peerCap = onTool ? capability(onTool, 'peer') : null;
+  if (peerCap && !capRuns(peerCap)) {
+    return Promise.resolve({ ok: false, reply: '', sessionId: null, error: peerCap.state === 'no' ? peerCap.why : '' });
   }
   if (onTool && (!node || !cli)) {
-    return Promise.resolve({ ok: false, reply: '', sessionId: null, error: `${onTool === 'antigravity' ? 'Antigravity' : 'Codex'} needs Node 22.16 or newer on this Mac.` });
+    return Promise.resolve({ ok: false, reply: '', sessionId: null, error: `${getAdapter(onTool)?.label ?? onTool} needs Node 22.16 or newer on this Mac.` });
   }
   const argv = peerArgv(opts);
   // Kind flag (plan D12). The POSIX line is built from the launcher's argv; the prompt rides as
@@ -438,7 +442,9 @@ export async function sendToPeer(
   // The caller's tool, when that tool runs the peer surface: an Antigravity chat's peer turn goes
   // to Claude (narrower than Antigravity's write bridge, headless-envelope.ts `peer`).
   const callerTool = envTextTool();
-  const tool = opts.tool === 'claude' ? null : opts.tool ?? (callerTool && envelopeMode('peer', callerTool) ? callerTool : null);
+  // An explicit Claude (the adapter with its own argv) is Claude's own launch site.
+  const explicitClaude = !!opts.tool && !!getAdapter(opts.tool)?.surfaceArgv;
+  const tool = explicitClaude ? null : (opts.tool as HeadlessTool | undefined) ?? (callerTool && capRuns(capability(callerTool, 'peer')) ? callerTool : null);
   const run = await runPeerHeadless(peer, buildDeliveryPrompt(msg), {
     timeoutMs: opts.timeoutMs,
     model: opts.model,

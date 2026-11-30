@@ -337,3 +337,13 @@
   text-transform: none;
   letter-spacing: 0;
 }
+
+/* A row whose tool this Mac does not have (D16): shown, greyed, never resumed; its reason is the
+   row's own second line, so touch and keyboard read it too. */
+.chp-row--missing { cursor: default; }
+/* Only the row's own content is muted (the tertiary ink, no opacity); the reason stays at full contrast. */
+.chp-row--missing .chp-row-title,
+.chp-row--missing .chp-row-meta,
+.chp-row--missing .chp-row-meta *,
+.chp-row--missing .chp-row-glyph { color: var(--color-text-tertiary); }
+.chp-row--missing .chp-row-missing-note { color: var(--color-text-primary); }

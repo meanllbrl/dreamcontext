@@ -271,15 +271,22 @@ describe('Codex', () => {
     signIn();
     routine({ tool: 'codex' });
     const a = spawnRecorder(CODEX_OK);
-    expect((await runAutomation(contextRoot, SLUG, base(a.impl, cond({ verdict: 'false' }), { notify: () => {} }))).status).toBe('condition-false');
+    const never = () => { throw new Error('a false condition runs no turn'); };
+    expect((await runAutomation(contextRoot, SLUG, base(a.impl, cond({ verdict: 'false' }), { notify: () => {}, adapterRun: never }))).status).toBe('condition-false');
     expect(a.calls).toHaveLength(0);
     const later = new Date(NOW.getTime() + 3_600_000);
     const b = spawnRecorder(CODEX_OK);
-    const out = await runAutomation(contextRoot, SLUG, base(b.impl, cond({ verdict: 'true', data: 'rye x3' }), { notify: () => {}, now: () => later, fireAt: later }));
+    // Plan gemini-esitlik D12: the Codex turn goes through its adapter (`adapterRun` stands in for it).
+    const prompts: string[] = [];
+    const adapterRun = (_tool: string, req: { prompt: string }) => {
+      prompts.push(req.prompt);
+      return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 'thread-c' }), result: Promise.resolve({ ok: true, sessionId: 'thread-c', text: '# Orders', outcome: { kind: 'success' as const }, exitCode: 0 }) };
+    };
+    const out = await runAutomation(contextRoot, SLUG, base(b.impl, cond({ verdict: 'true', data: 'rye x3' }), { notify: () => {}, now: () => later, fireAt: later, adapterRun }));
     expect(out.status).toBe('ok');
-    expect(b.calls).toHaveLength(1);
-    expect(b.calls[0]!.args.slice(1, 2)).toEqual(['t3-run']);
-    expect(b.calls[0]!.args.join('\n')).toMatch(/--- CONDITION OUTPUT [0-9a-f]+ ---\nrye x3/);
+    expect(b.calls).toHaveLength(0);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatch(/--- CONDITION OUTPUT [0-9a-f]+ ---\nrye x3/);
   });
 });
 

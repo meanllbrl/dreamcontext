@@ -114,8 +114,8 @@ export interface AutomationSummary {
   /** On the summary so the Edit dialog can prefill straight from the list
    *  rather than fetching the manifest and flashing a default first. */
   effort: 'low' | 'medium' | 'high' | null;
-  /** The tool it runs on, and the Codex account it is pinned to. */
-  tool?: 'claude' | 'codex' | 'antigravity';
+  /** The tool it runs on (a registered tool's stored id, e.g. `antigravity` for Gemini, D2), and the account it is pinned to. */
+  tool?: string;
   account?: string | null;
   timeoutMinutes: number;
   catchupHours: number;
@@ -315,7 +315,7 @@ export interface AutomationManifestDetail {
   condition?: string | null;
   conditionWake?: boolean;
   conditionError?: string | null;
-  tool?: 'claude' | 'codex' | 'antigravity';
+  tool?: string;
   /** Hashed when true, LAST: `scope: board`, the agent is limited to its home board.
    *  Absent on an older backend, which means not limited. */
   boardOnly?: boolean;
@@ -615,7 +615,7 @@ export interface AutomationDraft {
   /** The legacy shape's prompt; ignored when `agent` is set. */
   prompt?: string;
   /** Its tool and pinned Codex account; a changed tool waits for the owner's approval. */
-  tool?: 'claude' | 'codex' | 'antigravity';
+  tool?: string;
   account?: string;
   mode: AutomationMode;
   /** Every time it fires. Wins over the one-slot `days`/`at`. */

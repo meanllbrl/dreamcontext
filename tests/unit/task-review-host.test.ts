@@ -285,7 +285,9 @@ describe('a start from outside the app keeps the reviewer', () => {
   });
 });
 
-describe('a Codex or Antigravity member is refused at assignment (derived from the envelope)', () => {
+// Plan gemini-esitlik criterion 13: the check reads the adapter's `task-step` cell. Codex's is `no`
+// (its envelope reason, unchanged); Gemini's runs, so a Gemini (stored `antigravity`) member takes tasks.
+describe('a Codex member is refused at assignment, a Gemini member is admitted (derived from the adapter cell)', () => {
   beforeEach(() => {
     makeAgent(f, 'scout');
     makeAgent(f, 'coder');
@@ -300,11 +302,18 @@ describe('a Codex or Antigravity member is refused at assignment (derived from t
     expect(taskData(f, 'fix').agent ?? null).toBeNull();
   });
 
-  it('as the reviewer, on Antigravity too', () => {
-    onTool('coder', 'antigravity');
+  it('as the reviewer: Codex is refused with the same reason', () => {
+    onTool('coder', 'codex');
     const prep = prepareAssignment(f.contextRoot, 'fix', 'scout', { home: f.home, source: 'dashboard', reviewer: 'coder' });
     expect(prep).toMatchObject({ ok: false, code: 'tool_unsupported' });
-    expect(!prep.ok && prep.message).toContain(envelopeRefusal('task-step', 'antigravity'));
+    expect(!prep.ok && prep.message).toContain(envelopeRefusal('task-step', 'codex'));
+  });
+
+  it('a Gemini member (stored antigravity) is admitted, as the doer and as the reviewer', () => {
+    onTool('coder', 'antigravity');
+    expect(prepareAssignment(f.contextRoot, 'fix', 'coder', { home: f.home, source: 'dashboard' }).ok).toBe(true);
+    const asReviewer = prepareAssignment(f.contextRoot, 'fix', 'scout', { home: f.home, source: 'dashboard', reviewer: 'coder' });
+    expect(asReviewer.ok).toBe(true);
   });
 
   it('an envelope with a task-step mode for the tool lets it through', () => {
@@ -314,8 +323,13 @@ describe('a Codex or Antigravity member is refused at assignment (derived from t
     expect(prep.ok).toBe(true);
   });
 
-  it('the default check is the envelope row itself', () => {
-    expect(taskStepToolRefusal('codex')).toBe(envelopeRefusal('task-step', 'codex'));
-    expect(taskStepToolRefusal('antigravity')).toBe(envelopeRefusal('task-step', 'antigravity'));
+  // The contract: null = the tool runs task steps; a non-empty reason = it is refused, with that reason.
+  it('the default check: a reason for a tool whose cell is no, null for one whose cell runs', () => {
+    const codex = taskStepToolRefusal('codex');
+    expect(codex).toBe(envelopeRefusal('task-step', 'codex'));
+    expect(codex?.trim().length).toBeGreaterThan(0);
+    expect(taskStepToolRefusal('antigravity')).toBeNull();
+    expect(taskStepToolRefusal('gemini')).toBeNull();
+    expect(taskStepToolRefusal('nobody')).toMatch(/not a registered tool/);
   });
 });

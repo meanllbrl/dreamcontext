@@ -17,7 +17,7 @@ import { CODE_STANDARD, PLAN_STANDARD, DOMAIN_RULES } from '../../src/lib/code-s
 import { PLANNER_BRIEF } from '../../src/lib/planner-brief.js';
 import { BUILDER_BRIEF } from '../../src/lib/builder-brief.js';
 import { roleToml } from '../../src/lib/codex-skills.js';
-import { antigravityRoleMd } from '../../src/lib/antigravity-roles.js';
+import { antigravityRoleMd } from '../../src/lib/agent-runtime/adapters/gemini/roles.js';
 
 const ROOT = join(__dirname, '..', '..');
 const AGENTS = join(ROOT, 'agents');

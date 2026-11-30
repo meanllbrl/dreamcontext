@@ -3,6 +3,7 @@ import { useI18n } from '../../../context/I18nContext';
 import { findAgent, useAgents } from '../../../hooks/useAgents';
 import { useStatusModel, useTaskList } from '../../../hooks/useTasks';
 import { jobChip, reviewRounds } from '../../../lib/taskAgentJob';
+import { isDefaultTool, toolLabel } from '../../../lib/runtimeTools';
 import type { AgentJobDelivery } from '../../../hooks/useTasks';
 import { MemberPhotoAvatar } from '../../aiteam/member/MemberPhoto';
 import { TeamIcon } from '../../aiteam/TeamIcons';
@@ -60,8 +61,8 @@ export function MemberPanelHead({ info }: { info: MemberStageInfo; spawn?: { mod
   const { data: agents } = useAgents();
   const agent = findAgent(agents, info.slug);
   const { name, role } = memberNameParts(agent?.title, info.slug);
-  const tool = agent?.tool && agent.tool !== 'claude' ? agent.tool : null;
-  const toolName = tool === 'codex' ? 'Codex' : tool === 'antigravity' ? 'Antigravity' : '';
+  const tool = agent?.tool && !isDefaultTool(agent.tool) ? agent.tool : null;
+  const toolName = tool ? toolLabel(tool) : '';
   const global = agent?.scope === 'global' || info.global === true;
   const routines = useMemberRoutines(info.slug);
   const next = useMemo(() => {

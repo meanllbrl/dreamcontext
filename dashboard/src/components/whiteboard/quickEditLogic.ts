@@ -6,6 +6,8 @@
  * them to the screen.
  */
 
+import { BOOT_DEFAULT_TOOL, isDefaultTool, knownRuntimeTools, wireIdOf } from '../../lib/runtimeTools';
+
 // ── the mode switch (Decision 1: default quick, last pick remembered per machine) ─────────────
 
 export type FieldMode = 'quick' | 'super' | 'member';
@@ -28,18 +30,32 @@ export function writeFieldMode(store: ModeStore | null | undefined, mode: FieldM
 
 // ── the quick edit's model (owner 2026-11-12): one pick per machine, every board ─────────────
 
-export type QuickTool = 'claude' | 'codex' | 'antigravity';
+/** A tool's wire id (`/api/agent-runtime/tools`). */
+export type QuickTool = string;
 export interface QuickModel { tool: QuickTool; model: string }
 export const QUICK_MODEL_KEY = 'dreamcontext.whiteboard.quickModel';
 /** Sonnet, as before the picker: fast and cheap for one drawing. */
-export const DEFAULT_QUICK_MODEL: QuickModel = { tool: 'claude', model: 'sonnet' };
+export const DEFAULT_QUICK_MODEL: QuickModel = { tool: BOOT_DEFAULT_TOOL, model: 'sonnet' };
+/**
+ * The tool ids a remembered pick may hold before the tool list has arrived (D2: stored data keeps
+ * `antigravity` for Gemini). Read once, at mount, so it cannot wait for the route; a tool the list
+ * names is accepted too.
+ */
+export const QUICK_STORED_TOOLS: readonly string[] = [BOOT_DEFAULT_TOOL, 'codex', 'antigravity'];
+const quickToolKnown = (tool: unknown): tool is string =>
+  typeof tool === 'string' && (QUICK_STORED_TOOLS.includes(tool) || !!knownRuntimeTools().find((t) => wireIdOf(t) === tool));
+
+/** A stored pick's tool, or the default tool when it names none this app knows. */
+export function quickToolOf(tool: unknown): QuickTool {
+  return quickToolKnown(tool) ? tool : BOOT_DEFAULT_TOOL;
+}
 
 /** The remembered pick; anything unreadable is Sonnet. An empty model = that tool's default. */
 export function readQuickModel(store: ModeStore | null | undefined): QuickModel {
   try {
     const raw = JSON.parse(store?.getItem(QUICK_MODEL_KEY) ?? 'null') as Partial<QuickModel> | null;
-    if (raw && (raw.tool === 'claude' || raw.tool === 'codex' || raw.tool === 'antigravity') && typeof raw.model === 'string' && raw.model.length <= 64) {
-      if (raw.tool === 'claude' && !raw.model) return DEFAULT_QUICK_MODEL;
+    if (raw && quickToolKnown(raw.tool) && typeof raw.model === 'string' && raw.model.length <= 64) {
+      if (isDefaultTool(raw.tool) && !raw.model) return DEFAULT_QUICK_MODEL;
       return { tool: raw.tool, model: raw.model };
     }
   } catch { /* unreadable: the default */ }
@@ -56,7 +72,7 @@ export function writeQuickModel(store: ModeStore | null | undefined, pick: Quick
  * the mode, and so the model chip, reachable when another tool could do the edit.
  */
 export function quickReady(claudeOk: boolean, tools: ReadonlyArray<{ tool: string; ready: boolean }> | undefined): boolean {
-  return claudeOk || !!tools?.some((t) => (t.tool === 'codex' || t.tool === 'antigravity') && t.ready);
+  return claudeOk || !!tools?.some((t) => !isDefaultTool(t.tool) && t.ready);
 }
 
 export function readFieldMember(store: ModeStore | null | undefined): string | null {

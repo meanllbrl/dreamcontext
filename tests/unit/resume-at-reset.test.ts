@@ -94,7 +94,11 @@ describe('the route arms it only under Continue, and cancels it', () => {
   const route = readFileSync(join(__dirname, '..', '..', 'src', 'server', 'routes', 'agent-chat.ts'), 'utf-8');
   it('reads the tool\'s own rule; Stop arms nothing', () => {
     // d627ba32 (Antigravity): rules come from rulesOfTool, which has no rule for a third tool, so it never continues.
-    expect(route).toMatch(/const rulesOfTool = \(tool: string\) => \(tool === 'codex' \? codexRules\(\) : tool === 'claude' \? claudeRules\(\) : null\);/);
+    // gemini-esitlik W2: the tool test reads the registry (Codex = the sandboxed account tool, Claude = the
+    // adapter with Claude's launch argv); Gemini is an instance tool with no surfaceArgv, so it still gets null.
+    expect(route).toMatch(/const rulesOfTool = \(tool: string\) => \(sandboxedBridgeTool\(tool\) \? codexRules\(\) : claudeEngineTool\(tool\) \? claudeRules\(\) : null\);/);
+    expect(route).toMatch(/export function sandboxedBridgeTool\(tool: string \| null \| undefined\): boolean \{\s*return isAccountTool\(tool\) && !isInstanceTool\(tool\);/);
+    expect(route).toMatch(/export function claudeEngineTool\(tool: string \| null \| undefined\): boolean \{\s*return !!tool && !!getAdapter\(tool\)\?\.surfaceArgv;/);
     expect(route).toMatch(/const continues = \(tool: string\): boolean => continuesAtReset\(\{ superWork: superWork\(\), rule: rulesOfTool\(tool\)\?\.onExhausted \}\);/);
     expect(route).toMatch(/if \(until === undefined\) return;\s*if \(!continues\(tool\)\) return;/);
     expect(route).toMatch(/if \(choice\.accountId === null\) armResumeAtReset\(choice\.earliestResetAt, activeAccountId, 'claude'\);/);

@@ -33,6 +33,7 @@ import {
   onAgentSettings, type AgentSettings, agentSurfaceSettings,
   readChatPermissionMode, writeChatPermissionMode,
   CHAT_PERMISSION_MODE_EVENT, type ChatPermissionMode, OPEN_AGENT_SURFACE_EVENT, AGENT_SURFACE_EXPANDED_EVENT,
+  savesDefault,
 } from '../../lib/agentSettings';
 import { deriveSessionStatus, rollupProject, type ProjectRollup, type SessionRow, type SessionStatusInfo } from './agentStatus';
 import { PaneFragment, type PaneActions } from './PaneFragment';
@@ -69,6 +70,7 @@ import { quotePath, FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { CHAT_MODE_ROWS, DEFAULT_CHAT_MODE, type ChatMode } from '../../lib/chatModes';
 import { bindChatAgent, chatAgentFor } from '../../lib/chatAgentBinding';
 import { bindChatTool, chatToolFor, OPEN_TOOL_CHAT_EVENT, type ChatTool, type OpenToolChatDetail } from '../../lib/chatToolBinding';
+import { defaultToolId, findRuntimeTool, isDefaultTool, sameTool as sameRuntimeTool, toolLabel } from '../../lib/runtimeTools';
 import { useAgents, findAgent } from '../../hooks/useAgents';
 import { useWhiteboardList } from '../../hooks/useWhiteboards';
 import { preparePrompt, promptFitsInline, developKickoffPrompt, trainKickoffPrompt, initializerKickoffPrompt } from '../../lib/agentPrompt';
@@ -415,8 +417,8 @@ interface SavedMeta {
   mode?: ChatMode;
   /** The agent this chat tab speaks as. Mirrors the server's `SavedMeta.agent`. */
   agent?: string;
-  /** The tool this chat runs on when it is not Claude. Mirrors the server's `SavedMeta.tool`. */
-  tool?: 'codex' | 'antigravity';
+  /** The tool this chat runs on when it is not the default one (its wire id). Mirrors the server's `SavedMeta.tool`. */
+  tool?: string;
   /** 0-based index of the pane this tab sat in, left to right. Absent on legacy rosters →
    *  pane 0, which is exactly the single-pane restore this surface used to do unconditionally. */
   pane?: number;
@@ -2101,7 +2103,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     return home ? showWindow(home) : null;
   }, [showWindow]);
 
-  const spawnAndRegister = useCallback((kind: SessionKind, launch?: { bypass: boolean; explicitBypass: true }, forceTool: '' | 'codex' | 'antigravity' = '', pick?: ChatLandingPick) => {
+  const spawnAndRegister = useCallback((kind: SessionKind, launch?: { bypass: boolean; explicitBypass: true }, forceTool: ChatTool = '', pick?: ChatLandingPick) => {
     // A new agent inherits the user's CLI defaults (model/effort from ~/.claude/settings.json);
     // the picker then reflects and can change them per agent. Nothing is forced at launch.
     // A new CHAT starts in Basic — there is deliberately no remembered mode default (the mode
@@ -2112,16 +2114,21 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // A plain new chat opens on the default tool when that tool can run. An unknown state (the
     // list not read yet) trusts the setting: the server says why, should it refuse.
     const defaults = agentSettingsRef.current;
-    const codexInfo = agentToolsRef.current?.find((t) => t.tool === 'codex');
-    const onCodex = forceTool === 'codex' || (!launch && kind === 'chat' && defaults.chatDefaultTool === 'codex' && (codexInfo?.ready ?? true));
-    const onAntigravity = forceTool === 'antigravity';
-    const codexId = onCodex || onAntigravity ? newClaudeId() : undefined;
-    if (codexId) bindChatTool(codexId, onAntigravity ? 'antigravity' : 'codex');
+    // The tool: the one the caller forced, else (a plain new chat) the saved default tool.
+    const savedTool = !launch && kind === 'chat' ? defaults.chatDefaultTool : '';
+    const savedInfo = savedTool ? agentToolsRef.current?.find((t) => sameRuntimeTool(t.tool, savedTool)) : undefined;
+    const otherTool = !isDefaultTool(forceTool) ? forceTool
+      : savedTool && (savedInfo?.ready ?? true) ? savedTool : '';
+    const codexId = otherTool ? newClaudeId() : undefined;
+    if (codexId) bindChatTool(codexId, otherTool);
+    // A saved tool's own model and effort ride `codexDefaultModel`/`codexDefaultEffort`; a tool the
+    // setting does not keep starts on its account's own.
+    const own = savesDefault(otherTool) ? { model: defaults.codexDefaultModel, effort: defaults.codexDefaultEffort } : { model: '', effort: '' };
     const s = launch
       ? spawn(launch.bypass, undefined, false, kind, '', '', true, '', false, '', true)
       : codexId
-        // A landing pick's mode carries over; its model and effort are Claude's, so Codex keeps its own.
-        ? spawn(bypass, codexId, false, 'chat', '', onAntigravity ? '' : defaults.codexDefaultModel, true, '', false, onAntigravity ? '' : defaults.codexDefaultEffort, false, pick?.mode ?? DEFAULT_CHAT_MODE)
+        // A landing pick's mode carries over; its model and effort are the default tool's, so this tool keeps its own.
+        ? spawn(bypass, codexId, false, 'chat', '', own.model, true, '', false, own.effort, false, pick?.mode ?? DEFAULT_CHAT_MODE)
         : pick && kind === 'chat'
           // The Chat page's landing (ChatLanding): what the owner picked before the chat existed.
           ? spawn(bypass, pickedClaudeId(pick.chosenModel), false, 'chat', '', pick.chosenModel, true, '', false, pick.effort, false, pick.mode, pick.accountId)
@@ -2136,7 +2143,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
 
   // Add a session as a TAB of the action-focused pane (⌘T / ＋ for an agent, ⌃` / menu for
   // a shell), or as the first pane.
-  const addSession = useCallback((kind: SessionKind = 'agent', launch?: { bypass: boolean; explicitBypass: true }, forceTool: '' | 'codex' | 'antigravity' = '', pick?: ChatLandingPick): string => {
+  const addSession = useCallback((kind: SessionKind = 'agent', launch?: { bypass: boolean; explicitBypass: true }, forceTool: ChatTool = '', pick?: ChatLandingPick): string => {
     if (!admitTab()) return '';
     freshenShownIfEmptyRef.current();
     const s = spawnAndRegister(kind, launch, forceTool, pick);
@@ -2618,16 +2625,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const carried = fresh ? chat.getModel().draft : '';
     const claudeId = newClaudeId();
     if (!fresh) {
-      const name = tool === 'codex' ? 'Codex' : tool === 'antigravity' ? 'Antigravity' : 'Claude';
+      // The tool's own name and vendor, as the registry lists them (`/api/agent-runtime/tools`).
+      const name = toolLabel(tool);
       const ok = await confirmAction({
         title: tRef.current('chat.toolHandoff.title').replace('{tool}', name),
-        body: tRef.current('chat.toolHandoff.body').replace('{tool}', name).replace('{vendor}', tool === 'codex' ? 'OpenAI' : tool === 'antigravity' ? 'Google' : 'Anthropic'),
+        body: tRef.current('chat.toolHandoff.body').replace('{tool}', name).replace('{vendor}', findRuntimeTool(tool || null)?.vendor ?? name),
         confirmLabel: tRef.current('chat.toolHandoff.confirm'),
         cancelLabel: tRef.current('chat.toolHandoff.cancel'),
       });
       if (!ok) return;
       try {
-        await scopedApi.post('/agent/tool-handoff', { from: chat.tool || 'claude', to: tool || 'claude', id: chat.claudeId, pane: claudeId });
+        await scopedApi.post('/agent/tool-handoff', { from: isDefaultTool(chat.tool) ? defaultToolId() : chat.tool, to: isDefaultTool(tool) ? defaultToolId() : tool, id: chat.claudeId, pane: claudeId });
       } catch (err) {
         void confirmAction({ title: tRef.current('chat.toolHandoff.failed'), body: err instanceof Error ? err.message : String(err), confirmLabel: tRef.current('chat.toolHandoff.ok') });
         return;

@@ -468,6 +468,9 @@ export type ChatEvent =
   /** The server's fresh-session branch guard reporting what it did to the working tree.
    *  `warn` for a refusal, `info` for a move it made. See `fromMeta`. */
   | { kind: 'branch-start'; tone: 'info' | 'warn'; message: string }
+  /** A turn moved to another model or account, or the move stopped (`system/dc_fallback`, plan
+   *  gemini-esitlik C5). Drawn as one grey line where it happened (Banners `FallbackLine`). */
+  | { kind: 'fallback'; frame: FallbackWire }
   | { kind: 'ignored'; rawType: string };
 
 // ─── Render urgency ───────────────────────────────────────────────────────────────
@@ -1460,6 +1463,38 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
   return ignored('_meta:' + (subtype ?? 'unknown'));
 }
 
+// ─── the C5 fallback frame (plan gemini-esitlik) ────────────────────────────────────
+
+/** The C5 frame as the chat receives it (`system` / `dc_fallback`). */
+export interface FallbackSide { model: string; effort: string | null; account: string | null }
+export interface FallbackWire {
+  reason: 'capacity' | 'limit';
+  from: FallbackSide;
+  to: FallbackSide | null;
+  ranTools: string[];
+  /** The adapter's own sentence, when the frame carries one: it wins over the words below. */
+  text?: string;
+}
+
+/** A frame object read off the wire, or null when it is not a C5 fallback frame. */
+export function fallbackOf(obj: Record<string, unknown>): FallbackWire | null {
+  if (obj.type !== 'system' || obj.subtype !== 'dc_fallback') return null;
+  if (obj.reason !== 'capacity' && obj.reason !== 'limit') return null;
+  const side = (s: unknown): FallbackSide | null => {
+    if (!s || typeof s !== 'object') return null;
+    const r = s as Record<string, unknown>;
+    if (typeof r.model !== 'string') return null;
+    return { model: r.model, effort: typeof r.effort === 'string' ? r.effort : null, account: typeof r.account === 'string' ? r.account : null };
+  };
+  const from = side(obj.from);
+  if (!from) return null;
+  const to = obj.to === null ? null : side(obj.to);
+  if (obj.to !== null && !to) return null;
+  const ranTools = Array.isArray(obj.ranTools) ? obj.ranTools.filter((x): x is string => typeof x === 'string') : [];
+  return { reason: obj.reason, from, to, ranTools, ...(typeof obj.text === 'string' && obj.text.trim() ? { text: obj.text.trim() } : {}) };
+}
+
+
 // ─── system (init, or noise) ────────────────────────────────────────────────────────
 
 function fromSystem(obj: Record<string, unknown>): ChatEvent {
@@ -1479,6 +1514,10 @@ function fromSystem(obj: Record<string, unknown>): ChatEvent {
       preTokens: num(meta.pre_tokens),
       postTokens: num(meta.post_tokens),
     };
+  }
+  if (subtype === 'dc_fallback') {
+    const frame = fallbackOf(obj);
+    return frame ? { kind: 'fallback', frame } : ignored('system:dc_fallback');
   }
   if (subtype === 'status' && obj.status === 'compacting') return { kind: 'compact-start' };
   if (subtype === 'status' && typeof obj.compact_result === 'string' && obj.compact_result !== 'success') {

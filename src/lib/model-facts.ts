@@ -181,7 +181,9 @@ export type PolicyVerdict =
  * tab's. Codex and Antigravity keep their own defaults. Pure.
  */
 export function childPolicy(s: PolicyIn, words: readonly string[], opts: { lowerOnModeSwitch?: boolean; modelKept?: boolean } = {}): PolicyVerdict {
-  if (s.tool === 'codex' || s.tool === 'antigravity') return { ok: true, model: s.model ?? '', effort: s.effort ?? '', allowedBy: 'flags', skipped: true };
+  // `tool` is set only for a child on a tool other than Claude (its record's `tool`, super/jobs.ts
+  // `childToolOf`): that tool keeps its own defaults.
+  if (s.tool) return { ok: true, model: s.model ?? '', effort: s.effort ?? '', allowedBy: 'flags', skipped: true };
   const model = (s.model ?? '').trim();
   // A running or parked child whose model the record never learned keeps the one its tab runs (update, resume).
   if (!model && !opts.modelKept) return { ok: false, error: 'model_required', message: MODEL_REQUIRED_LINE };

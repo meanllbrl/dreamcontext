@@ -4,8 +4,9 @@ import { useI18n } from '../../context/I18nContext';
 import type { AgentAutonomy, AgentEffort, AgentIdentityPatch, AgentSummary } from '../../hooks/useAgents';
 import { memberLevel } from '../../lib/memberLevel';
 import { useWhiteboardList } from '../../hooks/useWhiteboards';
-import { useAgentModelConfig, useAgentTools, useCodexAccounts } from '../../hooks/useAgentCapabilities';
+import { useAgentModelConfig, useAgentTools, useRuntimeTools, useToolAccounts } from '../../hooks/useAgentCapabilities';
 import { servedModelChoices } from '../../lib/agentComposer';
+import { BOOT_DEFAULT_TOOL, defaultToolId, isDefaultTool, sameTool, toolLabel } from '../../lib/runtimeTools';
 import { SOUL_MAX_CHARS, SOUL_TEMPLATES, normalizeSoul, soulProblem, soulTemplate, type SoulTemplateId } from '../../generated/soul-templates';
 import { tx } from './AgentRosterCard';
 
@@ -26,7 +27,8 @@ export interface IdentityForm {
   title: string;
   prompt: string;
   model: string;
-  tool: 'claude' | 'codex' | 'antigravity';
+  /** The tool's wire id (`/api/agent-runtime/tools`). */
+  tool: string;
   account: string;
   effort: '' | AgentEffort;
   whiteboard: string;
@@ -41,7 +43,7 @@ export interface IdentityForm {
 
 /** A new agent's form: blank, and learning on (the store's own default for a new agent). */
 export const EMPTY_IDENTITY_FORM: IdentityForm = {
-  title: '', prompt: '', model: '', tool: 'claude', account: '', effort: '', whiteboard: '', boardOnly: false, learning: true, soul: '', autonomy: 'balanced',
+  title: '', prompt: '', model: '', tool: BOOT_DEFAULT_TOOL, account: '', effort: '', whiteboard: '', boardOnly: false, learning: true, soul: '', autonomy: 'balanced',
 };
 
 /** A new agent's form, with its home board preset when the create was asked for from a board. */
@@ -57,7 +59,7 @@ export function formFromAgent(agent: AgentSummary, prompt: string, learning: boo
     title: agent.title,
     prompt,
     model: agent.model ?? '',
-    tool: agent.tool ?? 'claude',
+    tool: agent.tool ?? defaultToolId(),
     account: agent.account ?? '',
     effort: agent.effort ?? '',
     whiteboard: agent.whiteboard ?? '',
@@ -191,32 +193,37 @@ export function ModelFields({ form, onChange, disabled = false }: {
   disabled?: boolean;
 }) {
   const { t } = useI18n();
+  // Every tool the machine offers, as data (`/api/agent/tools` readiness, names from the registry).
   const tools = useAgentTools().data;
-  // D11: Claude's choices are the served list (the constant is first paint only); a saved model stays.
-  const claudeModels = servedModelChoices(useAgentModelConfig().data, MODELS, form.tool === 'claude' ? form.model : '');
-  const codexToolInfo = tools?.find((x) => x.tool === 'codex');
-  const agyInfo = tools?.find((x) => x.tool === 'antigravity');
-  const codexInfo = form.tool === 'antigravity' ? agyInfo : codexToolInfo;
-  const codexAccounts = useCodexAccounts(form.tool === 'codex').data?.accounts ?? [];
+  const runtime = useRuntimeTools().data ?? undefined;
+  const onDefault = isDefaultTool(form.tool, runtime);
+  // D11: the default tool's choices are the served list (the constant is first paint only); a saved model stays.
+  const claudeModels = servedModelChoices(useAgentModelConfig().data, MODELS, onDefault ? form.model : '');
+  const others = (tools ?? []).filter((x) => !isDefaultTool(x.tool, runtime));
+  const ownInfo = onDefault ? undefined : others.find((x) => sameTool(x.tool, form.tool, runtime));
+  const ownAccounts = (useToolAccounts(form.tool, !onDefault).data?.accounts ?? []).filter((a) => !a.isPrimary);
+  const signInFirst = (name: string): string => t('agents.identity.toolSignInAny').replace('{tool}', name);
   return (
     <div className="aid-row">
-      {(codexToolInfo || agyInfo || form.tool !== 'claude') && !form.whiteboard && (
+      {(others.length > 0 || !onDefault) && !form.whiteboard && (
         <label className="aid-field">
           <span className="aid-label">{t('agents.identity.tool')}</span>
           <select className="aid-select" value={form.tool} disabled={disabled} data-testid="agent-tool"
-            onChange={(e) => onChange({ tool: e.target.value as IdentityForm['tool'], account: '', model: '' })}>
-            <option value="claude">Claude</option>
-            <option value="codex" disabled={!codexToolInfo?.ready}>{codexToolInfo?.ready ? 'Codex' : t('agents.identity.toolSignIn')}</option>
-            {(agyInfo || form.tool === 'antigravity') && <option value="antigravity" disabled={!agyInfo?.ready}>{agyInfo?.ready ? 'Antigravity' : t('agents.identity.toolSignInAgy')}</option>}
+            onChange={(e) => onChange({ tool: e.target.value, account: '', model: '' })}>
+            <option value={defaultToolId(runtime)}>{toolLabel('', runtime)}</option>
+            {others.map((x) => (
+              <option key={x.tool} value={x.tool} disabled={!x.ready}>{x.ready ? toolLabel(x.tool, runtime) : signInFirst(toolLabel(x.tool, runtime))}</option>
+            ))}
+            {!onDefault && !ownInfo && <option value={form.tool}>{toolLabel(form.tool, runtime)}</option>}
           </select>
         </label>
       )}
-      {form.tool === 'codex' && (
+      {!onDefault && ownAccounts.length > 0 && (
         <label className="aid-field">
           <span className="aid-label">{t('agents.identity.account')}</span>
           <select className="aid-select" value={form.account} disabled={disabled} onChange={(e) => onChange({ account: e.target.value })}>
             <option value="">{t('agents.identity.accountAuto')}</option>
-            {codexAccounts.filter((a) => !a.isPrimary).map((a) => <option key={a.id} value={a.id}>{a.email || a.id}</option>)}
+            {ownAccounts.map((a) => <option key={a.id} value={a.id}>{a.email || a.id}</option>)}
           </select>
         </label>
       )}
@@ -224,8 +231,8 @@ export function ModelFields({ form, onChange, disabled = false }: {
         <span className="aid-label">{t('agents.identity.model')}</span>
         <select className="aid-select" value={form.model} onChange={(e) => onChange({ model: e.target.value })} disabled={disabled}>
           <option value="">{t('agents.profile.modelDefault')}</option>
-          {form.tool !== 'claude'
-            ? (codexInfo?.models ?? []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)
+          {!onDefault
+            ? (ownInfo?.models ?? []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)
             : claudeModels.map((m) => <option key={m} value={m}>{m}</option>)}
         </select>
       </label>

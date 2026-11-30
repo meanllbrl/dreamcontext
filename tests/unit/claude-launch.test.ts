@@ -222,8 +222,8 @@ const CASES: Record<string, Argvs> = {
   },
   'src/lib/apps/assistant-ask.ts#startOwnAsk': { flag: [() => appAskArgs('P', join(home, 'app'), home)] },
   'src/lib/automations/runner.ts#runOn': {
+    // Non-Claude starts moved into the adapters (agent-runtime, plan gemini-esitlik D12).
     flag: [() => buildClaudeArgs(M, 'P'), () => buildClaudeArgs(M, 'P', SCOPE()), () => buildClaudeArgs(M, 'P', null, { light: true } as never)],
-    'not-claude': [() => CODEX('automation')],
   },
   'src/lib/automations/verdict.ts#spawnOn': {
     flag: [() => buildResumeArgs(M, 'S', 'P'), () => buildResumeArgs(M, 'S', 'P', SCOPE()), () => buildResumeArgs(M, 'S', 'P', null, { light: true } as never), () => ['--resume', 'S', '-p', 'P', ...lightRunArgs(M, home)]],
@@ -239,9 +239,9 @@ const CASES: Record<string, Argvs> = {
     flag: [() => roomAgentArgs({ system: 'S', user: 'U', brainReal: join(home, 'brain'), resume: null, home }), () => roomAgentArgs({ system: 'S', user: 'U', brainReal: join(home, 'brain'), resume: 'r1', home })],
   },
   'src/cli/onboarding-tty.ts#handOffToClaude': { flag: [() => ['Set up my project.']] },
-  'src/lib/automations/runner.ts#runAutomationInner': { flag: [() => buildApprovalQuestionArgs('P')], 'not-claude': [() => CODEX('approval-question')] },
+  'src/lib/automations/runner.ts#runAutomationInner': { flag: [() => buildApprovalQuestionArgs('P')] },
   'src/lib/automations/verdict.ts#spawnCodexResume': { 'not-claude': [() => ['/cli.js', ...codexRunArgs({ surface: 'verdict', prompt: 'P', resume: 't1' })]] },
-  'src/lib/auto-sleep-runner.ts#runAutoSleep': { flag: [() => autoSleepClaudeArgs('P')], 'not-claude': [() => CODEX('sleep')] },
+  'src/lib/auto-sleep-runner.ts#runAutoSleep': { flag: [() => autoSleepClaudeArgs('P')] },
   'src/lib/sleep-eval/runner.ts#runRound': { flag: [() => sleepEvalArgs('P', 'sleep-state', 'opus', 'medium'), () => sleepEvalArgs('P', 'sleep-state', null, null)] },
   'src/cli/commands/sleep-eval.ts#candidateRunner': { scoped: [() => sleepEvalCandidateArgs('P')] },
   'src/lib/cross-tool-ask.ts#askCommand': {

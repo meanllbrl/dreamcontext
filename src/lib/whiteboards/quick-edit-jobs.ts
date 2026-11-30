@@ -34,7 +34,7 @@ import { prepareQuickWidgets, QuickWidgetRefusal, type Placeable, type PreparedW
 import { quickCatalogText } from './quick-catalog.js';
 import { prepareQuickPictures, QuickAttachmentRefusal, quickTurnLine, readQuickAttachments, type QuickAttachment } from './quick-attachments.js';
 import { WhiteboardValidationError } from './errors.js';
-import { pickLabel, quickToolArgs, quickToolPrompt, type QuickPick } from './quick-edit-tools.js';
+import { onDefaultTool, pickLabel, quickToolArgs, quickToolPrompt, type QuickPick } from './quick-edit-tools.js';
 import { bridgeNode } from '../t3-bridge/node-floor.js';
 import { NO_ENV_GATE } from '../t3-bridge/env-gate.js';
 
@@ -419,7 +419,7 @@ async function run(job: Job): Promise<void> {
     // A Claude run may search the brain (its real path in the rules). Null: the folder cannot sit in
     // a permission rule; the run then gets no tools. Codex and Antigravity never search (quick-memory.ts).
     const pick: QuickPick = job.req.pick ?? { tool: 'claude', model: QUICK_MODEL };
-    const onClaude = pick.tool === 'claude';
+    const onClaude = onDefaultTool(pick);
     const brain = !onClaude ? null : deps.brain ? deps.brain(job.root) : quickBrainRoot(job.root);
     const message = quickEditUserMessage(job.req.text, input, undefined, catalog, memory || undefined, brain ?? undefined, job.req.thread ?? null);
     // Every run works in an EMPTY folder, never in the brain: under `dontAsk` the working folder is

@@ -215,12 +215,19 @@ export function resolveBudgetForTool(env: string | undefined, tool: string | und
  * here: it is calibrated for the SessionStart snapshot (4,500-token default),
  * and reusing it would silently resize every sub-agent's briefing.
  */
+/**
+ * Per hook format (`hook … --format <tool>`) sub-agent briefing budget, the same table shape as
+ * {@link TOOL_SNAPSHOT_CEILING_TOKENS}: a format not listed (Claude's, Antigravity's) gets
+ * {@link SUBAGENT_BRIEFING_BUDGET_TOKENS}.
+ */
+export const TOOL_SUBAGENT_BRIEFING_BUDGET_TOKENS: Readonly<Record<string, number>> = { codex: CODEX_SUBAGENT_BRIEFING_BUDGET_TOKENS };
+
 export function resolveSubagentBriefingBudget(env: string | undefined, tool?: string): number | null {
   if (env !== undefined) {
     const v = env.trim().toLowerCase();
     if (v === '0' || v === 'off' || v === 'false') return null;
   }
-  return tool === 'codex' ? CODEX_SUBAGENT_BRIEFING_BUDGET_TOKENS : SUBAGENT_BRIEFING_BUDGET_TOKENS;
+  return tool && Object.hasOwn(TOOL_SUBAGENT_BRIEFING_BUDGET_TOKENS, tool) ? TOOL_SUBAGENT_BRIEFING_BUDGET_TOKENS[tool]! : SUBAGENT_BRIEFING_BUDGET_TOKENS;
 }
 
 /**

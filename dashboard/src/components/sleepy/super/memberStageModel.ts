@@ -17,6 +17,7 @@ import type { DrawerIntent } from '../../../lib/drawerIntents';
 import { MEMBER_SUPER_PREFIX, SUPER_STATE_VERSION, missingMemberCards, parseSuperId, readSuperStateView, type SuperId, type SuperMemberSummary, type SuperStateView } from '../../../lib/superTypes';
 import type { AgentJob, Task, TaskAgentAction } from '../../../hooks/useTasks';
 import { jobWaitKey, type JobWaitKey } from '../../../lib/taskAgentJob';
+import { isDefaultTool } from '../../../lib/runtimeTools';
 import { fetchRemoteStage } from './remoteStage';
 
 /** `m:<slug>` for a member slug (unchecked here: `parseSuperId` checks). */
@@ -127,7 +128,7 @@ export const MEMBER_SUPER_FALLBACK = { model: 'opus', effort: 'medium' } as cons
  * explicit). A Claude member with no model of its own takes the same default.
  */
 export function memberSuperSpawn(agent: { model?: string | null; effort?: string | null; tool?: string } | null | undefined): { model: string; effort: string } {
-  const claude = !agent?.tool || agent.tool === 'claude';
+  const claude = isDefaultTool(agent?.tool);
   if (!claude) return { ...MEMBER_SUPER_FALLBACK };
   return {
     model: agent?.model || MEMBER_SUPER_FALLBACK.model,

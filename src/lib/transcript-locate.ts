@@ -19,9 +19,12 @@ import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from
 import { homedir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { resolveAgentSession } from './agent-session-map.js';
-import { antigravityTranscriptsDir } from './antigravity-conversation.js';
+import { claudeHistory } from './agent-runtime/adapters/claude/history.js';
+import { geminiHistory } from './agent-runtime/adapters/gemini/history.js';
+import type { HistoryApi } from './agent-runtime/contract.js';
 import { listVaults } from './vaults.js';
 import { canonicalPath } from './paths.js';
+import { realPath } from './real-path.js';
 
 export interface TranscriptLocation {
   mainPath: string | null;
@@ -326,22 +329,73 @@ export function findInProjectsBase(base: string, id: string, opts: { mode?: Tran
   return null;
 }
 
+/**
+ * The adapters whose transcripts are stored in the neutral shape itself (plan gemini-esitlik D4),
+ * in priority order: every reader here reads them as they are. An adapter that stores another
+ * shape (Codex's rollouts, translated at read time) is reached through `dreamcontext history` and
+ * core's reader instead. Their history modules are imported directly, not through the registry,
+ * because this file sits on the hook path and the registry loads every launch builder.
+ */
+const NEUTRAL_HISTORY: readonly HistoryApi[] = [claudeHistory, geminiHistory];
+
+/**
+ * Every folder a neutral transcript may live in, existing ones only: each source itself (a flat
+ * folder of `<id>.jsonl`, Gemini's) and each of its sub-folders (one per project, Claude's
+ * `projects/<slug>/`). The real paths, so a reader's containment check compares like with like.
+ */
+export function neutralTranscriptRoots(home: string = homedir()): string[] {
+  const out: string[] = [];
+  for (const api of NEUTRAL_HISTORY) {
+    let sources: string[] = [];
+    try { sources = api.sources(home); } catch { sources = []; }
+    for (const s of sources) {
+      try { const r = realPath(s); if (statSync(r).isDirectory() && !out.includes(r)) out.push(r); } catch { /* not there */ }
+    }
+  }
+  return out;
+}
+
 export function findTranscriptBySessionId(ids: string[], home: string = homedir(), mode: TranscriptLookupMode = 'exact'): string | null {
   const wanted = ids.filter((id) => isSafeSessionId(id));
   if (wanted.length === 0) return null;
+  const bases: string[] = [];
+  for (const api of NEUTRAL_HISTORY) {
+    let sources: string[] = [];
+    try { sources = api.sources(home); } catch { sources = []; }
+    for (const b of sources) if (!bases.includes(b)) bases.push(b);
+  }
   try {
-    const base = join(home, '.claude', 'projects');
     for (const id of wanted) {
-      const p = findInProjectsBase(base, id, { mode });
-      if (p) return p;
+      for (const base of bases) {
+        // A flat folder of `<id>.jsonl` (Gemini's) holds the file itself; a projects folder
+        // (Claude's) holds one sub-folder per project, found through the memoised listing.
+        const flat = join(base, `${id}.jsonl`);
+        if (existsSync(flat)) return flat;
+        const p = findInProjectsBase(base, id, { mode });
+        if (p) return p;
+      }
     }
   } catch {
-    /* an unreadable projects dir is a "not found", never a throw */
+    /* an unreadable source is a "not found", never a throw */
   }
-  // An Antigravity thread: the bridge keeps it in the same shape (antigravity-conversation.ts).
-  for (const id of wanted) {
-    const p = join(antigravityTranscriptsDir(home), `${id}.jsonl`);
-    if (existsSync(p)) return p;
+  return null;
+}
+
+/**
+ * The folder a transcript ran in when it records none, from the adapter that keeps it (Gemini:
+ * its thread registry, D4), or null. Called only after the transcript's own lines gave nothing.
+ */
+export function transcriptCwdFallback(id: string, file: string, home: string = homedir()): string | null {
+  if (!isSafeSessionId(id)) return null;
+  let real: string;
+  try { real = realPath(file); } catch { return null; }
+  for (const api of NEUTRAL_HISTORY) {
+    if (!api.cwdOf) continue;
+    let sources: string[] = [];
+    try { sources = api.sources(home); } catch { continue; }
+    const owns = sources.some((s) => { try { const r = realPath(s); return real.startsWith(r + sep); } catch { return false; } });
+    if (!owns) continue;
+    try { return api.cwdOf(id, file, home); } catch { return null; }
   }
   return null;
 }

@@ -106,7 +106,7 @@ function PartySeal({ outcome }: { outcome: PartyOutcome }) {
 }
 
 export function SubAgentCard({
-  runs: allRuns, party: partyProp, explain = false, onDrillIn, onStop, rootRef, highlightRunId, peers = [], conversationId,
+  runs: allRuns, party: partyProp, explain = false, onDrillIn, onStop, stopMissing, rootRef, highlightRunId, peers = [], conversationId,
 }: {
   runs: SubAgentRun[];
   /** The dispatch batch these runs are, from `partyBatches`: its stage and round name the
@@ -120,6 +120,10 @@ export function SubAgentCard({
   /** Stop this one sub-agent and leave the rest of the turn running. Given only where the tool can
    *  (Claude's `stop_task`): a running row then wears a Stop beside it. Absent, no Stop is drawn. */
   onStop?: (run: SubAgentRun) => void;
+  /** The tool cannot stop one sub-agent alone: why, in the owner's words ("Gemini'de yok: …").
+   *  A running row then wears the Stop anyway, greyed and inert, with this as its tooltip (D16):
+   *  a control the tool lacks is shown, never hidden. Ignored when `onStop` is given. */
+  stopMissing?: string;
   /** The parent conversation's claude id, forwarded to each landed run's {@link SubAgentReport}
    *  so it can fetch that run's own transcript for the report text. Absent for a card
    *  rendered outside a live session — the report cards then stay on whatever the run itself
@@ -151,6 +155,8 @@ export function SubAgentCard({
   const { open, onToggle } = useGroupCollapse(runs);
   // A superseded round was answered by the next one: its reports are history, folded until asked.
   const [showReports, setShowReports] = useState(false);
+  /** The run whose greyed Stop shows its reason in words (tap or focus). */
+  const [stopWhyOpen, setStopWhyOpen] = useState<string | null>(null);
   // Self-ticking elapsed readout while any run is still going — cleared once none are.
   const [tick, setTick] = useState(() => Date.now());
   useEffect(() => {
@@ -282,6 +288,29 @@ export function SubAgentCard({
                 aria-label={`Stop ${name || AGENT_ROLES[role].label}`}
                 onClick={() => onStop(run)}
               >Stop</button>
+            )}
+            {!onStop && stopMissing && run.status === 'running' && (
+              <>
+                {/* D16: "Stop" stays the accessible name; the reason is its description, and a
+                    tap or focus shows it in words (a title never shows on touch or keyboard). */}
+                <button
+                  type="button"
+                  className="chat-bgshells-btn chat-subagents-stop is-missing"
+                  data-subagent-stop-missing={run.taskId}
+                  aria-disabled="true"
+                  aria-describedby={`subagent-stop-why-${run.taskId}`}
+                  aria-expanded={stopWhyOpen === run.taskId}
+                  title={stopMissing}
+                  onClick={(e) => { e.preventDefault(); setStopWhyOpen((v) => (v === run.taskId ? null : run.taskId)); }}
+                  onFocus={() => setStopWhyOpen(run.taskId)}
+                  onBlur={() => setStopWhyOpen((v) => (v === run.taskId ? null : v))}
+                >Stop</button>
+                <span
+                  id={`subagent-stop-why-${run.taskId}`}
+                  className={`chat-subagents-stop-why${stopWhyOpen === run.taskId ? ' is-open' : ''}`}
+                  data-testid="subagent-stop-why"
+                >{stopMissing}</span>
+              </>
             )}
             </div>
             {reportIds.has(run.taskId) && conversationId && !foldReports && (

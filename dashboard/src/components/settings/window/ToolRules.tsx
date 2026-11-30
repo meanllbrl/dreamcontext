@@ -5,8 +5,10 @@ import { useApi } from '../../../context/VaultContext';
 import { SettingGroup, SettingRow, Toggle } from '../SettingRow';
 import { SaveMark, useInstantSave } from '../useInstantSave';
 import { Seg } from './controls';
+import { isDefaultTool } from '../../../lib/runtimeTools';
 
-type RulesTool = 'claude' | 'codex';
+/** A tool's wire id (`/api/agent-runtime/tools`): account-rules.ts keys each tool's rules by it. */
+type RulesTool = string;
 type Strategy = 'score' | 'sequential';
 type OnExhausted = 'stop' | 'continue';
 interface Weights { session: number; weekly: number; order: number }
@@ -17,7 +19,7 @@ export interface ToolRulesState {
   agentThreshold: number;
   onExhausted: OnExhausted;
 }
-type RulesResponse = Record<RulesTool, ToolRulesState>;
+type RulesResponse = Record<RulesTool, ToolRulesState | undefined>;
 
 const THRESHOLDS = [70, 80, 90, 100] as const;
 const WEIGHT_KEYS: ReadonlyArray<keyof Weights> = ['session', 'weekly', 'order'];
@@ -58,8 +60,8 @@ export function ToolRules({ tool, toolName, accountCount }: { tool: RulesTool; t
   const post = async (patch: Partial<ToolRulesState> | { weights: Partial<Weights> }) => {
     const next = await api.post<RulesResponse>('/agent/accounts/rules', { tool, patch });
     qc.setQueryData(['agent-account-rules'], next);
-    // Claude's switch policy is also read by the accounts list and the chat's picker.
-    if (tool === 'claude') void qc.invalidateQueries({ queryKey: ['agent-claude-accounts'] });
+    // The default tool's switch policy is also read by its accounts list and the chat's picker.
+    if (isDefaultTool(tool)) void qc.invalidateQueries({ queryKey: ['agent-claude-accounts'] });
   };
 
   const many = accountCount > 1;

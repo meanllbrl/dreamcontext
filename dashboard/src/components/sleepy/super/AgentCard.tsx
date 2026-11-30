@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer } from 'react';
+import { useEffect, useReducer } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { pollMs } from '../../../lib/windowActivity';
 import type { SuperChild } from '../../../lib/superTypes';
@@ -7,10 +7,11 @@ import type { ChatSession } from '../chatSession';
 import { useSpinSlot } from './spinSlots';
 import { useLiveSession } from './liveSession';
 import { AccountLimitRing } from '../chat/UsageRings';
-import { FALLBACK_MODEL_CONFIG, chatAccountOf, modelNameFromId } from '../../../lib/agentComposer';
-import { useAgentModelConfig, useAgentTools } from '../../../hooks/useAgentCapabilities';
+import { chatAccountOf, modelNameFromId } from '../../../lib/agentComposer';
+import { usePickerTools } from '../../../hooks/usePickerTools';
+import { defaultToolId, isDefaultTool, sameTool, toolLabel } from '../../../lib/runtimeTools';
 import { ToolMark } from '../chat/model-picker/ModelPicker';
-import { activeRow, claudeState, codexState, type PickerToolState } from '../chat/model-picker/pickerModel';
+import { activeRow, variantOf, type PickerToolState } from '../chat/model-picker/pickerModel';
 import { backgroundOf, doingOf, elapsedLabel, lastLineOf, lastLinesOf, chipFromPickerLabel, modelChip, toneOfStatus, type DoingLine } from './superHandover';
 
 /** What a child's card says it waits on the owner for: a question it asks (`ask`), or something
@@ -71,7 +72,7 @@ export function AgentCard({ session, child, title, asksOwner, status, tall }: {
       )}
       {/* Anchored to the card's foot, like a widget: what state it is in, for how long, what it holds. */}
       <div className="super-card-foot">
-        {(asksOwner || child?.branch || chip || tool !== 'claude') && (
+        {(asksOwner || child?.branch || chip || !isDefaultTool(tool)) && (
           <div className="super-card-tags">
             {asksOwner && <span className="super-card-asks" data-asks={asksOwner}>{t(asksKey(asksOwner))}</span>}
             <ChildModelChip session={session} child={child} />
@@ -135,7 +136,7 @@ export function ChatTile({ session, child, title, asksOwner, status }: {
             the composer's ring. The chat's state, which this ring used to draw, is the dot and
             the toned state word at the foot. */}
         <AccountLimitRing accountId={chatAccountOf(session)} />
-        {chip || tool !== 'claude'
+        {chip || !isDefaultTool(tool)
           ? <ChildModelChip session={session} child={child} />
           : <span className="super-tile-kind">{t('super.tile.kind.chat')}</span>}
       </div>
@@ -209,19 +210,10 @@ export function childModelChip(session: ChatSession | undefined, child: SuperChi
   return modelChip(child?.model, child?.effort, tool);
 }
 
-const TOOL_LABEL = { codex: 'Codex', antigravity: 'Antigravity' } as const;
-
-/** Every tool's models as the chat's model picker lists them (ChatPaneHost reads them the same
- *  way), so a card names a model with the picker's own words. */
+/** Every tool's models as the chat's model picker lists them (ChatPaneHost reads them through the
+ *  same builder), so a card names a model with the picker's own words. */
 function usePickerCatalog(): PickerToolState[] {
-  const modelConfig = useAgentModelConfig().data ?? FALLBACK_MODEL_CONFIG;
-  const tools = useAgentTools().data;
-  const codexInfo = tools?.find((x) => x.tool === 'codex');
-  const antigravityInfo = tools?.find((x) => x.tool === 'antigravity');
-  return useMemo(
-    () => [claudeState(modelConfig), ...(codexInfo ? [codexState(codexInfo)] : []), ...(antigravityInfo ? [codexState(antigravityInfo)] : [])],
-    [modelConfig, codexInfo, antigravityInfo],
-  );
+  return usePickerTools(undefined, { addUnlisted: true });
 }
 
 /** A child's model as the picker names it, with its level: the live session's spawn values, else
@@ -231,10 +223,13 @@ export function childChipParts(catalog: PickerToolState[], session: ChatSession 
   const model = (session?.model || child?.model || '').trim();
   if (!model) return null;
   const effort = session?.model ? session.effort || child?.effort : child?.effort;
-  const own = catalog.find((x) => x.tool === tool);
+  const own = catalog.find((x) => sameTool(x.tool, tool));
   const row = own ? activeRow(own, model) : null;
-  // A Claude id no row names (a version newer than the table) still names itself, never a raw id.
-  return chipFromPickerLabel(row?.label ?? (tool === 'claude' ? modelNameFromId(model) : undefined), model, effort, tool);
+  // A row grouped by model names the effort its id carries, so the level stays on the chip.
+  const variant = row ? variantOf(row, model) : null;
+  const label = row ? (variant ? `${row.label} (${variant.effort})` : row.label) : undefined;
+  // A default-tool id no row names (a version newer than the table) still names itself, never a raw id.
+  return chipFromPickerLabel(label ?? (isDefaultTool(tool) ? modelNameFromId(model) : undefined), model, effort, tool);
 }
 
 /**
@@ -247,12 +242,13 @@ function ChildModelChip({ session, child }: { session: ChatSession | undefined; 
   const catalog = usePickerCatalog();
   const tool = childTool(session, child);
   const parts = childChipParts(catalog, session, child);
-  if (!parts && tool === 'claude') return null;
-  const label = tool === 'claude' ? '' : TOOL_LABEL[tool];
+  const otherTool = !isDefaultTool(tool);
+  if (!parts && !otherTool) return null;
+  const label = otherTool ? toolLabel(tool) : '';
   const words = [label, parts ? (parts.level ? `${parts.name} · ${parts.level}` : parts.name) : ''].filter(Boolean).join(' ');
   return (
     <span className="super-tile-model" data-testid="super-card-model" data-tool={tool} title={words} aria-label={words}>
-      {tool !== 'claude' && <ToolMark tool={tool} />}
+      {otherTool && <ToolMark tool={tool} />}
       <span className="super-tile-model-name" data-testid="super-card-model-name">{parts ? parts.name : label}</span>
       {parts?.level ? <span className="super-tile-model-level">{`· ${parts.level}`}</span> : null}
     </span>
@@ -260,8 +256,8 @@ function ChildModelChip({ session, child }: { session: ChatSession | undefined; 
 }
 
 /** The tool a child runs on: its live session's binding, else the record's (`delegate --tool`). */
-export function childTool(session: ChatSession | undefined, child: SuperChild | undefined): 'claude' | 'codex' | 'antigravity' {
-  return session?.tool || child?.tool || 'claude';
+export function childTool(session: ChatSession | undefined, child: SuperChild | undefined): string {
+  return session?.tool || child?.tool || defaultToolId();
 }
 
 function doingText(t: (k: string) => string, d: DoingLine): string {

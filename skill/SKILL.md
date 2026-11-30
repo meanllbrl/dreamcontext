@@ -85,12 +85,13 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 | **Automations** | Scheduled headless `claude` jobs: dated output, learned pattern, `## Flow` graph. A run may ask a **question**; replying in a thread or `@`-mentioning an agent resumes its bound session (`agent-thread` card). A usage-limited run publishes **nothing**. Disabled until approved; private until shared. "Only if X": a `--condition` script checks first | [automations.md](references/automations.md) |
 | **Apps** | Own-window apps, own icon, not our logo (`/apps`) | [apps.md](references/apps.md) |
 | **Agents** | Who does the work (`agents/<slug>.md`), **AI Team**: automations pick one, tasks go to one, Chat and boards talk to one. Routines: `propose --routine` then `create --answer <qid>`. A mistake: `super team amend` | [automations.md](references/automations.md#ai-team-the-dashboard-page) |
-| **Sleep / consolidation** | Multi-agent RemSleep cycle that folds changes back into the brain | [sleep.md](references/sleep.md) |
-| **Taxonomy** | Project tag vocabulary that drives recall precision | [knowledge-and-recall.md](references/knowledge-and-recall.md) |
+| **History (any tool)** | `history list\|read <id>`: this project's sessions on any tool, redacted | [cli-reference.md](references/cli-reference.md#history) |
+| **Sleep / consolidation** | Multi-agent RemSleep cycle folding changes into the brain | [sleep.md](references/sleep.md) |
+| **Taxonomy** | Project tag vocabulary driving recall precision | [knowledge-and-recall.md](references/knowledge-and-recall.md) |
 | **✅ Cloud task sync (ClickUp _or_ GitHub)** | **Yes, this exists.** Bidirectional sync to **one** backend at a time. | [integrations.md](references/integrations.md) |
-| **Duplicate task family repair** | `dreamcontext tasks dedup [--dry-run] [--yes]` merges `state/<slug>-2/-3/-4.md` duplicates. Local-only; `--dry-run` first. | [troubleshooting.md](references/troubleshooting.md#duplicate-tasks--the-same-task-appears-24-in-tasks-list) |
-| **Troubleshooting** | Symptom, cause and fix for broken-brain states | [troubleshooting.md](references/troubleshooting.md) |
-| **Web dashboard** | Local React UI: Kanban, brain graph, sleep tracker, council hall, an in-app Claude Code agent and the **Chat view BETA**. **Chat view only**: `dream-view`/`dream-actions` reach the agent through a surface briefing appended to a Chat spawn alone; anywhere else the fence renders as raw JSON | [integrations.md](references/integrations.md) |
+| **Duplicate task family repair** | `tasks dedup [--dry-run] [--yes]` merges `state/<slug>-2/-3/-4.md` duplicates; local, `--dry-run` first. | [troubleshooting.md](references/troubleshooting.md#duplicate-tasks--the-same-task-appears-24-in-tasks-list) |
+| **Troubleshooting** | Symptom, cause, fix for broken-brain states | [troubleshooting.md](references/troubleshooting.md) |
+| **Web dashboard** | Local React UI: Kanban, brain graph, sleep tracker, council hall, an in-app Claude Code agent and the **Chat view BETA**. `dream-view`/`dream-actions` fences work in the Chat view only; elsewhere they render as raw JSON | [integrations.md](references/integrations.md) |
 | **Chat modes (Basic / Planner / Developer / Train Me)** | Prompt append: **Basic** (plain Claude), **Planner** (`plan`: `plan` ledger, then a task), **Developer** (`develop`: builds it), **Train Me** (ALPHA: learns your taste). The **Assistant** has its own mode in the notch, never in the picker; nor **Super Agent** (`super`, on for all) | [integrations.md](references/integrations.md) |
 | **Desktop app** | macOS app: multi-vault launcher, federation board, the dreamcontext Assistant (notch, hotkey, voice) | [integrations.md](references/integrations.md) |
 | **Notifications (`dreamcontext://`)** | A clicked banner opens its place; `dreamcontext notify` posts one | [cli-reference.md](references/cli-reference.md#notifications) |
@@ -98,11 +99,11 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 | **Peer mail (ask another project)** | Connected projects can be **ASKED**: `dreamcontext peer ask <vault> "<q>"` wakes that project's agent; `peer send` hands over a note or work. **Ask vs recall**: recall returns what a peer WROTE DOWN, ask an answer REASONED from its code; reach for ask when recall came back empty | [integrations.md](references/integrations.md) |
 | **✅ Team brain sync (whole project)** | **Yes: a team, or one person across machines, can share ONE brain** via the project's GitHub `origin`, synced at `sleep done`; `/dream-sync` resolves prose conflicts. | [brain-sync.md](references/brain-sync.md) |
 | **Linked repos** | **No code in the brain**: it governs separate **bare code repos** (`dreamcontext link add\|clone\|ls\|rm`), a pointer | [cli-reference.md](references/cli-reference.md) |
-| **Council** | Structured multi-persona debates with a synthesized verdict | [integrations.md](references/integrations.md) |
+| **Council** | Multi-persona debates with a synthesized verdict | [integrations.md](references/integrations.md) |
 | **Marketing (`mk`)** | Meta marketing skill: cohorts, campaigns, competitor ingest | [integrations.md](references/integrations.md) |
-| **Versions / releases** | Planning versions and releases unify in RELEASES.json | [tasks-and-features.md](references/tasks-and-features.md) |
+| **Versions / releases** | Versions and releases unify in RELEASES.json | [tasks-and-features.md](references/tasks-and-features.md) |
 | **Proactive learning (Hypotheses)** | Falsifiable **theses** validated/invalidated across sleep cycles, confidence derived from an evidence ledger. Opt-in: off until `dreamcontext theses enable` | [learning.md](references/learning.md) |
-| **Multi-product** | Monorepos with per-product data structures and knowledge | [tasks-and-features.md](references/tasks-and-features.md) |
+| **Multi-product** | Monorepos: per-product data structures and knowledge | [tasks-and-features.md](references/tasks-and-features.md) |
 | **People (constitutions + roster)** | One constitution per person (`people/<slug>.md`), a roster (`people/people.json`), `person:<slug>` assignee tags | [tasks-and-features.md](references/tasks-and-features.md) |
 | **Feedback loop** | File gaps/bugs upstream as GitHub issues | [improving-dreamcontext.md](references/improving-dreamcontext.md) |
 | **Full CLI** | Every command and flag | [cli-reference.md](references/cli-reference.md) |

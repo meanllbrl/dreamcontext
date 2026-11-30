@@ -1,24 +1,36 @@
 /**
- * An Antigravity conversation read in the Claude transcript shape, so sleep, the digest and
- * `super read` see its turns. The agent keeps each one in `<profile>/antigravity-acp/conversations/
- * <thread>.db`, SQLite with one protobuf row per step, and the thread id is the file name (all
- * measured on agent 1.4.1). This runs in the bridge, the only process sure of `node:sqlite`; what it
- * writes is a plain JSONL under the T3 state root that every reader takes as it is.
+ * Gemini's history (plan gemini-esitlik D4, C1 row 8): an Antigravity conversation written in the
+ * neutral transcript shape (the Claude-JSONL subset every reader reads), and where those files are.
  *
- * Kept: what the owner typed, what the agent answered, its tool calls under our canonical names, the
- * tokens of each model call. Dropped: everything injected, as for Codex: our instructions, the
- * brain, recall and the runtime note, and the hidden tab-naming turn.
+ * The agent keeps each conversation in `<profile>/antigravity-acp/conversations/<thread>.db`,
+ * SQLite with one protobuf row per step, and the thread id is the file name (all measured on agent
+ * 1.4.1). The bridge, the only process sure of `node:sqlite`, writes a plain JSONL under the T3
+ * state root (0700 folder, 0600 file, renamed into place), after every turn.
+ *
+ * Each line carries `type`, `sessionId`, `uuid` (stable per step, so a rewrite keeps it),
+ * `timestamp` when the step has one, `cwd` (given, or the thread registry's), `tool: 'gemini'` and
+ * `message`. Kept: what the owner typed, what the agent answered, its tool calls under our canonical
+ * names, the tokens of each model call. Dropped: everything injected (our instructions, the brain,
+ * recall, the runtime note) and the hidden tab-naming turn. Tool RESULTS are not written: the step
+ * that carries them has not been measured, and a guessed layout would write wrong results.
+ *
+ * A transcript written before `cwd` was recorded gets it at read time from the thread registry
+ * (`~/.dreamcontext/t3/threads/<thread>.jsonl`, first line `{"cwd","account"}`), via `cwdOf`.
  */
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { antigravityProfileDir } from './antigravity-accounts.js';
+import { isAbsolute, join } from 'node:path';
+import { antigravityProfileDir } from '../../../antigravity-accounts.js';
+import type { HistoryApi } from '../../contract.js';
 
-const THREAD_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+export const GEMINI_THREAD_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const STEP_USER = 14;
 const STEP_MODEL = 15;
 
 export const antigravityTranscriptsDir = (home: string = homedir()): string => join(home, '.dreamcontext', 't3', 'transcripts');
+/** The bridge's thread registry folder (instance-threads.ts `threadsDir`). */
+export const geminiThreadsDir = (home: string = homedir()): string => join(home, '.dreamcontext', 't3', 'threads');
 
 type Field = { no: number; value: number | Uint8Array };
 
@@ -104,26 +116,36 @@ function canonicalTool(name: string, raw: string): { name: string; input: Record
   return { name, input: {} };
 }
 
+/** A step's uuid: the same thread and step always give the same id, so a rewrite keeps it. */
+function stepUuid(sessionId: string, step: number): string {
+  const h = createHash('sha256').update(`${sessionId}\u0000${step}`).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 export interface ConversationRow { readonly type: number; readonly payload: Uint8Array }
 
-export function conversationToClaudeJsonl(rows: readonly ConversationRow[], sessionId: string): string {
+/** The rows in the neutral shape. `cwd` is written on every line when it is known. */
+export function conversationToClaudeJsonl(rows: readonly ConversationRow[], sessionId: string, o: { cwd?: string | null } = {}): string {
   const out: string[] = [];
   let calls = 0;
   let hidden = false;
-  for (const row of rows) {
+  const cwd = o.cwd && isAbsolute(o.cwd) ? o.cwd : null;
+  rows.forEach((row, index) => {
     const step = protoFields(row.payload);
     const meta = protoFields(sub(step, 5) ?? new Uint8Array());
     const seconds = num(protoFields(sub(meta, 1) ?? new Uint8Array()), 1);
     const timestamp = seconds ? new Date(seconds * 1000).toISOString() : undefined;
-    const emit = (r: Record<string, unknown>): void => { out.push(JSON.stringify({ ...r, sessionId, ...(timestamp ? { timestamp } : {}) })); };
+    const emit = (r: Record<string, unknown>): void => {
+      out.push(JSON.stringify({ ...r, sessionId, uuid: stepUuid(sessionId, index), ...(timestamp ? { timestamp } : {}), ...(cwd ? { cwd } : {}), tool: 'gemini' }));
+    };
     if (row.type === STEP_USER) {
       const prompt = text(protoFields(sub(step, 19) ?? new Uint8Array()), 2);
       const words = ownerWords(prompt);
       hidden = !words;
       if (words) emit({ type: 'user', message: { role: 'user', content: words } });
-      continue;
+      return;
     }
-    if (row.type !== STEP_MODEL || hidden) continue;
+    if (row.type !== STEP_MODEL || hidden) return;
     const model = protoFields(sub(step, 20) ?? new Uint8Array());
     const content: Record<string, unknown>[] = [];
     const said = text(model, 1);
@@ -137,18 +159,47 @@ export function conversationToClaudeJsonl(rows: readonly ConversationRow[], sess
     const usage = protoFields(sub(meta, 9) ?? new Uint8Array());
     const tokens = { input_tokens: num(usage, 2), output_tokens: num(usage, 3) };
     if (content.length || tokens.input_tokens) emit({ type: 'assistant', message: { role: 'assistant', content, ...(tokens.input_tokens ? { usage: tokens } : {}) } });
-  }
+  });
   return out.length ? `${out.join('\n')}\n` : '';
+}
+
+/** The first bytes of a file, never following a link; '' when it cannot be read. */
+function headOf(path: string, max = 4096): string {
+  let fd = -1;
+  try {
+    if (!lstatSync(path).isFile()) return '';
+    fd = openSync(path, 'r');
+    const buf = Buffer.alloc(max);
+    const n = readSync(fd, buf, 0, max, 0);
+    return buf.subarray(0, n).toString('utf-8');
+  } catch {
+    return '';
+  } finally {
+    if (fd >= 0) { try { closeSync(fd); } catch { /* gone */ } }
+  }
+}
+
+/** The folder a thread ran in, from the bridge's thread registry (first line), or null. */
+export function geminiThreadCwd(thread: string, home: string = homedir()): string | null {
+  if (!GEMINI_THREAD_RE.test(thread)) return null;
+  const first = headOf(join(geminiThreadsDir(home), `${thread}.jsonl`)).split('\n')[0] ?? '';
+  try {
+    const { cwd } = JSON.parse(first) as { cwd?: unknown };
+    return typeof cwd === 'string' && isAbsolute(cwd) ? cwd : null;
+  } catch {
+    return null;
+  }
 }
 
 type Sqlite = { DatabaseSync: new (path: string, o: { readOnly: boolean }) => { prepare: (q: string) => { all: () => unknown[] }; close: () => void } };
 
 /**
- * This thread's conversation, written as a transcript; its path, or null when it cannot be read.
- * Read through `getBuiltinModule`: the bundle stays loadable on a Node with no `node:sqlite`.
+ * This thread's conversation, written as a neutral transcript; its path, or null when it cannot be
+ * read. `cwd` absent = the thread registry's. Read through `getBuiltinModule`: the bundle stays
+ * loadable on a Node with no `node:sqlite`.
  */
-export function writeAntigravityTranscript(thread: string, accountId: string, o: { home?: string; readRows?: (db: string) => ConversationRow[] } = {}): string | null {
-  if (!THREAD_RE.test(thread)) return null;
+export function writeGeminiTranscript(thread: string, accountId: string, o: { home?: string; cwd?: string | null; readRows?: (db: string) => ConversationRow[] } = {}): string | null {
+  if (!GEMINI_THREAD_RE.test(thread)) return null;
   const home = o.home ?? homedir();
   const db = join(antigravityProfileDir(accountId, home), 'antigravity-acp', 'conversations', `${thread}.db`);
   if (!existsSync(db)) return null;
@@ -157,9 +208,11 @@ export function writeAntigravityTranscript(thread: string, accountId: string, o:
   const staged = `${path}.${process.pid}.tmp`;
   try {
     const rows = (o.readRows ?? readSteps)(db);
-    const lines = conversationToClaudeJsonl(rows, thread);
+    const cwd = o.cwd ?? geminiThreadCwd(thread, home);
+    const lines = conversationToClaudeJsonl(rows, thread, { cwd });
     if (!lines) return null;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
     writeFileSync(staged, lines, { mode: 0o600 });
     chmodSync(staged, 0o600);
     renameSync(staged, path);
@@ -181,3 +234,8 @@ function readSteps(db: string): ConversationRow[] {
     conn.close();
   }
 }
+
+export const geminiHistory: HistoryApi = {
+  sources: (home) => [antigravityTranscriptsDir(home)],
+  cwdOf: (sessionId, _file, home) => geminiThreadCwd(sessionId, home),
+};

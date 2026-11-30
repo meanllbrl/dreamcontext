@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { antigravityProfileDir } from '../../src/lib/antigravity-accounts.js';
-import { conversationToClaudeJsonl, ownerWords, protoFields, writeAntigravityTranscript } from '../../src/lib/antigravity-conversation.js';
+import { conversationToClaudeJsonl, ownerWords, protoFields, writeGeminiTranscript as writeAntigravityTranscript } from '../../src/lib/agent-runtime/adapters/gemini/history.js';
 import { findTranscriptBySessionId } from '../../src/lib/transcript-locate.js';
 
 const vi = (n: number): number[] => { const o: number[] = []; let v = n; while (v > 127) { o.push((v % 128) | 128); v = Math.floor(v / 128); } o.push(v); return o; };

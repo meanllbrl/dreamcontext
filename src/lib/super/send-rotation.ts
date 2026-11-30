@@ -6,6 +6,7 @@ import { queuedCommandText } from '../sleep-packet.js';
 import { ROTATE_HOLD_MAX_MS } from './fresh-session.js';
 import { userTextsIn } from './outbox.js';
 import { MAX_READ_BYTES } from './types.js';
+import { defaultToolId, resolveToolId } from '../agent-runtime/index.js';
 
 /**
  * New work on a big idle Super child, and what a handoff turn must not lose (plan
@@ -46,7 +47,7 @@ export interface NewWorkLeadInput {
  */
 export function newWorkLead(input: NewWorkLeadInput): string | null {
   const { enabled, ctx, ladder, keep, task, tool, record } = input;
-  if (!enabled || keep || tool !== 'claude') return null;
+  if (!enabled || keep || resolveToolId(tool) !== defaultToolId()) return null;
   if (ctx === null || !Number.isFinite(ctx) || ctx < ladder.nudgeAt) return null;
   if (record) {
     // Pending = no actedAt AND no consumedAt (shouldRotateForHandoff): a record a resume banner

@@ -16,6 +16,7 @@ import { resolveWhiteboardPath } from './store.js';
 import { buildRecentHistoryBlock, HISTORY_MAX_BYTES } from '../automations/history.js';
 import { isValidWhiteboardSlug } from './validate.js';
 import { buildOwnerBlock, ownerBriefingSection, type OwnerRef } from '../agents/owner-block.js';
+import type { SurfaceSpec } from '../agent-runtime/index.js';
 
 /**
  * AN AGENT CARD'S OWN CONVERSATION (owner, 2026-10-05: "the card is a session of that
@@ -104,6 +105,13 @@ export type CardChatPrep =
     levelMode: string;
     /** Extra argv for a home-board agent that is not board-only: `.env*` closed to Read. */
     extraArgs: string[];
+    /**
+     * The surface spec of a board-only agent's conversation (plan gemini-esitlik C7 row 11, the
+     * board agent in its conversation form), handed to the chat layer, which adds the paths and
+     * passes it to the adapter: on another tool the policy comes from core, from the same scope
+     * as `permissionArgs`. Null for a conversation that is not board-only (an ordinary chat row).
+     */
+    surfaceSpec?: Omit<SurfaceSpec, 'cwd' | 'projectRoot'> | null;
     env: Record<string, string>;
     /** Removes the scratch folder a scoped session was given. Idempotent. */
     dispose: () => void;
@@ -144,6 +152,7 @@ function prepareEnvelope(
     return {
       ok: true, manifest, briefing: briefing(manifest, null, homeView), permissionArgs: null, levelArgs: null, levelMode,
       extraArgs: homeView ? ['--disallowedTools', ...OPEN_BOARD_READ_DENIES] : [],
+      surfaceSpec: null,
       env: { ...marked(homeView), ...(homeView ? { [CARD_HOME_ENV]: homeView.board } : {}) },
       dispose: () => {},
     };
@@ -160,6 +169,14 @@ function prepareEnvelope(
     levelArgs: null,
     levelMode,
     extraArgs: [],
+    surfaceSpec: {
+      surface: 'board-agent',
+      boardForm: 'conversation',
+      extra: {
+        board: scoped.scope.board, self: scoped.scope.self,
+        outputSelf: prepared.paths.outputSelf, scratch: prepared.paths.scratch, home: prepared.paths.userHome,
+      },
+    },
     env: { ...marked(scoped.scope), ...scopeEnv(scoped.scope, prepared.paths) },
     dispose: prepared.paths.dispose,
   };

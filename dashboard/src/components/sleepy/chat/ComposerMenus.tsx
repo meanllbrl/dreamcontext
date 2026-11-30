@@ -302,6 +302,9 @@ export interface ToolPick {
   /** This chat cannot change tool (the Super Agent, an agent's chat): the other tools stay on
    *  view, unpickable, with this line and a way to a new chat there. */
   lock?: { note: string; openLabel: string };
+  /** Tools this chat's surface cannot run on, with the reason from their capabilities: passive
+   *  in the rail and saying why, never hidden (D16). Every other tool stays pickable. */
+  unavailable?: Partial<Record<string, string>>;
 }
 
 export function ModelMenu({

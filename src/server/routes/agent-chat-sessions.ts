@@ -14,12 +14,19 @@ import { listCodexSessions, mergeSessionRows } from '../../lib/t3-bridge/codex-s
 import { listInstanceSessions } from '../../lib/t3-bridge/instance-threads.js';
 import { runSessionCheck } from '../../lib/automations/run-chat.js';
 import { isPhoneSocket } from '../phone-origin.js';
+import { INSTANCE_TOOLS } from '../../lib/instance-accounts.js';
+import { defaultToolId, listAdapters, listSessions, readSession, resolveToolId } from '../../lib/agent-runtime/index.js';
 
 /**
  * `GET /api/agent/chat-sessions` — the project's PAST Claude conversations, newest first,
  * for the Agent surface's history picker ("Past chats"). Each row carries the conversation
  * UUID, so picking one is just the resume path the surface already has
  * (`spawn(bypass, id, resume=true)` → `--resume <id>` → `chat-history` replays it).
+ *
+ * Every registered tool's sessions are listed (plan gemini-esitlik D15), each row carrying `tool`,
+ * the registry id of the tool it ran on, so the picker resumes it on that tool: Claude's from its
+ * project folder, Codex's rollouts and the T3-instance threads (Gemini) from their own listers, and
+ * any other registered tool through the neutral history (`listSessions`).
  *
  * Read-only and derived entirely from `~/.claude/projects/<slug>/*.jsonl` — the same
  * transcript channel `chat-history` and `session-stats` already read, with the same
@@ -122,9 +129,11 @@ export async function computeChatSessions(
       seen.add(id);
       return [{ ...s, id }];
     });
-    return { ...result, sessions, total: sessions.length };
+    return { ...result, sessions: withToolIds(sessions), total: sessions.length };
   }
-  const merged = withCodexRows(result, contextRoot, projectRoot, { query, limit, superOnly: superRows?.mode === 'only', home: opts.home, hidden });
+  const bridged = withCodexRows(result, contextRoot, projectRoot, { query, limit, superOnly: superRows?.mode === 'only', home: opts.home, hidden });
+  const others = withOtherToolRows(bridged, projectRoot, { query, limit, superOnly: superRows?.mode === 'only', home: opts.home, hidden });
+  const merged = { ...others, sessions: withToolIds(others.sessions) };
   return query.trim() && !indexed
     ? { ...merged, indexing: { done: build.progress.done, total: build.progress.total } }
     : merged;
@@ -145,6 +154,77 @@ function withCodexRows<R extends { sessions: Array<{ updatedAt: number; matchIn?
     ].filter((r) => !o.hidden?.(r)) as ReturnType<typeof listCodexSessions>;
     if (!rows.length) return result;
     return { ...result, sessions: mergeSessionRows(result.sessions, rows, o.limit, !!o.query.trim()), total: result.total + rows.length };
+  } catch {
+    return result;
+  }
+}
+
+/** Each row's `tool` as a registry id: a Claude row (no `tool`) is the default tool's, a stored id
+ *  (`antigravity`) reads as its tool's id (`gemini`, D2). An id no adapter answers to stays as it is. */
+function withToolIds<S extends { tool?: string }>(rows: readonly S[]): Array<S & { tool: string }> {
+  return rows.map((r) => ({ ...r, tool: resolveToolId(r.tool ?? defaultToolId()) ?? r.tool ?? defaultToolId() }));
+}
+
+/** The tools this route already lists through their own listers: Claude's folder, Codex's rollouts,
+ *  the T3-instance threads. Every other registered tool is read through the neutral history. */
+function ownListed(): Set<string> {
+  const ids = [defaultToolId(), resolveToolId('codex'), ...INSTANCE_TOOLS.map((t) => resolveToolId(t))];
+  return new Set(ids.filter((id): id is string => !!id));
+}
+
+/** A neutral-JSONL user record's words, one-lined, or ''. */
+function userWords(line: string): string {
+  let rec: { type?: unknown; message?: { role?: unknown; content?: unknown } };
+  try { rec = JSON.parse(line) as typeof rec; } catch { return ''; }
+  if (rec.type !== 'user' || rec.message?.role !== 'user') return '';
+  const c = rec.message.content;
+  const text = typeof c === 'string' ? c
+    : Array.isArray(c) ? c.map((b) => (b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join(' ')
+    : '';
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/** Rows read this way are capped: the neutral reader reads each file to find its words. */
+const OTHER_TOOL_ROWS_MAX = 50;
+const TITLE_CHARS = 100;
+
+/**
+ * This project's sessions on every registered tool the own listers do not cover, through the
+ * neutral history (core `listSessions` / `readSession`: id, path and `cwd` checks, redaction). The
+ * Super-only listing has none, as for Codex. A failed read is simply no rows.
+ */
+function withOtherToolRows<R extends { sessions: Array<{ updatedAt: number; matchIn?: string }>; total: number }>(
+  result: R, projectRoot: string,
+  o: { query: string; limit: number; superOnly: boolean; home?: string; hidden?: ((s: { id: string; unattended: boolean }) => boolean) | null },
+): R {
+  if (o.superOnly) return result;
+  try {
+    const listed = ownListed();
+    const q = o.query.trim().toLowerCase();
+    const rows: Array<{ id: string; title: string; named: false; preview: string; updatedAt: number; startedAt: null; sizeBytes: number; gitBranch: string; agentRun: false; tool: string; match?: string; matchIn?: 'title' | 'prompt' }> = [];
+    for (const a of listAdapters()) {
+      if (listed.has(a.id)) continue;
+      const found = listSessions({ projectRoot, tool: a.id, ...(o.home ? { home: o.home } : {}) }).sessions
+        .sort((x, y) => y.mtimeMs - x.mtimeMs).slice(0, OTHER_TOOL_ROWS_MAX);
+      for (const s of found) {
+        if (o.hidden?.({ id: s.id, unattended: false })) continue;
+        const read = readSession(s.id, { projectRoot, tool: a.id, ...(o.home ? { home: o.home } : {}) });
+        const said = (read?.text ?? '').split('\n').map(userWords).filter(Boolean);
+        if (!said.length) continue;
+        const title = said[0]!.slice(0, TITLE_CHARS);
+        const last = said[said.length - 1]!;
+        const inTitle = !!q && title.toLowerCase().includes(q);
+        const inPrompt = !!q && said.some((w) => w.toLowerCase().includes(q));
+        if (q && !inPrompt) continue;
+        rows.push({
+          id: s.id, title, named: false, preview: last === said[0] ? '' : last.slice(0, TITLE_CHARS),
+          updatedAt: s.mtimeMs, startedAt: null, sizeBytes: s.size, gitBranch: '', agentRun: false, tool: a.id,
+          ...(q ? { match: title, matchIn: inTitle ? 'title' as const : 'prompt' as const } : {}),
+        });
+      }
+    }
+    if (!rows.length) return result;
+    return { ...result, sessions: mergeSessionRows(result.sessions, rows as unknown as R['sessions'], o.limit, !!o.query.trim()), total: result.total + rows.length };
   } catch {
     return result;
   }

@@ -1,12 +1,18 @@
 #!/usr/bin/env node
 /**
  * The scenario tour (2 Nov night, lane 3): every way the owner uses a chat, on Codex AND
- * Antigravity, through the real server, the real `/api/agent/chat` socket and the real bridge child.
+ * Gemini (the Antigravity agent), through the real server, the real `/api/agent/chat` socket and the
+ * real bridge child.
  *
  *   npm run build && PATH=<node 22>/bin:$PATH node scripts/verify/tool-scenarios.mjs
+ *   TOOLS=gemini (or codex; `antigravity` is read as `gemini`) runs one tool only.
+ *
+ * Tool names: the rows say `gemini`, the registry id. What the script sends the app (the socket's
+ * `?tool=`, `--tool`, the handoff's `to`) is the bridge's own id for it, `antigravity`, the id the
+ * Gemini adapter starts its bridge with and stored data keeps (D2).
  *
  * FAKE AGENTS, NEVER A REAL TURN: `codex` is scripts/verify/fake-codex.mjs (T3's recorded Codex
- * frames), `agy_acp_server.par` is T3's own mock ACP agent with the Antigravity profile, and
+ * frames), `agy_acp_server.par` is T3's own mock ACP agent with the Antigravity profile (Gemini), and
  * `claude` is a stand-in that, asked to, runs one shell command the way a Claude chat would (so a
  * Super child and `dreamcontext ask` start from a real chat's environment). Every result here is
  * "fake agent" evidence. Nothing touches the real ~/.codex, ~/.gemini or ~/.dreamcontext.
@@ -134,8 +140,8 @@ const stopServer = () => { try { process.kill(-server.pid, 'SIGTERM'); } catch {
 
 /** One chat socket: every frame kept, helpers to wait for what a scenario needs. */
 async function chat(tool, { mode = '', resume = '', sessionId = randomUUID(), agyEnv = '' } = {}) {
-  if (tool === 'antigravity') writeFileSync(AGY_ENV, agyEnv);
-  const q = new URLSearchParams({ vault: 'proj', sessionId, ...(tool !== 'claude' ? { tool } : {}), ...(mode ? { mode } : {}), ...(resume ? { resume } : {}) });
+  if (wireId(tool) === 'antigravity') writeFileSync(AGY_ENV, agyEnv);
+  const q = new URLSearchParams({ vault: 'proj', sessionId, ...(tool !== 'claude' ? { tool: wireId(tool) } : {}), ...(mode ? { mode } : {}), ...(resume ? { resume } : {}) });
   // The app's own origin: the route opens a loopback chat only for this very origin (T0).
   const ws = new WebSocket(`${base.replace('http', 'ws')}/api/agent/chat?${q}`, { headers: { Origin: base } });
   const frames = [];
@@ -180,6 +186,13 @@ const codexLog = () => (existsSync(join(SCRATCH, 'fake-codex.log')) ? readFileSy
 const acpLog = () => (existsSync(join(SCRATCH, 'acp-requests.ndjson')) ? readFileSync(join(SCRATCH, 'acp-requests.ndjson'), 'utf-8') : '');
 const ok = (r) => r && r.is_error !== true && r.subtype === 'success';
 
+/** A tool name as typed → the registry id; the registry id → the id the app's chat wire and CLI take. */
+const registryId = (t) => (t === 'antigravity' ? 'gemini' : t);
+const wireId = (t) => (t === 'gemini' ? 'antigravity' : t);
+const TOOLS = [...new Set((process.env.TOOLS || 'codex,gemini').split(',').map((t) => registryId(t.trim())).filter(Boolean))];
+/** The child's card names Gemini by its adapter label (or the old one, on a build before it). */
+const toolAttr = (t) => (t === 'gemini' ? '[data-tool="gemini"], [data-tool="antigravity"]' : `[data-tool="${t}"]`);
+
 async function tour(tool) {
   const T = tool;
   // 1. A new chat with the tool picked: it answers, its init lists the / menu, the MCP status comes.
@@ -200,7 +213,7 @@ async function tour(tool) {
     const r2 = await again.say('do you remember?');
     const prompts = acpLog().split('\n').filter((l) => /session\/prompt/.test(l));
     const resumed = T === 'codex' ? /← thread\/resume/.test(codexLog()) : /session\/load|session\/resume/.test(acpLog()) || /hello there/.test(prompts[prompts.length - 1] ?? '');
-    if (T === 'antigravity' && ok(r2) && !resumed) {
+    if (T === 'gemini' && ok(r2) && !resumed) {
       // T3's mock ACP agent never offers session/load, so the driver opens a new session: this
       // fake cannot show a resume. The real agent's resume is the real turn of 1 Nov.
       rows.push({ scenario: 'resume a closed chat', tool: T, ok: true, evidence: 'none', detail: 'not provable on the mock agent (it offers no session/load); real turn 2026-11-01' });
@@ -276,7 +289,7 @@ async function tour(tool) {
     await from.say('the parrot feeder lid is marigold, remember that');
     from.close();
     const pane = randomUUID();
-    const res = await fetch(`${base}/api/agent/tool-handoff`, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Dreamcontext-Vault': 'proj' }, body: JSON.stringify({ from: 'claude', to: T, id: from.sessionId, pane }) });
+    const res = await fetch(`${base}/api/agent/tool-handoff`, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Dreamcontext-Vault': 'proj' }, body: JSON.stringify({ from: 'claude', to: wireId(T), id: from.sessionId, pane }) });
     const to = await chat(T, { sessionId: pane, agyEnv: 'T3_ACP_PROMPT_RESPONSE_TEXT="Carried over."\n' });
     const r = await to.say('HISTORY what colour is the lid?');
     const carried = T === 'codex' ? /Handed over: .*marigold/.test(to.text()) : /marigold/.test(acpLog());
@@ -293,7 +306,7 @@ async function headless(tool) {
   await attempt('Claude asks the tool (dreamcontext ask)', T, async () => {
     writeFileSync(AGY_ENV, 'T3_ACP_PROMPT_RESPONSE_TEXT="The lid is blue."\n');
     const lead = await chat('claude');
-    const r = await lead.say(`SH: dreamcontext ask --tool ${T} "What colour is the parrot feeder lid?"`, 150_000);
+    const r = await lead.say(`SH: dreamcontext ask --tool ${wireId(T)} "What colour is the parrot feeder lid?"`, 150_000);
     if (T === 'codex' && /without the gate on marketing tokens/.test(String(r?.result))) {
       // The fake Codex cannot report its hooks as trusted (`hooks/list` with their hashes), so the
       // run is refused as it must be. Claude asking Codex is the real turn of 2 Nov (lane 2).
@@ -313,7 +326,7 @@ async function headless(tool) {
   }
   await attempt('sleep on the tool', T, async () => {
     writeFileSync(AGY_ENV, 'T3_ACP_PROMPT_RESPONSE_TEXT="Consolidated."\n');
-    const r = cli(['sleep', 'auto-run', '--tool', T]);
+    const r = cli(['sleep', 'auto-run', '--tool', wireId(T)]);
     row('sleep on the tool', T, r.status === 0, `exit ${r.status} ${(r.stderr || r.stdout).trim().slice(-160)}`);
   });
 }
@@ -349,20 +362,20 @@ async function superChildren() {
       await input.fill(text);
       await page.keyboard.press('Enter');
     };
-    for (const T of ['codex', 'antigravity']) {
-      writeFileSync(AGY_ENV, 'T3_ACP_PROMPT_RESPONSE_TEXT="Antigravity child: the lid is blue."\n');
-      const asked = `SH: dreamcontext super delegate --tool ${T} --brief "lid check ${T}" --prompt "Say the lid colour of the parrot feeder."`;
+    for (const T of TOOLS) {
+      writeFileSync(AGY_ENV, 'T3_ACP_PROMPT_RESPONSE_TEXT="Gemini child: the lid is blue."\n');
+      const asked = `SH: dreamcontext super delegate --tool ${wireId(T)} --brief "lid check ${T}" --prompt "Say the lid colour of the parrot feeder."`;
       await say(asked);
       // The lead's reply is read after ITS command: the page reflows, so an offset into the
       // text before the ask is not where the reply starts.
-      const reply = (now) => { const at = now.lastIndexOf(`super delegate --tool ${T}`); return at < 0 ? '' : now.slice(at); };
+      const reply = (now) => { const at = now.lastIndexOf(`super delegate --tool ${wireId(T)}`); return at < 0 ? '' : now.slice(at); };
       let child = '';
       for (let i = 0; i < 120 && !child; i++) {
         await page.waitForTimeout(1000);
         child = reply(await page.locator('body').innerText()).match(/RAN \(exit 0\)[\s\S]{0,400}?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/)?.[1] ?? '';
       }
       // The child's own words on the stage: its card draws its transcript.
-      const words = T === 'codex' ? /fixture simple ok/ : /Antigravity child: the l/;
+      const words = T === 'codex' ? /fixture simple ok/ : /Gemini child: the l/;
       let read = '';
       for (let i = 0; child && i < 60 && !words.test(read); i++) { await page.waitForTimeout(1000); read = await page.locator('body').innerText(); }
       // And the lead reads it back with `super read`, from its own chat.
@@ -376,14 +389,14 @@ async function superChildren() {
       const readOk = /RAN \(exit 0\)[\s\S]{0,800}(fixture simple ok|lid is blue)/.test(back);
       await page.screenshot({ path: join(shots, `super-child-${T}-1440${TAG}.png`) });
       // Its card names the tool (a mark) and the model it really runs on, in the picker's words,
-      // never cut (super-araclar, owner 2026-11-02): Antigravity with no --model runs the agent's
+      // never cut (super-araclar, owner 2026-11-02): Gemini with no --model runs the agent's
       // own default, which its init names; Codex with none runs the account default, named in the
       // record at delegate time (fake Codex: gpt-6-luna = "GPT-6 Luna").
       if (child) {
-        const chip = page.locator(`[data-testid="super-card-model"][data-tool="${T}"]`).first();
+        const chip = page.locator(toolAttr(T).split(', ').map((a) => `[data-testid="super-card-model"]${a}`).join(', ')).first();
         // Its words as the chip says them to a reader: the tool, the model and its level.
         let chipText = '';
-        const want = T === 'codex' ? /^Codex GPT-6 Luna( · \w+)?$/ : /^Antigravity gemini-test-low$/;
+        const want = T === 'codex' ? /^Codex GPT-6 Luna( · \w+)?$/ : /^(?:Gemini|Antigravity) gemini-test-low$/;
         for (let i = 0; i < 30 && !want.test(chipText); i++) { chipText = await chip.getAttribute('aria-label', { timeout: 15_000 }).catch(() => '') ?? ''; if (!want.test(chipText)) await page.waitForTimeout(500); }
         const mark = await chip.locator('svg.mp-mark').count().catch(() => 0);
         // Never cut: the name's box holds all of its text, and the chip stays inside its card.
@@ -402,15 +415,15 @@ async function superChildren() {
         for (let i = 0; i < 60 && !/RAN \(exit \d+\)/.test(st); i++) { await page.waitForTimeout(1000); const now = await page.locator('body').innerText(); const at = now.lastIndexOf('dreamcontext super state |'); st = at < 0 ? '' : now.slice(at + 26); }
         row('super state names the child\'s tool and model', T, /"tool":"codex","model":"gpt-6-luna"/.test(st), st.replace(/\s+/g, ' ').slice(0, 200));
       }
-      if (T === 'antigravity' && child) {
+      if (T === 'gemini' && child) {
         // And `super state`, from the lead's own chat, says the same for that child.
         await say(`SH: dreamcontext super state | node -e 'let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{const c=JSON.parse(d).children["${child}"]||{};console.log(JSON.stringify({tool:c.tool,model:c.model}))})'`);
         let st = '';
         for (let i = 0; i < 60 && !/RAN \(exit \d+\)/.test(st); i++) { await page.waitForTimeout(1000); const now = await page.locator('body').innerText(); const at = now.lastIndexOf('dreamcontext super state |'); st = at < 0 ? '' : now.slice(at + 26); }
-        row('super state names the child\'s tool and model', T, /"tool":"antigravity","model":"gemini-test-low"/.test(st), st.replace(/\s+/g, ' ').slice(0, 200));
+        row('super state names the child\'s tool and model', T, /"tool":"(?:antigravity|gemini)","model":"gemini-test-low"/.test(st), st.replace(/\s+/g, ' ').slice(0, 200));
       }
-      if (T === 'antigravity' && child && words.test(read) && /no transcript yet/.test(back)) {
-        // `super read` reads the agent's own conversations/<thread>.db (antigravity-conversation.ts);
+      if (T === 'gemini' && child && words.test(read) && /no transcript yet/.test(back)) {
+        // `super read` reads the agent's own conversations/<thread>.db (adapters/gemini/history.ts);
         // the mock agent writes none, so the read is not provable here, and no real turn ran it yet.
         row('Super child on the tool', T, true, `child ${child.slice(0, 8)} started and its words are on its card`);
         rows.push({ scenario: 'Super child: super read', tool: T, ok: true, evidence: 'none', detail: 'not provable on the mock agent: it writes no conversations/<thread>.db; no real turn either (quota until about 8 Nov)' });
@@ -434,8 +447,8 @@ async function superChildren() {
     await page.waitForTimeout(1500);
     await page.screenshot({ path: join(shots, `super-children-390-open${TAG}.png`) });
     // On the phone stage too, every child's model name is whole.
-    for (const T of ['codex', 'antigravity']) {
-      const chip = page.locator(`[data-testid="super-card-model"][data-tool="${T}"]`).first();
+    for (const T of TOOLS) {
+      const chip = page.locator(toolAttr(T).split(', ').map((a) => `[data-testid="super-card-model"]${a}`).join(', ')).first();
       if (!(await chip.isVisible().catch(() => false))) { row('390: the model name is whole', T, true, 'chip not on the phone stage view'); rows[rows.length - 1].evidence = 'none'; continue; }
       await chip.scrollIntoViewIfNeeded().catch(() => {});
       await chip.screenshot({ path: join(shots, `super-child-${T}-chip-390${TAG}.png`) }).catch(() => {});
@@ -455,7 +468,7 @@ setup();
 await startServer();
 // ONLY=super: just the Super Agent's children (the card and its model chip).
 if (process.env.ONLY !== 'super') {
-  for (const tool of ['codex', 'antigravity']) {
+  for (const tool of TOOLS) {
     await tour(tool);
     await headless(tool);
   }

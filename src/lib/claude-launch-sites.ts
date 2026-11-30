@@ -67,7 +67,8 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
     base: ['src/lib/apps/assistant-ask.ts#startOwnAsk'],
   },
   {
-    file: 'src/lib/automations/runner.ts', within: 'runOn', kinds: ['flag', 'not-claude'],
+    // Non-Claude starts moved into the adapters (agent-runtime, plan gemini-esitlik D12): Claude only here.
+    file: 'src/lib/automations/runner.ts', within: 'runOn', kinds: ['flag'],
     builder: 'src/lib/automations/runner.ts#buildClaudeArgs',
     observation: { surface: 'an automation run' },
     base: ['src/lib/automations/runner.ts#runOn'],
@@ -99,7 +100,8 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
 
   // ─── Background runs and probes (nothing on a screen) ────────────────────
   {
-    file: 'src/lib/automations/runner.ts', within: 'runAutomationInner', kinds: ['flag', 'not-claude'],
+    // Non-Claude starts moved into the adapters (agent-runtime, plan gemini-esitlik D12): Claude only here.
+    file: 'src/lib/automations/runner.ts', within: 'runAutomationInner', kinds: ['flag'],
     builder: 'src/lib/automations/runner.ts#buildApprovalQuestionArgs',
     observation: { noScreen: "an automation's approval question: its answer lands in the run's own thread" },
     base: ['src/lib/automations/runner.ts#runAutomationInner'],
@@ -111,7 +113,8 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
     base: ['src/lib/automations/verdict.ts#spawnCodexResume'],
   },
   {
-    file: 'src/lib/auto-sleep-runner.ts', within: 'runAutoSleep', kinds: ['flag', 'not-claude'],
+    // Non-Claude starts moved into the adapters (agent-runtime, plan gemini-esitlik D12): Claude only here.
+    file: 'src/lib/auto-sleep-runner.ts', within: 'runAutoSleep', kinds: ['flag'],
     builder: 'src/lib/auto-sleep-runner.ts#autoSleepClaudeArgs',
     observation: { noScreen: 'a background sleep; only its outcome banner shows' },
     base: ['src/lib/auto-sleep-runner.ts#runAutoSleep'],

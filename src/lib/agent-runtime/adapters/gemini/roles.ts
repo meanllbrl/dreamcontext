@@ -9,7 +9,12 @@
  * The frontmatter keeps `name` and `description` only: `tools` and `model` are Claude's names, and
  * the loader refuses a tool it does not know. A role whose tools never write is told so in prose,
  * as on Codex. An Antigravity sub-agent starts without the project's brain, so the body opens with
- * `dreamcontext snapshot`. Names the agent reserves (self, research, browser) are skipped.
+ * its type's briefing (`dreamcontext hook subagent-start --agent-type <role>`, D13), the one a
+ * Claude sub-agent of that type gets. Names the agent reserves (self, research, browser) are skipped.
+ *
+ * S7: the profile is shared by every project, so only project-neutral roles live here (the shipped
+ * roles and the owner's `~/.claude/agents`); a project's roles and AI Team members are defined per
+ * session with `define_subagent` after `checkApproval`, never written to the profile.
  *
  * Effect-free and never throws, like syncAntigravitySkills; a link planted where a folder of ours
  * goes is removed, never followed.
@@ -18,11 +23,11 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import matter from 'gray-matter';
-import { antigravityProfileDir } from './antigravity-accounts.js';
-import { findPackageDir } from './catalog.js';
-import { shortDescription } from './codex-skills.js';
-import { SAFE_SKILL_NAME, skillName } from './tool-skills.js';
-import { toolText } from './tool-text.js';
+import { antigravityProfileDir } from '../../../antigravity-accounts.js';
+import { findPackageDir } from '../../../catalog.js';
+import { shortDescription } from '../../../codex-skills.js';
+import { SAFE_SKILL_NAME, skillName } from '../../../tool-skills.js';
+import { geminiText } from './text.js';
 
 /** The plugin's folder name and its manifest `name`. */
 export const ANTIGRAVITY_PLUGIN = 'dreamcontext';
@@ -63,6 +68,12 @@ function writeIfChanged(file: string, content: string): void {
   renameSync(tmp, file);
 }
 
+/**
+ * The role body's first step (D13): the SubagentStart briefing for this agent type, in plain text
+ * (`hook subagent-start --agent-type`, which reads no stdin). `name` is already `SAFE_SKILL_NAME`.
+ */
+export const roleBriefingCommand = (name: string): string => `dreamcontext hook subagent-start --agent-type ${name}`;
+
 /** A Claude agent file → an Antigravity agent file, or null when it is not one. */
 export function antigravityRoleMd(md: string, o: { agentCore?: string | null } = {}): { name: string; description: string; md: string } | null {
   let parsed: matter.GrayMatterFile<string>;
@@ -76,13 +87,14 @@ export function antigravityRoleMd(md: string, o: { agentCore?: string | null } =
   const tools = Array.isArray(fm.tools) ? fm.tools.join(', ') : typeof fm.tools === 'string' ? fm.tools : '';
   const head = [
     `You are the ${name} role, an Antigravity sub-agent inside a dreamcontext project.`,
-    'You start without the project\'s brain: run `dreamcontext snapshot` in the project folder first and read it.',
+    // D13: the same per-type briefing a Claude sub-agent of this type gets, never a full snapshot.
+    `You start without the project's brain: your first step is \`${roleBriefingCommand(name)}\` in the project folder; read what it prints.`,
     opens.length ? `Then open these skills: ${opens.join(', ')}.` : '',
     tools && !WRITE_TOOLS.test(tools) ? 'This role reads and runs commands; it never edits a file.' : '',
   ].filter(Boolean).join(' ');
   // JSON strings are YAML strings: a description with a colon or a quote stays one value.
   const front = `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n---\n`;
-  return { name, description, md: `${front}\n${head}\n\n${toolText(parsed.content.trim(), 'antigravity')}\n` };
+  return { name, description, md: `${front}\n${head}\n\n${geminiText(parsed.content.trim())}\n` };
 }
 
 /** Writes our plugin into the account's profile. Never throws. */

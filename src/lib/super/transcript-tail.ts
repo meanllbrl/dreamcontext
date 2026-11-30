@@ -234,3 +234,31 @@ function isBlank(line: Buffer): boolean {
   }
   return true;
 }
+
+/**
+ * `super read` of a child whose transcript is not a Claude file (a Gemini or Codex child, plan
+ * gemini-esitlik D15): the neutral reader's JSONL (core/history.ts `readSession`, which checks the
+ * id, the path and the project before it reads, and redacts), rendered the way a Claude tail is.
+ * `reply`: the newest main-thread assistant reply, whole; else the dialogue lines of the end, from
+ * the last `bytes` of the transcript (DEFAULT_READ_BYTES unless given), like a Claude tail.
+ */
+export function renderNeutralRead(jsonl: string, o: { reply: boolean; bytes?: number }): { text: string; reply: boolean; stoppedBy?: 'banner' } {
+  if (o.reply) {
+    const lines = jsonl.split('\n');
+    let stopped = false;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!;
+      if (!line.trim()) continue;
+      const r = replyBlocks(line);
+      if (!r) continue;
+      if (r.banner) { stopped = true; continue; }
+      if (r.text) return { text: r.text, reply: true, ...(stopped ? { stoppedBy: 'banner' as const } : {}) };
+    }
+  }
+  const cap = o.bytes && o.bytes > 0 ? o.bytes : DEFAULT_READ_BYTES;
+  const buf = Buffer.from(jsonl, 'utf8');
+  if (buf.length <= cap) return { text: renderTail({ text: jsonl, truncated: false }), reply: false };
+  const text = renderTail({ text: buf.subarray(buf.length - cap).toString('utf8'), truncated: true });
+  // One entry larger than the cap leaves nothing whole to render: say so instead of an empty read.
+  return { text: text || `(the newest transcript entry is larger than the ${cap}-byte read limit; read with a larger --bytes)`, reply: false };
+}

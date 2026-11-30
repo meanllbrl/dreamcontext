@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
+import { defaultToolId, isDefaultTool } from '../../../lib/runtimeTools';
 import { findAgent, useAgent, useAgents, useSetMemberSummary, useUpdateAgentIdentity, type AgentSummary } from '../../../hooks/useAgents';
 import type { FeedMessage } from '../../../hooks/useAutomations';
 import { rowOf, useTelegramStatus } from '../../../api/telegram';
@@ -173,7 +174,8 @@ function TelegramRow({ slug, onOpen }: { slug: string; onOpen(): void }) {
 function MemberModelChip({ agent, name, readOnly, onToast }: { agent: AgentSummary; name: string; readOnly: boolean; onToast(msg: string): void }) {
   const { t } = useI18n();
   const update = useUpdateAgentIdentity();
-  const tool = agent.tool === 'codex' || agent.tool === 'antigravity' ? agent.tool : 'claude';
+  // The member's stored tool; none (or the default one) reads as the default tool's wire id.
+  const tool = agent.tool && !isDefaultTool(agent.tool) ? agent.tool : defaultToolId();
   const write = (patch: Record<string, string>) => {
     update.mutate({ slug: agent.slug, patch }, {
       onSuccess: () => onToast(t('agents.identity.saved').replace('{name}', name)),
@@ -182,6 +184,7 @@ function MemberModelChip({ agent, name, readOnly, onToast }: { agent: AgentSumma
   };
   return (
     <ModelChip value={{ tool, model: agent.model ?? '', effort: agent.effort ?? '' }}
+      surface="chat"
       fallback={{ model: '', effort: '', text: t('agents.profile.modelDefault') }}
       label={t('memberProfile.modelOf').replace('{name}', name)}
       head={t('memberProfile.modelHead').replace('{name}', name)}
@@ -338,7 +341,7 @@ function SubPage({ sub, agent, name, common, detail, messages, onBack, onSelect,
           editor={(v, set, locked) => (
             <>
               <AutonomyField value={(v.autonomy as IdentityForm['autonomy']) ?? 'balanced'} onChange={(autonomy) => set({ autonomy })} disabled={locked} implicit={agent.implicit} />
-              {v.tool === 'codex' && <ModelFields form={modelForm(v, common.form)} onChange={(p) => set(toDraft(p))} disabled={locked} />}
+              {!isDefaultTool(typeof v.tool === 'string' ? v.tool : '') && <ModelFields form={modelForm(v, common.form)} onChange={(p) => set(toDraft(p))} disabled={locked} />}
             </>
           )} />
       );

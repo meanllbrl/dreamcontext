@@ -387,8 +387,8 @@ export interface SuperChild {
   effort?: string;
   /** The MCP servers it runs with (`delegate --mcp`): a delegated child is LEAN, only these. */
   mcp?: string[];
-  /** The tool it runs on (`delegate --tool`); absent = Claude. */
-  tool?: 'codex' | 'antigravity';
+  /** The tool it runs on (`delegate --tool`), its wire id (`/api/agent-runtime/tools`); absent = the default tool. */
+  tool?: string;
   /** `super end` closed it: no process, tab or card; `super resume` clears it. */
   endedAt?: number;
   /** The project's first read (plan ilk-acilis C15; MIRROR of src/lib/super/types.ts). */

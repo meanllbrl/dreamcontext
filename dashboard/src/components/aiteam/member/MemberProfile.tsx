@@ -13,6 +13,7 @@ import { messagesOf, pendingApprovals, type TeamAutomation } from '../teamModel'
 import type { DraftFields } from '../teamDrafts';
 import { DeleteDialog } from './DeleteDialog';
 import { ProfileBody } from './ProfileBody';
+import { isDefaultTool, toolLabel } from '../../../lib/runtimeTools';
 import '../../../pages/AiTeamPage.css';
 import '../ManageMembersModal.css';
 import './MemberProfile.css';
@@ -125,7 +126,7 @@ export function ModelView({ agent }: { agent: AgentSummary }) {
   const { t } = useI18n();
   return (
     <dl className="tw-kv">
-      <dt>{t('aiteam.window.runsOn')}</dt><dd>{agent.tool === 'codex' ? 'Codex' : agent.tool === 'antigravity' ? 'Antigravity' : 'Claude'}</dd>
+      <dt>{t('aiteam.window.runsOn')}</dt><dd>{toolLabel(isDefaultTool(agent.tool) ? '' : agent.tool)}</dd>
       <dt>{t('agents.profile.model')}</dt><dd>{agent.model ?? t('agents.profile.modelDefault')}</dd>
       <dt>{t('agents.profile.effort')}</dt><dd>{agent.effort ?? t('agents.profile.effortDefault')}</dd>
       <dt>{t('aiteam.window.account')}</dt><dd>{agent.account || t('aiteam.window.accountDefault')}</dd>

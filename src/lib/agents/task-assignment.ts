@@ -23,7 +23,7 @@ import { parseStartAt } from './task-starter.js';
 import { resolveLinkedRepos } from '../linked-repos.js';
 import { statusChangeEntry } from '../task-history.js';
 import { DEFAULT_AGENT_AUTONOMY, type RunTool } from '../automations/types.js';
-import { envelopeMode, envelopeRefusal } from '../t3-bridge/headless-envelope.js';
+import { capability, capRuns, getAdapter } from '../agent-runtime/index.js';
 
 /**
  * Assigning a task to an agent — the shared steps the dashboard route and the
@@ -68,11 +68,14 @@ export type AssignmentRefusal =
  */
 export type TaskStepToolCheck = (tool: RunTool) => string | null;
 
-export const taskStepToolRefusal: TaskStepToolCheck = (tool) =>
-  envelopeMode('task-step', tool) === null ? envelopeRefusal('task-step', tool) || 'A task step runs on Claude only.' : null;
+export const taskStepToolRefusal: TaskStepToolCheck = (tool) => {
+  // The adapter's `task-step` cell (its `capabilities.json`, which holds the envelope's reason).
+  const cap = capability(tool, 'task-step');
+  return capRuns(cap) ? null : (cap.state === 'no' && cap.why) || 'A task step runs on Claude only.';
+};
 
 function toolLabel(tool: RunTool): string {
-  return tool === 'antigravity' ? 'Antigravity' : 'Codex';
+  return getAdapter(tool)?.label ?? tool;
 }
 
 /** Where and when the job runs (AI Team v2 C1-2). */

@@ -1,7 +1,8 @@
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import toolParity from '../../docs/tool-parity.json' with { type: 'json' };
+import { getAdapter, type CapState } from './agent-runtime/index.js';
 
 /**
  * Which agents this Mac works with (plan npmsiz-beta C16) and what an unpicked agent cannot do
@@ -13,10 +14,12 @@ import toolParity from '../../docs/tool-parity.json' with { type: 'json' };
  * nobody who already works is sent back through setup. Nothing here ever chooses or widens a
  * job's tool: the pick can only add a refusal (D24).
  *
- * `TOOL_GAPS` is COMPUTED from `docs/tool-parity.json` (bundled at build) by {@link computeGaps};
- * there is no hand-written list, so a new gap row in the file appears with no code change.
- * `docs/tool-parity.json` only drives explanation text; `headless-envelope.ts` and
- * `agent-chat.ts` stay the enforcement.
+ * `TOOL_GAPS` is COMPUTED by {@link computeGaps}: the rows come from `docs/tool-parity.json`
+ * (bundled at build), and where an adapter declares the row's state (its `capabilities.json`,
+ * plan gemini-esitlik C5 Parity) the state is read from the registry instead of the file. There is
+ * no hand-written list, so a new gap row appears with no code change. The pick ids stay the STORED
+ * ids (`antigravity` for the Gemini adapter, D2); the registry maps them. This file only drives
+ * explanation text; `headless-envelope.ts` and `agent-chat.ts` stay the enforcement.
  */
 
 export type AgentId = 'claude' | 'codex' | 'antigravity';
@@ -37,7 +40,7 @@ export function agentsPickPath(home: string = homedir()): string {
   return join(home, '.dreamcontext', 'agents.json');
 }
 
-function lstatOrNull(p: string): ReturnType<typeof lstatSync> | null {
+function lstatOrNull(p: string): Stats | null {
   try { return lstatSync(p); } catch { return null; }
 }
 
@@ -133,12 +136,15 @@ export function ensurePickedAgents(signedIn: SignedIn, home: string = homedir())
 // ─── C17: computed gaps ─────────────────────────────────────────────────────────
 
 type CellState = 'works' | 'built' | 'partly' | 'missing' | 'impossible' | 'claude-only';
+type Cell = { state: CellState } | CellState;
 interface CapabilityRow {
   ids: string[];
   kind: string;
   what: string;
-  codex: { state: CellState } | CellState;
-  antigravity: { state: CellState } | CellState;
+  codex: Cell;
+  /** Keyed by registry id; `antigravity` is the stored id, still read when a row carries it. */
+  gemini?: Cell;
+  antigravity?: Cell;
 }
 interface FeatureRow { name: string; claude?: string; codex?: string; note?: string }
 export interface ParityDoc {
@@ -165,18 +171,37 @@ export interface ToolGap {
   worksOn: AgentId[];
 }
 
-function stateOf(cell: CapabilityRow['codex']): string {
-  return typeof cell === 'string' ? cell : cell?.state;
+function stateOf(cell: Cell | undefined): string {
+  return typeof cell === 'string' ? cell : cell?.state ?? '';
+}
+
+/** An adapter's own state for a parity row, when it declares one (`headless:<s>` = a surface cell). */
+export type RowStates = (agent: AgentId, rowId: string) => CapState | undefined;
+
+/** The registry's states (C5 Parity): the adapter's `capabilities.json`, by row id. */
+export const registryRowStates: RowStates = (agent, rowId) => {
+  const a = getAdapter(agent);
+  if (!a) return undefined;
+  if (rowId.startsWith('headless:')) return a.capabilities.surfaces[rowId.slice('headless:'.length)];
+  return a.capabilities.capabilities[rowId];
+};
+
+/** True when `agent` cannot run row `r`: the adapter's declared state first, the file's cell otherwise. */
+function rowGap(r: CapabilityRow, agent: Exclude<AgentId, 'claude'>, states?: RowStates): boolean {
+  const declared = states ? r.ids.map((id) => states(agent, id)).find(Boolean) : undefined;
+  if (declared) return declared.state === 'no';
+  const cell = agent === 'codex' ? r.codex : r.gemini ?? r.antigravity;
+  return GAP_STATES.has(stateOf(cell));
 }
 
 export function featureRowKey(name: string): string {
   return `feature:${name}`;
 }
 
-function capabilityWorksOn(r: CapabilityRow): AgentId[] {
+function capabilityWorksOn(r: CapabilityRow, states?: RowStates): AgentId[] {
   const out: AgentId[] = ['claude'];
-  if (!GAP_STATES.has(stateOf(r.codex))) out.push('codex');
-  if (!GAP_STATES.has(stateOf(r.antigravity))) out.push('antigravity');
+  if (!rowGap(r, 'codex', states)) out.push('codex');
+  if (!rowGap(r, 'antigravity', states)) out.push('antigravity');
   return out;
 }
 
@@ -191,9 +216,11 @@ function featureWorksOn(f: FeatureRow): AgentId[] {
 /**
  * Per agent, every gap row: each feature row whose cell for that agent is "Claude only", plus
  * every capability row of kind mode, headless or control whose state for that agent is
- * claude-only, impossible or missing. Claude has no gaps by construction.
+ * claude-only, impossible or missing, or whose adapter declares it `no` (`states`, the registry by
+ * default for {@link TOOL_GAPS}; a test passes none to read the file alone). Claude has no gaps by
+ * construction.
  */
-export function computeGaps(doc: ParityDoc): Record<AgentId, ToolGap[]> {
+export function computeGaps(doc: ParityDoc, states?: RowStates): Record<AgentId, ToolGap[]> {
   const gaps: Record<AgentId, ToolGap[]> = { claude: [], codex: [], antigravity: [] };
   for (const f of doc.features) {
     const gap: ToolGap = { row: featureRowKey(f.name), source: 'feature', what: f.name, worksOn: featureWorksOn(f) };
@@ -201,20 +228,31 @@ export function computeGaps(doc: ParityDoc): Record<AgentId, ToolGap[]> {
   }
   for (const r of doc.capabilities.rows) {
     if (!GAP_KINDS.has(r.kind)) continue;
-    const gap: ToolGap = { row: r.ids[0], source: 'capability', what: r.what, worksOn: capabilityWorksOn(r) };
-    if (GAP_STATES.has(stateOf(r.codex))) gaps.codex.push(gap);
-    if (GAP_STATES.has(stateOf(r.antigravity))) gaps.antigravity.push(gap);
+    const gap: ToolGap = { row: r.ids[0], source: 'capability', what: r.what, worksOn: capabilityWorksOn(r, states) };
+    if (rowGap(r, 'codex', states)) gaps.codex.push(gap);
+    if (rowGap(r, 'antigravity', states)) gaps.antigravity.push(gap);
   }
   return gaps;
 }
 
 /** Every row that is a gap for at least one agent, by row key. */
-export function gapRows(doc: ParityDoc): string[] {
-  const g = computeGaps(doc);
+export function gapRows(doc: ParityDoc, states?: RowStates): string[] {
+  const g = computeGaps(doc, states);
   return [...new Set([...g.codex, ...g.antigravity].map((x) => x.row))];
 }
 
-export const TOOL_GAPS: Readonly<Record<AgentId, readonly ToolGap[]>> = computeGaps(toolParity as unknown as ParityDoc);
+let computed: Record<AgentId, ToolGap[]> | null = null;
+/** The gaps, computed once on first use: the registry is read lazily, so importing this module
+ *  never runs an adapter's module body early (an import cycle through the registry stays safe). */
+function toolGaps(): Record<AgentId, ToolGap[]> {
+  return computed ??= computeGaps(toolParity as unknown as ParityDoc, registryRowStates);
+}
+
+export const TOOL_GAPS: Readonly<Record<AgentId, readonly ToolGap[]>> = Object.freeze({
+  get claude() { return toolGaps().claude; },
+  get codex() { return toolGaps().codex; },
+  get antigravity() { return toolGaps().antigravity; },
+});
 
 /**
  * Where a gap renders. `hidden`: the UI already hides that control on that agent today.

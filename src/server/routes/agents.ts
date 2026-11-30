@@ -1,6 +1,7 @@
 import { notifyAgentLevel } from '../../lib/agents/level-follow.js';
 import { agentLevelInForce } from '../../lib/whiteboards/card-chat.js';
 import { isCodexAccountId } from '../../lib/t3-bridge/accounts.js';
+import { defaultToolId, getAdapter } from '../../lib/agent-runtime/index.js';
 import { telegramHub } from '../telegram/hub.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -125,7 +126,7 @@ export interface AgentSummary {
   roleLine: string;
   model: string | null;
   effort: EffortLevel | null;
-  tool: 'claude' | 'codex' | 'antigravity';
+  tool: string;
   account: string | null;
   whiteboard: string | null;
   /** `scope: board`: limited to its home board by its own file. */
@@ -609,8 +610,11 @@ export async function handleAgentsUpdate(
     const effort = readEffort(body.effort);
     if (effort !== undefined) patch.effort = effort;
     if (body.tool !== undefined) {
-      if (body.tool !== null && body.tool !== '' && body.tool !== 'claude' && body.tool !== 'codex' && body.tool !== 'antigravity') throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
-      patch.tool = body.tool === 'codex' || body.tool === 'antigravity' ? body.tool : null;
+      // Any registered tool (plan gemini-esitlik D2); the default one (Claude) is stored as null, every
+      // other one by its stored id (`gemini` as `antigravity`).
+      const adapter = typeof body.tool === 'string' && body.tool ? getAdapter(body.tool) : null;
+      if (body.tool !== null && body.tool !== '' && !adapter) throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
+      patch.tool = adapter && adapter.id !== defaultToolId() ? adapter.storedIds[0] ?? adapter.id : null;
     }
     if (body.account !== undefined) {
       if (body.account !== null && body.account !== '' && !(typeof body.account === 'string' && isCodexAccountId(body.account))) throw new AutomationError('Invalid account.');

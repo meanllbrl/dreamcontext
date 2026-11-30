@@ -83,7 +83,6 @@ import { serverProbeContext } from '../install-runs.js';
 import { readUsageLimits, type UsageLimitsResponse } from '../../lib/claude-usage.js';
 import { resolveConfigDir } from '../../lib/claude-accounts.js';
 import { childDefaultEffort } from '../../lib/model-facts.js';
-import { codexStartModel } from '../../lib/t3-bridge/registry.js';
 import { JOB_EFFORTS as EFFORTS, JOB_MODES as MODES, firstLine, oneLine, parseJob, promptHash, type Job } from '../../lib/super/jobs.js';
 import { checkMigrationDue, clearMigrationStarting, isMigrationStarting, migrationChildBrief, migrationChildPrompt, noteMigrationStarting, openMigrationWork, readDueMigrations } from '../../lib/super/migration-event.js';
 import { adoptChat, adoptableChats, disableSuper, enableSuper } from '../../lib/super/handover.js';
@@ -107,7 +106,10 @@ import {
 import { pendingReturns } from '../../lib/super/returns.js';
 import { renderReturnsPage } from '../../lib/super/returns-page.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
-import { DEFAULT_READ_BYTES, readLastReply, readTail, renderTail } from '../../lib/super/transcript-tail.js';
+import { DEFAULT_READ_BYTES, readLastReply, readTail, renderNeutralRead, renderTail } from '../../lib/super/transcript-tail.js';
+import { capability, codexStartModel, defaultToolId, getAdapter, readSession, resolveToolId } from '../../lib/agent-runtime/index.js';
+import { resolveAgentSession } from '../../lib/agent-session-map.js';
+import { knownSecretValues } from '../../cli/commands/history.js';
 import { expandChildRefs } from '../../lib/super/child-ref.js';
 import { validateSuperWebUrl } from '../../lib/super/web-url.js';
 import { IMAGE_EXT_RE, PDF_EXT_RE, VIDEO_EXT_RE, ownerFileTarget } from '../../lib/super/owner-file.js';
@@ -410,6 +412,10 @@ export async function authorizeSuperAgent(req: IncomingMessage, res: ServerRespo
   try {
     state = await readSuperState(who.contextRoot, superId, superSanitizeOpts());
   } catch (err) { storeRefusal(res, err); return null; }
+  // `state.session` is the window's PIN id (plan gemini-esitlik D11), and so is the token's
+  // `sessionId` (agent-chat.ts mints it with `chatRegistryId`, the pin): one rule for every tool. A
+  // Claude Super's pin is its first conversation id; a Gemini Super's is its pane id, whose native
+  // thread the bridge's tab map holds. This stays the only gate for every Super verb.
   if (!state.session || state.session !== who.sessionId) {
     sendError(res, 403, 'not_the_super_agent', member === null ? 'this chat is not the project\'s recorded Super Agent' : 'this chat is not that member\'s recorded Super');
     return null;
@@ -455,6 +461,26 @@ export function callerOwnsSuper(c: Pick<SuperCaller, 'superId'>, body: Record<st
 /** Own keys only: a caller-given id never reaches Object.prototype (`__proto__`, `constructor`). */
 const hasChild = (state: SuperState, id: string): boolean =>
   !isReservedId(id) && Object.prototype.hasOwnProperty.call(state.children, id);
+
+/**
+ * `super read` through the neutral reader (plan gemini-esitlik D15): a child whose transcript is
+ * not a Claude file. Its pane's tab map names its native thread; the reader takes that, else the
+ * child's own id. Null when the reader finds nothing it may serve (S3: id, path, project checked).
+ */
+export function neutralChildRead(root: string, child: string, reply: boolean, o: { home?: string; bytes?: number } = {}): ReturnType<typeof renderNeutralRead> | null {
+  const projectRoot = dirname(root);
+  let linkedRoots: string[] = [];
+  try { linkedRoots = resolveLinkedRepos(projectRoot, o.home).filter((r) => r.present && r.path).map((r) => r.path as string); } catch { linkedRoots = []; }
+  let thread = '';
+  try { thread = resolveAgentSession(root, child); } catch { thread = ''; }
+  for (const id of [...new Set([thread, child].filter(Boolean))]) {
+    let read: ReturnType<typeof readSession> = null;
+    // S3 step 2: the same known secret values `history read` redacts (criterion 11).
+    try { read = readSession(id, { projectRoot, linkedRoots, secrets: knownSecretValues(), ...(o.home ? { home: o.home } : {}) }); } catch { read = null; }
+    if (read) return renderNeutralRead(read.text, { reply, ...(o.bytes ? { bytes: o.bytes } : {}) });
+  }
+  return null;
+}
 
 function childArg(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse): string | null {
   const child = str(b.child);
@@ -857,7 +883,7 @@ function mcpRefused(root: string, job: Job, res: ServerResponse): boolean {
   const claudeOnly = job.tool ? job.mcp.filter((n) => connectors.has(n) && !local.has(n)) : [];
   if (claudeOnly.length) {
     const one = claudeOnly.length === 1;
-    refuse(res, 400, 'claude_only_mcp', `${claudeOnly.join(', ')} ${one ? 'is a claude.ai connector' : 'are claude.ai connectors'}: only a Claude child can use ${one ? 'it' : 'them'}, not ${job.tool === 'codex' ? 'Codex' : 'Antigravity'}. Delegate this job without --tool, or without ${one ? 'it' : 'them'}`);
+    refuse(res, 400, 'claude_only_mcp', `${claudeOnly.join(', ')} ${one ? 'is a claude.ai connector' : 'are claude.ai connectors'}: only a Claude child can use ${one ? 'it' : 'them'}, not ${getAdapter(job.tool)?.label ?? job.tool}. Delegate this job without --tool, or without ${one ? 'it' : 'them'}`);
     return true;
   }
   const missing = unknownMcpNames(job.mcp, known);
@@ -1303,10 +1329,11 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
   const ruleGone = checked.gone === true;
   // No effort named: a default by mode, never the owner's global one (often xhigh). It is
   // recorded on the pool row and the child, so `super state` and `resume` show the real value.
-  // Antigravity names its effort in the model id (`-high`), so it gets none of ours.
+  // A tool whose effort rides in the model id (its `effort` capability is `emulated`: Gemini's
+  // `-high`) gets none of ours.
   // No --model: the tool's own default (an Antigravity account's choice included); the model it
   // really runs on reaches the record from its first `system/init` (agent-chat.ts noteChildModel).
-  const job: Job = jobIn.effort || jobIn.tool === 'antigravity' ? jobIn : { ...jobIn, effort: childDefaultEffort(jobIn.mode) };
+  const job: Job = jobIn.effort || (!!jobIn.tool && capability(jobIn.tool, 'effort').state === 'emulated') ? jobIn : { ...jobIn, effort: childDefaultEffort(jobIn.mode) };
   // One worktree, one live session: refused before anything is made, pooled or counted.
   if (job.worktree) {
     const planned = plannedChildWorktree({ projectRoot: dirname(root), repo: job.worktree, slug: job.slug });
@@ -1529,7 +1556,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // A Codex child with no --model runs the account's default (the bridge starts it on exactly
     // this, main.ts): named in the record now, so its card says the model before any turn.
     // Its own `system/init` corrects it if Codex reports another (agent-chat.ts noteChildModel).
-    const recordModel = job.model || (job.tool === 'codex' ? safeCodexStartModel() : '');
+    const recordModel = job.model || (job.tool && resolveToolId(job.tool) === resolveToolId('codex') ? safeCodexStartModel() : '');
     // The window opened a child that was told about the worktree: it is that child's now, even if
     // the record below fails (a store error never takes a running child's folder away).
     handedOver = true;
@@ -2587,7 +2614,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         ...(live === 'background' ? { background: { count: e?.backgroundTasks ?? 0, ...(Number.isFinite(bgSince) ? { since: owedClock(bgSince) } : {}) } } : {}),
         // What it runs on: the tool (absent in the record = Claude) and the model its own
         // `system/init` reported, else the one it was started with (`default`: not known yet).
-        tool: ch.tool ?? 'claude',
+        tool: ch.tool ?? defaultToolId(),
         model: ch.model ?? 'default',
         ...(ch.endedAt !== undefined ? { endedAt: ch.endedAt } : {}),
         elapsedMs: Math.max(0, now - ch.startedAt),
@@ -3056,6 +3083,18 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const want = raw ? Math.min(b.bytes as number, MAX_READ_BYTES) : DEFAULT_READ_BYTES;
     const path = liveTranscriptPath(root, child);
     if (!path) {
+      // A child on another tool (Gemini, Codex): its transcript through the neutral reader (D15),
+      // by the native thread its pane's tab map recorded, else its own id. The reader checks the id,
+      // the path and that the session ran in this project or a linked repo, and redacts.
+      const neutral = neutralChildRead(root, child, !raw, { bytes: want });
+      if (neutral) {
+        ok(res, {
+          child, reply: neutral.reply, status: childStatus(child),
+          ...(neutral.stoppedBy ? { stoppedAfter: 'usage limit or API error' } : {}),
+          text: wrapUntrusted(vaultNameOf(root), neutral.text || '(nothing readable at the end of this transcript)'),
+        });
+        return;
+      }
       const never = c.state.children[child]?.startError;
       refuse(res, 404, 'no_transcript', never ? wrapUntrusted(vaultNameOf(root), `that child never started: ${never}`) : 'that child has no transcript yet');
       return;
@@ -4599,8 +4638,8 @@ export function childLastLine(texts: readonly string[], status: string): { line:
 export function sendLeadFor(contextRoot: string, child: string, ch: { tool?: string; task?: string } | undefined, keep: boolean): string | null {
   try {
     if (keep) return null;
-    const tool = ch?.tool ?? 'claude';
-    if (tool !== 'claude') return null;
+    const tool = ch?.tool ?? defaultToolId();
+    if (resolveToolId(tool) !== defaultToolId()) return null;
     const ladder = resolveHandoffFor(contextRoot, dirname(contextRoot), child, { child: true });
     if (!ladder.enabled) return null;
     const path = liveTranscriptPath(contextRoot, child);

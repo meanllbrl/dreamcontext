@@ -17,10 +17,10 @@ const win = read('components/settings/window/SettingsWindow.tsx');
 
 describe('one chip per job', () => {
   it('every job writes its existing key', () => {
-    // Chat: the tool and that tool's own default.
-    expect(jobs).toMatch(/\{ chatDefaultTool: 'codex', codexDefaultModel: model \}/);
-    expect(jobs).toMatch(/\{ chatDefaultTool: '', chatDefaultModel: model \}/);
-    expect(jobs).toMatch(/onCodex \? \{ codexDefaultEffort: effort \} : \{ chatDefaultEffort: effort \}/);
+    // Chat: the tool and that tool's own default, through the settings' one patch rule
+    // (agentSettings.ts `chatDefaultPatch`, pinned in dashboard-tools-as-data.test.ts).
+    expect(jobs).toMatch(/onPick=\{\(tool, model\) => write\(chatDefaultPatch\(tool, model\)\)\}/);
+    expect(jobs).toMatch(/onEffort=\{\(effort\) => write\(chatDefaultEffortPatch\(cfg, effort\)\)\}/);
     expect(jobs).toMatch(/write\(\{ superModel: model \}\)/);
     expect(jobs).toMatch(/write\(\{ superEffort: effort \}\)/);
     expect(jobs).toMatch(/saveProfile\(patch\)/);
@@ -29,7 +29,8 @@ describe('one chip per job', () => {
   });
 
   it('Super, Assistant and Sleep show Codex passive with the reason', () => {
-    expect(jobs).toMatch(/lockedTools: \{ codex: t\('shell\.sw\.locked\.super'\) \}/);
+    // The Super chip writes no tool: every other tool is passive there too (`...others`).
+    expect(jobs).toMatch(/lockedTools: \{ codex: t\('shell\.sw\.locked\.super'\), \.\.\.others \}/);
     expect(jobs).toMatch(/lockedTools: \{ codex: t\('shell\.sw\.locked\.assistant'\) \}/);
     expect(jobs.match(/lockedTools: \{ codex: t\('shell\.sw\.locked\.sleep'\) \}/g)?.length).toBe(2);
     expect(jobs).toMatch(/efforts: \[\.\.\.SLEEP_EFFORT_OPTIONS\]/);
@@ -65,35 +66,44 @@ describe('sleep helpers', () => {
 });
 
 describe('tool tabs', () => {
-  it('Defaults, Claude Code, Codex, Antigravity, in that order; OpenCode is gone', () => {
-    const ids = [...page.matchAll(/\{ id: '([a-z]+)', name: /g)].map((m) => m[1]);
-    expect(ids).toEqual(['defaults', 'claude', 'codex', 'antigravity']);
+  // Plan gemini-esitlik W3: the tabs are the registry's tools as data (`/api/agent-runtime/tools`),
+  // never a list kept by hand, so a new adapter gets its tab with no edit here.
+  it('Defaults, then one tab per registered tool in registry order; OpenCode is gone', async () => {
+    const { modelsTabs } = await import('../../dashboard/src/components/settings/window/pages/ModelsPage');
+    const rt = (id: string, label: string, storedIds: string[] = []) => ({ id, label, storedIds, ready: true, capabilities: {}, accounts: [], models: [] });
+    const tabs = modelsTabs([rt('claude', 'Claude'), rt('gemini', 'Gemini', ['antigravity']), rt('codex', 'Codex'), rt('echo', 'Echo')], []);
+    expect(tabs.map((x) => x.id)).toEqual(['defaults', 'claude', 'antigravity', 'codex', 'echo']);
+    expect(tabs.map((x) => x.name)).toEqual(['', 'Claude', 'Gemini', 'Codex', 'Echo']);
+    // Before the route answers, the bridge tools stand in behind the default one.
+    expect(modelsTabs([], [{ tool: 'codex' }, { tool: 'antigravity' }] as never).map((x) => x.id)).toEqual(['defaults', 'claude', 'codex', 'antigravity']);
     expect(page).not.toMatch(/opencode|OpenCode|LaterTab/);
   });
 
   it('each tool tab: whether it is used, its accounts, its own limit rules', () => {
     expect(page).toMatch(/<ClaudeAccounts policy=\{false\} \/>/);
-    expect(page).toMatch(/<ToolRules tool="claude"/);
-    expect(page).toMatch(/<CodexAccounts \/>/);
-    expect(page).toMatch(/<ToolRules tool="codex"/);
-    // Claude is always on; Codex shows its state, never a "Use Codex" toggle.
+    expect(page).toMatch(/<ToolRules tool=\{tool\} toolName=\{name\} accountCount=\{n\} \/>/);
+    expect(page).toMatch(/<CodexAccounts tool=\{tool\} \/>/);
+    // The default tool is always on; another shows its state, never a "Use" toggle.
     expect(page).not.toMatch(/<Toggle/);
   });
 
-  it('Antigravity: its real state and its accounts; no limit rules, the rules store has none for it', () => {
-    const ag = page.slice(page.indexOf('function AntigravityTab'));
-    expect(ag).toMatch(/useAgentTools\(\)\.data\?\.find\(\(x\) => x\.tool === 'antigravity'\)/);
-    expect(ag).toMatch(/state=\{toolState\(info, t\)\}/);
-    expect(ag).toMatch(/<AntigravityAccounts \/>/);
-    expect(ag).not.toMatch(/ToolRules/);
+  it('another tool: its real state and its accounts; limit rules only where the rules store keeps some for it', () => {
+    const other = page.slice(page.indexOf('function ToolTab'));
+    expect(other).toMatch(/useAgentTools\(\)\.data\?\.find\(\(x\) => sameTool\(x\.tool, tool\)\)/);
+    expect(other).toMatch(/state=\{toolState\(info, t\)\}/);
+    expect(other).toMatch(/const hasRules = !!useToolRules\(\)\.data\?\.\[tool\];/);
+    expect(other).toMatch(/\{hasRules && <ToolRules/);
     // Every tool tab carries its mark.
     expect(page).toMatch(/\{x\.id !== 'defaults' && <span className="sw-tab-mark"><ToolMark tool=\{x\.id\} \/><\/span>\}/);
   });
 
-  it('the composer\'s "Add ›" for Antigravity lands on its tab', async () => {
+  it('the composer\'s "Add ›" for any tool lands on its tab', async () => {
     const { swTarget } = await import('../../dashboard/src/components/settings/window/sections');
+    const { modelsTabFor } = await import('../../dashboard/src/components/settings/window/pages/ModelsPage');
     expect(swTarget('accounts-antigravity')).toEqual({ page: 'models', tab: 'antigravity' });
-    expect(page).toMatch(/if \(target === 'accounts-antigravity'\) return 'antigravity';/);
+    expect(swTarget('accounts-echo')).toEqual({ page: 'models', tab: 'echo' });
+    expect(modelsTabFor('accounts-antigravity')).toBe('antigravity');
+    expect(modelsTabFor('models')).toBe('defaults');
     expect(win).toMatch(/setTab\(modelsTabFor\(target\)\)/);
   });
 

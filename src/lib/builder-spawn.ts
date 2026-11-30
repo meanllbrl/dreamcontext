@@ -124,6 +124,22 @@ export function builderEnv(parent: NodeJS.ProcessEnv, cfg: string): NodeJS.Proce
   return env;
 }
 
+/**
+ * The argv after the CLI's path of one detached builder turn on another tool (`builder tool-run`).
+ * `run` is the helper's run id: it rides the command line so {@link sessionAlive} recognises it.
+ */
+export function toolBuilderArgs(o: { slug: string; id: string; tool: string; run: string; promptFile: string; resume?: string | null }): string[] {
+  assertSessionId(o.run);
+  return [
+    'builder', 'tool-run', o.slug, o.id,
+    '--tool', o.tool, '--run', o.run, '--prompt-file', o.promptFile,
+    ...(o.resume ? ['--resume', o.resume] : []),
+  ];
+}
+
+/** Where one round's brief is kept for a `tool-run` helper (the brief never rides argv). */
+export const toolPromptPath = (root: string, slug: string, id: string, round: number) => join(developDir(root, slug), `${id}.r${round}.prompt.md`);
+
 export function rawConfigDir(env: NodeJS.ProcessEnv): string {
   return env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : '-';
 }
@@ -155,6 +171,15 @@ export interface SessionRecord {
   startedAt: string;
   /** The last verdict `wait` handed to the lead, per round, so it is reported once. */
   seen?: { round: number; state: LaneState; detail: string };
+  /**
+   * The registry id of the tool, when the session runs on one that is not Claude's own launch
+   * site (plan gemini-esitlik D12). Absent = Claude, unchanged. Such a session is a detached
+   * `builder tool-run` helper: `sid` is the helper's run id (its argv carries it, so the
+   * liveness check still holds), and the session the adapter received is {@link received}.
+   */
+  tool?: string;
+  /** D12: the session the adapter received, written to the registry at receipt; a resume resumes it. */
+  received?: string;
 }
 
 export interface BaseRecord extends SessionRecord {

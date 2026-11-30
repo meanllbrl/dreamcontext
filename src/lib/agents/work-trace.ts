@@ -25,7 +25,7 @@ import { isInjectedUserRecord, isSystemNoiseMessage } from '../transcript-record
 import { isServerContinuationText, SUPER_BIRTH_OPENINGS, APP_BRIEF_OPENINGS } from '../usage-readers.js';
 import { findTranscriptBySessionId, isSafeSessionId } from '../transcript-locate.js';
 import { findCodexRollout, CODEX_THREAD_RE } from '../t3-bridge/codex-threads.js';
-import { antigravityTranscriptsDir } from '../antigravity-conversation.js';
+import { defaultToolId, getAdapter, listAdapters, resolveToolId } from '../agent-runtime/index.js';
 import { isCodexRollout, readTranscriptText } from '../codex-rollout.js';
 import { globalAgentHome, memberScope, type MemberScope } from './scope.js';
 import { isSafeAutomationSlug } from './slot.js';
@@ -811,7 +811,17 @@ function writeFileSyncSafe(p: string, text: string): void {
 
 // ─── Transcripts of a member (D4) ────────────────────────────────
 
-export type TranscriptTool = 'claude' | 'codex' | 'antigravity';
+/**
+ * The tool a transcript was written by, as its STORED id (D2): `claude`, `codex`, or `antigravity`
+ * for Gemini. A registry id (`gemini`) reads the same: every check goes through the registry.
+ */
+export type TranscriptTool = string;
+
+/** What a cursor stores for a tool: its first stored id (Gemini keeps `antigravity`), else its registry id. */
+function storedIdOf(id: string | null | undefined): TranscriptTool {
+  const a = getAdapter(id);
+  return a ? (a.storedIds[0] ?? a.id) : (id ?? defaultToolId());
+}
 
 export interface TranscriptCursor {
   v: 1;
@@ -887,18 +897,26 @@ export interface LocatedTranscript { id: string; tool: TranscriptTool; path: str
 /** One transcript by its OWN id (never through a pin map). */
 export function locateTranscript(id: string, tool: TranscriptTool | null, home: string = homedir()): LocatedTranscript | null {
   if (!isSafeSessionId(id)) return null;
-  if (tool === 'codex' || (tool === null && CODEX_THREAD_RE.test(id) && !findTranscriptBySessionId([id], home))) {
+  const own = tool ? getAdapter(tool) : null;
+  // The adapter whose transcripts keep their own layout (`history.list`: Codex rollouts, D7).
+  const rollouts = listAdapters().find((a) => !!a.history.list) ?? null;
+  if (rollouts && (own === rollouts || (tool === null && CODEX_THREAD_RE.test(id) && !findTranscriptBySessionId([id], home)))) {
     const p = findCodexRollout(id, join(home, '.codex'));
-    if (p) return { id, tool: 'codex', path: p };
-    if (tool === 'codex') return null;
+    if (p) return { id, tool: storedIdOf(rollouts.id), path: p };
+    if (own === rollouts) return null;
   }
-  if (tool === 'antigravity') {
-    const p = join(antigravityTranscriptsDir(home), `${id}.jsonl`);
-    return existsSync(p) ? { id, tool, path: p } : null;
+  // Any other tool than the default one keeps `<id>.jsonl` flat in its sources (Gemini's `t3/transcripts`).
+  if (own && own.id !== defaultToolId()) {
+    for (const source of own.history.sources(home)) {
+      const p = join(source, `${id}.jsonl`);
+      if (existsSync(p)) return { id, tool: tool!, path: p };
+    }
+    return null;
   }
   const p = findTranscriptBySessionId([id], home);
   if (!p) return null;
-  return { id, tool: p.startsWith(antigravityTranscriptsDir(home)) ? 'antigravity' : 'claude', path: p };
+  const by = listAdapters().find((a) => a.id !== defaultToolId() && !a.history.list && a.history.sources(home).some((s) => p.startsWith(s)));
+  return { id, tool: storedIdOf(by ? by.id : defaultToolId()), path: p };
 }
 
 /** The ids C4(b) noted for a member (its cursors). */
@@ -971,12 +989,13 @@ export async function deriveTranscript(slug: string, projectRoot: string, transc
   if (!(await acquireFileLockWithin(lock, { waitMs: opts.lockWaitMs ?? 5_000, staleMs: LOCK_STALE_MS, verifyPidLiveness: true }))) return [];
   try {
     const cursor = readCursor(live.root, transcriptId);
-    const loc = opts.path ? { id: transcriptId, tool: opts.tool ?? 'claude', path: opts.path } : locateTranscript(transcriptId, opts.tool ?? cursor?.tool ?? null, home);
+    const loc = opts.path ? { id: transcriptId, tool: opts.tool ?? storedIdOf(defaultToolId()), path: opts.path } : locateTranscript(transcriptId, opts.tool ?? cursor?.tool ?? null, home);
     if (!loc) return [];
     let st: ReturnType<typeof statSync>;
     try { st = statSync(loc.path); } catch { return []; }
     if (cursor && cursor.size === st.size && cursor.mtimeMs === st.mtimeMs) return [];
-    const whole = loc.tool !== 'claude' || isCodexRollout(loc.path);
+    // Only the default tool's transcript grows in place; another tool's is rewritten whole (converted or a rollout).
+    const whole = resolveToolId(loc.tool) !== defaultToolId() || isCodexRollout(loc.path);
     const from = whole ? 0 : Math.min(cursor?.from ?? 0, st.size);
     let text: string;
     if (whole) text = readTranscriptText(loc.path);

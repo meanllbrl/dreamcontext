@@ -9,6 +9,7 @@ import { recordToolRejection } from '../../src/lib/account-switch.js';
 import { pickCodexRunAccount } from '../../src/lib/automations/codex-account.js';
 import { approveAutomation, checkApproval, canonicalApprovalPayload } from '../../src/lib/automations/registry.js';
 import { runAutomation, type SpawnImpl } from '../../src/lib/automations/runner.js';
+import type { HeadlessRequest, HeadlessRun } from '../../src/lib/agent-runtime/contract.js';
 import { createAutomation, getAutomation, readAutomationCache, updateAutomation } from '../../src/lib/automations/store.js';
 import { adoptPrimaryCodexAccount, recordCodexUsage } from '../../src/lib/codex-accounts.js';
 import { agentNotPickedMessage, setPickedAgents } from '../../src/lib/agent-pick.js';
@@ -68,17 +69,36 @@ afterEach(() => {
 });
 
 describe('an automation on Codex', () => {
-  it('runs through t3-run and records its cost', async () => {
+  // Plan gemini-esitlik D12: another tool's run goes through its adapter's `runHeadless` (the Codex
+  // adapter starts `t3-run` itself), never through the runner's own spawn.
+  it('runs through its adapter, on the automation surface, never Claude\'s spawn, and records its cost', async () => {
     signIn();
     make('digest', 'codex');
     const { impl, calls } = spawnOnce(ENVELOPE);
-    const outcome = await runAutomation(contextRoot, 'digest', { now: () => NOW, home, spawnImpl: impl, killImpl: vi.fn(), notify: () => {}, log: () => {} });
+    const reqs: HeadlessRequest[] = [];
+    const adapterRun = (tool: string, req: HeadlessRequest): HeadlessRun => {
+      reqs.push({ ...req, spec: { ...req.spec, extra: { ...(req.spec.extra ?? {}), tool } } });
+      return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 'thread-c' }), result: Promise.resolve({ ok: true, sessionId: 'thread-c', text: '# Digest\n\nDone.', outcome: { kind: 'success' as const }, exitCode: 0, costUsd: 0.42 }) };
+    };
+    const outcome = await runAutomation(contextRoot, 'digest', { now: () => NOW, home, spawnImpl: impl, killImpl: vi.fn(), notify: () => {}, log: () => {}, adapterRun });
     expect(outcome.status).toBe('ok');
+    expect(outcome.sessionId).toBe('thread-c');
+    // The adapter's cost estimate is the run's recorded cost again (NeutralResult.costUsd).
     expect(JSON.stringify(readAutomationCache(contextRoot, 'digest'))).toContain('0.42');
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.bin).toBe('/fake/bin/node');
-    expect(calls[0]!.args.slice(0, 4)).toEqual(['/fake/cli.js', 't3-run', '--surface', 'automation']);
-    expect(calls[0]!.args.join(' ')).not.toContain('bypassPermissions');
+    expect(calls).toHaveLength(0);
+    expect(reqs).toHaveLength(1);
+    expect(reqs[0]!.spec).toMatchObject({ surface: 'automation', projectRoot, extra: { tool: 'codex' } });
+    expect(reqs[0]!.env?.DREAMCONTEXT_AUTOMATION_SLUG).toBe('digest');
+  });
+
+  it('a capacity refusal is never an ok run', async () => {
+    signIn();
+    make('digest', 'codex');
+    const { impl } = spawnOnce(ENVELOPE);
+    const adapterRun = (): HeadlessRun => ({ child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 't' }), result: Promise.resolve({ ok: true, sessionId: 't', text: 'No capacity available for model gpt-x', outcome: { kind: 'capacity' as const, model: 'gpt-x' } }) });
+    const outcome = await runAutomation(contextRoot, 'digest', { now: () => NOW, home, spawnImpl: impl, killImpl: vi.fn(), notify: () => {}, log: () => {}, adapterRun });
+    expect(outcome.status).toBe('failed');
+    expect(outcome.error).toMatch(/gpt-x şu an OpenAI tarafında kapasite vermiyor/);
   });
 
   it('a Claude automation never touches t3-run', async () => {
@@ -159,8 +179,11 @@ describe('the agent pick', () => {
     setPickedAgents(['codex'], home);
     make('digest', 'codex');
     const { impl, calls } = spawnOnce(ENVELOPE);
-    expect((await run('digest', impl)).status).toBe('ok');
-    expect(calls[0]!.bin).toBe('/fake/bin/node');
+    const onCodex: string[] = [];
+    const adapterRun = (tool: string): HeadlessRun => { onCodex.push(tool); return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 't' }), result: Promise.resolve({ ok: true, sessionId: 't', text: 'ok', outcome: { kind: 'success' as const }, exitCode: 0 }) }; };
+    expect((await run('digest', impl, { adapterRun })).status).toBe('ok');
+    expect(calls).toHaveLength(0);
+    expect(onCodex).toEqual(['codex']);
     make('plain');
     const second = spawnOnce(ENVELOPE);
     await run('plain', second.impl);
@@ -176,7 +199,8 @@ describe('the agent pick', () => {
     expect(refused.calls).toHaveLength(0);
     rmSync(join(home, '.dreamcontext', 'agents.json'));
     const ran = spawnOnce(ENVELOPE);
-    expect((await run('digest', ran.impl)).status).toBe('ok');
+    const adapterRun = (): HeadlessRun => ({ child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 't' }), result: Promise.resolve({ ok: true, sessionId: 't', text: 'ok', outcome: { kind: 'success' as const }, exitCode: 0 }) });
+    expect((await run('digest', ran.impl, { adapterRun })).status).toBe('ok');
   });
 });
 

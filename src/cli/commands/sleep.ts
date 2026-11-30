@@ -1944,10 +1944,14 @@ export function registerSleepCommand(program: Command): void {
   sleep
     .command('auto-run', { hidden: true })
     .description('INTERNAL: run one background consolidation now (spawned detached by the Stop hook)')
-    .option('--tool <tool>', 'codex or antigravity: run the cycle on that tool (docs/tool-parity.md)')
+    .option('--tool <tool>', 'a registered tool (gemini, codex; antigravity is an alias of gemini): run the cycle on that tool (docs/tool-parity.md)')
     .action(async (o: { tool?: string }) => {
       const root = ensureContextRoot();
-      const res = await runAutoSleep(root, o.tool === 'codex' || o.tool === 'antigravity' ? { tool: o.tool } : {});
+      // Any registered id or stored id goes through (plan gemini-esitlik D2); an unknown one is
+      // passed as it is, so the runner refuses it with the reason instead of running Claude.
+      const { resolveToolId } = await import('../../lib/agent-runtime/index.js');
+      const tool = o.tool ? resolveToolId(o.tool) ?? o.tool : null;
+      const res = await runAutoSleep(root, tool ? { tool } : {});
       if (!res.started) process.exitCode = 1;
     });
 }

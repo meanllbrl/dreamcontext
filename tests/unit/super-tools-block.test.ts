@@ -121,9 +121,10 @@ describe('the record keeps the tool a child runs on', () => {
 
   it('the model a child really runs on reaches the record from its own init, and super state shows tool and model', () => {
     const route = readFileSync(join(__dirname, '../../src/server/routes/super.ts'), 'utf-8');
-    expect(route).toMatch(/tool: ch\.tool \?\? 'claude',\n\s+model: ch\.model \?\? 'default',/);
-    // Antigravity gets no effort of ours: its model id carries it.
-    expect(route).toContain("jobIn.effort || jobIn.tool === 'antigravity' ? jobIn");
+    // Absent in the record = the default tool (Claude), asked of the registry (plan gemini-esitlik D2).
+    expect(route).toMatch(/tool: ch\.tool \?\? defaultToolId\(\),\n\s+model: ch\.model \?\? 'default',/);
+    // A tool whose model id carries its effort (Antigravity: `effort` is `emulated`) gets no effort of ours.
+    expect(route).toContain("jobIn.effort || (!!jobIn.tool && capability(jobIn.tool, 'effort').state === 'emulated') ? jobIn");
     const chat = readFileSync(join(__dirname, '../../src/server/routes/agent-chat.ts'), 'utf-8');
     expect(chat).toMatch(/!isSuper && obj\.type === 'system' && obj\.subtype === 'init'[\s\S]{0,300}noteChildModel\(chatRegistryId, m(, ecoSpawn\.lowered)?\)\.then\(\(\) => \{ notedChildModel = m; \}/);
     // Only what `super resume` takes back: a `[1m]` id is never written.
@@ -165,13 +166,15 @@ describe('the card chip names a Codex or Antigravity model', () => {
   it('the card and the tile draw the tool mark always, also before the model is known, and say it in words', () => {
     const src = readFileSync(join(__dirname, '../../dashboard/src/components/sleepy/super/AgentCard.tsx'), 'utf-8');
     expect(src.match(/<ChildModelChip session=\{session\} child=\{child\} \/>/g)?.length).toBe(2);
-    expect(src).toContain("{chip || tool !== 'claude'");
-    // The name comes from the model picker's own rows, never a second map.
+    // Tools are data (plan gemini-esitlik W3): "another tool" is asked of the registry, never an id compared.
+    expect(src).toContain('{chip || !isDefaultTool(tool)');
+    // The name comes from the model picker's own rows, built by the picker's one builder, never a second map.
     expect(src).toContain('activeRow(own, model)');
-    expect(src).toContain('[claudeState(modelConfig), ...(codexInfo ? [codexState(codexInfo)] : []), ...(antigravityInfo ? [codexState(antigravityInfo)] : [])]');
-    expect(src).toContain("{tool !== 'claude' && <ToolMark tool={tool} />}");
+    // The card's picker lists unlisted models, so the mark shows before the model is known (hook signature since W3).
+    expect(src).toContain('usePickerTools(undefined, { addUnlisted: true })');
+    expect(src).toContain('{otherTool && <ToolMark tool={tool} />}');
     expect(src).toContain('title={words} aria-label={words}');
-    expect(src).toMatch(/return session\?\.tool \|\| child\?\.tool \|\| 'claude';/);
+    expect(src).toMatch(/return session\?\.tool \|\| child\?\.tool \|\| defaultToolId\(\);/);
   });
 });
 
@@ -218,7 +221,7 @@ describe('a Codex child started with no model is recorded with the one it runs',
     const main = readFileSync(join(__dirname, '../../src/lib/t3-bridge/main.ts'), 'utf-8');
     expect(main).toContain("o.tool === 'claude' ? 'sonnet' : codexStartModel()");
     const sup = readFileSync(join(__dirname, '../../src/server/routes/super.ts'), 'utf-8');
-    expect(sup).toContain("const recordModel = job.model || (job.tool === 'codex' ? safeCodexStartModel() : '');");
+    expect(sup).toContain("const recordModel = job.model || (job.tool && resolveToolId(job.tool) === resolveToolId('codex') ? safeCodexStartModel() : '');");
     expect(sup).toContain('...(recordModel ? { model: recordModel } : {})');
   });
 });

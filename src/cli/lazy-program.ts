@@ -73,6 +73,7 @@ const LOADERS = new Map<string, Loader>([
   ['agents', async () => (await import('./commands/agents.js')).registerAgentsCommand],
   ['trigger', async () => (await import('./commands/trigger.js')).registerTriggerCommand],
   ['transcript', async () => (await import('./commands/transcript.js')).registerTranscriptCommand],
+  ['history', async () => (await import('./commands/history.js')).registerHistoryCommand],
   ['goal-live', async () => (await import('./commands/goal-live.js')).registerGoalLiveCommand],
   ['plan', async () => (await import('./commands/plan.js')).registerPlanCommand],
   ['builder', async () => (await import('./commands/builder.js')).registerBuilderCommand],

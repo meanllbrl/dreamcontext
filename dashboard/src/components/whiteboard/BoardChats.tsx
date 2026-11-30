@@ -13,6 +13,7 @@ import {
 } from './boardChatsLogic';
 import { storeMutate } from './boardChatsStore';
 import type { QuickTool } from './quickEditLogic';
+import { isDefaultTool } from '../../lib/runtimeTools';
 import { fieldAttachments } from './boardAttachments';
 import type { BoardChatRunner } from './useBoardChatRunner';
 import { Composer } from '../sleepy/chat/Composer';
@@ -356,8 +357,8 @@ function CardComposer({ card, live, runner, vault, t }: {
   const host = useMemo<ComposerHost>(() => ({
     claudeId: '',
     scratchId: scratch,
-    // The card's tool names who is working in the busy line (Codex, Antigravity; '' = Claude).
-    get tool() { return toolRef.current === 'claude' ? '' : toolRef.current; },
+    // The card's tool names who is working in the busy line ('' = the default tool).
+    get tool() { return isDefaultTool(toolRef.current) ? '' : toolRef.current; },
     get busy() { return !!liveRef.current; },
     getModel: (): ComposerHostModel => ({ draft: draftRef.current, draftEpoch: epochRef.current, history: [], items: [], context: null }),
     syncDraft: (text) => { draftRef.current = text; runner.setDraft(card.id, text); },
@@ -390,7 +391,7 @@ function CardComposer({ card, live, runner, vault, t }: {
             target={{ efforts: [] }}
             onPick={(tool, m) => pickModel(tool as QuickTool, m)}
             onEffort={() => undefined}
-            withAntigravity
+            surface="board-quick"
             className="bsf-model"
             label={t('whiteboard.quick.model')}
             testId="board-chat-model"

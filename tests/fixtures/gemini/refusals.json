@@ -1,0 +1,16 @@
+{
+  "_note": "Synthetic-safe Gemini (Antigravity agent 1.4.1) replies: the words are the agent's own, no account id, no email. capacity = the 29 Nov 2026 sentence; quota = the 2 Nov 2026 reply.",
+  "capacity": {
+    "reply": "No capacity available for model gemini-4-hydrogen-high on the server",
+    "model": "gemini-4-hydrogen-high",
+    "failure": "RESOURCE_EXHAUSTED: No capacity available for model gemini-3.8-flash-medium on the server",
+    "failureModel": "gemini-3.8-flash-medium"
+  },
+  "quota": {
+    "reply": "Usage Limit Reached\n\nYou have reached your current quota for this period. Your limit will reset in 6 days, 17 hours.",
+    "resetMs": 579600000,
+    "failure": "429 RESOURCE_EXHAUSTED: quota exceeded"
+  },
+  "ok": "OK",
+  "signedOut": "Authentication required: sign in to Antigravity again"
+}

@@ -27,6 +27,7 @@ import { sanitizeModel } from '../../lib/claude-args.js';
 import { sanitizeEffort } from './agent-spawn-shared.js';
 import { getClaudeAccount, isSafeAccountId } from '../../lib/claude-accounts.js';
 import { childDefaultEffort } from '../../lib/model-facts.js';
+import { defaultToolId, getAdapter } from '../../lib/agent-runtime/index.js';
 
 /**
  * Per-vault persistence of the embedded-agent session ROSTER (titles + layout) so a
@@ -106,9 +107,10 @@ export interface SavedMeta {
   /**
    * Present only alongside `kind: 'chat'` — the tool this conversation runs on when it is not
    * Claude (Track T: `codex`), so the tab reopens on the same tool and resumes its own thread.
-   * Absent = Claude, which every roster written before this field already means.
+   * Absent = Claude, which every roster written before this field already means. A registered
+   * tool's stored id (plan gemini-esitlik D2: `gemini` is kept as `antigravity`).
    */
-  tool?: 'codex' | 'antigravity';
+  tool?: string;
   /**
    * Which PANE this tab sat in, as a 0-based index into the surface's left-to-right pane row.
    *
@@ -335,7 +337,8 @@ function coerceMeta(raw: unknown): SavedMeta {
     ? (o.mode as ChatMode)
     : undefined;
   const agent = kind === 'chat' && typeof o.agent === 'string' && isSafeAutomationSlug(o.agent) ? o.agent : undefined;
-  const tool = kind === 'chat' && (o.tool === 'codex' || o.tool === 'antigravity') ? o.tool : undefined;
+  const toolAdapter = kind === 'chat' && typeof o.tool === 'string' && o.tool ? getAdapter(o.tool) : null;
+  const tool = toolAdapter && toolAdapter.id !== defaultToolId() ? toolAdapter.storedIds[0] ?? toolAdapter.id : undefined;
   // What the chat was running on: chat only, like `mode`, and each through its spawn gate.
   const model = kind === 'chat' && typeof o.model === 'string' ? sanitizeModel(o.model) : '';
   // D10: the spawn's own gate, with the tool and model saved beside it.
@@ -809,7 +812,7 @@ export async function handleAgentSessionsGet(
 
 /** One Mac window tab as a remote screen seeds it: never a path, a mode, an agent or an
  *  automation. */
-export interface DesktopSeedTab { title: string; sessionId: string; pane: number; kind: 'agent' | 'chat'; bypass: boolean; active?: true; tool?: 'codex' | 'antigravity' }
+export interface DesktopSeedTab { title: string; sessionId: string; pane: number; kind: 'agent' | 'chat'; bypass: boolean; active?: true; tool?: string }
 
 /**
  * The Mac window's tabs a remote screen may seed from (`GET /api/agent/sessions?of=desktop` on a

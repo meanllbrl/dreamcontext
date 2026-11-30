@@ -16,7 +16,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { antigravityProfileDir } from './antigravity-accounts.js';
-import { syncAntigravityRoles } from './antigravity-roles.js';
+import { syncAntigravityRoles } from './agent-runtime/adapters/gemini/roles.js';
 import { syncAntigravitySkills } from './antigravity-skills.js';
 import { codexToolDir, prepareCodexKit } from './codex-skills.js';
 import { listInstanceAccounts } from './instance-accounts.js';

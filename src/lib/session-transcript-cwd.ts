@@ -4,7 +4,7 @@ import { isAbsolute } from 'node:path';
 import { repoToplevel } from './git-sync/git.js';
 import { isGovernedCheckout, isGovernedCheckoutAsync } from './session-cwd.js';
 import { repoToplevelAsync } from './session-facts.js';
-import { findTranscriptBySessionId, isSafeSessionId } from './transcript-locate.js';
+import { findTranscriptBySessionId, isSafeSessionId, transcriptCwdFallback } from './transcript-locate.js';
 
 /**
  * WHICH CHECKOUT a chat session is in, read from the conversation's own TRANSCRIPT.
@@ -179,7 +179,9 @@ function newestCwd(conversationId: string, home?: string): string | null {
     if (cwd) return remember(tails, conversationId, { ...stat, cwd }, MAX_TRACKED_TRANSCRIPTS).cwd;
     if (tail.fromStart) break; // the whole file has been read; there is no cwd in it
   }
-  return remember(tails, conversationId, { ...stat, cwd: null }, MAX_TRACKED_TRANSCRIPTS).cwd;
+  // A transcript that records no `cwd` (a Gemini one written before it did): its adapter's own
+  // record of where it ran, else nothing (plan gemini-esitlik D4).
+  return remember(tails, conversationId, { ...stat, cwd: transcriptCwdFallback(conversationId, file, home) }, MAX_TRACKED_TRANSCRIPTS).cwd;
 }
 
 /** A raw `cwd` resolved to its checkout ROOT and gated to the repositories `projectRoot`'s vault
@@ -273,7 +275,7 @@ async function newestCwdAsync(conversationId: string, home?: string): Promise<st
     if (cwd) return remember(tails, conversationId, { ...st, cwd }, MAX_TRACKED_TRANSCRIPTS).cwd;
     if (tail.fromStart) break;
   }
-  return remember(tails, conversationId, { ...st, cwd: null }, MAX_TRACKED_TRANSCRIPTS).cwd;
+  return remember(tails, conversationId, { ...st, cwd: transcriptCwdFallback(conversationId, file, home) }, MAX_TRACKED_TRANSCRIPTS).cwd;
 }
 
 const resolving = new Map<string, Promise<string | null>>();

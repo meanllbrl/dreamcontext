@@ -22,6 +22,7 @@ import {
 import { cardMentionText } from '../../../lib/cardMention';
 import { shownQuestion } from '../../../lib/questionText';
 import { isOwnerCardItem } from './superJobsStore';
+import { findRuntimeTool, isDefaultTool } from '../../../lib/runtimeTools';
 
 // ─── Who is the Super Agent ────────────────────────────────────────────────────
 
@@ -631,11 +632,32 @@ export function modelChip(model: string | undefined | null, effort: string | und
   return p ? (p.level ? `${p.name} · ${p.level}` : p.name) : null;
 }
 
+/**
+ * The tool ids a frame or a stored record may carry before the tool list has arrived (D2: stored
+ * data keeps `antigravity` for Gemini). Afterwards the list (`/api/agent-runtime/tools`) answers.
+ */
+const BOOT_OTHER_TOOLS: readonly string[] = ['codex', 'antigravity'];
+/** The tools whose effort is part of the model id before the list says so (its `effort` capability is `emulated`). */
+const BOOT_EFFORT_IN_ID: readonly string[] = ['antigravity'];
+
+/** `tool` when it names a tool other than the default one, else null (absent, default or unknown). */
+function otherToolOf(tool: unknown): string | null {
+  if (typeof tool !== 'string' || !tool || isDefaultTool(tool)) return null;
+  return BOOT_OTHER_TOOLS.includes(tool) || findRuntimeTool(tool) ? tool : null;
+}
+
+/** Whether this tool names its effort inside the model id (Gemini's `-high`), so a stored effort never overrides it. */
+function effortInModelId(tool: string | null | undefined): boolean {
+  if (!tool) return false;
+  const cap = findRuntimeTool(tool)?.capabilities.effort;
+  return cap ? cap.state === 'emulated' : BOOT_EFFORT_IN_ID.includes(tool);
+}
+
 /** {@link modelChip} in two parts, so a narrow tile shortens the name and always keeps the level. */
 export function modelChipParts(model: string | undefined | null, effort: string | undefined | null, tool?: string | null): { name: string; level: string } | null {
   const m = (model ?? '').trim();
   if (!m) return null;
-  if (tool === 'antigravity' || tool === 'codex') return bridgeModelChip(m, tool === 'antigravity' ? null : effort);
+  if (otherToolOf(tool)) return bridgeModelChip(m, effortInModelId(tool) ? null : effort);
   const family = /opus/i.test(m) ? 'Opus' : /sonnet/i.test(m) ? 'Sonnet' : /haiku/i.test(m) ? 'Haiku' : /fable/i.test(m) ? 'Fable' : m.replace(/^claude-/, '').slice(0, 16);
   return { name: family, level: (effort ?? '').trim().toLowerCase() };
 }
@@ -650,7 +672,7 @@ export function chipFromPickerLabel(label: string | null | undefined, rawId: str
   const id = rawId.trim();
   const l = (label ?? '').trim();
   if (!l && !id) return null;
-  const e = tool === 'antigravity' ? '' : (effort ?? '').trim().toLowerCase();
+  const e = effortInModelId(tool) ? '' : (effort ?? '').trim().toLowerCase();
   if (!l) return { name: id, level: e };
   const paren = /^(.*\S)\s*\(([A-Za-z-]+)\)$/.exec(l);
   if (paren) return { name: paren[1]!, level: paren[2]!.toLowerCase() };
@@ -1437,7 +1459,7 @@ const CHILD_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
  *  prompt is present. `childId`: the id the server named for the child (it finds the child by it
  *  when this window's answer is lost); absent from an older server, then the window picks one. */
 export function delegateArgs(args: Record<string, unknown>): {
-  ok: true; prompt: string; mode: AgentSpawnMode; model: string; effort: string; title: string; mcp: string[]; tool?: 'codex' | 'antigravity'; childId?: string;
+  ok: true; prompt: string; mode: AgentSpawnMode; model: string; effort: string; title: string; mcp: string[]; tool?: string; childId?: string;
 } | { ok: false; error: string } {
   const childId = typeof args.childId === 'string' && CHILD_ID_RE.test(args.childId) ? args.childId : undefined;
   const prompt = typeof args.prompt === 'string' ? args.prompt : '';
@@ -1446,7 +1468,7 @@ export function delegateArgs(args: Record<string, unknown>): {
   // eslint-disable-next-line no-control-regex
   const str = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n) : '');
   const title = str(args.title, MAX_TITLE) || str(args.brief, MAX_TITLE);
-  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(args.tool === 'antigravity' ? { tool: 'antigravity' as const } : args.tool === 'codex' ? { tool: 'codex' as const } : {}), ...(childId ? { childId } : {}) };
+  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(otherToolOf(args.tool) ? { tool: args.tool as string } : {}), ...(childId ? { childId } : {}) };
 }
 
 // ─── Lean children (orchestration plan r5 D14) ──────────────────────────────────

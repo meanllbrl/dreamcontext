@@ -16,6 +16,7 @@ import {
   type EffortLevel,
   type FlowGraph,
   type ReviewMode,
+  type RunTool,
 } from '../automations/types.js';
 
 export type { AgentAutonomy, ApprovalBinding, ApprovalUse, AutomationSlot, RunKind } from '../automations/types.js';
@@ -106,7 +107,7 @@ export interface AgentManifest {
    *  Hashed only when true. Meaningless without a `whiteboard`, so a write without one drops it. */
   boardOnly?: boolean;
   /** Runs on this tool when it is not Claude (Track T W4). Hashed through the composed target. */
-  tool?: 'codex' | 'antigravity';
+  tool?: RunTool;
   /** The account it is pinned to, unhashed. Absent = chosen per run. */
   account?: string;
   /** Its creator's GitHub login (`owner:`), `machine:<id>` before anyone signed in on that machine,
@@ -155,7 +156,7 @@ export interface AgentInput {
  */
 export type AgentIdentityPatch = Partial<Pick<AgentInput, 'title' | 'prompt' | 'soul' | 'model' | 'effort' | 'learning' | 'whiteboard' | 'boardOnly' | 'photo' | 'autonomy'>> & {
   /** null = back to Claude. Changing it leaves the agent awaiting the owner's approval. */
-  tool?: 'codex' | 'antigravity' | null;
+  tool?: RunTool | null;
   account?: string | null;
 };
 

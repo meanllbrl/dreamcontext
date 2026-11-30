@@ -72,15 +72,17 @@ describe('the chat brief (K8): a run card carries the bare command', () => {
 
 describe('the parity table (K9)', () => {
   interface Cell { state: string; evidence: string; note?: string }
-  interface Row { ids: string[]; what: string; codex: Cell; antigravity: Cell }
+  // Cells are keyed by registry id (`gemini`, plan gemini-esitlik C5); the stored id `antigravity` stays readable.
+  interface Row { ids: string[]; what: string; codex: Cell; gemini?: Cell; antigravity?: Cell }
+  const gemini = (r: Row): Cell => (r.gemini ?? r.antigravity)!;
   const data = JSON.parse(read('docs/tool-parity.json')) as { features: Array<{ name: string; claude: string; codex: string; note?: string }>; capabilities: { rows: Row[] } };
   const rowOf = (id: string): Row | undefined => data.capabilities.rows.find((r) => r.ids.includes(id));
 
-  it('gives run, secret and checklist one owner-card row, tool-agnostic on Codex and Antigravity', () => {
+  it('gives run, secret and checklist one owner-card row, tool-agnostic on Codex and Gemini', () => {
     const r = rowOf('dream-view:run');
     expect(r).toBeDefined();
     expect(r!.ids.sort()).toEqual(['dream-view:checklist', 'dream-view:run', 'dream-view:secret']);
-    for (const c of [r!.codex, r!.antigravity]) {
+    for (const c of [r!.codex, gemini(r!)]) {
       expect(c.state).toBe('built');
       expect(c.note ?? '').toMatch(/working folder/);
     }
@@ -89,10 +91,10 @@ describe('the parity table (K9)', () => {
     expect(r!.codex.note).toMatch(/held by the server/);
   });
 
-  it('keeps MCP status only on Codex and Antigravity', () => {
+  it('keeps MCP status only on Codex and Gemini', () => {
     const r = rowOf('dream-view:mcp');
     expect(r).toBeDefined();
-    for (const c of [r!.codex, r!.antigravity]) expect(c.note ?? '').toContain('Status only');
+    for (const c of [r!.codex, gemini(r!)]) expect(c.note ?? '').toContain('Status only');
   });
 
   it('has a feature line for the owner card', () => {

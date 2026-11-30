@@ -34,7 +34,10 @@ import type { ChildProcess } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { approvedTarget } from './registry.js';
 import { pickToolRunAccount, toolRunAccountArg } from './codex-account.js';
-import { codexModelOf, codexRunArgs } from '../t3-bridge/headless-envelope.js';
+import { getAdapter } from '../agent-runtime/index.js';
+import { codexModelOf, codexRunArgs, type HeadlessTool } from '../t3-bridge/headless-envelope.js';
+import { cliAwarePath } from './cli-path.js';
+import { claudeAwarePath } from '../claude-path.js';
 import { bridgeNode } from '../t3-bridge/node-floor.js';
 import { linkedWritableRoots } from '../t3-bridge/roots.js';
 import { homedir } from 'node:os';
@@ -75,6 +78,12 @@ import {
 } from './store.js';
 import {
   executeClaudeDetached,
+  executeOnAdapter,
+  headlessAdapterOf,
+  pickRunAccount,
+  runAccountArg,
+  runsOnOwnLaunchSite,
+  surfaceRefusal,
   extractNotificationSummary,
   sanitizeAutomationPrompt,
   SKIMMABLE_MARKDOWN,
@@ -962,18 +971,31 @@ function spawnSessionResume(
   const scopeArgs = resume ? boardScopeArgs(resume.scope, resume.paths) : openHome ? openBoardArgs() : null;
   // Never an "Only mine" account (account protection): the owner's reply resumes agent work, so
   // it leaves the accounts they keep for themself alone; the threshold does not gate it.
-  if (m.tool === 'codex' || m.tool === 'antigravity') return spawnCodexResume(m.tool);
+  // Another tool resumes through its adapter (plan gemini-esitlik D12): `runHeadless` with the
+  // session to resume, under the `verdict` surface's policy (C7 row 8) from core. A stored tool no
+  // adapter answers to is refused, never resumed on Claude in its place.
+  const toolAdapter = headlessAdapterOf(m.tool ?? null);
+  if (toolAdapter) return spawnAdapterResume(toolAdapter.id, toolAdapter.label);
+  if (m.tool && !runsOnOwnLaunchSite(m.tool)) {
+    const at = nowFn();
+    return Promise.resolve({ spawned: false, timedOut: false, exitCode: null, stdout: '', stderrTail: `${m.tool} is not a registered tool.`, startedAt: at, finishedAt: at, result: null });
+  }
   const quick = automationAccountWithoutProbe({ home: opts.home });
   return quick
     ? spawnOn(withoutOwnerOnly(quick, { home: opts.home }))
     : pickAutomationAccount({ home: opts.home }).then((a) => spawnOn(withoutOwnerOnly(a, { home: opts.home })));
 
   function spawnedSidecar(child: ChildProcess, startedAt: Date): void {
+    sidecarFor(child.pid as number, child.pid as number /* detached ⇒ setsid() ⇒ pgid === pid */, startedAt);
+  }
+
+  /** The turn's sidecar, for Claude's child and an adapter's group alike (P1: `automations kill` finds it). */
+  function sidecarFor(pid: number, pgid: number, startedAt: Date): void {
     writeRunSidecar(contextRoot, m.slug, {
       slug: m.slug,
       runnerPid: process.pid,
-      childPid: child.pid as number,
-      childPgid: child.pid as number, // detached ⇒ setsid() ⇒ pgid === pid
+      childPid: pid,
+      childPgid: pgid,
       // The thread this turn writes into when it has one: `propose` files its question there.
       fireAt: opts.env?.DREAMCONTEXT_AUTOMATION_RUN ?? fireAt,
       startedAt: startedAt.toISOString(),
@@ -985,15 +1007,20 @@ function spawnSessionResume(
     });
   }
 
+  /**
+   * The pre-adapter Codex/Antigravity resume, kept as it is: it is a `CLAUDE_LAUNCH_SITES` entry
+   * (C7 out of scope), which W4 retires with the boundary allowlist. Nothing calls it any more:
+   * every non-Claude resume goes through {@link spawnAdapterResume}.
+   */
   /** The thread lives in the shared `~/.codex`, so any signed-in account resumes it. */
   // Antigravity keeps a conversation in its account's profile: the resume goes to the pinned
   // account, else the first signed-in one, which is where an unpinned run went out too.
-  function spawnCodexResume(tool: 'codex' | 'antigravity'): Promise<ClaudeExecution> {
+  function spawnCodexResume(tool: HeadlessTool): Promise<ClaudeExecution> {
     const at = nowFn();
     const node = bridgeNode();
     const cli = process.env.DREAMCONTEXT_CLI || process.argv[1] || '';
     const pick = pickToolRunAccount(tool, { pinned: m.account, home: opts.home });
-    const name = tool === 'antigravity' ? 'Antigravity' : 'Codex';
+    const name = getAdapter(tool)?.label ?? tool;
     if (resume || !node || !cli || !('account' in pick)) {
       return Promise.resolve({ spawned: false, timedOut: false, exitCode: null, stdout: '', stderrTail: resume ? 'A home board stays on Claude.' : `${name} cannot resume here: no signed-in account or no Node 22.16.`, startedAt: at, finishedAt: at, result: null });
     }
@@ -1001,7 +1028,8 @@ function spawnSessionResume(
     const said = opts.override?.light ? `${LIGHT_JOB_BLOCK}\n\n${prompt}` : prompt;
     return executeClaudeDetached(codexRunArgs({
       surface: opts.override?.light ? 'light' : 'verdict', prompt: sanitizeAutomationPrompt(said), model: codexModelOf(model), effort,
-      ...(tool === 'antigravity' ? { tool: 'antigravity' as const } : {}),
+      // `t3-run --tool` takes the stored id; Codex's is the default and adds no flag.
+      tool,
       account: toolRunAccountArg(tool, pick.account), resume: sessionId, extraRoots: linkedWritableRoots(dirname(contextRoot)),
     }), {
       command: { file: node, prefix: [cli] },
@@ -1014,6 +1042,44 @@ function spawnSessionResume(
       log: opts.log,
       now: nowFn,
       onSpawned: spawnedSidecar,
+    });
+  }
+
+  /**
+   * The resume on a tool that is not Claude's own launch site. Its process group gets the turn's
+   * sidecar as Claude's child does, and its timeout stops the group (P1).
+   * A board-only home board stays on Claude unless the adapter declares the board agent.
+   */
+  function spawnAdapterResume(tool: string, label: string): Promise<ClaudeExecution> {
+    const at = nowFn();
+    const refusal = resume ? surfaceRefusal(tool, 'board-agent') || 'A home board stays on Claude.' : surfaceRefusal(tool, opts.override?.light ? 'light' : 'verdict');
+    // A resume of a board-only scope needs that scope's whole envelope: never on another tool here.
+    if (resume || refusal) {
+      return Promise.resolve({ spawned: false, timedOut: false, exitCode: null, stdout: '', stderrTail: resume ? 'A home board stays on Claude.' : refusal, startedAt: at, finishedAt: at, result: null });
+    }
+    // Every account of the tool is the existing chooser's to pick (D6), pinned first.
+    const pick = pickRunAccount(m.tool, { pinned: m.account, home: opts.home });
+    if (!('account' in pick)) {
+      return Promise.resolve({ spawned: false, timedOut: false, exitCode: null, stdout: '', stderrTail: `${label} cannot resume here: no signed-in account.`, startedAt: at, finishedAt: at, result: null });
+    }
+    const account = runAccountArg(m.tool, pick.account);
+    const { model, effort } = spawnModel(m, opts.override, { tool: m.tool ?? null });
+    const said = opts.override?.light ? `${LIGHT_JOB_BLOCK}\n\n${prompt}` : prompt;
+    const projectRoot = dirname(contextRoot);
+    return executeOnAdapter(tool, {
+      spec: {
+        surface: opts.override?.light ? 'light' : 'verdict', cwd: projectRoot, projectRoot, addDirs: linkedWritableRoots(projectRoot),
+        ...(openHome ? { extra: { homeBoard: true } } : {}),
+      },
+      prompt: sanitizeAutomationPrompt(said),
+      cwd: projectRoot,
+      ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(account ? { account } : {}),
+      resume: sessionId,
+      env: { ...process.env, DREAMCONTEXT_WINDOW_TOKEN: undefined, DREAMCONTEXT_WINDOW_URL: undefined, PATH: cliAwarePath(claudeAwarePath()), ...hints },
+    }, {
+      timeoutMs, ...(opts.log ? { log: opts.log } : {}), now: nowFn,
+      // P1: the adapter's group gets this turn's sidecar the moment it exists; the timeout stops it.
+      onChild: (c, _stop, at) => { sidecarFor(c.pid, c.pgid ?? c.pid, at); },
     });
   }
 

@@ -8,55 +8,22 @@
  *
  * Only OUR text is rewritten. The owner's brain (the snapshot, recall) is data and is never touched;
  * {@link toolNote} tells the model how to read Claude's names wherever they still appear there.
+ *
+ * Plan gemini-esitlik C1 row 15: each tool's words live in its adapter (`adapters/codex/text.ts`,
+ * `adapters/gemini/text.ts`); this file only dispatches to them. The text modules are pure and
+ * imported directly, not through the registry: this file loads on every hook start, and the
+ * registry pulls every adapter. `gemini` is accepted as the registry id of `antigravity` (D2).
  */
+import { codexText } from './agent-runtime/adapters/codex/text.js';
+import { geminiText } from './agent-runtime/adapters/gemini/text.js';
+
 export type TextTool = 'codex' | 'antigravity';
 
 const MODELS = '(?:opus|sonnet|haiku|fable)';
 
-/** Ordered: the longer phrase first, so a shorter rule never splits it. */
-const RULES: Record<TextTool, ReadonlyArray<readonly [RegExp, string]>> = {
-  codex: [
-    // A sub-agent's model is Claude's: on Codex the role runs on the chat's own model.
-    [new RegExp(`\\(Agent tool, model ${MODELS}, `, 'gi'), '(spawn_agent, '],
-    [new RegExp(`(?<![-\\w])model ${MODELS}, `, 'gi'), ''],
-    [new RegExp(`, model ${MODELS}\\b`, 'gi'), ''],
-    [new RegExp(`(?<![-\\w])\\(model ${MODELS}\\)`, 'gi'), ''],
-    [/\bvia the Skill tool\b/g, 'by opening its SKILL.md'],
-    [/\bthe Skill tool\b/g, 'its SKILL.md'],
-    [/\bSkill tool\b/g, 'SKILL.md'],
-    [/\bthe Agent tool's\b/g, "spawn_agent's"],
-    [/\bthe Agent tool\b/g, 'spawn_agent'],
-    [/\bAgent tool\b/g, 'spawn_agent'],
-    [/\bsubagent_type\b/g, 'agent_type'],
-    [/\bthe Bash tool's `timeout: 600000`/g, 'a 10-minute command timeout'],
-    [/\bthe Bash tool's run_in_background\b/g, 'a background shell'],
-    // No EnterWorktree on this tool: a worktree is made in the shell and declared (TABLO row 39).
-    [/\bPrefer the EnterWorktree tool\./g, 'There is no worktree tool here: make one with `git worktree add`, work in it, and declare it with the `checkout` block.'],
-  ],
-  antigravity: [
-    [new RegExp(`\\(Agent tool, model ${MODELS}, `, 'gi'), '(invoke_subagent, '],
-    [new RegExp(`(?<![-\\w])model ${MODELS}, `, 'gi'), ''],
-    [new RegExp(`, model ${MODELS}\\b`, 'gi'), ''],
-    [new RegExp(`(?<![-\\w])\\(model ${MODELS}\\)`, 'gi'), ''],
-    [/\bvia the Skill tool\b/g, 'by opening its SKILL.md'],
-    [/\bthe Skill tool\b/g, 'its SKILL.md'],
-    [/\bSkill tool\b/g, 'SKILL.md'],
-    [/\bthe Agent tool's\b/g, "invoke_subagent's"],
-    [/\bthe Agent tool\b/g, 'invoke_subagent'],
-    [/\bAgent tool\b/g, 'invoke_subagent'],
-    [/\bsubagent_type\b/g, 'subagent_name'],
-    [/\bthe Bash tool's `timeout: 600000`/g, 'a 10-minute command timeout'],
-    [/\bthe Bash tool's run_in_background\b/g, 'a background shell'],
-    // No EnterWorktree on this tool: a worktree is made in the shell and declared (TABLO row 39).
-    [/\bPrefer the EnterWorktree tool\./g, 'There is no worktree tool here: make one with `git worktree add`, work in it, and declare it with the `checkout` block.'],
-  ],
-};
-
 /** `text` with Claude's tool and model names replaced by the tool's own. */
-export function toolText(text: string, tool: TextTool): string {
-  let out = text;
-  for (const [re, to] of RULES[tool]) out = out.replace(re, to);
-  return out;
+export function toolText(text: string, tool: TextTool | 'gemini'): string {
+  return tool === 'codex' ? codexText(text) : geminiText(text);
 }
 
 /** What a Claude-only phrase looks like; the tests hold every text we send a tool to none of these. */
@@ -65,6 +32,7 @@ export const CLAUDE_ONLY = new RegExp(`\\bSkill tool\\b|\\bAgent tool\\b|\\bsuba
 /** The tool a CLI command was started from, when a bridge chat said so (DREAMCONTEXT_AGENT_TOOL). */
 export function envTextTool(env: NodeJS.ProcessEnv = process.env): TextTool | null {
   const t = env.DREAMCONTEXT_AGENT_TOOL;
+  if (t === 'gemini') return 'antigravity';
   return t === 'codex' || t === 'antigravity' ? t : null;
 }
 

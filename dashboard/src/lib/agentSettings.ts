@@ -17,6 +17,7 @@ import { SCOPE_PREFIX } from './scopedStorage';
 import { emitInstance } from '../context/VaultContext';
 import { getWindowActivity, onWindowActivity } from './windowActivity';
 import { readShellModeFrozen } from './uxMode';
+import { isDefaultTool } from './runtimeTools';
 
 /** localStorage key (versioned so a shape change can invalidate cleanly). */
 const CONFIG_KEY = 'agent:settings:v1';
@@ -80,13 +81,15 @@ export interface AgentSettings {
   /** Remembered default EFFORT level for a new Chat session — same menu, same
    *  empty-string-means-inherit contract as {@link AgentSettings.chatDefaultModel}. */
   chatDefaultEffort: string;
-  /** The tool a new chat opens on: '' = Claude, `codex` = Codex. Saved with the default model. */
-  chatDefaultTool: '' | 'codex';
-  /** Codex's own default model and effort ('' = the Codex account's own), apart from Claude's. */
+  /** The tool a new chat opens on: '' = the default tool, else one of {@link SAVED_DEFAULT_TOOLS}.
+   *  Saved with the default model. */
+  chatDefaultTool: string;
+  /** That tool's own default model and effort ('' = its account's own), apart from the default
+   *  tool's. The field names predate any second tool and stay for agent-ui.json compatibility. */
   codexDefaultModel: string;
   codexDefaultEffort: string;
-  /** The Super Agent's tool (Track T W4). */
-  superTool: '' | 'codex';
+  /** The Super Agent's tool (Track T W4): '' or one of {@link SAVED_DEFAULT_TOOLS}. */
+  superTool: string;
   /** The model picker's starred models, `<tool>:<model id>`. */
   /** `dreamcontext` = today's engine, `t3` = T3's Claude driver (experimental, plan r5 §5). */
   claudeEngine: 'dreamcontext' | 't3';
@@ -173,6 +176,41 @@ const CHAT_DEFAULT_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const SUPER_MODEL_CHOICES = ['opus', 'sonnet', 'haiku'] as const;
 export const SUPER_EFFORT_CHOICES: readonly string[] = CHAT_DEFAULT_EFFORT_LEVELS;
 
+/**
+ * The tools besides the default one whose chat default (and Super tool) the server stores: the
+ * values `coerceAgentSettings` in `src/server/routes/launcher.ts` keeps for `chatDefaultTool` and
+ * `superTool`. MIRRORED from that file (the dashboard cannot import it), pinned by
+ * tests/unit/dashboard-tools-as-data.test.ts. A tool joins here when the server's coercer keeps it.
+ */
+export const SAVED_DEFAULT_TOOLS: readonly string[] = ['codex'];
+
+/** Whether the server stores `tool` as a chat default or the Super's tool. */
+export function savesDefault(tool: unknown): boolean {
+  return typeof tool === 'string' && SAVED_DEFAULT_TOOLS.includes(tool);
+}
+
+/** The saved chat default: its tool ('' = the default tool), model and effort. */
+export function savedChatDefault(s: AgentSettings): { tool: string; model: string; effort: string } {
+  return s.chatDefaultTool
+    ? { tool: s.chatDefaultTool, model: s.codexDefaultModel, effort: s.codexDefaultEffort }
+    : { tool: '', model: s.chatDefaultModel, effort: s.chatDefaultEffort };
+}
+
+/**
+ * The settings patch that makes `tool` with `model` (and `effort`, when given) the chat default.
+ * A tool the server does not store, and the default tool, write the default tool's own pair.
+ */
+export function chatDefaultPatch(tool: string | null | undefined, model?: string, effort?: string): Partial<AgentSettings> {
+  const t = tool ?? '';
+  if (savesDefault(t)) return { chatDefaultTool: t, ...(model !== undefined ? { codexDefaultModel: model } : {}), ...(effort !== undefined ? { codexDefaultEffort: effort } : {}) };
+  return { chatDefaultTool: '', ...(model !== undefined ? { chatDefaultModel: model } : {}), ...(effort !== undefined ? { chatDefaultEffort: effort } : {}) };
+}
+
+/** The effort-only patch for the saved default's own tool. */
+export function chatDefaultEffortPatch(s: AgentSettings, effort: string): Partial<AgentSettings> {
+  return s.chatDefaultTool ? { codexDefaultEffort: effort } : { chatDefaultEffort: effort };
+}
+
 /** Coerce an arbitrary blob to a valid AgentSettings (defaults fill gaps). `enabled`
  *  and `restoreTabs` default TRUE (only an explicit `false` disables, so a missing key
  *  never silently hides the surface); `autoTitle` and `chatView` default TRUE but honour an
@@ -183,7 +221,8 @@ export function coerceAgentSettings(raw: Partial<AgentSettings> | null | undefin
   return {
     enabled: r.enabled !== false,
     restoreTabs: r.restoreTabs !== false,
-    defaultAgent: r.defaultAgent === 'claude' ? 'claude' : DEFAULT_AGENT_SETTINGS.defaultAgent,
+    // One value only today (the terminal tab's agent), so every blob reads as it.
+    defaultAgent: DEFAULT_AGENT_SETTINGS.defaultAgent,
     autoTitle: r.titleMigrated === true ? r.autoTitle !== false : true,
     hotkey: typeof r.hotkey === 'string' && r.hotkey.trim() ? r.hotkey.trim() : DEFAULT_AGENT_SETTINGS.hotkey,
     // Only an explicit 'dom' opts back into comfort rendering; anything else
@@ -204,10 +243,10 @@ export function coerceAgentSettings(raw: Partial<AgentSettings> | null | undefin
       ? r.chatDefaultModel : '',
     chatDefaultEffort: typeof r.chatDefaultEffort === 'string' && CHAT_DEFAULT_EFFORT_LEVELS.includes(r.chatDefaultEffort)
       ? r.chatDefaultEffort : '',
-    chatDefaultTool: r.chatDefaultTool === 'codex' ? 'codex' : '',
+    chatDefaultTool: savesDefault(r.chatDefaultTool) ? r.chatDefaultTool as string : '',
     codexDefaultModel: typeof r.codexDefaultModel === 'string' && CHAT_DEFAULT_MODEL_RE.test(r.codexDefaultModel) ? r.codexDefaultModel : '',
     codexDefaultEffort: typeof r.codexDefaultEffort === 'string' && /^[a-z]{1,16}$/.test(r.codexDefaultEffort) ? r.codexDefaultEffort : '',
-    superTool: r.superTool === 'codex' ? 'codex' : '',
+    superTool: savesDefault(r.superTool) ? r.superTool as string : '',
     claudeEngine: r.claudeEngine === 't3' ? 't3' : 'dreamcontext',
     lightMode: r.lightMode === 'on' || r.lightMode === 'off' ? r.lightMode : 'auto',
     // No `superAgent` key any more: the Super Agent is on for everyone (2026-10-29). An old
@@ -787,8 +826,8 @@ export function ecoPlusLowerModel(model: string | null | undefined): string {
 }
 export function ecoPlusSpawnModel(input: { model: string | null | undefined; source: ModelSource; tool?: string | null; on: boolean }): { model: string; lowered: boolean } {
   const m = (input.model ?? '').trim();
-  const claude = !input.tool || input.tool === 'claude';
-  if (!input.on || !claude || (input.source !== 'saved' && input.source !== 'default')) return { model: m, lowered: false };
+  // Eco Plus lowers the default tool's heavy models only; another tool keeps its own pick.
+  if (!input.on || !isDefaultTool(input.tool) || (input.source !== 'saved' && input.source !== 'default')) return { model: m, lowered: false };
   const next = ecoPlusLowerModel(m);
   return { model: next, lowered: next !== m };
 }

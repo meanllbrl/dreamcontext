@@ -10,7 +10,8 @@ import { useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
 import { CouncilLivePanel } from './CouncilLivePanel';
 import { agentFileUrl } from '../../api/client';
 import { useApi, useVaultId } from '../../context/VaultContext';
-import { useAgentGoalLive, useHeadlessTeammates, useTaskProgress } from '../../hooks/useAgentCapabilities';
+import { useAgentGoalLive, useHeadlessTeammates, useRuntimeTools, useTaskProgress } from '../../hooks/useAgentCapabilities';
+import { busyNote, isDefaultTool, missingTitle, toolLabel } from '../../lib/runtimeTools';
 import { normalizeGoalLive } from '../../lib/goalLive';
 import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
@@ -70,7 +71,7 @@ import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
   BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, ReconnectingChip, SessionEndedBanner, HandedOverBanner, TakenOverBanner,
-  SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue,
+  SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine,
 } from './chat/Banners';
 import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
@@ -2238,6 +2239,12 @@ export function ChatPane({
   ), []);
   const handleOpenShell = useCallback((run: SubAgentRun) => setSlideOver({ mode: 'shell', run }), []);
   const handleStopShell = useCallback((run: SubAgentRun) => session.stopTask(run.taskId), [session]);
+  // What this chat's tool cannot do, read from its capabilities (`/api/agent-runtime/tools`,
+  // D16): the control stays, greyed, with "<tool>'de yok: <why>". Null where the tool can.
+  const runtimeTools = useRuntimeTools().data;
+  const stopMissing = useMemo(() => missingTitle(session.tool, 'stopSubagent', t, runtimeTools ?? undefined), [session.tool, t, runtimeTools]);
+  const turnNote = useMemo(() => busyNote(session.tool, t, runtimeTools ?? undefined), [session.tool, t, runtimeTools]);
+  const toolName = toolLabel(isDefaultTool(session.tool, runtimeTools ?? undefined) ? '' : session.tool, runtimeTools ?? undefined);
   /** ↩ on a message. In a Super view it is a reply: a chip AT THE CARET (owner 2026-10-24: a
    *  second ↩ adds one, the same message again flashes the chip it has) whose block names the
    *  message and quotes its first words, never the whole of it (owner 2026-10-23). Anywhere
@@ -2394,9 +2401,11 @@ export function ChatPane({
         explain={p.id === firstJudgePartyId}
         peers={peers}
         onDrillIn={handleDrillIn}
-        // One sub-agent stops alone on Claude (`stop_task`). T3's Codex and Antigravity adapters
-        // have no such call, so there Stop ends the whole turn and the row gets no button.
-        onStop={session.tool === 'codex' || session.tool === 'antigravity' ? undefined : handleStopShell}
+        // One sub-agent stops alone where the tool can (`stopSubagent`, Claude's `stop_task`). A
+        // tool that cannot keeps the Stop on screen, greyed, saying why (D16): there Stop ends
+        // the whole turn, so the composer's own Stop is the way.
+        onStop={stopMissing ? undefined : handleStopShell}
+        stopMissing={stopMissing ?? undefined}
         // The rail pins over ONE card: the one its chips summarize.
         rootRef={p === railParty ? setSubAgentCardEl : undefined}
         highlightRunId={jumped?.id ?? null}
@@ -2661,9 +2670,18 @@ export function ChatPane({
       notices.push({
         key: 'account-switch',
         cut,
-        node: <AccountSwitchBanner key="notice-account-switch" move={conv.accountSwitch} onDismiss={session.dismissAccountSwitch} tool={session.tool === 'codex' ? 'codex' : ''} />,
+        node: <AccountSwitchBanner key="notice-account-switch" move={conv.accountSwitch} onDismiss={session.dismissAccountSwitch} tool={session.tool} />,
       });
     }
+  }
+  // Where a turn moved to another model or account, or that move stopped (C5, D6): one grey
+  // line each, in place, scrolling away with the turns before it.
+  if (!thread && conv.fallbacks?.length) {
+    conv.fallbacks.forEach((f, i) => {
+      const cut = noticeCut(f.at, itemsFrom, conv.items.length, false);
+      if (cut === null) return;
+      notices.push({ key: `fallback-${i}`, cut, node: <FallbackLine key={`notice-fallback-${i}`} frame={f.frame} tool={session.tool} /> });
+    });
   }
   // The error stays as the record of what broke; once a turn has gone out after it (the retry
   // itself, or anything typed since), Retry would resend into a conversation that moved on.
@@ -3445,8 +3463,8 @@ export function ChatPane({
                 so the first frame of a turn is never a different shape. */}
             {isEmpty && !bare && (conv.queued.some((q) => q.resubmit)
               ? (superView
-                ? <WorkingIndicator label={session.tool === 'codex' ? 'Starting Codex…' : session.tool === 'antigravity' ? 'Starting Antigravity…' : 'Starting Claude…'} />
-                : <SuperLiveLine label={t('super.steps.starting').replace('{tool}', session.tool === 'codex' ? 'Codex' : session.tool === 'antigravity' ? 'Antigravity' : 'Claude')} />)
+                ? <WorkingIndicator label={`Starting ${toolName}…`} />
+                : <SuperLiveLine label={t('super.steps.starting').replace('{tool}', toolName)} />)
               : <EmptyState hero={emptyHero} onChip={readOnly ? undefined : (text) => { session.send(text); }} />)}
             {/* An agenda row with nothing linked to it (D5): said, with the way back. */}
             {thread?.empty && threadSid && <SuperThreadEmpty onBack={() => clearThreadFilter(threadSid, 'user')} />}
@@ -3514,7 +3532,7 @@ export function ChatPane({
                 every gap between steps made the pinned transcript jump a row each time. */}
             {!stepsLineLive && (superView ? working : workingPillShown(!ended && session.busy, conv.pending.length, askRouting != null)) && (
               <SuperLiveLine
-                label={session.opened ? undefined : t('super.steps.starting').replace('{tool}', session.tool === 'codex' ? 'Codex' : session.tool === 'antigravity' ? 'Antigravity' : 'Claude')}
+                label={session.opened ? undefined : t('super.steps.starting').replace('{tool}', toolName)}
                 startedAt={conv.turnStartedAt}
               />
             )}
@@ -3672,6 +3690,7 @@ export function ChatPane({
           toolPick={bare ? undefined : toolPick}
           showModel={!bare}
           idlePlaceholder={idlePlaceholder}
+          busyPlaceholder={turnNote ?? undefined}
           sendVia={sendVia}
           // One object, not two cards: whenever the shelf grows a bordered shell above the
           // composer, the composer squares the corners it would otherwise round against it.

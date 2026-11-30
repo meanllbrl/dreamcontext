@@ -17,8 +17,11 @@ import type { OutwardGrant } from './outward.js';
 
 export const SUPER_STATE_VERSION = 1 as const;
 
-/** The tools a child can run on besides Claude; each is refused with no live write gate. */
-export type SuperChildTool = 'codex' | 'antigravity';
+/**
+ * The tool a child runs on besides Claude: a registered tool's stored id (plan gemini-esitlik D2,
+ * `jobs.ts` `childToolOf`); each is refused with no live write gate.
+ */
+export type SuperChildTool = string;
 
 /** What a container can show. `chat` is a child chat's card; `agenda` the super's own agenda
  *  (Waiting on you / Now / Done / Up next, one per stage); the rest are read-only views. */

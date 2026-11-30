@@ -30,7 +30,7 @@ import {
 } from '../../lib/whiteboards/quick-edit.js';
 import { quickEditStatus, readQuickJob, startQuickEdit, stopQuickJob } from '../../lib/whiteboards/quick-edit-jobs.js';
 import { QUICK_ATTACH_MAX } from '../../lib/whiteboards/quick-attachments.js';
-import { readQuickPick } from '../../lib/whiteboards/quick-edit-tools.js';
+import { onDefaultTool, readQuickPick } from '../../lib/whiteboards/quick-edit-tools.js';
 import type { WhiteboardElement } from '../../lib/whiteboards/widgets.js';
 import { boardFileRelPath, locateBoardFile, readBoardFile, WHITEBOARD_MAX_FILE_BYTES, writeBoardFile } from '../../lib/whiteboards/files.js';
 import { readSmallCopy, smallCopyFor } from '../../lib/whiteboards/picture-copies.js';
@@ -721,7 +721,7 @@ export async function handleQuickEditStart(
     return;
   }
   // Claude's sign-in is checked here; Codex and Antigravity say so from their own run (`tool`).
-  const status = pick.tool === 'claude' ? quickEditStatus() : { ok: true as const };
+  const status = onDefaultTool(pick) ? quickEditStatus() : { ok: true as const };
   if (!status.ok) {
     sendJson(res, 412, { error: 'no_claude', message: status.text });
     return;
