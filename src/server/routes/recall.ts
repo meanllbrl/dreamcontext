@@ -175,7 +175,7 @@ export async function handleRecallGet(
         const hits = bm25Search(query, corpusFor(contextRoot, types, minLevel), topK);
         sendJson(res, 200, { query, mode: 'bm25', tier, tookMs: Date.now() - started, hits: hits.map(serializeHit) });
       } catch (err) {
-        sendError(res, 500, 'recall_failed', err instanceof Error ? err.message : 'Recall failed');
+        sendError(res, 500, 'recall_failed', 'Recall failed');
       }
       return;
     }

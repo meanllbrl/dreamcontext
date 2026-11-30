@@ -379,7 +379,8 @@ export function recallWorkerModelError(): string | null {
 async function embedCall<T>(op: RecallWorkerOp, args: unknown, onProgress?: (v: unknown) => void): Promise<T | null> {
   try {
     const a = await callRecallWorker(op, args, { deadlineMs: MODEL_CALL_DEADLINE_MS, onProgress }) as EmbedAnswer<T>;
-    lastModelError = a.v === null ? a.err : null;
+    // The Settings card shows the e5 model: a nano answer never clears or sets its error.
+    if (op !== 'nanoEmbedQuery') lastModelError = a.v === null ? a.err : null;
     return a.v;
   } catch {
     return null; // no worker, a timeout or an exit: the caller's "model not available" path

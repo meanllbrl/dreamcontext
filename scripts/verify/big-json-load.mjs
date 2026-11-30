@@ -22,7 +22,8 @@
  *   BIG_JSON_GOLD    the parity turn set (default ~/.dreamcontext/eval-frozen/dc-202611/gold/train.jsonl);
  *                    BIG_JSON_PARITY=0 skips parity
  *   BIG_JSON_IDLE_WAIT_S  how long to watch the server let go after its last request (default 150)
-$1 *
+ *   BIG_JSON_ENFORCE_ONLY=1  re-judge the recorded numbers (no measuring)
+ *
  * Plan hafiza-sureci (C8), PHASE=after: warm memory is the server plus its recall worker; the idle wait
  * runs three times: (a) after shortlist traffic, (b1) after the server's own rare paths (taxonomy,
  * recall options, a filed task, the Haiku fallback, a 20-image board), (b2) on a second server whose

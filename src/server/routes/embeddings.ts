@@ -8,7 +8,7 @@ import {
 } from '../../lib/embeddings/embedder.js';
 import { callRecallWorker } from '../recall-worker/client.js';
 import { buildCorpus } from '../../lib/recall.js';
-import { refreshEmbeddings, embeddingCacheUsable, embeddingCacheChunkCount } from '../../lib/embeddings/store.js';
+import { refreshEmbeddings, embeddingCacheUsable, embeddingCacheChunkCount, EmbeddingLockBusyError } from '../../lib/embeddings/store.js';
 
 /**
  * Embedding-model + per-vault index routes. Together they back the "Hybrid" recall
@@ -185,9 +185,9 @@ export function startIndexBuild(
             const p = v as { done?: unknown; total?: unknown };
             if (typeof p.done === 'number' && typeof p.total === 'number') { run.done = p.done; run.total = p.total; }
           },
-        }) as { ok: boolean; chunks: number };
+        }) as { ok: boolean; chunks: number; busy?: boolean };
         if (r.ok) { run.state = 'ready'; run.chunks = r.chunks; }
-        else { run.state = 'error'; run.error = 'Embedding model unavailable — could not build the index.'; }
+        else { run.state = 'error'; run.error = r.busy ? new EmbeddingLockBusyError().message : 'Embedding model unavailable — could not build the index.'; }
       } catch (err) {
         run.state = 'error';
         const code = (err as { code?: string }).code;

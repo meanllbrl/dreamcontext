@@ -10,7 +10,7 @@ import { judgeShortlist } from '../../lib/recall-judged.js';
 import { teamFit, teamHitsOf, FIT_QUERY_CHARS } from '../../lib/agents/team-roster.js';
 import { embedPassages, embedQuery, getEmbedModelStatus, startEmbedModelDownload } from '../../lib/embeddings/embedder.js';
 import { nanoEmbedQuery } from '../../lib/embeddings/nano.js';
-import { refreshEmbeddings } from '../../lib/embeddings/store.js';
+import { EmbeddingLockBusyError, refreshEmbeddings } from '../../lib/embeddings/store.js';
 import type { RecallTier } from '../../lib/recall-cloud-config.js';
 import { realPath } from '../../lib/real-path.js';
 import { corpusFor, serializeHit } from '../routes/recall.js';
@@ -194,6 +194,10 @@ async function indexBuild(root: string, ctx: OpContext): Promise<unknown> {
       waitForLock: true,
     });
     return result === null ? { ok: false, chunks: 0 } : { ok: true, chunks: result.index.chunks.length };
+  } catch (err) {
+    // Another writer held the lock past the wait: the server shows its own "try again" line.
+    if (err instanceof EmbeddingLockBusyError) return { ok: false, chunks: 0, busy: true };
+    throw err;
   } finally {
     clearInterval(beat);
   }
