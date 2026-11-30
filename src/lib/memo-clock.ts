@@ -85,21 +85,43 @@ export function _resetMemoClock(): void {
   lastReleaseAt = 0;
 }
 
+/** Full collections after a release: the first frees the memos, the later ones what it left. */
+export const COLLECT_PASSES = 3;
+const COLLECT_GAP_MS = 250;
+
 /**
- * One full collection once the released memos are unreachable. An idle server allocates nothing,
- * so V8 would never collect on its own and the freed memory would stay resident. Never throws.
+ * Full collections once the released memos are unreachable. An idle server allocates nothing, so
+ * V8 would never collect on its own and the freed memory would stay resident. One collection is
+ * not enough (measured, b2 of verify:big-json-load): the native backing of released Buffers is
+ * only freed once their finalizers ran, on the NEXT collection (40 MB), and V8 gives back its
+ * emptied heap pages only on a later one (110 -> 59 MB committed). So up to COLLECT_PASSES
+ * collections, a macrotask apart, stopping early once one shrinks neither the committed heap nor
+ * the buffers. Never throws.
  */
 function collectSoon(): void {
   const t = setTimeout(() => {
+    let gc: () => void;
     try {
       setFlagsFromString('--expose-gc');
-      (runInNewContext('gc') as () => void)();
-      if (process.env.DREAMCONTEXT_DEBUG) {
+      gc = runInNewContext('gc') as () => void;
+    } catch { return; /* no collector hook: the memory is still freed on the next allocation burst */ }
+    let pass = 0;
+    let prev: NodeJS.MemoryUsage | null = null;
+    const step = () => {
+      try {
+        gc();
+        pass++;
         const m = process.memoryUsage();
-        const mb = (x: number) => Math.round(x / 1048576);
-        console.error(`[memo-clock] released: rss ${mb(m.rss)} heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} external ${mb(m.external)} buffers ${mb(m.arrayBuffers)} MB`);
-      }
-    } catch { /* no collector hook: the memory is still freed on the next allocation burst */ }
+        if (process.env.DREAMCONTEXT_DEBUG) {
+          const mb = (x: number) => Math.round(x / 1048576);
+          console.error(`[memo-clock] released (pass ${pass}): rss ${mb(m.rss)} heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} external ${mb(m.external)} buffers ${mb(m.arrayBuffers)} MB`);
+        }
+        const shrank = prev === null || m.heapTotal < prev.heapTotal || m.arrayBuffers < prev.arrayBuffers;
+        prev = m;
+        if (pass < COLLECT_PASSES && shrank) setTimeout(step, COLLECT_GAP_MS).unref?.();
+      } catch { /* a failed pass ends the series */ }
+    };
+    step();
   }, 2000);
   t.unref?.();
 }
