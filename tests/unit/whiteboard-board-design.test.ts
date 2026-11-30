@@ -38,9 +38,9 @@ function board() {
   const dark = theme({ name: 'dark', scheme: 'dark', extends: 'light', tokens: { bg: '#000000', text: '#eeeeee' } });
   const button = master(
     { name: 'button', level: 'atom', states: ['default', 'pressed'], ux: 'Press <b>down</b>' },
-    '<button class="b">{label}</button><style>.b{background:var(--primary)}[data-dc-state~=pressed] > .b{transform:translateY(2px)}</style>',
+    '<button class="b">{{label}}</button><style>.b{background:var(--primary)}[data-dc-state~=pressed] > .b{transform:translateY(2px)}</style>',
   );
-  const screen = master({ name: 'home', level: 'screen', size: [1440, 900] }, '<main>{{button label="Go"}}</main>');
+  const screen = master({ name: 'home', level: 'screen', size: [1440, 900] }, '<main><dc-use master="button" label="Go"></dc-use></main>');
   const onLight = use({ master: 'button', theme: 'light' });
   const onDark = use({ master: 'button', theme: 'dark' });
   const pressed = use({ master: 'button', theme: 'light', state: ['pressed'] });
@@ -63,7 +63,7 @@ describe('the design signature (C6)', () => {
     const sig = designSignature(b.all);
     const tokenEdit = b.all.map((el) => (el === b.light ? theme({ name: 'light', scheme: 'light', tokens: { primary: '#ff0000', bg: '#ffffff', text: '#111111' } }) : el));
     expect(designSignature(tokenEdit)).not.toBe(sig);
-    const htmlEdit = b.all.map((el) => (el === b.button ? { ...el, customData: { dc: { ...dcOf(el), html: '<button>{label}!</button>' } } } : el));
+    const htmlEdit = b.all.map((el) => (el === b.button ? { ...el, customData: { dc: { ...dcOf(el), html: '<button>{{label}}!</button>' } } } : el));
     expect(designSignature(htmlEdit)).not.toBe(sig);
     const twin = master({ name: 'button', level: 'atom' }, '<i>twin</i>');
     const order1 = [...b.all, { ...twin, index: 'z0' }];
@@ -140,7 +140,7 @@ describe('the page each design card draws (C6, C7)', () => {
     const d = nextBoardDesign(null, b.all).design;
     const page = designPage(d, b.home.id, dcOf(b.home))!;
     expect(page.notice).toBeUndefined();
-    expect(page.body).toContain('Go');
+    expect(page.body).toContain('<button class="b">Go</button>');
   });
 });
 
