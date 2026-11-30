@@ -3,8 +3,25 @@
  * (and `npm run build`, which has no Tauri runtime) never fails when the desktop
  * APIs are absent. Outside the desktop app these fall back to web behaviour.
  */
+import type { BackgroundThrottlingPolicy } from '@tauri-apps/api/window';
 import { checklistWindowLabel } from './checklistStore';
 import { showWebviewConfirm } from './confirmDialog';
+
+/**
+ * The shell of every window that can hold a project's chats (a project window, the Launcher
+ * rebuilt here), the same as the `main` window lib.rs builds (`launcher_builder`):
+ *  - an overlay title bar, so the app's own header IS the title bar;
+ *  - no OS drag/drop handler (it swallows the webview's HTML5 drag events: Kanban);
+ *  - never suspended while hidden (macOS 14+): the server's chat sockets ask this page to open
+ *    a delegated child, close an ended one, answer a card, and WebKit's default left those
+ *    frames 36 s to 284 s unread in a hidden window (field 2026-11-30, window-open.log).
+ */
+const PROJECT_WINDOW_SHELL = {
+  titleBarStyle: 'overlay',
+  hiddenTitle: true,
+  dragDropEnabled: false,
+  backgroundThrottling: 'disabled' as BackgroundThrottlingPolicy,
+} as const;
 
 /** True only inside the Tauri v2 webview (the desktop shell). */
 export function isDesktop(): boolean {
@@ -533,14 +550,7 @@ export async function openVaultWindow(
       url: `${window.location.origin}${url}`,
       title: `dreamcontext — ${name}`,
       ...(at ?? { width: 1280, height: 800 }),
-      // macOS: transparent title bar so our own header IS the title bar and the
-      // traffic-light buttons float over it (matches the launcher window).
-      titleBarStyle: 'overlay',
-      hiddenTitle: true,
-      // Off by default Tauri turns on an OS-level drag/drop handler that
-      // swallows the webview's HTML5 dragover/drop events — which breaks the
-      // Kanban task drag-and-drop. Disable it so DnD works.
-      dragDropEnabled: false,
+      ...PROJECT_WINDOW_SHELL,
     });
     await awaitWindowCreated(win, `vault "${name}"`);
     return 'created';
@@ -949,9 +959,7 @@ export async function openLauncherHome(): Promise<void> {
       title: 'dreamcontext',
       width: 1280,
       height: 800,
-      titleBarStyle: 'overlay',
-      hiddenTitle: true,
-      dragDropEnabled: false,
+      ...PROJECT_WINDOW_SHELL,
     });
     await awaitWindowCreated(win, 'launcher');
     return;

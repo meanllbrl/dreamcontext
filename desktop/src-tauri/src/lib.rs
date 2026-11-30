@@ -1233,6 +1233,13 @@ pub(crate) fn launcher_builder(
     // native title bar stays (the dashboard drops the traffic-light inset there).
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(TitleBarStyle::Overlay).hidden_title(true);
+    // macOS 14+: a HIDDEN window's page is never suspended. The server's chat sockets ask this
+    // page to open a delegated child, close an ended one, answer a card; WebKit's default
+    // suspends a hidden page, so each of those frames sat 36 s to 284 s until it woke (field
+    // 2026-11-30, window-open.log: every late answer `hidden: true`, `gotAt` = the answer's own
+    // second, at load 0.6 too). Animation frames still stop while hidden.
+    #[cfg(target_os = "macos")]
+    let builder = builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     if native_drop {
         return Ok(builder);
     }

@@ -88,7 +88,7 @@ describe('super delegate answered late', () => {
     _resetSuperInbox();
     resetWindowControl();
     resetCapacityForTests();
-    _setDelegateWaitsForTests({ answerMs: 40, graceMs: 10, lateMs: 300, marginMs: 100 });
+    _setDelegateWaitsForTests({ answerMs: 40, graceMs: 10, lateMs: 300, marginMs: 100, quick: false });
     _setOpenLogHomeForTests(dir);
     // The window never answers by itself: each test answers (or not) when it wants.
     token = mintWindowToken({ send: (f) => { frames.push(f); return true; }, vault: 'acme', contextRoot: root, sessionId: 'sup-1', mode: 'super' }).token;
@@ -223,7 +223,7 @@ describe('super delegate answered late', () => {
   });
 
   it('an answer in time says started: true only once the child runs; else unverified, never started', async () => {
-    _setDelegateWaitsForTests({ answerMs: 2_000, graceMs: 10, lateMs: 300, liveMs: 300 });
+    _setDelegateWaitsForTests({ answerMs: 2_000, graceMs: 10, lateMs: 300, liveMs: 300, quick: false });
     const answer = (sid: string) => until(() => commands().length > 0).then(() => deliverSuperResult(token, commands()[0].id, { ok: true, result: { sessionId: sid } }));
     const [notLive] = await Promise.all([delegate({ prompt: 'Job one.', brief: 'one' }), answer('child-not-live')]);
     expect(notLive.json.result).toMatchObject({ sessionId: 'child-not-live', started: 'unverified' });
