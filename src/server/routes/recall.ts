@@ -1,4 +1,6 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import {
   buildCorpus,
   bm25Search,
@@ -269,11 +271,32 @@ export function releaseRecallIfIdle(now: number = Date.now()): boolean {
   const e5 = releaseModel();
   const nano = releaseNanoModel();
   const models = e5 && nano;
+  collectSoon();
   if (models && idleTimer !== null) {
     clearInterval(idleTimer);
     idleTimer = null;
   }
   return models;
+}
+
+/**
+ * One full collection once the released memos and model sessions are unreachable. An idle server allocates
+ * nothing, so V8 would never collect on its own and the freed gigabyte would stay resident (measured: 962 MB
+ * flat for minutes after release). Dispose is async, so it waits a moment; never throws.
+ */
+function collectSoon(): void {
+  const t = setTimeout(() => {
+    try {
+      setFlagsFromString('--expose-gc');
+      (runInNewContext('gc') as () => void)();
+      if (process.env.DREAMCONTEXT_DEBUG) {
+        const m = process.memoryUsage();
+        const mb = (x: number) => Math.round(x / 1048576);
+        console.error(`[recall-idle] released: rss ${mb(m.rss)} heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} external ${mb(m.external)} buffers ${mb(m.arrayBuffers)} MB`);
+      }
+    } catch { /* no collector hook: the memory is still freed on the next allocation burst */ }
+  }, 2000);
+  t.unref?.();
 }
 
 function startIdleTimer(): void {
@@ -330,6 +353,8 @@ async function handleShortlist(req: IncomingMessage, res: ServerResponse, body: 
   touchRecallIdle();
   try {
     const corpus = buildCorpusCached(contextRoot);
+    // The corpus walk and the ranking are each ~100 ms of synchronous work: let the loop answer the UI's polls between them.
+    await new Promise<void>((r) => setImmediate(r));
     const shortlist = await judgeShortlist(search, prev, corpus, contextRoot, { tier, now });
     const teamHits = teamQuery ? teamHitsOf(teamQuery, corpus, now) : undefined;
     sendJson(res, 200, { kind: 'shortlist', tier, shortlist, ...(teamHits ? { teamHits } : {}) });

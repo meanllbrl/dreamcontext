@@ -85,7 +85,8 @@ if (FIXED) {
   globalThis.Date = FixedDate;
 }
 const OUT = process.env.BIG_JSON_SPY_OUT;
-const RE = /\.recall-cache|\.embeddings|voyage-4\.f32|\/models\//;
+// K4-1 names these: the corpus cache, the e5 store, the old cache.json, the cloud vectors and any model file.
+const RE = /\.recall-cache|\.embeddings\/(e5|cache\.json)|voyage-4\.f32|\/models\//;
 const seen = new Set();
 const note = (p) => { try { const s = String(p); if (RE.test(s)) seen.add(s); } catch {} };
 for (const name of ['openSync', 'readFileSync', 'open', 'readFile', 'createReadStream']) {
@@ -234,6 +235,14 @@ function psOf(pid) {
   }
 }
 
+/** macOS phys_footprint (what Activity Monitor shows): unlike ps RSS it leaves out pages malloc freed but still maps. */
+function footprintOf(pid) {
+  try {
+    const m = /Footprint: ([\d.]+) (KB|MB|GB)/.exec(execFileSync('footprint', ['-p', String(pid)], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }));
+    return m ? r1(Number(m[1]) * ({ KB: 1 / 1024, MB: 1, GB: 1024 })[m[2]]) : NaN;
+  } catch { return NaN; }
+}
+
 async function startServer(s) {
   const port = await freePort();
   mkdirSync(join(s.home, '.dreamcontext'), { recursive: true });
@@ -378,7 +387,7 @@ async function main() {
 
   // K4-1 / K4-3: with the app's server.
   const srv = await startServer(s);
-  numbers.server = { idleBaseRssMB: psOf(srv.pid).rssMB };
+  numbers.server = { idleBaseRssMB: psOf(srv.pid).rssMB, idleBaseFootprintMB: footprintOf(srv.pid) };
   const env = { ...s.env, DREAMCONTEXT_DASHBOARD_PORT: String(srv.port) };
   const w0 = performance.now();
   await runHook(s, env, PROMPT);
@@ -397,6 +406,7 @@ async function main() {
     p50Ms: r1(pct(probe.result.map((x) => x.ms), 50)), p95Ms: r1(pct(probe.result.map((x) => x.ms), 95)), loopMaxMs: probe.loopMaxMs,
   };
   numbers.server.warmRssMB = psOf(srv.pid).rssMB;
+  numbers.server.warmFootprintMB = footprintOf(srv.pid);
   log(`server: idle ${numbers.server.idleBaseRssMB} MB, warm ${numbers.server.warmRssMB} MB, shortlist p95 ${numbers.server.shortlist.p95Ms} ms (status ${numbers.server.shortlist.statuses}), loop max ${probe.loopMaxMs} ms`);
 
   // BEFORE has no shortlist route: its hook builds the list itself with or without a server.
@@ -409,8 +419,9 @@ async function main() {
     rssTrail.push(psOf(srv.pid).rssMB);
   }
   numbers.server.afterIdleRssMB = rssTrail[rssTrail.length - 1];
+  numbers.server.afterIdleFootprintMB = footprintOf(srv.pid);
   numbers.server.idleTrailMB = rssTrail;
-  log(`server after ${IDLE_WAIT_S} s idle: ${numbers.server.afterIdleRssMB} MB`);
+  log(`server after ${IDLE_WAIT_S} s idle: ${numbers.server.afterIdleRssMB} MB rss, ${numbers.server.afterIdleFootprintMB} MB footprint (warm ${numbers.server.warmFootprintMB}, base ${numbers.server.idleBaseFootprintMB})`);
   await srv.stop();
   await measureEdits(s, numbers);
 
@@ -436,10 +447,13 @@ async function measureEdits(s, numbers) {
   const embDir = join(s.ctx, '.embeddings');
   const kdoc = readdirSync(join(s.ctx, 'knowledge')).filter((f) => f.endsWith('.md') && !f.startsWith('.')).sort()[0];
   const sections = Array.from({ length: 8 }, (_, i) => `\n## Measured section ${i}\n\nThe bucket test adds section ${i} with its own words: orbit ${i}, tile ${i * 7}, ledger ${i * 13}.\n`).join('');
+  // Settle first: the turns before leave chunks the hook's inline cap did not embed; K4-5 measures the edit alone.
+  const refresh = () => execFileSync(process.execPath, [DIST, 'embed', 'refresh'], { cwd: s.proj, env: { ...s.env, NODE_OPTIONS: '' }, stdio: 'ignore', timeout: 300_000 });
+  try { refresh(); } catch (err) { log(`settling embed refresh failed: ${err.message.split('\n')[0]}`); }
   appendFileSync(join(s.ctx, 'knowledge', kdoc), sections);
   const before5 = listing(embDir);
   try {
-    execFileSync(process.execPath, [DIST, 'embed', 'refresh'], { cwd: s.proj, env: { ...s.env, NODE_OPTIONS: '' }, stdio: 'ignore', timeout: 300_000 });
+    refresh();
   } catch (err) { log(`embed refresh failed: ${err.message.split('\n')[0]}`); }
   numbers.embedRefresh = writtenSince(embDir, before5, (rel) => !/^voyage|dedup-log|space\.json/.test(rel));
   log(`embed refresh: ${numbers.embedRefresh.mb} MB written in ${numbers.embedRefresh.files} files (${numbers.embedRefresh.buckets} buckets)`);
