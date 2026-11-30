@@ -30,7 +30,7 @@ import {
   markSessionRecall, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn, markSessionWork, sessionWork,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
 } from '../../lib/hook-delivery.js';
-import { judgedRecall, type JudgedHit, type JudgedRecall } from '../../lib/recall-judged.js';
+import { judgedRecall, judgedSearchOf, shortlistFromWire, type JudgedHit, type JudgedRecall, type Shortlist } from '../../lib/recall-judged.js';
 import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
 import { callDir as judgeCallDir, type RunJudgeOpts } from '../../lib/recall-judge.js';
 import type { SleepState, Bookmark, SessionRecord } from './sleep.js';
@@ -77,7 +77,7 @@ import type { Grant } from '../../lib/grants/types.js';
 import { grantRoots } from '../../lib/t3-bridge/policy.js';
 import { chatTabTitleNudge, chatTabTitleStopBlock } from '../../lib/chat-tab-title-nudge.js';
 import { bm25Search, docKey, loadSkillDocs, namedProjectSkills, queryTermCount, RECALL_STRONG_SCORE, strongRecallHit, type RecallHit, type CorpusDoc } from '../../lib/recall.js';
-import { RECALL_QUERY_MIN_CHARS, promptOwnerText, recallQuery, recallTurn, stripSuperTeamBlocks, teamPromptDirectives, teamRouteOf } from '../../lib/agents/team-roster.js';
+import { RECALL_QUERY_MIN_CHARS, promptOwnerText, recallQuery, recallTurn, stripSuperTeamBlocks, teamFitQuery, teamHitsFromWire, teamPromptDirectives, teamRouteOf, type TeamHit } from '../../lib/agents/team-roster.js';
 import { REMEMBER_INTENT_LINE, detectRememberIntent } from '../../lib/remember-intent.js';
 import { nearLimitLine } from '../../lib/super/usage-line.js';
 import {
@@ -848,6 +848,75 @@ export function judgeFor(recallMode: RecallMode, env: NodeJS.ProcessEnv = proces
 export interface JudgedPromptRecall {
   result: JudgedRecall;
   label: string;
+  /** The AI Team match the server ran with the shortlist (`teamQuery` given and the server answered), else absent. */
+  teamHits?: TeamHit[];
+}
+
+/** What a shortlist request needs; `now` pins the BM25 recency score to the hook's clock. */
+export interface ShortlistRequest {
+  search: string;
+  prev: string | null;
+  root: string;
+  tier: RecallTier;
+  now: Date;
+  /** The owner's words for the AI Team line (`teamFitQuery`), when this chat shows one. */
+  teamQuery?: string | null;
+}
+
+/**
+ * Ask the running dashboard server for the judge's shortlist (POST /api/recall/prompt `kind: 'shortlist'`):
+ * BM25, e5, the cloud index and every passage come from its warm memory, so this process loads no corpus,
+ * no vectors and no model. Null on anything but a 200 whose `kind` and `tier` match (no server, another
+ * vault, an older server's 400, a timeout, a malformed answer): the caller then builds the list itself.
+ */
+export function shortlistViaDashboard(
+  r: ShortlistRequest,
+  opts: { port?: number; timeoutMs?: number; home?: string } = {},
+): Promise<{ shortlist: Shortlist; teamHits?: TeamHit[] } | null> {
+  const port = opts.port ?? resolveRecallServerPort(process.env, opts.home);
+  const timeoutMs = opts.timeoutMs ?? RECALL_VIA_SERVER_TIMEOUT_MS;
+  let vault: string | null = null;
+  try {
+    const projectRoot = resolve(dirname(r.root));
+    vault = listVaults(opts.home).find((v) => resolve(v.path) === projectRoot)?.name ?? null;
+  } catch { /* unregistered: the server's own vault must then be this one */ }
+  const body = JSON.stringify({
+    kind: 'shortlist', search: r.search, prev: r.prev, root: r.root, tier: r.tier, now: r.now.toISOString(),
+    ...(r.teamQuery ? { teamQuery: r.teamQuery } : {}),
+  });
+  return new Promise((done0) => {
+    let settled = false;
+    const done = (v: { shortlist: Shortlist; teamHits?: TeamHit[] } | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      done0(v);
+    };
+    const timer = setTimeout(() => { req.destroy(); done(null); }, timeoutMs);
+    const headers: Record<string, string | number> = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) };
+    if (vault) headers['x-dreamcontext-vault'] = vault;
+    const req = httpRequest({ host: '127.0.0.1', port, path: '/api/recall/prompt', method: 'POST', headers }, (res) => {
+      let data = '';
+      res.setEncoding('utf-8');
+      res.on('data', (c: string) => { data += c; });
+      res.on('end', () => {
+        if (res.statusCode !== 200) return done(null);
+        try {
+          const parsed = JSON.parse(data) as { kind?: unknown; tier?: unknown; shortlist?: unknown; teamHits?: unknown };
+          if (parsed.kind !== 'shortlist' || parsed.tier !== r.tier) return done(null);
+          const shortlist = shortlistFromWire(parsed.shortlist);
+          if (!shortlist) return done(null);
+          const teamHits = r.teamQuery ? teamHitsFromWire(parsed.teamHits) : null;
+          done(teamHits ? { shortlist, teamHits } : { shortlist });
+        } catch {
+          done(null);
+        }
+      });
+      res.on('error', () => done(null));
+    });
+    req.on('error', () => done(null));
+    req.end(body);
+  });
 }
 
 /**
@@ -857,11 +926,26 @@ export interface JudgedPromptRecall {
  */
 export async function judgedPromptRecall(
   prompt: string, prev: string | null, root: string, recallMode: RecallMode, judge: 'claude' | 'codex',
-  o: { env?: NodeJS.ProcessEnv; home?: string; seen?: SessionRecall; about?: string | null } = {},
+  o: {
+    env?: NodeJS.ProcessEnv; home?: string; seen?: SessionRecall; about?: string | null;
+    /** The AI Team line's query (`teamFitQuery`): matched by the server with the shortlist when it answers. */
+    teamQuery?: string | null;
+    /** The dashboard's shortlist (tests inject; `null` = never ask it). */
+    viaDashboard?: typeof shortlistViaDashboard | null;
+    now?: Date;
+  } = {},
 ): Promise<JudgedPromptRecall> {
   const env = o.env ?? process.env;
   const tier = recallMode === 'hybrid' ? resolvePromptTier(root, env, o.home).tier : 'local';
-  const corpus = buildCorpusCached(root);
+  const now = o.now ?? new Date();
+  // The free half (BM25, e5, the cloud index, passages) from the app's warm server when it runs; the judge
+  // stays here, on this session's own account. No server, another vault, an older server: built here, as before.
+  let remote: { shortlist: Shortlist; teamHits?: TeamHit[] } | null = null;
+  if (o.viaDashboard !== null && env.DREAMCONTEXT_RECALL_VIA_SERVER !== '0') {
+    const { search } = judgedSearchOf(prompt, o.about);
+    remote = await (o.viaDashboard ?? shortlistViaDashboard)({ search, prev, root, tier, now, teamQuery: o.teamQuery ?? null }, { home: o.home }).catch(() => null);
+  }
+  const corpus = remote ? [] : buildCorpusCached(root);
   let judgeOpts: RunJudgeOpts = {};
   if (judge === 'codex') {
     const { askCommand, readAskOutput } = await import('../../lib/cross-tool-ask.js');
@@ -881,15 +965,16 @@ export async function judgedPromptRecall(
   }
   const { whenLinesLookup } = await import('../../lib/when-lines.js');
   const result = await judgedRecall(prompt, prev, corpus, root, {
-    tier, home: o.home,
+    tier, home: o.home, now,
     inContext: o.seen?.inContext, passedOver: o.seen?.passedOver,
     whenLines: whenLinesLookup(root, o.home),
     judge: judgeOpts,
     about: o.about ?? null,
+    ...(remote ? { shortlist: remote.shortlist } : {}),
   });
   const where = result.channel === 'voyage' ? 'cloud index' : result.channel === 'e5' ? 'local search' : 'keyword search';
   const label = `${judge === 'codex' ? 'Codex judge' : 'Haiku'} · ${where}`;
-  return { result, label };
+  return remote?.teamHits ? { result, label, teamHits: remote.teamHits } : { result, label };
 }
 
 /**
@@ -899,7 +984,7 @@ export async function judgedPromptRecall(
 export function renderJudgedBlock(hits: readonly JudgedHit[], label: string): string[] {
   const lines: string[] = ['', `— Memory recall (${label}, top ${hits.length}) —`];
   for (const h of hits) {
-    const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.body)})`;
+    const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.bodyChars)})`;
     lines.push(`  [${h.doc.type}${h.level >= 2 ? ' · must' : ''}] ${h.doc.relPath}${size}`);
     if (h.reason) lines.push(`    Why: ${capLine(h.reason, RECALL_SNIPPET_MAX_CHARS)}`);
     else if (h.doc.description) lines.push(`    ${capLine(h.doc.description, RECALL_SNIPPET_MAX_CHARS)}`);
@@ -2198,8 +2283,8 @@ export const PATTERN_BANNER_REMINDER =
   '  ⛔ FOLLOW these; update that file if the user corrects one.';
 
 /** A recalled file's size, so the agent reads the matching section of a big one, never the whole (MM-13). */
-export function hitSize(body: string): string {
-  const n = body.length;
+export function hitSize(body: string | number): string {
+  const n = typeof body === 'number' ? body : body.length;
   return n >= 1000 ? `${Math.round(n / 1000)}k chars` : `${n} chars`;
 }
 
@@ -4068,6 +4153,15 @@ export function registerHookCommand(program: Command): void {
       // ── A member's past work (uye-gecmis-is D8): asked now, in parallel with recall, printed after it.
       const pastWork = pastWorkForTurn(root, rawPrompt, input as Record<string, unknown>);
 
+      // The AI Team member line's route (an app chat only, never a nested hook, a background sleep cycle
+      // or an automation run). Decided before recall so the server can match the line with the shortlist.
+      const teamRoute = (() => {
+        const route = teamRouteOf(process.env.DREAMCONTEXT_TEAM_ROUTE);
+        return route && !isNestedClaudeHook() && !isBackgroundAutoSleep() && !process.env.DREAMCONTEXT_AUTOMATION_SLUG ? route : null;
+      })();
+      const teamPrompt = String((input as Record<string, unknown>).prompt ?? '');
+      let serverTeamHits: TeamHit[] | undefined;
+
       // Memory recall injection — single Haiku call sees corpus index + prompt,
       // returns only relevant docs. Falls back to raw BM25 if Haiku fails.
       // Mode via the shared resolver so the hook, `memory recall`, and /api/recall
@@ -4094,7 +4188,10 @@ export function registerHookCommand(program: Command): void {
               const judge = judgeFor(recallMode);
               let judged: JudgedPromptRecall | null = null;
               if (judge !== null) {
-                judged = await judgedPromptRecall(turn.words, prevOwner, root, recallMode, judge, { seen, about: turn.about });
+                judged = await judgedPromptRecall(turn.words, prevOwner, root, recallMode, judge, {
+                  seen, about: turn.about, teamQuery: teamRoute ? teamFitQuery(teamPrompt) : null,
+                });
+                serverTeamHits = judged.teamHits;
                 const r = judged.result;
                 if (process.env.DREAMCONTEXT_RECALL_TIMING === '1') {
                   console.error(JSON.stringify({ judged: r.outcome, channel: r.channel, shown: r.shown.length, picked: r.hits.length, searchMs: r.searchMs, judgeMs: r.judgeMs, usd: r.usd }));
@@ -4105,7 +4202,7 @@ export function registerHookCommand(program: Command): void {
                   hadRecallHits = true;
                 }
                 // Passed over only when the judge decided: a failed or late judge looked at nothing.
-                markSessionRecall(recallSid, r.hits.map((h) => docKey(h.doc)), r.outcome === 'picked' ? r.shown : []);
+                markSessionRecall(recallSid, r.hits.map((h) => h.key), r.outcome === 'picked' ? r.shown : []);
                 // A judge that was late or answered badly this once: JUDGE_FALLBACK (nothing extra). A judge
                 // that cannot run at all (no claude, signed out, out of quota) makes this a no-model machine:
                 // the model-free rule answers, as it does for every user without a model.
@@ -4196,12 +4293,12 @@ export function registerHookCommand(program: Command): void {
       // `super team ask`; offer: offer the owner to ask it). Never on a server-written Super turn,
       // never on a quote or a held digest (team-roster.ts `ownerWords`). Own try/catch.
       {
-        const route = teamRouteOf(process.env.DREAMCONTEXT_TEAM_ROUTE);
         // A background sleep cycle or an automation run a chat started is no chat, whatever it
-        // inherited (the spawns strip the route too; neither gate alone is load-bearing).
-        if (route && !isNestedClaudeHook() && !isBackgroundAutoSleep() && !process.env.DREAMCONTEXT_AUTOMATION_SLUG) {
+        // inherited (the spawns strip the route too; neither gate alone is load-bearing): `teamRoute`.
+        if (teamRoute) {
           try {
-            const lines = teamPromptDirectives({ prompt: String((input as Record<string, unknown>).prompt ?? ''), contextRoot: root, route });
+            // The server's match when it built this turn's shortlist; else the search runs here.
+            const lines = teamPromptDirectives({ prompt: teamPrompt, contextRoot: root, route: teamRoute, ...(serverTeamHits ? { hits: serverTeamHits } : {}) });
             if (lines.length) console.log(['', '— AI Team —', ...lines.map((l) => `  ${l}`)].join('\n'));
           } catch (teamErr) {
             if (process.env.DREAMCONTEXT_DEBUG) console.error('[team] error:', (teamErr as Error).message ?? teamErr);

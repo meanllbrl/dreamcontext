@@ -62,6 +62,8 @@ export function poolAndNormalize(
 /** One forward pass: the hidden states of a single prompt, its attention mask and the shape. */
 export interface NanoRunner {
   run(prompt: string): Promise<{ hidden: ArrayLike<number>; mask: ArrayLike<number | bigint>; tokens: number; width: number }>;
+  /** Free the model's memory (idle release); optional for injected runners. */
+  dispose?(): unknown;
 }
 export type NanoLoader = (opts: { home: string; allowRemote: boolean; onProgress: (p: TfProgress) => void }) => Promise<NanoRunner>;
 interface TfProgress { status: string; file?: string; progress?: number; loaded?: number; total?: number }
@@ -86,6 +88,9 @@ const defaultLoader: NanoLoader = async ({ home, allowRemote, onProgress }) => {
       const out = await model(inputs);
       const [, tokens, width] = out.last_hidden_state.dims as number[];
       return { hidden: out.last_hidden_state.data as Float32Array, mask: inputs.attention_mask.data as BigInt64Array, tokens, width };
+    },
+    dispose() {
+      return (model as unknown as { dispose?: () => unknown }).dispose?.();
     },
   };
 };
@@ -120,6 +125,7 @@ function loadRunner(home: string, allowRemote: boolean): Promise<NanoRunner | nu
       try {
         const runner = await (loaderOverride ?? defaultLoader)({ home, allowRemote, onProgress: recordProgress });
         status.state = 'ready';
+        try { onModelLoaded?.(); } catch { /* a listener never breaks a load */ }
         return runner;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -173,8 +179,45 @@ export function startNanoDownload(home: string = homedir()): EmbedModelStatus {
 export async function nanoEmbedQuery(text: string, opts: { home?: string } = {}): Promise<Float32Array | null> {
   const home = opts.home ?? homedir();
   if (!isNanoDownloaded(home)) return null;
-  const runner = await loadRunner(home, false);
-  if (runner === null) return null;
-  const { hidden, mask, tokens, width } = await runner.run(VOYAGE_QUERY_PROMPT + text);
-  return poolAndNormalize(hidden, mask, tokens, width, VOYAGE_DIMS);
+  inFlight++;
+  try {
+    const runner = await loadRunner(home, false);
+    if (runner === null) return null;
+    const { hidden, mask, tokens, width } = await runner.run(VOYAGE_QUERY_PROMPT + text);
+    return poolAndNormalize(hidden, mask, tokens, width, VOYAGE_DIMS);
+  } finally {
+    inFlight--;
+    lastUsedAt = Date.now();
+  }
+}
+
+// ── idle release (the server lets go of the model after a quiet spell) ─────────
+
+let inFlight = 0;
+let lastUsedAt = 0;
+let onModelLoaded: (() => void) | null = null;
+
+/** Called once each time the model finishes loading (the server starts its idle timer there). */
+export function setNanoLoadListener(fn: (() => void) | null): void {
+  onModelLoaded = fn;
+}
+
+/** Epoch ms of the last finished query (0 = never). */
+export function nanoLastUsedAt(): number {
+  return lastUsedAt;
+}
+
+/**
+ * Dispose the loaded model so its memory goes back to the OS; the next query loads it again. Does nothing
+ * and returns false while a query is running or a download is in progress. True when nothing is loaded or
+ * it was released.
+ */
+export function releaseNanoModel(): boolean {
+  if (inFlight > 0 || status.state === 'downloading') return false;
+  const p = runnerPromise;
+  if (p === null) return true;
+  runnerPromise = null;
+  if (status.state === 'ready') status.state = 'not_downloaded';
+  void p.then((r) => r?.dispose?.()).catch(() => undefined);
+  return true;
 }

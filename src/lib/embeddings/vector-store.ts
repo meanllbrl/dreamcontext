@@ -166,6 +166,11 @@ function indexSignature(root: string, profile: CloudProfileId): string | null {
   }
 }
 
+/** Forget every loaded cloud index (idle release: the next load reads the files again). */
+export function releaseVectorIndexMemo(): void {
+  indexMemo.clear();
+}
+
 /** The dense index of the cloud profile, or null when none was built. */
 export function loadVectorIndex(contextRoot: string, profile: CloudProfileId): DenseIndex | null {
   const key = `${contextRoot}\u0000${profile}`;

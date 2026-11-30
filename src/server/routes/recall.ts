@@ -15,8 +15,16 @@ import { hybridPromptRecall, toWirePromptHit } from '../../cli/commands/hook.js'
 import { hybridVaultSearch, toWireQueryHit } from '../../cli/commands/memory.js';
 import { minTier, resolvePromptTier, type RecallTier } from '../../lib/recall-cloud-config.js';
 import { sendJson, sendError, parseJsonBody } from '../middleware.js';
-import { isLoopback } from './agent-spawn-shared.js';
+import { isLoopback, isLoopbackHostHeader } from './agent-spawn-shared.js';
 import { realPath } from '../../lib/real-path.js';
+import { buildCorpusCached, resetCorpusCacheMemo } from '../../lib/recall-corpus-cache.js';
+import { judgeShortlist } from '../../lib/recall-judged.js';
+import { teamHitsOf, FIT_QUERY_CHARS } from '../../lib/agents/team-roster.js';
+import { releaseShardStores } from '../../lib/shard-store.js';
+import { releaseEmbeddingMemos } from '../../lib/embeddings/store.js';
+import { releaseVectorIndexMemo } from '../../lib/embeddings/vector-store.js';
+import { embedModelLastUsedAt, releaseModel, setEmbedModelLoadListener } from '../../lib/embeddings/embedder.js';
+import { nanoLastUsedAt, releaseNanoModel, setNanoLoadListener } from '../../lib/embeddings/nano.js';
 
 
 // Every channel the engine can produce — derived from CORPUS_TYPES, never
@@ -190,6 +198,10 @@ export async function handleRecallPromptPost(
     return;
   }
   const body = await parseJsonBody(req);
+  if (body?.kind === 'shortlist') {
+    await handleShortlist(req, res, body as Record<string, unknown>, contextRoot);
+    return;
+  }
   const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
   const root = typeof body?.root === 'string' ? body.root : '';
   if (!prompt.trim() || !root || !contextRoot) {
@@ -223,6 +235,108 @@ export async function handleRecallPromptPost(
     sendJson(res, 200, { label: r.label, timing: r.timing, hits: r.hits.map(toWirePromptHit) });
   } catch (err) {
     sendError(res, 500, 'recall_failed', err instanceof Error ? err.message : 'Recall failed');
+  }
+}
+
+/** A shortlist search or previous turn longer than this is refused (400): the hook then builds its own list. */
+export const SHORTLIST_MAX_CHARS = 64_000;
+
+// ─── Idle release (C4) ────────────────────────────────────────────────────────
+//
+// A warm server holds the two query models (~+650 MB) and the parsed recall data (~+390 MB). After a quiet
+// spell (30 min; DC_RECALL_IDLE_MS for verify) it lets all of it go; the next request loads it again, which
+// is what every hook process did on every prompt before. Data first (plain caches: dropping a map entry is
+// always safe, a caller holding the object finishes with it), then the models (each refuses while a call of
+// its own runs, so an index build or a panel search is never cut off; a refused one is retried next tick).
+const IDLE_TICK_MS = 60_000;
+let routeLastUsedAt = 0;
+let idleTimer: ReturnType<typeof setInterval> | null = null;
+
+function recallIdleMs(): number {
+  const raw = Number(process.env.DC_RECALL_IDLE_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : 30 * 60_000;
+}
+
+/** Release everything recall keeps warm when nothing used it for the idle window. Exported for tests. */
+export function releaseRecallIfIdle(now: number = Date.now()): boolean {
+  const last = Math.max(routeLastUsedAt, embedModelLastUsedAt(), nanoLastUsedAt());
+  if (now - last < recallIdleMs()) return false;
+  resetCorpusCacheMemo();
+  releaseEmbeddingMemos();
+  releaseVectorIndexMemo();
+  releaseShardStores();
+  corpusCache.clear();
+  const e5 = releaseModel();
+  const nano = releaseNanoModel();
+  const models = e5 && nano;
+  if (models && idleTimer !== null) {
+    clearInterval(idleTimer);
+    idleTimer = null;
+  }
+  return models;
+}
+
+function startIdleTimer(): void {
+  if (idleTimer !== null) return;
+  idleTimer = setInterval(() => { releaseRecallIfIdle(); }, Math.min(IDLE_TICK_MS, recallIdleMs()));
+  idleTimer.unref?.();
+}
+
+/** Mark recall as used now and make sure the idle timer runs. */
+function touchRecallIdle(): void {
+  routeLastUsedAt = Date.now();
+  startIdleTimer();
+}
+
+// A model loaded by any other path (the index build, the panel search) is released on the same clock.
+setEmbedModelLoadListener(startIdleTimer);
+setNanoLoadListener(startIdleTimer);
+
+/**
+ * POST /api/recall/prompt `{ kind: 'shortlist', search, prev, root, tier, now, teamQuery? }`: the judged recall's
+ * free half (`judgeShortlist`: BM25, e5, the cloud index, each candidate's passage) for the prompt hook, from this
+ * server's warm corpus, vectors and models. The judge itself stays in the hook, on that session's account.
+ * `teamQuery`: the AI Team line's match over the same corpus (`agent` and `insight` hits only, no body).
+ * Gates (after the loopback socket the caller checked): a loopback `Host`, `search` and `root` present (400),
+ * `root` is this server's vault (409 `other_vault`), the tier is one this server may run (409 `not_ready`).
+ * No `hybridReady` gate: BM25 always answers, the dense channels join when they are ready, exactly as in the
+ * hook. Every refusal sends the hook down its own in-process path.
+ */
+async function handleShortlist(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>, contextRoot: string): Promise<void> {
+  if (!isLoopbackHostHeader(req)) {
+    sendError(res, 403, 'forbidden', 'Only an agent hook on this machine may ask for this.');
+    return;
+  }
+  const search = typeof body.search === 'string' ? body.search : '';
+  const root = typeof body.root === 'string' ? body.root : '';
+  const prev = typeof body.prev === 'string' ? body.prev : null;
+  const now = typeof body.now === 'string' ? new Date(body.now) : null;
+  const teamQuery = typeof body.teamQuery === 'string' && body.teamQuery.trim() ? body.teamQuery.slice(0, FIT_QUERY_CHARS) : null;
+  if (!search.trim() || !root || !contextRoot || now === null || Number.isNaN(now.getTime())
+    || search.length > SHORTLIST_MAX_CHARS || (prev !== null && prev.length > SHORTLIST_MAX_CHARS)) {
+    sendError(res, 400, 'bad_request', 'search, root and a valid now are required');
+    return;
+  }
+  const real = (p: string) => { try { return realPath(p); } catch { return null; } };
+  if (real(root) === null || real(root) !== real(contextRoot)) {
+    sendError(res, 409, 'other_vault', 'This server is not serving that vault.');
+    return;
+  }
+  const tier = servedTier(body.tier, contextRoot);
+  if (tier === null) {
+    sendError(res, 409, 'not_ready', 'This server cannot serve that recall tier.');
+    return;
+  }
+  touchRecallIdle();
+  try {
+    const corpus = buildCorpusCached(contextRoot);
+    const shortlist = await judgeShortlist(search, prev, corpus, contextRoot, { tier, now });
+    const teamHits = teamQuery ? teamHitsOf(teamQuery, corpus, now) : undefined;
+    sendJson(res, 200, { kind: 'shortlist', tier, shortlist, ...(teamHits ? { teamHits } : {}) });
+  } catch (err) {
+    sendError(res, 500, 'recall_failed', err instanceof Error ? err.message : 'Recall failed');
+  } finally {
+    touchRecallIdle();
   }
 }
 

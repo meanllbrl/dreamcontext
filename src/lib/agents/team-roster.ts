@@ -10,7 +10,7 @@ import { approvedTarget, checkApproval, type ApprovalVerdict, type PendingApprov
 import { chatSubagents, type ChatSubagents } from '../automations/chat-subagents.js';
 import type { AutomationManifest } from '../automations/types.js';
 import { wrapUntrusted } from '../assistant/autonomy.js';
-import { bm25Search, RECALL_STRONG_SCORE, type RecallHit } from '../recall.js';
+import { bm25Search, RECALL_STRONG_SCORE, type CorpusDoc, type RecallHit } from '../recall.js';
 import { buildCorpusCached } from '../recall-corpus-cache.js';
 import { readVaultHeadSafe } from '../vault-read.js';
 import { SUPER_EVENT_PREFIXES, aboutHeads } from '../super/types.js';
@@ -286,7 +286,42 @@ export function stripSuperTeamBlocks(prompt: string): string {
  */
 export const TEAM_FIT_MIN_SCORE = 2.5;
 /** A query's share of a long prompt. */
-const FIT_QUERY_CHARS = 2_000;
+export const FIT_QUERY_CHARS = 2_000;
+
+/** One AI Team match: what the member line reads of an `agent` or `insight` hit (no body). */
+export interface TeamHit {
+  type: string;
+  slug: string;
+  title: string;
+  score: number;
+}
+
+/** The AI Team line's search text for a prompt: the owner's own words, cut; null when under 3 characters. */
+export function teamFitQuery(prompt: string): string | null {
+  const words = ownerWords(prompt);
+  if (!words || words.length < 3) return null;
+  return words.slice(0, FIT_QUERY_CHARS);
+}
+
+/** The member line's hits for `query`: the corpus top 10, `agent` and `insight` only (the line reads nothing else). */
+export function teamHitsOf(query: string, corpus: CorpusDoc[], now?: Date): TeamHit[] {
+  return bm25Search(query.slice(0, FIT_QUERY_CHARS), corpus, 10, now ? { now } : undefined)
+    .filter((h) => h.doc.type === 'agent' || h.doc.type === 'insight')
+    .map((h) => ({ type: h.doc.type, slug: h.doc.slug, title: h.doc.title, score: h.score }));
+}
+
+/** Team hits that came over the wire; null when malformed. */
+export function teamHitsFromWire(raw: unknown): TeamHit[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: TeamHit[] = [];
+  for (const h of raw) {
+    if (!h || typeof h !== 'object') return null;
+    const { type, slug, title, score } = h as Record<string, unknown>;
+    if (typeof type !== 'string' || typeof slug !== 'string' || typeof title !== 'string' || typeof score !== 'number') return null;
+    out.push({ type, slug, title, score });
+  }
+  return out;
+}
 
 /** The top `agent` hit for `text` over the project's full local corpus (no federation: an
  *  agent-only corpus of four docs flattens IDF), when it is strong enough. */
@@ -534,16 +569,17 @@ function safeTitle(t: string): string {
  * `memberCallState`; `offer`: the roster's identity approval, the door that chat has — and an
  * insight hit such a member watches. Never the chat's own agent (`exclude`). [] for anything else.
  */
-export function teamPromptDirectives(i: { prompt: string; contextRoot: string; route: TeamRoute; exclude?: string; home?: string }): string[] {
-  const words = ownerWords(i.prompt);
-  if (!words || words.length < 3) return [];
-  const hits = bm25Search(words.slice(0, FIT_QUERY_CHARS), buildCorpusCached(i.contextRoot), 10);
-  const agentHit = hits.find((h) => h.doc.type === 'agent' && h.score >= TEAM_FIT_MIN_SCORE && h.doc.slug !== i.exclude);
-  const insightHits = hits.filter((h) => h.doc.type === 'insight' && h.score >= RECALL_STRONG_SCORE);
+export function teamPromptDirectives(i: { prompt: string; contextRoot: string; route: TeamRoute; exclude?: string; home?: string; hits?: readonly TeamHit[] }): string[] {
+  const query = teamFitQuery(i.prompt);
+  if (query === null) return [];
+  // The dashboard server's match of this same query (the hook's warm path), else our own search.
+  const hits = i.hits ?? teamHitsOf(query, buildCorpusCached(i.contextRoot));
+  const agentHit = hits.find((h) => h.type === 'agent' && h.score >= TEAM_FIT_MIN_SCORE && h.slug !== i.exclude);
+  const insightHits = hits.filter((h) => h.type === 'insight' && h.score >= RECALL_STRONG_SCORE);
   if (!agentHit && insightHits.length === 0) return [];
   const callable = callableMembers(i.contextRoot, i.route, i.exclude, i.home);
   const lines: string[] = [];
-  const member = agentHit ? callable.find((m) => m.slug === agentHit.doc.slug) : undefined;
+  const member = agentHit ? callable.find((m) => m.slug === agentHit.slug) : undefined;
   if (member) {
     const how = i.route === 'super'
       ? `a small read of one source changing nothing is yours (or \`--light\`); a diagnosis, draft, send or several sources: \`dreamcontext super team ask ${member.slug} "<the job>"\`, not a child.`
@@ -551,8 +587,8 @@ export function teamPromptDirectives(i: { prompt: string; contextRoot: string; r
     lines.push(`→ AI TEAM MEMBER \`${member.slug}\` (${safeTitle(member.title)}): this is its field: ${how}`);
   }
   for (const h of insightHits) {
-    const w = callable.find((m) => m.watches.includes(h.doc.slug));
-    if (w) lines.push(`→ ${safeTitle(w.title)} (AI Team) watches this metric (\`${h.doc.slug}\`).`);
+    const w = callable.find((m) => m.watches.includes(h.slug));
+    if (w) lines.push(`→ ${safeTitle(w.title)} (AI Team) watches this metric (\`${h.slug}\`).`);
   }
   return lines;
 }
