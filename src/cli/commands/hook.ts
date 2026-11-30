@@ -33,6 +33,8 @@ import {
 } from '../../lib/hook-delivery.js';
 import { isPattern, isRecallNoise, judgedRecall, type JudgedHit, type JudgedRecall } from '../../lib/recall-judged.js';
 import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
+import { promptPictures } from '../../lib/media/prompt.js';
+import { captionAllowed, spawnCaptionRun } from '../../lib/media/caption.js';
 import { callDir as judgeCallDir, type RunJudgeOpts } from '../../lib/recall-judge.js';
 import type { SleepState, Bookmark, SessionRecord } from './sleep.js';
 import { readSleepState, writeSleepState, resolveRecallMode, recallQuestionsOn, recallQuestionsWeight, type RecallMode } from './sleep.js';
@@ -4272,6 +4274,27 @@ export function registerHookCommand(program: Command): void {
           }
         } catch (recallErr) {
           if (process.env.DREAMCONTEXT_DEBUG) console.error('[recall] error:', (recallErr as Error).message ?? recallErr);
+        }
+      }
+
+      // ── Pictures (task hafiza-resimleri…): record the owner's pictures, show the pictures this
+      // turn is about (current first, an old one naming the current), nudge on an approval. ──
+      if (process.env.DREAMCONTEXT_MEMORY_HOOK !== '0' && !isAutomationFirePrompt(rawPrompt)) {
+        try {
+          const mode = resolveRecallMode(root);
+          const pics = promptPictures(root, {
+            rawPrompt,
+            search: turn?.search ?? '',
+            sessionId: promptSessionId,
+            transcriptPath: turn !== null && typeof input.transcript_path === 'string' ? input.transcript_path : null,
+            cwd: typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd(),
+            recallOff: mode === 'off' || turn === null,
+          });
+          if (pics.block) { emitPromptBlock('recall', pics.block); hadRecallHits = true; }
+          if (pics.nudge) emitPromptBlock('must', pics.nudge);
+          if (pics.created.length) spawnCaptionRun(root, captionAllowed(mode));
+        } catch (picErr) {
+          if (process.env.DREAMCONTEXT_DEBUG) console.error('[pictures] error:', (picErr as Error).message ?? picErr);
         }
       }
 

@@ -217,7 +217,7 @@ When in doubt about a command or flag, open [cli-reference.md](references/cli-re
 
    Skip triage only when the request is (a) a 1-line factual question, (b) purely about dreamcontext mechanics (this skill), or (c) outside every available skill's domain. When in doubt, load.
 
-3. **Recall before grep.** Before grepping `_dream_context/` for prior decisions or "did we already do X?", run `dreamcontext memory recall "<query>"`. It ranks across **every channel** in one shot, knowledge, features, tasks, memory, changelog, **objectives, insights, theses (hypotheses), automations, agents, boards, core**. Narrow with `--types <csv>` or by importance with `--level 2|3`.
+3. **Recall before grep.** Before grepping `_dream_context/` for prior decisions or "did we already do X?", run `dreamcontext memory recall "<query>"`: every channel (knowledge, features, tasks, memory, changelog, objectives, insights, theses, automations, agents, boards, core; `--types <csv>`, `--level 2|3`). Pictures: current first; when the owner approves one as final, run `dreamcontext media current <path> --subject <s>` at once.
 
 4. **Single source of truth — check before creating, update over duplicate.** Every fact lives in exactly ONE place. Before creating any task/feature/knowledge, `dreamcontext memory recall` for it; if it exists, UPDATE it instead of forking a copy.
    - **Feature vs knowledge.** A **feature** (`knowledge/features/<name>.md`, `type: feature`) is product documentation, updated only at sleep; **knowledge** is research, decisions, rationale, domain context. In-progress work lives in a **task**. Never keep a feature and a knowledge doc on the same topic; knowledge may *reference* a feature, not duplicate it.

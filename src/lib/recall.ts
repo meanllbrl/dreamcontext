@@ -25,7 +25,8 @@ import { resolveWhiteboardPath, whiteboardsDir } from './whiteboards/store.js';
 
 // 'skill' docs are produced ONLY by loadSkillDocs (called directly by the hook);
 // intentionally excluded from buildCorpus defaults so they never pollute the recall corpus.
-export type CorpusType = 'knowledge' | 'feature' | 'task' | 'memory' | 'changelog' | 'skill' | 'objective' | 'insight' | 'thesis' | 'automation' | 'agent' | 'whiteboard' | 'core' | 'app';
+// 'media' docs (picture records) are built ONLY by media/recall.ts for its own Pictures list.
+export type CorpusType = 'knowledge' | 'feature' | 'task' | 'memory' | 'changelog' | 'skill' | 'objective' | 'insight' | 'thesis' | 'automation' | 'agent' | 'whiteboard' | 'core' | 'app' | 'media';
 
 /**
  * Every corpus type `buildCorpus` can produce, in snapshot/report order. The

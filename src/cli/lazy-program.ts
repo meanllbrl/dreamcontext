@@ -85,6 +85,7 @@ const LOADERS = new Map<string, Loader>([
   ['marketing', marketing],
   ['mk', marketing],
   ['memory', async () => (await import('./commands/memory.js')).registerMemoryCommand],
+  ['media', async () => (await import('./commands/media.js')).registerMediaCommand],
   ['changelog', async () => (await import('./commands/changelog.js')).registerChangelogCommand],
   ['embed', async () => (await import('./commands/embed.js')).registerEmbedCommand],
   ['taxonomy', async () => (await import('./commands/taxonomy.js')).registerTaxonomyCommand],

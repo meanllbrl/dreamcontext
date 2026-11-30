@@ -494,6 +494,11 @@ Sections for `features insert`: `changelog`, `notes`, `technical_details`, `cons
 | `memory remember <text...>` | Quick-append a CHANGELOG entry (`type=note`, `scope=quick`). `--summary`, `--type`, `--scope`, `--references <csv>`, `--person <csv>`. |
 | `memory update <slug>` | Update a knowledge file. `-d/--description`, `-t/--tags`, `-c/--content`, `--append <text>`, `--pin`, `--unpin`. |
 | `memory delete <slug>` | Delete a knowledge file (irreversible; recover via git). `-f/--force`. |
+| `media add <path>` | Record a picture and describe it once (Haiku, cached by content hash; under `raw`/`off` recall nothing leaves the Mac and the words around it describe it). `--subject <s>` (repeatable), `--caption <text>` (your own description, no model call), `--words <text>`, `--json`. |
+| `media current <path\|id> --subject <s>` | The owner approved this picture as the final one: it becomes the subject's CURRENT picture (a copy kept in `media/files/`), every other picture of the subject and each `--drafts <ref>` (repeatable) is stamped superseded, pointing at it. Never inferred from recency. |
+| `media find <query...>` | Pictures by meaning, current first (`-t/--top`, `--json`). `memory recall` prints the same list under its documents; `--types media` alone returns only pictures. |
+| `media list` / `media show <ref>` | Every picture record with its status / one record. Records live in `media/<id>.md` (id = first 12 hex of the sha256). |
+| `media caption` / `media scan` | Describe every record not yet described / read session transcripts (`--transcript <path>`, default: the sessions since the last sleep): record owner and agent pictures, describe new ones, apply explicit approvals of exactly one picture (others are printed as not applied). `sleep start` runs `media scan` in the background. |
 | `memory list` | List the corpus by type. `--types <csv>`, `--level 1\|2\|3`, `--plain`. |
 | `memory status` | Corpus size + breakdown by type and importance level. |
 | `recall status\|on\|off\|raw\|hybrid` | Control recall mode: `on`=haiku (default, judged recall: free local search, one Haiku call picks the files the turn needs), `raw`=BM25 only, `hybrid`=BM25+embeddings on the vault's tier (on Claude the prompt hook then judges with Haiku; no model call under Codex or Antigravity), `off`=disabled. |

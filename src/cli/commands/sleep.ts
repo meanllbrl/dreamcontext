@@ -1010,6 +1010,14 @@ export function registerSleepCommand(program: Command): void {
           say.info(`App findings waiting: app_findings=${appFindings.map((a) => a.slug).join(',')} (${appFindings.map((a) => `${a.slug}: ${a.count}`).join(', ')}). Fire sleep-product.`);
         }
 
+        // Pictures (task hafiza-resimleri…): the cycle's transcripts are read in the background
+        // (`media scan`): every picture recorded, new ones described once, the owner's explicit
+        // approvals the agent missed applied. Deterministic, no specialist; never blocks the cycle.
+        if (state.sessions.some((s) => s.transcript_path)) {
+          const { spawnMediaCommand } = await import('../../lib/media/caption.js');
+          if (spawnMediaCommand(root, ['scan'])) say.info('Pictures: this cycle\'s sessions are being scanned in the background (`dreamcontext media list` shows the records).');
+        }
+
         // The task-filing rules learned from the owner's objections, and the objections no
         // rule rests on yet: sleep-tasks reads the first before it files anything and distils
         // the second into rules. An unreadable rules file or ledger is SAID, never read as
