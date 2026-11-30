@@ -316,6 +316,9 @@ interface LivePairing {
   paused?: ActiveBinding[];
   /** The manager's own loop yielded this token to the pairing (re-key): resumed if unconfirmed. */
   managerYielded?: boolean;
+  /** Manager pairings: getMe's `can_manage_bots` at paste (null = not said), carried to the
+   *  manager's mode value on confirm. */
+  canManageBots?: boolean | null;
 }
 
 /** One Telegram message's live turn (status, typing, final line). In memory only. */
@@ -529,6 +532,9 @@ export class TelegramHub implements TelegramHubApi {
 
   /** The device-level manager (manager.ts `wireManager`). */
   manager: import('./manager.js').TelegramManager | null = null;
+  /** A managed bot whose first message failed (it cannot write before the owner's /start): what its
+   *  intro names once he presses Start (C4). Memory only: after a restart it answers "Buradayım". */
+  readonly awaitingStart = new Map<BindingKey, { name: string; projectName: string }>();
 
   async stop(): Promise<void> {
     for (const u of this.unsubs.splice(0)) u();
@@ -567,6 +573,8 @@ export class TelegramHub implements TelegramHubApi {
     const key = keyOf(scope, target);
     const prev = this.active.get(key);
     if (prev) this.halt(prev);
+    // A new binding for the key starts with no pending Start; bindManaged sets it again after this.
+    this.awaitingStart.delete(key);
     const project = this.projectOf(scope);
     const ab: ActiveBinding = {
       key, scope, target, binding, transport: this.transportFor(binding.token), poller: null, done: Promise.resolve(), chain: Promise.resolve(),
@@ -664,6 +672,7 @@ export class TelegramHub implements TelegramHubApi {
       rows.push({
         scope: ab.scope, target: ab.target, state: ab.disabled ? 'disabled' : 'active', botUsername: ab.binding.botUsername,
         ...(ab.binding.managed ? { managed: true } : {}), ...(ab.disabled ? { disabledReason: ab.disabled } : {}),
+        ...(this.awaitingStart.has(ab.key) ? { awaitingStart: true as const } : {}),
         ...(this.identityIssues.has(ab.key) ? { identityIssue: this.identityIssues.get(ab.key) } : {}),
         ...(ab.binding.groups?.length ? { groups: ab.binding.groups.map((g) => ({ chatId: g.chatId, title: g.title, boundAt: g.boundAt })) } : {}),
         ...(asks.length ? { groupAsks: asks } : {}),
@@ -746,7 +755,14 @@ export class TelegramHub implements TelegramHubApi {
     expiry.unref?.();
     live.paused = same;
     live.managerYielded = managerYielded;
-    return { pairingId: pairing.pairingId, deepLink: `https://t.me/${botUsername}?start=${pairing.payload}`, botUsername, expiresAt: pairing.expiresAt };
+    const out: PairingStart = { pairingId: pairing.pairingId, deepLink: `https://t.me/${botUsername}?start=${pairing.payload}`, botUsername, expiresAt: pairing.expiresAt };
+    if (scope === 'manager') {
+      // The guide's step 3 hint (C1); the gate is the manager row's mode value (C2), never this.
+      const can = (me as { can_manage_bots?: unknown }).can_manage_bots;
+      live.canManageBots = can === true ? true : can === false ? false : null;
+      out.canManageBots = live.canManageBots;
+    }
+    return out;
   }
 
   private async onPairingUpdate(pairingId: string, u: Obj): Promise<void> {
@@ -788,7 +804,7 @@ export class TelegramHub implements TelegramHubApi {
       this.waitTokens = this.waitTokens.filter((p) => p !== live.done);
       await live.done;
       const b = await this.adoptManager(fields);
-      await this.manager?.onPairingConfirmed(b);
+      await this.manager?.onPairingConfirmed(b, live.canManageBots ?? null);
       return 'ok';
     }
     // A confirmed bind that replaces an active one: the old bot says its last word first (C3).
@@ -823,6 +839,7 @@ export class TelegramHub implements TelegramHubApi {
     const key = keyOf(scope, target);
     const ab = this.active.get(key);
     for (const [id, p] of [...this.pairings]) if (p.scope === scope && p.target === target) { p.poller.stop(); this.pairings.delete(id); }
+    this.awaitingStart.delete(key);
     if (ab) {
       // The route only takes the owner's own page (fromPageHeaders), whose Remove button never sends the key: an unkeyed unbind is his own click, so the last line is quiet.
       await this.lastMessage(ab, 'info', LINES.unbound(), false);
@@ -1010,6 +1027,14 @@ export class TelegramHub implements TelegramHubApi {
     // A reply to a live run's output goes to that run's stdin before anything else (W4, H6).
     if (this.messageHook && await this.messageHook(ab, msg)) return 'accepted';
     if (text.startsWith('/')) {
+      // The owner's first /start on a bot the manager just made (bare or with any payload): the
+      // intro it could not send before (C4). Past isAuthorized above: a stranger's changes nothing.
+      const intro = /^\/start(?:@\w+)?(?:\s|$)/.test(text) ? this.awaitingStart.get(key) : undefined;
+      if (intro) {
+        this.awaitingStart.delete(key);
+        await this.reply(ab, `Ben ${intro.name} (${intro.projectName} projesi). Buradan yazabilirsin.`);
+        return 'accepted';
+      }
       if (await this.deps.handsfree?.onCommand?.(this, key, u)) return 'accepted';
       if (this.commandHook && await this.commandHook(ab, u)) return 'accepted';
       const isSuper = ab.target === 'super';
@@ -2722,7 +2747,7 @@ export class TelegramHub implements TelegramHubApi {
   /** Kaldır on a managed target revokes its token through the manager first (X6); manager.ts sets it. */
   replaceManagedToken: ((botId: number) => Promise<void>) | undefined = undefined;
   /** Settings → Telegram (W3 route proposal); manager.ts widens it. */
-  managerStatus(): { manager: TelegramStatusRow | null; bots: { projectName: string; target: string; label: string; botUsername: string; state: string }[]; alarm?: 'conflict' | 'unauthorized' | 'tamper' } {
+  managerStatus(): { manager: TelegramStatusRow | null; bots: { projectName: string; target: string; label: string; botUsername: string; state: string }[]; alarm?: 'conflict' | 'unauthorized' | 'tamper'; notice?: string } {
     const bots = [...this.active.values()].map((ab) => ({
       projectName: ab.scope === 'global' ? 'Tüm projeler' : ab.projectName, target: ab.target,
       label: ab.target === 'super' ? 'Super' : ab.target, botUsername: ab.binding.botUsername, state: ab.disabled ? 'disabled' : 'active',

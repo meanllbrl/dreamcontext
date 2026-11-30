@@ -17,7 +17,7 @@ import { basename, dirname } from 'node:path';
 import { existsSync } from 'node:fs';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { isDesktop } from '../desktop.js';
-import { isLoopback } from './agent-spawn-shared.js';
+import { isCrossSiteRequest, isLoopback, isLoopbackHostHeader } from './agent-spawn-shared.js';
 import { carriesOwnOrigin } from '../owner-page.js';
 import { fromOwnerPage } from './assistant.js';
 import { hasOwnerKey } from '../owner-key.js';
@@ -33,6 +33,16 @@ type Handler = (req: IncomingMessage, res: ServerResponse, params: Record<string
 export function fromPageHeaders(req: IncomingMessage): boolean {
   return isDesktop() && isLoopback(req) && carriesOwnOrigin(req)
     && String(req.headers['sec-fetch-site'] ?? '').trim().toLowerCase() === 'same-origin';
+}
+
+/**
+ * A READ the page makes: the desktop, a loopback peer under a loopback `Host` (a DNS-rebinding
+ * page names its own host), never cross-site. A browser sends no Origin on a same-origin GET,
+ * so a read can never require `fromPageHeaders` (it was 403 for the owner's own page). Every
+ * change stays `fromPageHeaders`.
+ */
+function pageReadOk(req: IncomingMessage): boolean {
+  return isDesktop() && isLoopback(req) && isLoopbackHostHeader(req) && !isCrossSiteRequest(req);
 }
 
 function refuse(res: ServerResponse, status: number, code: string, message: string): void {
@@ -65,7 +75,7 @@ const projectNameOf = (contextRoot: string) => basename(dirname(contextRoot));
 // ── Page-called ──
 
 const status: Handler = async (req, res, _p, contextRoot) => {
-  if (!fromPageHeaders(req) && !(isDesktop() && isLoopback(req))) { refuse(res, 403, 'owner_page_only', 'Telegram status is shown in the Mac app only.'); return; }
+  if (!pageReadOk(req)) { refuse(res, 403, 'owner_page_only', 'Telegram status is shown in the Mac app only.'); return; }
   const h = telegramHub();
   const scope = scopeOfContextRoot(contextRoot);
   const rows: TelegramStatusRow[] = (h?.status() ?? []).filter((r) => r.scope === scope || (r.scope === 'global' && scopeOfTarget(contextRoot, r.target) === 'global'));
@@ -162,13 +172,17 @@ function mgrOr(res: ServerResponse) {
   return h.manager;
 }
 
-const pageOnly = (handler: Handler): Handler => async (req, res, params, contextRoot) => {
-  if (!fromPageHeaders(req)) { refuse(res, 403, 'owner_page_only', 'Only the owner, in the app, changes Telegram.'); return; }
+const targetRoute = (allowed: (req: IncomingMessage) => boolean, refusal: string) => (handler: Handler): Handler => async (req, res, params, contextRoot) => {
+  if (!allowed(req)) { refuse(res, 403, 'owner_page_only', refusal); return; }
   if (!scopeOfTarget(contextRoot, params.target)) { refuse(res, 404, 'not_found', 'No such Super or member here.'); return; }
   try { await handler(req, res, params, contextRoot); } catch (err) { sendHubError(res, err); }
 };
+/** A change from the owner's page (its own Origin). */
+const pageOnly = targetRoute(fromPageHeaders, 'Only the owner, in the app, changes Telegram.');
+/** A GET the page reads (no Origin on a same-origin GET). */
+const pageRead = targetRoute(pageReadOk, 'Telegram is shown in the Mac app only.');
 
-const forwardList: Handler = pageOnly(async (_req, res, params, contextRoot) => {
+const forwardList: Handler = pageRead(async (_req, res, params, contextRoot) => {
   const m = mgrOr(res);
   if (m) sendJson(res, 200, m.forwardList(contextRoot, params.target));
 });
@@ -189,13 +203,13 @@ const forwardSet: Handler = pageOnly(async (req, res, params, contextRoot) => {
 });
 const creationRequest: Handler = pageOnly(async (_req, res, params, contextRoot) => {
   const m = mgrOr(res);
-  if (m) sendJson(res, 200, m.creationRequest(contextRoot, params.target, scopeOfTarget(contextRoot, params.target)!));
+  if (m) sendJson(res, 200, await m.creationRequest(contextRoot, params.target, scopeOfTarget(contextRoot, params.target)!));
 });
 const readoptRequest: Handler = pageOnly(async (_req, res, params, contextRoot) => {
   const m = mgrOr(res);
   if (m) sendJson(res, 200, m.readoptRequest(contextRoot, params.target, scopeOfTarget(contextRoot, params.target)!));
 });
-const readoptAvailable: Handler = pageOnly(async (_req, res, params, contextRoot) => {
+const readoptAvailable: Handler = pageRead(async (_req, res, params, contextRoot) => {
   const m = mgrOr(res);
   if (m) sendJson(res, 200, m.readoptAvailable(contextRoot, params.target));
 });

@@ -187,6 +187,9 @@ export interface PairingStart {
   deepLink: string;
   botUsername: string;
   expiresAt: number;
+  /** Manager pairings only (guide step 3): what getMe said about Bot Management Mode at paste.
+   *  `null` when Telegram did not say. A hint for the screen; it gates nothing. */
+  canManageBots?: boolean | null;
 }
 
 /** `GET /api/telegram` row: status only, never a token or payload (plan "Binding routes"). */
@@ -209,6 +212,12 @@ export interface TelegramStatusRow {
   /** Telegram has not answered this bot's poll since then (ISO; slow link, VPN, no network). The
    *  loop keeps retrying; what was sent meanwhile is delivered once it reconnects. */
   unreachableSince?: string;
+  /** The manager row only: BotFather's Bot Management Mode reads OFF (getMe `can_manage_bots: false`).
+   *  Absent when on or unknown; re-read in the background while it is off (guide mode wait). */
+  managementOff?: true;
+  /** A bot the manager just created that has not been opened yet: it cannot write first until the
+   *  owner presses Start in it (guide step 6). Hub memory only. */
+  awaitingStart?: true;
 }
 
 /** What `GET /api/telegram-group/<id>` returns to Rust for a group bind (tg-grup D3). Never a token. */

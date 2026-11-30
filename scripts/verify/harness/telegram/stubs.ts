@@ -17,6 +17,7 @@ if (params.get('browser') !== '1') {
       invoked.push({ cmd, args });
       // `real=1`: the Rust command's stand-in (telegram-manager-real.ts) talks to the REAL server.
       if (cmd === 'confirm_telegram_binding' && real) return (w.__rustConfirm as (id: unknown) => Promise<unknown>)((args as { pairingId: unknown }).pairingId);
+      if (cmd === 'start_telegram_creation' && real) return (w.__rustCreation as (id: unknown) => Promise<unknown>)((args as { creationId: unknown }).creationId);
       if (cmd === 'confirm_telegram_binding') { state.boundAfterConfirm = true; return { ok: true }; }
       if (cmd === 'confirm_telegram_forward') { state.forwardOn = true; return { ok: true }; }
       if (cmd === 'start_telegram_creation') return { ok: true, link: 'https://t.me/newbot/nm_dc_bot/orbit_super_k3x9_bot?name=Super+%C2%B7+Orbit', projectName: 'Orbit' };

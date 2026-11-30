@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../context/I18nContext';
-import { emitInstance, useApi, useVault } from '../../context/VaultContext';
+import { useApi } from '../../context/VaultContext';
 import { RequestError } from '../../api/client';
 import { isDesktop, openExternalUrl } from '../../lib/desktop';
 import { MaskedSecretInput } from '../core/MaskedSecretInput';
@@ -11,16 +11,18 @@ import {
   type PairingStart, type ShellRefusal, type TelegramStatusRow,
 } from '../../api/telegram';
 import { DELETE_ARM_MS } from '../../lib/agentDraft';
-import { CREATION_TTL_MS } from '../../../../src/lib/telegram/contract.js';
+import { ConfirmStep, MAC_QUESTION, TelegramGuide, pendingSince } from './TelegramGuide';
 import './telegram.css';
+
+export { pendingSince };
 
 /**
  * Binding a Super or an AI Team member to its own Telegram bot (plan U, X, W7; approved drafts
  * bind-sheet-mockup.html and settings-telegram-mockup.html).
  *
- * With a manager bot set up in Settings the sheet has ONE step: "Telegram'da oluştur" opens
- * Telegram's own create window (the owner's tap there is the confirmation) and the sheet waits.
- * Without one it says so and links to Settings. Either way "Kendi botunun anahtarını gir" opens
+ * The sheet hosts the step-by-step guide (TelegramGuide, telegram-rehber C6): without a manager it
+ * walks 1-6 in place (no detour to Settings), with one it starts at step 5. "Kendi botunun
+ * anahtarını gir" opens
  * the own-token flow: (1) BotFather steps and the masked token, (2) the single-use deep link and
  * QR, (3) the macOS confirm the SHELL raises (Rust NSAlert): only the owner's click there makes a
  * binding live. The token leaves this component's state the moment step 1's POST answers; it is
@@ -33,8 +35,7 @@ type Step =
   | { kind: 'token' }
   /** `since`: when this pairing began. A status read older than it is about some other pairing
    *  (the cache can still hold an earlier pending row), so it never raises this one's confirm. */
-  | { kind: 'pairing'; start: PairingStart; asked: boolean; cancelled: boolean; since: number }
-  | { kind: 'creating'; link: string | null; until: number }
+  | { kind: 'pairing'; start: PairingStart; asked: boolean; cancelled: boolean; since: number; who: string | null }
   | { kind: 'readopting' }
   | { kind: 'done' };
 
@@ -49,20 +50,21 @@ export function TelegramBindSheet({ target, name, onClose, startWith }: {
 }) {
   const { t } = useI18n();
   const api = useApi();
-  const { bus } = useVault();
   const routes = telegramRoutes(api);
   const invalidate = useInvalidateTelegram();
   const [step, setStep] = useState<Step>({ kind: startWith ?? 'auto' } as Step);
-  const waiting = step.kind === 'pairing' || step.kind === 'creating' || step.kind === 'readopting';
+  const waiting = step.kind === 'pairing' || step.kind === 'readopting';
   const status = useTelegramStatus({ waiting });
   const row = rowOf(status.data, target);
-  const manager = status.data?.manager ?? null;
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [readopt, setReadopt] = useState<{ botUsername?: string } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const desktop = isDesktop();
+  // The guide drove this binding (it saw the target unbound): a row that turns live shows the
+  // guide's last steps (Start in the new bot, then done), never the full connected view.
+  const [guided, setGuided] = useState(false);
 
   const title = name ? t('telegram.sheet.titleMember').replace('{name}', name) : t('telegram.sheet.titleSuper');
 
@@ -89,12 +91,18 @@ export function TelegramBindSheet({ target, name, onClose, startWith }: {
     if (row?.state === 'active' && waiting) setStep({ kind: 'done' });
   }, [row?.state, waiting]);
 
+  const showGuide = desktop && status.data && row?.state !== 'active' && (step.kind === 'auto' || step.kind === 'readopting');
+  useEffect(() => { if (showGuide) setGuided(true); }, [showGuide]);
+
   // Step 3: once Telegram's /start arrived (the row is pending with a user, read AFTER this pairing
   // began), the shell raises the native confirm. Once per pairing; a cancel or a refusal offers to
   // ask again.
   useEffect(() => {
     if (step.kind !== 'pairing' || step.asked || !pendingSince(row, status.dataUpdatedAt, step.since)) return;
-    setStep({ ...step, asked: true });
+    const label = row!.userLabel!;
+    // "Yeniden sor" re-raises only for the name already drawn; a different asker is drawn first (G3).
+    if (step.who && step.who !== label) { setStep({ ...step, who: label, cancelled: true, asked: true }); return; }
+    setStep({ ...step, asked: true, who: label });
     void telegramShell.confirmBinding(step.start.pairingId)
       .then((r) => {
         if (!r.ok) setStep((s) => (s.kind === 'pairing' ? { ...s, cancelled: true } : s));
@@ -105,14 +113,6 @@ export function TelegramBindSheet({ target, name, onClose, startWith }: {
         setStep((s) => (s.kind === 'pairing' ? { ...s, cancelled: true } : s));
       });
   }, [step, row, status.dataUpdatedAt, invalidate, t]);
-
-  // A creation that heard nothing in 10 minutes (X6).
-  useEffect(() => {
-    if (step.kind !== 'creating') return;
-    const left = step.until - Date.now();
-    const timer = setTimeout(() => { setStep({ kind: 'auto' }); setError(t('telegram.create.noNews')); }, Math.max(0, left));
-    return () => clearTimeout(timer);
-  }, [step, t]);
 
   const fail = (e: unknown) => {
     setBusy(false);
@@ -129,27 +129,13 @@ export function TelegramBindSheet({ target, name, onClose, startWith }: {
       .then((start) => {
         setToken(''); // W7: the token leaves the component's state once step 1 answers
         setBusy(false);
-        setStep({ kind: 'pairing', start, asked: false, cancelled: false, since: Date.now() });
+        setStep({ kind: 'pairing', start, asked: false, cancelled: false, since: Date.now(), who: null });
         invalidate();
       })
       .catch((e) => {
         setBusy(false);
         setError(e instanceof RequestError && e.status === 400 ? t('telegram.token.bad') : e instanceof RequestError && e.status === 409 ? t('telegram.token.taken') : t('telegram.error.generic'));
       });
-  };
-
-  const create = () => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    routes.creationRequest(target)
-      .then(({ creationId }) => telegramShell.startCreation(creationId))
-      .then((r) => {
-        setBusy(false);
-        setStep({ kind: 'creating', link: r.link, until: Date.now() + CREATION_TTL_MS });
-        void openExternalUrl(r.link);
-      })
-      .catch(fail);
   };
 
   const rebind = () => {
@@ -162,10 +148,7 @@ export function TelegramBindSheet({ target, name, onClose, startWith }: {
       .catch(fail);
   };
 
-  const openSettings = () => {
-    onClose();
-    emitInstance(bus, 'dreamcontext-agent-open-page', { page: 'settings', id: 'telegram' });
-  };
+  const ownToken = () => { setGuided(false); setError(null); setStep({ kind: 'token' }); };
 
   let body: ReactNode;
   if (!desktop) {
@@ -175,6 +158,8 @@ export function TelegramBindSheet({ target, name, onClose, startWith }: {
   } else if (status.isError && !status.data) {
     // A failed read is never "not set up": that would send the owner to Settings for nothing.
     body = <StatusError onRetry={() => void status.refetch()} />;
+  } else if (row?.state === 'active' && guided) {
+    body = <TelegramGuide target={target} name={name} actions={<TelegramConnected row={row} fresh={false} target={target} onRemoved={onClose} compact />} />;
   } else if (row?.state === 'active') {
     body = <TelegramConnected row={row} fresh={step.kind === 'done'} target={target} onRemoved={onClose} />;
   } else if (step.kind === 'token') {
@@ -197,51 +182,26 @@ export function TelegramBindSheet({ target, name, onClose, startWith }: {
       </>
     );
   } else if (step.kind === 'pairing') {
-    body = (
+    const asking = step.asked || pendingSince(row, status.dataUpdatedAt, step.since);
+    body = asking ? (
+      <ConfirmStep
+        who={step.who ?? row?.userLabel ?? ''} question={name ? MAC_QUESTION.member(name) : MAC_QUESTION.super} cancelled={step.cancelled} t={t}
+        // The stranger's pairing is dropped here and never confirmed again; a new bind voids it on the server too.
+        onNotMe={() => { setError(null); setStep({ kind: 'token' }); }}
+        onAskAgain={() => { setError(null); setStep({ ...step, asked: false, cancelled: false }); }}
+      />
+    ) : (
       <>
         <p className="tg-step">{t('telegram.step').replace('{n}', '2')}</p>
-        <PairingView start={step.start} row={pendingSince(row, status.dataUpdatedAt, step.since) ? row : null} cancelled={step.cancelled}
-          onRestart={() => setStep({ kind: 'token' })} onAskAgain={() => { setError(null); setStep({ ...step, asked: false, cancelled: false }); }} />
+        <PairingView start={step.start} row={null} cancelled={false}
+          onRestart={() => setStep({ kind: 'token' })} onAskAgain={() => undefined} />
         <p className="tg-note">{t('telegram.pair.launchd')}</p>
       </>
     );
-  } else if (step.kind === 'creating' || step.kind === 'readopting') {
-    body = (
-      <>
-        {step.kind === 'creating' && step.link && (
-          <div className="tg-qr-row">
-            <HandsfreeQr value={step.link} label={t('telegram.qrLabel')} />
-            <p className="tg-hint">{t('telegram.create.phone')}</p>
-          </div>
-        )}
-        <p className="tg-wait" role="status"><span className="tg-wait-dot" aria-hidden /> {t('telegram.waiting')}</p>
-      </>
-    );
-  } else if (manager?.state === 'active') {
-    body = (
-      <>
-        <p className="tg-hint">{t('telegram.create.lead')}</p>
-        <button type="button" className="tg-btn tg-btn--primary tg-btn--wide" onClick={create} disabled={busy} data-testid="tg-create">
-          {t('telegram.create.button')}
-        </button>
-        <p className="tg-note">{t('telegram.create.public')}</p>
-        {readopt && (
-          <button type="button" className="tg-link" onClick={rebind} disabled={busy} data-testid="tg-readopt">
-            {t('telegram.readopt').replace('{bot}', atName(readopt.botUsername) || '')}
-          </button>
-        )}
-        <button type="button" className="tg-link" onClick={() => setStep({ kind: 'token' })} data-testid="tg-own-token">{t('telegram.ownToken')}</button>
-      </>
-    );
+  } else if (step.kind === 'readopting') {
+    body = <p className="tg-wait" role="status"><span className="tg-wait-dot" aria-hidden /> {t('telegram.waiting')}</p>;
   } else {
-    body = (
-      <>
-        <p className="tg-strong">{t('telegram.noManager.title')}</p>
-        <p className="tg-hint">{t('telegram.noManager.lead')}</p>
-        <button type="button" className="tg-btn tg-btn--primary tg-btn--start" onClick={openSettings} data-testid="tg-open-settings">{t('telegram.noManager.go')}</button>
-        <button type="button" className="tg-link" onClick={() => setStep({ kind: 'token' })} data-testid="tg-own-token">{t('telegram.ownToken')}</button>
-      </>
-    );
+    body = <TelegramGuide target={target} name={name} onOwnToken={ownToken} readopt={readopt} onReadopt={rebind} />;
   }
 
   return createPortal(
@@ -249,8 +209,8 @@ export function TelegramBindSheet({ target, name, onClose, startWith }: {
       <div ref={dialogRef} className="tg-sheet" role="dialog" aria-modal="true" aria-labelledby="tg-sheet-title" tabIndex={-1} data-testid="tg-sheet" data-target={target}>
         <header className="tg-sheet-head">
           <div className="tg-title-row">
-            <h2 id="tg-sheet-title" className="tg-title">{row?.state === 'active' ? t('telegram.connected.title') : step.kind === 'pairing' ? t('telegram.pair.title') : title}</h2>
-            {row?.state === 'active' && <span className="tg-chip tg-chip--good">{t('telegram.bound')}</span>}
+            <h2 id="tg-sheet-title" className="tg-title">{row?.state === 'active' && !row.awaitingStart ? t('telegram.connected.title') : step.kind === 'pairing' && !step.asked ? t('telegram.pair.title') : title}</h2>
+            {row?.state === 'active' && !row.awaitingStart && <span className="tg-chip tg-chip--good">{t('telegram.bound')}</span>}
           </div>
           <button type="button" className="tg-icon-btn" onClick={onClose} aria-label={t('telegram.close')}>✕</button>
         </header>
@@ -262,12 +222,6 @@ export function TelegramBindSheet({ target, name, onClose, startWith }: {
     </div>,
     document.body,
   );
-}
-
-/** A row that says Telegram's /start arrived for THIS pairing: pending, with a user, and read after
- *  the pairing began (the status cache may still hold an earlier pairing's pending row). */
-export function pendingSince(row: TelegramStatusRow | null, readAt: number, since: number): boolean {
-  return !!row && row.state === 'pending' && !!row.userLabel && readAt > since;
 }
 
 /** The status could not be read: say so, and offer to read it again. */
@@ -317,12 +271,14 @@ export function PairingView({ start, row, cancelled, onRestart, onAskAgain }: {
 }
 
 /** The bound view (plan U "Connected view"). Also drawn by the member section's own sheet. */
-export function TelegramConnected({ row, fresh, target, onRemoved }: {
+export function TelegramConnected({ row, fresh, target, onRemoved, compact = false }: {
   row: TelegramStatusRow;
   /** Just bound in this sheet: the "Bağlandı" line from the one-tap mockup. */
   fresh: boolean;
   target: string;
   onRemoved: () => void;
+  /** The guide's done step: only the actions row (open, remove), as in the approved drawing. */
+  compact?: boolean;
 }) {
   const { t } = useI18n();
   const api = useApi();
@@ -347,6 +303,23 @@ export function TelegramConnected({ row, fresh, target, onRemoved }: {
       .catch(() => { setRemoving(false); setArmed(false); setError(t('telegram.error.generic')); });
   };
 
+  const actions = (
+    <div className="tg-actions tg-actions--between">
+      {link ? <button type="button" className="tg-btn" onClick={() => void openExternalUrl(link)}>{t('telegram.openInTelegram')}</button> : <span />}
+      <button type="button" className={`tg-btn tg-btn--danger${armed ? ' is-armed' : ''}`} onClick={remove} disabled={removing} data-testid="tg-unbind">
+        {armed ? t('telegram.unbind.confirm') : t('telegram.unbind')}
+      </button>
+    </div>
+  );
+  if (compact) {
+    return (
+      <div className="tg-connected" data-testid="tg-connected-compact">
+        {actions}
+        {error && <p className="tg-error" role="alert">{error}</p>}
+      </div>
+    );
+  }
+
   return (
     <div className="tg-connected" data-testid="tg-connected">
       {fresh && <p className="tg-hint" role="status">{t('telegram.connected.fresh')}</p>}
@@ -356,12 +329,7 @@ export function TelegramConnected({ row, fresh, target, onRemoved }: {
         <dt>{t('telegram.connected.where')}</dt><dd>{t('telegram.connected.thisMac')}</dd>
       </dl>
       <TelegramSees />
-      <div className="tg-actions tg-actions--between">
-        {link ? <button type="button" className="tg-btn" onClick={() => void openExternalUrl(link)}>{t('telegram.openInTelegram')}</button> : <span />}
-        <button type="button" className={`tg-btn tg-btn--danger${armed ? ' is-armed' : ''}`} onClick={remove} disabled={removing} data-testid="tg-unbind">
-          {armed ? t('telegram.unbind.confirm') : t('telegram.unbind')}
-        </button>
-      </div>
+      {actions}
       {row.managed && <p className="tg-note">{t('telegram.unbind.managedNote')}</p>}
       {error && <p className="tg-error" role="alert">{error}</p>}
     </div>
