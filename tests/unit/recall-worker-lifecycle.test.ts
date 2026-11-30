@@ -57,8 +57,10 @@ describe('recall worker lifecycle', () => {
   });
 
   it('shuts down only after the quiet window, never with a call or a long job in flight', async () => {
-    process.env.DC_RECALL_IDLE_MS = '50';
+    // Spawned with the default window, so its own idle timer (min(60 s, window)) stays out of the way
+    // and only the explicit ticks below decide.
     const { pid } = await callRecallWorker('search', { do: 'echo' }, { deadlineMs: 5000 }) as { pid: number };
+    process.env.DC_RECALL_IDLE_MS = '50';
     // A short call in flight holds it.
     const slow = callRecallWorker('search', { do: 'slow', ms: 300 }, { deadlineMs: 5000 });
     await sleep(80);
@@ -133,6 +135,8 @@ describe('recall worker lifecycle', () => {
     // The first shortlist after a spawn loads models and corpus for longer than its deadline. Calls
     // behind it must wait for that load (each within its own deadline), not fail fast to the hook's
     // heavy in-process path.
+    // Another op answered first (a board image loads only sharp) does not make the shortlist warm.
+    await callRecallWorker('compressImage', { do: 'echo' }, { deadlineMs: 5000 });
     const t0 = Date.now();
     expect(await codeOf(callRecallWorker('shortlist', { do: 'slow', ms: 600 }, { deadlineMs: 100 }))).toBe('timeout');
     expect(Date.now() - t0).toBeLessThan(400);
