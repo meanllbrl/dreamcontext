@@ -34,6 +34,7 @@ import { BrandMark } from '../../brand/BrandMark';
 import { useTaskList } from '../../../hooks/useTasks';
 import { useWhiteboardList } from '../../../hooks/useWhiteboards';
 import { findAgent, useAgents, useAnswerInbox, useOwnerInbox } from '../../../hooks/useAgents';
+import { AgentAvatar } from '../../agents/AgentAvatar';
 import { INDEX_KEY, useCloudIndexStatus } from '../../../hooks/useCloudRecall';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAutomations } from '../../../hooks/useAutomations';
@@ -285,6 +286,39 @@ export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSess
       )}
       {actions}
     </div>
+  );
+}
+
+/**
+ * The dock window's head on a member (plan tahta-uye-sohbet M2): its face and name over "AI Team"
+ * and its one-line field.
+ */
+export function DockMemberWho({ slug }: { slug: string }) {
+  const { t } = useI18n();
+  const { data: agents } = useAgents();
+  const agent = findAgent(agents, slug);
+  const name = agent?.title || slug;
+  const field = agent?.summary?.trim() || agent?.roleLine || '';
+  return (
+    <span className="super-dock-member" data-testid="super-dock-member" data-slug={slug}>
+      <AgentAvatar of="agent" slug={slug} title={name} hasPhoto={!!agent?.hasPhoto} size={26} face={agent?.face} />
+      <span className="super-dock-member-text">
+        <span className="super-dock-member-name" title={name}>{name}</span>
+        <span className="super-dock-member-sub" title={field}>{field ? `${t('board.members.team')} · ${field}` : t('board.members.team')}</span>
+      </span>
+    </span>
+  );
+}
+
+/** The "◆ Super" switch on a member's dock head: the window shows the Super again (a dot while
+ *  the Super waits on the owner). */
+export function DockSuperSwitch({ asking, onPress }: { asking: boolean; onPress: () => void }) {
+  const { t } = useI18n();
+  return (
+    <button type="button" className="super-dock-switch" data-testid="super-dock-switch" data-asking={asking ? 'true' : undefined} onClick={onPress} title={t('super.centre.name')}>
+      <span aria-hidden="true">◆</span> {t('board.members.super')}
+      {asking && <span className="super-dock-switch-dot" aria-hidden="true" />}
+    </button>
   );
 }
 

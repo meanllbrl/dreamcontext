@@ -192,9 +192,9 @@ import type { PendingQuestion } from './chatSession';
 import { superAllow } from './super/superAllow';
 import { chatRestoreDone, markChatRestoreDone } from '../../lib/chatRestoreOpen';
 import { HandoverButton } from './super/HandoverButton';
-import { SuperCentreHead, SuperSurface, jobLookOf, prefersReducedMotion, runFlights, type FlightRun, type StageShowChild } from './super/SuperSurface';
+import { DockMemberWho, DockSuperSwitch, SuperCentreHead, SuperSurface, jobLookOf, prefersReducedMotion, runFlights, type FlightRun, type StageShowChild } from './super/SuperSurface';
 import { SuperDock } from './super/SuperDock';
-import { SUPER_PAGE_OPEN_EVENT, SUPER_PAGE_SEND_EVENT, answerPageSend, publishSuperPresence, useFieldBox, type SuperPageSendDetail } from '../../lib/superPageBridge';
+import { SUPER_PAGE_MEMBER_EVENT, SUPER_PAGE_MEMBER_SHOW_EVENT, SUPER_PAGE_OPEN_EVENT, SUPER_PAGE_SEND_EVENT, answerPageSend, publishSuperPresence, useFieldBox, writeTracked, type MemberSendRefusal, type SuperPageMemberDetail, type SuperPageSendDetail } from '../../lib/superPageBridge';
 import { hostSuperRelay } from '../../lib/superWindowRelay';
 import { chatWindowPanes, pageCorner, sessionHome, superLanding, superOwnedIds, superPaneReattach, superRowMarks, busyChildren } from './super/sessionHome';
 import { JobBar } from './super/JobBar';
@@ -211,7 +211,7 @@ import {
   bandCount, bandHead, homedSessions, isSuperSession, markedChildren, withAboutTask, memberOwnTalk, needsOwner, ownerQueueCount, superQueueHead, placeDelegatedChild, queueHead, shouldRecap, shownChild, ownerAnswerPicks, superAnswerPicks, superWindowRefusal, terminalTabs,
   SUPER_CHILD_VERBS, windowTabsFor, type HandoverTab, type SuperCaller, type SuperSendTarget,
   linkOpensSuperStage, superStageOfLink, presenceChatId, leanMcpFor, agendaAboutBlock, agendaRefName, type AgendaRow,
-  boardPillLift, freshPending, superDockLift, superDockOn, superDockPill, superSlotFor,
+  boardPillLift, dockActiveSuper, freshPending, superDockLift, superDockOn, superDockPill, superSlotFor,
   cardSelectionBlock, selectionQuote, plainJobName, unopenedChildren,
 } from './super/superHandover';
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
@@ -934,6 +934,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // nothing on desktop, so a reload never paints the old stack before the pill.
   const [superKnown, setSuperKnown] = useState(false);
   const [superDockOpen, setSuperDockOpen] = useState(false);
+  // The member the dock window was opened on from a page (plan tahta-uye-sohbet M2): outside the
+  // Chat screen the active super is main, except this held member while the window is open.
+  const [dockMemberHold, setDockMemberHold] = useState<SuperId | null>(null);
+  const dockMemberHoldRef = useRef<SuperId | null>(dockMemberHold);
+  dockMemberHoldRef.current = dockMemberHold;
   // The dock's slot is a callback ref: a new element re-runs the placement (like superSlotEpoch).
   const [dockSlotEpoch, bumpDockSlot] = useReducer((x: number) => x + 1, 0);
   const dockSlotRef = useRef<HTMLDivElement | null>(null);
@@ -4127,13 +4132,21 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // here: the view stays as the hand-over and take-back left it (T1).
   // In the new shell the Super Agent stays reachable on every page whichever window Chat last
   // showed: there is no take-back that ends it.
-  // The dock is main's (its head is the Super Agent's): off while a member's stage is the active one,
-  // and leaving the Chat screen gives main back the stage (below), so the dock never holds a member.
-  const dockOn = superDockOn({ handedOver: windowed ? !!superState && !isMobile : handedOver, enabled: activeSuperId === MAIN_SUPER ? superState?.enabled : false, desktop: caps?.desktop, agentsEnabled: agentSettings.enabled });
-  useEffect(() => {
-    if (!expanded && activeSuperIdRef.current !== MAIN_SUPER) setActiveSuperId(MAIN_SUPER);
-  }, [expanded, setActiveSuperId]);
+  // The dock shows the active super: main, or the member a page put there (`dockMemberHold`, plan
+  // tahta-uye-sohbet M2); off while any other member's stage is the active one.
+  const dockOn = superDockOn({ handedOver: windowed ? !!superState && !isMobile : handedOver, enabled: superState?.enabled, desktop: caps?.desktop, agentsEnabled: agentSettings.enabled, active: activeSuperId, hold: dockMemberHold });
+  // Main's own gate, whichever super the dock shows (M3): the pill, the page's Ask Super, the presence.
+  const mainDockOn = superDockOn({ handedOver: windowed ? !!mainSuperState && !isMobile : superView === 'super' && !!mainSuperState && !isMobile, enabled: mainSuperState?.enabled, desktop: caps?.desktop, agentsEnabled: agentSettings.enabled });
+  // This window answers a page's member sends (Decision 8): main handed over here and chats spawn here.
+  const membersOn = mainDockOn && canSpawn && !isMacPhoneSurface();
   const dockOpen = dockOn && superDockOpen && !expanded;
+  // Outside the Chat screen the active super is main, except the held member while the window is
+  // open; the window closing by any path gives main back (superHandover.ts dockActiveSuper).
+  useEffect(() => {
+    const next = dockActiveSuper({ expanded, dockOpen, activeSuperId, dockMemberHold });
+    if (next.dockMemberHold !== dockMemberHold) setDockMemberHold(next.dockMemberHold as SuperId | null);
+    if (next.activeSuperId !== activeSuperId) setActiveSuperId(next.activeSuperId as SuperId);
+  }, [expanded, dockOpen, activeSuperId, dockMemberHold, setActiveSuperId]);
   // Closed whenever the dock is off or the overlay is expanded (the stage centre holds the chat).
   useEffect(() => { if (superDockOpen && (!dockOn || expanded)) setSuperDockOpen(false); }, [superDockOpen, dockOn, expanded]);
   // The page this project shows (lib/pageContext.ts): the dock's page chip and its lift.
@@ -4314,9 +4327,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // Main's record whichever stage shows: a member's stage never silences main's questions (a member's
   // own owner-facing question is announced by the server with its name, owner-question.ts).
   /** Main's own chat (the active one unless a member's stage shows). */
-  const mainChatSession = activeSuperId === MAIN_SUPER ? superChatSession : (() => {
-    const meta = mainSuperState?.session ? sessionList.find((m) => m.claudeId === mainSuperState.session) : undefined;
-    const live = meta ? sessions.current.get(meta.id) : undefined;
+  const mainSid = activeSuperId === MAIN_SUPER ? superSid
+    : (mainSuperState?.session ? sessionList.find((m) => m.claudeId === mainSuperState.session)?.id ?? null : null);
+  const mainSidRef = useRef(mainSid);
+  mainSidRef.current = mainSid;
+  const mainChatSession = (() => {
+    const live = mainSid ? sessions.current.get(mainSid) : undefined;
     return live && live.kind === 'chat' ? live as ChatSession : undefined;
   })();
   // While a member's stage shows, main's questions stay published for main's own chat (its cards and
@@ -7192,30 +7208,49 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // ── The Super dock's pill, rows and gestures (owner 2026-10-25) ──
   // Sessions that ask but are not the Super's (an unadopted chat, a terminal): they light the
   // pill and show in its window as today's dock tiles (plan S4).
-  const dockAskingRows = dockOn && !windowed ? dockRows.filter((r) => !r.superChild && r.info.kind === 'asking') : [];
+  const dockAskingRows = mainDockOn && !windowed ? dockRows.filter((r) => !r.superChild && r.info.kind === 'asking') : [];
+  // The pill is main's whatever the window shows (plan tahta-uye-sohbet M3).
   const superDockPillModel = superDockPill({
-    on: dockOn,
+    on: mainDockOn,
     known: superKnown,
-    state: superState,
+    state: mainSuperState,
     liveStatus: (sid) => { const cs = chatByClaudeId(sid); return cs ? chatStatus(cs).kind : null; },
     otherAsking: dockAskingRows.length > 0,
-    superAttention: !!superChatSession?.attention,
+    superAttention: !!mainChatSession?.attention,
   });
+  /** The newest request to show a member in the dock; every gesture that asks for main bumps it,
+   *  so a member open still on its way never takes the window back (M2). */
+  const dockShowSeq = useRef(0);
+  /** A gesture that asks for the Super: the window shows main again (Decision 3). Off the Chat screen only. */
+  const dockMainBack = () => {
+    ++dockShowSeq.current;
+    if (expanded) return;
+    if (dockMemberHoldRef.current !== null) setDockMemberHold(null);
+    if (activeSuperIdRef.current !== MAIN_SUPER) setActiveSuperId(MAIN_SUPER);
+  };
   // The page the corner sits on lifts it above the page's own bottom control.
   const dockLift = superDockLift(pageCtx as { page: string; board?: string } | null);
+  // The pill, a page's "show Super" and a drop on the pill open the window on MAIN (Decision 3).
   const openSuperDock = () => {
+    dockMainBack();
     showStageForDockRef.current();
-    if (superState?.enabled && superState.session && !superChatRef.current) {
-      const shown = activeSuperIdRef.current;
-      const rec = readSuperRecord(vault, shown);
-      if (rec?.enabled && rec.session) ensureSuperSession(rec.session, shown);
-    }
-    superChatRef.current?.clearAttention();
+    const rec = readSuperRecord(vault, MAIN_SUPER);
+    if (rec?.enabled && rec.session && !mainChatSession) ensureSuperSession(rec.session, MAIN_SUPER);
+    mainChatSession?.clearAttention();
     setSuperDockOpen(true);
     // The caret in the Composer once the chat has landed in the dock's slot.
     requestAnimationFrame(() => requestAnimationFrame(() => superChatRef.current?.focus()));
   };
+  /** The window on a member whose record and chat this window holds (a page's send, its mark). */
+  const showMemberInDock = (superId: SuperId) => {
+    if (expanded) return;
+    showStageForDockRef.current();
+    setDockMemberHold(superId);
+    setActiveSuperId(superId);
+    setSuperDockOpen(true);
+  };
   const minimizeSuperDock = () => {
+    dockMainBack();
     setSuperDockOpen(false);
     requestAnimationFrame(() => superDockPillRef.current?.focus());
   };
@@ -7255,26 +7290,106 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
 
   // ── A page writes to THIS project's Super (the board writing field, owner 2026-11-11):
   // answered in the same tick, accepted only when the write itself went out (superPageBridge.ts).
+  // Always MAIN's chat, gated by main's own state, whatever the window shows (plan tahta-uye-sohbet
+  // M3); an accepted send shows main in the window again.
   useInstanceEvent<SuperPageSendDetail>(SUPER_PAGE_SEND_EVENT, (detail) => {
-    answerPageSend(detail, { on: dockOn, session: superChatSession, write: (text) => sendToSuper(superChatSession, text) });
+    answerPageSend(detail, { on: mainDockOn, session: mainChatSession, write: (text) => sendToSuper(mainChatSession, text) });
+    if (detail?.accepted) dockMainBack();
   });
-  useInstanceEvent(SUPER_PAGE_OPEN_EVENT, () => { if (dockOn) openSuperDockRef.current(); });
+  useInstanceEvent(SUPER_PAGE_OPEN_EVENT, () => { if (mainDockOn) openSuperDockRef.current(); });
+
+  // ── A page writes to an AI Team member's OWN chat (plan tahta-uye-sohbet M1/M2): its words go
+  // in as his message, exactly as typed on the member's stage. The member's chat is opened (born
+  // if it has none) and shown in the dock window; at most one write, settled exactly once.
+  const membersOnRef = useRef(membersOn);
+  membersOnRef.current = membersOn;
+  /** One open per member in flight: a second send awaits the first's. */
+  const memberOpensRef = useRef<Map<string, Promise<Awaited<ReturnType<typeof openMemberSuper>>>>>(new Map());
+  /** Every pending write's cancel: an unmount or members going off settles them. */
+  const memberWritesRef = useRef<Set<(reason: MemberSendRefusal) => void>>(new Set());
+  useEffect(() => {
+    if (membersOn) return;
+    for (const cancel of [...memberWritesRef.current]) cancel('unavailable');
+  }, [membersOn]);
+  useEffect(() => () => {
+    for (const cancel of [...memberWritesRef.current]) cancel('unavailable');
+  }, []);
+  const answerMemberSendRef = useRef<(detail: SuperPageMemberDetail) => Promise<void>>(async () => {});
+  answerMemberSendRef.current = async (detail) => {
+    const { member: slug, text } = detail;
+    if (!membersOnRef.current || superPaneGoneRef.current) { detail.settle({ accepted: false, reason: 'unavailable' }); return; }
+    const sid = memberSuperId(slug);
+    // The window follows only the newest show request (a later send, or any gesture asking for main).
+    const seq = ++dockShowSeq.current;
+    let opening = memberOpensRef.current.get(slug);
+    if (!opening) {
+      opening = openMemberSuper(scopedApi, slug).finally(() => memberOpensRef.current.delete(slug));
+      memberOpensRef.current.set(slug, opening);
+    }
+    const r = await opening;
+    if (!membersOnRef.current || superPaneGoneRef.current) { detail.settle({ accepted: false, reason: 'unavailable' }); return; }
+    if (!r.ok) { detail.settle({ accepted: false, reason: memberOpenRefusal(r) ?? 'unreachable' }); return; }
+    const state = r.state ?? await fetchSuperState(scopedApi, sid);
+    if (!state) { detail.settle({ accepted: false, reason: 'unreachable' }); return; }
+    setSuperRecordFor(sid, state);
+    if (r.born) memberFreshRef.current.add(r.session);
+    const cs = ensureSuperSession(r.session, sid);
+    // Already open (a second send, a warm member): the fresh mark was not used.
+    memberFreshRef.current.delete(r.session);
+    if (!cs) { detail.settle({ accepted: false, reason: 'unavailable' }); return; }
+    // The window shows the member: only the newest request, never on the Chat screen; a stale or
+    // skipped show never cancels the write.
+    if (seq === dockShowSeq.current) showMemberInDockRef.current(sid);
+    writeTracked(memberWritesRef.current, cs, text, (words) => sendToSuper(cs, words), detail.settle);
+  };
+  useInstanceEvent<SuperPageMemberDetail>(SUPER_PAGE_MEMBER_EVENT, (detail) => {
+    if (!detail || detail.taken || typeof detail.member !== 'string' || typeof detail.text !== 'string') return;
+    detail.taken = true;
+    // Anything thrown on the way still answers (settle runs once): his words come back.
+    void answerMemberSendRef.current(detail).catch(() => detail.settle({ accepted: false, reason: 'unavailable' }));
+  });
+  const showMemberInDockRef = useRef(showMemberInDock);
+  showMemberInDockRef.current = showMemberInDock;
+  // The board's face mark: the member's chat again, when this window holds it live.
+  useInstanceEvent<{ member: string }>(SUPER_PAGE_MEMBER_SHOW_EVENT, (detail) => {
+    if (!membersOn || !detail || typeof detail.member !== 'string') return;
+    const sid = memberSuperId(detail.member);
+    const rec = readSuperRecord(vault, sid);
+    if (!rec?.enabled || !rec.session || !chatByClaudeId(rec.session)) return;
+    ++dockShowSeq.current;
+    showMemberInDock(sid);
+  });
   // What the field reads: the pill's state for its mark, and the Super's turn and jobs for its
-  // "working" marks. Withdrawn when the surface goes.
-  const presenceChildren = superState
-    ? Object.values(superState.children).map((c) => ({
+  // "working" marks: MAIN's (M3); plus each member chat this window holds, for the member marks.
+  // Withdrawn when the surface goes.
+  const presenceChildrenOf = (rec: SuperStateView | null | undefined) => (rec
+    ? Object.values(rec.children).map((c) => ({
       ...(c.origin ? { origin: c.origin } : {}),
       live: !c.endedAt && c.row !== 'done' && c.row !== 'gone' && c.row !== 'stuck',
     }))
-    : [];
+    : []);
+  const presenceMembers: Record<string, { connected: boolean; busy: boolean; children: ReturnType<typeof presenceChildrenOf> }> = {};
+  for (const r of vaultSupers) {
+    const slug = memberOf(r.superId);
+    if (!slug || !r.record?.enabled || !r.record.session) continue;
+    const cs = chatByClaudeId(r.record.session);
+    presenceMembers[slug] = { connected: cs?.status === 'open', busy: !!cs?.busy, children: presenceChildrenOf(r.record) };
+  }
+  const dockMember = dockOpen && activeSuperId !== MAIN_SUPER ? memberOf(activeSuperId) : null;
+  /** The open window shows a member's chat (a drop on it goes there, never to main). */
+  const dockMemberShownRef = useRef(false);
+  dockMemberShownRef.current = dockMember !== null;
   useEffect(() => {
     publishSuperPresence(bus, {
-      on: dockOn && !!superDockPillModel,
-      connected: superChatSession?.status === 'open',
-      busy: !!superChatSession?.busy,
+      on: mainDockOn && !!superDockPillModel,
+      connected: mainChatSession?.status === 'open',
+      busy: !!mainChatSession?.busy,
       mark: superDockPillModel,
       dockOpen,
-      children: presenceChildren,
+      children: presenceChildrenOf(mainSuperState),
+      membersOn,
+      dockMember,
+      members: presenceMembers,
     });
   });
   useEffect(() => () => publishSuperPresence(bus, null), [bus]);
@@ -7311,12 +7426,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       if (files.length === 0) return;
       e.preventDefault();
       e.stopPropagation();
-      openSuperDockRef.current();
+      // The files go to the chat the window shows (plan tahta-uye-sohbet, end review r1): a window
+      // open on a member keeps it and takes them there; else the window opens on main and they go
+      // to MAIN's chat, read by main's own id (the active super moves only on the next render).
+      const onMember = dockMemberShownRef.current;
+      if (!onMember) openSuperDockRef.current();
       // The session may still be spawning (a dock opened for the first time): wait for it.
       const t0 = Date.now();
       const deliver = () => {
         if (cancelled) return;
-        const sid = superSidRef.current;
+        const sid = onMember ? superSidRef.current : mainSidRef.current;
         if (sid && sessions.current.get(sid)) { void deliverDrops(files, sid); return; }
         if (Date.now() - t0 < 5000) window.setTimeout(deliver, 50);
       };
@@ -8163,7 +8282,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           sessions: a single "Chat" FAB. */}
       {caps?.desktop && agentSettings.enabled && !expanded && superKnown && (
         // Super on: ONE pill (and its window) in place of the stack (owner 2026-10-25, D1).
-        pageCorner({ newShell: windowed, superPill: dockOn && !!superDockPillModel, superDock: dockOn, chips: dockShown.length }) === 'super' && superDockPillModel ? (
+        pageCorner({ newShell: windowed, superPill: mainDockOn && !!superDockPillModel, superDock: mainDockOn, chips: dockShown.length }) === 'super' && superDockPillModel ? (
           <SuperDock
             pill={superDockPillModel}
             open={dockOpen}
@@ -8172,10 +8291,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             head={(
               <SuperCentreHead
                 chat="column"
+                who={dockMember ? <DockMemberWho slug={dockMember} /> : undefined}
                 pending={!!superState && freshPending(superState)}
                 onNewSession={() => postSuperFresh(forSuper(scopedApi, activeSuperId))}
                 actions={(
                   <span className="super-dock-actions">
+                    {dockMember && <DockSuperSwitch asking={!!superDockPillModel.asking} onPress={() => { dockMainBack(); mainChatSession?.clearAttention(); }} />}
                     <IconButton icon="fullscreen" label={t('super.dock.expand')} testId="super-dock-expand" onClick={expandSuperDock} />
                     <IconButton icon="others" label={t('super.dock.minimize')} testId="super-dock-minimize" onClick={minimizeSuperDock} />
                   </span>
@@ -8212,7 +8333,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             onOpen={openSuperDock}
             onMinimize={minimizeSuperDock}
           />
-        ) : windowed || dockOn ? null :
+        ) : windowed || mainDockOn ? null :
         // `dockRows`, not the roster: a parked Super Agent alone is no session the dock shows
         // (its open question is: `superAskRow`).
         dockShown.length === 0 ? (

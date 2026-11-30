@@ -252,7 +252,8 @@ describe('quiet children (D16, AC6 client half)', () => {
     expect(effect).toMatch(/const fresh = superOwnerItems\.filter\(\(q\) => headAlarmOnce\(vault, q\)\);\s*if \(!fresh\.length\) return;[\s\S]{0,200}raiseAskAttention\(/);
     expect(effect).toMatch(/sessionId: mainChatSession\?\.claudeId \?\? null,/);
     // Main's chat is the active one while main shows.
-    expect(surface).toMatch(/const mainChatSession = activeSuperId === MAIN_SUPER \? superChatSession : /);
+    expect(surface).toMatch(/const mainSid = activeSuperId === MAIN_SUPER \? superSid\s*:/);
+    expect(surface).toMatch(/const live = mainSid \? sessions\.current\.get\(mainSid\) : undefined;/);
     expect((surface.match(/raiseAskAttention\(/g) ?? []).length).toBe(1);
     // A banner the server posted (owner-question.ts names it in the view) is never posted twice.
     // A member's mirror never: the server bannered the member's own item with its name.

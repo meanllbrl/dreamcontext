@@ -49,6 +49,8 @@ import { selectionRef, selectionUnitIds, type DropElement, type SelectionRef } f
 import { sendIds } from './boardComposerLogic';
 import { RegionOutline, useRegionCapture } from './RegionOutline';
 import { quickEditScope, type QuickScope, type Region, type ScopeElement } from './quickEditLogic';
+import { findAgent, useAgents } from '../../hooks/useAgents';
+import { AgentAvatar } from '../agents/AgentAvatar';
 import './WhiteboardCanvas.css';
 
 // A picture keeps its own pixels in dark mode, WebKit included — see excalidrawImageTheme.ts.
@@ -116,6 +118,10 @@ export interface WhiteboardCanvasProps {
   /** An area (scene coordinates) to outline while the Super works on it: an overlay, never a
    *  scene element, so it is not saved and leaves no history entry. */
   workBox?: [number, number, number, number] | null;
+  /** AI Team members working on a message sent from this board: a face mark at each spot (plan
+   *  tahta-uye-sohbet Decision 10); a click shows that member in the dock window. */
+  memberMarks?: ReadonlyArray<{ slug: string; name: string; box: [number, number, number, number] }>;
+  onMemberMark?: (slug: string) => void;
   /** The empty region the owner dragged out (Decision 12), drawn dashed over the canvas. */
   region?: Region | null;
   /** A new region, or null when a click, Escape or a shape selection clears it. */
@@ -164,7 +170,7 @@ const UI_OPTIONS = {
  * Lazy-loaded through `LazyWhiteboardCanvas`, which points Excalidraw at the self-hosted fonts
  * before this module (and the Excalidraw bundle) is imported.
  */
-export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView }: WhiteboardCanvasProps) {
+export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView }: WhiteboardCanvasProps) {
   const tx = useWbText();
   const theme = useDataTheme();
   const phone = useIsMobile();
@@ -190,7 +196,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const onEmptyRef = useRef(onEmpty);
   onEmptyRef.current = onEmpty;
   const emptyRef = useRef<boolean | null>(null);
-  const outlined = !!(workBox || region || quickBox || trackView);
+  const outlined = !!(workBox || region || quickBox || trackView || memberMarks?.length);
   const workBoxRef = useRef(outlined);
   workBoxRef.current = outlined;
   const regionRef = useRef(region ?? null);
@@ -202,7 +208,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
     if (!outlined) { setView(null); return; }
     const s = apiRef.current?.getAppState();
     if (s) setView({ scrollX: s.scrollX, scrollY: s.scrollY, zoom: s.zoom.value });
-  }, [outlined, workBox, region, quickBox, trackView]);
+  }, [outlined, workBox, region, quickBox, trackView, memberMarks]);
   const [readyApi, setReadyApi] = useState<ExcalidrawImperativeAPI | null>(null);
   useRegionCapture(apiRef, readyApi, onRegion, !!region);
   const onInternalLinkRef = useRef(onInternalLink);
@@ -706,6 +712,9 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           UIOptions={UI_OPTIONS}
         />
         {workBox && view && <WorkOutline box={workBox} view={view} label={tx('whiteboard.chat.superDot', 'Super is working here')} />}
+        {view && memberMarks?.map((m) => (
+          <MemberMarkPill key={m.slug} mark={m} view={view} label={tx('board.members.working', '{name} is working').replace('{name}', m.name)} onOpen={onMemberMark} />
+        ))}
         {toolbarSlot && createPortal(
           <button type="button" className="wb-add-btn" data-testid="wb-add" onClick={openPaletteFromButton}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden><path d="M8 3v10M3 8h10" /></svg>
@@ -796,6 +805,34 @@ function WorkOutline({ box, view, label }: { box: [number, number, number, numbe
         style={{ left: (x + w + view.scrollX) * view.zoom, top: (y + view.scrollY) * view.zoom }}
       />
     </>
+  );
+}
+
+/** An AI Team member's face at the spot (its box's top-right corner) while it works on the
+ *  message sent from here (plan tahta-uye-sohbet Decision 10); a click shows its chat again. */
+function MemberMarkPill({ mark, view, label, onOpen }: {
+  mark: { slug: string; name: string; box: [number, number, number, number] };
+  view: { scrollX: number; scrollY: number; zoom: number };
+  label: string;
+  onOpen?: (slug: string) => void;
+}) {
+  const agent = findAgent(useAgents().data, mark.slug);
+  const [x, y, w] = mark.box;
+  return (
+    <button
+      type="button"
+      className="wbc-member-mark"
+      data-testid="board-member-mark"
+      data-member={mark.slug}
+      title={label}
+      aria-label={label}
+      style={{ left: (x + w + view.scrollX) * view.zoom, top: (y + view.scrollY) * view.zoom }}
+      onClick={() => onOpen?.(mark.slug)}
+    >
+      <AgentAvatar of="agent" slug={mark.slug} title={mark.name} hasPhoto={!!agent?.hasPhoto} size={18} face={agent?.face} />
+      <span className="wbc-member-mark-text">{label}</span>
+      <span className="wbc-member-mark-dot" aria-hidden="true" />
+    </button>
   );
 }
 

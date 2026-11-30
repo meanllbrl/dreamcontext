@@ -1611,8 +1611,27 @@ export function permissionSummary(input: unknown): string {
 
 /** The ONE gate (plan R1): handed over (`handedOver` alone does not check the record), the
  *  record on, the desktop app, the Agents surface on. Nothing in the dock path writes the view. */
-export function superDockOn(opts: { handedOver: boolean; enabled: boolean | undefined; desktop: boolean | undefined; agentsEnabled: boolean }): boolean {
+export function superDockOn(opts: {
+  handedOver: boolean; enabled: boolean | undefined; desktop: boolean | undefined; agentsEnabled: boolean;
+  /** The active super, and the member the dock window was opened on from a page (plan
+   *  tahta-uye-sohbet M2): the dock holds main, or that held member, never another member. */
+  active?: string; hold?: string | null;
+}): boolean {
+  if (opts.active !== undefined && opts.active !== 'main' && opts.active !== opts.hold) return false;
   return opts.handedOver && !!opts.enabled && !!opts.desktop && opts.agentsEnabled;
+}
+
+/**
+ * Which super is active outside the Chat screen (plan tahta-uye-sohbet M2, Decision 3): main,
+ * except while the dock window is open on the member a page put there (`hold`). The window
+ * closing by any path lets the hold go and gives main back. On the Chat screen (`expanded`)
+ * nothing changes: its stages pick their super themselves.
+ */
+export function dockActiveSuper(i: { expanded: boolean; dockOpen: boolean; activeSuperId: string; dockMemberHold: string | null }): { activeSuperId: string; dockMemberHold: string | null } {
+  if (i.expanded) return { activeSuperId: i.activeSuperId, dockMemberHold: i.dockMemberHold };
+  if (!i.dockOpen) return { activeSuperId: 'main', dockMemberHold: null };
+  if (i.activeSuperId !== 'main' && i.activeSuperId !== i.dockMemberHold) return { activeSuperId: 'main', dockMemberHold: i.dockMemberHold };
+  return { activeSuperId: i.activeSuperId, dockMemberHold: i.dockMemberHold };
 }
 
 /** Where the Super chat's container is homed while handed over: the dock's slot while the dock is

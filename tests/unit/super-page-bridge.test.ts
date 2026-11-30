@@ -93,7 +93,7 @@ describe('the send and its ACK', () => {
 
   it('AgentSurface answers on its bus with sendToSuper, and ChatSession.send says whether it wrote', () => {
     const src = read('dashboard/src/components/sleepy/AgentSurface.tsx');
-    expect(src).toMatch(/useInstanceEvent<SuperPageSendDetail>\(SUPER_PAGE_SEND_EVENT, \(detail\) => \{\s*answerPageSend\(detail, \{ on: dockOn, session: superChatSession, write: \(text\) => sendToSuper\(superChatSession, text\) \}\);/);
+    expect(src).toMatch(/useInstanceEvent<SuperPageSendDetail>\(SUPER_PAGE_SEND_EVENT, \(detail\) => \{\s*answerPageSend\(detail, \{ on: mainDockOn, session: mainChatSession, write: \(text\) => sendToSuper\(mainChatSession, text\) \}\);/);
     expect(read('dashboard/src/components/sleepy/chatSession.ts')).toMatch(/send: \(text: string\) => boolean;/);
   });
 

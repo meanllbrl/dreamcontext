@@ -1,4 +1,4 @@
-import { SUPER_PAGE_SEND_EVENT, publishSuperPresence, readSuperPresence, subscribeSuperPresence, sendFromPage, type SuperPageSendDetail, type SuperPageSendResult, type SuperPresence } from './superPageBridge';
+import { SUPER_PAGE_SEND_EVENT, publishSuperPresence, readSuperPresence, subscribeSuperPresence, sendFromPage, type SuperPageSendDetail, type SuperPageSendResult, type SuperPresence, type SuperPresenceInput } from './superPageBridge';
 
 /**
  * A whiteboard taken to its own window (owner 29 Nov: "aynı whiteboard ekranındaki gibi aç da
@@ -22,7 +22,7 @@ const CHANNEL = 'dreamcontext-super-relay';
 /** The host repeats its presence this often. */
 export const RELAY_BEAT_MS = 2000;
 
-type Presence = Omit<SuperPresence, 'busySince'>;
+type Presence = SuperPresenceInput;
 type RelayMsg =
   | { t: 'hello'; vault: string }
   | { t: 'presence'; vault: string; host: string; presence: Presence | null }
@@ -37,9 +37,10 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 
 function strip(p: SuperPresence | null): Presence | null {
   if (!p) return null;
-  const { busySince: _busySince, ...rest } = p;
-  // The own window has no dock: the field never moves clear of one.
-  return { ...rest, dockOpen: false };
+  const { busySince: _busySince, members: _members, dockMember: _dockMember, ...rest } = p;
+  // The own window has no dock: the field never moves clear of one. It cannot reach a member's
+  // chat either (that opens in the main window's dock): no member is ever offered as ready there.
+  return { ...rest, dockOpen: false, membersOn: false };
 }
 
 /** Main window, per project instance: publish this project's Super presence, answer sends addressed here. */
@@ -104,7 +105,9 @@ export function joinSuperRelay(bus: EventTarget, vault: string, opts: { staleMs?
       if (host === null) host = m.host;
       if (host !== m.host) return;
       seen = Date.now();
-      publishSuperPresence(bus, m.presence);
+      // Whatever the host sent, this window answers no member send.
+      const { members: _m, dockMember: _d, ...mirrored } = m.presence;
+      publishSuperPresence(bus, { ...mirrored, membersOn: false });
     } else if (host === m.host) drop();
   };
   // A host gone quiet (reloaded or closed without a word) is let go; the next one on is taken.
