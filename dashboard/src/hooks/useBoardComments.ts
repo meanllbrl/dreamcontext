@@ -49,5 +49,10 @@ export function useBoardComments(slug: string) {
       settle();
     }
   }, [api, slug, settle]);
-  return { comments: query.data?.comments ?? [], loaded: query.isSuccess, add, act };
+  /** The list read now, past the poll (a send derives its ids from it: tahta-yorum-ajana). */
+  const fresh = useCallback(async (): Promise<BoardComment[]> => {
+    const doc = await qc.fetchQuery({ queryKey: commentsKey(slug), queryFn: () => api.get<CommentsDoc>(commentsPath(slug)), staleTime: 0 });
+    return doc.comments;
+  }, [api, qc, slug]);
+  return { comments: query.data?.comments ?? [], loaded: query.isSuccess, add, act, fresh };
 }

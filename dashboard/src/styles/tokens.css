@@ -205,6 +205,9 @@
   /* The error as a FILL that carries text (a Delete button): white on #c62828 is 5.6:1. Like
      --color-accent-strong it is not overridden in dark: #ff5a5f under white is 3.05:1. */
   --color-error-strong: #c62828;
+  /* The success as a FILL that carries text (an answered comment's pin number): white on it is
+     about 5.4:1. Not overridden in dark, like the two above. */
+  --color-success-strong: hsl(142 71% 28%);
   --gradient-brand-strong: linear-gradient(135deg, #5535e0, var(--color-accent-strong));
 
   /* ─── Categorical chart scale (lab charts read these directly from SVG) ───

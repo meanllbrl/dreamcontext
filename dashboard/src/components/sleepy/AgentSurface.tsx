@@ -7242,7 +7242,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // M3); an accepted send shows main in the window again.
   useInstanceEvent<SuperPageSendDetail>(SUPER_PAGE_SEND_EVENT, (detail) => {
     answerPageSend(detail, { on: mainDockOn, session: mainChatSession, write: (text) => sendToSuper(mainChatSession, text) });
-    if (detail?.accepted) dockMainBack();
+    // A board comments send asks to leave the window as it is (tahta-yorum-ajana C6).
+    if (detail?.accepted && detail.show !== false) dockMainBack();
   });
   useInstanceEvent(SUPER_PAGE_OPEN_EVENT, () => { if (mainDockOn) openSuperDockRef.current(); });
 
@@ -7268,7 +7269,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (!membersOnRef.current || superPaneGoneRef.current) { detail.settle({ accepted: false, reason: 'unavailable' }); return; }
     const sid = memberSuperId(slug);
     // The window follows only the newest show request (a later send, or any gesture asking for main).
-    const seq = ++dockShowSeq.current;
+    // A board comments send (`show: false`, tahta-yorum-ajana C6) leaves the window alone and
+    // never takes the newest show request from another send.
+    const show = detail.show !== false;
+    const seq = show ? ++dockShowSeq.current : -1;
     let opening = memberOpensRef.current.get(slug);
     if (!opening) {
       opening = openMemberSuper(scopedApi, slug).finally(() => memberOpensRef.current.delete(slug));
@@ -7287,7 +7291,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (!cs) { detail.settle({ accepted: false, reason: 'unavailable' }); return; }
     // The window shows the member: only the newest request, never on the Chat screen; a stale or
     // skipped show never cancels the write.
-    if (seq === dockShowSeq.current) showMemberInDockRef.current(sid);
+    if (show && seq === dockShowSeq.current) showMemberInDockRef.current(sid);
     writeTracked(memberWritesRef.current, cs, text, (words) => sendToSuper(cs, words), detail.settle);
   };
   useInstanceEvent<SuperPageMemberDetail>(SUPER_PAGE_MEMBER_EVENT, (detail) => {

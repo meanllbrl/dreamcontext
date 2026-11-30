@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   authorSlot, centreOn, commentTime, elementLabel, pinNumbers, pinScenePos, placeAt, placeOnElement, sceneToScreen, screenToScene,
@@ -66,6 +66,16 @@ export interface CommentsLayerProps {
   threadScrim?: boolean;
   /** A phone opens the first open thread in its sheet once the comments arrive (frame g-comment 390). */
   startThread?: boolean;
+  /** The owner's board only (tahta-yorum-ajana G2): the "Send N to <agent>" bar over the open list,
+   *  and an agent's answer marked on its row and pin. A live link's guest page never passes it. */
+  agentAsk?: ReactNode;
+}
+
+/** An open thread whose last word is an agent's: that reply (its row says so, its pin is green). */
+function agentAnswer(c: BoardComment): BoardComment['replies'][number] | null {
+  if (c.resolvedAt || c.replies.length === 0) return null;
+  const last = c.replies[c.replies.length - 1];
+  return last.by === 'agent' ? last : null;
 }
 
 const SHOWN_KEY = 'dc-wb-comments-shown';
@@ -77,8 +87,9 @@ type Draft = CommentPlace & { text: string };
 
 export function CommentsLayer({
   slug, comments, add, act, api, wrapRef, toolSlot, phone, ask, panelAsk = 0, badge = true, canDelete = true, maxText = 4000, tx, locale, toast, wheelBoard,
-  handTool = false, dock, onPanel, panelCloseAsk = 0, threadScrim = true, startThread = false,
+  handTool = false, dock, onPanel, panelCloseAsk = 0, threadScrim = true, startThread = false, agentAsk,
 }: CommentsLayerProps) {
+  const marksAnswers = agentAsk !== undefined;
   const host = { toast, wheelBoard };
   const [mode, setMode] = useState(false);
   const [panel, setPanel] = useState(false);
@@ -305,9 +316,10 @@ export function CommentsLayer({
         className="wbc-pin"
         data-testid="wb-comment-pin"
         data-resolved={c.resolvedAt ? '' : undefined}
+        data-answered={marksAnswers && agentAnswer(c) ? '' : undefined}
         data-active={openId === c.id ? '' : undefined}
         style={{ left: at.left, top: at.top }}
-        aria-label={`${tx('whiteboard.comments.pin', 'Comment')} ${n}`}
+        aria-label={`${tx('whiteboard.comments.pin', 'Comment')} ${n}${marksAnswers && agentAnswer(c) ? `, ${tx('board.comments.answeredPin', 'answered')}` : ''}`}
         onClick={(e) => { e.stopPropagation(); setDraft(null); setOpenId((id) => (id === c.id ? null : c.id)); }}
       >
         {c.resolvedAt ? <CheckIcon /> : n}
@@ -414,15 +426,19 @@ export function CommentsLayer({
             <button type="button" role="tab" aria-selected={tab === 'open'} data-testid="wb-comments-tab-open" onClick={() => setTab('open')}>{tx('whiteboard.comments.open', 'Open')} · {open.length}</button>
             <button type="button" role="tab" aria-selected={tab === 'resolved'} data-testid="wb-comments-tab-resolved" onClick={() => setTab('resolved')}>{tx('whiteboard.comments.resolved', 'Resolved')} · {resolved.length}</button>
           </div>
+          {tab === 'open' && agentAsk}
           <div className="wbc-list">
-            {[...(tab === 'open' ? open : resolved)].reverse().map((c) => (
+            {[...(tab === 'open' ? open : resolved)].reverse().map((c) => { const answer = marksAnswers ? agentAnswer(c) : null; return (
               <button key={c.id} type="button" className="wbc-row" data-testid="wb-comment-row" data-active={openId === c.id ? '' : undefined} onClick={() => flyTo(c)}>
                 <span className="wbc-row-side">
                   <Avatar name={c.author} />
-                  <span className="wbc-row-pin" data-resolved={c.resolvedAt ? '' : undefined}>{c.resolvedAt ? <CheckIcon /> : numbers.get(c.id)}</span>
+                  <span className="wbc-row-pin" data-resolved={c.resolvedAt ? '' : undefined} data-answered={answer ? '' : undefined}>{c.resolvedAt ? <CheckIcon /> : numbers.get(c.id)}</span>
                 </span>
                 <span className="wbc-row-main">
-                  <span className="wbc-who"><Who m={c} tx={tx} /> <span className="wbc-muted">{when(c.at)}</span></span>
+                  <span className="wbc-who">
+                    <Who m={c} tx={tx} /> <span className="wbc-muted">{when(c.at)}</span>
+                    {answer && <span className="wbc-tag--answered" data-testid="wb-comment-answered"><CheckIcon />{tx('board.comments.replied', '{name} replied').replace('{name}', answer.author)}</span>}
+                  </span>
                   <span className="wbc-row-text">{c.text}</span>
                   {(() => {
                     const label = elementLabel(elements, c.elementId);
@@ -432,9 +448,18 @@ export function CommentsLayer({
                     ].filter(Boolean);
                     return bits.length > 0 && <span className="wbc-muted wbc-row-meta">{bits.join(' · ')}</span>;
                   })()}
+                  {answer && (
+                    <span className="wbc-row-reply" data-testid="wb-comment-reply-preview">
+                      <Avatar name={answer.author} />
+                      <span className="wbc-row-reply-main">
+                        <span className="wbc-who"><b>{answer.author}</b> <span className="wbc-muted">{when(answer.at)}</span></span>
+                        <span className="wbc-row-reply-text">{answer.text}</span>
+                      </span>
+                    </span>
+                  )}
                 </span>
               </button>
-            ))}
+            ); })}
             {tab === 'open' && open.length === 0 && <p className="wbc-empty">{tx('whiteboard.comments.noneOpen', 'No open comments. Press C and click the board to leave one.')}</p>}
             {tab === 'resolved' && <p className="wbc-empty">{tx('whiteboard.comments.resolvedNote', 'Resolved comments stay here. Reopen brings the pin back.')}</p>}
           </div>

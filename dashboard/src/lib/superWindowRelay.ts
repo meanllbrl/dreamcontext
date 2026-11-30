@@ -26,7 +26,7 @@ type Presence = SuperPresenceInput;
 type RelayMsg =
   | { t: 'hello'; vault: string }
   | { t: 'presence'; vault: string; host: string; presence: Presence | null }
-  | { t: 'send'; vault: string; host: string; id: string; text: string }
+  | { t: 'send'; vault: string; host: string; id: string; text: string; show?: false }
   | { t: 'ack'; vault: string; host: string; id: string; result: SuperPageSendResult };
 
 function channel(): BroadcastChannel | null {
@@ -37,7 +37,8 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 
 function strip(p: SuperPresence | null): Presence | null {
   if (!p) return null;
-  const { busySince: _busySince, members: _members, dockMember: _dockMember, ...rest } = p;
+  // The stamps are this window's: the receiving window stamps its own (later, so more careful).
+  const { busySince: _busySince, connectedSince: _connectedSince, members: _members, dockMember: _dockMember, ...rest } = p;
   // The own window has no dock: the field never moves clear of one. It cannot reach a member's
   // chat either (that opens in the main window's dock): no member is ever offered as ready there.
   return { ...rest, dockOpen: false, membersOn: false };
@@ -62,7 +63,7 @@ export function hostSuperRelay(bus: EventTarget, vault: string, opts: { beatMs?:
     if (!m || m.vault !== vault) return;
     if (m.t === 'hello') post(true);
     else if (m.t === 'send' && m.host === host && typeof m.text === 'string') {
-      const result = sendFromPage(bus, m.text);
+      const result = sendFromPage(bus, m.text, m.show === false ? { show: false } : undefined);
       ch.postMessage({ t: 'ack', vault, host, id: m.id, result } satisfies RelayMsg);
     }
   };
@@ -125,7 +126,7 @@ export function joinSuperRelay(bus: EventTarget, vault: string, opts: { staleMs?
       const timer = setTimeout(() => { waiting.delete(id); resolve({ accepted: false, reason: 'closed' }); }, ackMs);
       waiting.set(id, (r) => { clearTimeout(timer); resolve(r); });
     });
-    ch.postMessage({ t: 'send', vault, host: to, id, text: detail.text } satisfies RelayMsg);
+    ch.postMessage({ t: 'send', vault, host: to, id, text: detail.text, ...(detail.show === false ? { show: false as const } : {}) } satisfies RelayMsg);
   };
   bus.addEventListener(SUPER_PAGE_SEND_EVENT, onSend);
   ch.postMessage({ t: 'hello', vault } satisfies RelayMsg);

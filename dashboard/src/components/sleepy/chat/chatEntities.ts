@@ -2560,6 +2560,25 @@ export function splitUserBoardRefs(raw: string): { text: string; refs: number } 
   return refs ? { text: text.trim(), refs } : { text: raw, refs: 0 };
 }
 
+/**
+ * A board's comments sent to an agent in one press (task tahta-yorum-ajana C4) ride the message
+ * as one tag, `[Board comments board=<slug> ids=<id,...> · read: <command>]`, which the agent
+ * runs. In the bubble it is a "💬 N comments" chip: the words without it, the board and its ids.
+ * A broken tag (a bad slug or id) stays as text.
+ */
+const COMMENTS_TAG_RE = /\[Board comments board=([^\s\]]+) ids=([^\s\]]+) · read: [^\]\n]*\]/;
+const COMMENT_TAG_ID_RE = /^c[0-9a-z]{6,24}$/;
+const COMMENT_TAG_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+export function splitCommentsTag(raw: string): { text: string; board: string; ids: string[] } | null {
+  const m = COMMENTS_TAG_RE.exec(raw);
+  if (!m) return null;
+  const ids = m[2].split(',');
+  if (!COMMENT_TAG_SLUG_RE.test(m[1]) || ids.length === 0 || !ids.every((id) => COMMENT_TAG_ID_RE.test(id))) return null;
+  const text = (raw.slice(0, m.index) + raw.slice(m.index + m[0].length)).replace(/\n{3,}/g, '\n\n').trim();
+  return { text, board: m[1], ids };
+}
+
 export function splitUserMedia(raw: string): UserMedia {
   const tokens = tokenizeQuoted(raw);
   const isAttachment = (t: Token) => !!inlineMediaKind(t.value) && (t.quoted || t.value.startsWith('/') || isDrivePath(t.value));

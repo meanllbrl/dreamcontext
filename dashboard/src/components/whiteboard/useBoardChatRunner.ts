@@ -21,6 +21,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { msgRef } from '../../lib/superTypes';
 import { openSuperFromPage, sendFromPageAwait, sendToMemberFromPage, startTrack, useSuperPresence, workGoing, type SuperPageRefusal, type WorkTrack } from '../../lib/superPageBridge';
 import { memberRefusal } from './boardMembers';
+import { commentsMessage, commentsTrackKey, parseCommentsTrack, type AskRefusal, type AskTarget, type CommentsTrack } from './commentsAskLogic';
 import { useQuickEdit } from '../../hooks/useQuickEdit';
 import { composeFieldMessage, selectionSendable, settleSave, type SaveKind } from './superFieldLogic';
 import { QUICK_SCOPE_MAX, addedIds, areaOf, quickEditScope, startRefusalKey, undoRefusalKey, type QuickJobView, type QuickModel, type Region, type ScopeElement } from './quickEditLogic';
@@ -43,6 +44,24 @@ export interface FieldWork { box: [number, number, number, number] }
 type MemberTrack = WorkTrack & { box: FieldWork['box']; name: string };
 /** A face mark at the spot while that member works on the message (Decision 10). */
 export interface MemberMark { slug: string; name: string; box: FieldWork['box'] }
+
+/** The comments send's side of the runner (tahta-yorum-ajana C3), read by BoardComments. */
+export interface CommentsAskHost {
+  /** The board's comments track (kept across a reload in this window's sessionStorage). */
+  track: CommentsTrack | null;
+  /** The last send's refusal (cleared by the next send or a new target). */
+  refusal: { reason: AskRefusal; target: AskTarget } | null;
+  clearRefusal: () => void;
+  /** A send between the press and its answer. */
+  sending: boolean;
+  /** Send these comment ids. Nothing goes while a send or a live track runs. */
+  send: (target: AskTarget, ids: readonly string[]) => Promise<void>;
+  /** BoardComments says whether the track still runs (C2.1); a track that ended is dropped. */
+  report: (live: boolean) => void;
+  /** The box's own work going now: the Super's slot, and each member with a live mark. */
+  boxWorking: { super: boolean; members: readonly string[] };
+  bus: EventTarget;
+}
 
 /** One message held while a run works: everything it needs is read when it was written. */
 export interface Held extends HeldItem { model: QuickModel }
@@ -222,6 +241,67 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
   }, [memberTracks]);
 
   const refusal = (reason: SuperPageRefusal) => t(`whiteboard.field.${reason}`);
+
+  // ── the comments send (tahta-yorum-ajana C3): its own path, never the box's deliver; it carries
+  //    no selection, area, scope or attachment and touches neither the draft nor the mode. ──
+  const keptStore = (): Storage | null => { try { return window.sessionStorage; } catch { return null; } };
+  const [commentsTrack, setCommentsTrack] = useState<CommentsTrack | null>(() => {
+    try { return parseCommentsTrack(keptStore()?.getItem(commentsTrackKey(board))); } catch { return null; }
+  });
+  const commentsTrackRef = useRef(commentsTrack);
+  commentsTrackRef.current = commentsTrack;
+  const [commentsLiveNow, setCommentsLiveNow] = useState(false);
+  const commentsLiveRef = useRef(false);
+  const [askRefusal, setAskRefusal] = useState<CommentsAskHost['refusal']>(null);
+  const [askSending, setAskSending] = useState(false);
+  const askSendingRef = useRef(false);
+  /** Where the member's face mark sits while it answers: the view's centre at the send. */
+  const commentsBoxRef = useRef<FieldWork['box']>([0, 0, 0, 0]);
+  const keepTrack = (tr: CommentsTrack | null) => {
+    try {
+      const st = keptStore();
+      if (tr) st?.setItem(commentsTrackKey(board), JSON.stringify(tr));
+      else st?.removeItem(commentsTrackKey(board));
+    } catch { /* private mode: the track lasts this page */ }
+    setCommentsTrack(tr);
+  };
+  const sendComments = async (target: AskTarget, ids: readonly string[]): Promise<void> => {
+    if (askSendingRef.current || (commentsTrackRef.current && commentsLiveRef.current)) return;
+    askSendingRef.current = true;
+    setAskSending(true);
+    setAskRefusal(null);
+    try {
+      const saved = await settleSave(() => saveRef.current, h$.current.flush);
+      if (saved === 'deleted') { setAskRefusal({ reason: 'deleted', target }); return; }
+      const text = commentsMessage(board, ids);
+      if (!text) return;
+      let ref: string;
+      let entry;
+      if (target.kind === 'super') {
+        const res = await sendFromPageAwait(bus, text, { show: false });
+        if (!res.accepted) { setAskRefusal({ reason: res.reason, target }); return; }
+        ref = msgRef(text);
+        entry = presenceRef.current;
+      } else {
+        const res = await sendToMemberFromPage(bus, target.slug, text, { show: false });
+        if (!res.accepted) { setAskRefusal({ reason: res.reason, target }); return; }
+        ref = res.ref;
+        entry = presenceRef.current?.members?.[target.slug] ?? null;
+      }
+      commentsBoxRef.current = centreBox();
+      commentsLiveRef.current = true;
+      setCommentsLiveNow(true);
+      keepTrack({ target, ids: [...ids], ...startTrack(ref, entry ?? null, Date.now()) });
+    } finally {
+      askSendingRef.current = false;
+      setAskSending(false);
+    }
+  };
+  const reportComments = useCallback((live: boolean) => {
+    commentsLiveRef.current = live;
+    setCommentsLiveNow(live);
+    if (!live && commentsTrackRef.current) keepTrack(null);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── the two deliveries ──
   /** The Super: the board reaches the disk first (the Super edits the file), then one send. */
@@ -435,9 +515,25 @@ export function useBoardChatRunner(board: string, handles: RunnerHandles) {
     storeMutate(vault, (cs) => settleTurn(cs, turnId, { note: 'undone', editId: undefined }));
   };
 
+  // A member answering the comments wears the same face mark on the board as a box send.
+  const ct = commentsTrack;
+  const marks: MemberMark[] = ct && commentsLiveNow && ct.target.kind === 'member' && !memberMarks.some((m) => m.slug === (ct.target as { slug: string }).slug)
+    ? [...memberMarks, { slug: ct.target.slug, name: ct.target.name, box: commentsBoxRef.current }]
+    : memberMarks;
+  const commentsAsk: CommentsAskHost = {
+    track: commentsTrack,
+    refusal: askRefusal,
+    clearRefusal: () => setAskRefusal(null),
+    sending: askSending,
+    send: sendComments,
+    report: reportComments,
+    boxWorking: { super: busy, members: memberMarks.map((m) => m.slug) },
+    bus,
+  };
+
   return {
-    board, quick, cards: cards as readonly BoardChat[], says: chats.says, readFailed: chats.readFailed,
-    held, note, setNote, busy, working, attached, memberMarks,
+    board, quick, commentsAsk, cards: cards as readonly BoardChat[], says: chats.says, readFailed: chats.readFailed,
+    held, note, setNote, busy, working, attached, memberMarks: marks,
     attach, submit, sendNow, editHeld, removeHeld, clearHeld, askSuper, closeCard: closeCardNow, closeDone: closeDoneNow, stop, undo,
     registerGiveBack, draftOf, setDraft, draftRev, asking, canvas: () => canvasRef.current,
   };
