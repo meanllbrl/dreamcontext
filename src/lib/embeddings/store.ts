@@ -5,7 +5,7 @@ import { docKey, type CorpusDoc, type CorpusType } from '../recall.js';
 import { chunkDoc, type Chunk } from './chunker.js';
 import { EMBED_MODEL, embedPassages } from './embedder.js';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
-import { openShardStore, SHARD_BUCKETS, fnv1a32, type ShardBucket, type ShardStore } from '../shard-store.js';
+import { openShardStore, SHARD_BUCKETS, fnv1a32, fromRootRelative, toRootRelative, type ShardBucket, type ShardStore } from '../shard-store.js';
 
 /**
  * Content-hash-addressed embedding cache — the "embed on change" engine.
@@ -183,14 +183,14 @@ function floatsOf(bin: Buffer): Float32Array {
   return f;
 }
 
-function storeView(store: ShardStore<StoredDoc>): CacheView {
+function storeView(store: ShardStore<StoredDoc>, contextRoot: string): CacheView {
   const docs: Record<string, CacheDocEntry> = {};
   const vectors = new Map<string, Float32Array>();
   for (let b = 0; b < SHARD_BUCKETS; b++) {
     const bucket = store.bucket(b);
     const floats = bucket.bin.length > 0 ? floatsOf(bucket.bin) : null;
     for (const [key, rec] of bucket.entries) {
-      docs[key] = { path: rec.path, mtimeMs: rec.mtimeMs, ...(rec.sizeBytes !== undefined ? { sizeBytes: rec.sizeBytes } : {}), hashes: rec.hashes };
+      docs[key] = { path: fromRootRelative(contextRoot, rec.path), mtimeMs: rec.mtimeMs, ...(rec.sizeBytes !== undefined ? { sizeBytes: rec.sizeBytes } : {}), hashes: rec.hashes };
       if (!floats) continue;
       for (let i = 0; i < rec.hashes.length; i++) {
         const off = rec.v[i];
@@ -225,7 +225,7 @@ function loadCache(contextRoot: string, o: { fresh?: boolean } = {}): CacheView 
     const stamp = `e5:${store.stamp}`;
     const hit = viewMemo.get(contextRoot);
     if (!o.fresh && hit && hit.stamp === stamp) return hit.view;
-    const view = storeView(store);
+    const view = storeView(store, contextRoot);
     if (!store.valid) return loadCache(contextRoot, o); // a bucket vanished and the manifest went with it
     if (!o.fresh) remember(contextRoot, stamp, view);
     return view;
@@ -279,7 +279,7 @@ function saveCache(contextRoot: string, view: CacheView): void {
     const docs = byBucket[b];
     if (!full) {
       const disk = store.bucket(b).entries;
-      if (disk.size === docs.length && docs.every(([key, entry]) => sameStored(disk.get(key), entry, view))) continue;
+      if (disk.size === docs.length && docs.every(([key, entry]) => sameStored(disk.get(key), { ...entry, path: toRootRelative(contextRoot, entry.path) }, view))) continue;
     }
     const entries = new Map<string, StoredDoc>();
     const parts: Buffer[] = [];
@@ -301,7 +301,7 @@ function saveCache(contextRoot: string, view: CacheView): void {
         }
         return off;
       });
-      entries.set(key, { path: entry.path, mtimeMs: entry.mtimeMs, ...(entry.sizeBytes !== undefined ? { sizeBytes: entry.sizeBytes } : {}), hashes: entry.hashes, v, d });
+      entries.set(key, { path: toRootRelative(contextRoot, entry.path), mtimeMs: entry.mtimeMs, ...(entry.sizeBytes !== undefined ? { sizeBytes: entry.sizeBytes } : {}), hashes: entry.hashes, v, d });
     }
     changes.set(b, { entries, bin: Buffer.concat(parts, size) });
   }

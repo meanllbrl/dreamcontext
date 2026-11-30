@@ -305,7 +305,7 @@ export function teamFitQuery(prompt: string): string | null {
 
 /** The member line's hits for `query`: the corpus top 10, `agent` and `insight` only (the line reads nothing else). */
 export function teamHitsOf(query: string, corpus: CorpusDoc[], now?: Date): TeamHit[] {
-  return bm25Search(query.slice(0, FIT_QUERY_CHARS), corpus, 10, now ? { now } : undefined)
+  return bm25Search(query.slice(0, FIT_QUERY_CHARS), corpus, 10, { ...(now ? { now } : {}), snippets: false })
     .filter((h) => h.doc.type === 'agent' || h.doc.type === 'insight')
     .map((h) => ({ type: h.doc.type, slug: h.doc.slug, title: h.doc.title, score: h.score }));
 }
@@ -326,7 +326,7 @@ export function teamHitsFromWire(raw: unknown): TeamHit[] | null {
 /** The top `agent` hit for `text` over the project's full local corpus (no federation: an
  *  agent-only corpus of four docs flattens IDF), when it is strong enough. */
 function topAgentHit(contextRoot: string, text: string): RecallHit | null {
-  const hits = bm25Search(text.slice(0, FIT_QUERY_CHARS), buildCorpusCached(contextRoot), 10);
+  const hits = bm25Search(text.slice(0, FIT_QUERY_CHARS), buildCorpusCached(contextRoot), 10, { snippets: false });
   const hit = hits.find((h) => h.doc.type === 'agent');
   return hit && hit.score >= TEAM_FIT_MIN_SCORE ? hit : null;
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -419,5 +419,60 @@ describe('buildCorpusCached: the lazy on-disk shape (format 6, sharded)', () => 
     expect(revived.termColumns).toBeUndefined();
     expect(docTermFreq(revived, 'onlyterm')).toBe(7);
     expect(docTermFreq(revived, 'scheduler')).toBe(0);
+  });
+});
+
+describe('buildCorpusCached: one store for every spelling of the vault', () => {
+  // The app's server opens the vault by its registered path, a hook by the session's folder: two
+  // spellings of one folder (/var vs /private/var, a symlinked project) must not rewrite each other's cache.
+  it('a symlinked spelling is served from the same store, writes nothing, and spells paths its own way', () => {
+    writeDigest(root, 'sess-one', '## Decisions\n\nWe moved the scheduler to a queue.\n');
+    const aliasTmp = `${tmp}-alias`;
+    symlinkSync(tmp, aliasTmp);
+    const alias = join(aliasTmp, '_dream_context');
+    try {
+      buildCorpusCached(root);
+      const st = statSync(CACHE_FILE(root));
+      resetCorpusCacheMemo();
+      tamperTitle('scheduler', 'FROM-THE-CACHE');
+      const tampered = statSync(CACHE_FILE(root));
+      resetCorpusCacheMemo();
+
+      const viaAlias = buildCorpusCached(alias);
+      expect(viaAlias.map((d) => d.title)).toContain('FROM-THE-CACHE'); // served, not rebuilt
+      expect(statSync(CACHE_FILE(root)).ino).toBe(tampered.ino);         // and nothing written
+      expect(tampered.ino).not.toBe(st.ino);
+
+      // Apart from the tampered title, equal to a plain build under the alias spelling.
+      const plain = buildCorpus(alias);
+      const fixed = viaAlias.map((d) => (d.title === 'FROM-THE-CACHE' ? { ...d, title: 'Scheduler' } : d));
+      expect(fixed.map((d) => d.path)).toEqual(plain.map((d) => d.path));
+      expect(viaAlias.every((d) => !d.path || d.path.startsWith(alias))).toBe(true);
+    } finally {
+      unlinkSync(aliasTmp);
+    }
+  });
+
+  it('stores source keys and doc paths relative to the vault', () => {
+    buildCorpusCached(root);
+    for (const { entries } of readBuckets<Entry>(STORE(root))) {
+      for (const [key, entry] of entries) {
+        expect(key.includes(root)).toBe(false);
+        for (const doc of entry.docs) if (typeof doc.path === 'string') expect(doc.path.includes(root)).toBe(false);
+      }
+    }
+  });
+});
+
+describe('bm25Search: snippets: false', () => {
+  it('ranks exactly the same hits, only without the snippet', () => {
+    const corpus = buildCorpus(root);
+    for (const query of ['scheduler jobs', 'gateway routing', 'login bug cookies', 'billing invoices']) {
+      const full = bm25Search(query, corpus, 5, { now: NOW, collapseFamilies: true });
+      const bare = bm25Search(query, corpus, 5, { now: NOW, collapseFamilies: true, snippets: false });
+      expect(bare.map((h) => [h.doc.relPath, h.score, h.rankScore])).toEqual(full.map((h) => [h.doc.relPath, h.score, h.rankScore]));
+      expect(bare.every((h) => h.snippet === '')).toBe(true);
+      expect(full.some((h) => h.snippet !== '')).toBe(true);
+    }
   });
 });

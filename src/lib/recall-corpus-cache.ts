@@ -13,7 +13,7 @@ import {
   type CorpusType,
 } from './recall.js';
 import { keyPath } from './real-path.js';
-import { SHARD_BUCKETS, openShardStore, releaseShardStores, type ShardBucket, type ShardStore } from './shard-store.js';
+import { SHARD_BUCKETS, fromRootRelative, openShardStore, releaseShardStores, toRootRelative, type ShardBucket, type ShardStore } from './shard-store.js';
 
 /**
  * Disk cache of the BUILT corpus, so the per-prompt recall hook (a fresh process every
@@ -189,9 +189,10 @@ function columnMap(terms: string[], values: number[]): Map<string, number> {
 }
 
 /** Revive a stored doc: nothing is built or decoded until read; `termColumns` and `tokenCount` set (non-enumerable). */
-function reviveDoc(stored: StoredDoc, text: Buffer): CorpusDoc {
+function reviveDoc(stored: StoredDoc, text: Buffer, root: string): CorpusDoc {
   const { terms, tf, ff, tc, bo, bl, to, tl, ...rest } = stored;
   const doc = { ...rest } as unknown as CorpusDoc;
+  if (typeof doc.path === 'string') doc.path = fromRootRelative(root, doc.path);
   // Non-enumerable: a revived doc must still compare equal to a freshly built one.
   Object.defineProperty(doc, 'termColumns', { value: { terms, tf, ff }, enumerable: false, writable: true, configurable: true });
   Object.defineProperty(doc, 'tokenCount', { value: tc, enumerable: false });
@@ -218,11 +219,16 @@ function usableEntry(e: unknown, size: number): e is StoredEntry {
 
 // ── the store ────────────────────────────────────────────────────────────────
 
+function canonicalRoot(root: string): string {
+  try { return keyPath(root); } catch { return root; }
+}
+
 function storeFor(cacheDir: string, contextRoot: string, fingerprint: string, guardRoot: string): ShardStore<StoredEntry> {
   return openShardStore<StoredEntry>({
     dir: join(cacheDir, STORE_DIR),
     version: FORMAT_VERSION,
-    meta: { fp: fingerprint, root: contextRoot },
+    // The real path: every spelling of the vault (a symlinked folder, /var vs /private/var) shares one store.
+    meta: { fp: fingerprint, root: canonicalRoot(contextRoot) },
     guardRoot,
   });
 }
@@ -239,22 +245,30 @@ class CorpusCacheStore implements CorpusSourceMemo {
   private readonly fresh = new Map<string, { sig: string; entry: CorpusSourceEntry }>();
   private readonly touched = new Set<string>();
 
-  constructor(private readonly store: ShardStore<StoredEntry>) {}
+  constructor(private readonly store: ShardStore<StoredEntry>, private readonly root: string) {}
 
-  lookup(key: string, sig: string): CorpusSourceEntry | undefined {
+  /** The stored key: the source path relative to the vault, so every spelling of the root shares one record. */
+  private stored(key: string): string {
+    const cut = key.indexOf('\u0000');
+    return cut < 0 ? key : key.slice(0, cut + 1) + toRootRelative(this.root, key.slice(cut + 1));
+  }
+
+  lookup(source: string, sig: string): CorpusSourceEntry | undefined {
+    const key = this.stored(source);
     const bucket = this.store.bucket(this.store.bucketOf(key));
     const stored = bucket.entries.get(key);
     if (!stored || stored.s !== sig || !usableEntry(stored, bucket.bin.length)) return undefined;
     this.touched.add(key);
     let entry = this.revived.get(key);
     if (!entry) {
-      entry = { indexable: stored.ix, docs: stored.docs.map((d) => reviveDoc(d, bucket.bin)) };
+      entry = { indexable: stored.ix, docs: stored.docs.map((d) => reviveDoc(d, bucket.bin, this.root)) };
       this.revived.set(key, entry);
     }
     return entry;
   }
 
-  record(key: string, sig: string, entry: CorpusSourceEntry): void {
+  record(source: string, sig: string, entry: CorpusSourceEntry): void {
+    const key = this.stored(source);
     this.fresh.set(key, { sig, entry });
     this.touched.add(key);
   }
@@ -282,6 +296,10 @@ class CorpusCacheStore implements CorpusSourceMemo {
       }
       const freshKeys = freshBy.get(b) ?? [];
       if (!dirty && freshKeys.length === 0) continue;
+      if (process.env.DREAMCONTEXT_DEBUG) {
+        const gone = [...bucket.entries.keys()].filter((k) => !this.touched.has(k) && !this.fresh.has(k));
+        debug(`bucket ${b} rewritten: ${freshKeys.length} fresh (${freshKeys.slice(0, 2).map((k) => k.replace('\u0000', ':')).join(', ')}), ${gone.length} gone (${gone.slice(0, 2).map((k) => k.replace('\u0000', ':')).join(', ')})`);
+      }
 
       // One new bytes file for the bucket: the kept docs' bytes copied over, the fresh docs' text appended.
       const parts: Buffer[] = [];
@@ -315,7 +333,8 @@ class CorpusCacheStore implements CorpusSourceMemo {
         const docs: StoredDoc[] = pending.map((p) => {
           const [bo, bl] = place(Buffer.from(p.body, 'utf-8'));
           const [to, tl] = place(Buffer.from(p.tk, 'latin1'));
-          return { ...p.stored, bo, bl, to, tl } as StoredDoc;
+          const path = (p.stored as { path?: unknown }).path;
+          return { ...p.stored, ...(typeof path === 'string' ? { path: toRootRelative(this.root, path) } : {}), bo, bl, to, tl } as StoredDoc;
         });
         entries.set(key, { s: sig, ix: entry.indexable, docs });
       }
@@ -338,7 +357,7 @@ export function buildCorpusCached(contextRoot: string, opts: CachedCorpusOptions
   let store: ShardStore<StoredEntry> | null = null;
   try {
     store = storeFor(cacheDir, contextRoot, corpusBuildFingerprint(), guardRoot);
-    const memo = new CorpusCacheStore(store);
+    const memo = new CorpusCacheStore(store, contextRoot);
     const docs = buildCorpusWith(contextRoot, corpusOpts, memo);
     try {
       memo.flush(new Set<CorpusType>(corpusOpts.types ?? CORPUS_TYPES));

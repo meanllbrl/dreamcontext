@@ -63,6 +63,26 @@ function debug(message: string, err?: unknown): void {
   if (process.env.DREAMCONTEXT_DEBUG) console.error(`[shard-store] ${message}`, err instanceof Error ? err.message : err ?? '');
 }
 
+/**
+ * A path as stored in a vault's own cache: relative to `root` when it lies under it, else as given.
+ * Two processes can spell one vault differently (`/var/...` and `/private/var/...`, a symlinked
+ * project folder): a stored absolute path would make each treat the other's records as foreign and
+ * rewrite the whole cache on every turn. {@link fromRootRelative} spells it back with the reader's root.
+ */
+export function toRootRelative(root: string, p: string): string {
+  return root && p.length > root.length + 1 && p.startsWith(root) && (p[root.length] === '/' || p[root.length] === '\\')
+    ? ROOT_MARK + p.slice(root.length) // keeps the separator, so the round trip is byte-exact
+    : p;
+}
+
+/** The reader's spelling of a path {@link toRootRelative} stored (any other value is kept). */
+export function fromRootRelative(root: string, p: string): string {
+  return p.startsWith(ROOT_MARK) ? root + p.slice(ROOT_MARK.length) : p;
+}
+
+/** Marks a stored path as relative to the reader's root; never the first character of a real path. */
+const ROOT_MARK = '\u0001';
+
 /** FNV-1a over UTF-16 code units: the same key lands in the same bucket in every process. */
 export function fnv1a32(key: string): number {
   let h = 0x811c9dc5;

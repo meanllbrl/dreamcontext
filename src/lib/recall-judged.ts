@@ -135,7 +135,7 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
   const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
   const now = o.now ?? new Date();
 
-  const words = (q: string): string[] => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true })
+  const words = (q: string): string[] => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, snippets: false })
     .filter((h) => ok(h.doc)).map((h) => docKey(h.doc));
   const bm25 = words(query);
   const bm25p = q2 ? words(q2) : [];

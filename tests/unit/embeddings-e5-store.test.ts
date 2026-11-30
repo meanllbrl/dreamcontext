@@ -22,7 +22,7 @@ import {
   embeddingCacheChunkCount, embeddingCacheCoversType, embeddingCacheExists, embeddingCacheUsable,
   refreshEmbeddings, releaseEmbeddingMemos, type DenseIndex,
 } from '../../src/lib/embeddings/store.js';
-import { releaseShardStores } from '../../src/lib/shard-store.js';
+import { fromRootRelative, releaseShardStores } from '../../src/lib/shard-store.js';
 import { buildFields, type CorpusDoc } from '../../src/lib/recall.js';
 import { e5Dir, readBuckets, readManifest, type E5Record } from './_shard-fixture.js';
 
@@ -64,7 +64,7 @@ function e5ToLegacy(): void {
   const vectors: Record<string, string> = {};
   for (const { entries, bin } of readBuckets<E5Record>(e5Dir(root))) {
     for (const [key, rec] of entries) {
-      docs[key] = { path: rec.path, mtimeMs: rec.mtimeMs, sizeBytes: rec.sizeBytes, hashes: rec.hashes };
+      docs[key] = { path: fromRootRelative(root, rec.path), mtimeMs: rec.mtimeMs, sizeBytes: rec.sizeBytes, hashes: rec.hashes };
       rec.hashes.forEach((h, i) => { if (rec.v[i] >= 0) vectors[h] = bin.subarray(rec.v[i], rec.v[i] + rec.d * 4).toString('base64'); });
     }
   }
@@ -152,6 +152,27 @@ describe('e5 embedding store (C2b)', () => {
     await refreshEmbeddings(root, corpus, fakeEmbed);
     expect(readFileSync(join(e5Dir(root), 'manifest.json'), 'utf-8')).toBe(m);
     expect(statSync(join(e5Dir(root), 'manifest.json')).ino).toBe(st.ino);
+  });
+
+  it('two spellings of one vault (a symlinked folder) share the store: the other spelling re-embeds and rewrites nothing', async () => {
+    const alias = `${root}-alias`;
+    symlinkSync(root, alias);
+    try {
+      const corpus = [taskDoc('alpha', body('alpha')), taskDoc('beta', body('beta'))];
+      const built = await refreshEmbeddings(root, corpus, fakeEmbed);
+      const st = statSync(join(e5Dir(root), 'manifest.json'));
+      forget();
+      fakeEmbed.mockClear();
+      const viaAlias = corpus.map((d) => ({ ...d, path: d.path.replace(root, alias) }) as CorpusDoc);
+      const again = await refreshEmbeddings(alias, viaAlias, fakeEmbed);
+      expect(fakeEmbed).not.toHaveBeenCalled();
+      expect(statSync(join(e5Dir(root), 'manifest.json')).ino).toBe(st.ino);
+      expect(indexBits(again!.index)).toEqual(indexBits(built!.index));
+      // Stored relative to the vault, so neither spelling is written into a record.
+      for (const { entries } of readBuckets<E5Record>(e5Dir(root))) for (const [, rec] of entries) expect(rec.path.startsWith('/')).toBe(false);
+    } finally {
+      unlinkSync(alias);
+    }
   });
 
   it('the readiness gates answer from the manifest counts, without reading a bucket', async () => {
