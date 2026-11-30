@@ -256,6 +256,9 @@ function ownConfigPath(found: PlaywrightServer): string | null {
   return null;
 }
 
+/** The watched browser's surface ratio, 2 as most Mac screens are (a 1x pane gets it scaled down). */
+export const CHAT_SURFACE_SCALE = '--force-device-scale-factor=2';
+
 /** Launch flags of the owner's that would widen the side door; always dropped (G3 c). */
 const DOOR_FLAGS = ['--remote-debugging-port', '--remote-debugging-address', '--remote-allow-origins', '--remote-debugging-pipe', '--dc-spawn'];
 
@@ -276,7 +279,12 @@ export function mergedConfig(
   const launch = { ...(asRecord(browser.launchOptions) ?? {}) };
   const args = Array.isArray(launch.args) ? launch.args.filter((a): a is string => typeof a === 'string') : [];
   const kept = args.filter((a) => !DOOR_FLAGS.some((f) => a === f || a.startsWith(`${f}=`)));
-  const ours = port ? [`--remote-debugging-port=${port}`, ...(extra.marker ? [`--dc-spawn=${extra.marker}`] : [])] : [];
+  // A watched browser draws on a 2x surface: headless Chrome's is 1x whatever the page emulates,
+  // so the chat's Browser tab stretched a 1x picture over a Retina pane (owner, 30 Nov). The page
+  // still emulates Playwright's 1x until the tab sets the window's ratio (chat-panel.ts
+  // sizeChatPage), and the agent's screenshots stay in CSS pixels. An owner's own value is kept.
+  const scaled = kept.some((a) => a.startsWith('--force-device-scale-factor'));
+  const ours = port ? [`--remote-debugging-port=${port}`, ...(extra.marker ? [`--dc-spawn=${extra.marker}`] : []), ...(scaled ? [] : [CHAT_SURFACE_SCALE])] : [];
   launch.args = [...kept, ...ours];
   launch.headless = true;
   browser.launchOptions = launch;
