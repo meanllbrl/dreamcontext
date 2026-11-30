@@ -2,7 +2,11 @@
 /**
  * Panel browser frame rate and CPU, per mode (task: panel-tarayici-akici).
  *
- *   node scripts/verify/panel-browser-fps.mjs --mirror <compiled browser-mirror.js> [--seconds 10] [--modes watch,fluid]
+ *   node scripts/verify/panel-browser-fps.mjs --mirror <compiled browser-mirror.js> [--seconds 10] [--modes watch,fluid] [--scale 2 --quality 80]
+ *
+ * `--scale` draws the page at that device pixel ratio and (with a mirror that has `setCapture`)
+ * captures the pane in device pixels at `--quality`, as the panel does on a Retina screen;
+ * without it the page is drawn at 1x with the mirror's default capture (the build before).
  *
  * Starts the panel's headless Chrome (the same switches as `panelChromeArgv`), opens a local page
  * that repaints every display frame (a moving picture, like a playing video), attaches the given
@@ -25,6 +29,8 @@ const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i
 const MIRROR = arg('mirror');
 const SECONDS = Number(arg('seconds', '10'));
 const MODES = arg('modes', 'paused,watch,fluid').split(',');
+const SCALE = Number(arg('scale', '0'));
+const QUALITY = Number(arg('quality', '60'));
 if (!MIRROR) { console.log('usage: --mirror <compiled browser-mirror.js>'); process.exit(2); }
 const CHROMES = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', join(homedir(), 'Applications', 'Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome')];
 const CHROME = CHROMES.find((p) => existsSync(p));
@@ -48,10 +54,11 @@ const scratch = mkdtempSync(join(tmpdir(), 'panel-fps-'));
 const port = await freePort();
 const marker = randomBytes(16).toString('hex');
 const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${join(scratch, 'profile')}`, `--remote-debugging-port=${port}`, `--dc-spawn=${marker}`,
-  '--use-mock-keychain', '--password-store=basic', '--disable-sync', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore', detached: true });
+  '--use-mock-keychain', '--password-store=basic', '--disable-sync', '--no-first-run', '--no-default-browser-check', ...(SCALE > 1 ? [`--force-device-scale-factor=${SCALE}`] : []), 'about:blank'], { stdio: 'ignore', detached: true });
 
 let frames = 0;
-const mirror = createBrowserMirror({ source: 'panel', port, server: '\u0000panel', marker, send: (f) => { if (f.subtype === 'browser_frame') frames += 1; } });
+let bytes = 0;
+const mirror = createBrowserMirror({ source: 'panel', port, server: '\u0000panel', marker, send: (f) => { if (f.subtype === 'browser_frame') { frames += 1; bytes += f.data.length * 0.75; } } });
 
 /** CPU seconds of the Chrome process group (ps `time` is user+sys, cumulative). */
 function groupCpu() {
@@ -70,7 +77,9 @@ const results = [];
 try {
   if (!(await mirror.attachNow())) throw new Error('mirror did not attach');
   for (let n = 0; n < 50 && !mirror.shownPage(); n += 1) await sleep(100);
-  await mirror.command('Emulation.setDeviceMetricsOverride', { width: 560, height: 700, deviceScaleFactor: 0, mobile: false });
+  await mirror.command('Emulation.setDeviceMetricsOverride', { width: 560, height: 700, deviceScaleFactor: SCALE || 0, mobile: false });
+  const CAP = Number(arg('capture-scale', String(SCALE)));
+  if (SCALE && typeof mirror.setCapture === 'function') mirror.setCapture({ width: 560 * CAP, height: 700 * CAP, quality: QUALITY, ...(!process.argv.includes('--no-moving') && CAP > 1 ? { moving: { width: 560, height: 700 } } : {}) });
   await mirror.command('Page.navigate', { url: `http://127.0.0.1:${pagePort}/` });
   await sleep(1500);
   for (const mode of MODES) {
@@ -80,6 +89,7 @@ try {
     mirror.setFluid?.(mode === 'fluid');
     await sleep(2000);
     frames = 0;
+    bytes = 0;
     const c0 = groupCpu();
     const n0 = process.cpuUsage();
     const t0 = Date.now();
@@ -92,6 +102,7 @@ try {
       fps: +(frames / wall).toFixed(1),
       chromeCpuPct: +(((c1 - c0) / wall) * 100).toFixed(1),
       nodeCpuPct: +((((n1.user + n1.system) / 1e6) / wall) * 100).toFixed(1),
+      kbPerFrame: frames ? Math.round(bytes / frames / 1024) : 0,
       seconds: +wall.toFixed(1),
     });
   }

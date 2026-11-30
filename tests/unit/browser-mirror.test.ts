@@ -155,6 +155,22 @@ describe('createBrowserMirror', () => {
     mirror.dispose();
   });
 
+  it('setCapture restarts the shown page\'s screencast at the pane\'s device size and quality; the same size again restarts nothing', async () => {
+    const { fake, mirror } = await attached();
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://one.test/', title: 'One' } });
+    await flush(); await flush();
+    const starts = () => fake.sent.filter((m) => m.method === 'Page.startScreencast');
+    expect(starts()[0]?.params).toMatchObject({ maxWidth: 1280, maxHeight: 1280, quality: 60 });
+    mirror.setCapture({ width: 1120, height: 1400, quality: 80 });
+    await flush(); await flush();
+    expect(starts()).toHaveLength(2);
+    expect(starts()[1]?.params).toMatchObject({ format: 'jpeg', maxWidth: 1120, maxHeight: 1400, quality: 80 });
+    mirror.setCapture({ width: 1120, height: 1400, quality: 80 });
+    await flush(); await flush();
+    expect(starts()).toHaveLength(2);
+    mirror.dispose();
+  });
+
   it('a frame from a page no longer shown is acked but not forwarded', async () => {
     const { fake, frames, mirror } = await attached();
     fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'a', title: '' } });
@@ -273,7 +289,7 @@ describe('the spawn marker (plan uye-kendi-tarayicisi G3 d)', () => {
 });
 
 describe('createBrowserMirror: pace and tabs (owner 2026-11-27)', () => {
-  async function attachedWith(extra: { follow?: 'activity' | 'owner'; onTabs?: () => void } = {}) {
+  async function attachedWith(extra: { follow?: 'activity' | 'owner'; onTabs?: () => void; now?: () => number } = {}) {
     const fake = fakeSocket();
     const frames: BrowserMetaFrame[] = [];
     const mirror = createBrowserMirror({
@@ -285,6 +301,47 @@ describe('createBrowserMirror: pace and tabs (owner 2026-11-27)', () => {
     return { fake, frames, mirror };
   }
   const acks = (fake: ReturnType<typeof fakeSocket>) => fake.sent.filter((m) => m.method === 'Page.screencastFrameAck').map((m) => (m.params as { sessionId: number }).sessionId);
+
+  it('a page that keeps painting drops to the moving bounds; once still it gets one sharp picture again', async () => {
+    const clock = { t: 1_000_000 };
+    const { fake, mirror } = await attachedWith({ now: () => clock.t });
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://v.test/', title: 'Video' } });
+    await flush(); await flush();
+    mirror.setCapture({ width: 1120, height: 1400, quality: 80, moving: { width: 560, height: 700 } });
+    await flush(); await flush();
+    const starts = () => fake.sent.filter((m) => m.method === 'Page.startScreencast').map((m) => (m.params as { maxWidth: number }).maxWidth);
+    expect(starts().at(-1)).toBe(1120);
+    // A caret blinking every 500 ms is not motion.
+    for (let n = 0; n < 8; n += 1) { clock.t += 500; fake.event('Page.screencastFrame', { data: 'C', sessionId: n, metadata: { deviceWidth: 560, deviceHeight: 700 } }, 's-P1'); }
+    await flush(); await flush();
+    expect(starts().at(-1)).toBe(1120);
+    const before = starts().length;
+    // A video: a frame every 100 ms for 2.1 s.
+    for (let n = 0; n < 21; n += 1) { clock.t += 100; fake.event('Page.screencastFrame', { data: 'V', sessionId: 100 + n, metadata: { deviceWidth: 560, deviceHeight: 700 } }, 's-P1'); }
+    await flush(); await flush();
+    expect(starts().length).toBe(before + 1);
+    expect(starts().at(-1)).toBe(560);
+    // It stops: after the still delay one restart at the sharp bounds.
+    await new Promise((r) => setTimeout(r, 1200));
+    await flush(); await flush();
+    expect(starts().length).toBe(before + 2);
+    expect(starts().at(-1)).toBe(1120);
+    mirror.dispose();
+  });
+
+  it('a capture without moving bounds never changes size, however long the page paints', async () => {
+    const clock = { t: 2_000_000 };
+    const { fake, mirror } = await attachedWith({ now: () => clock.t });
+    fake.event('Target.targetCreated', { targetInfo: { targetId: 'P1', type: 'page', url: 'https://v.test/', title: 'Video' } });
+    await flush(); await flush();
+    mirror.setCapture({ width: 560, height: 700, quality: 80 });
+    await flush(); await flush();
+    const count = fake.sent.filter((m) => m.method === 'Page.startScreencast').length;
+    for (let n = 0; n < 40; n += 1) { clock.t += 100; fake.event('Page.screencastFrame', { data: 'V', sessionId: n, metadata: { deviceWidth: 560, deviceHeight: 700 } }, 's-P1'); }
+    await flush(); await flush();
+    expect(fake.sent.filter((m) => m.method === 'Page.startScreencast').length).toBe(count);
+    mirror.dispose();
+  });
 
   it('fluid off: a shown frame is acked only when it goes out, so Chrome paints no frame that would be dropped', async () => {
     const { fake, frames, mirror } = await attachedWith();
