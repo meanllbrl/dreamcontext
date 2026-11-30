@@ -172,12 +172,20 @@ function legacyView(contextRoot: string): CacheView {
   return { docs: legacy.docs, vectors, source: 'legacy' };
 }
 
-/** A bucket's `.bin` as aligned floats (one copy per bucket file, kept as long as the bucket is). */
+/**
+ * A bucket's `.bin` as floats, kept as long as the bucket is. An aligned buffer (every file big enough
+ * to own its ArrayBuffer) is viewed in place, so a warm server holds the vector bytes once; only an
+ * unaligned one is copied. A length that is not a multiple of 4 (a damaged or foreign file) is cut to
+ * whole floats: the offset check in {@link storeView} drops any vector past the end, nothing throws.
+ */
 const binFloats = new WeakMap<Buffer, Float32Array>();
 function floatsOf(bin: Buffer): Float32Array {
   let f = binFloats.get(bin);
   if (!f) {
-    f = new Float32Array(bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength));
+    const n = Math.floor(bin.byteLength / 4);
+    f = bin.byteOffset % 4 === 0
+      ? new Float32Array(bin.buffer, bin.byteOffset, n)
+      : new Float32Array(bin.buffer.slice(bin.byteOffset, bin.byteOffset + n * 4));
     binFloats.set(bin, f);
   }
   return f;

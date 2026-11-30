@@ -175,6 +175,16 @@ describe('e5 embedding store (C2b)', () => {
     }
   });
 
+  it('a bucket .bin whose length is not whole floats (a damaged file) never throws into a reader', async () => {
+    const corpus = ['alpha', 'beta', 'gamma'].map((w) => taskDoc(w, body(w)));
+    const built = await refreshEmbeddings(root, corpus, fakeEmbed);
+    const bin = readManifest(e5Dir(root)).shards.find((s) => s && existsSync(join(e5Dir(root), s.replace(/\.json$/, '.bin'))))!.replace(/\.json$/, '.bin');
+    writeFileSync(join(e5Dir(root), bin), Buffer.concat([readFileSync(join(e5Dir(root), bin)), Buffer.from([7, 7])]));
+    forget();
+    const again = await refreshEmbeddings(root, corpus, fakeEmbed);
+    expect(indexBits(again!.index)).toEqual(indexBits(built!.index));
+  });
+
   it('the readiness gates answer from the manifest counts, without reading a bucket', async () => {
     const corpus = ['alpha', 'beta', 'gamma'].map((w) => taskDoc(w, body(w)));
     await refreshEmbeddings(root, corpus, fakeEmbed);
