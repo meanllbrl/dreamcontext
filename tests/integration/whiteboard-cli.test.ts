@@ -58,7 +58,7 @@ describe('whiteboard CLI (integration)', { timeout: 60_000 }, () => {
     expect(kit.code).toBe(0);
     expect(kit.out).toContain('## What goes where on a whiteboard');
     expect(kit.out).toContain('Full guide: the `draw` skill.');
-    expect(run(['whiteboard', '--help']).out).toContain('`draw` skill');
+    expect(run(['whiteboard', '--help']).out.replace(/\s+/g, ' ')).toContain('`draw` skill'); // commander wraps at 80 columns
     expect(run(['whiteboard', 'draw', '--help']).out).toContain('`draw` kit');
   });
 

@@ -80,7 +80,8 @@ Widgets are sized like Apple's widgets, on a grid of **180px cells with 16px gap
 
 ```bash
 dreamcontext whiteboard list [--json]              # every board: name, slug, element count, (default)
-dreamcontext whiteboard show <slug> --json         # every live element
+dreamcontext whiteboard show <slug> --json         # every live element (a big board: its outline)
+dreamcontext whiteboard show <slug> --section <id>  # one section (see "Big boards")
 dreamcontext whiteboard show <slug> <id> --full    # one element, payload untruncated
 ```
 
@@ -91,6 +92,39 @@ dreamcontext whiteboard show <slug> <id> --full    # one element, payload untrun
 - **What the user ticked**: a todo item the user checked on the canvas reads back as `"done": true`. This is how an agent sees the user's progress. Nothing else needs to be asked.
 - `markdown` and `html` are cut to 500 chars with `"truncated": true`; fetch one in full with `show <slug> <id> --full`.
 - Moves the user made show up as a changed `bbox`.
+
+## Big boards: sections, focus, in-place writes, mockups
+
+A board is read a piece at a time. `show <slug>` prints the whole listing only when it fits 6 KB;
+past that it prints an **outline**: one line per section with its count, pictures, widgets and box,
+and the commands for more. Nothing is written to the board for this: sections are computed on read.
+
+- **Sections.** `tag:<tag>` is every element carrying that tag (bound text follows its container);
+  `auto:<id>` is a cluster of untagged elements within 120 px of each other, named by its first
+  anchor's id and titled by its first text. `show <slug> --section <id>` (repeatable; `#tag`, a
+  bare tag or a unique title work too) lists one section compactly: `id "label" @box`, pictures
+  with their file path and mockup source. `--json` gives full element views. `--all` is the
+  whole listing however big. `render <slug> --section <id>` draws one section.
+- **What the owner pointed at.** A message written on the board page ends with
+  `[On page whiteboards board=<b> sel=<n> box=… ids=…]` (or `area=…`); the prompt hook loads
+  exactly those elements as a fenced DATA block (the owner's board reference). Elsewhere (a Super
+  child's brief) run `whiteboard focus <slug> --ids <a,b> [--box x,y,w,h] [--area x,y,w,h]`: each
+  id in full, its section line, the ids and kinds of what else touches the box, at most 12 ids and
+  8 KB. `focus` never counts as a `show`.
+- **In place.** `update <slug> <id> --image new.png` swaps a picture (id, top-left, width, tag,
+  mockup source kept; the height follows the new aspect). `draw <slug> --spec s.json --replace
+  <section>` redraws a section at its old top-left under one lock: all of it lands or none, and a
+  redraw that grows over a neighbour is refused listing what it would cover.
+- **Mockups (product screens).** `whiteboard mockup <slug> a.html b.html --section <tag> [--kit
+  k.css …] [--width 390] [--height px] [--below|--right-of|--align-left <tag> | --at x,y]` stores
+  each source under `whiteboards/<slug>/mockups/<tag>/` (kit files under `mockups/_kit/`, link
+  them as `../_kit/<name>`), shoots it in a headless browser with no network, places it tagged
+  `<tag>` and prints each PNG path: READ those (`render` shows pictures as placeholders).
+  Changed a screen: `mockup <slug> a.html --replace <id>`, or edit the stored copy and
+  `mockup <slug> --refresh <id>[,<id>]` (`--refresh --section <tag>` for all of them). Only that
+  picture is swapped. One mockup browser runs per machine; never write a browser script of your own.
+  Sources and kit are scanned for secrets first, and a board agent may name only files in its own
+  folders. The `mockups/` folder syncs with the board.
 
 ## Editing
 

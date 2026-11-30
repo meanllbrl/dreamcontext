@@ -390,9 +390,10 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       expect.stringContaining('until a section under its ref says it'),
       // 2026-11-11 (whiteboard-yazma-alani): a board message's selection and how to act on it.
       expect.stringContaining('= the n shapes he selected (≤ 12 ids, box their bounds): a change'),
-      'there is board work; delegate it with board, ids and box verbatim.',
+      // rev 61 (2026-11-29, tahta-parca): the child starts with `whiteboard focus`, never a whole-board read.
+      'there is board work: delegate it with board, ids and box verbatim; the child\'s brief opens with `dreamcontext whiteboard focus <board> --ids <ids> --box <box>` as its first step.',
       // 2026-11-12 (tahta-hizli-duzenle): an empty region he chose on the board.
-      expect.stringContaining('is an empty region the owner chose: draw inside it; pass it verbatim.'),
+      expect.stringContaining('is an empty region the owner chose: draw inside it; pass it verbatim, first step `whiteboard focus <board> --area <area>`.'),
       // rev 53 (2026-11-18, soru-azaltma): when a card comes at all, by kind (`lib/ask-rules.ts`, pinned in ask-rules.test.ts).
       '## When you ask him',
       'A question card comes only when the work is truly blocked: a decision only he can make, or a step only he can do. By kind, never by count:',

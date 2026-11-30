@@ -202,7 +202,7 @@ dreamcontext whiteboard create "Günlük"          # once, by hand; the run neve
 A `## Prompt` that works (write it in the user's words; the steps are the contract):
 
 ```
-1. Run `dreamcontext whiteboard show gunluk --json`. For the widget tagged `daily` with kind `todo`,
+1. Run `dreamcontext whiteboard show gunluk --section daily --json` (only that section, however big the board grows). For its widget with kind `todo`,
    note which items are done:true (the user ticked them) and which are not.
 2. Run `dreamcontext whiteboard remove gunluk --tag daily --json` and keep the printed bbox.
 3. Build today's list: yesterday's unticked items first, then today's (active tasks, due dates,

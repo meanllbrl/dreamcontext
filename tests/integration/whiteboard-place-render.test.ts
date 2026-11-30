@@ -104,13 +104,13 @@ describe('whiteboard draw/add overlap check, place, render, show summary', { tim
   });
 
   it('show summarises each tag and says the board changed since the agent last looked', () => {
-    const shown = json(['whiteboard', 'show', slug]);
+    const shown = json(['whiteboard', 'show', slug, '--all']);
     expect(shown.summary.groups).toEqual([
       { tag: 'intro', count: 1, bbox: expect.any(Object) },
       { tag: 'exp-4092', count: 79, bbox: { x: 980, y: 1500, w: 1176, h: 801 } },
     ]);
     expect(shown.since).toMatchObject({ added: 79, byTag: [{ tag: 'exp-4092', added: 79, changed: 0, removed: 0 }] });
-    const text = run(['whiteboard', 'show', slug]).out;
+    const text = run(['whiteboard', 'show', slug, '--all']).out;
     expect(text).toMatch(/#exp-4092\s+79 elements\s+@980,1500,1176,801/);
     expect(text).toContain('Unchanged by anyone else since your last show.');
   });
@@ -122,7 +122,7 @@ describe('whiteboard draw/add overlap check, place, render, show summary', { tim
     expect(x % 196).toBe(0);
     expect(y % 196).toBe(0);
     expect(y).toBeGreaterThanOrEqual(2301);
-    const shown = json(['whiteboard', 'show', slug]);
+    const shown = json(['whiteboard', 'show', slug, '--all']);
     const box = { x, y, w: 1140, h: 633 };
     for (const el of shown.elements) {
       const b = el.bbox;

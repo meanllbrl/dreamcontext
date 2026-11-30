@@ -4060,6 +4060,20 @@ export function registerHookCommand(program: Command): void {
         }
       }
 
+      // What the owner pointed at on a board: a message whose own words end with a page tail
+      // naming a board selection or area gets exactly those elements, fenced as DATA, so the agent
+      // never reads the whole board to find them. Only the dashboard writes the tail: never in a
+      // nested hook, a background sleep or an automation run (the team line's gates).
+      if (!isNestedClaudeHook() && !isBackgroundAutoSleep() && !process.env.DREAMCONTEXT_AUTOMATION_SLUG) {
+        try {
+          const { pageFocusBlock } = await import('../../lib/whiteboards/focus.js');
+          const block = pageFocusBlock(root, rawPrompt, randomBytes(8).toString('hex'));
+          if (block) emitPromptBlock('must', block);
+        } catch (focusErr) {
+          if (process.env.DREAMCONTEXT_DEBUG) console.error('[focus] error:', (focusErr as Error).message ?? focusErr);
+        }
+      }
+
       // Marketing nudge: only fires when there are unconfirmed Performance
       // Monitor recommendations from >24h ago. Must NOT fire on every prompt
       // (per task contract). Wrapped in try/catch so the marketing surface

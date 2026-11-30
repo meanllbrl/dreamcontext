@@ -212,6 +212,7 @@ function contextFrame(slug: string, nonce: string): { head: string[]; tail: stri
       `--- END WHITEBOARD ${nonce} ---`,
       CLAUSE,
       `Read any element in full with: dreamcontext whiteboard show ${slug} <id> --full --json`,
+      `One section in full: dreamcontext whiteboard show ${slug} --section <tag> (sections: show ${slug}); elements the owner pointed at: whiteboard focus ${slug} --ids <a,b>`,
     ],
   };
 }
@@ -271,7 +272,7 @@ export function renderBoardIndex(root: string, slug: string, nonce: string): str
       ...(more > 0 ? [`${more} more`] : []),
       `--- END WHITEBOARD INDEX ${nonce} ---`,
       CLAUSE,
-      `Read the board in full with: dreamcontext whiteboard show ${slug} --json`,
+      `Given ids: dreamcontext whiteboard focus ${slug} --ids <a,b>; one part: show ${slug} --section <id>; the board (an outline when big): dreamcontext whiteboard show ${slug} --json`,
     ].join('\n');
   } catch (err) {
     return unreadable(slug, err, true);

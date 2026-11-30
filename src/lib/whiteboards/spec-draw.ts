@@ -86,6 +86,43 @@ export function readKitReference(dir: string | null = kitDir()): string {
   return readFileSync(join(dir, 'references', 'whiteboard-kit.md'), 'utf-8');
 }
 
+/** The references `whiteboard kit --topic` reads, in this order. */
+export const KIT_TOPIC_FILES = ['whiteboards.md', 'excalidraw.md', 'whiteboard-kit.md'] as const;
+
+function topicSlug(heading: string): string {
+  return heading.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/`[^`]*`/g, (m) => m.slice(1, -1))
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'section';
+}
+
+/**
+ * Every `## ` section of the kit's references as a topic: its name is the slugified heading, a
+ * name two files share gets the file's name as a prefix (`excalidraw-writing-for-a-board`).
+ */
+export function kitTopics(dir: string | null = kitDir()): { name: string; file: string; heading: string; text: string }[] {
+  if (!dir) throw new WhiteboardValidationError(MISSING_KIT);
+  const all: { name: string; file: string; heading: string; text: string }[] = [];
+  for (const file of KIT_TOPIC_FILES) {
+    const md = readFileSync(join(dir, 'references', file), 'utf-8');
+    const parts = md.split(/^(?=## )/m).filter((part) => part.startsWith('## '));
+    for (const part of parts) {
+      const heading = part.slice(3, part.indexOf('\n') < 0 ? undefined : part.indexOf('\n')).trim();
+      all.push({ name: topicSlug(heading), file, heading, text: part.trimEnd() });
+    }
+  }
+  const count = new Map<string, number>();
+  for (const t of all) count.set(t.name, (count.get(t.name) ?? 0) + 1);
+  return all.map((t) => (count.get(t.name)! > 1 ? { ...t, name: `${t.file.replace(/\.md$/, '')}-${t.name}` } : t));
+}
+
+/** One topic's section, or a refusal listing every topic name. */
+export function readKitTopic(name: string, dir: string | null = kitDir()): string {
+  const topics = kitTopics(dir);
+  const want = topicSlug(name);
+  const hit = topics.find((t) => t.name === name) ?? topics.find((t) => t.name === want);
+  if (hit) return `<!-- skill-draw/references/${hit.file} -->\n${hit.text}`;
+  throw new WhiteboardValidationError(`no kit topic '${name.slice(0, 80)}'. Topics:\n  ${topics.map((t) => t.name).join('\n  ')}`);
+}
+
 /**
  * The draw skill as the quick edit (a turn with no tools, so no skill loader and no files) is given
  * it: the skill itself, the whiteboard kit and the full kit guide, read from the shipped files so

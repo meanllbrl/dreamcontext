@@ -133,6 +133,19 @@ export function noteShow(root: string, slug: string, rev: string, elements: read
 }
 
 /**
+ * The ids among `ids` this session has not seen as they are now: added, or changed (another
+ * version) since its last `show` (its own writes are folded in). Null when the session never ran
+ * `show` on this board. An in-place redraw removes a section only when this is empty, so it never
+ * deletes something the owner drew after the agent looked.
+ */
+export function unseenBySession(root: string, slug: string, ids: readonly string[], elements: readonly WhiteboardElement[]): string[] | null {
+  const rec = readRecord(root, slug);
+  if (!rec) return null;
+  const now = snapshot(elements);
+  return ids.filter((id) => now[id] && (!rec.els[id] || rec.els[id][0] !== now[id][0]));
+}
+
+/**
  * Called after this session's own successful write. When nothing else wrote since the
  * session last looked, the record simply moves to the new rev. When something did, only the
  * elements this write touched are folded in, so the next `show` still reports the rest.

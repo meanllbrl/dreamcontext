@@ -151,6 +151,13 @@ describe('superBriefState', () => {
     const summary = { type: 'user', isCompactSummary: true, message: { content: [{ type: 'text', text: `summary ${SUPER_BRIEF_MARKER}` }] } };
     expect(superBriefState(j(old, owner('x', SUPER_BRIEF_TEXT), compact, summary), SUPER_BRIEF_REV).due).toBe(true);
   });
+  it('rev 61 (2026-11-29, tahta-parca): a board selection or area is handed on as a `whiteboard focus` first step', () => {
+    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(61);
+    for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
+      expect(t).toContain('`dreamcontext whiteboard focus <board> --ids <ids> --box <box>` as its first step.');
+      expect(t).toContain('first step `whiteboard focus <board> --area <area>`.');
+    }
+  });
   it('rev 53 (2026-11-17): after `super ask`, the answer already given is never re-written', () => {
     expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(53);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) expect(t).toContain('(a late line lands above the card; never re-say your answer in other words)');
