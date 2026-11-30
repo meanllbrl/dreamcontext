@@ -76,6 +76,44 @@ describe('cdpOf', () => {
     expect(cmdA.params.text).toBeUndefined();
     expect(cdpOf({ t: 'key', kind: 'down', key: 'Enter', code: 'Enter', mods: 0 }, null).params).toMatchObject({ text: '\r', windowsVirtualKeyCode: 13 });
   });
+  it('every character a layout produces is typed, whatever ⌥/⇧ made it (Turkish Q, Mac)', () => {
+    // [key, code, mods]: ⌥=1, ⇧=8. The owner's "⌥Q does not give @, and . does not type".
+    const cases: Array<[string, string, number]> = [
+      ['@', 'KeyQ', 1], ['.', 'Slash', 0], [',', 'Backslash', 0], [':', 'Slash', 8], [';', 'Backslash', 8],
+      ["'", 'Digit2', 8], ['"', 'Backquote', 0], ['{', 'Digit8', 9], ['}', 'Digit9', 9], ['[', 'Digit8', 1], [']', 'Digit9', 1],
+      ['ğ', 'BracketLeft', 0], ['ş', 'Semicolon', 0], ['ı', 'KeyI', 0], ['İ', 'Quote', 8], ['%', 'Digit5', 8], ['€', 'KeyE', 3],
+    ];
+    for (const [key, code, mods] of cases) {
+      const p = cdpOf({ t: 'key', kind: 'down', key, code, mods }, null).params;
+      expect(p, key).toMatchObject({ type: 'keyDown', text: key, unmodifiedText: key });
+    }
+  });
+  it('the key code is the physical key, never the character read as one (. was Delete, \' was ArrowRight)', () => {
+    const vk = (key: string, code: string) => cdpOf({ t: 'key', kind: 'down', key, code, mods: 0 }, null).params.windowsVirtualKeyCode;
+    expect(vk('.', 'Period')).toBe(190);
+    expect(vk("'", 'Quote')).toBe(222);
+    expect(vk('%', 'Digit5')).toBe(53);
+    expect(vk('ç', 'Period')).toBe(190);
+    expect(vk('ı', 'KeyI')).toBe(73);
+    expect(vk('.', '')).toBeUndefined();
+    expect(vk('5', 'Numpad5')).toBe(101);
+    expect(vk('a', 'KeyQ')).toBe(65); // AZERTY: the letter typed is the key code
+    expect(vk('x', 'constructor')).toBe(88);
+    expect(vk('é', 'constructor')).toBeUndefined();
+    expect(vk('Backspace', 'Backspace')).toBe(8);
+  });
+  it('⌘ and Ctrl alone stay shortcuts; ⌘A/Z carry their editing command, ⌘C/X none (no hidden clipboard)', () => {
+    const down = (key: string, code: string, mods: number) => cdpOf({ t: 'key', kind: 'down', key, code, mods }, null).params;
+    expect(down('a', 'KeyA', 2)).toMatchObject({ type: 'rawKeyDown' });
+    expect(down('a', 'KeyA', 2).commands).toBeUndefined();
+    expect(down('a', 'KeyA', 4)).toMatchObject({ type: 'rawKeyDown', commands: ['selectAll'] });
+    expect(down('z', 'KeyZ', 4).commands).toEqual(['undo']);
+    expect(down('z', 'KeyZ', 12).commands).toEqual(['redo']);
+    expect(down('c', 'KeyC', 4).commands).toBeUndefined();
+    expect(down('x', 'KeyX', 4).commands).toBeUndefined();
+    expect(down('r', 'KeyR', 4).commands).toBeUndefined();
+    expect(cdpOf({ t: 'key', kind: 'up', key: 'a', code: 'KeyA', mods: 4 }, null).params.commands).toBeUndefined();
+  });
   it('pasted text is inserted', () => {
     expect(cdpOf({ t: 'text', text: 'merhaba' }, null)).toEqual({ method: 'Input.insertText', params: { text: 'merhaba' } });
   });
