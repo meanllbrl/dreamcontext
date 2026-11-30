@@ -9,6 +9,7 @@ import { designShotHooks } from '../../src/cli/commands/whiteboard-design.js';
 import { BoardShotError } from '../../src/lib/whiteboards/board-shots.js';
 import { DESIGN_POINTER, DESIGN_HEAD_H, boardDesignOf } from '../../src/lib/whiteboards/design.js';
 import { addComment } from '../../src/lib/whiteboards/comments.js';
+import { boardSections } from '../../src/lib/whiteboards/sections.js';
 import { commentsForAgent, renderCommentsForAgent } from '../../src/lib/whiteboards/comments-ask.js';
 import { renderBoardContext } from '../../src/lib/whiteboards/board-context.js';
 import { quickEditUserMessage, QUICK_DESIGN_RULE } from '../../src/lib/whiteboards/quick-edit.js';
@@ -185,6 +186,23 @@ describe('design init', () => {
     expect(again.changed).toBe(false);
     expect(bytes(slug)).toBe(before);
     expect(design(slug).masters.get('button')!.html).toContain('{{label}}');
+  });
+
+  it('sections never overlap: themes, frames, atoms, then a component and a screen each sit under their own title', async () => {
+    const { slug } = createWhiteboard(root, 'Bands', '', { design: true });
+    expect((await run(['whiteboard', 'design', 'init', slug, '--lang', 'tr'])).code).toBe(0);
+    const comp = '<script type="application/json" data-dc-master>{"level":"component"}</script><div>c</div>';
+    const scr = '<script type="application/json" data-dc-master>{"level":"screen","size":[1440,900]}</script><div>s</div>';
+    expect((await run(['whiteboard', 'design', 'master', slug, 'panel', '--file', file('c.html', comp)])).code).toBe(0);
+    expect((await run(['whiteboard', 'design', 'master', slug, 'week', '--file', file('s.html', scr)])).code).toBe(0);
+    expect((await run(['whiteboard', 'design', 'use', slug, 'week', '--theme', 'light,dark'])).code).toBe(0);
+    const secs = boardSections(readWhiteboard(root, slug).board.elements).filter((s) => s.kind === 'tag');
+    expect(secs.map((s) => s.tag).sort()).toEqual(['atoms', 'components', 'frames', 'screens', 'theme']);
+    for (const a of secs) for (const b of secs) {
+      if (a === b) continue;
+      const apart = a.bbox.x + a.bbox.w <= b.bbox.x || b.bbox.x + b.bbox.w <= a.bbox.x || a.bbox.y + a.bbox.h <= b.bbox.y || b.bbox.y + b.bbox.h <= a.bbox.y;
+      expect(apart, `${a.tag} overlaps ${b.tag}`).toBe(true);
+    }
   });
 
   it('theme files: standard keys filled from the preset and printed; the dark file extends the light', async () => {

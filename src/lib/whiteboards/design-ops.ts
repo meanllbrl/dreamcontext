@@ -438,8 +438,8 @@ export function initDesign(board: Whiteboard, opts: InitOptions): InitResult {
   const created: string[] = [];
   const filled: Record<string, string[]> = {};
   const marked = markDesign(board);
-  const titles = SECTION_TITLES[opts.lang];
-  for (const tag of SECTION_ORDER) ensureSection(board, tag, titles[tag]);
+  // No titles up front: each section opens (under all content) when its first card is placed,
+  // so a section's cards sit under its own title instead of colliding with the next one.
 
   let design = designOf(board);
   const themes: DesignTheme[] = [];
