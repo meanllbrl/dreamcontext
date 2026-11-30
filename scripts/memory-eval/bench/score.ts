@@ -21,7 +21,11 @@
 //   candidateCoverage   must files among the judge's candidates, on turns with a judge call (else n/a)
 //   topicInJudgeInput   turns with a topic and a judge call whose judge input holds the topic (else n/a)
 //   costPerTurnUsd, latencyMs   informational (the quoted latency is the serial sample's)
-// A problem row (or a case with no row) counts in `problems` and in no other metric. "Reachable" is every
+// A problem row (or a case with no row) counts in `problems` and in no other metric. A comparison scores
+// every side on the paired cases only (`skip` = `unpaired(...)`): a case that is a problem in any run of any
+// build is left out of every metric everywhere, so one side's hook failure never shrinks only its own
+// denominators (0.41.24 gate: two reference problem rows read as a skill-named drop, 3/41 vs 3/40).
+// "Reachable" is every
 // must file the case lists: the clone step drops expectations whose file did not exist at the turn.
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -101,6 +105,18 @@ export interface ScoreInput {
   cases: readonly Case[];
   rows: readonly ReplayRow[];
   grades?: ReadonlyMap<string, 0 | 1 | 2>;
+  /** Cases left out of every metric (not paired across the comparison); their problem rows still count. */
+  skip?: ReadonlySet<string>;
+}
+
+/** Case ids without a usable row (no row, a problem, nothing delivered) in at least one of the row sets. */
+export function unpaired(cases: readonly Case[], rowSets: ReadonlyArray<readonly ReplayRow[]>): Set<string> {
+  const out = new Set<string>();
+  for (const rs of rowSets) {
+    const ok = new Set(rs.filter((r) => !r.problem && r.delivered).map((r) => r.caseId));
+    for (const c of cases) if (!ok.has(c.id)) out.add(c.id);
+  }
+  return out;
 }
 
 /** Every row must be this build's, this run's, and of a case in the set (C5: rows of another identity are refused). */
@@ -119,7 +135,7 @@ export function checkRows(build: Build, run: number, cases: readonly Case[], row
 }
 
 /** The C6 metrics over a group of cases (one kind). */
-export function scoreGroup(build: Build, half: 'train' | 'held', run: number, kind: KindName, cases: readonly Case[], byCase: ReadonlyMap<string, ReplayRow>, grades: ReadonlyMap<string, 0 | 1 | 2>): ScoreRow {
+export function scoreGroup(build: Build, half: 'train' | 'held', run: number, kind: KindName, cases: readonly Case[], byCase: ReadonlyMap<string, ReplayRow>, grades: ReadonlyMap<string, 0 | 1 | 2>, skip: ReadonlySet<string> = new Set()): ScoreRow {
   let mustHit = 0, mustOf = 0, allHit = 0, allOf = 0, zeroHit = 0, zeroOf = 0;
   let precHit = 0, precOf = 0, unl = 0, delivered = 0;
   let skillHit = 0, skillOf = 0, ruleHit = 0, ruleOf = 0;
@@ -131,6 +147,7 @@ export function scoreGroup(build: Build, half: 'train' | 'held', run: number, ki
   for (const c of cases) {
     const row = byCase.get(c.id);
     if (!row || row.problem || !row.delivered) { problems++; continue; }
+    if (skip.has(c.id)) continue;
     const d = row.delivered;
     usd.push(d.usd);
     if (!d.lostInput) ms.push(d.ms); // a lost-input row's time was re-read, not measured
@@ -186,7 +203,7 @@ export function scoreBuild(i: ScoreInput): ScoreRow[] {
   const headline = i.cases.filter((c) => c.half === i.half && c.headline);
   const groups = new Map<KindName, Case[]>();
   for (const c of headline) for (const k of kindsOf(c)) { if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(c); }
-  return KIND_NAMES.filter((k) => groups.has(k)).map((k) => scoreGroup(i.build, i.half, i.run, k, groups.get(k)!, byCase, grades));
+  return KIND_NAMES.filter((k) => groups.has(k)).map((k) => scoreGroup(i.build, i.half, i.run, k, groups.get(k)!, byCase, grades, i.skip));
 }
 
 export interface Strata {
