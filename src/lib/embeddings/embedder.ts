@@ -304,7 +304,12 @@ async function getExtractor(): Promise<Extractor | null> {
         });
         // The weights mapped from the downloaded file instead of copied (lean-model.ts); any failure loads it as is.
         const mapped = downloaded ? mappedModelFileName(join(EMBED_MODEL_CACHE_DIR, EMBED_MODEL)) : null;
-        const pipe = mapped ? await load(mapped).catch(() => load(null)) : await load(null);
+        const pipe = mapped
+          ? await load(mapped).catch((err: unknown) => {
+            if (process.env.DREAMCONTEXT_DEBUG) console.error('[embed] mapped model did not load, loading the download as it is:', err instanceof Error ? err.message : err);
+            return load(null);
+          })
+          : await load(null);
         compactUnigramTrie((pipe as unknown as { tokenizer?: unknown }).tokenizer);
         modelStatus.state = 'ready';
         modelStatus.endedAt = Date.now();
