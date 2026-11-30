@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { t3EsbuildPlugin } from './scripts/t3-aliases.mjs';
 import { writeBuildStamp } from './scripts/build-stamp.mjs';
+import { corpusSourceStamp } from './scripts/corpus-source.mjs';
 
 /**
  * The version to stamp INTO the bundle, read from package.json at build time.
@@ -67,6 +68,8 @@ export default defineConfig({
   define: {
     'process.env.DREAMCONTEXT_BUILD_VERSION': JSON.stringify(versionToStamp()),
     'process.env.DREAMCONTEXT_BUILD_ID': JSON.stringify(BUILD_ID),
+    // One hash of the corpus builder's source files, the same in every bundle (scripts/corpus-source.mjs).
+    'process.env.DREAMCONTEXT_CORPUS_SOURCE': JSON.stringify(corpusSourceStamp()),
   },
   banner: {
     // Shebang + a createRequire shim: bundled CJS deps (commander, gray-matter…)
