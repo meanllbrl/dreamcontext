@@ -516,6 +516,11 @@ export interface TaskSyncStatus {
   conflicts: number;
   /** Remote server-time watermark (epoch ms) of the last sync. */
   watermark: number | null;
+  /**
+   * Ledger files found unreadable and moved aside (names under state/.conflicts/, newest first): their
+   * bytes are kept there, so merge bases can be recovered by hand. Absent when there are none.
+   */
+  movedLedgers?: string[];
 }
 
 /** Error a backend throws for structured failures callers map to exit codes / HTTP. */
