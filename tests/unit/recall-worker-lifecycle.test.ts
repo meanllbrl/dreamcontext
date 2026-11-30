@@ -129,6 +129,23 @@ describe('recall worker lifecycle', () => {
     expect(again.pid).toBe(pid);
   });
 
+  it('a cold worker past its first deadline is loading, not stuck: the next calls still reach it', async () => {
+    // The first shortlist after a spawn loads models and corpus for longer than its deadline. Calls
+    // behind it must wait for that load (each within its own deadline), not fail fast to the hook's
+    // heavy in-process path.
+    const t0 = Date.now();
+    expect(await codeOf(callRecallWorker('shortlist', { do: 'slow', ms: 600 }, { deadlineMs: 100 }))).toBe('timeout');
+    expect(Date.now() - t0).toBeLessThan(400);
+    expect(recallWorkerState().inFlight).toBe(1);
+    const pid = recallWorkerState().pid;
+    const next = await callRecallWorker('shortlist', { do: 'echo' }, { deadlineMs: 5000 }) as { pid: number };
+    expect(next.pid).toBe(pid);
+    await until(() => recallWorkerState().inFlight === 0);
+    // Once it has answered it is warm: an overdue call now means stuck, and new calls fail fast again.
+    expect(await codeOf(callRecallWorker('shortlist', { do: 'slow', ms: 600 }, { deadlineMs: 50 }))).toBe('timeout');
+    expect(await codeOf(callRecallWorker('shortlist', { do: 'echo' }, { deadlineMs: 5000 }))).toBe('worker_unavailable');
+  });
+
   it('pauses after three unexpected exits in the window, then starts again', async () => {
     _setRecallWorkerTimings({ crashPauseMs: 400 });
     for (let i = 0; i < 3; i++) await codeOf(callRecallWorker('search', { do: 'crash' }, { deadlineMs: 5000 }));

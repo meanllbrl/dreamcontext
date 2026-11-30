@@ -20,8 +20,8 @@ import {
  *   - At most one worker takes calls. A worker sent `shutdown` gets no new call and lives at most
  *     2 s more.
  *   - A deadline only lets the CALLER go (`timeout`); the call keeps counting until the worker
- *     answers or dies, and while one is overdue every new short call is `worker_unavailable` at
- *     once, so a hung worker cannot stack a request's serial calls past its socket limit.
+ *     answers or dies, and while one is overdue on a worker that has answered before, every new
+ *     short call is `worker_unavailable` at once (a cold worker still loading is not stuck), so a hung worker cannot stack a request's serial calls past its socket limit.
  *   - A short call past the hard ceiling (60 s), or a long job silent for 60 s, kills the worker.
  *   - Three unexpected exits in 120 s pause the worker for 5 min. A shutdown we sent and a refused
  *     build never count.
@@ -66,6 +66,8 @@ interface Pending {
 interface Worker {
   proc: ChildProcess;
   ready: boolean;
+  /** It has answered at least one call: past its cold load, so an overdue call now means stuck. */
+  warm: boolean;
   exited: boolean;
   /** We asked it to go (idle, server stop, refused build): its exit is not a crash. */
   leaving: boolean;
@@ -158,8 +160,11 @@ export function callRecallWorker(op: RecallWorkerOp, args: unknown, opts: CallOp
     const long = opts.long === true;
     const w = acquire();
     if (w === null) { reject(new RecallWorkerError('worker_unavailable')); return; }
-    // One overdue call means the worker is stuck: a short call fails fast instead of queueing behind it.
-    if (!long && [...w.pending.values()].some((p) => p.overdue)) {
+    // One overdue call on a WARM worker means it is stuck: a short call fails fast instead of queueing
+    // behind it. A worker that has never answered is still loading its models and corpus (the first
+    // shortlist after a spawn takes longer than its 5 s): new calls wait for that load within their own
+    // deadline, as the in-process server once did; the hard ceiling still ends a hung cold worker.
+    if (!long && w.warm && [...w.pending.values()].some((p) => p.overdue)) {
       reject(new RecallWorkerError('worker_unavailable'));
       return;
     }
@@ -216,7 +221,7 @@ function spawnWorker(entry: string): Worker {
     serialization: 'advanced',
     env,
   });
-  const w: Worker = { proc, ready: false, exited: false, leaving: false, pending: new Map(), readyTimer: null };
+  const w: Worker = { proc, ready: false, warm: false, exited: false, leaving: false, pending: new Map(), readyTimer: null };
   // Read until the process ends, also after we let go of the handle.
   if (proc.stderr) {
     createInterface({ input: proc.stderr }).on('line', (line) => { process.stderr.write(`[recall-worker] ${line}\n`); });
@@ -263,6 +268,7 @@ function onMessage(w: Worker, m: FromWorker): void {
     return;
   }
   if (m.t !== 'result') return;
+  w.warm = true;
   finish(w, p);
   if (p.answered) return;
   p.answered = true;
