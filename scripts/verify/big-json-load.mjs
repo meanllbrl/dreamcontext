@@ -239,7 +239,7 @@ async function startServer(s) {
   mkdirSync(join(s.home, '.dreamcontext'), { recursive: true });
   writeFileSync(join(s.home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'bigjson', path: s.proj }] }, null, 2));
   const env = { ...s.env, NODE_OPTIONS: '', DC_RECALL_IDLE_MS: '60000' };
-  const child = spawn(process.execPath, [DIST, 'dashboard', '--port', String(port), '--no-open', '--vault', 'bigjson'], { cwd: s.proj, env, stdio: ['ignore', 'ignore', 'ignore'] });
+  const child = spawn(process.execPath, [...(s.serverNodeArgs ?? []), DIST, 'dashboard', '--port', String(port), '--no-open', '--vault', 'bigjson'], { cwd: s.proj, env, stdio: ['ignore', 'ignore', 'ignore'] });
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 300; i++) {
     try { if ((await fetch(`${base}/api/health`)).ok) break; } catch { /* not up */ }
@@ -362,6 +362,7 @@ async function parity(s, srv) {
 async function main() {
   if (process.env.BIG_JSON_ENFORCE_ONLY === '1') return enforce();
   if (process.env.BIG_JSON_EDITS_ONLY === '1') return editsOnly();
+  if (process.env.BIG_JSON_PROFILE === '1') return profileServer();
   if (!existsSync(DIST)) throw new Error(`no build at ${DIST}`);
   mkdirSync(OUT, { recursive: true });
   const brain = ensureFixture();
@@ -442,6 +443,37 @@ async function measureEdits(s, numbers) {
   } catch (err) { log(`embed refresh failed: ${err.message.split('\n')[0]}`); }
   numbers.embedRefresh = writtenSince(embDir, before5, (rel) => !/^voyage|dedup-log|space\.json/.test(rel));
   log(`embed refresh: ${numbers.embedRefresh.mb} MB written in ${numbers.embedRefresh.files} files (${numbers.embedRefresh.buckets} buckets)`);
+}
+
+/** BIG_JSON_PROFILE=1: the server under --cpu-prof, one warm-up hook, then timed shortlists; top self-time functions. */
+async function profileServer() {
+  const s = setupScratch(ensureFixture());
+  const profDir = join(SCRATCH, 'prof');
+  mkdirSync(profDir, { recursive: true });
+  s.serverNodeArgs = ['--cpu-prof', `--cpu-prof-dir=${profDir}`];
+  const srv = await startServer(s);
+  const env = { ...s.env, DREAMCONTEXT_DASHBOARD_PORT: String(srv.port) };
+  const w = await runHook(s, env, PROMPT);
+  log(`warm-up hook ${r1(w.wallMs)} ms, server rss ${psOf(srv.pid).rssMB} MB`);
+  for (let i = 0; i < 6; i++) {
+    const x = await shortlistOnce(srv, s, `${PROMPT} ${i % 4}`);
+    log(`shortlist ${i}: ${r1(x.ms)} ms (status ${x.status}), rss ${psOf(srv.pid).rssMB} MB`);
+  }
+  await srv.stop();
+  const file = readdirSync(profDir).find((f) => f.endsWith('.cpuprofile'));
+  if (!file) { log('no profile written'); return 1; }
+  const prof = JSON.parse(readFileSync(join(profDir, file), 'utf-8'));
+  const dt = new Map();
+  for (let i = 0; i < prof.samples.length; i++) dt.set(prof.samples[i], (dt.get(prof.samples[i]) ?? 0) + (prof.timeDeltas[i] ?? 0));
+  const self = new Map();
+  for (const n of prof.nodes) {
+    const f = n.callFrame;
+    const key = `${f.functionName || '(anon)'} ${basename(f.url || '')}:${f.lineNumber + 1}`;
+    self.set(key, (self.get(key) ?? 0) + (dt.get(n.id) ?? 0) / 1000);
+  }
+  for (const [k, ms] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 30)) log(`${r1(ms).toString().padStart(8)} ms  ${k}`);
+  log(`profile: ${join(profDir, file)}`);
+  return 0;
 }
 
 /** BIG_JSON_EDITS_ONLY=1: re-measure only the cache writes (one warm-up hook first) into the phase's numbers.json. */
