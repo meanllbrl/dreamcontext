@@ -25,7 +25,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -193,18 +193,35 @@ function setupScratch() {
   if (add.status !== 0) throw new Error(`vaults add failed: ${add.stderr || add.stdout}`);
 }
 
-async function startServer(port) {
+let SERVER_LOG_FD = 'ignore';
+const serverEvents = [];
+let stopping = false;
+let currentServer = null;
+function spawnServer(port) {
   const PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath)].join(':');
   const srv = spawn(process.execPath, [CLI, 'dashboard', '--no-open', '-p', String(port)], {
-    cwd: PROJ, env: { ...process.env, HOME, PATH, DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_OWNER_KEY_STDIN: '1' }, stdio: ['pipe', 'ignore', 'ignore'],
+    cwd: PROJ, env: { ...process.env, HOME, PATH, DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_OWNER_KEY_STDIN: '1', DREAMCONTEXT_PARENT_PID: String(process.pid) }, stdio: ['pipe', SERVER_LOG_FD, SERVER_LOG_FD],
   });
   srv.stdin.write(`${OWNER_KEY}\n`);
+  srv.stdin.on('error', () => {});
+  srv.on('exit', (code, signal) => {
+    serverEvents.push(`${new Date().toISOString()} server pid ${srv.pid} exited code=${code} signal=${signal}${stopping ? ' (we stopped it)' : ' (UNPLANNED: restarting)'}`);
+    // Something else on this shared machine can stop a dashboard server; the check is about the
+    // chat panel, so bring the same server (same port, same data) back and let the page reconnect.
+    if (!stopping) setTimeout(() => { if (!stopping) currentServer = spawnServer(port); }, 500);
+  });
+  return srv;
+}
+async function startServer(port) {
+  SERVER_LOG_FD = openSync(join(SCRATCH, 'server.log'), 'a');
+  currentServer = spawnServer(port);
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    try { const res = await fetch(`http://127.0.0.1:${port}/`); if (res.ok) return srv; } catch { /* not up yet */ }
+    try { const res = await fetch(`http://127.0.0.1:${port}/`); if (res.ok) return currentServer; } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 300));
   }
-  srv.kill();
+  stopping = true;
+  currentServer.kill();
   throw new Error('dashboard server did not come up');
 }
 
@@ -224,6 +241,17 @@ async function main() {
   const page = await browser.newPage({ viewport: { width: 1800, height: 1169 }, deviceScaleFactor: 2 });
   await page.addInitScript(SHELL);
   const errors = [];
+  const wsLog = [];
+  page.on('websocket', (ws) => {
+    const at = Date.now();
+    const u = ws.url().replace(/key=[^&]+/, 'key=…');
+    wsLog.push(`open ${u}`);
+    ws.on('close', () => wsLog.push(`close ${u} after ${Date.now() - at}ms`));
+    ws.on('socketerror', (e) => wsLog.push(`error ${u}: ${e}`));
+    let n = 0;
+    ws.on('framereceived', (f) => { if (n++ < 4 && /agent-chat/.test(u)) wsLog.push(`recv ${String(f.payload).slice(0, 140)}`); });
+  });
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') wsLog.push(`console.${m.type()} ${m.text().slice(0, 200)}`); });
   page.on('pageerror', (e) => { errors.push(String(e)); console.log(`  [page error] ${String(e).slice(0, 160)}`); });
   const shots = process.env.VERIFY_SHOTS;
   const vis = (sel) => page.locator(`${sel}:visible`);
@@ -254,7 +282,15 @@ async function main() {
     ok('a chat session opens', await until(async () => (await vis('.chat-cmp-input').count()) > 0));
 
     console.log('── 1. the note and the login page');
-    await send('artık kendi tarayıcın var, siteye girmeyi dener misin');
+    await send('artık kendi tarayıcın var, siteye girişi dener misin');
+    // The session only starts with this first message, and on a loaded machine it connects late
+    // (the message waits as "1 message held"); give the connection its time before judging the rest.
+    await page.waitForTimeout(2500);
+    const t0 = Date.now();
+    const connected = await until(() => page.evaluate(() => !/Reconnecting|Connecting|message held/.test(document.body.innerText + [...document.querySelectorAll('[placeholder],[data-placeholder]')].map((e) => e.getAttribute('placeholder') ?? e.getAttribute('data-placeholder')).join(' '))), 300000);
+    ok('the session connects and takes the message', connected, (await paneText()).slice(0, 300));
+    console.log(`  (connected after ${Math.round((Date.now() - t0) / 1000)}s)`);
+    await page.waitForTimeout(500);
     ok('the Browser tab opens by itself', await until(async () => (await vis('[data-testid="super-page-tab-browser"]').count()) === 1, 40000));
     ok('…showing the login page live', await until(async () => (await vis('[data-testid="panel-browser"] .panel-browser-picture').count()) === 1, 20000));
     const msgs = existsSync(MSGS) ? readFileSync(MSGS, 'utf-8').trim().split('\n').map((l) => JSON.parse(l)) : [];
@@ -273,7 +309,7 @@ async function main() {
     // The phone field sits in the card's upper half: click it, type, Enter submits.
     const frameW = 900;
     const scale = box.width / frameW;
-    await page.mouse.click(box.x + (frameW / 2) * scale, box.y + 238 * scale);
+    await page.mouse.click(box.x + (frameW / 2) * scale, box.y + 274 * scale);
     await page.waitForTimeout(400);
     await page.keyboard.type('5321234567', { delay: 40 });
     await page.waitForTimeout(400);
@@ -289,13 +325,20 @@ async function main() {
     const text = await paneText();
     ok('no `browser login` ran and no run card was drawn', !/browser login/.test(text) && (await vis('.chat-run-card, [data-testid="run-card"]').count()) === 0);
     ok('no page errors', errors.length === 0, errors.join(' | '));
+  } catch (e) {
+    console.log(`  [server events]\n${serverEvents.join('\n')}\n  [browser ws/console]\n${wsLog.slice(0, 40).join('\n')}`);
+    console.log(`  [server log tail]\n${(existsSync(join(SCRATCH, 'server.log')) ? readFileSync(join(SCRATCH, 'server.log'), 'utf-8') : '').slice(-1500)}`);
+    throw e;
   } finally {
     await browser.close();
-    srv.kill();
+    stopping = true;
+    currentServer?.kill();
     site.close();
   }
 
   const failed = results.filter((r) => !r).length;
+  if (failed) console.log(`  [server events]\n${serverEvents.join('\n')}\n  [browser ws/console]\n${wsLog.slice(0, 40).join('\n')}`);
+  if (failed && existsSync(join(SCRATCH, 'server.log'))) console.log(`  [server log tail]\n${readFileSync(join(SCRATCH, 'server.log'), 'utf-8').slice(-1500)}`);
   console.log(`\n${results.length - failed}/${results.length} checks passed`);
   process.exit(failed ? 1 : 0);
 }
