@@ -18,7 +18,8 @@
  * confidence prompt, deliver >= 1): 34-35/57 owner must files, 79-81% precision, silent 7-8/9.
  */
 import type { RecallTier } from './recall-cloud-config.js';
-import { bm25Search, docKey, type CorpusDoc, type QuestionField } from './recall.js';
+import { bm25Search, docKey, isKnowledgeArchive, type CorpusDoc, type QuestionField } from './recall.js';
+
 import { chunkDoc, type Chunk } from './embeddings/chunker.js';
 import { pickBestChunkLexical } from './embeddings/egress-rules.js';
 import { embedQuery } from './embeddings/embedder.js';
@@ -31,6 +32,7 @@ import {
   type JudgeCandidate, type JudgeDecision, type PickLevel, type RunJudgeOpts, type WhenLinesOf,
 } from './recall-judge.js';
 
+export { isKnowledgeArchive };
 /** The shortlist rule, as measured (u25p10). */
 export const LIST_MAIN = 25;
 export const LIST_PREV = 10;
@@ -138,17 +140,6 @@ export function isRecallNoise(doc: CorpusDoc): boolean {
     || p.startsWith('state/.session-digests/') || doc.slug.startsWith('digest#')
     || p.startsWith('automations/output/') || doc.slug.startsWith('run#')
     || isKnowledgeArchive(p);
-}
-
-/**
- * A file under `knowledge/archive/`: a verbatim copy kept from before a split (a pattern's old full
- * text, whose live rules now arrive through the patterns block) or a moved-out changelog. Its size
- * and vocabulary let it match almost any turn of its topic, so it took a slot the live file needed:
- * on 7 days of real turns 81 archive files were delivered and agents opened 2 (live files: 11%).
- * `memory recall` and `memory search` still find it; only a turn's candidate list leaves it out.
- */
-export function isKnowledgeArchive(relPath: string): boolean {
-  return /^knowledge\/archive\//.test(relPath.replace(/\\/g, '/'));
 }
 
 /**

@@ -223,6 +223,23 @@ describe('crossVaultRecall (federation P1.2/P1.3)', () => {
     expect(asked.some((k) => k.startsWith('peer::changelog/'))).toBe(true);
   });
 
+  it('peerNoArchive: a peer never serves its knowledge/archive copies; memory recall without it and the current vault keep them', () => {
+    const cur = makeVault(base, 'cur', { home });
+    const peer = makeVault(base, 'peer', { home });
+    for (const v of [cur, peer]) {
+      mkdirSync(join(v, '_dream_context', 'knowledge', 'archive'), { recursive: true });
+      writeKnowledge(v, 'archive/quokka-pre-split', 'quokka scheduler queue design quokka scheduler queue design');
+      writeKnowledge(v, 'quokka-live', 'quokka scheduler queue design');
+    }
+    const vaults = [{ name: 'cur', current: true }, { name: 'peer' }];
+    const base0 = crossVaultRecall('quokka scheduler queue', { vaults, home, topK: 20, curatedPeers: true }).hits.map((h) => h.doc.relPath);
+    expect(base0.filter((p) => p.startsWith('knowledge/archive/')).length).toBe(2);
+    const hook = crossVaultRecall('quokka scheduler queue', { vaults, home, topK: 20, curatedPeers: true, peerNoArchive: true }).hits;
+    const peerPaths = hook.filter((h) => h.key.startsWith('peer::')).map((h) => h.doc.relPath);
+    expect(peerPaths).toEqual(['knowledge/quokka-live.md']);
+    expect(hook.some((h) => h.key.startsWith('cur::') && h.doc.relPath.startsWith('knowledge/archive/'))).toBe(true);
+  });
+
   it('honours minLevel across vaults', () => {
     const cur = makeVault(base, 'cur', { home });
     const peer = makeVault(base, 'peer', { home });

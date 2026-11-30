@@ -1519,6 +1519,17 @@ export const CHANGELOG_RANK_FACTOR = 0.85;
 // prose doc on a near-tie. Query-side only, so it is not part of corpusBuildFingerprint.
 export const BOARD_RANK_FACTOR = 0.6;
 
+/**
+ * A file under `knowledge/archive/`: a verbatim copy kept from before a split (a pattern's old full
+ * text, whose live rules now arrive through the patterns block) or a moved-out changelog. Its size
+ * and vocabulary let it match almost any turn of its topic, so it took a slot the live file needed:
+ * on 7 days of real turns 81 archive files were delivered and agents opened 2 (live files: 11%).
+ * `memory recall` and `memory search` still find it; only a turn's candidate list leaves it out.
+ */
+export function isKnowledgeArchive(relPath: string): boolean {
+  return /^knowledge\/archive\//.test(relPath.replace(/\\/g, '/'));
+}
+
 /** True for docs whose body is board labels: a whiteboard, or a knowledge `*.excalidraw` board. */
 export function isBoardDoc(doc: CorpusDoc): boolean {
   return doc.type === 'whiteboard' || doc.slug.endsWith('.excalidraw');

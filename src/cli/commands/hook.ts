@@ -4391,6 +4391,7 @@ export function registerHookCommand(program: Command): void {
                     vaults: peerTargets,
                     topK: 3,
                     curatedPeers: true,
+                    peerNoArchive: true,
                   });
                   // The same gate as this vault's block: a filler turn shows no peer either.
                   const terms = queryTermCount(prompt);
