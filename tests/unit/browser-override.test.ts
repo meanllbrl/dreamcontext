@@ -93,9 +93,17 @@ describe('mergedConfig', () => {
   it('adds the port to launch args, replaces an old port, keeps everything else', () => {
     const base = { browser: { browserName: 'chromium', launchOptions: { channel: 'chrome', args: ['--lang=tr', '--remote-debugging-port=1'] } }, network: { x: 1 } };
     expect(mergedConfig(base, 4242)).toEqual({
-      browser: { browserName: 'chromium', launchOptions: { channel: 'chrome', headless: true, args: ['--lang=tr', '--remote-debugging-port=4242'] } },
+      browser: { browserName: 'chromium', launchOptions: { channel: 'chrome', headless: true, args: ['--lang=tr', '--remote-debugging-port=4242', '--force-device-scale-factor=2'] } },
       network: { x: 1 },
     });
+  });
+
+  it('a watched browser draws on a 2x surface; the owner\'s own ratio is kept; no door, no ratio', () => {
+    // Owner 2026-11-30: the chat\'s Browser tab was a 1x picture stretched over a Retina pane.
+    expect((mergedConfig(null, 4242).browser as any).launchOptions.args).toEqual(['--remote-debugging-port=4242', '--force-device-scale-factor=2']);
+    const own = { browser: { launchOptions: { args: ['--force-device-scale-factor=1'] } } };
+    expect((mergedConfig(own, 4242).browser as any).launchOptions.args).toEqual(['--force-device-scale-factor=1', '--remote-debugging-port=4242']);
+    expect((mergedConfig(null, null).browser as any).launchOptions.args).toEqual([]);
   });
 });
 
@@ -112,7 +120,7 @@ describe('prepareBrowserOverride', () => {
     const cfg = JSON.parse(readFileSync(args[args.indexOf('--config') + 1], 'utf-8'));
     // Changed on purpose (plan uye-kendi-tarayicisi C2): every override with a port carries its marker.
     expect(o!.marker).toMatch(/^[0-9a-f]{32}$/);
-    expect(cfg.browser.launchOptions.args).toEqual(['--remote-debugging-port=45678', `--dc-spawn=${o!.marker}`]);
+    expect(cfg.browser.launchOptions.args).toEqual(['--remote-debugging-port=45678', `--dc-spawn=${o!.marker}`, '--force-device-scale-factor=2']);
     // No identity: today's shared folder profile, no idle time of ours.
     expect(o!.mode).toBe('shared');
     expect(cfg.browser.userDataDir).toBeUndefined();
@@ -129,7 +137,7 @@ describe('prepareBrowserOverride', () => {
     const o = prepareBrowserOverride(project, home, () => 45679)!;
     const args: string[] = JSON.parse(readFileSync(o.configPath, 'utf-8')).mcpServers.playwright.args;
     const cfg = JSON.parse(readFileSync(args[args.indexOf('--config') + 1], 'utf-8'));
-    expect(cfg.browser.launchOptions.args).toEqual(['--lang=tr', '--remote-debugging-port=45679', `--dc-spawn=${o.marker}`]);
+    expect(cfg.browser.launchOptions.args).toEqual(['--lang=tr', '--remote-debugging-port=45679', `--dc-spawn=${o.marker}`, '--force-device-scale-factor=2']);
     expect(args.filter((a) => a === '--config')).toHaveLength(1);
     o.dispose();
   });
@@ -372,7 +380,7 @@ describe('the side door (AC9, G3)', () => {
   it("the owner's address and origin flags are dropped, never doubled", () => {
     const base = { browser: { launchOptions: { args: ['--lang=tr', '--remote-debugging-address=0.0.0.0', '--remote-allow-origins=*', '--remote-debugging-pipe', '--dc-spawn=theirs'] } } };
     expect((mergedConfig(base, 4242, { marker: 'abcdef12' }).browser as any).launchOptions.args)
-      .toEqual(['--lang=tr', '--remote-debugging-port=4242', '--dc-spawn=abcdef12']);
+      .toEqual(['--lang=tr', '--remote-debugging-port=4242', '--dc-spawn=abcdef12', '--force-device-scale-factor=2']);
     expect((mergedConfig(base, null).browser as any).launchOptions.args).toEqual(['--lang=tr']);
   });
 

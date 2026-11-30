@@ -186,7 +186,7 @@ import {
 } from '../../lib/super/lean-mcp.js';
 import { openRequest } from '../../lib/super/request-answer.js';
 import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowToken, setWindowControlBase, tokensOfSession } from '../../lib/window-control.js';
-import { dropChatStage, noteChatTurnEnd, registerChatBrowser } from '../chat-panel.js';
+import { dropChatStage, noteChatBrowserTabs, noteChatTurnEnd, registerChatBrowser } from '../chat-panel.js';
 import { runningAutomations, unreadAutomationPosts } from '../assistant-inbox.js';
 import {
   CUT_KILL_GRACE_MS, detachBusyCapMs, detachIdleMs, findLiveChat, liveChatsSnapshot, markLiveChatDraining, markTurnEnded, markTurnStarted, registerLiveChat,
@@ -4925,7 +4925,8 @@ export function startChatSession(
   // live browser (jarvis S1, S2); a chat that is not a super child returns on the first check.
   const superSignals = isSuper ? null : createSuperSignalObserver(chatRegistryId, browserOverride?.server ?? null);
   const browserMirror = browserOverride?.port && browserOverride.marker
-    ? createBrowserMirror({ port: browserOverride.port, server: browserOverride.server, marker: browserOverride.marker, send: (frame) => sendMeta(frame) })
+    // onTabs: a page shown since the Browser tab sized the last one gets its size and ratio too.
+    ? createBrowserMirror({ port: browserOverride.port, server: browserOverride.server, marker: browserOverride.marker, send: (frame) => sendMeta(frame), onTabs: () => noteChatBrowserTabs(chatRegistryId, browserMirror) })
     : null;
   // A normal chat's own panel drives this browser too (its Browser tab, plan D4), and so does a
   // member's Super page (owner 28 Nov: a team member is a Super Agent, its globe shows ITS own

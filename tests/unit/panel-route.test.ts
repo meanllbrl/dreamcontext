@@ -13,7 +13,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { handleChatPanelBrowser, handleChatPanelState, handlePanelVerb } from '../../src/server/routes/panel.js';
 import { handleSuperVerb } from '../../src/server/routes/super.js';
-import { chatBrowserOp, chatStage, checkFileRef, noteChatTurnEnd, registerChatBrowser, resetChatPanelsForTests } from '../../src/server/chat-panel.js';
+import { chatBrowserOp, chatStage, checkFileRef, noteChatBrowserTabs, noteChatTurnEnd, registerChatBrowser, resetChatPanelsForTests } from '../../src/server/chat-panel.js';
 import type { BrowserMirror } from '../../src/server/browser-mirror.js';
 
 type Res = ServerResponse & { status: number; json: Record<string, unknown> };
@@ -166,6 +166,40 @@ describe('/api/panel/v/:verb — a chat presents on its own panel only', () => {
     const r = await chatBrowserOp('chat-a', { op: 'navigate', url: 'https://example.com' });
     expect(r.status).toBe(409);
     expect(r.body.error).toBe('no_browser');
+  });
+
+  it('the Browser tab\'s viewport draws the page at the window\'s ratio and captures the pane in device pixels; a tab shown later gets the same', async () => {
+    // Owner 2026-11-30: the chat's own browser stayed 1x and soft after the Super panel's was fixed.
+    const calls: Array<[string, unknown]> = [];
+    const captures: unknown[] = [];
+    let tab = 't1';
+    const mirror = {
+      shownPage: () => ({ id: tab }), shownTab: () => tab,
+      command: async (m: string, p: unknown) => { calls.push([m, p]); return {}; },
+      setCapture: (c: unknown) => { captures.push(c); }, setFast: () => {},
+    } as unknown as BrowserMirror;
+    registerChatBrowser('chat-a', mirror, () => false);
+    noteChatBrowserTabs('chat-a', mirror);
+    expect(calls).toHaveLength(0);
+    expect((await chatBrowserOp('chat-a', { op: 'viewport', width: 430, height: 760, scale: 2 })).status).toBe(200);
+    expect(calls).toEqual([['Emulation.setDeviceMetricsOverride', { width: 430, height: 760, deviceScaleFactor: 2, mobile: false }]]);
+    expect(captures).toEqual([{ width: 860, height: 1520, quality: 80, moving: { width: 430, height: 760 } }]);
+    // The same tab again: nothing re-sent. The agent's new tab: sized like the last.
+    noteChatBrowserTabs('chat-a', mirror);
+    expect(calls).toHaveLength(1);
+    tab = 't2';
+    noteChatBrowserTabs('chat-a', mirror);
+    await new Promise((r) => setImmediate(r));
+    expect(calls).toHaveLength(2);
+    expect(captures).toHaveLength(2);
+    // A displaced process's mirror never sizes this chat's browser.
+    tab = 't3';
+    noteChatBrowserTabs('chat-a', { ...mirror } as BrowserMirror);
+    expect(calls).toHaveLength(2);
+    // No ratio from an older window: 1x, captured at its CSS size.
+    await chatBrowserOp('chat-a', { op: 'viewport', width: 800, height: 600 });
+    expect(calls[calls.length - 1][1]).toEqual({ width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+    expect(captures[captures.length - 1]).toEqual({ width: 800, height: 600, quality: 80 });
   });
 
   it('an attach that would poll the port for its long window gives up within the request budget', async () => {

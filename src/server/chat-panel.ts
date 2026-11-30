@@ -6,7 +6,7 @@ import { validateSuperWebUrl } from '../lib/super/web-url.js';
 import { isWebRef, panelKindOf, type PanelCardKind } from '../lib/panel-ref.js';
 import { ownedLoopbackPorts } from './owned-ports.js';
 import type { BrowserMirror } from './browser-mirror.js';
-import { cdpOf, checkInput, panelHref } from './panel-browser.js';
+import { captureOf, cdpOf, checkInput, panelHref, panelScale } from './panel-browser.js';
 import { inspectOnPage } from './browser-inspect.js';
 
 /**
@@ -230,7 +230,10 @@ interface BrowserEntry {
   mirror: BrowserMirror;
   busy: () => boolean;
   closeWanted: boolean;
-  viewport: { width: number; height: number } | null;
+  /** The Browser tab's body in CSS pixels and the window's pixel ratio (panel-browser.ts D10). */
+  viewport: { width: number; height: number; scale: number } | null;
+  /** The page the viewport was last put on: a page shown since gets it too. */
+  sizedTab: string | null;
   /** Input batches reach Chrome in the order they came (a click, then the keys typed). */
   chain: Promise<unknown>;
   fastTimer: ReturnType<typeof setTimeout> | null;
@@ -240,9 +243,37 @@ const browsers = new Map<string, BrowserEntry>();
 
 /** A chat process with a mirrored browser registers it; the returned function unregisters. */
 export function registerChatBrowser(pinId: string, mirror: BrowserMirror, busy: () => boolean): () => void {
-  const entry: BrowserEntry = { mirror, busy, closeWanted: false, viewport: null, chain: Promise.resolve(), fastTimer: null };
+  const entry: BrowserEntry = { mirror, busy, closeWanted: false, viewport: null, sizedTab: null, chain: Promise.resolve(), fastTimer: null };
   browsers.set(pinId, entry);
   return () => { if (browsers.get(pinId) === entry) browsers.delete(pinId); };
+}
+
+/**
+ * The page drawn at the window's pixel ratio and captured at the pane's size in DEVICE pixels,
+ * as the Super's panel does (panel-browser.ts sizeShown): before, Playwright's page was drawn
+ * at 1x and a Retina pane stretched every picture to twice its size (owner, 30 Nov: the chat's
+ * Browser tab still soft after the panel's was fixed). Chrome itself starts on a 2x surface
+ * (browser-override.ts mergedConfig); without it the screencast stays 1x whatever is emulated.
+ */
+async function sizeChatPage(b: BrowserEntry): Promise<void> {
+  if (!b.viewport) return;
+  const { width, height, scale } = b.viewport;
+  b.sizedTab = b.mirror.shownTab();
+  await b.mirror.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+  b.mirror.setCapture(captureOf(b.viewport));
+}
+
+/**
+ * The chat browser's tabs changed (its mirror's onTabs): a page shown since the last viewport
+ * (a tab the agent opened or moved to) gets the same size and ratio, or it would be Playwright's
+ * 1280x720 at 1x again.
+ */
+export function noteChatBrowserTabs(pinId: string, mirror: BrowserMirror | null): void {
+  const b = browsers.get(pinId);
+  if (!b || b.mirror !== mirror || !b.viewport) return;
+  const shown = mirror.shownTab();
+  if (!shown || shown === b.sizedTab) return;
+  void sizeChatPage(b);
 }
 
 /**
@@ -346,8 +377,8 @@ export async function chatBrowserOp(pinId: string, b: Record<string, unknown>): 
       const w = Number(b.width);
       const h = Number(b.height);
       if (!Number.isInteger(w) || !Number.isInteger(h) || w < 200 || h < 200 || w > 4000 || h > 4000) return { status: 400, body: { ok: false, error: 'invalid_args' } };
-      entry.viewport = { width: w, height: h };
-      await m.command('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 0, mobile: false });
+      entry.viewport = { width: w, height: h, scale: panelScale(b.scale) };
+      await sizeChatPage(entry);
       return { status: 200, body: { ok: true } };
     }
     case 'close': {
