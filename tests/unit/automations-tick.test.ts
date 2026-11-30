@@ -414,7 +414,9 @@ describe('tickAll', () => {
   });
 
   it('a registered project whose _dream_context/ is missing is warned about and skipped, without aborting the loop', async () => {
-    const ghostRoot = join(projectRoot, 'never-existed');
+    // Outside every scratch root: a vanished project under one is pruned by the next registry
+    // write (plan canli-veri-katmani Decision 8), which is not what this case is about.
+    const ghostRoot = join('/', 'dc-test-never-existed', 'ghost');
     registerProject(ghostRoot, home);
     registerProject(projectRoot, home);
     makeDue('eod-digest');

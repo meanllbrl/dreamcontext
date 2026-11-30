@@ -129,16 +129,21 @@ export async function readLastReply(path: string, maxScan: number = MAX_REPLY_SC
   try {
     const { size } = await fh.stat();
     let pos = size;
-    let carry: Buffer = Buffer.alloc(0);
+    // The newest, still unterminated part of the line being walked, in file order. Every piece is
+    // newer than the chunk being scanned, and none holds a newline: a chunk is scanned once
+    // (plan canli-veri-katmani C7; a 30 MB tool-result line was re-scanned and re-copied per chunk).
+    let pending: Buffer[] = [];
     const parts: string[] = [];
     let id: string | null = null;
     let at: string | null = null;
     let found = false;
     let stopped = false;
     // Returns true when the reply is complete (an older line belongs to another message).
-    const take = (line: string): boolean => {
-      if (!line.trim()) return false;
-      const r = replyBlocks(line);
+    const take = (line: Buffer): boolean => {
+      if (isBlank(line)) return false;
+      // Only an assistant row can be a reply, and its top-level `"type":"assistant"` always shows in
+      // the raw line (inside a JSON string a quote is escaped): no JSON.parse for anything else.
+      const r = mayBeAssistant(line) ? replyBlocks(line.toString('utf-8')) : null;
       if (!found) {
         if (r?.banner) stopped = true;
         if (!r || !r.text) return false;
@@ -150,6 +155,7 @@ export async function readLastReply(path: string, maxScan: number = MAX_REPLY_SC
       at = at ?? r.at;
       return false;
     };
+    const done = (): LastReply => ({ text: parts.join('\n\n'), at, size, scanned: size - pos, ...(stopped ? { stoppedBy: 'banner' as const } : {}) });
     while (pos > 0 && size - pos < maxScan) {
       const len = Math.min(REPLY_CHUNK, pos);
       pos -= len;
@@ -160,19 +166,20 @@ export async function readLastReply(path: string, maxScan: number = MAX_REPLY_SC
         if (bytesRead === 0) break;
         read += bytesRead;
       }
-      carry = Buffer.concat([buf.subarray(0, read), carry]);
-      // Every complete line in the window, newest first; the first (maybe partial) stays.
-      let end = carry.length;
-      for (let i = carry.length - 1; i >= 0; i--) {
-        if (carry[i] !== 0x0a) continue;
-        if (take(carry.subarray(i + 1, end).toString('utf-8'))) return { text: parts.join('\n\n'), at, size, scanned: size - pos, ...(stopped ? { stoppedBy: 'banner' as const } : {}) };
+      // Every complete line in the window, newest first; the first (maybe partial) stays pending.
+      let end = read;
+      for (let i = read - 1; i >= 0; i--) {
+        if (buf[i] !== 0x0a) continue;
+        const line = pending.length ? Buffer.concat([buf.subarray(i + 1, end), ...pending]) : buf.subarray(i + 1, end);
+        pending = [];
+        if (take(line)) return done();
         end = i;
       }
-      carry = carry.subarray(0, end);
+      if (end > 0) pending.unshift(buf.subarray(0, end));
     }
     // The file's first line has no newline before it.
-    if (pos === 0 && carry.length) take(carry.toString('utf-8'));
-    return { text: parts.join('\n\n'), at, size, scanned: size - pos, ...(stopped ? { stoppedBy: 'banner' as const } : {}) };
+    if (pos === 0 && pending.length) take(Buffer.concat(pending));
+    return done();
   } finally {
     await fh.close();
   }
@@ -207,4 +214,23 @@ export async function turnEndedInTranscript(path: string | null): Promise<number
     return typeof obj.timestamp === 'string' ? Date.parse(obj.timestamp) : Number.NaN;
   }
   return null;
+}
+
+const ASSISTANT = Buffer.from('"assistant"');
+const TYPE_ASSISTANT = /"type"\s*:\s*"assistant"/;
+
+function mayBeAssistant(line: Buffer): boolean {
+  if (line.indexOf(ASSISTANT) === -1) return false;
+  return TYPE_ASSISTANT.test(line.toString('utf-8'));
+}
+
+/** `line.toString().trim() === ''`, without decoding a long line. */
+function isBlank(line: Buffer): boolean {
+  for (let i = 0; i < line.length; i++) {
+    const b = line[i];
+    if (b === 0x20 || b === 0x09 || b === 0x0d || b === 0x0a || b === 0x0b || b === 0x0c) continue;
+    // A non-ASCII byte may be Unicode white space: decide the way trim() does.
+    return b >= 0x80 ? line.toString('utf-8').trim() === '' : false;
+  }
+  return true;
 }

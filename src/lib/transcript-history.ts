@@ -168,128 +168,194 @@ export function parseTranscriptHistoryEx(
  *  before paying for `JSON.parse` (a tool-heavy transcript is mostly tool results). */
 const WORD_LINE = /"type":\s*"(?:user|assistant)"|"queued_command"/;
 
+/**
+ * The replay as a STEPPED fold (plan canli-veri-katmani C3): one row at a time, so the same code
+ * serves a whole-text parse ({@link parseTranscriptHistoryEx}) and an incremental fold of a file
+ * that keeps growing ({@link historyOfFile} in `transcript-history-file.ts`).
+ *
+ * A fold may keep only its newest `retain` items: older ones leave the window in batches, their
+ * tool positions with them, and a `tool_result` for a call that already left is ignored (a call
+ * that old is far outside any reply's cap).
+ */
+export interface HistoryFold {
+  readonly sidechain: boolean;
+  readonly retain: number;
+  /** The window: items[i] is item number `base + i`. */
+  items: ChatHistoryItem[];
+  base: number;
+  /** tool_use_id → absolute item number. */
+  toolPos: Map<string, number>;
+  /** Estimated characters the window holds (what bounds a pool of folds). */
+  weight: number;
+}
+
+export function createHistoryFold(opts: { sidechain?: boolean; retain?: number } = {}): HistoryFold {
+  return { sidechain: !!opts.sidechain, retain: opts.retain ?? Infinity, items: [], base: 0, toolPos: new Map(), weight: 0 };
+}
+
+function valueWeight(v: unknown): number {
+  if (v === undefined || v === null) return 0;
+  if (typeof v === 'string') return v.length;
+  try { return Math.min(JSON.stringify(v)?.length ?? 0, HISTORY_MAX_VALUE_CHARS + 16); } catch { return 0; }
+}
+
+function itemWeight(i: ChatHistoryItem): number {
+  return 64 + (i.text?.length ?? 0) + valueWeight(i.input) + valueWeight(i.result);
+}
+
+function push(f: HistoryFold, item: ChatHistoryItem): void {
+  f.items.push(item);
+  f.weight += itemWeight(item);
+  if (f.items.length >= f.retain * 2) {
+    const drop = f.items.length - f.retain;
+    for (let i = 0; i < drop; i++) f.weight -= itemWeight(f.items[i]);
+    f.items.splice(0, drop);
+    f.base += drop;
+    for (const [id, pos] of f.toolPos) if (pos < f.base) f.toolPos.delete(id);
+  }
+}
+
+function replace(f: HistoryFold, abs: number, item: ChatHistoryItem): void {
+  const i = abs - f.base;
+  f.weight += itemWeight(item) - itemWeight(f.items[i]);
+  f.items[i] = item;
+}
+
+/** The newest `max` items of a fold (default {@link HISTORY_MAX_ITEMS}), as a new array, and
+ *  whether older ones exist. */
+export function historyItems(f: HistoryFold, opts: { max?: number } = {}): { items: ChatHistoryItem[]; truncated: boolean } {
+  const max = opts.max ?? HISTORY_MAX_ITEMS;
+  const total = f.base + f.items.length;
+  return total > max ? { items: f.items.slice(-max), truncated: true } : { items: f.items.slice(), truncated: false };
+}
+
 function parseAll(raw: string, opts: TranscriptHistoryOptions): ChatHistoryItem[] {
   const wordsOnly = !!opts.kinds && opts.kinds.every((k) => k === 'user' || k === 'text');
-  const items: ChatHistoryItem[] = [];
-  const toolPos = new Map<string, number>(); // tool_use_id -> index in items
+  const f = createHistoryFold({ sidechain: opts.sidechain });
   for (const line of raw.split('\n')) {
     const s = line.trim();
     if (!s) continue;
     if (wordsOnly && !WORD_LINE.test(s)) continue;
-    let obj: {
-      type?: unknown; uuid?: unknown; isMeta?: unknown; isSynthetic?: unknown;
-      isSidechain?: unknown; timestamp?: unknown; subtype?: unknown; isCompactSummary?: unknown;
-      compactMetadata?: { trigger?: unknown; preTokens?: unknown; postTokens?: unknown };
-      message?: { role?: unknown; content?: unknown };
-    };
+    let obj: unknown;
     try { obj = JSON.parse(s); } catch { continue; }
-    if (!obj || typeof obj !== 'object') continue;
+    stepHistory(f, obj);
+  }
+  return f.items;
+}
 
-    // A SUB-AGENT's turn, not this conversation's. CLI 2.1.220 keeps sub-agent turns in a
-    // separate `<uuid>/subagents/agent-<taskId>.jsonl` (verified across 15 real transcripts:
-    // zero `isSidechain` entries in the main file, and every entry of a sampled subagent file
-    // carries it), so this guards conversations written by an OLDER CLI that inlined them —
-    // resuming one would replay every sub-agent Read/Bash into the parent transcript, the same
-    // leak the live path had. `isSidechain` is the only discriminant confirmed present on real
-    // sidechain entries, and the one this repo's usage accounting already trusts
-    // (agent-terminal.ts's `isSidechain !== true`). Skipped when READING a sidechain file:
-    // there the marker is on every entry and is not a foreign-turn signal at all.
-    if (!opts.sidechain && obj.isSidechain === true) continue;
-    // Where the row sits in time: how a reopened chat places a card no call names.
-    const at = rowTime(obj.timestamp);
-    const when = at != null ? { at } : {};
+/** Fold one parsed transcript row into `f`. */
+export function stepHistory(f: HistoryFold, row: unknown): void {
+  if (!row || typeof row !== 'object') return;
+  const obj = row as {
+    type?: unknown; uuid?: unknown; isMeta?: unknown; isSynthetic?: unknown;
+    isSidechain?: unknown; timestamp?: unknown; subtype?: unknown; isCompactSummary?: unknown;
+    compactMetadata?: { trigger?: unknown; preTokens?: unknown; postTokens?: unknown };
+    message?: { role?: unknown; content?: unknown };
+  };
 
-    // A compaction: the boundary row carries the token drop, the summary row right after it the
-    // text (CLI 2.1.261). One item from the pair; a summary with no boundary before it still shows.
-    if (obj.type === 'system' && obj.subtype === 'compact_boundary') {
-      const m = obj.compactMetadata ?? {};
-      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
-      items.push({
-        kind: 'compact',
-        ...(m.trigger === 'manual' || m.trigger === 'auto' ? { trigger: m.trigger } : {}),
-        ...(num(m.preTokens) !== undefined ? { preTokens: num(m.preTokens) } : {}),
-        ...(num(m.postTokens) !== undefined ? { postTokens: num(m.postTokens) } : {}),
-        ...when,
-      });
-      continue;
-    }
-    if (obj.type === 'user' && obj.isCompactSummary === true) {
-      const content = obj.message?.content;
-      const text = typeof content === 'string' ? content
-        : Array.isArray(content) ? content.map((b) => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('\n') : '';
-      const last = items[items.length - 1];
-      if (last?.kind === 'compact' && last.text === undefined) items[items.length - 1] = { ...last, text };
-      else items.push({ kind: 'compact', text, ...when });
-      continue;
-    }
+  // A SUB-AGENT's turn, not this conversation's. CLI 2.1.220 keeps sub-agent turns in a
+  // separate `<uuid>/subagents/agent-<taskId>.jsonl` (verified across 15 real transcripts:
+  // zero `isSidechain` entries in the main file, and every entry of a sampled subagent file
+  // carries it), so this guards conversations written by an OLDER CLI that inlined them —
+  // resuming one would replay every sub-agent Read/Bash into the parent transcript, the same
+  // leak the live path had. `isSidechain` is the only discriminant confirmed present on real
+  // sidechain entries, and the one this repo's usage accounting already trusts
+  // (agent-terminal.ts's `isSidechain !== true`). Skipped when READING a sidechain file:
+  // there the marker is on every entry and is not a foreign-turn signal at all.
+  if (!f.sidechain && obj.isSidechain === true) return;
+  // Where the row sits in time: how a reopened chat places a card no call names.
+  const at = rowTime(obj.timestamp);
+  const when = at != null ? { at } : {};
 
-    // A user frame written WHILE a turn ran (a steer: an owner message folded into the running
-    // turn) is not a `user` entry: MEASURED on claude 2.1.304 (2026-10-21, one real steered
-    // stream-json session), the CLI stores it as `attachment{type:'queued_command', prompt}`,
-    // `prompt` a list of text blocks (a string for cross-session messages). Replayed as what the
-    // owner typed, with the same `<`-wrapped-stub rule; an injected `[super events]` or
-    // `[delegated-session event]` turn keeps its prefix, so the window routes it as before.
-    const att = (obj as { attachment?: { type?: unknown; prompt?: unknown } }).attachment;
-    if (obj.type === 'attachment' && att && att.type === 'queued_command') {
-      const p = att.prompt;
-      const blocks = typeof p === 'string' ? [p] : Array.isArray(p)
-        ? p.map((b) => (b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : ''))
-        : [];
-      const text = blocks.map((t) => t.trim()).filter((t) => t && !t.startsWith('<')).join('\n').trim();
-      const tgRef = Array.isArray(p) ? telegramRefOfBlocks(p) : null;
-      if (text) items.push({ kind: 'user', ...(typeof obj.uuid === 'string' ? { uuid: obj.uuid } : {}), text, ...when, ...(tgRef ? { source: 'telegram' as const, ref: tgRef } : {}) });
-      continue;
-    }
+  // A compaction: the boundary row carries the token drop, the summary row right after it the
+  // text (CLI 2.1.261). One item from the pair; a summary with no boundary before it still shows.
+  if (obj.type === 'system' && obj.subtype === 'compact_boundary') {
+    const m = obj.compactMetadata ?? {};
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    push(f, {
+      kind: 'compact',
+      ...(m.trigger === 'manual' || m.trigger === 'auto' ? { trigger: m.trigger } : {}),
+      ...(num(m.preTokens) !== undefined ? { preTokens: num(m.preTokens) } : {}),
+      ...(num(m.postTokens) !== undefined ? { postTokens: num(m.postTokens) } : {}),
+      ...when,
+    });
+    return;
+  }
+  if (obj.type === 'user' && obj.isCompactSummary === true) {
+    const content = obj.message?.content;
+    const text = typeof content === 'string' ? content
+      : Array.isArray(content) ? content.map((b) => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('\n') : '';
+    const last = f.items[f.items.length - 1];
+    if (last?.kind === 'compact' && last.text === undefined) replace(f, f.base + f.items.length - 1, { ...last, text });
+    else push(f, { kind: 'compact', text, ...when });
+    return;
+  }
 
-    if (obj.type === 'user') {
-      if (obj.isMeta === true || obj.isSynthetic === true) continue;
-      const content = obj.message?.content;
-      const uuid = typeof obj.uuid === 'string' ? obj.uuid : undefined;
-      // tool_result backfill — the one part of a user entry that MUTATES an
-      // already-pushed item, so it can't live in the shared text extractor. Runs
-      // before the push below, exactly as it did when both were one loop.
-      if (Array.isArray(content)) {
-        for (const block of content) {
-          if (!block || typeof block !== 'object') continue;
-          const b = block as { type?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown };
-          if (b.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue;
-          const pos = toolPos.get(b.tool_use_id);
-          if (pos !== undefined) {
-            items[pos] = {
-              ...items[pos],
-              status: b.is_error === true ? 'error' : 'done',
-              result: truncateValue(b.content),
-              ...(at != null ? { endAt: at } : {}),
-            };
-          }
-        }
-      }
-      const text = userPromptOf(obj);
-      const tgRef = Array.isArray(content) ? telegramRefOfBlocks(content) : null;
-      if (text) items.push({ kind: 'user', uuid, text, ...when, ...(tgRef ? { source: 'telegram' as const, ref: tgRef } : {}) });
-      continue;
-    }
+  // A user frame written WHILE a turn ran (a steer: an owner message folded into the running
+  // turn) is not a `user` entry: MEASURED on claude 2.1.304 (2026-10-21, one real steered
+  // stream-json session), the CLI stores it as `attachment{type:'queued_command', prompt}`,
+  // `prompt` a list of text blocks (a string for cross-session messages). Replayed as what the
+  // owner typed, with the same `<`-wrapped-stub rule; an injected `[super events]` or
+  // `[delegated-session event]` turn keeps its prefix, so the window routes it as before.
+  const att = (obj as { attachment?: { type?: unknown; prompt?: unknown } }).attachment;
+  if (obj.type === 'attachment' && att && att.type === 'queued_command') {
+    const p = att.prompt;
+    const blocks = typeof p === 'string' ? [p] : Array.isArray(p)
+      ? p.map((b) => (b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : ''))
+      : [];
+    const text = blocks.map((t) => t.trim()).filter((t) => t && !t.startsWith('<')).join('\n').trim();
+    const tgRef = Array.isArray(p) ? telegramRefOfBlocks(p) : null;
+    if (text) push(f, { kind: 'user', ...(typeof obj.uuid === 'string' ? { uuid: obj.uuid } : {}), text, ...when, ...(tgRef ? { source: 'telegram' as const, ref: tgRef } : {}) });
+    return;
+  }
 
-    if (obj.type === 'assistant') {
-      const content = obj.message?.content;
-      if (!Array.isArray(content)) continue;
+  if (obj.type === 'user') {
+    if (obj.isMeta === true || obj.isSynthetic === true) return;
+    const content = obj.message?.content;
+    const uuid = typeof obj.uuid === 'string' ? obj.uuid : undefined;
+    // tool_result backfill — the one part of a user entry that MUTATES an
+    // already-pushed item, so it can't live in the shared text extractor. Runs
+    // before the push below, exactly as it did when both were one loop.
+    if (Array.isArray(content)) {
       for (const block of content) {
         if (!block || typeof block !== 'object') continue;
-        const b = block as { type?: unknown; text?: unknown; thinking?: unknown; id?: unknown; name?: unknown; input?: unknown };
-        if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
-          items.push({ kind: 'text', text: b.text, ...when });
-        } else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
-          items.push({ kind: 'thinking', text: b.thinking, ...when });
-        } else if (b.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
-          toolPos.set(b.id, items.length);
-          items.push({ kind: 'tool', toolUseId: b.id, name: b.name, input: truncateValue(b.input), status: 'done', ...when });
+        const b = block as { type?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown };
+        if (b.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue;
+        const pos = f.toolPos.get(b.tool_use_id);
+        if (pos !== undefined && pos >= f.base) {
+          replace(f, pos, {
+            ...f.items[pos - f.base],
+            status: b.is_error === true ? 'error' : 'done',
+            result: truncateValue(b.content),
+            ...(at != null ? { endAt: at } : {}),
+          });
         }
       }
-      continue;
     }
-    // Every other entry type (system, summary, file-history-snapshot, …) — not transcript UI.
+    const text = userPromptOf(obj);
+    const tgRef = Array.isArray(content) ? telegramRefOfBlocks(content) : null;
+    if (text) push(f, { kind: 'user', uuid, text, ...when, ...(tgRef ? { source: 'telegram' as const, ref: tgRef } : {}) });
+    return;
   }
-  return items;
+
+  if (obj.type === 'assistant') {
+    const content = obj.message?.content;
+    if (!Array.isArray(content)) return;
+    for (const block of content) {
+      if (!block || typeof block !== 'object') continue;
+      const b = block as { type?: unknown; text?: unknown; thinking?: unknown; id?: unknown; name?: unknown; input?: unknown };
+      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+        push(f, { kind: 'text', text: b.text, ...when });
+      } else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
+        push(f, { kind: 'thinking', text: b.thinking, ...when });
+      } else if (b.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
+        f.toolPos.set(b.id, f.base + f.items.length);
+        push(f, { kind: 'tool', toolUseId: b.id, name: b.name, input: truncateValue(b.input), status: 'done', ...when });
+      }
+    }
+    return;
+  }
+  // Every other entry type (system, summary, file-history-snapshot, …) — not transcript UI.
 }
 
 /**

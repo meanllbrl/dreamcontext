@@ -3,9 +3,9 @@
  * taking an old name moves the earlier member's days to the same trash folder as its record and
  * read marks, a folder left without its record too. Fictional project (synthetic fixtures).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAgent, removeAgent } from '../../src/lib/agents/store.js';
 import { settleMemberIdentity } from '../../src/lib/super/member-identity.js';
@@ -17,16 +17,33 @@ let home: string;
 let root: string;
 const NOW = new Date('2026-11-14T09:00:00.000Z');
 
+// Plan canli-veri-katmani C6: this suite's start path registers projects; with HOME stubbed to a
+// scratch folder, the developer's own ~/.dreamcontext/automations.json never names one of ours.
+const REAL_REGISTRY = join(homedir(), '.dreamcontext', 'automations.json');
+const ours = (): string[] => {
+  let text = '';
+  try { text = readFileSync(REAL_REGISTRY, 'utf-8'); } catch { return []; }
+  return text.match(/"[^"]*member-identity-days-[^"]*"/g) ?? [];
+};
+let oursBefore: string[] = [];
+beforeAll(() => { oursBefore = ours(); });
+afterAll(() => {
+  // Only what was there before this run (older runs leaked; the app's next write prunes them).
+  expect(ours().filter((k) => !oursBefore.includes(k))).toEqual([]);
+});
+
 beforeEach(() => {
   resetSuperIndex();
   dir = mkdtempSync(join(tmpdir(), 'member-identity-days-'));
   home = join(dir, 'home');
   mkdirSync(home, { recursive: true });
+  // Creating an agent approves it in ~/.dreamcontext/automations.json: never the developer's own.
+  vi.stubEnv('HOME', home);
   root = join(dir, 'acme', '_dream_context');
   mkdirSync(join(root, 'automations'), { recursive: true });
   mkdirSync(join(root, 'state', '.super', 'members'), { recursive: true });
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
 
 function days(): void {
   mkdirSync(superAgendaDaysDir(root, 'm:writer'), { recursive: true });

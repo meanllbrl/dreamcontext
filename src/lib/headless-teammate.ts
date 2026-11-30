@@ -228,14 +228,9 @@ function finishSummary(
  * projects dir; and only the tail up to {@link TEAMMATE_READ_CAP_BYTES} is read.
  */
 export function readTeammateTranscript(session: string, home: string = homedir()): { raw: string; mtimeMs: number } | null {
-  if (!TEAMMATE_SESSION_RE.test(session)) return null;
-  const path = findTranscriptBySessionId([session], home);
-  if (!path) return null;
+  const real = teammateTranscriptPath(session, home);
+  if (!real) return null;
   try {
-    if (!lstatSync(path).isFile()) return null;
-    const root = realPath(join(home, '.claude', 'projects'));
-    const real = realPath(path);
-    if (!real.startsWith(root + sep)) return null;
     const fd = openSync(real, 'r');
     try {
       const st = fstatSync(fd);
@@ -247,6 +242,25 @@ export function readTeammateTranscript(session: string, home: string = homedir()
       if (start > 0) raw = raw.slice(raw.indexOf('\n') + 1);
       return { raw, mtimeMs: st.mtimeMs };
     } finally { closeSync(fd); }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The real path of `session`'s transcript, under the same gates as {@link readTeammateTranscript}
+ * (a strict UUID, a plain file by `lstat`, its real path inside the real `~/.claude/projects`), or
+ * null. What the teammate-history route folds (plan canli-veri-katmani C4).
+ */
+export function teammateTranscriptPath(session: string, home: string = homedir()): string | null {
+  if (!TEAMMATE_SESSION_RE.test(session)) return null;
+  const path = findTranscriptBySessionId([session], home);
+  if (!path) return null;
+  try {
+    if (!lstatSync(path).isFile()) return null;
+    const root = realPath(join(home, '.claude', 'projects'));
+    const real = realPath(path);
+    return real.startsWith(root + sep) ? real : null;
   } catch {
     return null;
   }

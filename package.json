@@ -91,6 +91,7 @@
     "verify:handsfree-brand": "node scripts/verify/handsfree-brand.mjs",
     "verify:chat-html": "node scripts/verify/chat-html.mjs",
     "verify:idle-load": "node scripts/verify/idle-load.mjs",
+    "verify:live-data-load": "node scripts/verify/live-data-load.mjs",
     "verify:super-jank": "node scripts/verify/super-jank.mjs",
     "verify:hook-cost": "node scripts/verify/hook-cost.mjs",
     "verify:dream-actions": "node scripts/verify/dream-actions.mjs",

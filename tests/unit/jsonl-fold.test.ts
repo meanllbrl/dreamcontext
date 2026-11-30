@@ -149,3 +149,85 @@ describe('foldJsonl', () => {
     expect(rows.rows).toEqual([{ a: 1 }]);
   });
 });
+
+const { createJsonlFolder } = await import('../../src/lib/jsonl-fold.js');
+
+describe('createJsonlFolder (plan canli-veri-katmani C2)', () => {
+  it('tail mode starts at the first whole line of the last tailBytes, then grows', async () => {
+    const f = createJsonlFolder();
+    const head = line({ a: 1 }) + line({ a: 2 });
+    writeFileSync(file, head + line({ a: 3 }));
+    // Start inside the second line: its fragment is dropped, the third is folded.
+    const tailBytes = line({ a: 3 }).length + 3;
+    const r = await f.fold(file, 'k', init, step, { startAt: 'tail', tailBytes });
+    expect(r.state.rows).toEqual([{ a: 3 }]);
+    appendFileSync(file, line({ a: 4 }));
+    const r2 = await f.fold(file, 'k', init, step, { startAt: 'tail', tailBytes });
+    expect(r2.state.rows).toEqual([{ a: 3 }, { a: 4 }]);
+    expect(r2.generation).toBe(r.generation);
+  });
+
+  it('a tail that starts exactly on a line boundary drops that whole line (first newline after the start)', async () => {
+    const f = createJsonlFolder();
+    writeFileSync(file, line({ a: 1 }) + line({ a: 2 }) + line({ a: 3 }));
+    const tailBytes = line({ a: 2 }).length + line({ a: 3 }).length;
+    const r = await f.fold(file, 'k', init, step, { startAt: 'tail', tailBytes });
+    expect(r.state.rows).toEqual([{ a: 3 }]);
+  });
+
+  it('stays seeking while the tail has no newline yet, with one generation', async () => {
+    const f = createJsonlFolder();
+    writeFileSync(file, line({ a: 1 }) + '{"a":');
+    const r = await f.fold(file, 'k', init, step, { startAt: 'tail', tailBytes: 4 });
+    expect(r.state.rows).toEqual([]);
+    appendFileSync(file, '2}\n' + line({ a: 3 }));
+    const r2 = await f.fold(file, 'k', init, step, { startAt: 'tail', tailBytes: 4 });
+    expect(r2.state.rows).toEqual([{ a: 3 }]);
+    expect(r2.generation).toBe(r.generation);
+  });
+
+  it('a rewrite starts a new generation; growth keeps it', async () => {
+    const f = createJsonlFolder();
+    writeFileSync(file, line({ a: 1 }));
+    const g1 = (await f.fold(file, 'k', init, step)).generation;
+    appendFileSync(file, line({ a: 2 }));
+    expect((await f.fold(file, 'k', init, step)).generation).toBe(g1);
+    const other = join(dir, 'other.jsonl');
+    writeFileSync(other, line({ b: 1 }));
+    renameSync(other, file);
+    const r = await f.fold(file, 'k', init, step);
+    expect(r.generation).toBeGreaterThan(g1);
+    expect(r.state.rows).toEqual([{ b: 1 }]);
+    truncateSync(file, 0);
+    const r3 = await f.fold(file, 'k', init, step);
+    expect(r3.generation).toBeGreaterThan(r.generation);
+    expect(r3.state.rows).toEqual([]);
+  });
+
+  it('lineFilter skips a line before JSON.parse', async () => {
+    const f = createJsonlFolder();
+    writeFileSync(file, line({ type: 'user' }) + line({ type: 'progress' }) + line({ type: 'user', n: 2 }));
+    const parse = vi.spyOn(JSON, 'parse');
+    const r = await f.fold(file, 'k', init, step, { lineFilter: (l) => l.includes('"user"') });
+    const calls = parse.mock.calls.length;
+    parse.mockRestore();
+    expect(r.state.rows).toEqual([{ type: 'user' }, { type: 'user', n: 2 }]);
+    expect(calls).toBe(2);
+  });
+
+  it('a byte-bounded pool evicts the least recently used fold', async () => {
+    const f = createJsonlFolder({ maxBytes: 10, weigh: (s) => (s as Seen).rows.length * 4 });
+    const a = join(dir, 'a.jsonl');
+    const b = join(dir, 'b.jsonl');
+    writeFileSync(a, line({ a: 1 }) + line({ a: 2 }));
+    writeFileSync(b, line({ b: 1 }) + line({ b: 2 }));
+    await f.fold(a, 'k', init, step);
+    expect(f.size()).toBe(1);
+    await f.fold(b, 'k', init, step);
+    // 8 + 8 > 10: the older fold (a) leaves.
+    expect(f.size()).toBe(1);
+    const before = io.bytes;
+    await f.fold(b, 'k', init, step);
+    expect(io.bytes - before).toBeLessThan(4);
+  });
+});

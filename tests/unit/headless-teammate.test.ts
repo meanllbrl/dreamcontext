@@ -255,6 +255,20 @@ describe('GET /api/agent/teammate-history', () => {
     expect(body.items.map((i: { kind: string }) => i.kind)).toEqual(['user', 'text']);
   });
 
+  // Plan canli-veri-katmani C4: the rev the pane holds answers unchanged, checked after the gates.
+  it('answers unchanged for the current rev, never to a pane with no claim', async () => {
+    writeTranscript(SID, [enqueue('Draft the plan'), userText('Draft the plan'), answer('PLAN'), exit]);
+    writeLive([{ a: 'planner', role: 'planner', k: 'spawn', sid: SID }]);
+    const first = await call(handleAgentTeammateHistory, `claudeId=${PANE}&session=${SID}`);
+    expect(first.rev).toMatch(/^[0-9a-f]+:[0-9]+:[0-9]+:[0-9]+$/);
+    const same = await call(handleAgentTeammateHistory, `claudeId=${PANE}&session=${SID}&since=${encodeURIComponent(first.rev)}`);
+    expect(same).toEqual({ items: [], unchanged: true, rev: first.rev });
+    const stranger = 'dddddddd-1111-2222-3333-444444444444';
+    writeTranscript(stranger, [userText('nothing')], 'pane-slug');
+    const refused = await call(handleAgentTeammateHistory, `claudeId=${stranger}&session=${SID}&since=${encodeURIComponent(first.rev)}`);
+    expect(refused).toEqual({ items: [] });
+  });
+
   it('refuses an id this pane has no claim to', async () => {
     // A pane of its own: a launch confirmed for another pane above must not leak into this one.
     const stranger = 'cccccccc-1111-2222-3333-444444444444';

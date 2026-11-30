@@ -336,6 +336,9 @@ export function startDueTaskJobs(contextRoot: string, deps: TaskJobDeps = {}): s
     noteShadowedGlobalAgents(contextRoot, home);
 
     const jobs = readTaskJobs(projectRoot, home);
+    // A candidate needs its meta (below): with none assigned on this machine there is nothing to
+    // start, so no question file and no task file is read (plan canli-veri-katmani C6).
+    if (jobs.meta.length === 0) return started;
     const open = allPendingQuestions(contextRoot);
     const candidates: Candidate[] = [];
     for (const head of listTaskHeads(contextRoot)) {

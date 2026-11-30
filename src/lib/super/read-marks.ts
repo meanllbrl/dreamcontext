@@ -5,6 +5,7 @@ import { renameWithRetry } from '../fs-retry.js';
 import { superReadMarksPath } from './store.js';
 import { clipLine } from './last-line.js';
 import type { SuperId } from './types.js';
+import { FileCacheRefused, readFileCached } from '../live-data/file-cache.js';
 
 /**
  * What the owner has read in the Super Agent's chat — `state/.super/read-marks.json`, one per
@@ -144,9 +145,12 @@ const marksPath = (contextRoot: string, id: SuperId = 'main') => (id === 'main' 
 
 async function loadFile(path: string): Promise<SuperReadMarks | null> {
   try {
-    if ((await fsp.lstat(path)).isSymbolicLink()) throw new Error('the read marks file is a symlink');
-    return sanitizeReadMarks(JSON.parse(await fsp.readFile(path, 'utf8')));
+    // Parsed again only when the file changed (plan canli-veri-katmani C8); each read gets its own
+    // copy, since a write changes what it loaded.
+    const kept = await readFileCached(path, 'super-read-marks', (text) => sanitizeReadMarks(JSON.parse(text)));
+    return kept === null ? null : structuredClone(kept);
   } catch (err) {
+    if (err instanceof FileCacheRefused) throw new Error('the read marks file is a symlink');
     if ((err as Error).message === 'the read marks file is a symlink') throw err;
     return null;
   }

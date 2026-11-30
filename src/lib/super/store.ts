@@ -24,6 +24,7 @@ import { parseMcpNames } from './lean-mcp.js';
 import { sanitizeOutward } from './outward.js';
 import { isSafeAutomationSlug } from '../agents/slot.js';
 import { renameWithRetry } from '../fs-retry.js';
+import { readFileCached } from '../live-data/file-cache.js';
 import { asOwnerLanguage } from './owner-language.js';
 import { bindingVerdict, currentBinding, noteOwnWrite } from './record-binding.js';
 import { archiveDoneLines } from './pad-archive.js';
@@ -1330,21 +1331,43 @@ async function loadSuperState(contextRoot: string, opts: SanitizeOpts, id: Super
   return (await loadSuperRecord(contextRoot, opts, id)).state;
 }
 
+/** A record file as parsed once per change: its JSON and whose it is. The verdict is fixed for one
+ *  file stamp: `ownWrites` changes only with a write of ours (which changes the file, noted
+ *  before its rename), and this process's binding never changes. Deep-frozen: shared. */
+interface ParsedRecord { parsed: unknown; verdict: 'mine' | 'legacy' | 'foreign' | null }
+
 async function loadSuperRecord(contextRoot: string, opts: SanitizeOpts, id: SuperId): Promise<{ state: SuperState; foreign: boolean }> {
   const path = await assertContained(contextRoot, id);
-  let text: string;
+  let rec: ParsedRecord;
   try {
-    text = await fsp.readFile(path, 'utf-8');
+    // Read and parsed again only when the file changed (plan canli-veri-katmani C5); the
+    // containment checks above ran first, on this call.
+    rec = await readFileCached(path, `super-record\0${contextRoot}`, (text): ParsedRecord => {
+      let parsed: unknown = null;
+      try { parsed = JSON.parse(text); } catch { parsed = null; }
+      return { parsed, verdict: parsed !== null ? bindingVerdict(parsed, text, contextRoot, path) : null };
+    }, { freeze: true });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { state: ownedBy(emptySuperState(), id), foreign: false };
     throw err;
   }
-  let parsed: unknown = null;
-  try { parsed = JSON.parse(text); } catch { parsed = null; }
-  if (parsed !== null && bindingVerdict(parsed, text, contextRoot, path) === 'foreign') {
-    return { state: ownedBy(emptySuperState(), id), foreign: true };
+  if (rec.verdict === 'foreign') return { state: ownedBy(emptySuperState(), id), foreign: true };
+  // Sanitized on every read (it depends on the clock and the caller's options), into objects of
+  // its own: nothing of the shared parse may reach a caller that mutates the state.
+  return { state: ownedBy(detachShared(sanitizeSuperState(rec.parsed, opts)), id), foreign: false };
+}
+
+/** Replace every frozen (shared, cached) object reachable from `v` with a private copy. The
+ *  sanitizer builds new objects almost everywhere; this makes "the state shares nothing with the
+ *  cached parse" hold by construction, whichever field passes a raw object through. */
+function detachShared<T>(v: T): T {
+  if (!v || typeof v !== 'object') return v;
+  if (Object.isFrozen(v)) return structuredClone(v) as T;
+  for (const k of Object.keys(v as object)) {
+    const child = (v as Record<string, unknown>)[k];
+    if (child && typeof child === 'object') (v as Record<string, unknown>)[k] = detachShared(child);
   }
-  return { state: ownedBy(sanitizeSuperState(parsed, opts), id), foreign: false };
+  return v;
 }
 
 /** Keep a foreign record beside the new one (`<file>.foreign-<time>`, ignored like the record)
@@ -1376,21 +1399,48 @@ export async function readSuperState(rootOrKey: string, idOrOpts?: SuperId | San
   return state;
 }
 
+/** What this process last wrote to each record, with the file's identity right after (taken from
+ *  the temp file's own handle before its rename: a rename keeps the inode, size and mtime). */
+const lastWrites = new Map<string, { text: string; ino: bigint; size: bigint; mtimeNs: bigint }>();
+
 async function writeSuperState(contextRoot: string, state: SuperState, id: SuperId = 'main'): Promise<void> {
   const path = await assertContained(contextRoot, id, true);
   // Stamped with this Mac and this folder on every write; never in the state callers see.
   const text = `${JSON.stringify({ ...state, bound: currentBinding(contextRoot) }, null, 2)}\n`;
   // Measured in UTF-8 bytes, as the read's `st.size` is: never write what the read refuses.
   if (Buffer.byteLength(text, 'utf-8') > MAX_FILE_BYTES) throw new SuperStoreRefused('too_large', 'this change would make the Super record too large; nothing was written');
+  // No write that changes nothing (plan canli-veri-katmani Decision 6): the same bytes this
+  // process wrote last, and the file still the one it wrote (inode, size, mtime). Then the file
+  // already holds exactly `text`. Another writer's rename changes the inode; ctime is not trusted.
+  const prev = lastWrites.get(path);
+  if (prev && prev.text === text) {
+    const st = await fsp.lstat(path, { bigint: true }).catch(() => null);
+    if (st && st.isFile() && st.ino === prev.ino && st.size === prev.size && st.mtimeNs === prev.mtimeNs) return;
+  }
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-  await fsp.writeFile(tmp, text, { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
+  let stamp: { ino: bigint; size: bigint; mtimeNs: bigint };
+  const fh = await fsp.open(tmp, 'wx', 0o600);
   try {
-    await renameWithRetry(tmp, path);
+    await fh.writeFile(text, 'utf-8');
+    const st = await fh.stat({ bigint: true });
+    stamp = { ino: st.ino, size: st.size, mtimeNs: st.mtimeNs };
   } catch (err) {
+    await fh.close().catch(() => {});
     await fsp.rm(tmp, { force: true }).catch(() => { /* already gone */ });
     throw err;
   }
+  await fh.close();
+  // Before the rename: a read that lands between the rename and this note would otherwise judge
+  // our own new file (and the file cache would keep that verdict for its stamp).
   noteOwnWrite(path, text);
+  try {
+    await renameWithRetry(tmp, path);
+  } catch (err) {
+    lastWrites.delete(path);
+    await fsp.rm(tmp, { force: true }).catch(() => { /* already gone */ });
+    throw err;
+  }
+  lastWrites.set(path, { text, ...stamp });
 }
 
 const locks = new Map<string, Promise<unknown>>();
@@ -1907,6 +1957,7 @@ export function resetSuperIndex(): void {
   clearing.clear();
   locks.clear();
   pendingArm.clear();
+  lastWrites.clear();
 }
 
 /** A request's relayed owner message (C5), re-validated whole, or nothing. */

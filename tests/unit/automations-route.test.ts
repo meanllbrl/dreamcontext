@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, onTestFinished } from 'vitest';
 import { mkdirSync, rmSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -1028,6 +1028,11 @@ describe('GET /api/automations/attention', () => {
   });
 
   it('ack narrows the window, and a bad mark is refused rather than written', async () => {
+    // The mark expires 90 days after its time (WATERMARK_TTL_MS): pin the clock near the run, or
+    // the test rots once the calendar passes 2026-11-26.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-08-29T00:00:00.000Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
     makeAutomation('breaks');
     recordRun(contextRoot, 'breaks', {
       firedAt: '2026-08-28T06:30:00.000Z',

@@ -6,6 +6,7 @@ import {
 } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 import { TASK_SLUG_RE } from './task-slug.js';
+import { listDirCachedSync, type CachedDirent } from './live-data/file-cache.js';
 
 /**
  * A task's attachments: the files under `<vault>/_dream_context/state/assets/<slug>/`.
@@ -183,11 +184,13 @@ export function summarizeAssets(contextRoot: string, slug: string): { count: num
     if (!r.exists) return empty;
     dir = r.dir;
   } catch { return empty; }
-  let ents: Dirent[];
-  try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return empty; }
-  const shown = ents.filter((d) => visible(d) && (d.isFile() || d.isDirectory()));
+  // Listed again only when the folder changed (plan canli-veri-katmani C9): the task board asks for
+  // every task's summary on each poll.
+  let ents: readonly CachedDirent[];
+  try { ents = listDirCachedSync(dir); } catch { return empty; }
+  const shown = ents.filter((d) => !d.name.startsWith('.') && !d.isSymbolicLink && (d.isFile || d.isDirectory));
   const cover = shown
-    .filter((d) => d.isFile() && kindOf(extname(d.name)) === 'image')
+    .filter((d) => d.isFile && kindOf(extname(d.name)) === 'image')
     .map((d) => d.name)
     .sort((a, b) => a.localeCompare(b))[0] ?? null;
   return { count: shown.length, cover };
