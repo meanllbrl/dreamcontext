@@ -14,6 +14,7 @@ import {
   type QueueOp, type SyncStateFile,
 } from '../../src/lib/task-backend/sync-state.js';
 import { foldTaskJournals } from '../../src/lib/task-journal-fold.js';
+import { _resetMemoClock, memoClockTick, memoLastUsedAt } from '../../src/lib/memo-clock.js';
 import { TaskBackendError } from '../../src/lib/task-backend/types.js';
 
 let ctx: string;
@@ -307,5 +308,40 @@ describe('writes and reads of a healthy ledger', () => {
     // Renamed over, like an atomic writer.
     renameSync(join(statePath(), 'next.json'), syncPath());
     expect(l.taskSync('orbit-tile-1')!.localHash).toBe('other-writer');
+  });
+});
+
+describe('the parsed ledger is released by the memo clock (hafiza-sureci, idle b1)', () => {
+  afterEach(() => { _resetMemoClock(); });
+
+  it('a parse stamps the clock, a hit does not; the quiet-window tick drops it and the next read parses again', () => {
+    writeFull();
+    _resetMemoClock();
+    const l = new SyncLedger(ctx);
+    const parse = vi.spyOn(JSON, 'parse');
+    const big = () => parse.mock.calls.filter(([s]) => typeof s === 'string' && s.length > 100_000).length;
+    l.peekSyncState();
+    expect(big()).toBe(1);
+    const filled = memoLastUsedAt();
+    expect(filled).toBeGreaterThan(0);
+    l.taskSync('orbit-tile-1');
+    l.peekSyncStatus();
+    expect(memoLastUsedAt()).toBe(filled); // polling an unchanged ledger never holds the clock open
+    expect(big()).toBe(1);
+    expect(memoClockTick(filled + 31 * 60_000)).toBe(true);
+    expect(l.taskSync('orbit-tile-1')!.localHash).toBe('h1');
+    expect(big()).toBe(2);
+  });
+
+  it('after a release the same content still writes nothing (the digest is rebuilt from the re-read)', () => {
+    const { sync } = writeFull();
+    _resetMemoClock();
+    const l = new SyncLedger(ctx);
+    l.peekSyncState();
+    memoClockTick(memoLastUsedAt() + 31 * 60_000);
+    const ino = statSync(syncPath()).ino;
+    l.updateTaskSync('orbit-tile-2', { localHash: 'h2' });
+    expect(statSync(syncPath()).ino).toBe(ino);
+    expect(readFileSync(syncPath(), 'utf-8')).toBe(sync);
   });
 });

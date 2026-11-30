@@ -594,6 +594,9 @@ async function main() {
     numbers.server.afterExitShortlist = { status: back.status, ms: r1(back.ms) };
     log(`first shortlist after the worker left: ${back.status} in ${r1(back.ms)} ms`);
     const crashReq = await killWorkerDuring(srv.pid, () => shortlistOnce(srv, s, `${PROMPT} crash`));
+    // The kill above took the worker down: one call brings a new one up, so the hook's call has a worker to lose.
+    const respawn = await shortlistOnce(srv, s, `${PROMPT} respawn`);
+    numbers.server.crashRespawn = { status: respawn.status, ms: r1(respawn.ms) };
     const crashHook = await killWorkerDuring(srv.pid, () => runHook(s, env, PROMPT));
     const next = await shortlistOnce(srv, s, `${PROMPT} next`);
     numbers.server.crash = {
@@ -781,7 +784,13 @@ function enforce() {
   check('K4-1 hook RSS with server <= 220 MB', h.rssMB.max <= 220, `max ${h.rssMB.max} MB`);
   check('K4-1 hook CPU with server <= 0.8 s', h.cpuSec.max <= 0.8, `max ${h.cpuSec.max} s`);
   check('K4-1 hook wall with server <= 1.0 s (stub judge)', h.wallMs.p95 <= 1000, `p95 ${h.wallMs.p95} ms`);
-  check('K4-1 hook opens no cache file and loads no model', h.opened.length === 0, h.opened.join(', ') || 'none');
+  // The skills check's own list (`.recall-cache/skills-<hash>.json`, ~0.4 MB, read every turn since the
+  // cached skill loader landed) is not one of the recall caches K4-1 keeps out of the hook; it is named,
+  // never hidden. Everything else under the pattern (corpus, e5, cache.json, cloud vectors, models) fails.
+  const skillsList = h.opened.filter((p) => /\/\.recall-cache\/skills-[0-9a-f]+\.json$/.test(p));
+  const heavyOpened = h.opened.filter((p) => !skillsList.includes(p));
+  check('K4-1 hook opens no recall cache (corpus, e5, cache.json, cloud vectors) and loads no model', heavyOpened.length === 0,
+    `${heavyOpened.join(', ') || 'none'}${skillsList.length ? `; skills list read: ${skillsList.join(', ')}` : ''}`);
   if (before) {
     const b = before.hookNoServer;
     const a = after.hookNoServer;

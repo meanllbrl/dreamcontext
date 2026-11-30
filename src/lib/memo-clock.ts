@@ -10,7 +10,8 @@ import { runInNewContext } from 'node:vm';
  * the quiet window, one tick releases all of them, whoever loaded them.
  *
  * The rule: a module-level cache in the server process that holds corpus documents, embeddings or
- * vectors, store buckets or asset data registers here. A test pins the exact set of names.
+ * vectors, store buckets, asset data or a parsed vault-sized ledger (the task sync state) registers
+ * here. A test pins the exact set of names.
  */
 
 const releases = new Map<string, () => void>();

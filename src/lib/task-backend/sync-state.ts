@@ -6,6 +6,7 @@ import { TaskBackendError } from './types.js';
 import { splitConflictMarkers } from './conflict-markers.js';
 import { ensureGitignoreEntries } from '../gitignore.js';
 import { foldAscii } from '../fold-ascii.js';
+import { registerMemo, touchMemo } from '../memo-clock.js';
 
 /**
  * Ledger split — issue #11 (backend-neutral names):
@@ -441,10 +442,20 @@ export function membersStale(last: number | null, now: number): boolean {
 
 /**
  * {@link SyncLedger.peekSyncState}'s parse, by file, while its lstat stamp holds: the one parse of the sync
- * state per stamp in a process. `text` is what that stamp holds, so a write of the same text is skipped.
- * Filled only by a successful parse or our own write, never by a fallback.
+ * state per stamp in a process. `digest` is the sha1 of what that stamp holds, so a write of the same text is
+ * skipped without keeping the text itself (a big vault's ledger is tens of MB). Filled only by a successful
+ * parse or our own write, never by a fallback. The dashboard server releases it after its quiet window
+ * (memo-clock.ts); a fill stamps the clock, a hit does not, so polling an unchanged ledger never holds it open.
  */
-const syncStateMemo = new Map<string, { stamp: string; state: SyncStateFile; text: string }>();
+const syncStateMemo = new Map<string, { stamp: string; state: SyncStateFile; digest: string }>();
+registerMemo('sync-state', () => { syncStateMemo.clear(); });
+
+const textDigest = (text: string): string => createHash('sha1').update(text).digest('hex');
+
+function rememberSyncState(path: string, stamp: string, state: SyncStateFile, text: string): void {
+  syncStateMemo.set(path, { stamp, state, digest: textDigest(text) });
+  touchMemo();
+}
 
 /** The status view of the sync state: lenient, for surfaces that never write (its own type, never a writer's input). */
 export interface SyncStatusView {
@@ -504,7 +515,7 @@ export class SyncLedger {
     if (hit && hit.stamp === st.stamp) return hit.state;
     const r = readLedgerJson<SyncStateFile>(path, 'strict', () => ({ watermark: null, tasks: {} }), this.ledgerCtx());
     if (r.text !== null && r.stamp !== null && !r.stamp.startsWith('?')) {
-      syncStateMemo.set(path, { stamp: r.stamp, state: r.value, text: r.text });
+      rememberSyncState(path, r.stamp, r.value, r.text);
     } else {
       syncStateMemo.delete(path);
     }
@@ -684,7 +695,7 @@ export class SyncLedger {
     const hit = st ? syncStateMemo.get(path) : undefined;
     if (st && hit && hit.stamp === st.stamp) return hit.state;
     const r = readLedgerJson<SyncStateFile>(path, 'lenient', () => ({ watermark: null, tasks: {} }), this.ledgerCtx());
-    if (r.text !== null && r.stamp !== null && !r.stamp.startsWith('?')) syncStateMemo.set(path, { stamp: r.stamp, state: r.value, text: r.text });
+    if (r.text !== null && r.stamp !== null && !r.stamp.startsWith('?')) rememberSyncState(path, r.stamp, r.value, r.text);
     return r.value;
   }
 
@@ -712,11 +723,11 @@ export class SyncLedger {
     const text = ledgerText(state);
     const st = ledgerStamp(path);
     const hit = syncStateMemo.get(path);
-    if (st && hit && hit.stamp === st.stamp && hit.text === text) return;
+    if (st && hit && hit.stamp === st.stamp && hit.digest === textDigest(text)) return;
     syncStateMemo.delete(path);
     writeJsonText(path, text, this.conflictsDir());
     const after = ledgerStamp(path);
-    if (after) syncStateMemo.set(path, { stamp: after.stamp, state, text });
+    if (after) rememberSyncState(path, after.stamp, state, text);
   }
 
   /** One task's entry, a private copy. Every call in a pull loop shares the one parse of the file. */
