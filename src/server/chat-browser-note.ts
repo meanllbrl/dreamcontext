@@ -67,7 +67,9 @@ export function heldBrowserVariant(jsonl: string): NotedVariant | null {
     for (const b of content) {
       if (b?.type !== 'text' || typeof b.text !== 'string') continue;
       const m = BLOCK_RE.exec(b.text);
-      if (m) held = m[1] as NotedVariant;
+      // A note written before the login moved into the Browser tab (2026-11-29) still sends the
+      // owner to a Chrome window: it counts as not held, so the current note rides once.
+      if (m) held = m[1] === 'panel' || b.text.includes(CURRENT_LOGIN) ? m[1] as NotedVariant : null;
     }
   }
   return held;
@@ -81,7 +83,24 @@ function names(identity: BrowserIdentity): { whose: string; arg: string } {
 }
 
 /** How the model gets the card: it runs the command, which prints the card to send as is. */
-const CARD_HOW = 'Run it yourself with the address in single quotes: from a chat it opens nothing and prints the `run` card to send; send that card exactly as printed.';
+const CARD_HOW = 'Run it yourself (an address in single quotes): from a chat it opens nothing and prints the `run` card to send; send that card exactly as printed.';
+
+/**
+ * A login happens in the chat's OWN browser, in his Browser tab (owner 2026-11-29, "neden dışarda
+ * açıyorsun browser'u"): the tab is that same headless browser, he clicks and types in it
+ * (chat-panel.ts `chatBrowserOp`; it opens by itself when the browser goes live), and what he logs into is kept on the identity's profile
+ * (verify:browser-profiles, PANEL). The outside Chrome window of `browser login` stays only for a
+ * site that refuses a login in an automated browser (Google's "this browser may not be secure"),
+ * and the model says why in one sentence before it sends that card.
+ */
+const PANEL_LOGIN = "open its login page yourself with `browser_navigate` (his Browser tab in this chat's panel opens on it) and tell him in one line to log in there: he clicks and types in that tab. Never open a Chrome window for it, never type, ask for or read back his password or code (no snapshot or evaluate of the form while he types), and go on once he says he is in.";
+/** The phrase only a note with the current login step carries (see `heldBrowserVariant`). */
+const CURRENT_LOGIN = 'Never open a Chrome window for it';
+
+/** The one exception: a site that will not log in inside an automated browser. */
+function outsideLogin(login: string): string {
+  return `Only when the site refuses to log in inside this browser (Google's "this browser or app may not be secure", or a login that keeps failing here): close your browser (\`browser_close\`), tell him in one sentence why it opens outside, then ${login}. ${CARD_HOW} He logs in in a Chrome window on this same browser and closes it; the card's report is your signal to go on, logged in.`;
+}
 
 /**
  * Why a browser is named at all: with a tool in hand a model still wrote its own headless
@@ -104,7 +123,8 @@ export function browserNote(variant: BrowserVariant, identity: BrowserIdentity |
   }
   const { whose } = names(identity);
   const login = `\`${browserVerbCommand('login', identity, projectRoot, { placeholder: "'<url>'" })}\``;
-  const loginLine = `- A site asks you to log in: never type or ask for the owner's password. Close your browser first (\`browser_close\`), then ${login}. ${CARD_HOW} He logs in in a Chrome window and closes it; the card's report is your signal to go on, logged in.`;
+  const on = `\`${browserVerbCommand('on', identity, projectRoot)}\``;
+  const loginLine = `- A site asks you to log in: ${PANEL_LOGIN} ${outsideLogin(login)}`;
   if (variant === 'has') {
     return [
       `${BLOCK_HEAD}has>`,
@@ -122,15 +142,15 @@ export function browserNote(variant: BrowserVariant, identity: BrowserIdentity |
       `${BLOCK_HEAD}temp>`,
       "Browser (this replaces any earlier browser note): your `playwright` tools drive this chat's browser. It runs hidden on this Mac and the owner watches it live in the chat, but its logins are not kept for you.",
       USE_IT,
-      loginLine.replace('logged in.', `logged in, in ${whose} browser, which keeps the login.`),
+      `- A site asks you to log in: this browser forgets the login when it closes. When the work needs the login kept, first ask for ${whose} browser, which keeps it: ${on}. ${CARD_HOW} When its report arrives this chat runs on that browser; then ${PANEL_LOGIN} For a one-off look, log in here the same way. ${outsideLogin(login)}`,
       '</dc-browser>',
     ].join('\n');
   }
-  const on = `\`${browserVerbCommand('on', identity, projectRoot)}\``;
   return [
     `${BLOCK_HEAD}off>`,
     'Browser (this replaces any earlier browser note): you have no browser here.',
-    `When the work needs one, ask the owner for one: ${login} (turns your browser on and opens the address for him to log in), or ${on} for sites that need no login. ${CARD_HOW} When the card's report arrives this chat has the browser.`,
+    `When the work needs one, ask the owner for one: ${on}. ${CARD_HOW} When the card's report arrives this chat has the browser, which he watches and drives in the Browser tab of this chat.`,
+    `A site then asks you to log in: ${PANEL_LOGIN} ${outsideLogin(login)}`,
     "Never ask to use the owner's own browser or its debugging port.",
     '</dc-browser>',
   ].join('\n');

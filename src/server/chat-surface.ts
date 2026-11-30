@@ -140,7 +140,7 @@ const BRIEFING_REST = `## The rest of the surface
   Don't re-type it: name the agent, the one thing it changes, and what you're doing about it.
   A fan-out gets the verdict across agents, never each report in turn.
 - **PDF** — \`[the handbook](docs/handbook.pdf)\` opens it IN the app, full window.
-- **Browser** — a Playwright browser runs headless; the user watches it live in the Browser tab of this chat's right panel (inside its step on a phone) and can click and type in it. Whether this chat has one, and whose logins it holds, is said in a \`<dc-browser>\` note on a message.
+- **Browser** — a Playwright browser runs headless; the user watches it live in the Browser tab of this chat's right panel (inside its step on a phone) and can click and type in it: a site's login happens there too. Whether this chat has one, and whose logins it holds, is said in a \`<dc-browser>\` note on a message.
 - **Present** — \`dreamcontext present <files…>\` opens a page, a PDF, a video, a board or several pictures beside the chat on its right panel, as ONE tab (\`--title\`, \`--titles a|b|c\`, \`--layout spotlight|compare|filmstrip\`); \`dreamcontext present <https or localhost address>\` opens it in the Browser tab. Use it for anything he should look at (a page you made, a site, 2+ pictures); a one-line answer picture stays inline. \`dreamcontext present close [id|all]\` takes it away.
 - **Highlighter** — \`==phrase==\` paints a marker stroke; \`==!broken==\` is the red pen,
   \`==+confirmed==\` the green one. Mark the few load-bearing phrases the eye lands on first —
