@@ -211,8 +211,27 @@ function delegateLiveMs(): number {
   const v = Number(process.env.DREAMCONTEXT_DELEGATE_LIVE_MS);
   return Number.isInteger(v) && v >= 0 ? v : 8_000;
 }
-/** Test seam: the delegate waits (null = the shipped values). */
-export function _setDelegateWaitsForTests(w: { answerMs: number; graceMs: number; lateMs: number; liveMs?: number; marginMs?: number } | null): void {
+/**
+ * How long a job the server can start itself (no `--tool`, not the first read, not a hand-over)
+ * waits for the window before the server starts it without one (owner, 2026-11-30: "pencere
+ * bekleme şimdi başla"). Measured in window-open.log over 763 answers: a visible window answers
+ * in 11 ms at the median (p90 260 ms); a HIDDEN one is suspended by WebKit, its frame is read
+ * only when the page wakes (`gotAt` = the answer's own second), 36 s to 284 s later. Waiting past
+ * a few seconds only waits on that sleep; the window adopts the started child's card when it wakes.
+ */
+const DELEGATE_QUICK_MS = 4_000;
+let delegateQuickMs = DELEGATE_QUICK_MS;
+/** The quick wait's grace: the answer of a frame the window took before its deadline in transit. */
+const DELEGATE_QUICK_GRACE_MS = 1_500;
+let delegateQuickGraceMs = DELEGATE_QUICK_GRACE_MS;
+/** Off only in tests of the late wait itself (a `--tool` job and the first read still take it). */
+let delegateQuickOn = true;
+/** Test seam: the delegate waits (null = the shipped values). `quickMs` defaults to `answerMs`;
+ *  `quick: false` sends every job down the late wait. */
+export function _setDelegateWaitsForTests(w: { answerMs: number; graceMs: number; lateMs: number; liveMs?: number; marginMs?: number; quickMs?: number; quickGraceMs?: number; quick?: boolean } | null): void {
+  delegateQuickOn = w?.quick ?? true;
+  delegateQuickMs = w ? w.quickMs ?? w.answerMs : DELEGATE_QUICK_MS;
+  delegateQuickGraceMs = w ? w.quickGraceMs ?? w.graceMs : DELEGATE_QUICK_GRACE_MS;
   delegateAnswerMs = w?.answerMs ?? 30_000;
   delegateGraceMs = w?.graceMs ?? 5_000;
   delegateLateMs = w?.lateMs ?? DELEGATE_LATE_MS;
@@ -1429,8 +1448,14 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // delegateAnswerMs + grace either way.
     // A hand-over gets no late wait: landing minutes later it would end the old child from a
     // record read when the call came in (the owner may have taken that chat meanwhile).
-    const lateMs = succeeds ? 0 : delegateLateMs;
-    const deadline = sentAt + delegateAnswerMs + lateMs;
+    // A job the server can start itself waits a few seconds, then starts without the window
+    // (`quick`); it gets no late wait, so a window that wakes past its deadline opens nothing.
+    // A `--tool` job and the first read ride only on the window's spawn: they keep the late wait.
+    const quick = delegateQuickOn && !succeeds && !job.tool && !extra.firstRead;
+    const answerMs = quick ? Math.min(delegateQuickMs, delegateAnswerMs) : delegateAnswerMs;
+    const graceMs = quick ? Math.min(delegateQuickGraceMs, delegateGraceMs) : delegateGraceMs;
+    const lateMs = succeeds || quick ? 0 : delegateLateMs;
+    const deadline = sentAt + answerMs + lateMs;
     // D8, D9: his reference pictures, copied for this child (S3 checked again at the copy).
     const refs = extra.context?.pictures.length ? copyRefPictures(root, job.slug && /^[a-z0-9][a-z0-9-]{0,60}$/.test(job.slug) ? job.slug : fromRow?.id ?? sid0, extra.context.pictures) : null;
     firstPrompt = `${wt ? `${worktreePreamble(wt, outward)}\n\n` : ''}${outward ? `${outwardLine(outward)}\n\n` : ruleGone ? `${RULE_GONE_LINE}\n\n` : ''}${refs ? referenceLines(refs) : ''}${DEV_SERVER_LINE}\n\n${childFacts(root, wt?.path, job.laneIntent)}${job.prompt}`;
@@ -1450,9 +1475,44 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       // The first read (C15a): its one-time ticket in the same field; the window binds it to the
       // child, whose spawn the server then decides (auto, no MCP). `firstRead` only labels it.
       ...(extra.firstRead && c.superId === 'main' ? { crewTicket: mintFirstReadTicket(root, Date.now(), deadline - Date.now() + delegateGraceMs), firstRead: true } : {}),
-    }, { timeoutMs: delegateAnswerMs + delegateGraceMs, ...(lateMs > 0 ? { late: { lateMs: lateMs + delegateGraceMs + delegateMarginMs, onLate: (lr) => { void landLate(lr); } } } : {}) });
+    }, { timeoutMs: answerMs + graceMs, ...(lateMs > 0 ? { late: { lateMs: lateMs + delegateGraceMs + delegateMarginMs, onLate: (lr) => { void landLate(lr); } } } : {}) });
     const sid = sessionIdOf(r);
     appendOpenLog('delegate_answer', { superId: c.superId, ms: Date.now() - sentAt, ok: r.ok, ...(r.ok ? { child: sid ?? null, ...windowTiming(r.result) } : { error: r.error, sent: r.sent }) });
+    // Written and not answered in a few seconds, or answered `expired` (it read the frame between
+    // its deadline and the server's grace, and opened nothing): either way no window child.
+    if (quick && !r.ok && ((r.error === 'no_window' && r.sent === true) || r.error === 'expired')) {
+      // The window sleeps (hidden), so the server
+      // starts the child now, under the id it named. Past the frame's deadline the window opens
+      // nothing; one that began opening it just before owns `childId` and is recorded instead
+      // (one check-and-take, start-claim.ts). The window adopts this child's card when it wakes.
+      if (findLiveChat(childId) || !claimDelegatedChild(childId, 'headless')) {
+        appendOpenLog('delegate_quick_found', { superId: c.superId, child: childId, live: !!findLiveChat(childId) });
+        handedOver = true;
+        const rec = await recordStart(childId);
+        ok(res, rec.started === false ? rec : { ...rec, ...(await liveCheck(childId)) });
+        return;
+      }
+      const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+      appendOpenLog('delegate_headless', { superId: c.superId, quick: true, waitedMs: Date.now() - sentAt, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
+      if (h.ok && SESSION_ID_RE.test(h.sessionId)) {
+        handedOver = true;
+        const rec = await recordStart(h.sessionId);
+        ok(res, { ...rec, ...(rec.started === false ? {} : { started: true }), headless: true });
+        return;
+      }
+      // No child can exist: the window is past its deadline and the id is the server's. The
+      // fresh worktree goes back; the job waits in the pool with the reason, never lost silently.
+      if (wt) await discardFreshWorktree(wt).catch(() => undefined);
+      const why = `The window did not answer in ${Math.round((answerMs + graceMs) / 1000)} s and the start without a window failed (${String(h.ok ? 'no session id' : h.why).slice(0, 120)}). Start it again with --from.`;
+      if (fromRow) {
+        await writeSuper(root, c.superId, (s) => { const row = s.pool.find((x) => x.id === fromRow.id); if (row) row.note = why; }).catch(() => undefined);
+        refuse(res, 409, 'not_started', `NOT STARTED: ${why}`, { from: fromRow.id });
+        return;
+      }
+      const kept = await keepInPool(root, job, { note: why, ...(outward ? { outward } : {}), ...(workOrigin ? { workOrigin } : {}), context: extra.context }, c.superId);
+      refuse(res, 409, 'not_started', `NOT STARTED: ${why}${'error' in kept ? ' It was NOT kept (the pool is full or the prompt is over 16 KB): delegate it again.' : ` It waits in the pool as ${kept.id}.`}`, 'error' in kept ? {} : { pooled: kept.id });
+      return;
+    }
     if (!r.ok && r.error === 'no_window' && r.sent === true && lateMs > 0) {
       // Written and not answered in time: the window is slow, not gone. The start is kept (its
       // worktree too) and recorded by itself when the window opens it (`landLate`); the agent is
