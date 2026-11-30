@@ -32,7 +32,7 @@ import {
 import {
   TURN_MAX_USD, buildOf, entryShaOf, packageVersion, pinnedBuild, replayRuns, rootOfBuild, type ReplayOptions, type ReplayRow,
 } from './replay.js';
-import { kindsOf, scoreBuild } from './score.js';
+import { kindsOf, scoreBuild, unpaired } from './score.js';
 
 export const GATE_BUDGET_MS = 15 * 60_000;
 export const DEFAULT_PER_CASE_MS = 8_000;
@@ -192,7 +192,10 @@ export async function runGate(o: GateOptions): Promise<GateResult | null> {
   log(`gate: candidate ${candidate.id} (${candidate.memoryHash.slice(0, 12)}) against ${reference.id}`);
 
   const rows = await replayRuns({ builds: [reference, candidate], cases: slice, runs, guard, store, parallel: o.parallel ?? 4, ...(o.cloneOf ? { cloneOf: o.cloneOf } : {}), ...(o.replayOptions ? { options: o.replayOptions } : {}), log });
-  const score = (b: Build): ScoreRow[] => Array.from({ length: runs }, (_, r) => scoreBuild({ build: b, half: 'train', run: r, cases: slice, rows: rowsOf(rows, b, r) })).flat();
+  // Paired: a case a hook failed on in any run of either build leaves every metric of both (problems still gate).
+  const skip = unpaired(slice, [reference, candidate].flatMap((b) => Array.from({ length: runs }, (_, r) => rowsOf(rows, b, r))));
+  if (skip.size) log(`gate: ${skip.size} case(s) left out of the metrics of both builds (a problem row in some run): ${[...skip].join(', ')}`);
+  const score = (b: Build): ScoreRow[] => Array.from({ length: runs }, (_, r) => scoreBuild({ build: b, half: 'train', run: r, cases: slice, rows: rowsOf(rows, b, r), skip })).flat();
   const candRows = score(candidate);
   const refRows = score(reference);
   const comparison = compareRuns({ build: candidate, rows: candRows }, { build: reference, rows: refRows }, spread);
