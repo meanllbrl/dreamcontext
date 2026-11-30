@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   KILL_GRACE_MS, OPENED_MS, PANEL_IDLE_MS, SUPER_BUSY_MS, cdpOf, checkInput, closePanelBrowser, handleLazyHit, idleDue, mintPanelToken,
-  openPanelBrowser, panelBrowserOp, panelChromeArgv, panelHref, panelState, resetPanelForTests,
+  PANEL_CAPTURE_QUALITY, openPanelBrowser, panelBrowserOp, panelChromeArgv, panelHref, panelScale, panelState, resetPanelForTests,
   noteSuperBrowserCall, noteSuperTurnEnd, openAgentTab, panelAttachWanted, panelFrameAck, setPanelDepsForTests, startPanelEndpoint, subscribePanel, watchPanel,
 } from '../../src/server/panel-browser.js';
 
@@ -88,6 +88,9 @@ describe('panelChromeArgv (G3)', () => {
     expect(argv).toContain('--user-data-dir=/p');
     expect(argv).toContain('--remote-debugging-port=9333');
     expect(argv.some((a) => a.startsWith('--remote-allow-origins'))).toBe(false);
+    // A 1x screen: no scale switch; a Retina one draws on a 2x surface.
+    expect(argv.some((a) => a.startsWith('--force-device-scale-factor'))).toBe(false);
+    expect(panelChromeArgv('/p', 9333, 'm'.repeat(32), 2)).toContain('--force-device-scale-factor=2');
   });
 });
 
@@ -112,7 +115,7 @@ function standIns(now: { t: number }) {
       },
       shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
       setPaused: () => {},
-      setFast: () => {}, setFluid: () => {}, tabs: () => [], shownTab: () => null, selectTab: () => false, newTab: async () => null, closeTab: async () => false,
+      setFast: () => {}, setFluid: () => {}, setCapture: () => {}, tabs: () => [], shownTab: () => null, selectTab: () => false, newTab: async () => null, closeTab: async () => false,
       replay: () => {},
       dispose: () => {},
     })) as never,
@@ -162,7 +165,7 @@ describe('start, idle close and state (C2, C7, C17)', () => {
         return {
           attachNow: async () => true, command: async () => ({}),
           shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
-          setPaused: (on: boolean) => { paused.push(on); }, setFast: () => {}, setFluid: () => {}, tabs: () => [], shownTab: () => null, selectTab: () => false, newTab: async () => null, closeTab: async () => false, replay: () => {}, dispose: () => {},
+          setPaused: (on: boolean) => { paused.push(on); }, setFast: () => {}, setFluid: () => {}, setCapture: () => {}, tabs: () => [], shownTab: () => null, selectTab: () => false, newTab: async () => null, closeTab: async () => false, replay: () => {}, dispose: () => {},
         };
       }) as never,
     });
@@ -302,7 +305,7 @@ describe('the owner closing the Browser tab (owner 2026-11-27: a closed browser 
         attachNow: async () => opts.mirror !== false,
         command: async (method: string) => { commands.push(method); return {}; },
         shownPage: () => ({ url: 'https://example.com/', title: 'Example' }),
-        setPaused: () => {}, setFast: () => {}, setFluid: () => {}, tabs: () => [], shownTab: () => null, selectTab: () => false, newTab: async () => null, closeTab: async () => false, replay: () => {}, dispose: () => {},
+        setPaused: () => {}, setFast: () => {}, setFluid: () => {}, setCapture: () => {}, tabs: () => [], shownTab: () => null, selectTab: () => false, newTab: async () => null, closeTab: async () => false, replay: () => {}, dispose: () => {},
       })) as never,
     });
     return { kills, commands, proc };
@@ -409,6 +412,8 @@ describe('the owner closing the Browser tab (owner 2026-11-27: a closed browser 
 /** A panel Chrome whose mirror keeps tabs, as the real one does (follow: owner). */
 function tabStandIns(now: { t: number }) {
   const pace: Array<{ paused?: boolean; fast?: boolean; fluid?: boolean; acked?: boolean }> = [];
+  const captures: unknown[] = [];
+  const spawned: string[][] = [];
   const commands: Array<{ method: string; params: unknown }> = [];
   const killed: number[] = [];
   let tabs = [{ id: 'T1', url: 'about:blank', title: '' }];
@@ -426,6 +431,7 @@ function tabStandIns(now: { t: number }) {
     setPaused: (on: boolean) => { pace.push({ paused: on }); },
     setFast: (on: boolean) => { pace.push({ fast: on }); },
     setFluid: (on: boolean) => { pace.push({ fluid: on }); },
+    setCapture: (c: unknown) => { captures.push(c); },
     frameAck: () => { pace.push({ acked: true }); },
     tabs: () => tabs,
     shownTab: () => shown,
@@ -436,12 +442,53 @@ function tabStandIns(now: { t: number }) {
   };
   setPanelDepsForTests({
     chromePath: () => '/fake/chrome', profileDir: () => '/tmp/fake-profile', freePort: async () => 47130,
-    spawnChrome: () => Object.assign(new EventEmitter(), { pid: 6161, unref: () => {} }) as never,
+    spawnChrome: ((_c: string, argv: string[]) => { spawned.push(argv); return Object.assign(new EventEmitter(), { pid: 6161, unref: () => {} }); }) as never,
     killGroup: (pgid) => { killed.push(pgid); }, now: () => now.t,
     createMirror: ((o: { follow?: string; onTabs?: () => void }) => { expect(o.follow).toBe('owner'); onTabs = o.onTabs; return mirror; }) as never,
   });
-  return { pace, commands, killed, tabsNow: () => tabs, shownNow: () => shown };
+  return { pace, captures, spawned, commands, killed, tabsNow: () => tabs, shownNow: () => shown };
 }
+
+describe('a sharp picture on a Retina pane (owner 2026-11-30: "çok pixel pixel")', () => {
+  it('panelScale keeps 1 to 2 in halves; anything else is 1', () => {
+    expect(panelScale(2)).toBe(2);
+    expect(panelScale(3)).toBe(2);
+    expect(panelScale(1.25)).toBe(1.5);
+    expect(panelScale(0.5)).toBe(1);
+    expect(panelScale('2')).toBe(1);
+    expect(panelScale(Number.NaN)).toBe(1);
+    expect(panelScale(undefined)).toBe(1);
+  });
+
+  it('Chrome starts on a 2x surface unless the window said it is 1x', async () => {
+    const now = { t: 6_700_000 };
+    const { spawned } = tabStandIns(now);
+    subscribePanel(ROOT, () => {});
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    expect(spawned.at(-1)).toContain('--force-device-scale-factor=2');
+    resetPanelForTests();
+    const again = tabStandIns(now);
+    await panelBrowserOp(ROOT, { op: 'viewport', width: 560, height: 700, scale: 1 });
+    subscribePanel(ROOT, () => {});
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    expect(again.spawned.at(-1)?.some((a) => a.startsWith('--force-device-scale-factor'))).toBe(false);
+  });
+
+  it('the page is drawn at the window\'s pixel ratio and captured at the pane\'s device size', async () => {
+    const now = { t: 6_800_000 };
+    const { captures, commands } = tabStandIns(now);
+    subscribePanel(ROOT, () => {});
+    expect((await openPanelBrowser(ROOT)).ok).toBe(true);
+    expect((await panelBrowserOp(ROOT, { op: 'viewport', width: 560, height: 700, scale: 2 })).body).toMatchObject({ ok: true });
+    const metrics = commands.filter((c) => c.method === 'Emulation.setDeviceMetricsOverride').at(-1);
+    expect(metrics?.params).toEqual({ width: 560, height: 700, deviceScaleFactor: 2, mobile: false });
+    expect(captures.at(-1)).toEqual({ width: 1120, height: 1400, quality: PANEL_CAPTURE_QUALITY, moving: { width: 560, height: 700 } });
+    // An older window that sends no ratio: 1x, captured at the pane's size.
+    await panelBrowserOp(ROOT, { op: 'viewport', width: 560, height: 700 });
+    expect(commands.filter((c) => c.method === 'Emulation.setDeviceMetricsOverride').at(-1)?.params).toMatchObject({ deviceScaleFactor: 1 });
+    expect(captures.at(-1)).toEqual({ width: 560, height: 700, quality: PANEL_CAPTURE_QUALITY });
+  });
+});
 
 describe('tabs, fluid mode and agent-opened addresses (owner 2026-11-27)', () => {
   it('the window\'s frame ack reaches the panel\'s mirror; a project with no panel browser ignores it', async () => {

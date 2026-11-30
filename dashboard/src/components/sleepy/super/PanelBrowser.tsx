@@ -203,12 +203,17 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPic
       const r = el.getBoundingClientRect();
       const width = Math.round(r.width);
       const height = Math.round(r.height);
-      if (width >= 200 && height >= 200) void call({ op: 'viewport', width: Math.min(width, 4096), height: Math.min(height, 4096) });
+      // scale: the page is drawn and captured at the screen's pixel ratio, so a Retina pane is sharp.
+      if (width >= 200 && height >= 200) void call({ op: 'viewport', width: Math.min(width, 4096), height: Math.min(height, 4096), scale: window.devicePixelRatio || 1 });
     };
-    const ro = new ResizeObserver(() => { if (timer) clearTimeout(timer); timer = setTimeout(send, 200); });
+    const later = () => { if (timer) clearTimeout(timer); timer = setTimeout(send, 200); };
+    const ro = new ResizeObserver(later);
     ro.observe(el);
+    // The window moved to a screen with another pixel ratio: the same size, a new ratio.
+    const ratio = typeof window.matchMedia === 'function' ? window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`) : null;
+    ratio?.addEventListener?.('change', later);
     send();
-    return () => { ro.disconnect(); if (timer) clearTimeout(timer); };
+    return () => { ro.disconnect(); ratio?.removeEventListener?.('change', later); if (timer) clearTimeout(timer); };
   }, [call, remote, live]);
 
   // The Super-acting line lasts 4 s after its last call.

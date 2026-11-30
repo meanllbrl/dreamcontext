@@ -7,7 +7,7 @@ import { ensureProfile } from '../lib/browser-profiles.js';
 import { panelAttachServer } from '../lib/browser-override.js';
 import { validateSuperWebUrl } from '../lib/super/web-url.js';
 import { systemChrome } from '../cli/commands/browser.js';
-import { callsServerTool, createBrowserMirror, type BrowserMetaFrame, type BrowserMirror, type FrameMetadata } from './browser-mirror.js';
+import { callsServerTool, createBrowserMirror, type BrowserMetaFrame, type BrowserMirror, type CaptureSize, type FrameMetadata } from './browser-mirror.js';
 import { claimOwnedPort, ownedLoopbackPorts } from './owned-ports.js';
 import { inspectOnPage } from './browser-inspect.js';
 
@@ -104,7 +104,8 @@ interface Inst {
   mirror: BrowserMirror | null;
   starting: Promise<OpenResult> | null;
   subs: Set<Sub>;
-  viewport: { width: number; height: number } | null;
+  /** The tab body in CSS pixels and the window's device pixel ratio (D10). */
+  viewport: { width: number; height: number; scale: number } | null;
   lastUse: number;
   acting: { verb: string; at: number } | null;
   /** A Super turn called the browser and has not ended yet. */
@@ -188,10 +189,16 @@ function inst(root: string): Inst {
   return i;
 }
 
-/** Chrome's argv: an array, never a shell string. No `--remote-allow-origins` (G3). */
-export function panelChromeArgv(profile: string, port: number, marker: string): string[] {
+/**
+ * Chrome's argv: an array, never a shell string. No `--remote-allow-origins` (G3).
+ * `scale`: the screen's pixel ratio. Headless Chrome draws on a 1x surface whatever the page
+ * emulates, so the screencast was 1x on a Retina pane; this switch makes the surface itself
+ * 2x (measured: a 430 px pane gives an 860 px picture, its metadata still in CSS pixels).
+ */
+export function panelChromeArgv(profile: string, port: number, marker: string, scale = 1): string[] {
   return [
     '--headless=new',
+    ...(scale > 1 ? [`--force-device-scale-factor=${scale}`] : []),
     `--user-data-dir=${profile}`,
     `--remote-debugging-port=${port}`,
     `--dc-spawn=${marker}`,
@@ -421,9 +428,46 @@ async function onStart(i: Inst, mirror: BrowserMirror): Promise<void> {
   pace(i);
 }
 
-/** The shown tab's CSS viewport follows the panel body (D10); a tab switched to gets it too. */
+/**
+ * JPEG quality of the panel's picture. 60 left a ring of blocks around every letter; at 2x the
+ * letters are small in the picture, so the rings read as blur (owner, 2026-11-30: "çok pixel
+ * pixel"). Cost measured by scripts/verify/panel-browser-fps.mjs, see the task log.
+ */
+export const PANEL_CAPTURE_QUALITY = 80;
+
+/**
+ * The shown tab's CSS viewport follows the panel body (D10); a tab switched to gets it too.
+ * The page is drawn at the window's pixel ratio and captured at the pane's size in DEVICE
+ * pixels: before, headless Chrome drew at 1x and a Retina pane stretched every picture to
+ * twice its size, so text and thumbnails came out soft and blocky.
+ */
 async function sizeShown(i: Inst, mirror: BrowserMirror): Promise<void> {
-  if (i.viewport) await mirror.command('Emulation.setDeviceMetricsOverride', { width: i.viewport.width, height: i.viewport.height, deviceScaleFactor: 0, mobile: false });
+  if (!i.viewport) return;
+  const { width, height, scale } = i.viewport;
+  await mirror.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+  mirror.setCapture(captureOf(i.viewport));
+}
+
+/**
+ * The ratio Chrome starts at: the window's, when it told one before the start (the viewport op
+ * arrives when the tab mounts), else 2, as most Mac screens are; a 1x pane then gets the 2x
+ * picture scaled down to its size by Chrome (setCapture), still sharp.
+ */
+function startScale(i: Inst): number {
+  return i.viewport ? Math.ceil(i.viewport.scale) : 2;
+}
+
+/** The picture's bounds: the pane in device pixels; its CSS size while the page keeps moving. */
+export function captureOf(vp: { width: number; height: number; scale: number }): CaptureSize {
+  const sharp = { width: Math.round(vp.width * vp.scale), height: Math.round(vp.height * vp.scale), quality: PANEL_CAPTURE_QUALITY };
+  // While the page keeps moving the picture is the pane's CSS size, as before (browser-mirror.ts MOTION_AFTER_MS).
+  return vp.scale > 1 ? { ...sharp, moving: { width: vp.width, height: vp.height } } : sharp;
+}
+
+/** The window's pixel ratio as the page's: 1 to 2 in halves (a 3x phone draws at 2x: the cost grows with the square). */
+export function panelScale(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 1;
+  return Math.min(2, Math.max(1, Math.round(v * 2) / 2));
 }
 
 async function start(i: Inst): Promise<OpenResult> {
@@ -443,7 +487,7 @@ async function start(i: Inst): Promise<OpenResult> {
   const marker = randomBytes(16).toString('hex');
   const release = claimOwnedPort(port);
   let proc: ChildProcess;
-  try { proc = deps.spawnChrome(chrome, panelChromeArgv(profile, port, marker)); } catch { release(); return { ok: false, reason: 'start_failed' }; }
+  try { proc = deps.spawnChrome(chrome, panelChromeArgv(profile, port, marker, startScale(i))); } catch { release(); return { ok: false, reason: 'start_failed' }; }
   proc.on?.('error', () => { /* reported by the attach timing out */ });
   proc.unref?.();
   i.proc = proc;
@@ -783,11 +827,11 @@ export function inputPanel(root: string, events: PanelInput[]): Promise<{ ok: bo
 const inputChain = new WeakMap<Inst, Promise<unknown>>();
 
 /** D10: the page's CSS viewport follows the tab body; kept for every later start. */
-export async function setPanelViewport(root: string, width: number, height: number): Promise<boolean> {
+export async function setPanelViewport(root: string, width: number, height: number, scale: unknown = 1): Promise<boolean> {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 200 || height < 200 || width > 4096 || height > 4096) return false;
   const i = inst(root);
-  i.viewport = { width, height };
-  if (i.state === 'live' && i.mirror) await i.mirror.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
+  i.viewport = { width, height, scale: panelScale(scale) };
+  if (i.state === 'live' && i.mirror) await sizeShown(i, i.mirror);
   return true;
 }
 
@@ -842,7 +886,7 @@ export async function panelBrowserOp(root: string, b: Record<string, unknown>): 
       return inspectOnPage(mirror.command, b);
     }
     case 'viewport': {
-      const ok = await setPanelViewport(root, b.width as number, b.height as number);
+      const ok = await setPanelViewport(root, b.width as number, b.height as number, b.scale);
       return ok ? answer(true) : bad('viewport', 'width');
     }
     case 'watch': {

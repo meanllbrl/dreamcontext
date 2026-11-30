@@ -83,6 +83,12 @@ export interface BrowserMirror {
   /** Paused: no screencast runs (nobody watches); resumed: it starts again on the shown page. */
   setPaused: (on: boolean) => void;
   /**
+   * The picture's size and JPEG quality (the panel browser: its pane in DEVICE pixels, so a
+   * Retina pane gets a 2x picture instead of a 1x one stretched to twice its size). A running
+   * screencast restarts with it; null goes back to the default cap.
+   */
+  setCapture: (size: CaptureSize | null) => void;
+  /**
    * The window took the last frame off its socket (a `frame_ack` from the pane). From its first
    * ack on, ONE frame is in flight at a time: the next goes out only once the last was taken (or
    * ACK_WAIT_MS passed), and the frames in between are replaced, never queued in the socket. A
@@ -102,6 +108,12 @@ export interface BrowserMirror {
   /** Closes the tab's page in Chrome (not only our view of it). */
   closeTab: (id: string) => Promise<boolean>;
 }
+
+/**
+ * The screencast picture's bounds in device pixels and its JPEG quality (0-100). `moving`: the
+ * smaller bounds used while the page keeps painting (a video, an animation), see MOTION_AFTER_MS.
+ */
+export interface CaptureSize { width: number; height: number; quality: number; moving?: { width: number; height: number } }
 
 /** One page of the browser, as a tab. */
 export interface MirrorTab { id: string; url: string; title: string }
@@ -163,6 +175,20 @@ const POINTER_GAP_MS = 50;
  * socket that reconnected, a view that went away) costs one slow picture, never a frozen view.
  */
 const ACK_WAIT_MS = 1000;
+/**
+ * A page that has painted without a pause (no gap over MOTION_GAP_MS) for this long is MOVING:
+ * its picture drops to the capture's `moving` bounds. Measured (panel-browser-fps.mjs, a page
+ * repainting every frame, 560x700 pane): a 2x picture took Chrome from ~25% to ~62% of a core,
+ * a 2x surface captured at 1x stayed at ~25%: the cost is the big picture's encode, not the
+ * drawing. So a still page (what he reads) is 2x and sharp, a moving one costs what it did.
+ */
+const MOTION_AFTER_MS = 2000;
+const MOTION_GAP_MS = 400;
+/**
+ * No paint for this long: the page is still again and gets one sharp picture. Longer than
+ * ACK_WAIT_MS, so a slow window holding a frame never reads as a page gone still.
+ */
+const STILL_AFTER_MS = 1100;
 const SCREENCAST = { format: 'jpeg', quality: 60, maxWidth: 1280, maxHeight: 1280, everyNthFrame: 1 } as const;
 
 /** True for an `assistant` frame that calls one of `server`'s tools. */
@@ -249,6 +275,47 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   let fluid = false;
   const frameGap = (): number => (fluid ? FLUID_FRAME_GAP_MS : fast ? FAST_FRAME_GAP_MS : MIN_FRAME_GAP_MS);
   let paused = false;
+  /** The picture's size in device pixels (setCapture); null = the chat browser's default cap. */
+  let capture: CaptureSize | null = null;
+  /** The shown page keeps painting: the picture is at the capture's `moving` bounds. */
+  let moving = false;
+  let paintRunSince = 0;
+  let lastPaintAt = 0;
+  let stillTimer: ReturnType<typeof setTimeout> | null = null;
+  const screencast = (): Record<string, unknown> => {
+    if (!capture) return { ...SCREENCAST };
+    const box = moving && capture.moving ? capture.moving : capture;
+    return { ...SCREENCAST, maxWidth: box.width, maxHeight: box.height, quality: capture.quality };
+  };
+  /** The shown page's screencast again, at today's bounds. */
+  const restartScreencast = (): void => {
+    if (!shown || !socket || paused) return;
+    const { sessionId } = shown;
+    ackAll();
+    void call('Page.stopScreencast', {}, sessionId).then(() => { if (shown?.sessionId === sessionId && !paused) void call('Page.startScreencast', screencast(), sessionId); });
+  };
+  const clearMotion = (): void => {
+    moving = false;
+    paintRunSince = 0;
+    lastPaintAt = 0;
+    if (stillTimer) { clearTimeout(stillTimer); stillTimer = null; }
+  };
+  /** A frame of the shown page arrived: moving after a long run of paints, still after a pause. */
+  const notePaint = (): void => {
+    if (!capture?.moving) return;
+    const t = now();
+    if (t - lastPaintAt > MOTION_GAP_MS) paintRunSince = t;
+    lastPaintAt = t;
+    if (!moving && t - paintRunSince >= MOTION_AFTER_MS) { moving = true; restartScreencast(); }
+    if (!moving) return;
+    if (stillTimer) clearTimeout(stillTimer);
+    stillTimer = setTimeout(() => {
+      stillTimer = null;
+      if (!moving) return;
+      clearMotion();
+      restartScreencast();
+    }, STILL_AFTER_MS);
+  };
   const source = opts.source;
   const follow = opts.follow ?? 'activity';
   /** A chat's browser, which only the agent drives: the agent cursor listens on it (never the panel's). */
@@ -308,6 +375,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     const previous = shown;
     shown = null;
     ackAll();
+    clearMotion();
     if (previous) {
       void call('Page.stopScreencast', {}, previous.sessionId);
       // The cursor's listener domains go quiet on the page left (its events would pile up).
@@ -330,7 +398,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     tabsChanged();
     scheduleTabsRefresh();
     if (agentDriven) void watchPointer(sessionId);
-    if (!paused) await call('Page.startScreencast', { ...SCREENCAST }, sessionId);
+    if (!paused) await call('Page.startScreencast', screencast(), sessionId);
   };
 
   /**
@@ -422,7 +490,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       if (!socket || shown?.targetId !== targetId || lastFrameAt >= navigatedAt) return;
       const { sessionId } = shown;
       ackAll();
-      void call('Page.stopScreencast', {}, sessionId).then(() => call('Page.startScreencast', { ...SCREENCAST }, sessionId));
+      void call('Page.stopScreencast', {}, sessionId).then(() => { if (shown?.sessionId === sessionId && !paused) void call('Page.startScreencast', screencast(), sessionId); });
     }, STALL_MS);
   };
 
@@ -461,6 +529,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
     if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
     if (infoTimer) { clearTimeout(infoTimer); infoTimer = null; }
     if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
+    clearMotion();
     latest = null;
     unsent = false;
     inFlight = false;
@@ -530,6 +599,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
         }
         if (!shown || !mine || typeof params.data !== 'string') return;
         lastFrameAt = now();
+        notePaint();
         const meta = (params.metadata ?? {}) as { deviceWidth?: unknown; deviceHeight?: unknown; offsetTop?: unknown; pageScaleFactor?: unknown };
         const page = pages.get(shown.targetId);
         const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
@@ -641,9 +711,17 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       if (paused === on) return;
       paused = on;
       ackAll();
+      clearMotion();
       if (!shown || !socket) return;
       const { sessionId } = shown;
-      void call(on ? 'Page.stopScreencast' : 'Page.startScreencast', on ? {} : { ...SCREENCAST }, sessionId);
+      void call(on ? 'Page.stopScreencast' : 'Page.startScreencast', on ? {} : screencast(), sessionId);
+    },
+    setCapture: (size) => {
+      const key = (c: CaptureSize | null): string => (c ? [c.width, c.height, c.quality, c.moving?.width ?? 0, c.moving?.height ?? 0].join(',') : '');
+      if (key(size) === key(capture)) return;
+      capture = size ? { ...size, ...(size.moving ? { moving: { ...size.moving } } : {}) } : null;
+      clearMotion();
+      restartScreencast();
     },
     shownPage: () => {
       const p = shown ? pages.get(shown.targetId) : undefined;
