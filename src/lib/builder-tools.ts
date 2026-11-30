@@ -100,7 +100,8 @@ export function listProcesses(): string {
 /** `builder heavy`'s exit code when the lock stayed busy and nothing ran (EX_TEMPFAIL). */
 export const HEAVY_LOCK_BUSY_EXIT = 75;
 /** Long enough to sit behind one or two type-checks, short of the Bash tool's 600 s cap. */
-export const HEAVY_DEFAULT_WAIT_S = 300;
+/** One agent Bash call is cut at 120 s: a wait that fits in it. A longer wait parks or detaches (builder heavy). */
+export const HEAVY_DEFAULT_WAIT_S = 100;
 
 /**
  * One heavy check at a time per CHECKOUT, shared by every builder and the orchestrator working
@@ -143,7 +144,8 @@ export const HEAVY_SLOT_FLOOR = 2;
 const CORES_PER_SLOT = 2;
 /** The whole machine's share per check, and the room a new check needs right now. */
 const TOTAL_GB_PER_SLOT = 4;
-const FREE_GB_PER_SLOT = 2;
+/** 2 -> 1.5 (owner, 2026-11-29: the line waited with the Mac idle enough). Measured here: 4 GB free = 2 slots either way; it matters below 4 GB. */
+const FREE_GB_PER_SLOT = 1.5;
 
 export interface MachineRoom { cores?: number; totalGb?: number; availGb?: number | null; held?: number }
 
@@ -195,6 +197,11 @@ export function fastSlotPaths(dir: string): string[] {
 /** How many heavy slots a LIVE process holds right now (a dead holder's file does not count). */
 export function heavySlotsHeld(dir: string): number {
   return liveHolders(heavySlotPaths(dir));
+}
+
+/** How many fast slots a LIVE process holds right now. */
+export function fastSlotsHeld(dir: string): number {
+  return liveHolders(fastSlotPaths(dir));
 }
 
 /** Every step running on the machine now: heavy slots and fast slots together. */
@@ -253,6 +260,8 @@ export async function acquireHeavy(cwd: string, opts: {
   onSlot?: () => void;
   /** Tests and type-checks: no turn on the checkout, only a machine slot. */
   noRepoLock?: boolean;
+  /** Steps the machine runs now, against the limit. Default: heavy and fast slots together. Under load alone the light line has its own budget, so a heavy step counts only heavy holders (else a stream of light steps would hold it back for ever). */
+  held?: () => number;
 }): Promise<HeavyHold | null> {
   const now = opts.now ?? Date.now;
   const pollMs = opts.pollMs ?? 1000;
@@ -278,7 +287,7 @@ export async function acquireHeavy(cwd: string, opts: {
   for (;;) {
     if (now() - readAt >= HEAT_RECHECK_MS) { limit = await readLimit(); readAt = now(); }
     // One budget for the machine: a running short check is a step too.
-    const free = limit - stepsHeld(opts.slotDir);
+    const free = limit - (opts.held?.() ?? stepsHeld(opts.slotDir));
     // Asked on every poll, a full machine included: asking is the waiter's heartbeat in the line.
     const mine = opts.slotTurn?.(now(), free) ?? true;
     if (free > 0 && mine) {
@@ -440,6 +449,11 @@ export function browserSlotPaths(dir: string): string[] {
  * AND one of these. Returns its release, or null when none came free in time (the caller exits 75
  * with its place kept, like any heavy wait).
  */
+/** Browser slots no live process holds right now (a peek: nothing is taken). */
+export function browserSlotsFree(dir: string): number {
+  return BROWSER_SLOTS - liveHolders(browserSlotPaths(dir));
+}
+
 export async function acquireBrowserSlot(opts: { slotDir: string; waitMs: number; pollMs?: number; now?: () => number }): Promise<(() => void) | null> {
   const now = opts.now ?? Date.now;
   const deadline = now() + Math.max(0, opts.waitMs);

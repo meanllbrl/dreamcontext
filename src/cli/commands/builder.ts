@@ -6,6 +6,7 @@ import { constants, homedir } from 'node:os';
 import {
   HEAVY_DEFAULT_WAIT_S,
   HEAVY_LOCK_BUSY_EXIT,
+  browserSlotsFree,
   TASK_ID_RE,
   classifyBuilderResult,
   findOrphanChecks,
@@ -19,7 +20,7 @@ import {
   repoToplevel,
   type OrphanCheck,
 } from '../../lib/builder-tools.js';
-import { HEAVY_HOT_WAIT_S, acquireHeavyReporting, queueReport } from '../../lib/heavy-acquire.js';
+import { acquireHeavyReporting, queueReport } from '../../lib/heavy-acquire.js';
 import { ensureDepsBeforeHeavy } from '../../lib/worktree-deps.js';
 import { contentTree, describeHit, dropReceipt, exitNotOwned, findReceipt, firstFailures, gitToplevel, logTail, planShellReceipt, receiptState, scratchLog, writeReceipt, type ReceiptPlan } from '../../lib/check-receipt.js';
 import {
@@ -85,6 +86,8 @@ export interface BuilderDeps {
   selfArgv?: () => string[];
   /** Is a detached runner alive (default: signal 0)? */
   alive?: (pid: number) => boolean;
+  /** Seconds a foreground `builder heavy` stands in line before it goes on by itself (default {@link HEAVY_DEFAULT_WAIT_S}; tests pass a short one). */
+  firstWaitS?: number;
 }
 
 const DEFAULT_DEPS: BuilderDeps = {
@@ -270,8 +273,14 @@ export const HEAVY_MAX_RUN_MIN = 60;
 export const HEAVY_BUILD_FIRST_EXIT = 5;
 /** `builder heavy --wait`'s exit when the detached runner died with no result. */
 export const HEAVY_DIED_EXIT = 4;
+/** `builder heavy --wait`: the detached runner ended without running anything (75 there would read as "still running"). */
+export const HEAVY_NOT_RUN_EXIT = 76;
+/** `builder heavy`: the line was still full after the foreground wait, so the check went on as a detached runner: nothing has passed yet, follow it with --wait <id>. */
+export const HEAVY_HANDED_OVER_EXIT = 78;
 /** How long one `--wait` call blocks before it hands back (exit 75, call again). */
-export const HEAVY_WAIT_SLICE_S = 540;
+/** How long a check that went on by itself stands in line (the detached runner, outside any Bash call). */
+export const HEAVY_DETACHED_WAIT_S = 1500;
+export const HEAVY_WAIT_SLICE_S = 100;
 
 /** Where detached checks keep their state and log: the repo's common git dir. */
 export const checksDir = (cwd: string): string => join(heavyRepoDir(cwd), 'dc-checks');
@@ -432,7 +441,7 @@ async function heavyDetach(deps: BuilderDeps, argv: string[], opts: HeavyOptions
   mkdirSync(dir, { recursive: true });
   const log = join(dir, `${id}.log`);
   const pass = [
-    ...(opts.maxWait != null ? ['--max-wait', opts.maxWait] : []), ...(opts.because != null ? ['--because', opts.because] : []),
+    '--max-wait', opts.maxWait ?? String(HEAVY_DETACHED_WAIT_S), ...(opts.because != null ? ['--because', opts.because] : []),
     ...(opts.fresh ? ['--fresh'] : []), ...(opts.maxRun != null ? ['--max-run', opts.maxRun] : []),
   ];
   const self = deps.selfArgv?.() ?? [process.execPath, process.argv[1]];
@@ -473,6 +482,11 @@ async function heavyWait(deps: BuilderDeps, id: string, opts: HeavyOptions): Pro
     if (s.state === 'done') {
       const lines = logTail(s.log, Number.isInteger(tail) && tail > 0 ? tail : 15);
       if (lines) deps.print(lines);
+      if (s.exit === HEAVY_LOCK_BUSY_EXIT) {
+        // 75 means "still running, call again" here: a runner that gave up in line gets its own code.
+        deps.printErr(`builder heavy --wait: ${id} ended WITHOUT running: its wait in line ran out (or a gate refused it). Read the lines above, then run the command again.`);
+        return HEAVY_NOT_RUN_EXIT;
+      }
       deps.printErr(`builder heavy --wait: ${id} ended, exit ${s.exit}`);
       return s.exit ?? 1;
     }
@@ -530,10 +544,27 @@ export async function builderHeavy(deps: BuilderDeps, argv: string[], opts: Heav
     if (chainRefused(deps, argv.join(' '))) return 2;
     return heavyDetach(deps, argv, opts);
   }
-  return heavyRun(deps, argv, opts);
+  // A wait that fits one agent Bash call (120 s): the line is stood in for at most
+  // HEAVY_DEFAULT_WAIT_S here. If nothing ran, the same command goes on as a detached runner (it
+  // takes the kept place back) and this call prints the `--wait <id>` line: no waiter is left to
+  // be killed by the tool timeout. An explicit short --max-wait is the caller's own choice.
+  const asked = opts.maxWait == null ? null : Number(opts.maxWait);
+  const first = deps.firstWaitS ?? HEAVY_DEFAULT_WAIT_S;
+  if (asked !== null && (!Number.isFinite(asked) || asked <= first)) return heavyRun(deps, argv, opts);
+  const handover: HandOver = { startedAt: Date.now(), budgetS: first, waited: false };
+  const code = await heavyRun(deps, argv, { ...opts, maxWait: String(first) }, handover);
+  // Only a wait in line that ran out hands over: a gate (a suite already running, which prints its own --wait line) is the answer as it is.
+  if (code !== HEAVY_LOCK_BUSY_EXIT || !handover.waited) return code;
+  deps.printErr(`builder heavy: still in line after ${first}s: it goes on by itself in the background (its place is kept), nothing for you to retry.`);
+  const rc = await heavyDetach(deps, argv, { ...opts, maxWait: String(asked ?? HEAVY_DETACHED_WAIT_S) });
+  // The check did NOT run yet: never exit 0 (an `&&` chain or a gate would read it as passed).
+  return rc === 0 ? HEAVY_HANDED_OVER_EXIT : rc;
 }
 
-async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions): Promise<number> {
+/** A foreground call that may hand over to a detached runner: its whole time budget, and whether the wait in line (not a gate or refusal) is what ran out. */
+interface HandOver { startedAt: number; budgetS: number; waited: boolean }
+
+async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, handover?: HandOver): Promise<number> {
   const plan = heavySpawnPlan(argv);
   if (!plan) {
     deps.printErr('builder heavy: give the command after --, e.g. dreamcontext builder heavy -- npx tsc --noEmit');
@@ -641,25 +672,30 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions): 
     return HEAVY_OVER_BUDGET_EXIT;
   }
   const started = Date.now();
+  // Everything this call did before the line (reading the tests, hashing the tree) is part of its budget.
+  const lineWaitS = handover ? Math.max(0, handover.budgetS - (started - handover.startedAt) / 1000) : maxWaitS;
   const { held, busy, line, waits } = await acquireHeavyReporting({
     cwd: deps.cwd(), lockPath: heavyLockPath(deps.cwd()), slotDir: deps.heavySlotDir?.() ?? heavySlotDir(),
-    maxWaitS, heavyLimit: deps.heavyLimit, ps: deps.ps, machineBusy: deps.machineBusy,
-    job: { key: jobKey(deps.cwd(), command), size: pick.size, label, line: pick.line, shared: pick.shared },
+    maxWaitS: lineWaitS, heavyLimit: deps.heavyLimit, ps: deps.ps, machineBusy: deps.machineBusy,
+    job: { key: jobKey(deps.cwd(), command), size: pick.size, label, line: pick.line, shared: pick.shared, ...(kind === 'browser' ? { ready: () => browserSlotsFree(deps.heavySlotDir?.() ?? heavySlotDir()) > 0 } : {}) },
     note: (l) => deps.printErr(`builder heavy: ${l}`),
   });
   if (!held) {
     const gaveUp = Date.now();
     recordCheck(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran: gaveUp, ended: gaveUp, exit: null, waits });
-    deps.printErr(`builder heavy: ${busy}`);
+    if (handover) handover.waited = true;
+    // On a hand-over the runner takes the kept place back: no "run the same command again" advice.
+    deps.printErr(`builder heavy: ${handover ? (busy ?? '').replace(/ Your place is KEPT.*$/, '') : busy}`);
     return HEAVY_LOCK_BUSY_EXIT;
   }
   // A browser run also holds one of the machine's browser slots (plan sirket-yavaslik D7): the
   // third waits in line, and a wait that runs out keeps its place like any heavy wait.
   if (kind === 'browser') {
-    const freeBrowser = await acquireBrowserSlot({ slotDir: deps.heavySlotDir?.() ?? heavySlotDir(), waitMs: (maxWaitS ?? HEAVY_DEFAULT_WAIT_S) * 1000 });
+    const freeBrowser = await acquireBrowserSlot({ slotDir: deps.heavySlotDir?.() ?? heavySlotDir(), waitMs: (lineWaitS ?? HEAVY_DEFAULT_WAIT_S) * 1000 });
     if (!freeBrowser) {
       held.release();
-      deps.printErr(`builder heavy: both of the machine's browser slots stayed busy for ${maxWaitS ?? HEAVY_DEFAULT_WAIT_S}s; NOTHING ran. Run the same command again.`);
+      if (handover) handover.waited = true;
+      deps.printErr(`builder heavy: both of the machine's browser slots stayed busy for ${Math.round(lineWaitS ?? HEAVY_DEFAULT_WAIT_S)}s; NOTHING ran.${handover ? '' : ' Run the same command again.'}`);
       return HEAVY_LOCK_BUSY_EXIT;
     }
     const heavyRelease = held.release;
@@ -808,15 +844,15 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
   cmd
     .command('heavy')
     .argument('[command...]', 'The check to run, after -- (none with --wait)')
-    .option('--max-wait <seconds>', `How long to stand in line (default ${HEAVY_DEFAULT_WAIT_S}, ${HEAVY_HOT_WAIT_S} while the Mac is very hot)`)
+    .option('--max-wait <seconds>', `How long to stand in line (default ${HEAVY_DEFAULT_WAIT_S}, so one Bash call holds it). Past that, or when still in line, the check goes on as a detached runner by itself and prints its --wait <id> line; an explicit value over ${HEAVY_DEFAULT_WAIT_S} is how long that runner waits (default ${HEAVY_DETACHED_WAIT_S})`)
     .option('--because <reason>', 'Run past the repeat limit, once per run and command; the reason stays in `builder budget`')
     .option('--fresh', 'Run it even when a green receipt for the same code exists (the run is recorded)')
     .option('--tail <lines>', 'Show only the last N lines of its output (instead of piping to tail, which hides the exit code)')
     .option('--detach', 'Start the check as its own process (it outlives this session) and print its id at once; follow it with --wait <id>. A full test suite starts this way')
-    .option('--wait <id>', `Block on a detached check (at most ${HEAVY_WAIT_SLICE_S / 60} min a call; call again) and exit with its exit (${HEAVY_DIED_EXIT} = it died with no result)`)
+    .option('--wait <id>', `Block on a detached check (at most ${HEAVY_WAIT_SLICE_S / 60} min a call; call again) and exit with its exit (${HEAVY_DIED_EXIT} = it died with no result, ${HEAVY_NOT_RUN_EXIT} = it ended without running: its wait in line ran out)`)
     .option('--max-run <minutes>', `Kill the check and its whole process group after this many minutes of running (default ${HEAVY_MAX_RUN_MIN})`)
     .addOption(new Option('--run-id <id>').hideHelp())
-    .description(`Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's steps (every repo together, the fast line counted in: at most 2 at once, fewer when its cores or memory are short, 1 at serious or critical heat, critical memory pressure or a load past the cores), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, ${HEAVY_LOCK_BUSY_EXIT} = the wait ran out, nothing ran, the place is kept, or ${HEAVY_OVER_BUDGET_EXIT} = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, ${HEAVY_BUILD_FIRST_EXIT} = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's ${VERIFY_HARNESS_EXIT} = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files`)
+    .description(`Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's steps (every repo together, the fast line counted in: at most 2 at once, fewer when its cores or memory are short, 1 at serious or critical heat, critical memory pressure or a load past the cores), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, ${HEAVY_LOCK_BUSY_EXIT} = the wait ran out, nothing ran, the place is kept, ${HEAVY_HANDED_OVER_EXIT} = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or ${HEAVY_OVER_BUDGET_EXIT} = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, ${HEAVY_BUILD_FIRST_EXIT} = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's ${VERIFY_HARNESS_EXIT} = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files`)
     .action(async (command: string[], opts: HeavyOptions) => {
       process.exitCode = await builderHeavy(deps, command, opts);
     });

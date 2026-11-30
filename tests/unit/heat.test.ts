@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { machineStepLimit } from '../../src/lib/builder-tools.js';
-import { HEAT_HOT, clampLimit, heavyLimitFor, readBagMode, readHeatLevel, readMemoryCritical } from '../../src/lib/heat.js';
+import { HEAT_HOT, clampLimit, heavyLimitFor, readBagMode, lightStepsAllowed, readHeatLevel, readMemoryCritical } from '../../src/lib/heat.js';
 
 // Heat and the machine's heavy steps (AC1): very hot = one step machine-wide, else two.
 
@@ -85,5 +85,23 @@ describe('readBagMode', () => {
     mkdirSync(join(home, '.dreamcontext', 'handsfree-mac'), { recursive: true });
     writeFileSync(join(home, '.dreamcontext', 'handsfree-mac', 'state.json'), '{nope');
     expect(readBagMode(home, () => { throw new Error('x'); })).toBe(false);
+  });
+});
+
+describe('lightStepsAllowed: load alone never stops a light step, the hard stops still do', () => {
+  const ask = (level: 'nominal' | 'fair' | 'serious' | 'critical' | null, mem: boolean) =>
+    lightStepsAllowed({ level: async () => level, memoryCritical: async () => mem });
+  it('calm or only busy: allowed', async () => {
+    expect(await ask('nominal', false)).toBe(true);
+    expect(await ask('fair', false)).toBe(true);
+    expect(await ask(null, false)).toBe(true);
+  });
+  it('serious or critical heat, or critical memory pressure: not allowed', async () => {
+    expect(await ask('serious', false)).toBe(false);
+    expect(await ask('critical', false)).toBe(false);
+    expect(await ask('nominal', true)).toBe(false);
+  });
+  it('a failing reader never allows more', async () => {
+    expect(await lightStepsAllowed({ level: async () => { throw new Error('x'); }, memoryCritical: async () => false })).toBe(false);
   });
 });
