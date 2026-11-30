@@ -179,6 +179,15 @@ describe('expansion (C4)', () => {
     expect(x.body).not.toContain('&amp;amp;');
   });
 
+  it('keeps the markup around a use whose attributes hold İ (case folding never shifts indexes)', () => {
+    const wrap = master({ name: 'wrap' }, '<div class="c"><dc-use master="button" label="İpek İlk"></dc-use></div><div class="c"><dc-use master="button" label="Ali"></dc-use></div>');
+    const x = expandUse(boardDesignOf([btn, wrap]), { master: 'wrap' });
+    expect(x.body).toContain('İpek İlk');
+    expect(x.body).toContain('Ali');
+    expect((x.body.match(/<\/div>/g) ?? []).length).toBeGreaterThanOrEqual(4);
+    expect(x.body).not.toMatch(/<\/dc-use>|>\s*i?v>/);
+  });
+
   it('fills a slot with children expanded in the caller scope', () => {
     const frame = master({ name: 'frame-x', level: 'frame' }, '<main class="root"><dc-slot></dc-slot></main>');
     const screen = master({ name: 'scr', level: 'screen' }, '<dc-use master="frame-x"><p>{{title}}</p><dc-use master="button"></dc-use></dc-use>');

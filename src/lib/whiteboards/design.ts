@@ -474,7 +474,8 @@ interface UseTag { start: number; end: number; attrs: Record<string, string>; ch
 /** The top-level `<dc-use>` tags of `s`, nesting-aware. An unclosed one runs to the end. */
 function topUses(s: string): UseTag[] {
   const out: UseTag[] = [];
-  const lower = s.toLowerCase();
+  // ASCII-only folding keeps every index of `lower` equal to `s` (İ.toLowerCase() is 2 chars).
+  const lower = s.replace(/[A-Z]+/g, (c) => c.toLowerCase());
   let i = 0;
   while (i < s.length) {
     OPEN_RE.lastIndex = i;
