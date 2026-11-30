@@ -677,8 +677,9 @@ export function expandUse(design: BoardDesign, use: DesignUse): Expansion {
 // ─── the page (C7's content; the shell is the app's) ────────────────────────
 
 /** The design shell's reset: body paints the theme, the reduced-motion rule (D20), the missing box. */
-export function designResetCss(level: DesignLevel | 'theme'): string {
-  const fill = level === 'screen' || level === 'frame' || level === 'theme';
+export function designResetCss(level: DesignLevel | 'theme', sized = false): string {
+  // A master with a declared size draws at that size and fills it, whatever its level.
+  const fill = sized || level === 'screen' || level === 'frame' || level === 'theme';
   return [
     '*,*::before,*::after{box-sizing:border-box}',
     'html,body{margin:0;padding:0;height:100%}',
@@ -732,7 +733,7 @@ export function designPageOf(design: BoardDesign, el: DesignElementLike, fallbac
   const r = resolveTheme(design, use.theme, fallback);
   const x = expandUse(design, use);
   const level: DesignLevel = def?.level ?? 'component';
-  const css = [themeCss(r.tokens), designResetCss(level), design.css, x.styles].filter(Boolean);
+  const css = [themeCss(r.tokens), designResetCss(level, !!def?.size), design.css, x.styles].filter(Boolean);
   const label = isMaster
     ? `${use.master} (${level})`
     : [use.master, use.variant, use.state?.length ? use.state.join('+') : null, r.name].filter(Boolean).join(' · ');

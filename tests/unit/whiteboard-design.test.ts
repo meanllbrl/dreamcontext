@@ -252,6 +252,9 @@ describe('pages, scale and pins (C7, C10)', () => {
     expect(doc).toContain('--primary: #111;');
     expect(doc).not.toContain('--space-');
     expect(designResetCss('atom')).toContain('prefers-reduced-motion');
+    expect(designResetCss('component')).toContain('width:fit-content');
+    expect(designResetCss('component', true)).not.toContain('width:fit-content');
+    expect(designResetCss('component', true)).toContain('body>[data-dc-use]');
     const dark = use({ master: 'm', theme: 'dark' });
     expect(designPageOf(boardDesignOf([...els, dark]), dark)!.scheme).toBe('dark');
   });
