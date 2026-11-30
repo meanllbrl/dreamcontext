@@ -92,6 +92,7 @@
     "verify:live-data-load": "node scripts/verify/live-data-load.mjs",
     "verify:super-jank": "node scripts/verify/super-jank.mjs",
     "verify:hook-cost": "node scripts/verify/hook-cost.mjs",
+    "verify:big-json-load": "node scripts/verify/big-json-load.mjs",
     "verify:dream-actions": "node scripts/verify/dream-actions.mjs",
     "verify:chat-shelf-ui": "node scripts/verify/chat-shelf-ui.mjs",
     "verify:chat-composer": "node scripts/verify/chat-composer-ui.mjs",
