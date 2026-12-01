@@ -52,7 +52,7 @@ function writeConfig(extra: Record<string, unknown> = {}): void {
   }));
 }
 
-const openBooking = (maxUsd = 0.05): void => writeFileSync(booking, JSON.stringify({ id: 'acme-case:t:1', maxUsd }));
+const openBooking = (maxUsd = 0.05, id = 'acme-case:t:1'): void => writeFileSync(booking, JSON.stringify({ id, maxUsd }));
 
 function runShim(argv: string[], input = 'pick the files for: how does the checkout work'): { status: number | null; stdout: string; stderr: string } {
   const r = spawnSync(process.execPath, [SHIM, ...argv], {
@@ -133,16 +133,19 @@ describe('pinned answers (the gate)', () => {
     expect(first.status).toBe(0);
     expect(existsSync(out)).toBe(true);
     rmSync(out);
-    // The same build again (a later gate run): the pinned answer, no model call.
+    // The same build again in a later gate run (a new hook turn, a new booking): the pinned answer, no model call.
+    openBooking(0.05, 'acme-case:t:2');
     const again = runShim(JUDGE_ARGV);
     expect(again.status).toBe(0);
     expect(again.stdout).toBe(first.stdout);
     expect(existsSync(out)).toBe(false);
     // Another build, same run index: pinned too.
+    openBooking(0.05, 'acme-case:t:3');
     writeConfig({ pinned, run: 0, build: 'tree-acme02' });
     expect(runShim(JUDGE_ARGV).stdout).toBe(first.stdout);
     expect(existsSync(out)).toBe(false);
     // Another run index keeps its own sample: a real call.
+    openBooking(0.05, 'acme-case:t:4');
     writeConfig({ pinned, run: 1, build: 'tree-acme01' });
     runShim(JUDGE_ARGV);
     expect(existsSync(out)).toBe(true);
@@ -163,6 +166,7 @@ describe('pinned answers (the gate)', () => {
     writeConfig({ pinned, run: 0 });
     runShim(JUDGE_ARGV);
     rmSync(out);
+    openBooking(0.05, 'acme-case:t:2');
     const t0 = Date.now();
     const r = runShim(JUDGE_ARGV);
     expect(r.status).toBe(0);
@@ -172,6 +176,26 @@ describe('pinned answers (the gate)', () => {
     expect(last.pinned).toBe(true);
     expect(Number(last.ms)).toBeGreaterThanOrEqual(350);
     expect(existsSync(join(dir, 'pending')) ? readdirSync(join(dir, 'pending')) : []).toEqual([]);
+  });
+
+  it("the judge's retry inside one hook turn (same input, same booking) is its own sample, pinned as such", () => {
+    const pinned = join(dir, 'store', 'pinned');
+    openBooking();
+    writeConfig({ pinned, run: 0 });
+    runShim(JUDGE_ARGV);
+    rmSync(out);
+    // The retry in the same turn: a real call, never the first reply back.
+    runShim(JUDGE_ARGV);
+    expect(existsSync(out)).toBe(true);
+    rmSync(out);
+    expect(readRecords().some((r) => r.pinned)).toBe(false);
+    // A later gate's turn meets both tries pinned, in order.
+    openBooking(0.05, 'acme-case:t:2');
+    runShim(JUDGE_ARGV);
+    runShim(JUDGE_ARGV);
+    expect(existsSync(out)).toBe(false);
+    expect(readRecords().filter((r) => r.pinned)).toHaveLength(2);
+    expect(readdirSync(pinned).filter((n) => n.endsWith('.json')).sort().map((n) => n.replace(/^[0-9a-f]+/, ''))).toEqual(['.n0.r0.json', '.n1.r0.json']);
   });
 
   it('never pins a failed answer', () => {

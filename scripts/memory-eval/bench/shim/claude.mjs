@@ -34,7 +34,9 @@
 //      claude-d1c157bda1-8 got "none" once in 4 on one prompt sha). Pinning makes the gate's verdict a
 //      function of the code and the frozen exam: a change that does not alter what the judge reads gets
 //      the same answers; a change that does alters the key and is sampled fresh. Run indexes stay
-//      separate, so the run-to-run spread inside one gate is kept. Never a failed or timed-out answer.
+//      separate, so the run-to-run spread inside one gate is kept. The same input asked again inside one
+//      hook turn (the judge's retry after an unusable reply) is a separate pin (`.n<k>`): a retry gets a
+//      sample of its own, as live. Never a failed or timed-out answer.
 //
 // Plain node, no dependencies. Nothing in src/ imports it.
 
@@ -195,7 +197,10 @@ async function main() {
   if (!cfg.realClaude || !existsSync(cfg.realClaude)) refuse('the real claude binary is not configured', booking.id);
 
   const key = sha256(`${JSON.stringify(argv)}\u0000${prompt}`);
-  const pin = pinnedAnswer(cfg, key);
+  // The same input asked again inside ONE hook turn (the judge's retry after an unusable reply) is its
+  // own sample, as live: the pin carries how many times this booking already made this call.
+  const pinKey = `${key}.n${recordsOf(cfg.records).filter((r) => r.booking === booking.id && r.outcome !== 'refused' && sha256(`${JSON.stringify(r.argv)}\u0000${r.prompt}`) === key).length}`;
+  const pin = pinnedAnswer(cfg, pinKey);
   if (pin) {
     const pendingDir = cfg.pending || join(dirname(cfg.records), 'shim-pending');
     mkdirSync(pendingDir, { recursive: true, mode: 0o700 });
@@ -229,7 +234,7 @@ async function main() {
     if (finished) return;
     finished = true;
     const u = usageOf(out);
-    if (code === 0 && !u.isError && outcome === undefined) { keep(cfg, key, out); keepPinned(cfg, key, out, Date.now() - t0); }
+    if (code === 0 && !u.isError && outcome === undefined) { keep(cfg, key, out); keepPinned(cfg, pinKey, out, Date.now() - t0); }
     appendRecord(cfg, {
       ...base, booking: booking.id, usd: u.usd, inputTokens: u.inputTokens, outputTokens: u.outputTokens, ms: Date.now() - t0,
       outcome: outcome ?? (code === 0 && !u.isError ? 'answered' : 'failed'),

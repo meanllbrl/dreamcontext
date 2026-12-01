@@ -63,21 +63,24 @@ judge (the judge's input was byte-identical with and without the line):
 
 - **The "needed when" lines.** The judge reads them beside every candidate, and sleep rewrites the live
   store. The gate reads the exam's frozen copy (`<store>/when-lines/`, made by `gate.ts
-  --freeze-when-lines`) and refuses to run without one. The private receipt records its sha (`whenSha`).
-  Re-freezing is a deliberate step, never automatic.
+  --freeze-when-lines`). The freeze names every slice vault, frozen or recorded as having no store, and
+  refuses when a vault is missing from the live registry. The gate refuses to run without a freeze or when
+  a slice vault is missing from it. The private receipt records its sha (`whenSha`). Re-freezing is a
+  deliberate step, never automatic.
 - **The judge's sampling.** The judge is a model: on the same input it can answer differently from run to
   run. The gate pins each answer under its input and run index (`<store>/judge-pinned/<set>-<when>/`).
   A later call with the same input in the same run index, from any build or a later gate run, gets that
   answer after the original call's own wall time, so a hook deadline still meets it as live. Run indexes
-  keep separate samples, so the spread inside one gate stays. A failed or timed-out answer is never
-  pinned.
+  keep separate samples, so the spread inside one gate stays, and the judge's retry inside one turn is a
+  sample of its own, as live. A failed or timed-out answer is never pinned.
 
 So a change that does not alter what the judge reads gets the same answers and the same verdict, and a
 change that does alter it is sampled fresh. Nothing is skipped: every case still runs through the
 candidate's own hook, and everything after the judge is computed again. Each row records the sha of every
-judge input (`judgeInputShas`), so a red can be checked at once: same shas as the last pass means the
-judge saw nothing new. The limit: an answer pinned before a model update behind the judge's alias stays
-pinned until the next freeze or set change.
+judge input, argv and prompt (`judgeInputShas`), so a red can be checked at once: same shas as the last pass means the
+judge saw nothing new. The limits: an answer pinned before a model update behind the judge's alias stays
+pinned until the next freeze or set change; and the tolerance (B's spread in `baseline.json` and the
+slice file) was measured with live sampling, so it is wider than the pinned gate's own noise.
 
 ## The limit (read this)
 
