@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ServerResponse } from 'node:http';
 import { readSuperState, resetSuperIndex, SUPER_STATE_REL } from '../../src/lib/super/store.js';
-import { emptySuperState, type SuperContainer } from '../../src/lib/super/types.js';
+import { emptySuperState, SUPER_SHOW_SECTION, type SuperContainer } from '../../src/lib/super/types.js';
 import { SUPER_OWNER_HANDLERS, SUPER_VERB_HANDLERS, type SuperCaller } from '../../src/server/routes/super.js';
 import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
 import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
@@ -134,8 +134,9 @@ describe('super open image of a board export', () => {
     expect((await readSuperState(root)).containers.map((k) => k.kind)).toEqual(['image']);
   });
 
-  it('the note names the live board', () => {
+  it('the note and the Super briefing name the live board', () => {
     expect(exportRerouteNote([slug])).toContain(`super open whiteboard ${slug}`);
+    expect(SUPER_SHOW_SECTION).toContain('Never its export PNG');
   });
 });
 
