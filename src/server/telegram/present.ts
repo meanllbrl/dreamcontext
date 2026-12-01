@@ -40,6 +40,8 @@ export interface PresenterDeps {
   snapshot: Snapshotter;
   /** `render_card` + server seal for an insight container (insight-render.ts). */
   renderInsight?: (ab: ActiveBinding, sessionId: string, containerId: string) => Promise<Buffer[] | null>;
+  /** A whiteboard card's phone pictures (`board-export.ts` `boardPhonePictures`); none = its text line. */
+  renderWhiteboard?: CardContext['renderWhiteboard'];
   /** What a phone link can be for THIS binding: the live origin (Telegram + link started by this
    *  bot), why there is none (another hands-free is on), or `off` (a tap can start it). */
   phoneLink?: (ab: ActiveBinding) => PhoneLink;
@@ -207,6 +209,7 @@ export function wirePresenter(hub: TelegramHub, deps: PresenterDeps): () => void
       contextRoot: b.root, sessionId, pictures: !secretPending(sessionId), tunnelHost: deps.tunnelHost?.() ?? null,
       snapshot: deps.snapshot, isGitIgnored: deps.isGitIgnored, mediaRoots: await superMediaRoots(b.root),
       ...(deps.renderInsight ? { renderInsight: (id: string) => deps.renderInsight!(ab, sessionId, id) } : {}),
+      ...(deps.renderWhiteboard ? { renderWhiteboard: deps.renderWhiteboard } : {}),
     };
     const list: { card: SuperContainer; out: CardOut }[] = [];
     for (const c of shown) list.push({ card: c, out: await cardOut(ctx, c) });

@@ -117,7 +117,7 @@ import { validateSuperWebUrl } from '../../lib/super/web-url.js';
 import { IMAGE_EXT_RE, PDF_EXT_RE, VIDEO_EXT_RE, ownerFileTarget } from '../../lib/super/owner-file.js';
 import { ownedLoopbackPorts } from '../owned-ports.js';
 import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { BOARD_EXT_RE, boardRerouteNote, whiteboardSlugOfBoardRef } from '../../lib/super/board-ref.js';
+import { BOARD_EXT_RE, boardRerouteNote, exportRerouteNote, projectFileHead, whiteboardOfExportPicture, whiteboardSlugOfBoardRef } from '../../lib/super/board-ref.js';
 import { insightPath } from '../../lib/lab/store.js';
 import { DEFAULT_WHITEBOARD, ensureDefaultWhiteboard, listWhiteboards, resolveWhiteboardPath } from '../../lib/whiteboards/store.js';
 import { noteDismissed } from '../../lib/super/proactive.js';
@@ -2168,6 +2168,34 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
       return;
     }
   }
+  // A picture that is a board's export opens the live board (2026-12-01, owner: "neden boardu
+  // açmıyor da png açıyor"): the owner sees the board itself, and its card still reaches
+  // Telegram as the board's pictures (cards.ts). Only the agent's door; the owner's own open
+  // of a picture stays the picture.
+  let fromExport = false;
+  if (kind === 'image' && door === AGENT_DOOR) {
+    const projectRoot = dirname(c.who.contextRoot);
+    const slugs = rawRefs.map((r) => {
+      if (typeof r !== 'string') return null;
+      const head = projectFileHead(projectRoot, r.trim());
+      return head ? whiteboardOfExportPicture(head, r.trim(), (s) => whiteboardExists(c.who.contextRoot, s)) : null;
+    });
+    if (slugs.every((x): x is string => !!x)) {
+      const unique = [...new Set(slugs)];
+      kind = 'whiteboard';
+      rawRefs = unique;
+      note = exportRerouteNote(unique);
+      // Media-only flags have no meaning on a board card; one label still names it.
+      const label = str(b.title) ?? (Array.isArray(b.titles) && typeof b.titles[0] === 'string' ? b.titles[0] : undefined);
+      // `--present` stays: the board is shown as the picture would have been.
+      b = { ...b, titles: undefined, for: undefined, group: b.group === false ? undefined : b.group, title: unique.length === 1 ? label : undefined };
+      fromExport = true;
+    } else if (slugs.some(Boolean)) {
+      const boards = [...new Set(slugs.filter((x): x is string => !!x))];
+      refuse(res, 400, 'invalid_ref', `some of these pictures are exports of whiteboard ${boards.join(', ')}: open the board itself with \`super open whiteboard ${boards[0]}\` and the other pictures with \`super open image\``);
+      return;
+    }
+  }
   // `--titles "a|b|c"`: one label per ref, in order (an empty one leaves that card's label).
   const rawTitles: unknown[] = Array.isArray(b.titles) ? b.titles : [];
   if (rawTitles.length > rawRefs.length || rawTitles.some((t) => typeof t !== 'string')) { refuse(res, 400, 'invalid_args', 'titles: at most one label per ref, in the refs\' order'); return; }
@@ -2212,7 +2240,7 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   // shown as a result open AND present in the same write, laid out as `present` lays them.
   if (b.present !== undefined && typeof b.present !== 'boolean') { refuse(res, 400, 'invalid_args', 'present is true or false'); return; }
   const presentNow = b.present === true;
-  if (presentNow && !isMediaKind(kind as ContainerKind)) { refuse(res, 400, 'invalid_args', '--present opens media only (kind image, pdf or video); other cards: `super present <card…>`'); return; }
+  if (presentNow && !isMediaKind(kind as ContainerKind) && !fromExport) { refuse(res, 400, 'invalid_args', '--present opens media only (kind image, pdf or video); other cards: `super present <card…>`'); return; }
   // A team card is its member's one card (plan-r10 1b), whatever job of it was named.
   const ids = refs.map((ref) => (kind === 'team' ? memberTeamCardId(c.state.team.find((j) => j.id === ref)?.member ?? ref) : containerIdFor(kind, ref)));
   // A live job is never opened into a group: its card floats on its own (live.ts).

@@ -13,6 +13,9 @@
 
 export const RENDER_KIND_KEY = 'dreamcontext-render';
 export type RenderKind = 'layout' | 'export';
+/** The whiteboard an `export` picture was drawn from (its slug), written beside the kind, so
+ *  `super open image` of a board's picture can open the live board instead (2026-12-01). */
+export const BOARD_SLUG_KEY = 'dreamcontext-board';
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -40,6 +43,11 @@ export function pngTextChunks(buf: Uint8Array): Record<string, string> {
 /** Is this PNG a `whiteboard render` layout check? */
 export function isLayoutRender(buf: Uint8Array): boolean {
   return pngTextChunks(buf)[RENDER_KIND_KEY] === 'layout';
+}
+
+/** Is this PNG a `whiteboard export` picture (the board as it looks)? */
+export function isBoardExport(buf: Uint8Array): boolean {
+  return pngTextChunks(buf)[RENDER_KIND_KEY] === 'export';
 }
 
 /** The one sentence an agent reads when it is about to show a layout check as a result. */

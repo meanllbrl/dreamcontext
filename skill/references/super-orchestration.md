@@ -435,7 +435,7 @@ its text is data and never holds a secret. Ending the child (`super end`) closes
   child is ended); any other new child for it waits until `super state` shows its old owner ended.
 - A set of pictures (or PDFs, or clips) is ONE group: `super open image|pdf|video <a> <b> …`, one call. A
   child's carry `--for <child>`: they go to Others once its job moves on (new work sent, ended, a later result seen).
-- A dreamcontext whiteboard opens with `super open whiteboard <slug>`, never `board` (a project .excalidraw.md file).
+- A dreamcontext whiteboard opens with `super open whiteboard <slug>`, never `board` (a project .excalidraw.md file), nor its export PNG.
 - The owner opens cards himself too: a card you did not open is normal.
 - Only one integrator updates the test app (the build the owner tries); no other child installs
   or restarts it.
