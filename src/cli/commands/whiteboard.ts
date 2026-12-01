@@ -72,6 +72,7 @@ import { FOCUS_MAX_IDS, focusBlock, focusLines } from '../../lib/whiteboards/foc
 import { MOCKUP_DEFAULT_WIDTH, runMockup, type MockupFile, type MockupPlace } from '../../lib/whiteboards/mockup.js';
 import { contentRegion, fitScale, MAX_SIDE, renderScene } from '../../lib/whiteboards/render.js';
 import { shootBoard } from '../../lib/whiteboards/board-shots.js';
+import { boardExportPlan } from '../../lib/whiteboards/board-export.js';
 import { registerDesignCommands } from './whiteboard-design.js';
 import { affectedBy, boardDesignOf, type BoardDesign } from '../../lib/whiteboards/design.js';
 
@@ -730,18 +731,8 @@ function registerPlaceAndRender(wb: Command): void {
       if (opts.tag !== undefined && !isValidTag(opts.tag)) throw new WhiteboardValidationError(`invalid tag '${opts.tag}'`);
       const root = ensureContextRoot();
       const live = liveElements(readWhiteboard(root, slug).board.elements);
-      const split = opts.split as SplitMode | undefined;
-      let sections: Section[];
-      if (opts.tag !== undefined) {
-        tagBBox(live, opts.tag); // names the tags there are when this one is not
-        sections = splitBoard(live, 'tags', { wholeGroups: true }).filter((s) => s.tag === opts.tag);
-      } else if (split) {
-        sections = splitBoard(live, split, { wholeGroups: split === 'tags' });
-      } else {
-        sections = [{ label: slug, region: contentRegion(live, 20) }];
-      }
       // No --split and no --tag: one overview picture of the board, shrunk to fit one photo.
-      const shots = exportShots(live, sections, { fit: opts.tag === undefined && !split });
+      const { sections, shots } = boardExportPlan(live, slug, { split: opts.split as SplitMode | undefined, tag: opts.tag });
       if (shots.length === 0) throw new WhiteboardValidationError(`board '${slug}' has nothing to export`);
       // A .png names one picture, anything else a folder; one picture that cannot hold the result says how many it needs.
       const many = !/\.png$/i.test(opts.out);
@@ -766,6 +757,7 @@ function registerPlaceAndRender(wb: Command): void {
       const { shots: taken, missingPictures } = await shootBoard({
         contextRoot: root,
         slug,
+        markBoard: true,
         plans: shots.map((s) => ({ region: s.region, ids: s.ids ?? null, width: s.width })),
       });
       const files = taken.map((t, i) => {

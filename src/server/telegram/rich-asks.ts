@@ -39,7 +39,7 @@ import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import { dreamHtmlPage, fitDrawing } from '../../lib/telegram/render.js';
 import { cleanTitle } from '../../lib/telegram/urls.js';
 import { sendHubCommand, superTokenOfSession, tokenOfSession } from '../../lib/window-control.js';
-import { NOT_SENT, cardOut, fileMedia, notSentLine, pageWithOwnAssets, readProjectFile } from './cards.js';
+import { NOT_SENT, cardOut, fileMedia, notSentLine, pageWithOwnAssets, readProjectFile, type CardContext } from './cards.js';
 import { loneMedia } from '../../lib/telegram/preview-media.js';
 import { REFUSAL_WHY } from '../../lib/telegram/files.js';
 import { answerMemberPick } from './member-picks.js';
@@ -118,6 +118,8 @@ export interface RichAsksDeps {
   thumb?: PageThumber;
   /** A report page printed to PDF (cards.ts `reportPdf`); none = headless Chromium. Tests pass a fake. */
   renderPdf?: PagePdfRenderer;
+  /** A whiteboard card's phone pictures (cards.ts); none = its text line. */
+  renderWhiteboard?: CardContext['renderWhiteboard'];
 }
 
 /** The head an ask's first question carries. */
@@ -236,7 +238,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       if (!c) continue;
       if (items.length >= 10) { if (report) counts.reportMissed++; continue; }
       const t0 = Date.now();
-      const out = await cardOut({ contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}), mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
+      const out = await cardOut({ contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}), ...(deps.renderWhiteboard ? { renderWhiteboard: deps.renderWhiteboard } : {}), mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
       const made = Date.now() - t0;
       if (out.kind !== 'media') { await hub.reply(ab, out.line); continue; }
       // A file that just reached the chat (the same card on the stage, a retry of this ask) is

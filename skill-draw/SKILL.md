@@ -54,7 +54,9 @@ A design board (themes, masters, copies): `skill-design/design-board.md` and
 - Never hand-write Excalidraw scene JSON: write a spec and run the builder.
 - Never write a whiteboard file directly: `whiteboard draw <board> --spec spec.json` (or `--file`).
 - Never open a browser to check a drawing. `render` is a layout check (pictures are crossed boxes);
-  to show the owner a board, `whiteboard export <board> --split tags --out <folder>`.
+  To show the owner a board, open the LIVE board (Super: `super open whiteboard <board>`; chat:
+  `![board](_dream_context/whiteboards/<board>/<board>.excalidraw.md)`), never its exported pictures;
+  `whiteboard export <board> --split tags --out <folder>` only for a picture that leaves the app.
 
 ## 5. Where the builder is
 

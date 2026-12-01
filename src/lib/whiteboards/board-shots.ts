@@ -29,7 +29,7 @@ import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import type { BBox } from './ops.js';
 import { withPngText } from './raster.js';
-import { RENDER_KIND_KEY } from './render-mark.js';
+import { BOARD_SLUG_KEY, RENDER_KIND_KEY } from './render-mark.js';
 
 /** Device pixels per CSS pixel in a shot: sharp text on a phone. */
 export const SHOT_DPR = 2;
@@ -215,6 +215,9 @@ export interface ShootOptions {
    * of process (design mode, D20): a picture shows a state's end, never a mid-transition frame.
    */
   reducedMotion?: boolean;
+  /** Write the board's slug into each picture (`BOARD_SLUG_KEY`): a picture OF the board (an
+   *  export), never a design-mode screen drawn on it. */
+  markBoard?: boolean;
 }
 
 export async function shootBoard(opts: ShootOptions): Promise<BoardShots> {
@@ -283,7 +286,7 @@ export async function shootBoard(opts: ShootOptions): Promise<BoardShots> {
         );
         if (!shown?.ok) throw new BoardShotError(`the board page could not draw section ${i + 1}: ${shown?.error ?? 'unknown'}`);
         const shot = await c.send<{ data: string }>('Page.captureScreenshot', { format: 'png', fromSurface: true }, sessionId, SHOW_TIMEOUT_MS);
-        const png = withPngText(Buffer.from(shot.data, 'base64'), { [RENDER_KIND_KEY]: 'export' });
+        const png = withPngText(Buffer.from(shot.data, 'base64'), { [RENDER_KIND_KEY]: 'export', ...(opts.markBoard ? { [BOARD_SLUG_KEY]: opts.slug } : {}) });
         shots.push({ png, width, height });
         opts.onShot?.(i + 1, opts.plans.length);
       }

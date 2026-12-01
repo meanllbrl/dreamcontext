@@ -5,6 +5,9 @@
  * project yet" forever, then had the whiteboard's own path refused. A whiteboard named through
  * `board` (its slug, its folder or its file) is read as the whiteboard it is.
  */
+import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
+import { BOARD_SLUG_KEY, pngTextChunks, RENDER_KIND_KEY } from '../whiteboards/render-mark.js';
 
 /** A whiteboard slug, as the window reads it (`whiteboardPath` in SuperContainer.tsx). */
 export const WHITEBOARD_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
@@ -35,4 +38,51 @@ export function whiteboardSlugOfBoardRef(raw: string, contextDir = '_dream_conte
 export function boardRerouteNote(slugs: readonly string[]): string {
   return `opened as a whiteboard: a dreamcontext whiteboard opens with \`super open whiteboard ${slugs[0]}\`, never \`board\` `
     + '(board is a project .excalidraw.md file outside the whiteboards folder)';
+}
+
+/**
+ * The whiteboard a picture is an export of, or null (2026-12-01: a Super opened a board's
+ * exported PNG with `super open image`, and the owner got a frozen picture instead of the live
+ * board). Read from the PNG's own head: the `export` kind with the board's slug (written since
+ * this change), else, for an older export, its file name (`<slug>-NN-<section>.png` from a split,
+ * `<slug>.png`). Only a board this project has counts. A layout check, any other picture: null.
+ */
+export function whiteboardOfExportPicture(head: Uint8Array, fileName: string, exists: (slug: string) => boolean): string | null {
+  const text = pngTextChunks(head);
+  if (text[RENDER_KIND_KEY] !== 'export') return null;
+  const named = text[BOARD_SLUG_KEY];
+  if (named !== undefined) return WHITEBOARD_SLUG_RE.test(named) && exists(named) ? named : null;
+  const base = fileName.replace(/^.*\//, '').replace(/\.png$/i, '');
+  const candidates = [base];
+  for (const m of base.matchAll(/-\d{2,}-/g)) candidates.push(base.slice(0, m.index));
+  for (const slug of candidates) if (WHITEBOARD_SLUG_RE.test(slug) && exists(slug)) return slug;
+  return null;
+}
+
+/** The first bytes of a project file (where a PNG keeps its text), or null: a symlink out of the
+ *  project, a folder, anything unreadable. */
+export function projectFileHead(projectRoot: string, rel: string, bytes = 64 * 1024): Buffer | null {
+  try {
+    const root = realpathSync(projectRoot);
+    const target = realpathSync(join(projectRoot, rel));
+    if (!target.startsWith(root + sep)) return null;
+    const st = statSync(target);
+    if (!st.isFile()) return null;
+    const fd = openSync(target, 'r');
+    try {
+      const head = Buffer.alloc(Math.min(st.size, bytes));
+      readSync(fd, head, 0, head.length, 0);
+      return head;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** The note an image open rerouted to the live board carries. */
+export function exportRerouteNote(slugs: readonly string[]): string {
+  return `opened the live board: that picture is an export of whiteboard ${slugs.join(', ')}. Show a board with \`super open whiteboard ${slugs[0]}\` `
+    + '(`super present <card>` puts it in front); its card reaches Telegram as the board\'s pictures by itself, so never open the export';
 }
