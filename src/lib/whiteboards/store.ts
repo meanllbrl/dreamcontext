@@ -51,6 +51,8 @@ const GITATTRIBUTES = '* merge=binary\n';
 const GITIGNORE = '.locks/\n*.tmp\n';
 
 const LOCK_WAIT_MS = 5_000;
+/** A write on a large board holds the lock about 0.3 s; two minutes is a queue of ~400 writes. */
+const LOCK_MAX_WAIT_MS = 120_000;
 const LOCK_STALE_MS = 30_000;
 
 /**
@@ -409,7 +411,10 @@ export async function ensureDefaultWhiteboard(root: string): Promise<{ slug: str
 export interface MutateOptions {
   /** Server origin, so a web widget URL pointing back at the dashboard is refused (D7). */
   selfOrigin?: string;
+  /** How long a write waits for a lock whose holder does not change. */
   lockWaitMs?: number;
+  /** The most a write waits in all while the lock keeps changing hands (a moving queue). */
+  lockMaxWaitMs?: number;
   /**
    * Runs inside the board's lock once this call is settled: after the rename when it wrote
    * (`changed`), or after deciding nothing changed. The quick-edit journal hangs off it, so a
@@ -524,7 +529,13 @@ export async function mutateWhiteboard(
   const { dir, file } = resolveWhiteboardPath(root, slug);
   const base = ensureWhiteboardsDir(root);
   const lockPath = join(base, '.locks', `${slug}.lock`);
-  const held = await acquireFileLockWithin(lockPath, { waitMs: opts.lockWaitMs ?? LOCK_WAIT_MS, staleMs: LOCK_STALE_MS });
+  // Parallel writers (several sessions converting one big board) take turns: a writer waits as
+  // long as the queue moves, so a write is never refused only because others came first.
+  const held = await acquireFileLockWithin(lockPath, {
+    waitMs: opts.lockWaitMs ?? LOCK_WAIT_MS,
+    staleMs: LOCK_STALE_MS,
+    whileMoving: { maxWaitMs: opts.lockMaxWaitMs ?? LOCK_MAX_WAIT_MS },
+  });
   if (!held) throw new WhiteboardLockError(`whiteboard '${slug}' is busy (another write holds its lock); try again`);
   try {
     // Re-resolve under the lock: the board may have been deleted while we waited.
