@@ -51,6 +51,8 @@ const ROOT_INSTRUCTIONS_SUMMARY: Record<ManagedBlockRefreshAction, string> = {
   unchanged: 'CLAUDE.md managed block already current',
   absent: 'no dreamcontext block in CLAUDE.md, left alone',
   'not-a-file': 'CLAUDE.md is not a regular file (symlink?), left alone',
+  migrated: 'old dreamcontext block in CLAUDE.md replaced by the managed block (backup kept)',
+  failed: 'old dreamcontext block in CLAUDE.md not migrated (backup or write failed), left alone',
 };
 
 /**
@@ -307,10 +309,17 @@ export function registerUpdateCommand(program: Command): void {
           // project already carries one: update never creates the file and never
           // adds a block the user removed (that is `install-instructions`' job).
           try {
-            rootInstructions = refreshManagedInstructionsBlock(projectRoot, 'claude').action;
-            if (rootInstructions === 'refreshed') {
-              installed.push('CLAUDE.md (managed block)');
+            const refresh = refreshManagedInstructionsBlock(projectRoot, 'claude');
+            rootInstructions = refresh.action;
+            if (rootInstructions === 'refreshed' || rootInstructions === 'migrated') {
+              installed.push(refresh.legacy === 'migrated'
+                ? 'CLAUDE.md (old dreamcontext block replaced by the managed block)'
+                : refresh.legacy === 'removed'
+                  ? 'CLAUDE.md (managed block; old dreamcontext block removed)'
+                  : 'CLAUDE.md (managed block)');
             }
+            if (refresh.backup) notes.push(chalk.dim(`CLAUDE.md backup: ${refresh.backup} (delete it once you are happy)`));
+            if (refresh.warning) notes.push(chalk.yellow(refresh.warning));
           } catch (e: unknown) {
             const msg = e instanceof Error ? e.message : String(e);
             notes.push(chalk.yellow(`CLAUDE.md managed block not refreshed: ${msg}`));

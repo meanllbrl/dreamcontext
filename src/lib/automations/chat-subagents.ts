@@ -94,7 +94,7 @@ const SUBAGENT_RULE = [
  * briefing section). `exclude` is the agent the chat itself speaks as; `routing` picks the
  * ordinary Chat tab's routing rule over the plain sub-agent wording (see ROUTING_RULE).
  */
-export function chatSubagents(contextRoot: string, opts: { exclude?: string; home?: string; routing?: boolean } = {}): ChatSubagents | null {
+export function chatSubagents(contextRoot: string, opts: { exclude?: string; home?: string; routing?: boolean; ruleOnly?: boolean } = {}): ChatSubagents | null {
   const callable: AutomationManifest[] = [];
   let targets: AutomationManifest[] = [];
   try { targets = listAgentTargets(contextRoot, opts.home); } catch { targets = []; }
@@ -117,7 +117,9 @@ export function chatSubagents(contextRoot: string, opts: { exclude?: string; hom
   const roster = [
     "## This project's agents",
     ...(opts.routing ? ROUTING_RULE : SUBAGENT_RULE),
-    ...callable.map((m) => `- \`${m.slug}\` ${nameOf(m)}: ${summaryOf(m)}`),
+    // `ruleOnly` (a Super's delegated child, plan baslangic-baglami D7): the agent listing already
+    // names each agent with its summary, so the rule alone, the same text for every such child.
+    ...(opts.ruleOnly ? [] : callable.map((m) => `- \`${m.slug}\` ${nameOf(m)}: ${summaryOf(m)}`)),
   ].join('\n');
   return { agents, roster };
 }

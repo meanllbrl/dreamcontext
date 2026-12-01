@@ -110,7 +110,11 @@ const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const NETWORK_TOOLS = new Set(['WebFetch', 'WebSearch']);
 const NOOP_ALLOW = new Set(['TodoWrite', 'ToolSearch', 'BashOutput', 'TaskOutput']);
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task', 'Workflow']);
-const NOOP_DENY = new Set(['EnterPlanMode', 'ExitPlanMode']);
+/** Denials that take nothing the policy grants: Claude's plan mode, and the three tools a Super's
+ *  delegated child goes without (plan baslangic-baglami D3: listing peers, /loop wake-ups). */
+const NOOP_DENY = new Set(['EnterPlanMode', 'ExitPlanMode', 'ListAgents', 'ScheduleWakeup']);
+/** Denying one of these turns sub-agents off. `Workflow` alone does not: `Agent` still runs them. */
+const SUBAGENT_DENY = new Set(['Agent', 'Task']);
 const DENIED_ORDER: readonly DeniedKind[] = ['write', 'shell', 'network', 'mcp', 'subagents'];
 
 /**
@@ -271,7 +275,7 @@ export function policyOf(argv: readonly string[], run: RunKind, surface: string)
     else if (/^mcp__/.test(r)) { denied.add('mcp'); pol.mcp = false; }
     else if (r === 'Bash') { denied.add('shell'); pol.shell = { base: 'none', allow: [] }; }
     else if (WRITE_TOOLS.has(r)) { denied.add('write'); pol.write = { scope: 'none', allow: [] }; }
-    else if (SUBAGENT_TOOLS.has(r)) { denied.add('subagents'); pol.subagents = false; }
+    else if (SUBAGENT_DENY.has(r)) { denied.add('subagents'); pol.subagents = false; }
     else if (READ_RULE.test(r)) {
       pol.readDeny ??= { homeDirs: [], homeFiles: [], anywhere: [] };
       denyReadInto(pol.readDeny, READ_RULE.exec(r)![1]!);
