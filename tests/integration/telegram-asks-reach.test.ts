@@ -527,14 +527,28 @@ describe('a card buried under later turns stays where it is, pinned (owner 2026-
     h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'tq', name: 'Bash', input: { command: 'dreamcontext super ask' } }] } });
     await writeState({ queue: [superAsk('ask-1', 'Hangi renk?', ['Mor', 'Yeşil'], Date.now())] });
     await afterWrite();
-    await vi.waitFor(() => expect(live()).toHaveLength(1), { timeout: 3000 });
+    // The card waits for the turn's text to be final (owner 2026-12-01). The reply to the asking
+    // call says so at once: it goes for certain, under this turn's text (no 8 s wait on a send
+    // its own turn holds back, no "NOT seen" that would invite a "a card waits" line).
+    const t0 = Date.now();
+    await settleOwnerReach('ask-1', 3000);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    const reach = ownerQuestionReach(await readSuperState(root), 'ask-1');
+    expect(reach).toMatchObject({ reached: true, telegram: 'after_turn' });
+    expect(reach.via).toContain('telegram');
+    expect(reach.note).toMatch(/when this turn ends/);
+    expect(reach.note).toMatch(/write no line that a question waits/);
+    expect(live()).toHaveLength(0);
     h.observe({ type: 'result', subtype: 'success', is_error: false, result: '' });
+    await vi.waitFor(() => expect(live()).toHaveLength(1), { timeout: 3000 });
     await quiet(); await quiet();
     const card = String(live()[0].params.text);
     expect(card).toContain('Hangi renk?');
     expect(card).toContain('ikisini de denedim');
     expect(tg.texts().filter((t) => t.includes('ikisini de denedim'))).toHaveLength(1);
     expect(tg.sent('editMessageText')).toHaveLength(0);
+    // Once it landed the record says so, as for any card.
+    expect(ownerQuestionReach(await readSuperState(root), 'ask-1')).toMatchObject({ reached: true, telegram: 'sent' });
     tg.dump('soru-bulgu');
   });
 });

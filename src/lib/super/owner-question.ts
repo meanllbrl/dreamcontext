@@ -54,9 +54,11 @@ export interface OwnerQuestionReach {
   telegram?: TelegramReach;
 }
 
-export type TelegramReach = 'sent' | 'sending' | 'failed' | 'at_mac' | 'no_bot';
-/** What the Telegram sink says of one item: taken (it sends it on its own), or why not. */
-export type TelegramTake = boolean | 'at_mac' | 'no_bot';
+export type TelegramReach = 'sent' | 'sending' | 'after_turn' | 'failed' | 'at_mac' | 'no_bot';
+/** What the Telegram sink says of one item: taken (it sends it on its own), taken and held until
+ *  the asking turn ends (`after_turn`: the Super's own card goes under that turn's text, owner
+ *  2026-12-01), or why not. */
+export type TelegramTake = boolean | 'after_turn' | 'at_mac' | 'no_bot';
 
 export interface OwnerQuestionPush {
   vault: string;
@@ -208,19 +210,22 @@ function bodyOf(item: SuperQueueItem): string {
   return clip(shownQuestion(item.ownerText)) || 'A question is waiting for your answer.';
 }
 
-function noteFor(item: SuperQueueItem, shown: boolean, ahead: number, via: OwnerChannel[], reached: boolean, why?: string): string {
+function noteFor(item: SuperQueueItem, shown: boolean, ahead: number, via: OwnerChannel[], reached: boolean, why?: string, afterTurn = false): string {
   const answer = item.kind === 'question'
     ? 'His pick goes to the child directly, or he writes to you.'
     : 'His answer is his next message to you.';
+  // Held for this turn's end: his phone gets this turn's text first, then the card under it.
+  const onTelegram = afterTurn ? 'Goes to his Telegram with its buttons when this turn ends, under the text you write in it' : 'Reached him on Telegram, with its buttons';
   if (!shown) {
     if (via.includes('telegram')) {
-      return `Reached him on Telegram, with its buttons. On the Mac it is a card in your chat and waits in his bar behind ${ahead} item(s). The card carries the choice: write no line that a question waits and never repeat it in your text; end your turn. ${answer}`;
+      return `${onTelegram}. On the Mac it is a card in your chat and waits in his bar behind ${ahead} item(s). The card carries the choice: write no line that a question waits and never repeat it in your text; end your turn. ${answer}`;
     }
     return `Not shown yet: ${why ?? `in his bar it waits behind ${ahead} item(s)`}. It is a card in your chat and is announced when it comes up. He has not seen it: do not tell him you asked.`;
   }
   if (!reached) {
     return `NOT seen: ${why ?? 'nothing reached him'}${via.includes('notch') ? ' (only the notch lists it)' : ''}. It waits as a card in your chat and at the head of his bar. One short line that a card waits is allowed here, never the choice itself: your reply reaches him when he is back. ${answer}`;
   }
+  if (afterTurn) return `${onTelegram}; it waits as a card in your chat and at the head of his bar. The card carries the choice: write no line that a question waits and never repeat it in your text; end your turn; never wait for it. ${answer}`;
   return `Reached him (${via.join(', ')}): it waits as a card in your chat and at the head of his bar, with its buttons. The card carries the choice: write no line that a question waits and never repeat it in your text; end your turn; never wait for it. ${answer}`;
 }
 
@@ -316,7 +321,7 @@ function offerOpenItems(v: () => string, session: string, queue: readonly SuperQ
     // Held for the Super Agent's turn (K9): offered when the hold ends.
     if (ringHeld(q.id, now)) continue;
     const t = tgItems.get(q.id);
-    if (t && (t.state === 'sent' || t.state === 'sending')) continue;
+    if (t && (t.state === 'sent' || t.state === 'sending' || t.state === 'after_turn')) continue;
     if (t?.state === 'failed' && !reachable && (t.tries >= TG_TRIES || now < (t.nextAt ?? 0))) continue;
     let took: TelegramTake = false;
     try { took = sinks.telegram({ vault: v(), sessionId: session, item: q }); } catch { took = false; }
@@ -325,6 +330,11 @@ function offerOpenItems(v: () => string, session: string, queue: readonly SuperQ
       const settle = new Promise<void>((r) => { done = r; });
       tgItems.delete(q.id);
       tgItems.set(q.id, { vault: v(), state: 'sending', tries: (reachable ? 0 : t?.tries ?? 0) + 1, settle, done });
+    } else if (took === 'after_turn') {
+      // Certain to go once the turn that asked it ends: nothing to wait on now (`settleOwnerReach`
+      // would hold the asking call itself). The send's outcome still lands by `noteTelegramSend`.
+      tgItems.delete(q.id);
+      tgItems.set(q.id, { vault: v(), state: 'after_turn', tries: (reachable ? 0 : t?.tries ?? 0) + 1 });
     } else if (took === 'at_mac' || took === 'no_bot') {
       if (t?.state !== 'failed') tgItems.set(q.id, { vault: v(), state: took, tries: t?.tries ?? 0 });
     } else if (t && t.state !== 'failed') {
@@ -370,7 +380,7 @@ function closeTelegramItems(v: () => string, queue: readonly SuperQueueItem[]): 
     const item = queue.find((q) => q.id === id);
     if (item && announces(item)) continue;
     tgItems.delete(id);
-    if (t.state === 'sent' || t.state === 'sending') {
+    if (t.state === 'sent' || t.state === 'sending' || t.state === 'after_turn') {
       try { sinks.telegramClosed({ vault: t.vault, id }); } catch { /* best-effort */ }
     }
   }
@@ -384,7 +394,7 @@ export function offerOwnerItemsToTelegram(vault: string, state: Pick<SuperState,
   if (state.enabled && state.session) offerOpenItems(v, state.session, state.queue, true, laterKeys(state));
 }
 
-const TG_WHY: Record<Exclude<TelegramReach, 'sent'>, string> = {
+const TG_WHY: Record<Exclude<TelegramReach, 'sent' | 'after_turn'>, string> = {
   sending: 'the message is still on its way (it may land in a moment; nothing confirmed it yet)',
   failed: 'Telegram refused the message; it goes again with the next change of the queue after a short wait, and at once when he next writes from Telegram',
   at_mac: 'he is at the Mac, so Telegram gets nothing; it goes there the moment he writes from Telegram',
@@ -417,12 +427,14 @@ export function ownerQuestionReach(state: Pick<SuperState, 'queue'> & Partial<Pi
   // He is away and Telegram was meant to carry it (`sending`, `failed`): what the Mac showed (its
   // screen, banner, notch) is not him seeing it (owner 2026-11-16: `reached: true` came back while
   // his phone showed no card). Only his phone counts then.
-  const away = t?.state === 'sending' || t?.state === 'failed';
+  const away = t?.state === 'sending' || t?.state === 'failed' || t?.state === 'after_turn';
   const via: OwnerChannel[] = (known?.via ?? []).filter((x) => !away || x === 'phone');
-  // Only a send that LANDED is a reach (review r1): one still on its way is said as such.
-  if (t?.state === 'sent') via.push('telegram');
+  // Only a send that LANDED is a reach (review r1): one still on its way is said as such. A card
+  // held for the asking turn's end goes for certain, under that turn's text: a reach, said so.
+  const afterTurn = t?.state === 'after_turn';
+  if (t?.state === 'sent' || afterTurn) via.push('telegram');
   const reached = via.some((x) => x !== 'notch');
-  const tg = t && t.state !== 'sent' ? `Telegram: ${TG_WHY[t.state]}${t.why ? ` (${t.why})` : ''}` : null;
+  const tg = t && t.state !== 'sent' && t.state !== 'after_turn' ? `Telegram: ${TG_WHY[t.state]}${t.why ? ` (${t.why})` : ''}` : null;
   let why: string | undefined;
   if (!reached) {
     why = [
@@ -432,7 +444,7 @@ export function ownerQuestionReach(state: Pick<SuperState, 'queue'> & Partial<Pi
   }
   return {
     shown, ahead, via, reached,
-    note: noteFor(item, shown, ahead, via, reached, why),
+    note: noteFor(item, shown, ahead, via, reached, why, afterTurn),
     ...(known?.held ? { held: true as const } : {}),
     ...(why ? { why } : {}),
     ...(t ? { telegram: t.state } : {}),

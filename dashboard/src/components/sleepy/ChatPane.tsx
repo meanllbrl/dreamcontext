@@ -2736,7 +2736,7 @@ export function ChatPane({
   let ownerCardsAt: Map<string, SuperQueueItem[]> | null = null;
   const settledOf = (seg: RunSegment<ChatItem>): SuperQueueItem[] => {
     if (!timedItems.length) return [];
-    ownerCardsAt ??= anchorOwnerCards(drawnForCards, timedItems);
+    ownerCardsAt ??= anchorOwnerCards(drawnForCards, timedItems, timedQuestions);
     const ids = seg.kind === 'run' ? seg.items.map((it) => it.id) : [seg.item.id];
     return ids.flatMap((id) => ownerCardsAt!.get(id) ?? []).filter((q) => threadShows({ item: q.id, sessionId: q.sessionId }));
   };

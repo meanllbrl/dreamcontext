@@ -160,8 +160,9 @@ function failure(err: unknown): string {
   return redactSecrets(String((err as Error)?.message ?? err ?? 'unknown')).replace(/\s+/g, ' ').slice(0, 200);
 }
 
-/** One queue item to its bot, once at a time. True = taken (the outcome is reported later). */
-function offerItem(hub: TelegramHub, ab: ActiveBinding, sessionId: string, item: SuperQueueItem): boolean {
+/** One queue item to its bot, once at a time. True = taken (the outcome is reported later);
+ *  `after_turn` = taken and held until the asking turn ends (hub.ts `sendAfterTurn`). */
+function offerItem(hub: TelegramHub, ab: ActiveBinding, sessionId: string, item: SuperQueueItem): true | 'after_turn' {
   if (sentItems.has(item.id)) return true;
   sentItems.add(item.id);
   // A text after the Super's own question card that re-says its answer is not sent (sent-once.ts).
@@ -170,10 +171,13 @@ function offerItem(hub: TelegramHub, ab: ActiveBinding, sessionId: string, item:
   // in line with its texts. A child's item or an approval is not the Super's turn speaking.
   // Marked before it is queued: the turn's texts queued after it know a card came first.
   const own = item.kind === 'ask' ? hub.ownAskOffered(sessionId, item.createdAt) : null;
-  hub.queueSend(sessionId, async () => {
-    // The running turn's own card: a short line it held just before (hub.ts `tails`) is its
-    // finding, carried INSIDE the card's message (owner 2026-11-25); one the gate holds goes first.
-    if (own?.inTurn) { const f = await hub.takeTail(sessionId); if (f) findings.set(item.id, f); }
+  // The running turn's own card: a short line it held just before (hub.ts `tails`) is its
+  // finding, carried INSIDE the card's message (owner 2026-11-25); one the gate holds goes first.
+  // Read here, in line with the texts written before the call, not when the card goes.
+  if (own?.inTurn) hub.queueSend(sessionId, async () => { const f = await hub.takeTail(sessionId); if (f) findings.set(item.id, f); return false; });
+  // The card itself goes once the turn's text is final (hub.ts `sendAfterTurn`): the text that
+  // explains it, written before the call or after it, reaches the phone first (owner 2026-12-01).
+  const job = async (): Promise<boolean> => {
     let outcome: SendOutcome;
     let fresh = false;
     try {
@@ -196,7 +200,11 @@ function offerItem(hub: TelegramHub, ab: ActiveBinding, sessionId: string, item:
     if ('ok' in outcome && outcome.ok && !(await stillOpen(ab, item))) await closeCopy(hub, item.id, null);
     if (own && 'ok' in outcome && outcome.ok) own.landed = true;
     return item.kind === 'ask' && 'ok' in outcome && outcome.ok;
-  });
+  };
+  // Held: the reply to `super ask` says it goes under this turn's text (owner-question.ts
+  // `after_turn`), never waits on a send its own turn holds back.
+  if (own?.inTurn && hub.sendAfterTurn(sessionId, job)) return 'after_turn';
+  if (!own?.inTurn) hub.queueSend(sessionId, job);
   return true;
 }
 

@@ -363,6 +363,44 @@ describe("the Super's own question stays where it was asked, above his next mess
   });
 });
 
+describe("the Super's own question goes UNDER the text of the turn that asked it (owner 2026-12-01, kitUP)", () => {
+  // The owner's screenshot, 1 Dec: an event turn (a job finished) folded into one line; the Super
+  // ran `super ask` (folded with the steps), THEN wrote "Podcast research is done..." (owner prose,
+  // kept). By time the card fell under the event line, so it sat ABOVE the text explaining it.
+  const turn: ChatItem[] = [
+    { kind: 'user', id: 'u1', text: 'ship the cart', ts: 1_000 },
+    { kind: 'user', id: 'ev', text: '[super batch] batch=b1', ts: 2_000 },
+    { kind: 'text', id: 'prose', index: 0, text: 'The research is done. A card waits for your decision.', done: true, ts: 2_600 },
+    { kind: 'text', id: 'prose2', index: 1, text: 'One more note.', done: true, ts: 2_700 },
+    { kind: 'user', id: 'u2', text: 'thanks', ts: 3_000 },
+    { kind: 'text', id: 'a2', index: 0, text: 'Noted.', done: true, ts: 3_500 },
+  ];
+  const ask = { id: 'q-podcast', sessionId: 'SUPER', kind: 'ask', state: 'escalated', createdAt: 2_400, ownerText: 'Podcasts?' } as SuperQueueItem;
+
+  it('text written after the call: the card is drawn after the last item of its turn, above his next message', () => {
+    const timed = placedByTime({ open: [ask] }, [], new Set());
+    expect([...anchorOwnerCards(turn, timed.items, timed.questions).keys()]).toEqual(['prose2']);
+  });
+
+  it('text written before the call lands the same: the turn\'s end', () => {
+    const q = { ...ask, createdAt: 2_650 } as SuperQueueItem;
+    const timed = placedByTime({ open: [q] }, [], new Set());
+    expect([...anchorOwnerCards(turn, timed.items, timed.questions).keys()]).toEqual(['prose2']);
+  });
+
+  it('a turn still streaming: the card follows its newest item (the tail of the chat)', () => {
+    const live = turn.slice(0, 3);
+    const timed = placedByTime({ open: [ask] }, [], new Set());
+    expect([...anchorOwnerCards(live, timed.items, timed.questions).keys()]).toEqual(['prose']);
+  });
+
+  it("a child's owner card keeps its place by time: only the Super's own questions move to the turn's end", () => {
+    const owner = card('run', { id: 'q-run', createdAt: 2_400 });
+    const timed = placedByTime({ open: [] }, [owner], new Set());
+    expect([...anchorOwnerCards(turn, timed.items, timed.questions).keys()]).toEqual(['ev']);
+  });
+});
+
 describe('a waiting card the transcript did not draw in place goes to the chat\'s head, never its tail (owner 2026-11-24)', () => {
   it('lists only waiting cards with no drawn place; settled and drawn ones are left out', () => {
     const early = card('run', { id: 'q-early', createdAt: 100 });

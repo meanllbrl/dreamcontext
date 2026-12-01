@@ -400,7 +400,10 @@ export class TelegramHub implements TelegramHubApi {
   private textChains = new Map<string, Promise<void>>();
   /** The Super's own ask offered to Telegram in its running turn (`ownAskOffered`): cleared at
    *  the turn's end; a text queued after it reads it as it is queued. */
-  private askInTurn = new Map<string, { landed: boolean; inTurn?: boolean }>();
+  private askInTurn = new Map<string, { landed: boolean; inTurn?: boolean; held?: boolean }>();
+  /** Per Super chat: its own question cards asked in the running turn, held until the turn's text
+   *  is final (`sendAfterTurn`), so the phone reads the explanation first, then the question. */
+  private cardsAfterTurn = new Map<string, { sends: Array<(turns: TgTurn[]) => Promise<boolean>>; timer: ReturnType<typeof setTimeout> | null }>();
   /** When each Super session's running turn began (wall clock, as a queue item's `createdAt`). */
   private turnStartedAt = new Map<string, number>();
   /** Per Super chat: how many sends LANDED on Telegram so far, so a held turn's end can tell whether
@@ -421,7 +424,7 @@ export class TelegramHub implements TelegramHubApi {
   private presence = new Map<BindingKey, { via: 'telegram' | 'mac'; at: number }>();
   /** Per Super chat: its turn's text waiting for the turn's last word (telegram-sade: one turn,
    *  one message). `interim` = a tool call came after it. Memory only. */
-  private held = new Map<string, { text: string; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark: SuperTurnMark; turn: number; cards: number; ask: { landed: boolean; inTurn?: boolean } | undefined; interim: boolean; timer: ReturnType<typeof setTimeout> | null }>();
+  private held = new Map<string, { text: string; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark: SuperTurnMark; turn: number; cards: number; ask: { landed: boolean; inTurn?: boolean; held?: boolean } | undefined; interim: boolean; timer: ReturnType<typeof setTimeout> | null }>();
   /** `${binding}:${job id}` → that job's one status message (telegram-sade). Memory only. */
   /** Per `${binding}:${job id}`: a job's ONE status message. `lines`/`done` are its block, `notes`
    *  the event lines folded into it (`foldEvent`), kept in its phone-ledger unit too (`keepStatus`):
@@ -547,6 +550,8 @@ export class TelegramHub implements TelegramHubApi {
     this.sadeTimer = null;
     for (const h of this.held.values()) if (h.timer) clearTimeout(h.timer);
     this.held.clear();
+    for (const c of this.cardsAfterTurn.values()) if (c.timer) clearTimeout(c.timer);
+    this.cardsAfterTurn.clear();
     this.pairings.clear();
     this.started = false;
   }
@@ -1897,7 +1902,11 @@ export class TelegramHub implements TelegramHubApi {
     if (!key) return;
     const ab = this.active.get(key);
     // A card, the turn's end or the chat's end: the text this turn wrote goes first, in order.
-    if (entry.status === 'asking' || entry.status === 'idle' || entry.status === 'gone') this.flushHeld(entry.sessionId, entry.status === 'asking');
+    if (entry.status === 'asking' || entry.status === 'idle' || entry.status === 'gone') {
+      this.flushHeld(entry.sessionId, entry.status === 'asking');
+      // Then the turn's own question cards: its text is final, so they go UNDER it.
+      this.releaseAfterTurn(entry.sessionId);
+    }
     if (entry.status === 'asking' && entry.pendingQuestion && ab) void this.sendPrompt(ab, entry.sessionId, entry.pendingQuestion).catch(() => {});
     if ((entry.status === 'working' || entry.status === 'starting') && !this.turnStartedAt.has(entry.sessionId)) this.turnStartedAt.set(entry.sessionId, Date.now());
     if ((entry.status === 'idle' || entry.status === 'gone') && from !== entry.status) {
@@ -2088,13 +2097,48 @@ export class TelegramHub implements TelegramHubApi {
    * An ask from an earlier turn (a retry, the turn-away flush) or one offered outside a turn
    * marks nothing: the running turn's texts are its own answer.
    */
-  ownAskOffered(sessionId: string, createdAt: number): { landed: boolean; inTurn?: boolean } {
+  ownAskOffered(sessionId: string, createdAt: number): { landed: boolean; inTurn?: boolean; held?: boolean } {
     const status = getChat(sessionId)?.status;
     const began = this.turnStartedAt.get(sessionId);
     if ((status !== 'working' && status !== 'starting' && status !== 'asking') || began === undefined || !(createdAt >= began)) return { landed: false };
     let m = this.askInTurn.get(sessionId);
     if (!m) { m = { landed: false, inTurn: true }; this.askInTurn.set(sessionId, m); }
     return m;
+  }
+
+  /**
+   * The Super's own question card, asked in its running turn (asks.ts `offerItem`): it goes once
+   * the turn's text is final, so the text that explains it reaches the phone FIRST, whether the
+   * Super wrote it before the `super ask` call or after it (owner 2026-12-01, kitUP: "önce soru
+   * sonra açıklaması geliyor"). Final = the turn ends, pauses on a question (`asking`), or the chat
+   * goes; a turn that keeps working long after it lets the card go at `HELD_CAP_MS`, never later.
+   * A chat not in a turn sends at once. True = held for the turn's end.
+   */
+  sendAfterTurn(sessionId: string, send: (turns: TgTurn[]) => Promise<boolean>): boolean {
+    const status = getChat(sessionId)?.status;
+    if (status !== 'working' && status !== 'starting') { this.queueSend(sessionId, send); return false; }
+    // The text written before the card leaves its hold now, in order, as any other send would.
+    this.flushHeld(sessionId, true);
+    const m = this.askInTurn.get(sessionId);
+    if (m) m.held = true;
+    let c = this.cardsAfterTurn.get(sessionId);
+    if (!c) {
+      const timer = setTimeout(() => this.releaseAfterTurn(sessionId), HELD_CAP_MS);
+      timer.unref?.();
+      c = { sends: [], timer };
+      this.cardsAfterTurn.set(sessionId, c);
+    }
+    c.sends.push(send);
+    return true;
+  }
+
+  /** The held question cards of this chat go now, after the text already queued, in the order asked. */
+  private releaseAfterTurn(sessionId: string): void {
+    const c = this.cardsAfterTurn.get(sessionId);
+    if (!c) return;
+    this.cardsAfterTurn.delete(sessionId);
+    if (c.timer) clearTimeout(c.timer);
+    for (const send of c.sends) this.queueSend(sessionId, send);
   }
 
   /**
@@ -2250,8 +2294,9 @@ export class TelegramHub implements TelegramHubApi {
       // Owner 2026-11-18 ("tekrara düşme"): on his phone the card IS the question. A short line,
       // with no reply mark, the turn writes after its own ask landed ("seçimlerini bekliyorum") only says it again;
       // the Super's prompt forbids it, and here it never reaches Telegram (the Mac still draws
-      // it). A real report after the card (owner-prose length) still goes.
-      if (h.ask?.landed && h.text.trim().length < OWNER_PROSE_MIN_CHARS && !splitReplySections(h.text).some((s) => s.refs.length)) return Promise.resolve(false);
+      // it). A real report after the card (owner-prose length) still goes. A card held for the
+      // turn's end (`sendAfterTurn`) counts too: it goes right after this text.
+      if ((h.ask?.landed || h.ask?.held) &&h.text.trim().length < OWNER_PROSE_MIN_CHARS && !splitReplySections(h.text).some((s) => s.refs.length)) return Promise.resolve(false);
       return this.onAssistantText(sessionId, h.text, { turns, inputs: h.inputs, mark: h.mark, turn: h.turn, cards: h.cards });
     }, true);
   }
