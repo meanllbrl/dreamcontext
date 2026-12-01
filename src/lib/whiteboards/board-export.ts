@@ -47,7 +47,9 @@ export async function boardPhonePictures(contextRoot: string, slug: string): Pro
       plans: shots.map((s) => ({ region: s.region, ids: s.ids ?? null, width: s.width })),
     });
     return taken.map((t, i) => ({ png: t.png, label: shots[i].label }));
-  } catch {
+  } catch (err) {
+    // The text line still goes; the log says why the pictures did not.
+    process.stderr.write(`[telegram] whiteboard ${slug} not drawn as pictures: ${err instanceof Error ? err.message : String(err)}\n`);
     return null;
   }
 }

@@ -44,7 +44,7 @@ export interface CardContext {
   /** `render_card` for an insight container → PNG slices, or null (text). */
   renderInsight?: (containerId: string) => Promise<Buffer[] | null>;
   /** A whiteboard → its phone pictures (`whiteboard export --split tags`), or null (text).
-   *  Unwired (tests, an ask's --show) = the text line. */
+   *  Unwired (tests) = the text line. */
   renderWhiteboard?: (contextRoot: string, slug: string) => Promise<{ png: Buffer; label: string }[] | null>;
   isGitIgnored?: ClassifyOptions['isGitIgnored'];
   /** Media-only roots outside the project (`media-roots.ts` `superMediaRoots`): a picture the
