@@ -199,6 +199,41 @@ describe('whiteboard store: mutate', () => {
     await expect(mutateWhiteboard(root, slug, (b) => { b.elements.push(note('a0')); }, { lockWaitMs: 2000 })).resolves.toMatchObject({ changed: true });
   });
 
+  it('keeps waiting while the lock changes hands, so a queue of parallel writers never refuses one of them', async () => {
+    const { slug } = createWhiteboard(root, 'b');
+    const lock = join(whiteboardsDir(root), '.locks', `${slug}.lock`);
+    mkdirSync(join(whiteboardsDir(root), '.locks'), { recursive: true });
+    // Six other writers take turns, 50 ms each: 300 ms of queue, far past this write's 120 ms wait.
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now(), turn: 0 }));
+    const turns = (async () => {
+      for (let t = 1; t < 6; t++) {
+        await new Promise((r) => { setTimeout(r, 50); });
+        writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now(), turn: t }));
+      }
+      await new Promise((r) => { setTimeout(r, 50); });
+      rmSync(lock);
+    })();
+    const started = Date.now();
+    await expect(mutateWhiteboard(root, slug, (b) => { b.elements.push(note('a0')); }, { lockWaitMs: 120 })).resolves.toMatchObject({ changed: true });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+    await turns;
+  });
+
+  it('still gives up on a moving queue after the most it may wait in all', async () => {
+    const { slug } = createWhiteboard(root, 'b');
+    const lock = join(whiteboardsDir(root), '.locks', `${slug}.lock`);
+    mkdirSync(join(whiteboardsDir(root), '.locks'), { recursive: true });
+    let t = 0;
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now(), turn: t }));
+    const timer = setInterval(() => { writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now(), turn: ++t })); }, 30);
+    try {
+      await expect(mutateWhiteboard(root, slug, () => {}, { lockWaitMs: 100, lockMaxWaitMs: 300 })).rejects.toThrow(WhiteboardLockError);
+    } finally {
+      clearInterval(timer);
+      rmSync(lock, { force: true });
+    }
+  });
+
   it('releases the lock in finally after a throwing mutation', async () => {
     const { slug } = createWhiteboard(root, 'b');
     await expect(mutateWhiteboard(root, slug, () => { throw new Error('boom'); })).rejects.toThrow('boom');
