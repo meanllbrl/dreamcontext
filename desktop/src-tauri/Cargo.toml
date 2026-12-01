@@ -1,6 +1,6 @@
 [package]
 name = "dreamcontext-desktop"
-version = "0.41.26"
+version = "0.50.1"
 edition = "2021"
 
 [lib]
