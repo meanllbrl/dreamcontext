@@ -736,3 +736,15 @@
   color: var(--color-text-tertiary);
   font-size: var(--font-size-2xs);
 }
+
+/* A far design card's still picture (designStill.ts): a bitmap the pan moves, nothing to click. */
+.wb-design-still {
+  display: block;
+  pointer-events: none;
+}
+
+.wb-design-still > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
