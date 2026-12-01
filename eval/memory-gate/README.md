@@ -55,6 +55,30 @@ It runs in three places:
   the branch into its base. If the base moved memory code since the gate ran, the hash differs and the
   gate has to be run again on the merged tree.
 
+## What the gate holds still
+
+A verdict must change only when the code changes what memory delivers. Two inputs used to move by
+themselves, and on 1 December they turned a beta red twice for a Super brief line that never reaches the
+judge (the judge's input was byte-identical with and without the line):
+
+- **The "needed when" lines.** The judge reads them beside every candidate, and sleep rewrites the live
+  store. The gate reads the exam's frozen copy (`<store>/when-lines/`, made by `gate.ts
+  --freeze-when-lines`) and refuses to run without one. The private receipt records its sha (`whenSha`).
+  Re-freezing is a deliberate step, never automatic.
+- **The judge's sampling.** The judge is a model: on the same input it can answer differently from run to
+  run. The gate pins each answer under its input and run index (`<store>/judge-pinned/<set>-<when>/`).
+  A later call with the same input in the same run index, from any build or a later gate run, gets that
+  answer after the original call's own wall time, so a hook deadline still meets it as live. Run indexes
+  keep separate samples, so the spread inside one gate stays. A failed or timed-out answer is never
+  pinned.
+
+So a change that does not alter what the judge reads gets the same answers and the same verdict, and a
+change that does alter it is sampled fresh. Nothing is skipped: every case still runs through the
+candidate's own hook, and everything after the judge is computed again. Each row records the sha of every
+judge input (`judgeInputShas`), so a red can be checked at once: same shas as the last pass means the
+judge saw nothing new. The limit: an answer pinned before a model update behind the judge's alias stays
+pinned until the next freeze or set change.
+
 ## The limit (read this)
 
 - **In CI the public receipt is the only proof, and it can be written by hand.** CI has no exam store, so

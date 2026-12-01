@@ -124,6 +124,67 @@ describe('reuse (--reuse)', () => {
   });
 });
 
+describe('pinned answers (the gate)', () => {
+  it('serves an identical input in the same run index to ANY build, the same one included, never another run index', () => {
+    const pinned = join(dir, 'store', 'pinned');
+    openBooking();
+    writeConfig({ pinned, run: 0, build: 'tree-acme01' });
+    const first = runShim(JUDGE_ARGV);
+    expect(first.status).toBe(0);
+    expect(existsSync(out)).toBe(true);
+    rmSync(out);
+    // The same build again (a later gate run): the pinned answer, no model call.
+    const again = runShim(JUDGE_ARGV);
+    expect(again.status).toBe(0);
+    expect(again.stdout).toBe(first.stdout);
+    expect(existsSync(out)).toBe(false);
+    // Another build, same run index: pinned too.
+    writeConfig({ pinned, run: 0, build: 'tree-acme02' });
+    expect(runShim(JUDGE_ARGV).stdout).toBe(first.stdout);
+    expect(existsSync(out)).toBe(false);
+    // Another run index keeps its own sample: a real call.
+    writeConfig({ pinned, run: 1, build: 'tree-acme01' });
+    runShim(JUDGE_ARGV);
+    expect(existsSync(out)).toBe(true);
+    rmSync(out);
+    // A changed input is a real call.
+    writeConfig({ pinned, run: 0, build: 'tree-acme01' });
+    runShim(JUDGE_ARGV, 'pick the files for: how do refunds work');
+    expect(existsSync(out)).toBe(true);
+    const recs = readRecords();
+    expect(recs.filter((r) => r.pinned)).toHaveLength(2);
+    expect(recs[1]).toMatchObject({ outcome: 'answered', reused: true, pinned: true, usd: 0 });
+  });
+
+  it("waits the pinned call's own wall time, so a hook deadline still meets it as live", () => {
+    const pinned = join(dir, 'store', 'pinned');
+    writeFake({ sleepMs: 400 });
+    openBooking();
+    writeConfig({ pinned, run: 0 });
+    runShim(JUDGE_ARGV);
+    rmSync(out);
+    const t0 = Date.now();
+    const r = runShim(JUDGE_ARGV);
+    expect(r.status).toBe(0);
+    expect(existsSync(out)).toBe(false);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(350);
+    const last = readRecords().at(-1)!;
+    expect(last.pinned).toBe(true);
+    expect(Number(last.ms)).toBeGreaterThanOrEqual(350);
+    expect(existsSync(join(dir, 'pending')) ? readdirSync(join(dir, 'pending')) : []).toEqual([]);
+  });
+
+  it('never pins a failed answer', () => {
+    const pinned = join(dir, 'store', 'pinned');
+    writeFileSync(fake, `#!${process.execPath}\nprocess.stdin.resume();process.stdin.on('end',()=>{process.stdout.write(JSON.stringify({type:'result',result:'',is_error:true,total_cost_usd:0})+'\\n');});\n`);
+    chmodSync(fake, 0o755);
+    openBooking();
+    writeConfig({ pinned, run: 0 });
+    runShim(JUDGE_ARGV);
+    expect(existsSync(pinned) ? readdirSync(pinned) : []).toEqual([]);
+  });
+});
+
 describe('forwarding', () => {
   it('forwards argv unchanged with the prompt on stdin, from a fresh 0700 temp folder outside the home folder, and passes the answer through', () => {
     openBooking();
