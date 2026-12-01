@@ -2,7 +2,7 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
-## [Unreleased]
+## [0.50.0] - 2026-12-01
 
 - **Telegram, like a person would use it.** A picture reaches the chat once: a retry, a second path or a restart never sends it again; asked for again later, one quiet line points at it. A question is one message under its pictures (one album), with the line that explains it inside; it never moves down, it is pinned while it waits and the pin goes once he answers. A job's status is one message, pinned while it runs, and a short update about it changes that message instead of a new one; after a restart the same message is edited. A short result with its pictures is one album, the result its caption.
 - **A slow, busy Mac.** At most 2 type-checks, test runs or browser checks run at once across the whole Mac, short ones included, and only 1 while it is hot or heavily loaded.
