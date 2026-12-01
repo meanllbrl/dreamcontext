@@ -197,11 +197,13 @@ describe('skill-initializer/SKILL.md', () => {
 });
 
 describe('README.md', () => {
-  it('Quick Start names the machine check, its flags and the private Node.js', () => {
+  it('Quick Start names the machine check, its flags and the app that carries its own Node (npm exit)', () => {
     expect(README).toContain('dreamcontext doctor --machine');
     expect(README).toContain('`setup --skip-machine`');
     expect(README).toContain('`--no-start`');
-    expect(README).toContain('`~/.dreamcontext/node`');
+    expect(README).toContain('releases/latest/download/dreamcontext-beta_aarch64.dmg');
+    expect(README).toContain('carries its own Node');
+    expect(README).not.toContain('npm install -g dreamcontext');
   });
 
   it('the Desktop App onboarding paragraph describes Continue with Claude, Project, Start reading and This Mac', () => {

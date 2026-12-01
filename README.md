@@ -163,29 +163,13 @@ The same memory mechanism powers every surface of the project. Files are structu
 
 ## Quick Start
 
-```bash
-curl -fsSL https://cdn.jsdelivr.net/npm/dreamcontext/install.sh | sh
-```
+**Mac (Apple Silicon): [download dreamcontext](https://github.com/meanllbrl/dreamcontext/releases/latest/download/dreamcontext-beta_aarch64.dmg)**
 
-> Served from the published npm package via CDN — works with a private repo, no GitHub access needed. **No Node.js? No problem.** With Homebrew the installer runs `brew install node`; without it, it downloads a pinned, checksum-verified official Node.js just for dreamcontext into `~/.dreamcontext/node` (no admin password, your other apps untouched) and adds it to your shell profile so `dreamcontext` stays on PATH in your next terminal (skip the automatic install with `DREAMCONTEXT_INSTALL_NO_NODE=1`). On macOS it also installs the optional [desktop app](#desktop-app) into `~/Applications` (skip with `DREAMCONTEXT_INSTALL_NO_APP=1`).
+> Open the DMG, drag **dreamcontext** into Applications and open it. No Node.js, no npm, no Homebrew: the app is signed and notarized by Apple, carries its own Node, puts `dreamcontext` on your Terminal's PATH and updates itself. Its first screens install and sign in Claude for you and open your first project. Full support for **Claude Code**; Codex and Antigravity chats run in the [desktop app](#desktop-app) too (see [Works With](#works-with)).
 
-**Windows** (PowerShell, no admin):
+**Windows, Linux and Intel Macs:** not available yet. dreamcontext ships as the Mac app for Apple Silicon for now.
 
-```powershell
-irm https://cdn.jsdelivr.net/npm/dreamcontext/install.ps1 | iex
-```
-
-> The same steps: with no usable Node.js it downloads a pinned, checksum-verified official Node.js into `%USERPROFILE%\.dreamcontext\node` and adds it to your user PATH, installs the CLI from npm, installs the [desktop app](#desktop-app) (a per-user installer, not code-signed yet, so SmartScreen may ask the first time), then runs setup. The same switches, as environment variables: `$env:DREAMCONTEXT_INSTALL_NO_NODE=1`, `$env:DREAMCONTEXT_INSTALL_NO_APP=1`, `$env:DREAMCONTEXT_INSTALL_NO_SETUP=1`.
->
-> **Installing the Windows app by hand?** [`dreamcontext-beta_x64-setup.exe`](https://github.com/meanllbrl/dreamcontext/releases/latest/download/dreamcontext-beta_x64-setup.exe) is not code-signed yet, so the first time you run it Windows SmartScreen says "Windows protected your PC": click **More info → Run anyway**. It installs for your user only (no admin), and from then on the app updates itself.
-
-**Manual install (npm):**
-
-```bash
-npm install -g dreamcontext
-```
-
-> Requires **Node.js >= 18**. Full support for **Claude Code**; Codex and Antigravity chats run in the [desktop app](#desktop-app) (see [Works With](#works-with)).
+**Installed with npm before?** dreamcontext no longer ships on npm; the last npm release is a bridge. Install the app above and open it once: from then on the `dreamcontext` command from npm hands every call to the app's own CLI, so your terminal and hooks keep working with no change. Until the app is installed, the npm copy reminds you once a day where to get it.
 
 ```bash
 # One-shot setup: checks this machine first (Node.js, Claude and its sign-in,
@@ -343,7 +327,7 @@ Light and dark mode with system detection; violet brand anchored by the dream-ge
 
 ## Desktop App
 
-> **macOS beta, Windows beta.** A native **Tauri 2** app that wraps the same dashboard server — one window for *every* project instead of a localhost tab per repo. Ships via the desktop release and the one-line installers, not the npm package.
+> **Mac, Apple Silicon.** A native **Tauri 2** app that wraps the same dashboard server — one window for *every* project instead of a localhost tab per repo. It is how dreamcontext ships: a signed DMG from [GitHub Releases](https://github.com/meanllbrl/dreamcontext/releases/latest/download/dreamcontext-beta_aarch64.dmg), never npm.
 
 ```bash
 dreamcontext app install      # Install to ~/Applications (no admin, no quarantine prompt); on Windows, the per-user installer

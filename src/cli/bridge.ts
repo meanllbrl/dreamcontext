@@ -18,9 +18,14 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { classifyCli, readAppCliRecord } from '../lib/cli-precedence.js';
 
-export const APP_DOWNLOAD_URL = 'https://github.com/meanllbrl/dreamcontext/releases/latest';
+// The newest stable DMG, always (GitHub's releases/latest/download redirect). install.sh holds the
+// same link (APP_DMG_URL); tests/unit/install-script.test.ts keeps the two equal.
+export const APP_DOWNLOAD_URL =
+  'https://github.com/meanllbrl/dreamcontext/releases/latest/download/dreamcontext-beta_aarch64.dmg';
 export const MOVE_NOTICE =
-  `dreamcontext now comes as a Mac app, no npm needed: ${APP_DOWNLOAD_URL} (this npm copy gets no more updates)`;
+  `dreamcontext now comes as a Mac app, no npm needed, and this npm copy gets no more updates. `
+  + `Download it: ${APP_DOWNLOAD_URL} (open the DMG, drag dreamcontext into Applications, open it once; `
+  + `from then on this command runs the app's dreamcontext)`;
 const NOTICE_EVERY_MS = 24 * 60 * 60 * 1000;
 
 export interface BridgeFacts {

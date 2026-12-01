@@ -16,6 +16,10 @@ NODE_BASE_URL="https://nodejs.org/dist/v24.21.0/"
 # src/lib/claude-path.ts) so either one recognises a profile the other already set up.
 NODE_RC_MARKER="# dreamcontext: Node.js on PATH"
 
+# dreamcontext now ships as a Mac app with its own Node (no npm). This link always serves the
+# newest stable DMG; src/cli/bridge.ts APP_DOWNLOAD_URL holds the same one.
+APP_DMG_URL="https://github.com/meanllbrl/dreamcontext/releases/latest/download/dreamcontext-beta_aarch64.dmg"
+
 say() {
   printf '%s\n' "$*"
 }
@@ -406,8 +410,33 @@ maybe_setup() {
   fi
 }
 
+# True on an Apple Silicon Mac, also when this shell runs under Rosetta (uname -m says x86_64).
+is_apple_silicon_mac() {
+  [ "$(uname -s)" = "Darwin" ] || return 1
+  [ "$(uname -m)" = "arm64" ] && return 0
+  [ "$(sysctl -n hw.optional.arm64 2> /dev/null)" = "1" ]
+}
+
+# An Apple Silicon Mac gets the app: no Node, no npm. The browser downloads the signed DMG;
+# the user drags dreamcontext into Applications and the app updates itself from then on.
+# Everywhere else the old npm CLI still installs below, but it gets no more updates.
+mac_app_first() {
+  if is_apple_silicon_mac; then
+    say "dreamcontext now comes as a Mac app; no Node.js or npm needed."
+    say "Download: ${APP_DMG_URL}"
+    say "Open the DMG, drag dreamcontext into Applications, then open it. It updates itself."
+    if have open; then
+      open "$APP_DMG_URL" 2> /dev/null || true
+    fi
+    exit 0
+  fi
+  say "The dreamcontext app is Mac only for now (Apple Silicon). Installing the last npm CLI instead;"
+  say "it keeps working but gets no more updates."
+}
+
 main() {
   say "==> dreamcontext installer"
+  mac_app_first
   ensure_node
   install_cli
   verify
