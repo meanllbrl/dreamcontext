@@ -134,9 +134,9 @@ export async function installInstructions(
   const existing = readFileSync(target, 'utf-8');
 
   // The old marked block goes first, so a file that has only it is never asked append/replace.
-  // A symlinked CLAUDE.md is never rewritten by this step.
+  // A symlinked CLAUDE.md is never rewritten by this step, and an explicit `skip` never runs it.
   let warning: string | undefined;
-  if (lstatSync(target).isFile()) {
+  if (requestedMode !== 'skip' && lstatSync(target).isFile()) {
     const plan = planLegacyMigration(existing, getFenceStart(platform), getFenceEnd(platform), block.trimEnd());
     if (plan.kind === 'ambiguous') warning = `${spec.targetFile}: ${plan.reason}; old block left untouched`;
     if (plan.kind === 'change') {
@@ -147,7 +147,9 @@ export async function installInstructions(
       if (written.ok) {
         return { action: 'updated', target, platform, backup: written.backup, legacy: plan.legacy };
       }
-      warning = written.warning;
+      // A failed backup or rename writes nothing at all, as `refreshManagedInstructionsBlock` does,
+      // so the warning's "left untouched" stays true.
+      return { action: 'skipped', target, platform, warning: written.warning };
     }
   }
 

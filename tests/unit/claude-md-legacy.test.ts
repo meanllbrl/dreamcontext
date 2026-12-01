@@ -206,4 +206,23 @@ describe('installInstructions with the old block', () => {
     expect(r.backup).toBeUndefined();
     expect(existsSync(claudeMd())).toBe(true);
   });
+
+  it('an explicit skip leaves an old-block-only file alone', async () => {
+    const before = OWNER_HEAD + OLD + OWNER_TAIL;
+    writeFileSync(claudeMd(), before, 'utf-8');
+    const r = await installInstructions(root, 'claude', 'skip');
+    expect(r.action).toBe('skipped');
+    expect(readFileSync(claudeMd(), 'utf-8')).toBe(before);
+    expect(backups()).toEqual([]);
+  });
+
+  it('a failed backup beside the fence writes nothing, so the warning stays true', async () => {
+    const before = OWNER_HEAD + OLD + '\n\n' + `${START}\nstale\n${END}` + OWNER_TAIL;
+    writeFileSync(claudeMd(), before, 'utf-8');
+    legacyWriteHooks.beforeBackup = () => { throw new Error('disk full'); };
+    const r = await installInstructions(root, 'claude');
+    expect(r.action).toBe('skipped');
+    expect(r.warning).toMatch(/no backup/);
+    expect(readFileSync(claudeMd(), 'utf-8')).toBe(before);
+  });
 });
