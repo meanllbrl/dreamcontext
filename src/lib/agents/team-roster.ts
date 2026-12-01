@@ -204,8 +204,8 @@ export function superSpawnTeamBlock(contextRoot: string, vault: string, home?: s
  * An ordinary Chat tab's `--agents` and roster (`routing: true`: the routing rule), or today's
  * sub-agent wording byte for byte (`routing: false`: a Super child, an agent's own tab).
  */
-export function chatSpawnRoster(contextRoot: string, opts: { exclude?: string; home?: string; routing: boolean }): ChatSubagents | null {
-  return chatSubagents(contextRoot, { exclude: opts.exclude, home: opts.home, routing: opts.routing });
+export function chatSpawnRoster(contextRoot: string, opts: { exclude?: string; home?: string; routing: boolean; ruleOnly?: boolean }): ChatSubagents | null {
+  return chatSubagents(contextRoot, { exclude: opts.exclude, home: opts.home, routing: opts.routing, ...(opts.ruleOnly ? { ruleOnly: true } : {}) });
 }
 
 // ─── A resumed or compacted Super: the block on an owner message ──────────────────────

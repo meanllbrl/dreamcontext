@@ -1,3 +1,4 @@
+import { hookSnapshotProfile } from '../../lib/spawn-profile.js';
 import { noteRunSession } from '../../lib/automations/run-session.js';
 import { readIndexStop } from '../../lib/embeddings/index-stop.js';
 import { logHandoff } from '../../lib/usage-records.js';
@@ -2578,6 +2579,9 @@ function spawnAutoSleep(tool: 'codex' | 'antigravity' | null = null): void {
   // same thing again by env flag, so neither alone is load-bearing.
   const env = { ...process.env };
   delete env.DREAMCONTEXT_TAB_SESSION;
+  // Its own session id already makes it `full` (spawn-profile.ts); dropped here too, so nothing reads them.
+  delete env.DREAMCONTEXT_SPAWN_PROFILE;
+  delete env.DREAMCONTEXT_SPAWN_SESSION;
   delete env.CLAUDE_CODE_SESSION_ID;
   // Nor the chat's AI Team route: a headless cycle must never be told to `super team ask`.
   delete env.DREAMCONTEXT_TEAM_ROUTE;
@@ -3423,7 +3427,10 @@ export function registerHookCommand(program: Command): void {
       }
 
       // Generate and output snapshot
-      const snapshot = generateSnapshot(undefined, { singleHook: claudeHook && !partsInstalled });
+      // A Super's delegated child bound to THIS session id opens without the Super's orientation
+      // sections (plan baslangic-baglami C1, C4); any other session, including one a child started, is full.
+      const profile = hookSnapshotProfile(process.env, sid, hookTool() === null);
+      const snapshot = generateSnapshot(undefined, { singleHook: claudeHook && !partsInstalled, ...(profile === 'child' ? { profile } : {}) });
       if (!snapshot) process.exit(0);
 
       // Thresholds come from `.config.json` `sleep.thresholds` (defaults when

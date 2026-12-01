@@ -1463,7 +1463,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     firstPrompt = `${wt ? `${worktreePreamble(wt, outward)}\n\n` : ''}${outward ? `${outwardLine(outward)}\n\n` : ruleGone ? `${RULE_GONE_LINE}\n\n` : ''}${refs ? referenceLines(refs) : ''}${DEV_SERVER_LINE}\n\n${childFacts(root, wt?.path, job.laneIntent)}${job.prompt}`;
     // From here exactly one of the window's spawn and the server's own start takes `childId`
     // (start-claim.ts), until past the last moment the server could still start it itself.
-    expectDelegatedChild(childId, deadline + 3 * delegateGraceMs + delegateMarginMs + HEADLESS_START_MS);
+    expectDelegatedChild(childId, deadline + 3 * delegateGraceMs + delegateMarginMs + HEADLESS_START_MS, Date.now(), { sleep: job.sleep === true });
     const r = await sendSuperCommand(c.token, 'delegate', {
       prompt: firstPrompt,
       mode: job.mode, model: job.model ?? '', effort: job.effort ?? '', brief: job.brief, title: job.title, deadline, childId,
@@ -1494,7 +1494,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         ok(res, rec.started === false ? rec : { ...rec, ...(await liveCheck(childId)) });
         return;
       }
-      const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+      const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), sleep: job.sleep === true });
       appendOpenLog('delegate_headless', { superId: c.superId, quick: true, waitedMs: Date.now() - sentAt, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
       if (h.ok && SESSION_ID_RE.test(h.sessionId)) {
         handedOver = true;
@@ -1556,7 +1556,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // child keeps the work until a window is there.
     // Only a window that is really gone: one reconnecting opens the tab itself (AC14).
     if (!r.ok && r.error === 'no_window' && r.sent === false && !succeeds && windowGone(c.token) && claimDelegatedChild(childId, 'headless')) {
-      const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), ...(extra.firstRead ? { firstRead: true } : {}) });
+      const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), sleep: job.sleep === true, ...(extra.firstRead ? { firstRead: true } : {}) });
       appendOpenLog('delegate_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
       if (h.ok && SESSION_ID_RE.test(h.sessionId)) { const rec = await recordStart(h.sessionId); ok(res, { ...rec, ...(rec.started === false ? {} : { started: true }), headless: true }); return; }
     }
@@ -1736,7 +1736,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
           if (p) { p.until = Date.now() + HEADLESS_START_MS + delegateGraceMs; p.holdUntil = Math.max(p.holdUntil, p.until); }
           if (p && job.migration?.length) noteMigrationStarting(root, p.holdUntil);
           triedHeadless = true;
-          const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+          const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), sleep: job.sleep === true });
           appendOpenLog('delegate_late_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
           if (h.ok && SESSION_ID_RE.test(h.sessionId)) { await recordStart(h.sessionId); return; }
         }
@@ -4044,7 +4044,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     let r = await sendSuperCommand(c.token, 'resume', { child, mode, model: model ?? '', effort: effort ?? '', title: ch.brief });
     // No window at all: the server reopens its own recorded child itself (plan sirket-yavaslik D12).
     if (!r.ok && r.error === 'no_window' && r.sent === false && ch.endedAt === undefined && windowGone(c.token)) {
-      const h = await startChildHeadless({ contextRoot: root, resumeId: child, mode, model, effort, mcp: ch.mcp ?? [], tool: ch.tool, member: memberOfSuperId(c.superId) });
+      const h = await startChildHeadless({ contextRoot: root, resumeId: child, mode, model, effort, mcp: ch.mcp ?? [], tool: ch.tool, member: memberOfSuperId(c.superId), sleep: ch.sleep === true });
       if (h.ok) r = { ok: true, result: undefined };
     }
       if (!r.ok) { refuse(res, r.error === 'no_window' ? 409 : 502, r.error, 'the window could not reopen the child'); return; }
@@ -6172,7 +6172,7 @@ async function reopenRecordedChild(key: string, child: string, opts: { members: 
       ? await sendSuperCommand(token, 'resume', { child, mode, model: ch.model ?? '', effort: ch.effort ?? '', title: ch.brief })
       : { ok: false, error: 'no_window', sent: false } as WindowResult;
     if (!r.ok && r.error === 'no_window' && r.sent === false && (!token || windowGone(token))) {
-      const h = await startChildHeadless({ contextRoot: root, resumeId: child, mode, model: ch.model, effort: ch.effort, mcp: ch.mcp ?? [], tool: ch.tool, member: memberOfSuperId(superId) });
+      const h = await startChildHeadless({ contextRoot: root, resumeId: child, mode, model: ch.model, effort: ch.effort, mcp: ch.mcp ?? [], tool: ch.tool, member: memberOfSuperId(superId), sleep: ch.sleep === true });
       if (h.ok) r = { ok: true, result: undefined } as WindowResult;
     }
     if (!r.ok) return 'retry';

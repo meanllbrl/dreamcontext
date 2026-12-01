@@ -262,6 +262,11 @@ export interface BudgetResult {
   flooredSectionIds: string[];
   /** Sections taken to their {@link BudgetSection.lastResort} render so the snapshot arrives whole (array order). */
   lastResortIds: string[];
+  /**
+   * Only with `overrides`: the text the ladder decided on, before the overrides replaced their
+   * sections (with the same footer). `text` is this with each overridden section swapped.
+   */
+  fullText?: string;
 }
 
 /** Room the budget note takes after the delivery fit decides; the fit aims under the limit by this much. */
@@ -281,8 +286,22 @@ export function applyBudget(
   sections: BudgetSection[],
   budgetTokens: number | null,
   footer: BudgetFooterOptions = {},
-  delivery: { deliveryChars?: number } = {},
+  delivery: {
+    deliveryChars?: number;
+    /**
+     * Sections replaced AFTER the ladder decided (snapshot profile `child`, plan baslangic-baglami
+     * C4): every decision (levels, last resorts, verdict, footer) is the full set's, then each
+     * named section present in `sections` renders as its override, even one the ladder emptied.
+     * The freed room is not refilled.
+     */
+    overrides?: ReadonlyMap<string, string>;
+  } = {},
 ): BudgetResult {
+  const overrides = delivery.overrides && delivery.overrides.size > 0 ? delivery.overrides : null;
+  const finish = (r: BudgetResult, body: string, footerText: string): BudgetResult => {
+    if (!overrides) return r;
+    return { ...r, fullText: body + footerText, text: renderOverridden() + footerText };
+  };
   // Resolved rungs, keyed by `${id}:${level}`. Keying by id alone would serve
   // rung 1's text for every deeper rung and silently freeze the ladder.
   const rungCache = new Map<string, string>();
@@ -310,10 +329,19 @@ export function applyBudget(
     .reduce((total, s) => total + s.text.length, 0);
 
   const levels = new Map<string, number>();
+  const lastResort = new Map<string, string>();
+  const sectionText = (s: BudgetSection): string =>
+    lastResort.get(s.id) ?? ((levels.get(s.id) ?? 0) === 0 ? s.text : rungText(s, levels.get(s.id)!));
+  function renderOverridden(): string {
+    return sections
+      .map((s) => overrides?.get(s.id) ?? sectionText(s))
+      .filter((t) => t.trim() !== '')
+      .join('\n');
+  }
   let text = render(levels);
 
   if (budgetTokens === null || estimateTokens(text) <= budgetTokens) {
-    return {
+    return finish({
       text,
       demoted: [],
       estimatedTokens: estimateTokens(text),
@@ -321,7 +349,7 @@ export function applyBudget(
       neverEvictChars,
       flooredSectionIds: [],
       lastResortIds: [],
-    };
+    }, text, '');
   }
 
   // Demotion order, decoupled from render order. Stable: equal ranks (and the
@@ -349,12 +377,11 @@ export function applyBudget(
   // Without this the carrier cuts the TAIL, and the tail is whatever renders last, not what
   // matters least (measured 2026-11-02: 14 KB of pending peer mail pushed a 49 KB snapshot past
   // the hooks, and Objectives onward never reached the agent).
-  const lastResort = new Map<string, string>();
   const fitChars = delivery.deliveryChars;
   if (fitChars !== undefined && estimateTokens(text) > budgetTokens) {
     const renderAll = (): string =>
       sections
-        .map((s) => lastResort.get(s.id) ?? ((levels.get(s.id) ?? 0) === 0 ? s.text : rungText(s, levels.get(s.id)!)))
+        .map(sectionText)
         .filter((t) => t.trim() !== '')
         .join('\n');
     const candidates = sections.filter((s) => s.lastResort !== undefined).reverse();
@@ -385,6 +412,7 @@ export function applyBudget(
   // footer decide which footer to append.
   const preFooterTokens = estimateTokens(text);
   const overBudget = preFooterTokens > budgetTokens;
+  const body = text;
 
   if (overBudget) {
     text += renderExhaustedFooter(demoted, flooredSectionIds, preFooterTokens, budgetTokens, footer, lastResortIds);
@@ -393,7 +421,7 @@ export function applyBudget(
     if (lastResortIds.length > 0) text += `\n${pointersNote(lastResortIds)}_`;
   }
 
-  return {
+  return finish({
     text,
     demoted,
     estimatedTokens: estimateTokens(text),
@@ -401,7 +429,7 @@ export function applyBudget(
     neverEvictChars,
     flooredSectionIds,
     lastResortIds,
-  };
+  }, body, text.slice(body.length));
 }
 
 /** Names the sections the delivery fit took to their pointer render. */
