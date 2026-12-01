@@ -362,3 +362,49 @@ describe('install.sh private Node.js (no Homebrew)', () => {
     expect(output).toContain('set -gx PATH "$HOME/.dreamcontext/npm-global/bin" $PATH');
   });
 });
+
+describe('install.sh npm exit: an Apple Silicon Mac gets the app, never npm', () => {
+  const DMG = 'https://github.com/meanllbrl/dreamcontext/releases/latest/download/dreamcontext-beta_aarch64.dmg';
+  const uname = (s: string, m: string) => `#!/bin/sh\ncase "$1" in -s) echo ${s} ;; -m) echo ${m} ;; esac\n`;
+  const openStub = (dir: string) => `#!/bin/sh\necho "$*" >> ${dir}/open-calls\n`;
+
+  it('the bridge and install.sh name the same DMG link', () => {
+    expect(readFileSync(INSTALL_SH, 'utf-8')).toContain(`APP_DMG_URL="${DMG}"`);
+    expect(readFileSync(join(REPO_ROOT, 'src', 'cli', 'bridge.ts'), 'utf-8')).toContain(`'${DMG}'`);
+  });
+
+  it('on Apple Silicon it opens the DMG link and stops before Node or npm', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dc-install-'));
+    const { output } = runHarness('mac_app_first\necho REACHED_NPM', {
+      dir, stubs: { uname: uname('Darwin', 'arm64'), open: openStub(dir) },
+    });
+    expect(output).toContain(DMG);
+    expect(output).not.toContain('REACHED_NPM');
+    expect(readFileSync(join(dir, 'open-calls'), 'utf-8').trim()).toBe(DMG);
+  });
+
+  it('under Rosetta (uname -m x86_64, hw.optional.arm64 = 1) it is still the app', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dc-install-'));
+    const { output } = runHarness('mac_app_first\necho REACHED_NPM', {
+      dir, stubs: { uname: uname('Darwin', 'x86_64'), sysctl: '#!/bin/sh\necho 1\n', open: openStub(dir) },
+    });
+    expect(output).not.toContain('REACHED_NPM');
+  });
+
+  it('DREAMCONTEXT_INSTALL_NPM=1 (CI, SSH) goes on to the npm CLI even on Apple Silicon', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dc-install-'));
+    const { output } = runHarness('mac_app_first\necho REACHED_NPM', {
+      dir, env: { DREAMCONTEXT_INSTALL_NPM: '1' }, stubs: { uname: uname('Darwin', 'arm64'), open: openStub(dir) },
+    });
+    expect(output).toContain('REACHED_NPM');
+    expect(existsSync(join(dir, 'open-calls'))).toBe(false);
+  });
+
+  it('on Linux it says the app is Mac only and goes on to the last npm CLI', () => {
+    const { output } = runHarness('mac_app_first\necho REACHED_NPM', {
+      stubs: { uname: uname('Linux', 'x86_64'), sysctl: '#!/bin/sh\nexit 1\n' },
+    });
+    expect(output).toContain('Mac only for now (Apple Silicon)');
+    expect(output).toContain('REACHED_NPM');
+  });
+});

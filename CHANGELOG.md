@@ -2,6 +2,15 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.2] - 2026-12-01
+
+The last npm release: dreamcontext now ships only as the Mac app (Apple Silicon), a signed DMG from GitHub.
+
+- **From npm to the app.** On a Mac where the app is installed in Applications and has been opened once, the `dreamcontext` command from npm hands every call to the app's own CLI, so your terminal and hooks keep working with no change. Until then, it says once a day, in a terminal only, where to download the app: https://github.com/meanllbrl/dreamcontext/releases/latest/download/dreamcontext-beta_aarch64.dmg
+- **The app keeps its own CLI.** An npm copy that is newer or older never replaces the app's bundled CLI, and the app no longer looks at npm for updates; it updates itself.
+- **Install.** The install script opens the DMG download on an Apple Silicon Mac instead of installing Node.js and npm. Windows, Linux and Intel Macs are not available yet; there it still installs this last npm CLI, which gets no more updates. A scripted install on a Mac (CI, SSH) can ask for that npm CLI with `DREAMCONTEXT_INSTALL_NPM=1`.
+- **Rosetta.** An Apple Silicon Mac running an Intel Node still counts as Apple Silicon and gets the move note.
+
 ## [0.50.0] - 2026-12-01
 
 - **Telegram, like a person would use it.** A picture reaches the chat once: a retry, a second path or a restart never sends it again; asked for again later, one quiet line points at it. A question is one message under its pictures (one album), with the line that explains it inside; it never moves down, it is pinned while it waits and the pin goes once he answers. A job's status is one message, pinned while it runs, and a short update about it changes that message instead of a new one; after a restart the same message is edited. A short result with its pictures is one album, the result its caption.
