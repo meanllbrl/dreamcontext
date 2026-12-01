@@ -391,6 +391,15 @@ describe('install.sh npm exit: an Apple Silicon Mac gets the app, never npm', ()
     expect(output).not.toContain('REACHED_NPM');
   });
 
+  it('DREAMCONTEXT_INSTALL_NPM=1 (CI, SSH) goes on to the npm CLI even on Apple Silicon', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dc-install-'));
+    const { output } = runHarness('mac_app_first\necho REACHED_NPM', {
+      dir, env: { DREAMCONTEXT_INSTALL_NPM: '1' }, stubs: { uname: uname('Darwin', 'arm64'), open: openStub(dir) },
+    });
+    expect(output).toContain('REACHED_NPM');
+    expect(existsSync(join(dir, 'open-calls'))).toBe(false);
+  });
+
   it('on Linux it says the app is Mac only and goes on to the last npm CLI', () => {
     const { output } = runHarness('mac_app_first\necho REACHED_NPM', {
       stubs: { uname: uname('Linux', 'x86_64'), sysctl: '#!/bin/sh\nexit 1\n' },

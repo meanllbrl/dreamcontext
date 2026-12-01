@@ -363,7 +363,7 @@ Here the agent also knows it isn't in a terminal, so it can hand you the thing i
 
 **Cloud sync without git knowledge.** GitHub device-flow login (PAT fallback), a Settings toggle for whole-project sync, a team-updates badge when teammates push, one-click **"Resolve with AI"** for deferred prose merges — and if the project has no `origin`, the panel creates a private repo (or connects an existing one) and does the first push for you.
 
-**Always current, no notarization wait.** Delivery is CLI/curl-driven, so Gatekeeper's notarization check never fires (ad-hoc signing satisfies Apple Silicon). The app prefers your globally-installed, auto-upgrading CLI over its bundled copy, so ~95% of changes ride the normal CLI upgrade with no app rebuild. Downloaded artifacts require a matching `.sha256` or the install refuses.
+**Always current.** The DMG is signed with a Developer ID and notarized by Apple, and the app updates itself from GitHub Releases, its own CLI included: it runs its bundled CLI, never an npm copy, so an old npm install can never hold it back. Downloaded artifacts require a matching `.sha256` or the install refuses.
 
 > A working local beta — not yet Apple-signed/notarized, so first launch may need a right-click → Open. **On Windows** the app is a per-user installer (`dreamcontext-beta_x64-setup.exe` on the release, checksum-verified, run silently by `dreamcontext app install`), not code-signed yet, so a copy you download in a browser meets SmartScreen once: **More info → Run anyway**. It updates itself from the same release feed as the Mac app: a new version is downloaded and its signature checked in the background, then installed when you quit the app, never under you. `dreamcontext app update` installs it from the CLI while the app is closed; while it is open, the CLI offers the newer version once a day instead. Linux is for later.
 
@@ -694,7 +694,7 @@ dreamcontext upgrade --check    # Just print "current: X  latest: Y" and exit
 dreamcontext update             # Refresh this project's skill/agent/hook files to match the CLI
 ```
 
-Or re-run the one-command installer — it detects an existing `_dream_context/` and updates in place. **In-session update nudge**: when a newer version ships, your agent sees a one-line notice at the top of its loaded context — checked at most once every 24 hours, never in the context-loading hot path, silent if npm is unreachable (`DREAMCONTEXT_VERSION_CHECK=0` to opt out).
+On the Mac app, the app's own update brings the new CLI; `dreamcontext update` then refreshes a project (every registered project also updates itself on the app's next start). **In-session update nudge**: when a newer version ships, your agent sees a one-line notice at the top of its loaded context — checked at most once every 24 hours, never in the context-loading hot path, silent if npm is unreachable (`DREAMCONTEXT_VERSION_CHECK=0` to opt out).
 
 ## CLI Reference
 

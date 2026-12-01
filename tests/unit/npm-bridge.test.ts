@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bridgePlan, runBridge, noticeStampPath, MOVE_NOTICE, type BridgeFacts } from '../../src/cli/bridge.js';
@@ -46,6 +46,16 @@ function facts(over: Partial<BridgeFacts> = {}): BridgeFacts {
 }
 
 describe('bridgePlan', () => {
+  it('an x64 Node under Rosetta on Apple Silicon still gets the note; the hardware is asked only then', () => {
+    let asked = 0;
+    const hw = (v: boolean) => () => { asked += 1; return v; };
+    expect(bridgePlan(facts({ arch: 'x64', hwArm64: hw(true) }))).toEqual({ kind: 'self', notice: true });
+    expect(asked).toBe(1);
+    expect(bridgePlan(facts({ arch: 'arm64', hwArm64: hw(true) }))).toEqual({ kind: 'self', notice: true });
+    expect(bridgePlan(facts({ arch: 'x64', stderrIsTTY: false, hwArm64: hw(true) }))).toEqual({ kind: 'self', notice: false });
+    expect(asked).toBe(1);
+  });
+
   it('an npm global with the app record runs the app CLI with the same arguments', () => {
     writeRecord();
     expect(bridgePlan(facts())).toEqual({ kind: 'reexec', node: appNode(), entry: appEntry(), args: ['hook', 'session-start'] });
@@ -65,7 +75,7 @@ describe('bridgePlan', () => {
   it('no app: the note only to a terminal, only on Apple Silicon, only once a day', () => {
     expect(bridgePlan(facts())).toEqual({ kind: 'self', notice: true });
     expect(bridgePlan(facts({ stderrIsTTY: false }))).toEqual({ kind: 'self', notice: false });
-    expect(bridgePlan(facts({ arch: 'x64' }))).toEqual({ kind: 'self', notice: false });
+    expect(bridgePlan(facts({ arch: 'x64', hwArm64: () => false }))).toEqual({ kind: 'self', notice: false });
     writeFileSync(noticeStampPath(home), 'x');
     expect(bridgePlan(facts())).toEqual({ kind: 'self', notice: false });
     const old = (Date.now() - 25 * 60 * 60 * 1000) / 1000;
@@ -134,5 +144,16 @@ describe('runBridge', () => {
     runBridge(facts(), { warn: (l) => lines.push(l) });
     expect(lines).toEqual([MOVE_NOTICE]);
     expect(existsSync(noticeStampPath(home))).toBe(true);
+  });
+
+  it('a symlinked stamp is never written through', () => {
+    mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+    const target = join(root, 'target');
+    writeFileSync(target, 'keep');
+    symlinkSync(target, noticeStampPath(home));
+    const old = (Date.now() - 25 * 60 * 60 * 1000) / 1000;
+    utimesSync(target, old, old);
+    runBridge(facts(), { warn: () => {} });
+    expect(readFileSync(target, 'utf-8')).toBe('keep');
   });
 });

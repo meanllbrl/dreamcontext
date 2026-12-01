@@ -17,6 +17,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync,
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { classifyCli, readAppCliRecord } from '../lib/cli-precedence.js';
+import { isAppleSiliconMac } from '../lib/apple-silicon.js';
 
 // The newest stable DMG, always (GitHub's releases/latest/download redirect). install.sh holds the
 // same link (APP_DMG_URL); tests/unit/install-script.test.ts keeps the two equal.
@@ -37,6 +38,8 @@ export interface BridgeFacts {
   home: string;
   now: number;
   stderrIsTTY: boolean;
+  /** Is the hardware Apple Silicon (asked only for an x64 Node, see apple-silicon.ts)? Tests inject it. */
+  hwArm64?: () => boolean;
 }
 
 export type BridgePlan =
@@ -82,8 +85,11 @@ export function bridgePlan(f: BridgeFacts): BridgePlan {
   if (rec && existsSync(rec.node) && existsSync(rec.entry)) {
     return { kind: 'reexec', node: rec.node, entry: rec.entry, args: f.argv.slice(2) };
   }
-  // The app is Apple Silicon only: an Intel Mac is told nothing it cannot use.
-  return { kind: 'self', notice: f.arch === 'arm64' && f.stderrIsTTY && noticeDue(f.home, f.now) };
+  // The app is Apple Silicon only: an Intel Mac is told nothing it cannot use. The hardware is
+  // asked last, so a hook (no TTY) or a note already shown today never runs the probe.
+  const notice = f.stderrIsTTY && noticeDue(f.home, f.now)
+    && isAppleSiliconMac(f.platform, f.arch, f.hwArm64);
+  return { kind: 'self', notice };
 }
 
 function stampNotice(home: string): void {
@@ -91,7 +97,11 @@ function stampNotice(home: string): void {
     const dir = join(home, '.dreamcontext');
     mkdirSync(dir, { recursive: true });
     if (lstatSync(dir).isSymbolicLink()) return;
-    writeFileSync(noticeStampPath(home), `${new Date().toISOString()}\n`);
+    const stamp = noticeStampPath(home);
+    try {
+      if (!lstatSync(stamp).isFile()) return; // a symlink or anything else is never written through
+    } catch { /* no stamp yet */ }
+    writeFileSync(stamp, `${new Date().toISOString()}\n`);
   } catch { /* no stamp: the note shows again next time, harmless */ }
 }
 
