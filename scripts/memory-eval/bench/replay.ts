@@ -307,6 +307,47 @@ export function liveContextRoot(vault: string, home: string = homedir()): string
   try { return realpathSync(join(entry.path, '_dream_context')); } catch { return null; }
 }
 
+/** The live store's text of a registered vault, or null (not registered, no store, a symlink). */
+function liveWhenLinesText(vault: string, home: string): string | null {
+  const live = liveContextRoot(vault, home);
+  if (!live) return null;
+  const src = join(home, '.dreamcontext', 'when-lines', `${vaultIdOf(live)}.jsonl`);
+  try { if (!lstatSync(src).isSymbolicLink()) return readFileSync(src, 'utf-8'); } catch { /* no store */ }
+  return null;
+}
+
+/** The exam's frozen needed-when copies: `<store>/when-lines/`, one `<vault>.jsonl` per vault. */
+export const frozenWhenLinesDir = (store: string): string => join(store, 'when-lines');
+const frozenWhenFile = (dir: string, vault: string): string => join(dir, `${safe(vault)}.jsonl`);
+
+function readFrozenWhenLines(dir: string, vault: string): string | null {
+  const p = frozenWhenFile(dir, vault);
+  try { if (!lstatSync(p).isSymbolicLink()) return readFileSync(p, 'utf-8'); } catch { /* the vault had no store when frozen */ }
+  return null;
+}
+
+/**
+ * Freezes the live needed-when store of each vault into the exam (`<dir>/<vault>.jsonl`, 0600), replacing
+ * the earlier copy; a vault with no live store gets none. Returns the frozen set's sha (whenLinesShaOf).
+ */
+export function freezeWhenLines(dir: string, vaults: readonly string[], o: { home?: string } = {}): string {
+  const home = o.home ?? realHome();
+  mkdir0700(dir);
+  for (const v of [...new Set(vaults)]) {
+    const text = liveWhenLinesText(v, home);
+    const dst = frozenWhenFile(dir, v);
+    if (text) write0600(dst, text); else rmSync(dst, { force: true });
+  }
+  return whenLinesShaOf(dir);
+}
+
+/** sha256 over the sorted names and contents of the frozen copies; null when the folder does not exist. */
+export function whenLinesShaOf(dir: string): string | null {
+  if (!existsSync(dir)) return null;
+  const names = readdirSync(dir).filter((n) => n.endsWith('.jsonl')).sort();
+  return sha256(names.map((n) => `${n}\u0000${sha256(readFileSync(join(dir, n), 'utf-8'))}`).join('\n'));
+}
+
 /** One read of each vault's live store per process, so every row of a run meets the same lines. */
 const whenLinesMemo = new Map<string, string | null>();
 
@@ -317,17 +358,19 @@ const whenLinesMemo = new Map<string, string | null>();
  * 27 Nov). Read once per process from the real home, never written there; the copy is 0600 in the run
  * folder. False when the vault has no store.
  */
-export function carryWhenLines(vault: string, cloneBrain: string, scratchHome: string, o: { home?: string } = {}): boolean {
+export function carryWhenLines(vault: string, cloneBrain: string, scratchHome: string, o: { home?: string; frozen?: string } = {}): boolean {
   const home = o.home ?? realHome();
-  let text = whenLinesMemo.get(`${home}\u0000${vault}`);
-  if (text === undefined) {
-    text = null;
-    const live = liveContextRoot(vault, home);
-    if (live) {
-      const src = join(home, '.dreamcontext', 'when-lines', `${vaultIdOf(live)}.jsonl`);
-      try { if (!lstatSync(src).isSymbolicLink()) text = readFileSync(src, 'utf-8'); } catch { /* no store */ }
+  let text: string | null | undefined;
+  if (o.frozen) {
+    // The gate: the exam's frozen copy (freezeWhenLines), never the live store sleep rewrites (1 Dec: a
+    // rewrite between two gate runs changed the judge's input with no code change).
+    text = readFrozenWhenLines(o.frozen, vault);
+  } else {
+    text = whenLinesMemo.get(`${home}\u0000${vault}`);
+    if (text === undefined) {
+      text = liveWhenLinesText(vault, home);
+      whenLinesMemo.set(`${home}\u0000${vault}`, text);
     }
-    whenLinesMemo.set(`${home}\u0000${vault}`, text);
   }
   if (!text) return false;
   mkdir0700(join(scratchHome, '.dreamcontext', 'when-lines'));
@@ -574,6 +617,8 @@ export interface ReplayRow {
   refusedCalls: number;
   /** Of shimCalls: answers served from another build's identical call (--reuse); absent = none. */
   reusedCalls?: number;
+  /** sha256 (16 hex) of each forwarded model call's prompt on the measured turn, in call order; absent = none recorded. */
+  judgeInputShas?: string[];
   /**
    * Where the row's wall time went (ms): clone = the case's turn-time clone (first row of a case only),
    * copy = the APFS copy of brain and repo, setup = scratch home, consent and shim, warm = session start
@@ -613,6 +658,14 @@ export interface ReplayOptions {
    * build got in the same run index is served from it (shim step 6) and counted in `reusedCalls`.
    */
   reuse?: string;
+  /**
+   * A folder of pinned judge answers (the gate, shim step 7): a call whose argv and prompt equal one
+   * answered before in the same run index, by any build in any earlier run, gets that answer after
+   * that call's own wall time. Counted in `reusedCalls`.
+   */
+  pinned?: string;
+  /** The exam's frozen needed-when copies (frozenWhenLinesDir); unset = the live store (read once per process). */
+  whenLinesFrozen?: string;
   /**
    * Book every prior prompt's judge calls, as live runs them (--book-priors). Without it a case's
    * priors warm the session with the shim refusing their calls, so a prior turn's judge never decided
@@ -693,7 +746,7 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     assertRunnable({ cwd, brain, peers: peers.map((p) => p.dir) }, { store, ...(o.live ? { live: o.live } : {}) });
 
     const home = makeScratchHome(join(runDir, 'home'), { models: o.models === undefined ? sharedModels(store) : o.models, peers, at: c.at, ...(o.meRules !== undefined ? { meRules: o.meRules } : {}) });
-    if (o.whenLines !== false) carryWhenLines(c.vault, brain, home, o.whenLinesHome ? { home: o.whenLinesHome } : {});
+    if (o.whenLines !== false) carryWhenLines(c.vault, brain, home, { ...(o.whenLinesHome ? { home: o.whenLinesHome } : {}), ...(o.whenLinesFrozen ? { frozen: o.whenLinesFrozen } : {}) });
     const consent = (o.cloudConsent ?? liveCloudConsent)(c.vault);
     if (consent) await (o.grant ?? defaultGrant)(build, brain, home, consent);
     const keyEnv = consent ? (o.keyEnv ?? recallKeyEnv)() : {};
@@ -773,6 +826,9 @@ export async function replay(build: Build, c: Case, run: number, clone: Clone, o
     ph.judge = records.reduce((a, x) => a + (Number.isFinite(x.ms) ? x.ms : 0), 0);
     row.phaseMs = ph;
     row.shimCalls = records.filter((x) => x.outcome !== 'refused').length;
+    // What the judge read, by sha: two rows with the same shas had the same judge input (1 Dec: this
+    // answered in minutes what a gate red took a day to trace).
+    row.judgeInputShas = records.filter((x) => x.outcome !== 'refused').map((x) => sha256(x.prompt).slice(0, 16));
     const reused = records.filter((x) => (x as { reused?: boolean }).reused === true).length;
     if (reused) row.reusedCalls = reused;
     const d = parseDelivery(turn.stdout, records, { exit: turn.code, ms: turn.ms, timedOut: turn.timedOut, shape, vault: c.vault, stderr: turn.stderr, topic, silentOk, inputBytes: promptInputBytes(c, c.raw, cwd) });
@@ -809,6 +865,7 @@ function setupShim(runDir: string, build: Build, run: number, o: ReplayOptions):
     build: build.id,
     run,
     ...(o.reuse ? { reuse: o.reuse } : {}),
+    ...(o.pinned ? { pinned: o.pinned } : {}),
   };
   const cfgPath = join(bin, 'shim-config.json');
   const text = JSON.stringify(cfg, null, 2);

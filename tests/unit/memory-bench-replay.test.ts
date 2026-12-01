@@ -18,10 +18,10 @@ import { RefusedPath } from '../../scripts/memory-eval/bench/paths.js';
 import { buildIdentity, sealCase, validatePublicReceipt, writeCases, type Case, type Clone, type TreeBuild } from '../../scripts/memory-eval/bench/schema.js';
 import {
   BuildRefused, InstalledChanged, ReplayLocked, assertInstalledUnchanged, buildOf, entryShaOf, gateHash, installedBuild, lockPath,
-  JournalBuildChanged, NoPinnedBuild, buildFromArg, carryWhenLines, pinPackage, pinnedBuild, relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
+  JournalBuildChanged, NoPinnedBuild, buildFromArg, carryWhenLines, freezeWhenLines, frozenWhenLinesDir, whenLinesShaOf, type ReplayRow, pinPackage, pinnedBuild, relocate, replay, replayRuns, rulesStoreAsOf, runHook, topicOf, type ReplayOptions,
 } from '../../scripts/memory-eval/bench/replay.js';
 import { SURFACE_PROFILES, UnknownProfile, surfaceProfile, validateProfiles } from '../../scripts/memory-eval/bench/surface-env.js';
-import { freezeGateSlice, runGate } from '../../scripts/memory-eval/bench/gate.js';
+import { WhenLinesNotFrozen, freezeGateSlice, runGate } from '../../scripts/memory-eval/bench/gate.js';
 import { writeBaseline } from '../../scripts/memory-eval/bench/compare.js';
 import { vaultIdOf } from '../../src/lib/when-lines.js';
 
@@ -453,6 +453,10 @@ describe('runGate', () => {
     freezeGateSlice(store, ['acme-case-1', 'acme-case-2'], { perCaseMs: 8000, parallel: 2 });
     writeBaseline(store, { version: 1, at: AT, setSha: sha256('set'), reference: { build: ref.id, identity: buildIdentity(ref), version: '0.41.23', entrySha: sha256('e') }, spread: {}, spreadRuns: 3, rows: [], notes: {} });
     const pub = join(root, 'RECEIPT.json');
+    // Not frozen yet: refused before any spend.
+    await expect(runGate({ candidate: 'unused', confirm: true, store, publicPath: pub, builds: { candidate: cand, reference: ref }, log: () => {} })).rejects.toThrow(WhenLinesNotFrozen);
+    expect(existsSync(pub)).toBe(false);
+    mkdirSync(frozenWhenLinesDir(store), { recursive: true });
     const r = await runGate({
       candidate: 'unused', confirm: true, store, publicPath: pub, runs: 2, parallel: 2, builds: { candidate: cand, reference: ref },
       cloneOf: async () => clone(), replayOptions: { live: [], cloudConsent: () => null, models: null, realClaude: fakeClaude, freeBytes: () => 1e12 }, log: () => {},
@@ -467,7 +471,35 @@ describe('runGate', () => {
     expect(receipt.kinds.all!.mustArrive).toBe(1);
     const priv = JSON.parse(readFileSync(r!.receipt, 'utf-8')) as { rows: Array<{ identity: string; run: number }> };
     expect(priv.rows).toHaveLength(8);
+    expect((priv as unknown as { whenSha: string }).whenSha).toBe(whenLinesShaOf(frozenWhenLinesDir(store)));
     expect(readFileSync(pub, 'utf-8')).not.toMatch(/acme-case|knowledge\/|\/Users\//);
+  });
+
+  it('a second gate on the same frozen exam gives every judge input of a run index the answer it got the first time', async () => {
+    const cand = fakeBuild('acme22', '0.41.24');
+    const ref = fakeBuild('acme23', '0.41.23');
+    writeCases(store, [mkCase()]);
+    freezeGateSlice(store, ['acme-case-1'], { perCaseMs: 8000, parallel: 2 });
+    writeBaseline(store, { version: 1, at: AT, setSha: sha256('set'), reference: { build: ref.id, identity: buildIdentity(ref), version: '0.41.23', entrySha: sha256('e') }, spread: {}, spreadRuns: 3, rows: [], notes: {} });
+    mkdirSync(frozenWhenLinesDir(store), { recursive: true });
+    const gate = () => runGate({
+      candidate: 'unused', confirm: true, store, publicPath: join(root, 'R.json'), runs: 2, parallel: 2, builds: { candidate: cand, reference: ref },
+      cloneOf: async () => clone(), replayOptions: { live: [], cloudConsent: () => null, models: null, realClaude: fakeClaude, freeBytes: () => 1e12 }, log: () => {},
+    });
+    await gate();
+    const first = JSON.parse(readFileSync(join(store, 'receipts', `${cand.memoryHash}.json`), 'utf-8')) as { rows: ReplayRow[] };
+    const calls = first.rows.reduce((s, r) => s + r.shimCalls, 0);
+    expect(calls).toBeGreaterThan(0);
+    for (const r of first.rows) expect(r.judgeInputShas).toHaveLength(r.shimCalls);
+    // Answers live in this run's real model: make any new call fail loudly.
+    writeFileSync(fakeClaude, `#!${process.execPath}\nprocess.exit(7);\n`);
+    const r2 = await gate();
+    expect(r2!.verdict).toBe('pass');
+    const second = JSON.parse(readFileSync(r2!.receipt, 'utf-8')) as { rows: ReplayRow[] };
+    expect(second.rows.reduce((s, r) => s + (r.reusedCalls ?? 0), 0)).toBe(calls);
+    // Same deliveries; only the spend differs (a pinned answer costs nothing).
+    const del = (rows: ReplayRow[]) => rows.map((r) => { const { usd: _u, ...d } = stable(r.delivered) as Record<string, unknown>; return [r.build, r.run, JSON.stringify(d)]; }).sort();
+    expect(del(second.rows)).toEqual(del(first.rows));
   });
 
   it('refuses a frozen slice that names a case outside the train half', async () => {
@@ -516,5 +548,31 @@ describe('carryWhenLines', () => {
     expect(readFileSync(dst, 'utf-8')).toBe(line);
     expect(statSync(dst).mode & 0o777).toBe(0o600);
     expect(carryWhenLines('not-registered', brain, join(root, 'scratch-2'), { home })).toBe(false);
+  });
+
+  it('the gate reads the frozen copy, never the live store sleep rewrites, and the freeze sha follows its content', () => {
+    const home = join(root, 'livehome');
+    const live = join(root, 'projects', 'acme-shop');
+    mkdirSync(join(live, '_dream_context'), { recursive: true });
+    mkdirSync(join(home, '.dreamcontext', 'when-lines'), { recursive: true });
+    writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'acme-shop', path: live }] }));
+    const liveFile = join(home, '.dreamcontext', 'when-lines', `${vaultIdOf(join(live, '_dream_context'))}.jsonl`);
+    const v1 = `${JSON.stringify({ docKey: 'knowledge/cart', hash: 'abc', lines: ['How does the cart total work?'], at: AT })}\n`;
+    writeFileSync(liveFile, v1);
+    const frozen = join(root, 'store-x', 'when-lines');
+    expect(whenLinesShaOf(frozen)).toBeNull();
+    const sha1 = freezeWhenLines(frozen, ['acme-shop', 'acme-shop', 'not-registered'], { home });
+    expect(readdirSync(frozen)).toEqual(['acme-shop.jsonl']);
+    // Sleep rewrites the live store: the frozen copy and its sha do not move.
+    writeFileSync(liveFile, v1 + `${JSON.stringify({ docKey: 'knowledge/cart', hash: 'def', lines: ['Cart totals with coupons'], at: AT })}\n`);
+    expect(whenLinesShaOf(frozen)).toBe(sha1);
+    const brain = join(root, 'copy', '_dream_context');
+    mkdirSync(brain, { recursive: true });
+    const scratch = join(root, 'scratch-home');
+    expect(carryWhenLines('acme-shop', brain, scratch, { home, frozen })).toBe(true);
+    expect(readFileSync(join(scratch, '.dreamcontext', 'when-lines', `${vaultIdOf(brain)}.jsonl`), 'utf-8')).toBe(v1);
+    expect(carryWhenLines('not-registered', brain, join(root, 'scratch-2'), { home, frozen })).toBe(false);
+    // A re-freeze takes the new content and changes the sha.
+    expect(freezeWhenLines(frozen, ['acme-shop'], { home })).not.toBe(sha1);
   });
 });
