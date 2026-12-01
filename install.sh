@@ -421,7 +421,7 @@ is_apple_silicon_mac() {
 # the user drags dreamcontext into Applications and the app updates itself from then on.
 # Everywhere else the old npm CLI still installs below, but it gets no more updates.
 mac_app_first() {
-  if [ -n "${DREAMCONTEXT_INSTALL_NPM:-}" ]; then
+  if [ "${DREAMCONTEXT_INSTALL_NPM:-}" = "1" ]; then
     # A scripted install (CI, SSH) that needs the command now: the last npm CLI, no updates.
     say "DREAMCONTEXT_INSTALL_NPM is set. Installing the last npm CLI; it gets no more updates."
     return

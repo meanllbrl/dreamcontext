@@ -13,7 +13,7 @@
 // Never twice: the child gets DREAMCONTEXT_REEXEC=1, and every process consumes (deletes) it at
 // start. Nothing here throws: any doubt runs this CLI itself.
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { classifyCli, readAppCliRecord } from '../lib/cli-precedence.js';
@@ -65,7 +65,9 @@ export function noticeStampPath(home: string): string {
 
 function noticeDue(home: string, now: number): boolean {
   try {
-    return now - statSync(noticeStampPath(home)).mtimeMs >= NOTICE_EVERY_MS;
+    // lstat: a planted symlink is never written (stampNotice) and its target's age never counts.
+    const st = lstatSync(noticeStampPath(home));
+    return st.isFile() && now - st.mtimeMs >= NOTICE_EVERY_MS;
   } catch {
     return true;
   }
